@@ -44,13 +44,13 @@ pub(crate) open spec fn reads_items<F: FrameFloat>(t: GridTracks) -> bool {
 /// no rows (their items stack by their content), so none across the main
 /// axis of a grid in lanes.
 pub(crate) open spec fn sized_axis<F: FrameFloat>(params: LayoutParams, vertical: bool) -> bool {
-    match params.children_layout {
+    match params.layout.arrangement {
         ChildrenLayout::Grid { columns, main_axis, lanes, .. } => {
-            let implicit = (if vertical { params.implicit_tracks.y } else { params.implicit_tracks.x }) is Some;
+            let implicit = (if vertical { params.layout.implicit_tracks.y } else { params.layout.implicit_tracks.x }) is Some;
             if (main_axis is Y) == vertical {
                 match columns { MainAxisCellSize::Tracks(t) => implicit || reads_items::<F>(t), _ => false }
             } else {
-                !lanes && (implicit || match params.grid_rows { Some(t) => reads_items::<F>(t), None => false })
+                !lanes && (implicit || match params.layout.grid_rows { Some(t) => reads_items::<F>(t), None => false })
             }
         },
         _ => false,
@@ -60,12 +60,12 @@ pub(crate) open spec fn sized_axis<F: FrameFloat>(params: LayoutParams, vertical
 /// Track `k` of a grid across `vertical`: its template's, or past it its
 /// implicit track.
 pub(crate) open spec fn track_at(params: LayoutParams, vertical: bool, k: nat) -> Option<Track> {
-    match params.children_layout {
+    match params.layout.arrangement {
         ChildrenLayout::Grid { columns, main_axis, .. } => {
             let template = if (main_axis is Y) == vertical {
                 match columns { MainAxisCellSize::Tracks(t) => Some(t), _ => None }
-            } else { params.grid_rows };
-            let implicit = if vertical { params.implicit_tracks.y } else { params.implicit_tracks.x };
+            } else { params.layout.grid_rows };
+            let implicit = if vertical { params.layout.implicit_tracks.y } else { params.layout.implicit_tracks.x };
             match template {
                 Some(t) if k < tracks_len(t) => Some(t.tracks[k as int]),
                 _ => implicit,
@@ -92,7 +92,7 @@ pub(crate) open spec fn spanned_bounds(params: LayoutParams, vertical: bool, sta
 /// axis, its `row` across it) a track with an `auto` lower bound and,
 /// spanning several, no flexible one; outside a grid, always.
 pub(crate) open spec fn automatic_floor(parent: LayoutParams, vertical: bool, column: u32, row: u32, span: u16) -> bool {
-    match parent.children_layout {
+    match parent.layout.arrangement {
         ChildrenLayout::Grid { main_axis, .. } => {
             let start = if (main_axis is Y) == vertical { column } else { row };
             let n: nat = if span == 0 { 1 } else { span as nat };
@@ -125,7 +125,7 @@ pub(crate) open spec fn fixed_limit<F: FrameFloat>(params: LayoutParams, vertica
 /// CSS's cap on an item's automatic minimum in a grid: when every track it
 /// spans across `vertical` has a fixed maximum, their extent (with the gaps).
 pub(crate) open spec fn automatic_cap<F: FrameFloat>(parent: LayoutParams, vertical: bool, column: u32, row: u32, span: u16) -> Option<Lu> {
-    match parent.children_layout {
+    match parent.layout.arrangement {
         ChildrenLayout::Grid { main_axis, spacing_x, spacing_y, .. } => {
             let start = if (main_axis is Y) == vertical { column } else { row };
             let n: nat = if span == 0 { 1 } else { span as nat };
@@ -167,11 +167,11 @@ proof fn spanned_step(params: LayoutParams, vertical: bool, start: nat, n: nat)
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures out == track_at(*params, vertical, k as nat), no_unwind))]
 fn track_of(params: &LayoutParams, vertical: bool, k: u64) -> Option<Track> {
-    let ChildrenLayout::Grid { columns, main_axis, .. } = params.children_layout else { return None; };
+    let ChildrenLayout::Grid { columns, main_axis, .. } = params.layout.arrangement else { return None; };
     let template = if matches!(main_axis, Axis::Y) == vertical {
         match columns { MainAxisCellSize::Tracks(t) => Some(t), _ => None }
-    } else { params.grid_rows };
-    let implicit = if vertical { params.implicit_tracks.y } else { params.implicit_tracks.x };
+    } else { params.layout.grid_rows };
+    let implicit = if vertical { params.layout.implicit_tracks.y } else { params.layout.implicit_tracks.x };
     match template {
         Some(t) if k < len_of(&t) as u64 => Some(t.tracks[k as usize]),
         _ => implicit,
@@ -183,7 +183,7 @@ fn track_of(params: &LayoutParams, vertical: bool, k: u64) -> Option<Track> {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures out == automatic_floor(*parent, vertical, column, row, span), no_unwind))]
 pub(crate) fn automatic_floor_of(parent: &LayoutParams, vertical: bool, column: u32, row: u32, span: u16) -> bool {
-    let ChildrenLayout::Grid { main_axis, .. } = parent.children_layout else { return true; };
+    let ChildrenLayout::Grid { main_axis, .. } = parent.layout.arrangement else { return true; };
     let start = if matches!(main_axis, Axis::Y) == vertical { column } else { row };
     let n: u32 = if span == 0 { 1 } else { span as u32 };
     let mut auto = false;
@@ -211,7 +211,7 @@ pub(crate) fn automatic_floor_of(parent: &LayoutParams, vertical: bool, column: 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures out == automatic_cap::<F>(*parent, vertical, column, row, span), no_unwind))]
 pub(crate) fn automatic_cap_of<F: FrameFloat>(parent: &LayoutParams, vertical: bool, column: u32, row: u32, span: u16) -> Option<Lu> {
-    let ChildrenLayout::Grid { main_axis, spacing_x, spacing_y, .. } = parent.children_layout else { return None; };
+    let ChildrenLayout::Grid { main_axis, spacing_x, spacing_y, .. } = parent.layout.arrangement else { return None; };
     let start = if matches!(main_axis, Axis::Y) == vertical { column } else { row };
     let n: u32 = if span == 0 { 1 } else { span as u32 };
     let gap = if vertical { spacing_y } else { spacing_x };
@@ -248,11 +248,11 @@ pub(crate) fn automatic_cap_of<F: FrameFloat>(parent: &LayoutParams, vertical: b
 #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns templated(params, vertical), no_unwind))]
 pub(crate) fn templated(params: LayoutParams, vertical: bool) -> bool {
-    match params.children_layout {
+    match params.layout.arrangement {
         ChildrenLayout::Grid { columns, main_axis, .. } => {
             if (match main_axis { Axis::Y => true, Axis::X => false }) == vertical {
                 match columns { MainAxisCellSize::Tracks(_) => true, _ => false }
-            } else { params.grid_rows.is_some() || (if vertical { params.implicit_tracks.y } else { params.implicit_tracks.x }).is_some() }
+            } else { params.layout.grid_rows.is_some() || (if vertical { params.layout.implicit_tracks.y } else { params.layout.implicit_tracks.x }).is_some() }
         }
         _ => false,
     }
@@ -303,11 +303,11 @@ pub(crate) fn tracks_read_items<F: FrameFloat>(t: &GridTracks) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures out == sized_axis::<F>(*params, vertical), no_unwind))]
 pub(crate) fn sized_axis_of<F: FrameFloat>(params: &LayoutParams, vertical: bool) -> bool {
-    let ChildrenLayout::Grid { columns, main_axis, lanes, .. } = params.children_layout else { return false; };
-    let implicit = (if vertical { params.implicit_tracks.y } else { params.implicit_tracks.x }).is_some();
+    let ChildrenLayout::Grid { columns, main_axis, lanes, .. } = params.layout.arrangement else { return false; };
+    let implicit = (if vertical { params.layout.implicit_tracks.y } else { params.layout.implicit_tracks.x }).is_some();
     if matches!(main_axis, Axis::Y) == vertical {
         match columns { MainAxisCellSize::Tracks(t) => implicit || tracks_read_items::<F>(&t), _ => false }
     } else {
-        !lanes && (implicit || match params.grid_rows { Some(t) => tracks_read_items::<F>(&t), None => false })
+        !lanes && (implicit || match params.layout.grid_rows { Some(t) => tracks_read_items::<F>(&t), None => false })
     }
 }

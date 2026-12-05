@@ -9,18 +9,18 @@ use craft_layout::*;
 const WINDOW: Xy<Lu> = Xy::new(Lu::px(640), Lu::px(480));
 
 fn fixed(w: Lu, h: Lu) -> LayoutParams {
-    LayoutParams { size: Xy::new(Size::Pixels(w), Size::Pixels(h)), position: Xy::new_symm(Pos::Start), anchor: Xy::new(Anchor::Start, Anchor::Start), ..LayoutParams::DEFAULT }
+    LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(w), Size::Pixels(h)), ..LayoutParams::DEFAULT.rules }, item: ItemParams { position: Xy::new_symm(Pos::Start), anchor: Xy::new(Anchor::Start, Anchor::Start), ..LayoutParams::DEFAULT.item }, ..LayoutParams::DEFAULT }
 }
 
 /// A child with content of its own (a label), which corner avoidance keeps
 /// off the curve; an empty band would run to the edges
 /// (`LayoutParams::children_clearance`).
 fn fill() -> LayoutParams {
-    LayoutParams { size: Xy::new(Size::Fill, Size::Fill), text: TextContent::Fixed, position: Xy::new_symm(Pos::Start), anchor: Xy::new(Anchor::Start, Anchor::Start), ..LayoutParams::DEFAULT }
+    LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Fill), ..LayoutParams::DEFAULT.rules }, measure: Measure { text: TextContent::Fixed, ..LayoutParams::DEFAULT.measure }, item: ItemParams { position: Xy::new_symm(Pos::Start), anchor: Xy::new(Anchor::Start, Anchor::Start), ..LayoutParams::DEFAULT.item }, ..LayoutParams::DEFAULT }
 }
 
 fn contained(params: LayoutParams, outline: Outline, padding: Lu) -> LayoutParams {
-    LayoutParams { outline, containment: Containment::AvoidCorners, padding: Xy::new_symm([padding, padding]), ..params }
+    LayoutParams { rules: BoxRules { padding: Xy::new_symm([padding, padding]), ..params.rules }, layout: ChildrenParams { containment: Containment::AvoidCorners, ..params.layout }, node: NodeParams { outline, ..params.node }, ..params }
 }
 
 fn rect(tree: &LayoutTree<()>, node: &NodeId) -> [Lu; 4] {
@@ -60,9 +60,9 @@ fn a_rounded_card_insets_its_content_off_its_corners() {
 #[test]
 fn a_content_sized_card_is_the_least_that_holds_its_content() {
     let mut tree = LayoutTree::<()>::new();
-    let root = root_with(&mut tree, LayoutParams { children_layout: ChildrenLayout::Free, ..fixed(Lu::px(600), Lu::px(400)) });
+    let root = root_with(&mut tree, LayoutParams { layout: ChildrenParams { arrangement: ChildrenLayout::Free, ..(fixed(Lu::px(600), Lu::px(400))).layout }, ..fixed(Lu::px(600), Lu::px(400)) });
     let outline = Outline::Rounded([Lu::px(24), Lu::px(24), Lu::px(24), Lu::px(24)]);
-    let card = tree.add_node(&root, contained(LayoutParams { size: Xy::new(Size::FitContent, Size::FitContent), ..fixed(Lu::ZERO, Lu::ZERO) }, outline, Lu::px(2))).unwrap();
+    let card = tree.add_node(&root, contained(LayoutParams { rules: BoxRules { size: Xy::new(Size::FitContent, Size::FitContent), ..(fixed(Lu::ZERO, Lu::ZERO)).rules }, ..fixed(Lu::ZERO, Lu::ZERO) }, outline, Lu::px(2))).unwrap();
     let child = tree.add_node(&card, fixed(Lu::px(100), Lu::px(40))).unwrap();
     tree.solve_layout(WINDOW).unwrap();
     let [x0, x1, y0, y1] = rect(&tree, &card);
@@ -94,15 +94,15 @@ fn an_ellipse_holds_its_inscribed_box() {
 #[test]
 fn containment_in_a_warm_tree_matches_a_fresh_solve() {
     let card = |on: bool, radius: Lu| {
-        let base = LayoutParams { size: Xy::new(Size::FitContent, Size::FitContent), children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..fixed(Lu::ZERO, Lu::ZERO) };
-        if on { contained(base, Outline::Rounded([radius; 4]), Lu::px(3)) } else { LayoutParams { padding: Xy::new_symm([Lu::px(3), Lu::px(3)]), ..base } }
+        let base = LayoutParams { rules: BoxRules { size: Xy::new(Size::FitContent, Size::FitContent), ..(fixed(Lu::ZERO, Lu::ZERO)).rules }, layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..(fixed(Lu::ZERO, Lu::ZERO)).layout }, ..fixed(Lu::ZERO, Lu::ZERO) };
+        if on { contained(base, Outline::Rounded([radius; 4]), Lu::px(3)) } else { LayoutParams { rules: BoxRules { padding: Xy::new_symm([Lu::px(3), Lu::px(3)]), ..base.rules }, ..base } }
     };
     let build = |on: bool, radius: Lu| {
         let mut tree = LayoutTree::<()>::new();
-        let root = root_with(&mut tree, LayoutParams { children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..fixed(Lu::px(400), Lu::px(300)) });
+        let root = root_with(&mut tree, LayoutParams { layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..(fixed(Lu::px(400), Lu::px(300))).layout }, ..fixed(Lu::px(400), Lu::px(300)) });
         let c = tree.add_node(&root, card(on, radius)).unwrap();
         let a = tree.add_node(&c, fixed(Lu::px(50), Lu::px(20))).unwrap();
-        let b = tree.add_node(&c, LayoutParams { size: Xy::new(Size::Pixels(Lu::px(30)), Size::Fill), ..fixed(Lu::ZERO, Lu::ZERO) }).unwrap();
+        let b = tree.add_node(&c, LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(30)), Size::Fill), ..(fixed(Lu::ZERO, Lu::ZERO)).rules }, ..fixed(Lu::ZERO, Lu::ZERO) }).unwrap();
         let after = tree.add_node(&root, fixed(Lu::px(10), Lu::px(10))).unwrap();
         (tree, [c, a, b, after])
     };
@@ -126,13 +126,12 @@ fn containment_in_a_warm_tree_matches_a_fresh_solve() {
 fn only_the_items_that_reach_a_corner_are_inset() {
     let outline = Outline::Rounded([Lu::px(24); 4]);
     let column = |per_item: bool| LayoutParams {
-        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::px(8), lines: None },
-        containment: if per_item { Containment::AvoidCornersPerItem } else { Containment::AvoidCorners },
-        outline,
-        padding: Xy::new_symm([Lu::px(2), Lu::px(2)]),
+        rules: BoxRules { padding: Xy::new_symm([Lu::px(2), Lu::px(2)]), ..(fixed(Lu::px(200), Lu::px(120))).rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::px(8), lines: None }, containment: if per_item { Containment::AvoidCornersPerItem } else { Containment::AvoidCorners }, ..(fixed(Lu::px(200), Lu::px(120))).layout },
+        node: NodeParams { outline, ..(fixed(Lu::px(200), Lu::px(120))).node },
         ..fixed(Lu::px(200), Lu::px(120))
     };
-    let row = || LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(20))), ..fill() };
+    let row = || LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(20))), ..(fill()).rules }, ..fill() };
     let build = |per_item: bool| {
         let mut tree = LayoutTree::<()>::new();
         let root = root_with(&mut tree, column(per_item));
@@ -176,16 +175,16 @@ fn a_content_sized_list_widens_its_middle_rows() {
     let run = |containment: Containment| {
         let mut tree = LayoutTree::<String>::new();
         let root = tree.root();
-        tree.update_node_params(&root, LayoutParams { children_layout: ChildrenLayout::Free, ..fixed(Lu::px(400), Lu::px(400)) }).unwrap();
+        tree.update_node_params(&root, LayoutParams { layout: ChildrenParams { arrangement: ChildrenLayout::Free, ..(fixed(Lu::px(400), Lu::px(400))).layout }, ..fixed(Lu::px(400), Lu::px(400)) }).unwrap();
         let card = tree.add_node(&root, LayoutParams {
-            size: Xy::new(Size::Pixels(Lu::px(200)), Size::FitContent),
-            children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::px(8), lines: None },
-            containment, outline: Outline::Rounded([Lu::px(24); 4]), padding: Xy::new_symm([Lu::px(2), Lu::px(2)]),
+            rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(200)), Size::FitContent), padding: Xy::new_symm([Lu::px(2), Lu::px(2)]), ..(fixed(Lu::ZERO, Lu::ZERO)).rules },
+            layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::px(8), lines: None }, containment, ..(fixed(Lu::ZERO, Lu::ZERO)).layout },
+            node: NodeParams { outline: Outline::Rounded([Lu::px(24); 4]), ..(fixed(Lu::ZERO, Lu::ZERO)).node },
             ..fixed(Lu::ZERO, Lu::ZERO)
         }).unwrap();
         let rows: Vec<NodeId> = (0..4).map(|i| {
             let words = format!("Row {i} has enough words in it to wrap across a few lines here");
-            let row = LayoutParams { size: Xy::new(Size::Fill, Size::FitContent), text: TextContent::Wrapping, ..fill() };
+            let row = LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), ..(fill()).rules }, measure: Measure { text: TextContent::Wrapping, ..(fill()).measure }, ..fill() };
             tree.add_node_with_context(&card, row, words).unwrap().into()
         }).collect();
         tree.solve_layout_with_measure(WINDOW, measure_monospace_text).unwrap();
@@ -207,9 +206,9 @@ fn a_content_sized_list_widens_its_middle_rows() {
     let c = tree.layout(&card).unwrap();
     assert!(rects[3][3] <= c.y[1], "{rects:?} in {c:?}");
     // Warm against fresh, toggling the rule.
-    tree.update_node_params(&card, LayoutParams { containment: Containment::AvoidCorners, ..*tree.params(&card).unwrap() }).unwrap();
+    tree.update_node_params(&card, LayoutParams { layout: ChildrenParams { containment: Containment::AvoidCorners, ..(*tree.params(&card).unwrap()).layout }, ..*tree.params(&card).unwrap() }).unwrap();
     tree.solve_layout_with_measure(WINDOW, measure_monospace_text).unwrap();
-    tree.update_node_params(&card, LayoutParams { containment: Containment::AvoidCornersPerItem, ..*tree.params(&card).unwrap() }).unwrap();
+    tree.update_node_params(&card, LayoutParams { layout: ChildrenParams { containment: Containment::AvoidCornersPerItem, ..(*tree.params(&card).unwrap()).layout }, ..*tree.params(&card).unwrap() }).unwrap();
     tree.solve_layout_with_measure(WINDOW, measure_monospace_text).unwrap();
     let again: Vec<[Lu; 4]> = tree.children(&card).unwrap().map(|n| { let r = tree.layout(&NodeId::from(n)).unwrap(); [r.x[0], r.x[1], r.y[0], r.y[1]] }).collect();
     assert_eq!(again, rects);
@@ -221,11 +220,11 @@ fn a_content_sized_list_widens_its_middle_rows() {
 #[test]
 fn a_pill_hugs_its_label_by_its_arcs() {
     let mut tree = LayoutTree::<()>::new();
-    let root = root_with(&mut tree, LayoutParams { children_layout: ChildrenLayout::Free, ..fixed(Lu::px(600), Lu::px(400)) });
+    let root = root_with(&mut tree, LayoutParams { layout: ChildrenParams { arrangement: ChildrenLayout::Free, ..(fixed(Lu::px(600), Lu::px(400))).layout }, ..fixed(Lu::px(600), Lu::px(400)) });
     let pill = tree.add_node(&root, LayoutParams {
-        size: Xy::new(Size::FitContent, Size::Pixels(Lu::px(32))),
-        outline: Outline::Capsule, containment: Containment::AvoidCorners,
-        padding: Xy::new([Lu::ZERO, Lu::ZERO], [Lu::px(6), Lu::px(6)]),
+        rules: BoxRules { size: Xy::new(Size::FitContent, Size::Pixels(Lu::px(32))), padding: Xy::new([Lu::ZERO, Lu::ZERO], [Lu::px(6), Lu::px(6)]), ..(fixed(Lu::ZERO, Lu::ZERO)).rules },
+        layout: ChildrenParams { containment: Containment::AvoidCorners, ..(fixed(Lu::ZERO, Lu::ZERO)).layout },
+        node: NodeParams { outline: Outline::Capsule, ..(fixed(Lu::ZERO, Lu::ZERO)).node },
         ..fixed(Lu::ZERO, Lu::ZERO)
     }).unwrap();
     let label = tree.add_node(&pill, fixed(Lu::px(80), Lu::px(20))).unwrap();
@@ -253,11 +252,9 @@ fn a_rounded_grid_widens_its_edge_cells() {
     let build = |rows: Option<GridTracks>, per_cell: bool| {
         let mut tree = LayoutTree::<()>::new();
         let root = root_with(&mut tree, LayoutParams {
-            children_layout: ChildrenLayout::Grid { columns: MainAxisCellSize::Count(3), spacing_x: Lu::px(6), spacing_y: Lu::px(6), main_axis: Axis::X, backfill: false, lanes: false },
-            grid_rows: rows,
-            containment: if per_cell { Containment::AvoidCornersPerItem } else { Containment::AvoidCorners },
-            outline: Outline::Rounded([Lu::px(40); 4]),
-            padding: Xy::new_symm([Lu::px(2), Lu::px(2)]),
+            rules: BoxRules { padding: Xy::new_symm([Lu::px(2), Lu::px(2)]), ..(fixed(Lu::px(300), Lu::px(240))).rules },
+            layout: ChildrenParams { arrangement: ChildrenLayout::Grid { columns: MainAxisCellSize::Count(3), spacing_x: Lu::px(6), spacing_y: Lu::px(6), main_axis: Axis::X, backfill: false, lanes: false }, grid_rows: rows, containment: if per_cell { Containment::AvoidCornersPerItem } else { Containment::AvoidCorners }, ..(fixed(Lu::px(300), Lu::px(240))).layout },
+            node: NodeParams { outline: Outline::Rounded([Lu::px(40); 4]), ..(fixed(Lu::px(300), Lu::px(240))).node },
             ..fixed(Lu::px(300), Lu::px(240))
         });
         let items: Vec<NodeId> = (0..9).map(|_| tree.add_node(&root, fill()).unwrap().into()).collect();
@@ -291,7 +288,7 @@ fn a_rounded_grid_widens_its_edge_cells() {
     assert!(crows[3][0] < wrows[3][0] - Lu::ONE, "{:?} vs {:?}", crows[3], wrows[3]);
     // Warm against fresh, switching the rule.
     let params = *tree.params(&root).unwrap();
-    tree.update_node_params(&root, LayoutParams { containment: Containment::AvoidCorners, ..params }).unwrap();
+    tree.update_node_params(&root, LayoutParams { layout: ChildrenParams { containment: Containment::AvoidCorners, ..params.layout }, ..params }).unwrap();
     tree.solve_layout(WINDOW).unwrap();
     tree.update_node_params(&root, params).unwrap();
     tree.solve_layout(WINDOW).unwrap();
@@ -322,15 +319,16 @@ fn random_rounded_grids_keep_their_items_inside() {
         });
         let main_axis = if rng.random_bool(0.5) { Axis::X } else { Axis::Y };
         let grid = |containment| LayoutParams {
-            children_layout: ChildrenLayout::Grid { columns: MainAxisCellSize::Count(columns), spacing_x: gap, spacing_y: gap, main_axis, backfill: false, lanes: false },
-            grid_rows: rows, containment, outline: Outline::Rounded([radius; 4]), padding: Xy::new_symm([pad, pad]),
+            rules: BoxRules { padding: Xy::new_symm([pad, pad]), ..(fixed(w, h)).rules },
+            layout: ChildrenParams { arrangement: ChildrenLayout::Grid { columns: MainAxisCellSize::Count(columns), spacing_x: gap, spacing_y: gap, main_axis, backfill: false, lanes: false }, grid_rows: rows, containment, ..(fixed(w, h)).layout },
+            node: NodeParams { outline: Outline::Rounded([radius; 4]), ..(fixed(w, h)).node },
             ..fixed(w, h)
         };
         let spans: Vec<Xy<u16>> = (0..count).map(|_| Xy::new(rng.random_range(1..3), rng.random_range(1..3))).collect();
         let solve = |containment| {
             let mut tree = LayoutTree::<()>::new();
             let root = root_with(&mut tree, grid(containment));
-            let items: Vec<NodeId> = spans.iter().map(|&grid_span| tree.add_node(&root, LayoutParams { grid_span, ..fill() }).unwrap().into()).collect();
+            let items: Vec<NodeId> = spans.iter().map(|&grid_span| tree.add_node(&root, LayoutParams { item: ItemParams { grid_span, ..(fill()).item }, ..fill() }).unwrap().into()).collect();
             tree.solve_layout(WINDOW).unwrap();
             items.iter().map(|n| rect(&tree, n)).collect::<Vec<_>>()
         };
@@ -362,13 +360,14 @@ fn random_rounded_grids_keep_their_items_inside() {
 fn a_pulling_sibling_turns_per_item_relief_off() {
     let outline = Outline::Rounded([Lu::px(24); 4]);
     let column = || LayoutParams {
-        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::px(8), lines: None },
-        containment: Containment::AvoidCornersPerItem, outline, padding: Xy::new_symm([Lu::px(2), Lu::px(2)]),
+        rules: BoxRules { padding: Xy::new_symm([Lu::px(2), Lu::px(2)]), ..(fixed(Lu::px(200), Lu::px(120))).rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::px(8), lines: None }, containment: Containment::AvoidCornersPerItem, ..(fixed(Lu::px(200), Lu::px(120))).layout },
+        node: NodeParams { outline, ..(fixed(Lu::px(200), Lu::px(120))).node },
         ..fixed(Lu::px(200), Lu::px(120))
     };
     let row = |pull: bool| LayoutParams {
-        size: Xy::new(Size::Fill, Size::Pixels(Lu::px(20))),
-        margin: Xy::new([Margin::ZERO; 2], [Margin::ZERO, if pull { Margin::px(Lu::px(-20)).unwrap() } else { Margin::ZERO }]),
+        rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(20))), ..(fill()).rules },
+        item: ItemParams { margin: Xy::new([Margin::ZERO; 2], [Margin::ZERO, if pull { Margin::px(Lu::px(-20)).unwrap() } else { Margin::ZERO }]), ..(fill()).item },
         ..fill()
     };
     let build = |pull: bool| {

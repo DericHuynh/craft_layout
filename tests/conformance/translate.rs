@@ -283,9 +283,9 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
     for (axis, name) in [(Axis::X, "overflow-x"), (Axis::Y, "overflow-y")] {
         match style.keyword(name, "visible") {
             "visible" => {}
-            "hidden" | "clip" => params.scrolls[axis] = true,
+            "hidden" | "clip" => params.rules.scrolls[axis] = true,
             "scroll" => {
-                params.scrolls[axis] = true;
+                params.rules.scrolls[axis] = true;
                 gutter[axis.other()] += scrollbar;
             }
             other => return unsupported(format!("{name}={other}")),
@@ -312,7 +312,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
     let edges = |side: &str| -> Result<Lu> { Ok(percent_px(&format!("padding-{side}"))? + px(&style, &format!("border-{side}"))?) };
     // The vertical scrollbar sits at the inline end: the left, right to left.
     let (gutter_left, gutter_right) = if rtl { (gutter.x, Lu::ZERO) } else { (Lu::ZERO, gutter.x) };
-    params.padding = Xy::new([edges("left")? + gutter_left, edges("right")? + gutter_right], [edges("top")?, edges("bottom")? + gutter.y]);
+    params.rules.padding = Xy::new([edges("left")? + gutter_left, edges("right")? + gutter_right], [edges("top")?, edges("bottom")? + gutter.y]);
     // A block item's `auto` inline margins share the spare space across its
     // container (`craft_css::BlockFlow::auto_margins`).
     let positioned = matches!(style.keyword("position", "relative"), "absolute");
@@ -344,7 +344,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
         }
     };
     let ((top, top_auto), (bottom, bottom_auto)) = (block_margin("margin-top")?, block_margin("margin-bottom")?);
-    params.margin = Xy::new([left, right], [top, bottom]);
+    params.item.margin = Xy::new([left, right], [top, bottom]);
     let content_box = match style.keyword("box-sizing", "border-box") {
         "border-box" => false,
         "content-box" => true,
@@ -352,13 +352,13 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
     };
     // A content-box size adds padding and borders, not the scrollbar
     // gutter, which comes out of the content box (css-overflow-3 §3.1).
-    let extra = |axis: Axis| if content_box { params.padding[axis][0] + params.padding[axis][1] - gutter[axis] } else { Lu::ZERO };
+    let extra = |axis: Axis| if content_box { params.rules.padding[axis][0] + params.rules.padding[axis][1] - gutter[axis] } else { Lu::ZERO };
     let (extra_x, extra_y) = (extra(Axis::X), extra(Axis::Y));
 
     let width = size(style.value("width"), "width", extra_x)?;
     let height = size(style.value("height"), "height", extra_y)?;
-    params.min_size = Xy::new(size(style.value("min-width"), "min-width", extra_x)?, size(style.value("min-height"), "min-height", extra_y)?);
-    params.max_size = Xy::new(size(style.value("max-width"), "max-width", extra_x)?, size(style.value("max-height"), "max-height", extra_y)?);
+    params.rules.min = Xy::new(size(style.value("min-width"), "min-width", extra_x)?, size(style.value("min-height"), "min-height", extra_y)?);
+    params.rules.max = Xy::new(size(style.value("max-width"), "max-width", extra_x)?, size(style.value("max-height"), "max-height", extra_y)?);
 
     // The node's own container behavior.
     let text = xml.first_element_child().is_none().then(|| xml.text()).flatten().map(str::trim);
@@ -374,7 +374,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
     let mut own_justify = Align::Stretch;
     let mut own_self_justify = None;
     match display {
-        "none" => params.disabled = true,
+        "none" => params.node.disabled = true,
         "flex" => {
             let direction = style.keyword("flex-direction", "row");
             let (main, reverse) = match direction {
@@ -384,11 +384,11 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                 "column-reverse" => (Axis::Y, true),
                 other => return unsupported(format!("flex-direction={other}")),
             };
-            params.children_origin_flipped[main] = reverse;
+            params.layout.origin_flipped[main] = reverse;
             if rtl {
                 // A row's start is the right (`row-reverse` then runs left to
                 // right); a column's cross start is the right.
-                params.children_origin_flipped.x = !params.children_origin_flipped.x || main == Axis::Y;
+                params.layout.origin_flipped.x = !params.layout.origin_flipped.x || main == Axis::Y;
             }
             let gap = |name| px(&style, name);
             let (main_gap, cross_gap) = match main {
@@ -406,12 +406,12 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                 (true, "start" | "end", Arrange::End) => Arrange::Start,
                 (_, _, arrange) => arrange,
             };
-            params.safe_arrange = justify_safe;
+            params.layout.safe_arrange = justify_safe;
             own_justify_content = (static_keyword(justify_raw), reverse);
             let (items_raw, items_safe) = strip_safe(style.keyword("align-items", "normal"));
             own_align = align(items_raw)?.unwrap_or(Align::Stretch);
             own_align_safe = items_safe;
-            params.children_layout = match style.keyword("flex-wrap", "nowrap") {
+            params.layout.arrangement = match style.keyword("flex-wrap", "nowrap") {
                 "nowrap" => {
                     // A single-line container ignores `align-content`
                     // (css-flexbox §8.4).
@@ -423,7 +423,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                     // lines stack, and items align, from the cross end.
                     if wrap == "wrap-reverse" {
                         let cross = main.other();
-                        params.children_origin_flipped[cross] = !params.children_origin_flipped[cross];
+                        params.layout.origin_flipped[cross] = !params.layout.origin_flipped[cross];
                         cross_reversed = true;
                         // `start` and `end` name the container's own sides,
                         // which the reversal does not swap.
@@ -493,7 +493,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
             // height (css-align-3 §5.4); distribution falls back as for a
             // single subject. `align-items` does not apply to it.
             let (content_raw, content_safe) = strip_safe(style.keyword("align-content", "normal"));
-            params.safe_arrange = content_safe;
+            params.layout.safe_arrange = content_safe;
             let arrange = match content_raw {
                 "normal" | "start" | "flex-start" | "baseline" | "space-between" | "stretch" => Arrange::Start,
                 "center" | "space-around" | "space-evenly" => Arrange::Center,
@@ -501,8 +501,8 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                 other => return unsupported(format!("align-content={other}")),
             };
             let _ = style.keyword("align-items", "normal");
-            params.children_layout = ChildrenLayout::Sequence { axis: Axis::Y, arrange, spacing: Lu::ZERO, lines: None };
-            params.children_origin_flipped.x = rtl;
+            params.layout.arrangement = ChildrenLayout::Sequence { axis: Axis::Y, arrange, spacing: Lu::ZERO, lines: None };
+            params.layout.origin_flipped.x = rtl;
         }
         "grid" => {
             // Tracks past the templates (CSS `grid-auto-rows` and
@@ -513,8 +513,8 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                     _ => unsupported(name.to_string()),
                 }
             };
-            params.implicit_tracks = Xy::new(Some(implicit("grid-auto-columns")?), Some(implicit("grid-auto-rows")?));
-            params.grid_rows = match style.keyword("grid-template-rows", "none") {
+            params.layout.implicit_tracks = Xy::new(Some(implicit("grid-auto-columns")?), Some(implicit("grid-auto-rows")?));
+            params.layout.grid_rows = match style.keyword("grid-template-rows", "none") {
                 "none" => None,
                 raw => Some(craft_layout::GridTracks::new(&tracks(raw)?).ok_or("more than 8 tracks")?),
             };
@@ -525,13 +525,13 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
             };
             let template = match style.keyword("grid-template-columns", "none") {
                 // No template: every column is implicit (one `auto` to start).
-                "none" => GridTemplate::list(&[params.implicit_tracks.x.unwrap_or(Track::auto())]).unwrap(),
+                "none" => GridTemplate::list(&[params.layout.implicit_tracks.x.unwrap_or(Track::auto())]).unwrap(),
                 raw => GridTemplate::list(&tracks(raw)?).ok_or("more than 8 tracks")?,
             };
             // Content distribution of the tracks (`normal` and `stretch`
             // stretch `auto` tracks).
             for (axis, name) in [(Axis::X, "justify-content"), (Axis::Y, "align-content")] {
-                params.track_align[axis] = match style.keyword(name, "normal") {
+                params.layout.track_align[axis] = match style.keyword(name, "normal") {
                     "normal" | "stretch" => None,
                     "start" | "flex-start" => Some(Arrange::Start),
                     "end" | "flex-end" => Some(Arrange::End),
@@ -542,7 +542,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                     other => return unsupported(format!("{name}={other}")),
                 };
             }
-            params.children_layout = ChildrenLayout::Grid {
+            params.layout.arrangement = ChildrenLayout::Grid {
                 columns: template.columns(),
                 spacing_x: px(&style, "column-gap")?,
                 spacing_y: px(&style, "row-gap")?,
@@ -550,7 +550,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                 backfill,
                 lanes: false,
             };
-            params.children_origin_flipped.x = rtl;
+            params.layout.origin_flipped.x = rtl;
             own_align = align(style.keyword("align-items", "normal"))?.unwrap_or(Align::Stretch);
             own_justify = align(style.keyword("justify-items", "normal"))?.unwrap_or(Align::Stretch);
             own_self_justify = match style.keyword("justify-items", "normal") { "self-start" => Some(true), "self-end" => Some(false), _ => None };
@@ -558,7 +558,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
         other => return unsupported(format!("display={other}")),
     }
     if let Some(text) = text {
-        params.text = TextContent::Wrapping;
+        params.measure.text = TextContent::Wrapping;
         let _ = text;
     }
 
@@ -577,13 +577,13 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                 }
             };
             let (left, right, top, bottom) = (inset("left")?, inset("right")?, inset("top")?, inset("bottom")?);
-            params.offset.x = match (left, right) {
+            params.item.offset.x = match (left, right) {
                 (Some(l), Some(r)) => if parent_rtl { -r } else { l },
                 (Some(l), None) => l,
                 (None, Some(r)) => -r,
                 (None, None) => Lu::ZERO,
             };
-            params.offset.y = match (top, bottom) {
+            params.item.offset.y = match (top, bottom) {
                 (Some(t), _) => t,
                 (None, Some(b)) => -b,
                 (None, None) => Lu::ZERO,
@@ -615,15 +615,15 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                 // viewport) behaves as `auto`, and as a bound as none.
                 if !definite[axis] {
                     if matches!(declared[axis], Some(Size::Frac(_))) { declared[axis] = None; }
-                    if matches!(params.min_size[axis], Some(Size::Frac(_))) { params.min_size[axis] = None; }
-                    if matches!(params.max_size[axis], Some(Size::Frac(_))) { params.max_size[axis] = None; }
+                    if matches!(params.rules.min[axis], Some(Size::Frac(_))) { params.rules.min[axis] = None; }
+                    if matches!(params.rules.max[axis], Some(Size::Frac(_))) { params.rules.max[axis] = None; }
                 }
                 // An absolute root's `auto` width shrinks to fit the
                 // viewport less its margins (CSS 2 §10.3.7).
                 if definite[axis] && absolute && axis == Axis::X && declared[axis].is_none() && aspect.is_none() {
                     declared[axis] = Some(Size::FitContent);
-                    if params.min_size[axis].is_none() { params.min_size[axis] = Some(Size::MinContent); }
-                    if params.max_size[axis].is_none() { params.max_size[axis] = Some(Size::Fill); }
+                    if params.rules.min[axis].is_none() { params.rules.min[axis] = Some(Size::MinContent); }
+                    if params.rules.max[axis].is_none() { params.rules.max[axis] = Some(Size::Fill); }
                 }
                 if declared[axis].is_none() {
                     // An absolute root's `auto` height is its content's.
@@ -634,11 +634,11 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
             // Its direction is the viewport's: an in-flow root right to left
             // starts at the right of a viewport with a width.
             let from_right = rtl && definite.x && !absolute;
-            params.position = Xy::new(if from_right { Pos::End } else { Pos::Start }, Pos::Start);
-            params.anchor = Xy::new(if from_right { Anchor::End } else { Anchor::Start }, Anchor::Start);
+            params.item.position = Xy::new(if from_right { Pos::End } else { Pos::Start }, Pos::Start);
+            params.item.anchor = Xy::new(if from_right { Anchor::End } else { Anchor::Start }, Anchor::Start);
             // It is placed freely in the viewport, by its margins too.
-            params.free_placement = true;
-            params.free_margins = true;
+            params.item.free_placement = true;
+            params.item.free_margins = true;
         }
         _ if absolute => {
             // A `safe` static position needs the box's overflow of its
@@ -646,7 +646,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
             if self_safe {
                 return unsupported("align=safe on an absolute box");
             }
-            params.free_placement = true;
+            params.item.free_placement = true;
             // Without insets on an axis, an absolute child of a flex
             // container sits at its static position: where it would be as
             // the container's only item (css-flexbox §4.1), by
@@ -688,7 +688,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
             // right; CSS's `left` and `right` stay physical.
             let flipped = matches!(context, Parent::Flex { rtl: true, .. } | Parent::Block { rtl: true } | Parent::Grid { rtl: true, .. });
             // An absolute box's margins always apply.
-            params.free_margins = true;
+            params.item.free_margins = true;
             // Insets count from the containing block's padding box, inside
             // its border; craft places from the content box, inside the
             // padding too (the translator folds borders into padding), so
@@ -723,8 +723,8 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                 if let Some(room) = padding_box(axis) {
                     let resolve = |size: Size| match size { Size::Frac(f) => Size::Pixels(room * f), other => other };
                     declared[axis] = declared[axis].map(resolve);
-                    params.min_size[axis] = params.min_size[axis].map(resolve);
-                    params.max_size[axis] = params.max_size[axis].map(resolve);
+                    params.rules.min[axis] = params.rules.min[axis].map(resolve);
+                    params.rules.max[axis] = params.rules.max[axis].map(resolve);
                 }
             }
             for (axis, start, end) in [(Axis::X, "left", "right"), (Axis::Y, "top", "bottom")] {
@@ -746,8 +746,8 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                 let autos = if axis == Axis::X { [left_auto, right_auto] } else { [top_auto, bottom_auto] };
                 if let (Some(Value::Px(a)), Some(Value::Px(b)), Some(Size::Pixels(size)), true) = (start_inset, end_inset, declared[axis], autos[0] || autos[1]) {
                     let fold = |params: &mut LayoutParams, side: usize, by: Lu| -> Result<()> {
-                        let m = params.margin[axis][side];
-                        params.margin[axis][side] = Margin::px(m.as_px().unwrap_or(Lu::ZERO) + by).ok_or_else(|| String::from("absolute insets"))?;
+                        let m = params.item.margin[axis][side];
+                        params.item.margin[axis][side] = Margin::px(m.as_px().unwrap_or(Lu::ZERO) + by).ok_or_else(|| String::from("absolute insets"))?;
                         Ok(())
                     };
                     // The physical side the box keeps to: 0 the start
@@ -757,7 +757,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                         [false, true] => Some(0),
                         _ => {
                             let Some(room) = padding_box(axis) else { return unsupported("absolute auto margins") };
-                            let margins = params.margin[axis][0].as_px().unwrap_or(Lu::ZERO) + params.margin[axis][1].as_px().unwrap_or(Lu::ZERO);
+                            let margins = params.item.margin[axis][0].as_px().unwrap_or(Lu::ZERO) + params.item.margin[axis][1].as_px().unwrap_or(Lu::ZERO);
                             if room - a - b - margins - size < Lu::ZERO {
                                 // The containing block's start: right to left, its right.
                                 Some(if mirrored { 1 } else { 0 })
@@ -770,8 +770,8 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                         None => (Pos::Center, Anchor::Center),
                         Some(physical) => if (physical == 0) != mirrored { (Pos::Start, Anchor::Start) } else { (Pos::End, Anchor::End) },
                     };
-                    params.position[axis] = pos;
-                    params.anchor[axis] = anchor;
+                    params.item.position[axis] = pos;
+                    params.item.anchor[axis] = anchor;
                     continue;
                 }
                 // Over-constrained (both insets and a size): the end inset
@@ -788,16 +788,16 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                 // margin on its side, so the `Fill` maximum leaves it out.
                 let shrinks = axis == Axis::X && declared[axis].is_none() && aspect.is_none() && !(matches!(start_inset, Some(Value::Px(_))) && matches!(end_inset, Some(Value::Px(_))));
                 let fold = |params: &mut LayoutParams, side: usize, by: Lu| -> Result<()> {
-                    let m = params.margin[axis][side];
-                    params.margin[axis][side] = Margin::px(m.as_px().unwrap_or(Lu::ZERO) + by).ok_or_else(|| String::from("absolute insets"))?;
+                    let m = params.item.margin[axis][side];
+                    params.item.margin[axis][side] = Margin::px(m.as_px().unwrap_or(Lu::ZERO) + by).ok_or_else(|| String::from("absolute insets"))?;
                     Ok(())
                 };
                 let (pos, anchor) = match (start_inset, end_inset) {
-                    (Some(Value::Px(v)), b) if shrinks && auto(b) && params.margin[axis][0].as_px().is_some() => {
+                    (Some(Value::Px(v)), b) if shrinks && auto(b) && params.item.margin[axis][0].as_px().is_some() => {
                         fold(&mut params, 0, v - pad_start)?;
                         if mirrored { (Pos::End, Anchor::End) } else { (Pos::Start, Anchor::Start) }
                     }
-                    (a, Some(Value::Px(v))) if shrinks && auto(a) && params.margin[axis][1].as_px().is_some() => {
+                    (a, Some(Value::Px(v))) if shrinks && auto(a) && params.item.margin[axis][1].as_px().is_some() => {
                         fold(&mut params, 1, v - pad_end)?;
                         if mirrored { (Pos::Start, Anchor::Start) } else { (Pos::End, Anchor::End) }
                     }
@@ -815,7 +815,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                     // In block flow: below the in-flow boxes before it
                     // (`static_position`), down the column.
                     (a, b) if auto(a) && auto(b) && axis == Axis::Y && matches!(context, Parent::Block { .. }) => {
-                        params.static_position = true;
+                        params.item.static_position = true;
                         (Pos::Start, Anchor::Start)
                     }
                     (a, b) if auto(a) && auto(b) => match static_place.map(|p| p[axis]) {
@@ -834,19 +834,19 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                     // Both insets and no size: the box spans between them,
                     // its margins inside (each inset added to its margin).
                     (Some(Value::Px(a)), Some(Value::Px(b))) => {
-                        let [m_start, m_end] = params.margin[axis];
+                        let [m_start, m_end] = params.item.margin[axis];
                         let grow = |m: Margin, by: Lu| Margin::px(m.as_px().unwrap_or(Lu::ZERO) + by).ok_or_else(|| String::from("absolute insets"));
-                        params.margin[axis] = [grow(m_start, a - pad_start)?, grow(m_end, b - pad_end)?];
+                        params.item.margin[axis] = [grow(m_start, a - pad_start)?, grow(m_end, b - pad_end)?];
                         declared[axis] = Some(Size::Fill);
                         (Pos::Start, Anchor::Start)
                     }
                     _ => return unsupported("absolute insets"),
                 };
-                params.position[axis] = pos;
-                params.anchor[axis] = anchor;
+                params.item.position[axis] = pos;
+                params.item.anchor[axis] = anchor;
                 if shrinks {
-                    if params.min_size[axis].is_none() { params.min_size[axis] = Some(Size::MinContent); }
-                    if params.max_size[axis].is_none() { params.max_size[axis] = Some(Size::Fill); }
+                    if params.rules.min[axis].is_none() { params.rules.min[axis] = Some(Size::MinContent); }
+                    if params.rules.max[axis].is_none() { params.rules.max[axis] = Some(Size::Fill); }
                 }
                 if declared[axis].is_none() {
                     declared[axis] = Some(Size::FitContent);
@@ -855,7 +855,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
         }
         Parent::Flex { main, align_items, align_safe, wraps, definite_cross, definite_main, .. } => {
             let cross = main.other();
-            params.safe[cross] = if self_raw == "auto" { align_safe } else { self_safe };
+            params.item.safe[cross] = if self_raw == "auto" { align_safe } else { self_safe };
             // `self-start` and `self-end` follow the item's own direction:
             // on a horizontal cross axis, an item running the other way swaps.
             let parent_rtl = matches!(context, Parent::Flex { rtl: true, .. });
@@ -871,7 +871,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
             // scrolls.
             let own = declared[main].unwrap_or(Size::FitContent);
             declared[main] = Some(own);
-            params.fill_weight = grow;
+            params.item.fill_weight = grow;
             // A basis that is a length stays apart from the size; any other
             // is the Regular size itself (then the size's own is not read).
             let as_size = |basis: Size, declared: &mut Xy<Option<Size>>| { declared[main] = Some(basis); Some(None) };
@@ -896,20 +896,20 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                 Some(other) => return unsupported(format!("flex-basis={other:?}")),
             };
             match basis {
-                Some(basis) => params.size_rule[main].base = SizeBase::Flex { shrink, basis },
+                Some(basis) => params.rules.rule[main].base = SizeBase::Flex { shrink, basis },
                 None => {
                     declared[main] = Some(Size::Fill);
-                    params.fill_weight = Lu::ONE;
+                    params.item.fill_weight = Lu::ONE;
                 }
             }
-            if params.min_size[main].is_none() && !params.scrolls[main] {
-                params.min_size[main] = Some(Size::Automatic);
+            if params.rules.min[main].is_none() && !params.rules.scrolls[main] {
+                params.rules.min[main] = Some(Size::Automatic);
             }
             // `auto` margins across the line align the item and keep it
             // from stretching (css-flexbox §8.1): both centre it, one
             // pushes it to the other side.
             let cross_auto = if cross == Axis::X { (left_auto, right_auto) } else { (top_auto, bottom_auto) };
-            params.auto_margins[main] = if main == Axis::X { [left_auto, right_auto] } else { [top_auto, bottom_auto] };
+            params.item.auto_margins[main] = if main == Axis::X { [left_auto, right_auto] } else { [top_auto, bottom_auto] };
             let alignment = match cross_auto {
                 (true, true) => Align::Center,
                 (true, false) => Align::End,
@@ -925,18 +925,18 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                 // is that size and the stretched item is definite (§9.8):
                 // a plain `Fill`, which its percentages resolve against.
                 let stretch = alignment == Align::Stretch;
-                if stretch && params.max_size[cross].is_none() && (wraps || !definite_cross) {
+                if stretch && params.rules.max[cross].is_none() && (wraps || !definite_cross) {
                     declared[cross] = Some(Size::FitContent);
-                    params.max_size[cross] = Some(Size::Fill);
-                    params.size_rule[cross].base = SizeBase::Maximum;
+                    params.rules.max[cross] = Some(Size::Fill);
+                    params.rules.rule[cross].base = SizeBase::Maximum;
                 } else {
                     declared[cross] = Some(if stretch { Size::Fill } else { Size::FitContent });
                     // Unstretched, its width fits its content to the line
                     // (css-flexbox §9.4: fit-content against the available
                     // space), the line being the container in a single line.
-                    if !stretch && cross == Axis::X && !wraps && params.max_size[cross].is_none() && aspect.is_none() {
-                        params.max_size[cross] = Some(Size::Fill);
-                        if params.min_size[cross].is_none() { params.min_size[cross] = Some(Size::MinContent); }
+                    if !stretch && cross == Axis::X && !wraps && params.rules.max[cross].is_none() && aspect.is_none() {
+                        params.rules.max[cross] = Some(Size::Fill);
+                        if params.rules.min[cross].is_none() { params.rules.min[cross] = Some(Size::MinContent); }
                     }
                 }
             }
@@ -945,8 +945,8 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                 Align::Center => (Pos::Center, Anchor::Center),
                 Align::End => (Pos::End, Anchor::End),
             };
-            params.position[cross] = pos;
-            params.anchor[cross] = anchor;
+            params.item.position[cross] = pos;
+            params.item.anchor[cross] = anchor;
         }
         Parent::Grid { justify_items, align_items, content, explicit, rtl: parent_rtl, self_justify } => {
             let placed = |start: &str, end: &str, explicit: u16| -> Result<(u16, u16)> {
@@ -962,8 +962,8 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
             };
             let (column, span_x) = placed("grid-column-start", "grid-column-end", explicit.x)?;
             let (row, span_y) = placed("grid-row-start", "grid-row-end", explicit.y)?;
-            params.grid_start = Xy::new(column, row);
-            params.grid_span = Xy::new(span_x, span_y);
+            params.item.grid_start = Xy::new(column, row);
+            params.item.grid_span = Xy::new(span_x, span_y);
             let auto_align = |start: bool, end: bool| match (start, end) {
                 (true, true) => Some(Align::Center),
                 (true, false) => Some(Align::End),
@@ -978,7 +978,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                 None => align(justify_raw)?.unwrap_or(justify_items),
             };
             // `safe` places an item larger than its area at the area's start.
-            params.safe = Xy::new(justify_safe, self_safe);
+            params.item.safe = Xy::new(justify_safe, self_safe);
             let justify = auto_align(left_auto, right_auto).unwrap_or(justify);
             let alignment = auto_align(top_auto, bottom_auto).unwrap_or(align_self.unwrap_or(align_items));
             for (axis, how) in [(Axis::X, justify), (Axis::Y, alignment)] {
@@ -988,14 +988,14 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                     // The item counts its content toward its tracks (and,
                     // where they read it, with CSS's automatic minimum, at
                     // least its min-content) and still stretches across its cell.
-                    if content[axis] && params.min_size[axis].is_none() { params.min_size[axis] = Some(Size::Automatic); }
+                    if content[axis] && params.rules.min[axis].is_none() { params.rules.min[axis] = Some(Size::Automatic); }
                     if stretch {
                         declared[axis] = Some(Size::FitContent);
-                        params.max_size[axis] = Some(Size::Fill);
-                        params.size_rule[axis].base = SizeBase::Maximum;
-                    } else if axis == Axis::X && params.max_size[axis].is_none() {
+                        params.rules.max[axis] = Some(Size::Fill);
+                        params.rules.rule[axis].base = SizeBase::Maximum;
+                    } else if axis == Axis::X && params.rules.max[axis].is_none() {
                         // Unstretched, its width fits its content to its area.
-                        params.max_size[axis] = Some(Size::Fill);
+                        params.rules.max[axis] = Some(Size::Fill);
                     }
                 }
                 if declared[axis].is_none() {
@@ -1006,8 +1006,8 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                     Align::Center => (Pos::Center, Anchor::Center),
                     Align::End => (Pos::End, Anchor::End),
                 };
-                params.position[axis] = pos;
-                params.anchor[axis] = anchor;
+                params.item.position[axis] = pos;
+                params.item.anchor[axis] = anchor;
             }
         }
         Parent::Block { .. } => {
@@ -1037,8 +1037,8 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
         // scrolls; a flex item has flexbox's own minimum, and Chrome gives
         // an absolute box none.
         let flex_item = matches!(context, Parent::Flex { .. });
-        if !flex_item && !absolute && !params.scrolls[derived] && params.min_size[derived].is_none() && style.value(if derived == Axis::X { "min-width" } else { "min-height" }).is_none() {
-            params.min_size[derived] = Some(Size::MinContent);
+        if !flex_item && !absolute && !params.rules.scrolls[derived] && params.rules.min[derived].is_none() && style.value(if derived == Axis::X { "min-width" } else { "min-height" }).is_none() {
+            params.rules.min[derived] = Some(Size::MinContent);
         }
         // When the other axis's size is not the author's (`auto`: content
         // or stretched), the derived axis's definite bounds transfer to it
@@ -1048,17 +1048,17 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
         if !authored {
             // The ratio is width over height.
             let across = |v: Lu| if derived == Axis::Y { v.mul(ratio) } else { v.div(ratio) };
-            if let Some(Size::Pixels(v)) = params.max_size[derived] {
+            if let Some(Size::Pixels(v)) = params.rules.max[derived] {
                 let t = across(v);
-                params.max_size[other] = match params.max_size[other] {
+                params.rules.max[other] = match params.rules.max[other] {
                     Some(Size::Pixels(m)) if m < t => Some(Size::Pixels(m)),
                     None | Some(Size::Pixels(_)) => Some(Size::Pixels(t)),
                     keep => keep,
                 };
             }
-            if let Some(Size::Pixels(v)) = params.min_size[derived] {
+            if let Some(Size::Pixels(v)) = params.rules.min[derived] {
                 let t = across(v);
-                params.min_size[other] = match params.min_size[other] {
+                params.rules.min[other] = match params.rules.min[other] {
                     Some(Size::Pixels(m)) if m > t => Some(Size::Pixels(m)),
                     None | Some(Size::Pixels(_)) | Some(Size::Automatic) => Some(Size::Pixels(t)),
                     keep => keep,
@@ -1066,20 +1066,20 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
             }
         }
     }
-    params.size = Xy::new(declared.x.unwrap_or(Size::FitContent), declared.y.unwrap_or(Size::FitContent));
+    params.rules.size = Xy::new(declared.x.unwrap_or(Size::FitContent), declared.y.unwrap_or(Size::FitContent));
     // A box is never smaller than its padding and borders: the content box
     // clamps at zero (css-sizing-3 §3.3, `box-sizing`), whatever the size,
     // maximum or minimum asks. A scrollbar gutter gives way instead.
     for axis in [Axis::X, Axis::Y] {
-        let edges = params.padding[axis][0] + params.padding[axis][1] - gutter[axis];
+        let edges = params.rules.padding[axis][0] + params.rules.padding[axis][1] - gutter[axis];
         if edges <= Lu::ZERO { continue; }
         let floor = |size: Size| match size { Size::Pixels(v) if v < edges => Size::Pixels(edges), other => other };
-        params.size[axis] = floor(params.size[axis]);
-        params.max_size[axis] = params.max_size[axis].map(floor);
+        params.rules.size[axis] = floor(params.rules.size[axis]);
+        params.rules.max[axis] = params.rules.max[axis].map(floor);
         // A content-sized box already holds its edges.
-        let sized_by_content = matches!(params.size[axis], Size::FitContent | Size::MinContent)
-            && !matches!(params.size_rule[axis].base, SizeBase::Flex { .. });
-        params.min_size[axis] = match params.min_size[axis] {
+        let sized_by_content = matches!(params.rules.size[axis], Size::FitContent | Size::MinContent)
+            && !matches!(params.rules.rule[axis].base, SizeBase::Flex { .. });
+        params.rules.min[axis] = match params.rules.min[axis] {
             None if sized_by_content => None,
             None => Some(Size::Pixels(edges)),
             Some(min) => Some(floor(min)),
@@ -1107,10 +1107,10 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
             align_items: own_align,
             align_safe: own_align_safe,
             rtl,
-            wraps: matches!(params_of_node.children_layout, ChildrenLayout::Sequence { lines: Some(_), .. }),
+            wraps: matches!(params_of_node.layout.arrangement, ChildrenLayout::Sequence { lines: Some(_), .. }),
             cross_reversed,
-            definite_cross: matches!(params_of_node.size[main.other()], Size::Pixels(_) | Size::Fill),
-            definite_main: matches!(params_of_node.size[main], Size::Pixels(_) | Size::Fill),
+            definite_cross: matches!(params_of_node.rules.size[main.other()], Size::Pixels(_) | Size::Fill),
+            definite_main: matches!(params_of_node.rules.size[main], Size::Pixels(_) | Size::Fill),
             justify: own_justify_content,
         },
         (None, "block") => Parent::Block { rtl },
@@ -1120,12 +1120,12 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
             let reads = |track: &Track| !matches!((track.min, track.max),
                 (TrackMin::Px(_), TrackMax::Fr(_)) | (TrackMin::Px(_), TrackMax::Px(_)));
             let template_reads = |tracks: Option<GridTracks>| tracks.is_some_and(|t| t.tracks().iter().any(reads));
-            let columns = match params_of_node.children_layout {
+            let columns = match params_of_node.layout.arrangement {
                 ChildrenLayout::Grid { columns: MainAxisCellSize::Tracks(t), .. } => Some(t),
                 _ => None,
             };
-            let rows = template_reads(params_of_node.grid_rows) || params_of_node.implicit_tracks.y.is_some_and(|t| reads(&t));
-            let explicit = Xy::new(columns.map_or(0, |t| t.len() as u16), params_of_node.grid_rows.map_or(0, |t| t.len() as u16));
+            let rows = template_reads(params_of_node.layout.grid_rows) || params_of_node.layout.implicit_tracks.y.is_some_and(|t| reads(&t));
+            let explicit = Xy::new(columns.map_or(0, |t| t.len() as u16), params_of_node.layout.grid_rows.map_or(0, |t| t.len() as u16));
             Parent::Grid { justify_items: own_justify, align_items: own_align, rtl, content: Xy::new(template_reads(columns), rows), explicit, self_justify: own_self_justify }
         }
         _ => Parent::Block { rtl },

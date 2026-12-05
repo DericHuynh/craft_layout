@@ -1,3 +1,4 @@
+use craft_layout::{BoxRules, ChildrenParams, ItemParams, Measure, NodeParams};
 use craft_layout::{
     Arrange, Axis, ChildId, ChildrenLayout, LayoutParams, LayoutTree, MainAxisCellSize, Margin,
     NodeId, Pos, Size, TextContent, Xy,
@@ -12,23 +13,26 @@ pub(super) fn cases() -> Vec<Case> {
 
 fn wrapping_text(width: Size) -> LayoutParams {
     LayoutParams {
-        size: Xy::new(width, Size::FitContent),
-        position: Xy::new_symm(Pos::Start),
-        text: TextContent::Wrapping,
+        rules: BoxRules { size: Xy::new(width, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        measure: Measure { text: TextContent::Wrapping, ..LayoutParams::DEFAULT.measure },
+        item: ItemParams { position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     }
 }
 
 fn stack(axis: Axis, spacing: Lu, size: Xy<Size>) -> LayoutParams {
     LayoutParams {
-        size,
-        position: Xy::new_symm(Pos::Start),
-        children_layout: ChildrenLayout::Sequence {
-            axis,
-            arrange: Arrange::Start,
-            spacing,
-            lines: None,
+        rules: BoxRules { size, ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams {
+            arrangement: ChildrenLayout::Sequence {
+                axis,
+                arrange: Arrange::Start,
+                spacing,
+                lines: None,
+            },
+            ..LayoutParams::DEFAULT.layout
         },
+        item: ItemParams { position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     }
 }
@@ -94,7 +98,7 @@ fn article() -> Case {
     tree.update_node_params(
         &root,
         LayoutParams {
-            children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
+            layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..LayoutParams::DEFAULT.layout },
             ..LayoutParams::DEFAULT
         },
     )
@@ -106,7 +110,7 @@ fn article() -> Case {
         &mut tree,
         &root,
         LayoutParams {
-            padding: Xy::new([Lu::px(20); 2], [Lu::px(14); 2]),
+            rules: BoxRules { padding: Xy::new([Lu::px(20); 2], [Lu::px(14); 2]), ..(wrapping_text(Size::Fill)).rules },
             ..wrapping_text(Size::Fill)
         },
         "City transport journal  /  Local reporting".into(),
@@ -115,11 +119,9 @@ fn article() -> Case {
         .add_node(
             &root,
             LayoutParams {
-                size: Xy::new(Size::Fill, Size::FitContent),
-                max_size: Xy::new(Some(Size::Pixels(Lu::px(760))), None),
-                margin: Xy::new([Margin::ZERO; 2], [margin(Lu::px(18)), margin(Lu::px(32))]),
-                padding: Xy::new([Lu::px(24); 2], [Lu::px(16); 2]),
-                children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
+                rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), max: Xy::new(Some(Size::Pixels(Lu::px(760))), None), padding: Xy::new([Lu::px(24); 2], [Lu::px(16); 2]), ..LayoutParams::DEFAULT.rules },
+                layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..LayoutParams::DEFAULT.layout },
+                item: ItemParams { margin: Xy::new([Margin::ZERO; 2], [margin(Lu::px(18)), margin(Lu::px(32))]), ..LayoutParams::DEFAULT.item },
                 ..LayoutParams::DEFAULT
             },
         )
@@ -130,7 +132,7 @@ fn article() -> Case {
         &mut tree,
         &article,
         LayoutParams {
-            padding: Xy::new([Lu::ZERO; 2], [Lu::px(8); 2]),
+            rules: BoxRules { padding: Xy::new([Lu::ZERO; 2], [Lu::px(8); 2]), ..(wrapping_text(Size::Fill)).rules },
             ..wrapping_text(Size::Fill)
         },
         "How a new crossing changed the journey across town".into(),
@@ -145,8 +147,8 @@ fn article() -> Case {
     tree.add_node(
         &article,
         LayoutParams {
-            size: Xy::new(Size::Fill, Size::Pixels(Lu::px(220))),
-            margin: Xy::new([Margin::ZERO; 2], [margin(Lu::px(16)); 2]),
+            rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(220))), ..LayoutParams::DEFAULT.rules },
+            item: ItemParams { margin: Xy::new([Margin::ZERO; 2], [margin(Lu::px(16)); 2]), ..LayoutParams::DEFAULT.item },
             ..LayoutParams::DEFAULT
         },
     )
@@ -158,9 +160,9 @@ fn article() -> Case {
             .add_node(
                 &article,
                 LayoutParams {
-                    size: Xy::new(Size::Fill, Size::FitContent),
-                    margin: Xy::new([Margin::ZERO; 2], [margin(Lu::px(15)), margin(Lu::px(10))]),
-                    children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
+                    rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+                    layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..LayoutParams::DEFAULT.layout },
+                    item: ItemParams { margin: Xy::new([Margin::ZERO; 2], [margin(Lu::px(15)), margin(Lu::px(10))]), ..LayoutParams::DEFAULT.item },
                     ..LayoutParams::DEFAULT
                 },
             )
@@ -170,7 +172,7 @@ fn article() -> Case {
             &mut tree,
             &section,
             LayoutParams {
-                padding: Xy::new([Lu::ZERO; 2], [Lu::px(5); 2]),
+                rules: BoxRules { padding: Xy::new([Lu::ZERO; 2], [Lu::px(5); 2]), ..(wrapping_text(Size::Fill)).rules },
                 ..wrapping_text(Size::Fill)
             },
             (*heading).into(),
@@ -186,7 +188,7 @@ fn article() -> Case {
                 &mut tree,
                 &section,
                 LayoutParams {
-                    margin: Xy::new([Margin::ZERO; 2], [margin(Lu::px(8)), margin(Lu::px(10))]),
+                    item: ItemParams { margin: Xy::new([Margin::ZERO; 2], [margin(Lu::px(8)), margin(Lu::px(10))]), ..(wrapping_text(Size::Fill)).item },
                     ..wrapping_text(Size::Fill)
                 },
                 text.into(),
@@ -200,7 +202,7 @@ fn article() -> Case {
         &mut tree,
         &article,
         LayoutParams {
-            margin: Xy::new([Margin::ZERO; 2], [margin(Lu::px(18)), Margin::ZERO]),
+            item: ItemParams { margin: Xy::new([Margin::ZERO; 2], [margin(Lu::px(18)), Margin::ZERO]), ..(wrapping_text(Size::Fill)).item },
             ..wrapping_text(Size::Fill)
         },
         "The next passenger count will appear in the June edition.".into(),
@@ -307,7 +309,7 @@ fn catalog() -> Case {
     tree.update_node_params(
         &root,
         LayoutParams {
-            padding: Xy::new([Lu::px(24); 2], [Lu::px(16); 2]),
+            rules: BoxRules { padding: Xy::new([Lu::px(24); 2], [Lu::px(16); 2]), ..(stack(Axis::Y, Lu::px(16), Xy::new_symm(Size::Fill))).rules },
             ..stack(Axis::Y, Lu::px(16), Xy::new_symm(Size::Fill))
         },
     )
@@ -316,7 +318,7 @@ fn catalog() -> Case {
         &mut tree,
         &root,
         LayoutParams {
-            padding: Xy::new([Lu::ZERO; 2], [Lu::px(10); 2]),
+            rules: BoxRules { padding: Xy::new([Lu::ZERO; 2], [Lu::px(10); 2]), ..(wrapping_text(Size::Fill)).rules },
             ..wrapping_text(Size::Fill)
         },
         "Birch & Clay  /  Home and desk collection".into(),
@@ -325,22 +327,24 @@ fn catalog() -> Case {
         .add_node(
             &root,
             LayoutParams {
-                size: Xy::new(Size::Fill, Size::FitContent),
-                children_layout: ChildrenLayout::Sequence {
-                    axis: Axis::X,
-                    arrange: Arrange::Start,
-                    spacing: Lu::px(8),
-                    lines: Some(craft_layout::Lines::new(Lu::px(8))),
+                rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+                layout: ChildrenParams {
+                    arrangement: ChildrenLayout::Sequence {
+                        axis: Axis::X,
+                        arrange: Arrange::Start,
+                        spacing: Lu::px(8),
+                        lines: Some(craft_layout::Lines::new(Lu::px(8))),
+                    },
+                    ..LayoutParams::DEFAULT.layout
                 },
                 ..LayoutParams::DEFAULT
             },
         )
         .unwrap();
     let badge = LayoutParams {
-        size: Xy::new(Size::FitContent, Size::Pixels(Lu::px(30))),
-        padding: Xy::new([Lu::px(9); 2], [Lu::ZERO; 2]),
-        text: TextContent::Fixed,
-        position: Xy::new_symm(Pos::Start),
+        rules: BoxRules { size: Xy::new(Size::FitContent, Size::Pixels(Lu::px(30))), padding: Xy::new([Lu::px(9); 2], [Lu::ZERO; 2]), ..LayoutParams::DEFAULT.rules },
+        measure: Measure { text: TextContent::Fixed, ..LayoutParams::DEFAULT.measure },
+        item: ItemParams { position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     };
     for title in FILTERS {
@@ -356,21 +360,24 @@ fn catalog() -> Case {
         .add_node(
             &root,
             LayoutParams {
-                size: Xy::new(Size::Fill, Size::FitContent),
-                children_layout: ChildrenLayout::Grid {
-                    main_axis: Axis::X,
-                    columns: MainAxisCellSize::Width(Lu::px(214)),
-                    spacing_x: Lu::px(14),
-                    spacing_y: Lu::px(14),
-                    backfill: false, lanes: false
+                rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+                layout: ChildrenParams {
+                    arrangement: ChildrenLayout::Grid {
+                        main_axis: Axis::X,
+                        columns: MainAxisCellSize::Width(Lu::px(214)),
+                        spacing_x: Lu::px(14),
+                        spacing_y: Lu::px(14),
+                        backfill: false, lanes: false
+                    },
+                    ..LayoutParams::DEFAULT.layout
                 },
-                position: Xy::new_symm(Pos::Start),
+                item: ItemParams { position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item },
                 ..LayoutParams::DEFAULT
             },
         )
         .unwrap();
     let card_style = LayoutParams {
-        padding: Xy::new([Lu::px(12); 2], [Lu::px(12); 2]),
+        rules: BoxRules { padding: Xy::new([Lu::px(12); 2], [Lu::px(12); 2]), ..(stack(Axis::Y, Lu::px(8), Xy::new(Size::Fill, Size::FitContent))).rules },
         ..stack(Axis::Y, Lu::px(8), Xy::new(Size::Fill, Size::FitContent))
     };
     let mut unavailable = Vec::with_capacity(PRODUCT_COUNT / 3);
@@ -380,7 +387,7 @@ fn catalog() -> Case {
         tree.add_node(
             &card,
             LayoutParams {
-                size: Xy::new(Size::Fill, Size::Pixels(Lu::px(126) + Lu::px((index % 3) as i32) * Lu::px(12))),
+                rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(126) + Lu::px((index % 3) as i32) * Lu::px(12))), ..LayoutParams::DEFAULT.rules },
                 ..LayoutParams::DEFAULT
             },
         )
@@ -396,21 +403,24 @@ fn catalog() -> Case {
             .add_node(
                 &card,
                 LayoutParams {
-                    size: Xy::new(Size::Fill, Size::Pixels(Lu::px(22))),
-                    position: Xy::new_symm(Pos::Start),
-                    children_layout: ChildrenLayout::Sequence {
-                        axis: Axis::X,
-                        arrange: Arrange::SpaceBetween,
-                        spacing: Lu::px(8),
-                        lines: None,
+                    rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(22))), ..LayoutParams::DEFAULT.rules },
+                    layout: ChildrenParams {
+                        arrangement: ChildrenLayout::Sequence {
+                            axis: Axis::X,
+                            arrange: Arrange::SpaceBetween,
+                            spacing: Lu::px(8),
+                            lines: None,
+                        },
+                        ..LayoutParams::DEFAULT.layout
                     },
+                    item: ItemParams { position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item },
                     ..LayoutParams::DEFAULT
                 },
             )
             .unwrap();
         let price_style = LayoutParams {
-            size: Xy::new(Size::FitContent, Size::Pixels(Lu::px(22))),
-            text: TextContent::Fixed,
+            rules: BoxRules { size: Xy::new(Size::FitContent, Size::Pixels(Lu::px(22))), ..LayoutParams::DEFAULT.rules },
+            measure: Measure { text: TextContent::Fixed, ..LayoutParams::DEFAULT.measure },
             ..LayoutParams::DEFAULT
         };
         add_text(
@@ -444,7 +454,7 @@ fn catalog() -> Case {
                     tree.update_node_params(
                         card,
                         LayoutParams {
-                            disabled: in_stock_only,
+                            node: NodeParams { disabled: in_stock_only, ..card_style.node },
                             ..card_style
                         },
                     )

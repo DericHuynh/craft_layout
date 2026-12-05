@@ -104,7 +104,7 @@ impl Program {
         if frame.records[parent].prepared_placement & NodeLayoutData::PREPARED_WRAP_START == 0 {
             return None;
         }
-        let wrap = crate::arrangement::wrap(&frame.params[parent].children_layout)?;
+        let wrap = crate::arrangement::wrap(&frame.params[parent].layout.arrangement)?;
         if !frame.params.extensions(parent).placement_within(crate::specializations::GREEDY_WRAP) {
             return None;
         }
@@ -124,19 +124,19 @@ impl Program {
             let node = frame.nodes[row]?;
             let params = &frame.params[row];
             if node.first().is_some()
-                || !crate::arrangement::lineless(&params.children_layout)
+                || !crate::arrangement::lineless(&params.layout.arrangement)
                 || self.leaves.len() - start == population
             {
                 return None;
             }
-            let Size::Pixels(main) = params.size[axis] else {
+            let Size::Pixels(main) = params.rules.size[axis] else {
                 return None;
             };
             let main = main;
             if !constant(frame, row, axis, Kind::Final, main) {
                 return None;
             }
-            let rise = match params.size[cross] {
+            let rise = match params.rules.size[cross] {
                 Size::Pixels(rise)
                     if constant(frame, row, cross, Kind::Regular, rise)
                         && constant(frame, row, cross, Kind::Final, rise) =>

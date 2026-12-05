@@ -9,20 +9,20 @@ use craft_layout::*;
 const WINDOW: Xy<Lu> = Xy::new(Lu::px(640), Lu::px(480));
 
 fn fixed(w: Lu, h: Lu) -> LayoutParams {
-    LayoutParams { size: Xy::new(Size::Pixels(w), Size::Pixels(h)), position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT }
+    LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(w), Size::Pixels(h)), ..LayoutParams::DEFAULT.rules }, item: ItemParams { position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item }, ..LayoutParams::DEFAULT }
 }
 
 fn sequence(axis: Axis, size: Xy<Size>) -> LayoutParams {
     LayoutParams {
-        size,
-        position: Xy::new_symm(Pos::Start),
-        children_layout: ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
+        rules: BoxRules { size, ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..LayoutParams::DEFAULT.layout },
+        item: ItemParams { position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     }
 }
 
 fn rotated(params: LayoutParams, degrees: Lu) -> LayoutParams {
-    LayoutParams { transform: Some(LayoutTransform { linear: Linear::rotation(degrees), fit: Fit::MaxArea }), ..params }
+    LayoutParams { node: NodeParams { transform: Some(LayoutTransform { linear: Linear::rotation(degrees), fit: Fit::MaxArea }), ..params.node }, ..params }
 }
 
 fn rect(tree: &LayoutTree<()>, node: &NodeId) -> [Lu; 4] {
@@ -58,8 +58,8 @@ fn a_rotated_box_takes_its_footprint_in_a_row() {
 #[test]
 fn a_rotated_fill_takes_the_maximal_area_box() {
     let mut tree = LayoutTree::<()>::new();
-    let root = root_with(&mut tree, LayoutParams { padding: Xy::new([Lu::px(10), Lu::px(10)], [Lu::ZERO, Lu::ZERO]), ..fixed(Lu::px(220), Lu::px(100)) });
-    let t = tree.add_node(&root, rotated(LayoutParams { size: Xy::new(Size::Fill, Size::Fill), ..fixed(Lu::ZERO, Lu::ZERO) }, Lu::px(45))).unwrap();
+    let root = root_with(&mut tree, LayoutParams { rules: BoxRules { padding: Xy::new([Lu::px(10), Lu::px(10)], [Lu::ZERO, Lu::ZERO]), ..(fixed(Lu::px(220), Lu::px(100))).rules }, ..fixed(Lu::px(220), Lu::px(100)) });
+    let t = tree.add_node(&root, rotated(LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Fill), ..(fixed(Lu::ZERO, Lu::ZERO)).rules }, ..fixed(Lu::ZERO, Lu::ZERO) }, Lu::px(45))).unwrap();
     tree.solve_layout(WINDOW).unwrap();
     let [w, h] = max_area(Linear::rotation(Lu::px(45)), [Lu::px(200), Lu::px(100)]);
     let [x0, x1, y0, y1] = rect(&tree, &t);
@@ -75,9 +75,9 @@ fn content_sized_parents_measure_the_footprint() {
     let root = root_with(&mut tree, sequence(Axis::Y, Xy::new(Size::Pixels(Lu::px(600)), Size::Pixels(Lu::px(400)))));
     let row = tree.add_node(&root, sequence(Axis::X, Xy::new(Size::FitContent, Size::FitContent))).unwrap();
     tree.add_node(&row, fixed(Lu::px(40), Lu::px(20))).unwrap();
-    tree.add_node(&row, LayoutParams { outline: Outline::Ellipse, ..rotated(fixed(Lu::px(80), Lu::px(80)), Lu::px(33)) }).unwrap();
+    tree.add_node(&row, LayoutParams { node: NodeParams { outline: Outline::Ellipse, ..(rotated(fixed(Lu::px(80), Lu::px(80)), Lu::px(33))).node }, ..rotated(fixed(Lu::px(80), Lu::px(80)), Lu::px(33)) }).unwrap();
     // A rotated Fill reads the row: it counts as no content.
-    tree.add_node(&row, rotated(LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(10))), ..fixed(Lu::ZERO, Lu::ZERO) }, Lu::px(20))).unwrap();
+    tree.add_node(&row, rotated(LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(10))), ..(fixed(Lu::ZERO, Lu::ZERO)).rules }, ..fixed(Lu::ZERO, Lu::ZERO) }, Lu::px(20))).unwrap();
     tree.solve_layout(WINDOW).unwrap();
     let [x0, x1, y0, y1] = rect(&tree, &row);
     // A circle's footprint is its diameter at any angle.
@@ -89,7 +89,7 @@ fn content_sized_parents_measure_the_footprint() {
 fn transformed_children_wrap_by_their_footprints() {
     let mut tree = LayoutTree::<()>::new();
     let wrap = root_with(&mut tree, LayoutParams {
-        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: Some(Lines::new(Lu::ZERO)) },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: Some(Lines::new(Lu::ZERO)) }, ..(fixed(Lu::px(150), Lu::px(300))).layout },
         ..fixed(Lu::px(150), Lu::px(300))
     });
     let a = tree.add_node(&wrap, rotated(fixed(Lu::px(100), Lu::px(20)), Lu::px(20))).unwrap();
@@ -113,7 +113,7 @@ fn transforming_in_a_warm_tree_matches_a_fresh_solve() {
         let a = tree.add_node(&root, fixed(Lu::px(40), Lu::px(20))).unwrap();
         let params = |degrees: Option<Lu>, width: Lu| match degrees { Some(d) => rotated(fixed(width, Lu::px(30)), d), None => fixed(width, Lu::px(30)) };
         let t = tree.add_node(&root, params(degrees, width)).unwrap();
-        let b = tree.add_node(&root, LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(20))), ..fixed(Lu::ZERO, Lu::ZERO) }).unwrap();
+        let b = tree.add_node(&root, LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(20))), ..(fixed(Lu::ZERO, Lu::ZERO)).rules }, ..fixed(Lu::ZERO, Lu::ZERO) }).unwrap();
         (tree, [a, t.into(), b.into()], params)
     };
     let (mut warm, [a, t, b], params) = build(None, Lu::px(100));
@@ -137,17 +137,19 @@ fn transforming_in_a_warm_tree_matches_a_fresh_solve() {
 fn a_content_track_holds_the_footprint() {
     let mut tree = LayoutTree::<()>::new();
     let grid = root_with(&mut tree, LayoutParams {
-        size: Xy::new(Size::Pixels(Lu::px(400)), Size::FitContent),
-        position: Xy::new_symm(Pos::Start),
-        anchor: Xy::new(Anchor::Start, Anchor::Start),
-        children_layout: ChildrenLayout::Grid {
-            columns: MainAxisCellSize::Tracks(GridTracks::new(&[Track::auto(), Track::fr(Lu::ONE)]).unwrap()),
-            spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, main_axis: Axis::X, backfill: false, lanes: false,
+        rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(400)), Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams {
+            arrangement: ChildrenLayout::Grid {
+                columns: MainAxisCellSize::Tracks(GridTracks::new(&[Track::auto(), Track::fr(Lu::ONE)]).unwrap()),
+                spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, main_axis: Axis::X, backfill: false, lanes: false,
+            },
+            ..LayoutParams::DEFAULT.layout
         },
+        item: ItemParams { position: Xy::new_symm(Pos::Start), anchor: Xy::new(Anchor::Start, Anchor::Start), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     });
     let t = tree.add_node(&grid, rotated(fixed(Lu::px(100), Lu::px(20)), Lu::px(40))).unwrap();
-    let next = tree.add_node(&grid, LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT }).unwrap();
+    let next = tree.add_node(&grid, LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
     tree.solve_layout(WINDOW).unwrap();
     let fx = footprint(Outline::Rect, Linear::rotation(Lu::px(40)), [Lu::px(100), Lu::px(20)], false);
     let fy = footprint(Outline::Rect, Linear::rotation(Lu::px(40)), [Lu::px(100), Lu::px(20)], true);
@@ -166,8 +168,8 @@ fn a_scale_fit_fills_its_budget_at_its_aspect() {
     let mut tree = LayoutTree::<()>::new();
     let root = root_with(&mut tree, fixed(Lu::px(200), Lu::px(100)));
     let image = LayoutParams {
-        size: Xy::new(Size::Fill, Size::AspectRatio(Lu::px(2))),
-        transform: Some(LayoutTransform { linear: Linear::rotation(Lu::px(30)), fit: Fit::Scale }),
+        rules: BoxRules { size: Xy::new(Size::Fill, Size::AspectRatio(Lu::px(2))), ..(fixed(Lu::ZERO, Lu::ZERO)).rules },
+        node: NodeParams { transform: Some(LayoutTransform { linear: Linear::rotation(Lu::px(30)), fit: Fit::Scale }), ..(fixed(Lu::ZERO, Lu::ZERO)).node },
         ..fixed(Lu::ZERO, Lu::ZERO)
     };
     let t = tree.add_node(&root, image).unwrap();
@@ -192,9 +194,9 @@ fn reflowed_text_takes_the_widest_width_that_fits() {
     tree.update_node_params(&root, fixed(Lu::px(300), Lu::px(150))).unwrap();
     let linear = Linear::rotation(Lu::px(30));
     let label = LayoutParams {
-        size: Xy::new(Size::Fill, Size::FitContent),
-        text: TextContent::Wrapping,
-        transform: Some(LayoutTransform { linear, fit: Fit::Reflow }),
+        rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), ..(fixed(Lu::ZERO, Lu::ZERO)).rules },
+        measure: Measure { text: TextContent::Wrapping, ..(fixed(Lu::ZERO, Lu::ZERO)).measure },
+        node: NodeParams { transform: Some(LayoutTransform { linear, fit: Fit::Reflow }), ..(fixed(Lu::ZERO, Lu::ZERO)).node },
         ..fixed(Lu::ZERO, Lu::ZERO)
     };
     let t: NodeId = tree.add_node_with_context(&root, label, words.clone()).unwrap().into();

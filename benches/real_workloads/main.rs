@@ -3,6 +3,7 @@ mod cad;
 mod compositor;
 mod telemetry;
 
+use craft_layout::{BoxRules, ChildrenParams, Measure};
 use craft_layout::{
     Arrange, Axis, BatchLayoutError, BatchLayoutStats, ChildrenLayout, LayoutParams, LayoutTree, NodeId, Size, TextContent, TreeError, Xy,
     measure_monospace_text,
@@ -334,21 +335,21 @@ fn graph_profiles(filter: &str) -> Result<(), String> {
         tree.set_ordered_frames(false).unwrap();
         let root = tree.root();
         let column = tree.add_node(&root, LayoutParams {
-            size: Xy::new(Size::Pixels(Lu::px(800)), Size::FitContent),
-            children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::px(4), lines: None },
+            rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(800)), Size::FitContent), ..LayoutParams::DEFAULT.rules },
+            layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::px(4), lines: None }, ..LayoutParams::DEFAULT.layout },
             ..LayoutParams::DEFAULT
         }).unwrap();
         for row in 0..rows {
             let line = tree.add_node(&column, LayoutParams {
-                size: Xy::new(Size::Fill, Size::FitContent),
-                children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::px(8), lines: None },
+                rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+                layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::px(8), lines: None }, ..LayoutParams::DEFAULT.layout },
                 ..LayoutParams::DEFAULT
             }).unwrap();
-            tree.add_node_with_context(&line, LayoutParams { size: Xy::new(Size::Fill, Size::FitContent), text: TextContent::Wrapping, ..LayoutParams::DEFAULT },
+            tree.add_node_with_context(&line, LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), ..LayoutParams::DEFAULT.rules }, measure: Measure { text: TextContent::Wrapping, ..LayoutParams::DEFAULT.measure }, ..LayoutParams::DEFAULT },
                 format!("row {row} has a description long enough to wrap across the label")).unwrap();
-            tree.add_node_with_context(&line, LayoutParams { size: Xy::new(Size::FitContent, Size::FitContent), text: TextContent::Fixed, ..LayoutParams::DEFAULT },
+            tree.add_node_with_context(&line, LayoutParams { rules: BoxRules { size: Xy::new(Size::FitContent, Size::FitContent), ..LayoutParams::DEFAULT.rules }, measure: Measure { text: TextContent::Fixed, ..LayoutParams::DEFAULT.measure }, ..LayoutParams::DEFAULT },
                 format!("{row}")).unwrap();
-            tree.add_node(&line, LayoutParams { size: Xy::new(Size::Pixels(Lu::px(16)), Size::Pixels(Lu::px(16))), ..LayoutParams::DEFAULT }).unwrap();
+            tree.add_node(&line, LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(16)), Size::Pixels(Lu::px(16))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
         }
         let start = Instant::now();
         tree.solve_layout_with_measure(Xy::new(Lu::px(800), Lu::px(600)), measure_monospace_text).map_err(|error| error.to_string())?;

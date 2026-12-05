@@ -46,7 +46,7 @@ pub(crate) trait SizingModel: ArrangementModel {
         requires
             super::same_scalar_data(a, b, slot), same_state(a, b, slot),
             (a.topology().parent)(slot.node) == Some(parent),
-            self.of(a.finish_layout(parent).children_layout),
+            self.of(a.finish_layout(parent).layout.arrangement),
         ensures self.same_budget_reads(a, b, parent_slot(a, slot), parent);
 
     /// Intrinsic: the extent the node's children give along `slot`'s axis
@@ -162,7 +162,7 @@ impl SizingModel for Sequence {
         assert(super::same_fields(a.finish_layout(parent), b.finish_layout(parent)));
         assert(super::finish_fields(a.finish_layout(parent)).containment == super::finish_fields(b.finish_layout(parent)).containment);
         assert(super::finish_fields(a.finish_layout(slot.node)).free_placement == super::finish_fields(b.finish_layout(slot.node)).free_placement);
-        if a.finish_layout(parent).containment is AvoidCornersPerItem {
+        if a.finish_layout(parent).layout.containment is AvoidCornersPerItem {
             super::flow_fields_reads(a, b, parent);
         }
         assert(middle_item(a, ps, parent) == middle_item(b, ps, parent));
@@ -210,7 +210,7 @@ impl SizingModel for Sequence {
 impl<'a> SizingModel for Grid<'a> {
     open spec fn budget_value<A: FinishModel + ?Sized>(&self, access: &A, slot: Request<A::Id>, parent: A::Id, inner: Lu) -> Lu {
         let params = access.finish_layout(slot.node);
-        let span = if slot.vertical { params.grid_span.y } else { params.grid_span.x };
+        let span = if slot.vertical { params.item.grid_span.y } else { params.item.grid_span.x };
         let spacing = if slot.vertical { self.spacing_y } else { self.spacing_x };
         let along = self.main_axis.index() == slot.axis().index();
         // Tracks sized by their items: the extent its Final sized.
@@ -227,14 +227,14 @@ impl<'a> SizingModel for Grid<'a> {
                 },
                 // Its parent's rows, for a subgrid across its main axis. Lanes
                 // have no rows: neither these nor a row template apply.
-                _ if !along && !self.lanes && access.finish_layout(parent).subgrid_rows => {
+                _ if !along && !self.lanes && access.finish_layout(parent).layout.subgrid_rows => {
                     let (template, spacing) = subgrid_rows_tracks(access, parent);
                     crate::grid_template::span_extent::<A::Float>(template, inner, spacing, access.finish_grid_row(slot.node), span)
                 },
                 // A row template across the main axis: the rows the child
                 // spans from its assigned row.
-                _ if !along && !self.lanes && access.finish_layout(parent).grid_rows is Some =>
-                    extended(access, slot, parent, crate::grid_template::span_extent::<A::Float>(access.finish_layout(parent).grid_rows->Some_0,
+                _ if !along && !self.lanes && access.finish_layout(parent).layout.grid_rows is Some =>
+                    extended(access, slot, parent, crate::grid_template::span_extent::<A::Float>(access.finish_layout(parent).layout.grid_rows->Some_0,
                         inner, (spacing), access.finish_grid_row(slot.node), span), None),
                 _ => {
                     let tracks = grid_track_word(access, target(parent, slot.vertical, Kind::Final));
@@ -284,7 +284,7 @@ impl<'a> SizingModel for Grid<'a> {
                 (tracks, intrinsic::grid_prefix::<A::Float>(rows, tracks, (spacing), rows.len()))
             },
         };
-        let rows = params.grid_rows;
+        let rows = params.layout.grid_rows;
         let children = match *self.columns {
             // Lanes over a template: where the chain of its items ends,
             // its tallest lane once each is placed at its final size.
@@ -299,7 +299,7 @@ impl<'a> SizingModel for Grid<'a> {
             // A row template across the main axis: as its columns' template is.
             _ if !along && rows is Some =>
                 crate::grid_template::content_extent::<A::Float>(rows->Some_0, cell, (spacing)),
-            _ if intrinsic::lanes_cross(slot, params.children_layout) => intrinsic::lanes_value(access, slot, (spacing)),
+            _ if intrinsic::lanes_cross(slot, params.layout.arrangement) => intrinsic::lanes_value(access, slot, (spacing)),
             _ => intrinsic::grid_extent::<A::Float>(tracks, cell, (spacing)),
         };
         (children, Lu::ZERO)
@@ -439,8 +439,8 @@ pub(crate) trait Sizing: SizingModel + Arrangement {
     /// content extent (`parent_inner`).
     #[cfg_attr(verus_keep_ghost, verus_spec(extent =>
         requires
-            self.of(access.finish_layout(parent).children_layout),
-            !access.finish_layout(slot.node).free_placement,
+            self.of(access.finish_layout(parent).layout.arrangement),
+            !access.finish_layout(slot.node).item.free_placement,
             outer == access.finish_values(parent)[key(target(parent, slot.vertical, Kind::Final)).1 as int],
             inner == parent_inner(access, slot, parent),
         ensures extent == self.budget_value(access, slot, parent, inner),
@@ -454,7 +454,7 @@ pub(crate) trait Sizing: SizingModel + Arrangement {
     #[cfg_attr(verus_keep_ghost, verus_spec(content =>
         requires
             is_intrinsic(old(access), slot), ready_inputs(old(access), slot), !(old(access).topology().intrinsic_flow)(slot),
-            self.of(old(access).finish_layout(slot.node).children_layout),
+            self.of(old(access).finish_layout(slot.node).layout.arrangement),
         ensures
             final(access).topology() == old(access).topology(), final(access).ready() == old(access).ready(),
             content == self.content_value(old(access), slot),
@@ -472,7 +472,7 @@ pub(crate) trait Sizing: SizingModel + Arrangement {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         requires
             slot.kind is Final, is_ready(old(access), slot),
-            self.of(old(access).finish_layout(slot.node).children_layout),
+            self.of(old(access).finish_layout(slot.node).layout.arrangement),
         ensures
             final(access).topology() == old(access).topology(), final(access).ready() == old(access).ready(),
             final(access).finish_values(slot.node)[key(slot).1 as int] == old(access).finish_values(slot.node)[key(slot).1 as int],
@@ -519,7 +519,7 @@ impl Sizing for Sequence {
             if self.axis.index() == axis.index() {
                 return A::Float::max(A::Float::subtract(inner, access.stack_gaps(parent, axis)), Lu::ZERO);
             }
-            if matches!(access.params(parent).containment, crate::geometry::Containment::AvoidCornersPerItem)
+            if matches!(access.params(parent).layout.containment, crate::geometry::Containment::AvoidCornersPerItem)
                 && !access.pulled(parent, self.axis) && !access.edge_item(parent, slot.node)
             {
                 // A middle item: its parent's box less the middle-item insets.
@@ -571,7 +571,7 @@ impl<'a> Sizing for Grid<'a> {
     #[inline(always)]
     fn budget<A: FinishAccess>(&self, access: &A, slot: Request<A::Id>, parent: A::Id, outer: Lu, inner: Lu) -> Lu {
         let axis = slot.axis();
-        let span = *access.params(slot.node).grid_span.component(axis);
+        let span = *access.params(slot.node).item.grid_span.component(axis);
         let spacing = if slot.vertical { self.spacing_y } else { self.spacing_x };
         let along = self.main_axis.index() == axis.index();
         if crate::grid_content::sized_axis_of::<A::Float>(access.params(parent), slot.vertical) {
@@ -590,14 +590,14 @@ impl<'a> Sizing for Grid<'a> {
                 crate::grid_template::item_extent::<A::Float>(&template, inner, spacing, access.grid_column(slot.node), span)
             }
             _ => {
-                if !along && !self.lanes && access.params(parent).subgrid_rows {
+                if !along && !self.lanes && access.params(parent).layout.subgrid_rows {
                     // The parent's rows this subgrid spans.
                     let (template, spacing) = subgrid_rows(access, parent);
                     return crate::grid_template::item_extent::<A::Float>(&template, inner, spacing, access.grid_row(slot.node), span);
                 }
                 if !along && !self.lanes {
                     // The rows the child spans from its assigned row.
-                    if let Some(rows) = access.params(parent).grid_rows {
+                    if let Some(rows) = access.params(parent).layout.grid_rows {
                         let extent = crate::grid_template::item_extent::<A::Float>(&rows, inner, spacing, access.grid_row(slot.node), span);
                         return extend_cell(access, slot, parent, outer, extent, None);
                     }
@@ -627,7 +627,7 @@ impl<'a> Sizing for Grid<'a> {
         // Equal lanes only (`lanes_cross`).
         let equal_lanes = self.lanes && !along
             && match self.columns { MainAxisCellSize::Tracks(_) | MainAxisCellSize::Subgrid => false, _ => true };
-        let rows = access.params(slot.node).grid_rows;
+        let rows = access.params(slot.node).layout.grid_rows;
         let children = match self.columns {
             // Lanes over a template: where the chain of its items ends.
             _ if crate::arrangement::template_lanes(self.columns, self.lanes) && !along =>

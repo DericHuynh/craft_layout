@@ -214,7 +214,7 @@ pub(crate) trait Solve: Kernel {
 
     #[inline(always)]
     fn stack_axis(&self, i: Self::NodeId) -> Option<Axis> {
-        arrangement::share_axis_of(&self.node_layout_params(i).children_layout)
+        arrangement::share_axis_of(&self.node_layout_params(i).layout.arrangement)
     }
 
     /// The axis `child` is read on when its parent reads `axis`: the other
@@ -222,7 +222,7 @@ pub(crate) trait Solve: Kernel {
     /// (margins, spans, grid lines) stay on the parent's axis.
     #[inline(always)]
     fn child_axis(&self, child: Self::NodeId, axis: Axis) -> Axis {
-        if self.node_layout_params(child).turned { axis.other() } else { axis }
+        if self.node_layout_params(child).node.turned { axis.other() } else { axis }
     }
 
     /// `child`'s Final as its parent sees it along `axis`: on its own axis,
@@ -230,8 +230,8 @@ pub(crate) trait Solve: Kernel {
     #[inline]
     fn seen_final(&self, child: Self::NodeId, axis: Axis) -> Lu {
         let params = self.node_layout_params(child);
-        match params.transform {
-            Some(transform) => <RustFloat as crate::geometry::ShapeFloat>::footprint(params.outline, transform.linear,
+        match params.node.transform {
+            Some(transform) => <RustFloat as crate::geometry::ShapeFloat>::footprint(params.node.outline, transform.linear,
                 [self.get_solved_value(child, X, Kind::Final), self.get_solved_value(child, Y, Kind::Final)], axis == Y),
             None => self.get_solved_value(child, self.child_axis(child, axis), Kind::Final),
         }
@@ -242,10 +242,10 @@ pub(crate) trait Solve: Kernel {
     fn stack_parent(&self, i: Self::NodeId, axis: Axis) -> Option<Self::NodeId> {
         let parent = self.parent(i)?;
         // A transformed node fills its budget, not a share.
-        if self.node_layout_params(i).transform.is_some() { return None; }
+        if self.node_layout_params(i).node.transform.is_some() { return None; }
         // A turned node fills its parent along its other axis.
-        let axis = if self.node_layout_params(i).turned { axis.other() } else { axis };
-        (self.stack_axis(parent) == Some(axis) && ! self.node_layout_params(i).free_placement).then_some(parent)
+        let axis = if self.node_layout_params(i).node.turned { axis.other() } else { axis };
+        (self.stack_axis(parent) == Some(axis) && ! self.node_layout_params(i).item.free_placement).then_some(parent)
     }
 
     #[cfg(test)]
@@ -255,14 +255,14 @@ pub(crate) trait Solve: Kernel {
 
     #[inline(always)]
     fn width_grid_main_axis(&self, i: Self::NodeId) -> Option<Axis> {
-        arrangement::counted_axis_of(&self.node_layout_params(i).children_layout)
+        arrangement::counted_axis_of(&self.node_layout_params(i).layout.arrangement)
     }
 
     /// The axis `i`'s arrangement chains its children along (`Reads::chain`):
     /// a grid whose lanes are a template, along its lanes.
     #[inline]
     fn chain_axis(&self, i: Self::NodeId) -> Option<Axis> {
-        let layout = &self.node_layout_params(i).children_layout;
+        let layout = &self.node_layout_params(i).layout.arrangement;
         [X, Y].into_iter().find(|&axis| arrangement::layout_reads_of(layout, Phase::Allocate, axis == Y).chain)
     }
 
@@ -273,14 +273,14 @@ pub(crate) trait Solve: Kernel {
         let parent = self.parent(i)?;
         let axis = self.chain_axis(parent)?;
         let params = self.node_layout_params(i);
-        (!params.free_placement && !params.disabled).then_some((parent, axis))
+        (!params.item.free_placement && !params.node.disabled).then_some((parent, axis))
     }
 
     /// Whether `child` is in `parent`'s flow.
     #[inline(always)]
     fn in_flow(&self, child: Self::NodeId) -> bool {
         let params = self.node_layout_params(child);
-        !params.free_placement && !params.disabled
+        !params.item.free_placement && !params.node.disabled
     }
 
     /// The in-flow sibling before `i`.
@@ -334,13 +334,13 @@ pub(crate) trait Solve: Kernel {
         let axis = slot.axis();
         let form = if matches!(slot.kind, Kind::Final) { None } else { self.read_size(slot.node, axis, slot.kind).map(Size::dependency_form) };
         if matches!(form, Some(Form::Intrinsic)) {
-            let layout = &self.node_layout_params(slot.node).children_layout;
+            let layout = &self.node_layout_params(slot.node).layout.arrangement;
             if !arrangement::layout_reads_of(layout, Phase::Intrinsic, slot.vertical).chain { return None; }
             let last = self.last_in_flow(slot.node)?;
             return Some(sizing_requests::target(last, self.child_axis(last, axis) == Y, Kind::Final));
         }
         // The parent's axis the slot lies on.
-        let own = if self.node_layout_params(slot.node).turned { axis.other() } else { axis };
+        let own = if self.node_layout_params(slot.node).node.turned { axis.other() } else { axis };
         if let Some((_, along)) = self.chain_parent(slot.node) {
             let follows = match slot.kind {
                 Kind::Final => own != along,
@@ -374,7 +374,7 @@ pub(crate) trait Solve: Kernel {
         // that chain, which every later item follows.
         let subgrid = self.parent(slot.node)?;
         let inner = self.node_layout_params(subgrid);
-        let ChildrenLayout::Grid { columns, main_axis, .. } = &inner.children_layout else { return None; };
+        let ChildrenLayout::Grid { columns, main_axis, .. } = &inner.layout.arrangement else { return None; };
         let window_axis = if matches!(slot.kind, Kind::Final) {
             match self.chain_parent(slot.node) {
                 Some((_, lanes)) if own != lanes => lanes,
@@ -386,7 +386,7 @@ pub(crate) trait Solve: Kernel {
             return None;
         };
         let columns_window = window_axis == *main_axis && matches!(columns, MainAxisCellSize::Subgrid);
-        let rows_window = window_axis != *main_axis && inner.subgrid_rows;
+        let rows_window = window_axis != *main_axis && inner.layout.subgrid_rows;
         if !columns_window && !rows_window { return None; }
         // A chained subgrid's column is its lane, which moves with the
         // items before it while its own size stays: its children follow its
@@ -395,10 +395,10 @@ pub(crate) trait Solve: Kernel {
         if columns_window && let Some((_, along)) = self.chain_parent(subgrid) {
             return Some(sizing_requests::target(subgrid, self.child_axis(subgrid, along.other()) == Y, Kind::Final));
         }
-        if inner.turned { return None; }
+        if inner.node.turned { return None; }
         let outer = self.parent(subgrid)?;
         let outer_params = self.node_layout_params(outer);
-        let ChildrenLayout::Grid { columns: outer_columns, main_axis: outer_main, .. } = &outer_params.children_layout else { return None; };
+        let ChildrenLayout::Grid { columns: outer_columns, main_axis: outer_main, .. } = &outer_params.layout.arrangement else { return None; };
         if outer_main != main_axis { return None; }
         // The tracks the subgrid's parent sized from its items
         // (`resolved_subgrid_window`): its Final there writes them.
@@ -417,7 +417,7 @@ pub(crate) trait Solve: Kernel {
     /// Whether `i` is a subgrid whose tracks run along `axis`.
     #[inline]
     fn subgrid_along(&self, i: Self::NodeId, axis: Axis) -> bool {
-        matches!(self.node_layout_params(i).children_layout, ChildrenLayout::Grid { columns: MainAxisCellSize::Subgrid, main_axis, .. } if main_axis == axis)
+        matches!(self.node_layout_params(i).layout.arrangement, ChildrenLayout::Grid { columns: MainAxisCellSize::Subgrid, main_axis, .. } if main_axis == axis)
     }
 
     /// Whether `i`'s Final on `axis` is a link of its parent's chain: it is
@@ -426,7 +426,7 @@ pub(crate) trait Solve: Kernel {
     #[inline]
     fn chained_final(&self, i: Self::NodeId, axis: Axis) -> bool {
         match self.chain_parent(i) {
-            Some((_, along)) => (if self.node_layout_params(i).turned { axis.other() } else { axis }) != along,
+            Some((_, along)) => (if self.node_layout_params(i).node.turned { axis.other() } else { axis }) != along,
             None => false,
         }
     }
@@ -436,7 +436,7 @@ pub(crate) trait Solve: Kernel {
     fn chain_lanes(&self, grid: Self::NodeId) -> Option<(Axis, crate::lanes::Lanes<Fl<RustFloat>>, Lu)> {
         let along = self.chain_axis(grid)?;
         let params = self.node_layout_params(grid);
-        let ChildrenLayout::Grid { columns, spacing_x, spacing_y, .. } = &params.children_layout else { return None; };
+        let ChildrenLayout::Grid { columns, spacing_x, spacing_y, .. } = &params.layout.arrangement else { return None; };
         // As many lanes as tracks: its template's, or (a subgrid) the ones
         // of its parent's it spans from its assigned column
         // (`sizing_finish::subgrid_of`, which placement reads too).
@@ -459,7 +459,7 @@ pub(crate) trait Solve: Kernel {
     fn item_column(&self, i: Self::NodeId) -> u32 {
         if let Some(lane) = self.chained_lane(i) { return lane; }
         let Some(parent) = self.parent(i) else { return 0 };
-        let ChildrenLayout::Grid { main_axis, .. } = self.node_layout_params(parent).children_layout else { return 0 };
+        let ChildrenLayout::Grid { main_axis, .. } = self.node_layout_params(parent).layout.arrangement else { return 0 };
         let column = self.node_layout_data(i).grid_cell::<RustFloat>()[main_axis];
         if column.is_finite() && column >= Lu::ZERO { column.whole() as u32 } else { 0 }
     }
@@ -486,7 +486,7 @@ pub(crate) trait Solve: Kernel {
         while let Some(child) = next {
             next = self.next_sibling(child);
             if !self.in_flow(child) { continue; }
-            let span = *self.node_layout_params(child).grid_span.component(along);
+            let span = *self.node_layout_params(child).item.grid_span.component(along);
             if child == i {
                 // Where it would land: its extent does not choose its lane.
                 return Some(lanes.place(fl(Lu::ZERO), span, fl(gap)).0 as u32);
@@ -508,7 +508,7 @@ pub(crate) trait Solve: Kernel {
         if !matches!(slot.kind, Kind::Regular | Kind::Min | Kind::Max) { return None; }
         let (parent, along) = self.chain_parent(slot.node)?;
         let axis = slot.axis();
-        if (if self.node_layout_params(slot.node).turned { axis.other() } else { axis }) != along { return None; }
+        if (if self.node_layout_params(slot.node).node.turned { axis.other() } else { axis }) != along { return None; }
         let (_, empty, gap) = self.chain_lanes(parent)?;
         let mut memos = core::mem::take(&mut self.layout_data().lane_memos);
         let lane = self.resume_lanes(&mut memos, parent, along, empty, gap, slot.node);
@@ -524,7 +524,7 @@ pub(crate) trait Solve: Kernel {
         &self, memos: &mut Vec<LaneMemo<Self::NodeId>>, parent: Self::NodeId, along: Axis, empty: crate::lanes::Lanes<Fl<RustFloat>>, gap: Lu,
         child: Self::NodeId,
     ) -> u32 {
-        let span = |node: Self::NodeId| *self.node_layout_params(node).grid_span.component(along);
+        let span = |node: Self::NodeId| *self.node_layout_params(node).item.grid_span.component(along);
         let index = memos.iter().position(|memo| memo.grid == parent);
         if let Some(index) = index {
             let mut lanes = memos[index].lanes;
@@ -562,7 +562,7 @@ pub(crate) trait Solve: Kernel {
         if !matches!(slot.kind, Kind::Final) || self.layout_data().lane_memos.is_empty() { return; }
         let Some((parent, along)) = self.chain_parent(slot.node) else { return };
         let axis = slot.axis();
-        if (if self.node_layout_params(slot.node).turned { axis.other() } else { axis }) == along { return; }
+        if (if self.node_layout_params(slot.node).node.turned { axis.other() } else { axis }) == along { return; }
         self.layout_data().lane_memos.retain(|memo| memo.grid != parent || memo.before == slot.node);
     }
 
@@ -575,7 +575,7 @@ pub(crate) trait Solve: Kernel {
         while let Some(child) = next {
             next = self.next_sibling(child);
             if !self.in_flow(child) { continue; }
-            let span = *self.node_layout_params(child).grid_span.component(along);
+            let span = *self.node_layout_params(child).item.grid_span.component(along);
             lanes.place(fl(self.lane_extent(child, along)), span, fl(gap));
         }
         Some(lanes.height(fl(gap)).0)
@@ -681,14 +681,14 @@ pub(crate) trait Solve: Kernel {
         let inner_main = inner(self.get_solved_value(i, main, Kind::Final), self.total_padding(i, main));
         let mut key = grid_state::width_key::<grid_state::RustWidthRounding>(inner_main, width, spacing);
         // `FitWidth`: with fewer items than tracks, their tracks take the row.
-        if let ChildrenLayout::Grid { columns: MainAxisCellSize::FitWidth(_), .. } = self.node_layout_params(i).children_layout {
+        if let ChildrenLayout::Grid { columns: MainAxisCellSize::FitWidth(_), .. } = self.node_layout_params(i).layout.arrangement {
             let mut span = 0usize;
             let mut next = self.first_child(i);
             while let Some(child) = next {
                 next = self.next_sibling(child);
                 let params = self.node_layout_params(child);
-                if !params.disabled && !params.free_placement {
-                    span = span.saturating_add((*params.grid_span.component(main)).max(1) as usize);
+                if !params.node.disabled && !params.item.free_placement {
+                    span = span.saturating_add((*params.item.grid_span.component(main)).max(1) as usize);
                 }
             }
             if span > 0 && span < key.columns {
@@ -869,7 +869,7 @@ struct SizingFinisher<'a, T: Solve + ?Sized> {
 /// and what its in-flow items contribute to them (`grid_sizing`).
 fn axis_sizing<T: Solve + ?Sized>(tree: &T, grid: T::NodeId, axis: Axis) -> (Vec<Track>, Lu, Vec<crate::grid_sizing::SizingItem>) {
     let params = tree.node_layout_params(grid);
-    let ChildrenLayout::Grid { columns, spacing_x, spacing_y, main_axis, lanes, .. } = params.children_layout else {
+    let ChildrenLayout::Grid { columns, spacing_x, spacing_y, main_axis, lanes, .. } = params.layout.arrangement else {
         return (Vec::new(), Lu::ZERO, Vec::new());
     };
     // Lanes: an item's lane is found from the items before it, which are
@@ -881,12 +881,12 @@ fn axis_sizing<T: Solve + ?Sized>(tree: &T, grid: T::NodeId, axis: Axis) -> (Vec
     let explicit: &[Track] = if main_axis == axis {
         match &columns { MainAxisCellSize::Tracks(tracks) => tracks.tracks(), _ => &[] }
     } else {
-        match &params.grid_rows { Some(tracks) => tracks.tracks(), None => &[] }
+        match &params.layout.grid_rows { Some(tracks) => tracks.tracks(), None => &[] }
     };
     let mut tracks: Vec<Track> = explicit.to_vec();
     let lines = tree.node_layout_data(grid).grid_lines()[axis];
     let lines = if lines.is_finite() && lines >= Lu::ZERO { lines.whole() as usize } else { 0 };
-    let implicit = params.implicit_tracks[axis].unwrap_or(Track::auto());
+    let implicit = params.layout.implicit_tracks[axis].unwrap_or(Track::auto());
     let mut items = Vec::new();
     let lanes_len = tracks.len();
     let push = |items: &mut Vec<crate::grid_sizing::SizingItem>, item: crate::grid_sizing::SizingItem| {
@@ -902,14 +902,14 @@ fn axis_sizing<T: Solve + ?Sized>(tree: &T, grid: T::NodeId, axis: Axis) -> (Vec
     while let Some(child) = next {
         next = tree.next_sibling(child);
         let child_params = tree.node_layout_params(child);
-        if child_params.disabled || child_params.free_placement { continue; }
+        if child_params.node.disabled || child_params.item.free_placement { continue; }
         let position = tree.node_layout_data(child).grid_cell::<RustFloat>()[axis];
         if !(position.is_finite() && position >= Lu::ZERO) && !laned { continue; }
         let start = position.whole() as usize;
-        let span = (child_params.grid_span[axis] as usize).max(1);
+        let span = (child_params.item.grid_span[axis] as usize).max(1);
         // A transformed child is a fixed item of its footprint; of nothing
         // when its own sizes read the grid (`GEOMETRY.md` §2.3).
-        if child_params.transform.is_some() {
+        if child_params.node.transform.is_some() {
             let [before, after] = margins(child_params, axis);
             let size = if child_params.reads_parent_size() { Lu::ZERO } else { tree.seen_final(child, axis) } + before + after;
             push(&mut items, crate::grid_sizing::SizingItem { start, span, auto_minimum: false, minimum: size, min_content: size, max_content: size, scroll: false, padding: Lu::ZERO });
@@ -922,16 +922,16 @@ fn axis_sizing<T: Solve + ?Sized>(tree: &T, grid: T::NodeId, axis: Axis) -> (Vec
             Some(size) if !size.is_flex() => Some(word(kind)),
             _ => None,
         };
-        let minimum = bound(child_params.min_size[own], Kind::Min);
-        let maximum = bound(child_params.max_size[own], Kind::Max);
+        let minimum = bound(child_params.rules.min[own], Kind::Min);
+        let maximum = bound(child_params.rules.max[own], Kind::Max);
         let [before, after] = margins(child_params, axis);
         let margin = before + after;
         let clamped = |size: Lu| sizing_finish::clamp::<RustFloat>(size, minimum, maximum) + margin;
         // Its declarations on its own axis too: a turned child's lie across.
-        let auto_min = matches!(child_params.min_size[own], Some(Size::Automatic));
-        let padding = (child_params.padding[own][0]) + (child_params.padding[own][1]);
-        let scroll = child_params.scrolls[own];
-        let item = match child_params.size[own] {
+        let auto_min = matches!(child_params.rules.min[own], Some(Size::Automatic));
+        let padding = (child_params.rules.padding[own][0]) + (child_params.rules.padding[own][1]);
+        let scroll = child_params.rules.scrolls[own];
+        let item = match child_params.rules.size[own] {
             Size::FitContent => {
                 let regular = word(Kind::Regular);
                 let min_content = if auto_min { minimum.unwrap_or(regular) } else { regular };
@@ -966,14 +966,14 @@ pub(crate) fn resolved_subgrid_window<'t, T: Solve + ?Sized>(
     tree: &T, grid: T::NodeId, rows: bool, tracks: impl Fn(T::NodeId, bool) -> Option<&'t crate::grid_sizing::SizedTracks>,
 ) -> Option<(crate::declarations::GridTracks, Lu)> {
     let params = tree.node_layout_params(grid);
-    let ChildrenLayout::Grid { columns, main_axis, .. } = &params.children_layout else { return None; };
-    if if rows { !params.subgrid_rows } else { !matches!(columns, MainAxisCellSize::Subgrid) } { return None; }
-    if params.turned { return None; }
+    let ChildrenLayout::Grid { columns, main_axis, .. } = &params.layout.arrangement else { return None; };
+    if if rows { !params.layout.subgrid_rows } else { !matches!(columns, MainAxisCellSize::Subgrid) } { return None; }
+    if params.node.turned { return None; }
     let parent = tree.parent(grid)?;
     let outer = tree.node_layout_params(parent);
     // The same main axis: its columns are the parent's columns, its rows
     // the parent's rows.
-    if !matches!(outer.children_layout, ChildrenLayout::Grid { main_axis: axis, .. } if axis == *main_axis) { return None; }
+    if !matches!(outer.layout.arrangement, ChildrenLayout::Grid { main_axis: axis, .. } if axis == *main_axis) { return None; }
     let axis = if rows { main_axis.other() } else { *main_axis };
     if !crate::grid_content::sized_axis_of::<RustFloat>(outer, axis == Y) { return None; }
     let sized = tracks(parent, axis == Y)?;
@@ -983,7 +983,7 @@ pub(crate) fn resolved_subgrid_window<'t, T: Solve + ?Sized>(
     } else {
         tree.item_column(grid) as usize
     };
-    let span = (*params.grid_span.component(axis)).max(1) as usize;
+    let span = (*params.item.grid_span.component(axis)).max(1) as usize;
     let window = sized.sizes.get(start..(start + span).min(sized.sizes.len()))?;
     let fixed: Vec<Track> = window.iter().map(|&size| Track::px(size)).collect();
     Some((crate::declarations::GridTracks::new(&fixed)?, sized.gap))
@@ -1019,8 +1019,8 @@ fn sized_tracks<T: Solve + ?Sized>(tree: &T, grid: T::NodeId, axis: Axis, space:
     let bound = |size: Option<Size>| match size { Some(Size::Pixels(px)) => Some(sizing_finish::content_of::<RustFloat>(params, axis, px)), _ => None };
     let sizes = crate::grid_sizing::size_tracks(crate::grid_sizing::Axis {
         tracks: &tracks, gap, available: space, inner,
-        min_size: bound(params.min_size[axis]), max_size: bound(params.max_size[axis]),
-        stretch: params.track_align[axis].is_none(), inline: axis == X,
+        min_size: bound(params.rules.min[axis]), max_size: bound(params.rules.max[axis]),
+        stretch: params.layout.track_align[axis].is_none(), inline: axis == X,
     }, &items);
     (sizes, gap)
 }
@@ -1063,22 +1063,22 @@ impl<T: Solve + ?Sized> sizing_finish::FinishAccess for SizingFinisher<'_, T> {
 
     #[inline(always)]
     fn turned(&self, node: Self::Id) -> bool {
-        self.tree.node_layout_params(node).turned
+        self.tree.node_layout_params(node).node.turned
     }
 
     #[inline(always)]
     fn transformed(&self, node: Self::Id) -> bool {
-        self.tree.node_layout_params(node).transform.is_some()
+        self.tree.node_layout_params(node).node.transform.is_some()
     }
 
     fn contour_saving(&self, node: Self::Id, axis: Axis) -> Lu {
         let params = self.tree.node_layout_params(node);
-        if !params.contour_spacing { return Lu::ZERO; }
+        if !params.layout.contour_spacing { return Lu::ZERO; }
         // Its in-flow children, in order (`sizing_finish::flow_params`).
         let tree = &self.tree;
         let children = core::iter::successors(tree.first_child(node), |&child| tree.next_sibling(child))
             .map(|child| tree.node_layout_params(child))
-            .filter(|child| !child.disabled && !child.free_placement);
+            .filter(|child| !child.node.disabled && !child.item.free_placement);
         crate::geometry::contour_saving(params, axis, children)
     }
 
@@ -1086,11 +1086,11 @@ impl<T: Solve + ?Sized> sizing_finish::FinishAccess for SizingFinisher<'_, T> {
         let tree = &self.tree;
         core::iter::successors(tree.first_child(node), |&child| tree.next_sibling(child))
             .map(|child| tree.node_layout_params(child))
-            .any(|child| !child.disabled && !child.free_placement && child.margin[axis].iter().any(|m| m.pulls()))
+            .any(|child| !child.node.disabled && !child.item.free_placement && child.item.margin[axis].iter().any(|m| m.pulls()))
     }
 
     fn edge_item(&self, parent: Self::Id, child: Self::Id) -> bool {
-        let in_flow = |id: Self::Id| { let p = self.tree.node_layout_params(id); !p.disabled && !p.free_placement };
+        let in_flow = |id: Self::Id| { let p = self.tree.node_layout_params(id); !p.node.disabled && !p.item.free_placement };
         // The first in-flow child, and whether any in-flow child follows.
         let mut first = self.tree.first_child(parent);
         while let Some(id) = first { if in_flow(id) { break; } first = self.tree.next_sibling(id); }
@@ -1127,7 +1127,7 @@ impl<T: Solve + ?Sized> sizing_finish::FinishAccess for SizingFinisher<'_, T> {
         &self, slot: sizing_requests::Request<Self::Id>, parent: Self::Id,
     ) -> sizing_finish::ParentContext<'_> {
         let child = self.tree.node_layout_params(slot.node);
-        let layout = self.tree.node_layout_params(parent).children_layout;
+        let layout = self.tree.node_layout_params(parent).layout.arrangement;
         sizing_finish::ParentContext { child, layout }
     }
 
@@ -1173,7 +1173,7 @@ impl<T: Solve + ?Sized> sizing_finish::FinishAccess for SizingFinisher<'_, T> {
     fn grid_row(&self, node: Self::Id) -> u32 {
         // The assigned cell, across the parent grid's main axis.
         let Some(parent) = self.tree.parent(node) else { return 0 };
-        let ChildrenLayout::Grid { main_axis, .. } = self.tree.node_layout_params(parent).children_layout else { return 0 };
+        let ChildrenLayout::Grid { main_axis, .. } = self.tree.node_layout_params(parent).layout.arrangement else { return 0 };
         let cell = self.tree.node_layout_data(node).grid_cell::<RustFloat>();
         let row = if main_axis == X { cell.y } else { cell.x };
         if row.is_finite() && row >= Lu::ZERO { row.whole() as u32 } else { 0 }
@@ -1205,7 +1205,7 @@ impl<T: Solve + ?Sized> sizing_finish::IntrinsicContent for SizingFinisher<'_, T
 
     #[inline(always)]
     fn content_needs_constraint(&self, slot: sizing_requests::Request<Self::Id>, params: &LayoutParams) -> bool {
-        params.content_measure.reads_other_axis(slot.axis())
+        params.measure.custom.reads_other_axis(slot.axis())
     }
 
     #[inline(always)]
@@ -1235,7 +1235,7 @@ impl<T: Solve + ?Sized> sizing_finish::IntrinsicContent for SizingFinisher<'_, T
 impl<T: Solve + ?Sized> sizing_finish::IntrinsicRows for SizingFinisher<'_, T> {
     #[inline(always)]
     fn intrinsic_layout(&self, slot: sizing_requests::Request<Self::Id>) -> ChildrenLayout {
-        self.tree.node_layout_params(slot.node).children_layout
+        self.tree.node_layout_params(slot.node).layout.arrangement
     }
 
     #[inline(always)]
@@ -1247,7 +1247,7 @@ impl<T: Solve + ?Sized> sizing_finish::IntrinsicRows for SizingFinisher<'_, T> {
     fn child(&self, _parent: Self::Id, child: Self::Id) -> (Option<Self::Id>, bool) {
         let following = self.tree.next_sibling(child);
         let params = self.tree.node_layout_params(child);
-        (following, !params.disabled && !params.free_placement)
+        (following, !params.node.disabled && !params.item.free_placement)
     }
 
     #[inline(always)]
@@ -1281,7 +1281,7 @@ impl<T: Solve + ?Sized> sizing_finish::FlowAccess for SizingFinisher<'_, T> {
 
     #[inline(always)]
     fn flow_layout(&self, parent: Self::Id) -> ChildrenLayout {
-        self.tree.node_layout_params(parent).children_layout
+        self.tree.node_layout_params(parent).layout.arrangement
     }
 
     type MarkedScan<'a> = crate::flow::SolverLine<'a, T, true> where Self: 'a;
@@ -1358,7 +1358,7 @@ impl<T: Solve + ?Sized> sizing_finish::FinishPublication for SizingFinisher<'_, 
         let params = *self.tree.node_layout_params(slot.node);
         let inner = sizing_finish::content_of::<RustFloat>(&params, axis, self.tree.get_solved_value(slot.node, axis, Kind::Final));
         let (sizes, gap) = sized_tracks(&*self.tree, slot.node, axis, crate::grid_sizing::Space::Definite(inner), Some(inner));
-        let sizes = crate::grid_sizing::SizedTracks::aligned(sizes, gap, Some(inner), params.track_align[axis]);
+        let sizes = crate::grid_sizing::SizedTracks::aligned(sizes, gap, Some(inner), params.layout.track_align[axis]);
         self.written = Some((slot.node, slot.vertical, sizes));
     }
 }
@@ -1426,21 +1426,21 @@ impl<T: Solve + ?Sized> sizing_requests::RequestSource for T {
     #[inline(always)]
     fn parent_uses_flow(&self, slot: sizing_requests::Request<Self::Id>, parent: Self::Id) -> bool {
         // In the parent's frame: a turned node's other axis.
-        let own = if self.node_layout_params(slot.node).turned { slot.axis().other() } else { slot.axis() };
-        !self.node_layout_params(slot.node).free_placement
-            && arrangement::layout_reads_of(&self.node_layout_params(parent).children_layout, Phase::Allocate, own == Y).line
+        let own = if self.node_layout_params(slot.node).node.turned { slot.axis().other() } else { slot.axis() };
+        !self.node_layout_params(slot.node).item.free_placement
+            && arrangement::layout_reads_of(&self.node_layout_params(parent).layout.arrangement, Phase::Allocate, own == Y).line
     }
 
     #[inline(always)]
     fn parent_uses_other_axis(&self, slot: sizing_requests::Request<Self::Id>, parent: Self::Id) -> bool {
-        let own = if self.node_layout_params(slot.node).turned { slot.axis().other() } else { slot.axis() };
-        dependency_rules::reads_parent_axis(false, !self.node_layout_params(slot.node).free_placement,
-            arrangement::layout_reads_of(&self.node_layout_params(parent).children_layout, Phase::Allocate, own == Y).across)
+        let own = if self.node_layout_params(slot.node).node.turned { slot.axis().other() } else { slot.axis() };
+        dependency_rules::reads_parent_axis(false, !self.node_layout_params(slot.node).item.free_placement,
+            arrangement::layout_reads_of(&self.node_layout_params(parent).layout.arrangement, Phase::Allocate, own == Y).across)
     }
 
     #[inline(always)]
     fn intrinsic_uses_flow(&self, slot: sizing_requests::Request<Self::Id>) -> bool {
-        arrangement::layout_reads_of(&self.node_layout_params(slot.node).children_layout, Phase::Intrinsic, slot.vertical).line
+        arrangement::layout_reads_of(&self.node_layout_params(slot.node).layout.arrangement, Phase::Intrinsic, slot.vertical).line
     }
 
     #[inline(always)]
@@ -1453,7 +1453,7 @@ impl<T: Solve + ?Sized> sizing_requests::RequestSource for T {
     fn intrinsic_uses_other_axis(&self, slot: sizing_requests::Request<Self::Id>) -> bool {
         dependency_rules::reads_intrinsic_constraint(
             self.node_layout_params(slot.node).intrinsic_reads_other_axis(slot.axis()),
-            arrangement::layout_reads_of(&self.node_layout_params(slot.node).children_layout, Phase::Intrinsic, slot.vertical).across,
+            arrangement::layout_reads_of(&self.node_layout_params(slot.node).layout.arrangement, Phase::Intrinsic, slot.vertical).across,
         )
     }
 
@@ -1466,7 +1466,7 @@ impl<T: Solve + ?Sized> sizing_requests::RequestSource for T {
     fn child(&self, _: Self::Id, child: Self::Id) -> (Option<Self::Id>, bool) {
         let next = self.next_sibling(child);
         let params = self.node_layout_params(child);
-        (next, !params.disabled && !params.free_placement)
+        (next, !params.node.disabled && !params.item.free_placement)
     }
 
     #[inline(always)]
@@ -1476,7 +1476,7 @@ impl<T: Solve + ?Sized> sizing_requests::RequestSource for T {
 
     #[inline(always)]
     fn flow_mode(&self, parent: Self::Id) -> sizing_requests::FlowMode {
-        match arrangement::line_axis_of(&self.node_layout_params(parent).children_layout) {
+        match arrangement::line_axis_of(&self.node_layout_params(parent).layout.arrangement) {
             Some(main) => sizing_requests::FlowMode::Wrap(main == Y),
             None => sizing_requests::FlowMode::Other,
         }
@@ -1489,18 +1489,18 @@ impl<T: Solve + ?Sized> sizing_requests::RequestSource for T {
 
     #[inline(always)]
     fn turned(&self, node: Self::Id) -> bool {
-        self.node_layout_params(node).turned
+        self.node_layout_params(node).node.turned
     }
 
     #[inline(always)]
     fn transformed(&self, node: Self::Id) -> bool {
-        self.node_layout_params(node).transform.is_some()
+        self.node_layout_params(node).node.transform.is_some()
     }
 
     #[inline(always)]
     fn wrap_child(&self, _: Self::Id, _: bool, child: Self::Id) -> (Option<Self::Id>, bool) {
         let params = self.node_layout_params(child);
-        (self.next_sibling(child), !params.disabled && !params.free_placement)
+        (self.next_sibling(child), !params.node.disabled && !params.item.free_placement)
     }
 }
 
@@ -1515,11 +1515,11 @@ fn read_fill_row<T: Solve + ?Sized>(tree: &T, axis: Axis, child: T::NodeId, end:
     }
     let next = tree.next_sibling(child);
     let node = tree.node_layout_params(child);
-    if node.free_placement || node.disabled {
+    if node.item.free_placement || node.node.disabled {
         return Some((next, None));
     }
     let margins = margins(node, axis).map(FillNumber::new);
-    let terms = sizing_child::fill_terms::<_, fill_compaction::RustFloat>(tree, child, axis == Y, node.fill_weight);
+    let terms = sizing_child::fill_terms::<_, fill_compaction::RustFloat>(tree, child, axis == Y, node.item.fill_weight);
     Some((next, Some(ChildTerms { margins, terms })))
 }
 
@@ -1554,8 +1554,8 @@ impl<T: Solve + ?Sized> fill_compaction::Children for FillInputs<'_, T> {
 /// template, as CSS does: it has implicit tracks there beside a template.
 fn grows_columns<T: Solve + ?Sized>(tree: &T, grid: T::NodeId, main_axis: Axis) -> bool {
     let params = tree.node_layout_params(grid);
-    matches!(params.children_layout, ChildrenLayout::Grid { columns: MainAxisCellSize::Tracks(_), .. })
-        && params.implicit_tracks.component(main_axis).is_some()
+    matches!(params.layout.arrangement, ChildrenLayout::Grid { columns: MainAxisCellSize::Tracks(_), .. })
+        && params.layout.implicit_tracks.component(main_axis).is_some()
 }
 
 /// Whether a grid places its items as CSS does (`grid_place`) rather than
@@ -1567,10 +1567,10 @@ fn css_placed<T: Solve + ?Sized>(tree: &T, grid: T::NodeId, n_main: usize, main_
     while let Some(child) = next {
         next = tree.next_sibling(child);
         let params = tree.node_layout_params(child);
-        if params.disabled || params.free_placement { continue; }
-        if (params.grid_start.x == 0) != (params.grid_start.y == 0) { return true; }
-        let start = *params.grid_start.component(main_axis) as usize;
-        let span = (*params.grid_span.component(main_axis)).max(1) as usize;
+        if params.node.disabled || params.item.free_placement { continue; }
+        if (params.item.grid_start.x == 0) != (params.item.grid_start.y == 0) { return true; }
+        let start = *params.item.grid_start.component(main_axis) as usize;
+        let span = (*params.item.grid_span.component(main_axis)).max(1) as usize;
         if grows && start.saturating_sub(1) + span > n_main { return true; }
     }
     false
@@ -1587,9 +1587,9 @@ fn place_css_grid<T: Solve + ?Sized>(tree: &mut T, grid: T::NodeId, n_main: usiz
         while let Some(child) = next {
             next = tree.next_sibling(child);
             let params = tree.node_layout_params(child);
-            if params.disabled || params.free_placement { continue; }
-            let start = *params.grid_start.component(main_axis) as usize;
-            columns = columns.max(start.saturating_sub(1) + (*params.grid_span.component(main_axis)).max(1) as usize);
+            if params.node.disabled || params.item.free_placement { continue; }
+            let start = *params.item.grid_start.component(main_axis) as usize;
+            columns = columns.max(start.saturating_sub(1) + (*params.item.grid_span.component(main_axis)).max(1) as usize);
         }
     }
     let main_tracks = if columns > n_main { Lu::count_wide(columns as u128) } else { main_tracks };
@@ -1599,10 +1599,10 @@ fn place_css_grid<T: Solve + ?Sized>(tree: &mut T, grid: T::NodeId, n_main: usiz
     while let Some(child) = next {
         next = tree.next_sibling(child);
         let params = tree.node_layout_params(child);
-        if params.disabled || params.free_placement { continue; }
-        let (start_main, start_cross) = (*params.grid_start.component(main_axis), *params.grid_start.component(main_axis.other()));
-        let span_main = (*params.grid_span.component(main_axis)).max(1).min(columns as u16) as usize;
-        let span_cross = (*params.grid_span.component(main_axis.other())).max(1) as usize;
+        if params.node.disabled || params.item.free_placement { continue; }
+        let (start_main, start_cross) = (*params.item.grid_start.component(main_axis), *params.item.grid_start.component(main_axis.other()));
+        let span_main = (*params.item.grid_span.component(main_axis)).max(1).min(columns as u16) as usize;
+        let span_cross = (*params.item.grid_span.component(main_axis.other())).max(1) as usize;
         let main = (start_main != 0).then(|| (start_main as usize - 1).min(columns - span_main));
         let cross = (start_cross != 0).then(|| start_cross as usize - 1);
         items.push(grid_place::PlaceItem { main, cross, span_main, span_cross });
@@ -1631,7 +1631,7 @@ impl<T: Solve + ?Sized> grid_sparse::Inputs for GridInput<'_, T> {
     fn inspect(&self, child: Self::Id) -> (Option<Self::Id>, Option<(u16, u16)>) {
         let next = self.tree.next_sibling(child);
         let item = self.tree.node_layout_params(child);
-        (next, grid_state::assignment_item(item.disabled, item.free_placement, item.grid_span.x, item.grid_span.y, item.grid_start.x, item.grid_start.y, self.main == Y))
+        (next, grid_state::assignment_item(item.node.disabled, item.item.free_placement, item.item.grid_span.x, item.item.grid_span.y, item.item.grid_start.x, item.item.grid_start.y, self.main == Y))
     }
 
     #[inline]
@@ -1642,7 +1642,7 @@ impl<T: Solve + ?Sized> grid_sparse::Inputs for GridInput<'_, T> {
     #[inline]
     fn explicit(&self, child: Self::Id) -> Option<(u16, u16, u16, u16)> {
         let item = self.tree.node_layout_params(child);
-        grid_state::explicit_item(item.disabled, item.free_placement, item.grid_span.x, item.grid_span.y, item.grid_start.x, item.grid_start.y, self.main == Y)
+        grid_state::explicit_item(item.node.disabled, item.item.free_placement, item.item.grid_span.x, item.item.grid_span.y, item.item.grid_start.x, item.item.grid_start.y, self.main == Y)
     }
 }
 
@@ -1705,13 +1705,22 @@ mod tests {
         ] {
             let mut tree = DependencyTree {
                 params: [
-                    LayoutParams { size: Xy::new_symm(Size::FitContent), children_layout, ..LayoutParams::DEFAULT },
-                    LayoutParams { size: Xy::new(Size::AspectRatio(Lu::px(2)), Size::FitContent),
-                        content_measure: ContentMeasure::HeightForWidth, ..LayoutParams::DEFAULT },
-                    LayoutParams { size: Xy::new_symm(Size::FitContent), children_layout: ChildrenLayout::Sequence { axis: Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
-                        ..LayoutParams::DEFAULT },
-                    LayoutParams { size: Xy::new_symm(Size::FitContent), content_measure: ContentMeasure::Independent,
-                        ..LayoutParams::DEFAULT },
+                    LayoutParams { rules: BoxRules { size: Xy::new_symm(Size::FitContent), ..LayoutParams::DEFAULT.rules }, layout: ChildrenParams { arrangement: children_layout, ..LayoutParams::DEFAULT.layout }, ..LayoutParams::DEFAULT },
+                    LayoutParams {
+                        rules: BoxRules { size: Xy::new(Size::AspectRatio(Lu::px(2)), Size::FitContent), ..LayoutParams::DEFAULT.rules },
+                        measure: Measure { custom: ContentMeasure::HeightForWidth, ..LayoutParams::DEFAULT.measure },
+                        ..LayoutParams::DEFAULT
+                    },
+                    LayoutParams {
+                        rules: BoxRules { size: Xy::new_symm(Size::FitContent), ..LayoutParams::DEFAULT.rules },
+                        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..LayoutParams::DEFAULT.layout },
+                        ..LayoutParams::DEFAULT
+                    },
+                    LayoutParams {
+                        rules: BoxRules { size: Xy::new_symm(Size::FitContent), ..LayoutParams::DEFAULT.rules },
+                        measure: Measure { custom: ContentMeasure::Independent, ..LayoutParams::DEFAULT.measure },
+                        ..LayoutParams::DEFAULT
+                    },
                 ],
                 nodes: [NodeLayoutData::new(); 4],
                 layout: LayoutData::new(),
@@ -1755,14 +1764,15 @@ mod tests {
         std::thread::Builder::new().stack_size(256 * 1024).spawn(|| {
             let mut tree: LayoutTree = LayoutTree::new();
             let root = tree.root();
-            let branch = LayoutParams { size: Xy::new_symm(Size::FitContent), ..LayoutParams::DEFAULT };
+            let branch = LayoutParams { rules: BoxRules { size: Xy::new_symm(Size::FitContent), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT };
             tree.update_node_params(&root, branch).unwrap();
             let mut parent = root.clone();
             for _ in 0..4096 {
                 parent = tree.add_node(&parent, branch).unwrap().into();
             }
             let leaf = tree.add_node(&parent, LayoutParams {
-                size: Xy::new(Size::Pixels(Lu::px(17)), Size::Pixels(Lu::px(11))), ..LayoutParams::DEFAULT
+                rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(17)), Size::Pixels(Lu::px(11))), ..LayoutParams::DEFAULT.rules },
+                ..LayoutParams::DEFAULT
             }).unwrap();
             tree.solve_layout(Xy::new_symm(Lu::px(100))).unwrap();
             let bounds = tree.layout(&root).unwrap();
@@ -1773,7 +1783,7 @@ mod tests {
 
     #[test]
     fn fixed_leaf_reset_restores_both_slots_and_discards_parent_flow() {
-        let params = LayoutParams { size: Xy::new(Size::Pixels(Lu::ZERO), Size::Pixels(Lu::px(12))), ..LayoutParams::DEFAULT };
+        let params = LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::ZERO), Size::Pixels(Lu::px(12))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT };
         let mut prepared = NodeLayoutData::new();
         assert!(prepare_nodes::seed_pixels::<RustFloat>(&mut prepared, &params, None));
         let mut leaf = NodeLayoutData::new();
@@ -1798,21 +1808,23 @@ mod tests {
         let window = Xy::new(Lu::px(100), Lu::px(100));
         let mut tree = LayoutTree::<()>::new();
         let grid = tree.add_node(&tree.root(), LayoutParams {
-            size: Xy::new(Size::AspectRatio(Lu::px(2)), Size::FitContent),
-            min_size: Xy::new(None, Some(Size::Pixels(Lu::px(20)))),
-            children_layout: ChildrenLayout::Grid {
-                columns: MainAxisCellSize::Width(Lu::px(12)), main_axis: X,
-                spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, backfill: true, lanes: false
+            rules: BoxRules { size: Xy::new(Size::AspectRatio(Lu::px(2)), Size::FitContent), min: Xy::new(None, Some(Size::Pixels(Lu::px(20)))), ..LayoutParams::DEFAULT.rules },
+            layout: ChildrenParams {
+                arrangement: ChildrenLayout::Grid {
+                    columns: MainAxisCellSize::Width(Lu::px(12)), main_axis: X,
+                    spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, backfill: true, lanes: false
+                },
+                ..LayoutParams::DEFAULT.layout
             },
-            position: Xy::new_symm(Pos::Start),
+            item: ItemParams { position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item },
             ..LayoutParams::DEFAULT
         }).unwrap();
         let item = LayoutParams {
-            size: Xy::new(Size::Pixels(Lu::px(5)), Size::Pixels(Lu::px(30))),
-            position: Xy::new_symm(Pos::Start),
+            rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(5)), Size::Pixels(Lu::px(30))), ..LayoutParams::DEFAULT.rules },
+            item: ItemParams { position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item },
             ..LayoutParams::DEFAULT
         };
-        let wide = tree.add_node(&grid, LayoutParams { grid_span: Xy::new(2, 1), ..item }).unwrap();
+        let wide = tree.add_node(&grid, LayoutParams { item: ItemParams { grid_span: Xy::new(2, 1), ..item.item }, ..item }).unwrap();
         let same_row = tree.add_node(&grid, item).unwrap();
         tree.solve_layout(window).unwrap();
         assert!(tree.warnings().iter().any(|warning| matches!(warning, LayoutWarning::Cycle { .. })));
@@ -1872,14 +1884,14 @@ mod tests {
         let mut tree: LayoutTree = LayoutTree::new();
         let root = tree.root();
         tree.update_node_params(&root, LayoutParams {
-            children_layout: ChildrenLayout::Sequence { arrange: Arrange::Start, axis: X, spacing: Lu::ZERO, lines: None },
+            layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { arrange: Arrange::Start, axis: X, spacing: Lu::ZERO, lines: None }, ..LayoutParams::DEFAULT.layout },
             ..LayoutParams::DEFAULT
         }).unwrap();
         let mut children = Vec::new();
         for i in 0..12 {
             let minimum = if i == 0 { Lu::px(16) } else { Lu::ONE };
             children.push(tree.add_node(&root, LayoutParams {
-                min_size: Xy::new(Some(Size::Pixels(minimum)), None),
+                rules: BoxRules { min: Xy::new(Some(Size::Pixels(minimum)), None), ..LayoutParams::DEFAULT.rules },
                 ..LayoutParams::DEFAULT
             }).unwrap());
         }
@@ -1904,27 +1916,30 @@ mod tests {
                     let run = |force_ordinary: bool| {
                         let mut tree: LayoutTree = LayoutTree::new();
                         let grid = tree.add_node(&tree.root(), LayoutParams {
-                            size: Xy::new(Size::Frac(Lu::from_px(0.75)), Size::Fill),
-                            padding: Xy::new([Lu::from_px(2.75), Lu::from_px(1.5)], [Lu::ZERO, Lu::px(3)]),
-                            children_layout: ChildrenLayout::Grid {
-                                columns: MainAxisCellSize::Count(3), spacing_x: spacing, spacing_y: Lu::from_px(1.25),
-                                main_axis: axis, backfill: false, lanes: false
+                            rules: BoxRules { size: Xy::new(Size::Frac(Lu::from_px(0.75)), Size::Fill), padding: Xy::new([Lu::from_px(2.75), Lu::from_px(1.5)], [Lu::ZERO, Lu::px(3)]), ..LayoutParams::DEFAULT.rules },
+                            layout: ChildrenParams {
+                                arrangement: ChildrenLayout::Grid {
+                                    columns: MainAxisCellSize::Count(3), spacing_x: spacing, spacing_y: Lu::from_px(1.25),
+                                    main_axis: axis, backfill: false, lanes: false
+                                },
+                                ..LayoutParams::DEFAULT.layout
                             },
                             ..LayoutParams::DEFAULT
                         }).unwrap();
                         // A free guard bypasses the bulk path without taking a grid cell.
                         tree.add_node(&grid, LayoutParams {
-                            disabled: !force_ordinary, free_placement: true, size: Xy::new_symm(Size::Pixels(Lu::ONE)),
+                            rules: BoxRules { size: Xy::new_symm(Size::Pixels(Lu::ONE)), ..LayoutParams::DEFAULT.rules },
+                            item: ItemParams { free_placement: true, ..LayoutParams::DEFAULT.item },
+                            node: NodeParams { disabled: !force_ordinary, ..LayoutParams::DEFAULT.node },
                             ..LayoutParams::DEFAULT
                         }).unwrap();
                         let mut nodes = Vec::new();
                         for i in 0..6 {
                             let mut p = LayoutParams {
-                                grid_span: Xy::new(i % 2 + 1, i),
-                                margin: Xy::new([Margin::px(Lu::from_px(-0.375)).unwrap(), Margin::px(Lu::from_px(2.25)).unwrap()], [Margin::ZERO, Margin::ZERO]),
+                                item: ItemParams { grid_span: Xy::new(i % 2 + 1, i), margin: Xy::new([Margin::px(Lu::from_px(-0.375)).unwrap(), Margin::px(Lu::from_px(2.25)).unwrap()], [Margin::ZERO, Margin::ZERO]), ..LayoutParams::DEFAULT.item },
                                 ..LayoutParams::DEFAULT
                             };
-                            if mixed && i == 3 { p.min_size.y = Some(Size::Pixels(Lu::px(11))); }
+                            if mixed && i == 3 { p.rules.min.y = Some(Size::Pixels(Lu::px(11))); }
                             nodes.push(tree.add_node(&grid, p).unwrap());
                         }
                         tree.solve_layout(Xy::new(Lu::from_px(139.5), Lu::from_px(91.25))).unwrap();
@@ -1949,19 +1964,19 @@ mod tests {
             let axis = main.other();
             let mut tree: LayoutTree = LayoutTree::new();
             let mut stack = LayoutParams {
-                children_layout: ChildrenLayout::Sequence { axis: main, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
-                image: Some(Xy::new_symm(Lu::px(9))),
+                measure: Measure { image: Some(Xy::new_symm(Lu::px(9))), ..LayoutParams::DEFAULT.measure },
+                layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: main, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..LayoutParams::DEFAULT.layout },
                 ..LayoutParams::DEFAULT
             };
-            stack.size[axis] = Size::FitContent;
-            stack.padding[axis] = [Lu::from_px(1.5), Lu::px(2)];
+            stack.rules.size[axis] = Size::FitContent;
+            stack.rules.padding[axis] = [Lu::from_px(1.5), Lu::px(2)];
             let parent = tree.add_node(&tree.root(), stack).unwrap();
             let mut item = LayoutParams::DEFAULT;
-            item.size[axis] = Size::Pixels(Lu::from_px(17.5));
-            item.margin[axis] = [Margin::px(Lu::px(3)).unwrap(), Margin::px(-Lu::ONE).unwrap()];
+            item.rules.size[axis] = Size::Pixels(Lu::from_px(17.5));
+            item.item.margin[axis] = [Margin::px(Lu::px(3)).unwrap(), Margin::px(-Lu::ONE).unwrap()];
             let child = tree.add_node(&parent, item).unwrap();
             for (disabled, free_placement) in [(true, false), (false, true)] {
-                tree.add_node(&parent, LayoutParams { size: Xy::new_symm(Size::Pixels(Lu::px(100))), disabled, free_placement, ..item }).unwrap();
+                tree.add_node(&parent, LayoutParams { rules: BoxRules { size: Xy::new_symm(Size::Pixels(Lu::px(100))), ..item.rules }, item: ItemParams { free_placement, ..item.item }, node: NodeParams { disabled, ..item.node }, ..item }).unwrap();
             }
             let window = Xy::new_symm(Lu::px(100));
             let slot = slot_index(axis, Kind::Regular);
@@ -1970,7 +1985,7 @@ mod tests {
 
             // Later frames check the published extent.
             let extent = |tree: &LayoutTree| { let edges = tree.layout(&parent).unwrap()[axis]; edges[1] - edges[0] };
-            item.max_size[axis] = Some(Size::Pixels(Lu::px(10)));
+            item.rules.max[axis] = Some(Size::Pixels(Lu::px(10)));
             tree.update_node_params(&child, item).unwrap();
             tree.solve_layout(window).unwrap();
             assert_eq!(extent(&tree), Lu::from_px(15.5));
@@ -1991,16 +2006,14 @@ mod tests {
             let solve = |text| {
                 let mut tree: LayoutTree = LayoutTree::new();
                 let parent = tree.add_node(&tree.root(), LayoutParams {
-                    children_layout: ChildrenLayout::Sequence { axis: X, arrange: Arrange::Start, spacing: Lu::px(3), lines: None },
-                    size: Xy::new(Size::Fill, Size::FitContent),
-                    padding: Xy::new([Lu::ZERO; 2], padding),
-                    image: Some(Xy::new(Lu::ZERO, image)),
-                    text,
+                    rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), padding: Xy::new([Lu::ZERO; 2], padding), ..LayoutParams::DEFAULT.rules },
+                    measure: Measure { image: Some(Xy::new(Lu::ZERO, image)), text, ..LayoutParams::DEFAULT.measure },
+                    layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: X, arrange: Arrange::Start, spacing: Lu::px(3), lines: None }, ..LayoutParams::DEFAULT.layout },
                     ..LayoutParams::DEFAULT
                 }).unwrap();
                 tree.add_node(&parent, LayoutParams {
-                    size: Xy::new(Size::Fill, Size::Pixels(pixels)),
-                    margin: Xy::new([Margin::ZERO; 2], [margin; 2]),
+                    rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(pixels)), ..LayoutParams::DEFAULT.rules },
+                    item: ItemParams { margin: Xy::new([Margin::ZERO; 2], [margin; 2]), ..LayoutParams::DEFAULT.item },
                     ..LayoutParams::DEFAULT
                 }).unwrap();
                 tree.solve_layout(Xy::new_symm(Lu::px(100))).unwrap();
@@ -2020,17 +2033,17 @@ mod tests {
             let cross = axis.other();
             let mut tree: LayoutTree = LayoutTree::new();
             let mut wrap = LayoutParams {
-                children_layout: ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing: Lu::ZERO, lines: Some(crate::declarations::Lines::new(Lu::ZERO)) },
+                layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing: Lu::ZERO, lines: Some(crate::declarations::Lines::new(Lu::ZERO)) }, ..LayoutParams::DEFAULT.layout },
                 ..LayoutParams::DEFAULT
             };
-            wrap.size[axis] = Size::Pixels(Lu::px(20));
-            wrap.size[cross] = Size::FitContent;
+            wrap.rules.size[axis] = Size::Pixels(Lu::px(20));
+            wrap.rules.size[cross] = Size::FitContent;
             let parent = tree.add_node(&tree.root(), wrap).unwrap();
-            let mut item = LayoutParams { size: Xy::new_symm(Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT };
-            item.size[cross] = Size::Pixels(Lu::px(30));
+            let mut item = LayoutParams { rules: BoxRules { size: Xy::new_symm(Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT };
+            item.rules.size[cross] = Size::Pixels(Lu::px(30));
             let fixed = tree.add_node(&parent, item).unwrap();
-            item.size[cross] = Size::Fill;
-            item.margin[cross] = [Margin::px(Lu::from_px(2.5)).unwrap(), Margin::px(Lu::from_px(-0.5)).unwrap()];
+            item.rules.size[cross] = Size::Fill;
+            item.item.margin[cross] = [Margin::px(Lu::from_px(2.5)).unwrap(), Margin::px(Lu::from_px(-0.5)).unwrap()];
             let fill = tree.add_node(&parent, item).unwrap();
             for (remove_fixed, expected) in [(false, Lu::px(28)), (true, Lu::ZERO)] {
                 if remove_fixed {
@@ -2058,19 +2071,19 @@ mod tests {
             let cross = axis.other();
             let mut tree: LayoutTree = LayoutTree::new();
             let mut wrap = LayoutParams {
-                children_layout: ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing: Lu::px(2), lines: Some(crate::declarations::Lines::new(Lu::px(3))) },
+                layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing: Lu::px(2), lines: Some(crate::declarations::Lines::new(Lu::px(3))) }, ..LayoutParams::DEFAULT.layout },
                 ..LayoutParams::DEFAULT
             };
-            wrap.size[axis] = Size::Pixels(Lu::px(20));
-            wrap.size[cross] = Size::FitContent;
+            wrap.rules.size[axis] = Size::Pixels(Lu::px(20));
+            wrap.rules.size[cross] = Size::FitContent;
             let parent = tree.add_node(&tree.root(), wrap).unwrap();
-            let mut item = LayoutParams { size: Xy::new_symm(Size::Pixels(Lu::px(9))), ..LayoutParams::DEFAULT };
-            item.size[cross] = Size::Pixels(Lu::px(4));
+            let mut item = LayoutParams { rules: BoxRules { size: Xy::new_symm(Size::Pixels(Lu::px(9))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT };
+            item.rules.size[cross] = Size::Pixels(Lu::px(4));
             let first = tree.add_node(&parent, item).unwrap();
             let second = tree.add_node(&parent, item).unwrap();
-            let free = tree.add_node(&parent, LayoutParams { free_placement: true, ..item }).unwrap();
-            let disabled = tree.add_node(&parent, LayoutParams { disabled: true, ..item }).unwrap();
-            item.size[cross] = Size::Pixels(Lu::px(8));
+            let free = tree.add_node(&parent, LayoutParams { item: ItemParams { free_placement: true, ..item.item }, ..item }).unwrap();
+            let disabled = tree.add_node(&parent, LayoutParams { node: NodeParams { disabled: true, ..item.node }, ..item }).unwrap();
+            item.rules.size[cross] = Size::Pixels(Lu::px(8));
             let moved_up = tree.add_node(&parent, item).unwrap();
             tree.add_node(&moved_up, item).unwrap();
             let window = Xy::new_symm(Lu::px(120));
@@ -2100,27 +2113,26 @@ mod tests {
         let mut tree: LayoutTree = LayoutTree::new();
         let root = tree.root();
         tree.update_node_params(&root, LayoutParams {
-            size: Xy::new(Size::FitContent, Size::Pixels(Lu::px(100))),
-            children_layout: ChildrenLayout::Sequence { axis: X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: Some(crate::declarations::Lines::new(Lu::ZERO)) },
+            rules: BoxRules { size: Xy::new(Size::FitContent, Size::Pixels(Lu::px(100))), ..LayoutParams::DEFAULT.rules },
+            layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: Some(crate::declarations::Lines::new(Lu::ZERO)) }, ..LayoutParams::DEFAULT.layout },
             ..LayoutParams::DEFAULT
         }).unwrap();
         // X Fit -> first child's ratio -> its Final X bound -> the parent's
         // share. The second ratio then enters cross Flow while share is active.
         tree.add_node(&root, LayoutParams {
-            size: Xy::new_symm(Size::AspectRatio(Lu::ONE)),
-            min_size: Xy::new(Some(Size::Fill), None),
+            rules: BoxRules { size: Xy::new_symm(Size::AspectRatio(Lu::ONE)), min: Xy::new(Some(Size::Fill), None), ..LayoutParams::DEFAULT.rules },
             ..LayoutParams::DEFAULT
         }).unwrap();
         tree.add_node(&root, LayoutParams {
-            size: Xy::new(Size::AspectRatio(Lu::ONE), Size::Fill),
+            rules: BoxRules { size: Xy::new(Size::AspectRatio(Lu::ONE), Size::Fill), ..LayoutParams::DEFAULT.rules },
             ..LayoutParams::DEFAULT
         }).unwrap();
         tree.add_node(&root, LayoutParams {
-            size: Xy::new(Size::Fill, Size::Pixels(Lu::px(50))),
+            rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(50))), ..LayoutParams::DEFAULT.rules },
             ..LayoutParams::DEFAULT
         }).unwrap();
         let fill = tree.add_node(&root, LayoutParams {
-            size: Xy::new(Size::Pixels(Lu::ZERO), Size::Fill),
+            rules: BoxRules { size: Xy::new(Size::Pixels(Lu::ZERO), Size::Fill), ..LayoutParams::DEFAULT.rules },
             ..LayoutParams::DEFAULT
         }).unwrap();
         let window = Xy::new_symm(Lu::px(120));
@@ -2130,7 +2142,7 @@ mod tests {
         assert_eq!(end - start, Lu::px(50));
 
         let extra = tree.add_node(&root, LayoutParams {
-            size: Xy::new(Size::Pixels(Lu::ZERO), Size::Pixels(Lu::px(64))),
+            rules: BoxRules { size: Xy::new(Size::Pixels(Lu::ZERO), Size::Pixels(Lu::px(64))), ..LayoutParams::DEFAULT.rules },
             ..LayoutParams::DEFAULT
         }).unwrap();
         for (remove, height) in [(false, Lu::px(64)), (true, Lu::px(50))] {
@@ -2156,15 +2168,15 @@ mod tests {
             let cross = main.other();
             let mut tree: LayoutTree = LayoutTree::new();
             let mut stack = LayoutParams {
-                children_layout: ChildrenLayout::Sequence { axis: main, arrange: Arrange::Start, spacing: Lu::px(3), lines: None },
+                layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: main, arrange: Arrange::Start, spacing: Lu::px(3), lines: None }, ..LayoutParams::DEFAULT.layout },
                 ..LayoutParams::DEFAULT
             };
-            stack.size[cross] = Size::Pixels(Lu::px(100));
-            stack.padding[cross] = [Lu::px(4), Lu::px(8)];
+            stack.rules.size[cross] = Size::Pixels(Lu::px(100));
+            stack.rules.padding[cross] = [Lu::px(4), Lu::px(8)];
             let parent = tree.add_node(&tree.root(), stack).unwrap();
             let mut leaf = LayoutParams::DEFAULT;
-            leaf.size[cross] = Size::Frac(Lu::HALF);
-            leaf.size[main] = Size::AspectRatio(Lu::px(2));
+            leaf.rules.size[cross] = Size::Frac(Lu::HALF);
+            leaf.rules.size[main] = Size::AspectRatio(Lu::px(2));
             let id = tree.add_node(&parent, leaf).unwrap();
             let window = Xy::new_symm(Lu::px(100));
             tree.solve_layout(window).unwrap();
@@ -2177,7 +2189,7 @@ mod tests {
                     assert_eq!(data.values[index], size);
                 }
             }
-            stack.size[cross] = Size::Pixels(Lu::px(128));
+            stack.rules.size[cross] = Size::Pixels(Lu::px(128));
             tree.update_node_params(&parent, stack).unwrap();
             tree.solve_layout(window).unwrap();
             let edges = tree.layout(&id).unwrap()[main];
@@ -2189,13 +2201,12 @@ mod tests {
     fn main_axis_pixel_fit_preserves_sum_order_before_gaps_and_padding() {
         let mut tree: LayoutTree = LayoutTree::new();
         let parent = tree.add_node(&tree.root(), LayoutParams {
-            size: Xy::new(Size::FitContent, Size::Pixels(Lu::px(8))),
-            children_layout: ChildrenLayout::Sequence { axis: X, arrange: Arrange::Start, spacing: Lu::from_px(0.25), lines: None },
-            padding: Xy::new([Lu::ONE, Lu::px(2)], [Lu::ZERO; 2]),
+            rules: BoxRules { size: Xy::new(Size::FitContent, Size::Pixels(Lu::px(8))), padding: Xy::new([Lu::ONE, Lu::px(2)], [Lu::ZERO; 2]), ..LayoutParams::DEFAULT.rules },
+            layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: X, arrange: Arrange::Start, spacing: Lu::from_px(0.25), lines: None }, ..LayoutParams::DEFAULT.layout },
             ..LayoutParams::DEFAULT
         }).unwrap();
         for width in [Lu::px(100_000_000), Lu::ONE, Lu::px(-100_000_000), Lu::from_px(2.5)] {
-            tree.add_node(&parent, LayoutParams { size: Xy::new(Size::Pixels(width), Size::Fill), ..LayoutParams::DEFAULT }).unwrap();
+            tree.add_node(&parent, LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(width), Size::Fill), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
         }
         tree.solve_layout(Xy::new_symm(Lu::px(100))).unwrap();
         let data = tree.solved(parent.key());
@@ -2210,11 +2221,11 @@ mod tests {
         let mut tree: LayoutTree = LayoutTree::new();
         let root = tree.root();
         tree.update_node_params(&root, LayoutParams {
-            children_layout: ChildrenLayout::Sequence { arrange: Arrange::Start, axis: X, spacing: Lu::ZERO, lines: None },
+            layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { arrange: Arrange::Start, axis: X, spacing: Lu::ZERO, lines: None }, ..LayoutParams::DEFAULT.layout },
             ..LayoutParams::DEFAULT
         }).unwrap();
         let constrained = tree.add_node(&root, LayoutParams {
-            min_size: Xy::new(Some(Size::Pixels(Lu::px(80))), None),
+            rules: BoxRules { min: Xy::new(Some(Size::Pixels(Lu::px(80))), None), ..LayoutParams::DEFAULT.rules },
             ..LayoutParams::DEFAULT
         }).unwrap();
         let unconstrained = tree.add_node(&root, LayoutParams::DEFAULT).unwrap();
@@ -2235,14 +2246,17 @@ mod tests {
                     let mut tree = LayoutTree::<()>::new();
                     let root = tree.root();
                     tree.update_node_params(&root, LayoutParams {
-                        children_layout: ChildrenLayout::Grid {
-                            columns: MainAxisCellSize::Count(count), main_axis: main, backfill,
-                            spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, lanes: false,
+                        layout: ChildrenParams {
+                            arrangement: ChildrenLayout::Grid {
+                                columns: MainAxisCellSize::Count(count), main_axis: main, backfill,
+                                spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, lanes: false,
+                            },
+                            ..LayoutParams::DEFAULT.layout
                         },
                         ..LayoutParams::DEFAULT
                     }).unwrap();
                     let mut item = LayoutParams::DEFAULT;
-                    item.grid_span[main] = u16::MAX;
+                    item.item.grid_span[main] = u16::MAX;
                     tree.add_node(&root, item).unwrap();
                     let second = tree.add_node(&root, LayoutParams::DEFAULT).unwrap();
                     let third = tree.add_node(&root, LayoutParams::DEFAULT).unwrap();
@@ -2258,14 +2272,17 @@ mod tests {
                 let mut tree = LayoutTree::<()>::new();
                 let root = tree.root();
                 tree.update_node_params(&root, LayoutParams {
-                    children_layout: ChildrenLayout::Grid {
-                        columns: MainAxisCellSize::Count(1), main_axis: main, backfill,
-                        spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, lanes: false,
+                    layout: ChildrenParams {
+                        arrangement: ChildrenLayout::Grid {
+                            columns: MainAxisCellSize::Count(1), main_axis: main, backfill,
+                            spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, lanes: false,
+                        },
+                        ..LayoutParams::DEFAULT.layout
                     },
                     ..LayoutParams::DEFAULT
                 }).unwrap();
                 let mut item = LayoutParams::DEFAULT;
-                item.grid_span[cross] = u16::MAX;
+                item.item.grid_span[cross] = u16::MAX;
                 tree.add_node(&root, item).unwrap();
                 let second = tree.add_node(&root, LayoutParams::DEFAULT).unwrap();
                 let third = tree.add_node(&root, LayoutParams::DEFAULT).unwrap();
@@ -2284,21 +2301,24 @@ mod tests {
         let root = tree.root();
         let window = Xy::new(Lu::px(16777216), Lu::px(20));
         let grid = |track_width| LayoutParams {
-            children_layout: ChildrenLayout::Grid {
-                columns: MainAxisCellSize::Width(track_width), main_axis: X, backfill: false,
-                spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, lanes: false,
+            layout: ChildrenParams {
+                arrangement: ChildrenLayout::Grid {
+                    columns: MainAxisCellSize::Width(track_width), main_axis: X, backfill: false,
+                    spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, lanes: false,
+                },
+                ..LayoutParams::DEFAULT.layout
             },
             ..LayoutParams::DEFAULT
         };
         let container = tree.add_node(&root, grid(Lu::ONE)).unwrap();
         let mut item = LayoutParams::DEFAULT;
-        item.grid_span.x = u16::MAX;
+        item.item.grid_span.x = u16::MAX;
         for _ in 0..256 { tree.add_node(&container, item).unwrap(); }
-        item.grid_span.x = 257;
+        item.item.grid_span.x = 257;
         let last = tree.add_node(&container, item).unwrap();
         // Keep the localized width change below the incremental queue's full-solve crossover.
         for _ in 0..2048 {
-            tree.add_node(&root, LayoutParams { size: Xy::new_symm(Size::Pixels(Lu::ONE)), ..LayoutParams::DEFAULT }).unwrap();
+            tree.add_node(&root, LayoutParams { rules: BoxRules { size: Xy::new_symm(Size::Pixels(Lu::ONE)), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
         }
         tree.solve_layout(window).unwrap();
         assert_eq!(tree.layout(&last).unwrap().y, [Lu::px(10), Lu::px(20)]);
@@ -2323,15 +2343,18 @@ mod tests {
                 let mut tree = LayoutTree::<()>::new();
                 let root = tree.root();
                 tree.update_node_params(&root, LayoutParams {
-                    children_layout: ChildrenLayout::Grid {
-                        columns, main_axis: X, backfill, spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, lanes: false,
+                    layout: ChildrenParams {
+                        arrangement: ChildrenLayout::Grid {
+                            columns, main_axis: X, backfill, spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, lanes: false,
+                        },
+                        ..LayoutParams::DEFAULT.layout
                     },
                     ..LayoutParams::DEFAULT
                 }).unwrap();
                 let mut item = LayoutParams::DEFAULT;
-                item.grid_span = Xy::new(5, 3);
+                item.item.grid_span = Xy::new(5, 3);
                 let a = tree.add_node(&root, item).unwrap();
-                item.grid_span = Xy::new(2, 7);
+                item.item.grid_span = Xy::new(2, 7);
                 let b = tree.add_node(&root, item).unwrap();
                 tree.solve_layout(Xy::new(count, Lu::px(7))).unwrap();
                 assert_eq!(tree.layout(&a).unwrap(), Xy::new([Lu::ZERO, Lu::px(5)], [Lu::ZERO, Lu::px(3)]));
@@ -2349,16 +2372,19 @@ mod tests {
                 let mut tree = LayoutTree::<()>::new();
                 let root = tree.root();
                 tree.update_node_params(&root, LayoutParams {
-                    children_layout: ChildrenLayout::Grid {
-                        columns: MainAxisCellSize::Count(400_000), main_axis: main, backfill,
-                        spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, lanes: false,
+                    layout: ChildrenParams {
+                        arrangement: ChildrenLayout::Grid {
+                            columns: MainAxisCellSize::Count(400_000), main_axis: main, backfill,
+                            spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, lanes: false,
+                        },
+                        ..LayoutParams::DEFAULT.layout
                     },
                     ..LayoutParams::DEFAULT
                 }).unwrap();
                 let mut ids = Vec::new();
                 for _ in 0..7 {
                     ids.push(tree.add_node(&root, LayoutParams {
-                        grid_span: Xy::new_symm(span),
+                        item: ItemParams { grid_span: Xy::new_symm(span), ..LayoutParams::DEFAULT.item },
                         ..LayoutParams::DEFAULT
                     }).unwrap());
                 }
@@ -2443,14 +2469,17 @@ mod tests {
         let mut tree = LayoutTree::<()>::new();
         let root = tree.root();
         tree.update_node_params(&root, LayoutParams {
-            children_layout: ChildrenLayout::Grid {
-                columns: MainAxisCellSize::Count(columns as u32),
-                main_axis: X, backfill, spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, lanes: false,
+            layout: ChildrenParams {
+                arrangement: ChildrenLayout::Grid {
+                    columns: MainAxisCellSize::Count(columns as u32),
+                    main_axis: X, backfill, spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, lanes: false,
+                },
+                ..LayoutParams::DEFAULT.layout
             },
             ..LayoutParams::DEFAULT
         }).unwrap();
         let ids: Vec<_> = placements.iter().map(|&(_, _, height, width)| tree.add_node(&root, LayoutParams {
-            grid_span: Xy::new(width as u16, height as u16),
+            item: ItemParams { grid_span: Xy::new(width as u16, height as u16), ..LayoutParams::DEFAULT.item },
             ..LayoutParams::DEFAULT
         }).unwrap()).collect();
         tree.solve_layout(Xy::new(Lu::px(columns as i32), Lu::px(rows as i32))).unwrap();

@@ -33,22 +33,22 @@ fn child_rules(layout: ChildrenLayout) -> Option<ChildRules> {
 }
 
 fn size_rules(p: &LayoutParams, axis: Axis) -> [Option<std::mem::Discriminant<Size>>; 3] {
-    [Some(p.size[axis]), p.min_size[axis], p.max_size[axis]]
+    [Some(p.rules.size[axis]), p.rules.min[axis], p.rules.max[axis]]
         .map(|s| s.map(|value| std::mem::discriminant(&value)))
 }
 
 fn same_rules(a: &LayoutParams, b: &LayoutParams) -> bool {
-    a.disabled == b.disabled
-        && a.free_placement == b.free_placement
-        && a.grid_span == b.grid_span
-        && a.grid_start == b.grid_start
-        && a.text == b.text
-        && a.content_measure == b.content_measure
-        && a.image.is_some() == b.image.is_some()
-        && matches!((child_rules(a.children_layout), child_rules(b.children_layout)), (Some(x), Some(y)) if x == y)
+    a.node.disabled == b.node.disabled
+        && a.item.free_placement == b.item.free_placement
+        && a.item.grid_span == b.item.grid_span
+        && a.item.grid_start == b.item.grid_start
+        && a.measure.text == b.measure.text
+        && a.measure.custom == b.measure.custom
+        && a.measure.image.is_some() == b.measure.image.is_some()
+        && matches!((child_rules(a.layout.arrangement), child_rules(b.layout.arrangement)), (Some(x), Some(y)) if x == y)
         // How each axis combines its declarations.
         && [X, Y].into_iter().all(|axis| {
-            a.size_rule[axis].base == b.size_rule[axis].base && a.size_rule[axis].fill_unit == b.size_rule[axis].fill_unit
+            a.rules.rule[axis].base == b.rules.rule[axis].base && a.rules.rule[axis].fill_unit == b.rules.rule[axis].fill_unit
         })
         && size_rules(a, X) == size_rules(b, X)
         && size_rules(a, Y) == size_rules(b, Y)
@@ -81,11 +81,11 @@ fn track_inputs(layout: ChildrenLayout, axis: Axis) -> [u64; 3] {
 /// content region across `axis` reads it.
 fn bound(p: &LayoutParams, axis: Axis) -> u64 {
     let unbounded = Lu::INFINITY.to_bits();
-    let Size::Pixels(size) = p.size[axis] else { return unbounded };
-    if !size.is_finite() || p.size_rule[axis].base != SizeBase::Regular {
+    let Size::Pixels(size) = p.rules.size[axis] else { return unbounded };
+    if !size.is_finite() || p.rules.rule[axis].base != SizeBase::Regular {
         return unbounded;
     }
-    match p.min_size[axis] {
+    match p.rules.min[axis] {
         None => size.to_bits(),
         Some(Size::Pixels(min)) if min.is_finite() => size.max(min).to_bits(),
         _ => unbounded,
@@ -96,12 +96,12 @@ fn bound(p: &LayoutParams, axis: Axis) -> u64 {
 /// tracks (`grid_content::templated`): they are sized within its pixel
 /// bounds there.
 fn templated(p: &LayoutParams, axis: Axis) -> bool {
-    match p.children_layout {
+    match p.layout.arrangement {
         ChildrenLayout::Grid { columns, main_axis, .. } => {
             if main_axis == axis {
                 matches!(columns, MainAxisCellSize::Tracks(_))
             } else {
-                p.grid_rows.is_some() || p.implicit_tracks[axis].is_some()
+                p.layout.grid_rows.is_some() || p.layout.implicit_tracks[axis].is_some()
             }
         }
         _ => false,
@@ -128,28 +128,28 @@ fn reports_all_numeric_inputs() {
     // What moves a node's inner extent on each axis: its padding there, its
     // layout's gaps and counts, and a templated grid's pixel bounds.
     let own = [X, Y].map(|axis| {
-        !old.padding[axis].matches_bits(&new.padding[axis])
-            || track_inputs(old.children_layout, axis) != track_inputs(new.children_layout, axis)
+        !old.rules.padding[axis].matches_bits(&new.rules.padding[axis])
+            || track_inputs(old.layout.arrangement, axis) != track_inputs(new.layout.arrangement, axis)
             || (templated(&new, axis)
-                && (!old.min_size[axis].matches_bits(&new.min_size[axis])
-                    || !old.max_size[axis].matches_bits(&new.max_size[axis])))
+                && (!old.rules.min[axis].matches_bits(&new.rules.min[axis])
+                    || !old.rules.max[axis].matches_bits(&new.rules.max[axis])))
     });
     // A corner-avoiding node's region on each axis reads all of that on
     // both, and its declared bounds.
-    let shaped = new.containment.avoids_corners()
+    let shaped = new.layout.containment.avoids_corners()
         && (own[0] || own[1] || bound(&old, X) != bound(&new, X) || bound(&old, Y) != bound(&new, Y));
     let mut changed_maximum = false;
     let mut changed_padding = false;
     for axis in [X, Y] {
         let declarations = [
-            (Kind::Regular, old.size[axis].matches_bits(&new.size[axis])),
+            (Kind::Regular, old.rules.size[axis].matches_bits(&new.rules.size[axis])),
             (
                 Kind::Min,
-                old.min_size[axis].matches_bits(&new.min_size[axis]),
+                old.rules.min[axis].matches_bits(&new.rules.min[axis]),
             ),
             (
                 Kind::Max,
-                old.max_size[axis].matches_bits(&new.max_size[axis]),
+                old.rules.max[axis].matches_bits(&new.rules.max[axis]),
             ),
         ];
         for (kind, same) in declarations {
@@ -157,24 +157,24 @@ fn reports_all_numeric_inputs() {
                 registration_rules::declaration_changed(change.declared, slot_index(axis, kind));
             assert_eq!(queued, !same);
         }
-        let padding = !old.padding[axis].matches_bits(&new.padding[axis]);
+        let padding = !old.rules.padding[axis].matches_bits(&new.rules.padding[axis]);
         changed_padding |= padding;
-        changed_maximum |= !old.max_size[axis].matches_bits(&new.max_size[axis]);
+        changed_maximum |= !old.rules.max[axis].matches_bits(&new.rules.max[axis]);
         assert_eq!(change.inner[axis], own[if axis == X { 0 } else { 1 }] || shaped);
         assert_eq!(
             change.margin[axis],
-            !new.free_placement && !old.margin[axis].matches_bits(&new.margin[axis])
+            !new.item.free_placement && !old.item.margin[axis].matches_bits(&new.item.margin[axis])
         );
     }
     assert_eq!(
         change.fill_weight,
-        !new.free_placement && !old.fill_weight.matches_bits(&new.fill_weight)
+        !new.item.free_placement && !old.item.fill_weight.matches_bits(&new.item.fill_weight)
     );
     let host_constraints_changed =
-        new.content_measure != ContentMeasure::None && (changed_padding || changed_maximum);
+        new.measure.custom != ContentMeasure::None && (changed_padding || changed_maximum);
     assert_eq!(
         change.content,
-        !old.image.matches_bits(&new.image) || host_constraints_changed
+        !old.measure.image.matches_bits(&new.measure.image) || host_constraints_changed
     );
 }
 
@@ -185,29 +185,29 @@ fn reports_all_numeric_inputs() {
 /// only where contour spacing or per-cell insets are, which recapture it
 /// (`NodeChange::recaptures`). `free_margins` is read by no finisher.
 fn same_sizing_reads(a: &LayoutParams, b: &LayoutParams) -> bool {
-    a.size.matches_bits(&b.size)
-        && a.min_size.matches_bits(&b.min_size)
-        && a.max_size.matches_bits(&b.max_size)
-        && a.padding.matches_bits(&b.padding)
-        && a.margin.matches_bits(&b.margin)
-        && a.children_layout.matches_bits(&b.children_layout)
-        && a.free_placement == b.free_placement
-        && a.grid_rows.matches_bits(&b.grid_rows)
-        && a.subgrid_rows == b.subgrid_rows
-        && a.implicit_tracks.matches_bits(&b.implicit_tracks)
-        && a.scrolls.matches_bits(&b.scrolls)
-        && a.grid_span.matches_bits(&b.grid_span)
-        && a.turned == b.turned
-        && a.transform.matches_bits(&b.transform)
-        && a.outline.matches_bits(&b.outline)
-        && a.containment.matches_bits(&b.containment)
-        && a.contour_spacing == b.contour_spacing
-        && a.children_clearance.matches_bits(&b.children_clearance)
-        && a.fill_weight.matches_bits(&b.fill_weight)
-        && a.size_rule.matches_bits(&b.size_rule)
-        && a.text.matches_bits(&b.text)
-        && a.content_measure.matches_bits(&b.content_measure)
-        && a.image.matches_bits(&b.image)
+    a.rules.size.matches_bits(&b.rules.size)
+        && a.rules.min.matches_bits(&b.rules.min)
+        && a.rules.max.matches_bits(&b.rules.max)
+        && a.rules.padding.matches_bits(&b.rules.padding)
+        && a.item.margin.matches_bits(&b.item.margin)
+        && a.layout.arrangement.matches_bits(&b.layout.arrangement)
+        && a.item.free_placement == b.item.free_placement
+        && a.layout.grid_rows.matches_bits(&b.layout.grid_rows)
+        && a.layout.subgrid_rows == b.layout.subgrid_rows
+        && a.layout.implicit_tracks.matches_bits(&b.layout.implicit_tracks)
+        && a.rules.scrolls.matches_bits(&b.rules.scrolls)
+        && a.item.grid_span.matches_bits(&b.item.grid_span)
+        && a.node.turned == b.node.turned
+        && a.node.transform.matches_bits(&b.node.transform)
+        && a.node.outline.matches_bits(&b.node.outline)
+        && a.layout.containment.matches_bits(&b.layout.containment)
+        && a.layout.contour_spacing == b.layout.contour_spacing
+        && a.layout.clearance.matches_bits(&b.layout.clearance)
+        && a.item.fill_weight.matches_bits(&b.item.fill_weight)
+        && a.rules.rule.matches_bits(&b.rules.rule)
+        && a.measure.text.matches_bits(&b.measure.text)
+        && a.measure.custom.matches_bits(&b.measure.custom)
+        && a.measure.image.matches_bits(&b.measure.image)
 }
 
 /// Edit seeding misses no read entirely: an edit the batch neither
@@ -221,19 +221,19 @@ fn every_sizing_read_is_noticed() {
     let old: LayoutParams = kani::any();
     let new: LayoutParams = kani::any();
     // A free node's margins only move it.
-    let free = old.free_placement && new.free_placement;
+    let free = old.item.free_placement && new.item.free_placement;
     let parts = Parts::differing(&old, &new, Parts::ALL);
     if parts.is_empty() || NodeChange::recaptures(&old, &new, parts) {
         return;
     }
     if super::placement_only(old, new) {
-        let held = LayoutParams { margin: if free { old.margin } else { new.margin }, ..new };
+        let held = LayoutParams { item: ItemParams { margin: if free { old.item.margin } else { new.item.margin }, ..new.item }, ..new };
         assert!(same_sizing_reads(&old, &held), "a placement edit changes a sizing read");
         return;
     }
     let Some(change) = NodeChange::between(&old, &new, parts, true) else { return };
     if change == NodeChange::default() {
-        let held = LayoutParams { margin: if new.free_placement { old.margin } else { new.margin }, fill_weight: if new.free_placement { old.fill_weight } else { new.fill_weight }, ..new };
+        let held = LayoutParams { item: ItemParams { margin: if new.item.free_placement { old.item.margin } else { new.item.margin }, fill_weight: if new.item.free_placement { old.item.fill_weight } else { new.item.fill_weight }, ..new.item }, ..new };
         assert!(same_sizing_reads(&old, &held), "an unreported edit changes a sizing read");
     }
 }

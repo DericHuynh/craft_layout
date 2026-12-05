@@ -312,7 +312,7 @@ fn measure<T: AsRef<str>>(text: Option<&mut T>, width: Option<f32>) -> [f32; 2] 
 
 fn common(mut params: LayoutParams) -> LayoutParams {
     // Project the existing fixtures onto the declarations both engines share.
-    params.children_layout = match params.children_layout {
+    params.layout.arrangement = match params.layout.arrangement {
         ChildrenLayout::Block => ChildrenLayout::Stack {
             axis: Axis::Y,
             arrange: Arrange::Start,
@@ -330,15 +330,15 @@ fn common(mut params: LayoutParams) -> LayoutParams {
         },
         layout => layout,
     };
-    if matches!(params.size.x, Size::Auto) {
-        params.size.x = Size::Fill;
+    if matches!(params.rules.size.x, Size::Auto) {
+        params.rules.size.x = Size::Fill;
     }
-    if matches!(params.size.y, Size::Auto) {
-        params.size.y = Size::FitContent;
+    if matches!(params.rules.size.y, Size::Auto) {
+        params.rules.size.y = Size::FitContent;
     }
-    params.margin = Xy::new_symm([Margin::ZERO; 2]);
+    params.item.margin = Xy::new_symm([Margin::ZERO; 2]);
     assert!(matches!(
-        params.content_measure,
+        params.measure.custom,
         current::ContentMeasure::None
     ));
     params
@@ -379,12 +379,12 @@ fn xy<T, U>(value: Xy<T>, map: impl Fn(T) -> U) -> original::Xy<U> {
 
 fn convert_params(params: LayoutParams) -> original::LayoutParams {
     original::LayoutParams {
-        position: xy(params.position, position),
-        size: xy(params.size, size),
-        min_size: xy(params.min_size, |value| value.map(size)),
-        max_size: xy(params.max_size, |value| value.map(size)),
-        padding: xy(params.padding, |value| value),
-        children_layout: match params.children_layout {
+        position: xy(params.item.position, position),
+        size: xy(params.rules.size, size),
+        min_size: xy(params.rules.min, |value| value.map(size)),
+        max_size: xy(params.rules.max, |value| value.map(size)),
+        padding: xy(params.rules.padding, |value| value),
+        children_layout: match params.layout.arrangement {
             ChildrenLayout::Free => original::ChildrenLayout::Free,
             ChildrenLayout::Stack {
                 axis: main,
@@ -410,14 +410,14 @@ fn convert_params(params: LayoutParams) -> original::LayoutParams {
             },
             ChildrenLayout::Wrap { .. } | ChildrenLayout::Block => unreachable!(),
         },
-        free_placement: params.free_placement,
-        grid_span: xy(params.grid_span, |value| value),
-        text: text_mode(params.text),
-        image: params.image.map(|value| xy(value, |value| value)),
-        anchor: xy(params.anchor, anchor),
-        children_origin_flipped: xy(params.children_origin_flipped, |value| value),
-        window_overflow: xy(params.window_overflow, overflow),
-        fill_weight: params.fill_weight,
-        disabled: params.disabled,
+        free_placement: params.item.free_placement,
+        grid_span: xy(params.item.grid_span, |value| value),
+        text: text_mode(params.measure.text),
+        image: params.measure.image.map(|value| xy(value, |value| value)),
+        anchor: xy(params.item.anchor, anchor),
+        children_origin_flipped: xy(params.layout.origin_flipped, |value| value),
+        window_overflow: xy(params.item.window_overflow, overflow),
+        fill_weight: params.item.fill_weight,
+        disabled: params.node.disabled,
     }
 }

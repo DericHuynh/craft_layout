@@ -184,14 +184,14 @@ fn recipe(slots: &[WarmSlot], params: &crate::params_table::ParamsColumn) -> Opt
         return None;
     }
     let style = params.get(f.row as usize)?;
-    if style.min_size.x.is_some()
-        || style.min_size.y.is_some()
-        || style.max_size.x.is_some()
-        || style.max_size.y.is_some()
+    if style.rules.min.x.is_some()
+        || style.rules.min.y.is_some()
+        || style.rules.max.x.is_some()
+        || style.rules.max.y.is_some()
     {
         return None;
     }
-    let (Size::Frac(fraction), Size::AspectRatio(ratio)) = (style.size[f.axis], style.size[r.axis])
+    let (Size::Frac(fraction), Size::AspectRatio(ratio)) = (style.rules.size[f.axis], style.rules.size[r.axis])
     else {
         return None;
     };

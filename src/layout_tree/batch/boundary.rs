@@ -39,7 +39,7 @@ impl Frame {
         let host = Host::new(source, &self.nodes, &self.params, &mut self.records, &mut self.data, self.root);
         let mut inputs = Vec::new();
         // Its own size, where its parent places by sizes.
-        let placed = !matches!(host.node_layout_params(parent).children_layout, crate::ChildrenLayout::Free);
+        let placed = !matches!(host.node_layout_params(parent).layout.arrangement, crate::ChildrenLayout::Free);
         if placed && sized_by_subtree(&host, &self.nodes, row, &mut inputs)? {
             return Ok(false);
         }
@@ -73,7 +73,7 @@ fn each_input<A: Kernel<NodeId = NodeKey>>(host: &Host<'_, A>, reader: usize, in
     for kind in DECLARED {
         slots.extend([false, true].map(|vertical| sizing_requests::target(reader, vertical, kind)));
     }
-    if let Some(wrap) = crate::arrangement::wrap(&host.node_layout_params(reader).children_layout) {
+    if let Some(wrap) = crate::arrangement::wrap(&host.node_layout_params(reader).layout.arrangement) {
         slots.push(sizing_requests::target(reader, wrap.axis == crate::Axis::Y, Kind::EvenShare));
         slots.extend([false, true].map(|vertical| sizing_requests::target(reader, vertical, Kind::Flow)));
     }

@@ -1060,7 +1060,7 @@ pub(crate) enum ContentFloor {
 /// The floor of an element laid out with `params` (from `layout_params`),
 /// for its text and its children's `parent_floor`.
 pub(crate) fn content_floor(params: &LayoutParams) -> ContentFloor {
-    if params.min_size.x != Some(Size::MinContent) {
+    if params.rules.min.x != Some(Size::MinContent) {
         ContentFloor::None
     } else {
         ContentFloor::Words
@@ -1069,7 +1069,7 @@ pub(crate) fn content_floor(params: &LayoutParams) -> ContentFloor {
 
 /// Whether `params` sizes its node from content on `axis`.
 pub(crate) fn content_sized(params: &LayoutParams, axis: Axis) -> bool {
-    params.size[axis] == Size::FitContent || (params.size[axis] == Size::Fill && params.min_size[axis] == Some(Size::FitContent))
+    params.rules.size[axis] == Size::FitContent || (params.rules.size[axis] == Size::Fill && params.rules.min[axis] == Some(Size::FitContent))
 }
 
 fn size_of(length: Length, viewport: f32) -> Option<Size> {
@@ -1126,10 +1126,10 @@ fn layout_frame(params: &mut LayoutParams, style: &Style, parent: Option<&Style>
         else if style.corners == 2.0 && style.radius.iter().all(|&r| r >= 9999.0) { craft_layout::Outline::Capsule }
         else if style.corners == 2.0 { craft_layout::Outline::Rounded((style.radius).map(crate::math::lu)) }
         else { craft_layout::Outline::Superellipse((style.radius).map(crate::math::lu), crate::math::lu(style.corners)) };
-    params.contour_spacing = style.contour_spacing;
+    params.layout.contour_spacing = style.contour_spacing;
     if style.containment != craft_layout::Containment::Box {
-        params.containment = style.containment;
-        params.outline = outline;
+        params.layout.containment = style.containment;
+        params.node.outline = outline;
         // A capsule sized by its content is never narrower than it is tall:
         // a round avatar of initials is a circle, a long label a pill
         // (`GEOMETRY.md` §4), each axis still holding its content. Its
@@ -1137,22 +1137,22 @@ fn layout_frame(params: &mut LayoutParams, style: &Style, parent: Option<&Style>
         // label is no wider than it, shrunk or not. Only where its height is
         // its own (not stretched to its row's), which its width then reads.
         if outline == craft_layout::Outline::Capsule && style.containment.avoids_corners()
-            && params.size.x == Size::FitContent && matches!(params.min_size.x, None | Some(Size::MinContent)) && style.aspect.is_none()
-            && params.size.y == Size::FitContent && params.min_size.y.is_none()
+            && params.rules.size.x == Size::FitContent && matches!(params.rules.min.x, None | Some(Size::MinContent)) && style.aspect.is_none()
+            && params.rules.size.y == Size::FitContent && params.rules.min.y.is_none()
         {
-            params.min_size.x = Some(Size::AspectRatio(craft_layout::Lu::ONE));
+            params.rules.min.x = Some(Size::AspectRatio(craft_layout::Lu::ONE));
         }
     }
     // Its contour-spaced siblings read its shape.
     if parent.is_some_and(|parent| parent.contour_spacing) {
-        params.outline = outline;
+        params.node.outline = outline;
     }
     let Some(linear) = style.layout_linear else { return };
     match axis_map(linear) {
-        Some(swaps) => params.turned = swaps,
+        Some(swaps) => params.node.turned = swaps,
         None => {
-            params.transform = Some(craft_layout::LayoutTransform { linear, fit: style.layout_fit });
-            params.outline = outline;
+            params.node.transform = Some(craft_layout::LayoutTransform { linear, fit: style.layout_fit });
+            params.node.outline = outline;
         }
     }
 }
@@ -1172,16 +1172,16 @@ pub(crate) fn axis_map(linear: craft_layout::Linear) -> Option<bool> {
 fn leaf_params(style: &Style, context: &ParamsContext) -> LayoutParams {
     let mut params = LayoutParams::DEFAULT;
     if context.kind == NodeKind::Anchor {
-        params.disabled = true;
-        params.size = Xy::new(Size::Pixels(craft_layout::Lu::ZERO), Size::Pixels(craft_layout::Lu::ZERO));
+        params.node.disabled = true;
+        params.rules.size = Xy::new(Size::Pixels(craft_layout::Lu::ZERO), Size::Pixels(craft_layout::Lu::ZERO));
         return params;
     }
-    params.disabled = context.hidden || style.display == Display::Hidden;
+    params.node.disabled = context.hidden || style.display == Display::Hidden;
     arrangement(&mut params, style);
-    params.padding = padding_of(style);
-    params.size = Xy::new(Size::Fill, Size::Fill);
-    params.position = Xy::new(Pos::Start, Pos::Start);
-    params.anchor = Xy::new(Anchor::Start, Anchor::Start);
+    params.rules.padding = padding_of(style);
+    params.rules.size = Xy::new(Size::Fill, Size::Fill);
+    params.item.position = Xy::new(Pos::Start, Pos::Start);
+    params.item.anchor = Xy::new(Anchor::Start, Anchor::Start);
     mirror(&mut params, context);
     params
 }
@@ -1233,10 +1233,10 @@ fn arrangement(params: &mut LayoutParams, style: &Style) {
         crate::log::warn("grid_lanes needs its own columns (a count or a GridTemplate): a subgrid lays out rows".into());
     }
     if style.display == Display::Grid {
-        params.grid_rows = style.grid_rows;
-        params.subgrid_rows = style.subgrid_rows;
+        params.layout.grid_rows = style.grid_rows;
+        params.layout.subgrid_rows = style.subgrid_rows;
     }
-    params.children_layout = match (style.display, style.main_axis()) {
+    params.layout.arrangement = match (style.display, style.main_axis()) {
         (Display::Grid, _) => ChildrenLayout::Grid {
             columns: style.grid_columns.or(style.grid_areas.as_ref().map(|areas| MainAxisCellSize::Count(areas.columns() as u32))).unwrap_or(MainAxisCellSize::Count(1)),
             spacing_x: crate::math::lu(gap.x),
@@ -1258,7 +1258,7 @@ fn arrangement(params: &mut LayoutParams, style: &Style) {
     if style.reverse
         && let Some(axis) = style.main_axis()
     {
-        params.children_origin_flipped[axis] = true;
+        params.layout.origin_flipped[axis] = true;
     }
 }
 
@@ -1277,31 +1277,31 @@ fn translate<'s>(style: &Style, parent: Option<&'s Style>, context: &ParamsConte
         return None;
     }
     let mut params = LayoutParams::DEFAULT;
-    params.disabled = context.hidden || style.display == Display::Hidden;
+    params.node.disabled = context.hidden || style.display == Display::Hidden;
     arrangement(&mut params, style);
-    params.padding = padding_of(style);
+    params.rules.padding = padding_of(style);
     // Out of the flow: placed by its parent with `.overlay`, or a child of
     // an overlay, where every child is.
     let absolute = style.position == Position::Absolute || parent.is_some_and(|parent| parent.display == Display::Overlay);
-    params.free_placement = absolute;
+    params.item.free_placement = absolute;
     // As in CSS, margins move an absolutely positioned box from its insets.
-    params.free_margins = absolute;
-    params.text = match context.kind {
+    params.item.free_margins = absolute;
+    params.measure.text = match context.kind {
         NodeKind::Text if context.no_wrap => TextContent::Fixed,
         NodeKind::Text => TextContent::Wrapping,
         _ => TextContent::None,
     };
     if style.grow > 0.0 {
-        params.fill_weight = crate::math::lu(style.grow);
+        params.item.fill_weight = crate::math::lu(style.grow);
     }
     let (start, span) = areas::lower(&style.grid_place, style.col_span, parent.and_then(|parent| parent.grid_areas.as_deref()));
-    params.grid_span = Xy::new(span[0], span[1]);
-    params.grid_start = Xy::new(start[0], start[1]);
+    params.item.grid_span = Xy::new(span[0], span[1]);
+    params.item.grid_start = Xy::new(start[0], start[1]);
     // Margins apply in flow, and move absolute boxes. `mx-auto` in a column
     // centers instead.
     let [margin_top, margin_right, margin_bottom, margin_left] = style.margin;
     let auto_x = margin_left == MarginValue::Auto && margin_right == MarginValue::Auto;
-    params.margin = Xy::new(
+    params.item.margin = Xy::new(
         if auto_x { [Margin::ZERO; 2] } else { [margin_of(margin_left), margin_of(margin_right)] },
         [margin_of(margin_top), margin_of(margin_bottom)],
     );
@@ -1317,7 +1317,7 @@ fn translate<'s>(style: &Style, parent: Option<&'s Style>, context: &ParamsConte
         let basis = if main { style.basis.and_then(|basis| size_of(basis, context.viewport[axis])) } else { None };
         let declared = size_of(lengths[axis], context.viewport[axis]);
         let explicit = basis.or(declared);
-        params.size[axis] = explicit.unwrap_or_else(|| {
+        params.rules.size[axis] = explicit.unwrap_or_else(|| {
             if absolute {
                 let (start, end) = if axis == Axis::X { (style.inset[3], style.inset[1]) } else { (style.inset[0], style.inset[2]) };
                 return if start.is_some() && end.is_some() { Size::Fill } else { Size::FitContent };
@@ -1345,41 +1345,41 @@ fn translate<'s>(style: &Style, parent: Option<&'s Style>, context: &ParamsConte
         });
         let min = if axis == Axis::X { style.min_w } else { style.min_h };
         let max = if axis == Axis::X { style.max_w } else { style.max_h };
-        params.min_size[axis] = min.and_then(|length| size_of(length, context.viewport[axis]));
-        params.max_size[axis] = max.and_then(|length| size_of(length, context.viewport[axis]));
+        params.rules.min[axis] = min.and_then(|length| size_of(length, context.viewport[axis]));
+        params.rules.max[axis] = max.and_then(|length| size_of(length, context.viewport[axis]));
         // The whole of a parent sized by its content (`h_full` in a row of
         // no height). A smaller share is solved for (the parent is the
         // fixed part over what the shares leave, `css_mistakes` m02), but
         // the whole leaves nothing to solve with: it is its content toward
         // the parent's size, then fills the size the parent comes to, as
         // Chrome lays a stretched item's children out again to do.
-        if let (Some(Size::Frac(share)), true) = (explicit, context.parent_fit[axis_index(axis)] && !absolute) && share >= crate::math::lu(1.0) && basis.is_none() && params.min_size[axis].is_none() {
-            params.size[axis] = Size::FitContent;
-            params.min_size[axis] = Some(Size::Frac(share));
+        if let (Some(Size::Frac(share)), true) = (explicit, context.parent_fit[axis_index(axis)] && !absolute) && share >= crate::math::lu(1.0) && basis.is_none() && params.rules.min[axis].is_none() {
+            params.rules.size[axis] = Size::FitContent;
+            params.rules.min[axis] = Some(Size::Frac(share));
         }
         // A growing item with a basis takes at least its basis: its size is
         // the basis, and its minimum its share of the line. Either way it is
         // never wider than its line, as CSS shrinks an item whose basis
         // overflows it (alone on a wrapped line, to the line).
-        let capped = main && basis.is_some() && style.grow > 0.0 && params.max_size[axis].is_none();
+        let capped = main && basis.is_some() && style.grow > 0.0 && params.rules.max[axis].is_none();
         // An own pixel minimum no larger than the basis is no floor while
         // the basis holds: the item grows from its basis as one without.
-        let small_min = matches!((basis, params.min_size[axis]), (Some(Size::Pixels(b)), Some(Size::Pixels(m))) if m <= b);
-        if main && basis.is_some() && style.grow > 0.0 && (params.min_size[axis].is_none() || small_min) {
-            params.min_size[axis] = Some(Size::Fill);
-        } else if main && style.grow > 0.0 && let Some(from) = basis && let Some(own) = params.min_size[axis] {
+        let small_min = matches!((basis, params.rules.min[axis]), (Some(Size::Pixels(b)), Some(Size::Pixels(m))) if m <= b);
+        if main && basis.is_some() && style.grow > 0.0 && (params.rules.min[axis].is_none() || small_min) {
+            params.rules.min[axis] = Some(Size::Fill);
+        } else if main && style.grow > 0.0 && let Some(from) = basis && let Some(own) = params.rules.min[axis] {
             // With a minimum of its own the minimum slot is taken, so it
             // grows from nothing (its share, `Fill`) and keeps the larger of
             // its basis and its minimum as its floor, as CSS's
             // `clamp(min, basis + share, max)` does; a content minimum
             // (`min_w_content`) stays the floor.
-            params.size[axis] = Size::Fill;
-            params.min_size[axis] = Some(match (from, own) {
+            params.rules.size[axis] = Size::Fill;
+            params.rules.min[axis] = Some(match (from, own) {
                 (Size::Pixels(b), Size::Pixels(m)) => Size::Pixels(if b > m { b } else { m }),
                 (_, own) => own,
             });
         }
-        if capped { params.max_size[axis] = Some(Size::Frac(crate::math::lu(1.0))); }
+        if capped { params.rules.max[axis] = Some(Size::Frac(crate::math::lu(1.0))); }
         // Whether it shrinks with its line: its own `flex_shrink`, or the
         // rule for its parent's axis when it has no size of its own (a
         // content-sized `Length::Fit` shrinks as an auto one does).
@@ -1397,9 +1397,9 @@ fn translate<'s>(style: &Style, parent: Option<&'s Style>, context: &ParamsConte
 fn proportion(params: &mut LayoutParams, style: &Style) {
     if let Some(ratio) = style.aspect {
         if style.height == Length::Auto {
-            params.size.y = Size::AspectRatio(crate::math::lu(ratio));
+            params.rules.size.y = Size::AspectRatio(crate::math::lu(ratio));
         } else if style.width == Length::Auto {
-            params.size.x = Size::AspectRatio(crate::math::lu(ratio));
+            params.rules.size.x = Size::AspectRatio(crate::math::lu(ratio));
         }
     }
 }
@@ -1408,8 +1408,8 @@ fn proportion(params: &mut LayoutParams, style: &Style) {
 /// parent's sequence by its alignment.
 fn place(term: &mut Term<'_>, style: &Style, parent: Option<&Style>) {
     let params = &mut term.params;
-    params.position = Xy::new(Pos::Start, Pos::Start);
-    params.anchor = Xy::new(Anchor::Start, Anchor::Start);
+    params.item.position = Xy::new(Pos::Start, Pos::Start);
+    params.item.anchor = Xy::new(Anchor::Start, Anchor::Start);
     let parent_main = parent.and_then(Style::main_axis);
     let alignment = style.self_align.unwrap_or_else(|| parent.map_or(Align::Stretch, |parent| parent.items_now()));
     if term.absolute {
@@ -1425,9 +1425,9 @@ fn place(term: &mut Term<'_>, style: &Style, parent: Option<&Style>) {
                 let own = style.margin;
                 let (own_start, own_end) = if axis == Axis::X { (own[3], own[1]) } else { (own[0], own[2]) };
                 let px = |m: MarginValue| if let MarginValue::Px(v) = m { v } else { 0.0 };
-                params.margin[axis] = [margin_of(MarginValue::Px(from + px(own_start))), margin_of(MarginValue::Px(to + px(own_end)))];
-                params.position[axis] = Pos::Start;
-                params.anchor[axis] = Anchor::Start;
+                params.item.margin[axis] = [margin_of(MarginValue::Px(from + px(own_start))), margin_of(MarginValue::Px(to + px(own_end)))];
+                params.item.position[axis] = Pos::Start;
+                params.item.anchor[axis] = Anchor::Start;
                 continue;
             }
             let (position, anchor) = match (start, end) {
@@ -1438,36 +1438,36 @@ fn place(term: &mut Term<'_>, style: &Style, parent: Option<&Style>) {
                 (None, Some(Inset::Frac(fraction))) => (Pos::Frac(crate::math::lu(1.0 - fraction)), Anchor::End),
                 (None, None) => (Pos::Start, Anchor::Start),
             };
-            params.position[axis] = position;
-            params.anchor[axis] = if center { Anchor::Center } else { anchor };
+            params.item.position[axis] = position;
+            params.item.anchor[axis] = if center { Anchor::Center } else { anchor };
         }
     } else if parent.is_some_and(|parent| parent.display == Display::Grid) {
         // In its cell, vertically (CSS `align-self`).
-        params.position.y = match alignment {
+        params.item.position.y = match alignment {
             Align::Start | Align::Stretch => Pos::Start,
             Align::Center => Pos::Center,
             Align::End => Pos::End,
         };
-        params.anchor.y = match alignment {
+        params.item.anchor.y = match alignment {
             Align::Start | Align::Stretch => Anchor::Start,
             Align::Center => Anchor::Center,
             Align::End => Anchor::End,
         };
     } else if let Some(main) = parent_main {
         let cross = main.other();
-        params.position[cross] = match alignment {
+        params.item.position[cross] = match alignment {
             Align::Start | Align::Stretch => Pos::Start,
             Align::Center => Pos::Center,
             Align::End => Pos::End,
         };
-        params.anchor[cross] = match alignment {
+        params.item.anchor[cross] = match alignment {
             Align::Start | Align::Stretch => Anchor::Start,
             Align::Center => Anchor::Center,
             Align::End => Anchor::End,
         };
         if term.auto_x && cross == Axis::X {
-            params.position.x = Pos::Center;
-            params.anchor.x = Anchor::Center;
+            params.item.position.x = Pos::Center;
+            params.item.anchor.x = Anchor::Center;
         }
     }
 }
@@ -1513,17 +1513,17 @@ fn shrink_items(term: &mut Term<'_>, style: &Style, context: &ParamsContext) {
         let params = &mut term.params;
         // A wrapping parent's item wraps to a line of its own instead, and
         // shrinks only when it is wider than a whole line: to the line.
-        if facts.main && facts.shrinks && style.grow == 0.0 && params.max_size[axis].is_none() && wraps {
-            params.max_size[axis] = Some(Size::Fill);
+        if facts.main && facts.shrinks && style.grow == 0.0 && params.rules.max[axis].is_none() && wraps {
+            params.rules.max[axis] = Some(Size::Fill);
             continue;
         }
-        if facts.main && facts.shrinks && style.grow == 0.0 && params.max_size[axis].is_none() && !wraps {
-            params.max_size[axis] = Some(Size::Fill);
+        if facts.main && facts.shrinks && style.grow == 0.0 && params.rules.max[axis].is_none() && !wraps {
+            params.rules.max[axis] = Some(Size::Fill);
             facts.shrank = true;
             let default_shrink = if axis == Axis::X { context.defaults.row_items } else { context.defaults.column_items };
             // An explicit `flex_shrink()` shrinks in proportion, as CSS's does.
             if default_shrink != Shrink::Equal || style.shrink.is_some() {
-                params.size_rule[axis].fill_unit = craft_layout::FillUnit::Content;
+                params.rules.rule[axis].fill_unit = craft_layout::FillUnit::Content;
             }
         }
     }
@@ -1541,8 +1541,8 @@ fn keep_content(term: &mut Term<'_>, style: &Style, context: &ParamsContext) {
     // A scroll container's content scrolls instead: its automatic minimum
     // is 0, as CSS's is (css-flexbox §4.5).
     if context.scroll[0] { return; }
-    if context.defaults.row_items_keep_content && (facts.shrank || grows) && term.params.min_size.x.is_none() {
-        term.params.min_size.x = Some(Size::MinContent);
+    if context.defaults.row_items_keep_content && (facts.shrank || grows) && term.params.rules.min.x.is_none() {
+        term.params.rules.min.x = Some(Size::MinContent);
     }
 }
 
@@ -1565,31 +1565,31 @@ fn stretch_in_fitted_parent(term: &mut Term<'_>, style: &Style, context: &Params
         // Growing is along the parent's main axis only: across it, a
         // growing item stretches like any other.
         let grows_here = facts.main && style.grow > 0.0;
-        let stretched = facts.explicit.is_none() && params.size[axis] == Size::Fill && !grows_here && !term.absolute;
+        let stretched = facts.explicit.is_none() && params.rules.size[axis] == Size::Fill && !grows_here && !term.absolute;
         let floored = axis == Axis::X && context.parent_floor != ContentFloor::None;
-        let capped = matches!(params.max_size[axis], Some(Size::Pixels(_))) && !floored;
+        let capped = matches!(params.rules.max[axis], Some(Size::Pixels(_))) && !floored;
         // An explicit minimum of its own (`min_w_4`) is a floor under its
         // content, not a replacement for it (CSS: the contribution is the
         // content clamped by min and max): it counts its content toward the
         // parent, its minimum at least, and still takes the parent's size.
-        let own_min = matches!(params.min_size[axis], Some(Size::Pixels(_)));
-        if stretched && context.parent_fit[axis_index(axis)] && own_min && params.max_size[axis].is_none() {
-            params.size[axis] = Size::FitContent;
-            params.max_size[axis] = Some(Size::Fill);
-            params.size_rule[axis].base = craft_layout::SizeBase::Maximum;
+        let own_min = matches!(params.rules.min[axis], Some(Size::Pixels(_)));
+        if stretched && context.parent_fit[axis_index(axis)] && own_min && params.rules.max[axis].is_none() {
+            params.rules.size[axis] = Size::FitContent;
+            params.rules.max[axis] = Some(Size::Fill);
+            params.rules.rule[axis].base = craft_layout::SizeBase::Maximum;
             continue;
         }
-        if stretched && context.parent_fit[axis_index(axis)] && params.min_size[axis].is_none() && (params.max_size[axis].is_none() || capped) {
-            params.size[axis] = Size::FitContent;
-            if !capped { params.max_size[axis] = Some(Size::Fill); }
+        if stretched && context.parent_fit[axis_index(axis)] && params.rules.min[axis].is_none() && (params.rules.max[axis].is_none() || capped) {
+            params.rules.size[axis] = Size::FitContent;
+            if !capped { params.rules.max[axis] = Some(Size::Fill); }
             if floored {
                 // Under an element that keeps its words whole, the parent's
                 // space is its size (`SizeBase::Maximum`), which leaves the
                 // minimum for its min-content to reach the parent's.
-                params.min_size[axis] = Some(Size::MinContent);
-                params.size_rule[axis].base = craft_layout::SizeBase::Maximum;
+                params.rules.min[axis] = Some(Size::MinContent);
+                params.rules.rule[axis].base = craft_layout::SizeBase::Maximum;
             } else {
-                params.min_size[axis] = Some(Size::Fill);
+                params.rules.min[axis] = Some(Size::Fill);
             }
         }
     }
@@ -1601,10 +1601,10 @@ fn stretch_in_fitted_parent(term: &mut Term<'_>, style: &Style, context: &Params
 /// parent's min-content.
 fn min_content_inherits(term: &mut Term<'_>, _: &Style, context: &ParamsContext) {
     let facts = term.axes[0];
-    if context.parent_floor != ContentFloor::None && context.defaults.min_content_inherits && facts.declared.is_none() && term.params.min_size.x.is_none() && !term.absolute
+    if context.parent_floor != ContentFloor::None && context.defaults.min_content_inherits && facts.declared.is_none() && term.params.rules.min.x.is_none() && !term.absolute
         && !(facts.main && !facts.shrinks)
     {
-        term.params.min_size.x = Some(Size::MinContent);
+        term.params.rules.min.x = Some(Size::MinContent);
     }
 }
 
@@ -1618,8 +1618,8 @@ fn scroll_containers_shrink(term: &mut Term<'_>, _: &Style, context: &ParamsCont
     }
     let params = &mut term.params;
     for (axis, scrolls) in [(Axis::X, context.scroll[0]), (Axis::Y, context.scroll[1])] {
-        if scrolls && params.size[axis] == Size::FitContent && params.max_size[axis].is_none() && !params.free_placement {
-            params.max_size[axis] = Some(Size::Fill);
+        if scrolls && params.rules.size[axis] == Size::FitContent && params.rules.max[axis].is_none() && !params.item.free_placement {
+            params.rules.max[axis] = Some(Size::Fill);
         }
     }
 }
@@ -1632,8 +1632,8 @@ fn mirror(params: &mut LayoutParams, context: &ParamsContext) {
     if context.defaults.dir != Dir::Rtl {
         return;
     }
-    params.children_origin_flipped.x = !params.children_origin_flipped.x;
-    params.padding.x.swap(0, 1);
-    params.margin.x.swap(0, 1);
+    params.layout.origin_flipped.x = !params.layout.origin_flipped.x;
+    params.rules.padding.x.swap(0, 1);
+    params.item.margin.x.swap(0, 1);
 }
 

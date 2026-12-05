@@ -40,7 +40,7 @@ pub(crate) open spec fn aspect<F: FrameFloat>(main: Axis, cross: Lu, ratio: Lu) 
 pub(crate) open spec fn cross_regular<F: FrameFloat>(params: LayoutParams, cross: Axis, inner: Lu) -> Option<Lu> {
     // A turned leaf reads its stack on its other axis: no shortcut.
     if params.reframed() || !params.extensions().sizing_within(crate::specializations::SIZED_CHILD) { None } else {
-    match on_axis(params.size, cross) {
+    match on_axis(params.rules.size, cross) {
         Size::Fill => Some(subtract_margins::<F>(inner, margin_pair::<F>(params, cross))),
         Size::Frac(fraction) => Some(F::product(inner, fraction)),
         _ => None,
@@ -49,7 +49,7 @@ pub(crate) open spec fn cross_regular<F: FrameFloat>(params: LayoutParams, cross
 }
 
 pub(crate) open spec fn stack_regular<F: FrameFloat>(params: LayoutParams, main: Axis, cross: Lu) -> Option<(Lu, bool)> {
-    match on_axis(params.size, main) {
+    match on_axis(params.rules.size, main) {
         Size::Pixels(size) => Some(((size), true)),
         Size::AspectRatio(ratio) => Some((aspect::<F>(main, cross, ratio), false)),
         _ => None,
@@ -70,7 +70,7 @@ pub(crate) open spec fn publish_stack_pairs(flags: u32) -> u32 {
 }
 
 pub(crate) open spec fn no_bounds(params: LayoutParams, axis: Axis) -> bool {
-    on_axis(params.min_size, axis).is_none() && on_axis(params.max_size, axis).is_none()
+    on_axis(params.rules.min, axis).is_none() && on_axis(params.rules.max, axis).is_none()
 }
 
 pub(crate) open spec fn axis_lane(axis: Axis, kind: Kind) -> int {
@@ -100,11 +100,11 @@ pub(crate) open spec fn solved_axis_bits(axis: Axis) -> u32 {
 ))]
 fn stack_leaf_cross<F: FrameFloat>(params: &LayoutParams, cross: Axis, inner: Lu) -> Option<Lu> {
     if params.reframed() || !params.extensions().sizing_within(crate::specializations::SIZED_CHILD) { return None; }
-    let size = match *params.size.component(cross) {
+    let size = match *params.rules.size.component(cross) {
         // In or out of the flow, a Fill is the parent's box less its
         // margins.
         Size::Fill => {
-            let [start, end] = *params.margin.component(cross);
+            let [start, end] = *params.item.margin.component(cross);
             inside_margins::<F>(inner, [F::margin(start), F::margin(end)])
         }
         Size::Frac(fraction) => F::multiply(inner, fraction),
@@ -151,10 +151,10 @@ impl NodeLayoutData {
         &mut self, params: &LayoutParams, cross: Axis, inner_cross: Lu,
     ) -> Option<(Lu, bool)> {
         let main = cross.other();
-        let main_size = *params.size.component(main);
+        let main_size = *params.rules.size.component(main);
         if !matches!(main_size, Size::Pixels(_) | Size::AspectRatio(_))
-            || params.min_size.x.is_some() || params.min_size.y.is_some()
-            || params.max_size.x.is_some() || params.max_size.y.is_some()
+            || params.rules.min.x.is_some() || params.rules.min.y.is_some()
+            || params.rules.max.x.is_some() || params.rules.max.y.is_some()
             // A flex item's Final adds its share to its Regular.
             || params.custom_size_rule()
             || !params.extensions().sizing_within(crate::specializations::FIXED_CHILD)
@@ -196,13 +196,13 @@ impl NodeLayoutData {
     #[cfg_attr(verus_keep_ghost, verus_verify)]
     #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
     pub(crate) fn seed_stack_leaf<F: FrameFloat>(&mut self, params: &LayoutParams, cross: Axis, inner_cross: Lu) -> bool {
-        if params.min_size.component(cross).is_some() || params.max_size.component(cross).is_some() { return false; }
+        if params.rules.min.component(cross).is_some() || params.rules.max.component(cross).is_some() { return false; }
         let Some(cross_size) = stack_leaf_cross::<F>(params, cross, inner_cross) else { return false; };
         // The parent's pixel Regular and Final have levels zero and one.
         self.publish_axis(cross, cross_size, cross_size, 2);
         let main = cross.other();
-        if let Size::AspectRatio(ratio) = *params.size.component(main) {
-            if params.min_size.component(main).is_none() && params.max_size.component(main).is_none() {
+        if let Size::AspectRatio(ratio) = *params.rules.size.component(main) {
+            if params.rules.min.component(main).is_none() && params.rules.max.component(main).is_none() {
                 let size = aspect_size::<F>(main, cross_size, ratio);
                 if F::finite(size) { self.publish_axis(main, size, size, 4); }
             }
@@ -228,10 +228,10 @@ mod tests {
         for cross in [X, Y] {
             for (rule, free) in [(Size::Fill, false), (Size::Fill, true), (Size::Frac(Lu::ZERO), false)] {
                 let mut params = LayoutParams::DEFAULT;
-                params.size[cross] = rule;
-                params.size[cross.other()] = Size::Pixels(Lu::ZERO);
-                params.margin[cross] = margins;
-                params.free_placement = free;
+                params.rules.size[cross] = rule;
+                params.rules.size[cross.other()] = Size::Pixels(Lu::ZERO);
+                params.item.margin[cross] = margins;
+                params.item.free_placement = free;
 
                 let mut expected = NodeLayoutData::new();
                 assert!(!seed_pixels::<RustFloat>(&mut expected, &params, None));

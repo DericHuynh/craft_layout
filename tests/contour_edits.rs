@@ -14,13 +14,12 @@ const WINDOW: Xy<Lu> = Xy { x: Lu::px(640), y: Lu::px(400) };
 fn build(contour: bool, second: Pos) -> (LayoutTree, Vec<NodeId>) {
     let mut tree: LayoutTree = LayoutTree::new();
     let root = tree.root();
-    tree.update_node_params(&root, LayoutParams { size: Xy::new_symm(Size::Fill), ..LayoutParams::DEFAULT }).unwrap();
+    tree.update_node_params(&root, LayoutParams { rules: BoxRules { size: Xy::new_symm(Size::Fill), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
     // A content-sized row: a big circle, then two small ones that nestle
     // into its curve.
     let row: NodeId = tree.add_node(&root, LayoutParams {
-        size: Xy::new(Size::FitContent, Size::Pixels(Lu::px(100))),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::px(10), lines: None },
-        contour_spacing: contour,
+        rules: BoxRules { size: Xy::new(Size::FitContent, Size::Pixels(Lu::px(100))), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::px(10), lines: None }, contour_spacing: contour, ..LayoutParams::DEFAULT.layout },
         ..LayoutParams::DEFAULT
     }).unwrap().into();
     let mut nodes = vec![root, row.clone()];
@@ -32,7 +31,7 @@ fn build(contour: bool, second: Pos) -> (LayoutTree, Vec<NodeId>) {
 }
 
 fn circle(d: Lu, position: Xy<Pos>) -> LayoutParams {
-    LayoutParams { size: Xy::new(Size::Pixels(d), Size::Pixels(d)), position, anchor: Xy::new(Anchor::Start, Anchor::Start), outline: Outline::Capsule, ..LayoutParams::DEFAULT }
+    LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(d), Size::Pixels(d)), ..LayoutParams::DEFAULT.rules }, item: ItemParams { position, anchor: Xy::new(Anchor::Start, Anchor::Start), ..LayoutParams::DEFAULT.item }, node: NodeParams { outline: Outline::Capsule, ..LayoutParams::DEFAULT.node }, ..LayoutParams::DEFAULT }
 }
 
 fn frame(tree: &mut LayoutTree, nodes: &[NodeId]) -> Vec<[[i64; 2]; 2]> {
@@ -76,20 +75,18 @@ fn toggling_scroll_alone_sizes_a_node_again() {
     let build = |scrolls: bool| {
         let mut tree: LayoutTree = LayoutTree::new();
         let root = tree.root();
-        tree.update_node_params(&root, LayoutParams { size: Xy::new_symm(Size::Fill), ..LayoutParams::DEFAULT }).unwrap();
+        tree.update_node_params(&root, LayoutParams { rules: BoxRules { size: Xy::new_symm(Size::Fill), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
         let row: NodeId = tree.add_node(&root, LayoutParams {
-            size: Xy::new(Size::Pixels(Lu::px(100)), Size::Pixels(Lu::px(50))),
-            children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
+            rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(100)), Size::Pixels(Lu::px(50))), ..LayoutParams::DEFAULT.rules },
+            layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..LayoutParams::DEFAULT.layout },
             ..LayoutParams::DEFAULT
         }).unwrap().into();
         let item: NodeId = tree.add_node(&row, LayoutParams {
-            size: Xy::new(Size::Fill, Size::Fill),
-            min_size: Xy::new_symm(Some(Size::Automatic)),
-            scrolls: Xy::new(scrolls, false),
-            children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
+            rules: BoxRules { size: Xy::new(Size::Fill, Size::Fill), min: Xy::new_symm(Some(Size::Automatic)), scrolls: Xy::new(scrolls, false), ..LayoutParams::DEFAULT.rules },
+            layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..LayoutParams::DEFAULT.layout },
             ..LayoutParams::DEFAULT
         }).unwrap().into();
-        let wide: NodeId = tree.add_node(&item, LayoutParams { size: Xy::new(Size::Pixels(Lu::px(300)), Size::Pixels(Lu::px(20))), ..LayoutParams::DEFAULT }).unwrap().into();
+        let wide: NodeId = tree.add_node(&item, LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(300)), Size::Pixels(Lu::px(20))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap().into();
         (tree, vec![root, row, item, wide])
     };
     let (mut tree, nodes) = build(false);
@@ -98,10 +95,10 @@ fn toggling_scroll_alone_sizes_a_node_again() {
     let fresh = frame(&mut scrolled, &scrolled_nodes);
     assert_ne!(before, fresh, "scrolling changes the item's size here");
     let mut edited = *tree.params(&nodes[2]).unwrap();
-    edited.scrolls = Xy::new(true, false);
+    edited.rules.scrolls = Xy::new(true, false);
     tree.update_node_params(&nodes[2], edited).unwrap();
     assert_eq!(frame(&mut tree, &nodes), fresh, "after turning scrolling on, as a fresh tree");
-    edited.scrolls = Xy::new(false, false);
+    edited.rules.scrolls = Xy::new(false, false);
     tree.update_node_params(&nodes[2], edited).unwrap();
     assert_eq!(frame(&mut tree, &nodes), before, "after turning it off again");
 }

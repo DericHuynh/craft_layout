@@ -5,6 +5,7 @@
 //! scenario also re-solves from scratch, with and without ordered frames,
 //! and compares the exact bits, so the incremental, batch and ordered paths
 //! agree.
+use craft_layout::{BoxRules, ChildrenParams, ItemParams};
 use craft_layout::Lu;
 
 use craft_layout::{
@@ -45,13 +46,13 @@ fn at(tree: &Tree, frame: &ChildId, node: &ChildId) -> [Lu; 2] {
 }
 
 fn sized(width: i32, height: i32) -> LayoutParams {
-    LayoutParams { size: Xy::new(Size::Pixels(Lu::px(width)), Size::Pixels(Lu::px(height))), ..LayoutParams::DEFAULT }
+    LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(width)), Size::Pixels(Lu::px(height))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }
 }
 
 fn row() -> LayoutParams {
     LayoutParams {
-        size: Xy::new(Size::FitContent, Size::FitContent),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
+        rules: BoxRules { size: Xy::new(Size::FitContent, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..LayoutParams::DEFAULT.layout },
         ..LayoutParams::DEFAULT
     }
 }
@@ -62,7 +63,7 @@ fn an_offset_moves_the_node_and_its_descendants_only() {
     let root = tree.root();
     let bar = tree.add_node(&root, row()).unwrap();
     let a = tree.add_node(&bar, sized(20, 10)).unwrap();
-    let b = tree.add_node(&bar, LayoutParams { offset: Xy::new(Lu::px(5), Lu::px(-3)), ..row() }).unwrap();
+    let b = tree.add_node(&bar, LayoutParams { item: ItemParams { offset: Xy::new(Lu::px(5), Lu::px(-3)), ..(row()).item }, ..row() }).unwrap();
     let inner = tree.add_node(&b, sized(30, 10)).unwrap();
     let c = tree.add_node(&bar, sized(20, 10)).unwrap();
     solve(&mut tree);
@@ -75,7 +76,7 @@ fn an_offset_moves_the_node_and_its_descendants_only() {
     assert_eq!(r.x[1] - r.x[0], Lu::px(70));
 
     // An edit of the offset alone moves it again; nothing is resized.
-    tree.update_node_params(&b, LayoutParams { offset: Xy::new(Lu::ZERO, Lu::px(4)), ..row() }).unwrap();
+    tree.update_node_params(&b, LayoutParams { item: ItemParams { offset: Xy::new(Lu::ZERO, Lu::px(4)), ..(row()).item }, ..row() }).unwrap();
     solve(&mut tree);
     assert_eq!(at(&tree, &bar, &b), [Lu::px(20), Lu::px(4)]);
     assert_eq!(at(&tree, &bar, &inner), [Lu::px(20), Lu::px(4)]);
@@ -91,20 +92,20 @@ fn a_moved_leaf_leaves_the_packed_paths() {
     solve(&mut tree);
     assert_eq!(at(&tree, &bar, &leaves[7]), [Lu::px(70), Lu::ZERO]);
     // One leaf of a long uniform run moves; the rest stay packed.
-    tree.update_node_params(&leaves[7], LayoutParams { offset: Xy::new(Lu::px(2), Lu::px(2)), ..sized(10, 10) }).unwrap();
+    tree.update_node_params(&leaves[7], LayoutParams { item: ItemParams { offset: Xy::new(Lu::px(2), Lu::px(2)), ..(sized(10, 10)).item }, ..sized(10, 10) }).unwrap();
     solve(&mut tree);
     assert_eq!(at(&tree, &bar, &leaves[7]), [Lu::px(72), Lu::px(2)]);
     assert_eq!(at(&tree, &bar, &leaves[8]), [Lu::px(80), Lu::ZERO]);
 }
 
 fn auto(width: i32, sides: [bool; 2]) -> LayoutParams {
-    LayoutParams { auto_margins: Xy::new(sides, [false, false]), ..sized(width, 10) }
+    LayoutParams { item: ItemParams { auto_margins: Xy::new(sides, [false, false]), ..(sized(width, 10)).item }, ..sized(width, 10) }
 }
 
 fn fixed_row(width: i32, arrange: Arrange) -> LayoutParams {
     LayoutParams {
-        size: Xy::new(Size::Pixels(Lu::px(width)), Size::FitContent),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange, spacing: Lu::px(2), lines: None },
+        rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(width)), Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::X, arrange, spacing: Lu::px(2), lines: None }, ..LayoutParams::DEFAULT.layout },
         ..LayoutParams::DEFAULT
     }
 }
@@ -138,12 +139,12 @@ fn stretched_lines_share_the_room_across_a_wrap() {
     let bar = tree.add_node(&root, row()).unwrap();
     let wrap_of = |tree: &mut Tree, lines| {
         tree.add_node(&bar, LayoutParams {
-            size: Xy::new(Size::Pixels(Lu::px(100)), Size::Pixels(Lu::px(100))),
-            children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: Some(lines) },
+            rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(100)), Size::Pixels(Lu::px(100))), ..LayoutParams::DEFAULT.rules },
+            layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: Some(lines) }, ..LayoutParams::DEFAULT.layout },
             ..LayoutParams::DEFAULT
         }).unwrap()
     };
-    let centered = |w, h| LayoutParams { position: Xy::new(craft_layout::Pos::Center, craft_layout::Pos::Center), anchor: Xy::new(craft_layout::Anchor::Center, craft_layout::Anchor::Center), ..sized(w, h) };
+    let centered = |w, h| LayoutParams { item: ItemParams { position: Xy::new(craft_layout::Pos::Center, craft_layout::Pos::Center), anchor: Xy::new(craft_layout::Anchor::Center, craft_layout::Anchor::Center), ..(sized(w, h)).item }, ..sized(w, h) };
     let packed = wrap_of(&mut tree, craft_layout::Lines::new(Lu::ZERO));
     tree.add_node(&packed, centered(10, 10)).unwrap();
     tree.add_node(&packed, centered(10, 20)).unwrap();
@@ -162,18 +163,18 @@ fn safe_alignment_starts_what_overflows() {
     let mut tree = Tree::new();
     let root = tree.root();
     // A 50-wide row whose children overflow it, arranged at its end.
-    let bar = tree.add_node(&root, LayoutParams { safe_arrange: true, ..fixed_row(50, Arrange::End) }).unwrap();
+    let bar = tree.add_node(&root, LayoutParams { layout: ChildrenParams { safe_arrange: true, ..(fixed_row(50, Arrange::End)).layout }, ..fixed_row(50, Arrange::End) }).unwrap();
     let a = tree.add_node(&bar, sized(40, 10)).unwrap();
     tree.add_node(&bar, sized(40, 10)).unwrap();
     // Across a 10-high column, a 30-high child at the end stays at the start.
     let column = tree.add_node(&root, LayoutParams {
-        size: Xy::new(Size::Pixels(Lu::px(50)), Size::Pixels(Lu::px(10))),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
+        rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(50)), Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..LayoutParams::DEFAULT.layout },
         ..LayoutParams::DEFAULT
     }).unwrap();
     let end = |safe| LayoutParams {
-        position: Xy::new(craft_layout::Pos::Start, craft_layout::Pos::End), anchor: Xy::new(craft_layout::Anchor::Start, craft_layout::Anchor::End),
-        safe: Xy::new(false, safe), ..sized(10, 30)
+        item: ItemParams { position: Xy::new(craft_layout::Pos::Start, craft_layout::Pos::End), anchor: Xy::new(craft_layout::Anchor::Start, craft_layout::Anchor::End), safe: Xy::new(false, safe), ..(sized(10, 30)).item },
+        ..sized(10, 30)
     };
     let unsafe_child = tree.add_node(&column, end(false)).unwrap();
     let safe_child = tree.add_node(&column, end(true)).unwrap();
@@ -182,7 +183,7 @@ fn safe_alignment_starts_what_overflows() {
     assert_eq!(at(&tree, &column, &unsafe_child)[1], Lu::px(-20));
     assert_eq!(at(&tree, &column, &safe_child)[1], Lu::ZERO);
     // With room, `safe` changes nothing.
-    tree.update_node_params(&bar, LayoutParams { safe_arrange: true, ..fixed_row(100, Arrange::End) }).unwrap();
+    tree.update_node_params(&bar, LayoutParams { layout: ChildrenParams { safe_arrange: true, ..(fixed_row(100, Arrange::End)).layout }, ..fixed_row(100, Arrange::End) }).unwrap();
     solve(&mut tree);
     assert_eq!(at(&tree, &bar, &a)[0], Lu::px(18));
 }
@@ -192,15 +193,13 @@ fn a_free_child_at_its_static_position_follows_the_stack() {
     let mut tree = Tree::new();
     let root = tree.root();
     let column = tree.add_node(&root, LayoutParams {
-        size: Xy::new(Size::Pixels(Lu::px(50)), Size::Pixels(Lu::px(100))),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
+        rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(50)), Size::Pixels(Lu::px(100))), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..LayoutParams::DEFAULT.layout },
         ..LayoutParams::DEFAULT
     }).unwrap();
     tree.add_node(&column, sized(50, 30)).unwrap();
     let free = |static_position| LayoutParams {
-        free_placement: true, static_position,
-        position: Xy::new(craft_layout::Pos::Start, craft_layout::Pos::Start),
-        anchor: Xy::new(craft_layout::Anchor::Start, craft_layout::Anchor::Start),
+        item: ItemParams { free_placement: true, static_position, position: Xy::new(craft_layout::Pos::Start, craft_layout::Pos::Start), anchor: Xy::new(craft_layout::Anchor::Start, craft_layout::Anchor::Start), ..(sized(10, 10)).item },
         ..sized(10, 10)
     };
     let placed = tree.add_node(&column, free(true)).unwrap();

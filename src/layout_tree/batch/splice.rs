@@ -252,7 +252,7 @@ impl Frame {
                     self.stack_sums.remove(parent, row);
                 }
                 self.indices.remove(&node.key);
-                if !self.params[row].disabled {
+                if !self.params[row].node.disabled {
                     self.active_nodes -= 1;
                 }
                 self.nodes[row] = None;
@@ -293,7 +293,7 @@ impl Frame {
                 self.params.set(index, style);
                 // As `collect` captures a row: a hidden one is not visible
                 // and has no prepared pixels.
-                if !style.disabled {
+                if !style.node.disabled {
                     crate::prepare_nodes::seed_pixels::<RustFloat>(&mut self.records[index], style, None);
                 }
                 if parent_id >= first {
@@ -306,7 +306,7 @@ impl Frame {
                 if self.indices.insert(row.key, index).is_some() {
                     return Err(BatchLayoutError::InvalidGraph);
                 }
-                if !style.disabled {
+                if !style.node.disabled {
                     push(&mut self.visible, index)?;
                     self.active_nodes += 1;
                 }
@@ -328,7 +328,7 @@ impl Frame {
             // certification still holds (its other inputs and their ranks are
             // unchanged): no pass over its other children. Otherwise the
             // parent is certified again with them.
-            let reframed = self.params[first].reframed() || source.node_layout_params(self.nodes[first].ok_or(BatchLayoutError::InvalidGraph)?.key).free_placement;
+            let reframed = self.params[first].reframed() || source.node_layout_params(self.nodes[first].ok_or(BatchLayoutError::InvalidGraph)?.key).item.free_placement;
             let counted = (ordered.slots, ordered.fresh);
             let alone = !reframed
                 && self.certify_visible(source, ordered, &rows, None)
@@ -373,8 +373,8 @@ impl Frame {
             while let Some(at) = child {
                 let params = &self.params[at];
                 let fraction = |size: Option<Size>| matches!(size, Some(Size::Frac(_)));
-                if [params.size.x, params.size.y].into_iter().any(|s| fraction(Some(s)))
-                    || [params.min_size.x, params.min_size.y, params.max_size.x, params.max_size.y].into_iter().any(fraction)
+                if [params.rules.size.x, params.rules.size.y].into_iter().any(|s| fraction(Some(s)))
+                    || [params.rules.min.x, params.rules.min.y, params.rules.max.x, params.rules.max.y].into_iter().any(fraction)
                 {
                     ordered.mark(at);
                 }
@@ -389,7 +389,7 @@ impl Frame {
     fn relink_children<A: Kernel<NodeId = NodeKey>>(&mut self, source: &A, parent: NodeKey) -> Result<(), BatchLayoutError> {
         let row = self.indices.get(&parent).ok_or(BatchLayoutError::InvalidGraph)?;
         let style = source.node_layout_params(parent);
-        if self.data.has_flow || style.disabled || !crate::arrangement::lineless(&style.children_layout) {
+        if self.data.has_flow || style.node.disabled || !crate::arrangement::lineless(&style.layout.arrangement) {
             return Err(BatchLayoutError::InvalidGraph);
         }
         let mut count = 0;
@@ -441,7 +441,7 @@ fn capture_subtree<A: Kernel<NodeId = NodeKey>>(source: &A, root: NodeKey, rows:
         let mut next = source.first_child(parent);
         // Every row a Free or Stack container (`try_order`'s condition: an
         // empty grid still reads its tracks), and no hidden branch.
-        if !crate::arrangement::lineless(&style.children_layout) || (next.is_some() && style.disabled) {
+        if !crate::arrangement::lineless(&style.layout.arrangement) || (next.is_some() && style.node.disabled) {
             return Err(BatchLayoutError::InvalidGraph);
         }
         let start = rows.len();

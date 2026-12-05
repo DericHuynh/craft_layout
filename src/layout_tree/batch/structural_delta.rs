@@ -191,9 +191,9 @@ impl State {
         match result {
             Ok(regions) => {
                 let style = source.node_layout_params(tail.parent);
-                let prefix_stays = match crate::arrangement::stack(&style.children_layout) {
-                    Some(stack) => matches!(stack.arrange, crate::Arrange::Start) && !style.children_origin_flipped[stack.axis],
-                    None => matches!(style.children_layout, ChildrenLayout::Free),
+                let prefix_stays = match crate::arrangement::stack(&style.layout.arrangement) {
+                    Some(stack) => matches!(stack.arrange, crate::Arrange::Start) && !style.layout.origin_flipped[stack.axis],
+                    None => matches!(style.layout.arrangement, ChildrenLayout::Free),
                 };
                 let mark = if prefix_stays {
                     if appended {
@@ -233,16 +233,16 @@ impl Frame {
             .ok_or(BatchLayoutError::InvalidGraph)?;
         let style = source.node_layout_params(tail.parent);
         if self.data.has_flow
-            || style.disabled
+            || style.node.disabled
             || super::placement::has_intrinsic_declaration(style)
         {
             return Err(BatchLayoutError::InvalidGraph);
         }
         // A tail edit is repaired in place under an overlay or a stack only.
-        if !crate::arrangement::lineless(&style.children_layout) {
+        if !crate::arrangement::lineless(&style.layout.arrangement) {
             return Err(BatchLayoutError::InvalidGraph);
         }
-        let stack_axis = crate::arrangement::stack(&style.children_layout).map(|stack| stack.axis);
+        let stack_axis = crate::arrangement::stack(&style.layout.arrangement).map(|stack| stack.axis);
         let mut child_count = 0;
         let mut child_flags = 0;
         let mut child = source.first_child(tail.parent);
@@ -250,12 +250,12 @@ impl Frame {
             let style = source.node_layout_params(key);
             // Stack Frac reads the gap count, and Fill adds a share
             // producer that folds the complete sibling list.
-            if !style.free_placement
+            if !style.item.free_placement
                 && let Some(axis) = stack_axis
                 && [
-                    Some(style.size[axis]),
-                    style.min_size[axis],
-                    style.max_size[axis],
+                    Some(style.rules.size[axis]),
+                    style.rules.min[axis],
+                    style.rules.max[axis],
                 ]
                 .into_iter()
                 .any(|size| matches!(size, Some(Size::Fill | Size::Frac(_))))
@@ -531,7 +531,7 @@ impl Frame {
         for row in self.base_rows..self.nodes.len() {
             if let Some(node) = self.nodes[row].take() {
                 self.indices.remove(&node.key);
-                if !self.params[row].disabled {
+                if !self.params[row].node.disabled {
                     self.active_nodes -= 1;
                 }
             }
@@ -581,8 +581,8 @@ impl TailCapture {
         while let Some(item) = self.rows.get(cursor) {
             let parent = item.key;
             let style = source.node_layout_params(parent);
-            if style.disabled
-                || !crate::arrangement::lineless(&style.children_layout)
+            if style.node.disabled
+                || !crate::arrangement::lineless(&style.layout.arrangement)
             {
                 return Err(BatchLayoutError::InvalidGraph);
             }

@@ -202,11 +202,11 @@ fn walk_evidence<T: RecordModel + ?Sized>(
 }
 
 pub(crate) open spec fn unbounded_viewport_fill(params: LayoutParams) -> bool {
-    &&& !params.disabled
-    &&& matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
-    &&& matches!(params.size, Xy { x: Size::Fill, y: Size::Fill })
-    &&& params.min_size.x.is_none() && params.min_size.y.is_none()
-    &&& params.max_size.x.is_none() && params.max_size.y.is_none()
+    &&& !params.node.disabled
+    &&& matches!(params.layout.arrangement, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
+    &&& matches!(params.rules.size, Xy { x: Size::Fill, y: Size::Fill })
+    &&& params.rules.min.x.is_none() && params.rules.min.y.is_none()
+    &&& params.rules.max.x.is_none() && params.rules.max.y.is_none()
 }
 
 pub(crate) open spec fn seeded_viewport(record: crate::node_data::NodeLayoutData, window: Xy<Lu>) -> bool {
@@ -811,7 +811,7 @@ fn visit_sizing_slots<T: Access + ?Sized>(tree: &mut T, node: T::Id, flags: Node
             if matches!(axis, X) { x_path = _path; } else { y_path = _path; }
         };
         flags.0 & NodeFlags::WRAP_CONTAINER != 0 => {
-            if let ChildrenLayout::Sequence { axis, .. } = tree.params(node).children_layout {
+            if let ChildrenLayout::Sequence { axis, .. } = tree.params(node).layout.arrangement {
                 tree.slot(node, axis, Kind::EvenShare);
                 #[cfg(verus_keep_ghost)]
                 { share = Some(axis); }
@@ -860,7 +860,7 @@ pub(crate) fn solve_subtree<T: Access + ?Sized>(tree: &mut T, root: T::Id) -> Si
     ))]
     while let Some(node) = next {
         let flags = tree.record(node).flags;
-        if flags.0 == NodeFlags::EMPTY.0 && tree.params(node).disabled {
+        if flags.0 == NodeFlags::EMPTY.0 && tree.params(node).node.disabled {
             next = following_in_subtree(tree, root, node, false);
             continue;
         }
@@ -900,10 +900,10 @@ fn finish_viewport<T: Access + ?Sized>(tree: &mut T, root: T::Id, window: Xy<Lu>
         return false;
     }
     let params = tree.params(root);
-    if params.disabled || !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
-        || !matches!(params.size, Xy { x: Size::Fill, y: Size::Fill })
-        || params.min_size.x.is_some() || params.min_size.y.is_some()
-        || params.max_size.x.is_some() || params.max_size.y.is_some()
+    if params.node.disabled || !matches!(params.layout.arrangement, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
+        || !matches!(params.rules.size, Xy { x: Size::Fill, y: Size::Fill })
+        || params.rules.min.x.is_some() || params.rules.min.y.is_some()
+        || params.rules.max.x.is_some() || params.rules.max.y.is_some()
         || !T::Float::finite(window.x) || !T::Float::finite(window.y) || tree.parent_id(root).is_some()
     {
         return false;

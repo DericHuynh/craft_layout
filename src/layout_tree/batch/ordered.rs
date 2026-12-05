@@ -147,7 +147,7 @@ fn shape_of<A: Solve<NodeId = usize>>(host: &A, node: usize) -> Option<u32> {
         let final_slot = sizing_requests::target(node, vertical, Kind::Final);
         shape |= if shared { SHARED } else { SOLE } << (3 * index_of(final_slot));
     }
-    if host.node_layout_params(node).free_placement {
+    if host.node_layout_params(node).item.free_placement {
         shape |= FREE_PLACED;
     }
     Some(shape)
@@ -277,7 +277,7 @@ impl Frame {
             // Hidden rows too: the frame is certified for any visibility, and
             // `collect` summarizes only the visible rows above.
             || keys.iter().any(|row| {
-                let layout = &self.params[row.dense].children_layout;
+                let layout = &self.params[row.dense].layout.arrangement;
                 !crate::arrangement::lineless(layout) && self.params[row.dense].grid_fixed_count().is_none()
             })
         {
@@ -310,7 +310,7 @@ impl Frame {
         // without a rebuild, unless a grid places its rows: which rows show
         // changes where the others go (automatic placement), which the plan
         // does not follow.
-        self.covers_visibility = keys.iter().all(|row| crate::arrangement::lineless(&self.params[row.dense].children_layout));
+        self.covers_visibility = keys.iter().all(|row| crate::arrangement::lineless(&self.params[row.dense].layout.arrangement));
         self.ordered = Some(ordered);
         true
     }
@@ -381,14 +381,14 @@ impl Frame {
             return false;
         }
         for &row in rows {
-            if self.params[row].disabled {
+            if self.params[row].node.disabled {
                 hidden.push(row);
-                self.params.update(row, |params| params.disabled = false);
+                self.params.update(row, |params| params.node.disabled = false);
             }
         }
         let certified = self.certify(source, ordered, rows, anchor);
         for &row in &hidden {
-            self.params.update(row, |params| params.disabled = true);
+            self.params.update(row, |params| params.node.disabled = true);
         }
         certified
     }
@@ -480,7 +480,7 @@ impl Frame {
         for &(key, _) in edits {
             if let Some(node) = self.indices.get(&key)
                 && mark_placement
-                && !self.params[node].disabled
+                && !self.params[node].node.disabled
             {
                 host.mark_sized_output(node, true);
             }
@@ -493,14 +493,14 @@ impl Frame {
         }
         for key in content {
             if let Some(node) = self.indices.get(key)
-                && !self.params[node].disabled
+                && !self.params[node].node.disabled
             {
                 readers::content_edited(&mut inbox, node);
             }
         }
         for &(key, change) in edits {
             let Some(node) = self.indices.get(&key) else { continue };
-            if self.params[node].disabled {
+            if self.params[node].node.disabled {
                 continue;
             }
             readers::edited(&mut inbox, node, change);
@@ -525,7 +525,7 @@ impl Frame {
         if self.isolated { host.begin_isolated(); }
         let mut marked = core::mem::take(&mut ordered.marked);
         for &node in &marked {
-            if host.node_layout_params(node).disabled {
+            if host.node_layout_params(node).node.disabled {
                 continue;
             }
             let mut live = core::mem::take(&mut ordered.wake);
@@ -570,7 +570,7 @@ impl<A: Kernel<NodeId = NodeKey>> Host<'_, A> {
             // A content-sized stack along the slot's axis with enough placed
             // children (counted in its record, not walked).
             let plain = self.records[node].n_placed_children as usize >= super::stack_sums::SUMMED_FROM
-                && crate::arrangement::stack(&self.node_layout_params(node).children_layout)
+                && crate::arrangement::stack(&self.node_layout_params(node).layout.arrangement)
                     .is_some_and(|stack| (stack.axis == Axis::Y) == vertical)
                 && matches!(self.read_size(node, axis_of(vertical), slot.kind), Some(Size::FitContent | Size::MinContent | Size::Automatic));
             if plain && !sums.has(node, vertical) {

@@ -56,10 +56,10 @@ pub(crate) fn declaration_kind(size: Option<Size>) -> u8 {
 #[cfg_attr(verus_keep_ghost, verus_spec(returns same_axis_declarations(old, current, axis), no_unwind))]
 pub(crate) fn same_axis_declarations(old: &LayoutParams, current: &LayoutParams, axis: Axis) -> bool {
     let [regular, minimum, maximum] = match axis {
-        X => [(Some(old.size.x), Some(current.size.x)), (old.min_size.x, current.min_size.x),
-            (old.max_size.x, current.max_size.x)],
-        Y => [(Some(old.size.y), Some(current.size.y)), (old.min_size.y, current.min_size.y),
-            (old.max_size.y, current.max_size.y)],
+        X => [(Some(old.rules.size.x), Some(current.rules.size.x)), (old.rules.min.x, current.rules.min.x),
+            (old.rules.max.x, current.rules.max.x)],
+        Y => [(Some(old.rules.size.y), Some(current.rules.size.y)), (old.rules.min.y, current.rules.min.y),
+            (old.rules.max.y, current.rules.max.y)],
     };
     declaration_kind(regular.0) == declaration_kind(regular.1)
         && declaration_kind(minimum.0) == declaration_kind(minimum.1)
@@ -71,19 +71,19 @@ pub(crate) fn same_axis_declarations(old: &LayoutParams, current: &LayoutParams,
 #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns sizing_structure_changed(old, current), no_unwind))]
 pub(crate) fn sizing_structure_changed(old: &LayoutParams, current: &LayoutParams) -> bool {
-    old.disabled != current.disabled
-        || old.free_placement != current.free_placement
-        || old.grid_span.x != current.grid_span.x || old.grid_span.y != current.grid_span.y
-        || old.grid_start.x != current.grid_start.x || old.grid_start.y != current.grid_start.y
-        || old.text as u8 != current.text as u8
-        || old.content_measure as u8 != current.content_measure as u8
-        || old.image.is_some() != current.image.is_some()
-        || !same_sizing_layout(old.children_layout, current.children_layout)
+    old.node.disabled != current.node.disabled
+        || old.item.free_placement != current.item.free_placement
+        || old.item.grid_span.x != current.item.grid_span.x || old.item.grid_span.y != current.item.grid_span.y
+        || old.item.grid_start.x != current.item.grid_start.x || old.item.grid_start.y != current.item.grid_start.y
+        || old.measure.text as u8 != current.measure.text as u8
+        || old.measure.custom as u8 != current.measure.custom as u8
+        || old.measure.image.is_some() != current.measure.image.is_some()
+        || !same_sizing_layout(old.layout.arrangement, current.layout.arrangement)
         // How a size combines its declarations changes what every axis reads.
-        || old.size_rule.x.base.kind() != current.size_rule.x.base.kind()
-        || old.size_rule.y.base.kind() != current.size_rule.y.base.kind()
-        || old.size_rule.x.fill_unit as u8 != current.size_rule.x.fill_unit as u8
-        || old.size_rule.y.fill_unit as u8 != current.size_rule.y.fill_unit as u8
+        || old.rules.rule.x.base.kind() != current.rules.rule.x.base.kind()
+        || old.rules.rule.y.base.kind() != current.rules.rule.y.base.kind()
+        || old.rules.rule.x.fill_unit as u8 != current.rules.rule.x.fill_unit as u8
+        || old.rules.rule.y.fill_unit as u8 != current.rules.rule.y.fill_unit as u8
         || !same_axis_declarations(old, current, X)
         || !same_axis_declarations(old, current, Y)
 }
@@ -216,9 +216,9 @@ pub(crate) open spec fn same_size_words<F: FrameFloat>(a: Option<Size>, b: Optio
 
 pub(crate) open spec fn raw_size(params: LayoutParams, axis: Axis, kind: Kind) -> Option<Size> {
     match kind {
-        Kind::Regular => Some(if axis is X { params.size.x } else { params.size.y }),
-        Kind::Min => if axis is X { params.min_size.x } else { params.min_size.y },
-        Kind::Max => if axis is X { params.max_size.x } else { params.max_size.y },
+        Kind::Regular => Some(if axis is X { params.rules.size.x } else { params.rules.size.y }),
+        Kind::Min => if axis is X { params.rules.min.x } else { params.rules.min.y },
+        Kind::Max => if axis is X { params.rules.max.x } else { params.rules.max.y },
         _ => None,
     }
 }
@@ -269,9 +269,9 @@ pub(crate) fn same_size<F: FrameFloat>(a: Option<Size>, b: Option<Size>) -> bool
     no_unwind
 ))]
 fn register_axis<F: FrameFloat>(previous: u8, old: &LayoutParams, current: &LayoutParams, axis: Axis) -> u8 {
-    let regular = !same_size::<F>(Some(*old.size.component(axis)), Some(*current.size.component(axis)));
-    let minimum = !same_size::<F>(*old.min_size.component(axis), *current.min_size.component(axis));
-    let maximum = !same_size::<F>(*old.max_size.component(axis), *current.max_size.component(axis));
+    let regular = !same_size::<F>(Some(*old.rules.size.component(axis)), Some(*current.rules.size.component(axis)));
+    let minimum = !same_size::<F>(*old.rules.min.component(axis), *current.rules.min.component(axis));
+    let maximum = !same_size::<F>(*old.rules.max.component(axis), *current.rules.max.component(axis));
     let regular_index = slot_index(axis, Kind::Regular);
     let min_index = slot_index(axis, Kind::Min);
     let max_index = slot_index(axis, Kind::Max);

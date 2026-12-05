@@ -46,20 +46,20 @@ impl<T> LayoutTree<T> {
             let color = node_color(i);
             let color = color.as_str();
             let rect = self.rects.get(i.index()).copied().unwrap_or(ZERO_RECT);
-            let size = params.size;
+            let size = params.rules.size;
 
             numbers.write_fields(svg, [
                 ("<rect x=\"", rect.x[0]), ("\" y=\"", rect.y[0]),
                 ("\" width=\"", rect.x[1] - rect.x[0]), ("\" height=\"", rect.y[1] - rect.y[0]),
             ])?;
             writeln!(svg, "\" fill=\"{color}\" fill-opacity=\"0.06\" stroke=\"{color}\"/>")?;
-            if params.text != TextContent::None && let Some(context) = self.record_context(node) {
-                let [left, right] = params.padding.x;
-                let wraps = params.text == TextContent::Wrapping && !matches!(params.size.x, Size::AspectRatio(_));
+            if params.measure.text != TextContent::None && let Some(context) = self.record_context(node) {
+                let [left, right] = params.rules.padding.x;
+                let wraps = params.measure.text == TextContent::Wrapping && !matches!(params.rules.size.x, Size::AspectRatio(_));
                 let wrap_width = wraps.then(|| (size_px.x - left - right).max(Lu::ZERO));
                 let mut n = 0usize;
                 for line in wrapped_lines(text(context), wrap_width) {
-                    let y = rect.y[0] + params.padding.y[0] + (Lu::count_wide(n as u128) + Lu::from_units(Lu::PER_PX * 3 / 4)).mul(LINE_HEIGHT);
+                    let y = rect.y[0] + params.rules.padding.y[0] + (Lu::count_wide(n as u128) + Lu::from_units(Lu::PER_PX * 3 / 4)).mul(LINE_HEIGHT);
                     let length = Lu::count_wide(line.width_in_chars as u128).mul(CHAR_WIDTH);
                     numbers.write_fields(svg, [
                         ("<text x=\"", rect.x[0] + left), ("\" y=\"", y),
@@ -719,14 +719,14 @@ mod tests {
         let text = String::from("  λ&<  \t 猫\u{2003}longword  ");
         let mut tree = LayoutTree::new();
         let params = LayoutParams {
-            text: TextContent::Wrapping,
-            size: Xy::new(Size::Pixels(Lu::px(5) * CHAR_WIDTH), Size::FitContent),
+            rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(5) * CHAR_WIDTH), Size::FitContent), ..LayoutParams::DEFAULT.rules },
+            measure: Measure { text: TextContent::Wrapping, ..LayoutParams::DEFAULT.measure },
             ..LayoutParams::DEFAULT
         };
         let root = tree.root();
         tree.add_node_with_context(&root, params, "painted last").unwrap();
         tree.add_node_with_context(&root, params, text.as_str()).unwrap();
-        tree.add_node_with_context(&root, LayoutParams { disabled: true, ..params }, "hidden").unwrap();
+        tree.add_node_with_context(&root, LayoutParams { node: NodeParams { disabled: true, ..params.node }, ..params }, "hidden").unwrap();
         tree.solve_layout_with_measure(Xy::new_symm(Lu::px(120)), measure_monospace_text).unwrap();
         tree.add_node_with_context(&root, params, "unplaced").unwrap();
         let mut svg = String::from("prefix");

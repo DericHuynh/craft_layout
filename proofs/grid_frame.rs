@@ -31,7 +31,7 @@ pub(crate) open spec fn width_items<T: RecordModel + ?Sized>(tree: &T, children:
     let order = tree.order();
     Map::new(children, |id: T::Id| {
         let p = tree.layout_params(id);
-        ((order.sibling)(id), state::assignment_item(p.disabled, p.free_placement, p.grid_span.x, p.grid_span.y, p.grid_start.x, p.grid_start.y, axis is Y))
+        ((order.sibling)(id), state::assignment_item(p.node.disabled, p.item.free_placement, p.item.grid_span.x, p.item.grid_span.y, p.item.grid_start.x, p.item.grid_start.y, axis is Y))
     })
 }
 
@@ -41,7 +41,7 @@ pub(crate) open spec fn width_explicit<T: RecordModel + ?Sized>(tree: &T, childr
 {
     Map::new(children, |id: T::Id| {
         let p = tree.layout_params(id);
-        state::explicit_item(p.disabled, p.free_placement, p.grid_span.x, p.grid_span.y, p.grid_start.x, p.grid_start.y, axis is Y)
+        state::explicit_item(p.node.disabled, p.item.free_placement, p.item.grid_span.x, p.item.grid_span.y, p.item.grid_start.x, p.item.grid_start.y, axis is Y)
     })
 }
 
@@ -55,7 +55,7 @@ pub(crate) open spec fn width_search_summary<T: RecordModel + ?Sized>(tree: &T, 
 pub(crate) open spec fn fresh_width_assignment<T: RecordModel + ?Sized>(tree: &T, parent: T::Id,
     children: Set<T::Id>, remaining: nat, columns: usize,
 ) -> (grid_search::GridRows, grid_sparse::CellWrites<T::Id>) {
-    let (axis, backfill) = width_mode(tree.layout_params(parent).children_layout).unwrap();
+    let (axis, backfill) = width_mode(tree.layout_params(parent).layout.arrangement).unwrap();
     let (count, spans) = width_search_summary(tree, parent);
     grid_search::assignment_result(width_items(tree, children, axis), width_explicit(tree, children, axis), (tree.order().first)(parent),
         remaining, columns, count, spans, backfill)
@@ -68,22 +68,22 @@ pub(crate) proof fn numeric_frame_keeps_width_grid_items<T: RecordModel + ?Sized
     previous: &T, current: &T, parent: T::Id, children: Set<T::Id>, remaining: nat, columns: usize,
 )
     requires previous.order() == current.order(),
-        width_mode(previous.layout_params(parent).children_layout).is_some(),
+        width_mode(previous.layout_params(parent).layout.arrangement).is_some(),
         !dependencies::registration::sizing_structure_changed(&previous.layout_params(parent), &current.layout_params(parent)),
         forall|id: T::Id| #[trigger] children.contains(id)
             == ((previous.order().live)(id) && (previous.order().parent)(id) == Some(parent)),
         forall|id: T::Id| #[trigger] children.contains(id)
             ==> !dependencies::registration::sizing_structure_changed(&previous.layout_params(id), &current.layout_params(id)),
     ensures
-        width_mode(current.layout_params(parent).children_layout) == width_mode(previous.layout_params(parent).children_layout),
-        width_items(previous, children, width_mode(previous.layout_params(parent).children_layout).unwrap().0)
-            == width_items(current, children, width_mode(current.layout_params(parent).children_layout).unwrap().0),
+        width_mode(current.layout_params(parent).layout.arrangement) == width_mode(previous.layout_params(parent).layout.arrangement),
+        width_items(previous, children, width_mode(previous.layout_params(parent).layout.arrangement).unwrap().0)
+            == width_items(current, children, width_mode(current.layout_params(parent).layout.arrangement).unwrap().0),
         width_search_summary(previous, parent) == width_search_summary(current, parent)
             ==> fresh_width_assignment(previous, parent, children, remaining, columns)
                 == fresh_width_assignment(current, parent, children, remaining, columns),
 {
-    let mode = width_mode(previous.layout_params(parent).children_layout);
-    assert(mode == width_mode(current.layout_params(parent).children_layout));
+    let mode = width_mode(previous.layout_params(parent).layout.arrangement);
+    assert(mode == width_mode(current.layout_params(parent).layout.arrangement));
     let axis = mode.unwrap().0;
     let old_rows = width_items(previous, children, axis);
     let new_rows = width_items(current, children, axis);

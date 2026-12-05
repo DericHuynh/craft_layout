@@ -359,7 +359,7 @@ impl Graph {
             let extent = data.extent.get();
             out.push_str(&alloc::format!("   extent ({},{})-({},{}) device px\n", extent.x0, extent.y0, extent.x1, extent.y1));
             if let Ok(params) = self.tree.params(&id) {
-                out.push_str(&alloc::format!("   layout size {:?} min {:?} max {:?} children {:?}\n", params.size, params.min_size, params.max_size, params.children_layout));
+                out.push_str(&alloc::format!("   layout size {:?} min {:?} max {:?} children {:?}\n", params.rules.size, params.rules.min, params.rules.max, params.layout.arrangement));
             }
             let style = &*data.style;
             out.push_str(&alloc::format!(

@@ -13,14 +13,14 @@ impl Frame {
         for &parent in &self.visible {
             let params = &self.params[parent];
             // A wrap that starts its lines: the memo's specialization.
-            let Some(crate::arrangement::Wrap { axis, arrange: Arrange::Start, spacing: _, lines }) = crate::arrangement::wrap(&params.children_layout)
+            let Some(crate::arrangement::Wrap { axis, arrange: Arrange::Start, spacing: _, lines }) = crate::arrangement::wrap(&params.layout.arrangement)
             else {
                 continue;
             };
-            if !matches!(params.size[axis.other()], Size::FitContent)
+            if !matches!(params.rules.size[axis.other()], Size::FitContent)
                 || !self.params.extensions(parent).placement_within(crate::specializations::GREEDY_WRAP)
-                || params.children_origin_flipped.x
-                || params.children_origin_flipped.y
+                || params.layout.origin_flipped.x
+                || params.layout.origin_flipped.y
             {
                 continue;
             }
@@ -30,15 +30,15 @@ impl Frame {
             let mut next = Some(first);
             while let Some(child) = next {
                 let params = &self.params[child];
-                let rise = params.size[axis.other()];
-                if params.disabled
-                    || params.free_placement
+                let rise = params.rules.size[axis.other()];
+                if params.node.disabled
+                    || params.item.free_placement
                     || !self.params.extensions(child).placement_within(crate::specializations::WRAP_PLACEMENT_CHILD)
-                    || !nonnegative_pixels(params.size[axis])
+                    || !nonnegative_pixels(params.rules.size[axis])
                     || !(matches!(rise, Size::Fill) || nonnegative_pixels(rise))
                     || !unbounded(params)
                     || !crate::place::placement_modes::zero_margins(params)
-                    || !matches!(params.position[axis.other()], Pos::Start)
+                    || !matches!(params.item.position[axis.other()], Pos::Start)
                 {
                     break;
                 }
@@ -67,7 +67,7 @@ impl<A: Kernel<NodeId = NodeKey>> Host<'_, A> {
         if self.prepare_wrap_output
             && kind == Kind::Flow
             && self.record(node).prepared_placement & NodeLayoutData::PREPARED_WRAP_START != 0
-            && crate::arrangement::wrap(&self.params[node].children_layout).is_some_and(|wrap| wrap.axis != axis)
+            && crate::arrangement::wrap(&self.params[node].layout.arrangement).is_some_and(|wrap| wrap.axis != axis)
         {
             self.record_mut(node).prepared_placement |= NodeLayoutData::PREPARED_WRAP;
         }
@@ -79,8 +79,8 @@ fn nonnegative_pixels(size: Size) -> bool {
 }
 
 fn unbounded(params: &LayoutParams) -> bool {
-    params.min_size.x.is_none()
-        && params.min_size.y.is_none()
-        && params.max_size.x.is_none()
-        && params.max_size.y.is_none()
+    params.rules.min.x.is_none()
+        && params.rules.min.y.is_none()
+        && params.rules.max.x.is_none()
+        && params.rules.max.y.is_none()
 }

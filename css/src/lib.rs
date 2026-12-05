@@ -98,31 +98,31 @@ impl BlockFlow {
         for (index, container) in self.containers.iter().enumerate().rev() {
             let params = read(tree, container)?;
             let parent_block = tree.parent(container)?.is_some_and(|parent| is_container(&parent));
-            let block_item = parent_block && !params.free_placement;
+            let block_item = parent_block && !params.item.free_placement;
             // Its own margins pass through its edges when it is a block item
             // with nothing of its own between them and its children.
             // A box that starts a block formatting context of its own (a
             // scroll container) keeps its children's margins inside.
             let adjoins = block_item && can_collapse(&params) && !starts_context(container, &params);
             let mut flow = Flow::new(
-                adjoins && params.padding.y[0] == Lu::ZERO,
-                adjoins && params.padding.y[1] == Lu::ZERO && params.size.y == Size::FitContent && zero_minimum(&params),
+                adjoins && params.rules.padding.y[0] == Lu::ZERO,
+                adjoins && params.rules.padding.y[1] == Lu::ZERO && params.rules.size.y == Size::FitContent && zero_minimum(&params),
             );
-            let auto_height = matches!(params.size.y, Size::FitContent);
+            let auto_height = matches!(params.rules.size.y, Size::FitContent);
             let children: Vec<NodeId> = tree.children(container)?.map(|child| (*child).clone()).collect();
             let mut placed = Vec::new();
             for child in &children {
                 let mut child_params = read(tree, child)?;
-                if child_params.disabled || child_params.free_placement {
+                if child_params.node.disabled || child_params.item.free_placement {
                     continue;
                 }
                 let autos = self.autos.iter().find(|(id, _)| id == child).map_or([false; 2], |(_, autos)| *autos);
-                item_rules(&mut child_params, autos, auto_height, params.children_origin_flipped.x);
+                item_rules(&mut child_params, autos, auto_height, params.layout.origin_flipped.x);
                 let nested = index_of(child).and_then(|i| outgoing.get(&i).copied());
                 let in_flow = has_in_flow_children(tree, child)?;
                 let item = BlockItem::new(
-                    margin_px(child_params.margin.y[0]),
-                    margin_px(child_params.margin.y[1]),
+                    margin_px(child_params.item.margin.y[0]),
+                    margin_px(child_params.item.margin.y[1]),
                     // Only a block box collapses through; a flex or grid
                     // container is a formatting context of its own, empty
                     // or not.
@@ -141,7 +141,7 @@ impl BlockFlow {
             let last = placed.len().saturating_sub(1);
             for (i, (child, mut child_params, start)) in placed.into_iter().enumerate() {
                 let bottom = if i == last { end - start } else { Lu::ZERO };
-                child_params.margin.y = [Margin::px(start - cursor).unwrap_or(Margin::ZERO), Margin::px(bottom).unwrap_or(Margin::ZERO)];
+                child_params.item.margin.y = [Margin::px(start - cursor).unwrap_or(Margin::ZERO), Margin::px(bottom).unwrap_or(Margin::ZERO)];
                 cursor = start;
                 tree.update_node_params(&child, child_params)?;
             }
@@ -159,10 +159,10 @@ fn item_rules(params: &mut LayoutParams, [left, right]: [bool; 2], auto_height_p
     // An auto width (`Fill` from the translation) fills the container but
     // counts its content toward a container sized by its content (CSS
     // shrink-to-fit): content sized, the container's space as its size.
-    if params.size.x == Size::Fill && params.max_size.x.is_none() {
-        params.size.x = Size::FitContent;
-        params.max_size.x = Some(Size::Fill);
-        params.size_rule.x.base = craft_layout::SizeBase::Maximum;
+    if params.rules.size.x == Size::Fill && params.rules.max.x.is_none() {
+        params.rules.size.x = Size::FitContent;
+        params.rules.max.x = Some(Size::Fill);
+        params.rules.rule.x.base = craft_layout::SizeBase::Maximum;
     }
     // Across: start-aligned unless `auto` margins say otherwise (physical
     // sides; a flipped frame measures from the right).
@@ -172,25 +172,25 @@ fn item_rules(params: &mut LayoutParams, [left, right]: [bool; 2], auto_height_p
         (false, true) if flipped => (Pos::End, Anchor::End),
         _ => (Pos::Start, Anchor::Start),
     };
-    params.position.x = pos;
-    params.anchor.x = anchor;
-    params.position.y = Pos::Start;
-    params.anchor.y = Anchor::Start;
+    params.item.position.x = pos;
+    params.item.anchor.x = anchor;
+    params.item.position.y = Pos::Start;
+    params.item.anchor.y = Anchor::Start;
     if auto_height_parent {
-        if is_flex(params.size.y) {
-            params.size.y = Size::FitContent;
+        if is_flex(params.rules.size.y) {
+            params.rules.size.y = Size::FitContent;
         }
-        if params.min_size.y.is_some_and(is_flex) {
-            params.min_size.y = None;
+        if params.rules.min.y.is_some_and(is_flex) {
+            params.rules.min.y = None;
         }
-        if params.max_size.y.is_some_and(is_flex) {
-            params.max_size.y = None;
+        if params.rules.max.y.is_some_and(is_flex) {
+            params.rules.max.y = None;
         }
     }
     for axis in [craft_layout::Axis::X, craft_layout::Axis::Y] {
-        let padding = params.padding[axis][0] + params.padding[axis][1];
+        let padding = params.rules.padding[axis][0] + params.rules.padding[axis][1];
         if padding > Lu::ZERO {
-            params.min_size[axis] = match params.min_size[axis] {
+            params.rules.min[axis] = match params.rules.min[axis] {
                 None => Some(Size::Pixels(padding)),
                 Some(Size::Pixels(min)) => Some(Size::Pixels(min.max(padding))),
                 other => other,
@@ -210,11 +210,11 @@ fn margin_px(margin: Margin) -> Lu {
 /// A box whose margins may meet its children's: no text, image or measured
 /// content of its own.
 fn can_collapse(params: &LayoutParams) -> bool {
-    matches!(params.text, TextContent::None) && params.image.is_none() && matches!(params.content_measure, ContentMeasure::None)
+    matches!(params.measure.text, TextContent::None) && params.measure.image.is_none() && matches!(params.measure.custom, ContentMeasure::None)
 }
 
 fn zero_minimum(params: &LayoutParams) -> bool {
-    match params.min_size.y {
+    match params.rules.min.y {
         None => true,
         Some(Size::Pixels(value) | Size::Frac(value)) => value == Lu::ZERO,
         _ => false,
@@ -225,8 +225,8 @@ fn zero_minimum(params: &LayoutParams) -> bool {
 /// padding or border, no content of its own, a zero minimum) and a zero
 /// height, its declared one or its content's.
 fn through_candidate(params: &LayoutParams, nested: Option<BlockMargins>, in_flow: bool) -> bool {
-    let clamped = matches!(params.max_size.y, Some(Size::Pixels(value) | Size::Frac(value)) if value == Lu::ZERO);
-    let zero_height = clamped || match params.size.y {
+    let clamped = matches!(params.rules.max.y, Some(Size::Pixels(value) | Size::Frac(value)) if value == Lu::ZERO);
+    let zero_height = clamped || match params.rules.size.y {
         Size::Pixels(value) | Size::Frac(value) => value == Lu::ZERO,
         Size::FitContent => match nested {
             Some(nested) => nested.all_through,
@@ -234,7 +234,7 @@ fn through_candidate(params: &LayoutParams, nested: Option<BlockMargins>, in_flo
         },
         _ => false,
     };
-    zero_height && params.padding.y == [Lu::ZERO; 2] && can_collapse(params) && !own_context(params) && zero_minimum(params)
+    zero_height && params.rules.padding.y == [Lu::ZERO; 2] && can_collapse(params) && !own_context(params) && zero_minimum(params)
 }
 
 /// Whether it starts a block formatting context of its own (CSS 2.2
@@ -242,13 +242,13 @@ fn through_candidate(params: &LayoutParams, nested: Option<BlockMargins>, in_flo
 /// children's nor through itself. A scroll container does (`overflow`
 /// other than `visible`).
 fn own_context(params: &LayoutParams) -> bool {
-    params.scrolls.x || params.scrolls.y
+    params.rules.scrolls.x || params.rules.scrolls.y
 }
 
 fn has_in_flow_children<T>(tree: &LayoutTree<T>, node: &NodeId) -> Result<bool, TreeError> {
     for child in tree.children(node)? {
         let params = tree.params(&child)?;
-        if !params.disabled && !params.free_placement {
+        if !params.node.disabled && !params.item.free_placement {
             return Ok(true);
         }
     }

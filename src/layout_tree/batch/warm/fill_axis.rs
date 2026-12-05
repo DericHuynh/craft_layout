@@ -112,7 +112,7 @@ fn pair_input(
             let [before, after] = crate::flow::margins(&params[regular.row as usize], first.axis);
             Some(Input::Parent(before + after))
         }
-        DirectSize::StackFill => Some(Input::Share(params[regular.row as usize].fill_weight)),
+        DirectSize::StackFill => Some(Input::Share(params[regular.row as usize].item.fill_weight)),
         _ => None,
     }
 }

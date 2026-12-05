@@ -126,11 +126,11 @@ pub(crate) fn grid_cell<T: Records + ?Sized>(tree: &T, id: T::Id) -> [Lu; 2] {
 verus! {
 pub(crate) open spec fn free_style_from(params: LayoutParams) -> FreeStyle {
     FreeStyle {
-        pos: [params.position.x, params.position.y],
-        anchor: [params.anchor.x, params.anchor.y],
-        overflow: [params.window_overflow.x, params.window_overflow.y],
-        margin: [params.margin.x, params.margin.y],
-        margins_move: params.free_margins,
+        pos: [params.item.position.x, params.item.position.y],
+        anchor: [params.item.anchor.x, params.item.anchor.y],
+        overflow: [params.item.window_overflow.x, params.item.window_overflow.y],
+        margin: [params.item.margin.x, params.item.margin.y],
+        margins_move: params.item.free_margins,
     }
 }
 }
@@ -140,10 +140,10 @@ pub(crate) open spec fn free_style_from(params: LayoutParams) -> FreeStyle {
 #[cfg_attr(verus_keep_ghost, verus_spec(returns free_style_from(*params), no_unwind))]
 pub(crate) fn free_style(params: &LayoutParams) -> FreeStyle {
     FreeStyle {
-        pos: [params.position.x, params.position.y], anchor: [params.anchor.x, params.anchor.y],
-        overflow: [params.window_overflow.x, params.window_overflow.y],
-        margin: [params.margin.x, params.margin.y],
-        margins_move: params.free_margins,
+        pos: [params.item.position.x, params.item.position.y], anchor: [params.item.anchor.x, params.item.anchor.y],
+        overflow: [params.item.window_overflow.x, params.item.window_overflow.y],
+        margin: [params.item.margin.x, params.item.margin.y],
+        margins_move: params.item.free_margins,
     }
 }
 
@@ -159,12 +159,12 @@ pub(crate) fn window_axis(window: &Xy<Lu>, horizontal: bool) -> Lu {
 #[cfg(verus_keep_ghost)]
 verus! {
 pub(crate) open spec fn stack_inputs<F: FrameFloat>(style: StackStyle, params: LayoutParams) -> bool {
-    &&& style.disabled == params.disabled && style.free == params.free_placement
-    &&& style.pos == [params.position.x, params.position.y] && style.anchor == [params.anchor.x, params.anchor.y]
-    &&& style.margin == [[F::margin_value(params.margin.x[0]), F::margin_value(params.margin.x[1])],
-        [F::margin_value(params.margin.y[0]), F::margin_value(params.margin.y[1])]]
+    &&& style.disabled == params.node.disabled && style.free == params.item.free_placement
+    &&& style.pos == [params.item.position.x, params.item.position.y] && style.anchor == [params.item.anchor.x, params.item.anchor.y]
+    &&& style.margin == [[F::margin_value(params.item.margin.x[0]), F::margin_value(params.item.margin.x[1])],
+        [F::margin_value(params.item.margin.y[0]), F::margin_value(params.item.margin.y[1])]]
     &&& style.zero_margins == crate::placement::modes::no_margins(params)
-    &&& style.safe == [params.safe.x, params.safe.y]
+    &&& style.safe == [params.item.safe.x, params.item.safe.y]
 }
 }
 
@@ -172,46 +172,46 @@ pub(crate) open spec fn stack_inputs<F: FrameFloat>(style: StackStyle, params: L
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(style => ensures stack_inputs::<F>(style, *params), no_unwind))]
 pub(crate) fn stack_style<F: FrameFloat>(params: &LayoutParams) -> StackStyle {
-    let [left, right] = params.margin.x;
-    let [top, bottom] = params.margin.y;
+    let [left, right] = params.item.margin.x;
+    let [top, bottom] = params.item.margin.y;
     StackStyle {
-        disabled: params.disabled, free: params.free_placement,
-        pos: [params.position.x, params.position.y], anchor: [params.anchor.x, params.anchor.y],
+        disabled: params.node.disabled, free: params.item.free_placement,
+        pos: [params.item.position.x, params.item.position.y], anchor: [params.item.anchor.x, params.item.anchor.y],
         margin: [[F::margin(left), F::margin(right)], [F::margin(top), F::margin(bottom)]],
         zero_margins: zero_margins(params),
-        safe: [params.safe.x, params.safe.y],
+        safe: [params.item.safe.x, params.item.safe.y],
     }
 }
 
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(style =>
-    ensures stack_inputs::<F>(style.align, *params), style.span == [params.grid_span.x, params.grid_span.y],
+    ensures stack_inputs::<F>(style.align, *params), style.span == [params.item.grid_span.x, params.item.grid_span.y],
     no_unwind
 ))]
 pub(crate) fn grid_style<F: FrameFloat>(params: &LayoutParams) -> GridStyle {
-    GridStyle { align: stack_style::<F>(params), span: [params.grid_span.x, params.grid_span.y] }
+    GridStyle { align: stack_style::<F>(params), span: [params.item.grid_span.x, params.item.grid_span.y] }
 }
 
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(style =>
-    ensures style.layout == params.children_layout,
-        style.padding == [[(params.padding.x[0]), (params.padding.x[1])],
-            [(params.padding.y[0]), (params.padding.y[1])]],
-        style.flipped == [params.children_origin_flipped.x, params.children_origin_flipped.y],
-        style.contour == params.contour_spacing, style.items is None,
-        style.safe_arrange == params.safe_arrange,
+    ensures style.layout == params.layout.arrangement,
+        style.padding == [[(params.rules.padding.x[0]), (params.rules.padding.x[1])],
+            [(params.rules.padding.y[0]), (params.rules.padding.y[1])]],
+        style.flipped == [params.layout.origin_flipped.x, params.layout.origin_flipped.y],
+        style.contour == params.layout.contour_spacing, style.items is None,
+        style.safe_arrange == params.layout.safe_arrange,
     no_unwind
 ))]
 pub(crate) fn parent_style<F: FrameFloat>(params: &LayoutParams) -> ParentStyle {
     ParentStyle {
-        layout: params.children_layout,
-        padding: [[(params.padding.x[0]), (params.padding.x[1])], [(params.padding.y[0]), (params.padding.y[1])]],
-        flipped: [params.children_origin_flipped.x, params.children_origin_flipped.y],
-        contour: params.contour_spacing,
+        layout: params.layout.arrangement,
+        padding: [[(params.rules.padding.x[0]), (params.rules.padding.x[1])], [(params.rules.padding.y[0]), (params.rules.padding.y[1])]],
+        flipped: [params.layout.origin_flipped.x, params.layout.origin_flipped.y],
+        contour: params.layout.contour_spacing,
         items: None,
-        safe_arrange: params.safe_arrange,
+        safe_arrange: params.layout.safe_arrange,
     }
 }
 

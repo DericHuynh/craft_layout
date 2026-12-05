@@ -86,6 +86,7 @@ pub(crate) const GREEDY_WRAP: u32 = Extensions::TURNED | Extensions::TRANSFORM |
 mod tests {
     use crate::declarations::{Extensions, LayoutParams};
     use crate::{Lu, Xy};
+    use crate::{ChildrenParams, ItemParams, NodeParams};
 
     /// The default record uses no rare parameter, and each one sets its
     /// own bit and no other.
@@ -94,15 +95,15 @@ mod tests {
         let base = LayoutParams::DEFAULT;
         assert_eq!(base.extensions(), Extensions(0));
         let cases: [(LayoutParams, u32); 9] = [
-            (LayoutParams { turned: true, ..base }, Extensions::TURNED),
-            (LayoutParams { contour_spacing: true, ..base }, Extensions::CONTOUR),
-            (LayoutParams { offset: Xy::new(Lu::px(1), Lu::ZERO), ..base }, Extensions::OFFSET),
-            (LayoutParams { auto_margins: Xy::new([false, true], [false, false]), ..base }, Extensions::AUTO_MARGINS),
-            (LayoutParams { safe: Xy::new(false, true), ..base }, Extensions::SAFE),
-            (LayoutParams { safe_arrange: true, ..base }, Extensions::SAFE_ARRANGE),
-            (LayoutParams { static_position: true, ..base }, Extensions::STATIC_POSITION),
-            (LayoutParams { free_margins: true, ..base }, Extensions::FREE_MARGINS),
-            (LayoutParams { children_clearance: Xy::new([Lu::ZERO, Lu::px(2)], [Lu::ZERO; 2]), ..base }, Extensions::CLEARANCE),
+            (LayoutParams { node: NodeParams { turned: true, ..base.node }, ..base }, Extensions::TURNED),
+            (LayoutParams { layout: ChildrenParams { contour_spacing: true, ..base.layout }, ..base }, Extensions::CONTOUR),
+            (LayoutParams { item: ItemParams { offset: Xy::new(Lu::px(1), Lu::ZERO), ..base.item }, ..base }, Extensions::OFFSET),
+            (LayoutParams { item: ItemParams { auto_margins: Xy::new([false, true], [false, false]), ..base.item }, ..base }, Extensions::AUTO_MARGINS),
+            (LayoutParams { item: ItemParams { safe: Xy::new(false, true), ..base.item }, ..base }, Extensions::SAFE),
+            (LayoutParams { layout: ChildrenParams { safe_arrange: true, ..base.layout }, ..base }, Extensions::SAFE_ARRANGE),
+            (LayoutParams { item: ItemParams { static_position: true, ..base.item }, ..base }, Extensions::STATIC_POSITION),
+            (LayoutParams { item: ItemParams { free_margins: true, ..base.item }, ..base }, Extensions::FREE_MARGINS),
+            (LayoutParams { layout: ChildrenParams { clearance: Xy::new([Lu::ZERO, Lu::px(2)], [Lu::ZERO; 2]), ..base.layout }, ..base }, Extensions::CLEARANCE),
         ];
         for (params, bit) in cases {
             assert_eq!(params.extensions(), Extensions(bit), "{bit:#x}");

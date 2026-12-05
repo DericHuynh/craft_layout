@@ -22,8 +22,8 @@ use vstd::prelude::*;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 fn no_bounds(params: &LayoutParams) -> bool {
-    params.min_size.x.is_none() & params.min_size.y.is_none()
-        & params.max_size.x.is_none() & params.max_size.y.is_none()
+    params.rules.min.x.is_none() & params.rules.min.y.is_none()
+        & params.rules.max.x.is_none() & params.rules.max.y.is_none()
 }
 
 #[inline]
@@ -35,9 +35,9 @@ fn no_bounds(params: &LayoutParams) -> bool {
 ))]
 pub(crate) fn try_prepare<T: StartActions + ?Sized>(tree: &mut T, parent: T::Id) -> Option<Summary> {
     let params = tree.params(parent);
-    let ChildrenLayout::Sequence { axis, spacing, lines: None, arrange: _ } = params.children_layout else { return None; };
+    let ChildrenLayout::Sequence { axis, spacing, lines: None, arrange: _ } = params.layout.arrangement else { return None; };
     let spacing = spacing;
-    let (Size::Pixels(width), Size::Pixels(height)) = (params.size.x, params.size.y) else { return None; };
+    let (Size::Pixels(width), Size::Pixels(height)) = (params.rules.size.x, params.rules.size.y) else { return None; };
     let (width, height) = ((width), (height));
     if !no_bounds(params) || !T::Float::finite(width) || !T::Float::finite(height) { return None; }
     let first = tree.first(parent)?;
@@ -89,10 +89,10 @@ fn prepare<T: StartActions + ?Sized, const VERTICAL: bool>(
         #[cfg(verus_keep_ghost)]
         proof! { tree.order().node_facts(child); }
         let params = tree.params(child);
-        let (Size::Frac(fraction), Size::AspectRatio(ratio)) = (*params.size.component(cross), *params.size.component(main))
+        let (Size::Frac(fraction), Size::AspectRatio(ratio)) = (*params.rules.size.component(cross), *params.rules.size.component(main))
             else { return None; };
-        let unsupported = params.disabled | params.free_placement | params.reframed() | !no_bounds(params)
-            | !crate::arrangement::lineless(&params.children_layout) | !params.extensions().sizing_within(crate::specializations::SIZED_CHILD);
+        let unsupported = params.node.disabled | params.item.free_placement | params.reframed() | !no_bounds(params)
+            | !crate::arrangement::lineless(&params.layout.arrangement) | !params.extensions().sizing_within(crate::specializations::SIZED_CHILD);
         if unsupported || tree.first(child).is_some() { return None; }
         let cross_size = T::Float::multiply(available, fraction);
         let main_size = aspect_size::<T::Float>(main, cross_size, ratio);
@@ -102,9 +102,9 @@ fn prepare<T: StartActions + ?Sized, const VERTICAL: bool>(
         record.values[cross_final] = cross_size;
         record.values[main_regular] = main_size;
         record.values[main_final] = main_size;
-        let row = if count < expected && matches!(*params.position.component(cross), Pos::Start) {
-            let [leading, trailing] = *params.margin.component(main);
-            let [cross_leading, _] = *params.margin.component(cross);
+        let row = if count < expected && matches!(*params.item.position.component(cross), Pos::Start) {
+            let [leading, trailing] = *params.item.margin.component(main);
+            let [cross_leading, _] = *params.item.margin.component(cross);
             let trailing = T::Float::margin(trailing);
             let footprint = if trailing.0 == 0 { main_size } else { main_size.add(trailing) };
             Some(PreparedStackLeaf {

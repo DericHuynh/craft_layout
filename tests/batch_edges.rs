@@ -70,12 +70,12 @@ fn engage(tree: &mut Tree, window: Xy<Lu>) {
 }
 
 fn px(width: Lu, height: Lu) -> LayoutParams {
-    LayoutParams { size: Xy::new(Size::Pixels(width), Size::Pixels(height)), ..LayoutParams::DEFAULT }
+    LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(width), Size::Pixels(height)), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }
 }
 
 fn stack(axis: Axis) -> LayoutParams {
     LayoutParams {
-        children_layout: ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing: Lu::ONE, lines: None },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing: Lu::ONE, lines: None }, ..LayoutParams::DEFAULT.layout },
         ..LayoutParams::DEFAULT
     }
 }
@@ -171,7 +171,7 @@ fn a_root_only_tree_edits_and_resizes() {
         check(&mut tree, window, &format!("resize {index}"));
     }
     let mut params = *tree.params(&root).unwrap();
-    params.padding = Xy::new([Lu::px(3), Lu::px(4)], [Lu::px(5), Lu::px(6)]);
+    params.rules.padding = Xy::new([Lu::px(3), Lu::px(4)], [Lu::px(5), Lu::px(6)]);
     tree.update_node_params(&root, params).unwrap();
     check(&mut tree, window, "padding");
 }
@@ -181,7 +181,7 @@ fn degenerate_windows_match_full() {
     let mut tree = Tree::new();
     let root = tree.root();
     tree.update_node_params(&root, stack(Axis::X)).unwrap();
-    let fill = LayoutParams { size: Xy::new(Size::Fill, Size::Frac(Lu::HALF)), ..LayoutParams::DEFAULT };
+    let fill = LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Frac(Lu::HALF)), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT };
     for _ in 0..3 {
         tree.add_node(&root, fill).unwrap();
     }
@@ -219,7 +219,7 @@ fn emptying_and_refilling_a_parent() {
     }
     assert_eq!(tree.children(&parent).unwrap().count(), 0);
     for step in 0..4 {
-        tree.add_node(&parent, LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(5))), ..LayoutParams::DEFAULT }).unwrap();
+        tree.add_node(&parent, LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(5))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
         check(&mut tree, window, &format!("refill {step}"));
     }
 }
@@ -254,7 +254,7 @@ fn no_op_edits_keep_the_layout() {
     let root = tree.root();
     tree.update_node_params(&root, stack(Axis::X)).unwrap();
     let text = tree
-        .add_node_with_context(&root, LayoutParams { size: Xy::new_symm(Size::FitContent), text: TextContent::Fixed, ..LayoutParams::DEFAULT }, 7)
+        .add_node_with_context(&root, LayoutParams { rules: BoxRules { size: Xy::new_symm(Size::FitContent), ..LayoutParams::DEFAULT.rules }, measure: Measure { text: TextContent::Fixed, ..LayoutParams::DEFAULT.measure }, ..LayoutParams::DEFAULT }, 7)
         .unwrap();
     let plain = tree.add_node(&root, px(Lu::px(20), Lu::px(10))).unwrap();
     let window = Xy::new(Lu::px(300), Lu::px(200));
@@ -277,9 +277,8 @@ fn a_deep_chain_edits_at_both_ends() {
     let mut tree = Tree::new();
     let root = tree.root();
     let fit = LayoutParams {
-        size: Xy::new_symm(Size::FitContent),
-        padding: Xy::new([Lu::ONE, Lu::ZERO], [Lu::ZERO, Lu::ONE]),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
+        rules: BoxRules { size: Xy::new_symm(Size::FitContent), padding: Xy::new([Lu::ONE, Lu::ZERO], [Lu::ZERO, Lu::ONE]), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..LayoutParams::DEFAULT.layout },
         ..LayoutParams::DEFAULT
     };
     let mut chain = vec![NodeId::from(tree.add_node(&root, fit).unwrap())];
@@ -293,7 +292,7 @@ fn a_deep_chain_edits_at_both_ends() {
     tree.update_node_params(&leaf, px(Lu::px(6), Lu::px(7))).unwrap();
     check(&mut tree, window, "leaf resize");
     let mut top = *tree.params(&chain[0]).unwrap();
-    top.padding = Xy::new([Lu::px(4), Lu::px(4)], [Lu::px(4), Lu::px(4)]);
+    top.rules.padding = Xy::new([Lu::px(4), Lu::px(4)], [Lu::px(4), Lu::px(4)]);
     tree.update_node_params(&chain[0], top).unwrap();
     check(&mut tree, window, "top padding");
     tree.add_node(&chain[1500], px(Lu::px(3), Lu::px(3))).unwrap();
@@ -305,7 +304,7 @@ fn a_wide_row_edits_at_the_front_middle_and_end() {
     let mut tree = Tree::new();
     let root = tree.root();
     tree.update_node_params(&root, stack(Axis::X)).unwrap();
-    let fill = LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(4))), ..LayoutParams::DEFAULT };
+    let fill = LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(4))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT };
     let mut children: Vec<ChildId> = (0..20_000).map(|i| tree.add_node(&root, if i % 3 == 0 { fill } else { px(Lu::ONE, Lu::px(4)) }).unwrap()).collect();
     let window = Xy::new(Lu::px(30000), Lu::px(100));
     engage(&mut tree, window);
@@ -329,7 +328,7 @@ fn a_cycle_appears_and_disappears_in_a_warm_sequence() {
     let root = tree.root();
     tree.update_node_params(&root, stack(Axis::Y)).unwrap();
     let parent: NodeId = tree
-        .add_node(&root, LayoutParams { size: Xy::new(Size::FitContent, Size::FitContent), ..stack(Axis::X) })
+        .add_node(&root, LayoutParams { rules: BoxRules { size: Xy::new(Size::FitContent, Size::FitContent), ..(stack(Axis::X)).rules }, ..stack(Axis::X) })
         .unwrap()
         .into();
     let child = tree.add_node(&parent, px(Lu::px(30), Lu::px(20))).unwrap();
@@ -337,7 +336,7 @@ fn a_cycle_appears_and_disappears_in_a_warm_sequence() {
     let window = Xy::new(Lu::px(300), Lu::px(200));
     engage(&mut tree, window);
     // The child's width now reads its FitContent parent, which reads the child.
-    tree.update_node_params(&child, LayoutParams { size: Xy::new(Size::Frac(Lu::HALF), Size::Pixels(Lu::px(20))), ..LayoutParams::DEFAULT }).unwrap();
+    tree.update_node_params(&child, LayoutParams { rules: BoxRules { size: Xy::new(Size::Frac(Lu::HALF), Size::Pixels(Lu::px(20))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
     check(&mut tree, window, "cycle appears");
     tree.update_node_params(&sibling, px(Lu::px(12), Lu::px(21))).unwrap();
     check(&mut tree, window, "edit beside the cycle");
@@ -345,8 +344,8 @@ fn a_cycle_appears_and_disappears_in_a_warm_sequence() {
     check(&mut tree, window, "cycle removed");
     assert!(cycles(&tree).is_empty());
     let mut params = *tree.params(&child).unwrap();
-    params.size.x = Size::AspectRatio(Lu::ONE);
-    params.size.y = Size::AspectRatio(Lu::ONE);
+    params.rules.size.x = Size::AspectRatio(Lu::ONE);
+    params.rules.size.y = Size::AspectRatio(Lu::ONE);
     tree.update_node_params(&child, params).unwrap();
     check(&mut tree, window, "aspect ratio on both axes");
     tree.remove(&child).unwrap();
@@ -360,19 +359,19 @@ fn hiding_and_showing_every_child() {
     let root = tree.root();
     tree.update_node_params(&root, stack(Axis::Y)).unwrap();
     let children: Vec<ChildId> = (0..8)
-        .map(|i| tree.add_node(&root, if i % 2 == 0 { LayoutParams { size: Xy::new(Size::Fill, Size::Fill), ..LayoutParams::DEFAULT } } else { px(Lu::px(10), Lu::px(12)) }).unwrap())
+        .map(|i| tree.add_node(&root, if i % 2 == 0 { LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Fill), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT } } else { px(Lu::px(10), Lu::px(12)) }).unwrap())
         .collect();
     let window = Xy::new(Lu::px(300), Lu::px(200));
     engage(&mut tree, window);
     for (step, child) in children.iter().enumerate() {
         let mut params = *tree.params(child).unwrap();
-        params.disabled = true;
+        params.node.disabled = true;
         tree.update_node_params(child, params).unwrap();
         check(&mut tree, window, &format!("hide {step}"));
     }
     for (step, child) in children.iter().rev().enumerate() {
         let mut params = *tree.params(child).unwrap();
-        params.disabled = false;
+        params.node.disabled = false;
         tree.update_node_params(child, params).unwrap();
         check(&mut tree, window, &format!("show {step}"));
     }
@@ -407,7 +406,7 @@ fn sparse_and_promoted_rows_match_full() {
     let mut rng = StdRng::seed_from_u64(11);
     let mut tree = Tree::new();
     let root = tree.root();
-    let fill = LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(3))), ..LayoutParams::DEFAULT };
+    let fill = LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(3))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT };
     let leaves: Vec<ChildId> = (0..300).map(|i| tree.add_node(&root, px(Lu::ONE + Lu::px((i % 7) as i32), Lu::px(2))).unwrap()).collect();
     let window = Xy::new(Lu::px(500), Lu::px(400));
     engage(&mut tree, window);

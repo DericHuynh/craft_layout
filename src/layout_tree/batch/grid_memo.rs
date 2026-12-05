@@ -53,7 +53,7 @@ impl Frame {
             for &row in &self.visible {
                 if let ChildrenLayout::Grid {
                     columns: MainAxisCellSize::Width(_) | MainAxisCellSize::FitWidth(_),
-                    main_axis, spacing_x: _, spacing_y: _, backfill: _, lanes: _ } = self.params[row].children_layout
+                    main_axis, spacing_x: _, spacing_y: _, backfill: _, lanes: _ } = self.params[row].layout.arrangement
                     && let Some(boundary) = self.vertices.of(row, slot_index(main_axis, Kind::Final))
                     && memo.compile(self, row, boundary)
                 {
@@ -100,7 +100,7 @@ impl GridMemo {
             if let Some(ancestor) = frame.nodes[row].and_then(Node::parent)
                 && (ancestor == parent || self.members[ancestor])
             {
-                if crate::arrangement::wrap(&frame.params[row].children_layout).is_some() {
+                if crate::arrangement::wrap(&frame.params[row].layout.arrangement).is_some() {
                     return false;
                 }
                 self.members[row] = true;
@@ -161,7 +161,7 @@ impl GridMemo {
         ];
         self.active.clear();
         self.active
-            .extend(self.rows.iter().map(|&row| !host.params[row].disabled));
+            .extend(self.rows.iter().map(|&row| !host.params[row].node.disabled));
         let Some((index, snapshot)) =
             self.frames.iter().enumerate().find(|(_, snapshot)| {
                 snapshot.input == Some(key) && snapshot.active == self.active

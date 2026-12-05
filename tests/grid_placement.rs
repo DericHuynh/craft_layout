@@ -3,6 +3,7 @@
 //! auto-placed siblings fill the free cells around them in source order.
 //! Every frame is also solved from scratch, with and without ordered frames.
 
+use craft_layout::{BoxRules, ChildrenParams, ItemParams};
 use craft_layout::{Anchor, Axis, ChildId, ChildrenLayout, LayoutParams, LayoutTree, MainAxisCellSize, NodeId, Pos, Size, Xy};
 use craft_layout::Lu;
 
@@ -36,16 +37,15 @@ fn view(tree: &Tree) -> Vec<[i64; 4]> {
 /// A 300×? grid of three 100-wide columns and 10-high rows, no gaps.
 fn grid(backfill: bool) -> LayoutParams {
     LayoutParams {
-        size: Xy::new(Size::Pixels(Lu::px(300)), Size::FitContent),
-        position: Xy::new(Pos::Start, Pos::Start),
-        anchor: Xy::new(Anchor::Start, Anchor::Start),
-        children_layout: ChildrenLayout::Grid { columns: MainAxisCellSize::Count(3), spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, main_axis: Axis::X, backfill, lanes: false },
+        rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(300)), Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Grid { columns: MainAxisCellSize::Count(3), spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, main_axis: Axis::X, backfill, lanes: false }, ..LayoutParams::DEFAULT.layout },
+        item: ItemParams { position: Xy::new(Pos::Start, Pos::Start), anchor: Xy::new(Anchor::Start, Anchor::Start), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     }
 }
 
 fn item(start: (u16, u16), span: (u16, u16)) -> LayoutParams {
-    LayoutParams { size: Xy::new(Size::Fill, Size::Fill), grid_span: Xy::new(span.0, span.1), grid_start: Xy::new(start.0, start.1), ..LayoutParams::DEFAULT }
+    LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Fill), ..LayoutParams::DEFAULT.rules }, item: ItemParams { grid_span: Xy::new(span.0, span.1), grid_start: Xy::new(start.0, start.1), ..LayoutParams::DEFAULT.item }, ..LayoutParams::DEFAULT }
 }
 
 const AUTO: (u16, u16) = (0, 0);
@@ -56,7 +56,7 @@ fn build(backfill: bool, items: &[((u16, u16), (u16, u16))]) -> (Tree, ChildId, 
     let g = tree.add_node(&root, grid(backfill)).unwrap();
     let nodes = items.iter().map(|&(start, span)| {
         let mut p = item(start, span);
-        p.size.y = Size::Pixels(Lu::px(10) * Lu::px(span.1 as i32));
+        p.rules.size.y = Size::Pixels(Lu::px(10) * Lu::px(span.1 as i32));
         tree.add_node(&g, p).unwrap()
     }).collect();
     (tree, g, nodes)
@@ -128,10 +128,10 @@ fn editing_a_start_line_moves_the_item() {
     let (mut tree, _, nodes) = build(false, &[(AUTO, (1, 1)), (AUTO, (1, 1))]);
     solve(&mut tree);
     assert_eq!(lattice(&tree, &nodes), [(0, 0), (1, 0)]);
-    tree.update_node_params(&nodes[1].into(), LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(10))), grid_start: Xy::new(3, 2), ..LayoutParams::DEFAULT }).unwrap();
+    tree.update_node_params(&nodes[1].into(), LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules }, item: ItemParams { grid_start: Xy::new(3, 2), ..LayoutParams::DEFAULT.item }, ..LayoutParams::DEFAULT }).unwrap();
     solve(&mut tree);
     assert_eq!(lattice(&tree, &nodes), [(0, 0), (2, 1)]);
-    tree.update_node_params(&nodes[1].into(), LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT }).unwrap();
+    tree.update_node_params(&nodes[1].into(), LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
     solve(&mut tree);
     assert_eq!(lattice(&tree, &nodes), [(0, 0), (1, 0)], "and back to auto");
 }

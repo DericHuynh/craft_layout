@@ -105,18 +105,18 @@ impl Frame {
         }
         if kind == Kind::Final
             && self.params.extensions(node).sizing_within(crate::specializations::WARM_FINAL)
-            && !matches!(style.children_layout, ChildrenLayout::Grid {
+            && !matches!(style.layout.arrangement, ChildrenLayout::Grid {
                 main_axis, columns: MainAxisCellSize::Width(_) | MainAxisCellSize::FitWidth(_), spacing_x: _, spacing_y: _, backfill: _, lanes: _ } if main_axis == axis)
             && !crate::grid_content::templated(*style, axis == Axis::Y)
         {
             // Bound presence and declaration kind are stable for the
             // lifetime of the captured graph. Their values still vary.
-            let bounds = u32::from(style.min_size[axis].is_some()) * HAS_MIN
-                | u32::from(style.max_size[axis].is_some()) * HAS_MAX
-                | u32::from(matches!(style.size[axis], Size::FitContent)) * CHECK_INTRINSIC;
+            let bounds = u32::from(style.rules.min[axis].is_some()) * HAS_MIN
+                | u32::from(style.rules.max[axis].is_some()) * HAS_MAX
+                | u32::from(matches!(style.rules.size[axis], Size::FitContent)) * CHECK_INTRINSIC;
             return (DirectSize::BoundedFinal, bounds);
         }
-        if kind == Kind::EvenShare && crate::arrangement::stack(&style.children_layout).is_some()
+        if kind == Kind::EvenShare && crate::arrangement::stack(&style.layout.arrangement).is_some()
         {
             return (DirectSize::StackShare, 0);
         }
@@ -139,12 +139,12 @@ impl Frame {
                 let Ok(packed_parent) = u32::try_from(parent) else {
                     return (DirectSize::Generic, 0);
                 };
-                let (fill_op, frac_op) = if style.free_placement {
+                let (fill_op, frac_op) = if style.item.free_placement {
                     // Out of the flow: the parent's box less its margins.
                     (DirectSize::ParentFillMargins, DirectSize::ParentFrac)
                 } else {
                     // The parent's specialization (`arrangement`).
-                    let layout = &self.params[parent].children_layout;
+                    let layout = &self.params[parent].layout.arrangement;
                     if matches!(layout, ChildrenLayout::Free) {
                         (DirectSize::ParentFill, DirectSize::ParentFrac)
                     } else if let Some(stack) = crate::arrangement::stack(layout) {
@@ -169,9 +169,9 @@ impl Frame {
 
 fn scalar_declaration(style: &LayoutParams, axis: Axis, kind: Kind) -> Option<Size> {
     match kind {
-        Kind::Regular => Some(style.size[axis]),
-        Kind::Min => style.min_size[axis],
-        Kind::Max => style.max_size[axis],
+        Kind::Regular => Some(style.rules.size[axis]),
+        Kind::Min => style.rules.min[axis],
+        Kind::Max => style.rules.max[axis],
         _ => None,
     }
 }
@@ -295,7 +295,7 @@ fn execute_slots<A: Kernel<NodeId = NodeKey>>(
                             DirectSize::ViewportFrac => host.data.window_size[axis],
                             DirectSize::ParentFrac => super::direct::parent_inner(&*host, parent, axis),
                             _ => {
-                                let spacing = crate::arrangement::stack(&host.params[parent].children_layout).map_or(Lu::ZERO, |stack| stack.spacing);
+                                let spacing = crate::arrangement::stack(&host.params[parent].layout.arrangement).map_or(Lu::ZERO, |stack| stack.spacing);
                                 let count = host.records[parent].n_placed_children;
                                 let gaps =
                                     sizing_finish::stack_gap_total::<RustFloat>(spacing, count);
@@ -316,7 +316,7 @@ fn execute_slots<A: Kernel<NodeId = NodeKey>>(
                 .flags
                 .set_state(axis, slot.kind, UNSOLVED);
             if slot.kind == Kind::EvenShare
-                && crate::arrangement::wrap(&host.params[node].children_layout).is_some()
+                && crate::arrangement::wrap(&host.params[node].layout.arrangement).is_some()
             {
                 host.reset_wrap_output(node);
             }

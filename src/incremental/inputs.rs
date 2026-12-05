@@ -1,5 +1,5 @@
 use crate::Lu;
-use crate::{Anchor, ChildrenLayout, LayoutParams, MainAxisCellSize, Pos, Size, Xy};
+use crate::{Anchor, BoxRules, ChildrenLayout, ChildrenParams, ItemParams, LayoutParams, MainAxisCellSize, Measure, NodeParams, Pos, Size, Xy};
 
 /// Cache keys must preserve the sign of zero. For example, an aspect-ratio
 /// height divides by its declaration, so changing +0 to -0 can switch bounds.
@@ -175,21 +175,64 @@ impl crate::Track {
     }
 }
 
-impl SameInput for LayoutParams {
-    /// Every field, `Lu` by bits, in an order that finds a difference
-    /// early: interning compares many unequal records, which mostly differ
-    /// in their sizes. `Parts::differing` says in which parts two records
-    /// differ; this is whether they do at all.
+impl SameInput for BoxRules {
+    /// Sizes first: interning compares many unequal records, which mostly
+    /// differ in their sizes.
     fn same_input(&self, other: &Self) -> bool {
-        let Self { position, size, min_size, max_size, padding, margin, children_layout, free_placement, free_margins, offset, auto_margins, safe, safe_arrange, static_position, grid_rows, subgrid_rows, implicit_tracks, track_align, scrolls,
-            grid_span, grid_start, text, content_measure, image, anchor, children_origin_flipped, turned, transform, outline, containment, contour_spacing, children_clearance, window_overflow,
-            fill_weight, size_rule, disabled } = self;
-        size.same_input(&other.size) && min_size.same_input(&other.min_size) && max_size.same_input(&other.max_size)
-            && padding.same_input(&other.padding) && *margin == other.margin && children_layout.same_input(&other.children_layout)
-            && *free_placement == other.free_placement && *free_margins == other.free_margins && offset.same_input(&other.offset) && *auto_margins == other.auto_margins && *safe == other.safe && *safe_arrange == other.safe_arrange && *static_position == other.static_position && same_rows(grid_rows, &other.grid_rows) && *subgrid_rows == other.subgrid_rows && same_implicit(implicit_tracks, &other.implicit_tracks) && *track_align == other.track_align && *scrolls == other.scrolls && *grid_span == other.grid_span && *grid_start == other.grid_start && *text == other.text
-            && *content_measure == other.content_measure && image.same_input(&other.image)
-            && position.same_input(&other.position) && anchor.same_input(&other.anchor)
-            && *children_origin_flipped == other.children_origin_flipped && *turned == other.turned && transform.same_input(&other.transform) && outline.same_input(&other.outline) && *containment == other.containment && *contour_spacing == other.contour_spacing && children_clearance.same_input(&other.children_clearance) && *window_overflow == other.window_overflow
-            && fill_weight.same_input(&other.fill_weight) && *size_rule == other.size_rule && *disabled == other.disabled
+        let BoxRules { size, min, max, rule, padding, scrolls } = self;
+        size.same_input(&other.size) && min.same_input(&other.min) && max.same_input(&other.max)
+            && padding.same_input(&other.padding) && *rule == other.rule && *scrolls == other.scrolls
+    }
+}
+
+impl SameInput for Measure {
+    fn same_input(&self, other: &Self) -> bool {
+        let Measure { text, image, custom } = self;
+        *text == other.text && *custom == other.custom && image.same_input(&other.image)
+    }
+}
+
+impl SameInput for ChildrenParams {
+    fn same_input(&self, other: &Self) -> bool {
+        let ChildrenParams {
+            arrangement, grid_rows, subgrid_rows, implicit_tracks, track_align, origin_flipped, containment, contour_spacing, clearance,
+            safe_arrange,
+        } = self;
+        arrangement.same_input(&other.arrangement) && same_rows(grid_rows, &other.grid_rows) && *subgrid_rows == other.subgrid_rows
+            && same_implicit(implicit_tracks, &other.implicit_tracks) && *track_align == other.track_align
+            && *origin_flipped == other.origin_flipped && *containment == other.containment
+            && *contour_spacing == other.contour_spacing && clearance.same_input(&other.clearance) && *safe_arrange == other.safe_arrange
+    }
+}
+
+impl SameInput for ItemParams {
+    fn same_input(&self, other: &Self) -> bool {
+        let ItemParams {
+            position, anchor, margin, fill_weight, grid_span, grid_start, free_placement, free_margins, offset, auto_margins, safe,
+            static_position, window_overflow,
+        } = self;
+        *margin == other.margin && position.same_input(&other.position) && anchor.same_input(&other.anchor)
+            && fill_weight.same_input(&other.fill_weight) && *grid_span == other.grid_span && *grid_start == other.grid_start
+            && *free_placement == other.free_placement && *free_margins == other.free_margins && offset.same_input(&other.offset)
+            && *auto_margins == other.auto_margins && *safe == other.safe && *static_position == other.static_position
+            && *window_overflow == other.window_overflow
+    }
+}
+
+impl SameInput for NodeParams {
+    fn same_input(&self, other: &Self) -> bool {
+        let NodeParams { disabled, turned, transform, outline } = self;
+        *disabled == other.disabled && *turned == other.turned && transform.same_input(&other.transform)
+            && outline.same_input(&other.outline)
+    }
+}
+
+impl SameInput for LayoutParams {
+    /// Part by part, `Lu` by bits; the rules (sizes) first. `Parts::differing`
+    /// says in which parts two records differ; this is whether they do at all.
+    fn same_input(&self, other: &Self) -> bool {
+        let LayoutParams { rules, measure, layout, item, node } = self;
+        rules.same_input(&other.rules) && item.same_input(&other.item) && layout.same_input(&other.layout)
+            && measure.same_input(&other.measure) && node.same_input(&other.node)
     }
 }

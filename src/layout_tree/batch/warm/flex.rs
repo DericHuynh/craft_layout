@@ -21,7 +21,7 @@ impl FlexRun {
     pub(super) fn compile(slots: &[WarmSlot], params: &crate::params_table::ParamsColumn) -> Option<(usize, Self)> {
         let (start, parent, main) = fill_box(slots)?;
         if !matches!(
-            params.get(parent as usize)?.children_layout,
+            params.get(parent as usize)?.layout.arrangement,
             ChildrenLayout::Sequence { axis, lines: None, .. } if axis == main
         ) {
             return None;
@@ -40,8 +40,8 @@ impl FlexRun {
         let uniform = end_row - start_row > 1 && {
             let first = &params[start_row];
             params.range(start_row + 1..end_row).all(|style| {
-                style.fill_weight.to_bits() == first.fill_weight.to_bits()
-                    && style.margin[cross] == first.margin[cross]
+                style.item.fill_weight.to_bits() == first.item.fill_weight.to_bits()
+                    && style.item.margin[cross] == first.item.margin[cross]
             })
         };
         Some((
@@ -157,7 +157,7 @@ fn dimensions<const VERTICAL: bool>(
     available: Lu,
     cross: Axis,
 ) -> (Lu, Lu) {
-    let along = share * style.fill_weight;
+    let along = share * style.item.fill_weight;
     let across =
         sizing_finish::inside_margins::<RustFloat>(available, crate::flow::margins(style, cross));
     if VERTICAL {

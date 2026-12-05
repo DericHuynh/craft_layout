@@ -1,12 +1,13 @@
 //! Claims about problems web layout engines are known for, checked against
 //! craft_layout.
 
+use craft_layout::{BoxRules, ChildrenParams, Measure};
 use craft_layout::{Arrange, Axis, ChildrenLayout, LayoutParams, LayoutTree, Lu, NodeId, Size, TextContent, Xy};
 
 fn fit_stack(axis: Axis) -> LayoutParams {
     LayoutParams {
-        size: Xy::new(Size::FitContent, Size::FitContent),
-        children_layout: ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
+        rules: BoxRules { size: Xy::new(Size::FitContent, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..LayoutParams::DEFAULT.layout },
         ..LayoutParams::DEFAULT
     }
 }
@@ -20,10 +21,10 @@ fn nested_measures(depth: usize) -> usize {
     for level in 0..depth {
         let axis = if level % 2 == 0 { Axis::X } else { Axis::Y };
         let next = tree.add_node(&parent, fit_stack(axis)).unwrap();
-        tree.add_node(&parent, LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(2))), ..LayoutParams::DEFAULT }).unwrap();
+        tree.add_node(&parent, LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(2))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
         parent = *next;
     }
-    let text = LayoutParams { size: Xy::new(Size::FitContent, Size::FitContent), text: TextContent::Wrapping, ..LayoutParams::DEFAULT };
+    let text = LayoutParams { rules: BoxRules { size: Xy::new(Size::FitContent, Size::FitContent), ..LayoutParams::DEFAULT.rules }, measure: Measure { text: TextContent::Wrapping, ..LayoutParams::DEFAULT.measure }, ..LayoutParams::DEFAULT };
     tree.add_node_with_context(&parent, text, ()).unwrap();
     let mut measured = 0;
     tree.solve_layout_with_measure(Xy::new(Lu::px(800), Lu::px(600)), |_, _, width| {
@@ -54,7 +55,7 @@ fn an_idle_frame_changes_nothing_and_measures_nothing() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
     let stack = tree.add_node(&root, fit_stack(Axis::X)).unwrap();
-    let text = LayoutParams { size: Xy::new(Size::FitContent, Size::FitContent), text: TextContent::Wrapping, ..LayoutParams::DEFAULT };
+    let text = LayoutParams { rules: BoxRules { size: Xy::new(Size::FitContent, Size::FitContent), ..LayoutParams::DEFAULT.rules }, measure: Measure { text: TextContent::Wrapping, ..LayoutParams::DEFAULT.measure }, ..LayoutParams::DEFAULT };
     let leaf = tree.add_node_with_context(&stack, text, ()).unwrap();
     let window = Xy::new(Lu::px(300), Lu::px(200));
     tree.solve_layout_with_measure(window, |_, _, w| Xy::new(w.map_or(Lu::px(90), |w| w.min(Lu::px(90))), Lu::px(12))).unwrap();

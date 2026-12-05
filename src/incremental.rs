@@ -33,15 +33,15 @@ impl NodeChange {
         if parts.has(Parts::RULES) {
             change.declared = registration_rules::size_declaration_mask::<crate::placement_geometry::RustFloat>(old, new);
             for axis in [X, Y] {
-                change.inner[axis] = !old.padding[axis].same_input(&new.padding[axis]);
+                change.inner[axis] = !old.rules.padding[axis].same_input(&new.rules.padding[axis]);
             }
         }
         // Its item: how its parent places it.
         if parts.has(Parts::ITEM) {
             for axis in [X, Y] {
-                change.margin[axis] = !new.free_placement && old.margin[axis] != new.margin[axis];
+                change.margin[axis] = !new.item.free_placement && old.item.margin[axis] != new.item.margin[axis];
             }
-            change.fill_weight = !new.free_placement && !old.fill_weight.same_input(&new.fill_weight);
+            change.fill_weight = !new.item.free_placement && !old.item.fill_weight.same_input(&new.item.fill_weight);
         }
         // Its content: its image, and what a custom measure is told (its
         // padding and pixel maxima).
@@ -49,7 +49,7 @@ impl NodeChange {
             registration_rules::declaration_changed(change.declared, slot_index(axis, Kind::Max))
         );
         change.content = registration_rules::content_input_changed(
-            parts.has(Parts::MEASURE) && !old.image.same_input(&new.image), new.content_measure != ContentMeasure::None,
+            parts.has(Parts::MEASURE) && !old.measure.image.same_input(&new.measure.image), new.measure.custom != ContentMeasure::None,
             change.inner.x || change.inner.y, max_changed,
         );
         // Its layout: the gaps its children are sized between.
@@ -81,11 +81,11 @@ impl NodeChange {
         // size there read it.
         // Its children's own clearance counts toward its corners as its
         // padding does (`LayoutParams::children_clearance`).
-        if new.containment.avoids_corners() {
+        if new.layout.containment.avoids_corners() {
             let bound = parts.has(Parts::RULES) && [X, Y].into_iter().any(|axis|
                 !crate::geometry::declared_bound(old, axis).same_input(&crate::geometry::declared_bound(new, axis))
             );
-            let clearance = parts.has(Parts::LAYOUT) && !old.children_clearance.same_input(&new.children_clearance);
+            let clearance = parts.has(Parts::LAYOUT) && !old.layout.clearance.same_input(&new.layout.clearance);
             if bound || clearance || change.inner.x || change.inner.y {
                 change.inner = Xy::new_symm(true);
             }
@@ -110,26 +110,26 @@ impl NodeChange {
     /// - a finite pixel size appearing or going: such declarations are
     ///   prepared constants, so their incoming requests change.
     pub(crate) fn recaptures(old: &LayoutParams, new: &LayoutParams, parts: Parts) -> bool {
-        parts.has(Parts::NODE) && (old.turned != new.turned || !old.transform.same_input(&new.transform) || !old.outline.same_input(&new.outline))
-            || parts.has(Parts::LAYOUT) && (old.containment != new.containment || old.contour_spacing != new.contour_spacing)
-            || parts.has(Parts::LAYOUT) && old.children_origin_flipped != new.children_origin_flipped
-                && (new.contour_spacing || new.containment.avoids_corners())
-            || parts.has(Parts::RULES) && old.scrolls != new.scrolls
+        parts.has(Parts::NODE) && (old.node.turned != new.node.turned || !old.node.transform.same_input(&new.node.transform) || !old.node.outline.same_input(&new.node.outline))
+            || parts.has(Parts::LAYOUT) && (old.layout.containment != new.layout.containment || old.layout.contour_spacing != new.layout.contour_spacing)
+            || parts.has(Parts::LAYOUT) && old.layout.origin_flipped != new.layout.origin_flipped
+                && (new.layout.contour_spacing || new.layout.containment.avoids_corners())
+            || parts.has(Parts::RULES) && old.rules.scrolls != new.rules.scrolls
             || parts.has(Parts::LAYOUT)
-                && !(same_rows(&old.grid_rows, &new.grid_rows)
-                    && old.subgrid_rows == new.subgrid_rows
-                    && same_implicit(&old.implicit_tracks, &new.implicit_tracks)
-                    && old.track_align == new.track_align)
+                && !(same_rows(&old.layout.grid_rows, &new.layout.grid_rows)
+                    && old.layout.subgrid_rows == new.layout.subgrid_rows
+                    && same_implicit(&old.layout.implicit_tracks, &new.layout.implicit_tracks)
+                    && old.layout.track_align == new.layout.track_align)
             || parts.has(Parts::RULES) && [X, Y].into_iter().any(|axis| {
-                matches!(old.size[axis], Size::Pixels(value) if value.is_finite())
-                    != matches!(new.size[axis], Size::Pixels(value) if value.is_finite())
+                matches!(old.rules.size[axis], Size::Pixels(value) if value.is_finite())
+                    != matches!(new.rules.size[axis], Size::Pixels(value) if value.is_finite())
             })
     }
 
     /// The gaps of `new`'s layout that differ from `old`'s, by the axis
     /// they lie along.
     fn gaps(change: &mut Self, old: &LayoutParams, new: &LayoutParams) {
-        match (old.children_layout, new.children_layout) {
+        match (old.layout.arrangement, new.layout.arrangement) {
             (ChildrenLayout::Sequence { spacing: a, lines: None, .. }, ChildrenLayout::Sequence { axis, spacing: b, lines: None, .. }) if !a.same_input(&b) => {
                 change.inner[axis] = true;
             }
@@ -150,19 +150,10 @@ impl NodeChange {
 /// margins, relative offset, and its margins while it is free-placed.
 pub(crate) fn placement_only(old: LayoutParams, new: LayoutParams) -> bool {
     // A free node's margins only move it: they never size it.
-    let free = old.free_placement && new.free_placement;
+    let free = old.item.free_placement && new.item.free_placement;
     old.same_input(&LayoutParams {
-        position: old.position,
-        anchor: old.anchor,
-        children_origin_flipped: old.children_origin_flipped,
-        window_overflow: old.window_overflow,
-        free_margins: old.free_margins,
-        offset: old.offset,
-        auto_margins: old.auto_margins,
-        safe: old.safe,
-        safe_arrange: old.safe_arrange,
-        static_position: old.static_position,
-        margin: if free { old.margin } else { new.margin },
+        layout: ChildrenParams { origin_flipped: old.layout.origin_flipped, safe_arrange: old.layout.safe_arrange, ..new.layout },
+        item: ItemParams { position: old.item.position, anchor: old.item.anchor, window_overflow: old.item.window_overflow, free_margins: old.item.free_margins, offset: old.item.offset, auto_margins: old.item.auto_margins, safe: old.item.safe, static_position: old.item.static_position, margin: if free { old.item.margin } else { new.item.margin }, ..new.item },
         ..new
     })
 }

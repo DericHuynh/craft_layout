@@ -2149,14 +2149,14 @@ impl Graph {
         let mut params = layout_params(&data.style, parent_style.as_deref(), &context);
         let floor = crate::style::content_floor(&params);
         if let Some((x, y)) = data.anchor_position() {
-            params.free_placement = true;
-            params.position = Xy::new(Pos::Pixels(crate::math::lu(x)), Pos::Pixels(crate::math::lu(y)));
-            params.anchor = Xy::new(Anchor::Start, Anchor::Start);
-            if params.size.x == Size::Fill {
-                params.size.x = Size::FitContent;
+            params.item.free_placement = true;
+            params.item.position = Xy::new(Pos::Pixels(crate::math::lu(x)), Pos::Pixels(crate::math::lu(y)));
+            params.item.anchor = Xy::new(Anchor::Start, Anchor::Start);
+            if params.rules.size.x == Size::Fill {
+                params.rules.size.x = Size::FitContent;
             }
-            if params.size.y == Size::Fill {
-                params.size.y = Size::FitContent;
+            if params.rules.size.y == Size::Fill {
+                params.rules.size.y = Size::FitContent;
             }
         }
         // The tree keeps the params (with a hidden ancestor's `disabled`

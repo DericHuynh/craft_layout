@@ -203,7 +203,7 @@ pub(crate) open spec fn layout_reads(layout: ChildrenLayout, phase: Phase, verti
 
 /// `params`' arrangement, with a grid's item-sized axes.
 pub(crate) open spec fn arranged_params<F: FrameFloat>(params: LayoutParams) -> Arranged<'static> {
-    arranged_with(&params.children_layout,
+    arranged_with(&params.layout.arrangement,
         crate::grid_content::sized_axis::<F>(params, false), crate::grid_content::sized_axis::<F>(params, true))
 }
 
@@ -453,7 +453,7 @@ pub(crate) fn layout_reads_of(layout: &ChildrenLayout, phase: Phase, vertical: b
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures out == reads::<F>(*params, phase, vertical), no_unwind))]
 pub(crate) fn reads_of<F: FrameFloat>(params: &LayoutParams, phase: Phase, vertical: bool) -> Reads {
-    match &params.children_layout {
+    match &params.layout.arrangement {
         ChildrenLayout::Grid { columns, main_axis, lanes, .. } if matches!(phase, Phase::Finish) =>
             grid_reads_from(counted(columns), *main_axis, crate::grid_content::sized_axis_of::<F>(params, vertical),
                 template_lanes(columns, *lanes), phase, vertical),
@@ -574,7 +574,7 @@ pub(crate) fn lineless(layout: &ChildrenLayout) -> bool {
 /// their items' extents across come the general way.
 #[inline(always)]
 pub(crate) fn equal_cells(params: &LayoutParams) -> bool {
-    let equal_columns = match params.children_layout {
+    let equal_columns = match params.layout.arrangement {
         ChildrenLayout::Free => false,
         ChildrenLayout::Sequence { axis: _, arrange: _, spacing: _, lines: _ } => false,
         ChildrenLayout::Grid { columns, spacing_x: _, spacing_y: _, main_axis: _, backfill: _, lanes: _ } => match columns {
@@ -582,7 +582,7 @@ pub(crate) fn equal_cells(params: &LayoutParams) -> bool {
             MainAxisCellSize::Tracks(_) | MainAxisCellSize::Subgrid => false,
         },
     };
-    equal_columns && params.grid_rows.is_none() && !params.subgrid_rows
+    equal_columns && params.layout.grid_rows.is_none() && !params.layout.subgrid_rows
 }
 
 /// Any grid, whatever its policies: for what every grid shares (its cells

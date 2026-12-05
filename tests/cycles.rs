@@ -19,9 +19,9 @@ fn height(tree: &LayoutTree<()>, n: &NodeId) -> Lu {
 fn fractions_of_a_fitting_stack_are_a_fixpoint() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
-    let col = NodeId::from(tree.add_node(&root, LayoutParams { size: Xy::new(Size::Pixels(Lu::px(100)), Size::FitContent), children_layout: stack(Axis::Y), ..LayoutParams::DEFAULT }).unwrap());
-    let fixed = NodeId::from(tree.add_node(&col, LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(60))), ..LayoutParams::DEFAULT }).unwrap());
-    let frac = NodeId::from(tree.add_node(&col, LayoutParams { size: Xy::new(Size::Fill, Size::Frac(Lu::from_px(0.25))), ..LayoutParams::DEFAULT }).unwrap());
+    let col = NodeId::from(tree.add_node(&root, LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(100)), Size::FitContent), ..LayoutParams::DEFAULT.rules }, layout: ChildrenParams { arrangement: stack(Axis::Y), ..LayoutParams::DEFAULT.layout }, ..LayoutParams::DEFAULT }).unwrap());
+    let fixed = NodeId::from(tree.add_node(&col, LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(60))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap());
+    let frac = NodeId::from(tree.add_node(&col, LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Frac(Lu::from_px(0.25))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap());
     let stats = tree.solve_layout(Xy::new(Lu::px(800), Lu::px(600))).unwrap();
     assert!(tree.warnings().is_empty(), "{:?}", tree.warnings());
     assert!(stats.ordered, "an ordered frame: the fixpoint is local to the stack");
@@ -37,7 +37,7 @@ fn fractions_of_a_fitting_stack_are_a_fixpoint() {
 fn a_ratio_on_both_axes_is_cut_and_reported() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
-    let n = NodeId::from(tree.add_node(&root, LayoutParams { size: Xy::new(Size::AspectRatio(Lu::px(2)), Size::AspectRatio(Lu::HALF)), ..LayoutParams::DEFAULT }).unwrap());
+    let n = NodeId::from(tree.add_node(&root, LayoutParams { rules: BoxRules { size: Xy::new(Size::AspectRatio(Lu::px(2)), Size::AspectRatio(Lu::HALF)), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap());
     tree.solve_layout(Xy::new(Lu::px(800), Lu::px(600))).unwrap();
     let r = tree.layout(&n).unwrap();
     assert_eq!((r.x[1] - r.x[0], r.y[1] - r.y[0]), (Lu::ZERO, Lu::ZERO));
@@ -53,8 +53,8 @@ fn a_ratio_on_both_axes_is_cut_and_reported() {
 fn a_fill_does_not_size_the_parent_that_fits_it() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
-    let p = NodeId::from(tree.add_node(&root, LayoutParams { size: Xy::new(Size::FitContent, Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT }).unwrap());
-    let c = NodeId::from(tree.add_node(&p, LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT }).unwrap());
+    let p = NodeId::from(tree.add_node(&root, LayoutParams { rules: BoxRules { size: Xy::new(Size::FitContent, Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap());
+    let c = NodeId::from(tree.add_node(&p, LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap());
     tree.solve_layout(Xy::new(Lu::px(800), Lu::px(600))).unwrap();
     let w = |n: &NodeId| { let r = tree.layout(n).unwrap(); r.x[1] - r.x[0] };
     assert_eq!((w(&p), w(&c)), (Lu::ZERO, Lu::ZERO));

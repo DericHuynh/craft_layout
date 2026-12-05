@@ -8,15 +8,14 @@ use craft_layout::*;
 const WINDOW: Xy<Lu> = Xy::new(Lu::px(640), Lu::px(480));
 
 fn circle(d: Lu) -> LayoutParams {
-    LayoutParams { size: Xy::new(Size::Pixels(d), Size::Pixels(d)), position: Xy::new_symm(Pos::Start), anchor: Xy::new(Anchor::Start, Anchor::Start), outline: Outline::Capsule, ..LayoutParams::DEFAULT }
+    LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(d), Size::Pixels(d)), ..LayoutParams::DEFAULT.rules }, item: ItemParams { position: Xy::new_symm(Pos::Start), anchor: Xy::new(Anchor::Start, Anchor::Start), ..LayoutParams::DEFAULT.item }, node: NodeParams { outline: Outline::Capsule, ..LayoutParams::DEFAULT.node }, ..LayoutParams::DEFAULT }
 }
 
 fn row(contour: bool, spacing: Lu) -> LayoutParams {
     LayoutParams {
-        size: Xy::new(Size::Pixels(Lu::px(500)), Size::Pixels(Lu::px(200))),
-        position: Xy::new_symm(Pos::Start),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing, lines: None },
-        contour_spacing: contour,
+        rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(500)), Size::Pixels(Lu::px(200))), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing, lines: None }, contour_spacing: contour, ..LayoutParams::DEFAULT.layout },
+        item: ItemParams { position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     }
 }
@@ -116,16 +115,15 @@ fn a_content_sized_contour_row_ends_at_its_last_shape() {
     let build = |contour: bool, sizes: &[(Lu, Lu)]| {
         let mut tree = LayoutTree::<()>::new();
         let root = tree.root();
-        tree.update_node_params(&root, LayoutParams { size: Xy::new(Size::Pixels(Lu::px(600)), Size::Pixels(Lu::px(400))), children_layout: ChildrenLayout::Free, ..LayoutParams::DEFAULT }).unwrap();
+        tree.update_node_params(&root, LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(600)), Size::Pixels(Lu::px(400))), ..LayoutParams::DEFAULT.rules }, layout: ChildrenParams { arrangement: ChildrenLayout::Free, ..LayoutParams::DEFAULT.layout }, ..LayoutParams::DEFAULT }).unwrap();
         let hug = LayoutParams {
-            size: Xy::new(Size::FitContent, Size::FitContent),
-            position: Xy::new_symm(Pos::Start), anchor: Xy::new(Anchor::Start, Anchor::Start),
-            padding: Xy::new_symm([Lu::px(3), Lu::px(3)]),
+            rules: BoxRules { size: Xy::new(Size::FitContent, Size::FitContent), padding: Xy::new_symm([Lu::px(3), Lu::px(3)]), ..(row(contour, Lu::px(10))).rules },
+            item: ItemParams { position: Xy::new_symm(Pos::Start), anchor: Xy::new(Anchor::Start, Anchor::Start), ..(row(contour, Lu::px(10))).item },
             ..row(contour, Lu::px(10))
         };
         let parent: NodeId = tree.add_node(&root, hug).unwrap().into();
         let ids: Vec<NodeId> = sizes.iter().map(|&(w, h)| {
-            tree.add_node(&parent, LayoutParams { size: Xy::new(Size::Pixels(w), Size::Pixels(h)), ..circle(w) }).unwrap().into()
+            tree.add_node(&parent, LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(w), Size::Pixels(h)), ..(circle(w)).rules }, ..circle(w) }).unwrap().into()
         }).collect();
         tree.solve_layout(WINDOW).unwrap();
         (tree, parent, ids)
@@ -141,7 +139,7 @@ fn a_content_sized_contour_row_ends_at_its_last_shape() {
     // A child's cross size changes in a warm tree: as fresh.
     let (mut warm, wparent, wids) = build(true, &sizes);
     let stretched = [(80, 80), (20, 60), (20, 20), (50, 50)].map(|(w, h)| (Lu::px(w), Lu::px(h)));
-    warm.update_node_params(&wids[1], LayoutParams { size: Xy::new(Size::Pixels(Lu::px(20)), Size::Pixels(Lu::px(60))), ..circle(Lu::px(20)) }).unwrap();
+    warm.update_node_params(&wids[1], LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(20)), Size::Pixels(Lu::px(60))), ..(circle(Lu::px(20))).rules }, ..circle(Lu::px(20)) }).unwrap();
     warm.solve_layout(WINDOW).unwrap();
     let (fresh, fparent, fids) = build(true, &stretched);
     assert_eq!(rect(&warm, &wparent), rect(&fresh, &fparent));
@@ -152,11 +150,11 @@ fn a_content_sized_contour_row_ends_at_its_last_shape() {
 /// in a warm tree lays out as a fresh tree does.
 #[test]
 fn structural_edits_of_a_contour_row_match_a_fresh_solve() {
-    let hug = || LayoutParams { size: Xy::new(Size::FitContent, Size::FitContent), position: Xy::new_symm(Pos::Start), anchor: Xy::new(Anchor::Start, Anchor::Start), ..row(true, Lu::px(6)) };
+    let hug = || LayoutParams { rules: BoxRules { size: Xy::new(Size::FitContent, Size::FitContent), ..(row(true, Lu::px(6))).rules }, item: ItemParams { position: Xy::new_symm(Pos::Start), anchor: Xy::new(Anchor::Start, Anchor::Start), ..(row(true, Lu::px(6))).item }, ..row(true, Lu::px(6)) };
     let fresh = |sizes: &[Lu]| {
         let mut tree = LayoutTree::<()>::new();
         let root = tree.root();
-        tree.update_node_params(&root, LayoutParams { size: Xy::new(Size::Pixels(Lu::px(600)), Size::Pixels(Lu::px(400))), children_layout: ChildrenLayout::Free, ..LayoutParams::DEFAULT }).unwrap();
+        tree.update_node_params(&root, LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(600)), Size::Pixels(Lu::px(400))), ..LayoutParams::DEFAULT.rules }, layout: ChildrenParams { arrangement: ChildrenLayout::Free, ..LayoutParams::DEFAULT.layout }, ..LayoutParams::DEFAULT }).unwrap();
         let parent: NodeId = tree.add_node(&root, hug()).unwrap().into();
         for &d in sizes { tree.add_node(&parent, circle(d)).unwrap(); }
         tree.solve_layout(WINDOW).unwrap();
@@ -164,7 +162,7 @@ fn structural_edits_of_a_contour_row_match_a_fresh_solve() {
     };
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
-    tree.update_node_params(&root, LayoutParams { size: Xy::new(Size::Pixels(Lu::px(600)), Size::Pixels(Lu::px(400))), children_layout: ChildrenLayout::Free, ..LayoutParams::DEFAULT }).unwrap();
+    tree.update_node_params(&root, LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(600)), Size::Pixels(Lu::px(400))), ..LayoutParams::DEFAULT.rules }, layout: ChildrenParams { arrangement: ChildrenLayout::Free, ..LayoutParams::DEFAULT.layout }, ..LayoutParams::DEFAULT }).unwrap();
     let parent: NodeId = tree.add_node(&root, hug()).unwrap().into();
     let a = tree.add_node(&parent, circle(Lu::px(80))).unwrap();
     let b = tree.add_node(&parent, circle(Lu::px(20))).unwrap();
@@ -176,7 +174,7 @@ fn structural_edits_of_a_contour_row_match_a_fresh_solve() {
     tree.remove(&b).unwrap();
     tree.solve_layout(WINDOW).unwrap();
     assert_eq!(rect(&tree, &parent), fresh(&[Lu::px(80), Lu::px(40)]));
-    tree.update_node_params(&c, LayoutParams { disabled: true, ..circle(Lu::px(40)) }).unwrap();
+    tree.update_node_params(&c, LayoutParams { node: NodeParams { disabled: true, ..(circle(Lu::px(40))).node }, ..circle(Lu::px(40)) }).unwrap();
     tree.solve_layout(WINDOW).unwrap();
     assert_eq!(rect(&tree, &parent), fresh(&[Lu::px(80)]));
     let _ = a;
@@ -189,7 +187,7 @@ fn structural_edits_of_a_contour_row_match_a_fresh_solve() {
 fn a_negative_gap_overlaps_circles_by_the_gap() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
-    tree.update_node_params(&root, LayoutParams { size: Xy::new(Size::FitContent, Size::FitContent), ..row(true, Lu::px(-8)) }).unwrap();
+    tree.update_node_params(&root, LayoutParams { rules: BoxRules { size: Xy::new(Size::FitContent, Size::FitContent), ..(row(true, Lu::px(-8))).rules }, ..row(true, Lu::px(-8)) }).unwrap();
     let ids: Vec<NodeId> = [48, 28, 40, 20].iter().map(|&d| tree.add_node(&root, circle(Lu::px(d))).unwrap().into()).collect();
     tree.solve_layout(WINDOW).unwrap();
     // Centres and radii in pixels, for the distances between them.

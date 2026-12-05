@@ -3,6 +3,7 @@
 //! their own height. The grid is as tall as its tallest lane. Every frame is
 //! also solved from scratch, with and without ordered frames.
 
+use craft_layout::{BoxRules, ChildrenParams, ItemParams};
 use craft_layout::{Anchor, Axis, ChildId, ChildrenLayout, GridTracks, LayoutParams, LayoutTree, MainAxisCellSize, NodeId, Pos, Size, Track, Xy};
 use craft_layout::Lu;
 
@@ -35,16 +36,15 @@ fn view(tree: &Tree) -> Vec<[i64; 4]> {
 
 fn lanes(columns: MainAxisCellSize, width: Lu, gap: Lu) -> LayoutParams {
     LayoutParams {
-        size: Xy::new(Size::Pixels(width), Size::FitContent),
-        position: Xy::new(Pos::Start, Pos::Start),
-        anchor: Xy::new(Anchor::Start, Anchor::Start),
-        children_layout: ChildrenLayout::Grid { columns, spacing_x: gap, spacing_y: gap, main_axis: Axis::X, backfill: false, lanes: true },
+        rules: BoxRules { size: Xy::new(Size::Pixels(width), Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Grid { columns, spacing_x: gap, spacing_y: gap, main_axis: Axis::X, backfill: false, lanes: true }, ..LayoutParams::DEFAULT.layout },
+        item: ItemParams { position: Xy::new(Pos::Start, Pos::Start), anchor: Xy::new(Anchor::Start, Anchor::Start), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     }
 }
 
 fn item(height: Lu, span: u16) -> LayoutParams {
-    LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(height)), grid_span: Xy::new(span, 1), ..LayoutParams::DEFAULT }
+    LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(height)), ..LayoutParams::DEFAULT.rules }, item: ItemParams { grid_span: Xy::new(span, 1), ..LayoutParams::DEFAULT.item }, ..LayoutParams::DEFAULT }
 }
 
 fn build(grid: LayoutParams, items: &[(Lu, u16)]) -> (Tree, ChildId, Vec<ChildId>) {
@@ -118,7 +118,7 @@ fn turning_lanes_on_and_off_switches_between_lanes_and_rows() {
     solve(&mut tree);
     assert_eq!(tops(&tree, &nodes)[2], (Lu::px(100), Lu::px(10)));
     let mut rows = lanes(MainAxisCellSize::Count(2), Lu::px(200), Lu::ZERO);
-    if let ChildrenLayout::Grid { lanes, .. } = &mut rows.children_layout { *lanes = false; }
+    if let ChildrenLayout::Grid { lanes, .. } = &mut rows.layout.arrangement { *lanes = false; }
     tree.update_node_params(&g.into(), rows).unwrap();
     solve(&mut tree);
     // Uniform 30-high rows: the third item is centered in the second, 30 to 60.
@@ -129,7 +129,7 @@ fn turning_lanes_on_and_off_switches_between_lanes_and_rows() {
 #[test]
 fn a_growing_item_moves_clean_siblings_in_a_fixed_grid() {
     let mut grid = lanes(MainAxisCellSize::Count(2), Lu::px(200), Lu::ZERO);
-    grid.size.y = Size::Pixels(Lu::px(300));
+    grid.rules.size.y = Size::Pixels(Lu::px(300));
     let (mut tree, _, nodes) = build(grid, &[(Lu::px(30), 1), (Lu::px(10), 1), (Lu::px(10), 1), (Lu::px(5), 1)]);
     solve(&mut tree);
     assert_eq!(tops(&tree, &nodes), [(Lu::ZERO, Lu::ZERO), (Lu::px(100), Lu::ZERO), (Lu::px(100), Lu::px(10)), (Lu::px(100), Lu::px(20))]);
@@ -145,7 +145,7 @@ fn items_with_children_stack_into_lanes_too() {
     let (mut tree, g, nodes) = build(lanes(MainAxisCellSize::Count(3), Lu::px(320), Lu::px(10)), &[(Lu::px(50), 1), (Lu::px(20), 1), (Lu::px(30), 1), (Lu::px(10), 1), (Lu::px(40), 1)]);
     for (i, n) in nodes.iter().enumerate() {
         if i % 2 == 0 {
-            let leaf = tree.add_node(n, LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(5))), ..LayoutParams::DEFAULT }).unwrap();
+            let leaf = tree.add_node(n, LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(5))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
             let _ = leaf;
         }
     }
@@ -163,7 +163,7 @@ fn template(tracks: &[Track], width: Lu, gap: Lu) -> LayoutParams {
 
 /// As tall as it is wide: its height reads its lane.
 fn square(span: u16) -> LayoutParams {
-    LayoutParams { size: Xy::new(Size::Fill, Size::AspectRatio(Lu::ONE)), grid_span: Xy::new(span, 1), ..LayoutParams::DEFAULT }
+    LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::AspectRatio(Lu::ONE)), ..LayoutParams::DEFAULT.rules }, item: ItemParams { grid_span: Xy::new(span, 1), ..LayoutParams::DEFAULT.item }, ..LayoutParams::DEFAULT }
 }
 
 fn rects(tree: &Tree, nodes: &[ChildId]) -> Vec<[Lu; 4]> {
@@ -231,7 +231,7 @@ fn edits_move_later_items_between_template_lanes() {
     assert_eq!(tree.layout(&nodes[2]).unwrap().x, [Lu::px(100), Lu::px(300)], "the wide lane still ends first");
     // A margin counts down its lane like its height.
     let margin = craft_layout::Margin::px(Lu::px(40)).unwrap();
-    tree.update_node_params(&nodes[1], LayoutParams { margin: Xy::new([craft_layout::Margin::ZERO; 2], [margin, craft_layout::Margin::ZERO]), ..item(Lu::px(20), 1) }).unwrap();
+    tree.update_node_params(&nodes[1], LayoutParams { item: ItemParams { margin: Xy::new([craft_layout::Margin::ZERO; 2], [margin, craft_layout::Margin::ZERO]), ..(item(Lu::px(20), 1)).item }, ..item(Lu::px(20), 1) }).unwrap();
     solve(&mut tree);
     assert_eq!(tree.layout(&nodes[2]).unwrap().y[0], Lu::px(60), "under the second item and its margin");
     // A span, a removal, an insertion and the template itself.
@@ -246,7 +246,7 @@ fn edits_move_later_items_between_template_lanes() {
     assert!(width.x[1] - width.x[0] == Lu::px(100) || width.x[1] - width.x[0] == Lu::px(200));
     tree.update_node_params(&g, template(&[Track::px(Lu::px(150)), Track::px(Lu::px(50)), Track::px(Lu::px(100))], Lu::px(300), Lu::ZERO)).unwrap();
     solve(&mut tree);
-    tree.update_node_params(&g, LayoutParams { size: Xy::new(Size::Pixels(Lu::px(450)), Size::FitContent), ..template(&[Track::fr(Lu::ONE), Track::fr(Lu::px(2))], Lu::px(450), Lu::ZERO) }).unwrap();
+    tree.update_node_params(&g, LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(450)), Size::FitContent), ..(template(&[Track::fr(Lu::ONE), Track::fr(Lu::px(2))], Lu::px(450), Lu::ZERO)).rules }, ..template(&[Track::fr(Lu::ONE), Track::fr(Lu::px(2))], Lu::px(450), Lu::ZERO) }).unwrap();
     solve(&mut tree);
     assert_eq!(tree.layout(&nodes[0]).unwrap().x, [Lu::ZERO, Lu::px(150)]);
 }
@@ -257,18 +257,18 @@ fn subgrid_in(parent_tracks: &[Track], width: Lu, gap: Lu, span: u16, items: &[(
     let mut tree = Tree::new();
     let root = tree.root();
     let mut outer = template(parent_tracks, width, gap);
-    outer.children_layout = match outer.children_layout {
+    outer.layout.arrangement = match outer.layout.arrangement {
         ChildrenLayout::Grid { columns, spacing_x, spacing_y, main_axis, backfill, .. } => ChildrenLayout::Grid { columns, spacing_x, spacing_y, main_axis, backfill, lanes: false },
         other => other,
     };
     let outer = tree.add_node(&root, outer).unwrap();
     // Something in the first column, so the subgrid starts in the second.
-    let lead = tree.add_node(&outer, LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT }).unwrap();
+    let lead = tree.add_node(&outer, LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
     let _ = lead;
     let sub = tree.add_node(&outer, LayoutParams {
-        size: Xy::new(Size::Fill, Size::FitContent),
-        grid_span: Xy::new(span, 1),
-        children_layout: ChildrenLayout::Grid { columns: MainAxisCellSize::Subgrid, spacing_x: Lu::ZERO, spacing_y: Lu::px(5), main_axis: Axis::X, backfill: false, lanes: true },
+        rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Grid { columns: MainAxisCellSize::Subgrid, spacing_x: Lu::ZERO, spacing_y: Lu::px(5), main_axis: Axis::X, backfill: false, lanes: true }, ..LayoutParams::DEFAULT.layout },
+        item: ItemParams { grid_span: Xy::new(span, 1), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     }).unwrap();
     let nodes = items.iter().map(|&(h, span)| tree.add_node(&sub, item(h, span)).unwrap()).collect();
@@ -314,12 +314,12 @@ fn a_subgrid_follows_its_lane_when_only_its_window_changes() {
     let heights = [Lu::px(40), Lu::px(10), Lu::px(30)];
     let items: Vec<ChildId> = heights.iter().map(|&h| tree.add_node(&outer, item(h, 1)).unwrap()).collect();
     let sub = tree.add_node(&outer, LayoutParams {
-        size: Xy::new(Size::Fill, Size::Pixels(Lu::px(20))),
-        grid_span: Xy::new(2, 1),
-        children_layout: ChildrenLayout::Grid { columns: MainAxisCellSize::Subgrid, spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, main_axis: Axis::X, backfill: false, lanes: false },
+        rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(20))), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Grid { columns: MainAxisCellSize::Subgrid, spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, main_axis: Axis::X, backfill: false, lanes: false }, ..LayoutParams::DEFAULT.layout },
+        item: ItemParams { grid_span: Xy::new(2, 1), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     }).unwrap();
-    let first = tree.add_node(&sub, LayoutParams { size: Xy::new(Size::Fill, Size::Fill), ..LayoutParams::DEFAULT }).unwrap();
+    let first = tree.add_node(&sub, LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Fill), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
     solve(&mut tree);
     // The windows end at 40 (lanes 0 and 1) and at 30 (lanes 1 and 2).
     assert_eq!(rects(&tree, &[sub, first]), [[Lu::px(50), Lu::px(200), Lu::px(30), Lu::px(50)], [Lu::px(50), Lu::px(150), Lu::px(30), Lu::px(50)]]);
@@ -336,11 +336,11 @@ fn content_sized_lanes_fit_every_item() {
     // item's lane depends on the items before it, so each lane that reads
     // its items is as wide as the widest item that could land in it: 80.
     let mut grid = template(&[Track::auto(), Track::px(Lu::px(50)), Track::auto()], Lu::ZERO, Lu::ZERO);
-    grid.size = Xy::new(Size::FitContent, Size::FitContent);
+    grid.rules.size = Xy::new(Size::FitContent, Size::FitContent);
     let mut tree = Tree::new();
     let root = tree.root();
     let g = tree.add_node(&root, grid).unwrap();
-    let sized = |width: Size| LayoutParams { size: Xy::new(width, Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT };
+    let sized = |width: Size| LayoutParams { rules: BoxRules { size: Xy::new(width, Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT };
     let nodes: Vec<ChildId> = [Size::Pixels(Lu::px(80)), Size::Pixels(Lu::px(40)), Size::Fill, Size::Pixels(Lu::px(30))]
         .into_iter().map(|width| tree.add_node(&g, sized(width)).unwrap()).collect();
     solve(&mut tree);

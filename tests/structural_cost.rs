@@ -4,7 +4,7 @@
 use craft_layout::*;
 
 fn row() -> LayoutParams {
-    LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(20))), ..LayoutParams::DEFAULT }
+    LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(20))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }
 }
 
 #[test]
@@ -17,23 +17,23 @@ fn probe() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
     tree.update_node_params(&root, LayoutParams {
-        size: Xy::new(Size::Fill, Size::Fill),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
+        rules: BoxRules { size: Xy::new(Size::Fill, Size::Fill), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..LayoutParams::DEFAULT.layout },
         ..LayoutParams::DEFAULT
     }).unwrap();
     let column = tree.add_node(&root, LayoutParams {
-        size: Xy::new(Size::Fill, Size::FitContent),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
+        rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..LayoutParams::DEFAULT.layout },
         ..LayoutParams::DEFAULT
     }).unwrap();
     let column = NodeId::from(column);
     let mut kids: Vec<ChildId> = (0..rows).map(|_| {
         let r = tree.add_node(&column, row()).unwrap();
         // A row holds a leaf, as a UI row holds its text.
-        tree.add_node(&NodeId::from(r.clone()), LayoutParams { size: Xy::new(Size::Pixels(Lu::px(50)), Size::Pixels(Lu::px(14))), ..LayoutParams::DEFAULT }).unwrap();
+        tree.add_node(&NodeId::from(r.clone()), LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(50)), Size::Pixels(Lu::px(14))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
         r
     }).collect();
-    let anchor = tree.add_node(&column, LayoutParams { size: Xy::new(Size::Pixels(Lu::ZERO), Size::Pixels(Lu::ZERO)), ..LayoutParams::DEFAULT }).unwrap();
+    let anchor = tree.add_node(&column, LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::ZERO), Size::Pixels(Lu::ZERO)), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
     println!("first {:?}", tree.solve_layout(window).unwrap());
     if n > 0 { println!("idle {:?}", tree.solve_layout(window).unwrap()); }
     for i in 0..n {
@@ -45,7 +45,7 @@ fn probe() {
             "remove_middle" => { let r = kids.remove(rows / 2); tree.remove(&r).unwrap(); }
             "remove_last" => { let r = kids.pop().unwrap(); tree.remove(&r).unwrap(); }
             "move_front" => { let r = kids[rows - 1 - i].clone(); let to = kids[1].clone(); tree.move_node(&r, Destination::Before(&to)).unwrap(); }
-            "resize" => { tree.update_node_params(&kids[rows / 2], LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(21) + Lu::px(i as i32))), ..LayoutParams::DEFAULT }).unwrap(); }
+            "resize" => { tree.update_node_params(&kids[rows / 2], LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(21) + Lu::px(i as i32))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap(); }
             other => panic!("unknown edit {other}"),
         }
         println!("{edit} {:?}", tree.solve_layout(window).unwrap());

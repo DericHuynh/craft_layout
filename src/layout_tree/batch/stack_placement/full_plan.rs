@@ -154,10 +154,10 @@ pub(super) struct FullPlan {
 
 fn get_style(frame: &Frame, row: usize) -> Option<Style> {
     let params = frame.params.get(row)?;
-    if params.children_origin_flipped.x || params.children_origin_flipped.y {
+    if params.layout.origin_flipped.x || params.layout.origin_flipped.y {
         return None;
     }
-    let (flow, spacing) = match params.children_layout {
+    let (flow, spacing) = match params.layout.arrangement {
         ChildrenLayout::Free => (Flow::Free, Lu::ZERO),
         ChildrenLayout::Sequence {
             axis,
@@ -169,7 +169,7 @@ fn get_style(frame: &Frame, row: usize) -> Option<Style> {
     };
     Some(Style {
         flow,
-        padding: [(params.padding.x[0]), (params.padding.y[0])],
+        padding: [(params.rules.padding.x[0]), (params.rules.padding.y[0])],
         spacing,
     })
 }
@@ -200,9 +200,9 @@ fn size_input(frame: &Frame, row: usize, axis: Axis) -> Option<SizeInput> {
     let params = frame.params.get(row)?;
     let parent = regular.parent;
     match regular.direct {
-        DirectSize::StackFill if params.fill_weight.is_finite() => Some(SizeInput::StackShare {
+        DirectSize::StackFill if params.item.fill_weight.is_finite() => Some(SizeInput::StackShare {
             parent,
-            weight: params.fill_weight.to_bits(),
+            weight: params.item.fill_weight.to_bits(),
         }),
         DirectSize::ParentFillMargins => Some(SizeInput::ParentFillMargins {
             parent,
@@ -236,7 +236,7 @@ impl FullPlan {
         self.margins.clear();
 
         let root = frame.nodes.get(frame.root).copied().flatten()?;
-        if frame.params[frame.root].disabled {
+        if frame.params[frame.root].node.disabled {
             return Some(());
         }
         let root_style = root
@@ -259,7 +259,7 @@ impl FullPlan {
         while let Some((row, depth, flow)) = self.todo.pop() {
             budget = budget.checked_sub(1)?;
             let node = frame.nodes.get(row).copied().flatten()?;
-            if frame.params[row].disabled {
+            if frame.params[row].node.disabled {
                 if let Some(next) = node.next() {
                     push(&mut self.todo, (next, depth, flow))?;
                 }
@@ -294,7 +294,7 @@ impl FullPlan {
             self.keys.push(node.key);
             let mut next = node.next();
             while let Some(i) = next {
-                if Some(i) != row.checked_add(count) || frame.params[i].disabled {
+                if Some(i) != row.checked_add(count) || frame.params[i].node.disabled {
                     break;
                 }
                 let child = frame.nodes[i]?;
@@ -350,17 +350,17 @@ impl FullPlan {
         let usable = match flow {
             Flow::Free => {
                 matches!(
-                    (params.position.x, params.position.y),
+                    (params.item.position.x, params.item.position.y),
                     (Pos::Start, Pos::Start)
                 ) && matches!(
-                    (params.window_overflow.x, params.window_overflow.y),
+                    (params.item.window_overflow.x, params.item.window_overflow.y),
                     (WindowOverflow::Ignore, WindowOverflow::Ignore)
                 )
             }
-            Flow::X => matches!(params.position.y, Pos::Start),
-            Flow::Y => matches!(params.position.x, Pos::Start),
+            Flow::X => matches!(params.item.position.y, Pos::Start),
+            Flow::Y => matches!(params.item.position.x, Pos::Start),
         };
-        if params.free_placement || !frame.params.extensions(row).placement_within(crate::specializations::FULL_PLAN) || !usable {
+        if params.item.free_placement || !frame.params.extensions(row).placement_within(crate::specializations::FULL_PLAN) || !usable {
             return None;
         }
         let margin = StackMargins::from_params(params, flow);

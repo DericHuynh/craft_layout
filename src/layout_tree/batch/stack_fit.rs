@@ -103,14 +103,14 @@ impl StackFit {
         for (row, node) in frame.nodes.iter().enumerate() {
             let Some(node) = node else { continue };
             let params = &frame.params[row];
-            if !matches!(params.text, TextContent::None)
-                || !matches!(params.content_measure, ContentMeasure::None)
-                || params.image.is_some()
+            if !matches!(params.measure.text, TextContent::None)
+                || !matches!(params.measure.custom, ContentMeasure::None)
+                || params.measure.image.is_some()
             {
                 continue;
             }
             for axis in [Axis::X, Axis::Y] {
-                if !matches!(params.size[axis], Size::FitContent) {
+                if !matches!(params.rules.size[axis], Size::FitContent) {
                     continue;
                 }
                 if let Some(recipe) = self.recipe(frame, row, *node, params, axis)? {
@@ -134,9 +134,9 @@ impl StackFit {
         axis: Axis,
     ) -> Result<Option<Recipe>, BatchLayoutError> {
         // An overlay or a stack: the recipe's specializations.
-        let (sum, gaps, free) = if matches!(params.children_layout, ChildrenLayout::Free) {
+        let (sum, gaps, free) = if matches!(params.layout.arrangement, ChildrenLayout::Free) {
             (false, Lu::ZERO, true)
-        } else if let Some(stack) = crate::arrangement::stack(&params.children_layout) {
+        } else if let Some(stack) = crate::arrangement::stack(&params.layout.arrangement) {
             let gaps = if stack.axis == axis {
                 sizing_finish::stack_gap_total::<RustFloat>(
                     stack.spacing,
@@ -155,10 +155,10 @@ impl StackFit {
             let child_node = frame.nodes[child].ok_or(BatchLayoutError::InvalidGraph)?;
             let child_params = &frame.params[child];
             next = child_node.next();
-            if child_params.free_placement || child_params.disabled {
+            if child_params.item.free_placement || child_params.node.disabled {
                 continue;
             }
-            if sum && matches!(child_params.size[axis], Size::Frac(_)) {
+            if sum && matches!(child_params.rules.size[axis], Size::Frac(_)) {
                 self.inputs.truncate(lo as usize);
                 return Ok(None);
             }
@@ -226,16 +226,16 @@ impl Input {
         axis: Axis,
         free: bool,
     ) -> Result<Self, BatchLayoutError> {
-        let mut words = match params.size[axis] {
+        let mut words = match params.rules.size[axis] {
             Size::Fill | Size::Frac(_) => 0,
             _ => REGULAR,
         };
         let reads_bound =
             |bound| matches!(bound, Some(size) if !matches!(size, Size::Fill | Size::Frac(_)));
-        if reads_bound(params.min_size[axis]) {
+        if reads_bound(params.rules.min[axis]) {
             words |= MIN;
         }
-        if reads_bound(params.max_size[axis]) {
+        if reads_bound(params.rules.max[axis]) {
             words |= MAX;
         }
         let margin = if free {
@@ -246,7 +246,7 @@ impl Input {
         };
         let mut operand = u64::from(index32(row)?);
         if words == REGULAR {
-            if let Size::Pixels(value) = params.size[axis]
+            if let Size::Pixels(value) = params.rules.size[axis]
                 && value.is_finite()
             {
                 operand = (value).to_bits();

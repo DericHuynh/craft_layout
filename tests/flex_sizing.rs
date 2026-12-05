@@ -3,6 +3,7 @@
 //! Every scenario also re-solves from scratch, with and without ordered
 //! frames, and compares the exact bits, so the incremental, batch and
 //! ordered paths agree.
+use craft_layout::{BoxRules, ChildrenParams, ItemParams, Measure};
 use craft_layout::Lu;
 
 use craft_layout::{
@@ -53,10 +54,9 @@ fn assert_widths(tree: &Tree, nodes: &[&ChildId], expected: &[Lu]) {
 
 fn row(width: Lu) -> LayoutParams {
     LayoutParams {
-        size: Xy::new(Size::Pixels(width), Size::Pixels(Lu::px(40))),
-        position: Xy::new(Pos::Start, Pos::Start),
-        anchor: Xy::new(Anchor::Start, Anchor::Start),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
+        rules: BoxRules { size: Xy::new(Size::Pixels(width), Size::Pixels(Lu::px(40))), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..LayoutParams::DEFAULT.layout },
+        item: ItemParams { position: Xy::new(Pos::Start, Pos::Start), anchor: Xy::new(Anchor::Start, Anchor::Start), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     }
 }
@@ -64,9 +64,7 @@ fn row(width: Lu) -> LayoutParams {
 /// An item that starts at `basis` and shrinks to its share of the row.
 fn shrinking(basis: Size, by_content: bool) -> LayoutParams {
     LayoutParams {
-        size: Xy::new(basis, Size::Fill),
-        max_size: Xy::new(Some(Size::Fill), None),
-        size_rule: Xy::new(SizeRule { fill_unit: if by_content { FillUnit::Content } else { FillUnit::Pixels }, ..SizeRule::DEFAULT }, SizeRule::DEFAULT),
+        rules: BoxRules { size: Xy::new(basis, Size::Fill), max: Xy::new(Some(Size::Fill), None), rule: Xy::new(SizeRule { fill_unit: if by_content { FillUnit::Content } else { FillUnit::Pixels }, ..SizeRule::DEFAULT }, SizeRule::DEFAULT), ..LayoutParams::DEFAULT.rules },
         ..LayoutParams::DEFAULT
     }
 }
@@ -98,7 +96,7 @@ fn items_that_fit_keep_their_size_and_a_frozen_item_gives_the_rest() {
     solve(&mut tree);
     assert_widths(&tree, &[&wide, &narrow], &[Lu::px(75), Lu::px(25)]);
     // A fixed floor on the narrow one: it stops at 40 and the wide one takes the rest.
-    tree.update_node_params(&narrow, LayoutParams { min_size: Xy::new(Some(Size::Pixels(Lu::px(40))), None), ..shrinking(Size::Pixels(Lu::px(100)), true) }).unwrap();
+    tree.update_node_params(&narrow, LayoutParams { rules: BoxRules { min: Xy::new(Some(Size::Pixels(Lu::px(40))), None), ..(shrinking(Size::Pixels(Lu::px(100)), true)).rules }, ..shrinking(Size::Pixels(Lu::px(100)), true) }).unwrap();
     solve(&mut tree);
     assert_widths(&tree, &[&wide, &narrow], &[Lu::px(60), Lu::px(40)]);
     // Turning it off goes back to equal shares.
@@ -115,7 +113,7 @@ fn content_sized_text_shrinks_in_proportion() {
     let root = tree.root();
     let bar = tree.add_node(&root, row(Lu::from_px(57.6))).unwrap();
     let text = |tree: &mut Tree, words| {
-        tree.add_node_with_context(&bar, LayoutParams { text: TextContent::Wrapping, ..shrinking(Size::FitContent, true) }, words).unwrap()
+        tree.add_node_with_context(&bar, LayoutParams { measure: Measure { text: TextContent::Wrapping, ..(shrinking(Size::FitContent, true)).measure }, ..shrinking(Size::FitContent, true) }, words).unwrap()
     };
     let short = text(&mut tree, "aaaa");
     let long = text(&mut tree, "bbbbbbbbbbbb");
@@ -130,8 +128,8 @@ fn min_content_keeps_the_longest_word_whole() {
     let root = tree.root();
     let bar = tree.add_node(&root, row(Lu::px(50))).unwrap();
     let label = |floor: Option<Size>| LayoutParams {
-        text: TextContent::Wrapping,
-        min_size: Xy::new(floor, None),
+        rules: BoxRules { min: Xy::new(floor, None), ..(shrinking(Size::FitContent, false)).rules },
+        measure: Measure { text: TextContent::Wrapping, ..(shrinking(Size::FitContent, false)).measure },
         ..shrinking(Size::FitContent, false)
     };
     // "ab abcdef" is 9 chars: its longest word is 6.
@@ -154,18 +152,13 @@ fn min_content_of_a_container_is_its_childrens() {
     let bar = tree.add_node(&root, row(Lu::px(10))).unwrap();
     // A row of two labels inside the item: their min-contents add up.
     let item = tree.add_node(&bar, LayoutParams {
-        size: Xy::new(Size::FitContent, Size::FitContent),
-        min_size: Xy::new(Some(Size::MinContent), None),
-        max_size: Xy::new(Some(Size::Fill), None),
-        padding: Xy::new([Lu::px(2), Lu::px(3)], [Lu::ZERO, Lu::ZERO]),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::px(4), lines: None },
+        rules: BoxRules { size: Xy::new(Size::FitContent, Size::FitContent), min: Xy::new(Some(Size::MinContent), None), max: Xy::new(Some(Size::Fill), None), padding: Xy::new([Lu::px(2), Lu::px(3)], [Lu::ZERO, Lu::ZERO]), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::px(4), lines: None }, ..LayoutParams::DEFAULT.layout },
         ..LayoutParams::DEFAULT
     }).unwrap();
     let label = LayoutParams {
-        size: Xy::new(Size::FitContent, Size::FitContent),
-        min_size: Xy::new(Some(Size::MinContent), None),
-        max_size: Xy::new(Some(Size::Fill), None),
-        text: TextContent::Wrapping,
+        rules: BoxRules { size: Xy::new(Size::FitContent, Size::FitContent), min: Xy::new(Some(Size::MinContent), None), max: Xy::new(Some(Size::Fill), None), ..LayoutParams::DEFAULT.rules },
+        measure: Measure { text: TextContent::Wrapping, ..LayoutParams::DEFAULT.measure },
         ..LayoutParams::DEFAULT
     };
     let a = tree.add_node_with_context(&item, label, "xx yyy").unwrap();
@@ -187,14 +180,12 @@ fn min_content_of_a_wrap_is_its_widest_item() {
     let root = tree.root();
     let bar = tree.add_node(&root, row(Lu::px(10))).unwrap();
     let tags = tree.add_node(&bar, LayoutParams {
-        size: Xy::new(Size::FitContent, Size::FitContent),
-        min_size: Xy::new(Some(Size::MinContent), None),
-        max_size: Xy::new(Some(Size::Fill), None),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::px(4), lines: Some(craft_layout::Lines::new(Lu::px(2))) },
+        rules: BoxRules { size: Xy::new(Size::FitContent, Size::FitContent), min: Xy::new(Some(Size::MinContent), None), max: Xy::new(Some(Size::Fill), None), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::px(4), lines: Some(craft_layout::Lines::new(Lu::px(2))) }, ..LayoutParams::DEFAULT.layout },
         ..LayoutParams::DEFAULT
     }).unwrap();
     for width in [Lu::px(30), Lu::px(50), Lu::px(20)] {
-        tree.add_node(&tags, LayoutParams { size: Xy::new(Size::Pixels(width), Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT }).unwrap();
+        tree.add_node(&tags, LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(width), Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
     }
     solve(&mut tree);
     // Each tag on a line of its own: as wide as the widest.
@@ -208,7 +199,7 @@ fn floors_that_overflow_leave_the_others_nothing_not_less() {
     let mut tree = Tree::new();
     let root = tree.root();
     let bar = tree.add_node(&root, row(Lu::px(20))).unwrap();
-    let floored = tree.add_node(&bar, LayoutParams { min_size: Xy::new(Some(Size::Pixels(Lu::px(50))), None), ..shrinking(Size::Pixels(Lu::px(80)), true) }).unwrap();
+    let floored = tree.add_node(&bar, LayoutParams { rules: BoxRules { min: Xy::new(Some(Size::Pixels(Lu::px(50))), None), ..(shrinking(Size::Pixels(Lu::px(80)), true)).rules }, ..shrinking(Size::Pixels(Lu::px(80)), true) }).unwrap();
     let other = tree.add_node(&bar, shrinking(Size::Pixels(Lu::px(40)), true)).unwrap();
     solve(&mut tree);
     assert_widths(&tree, &[&floored, &other], &[Lu::px(50), Lu::ZERO]);
@@ -236,7 +227,7 @@ fn a_fill_sibling_of_an_overflowing_floor_is_zero_wide() {
     let mut tree = Tree::new();
     let root = tree.root();
     let bar = tree.add_node(&root, row(Lu::px(30))).unwrap();
-    let fill = |min: Option<Size>| LayoutParams { size: Xy::new(Size::Fill, Size::Fill), min_size: Xy::new(min, None), ..LayoutParams::DEFAULT };
+    let fill = |min: Option<Size>| LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Fill), min: Xy::new(min, None), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT };
     let floored = tree.add_node(&bar, fill(Some(Size::Pixels(Lu::px(50))))).unwrap();
     let free = tree.add_node(&bar, fill(None)).unwrap();
     solve(&mut tree);
@@ -245,10 +236,9 @@ fn a_fill_sibling_of_an_overflowing_floor_is_zero_wide() {
 
 fn column() -> LayoutParams {
     LayoutParams {
-        size: Xy::new(Size::FitContent, Size::FitContent),
-        position: Xy::new(Pos::Start, Pos::Start),
-        anchor: Xy::new(Anchor::Start, Anchor::Start),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
+        rules: BoxRules { size: Xy::new(Size::FitContent, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..LayoutParams::DEFAULT.layout },
+        item: ItemParams { position: Xy::new(Pos::Start, Pos::Start), anchor: Xy::new(Anchor::Start, Anchor::Start), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     }
 }
@@ -256,11 +246,8 @@ fn column() -> LayoutParams {
 /// Content counted toward the parent, then the parent's space as the size.
 fn stretched(min: Option<Size>) -> LayoutParams {
     LayoutParams {
-        size: Xy::new(Size::FitContent, Size::Pixels(Lu::px(10))),
-        min_size: Xy::new(min, None),
-        max_size: Xy::new(Some(Size::Fill), None),
-        size_rule: Xy::new(SizeRule { base: SizeBase::Maximum, ..SizeRule::DEFAULT }, SizeRule::DEFAULT),
-        text: TextContent::Wrapping,
+        rules: BoxRules { size: Xy::new(Size::FitContent, Size::Pixels(Lu::px(10))), min: Xy::new(min, None), max: Xy::new(Some(Size::Fill), None), rule: Xy::new(SizeRule { base: SizeBase::Maximum, ..SizeRule::DEFAULT }, SizeRule::DEFAULT), ..LayoutParams::DEFAULT.rules },
+        measure: Measure { text: TextContent::Wrapping, ..LayoutParams::DEFAULT.measure },
         ..LayoutParams::DEFAULT
     }
 }
@@ -281,7 +268,8 @@ fn a_stretched_child_takes_its_parents_space_and_still_sizes_it() {
     let root = old.root();
     let col = old.add_node(&root, column()).unwrap();
     let pinned = |old: &mut Tree, text| old.add_node_with_context(&col, LayoutParams {
-        min_size: Xy::new(Some(Size::Fill), None), size_rule: Xy::new(SizeRule::DEFAULT, SizeRule::DEFAULT), ..stretched(None)
+        rules: BoxRules { min: Xy::new(Some(Size::Fill), None), rule: Xy::new(SizeRule::DEFAULT, SizeRule::DEFAULT), ..(stretched(None)).rules },
+        ..stretched(None)
     }, text).unwrap();
     let a = pinned(&mut old, "ab");
     let b = pinned(&mut old, "abcdefghij");
@@ -296,10 +284,8 @@ fn a_stretched_child_keeps_its_minimum_for_min_content() {
     let bar = tree.add_node(&root, row(Lu::px(20))).unwrap();
     // A floored item holding a column of two stretched labels.
     let item = tree.add_node(&bar, LayoutParams {
-        min_size: Xy::new(Some(Size::MinContent), None),
-        max_size: Xy::new(Some(Size::Fill), None),
-        size: Xy::new(Size::FitContent, Size::FitContent),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
+        rules: BoxRules { min: Xy::new(Some(Size::MinContent), None), max: Xy::new(Some(Size::Fill), None), size: Xy::new(Size::FitContent, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..LayoutParams::DEFAULT.layout },
         ..LayoutParams::DEFAULT
     }).unwrap();
     let short = tree.add_node_with_context(&item, stretched(Some(Size::MinContent)), "ab cd").unwrap();
@@ -334,9 +320,8 @@ fn changing_only_the_fill_unit_resizes() {
 /// (css-flexbox §9.7).
 fn flex(basis: Size, grow: Lu, shrink: Lu) -> LayoutParams {
     LayoutParams {
-        size: Xy::new(basis, Size::Fill),
-        fill_weight: grow,
-        size_rule: Xy::new(SizeRule { base: SizeBase::Flex { shrink, basis: None }, ..SizeRule::DEFAULT }, SizeRule::DEFAULT),
+        rules: BoxRules { size: Xy::new(basis, Size::Fill), rule: Xy::new(SizeRule { base: SizeBase::Flex { shrink, basis: None }, ..SizeRule::DEFAULT }, SizeRule::DEFAULT), ..LayoutParams::DEFAULT.rules },
+        item: ItemParams { fill_weight: grow, ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     }
 }
@@ -375,7 +360,7 @@ fn flex_items_freeze_at_their_bounds_and_follow_edits() {
     let mut tree = Tree::new();
     let root = tree.root();
     let bar = tree.add_node(&root, row(Lu::px(400))).unwrap();
-    let capped = tree.add_node(&bar, LayoutParams { max_size: Xy::new(Some(Size::Pixels(Lu::px(120))), None), ..flex(Size::Pixels(Lu::px(100)), Lu::ONE, Lu::ONE) }).unwrap();
+    let capped = tree.add_node(&bar, LayoutParams { rules: BoxRules { max: Xy::new(Some(Size::Pixels(Lu::px(120))), None), ..(flex(Size::Pixels(Lu::px(100)), Lu::ONE, Lu::ONE)).rules }, ..flex(Size::Pixels(Lu::px(100)), Lu::ONE, Lu::ONE) }).unwrap();
     let free = tree.add_node(&bar, flex(Size::Pixels(Lu::px(100)), Lu::ONE, Lu::ONE)).unwrap();
     let rigid = tree.add_node(&bar, flex(Size::Pixels(Lu::px(50)), Lu::ZERO, Lu::ONE)).unwrap();
     solve(&mut tree);
@@ -393,7 +378,7 @@ fn a_flex_item_grows_from_its_content() {
     let mut tree = Tree::new();
     let root = tree.root();
     let bar = tree.add_node(&root, row(Lu::px(200))).unwrap();
-    let text = tree.add_node_with_context(&bar, LayoutParams { text: TextContent::Fixed, ..flex(Size::FitContent, Lu::ONE, Lu::ONE) }, "aaaa").unwrap();
+    let text = tree.add_node_with_context(&bar, LayoutParams { measure: Measure { text: TextContent::Fixed, ..(flex(Size::FitContent, Lu::ONE, Lu::ONE)).measure }, ..flex(Size::FitContent, Lu::ONE, Lu::ONE) }, "aaaa").unwrap();
     let other = tree.add_node(&bar, flex(Size::Pixels(Lu::px(40)), Lu::ONE, Lu::ONE)).unwrap();
     solve(&mut tree);
     // Bases 28.8 and 40, 131.2 free, half each.
@@ -411,14 +396,13 @@ fn a_content_sized_row_counts_sizes_clamped_by_bases() {
     let mut tree = Tree::new();
     let root = tree.root();
     let bar = tree.add_node(&root, LayoutParams {
-        size: Xy::new(Size::FitContent, Size::FitContent),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
+        rules: BoxRules { size: Xy::new(Size::FitContent, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..LayoutParams::DEFAULT.layout },
         ..LayoutParams::DEFAULT
     }).unwrap();
     let based = |size: Size, basis: i32, grow: Lu| LayoutParams {
-        size: Xy::new(size, Size::Pixels(Lu::px(10))),
-        fill_weight: grow,
-        size_rule: Xy::new(SizeRule { base: SizeBase::Flex { shrink: Lu::ONE, basis: Some(Lu::px(basis)) }, ..SizeRule::DEFAULT }, SizeRule::DEFAULT),
+        rules: BoxRules { size: Xy::new(size, Size::Pixels(Lu::px(10))), rule: Xy::new(SizeRule { base: SizeBase::Flex { shrink: Lu::ONE, basis: Some(Lu::px(basis)) }, ..SizeRule::DEFAULT }, SizeRule::DEFAULT), ..LayoutParams::DEFAULT.rules },
+        item: ItemParams { fill_weight: grow, ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     };
     // Empty, basis 50, no growing: contributes min(0, 50) = 0.

@@ -324,9 +324,9 @@ impl<I> PrepareFrame<I> {
             self.flags |= NodeFlags::DESCENDANTS_NEED_SOLVE;
         }
         if let Some(axis) = self.pixel_fit_axis {
-            if !params.disabled && !params.free_placement {
-                let extent = if params.min_size.component(axis).is_none() && params.max_size.component(axis).is_none() {
-                    match *params.size.component(axis) {
+            if !params.node.disabled && !params.item.free_placement {
+                let extent = if params.rules.min.component(axis).is_none() && params.rules.max.component(axis).is_none() {
+                    match *params.rules.size.component(axis) {
                         Size::Pixels(size) => Some(((size), 0)),
                         Size::FitContent => fit_child,
                         _ => None,
@@ -334,7 +334,7 @@ impl<I> PrepareFrame<I> {
                 } else { None };
                 match extent {
                     Some((size, _level)) => {
-                        let [start, end] = *params.margin.component(axis);
+                        let [start, end] = *params.item.margin.component(axis);
                         let margin = F::margin(start).add(F::margin(end));
                         let child_extent = if margin.0 == 0 { size } else { size.add(margin) };
                         self.extent = match self.stack_axis {
@@ -355,8 +355,8 @@ impl<I> PrepareFrame<I> {
 #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns child_flag_mask(params), no_unwind))]
 pub(crate) fn child_flag_mask(params: &LayoutParams) -> u32 {
-    let x = if params.size.x.is_flex() { NodeFlags::FLEX_CHILD_X } else { 0 };
-    let y = if params.size.y.is_flex() { NodeFlags::FLEX_CHILD_Y } else { 0 };
+    let x = if params.rules.size.x.is_flex() { NodeFlags::FLEX_CHILD_X } else { 0 };
+    let y = if params.rules.size.y.is_flex() { NodeFlags::FLEX_CHILD_Y } else { 0 };
     let spans = if crate::declarations::grid_searched(params) { NodeFlags::GRID_SPANS } else { 0 };
     x | y | spans
 }
@@ -365,16 +365,16 @@ pub(crate) fn child_flag_mask(params: &LayoutParams) -> u32 {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(
     ensures
-        *final(n_placed) == if !params.disabled && !params.free_placement && *old(n_placed) < u32::MAX {
+        *final(n_placed) == if !params.node.disabled && !params.item.free_placement && *old(n_placed) < u32::MAX {
             *old(n_placed) + 1
         } else { *old(n_placed) as int },
-        *final(flags) == if !params.disabled && !params.free_placement {
+        *final(flags) == if !params.node.disabled && !params.item.free_placement {
             *old(flags) | child_flag_mask(params)
         } else { *old(flags) },
     no_unwind
 ))]
 pub(crate) fn summarize_child(params: &LayoutParams, n_placed: &mut u32, flags: &mut u32) {
-    if !params.disabled && !params.free_placement {
+    if !params.node.disabled && !params.item.free_placement {
         *n_placed = cycle_rules::add_count(*n_placed, 1);
         *flags |= child_flag_mask(params);
     }
@@ -383,7 +383,7 @@ pub(crate) fn summarize_child(params: &LayoutParams, n_placed: &mut u32, flags: 
 #[cfg(verus_keep_ghost)]
 verus! {
 pub(crate) open spec fn pixel_decl<F: FrameWords>(params: LayoutParams, axis: Axis) -> Option<Lu> {
-    match if axis is X { params.size.x } else { params.size.y } {
+    match if axis is X { params.rules.size.x } else { params.rules.size.y } {
         Size::Pixels(pixels) => Some((pixels)),
         _ => None,
     }
@@ -395,8 +395,8 @@ pub(crate) open spec fn pixel_final<F: FrameFloat>(
     let declaration = pixel_decl::<F>(params, axis);
     declaration.is_some() && cycle_rules::ready_pixel_finals(
         F::finite_word(declaration.unwrap()),
-        (if axis is X { params.min_size.x } else { params.min_size.y }).is_some(),
-        (if axis is X { params.max_size.x } else { params.max_size.y }).is_some(),
+        (if axis is X { params.rules.min.x } else { params.rules.min.y }).is_some(),
+        (if axis is X { params.rules.max.x } else { params.rules.max.y }).is_some(),
         (width_grid_axis.is_some() && width_grid_axis.unwrap().index() == axis.index())
             || crate::grid_content::templated(params, axis is Y)
             // A flex item's Final adds its share to its Regular.
@@ -441,7 +441,7 @@ fn seed_axis<F: FrameFloat>(
     params: &LayoutParams, axis: Axis, width_grid_axis: Option<Axis>,
     flags: &mut u32, values: &mut [Lu; N_SLOTS],
 ) -> bool {
-    let Size::Pixels(pixels) = *params.size.component(axis) else { return false; };
+    let Size::Pixels(pixels) = *params.rules.size.component(axis) else { return false; };
     let pixels = pixels;
     let regular = slot_index(axis, Kind::Regular);
     #[cfg(verus_keep_ghost)]
@@ -456,7 +456,7 @@ fn seed_axis<F: FrameFloat>(
         // A flex item's Final adds its share to its Regular.
         || params.flexes_on(axis);
     if !cycle_rules::ready_pixel_finals(
-        F::finite(pixels), params.min_size.component(axis).is_some(), params.max_size.component(axis).is_some(),
+        F::finite(pixels), params.rules.min.component(axis).is_some(), params.rules.max.component(axis).is_some(),
         grid_depends_on_axis,
     ) {
         return false;
@@ -520,12 +520,12 @@ pub(crate) fn seed_pixels<F: FrameFloat>(
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 pub(crate) fn pixel_fit(params: &LayoutParams, stack_axis: Option<Axis>) -> Option<Axis> {
     let Some(main) = stack_axis else { return None; };
-    if !matches!(params.text, TextContent::None) || !matches!(params.content_measure, ContentMeasure::None) {
+    if !matches!(params.measure.text, TextContent::None) || !matches!(params.measure.custom, ContentMeasure::None) {
         return None;
     }
     let cross = main.other();
-    if matches!(*params.size.component(cross), Size::FitContent) { Some(cross) }
-    else if matches!(*params.size.component(main), Size::FitContent) { Some(main) }
+    if matches!(*params.rules.size.component(cross), Size::FitContent) { Some(cross) }
+    else if matches!(*params.rules.size.component(main), Size::FitContent) { Some(main) }
     else { None }
 }
 
@@ -537,9 +537,9 @@ pub(crate) fn stack_cross_pixels<F: FrameFloat>(
 ) -> Option<(Axis, Lu)> {
     let ChildrenLayout::Sequence { axis, lines: None, arrange: _, spacing: _ } = mode else { return None; };
     let cross = axis.other();
-    match *params.size.component(cross) {
-        Size::Pixels(size) if F::finite(size) && params.min_size.component(cross).is_none()
-            && params.max_size.component(cross).is_none() => Some((cross, (size))),
+    match *params.rules.size.component(cross) {
+        Size::Pixels(size) if F::finite(size) && params.rules.min.component(cross).is_none()
+            && params.rules.max.component(cross).is_none() => Some((cross, (size))),
         _ => None,
     }
 }

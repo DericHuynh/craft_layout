@@ -4,7 +4,7 @@ use crate::*;
 
 #[inline]
 pub(crate) fn margins(params: &LayoutParams, axis: Axis) -> [Lu; 2] {
-    params.margin[axis].map(Margin::length)
+    params.item.margin[axis].map(Margin::length)
 }
 
 pub(crate) use crate::place::stack_line::with_margin;
@@ -37,7 +37,7 @@ impl<T: Solve + ?Sized, const MARKS_READY: bool> LineSource for SolverLine<'_, T
     #[inline]
     fn in_flow(&self, child: Self::Id) -> bool {
         let params = self.tree.node_layout_params(child);
-        !params.disabled && !params.free_placement
+        !params.node.disabled && !params.item.free_placement
     }
 
     #[inline]
@@ -106,7 +106,7 @@ impl<T: Kernel + ?Sized> wrap_metrics::LineCache for WrapRecords<'_, T> {
     #[inline]
     fn row(&self, child: Self::Id) -> (Option<Self::Id>, bool) {
         let params = self.tree.node_layout_params(child);
-        (self.tree.next_sibling(child), !params.disabled && !params.free_placement)
+        (self.tree.next_sibling(child), !params.node.disabled && !params.item.free_placement)
     }
 
     #[inline]

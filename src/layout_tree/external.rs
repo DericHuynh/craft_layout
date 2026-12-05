@@ -6,6 +6,7 @@
 //! capture, which walks the live tree anyway, and slots of nodes that left
 //! the tree are reused under a new version.
 
+use crate::NodeParams;
 #[allow(unused_imports)]
 use crate::Lu;
 #[allow(unused_imports)]
@@ -222,7 +223,7 @@ fn following<A: TreeAdapter>(tree: &A, id: A::NodeId) -> Option<A::NodeId> {
     None
 }
 
-const ABSENT: LayoutParams = LayoutParams { disabled: true, ..LayoutParams::DEFAULT };
+const ABSENT: LayoutParams = LayoutParams { node: NodeParams { disabled: true, ..LayoutParams::DEFAULT.node }, ..LayoutParams::DEFAULT };
 
 /// The custom tree as the scheduler sees it, addressed by key.
 struct Bridge<'a, A: TreeAdapter> {
@@ -625,7 +626,7 @@ pub(crate) fn node_changed<A: TreeAdapter>(tree: &mut A, id: A::NodeId, old: &La
     let mut state = take_state(tree);
     edited(&mut state);
     let new = *tree.node_layout_params(id);
-    if old.disabled != new.disabled {
+    if old.node.disabled != new.node.disabled {
         forget_output(tree, &mut state, id);
     }
     // A contour-spaced parent's content size reads its children's
@@ -633,7 +634,7 @@ pub(crate) fn node_changed<A: TreeAdapter>(tree: &mut A, id: A::NodeId, old: &La
     // And a per-item one's middle items whether a sibling pulls.
     let contour_parent = tree.parent(id).is_some_and(|parent| {
         let params = tree.node_layout_params(parent);
-        params.contour_spacing || params.containment == crate::geometry::Containment::AvoidCornersPerItem
+        params.layout.contour_spacing || params.layout.containment == crate::geometry::Containment::AvoidCornersPerItem
     });
     match key_of(tree, &state, id) {
         Some(key) if !contour_parent => {

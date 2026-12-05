@@ -1,3 +1,4 @@
+use craft_layout::{BoxRules, ChildrenParams, ItemParams, Measure, NodeParams};
 use craft_layout::{
     Anchor, Arrange, Axis, ChildId, ChildrenLayout, Destination, LayoutParams, LayoutTree, NodeId,
     PixelScale, Pos, Size, TextContent, WindowOverflow, Xy,
@@ -12,14 +13,17 @@ pub(super) fn cases() -> Vec<Case> {
 
 fn stack(axis: Axis, spacing: Lu, padding: Lu) -> LayoutParams {
     LayoutParams {
-        position: Xy::new_symm(Pos::Start),
-        padding: Xy::new_symm([padding, padding]),
-        children_layout: ChildrenLayout::Sequence {
-            axis,
-            spacing,
-            arrange: Arrange::Start,
-            lines: None,
+        rules: BoxRules { padding: Xy::new_symm([padding, padding]), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams {
+            arrangement: ChildrenLayout::Sequence {
+                axis,
+                spacing,
+                arrange: Arrange::Start,
+                lines: None,
+            },
+            ..LayoutParams::DEFAULT.layout
         },
+        item: ItemParams { position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     }
 }
@@ -31,8 +35,8 @@ fn add(tree: &mut LayoutTree<String>, parent: &NodeId, params: LayoutParams) -> 
 
 fn label(tree: &mut LayoutTree<String>, parent: &NodeId, text: impl Into<String>) {
     let params = LayoutParams {
-        size: Xy::new_symm(Size::FitContent),
-        text: TextContent::Fixed,
+        rules: BoxRules { size: Xy::new_symm(Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        measure: Measure { text: TextContent::Fixed, ..LayoutParams::DEFAULT.measure },
         ..LayoutParams::DEFAULT
     };
     tree.add_node_with_context(parent, params, text.into())
@@ -44,7 +48,7 @@ fn panel(tree: &mut LayoutTree<String>, parent: &NodeId) {
         tree,
         parent,
         LayoutParams {
-            size: Xy::new(Size::Fill, Size::Pixels(Lu::px(34))),
+            rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(34))), ..(stack(Axis::X, Lu::px(9), Lu::px(7))).rules },
             ..stack(Axis::X, Lu::px(9), Lu::px(7))
         },
     );
@@ -62,7 +66,7 @@ fn decorate(tree: &mut LayoutTree<String>, window: &NodeId, title: String) {
         tree,
         window,
         LayoutParams {
-            size: Xy::new(Size::Fill, Size::Pixels(Lu::px(24))),
+            rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(24))), ..(stack(Axis::X, Lu::px(5), Lu::px(4))).rules },
             ..stack(Axis::X, Lu::px(5), Lu::px(4))
         },
     );
@@ -73,7 +77,7 @@ fn decorate(tree: &mut LayoutTree<String>, window: &NodeId, title: String) {
             tree,
             &bar,
             LayoutParams {
-                size: Xy::new_symm(Size::Pixels(Lu::px(9))),
+                rules: BoxRules { size: Xy::new_symm(Size::Pixels(Lu::px(9))), ..LayoutParams::DEFAULT.rules },
                 ..LayoutParams::DEFAULT
             },
         );
@@ -83,7 +87,7 @@ fn decorate(tree: &mut LayoutTree<String>, window: &NodeId, title: String) {
 }
 
 fn set_position(params: &mut LayoutParams, x: Lu, y: Lu) {
-    params.position = Xy::new(Pos::Pixels(x), Pos::Pixels(y));
+    params.item.position = Xy::new(Pos::Pixels(x), Pos::Pixels(y));
 }
 
 fn tiled_workspace() -> Case {
@@ -115,12 +119,15 @@ fn tiled_workspace() -> Case {
         &mut tree,
         &root,
         LayoutParams {
-            size: Xy::new(Size::Fill, Size::Pixels(Lu::px(34))),
-            children_layout: ChildrenLayout::Sequence {
-                axis: Axis::X,
-                spacing: Lu::px(7),
-                arrange: Arrange::Center,
-                lines: None,
+            rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(34))), ..LayoutParams::DEFAULT.rules },
+            layout: ChildrenParams {
+                arrangement: ChildrenLayout::Sequence {
+                    axis: Axis::X,
+                    spacing: Lu::px(7),
+                    arrange: Arrange::Center,
+                    lines: None,
+                },
+                ..LayoutParams::DEFAULT.layout
             },
             ..LayoutParams::DEFAULT
         },
@@ -130,7 +137,7 @@ fn tiled_workspace() -> Case {
             &mut tree,
             &dock,
             LayoutParams {
-                size: Xy::new_symm(Size::Pixels(Lu::px(24))),
+                rules: BoxRules { size: Xy::new_symm(Size::Pixels(Lu::px(24))), ..LayoutParams::DEFAULT.rules },
                 ..LayoutParams::DEFAULT
             },
         );
@@ -146,7 +153,7 @@ fn tiled_workspace() -> Case {
         edit: Box::new(move |tree, frame| {
             let phase = frame % WEIGHTS.len();
             let mut params = *tree.params(&split).expect("live tiling split");
-            params.fill_weight = WEIGHTS[phase];
+            params.item.fill_weight = WEIGHTS[phase];
             tree.update_node_params(&split, params)
                 .expect("resize tiling split");
             if phase < 3 {
@@ -177,12 +184,14 @@ fn floating_workspace() -> Case {
     let surface_layer = add(&mut tree, &root, LayoutParams::DEFAULT);
     let windows: [ChildId; 18] = std::array::from_fn(|index| {
         let mut params = LayoutParams {
-            size: Xy::new(
-                Size::Pixels(Lu::px(420) + Lu::px((index % 3) as i32) * Lu::from_px(36.25)),
-                Size::Pixels(Lu::px(280) + Lu::px((index % 4) as i32) * Lu::from_px(18.5)),
-            ),
-            anchor: Xy::new_symm(Anchor::Start),
-            window_overflow: Xy::new_symm(WindowOverflow::Clamp),
+            rules: BoxRules {
+                size: Xy::new(
+                    Size::Pixels(Lu::px(420) + Lu::px((index % 3) as i32) * Lu::from_px(36.25)),
+                    Size::Pixels(Lu::px(280) + Lu::px((index % 4) as i32) * Lu::from_px(18.5)),
+                ),
+                ..(stack(Axis::Y, Lu::ZERO, Lu::ZERO)).rules
+            },
+            item: ItemParams { anchor: Xy::new_symm(Anchor::Start), window_overflow: Xy::new_symm(WindowOverflow::Clamp), ..(stack(Axis::Y, Lu::ZERO, Lu::ZERO)).item },
             ..stack(Axis::Y, Lu::ZERO, Lu::ZERO)
         };
         set_position(
@@ -201,10 +210,9 @@ fn floating_workspace() -> Case {
         &mut tree,
         &overlay,
         LayoutParams {
-            size: Xy::new(Size::Pixels(Lu::px(210)), Size::Pixels(Lu::px(105))),
-            anchor: Xy::new_symm(Anchor::Start),
-            window_overflow: Xy::new_symm(WindowOverflow::Flip),
-            disabled: true,
+            rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(210)), Size::Pixels(Lu::px(105))), ..(stack(Axis::Y, Lu::px(5), Lu::px(8))).rules },
+            item: ItemParams { anchor: Xy::new_symm(Anchor::Start), window_overflow: Xy::new_symm(WindowOverflow::Flip), ..(stack(Axis::Y, Lu::px(5), Lu::px(8))).item },
+            node: NodeParams { disabled: true, ..(stack(Axis::Y, Lu::px(5), Lu::px(8))).node },
             ..stack(Axis::Y, Lu::px(5), Lu::px(8))
         },
     );
@@ -238,8 +246,8 @@ fn floating_workspace() -> Case {
 
             let show_popup = (1..6).contains(&phase);
             let mut params = *tree.params(&popup).expect("live compositor menu");
-            if show_popup || !params.disabled {
-                params.disabled = !show_popup;
+            if show_popup || !params.node.disabled {
+                params.node.disabled = !show_popup;
                 if show_popup {
                     set_position(&mut params, x + Lu::from_px(205.25), y + Lu::from_px(194.5));
                 }

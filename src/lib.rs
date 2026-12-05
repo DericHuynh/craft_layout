@@ -79,7 +79,7 @@ pub use units::Lu;
 pub(crate) mod length;
 mod arrangement;
 mod model;
-pub use model::{Arrangement, BoxRules, Grid, GridItem, Handle, Item, Layout, LayoutKind, Measure, NodeSpec, Overlay, OverlayItem, Place, Sequence, SequenceItem};
+pub use model::{Arrangement, Grid, GridItem, Handle, Item, Layout, LayoutKind, NodeSpec, Overlay, OverlayItem, Place, Sequence, SequenceItem};
 pub use layout_facts::{GridGeometry, LayoutFacts};
 mod packed_stack_leaf;
 mod placement_work;
@@ -97,7 +97,7 @@ mod layout_tree;
 
 use core::fmt::Debug;
 
-pub use declarations::{Axis, ChildrenLayout, ContentMeasure, GridTemplate, GridTracks, LayoutParams, MainAxisCellSize, Margin, MAX_GRID_TRACKS, FillUnit, Size, SizeBase, SizeRule, TextContent, Track, TrackMax, TrackMin, LastLine, Lines, Xy, XyRect};
+pub use declarations::{Axis, BoxRules, ChildrenLayout, ChildrenParams, ItemParams, Measure, NodeParams, ContentMeasure, GridTemplate, GridTracks, LayoutParams, MainAxisCellSize, Margin, MAX_GRID_TRACKS, FillUnit, Size, SizeBase, SizeRule, TextContent, Track, TrackMax, TrackMin, LastLine, Lines, Xy, XyRect};
 pub(crate) use declarations::{X, Y};
 pub use placement_geometry::{Anchor, Arrange, Pos, WindowOverflow};
 pub use solve::NodeLayoutData;

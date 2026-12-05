@@ -1,3 +1,4 @@
+use craft_layout::{BoxRules, ChildrenParams, ItemParams, Measure};
 use craft_layout::{
     Anchor, Arrange, Axis, ChildId, ChildrenLayout, Destination, LayoutParams, LayoutTree, NodeId,
     Pos, Size, TextContent, Xy,
@@ -15,15 +16,17 @@ pub(super) fn cases() -> Vec<Case> {
 
 fn stack(axis: Axis, size: Xy<Size>, spacing: Lu, padding: Lu) -> LayoutParams {
     LayoutParams {
-        size,
-        position: Xy::new_symm(Pos::Start),
-        padding: Xy::new_symm([padding; 2]),
-        children_layout: ChildrenLayout::Sequence {
-            axis,
-            arrange: Arrange::Start,
-            spacing,
-            lines: None,
+        rules: BoxRules { size, padding: Xy::new_symm([padding; 2]), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams {
+            arrangement: ChildrenLayout::Sequence {
+                axis,
+                arrange: Arrange::Start,
+                spacing,
+                lines: None,
+            },
+            ..LayoutParams::DEFAULT.layout
         },
+        item: ItemParams { position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     }
 }
@@ -42,9 +45,9 @@ fn text(
     tree.add_node_with_context(
         parent,
         LayoutParams {
-            size,
-            position: Xy::new_symm(Pos::Start),
-            text: mode,
+            rules: BoxRules { size, ..LayoutParams::DEFAULT.rules },
+            measure: Measure { text: mode, ..LayoutParams::DEFAULT.measure },
+            item: ItemParams { position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item },
             ..LayoutParams::DEFAULT
         },
         content.into(),
@@ -117,12 +120,9 @@ fn viewport_overlay(
     tree.add_node_with_context(
         viewport,
         LayoutParams {
-            size: FIT,
-            position,
-            anchor: Xy::new_symm(Anchor::Start),
-            padding: Xy::new_symm([Lu::px(4); 2]),
-            text: TextContent::Fixed,
-            free_placement: true,
+            rules: BoxRules { size: FIT, padding: Xy::new_symm([Lu::px(4); 2]), ..LayoutParams::DEFAULT.rules },
+            measure: Measure { text: TextContent::Fixed, ..LayoutParams::DEFAULT.measure },
+            item: ItemParams { position, anchor: Xy::new_symm(Anchor::Start), free_placement: true, ..LayoutParams::DEFAULT.item },
             ..LayoutParams::DEFAULT
         },
         content.into(),
@@ -140,9 +140,8 @@ fn drawing_view(
         .add_node(
             parent,
             LayoutParams {
-                size: FILL,
-                position: Xy::new_symm(Pos::Start),
-                fill_weight: weight,
+                rules: BoxRules { size: FILL, ..LayoutParams::DEFAULT.rules },
+                item: ItemParams { position: Xy::new_symm(Pos::Start), fill_weight: weight, ..LayoutParams::DEFAULT.item },
                 ..LayoutParams::DEFAULT
             },
         )
@@ -192,11 +191,14 @@ fn docked_viewport() -> Case {
         .add_node(
             &root,
             LayoutParams {
-                children_layout: ChildrenLayout::Sequence {
-                    axis: Axis::X,
-                    arrange: Arrange::Start,
-                    spacing: Lu::px(8),
-                    lines: Some(craft_layout::Lines::new(Lu::px(4))),
+                layout: ChildrenParams {
+                    arrangement: ChildrenLayout::Sequence {
+                        axis: Axis::X,
+                        arrange: Arrange::Start,
+                        spacing: Lu::px(8),
+                        lines: Some(craft_layout::Lines::new(Lu::px(4))),
+                    },
+                    ..(stack(Axis::X, Xy::new(Size::Fill, Size::FitContent), Lu::px(8), Lu::px(4))).layout
                 },
                 ..stack(Axis::X, Xy::new(Size::Fill, Size::FitContent), Lu::px(8), Lu::px(4))
             },
@@ -305,7 +307,7 @@ fn docked_viewport() -> Case {
         viewport: RESIZES[0].0,
         edit: Box::new(move |tree, frame| {
             let (viewport, width, title) = RESIZES[(frame % RESIZES.len() + 1) % RESIZES.len()];
-            dock.size.x = Size::Pixels(width);
+            dock.rules.size.x = Size::Pixels(width);
             tree.update_node_params(&sidebar, dock)
                 .expect("resize CAD dock");
             tree.update_node_context(&active_view, Some(title.into()))
@@ -496,7 +498,7 @@ fn assembly_inspector() -> Case {
         label(&mut tree, &header, format!("{} components", parts.len()));
 
         let mut parameters = stack(Axis::Y, Xy::new(Size::Fill, Size::FitContent), Lu::ONE, Lu::ZERO);
-        parameters.padding.x = [Lu::px(18), Lu::px(2)];
+        parameters.rules.padding.x = [Lu::px(18), Lu::px(2)];
         let list = tree
             .add_node(&browser, parameters)
             .expect("add subassembly parts");
@@ -519,7 +521,7 @@ fn assembly_inspector() -> Case {
                 chassis_rows.push(row);
             }
         }
-        parameters.disabled = INSPECTOR_STATES[0].expanded & (1 << index) == 0;
+        parameters.node.disabled = INSPECTOR_STATES[0].expanded & (1 << index) == 0;
         tree.update_node_params(&list, parameters)
             .expect("set initial branch visibility");
         sections.push((list, parameters));
@@ -604,8 +606,8 @@ fn assembly_inspector() -> Case {
                 INSPECTOR_STATES[(frame % INSPECTOR_STATES.len() + 1) % INSPECTOR_STATES.len()];
             for (index, (section, params)) in sections.iter_mut().enumerate() {
                 let disabled = state.expanded & (1 << index) == 0;
-                if params.disabled != disabled {
-                    params.disabled = disabled;
+                if params.node.disabled != disabled {
+                    params.node.disabled = disabled;
                     tree.update_node_params(section, *params)
                         .expect("change subassembly visibility");
                 }

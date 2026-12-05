@@ -199,7 +199,7 @@ impl<M: SlotMeasure> SlotEval for SlotHost<'_, M> {
         if self.prepare_wrap_output
             && kind == Kind::Flow
             && SlotEval::record(self, node).prepared_placement & NodeLayoutData::PREPARED_WRAP_START != 0
-            && crate::arrangement::wrap(&self.params[node].children_layout).is_some_and(|wrap| wrap.axis != axis)
+            && crate::arrangement::wrap(&self.params[node].layout.arrangement).is_some_and(|wrap| wrap.axis != axis)
         {
             SlotEval::record_mut(self, node).prepared_placement |= NodeLayoutData::PREPARED_WRAP;
         }

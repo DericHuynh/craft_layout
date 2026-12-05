@@ -48,7 +48,7 @@ impl<T: ?Sized + Kernel, S: Borrow<Snapper>, const UNSNAPPED: bool> NodeOutput<'
     /// Whether the node has no relative offset (`LayoutParams::offset`).
     #[inline(always)]
     fn unmoved(&self, id: T::NodeId) -> bool {
-        let offset = self.tree.node_layout_params(id).offset;
+        let offset = self.tree.node_layout_params(id).item.offset;
         offset.x == Lu::ZERO && offset.y == Lu::ZERO
     }
 
@@ -61,8 +61,8 @@ impl<T: ?Sized + Kernel, S: Borrow<Snapper>, const UNSNAPPED: bool> NodeOutput<'
         let params = self.tree.node_layout_params(id);
         if !params.reframed() { return None; }
         let [w, h] = crate::placement_adapter::size(self.tree, id);
-        Some(match params.transform {
-            Some(transform) => [false, true].map(|vertical| <RustFloat as crate::geometry::ShapeFloat>::footprint(params.outline, transform.linear, [w, h], vertical)),
+        Some(match params.node.transform {
+            Some(transform) => [false, true].map(|vertical| <RustFloat as crate::geometry::ShapeFloat>::footprint(params.node.outline, transform.linear, [w, h], vertical)),
             None => [h, w],
         })
     }
@@ -135,7 +135,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_no
 
     #[inline(always)]
     fn offset(&self, node: T::NodeId) -> [Lu; 2] {
-        let offset = self.tree.node_layout_params(node).offset;
+        let offset = self.tree.node_layout_params(node).item.offset;
         [offset.x, offset.y]
     }
 
@@ -166,7 +166,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     fn next_sibling(&self, id: T::NodeId) -> Option<T::NodeId> { self.tree.next_sibling(id) }
 
     #[inline(always)]
-    fn disabled(&self, id: T::NodeId) -> bool { self.tree.node_layout_params(id).disabled }
+    fn disabled(&self, id: T::NodeId) -> bool { self.tree.node_layout_params(id).node.disabled }
 
     #[inline(always)]
     fn size(&self, id: T::NodeId) -> [Lu; 2] {
@@ -193,7 +193,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     fn declaration(&self, id: T::NodeId, x: bool, kind: Kind) -> Option<Size> {
         // As its parent sees it (`sizing_child::declaration`): a transformed
         // child declares only its content; a turned one on its own axis.
-        if self.tree.node_layout_params(id).transform.is_some() {
+        if self.tree.node_layout_params(id).node.transform.is_some() {
             return matches!(kind, Kind::Regular).then_some(Size::FitContent);
         }
         let axis = if x { X } else { Y };
@@ -249,7 +249,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
 
     #[inline(always)]
     fn edge_item(&self, id: T::NodeId) -> bool {
-        let in_flow = |id: T::NodeId| { let p = self.tree.node_layout_params(id); !p.disabled && !p.free_placement };
+        let in_flow = |id: T::NodeId| { let p = self.tree.node_layout_params(id); !p.node.disabled && !p.item.free_placement };
         let Some(parent) = self.tree.parent(id) else { return true };
         let mut first = self.tree.first_child(parent);
         while let Some(at) = first { if in_flow(at) { break; } first = self.tree.next_sibling(at); }
@@ -297,7 +297,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
 
     #[inline(always)]
     fn wrap_last_line(&self, id: T::NodeId) -> crate::declarations::LastLine {
-        self.tree.node_layout_params(id).children_layout.last_line()
+        self.tree.node_layout_params(id).layout.arrangement.last_line()
     }
 
     #[inline(always)]
@@ -311,7 +311,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     #[inline(always)]
     fn wrap_in_flow(&self, id: T::NodeId) -> bool {
         let params = self.tree.node_layout_params(id);
-        !params.disabled && !params.free_placement
+        !params.node.disabled && !params.item.free_placement
     }
 
     #[inline(always)]
@@ -321,7 +321,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     fn wrap_slot(&self, id: T::NodeId, x: bool, kind: Kind) -> Lu {
         // On the child's own axis (`Solve::child_axis`), or its footprint.
         let axis = if x { X } else { Y };
-        if self.tree.node_layout_params(id).transform.is_some() && matches!(kind, Kind::Regular | Kind::Final) {
+        if self.tree.node_layout_params(id).node.transform.is_some() && matches!(kind, Kind::Regular | Kind::Final) {
             return self.tree.seen_final(id, axis);
         }
         self.tree.get_solved_value(id, self.tree.child_axis(id, axis), kind)
@@ -347,7 +347,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     }
 
     fn grid_rows(&self, grid: T::NodeId) -> Option<crate::declarations::GridTracks> {
-        self.tree.node_layout_params(grid).grid_rows
+        self.tree.node_layout_params(grid).layout.grid_rows
     }
 
     fn track_edges(&self, grid: T::NodeId, vertical: bool, start: Lu, span: u16) -> Option<(Lu, Lu)> {
@@ -360,13 +360,13 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
 
     fn subgrid_rows(&self, grid: T::NodeId) -> Option<(crate::declarations::GridTracks, Lu)> {
         let params = self.tree.node_layout_params(grid);
-        if !params.subgrid_rows { return None; }
+        if !params.layout.subgrid_rows { return None; }
         // The parent's rows as it sized them from its items, where it does.
         if let Some(window) = crate::solve::resolved_subgrid_window(self.tree, grid, true, |node, vertical| self.tracks.iter().find(|(g, v, _)| *g == node && *v == vertical).map(|entry| &entry.2)) { return Some(window); }
         let parent = self.tree.parent(grid).map(|parent| *self.tree.node_layout_params(parent));
         let cell = crate::placement_adapter::grid_cell(self.tree, grid);
         // The assigned row across the parent's main axis.
-        let row = match parent.map(|outer| outer.children_layout) {
+        let row = match parent.map(|outer| outer.layout.arrangement) {
             Some(crate::ChildrenLayout::Grid { main_axis, .. }) => cell[1 - main_axis.index()],
             _ => Lu::ZERO,
         };
@@ -483,20 +483,20 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
         // Its children sit in its content region: inset by its outline when
         // it keeps them off its corners (`geometry::insets`).
         let params = self.tree.node_layout_params(id);
-        if params.containment.avoids_corners() {
+        if params.layout.containment.avoids_corners() {
             // Its outline's insets, each axis with its declared bound across,
             // as sizing reads them (`geometry::box_insets`); one by one, its
             // middle items' cross insets (`geometry::middle_insets`).
             let size = crate::placement_adapter::size(self.tree, id);
             style.padding = crate::geometry::box_insets(params, size);
             // Not when a sibling can be pulled out of the band (`sizing_finish::pulled`).
-            let pulled = match params.children_layout {
+            let pulled = match params.layout.arrangement {
                 ChildrenLayout::Sequence { axis, .. } => {
                     let mut next = self.tree.first_child(id);
                     let mut pulls = false;
                     while let Some(child) = next {
                         let p = self.tree.node_layout_params(child);
-                        pulls |= !p.disabled && !p.free_placement && p.margin[axis].iter().any(|m| m.pulls());
+                        pulls |= !p.node.disabled && !p.item.free_placement && p.item.margin[axis].iter().any(|m| m.pulls());
                         next = self.tree.next_sibling(child);
                     }
                     pulls
@@ -514,7 +514,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     }
 
     #[inline(always)]
-    fn free_placement(&self, id: T::NodeId) -> bool { self.tree.node_layout_params(id).free_placement }
+    fn free_placement(&self, id: T::NodeId) -> bool { self.tree.node_layout_params(id).item.free_placement }
 
     #[inline(always)]
     fn prefers_batch(&self) -> bool { self.snapper().is_some_and(Snapper::prefers_batch) }
@@ -591,10 +591,10 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> free_placeme
     fn style(&self, node: Self::Id) -> free_placement::PreflightStyle<Self::Axis> {
         let params = self.tree.node_layout_params(node);
         free_placement::PreflightStyle {
-            disabled: params.disabled,
-            free: params.free_placement,
-            free_children: matches!(params.children_layout, ChildrenLayout::Free),
-            wrap_cross_axis: match params.children_layout {
+            disabled: params.node.disabled,
+            free: params.item.free_placement,
+            free_children: matches!(params.layout.arrangement, ChildrenLayout::Free),
+            wrap_cross_axis: match params.layout.arrangement {
                 ChildrenLayout::Sequence { axis, lines: Some(_), .. } => Some(axis.other()),
                 _ => None,
             },

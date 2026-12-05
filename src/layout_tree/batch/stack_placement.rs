@@ -59,12 +59,12 @@ impl Frame {
         let supported = *placement.eligible.get_or_insert_with(|| {
             self.nodes.iter().zip(self.params.iter()).enumerate().all(|(row, (node, params))| {
                 node.is_none_or(|node| {
-                    !params.free_placement
+                    !params.item.free_placement
                         && self.params.extensions(row).placement_within(crate::specializations::STACK_PLACEMENT)
                         && (node.first().is_none()
-                            || (!params.children_origin_flipped.x
-                                && !params.children_origin_flipped.y
-                                && crate::arrangement::stack(&params.children_layout)
+                            || (!params.layout.origin_flipped.x
+                                && !params.layout.origin_flipped.y
+                                && crate::arrangement::stack(&params.layout.arrangement)
                                     .is_some_and(|stack| matches!(stack.arrange, Arrange::Start))))
                 })
             })
@@ -77,7 +77,7 @@ impl Frame {
         if pending.try_reserve_exact(self.nodes.len()).is_err() {
             return false;
         }
-        if self.params[self.root].disabled {
+        if self.params[self.root].node.disabled {
             return true;
         }
         let [width, height] = size(&self.records[self.root]);
@@ -100,7 +100,7 @@ impl Frame {
         }) = pending.pop()
         {
             let params = &self.params[row];
-            let Some(crate::arrangement::Stack { axis, spacing, arrange: _ }) = crate::arrangement::stack(&params.children_layout) else {
+            let Some(crate::arrangement::Stack { axis, spacing, arrange: _ }) = crate::arrangement::stack(&params.layout.arrangement) else {
                 // Only parents enter the queue, and admission checked their mode.
                 continue;
             };
@@ -108,7 +108,7 @@ impl Frame {
             let main = usize::from(!x);
             let cross = usize::from(x);
             let origin = [edges[0][0], edges[1][0]];
-            let padding = [(params.padding.x), (params.padding.y)];
+            let padding = [(params.rules.padding.x), (params.rules.padding.y)];
             let frame = ParentFrame {
                 edges,
                 origin,
@@ -123,14 +123,14 @@ impl Frame {
                 let child_params = &self.params[child];
                 let node = self.nodes[child];
                 next = node.and_then(Node::next);
-                if child_params.disabled {
+                if child_params.node.disabled {
                     continue;
                 }
                 let child_size = size(&self.records[child]);
                 let cross_pos = if x {
-                    child_params.position.y
+                    child_params.item.position.y
                 } else {
-                    child_params.position.x
+                    child_params.item.position.x
                 };
                 let rect = if matches!(cross_pos, Pos::Start) && zero_margins(child_params) {
                     RustFloat::place_start(&mut cursor, cross_start, x, child_size, spacing)
@@ -211,12 +211,12 @@ impl Frame {
         let eligible = *placement.snapped_eligible.get_or_insert_with(|| {
             self.nodes.iter().zip(self.params.iter()).enumerate().all(|(row, (node, params))| {
                 node.is_none_or(|node| {
-                    !params.free_placement
+                    !params.item.free_placement
                         && self.params.extensions(row).placement_within(crate::specializations::STACK_PLACEMENT)
                         && (node.first().is_none()
-                            || (!params.children_origin_flipped.x
-                                && !params.children_origin_flipped.y
-                                && crate::arrangement::stack(&params.children_layout).is_some()))
+                            || (!params.layout.origin_flipped.x
+                                && !params.layout.origin_flipped.y
+                                && crate::arrangement::stack(&params.layout.arrangement).is_some()))
                 })
             })
         });
@@ -232,7 +232,7 @@ impl Frame {
         {
             return false;
         }
-        if self.params[self.root].disabled {
+        if self.params[self.root].node.disabled {
             return true;
         }
         let [width, height] = size(&self.records[self.root]);
@@ -251,7 +251,7 @@ impl Frame {
                 arrange: arrangement,
                 spacing,
                 lines: None,
-            } = params.children_layout
+            } = params.layout.arrangement
             else {
                 return false;
             };
@@ -261,7 +261,7 @@ impl Frame {
             let cross = usize::from(x);
             let [left, right, top, bottom] = edges[parent];
             let raw = [[left, right], [top, bottom]];
-            let padding = [(params.padding.x), (params.padding.y)];
+            let padding = [(params.rules.padding.x), (params.rules.padding.y)];
             let main_range = inner_range::<RustFloat>(raw[main], padding[main]);
             let cross_range = inner_range::<RustFloat>(raw[cross], padding[cross]);
             let (mut cursor, gap) = if matches!(arrangement, Arrange::Start) {
@@ -273,7 +273,7 @@ impl Frame {
                 while let Some(row) = next {
                     let style = &self.params[row];
                     next = self.nodes[row].and_then(Node::next);
-                    if !style.disabled {
+                    if !style.node.disabled {
                         let [start, end] = crate::flow::margins(style, axis);
                         total +=
                             RustFloat::with_margin(size(&self.records[row])[main], start + end);
@@ -299,12 +299,12 @@ impl Frame {
             };
             loop {
                 let style = &self.params[child];
-                if !style.disabled {
+                if !style.node.disabled {
                     let child_size = size(&self.records[child]);
                     let cross_position = if x {
-                        style.position.y
+                        style.item.position.y
                     } else {
-                        style.position.x
+                        style.item.position.x
                     };
                     let rect = if zero_margins(style)
                         && matches!(cross_position, Pos::Start | Pos::Center)

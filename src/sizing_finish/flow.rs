@@ -270,7 +270,7 @@ pub(crate) open spec fn child_inputs<A: FinishModel + ?Sized>(access: &A, child:
 }
 
 closed spec fn margin_extent<A: FlowShareModel + ?Sized>(size: Lu, params: LayoutParams, vertical: bool) -> Lu {
-    let margins = if vertical { params.margin.y } else { params.margin.x };
+    let margins = if vertical { params.item.margin.y } else { params.item.margin.x };
     let total = A::ShareFloat::sum(A::MetricFloat::margin_value(margins[0]), A::MetricFloat::margin_value(margins[1]));
     if crate::units::word_zero(A::MetricFloat::word(total)) { size } else { A::ShareFloat::sum(size, total) }
 }
@@ -743,11 +743,11 @@ pub(crate) closed spec fn segment_fill_rows<A: FlowShareModel + ?Sized>(access: 
         let row = segment[i];
         if !row.1 { None } else {
             let inputs = child_inputs(access, row.0);
-            let margins = if vertical { inputs.layout.margin.y } else { inputs.layout.margin.x };
+            let margins = if vertical { inputs.layout.item.margin.y } else { inputs.layout.item.margin.x };
             Some(fill::ChildTerms {
                 margins: [fill::FillNumber::new(A::MetricFloat::margin_value(margins[0])),
                           fill::FillNumber::new(A::MetricFloat::margin_value(margins[1]))],
-                terms: sizing_child::inputs_fill_terms::<A::ShareFloat>(inputs, vertical, (inputs.layout.fill_weight)),
+                terms: sizing_child::inputs_fill_terms::<A::ShareFloat>(inputs, vertical, (inputs.layout.item.fill_weight)),
             })
         }
     })
@@ -781,7 +781,7 @@ pub(crate) proof fn segment_rows_local<A: FlowShareModel + ?Sized>(a: &A, b: &A,
         if row.1 {
             let (x, y) = (child_inputs(a, row.0), child_inputs(b, row.0));
             assert(child_fill_data(a, b, row.0, vertical));
-            sizing_child::fill_terms_local::<A::ShareFloat>(x, y, vertical, (x.layout.fill_weight));
+            sizing_child::fill_terms_local::<A::ShareFloat>(x, y, vertical, (x.layout.item.fill_weight));
         }
     }
     assert(segment_fill_rows(a, slot, axis, first, stop) =~= segment_fill_rows(b, slot, axis, first, stop));
@@ -951,7 +951,7 @@ pub(crate) trait FlowAccess: IntrinsicRows + FlowShareModel {
 
     #[cfg_attr(verus_keep_ghost, verus_spec(layout =>
         ensures flow_mode(layout) == (self.topology().flow_mode)(parent),
-            layout == self.finish_layout(parent).children_layout,
+            layout == self.finish_layout(parent).layout.arrangement,
         no_unwind
     ))]
     fn flow_layout(&self, parent: Self::Id) -> ChildrenLayout;
@@ -1082,7 +1082,7 @@ fn stamp_line<A: FlowAccess>(access: &mut A, slot: Request<A::Id>, first: Option
     no_unwind
 ))]
 fn line_limit<A: FlowAccess>(access: &A, slot: Request<A::Id>, axis: Axis, first: Option<A::Id>, own: Lu, spacing: Lu) -> Lu {
-    if !access.params(slot.node).children_layout.balanced() || first.is_none() {
+    if !access.params(slot.node).layout.arrangement.balanced() || first.is_none() {
         return own;
     }
     let source = access.fresh_scan(slot, axis, first, Some(own), spacing);
@@ -1370,7 +1370,7 @@ pub(crate) open spec fn share_inner<A: FinishModel + ?Sized>(access: &A, slot: R
 }
 
 pub(crate) open spec fn even_share_value<A: FlowShareModel + ?Sized>(access: &A, slot: Request<A::Id>) -> Lu {
-    if access.finish_layout(slot.node).children_layout.wraps() {
+    if access.finish_layout(slot.node).layout.arrangement.wraps() {
         Lu::ZERO
     } else {
         let first = sizing_requests::child_at(cache_rows(access, slot), 0);
@@ -1388,8 +1388,8 @@ pub(crate) open spec fn same_stack_share_inputs<A: FlowShareModel + ?Sized>(
     let size = key(target(node, slot.vertical, Kind::Final)).1 as int;
     let first_numeric = sizing_requests::child_at(cache_rows(numeric, slot), 0);
     let first_full = sizing_requests::child_at(cache_rows(full, slot), 0);
-    &&& numeric.finish_layout(node).children_layout == full.finish_layout(node).children_layout
-    &&& !numeric.finish_layout(node).children_layout.wraps()
+    &&& numeric.finish_layout(node).layout.arrangement == full.finish_layout(node).layout.arrangement
+    &&& !numeric.finish_layout(node).layout.arrangement.wraps()
     &&& numeric.finish_values(node)[size] == full.finish_values(node)[size]
     // Its content region reads its padding, outline, containment and
     // declared sizes (`content_extent`, `geometry::declared_bound`).
@@ -1428,7 +1428,7 @@ pub(crate) open spec fn share_line_writes<A: FlowShareModel + ?Sized>(before: &A
 pub(crate) open spec fn break_limit<A: FlowShareModel + ?Sized>(access: &A, slot: Request<A::Id>, axis: Axis,
     first: Option<A::Id>, own: Lu, spacing: Lu) -> Lu
 {
-    if access.finish_layout(slot.node).children_layout.balanced() && first.is_some() {
+    if access.finish_layout(slot.node).layout.arrangement.balanced() && first.is_some() {
         crate::wrap_balance::balanced::<crate::length::Fl<A::Float>>(
             wrap_plan::share_extents(suffix_scan_rows(access, slot, axis, first, false)).map_values(|x: Lu| crate::length::fl_spec::<A::Float>(x)),
             crate::length::fl_spec(own), crate::length::fl_spec(spacing)).0
@@ -1742,7 +1742,7 @@ proof fn share_frame_rows<A: FlowShareModel + ?Sized>(before: &A, after: &A, slo
             final(access).wrap_effects() == old(access).wrap_effects()
                 && final(access).wrap_words() == old(access).wrap_words()
         ),
-        match old(access).finish_layout(slot.node).children_layout {
+        match old(access).finish_layout(slot.node).layout.arrangement {
             ChildrenLayout::Sequence { spacing, lines: Some(_), .. } => share_trace(old(access), slot, slot.axis(), share_inner(old(access), slot),
                 break_limit(old(access), slot, slot.axis(), sizing_requests::child_at(cache_rows(old(access), slot), 0), share_inner(old(access), slot), (spacing)),
                 (spacing),
@@ -1849,7 +1849,7 @@ pub(crate) fn measure_share<A: FlowAccess>(access: &mut A, slot: Request<A::Id>)
         (old(access).topology().flow_mode)(slot.node) is Other ==> extent == Lu::ZERO,
         (old(access).topology().flow_mode)(slot.node) is Wrap
             || final(access).wrap_effects() == old(access).wrap_effects(),
-        match old(access).finish_layout(slot.node).children_layout {
+        match old(access).finish_layout(slot.node).layout.arrangement {
             ChildrenLayout::Sequence { axis, lines: Some(crate::declarations::Lines { gap: line_spacing, .. }), .. } => {
                 &&& cross_writes_from(old(access), final(access), slot, axis, None)
                 &&& cross_extent_and_words(old(access), final(access), slot, (line_spacing), extent)

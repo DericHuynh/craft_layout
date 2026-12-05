@@ -149,15 +149,15 @@ pub(crate) trait StackDataModel {}
 verus! {
 /// No margin on any side, automatic ones included.
 pub(crate) open spec fn no_margins(params: LayoutParams) -> bool {
-    &&& params.margin.x[0].is_zero() && params.margin.x[1].is_zero()
-    &&& params.margin.y[0].is_zero() && params.margin.y[1].is_zero()
-    &&& !params.auto_margins.x[0] && !params.auto_margins.x[1] && !params.auto_margins.y[0] && !params.auto_margins.y[1]
+    &&& params.item.margin.x[0].is_zero() && params.item.margin.x[1].is_zero()
+    &&& params.item.margin.y[0].is_zero() && params.item.margin.y[1].is_zero()
+    &&& !params.item.auto_margins.x[0] && !params.item.auto_margins.x[1] && !params.item.auto_margins.y[0] && !params.item.auto_margins.y[1]
 }
 
 pub(crate) open spec fn aligned_start_style(params: LayoutParams, cross: Axis) -> bool {
-    &&& !params.disabled && !params.free_placement
+    &&& !params.node.disabled && !params.item.free_placement
     &&& no_margins(params)
-    &&& (if cross is X { params.position.x } else { params.position.y }) is Start
+    &&& (if cross is X { params.item.position.x } else { params.item.position.y }) is Start
 }
 
 pub(crate) open spec fn plain_start_child<I, T: StackTarget<I>>(tree: &T, id: I, horizontal: bool) -> bool {
@@ -188,7 +188,7 @@ pub(crate) trait StackTarget<I>: SiblingTarget<I> + batch::BatchTarget<I, [Lu; 4
     fn stack_data(&self, id: I) -> Self::Data;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(params =>
-        ensures params.disabled == (self.hidden())(id),
+        ensures params.node.disabled == (self.hidden())(id),
             (self.start_aligned())(id, true) == aligned_start_style(*params, Axis::Y),
             (self.start_aligned())(id, false) == aligned_start_style(*params, Axis::X),
         no_unwind
@@ -2348,11 +2348,11 @@ pub(crate) fn stack<I: Copy, T: StackTarget<I>, M: StackMath, const PARTIAL: boo
         let style = Some(tree.stack_params(id));
         #[cfg(verus_keep_ghost)]
         proof! {
-            assert((tree.hidden())(id) == match style { Some(params) => params.disabled, None => false });
+            assert((tree.hidden())(id) == match style { Some(params) => params.node.disabled, None => false });
             assert(batch.is_some() ==> !PARTIAL);
         }
     } {
-        if matches!(style, Some(params) if params.disabled) {
+        if matches!(style, Some(params) if params.node.disabled) {
             None
         } else {
             let size = child.stack_size();
@@ -2361,8 +2361,8 @@ pub(crate) fn stack<I: Copy, T: StackTarget<I>, M: StackMath, const PARTIAL: boo
             #[cfg(verus_keep_ghost)]
             let staged = saved_staged_writes(&batch);
             let rect = match style {
-                Some(style) if style.free_placement => {
-                    let static_position = style.static_position;
+                Some(style) if style.item.free_placement => {
+                    let static_position = style.item.static_position;
                     if let Some(buffer) = &mut batch { flush(tree, buffer, frame.origin); }
                     let rect = free_rect(tree, id, frame, size);
                     // At its static position: moved along the stack by how
@@ -2396,7 +2396,7 @@ pub(crate) fn stack<I: Copy, T: StackTarget<I>, M: StackMath, const PARTIAL: boo
                             let mut align = T::stack_align(style);
                             // Automatic margins on the axis take their
                             // share of the space the line leaves.
-                            let [auto_start, auto_end] = if x { style.auto_margins.x } else { style.auto_margins.y };
+                            let [auto_start, auto_end] = if x { style.item.auto_margins.x } else { style.item.auto_margins.y };
                             if auto_start || auto_end {
                                 let share = match *auto_share {
                                     Some(share) => share,
@@ -2410,7 +2410,7 @@ pub(crate) fn stack<I: Copy, T: StackTarget<I>, M: StackMath, const PARTIAL: boo
                                 if auto_start { align.margin[along][0] = M::add(align.margin[along][0], share); }
                                 if auto_end { align.margin[along][1] = M::add(align.margin[along][1], share); }
                             }
-                            if !forward || !matches!(if x { style.position.y } else { style.position.x }, Pos::Start) {
+                            if !forward || !matches!(if x { style.item.position.y } else { style.item.position.x }, Pos::Start) {
                                 stack_item::<M>(frame, align, size, x, position, gap)
                             } else if !zero_margins(style) {
                                 stack_start_with_margin::<M>(cross_start, align.margin, size, x, position, gap)
@@ -2421,7 +2421,7 @@ pub(crate) fn stack<I: Copy, T: StackTarget<I>, M: StackMath, const PARTIAL: boo
                         None => M::place_start(position, cross_start, x, size, gap),
                     };
                     let rect = if contour {
-                        let outline = match style { Some(params) => params.outline, None => crate::geometry::Outline::Rect };
+                        let outline = match style { Some(params) => params.node.outline, None => crate::geometry::Outline::Rect };
                         let rect = match previous {
                             Some((before, before_rect)) => {
                                 // Back toward the previous child as far as
@@ -2492,9 +2492,9 @@ pub(crate) fn stack<I: Copy, T: StackTarget<I>, M: StackMath, const PARTIAL: boo
     no_unwind
 ))]
 pub(crate) fn zero_margins(params: &LayoutParams) -> bool {
-    let [left, right] = params.margin.x;
-    let [top, bottom] = params.margin.y;
-    let [[a, b], [c, d]] = [params.auto_margins.x, params.auto_margins.y];
+    let [left, right] = params.item.margin.x;
+    let [top, bottom] = params.item.margin.y;
+    let [[a, b], [c, d]] = [params.item.auto_margins.x, params.item.auto_margins.y];
     left.is_zero() && right.is_zero() && top.is_zero() && bottom.is_zero() && !a && !b && !c && !d
 }
 
@@ -2909,7 +2909,7 @@ fn safe_line_start<M: FloatBounds>(arrange: Arrange, range: [Lu; 2], total: Lu, 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 fn automatic_margins(params: &LayoutParams, x: bool) -> u32 {
-    let [start, end] = if x { params.auto_margins.x } else { params.auto_margins.y };
+    let [start, end] = if x { params.item.auto_margins.x } else { params.item.auto_margins.y };
     (if start { 1 } else { 0 }) + (if end { 1 } else { 0 })
 }
 
@@ -2937,7 +2937,7 @@ fn auto_space<I: Copy, T: StackTarget<I>, M: StackMath>(tree: &T, from: I, frame
         proof! { assert(tree.links().covers(id)); }
         next = tree.next_sibling(id);
         let params = tree.stack_params(id);
-        if !params.disabled && !params.free_placement {
+        if !params.node.disabled && !params.item.free_placement {
             let [start, end] = tree.margins(id, x);
             widths = widths.add(M::with_margin(tree.size(id)[main], start.add(end)));
             count = count.saturating_add(1);
@@ -3069,7 +3069,7 @@ struct PlainLeaf<I> {
 ))]
 fn load_plain_leaf<I: Copy, T: StackTarget<I>>(tree: &T, id: I, x: bool) -> Option<PlainLeaf<I>> {
     let params = tree.stack_params(id);
-    if params.disabled || params.free_placement || !matches!(if x { params.position.y } else { params.position.x }, Pos::Start)
+    if params.node.disabled || params.item.free_placement || !matches!(if x { params.item.position.y } else { params.item.position.x }, Pos::Start)
         || !zero_margins(params) || tree.first_child(id).is_some()
     {
         return None;

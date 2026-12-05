@@ -963,13 +963,13 @@ fn gap_rules(tree: &LayoutTree<Node>, el: El, style: &crate::style::Style, opaci
         let bounds = if vertical { Bounds::new(at - rule.width / 2.0, from, rule.width, to - from) } else { Bounds::new(from, at - rule.width / 2.0, to - from, rule.width) };
         ops.push(PaintOp::Quad { bounds, background: Some(Background::Solid(rule.color)), border: [0.0; 4], border_color: [rule.color; 4], dashed: false, radius: [0.0; 4], corners: 2.0, shadows: Vec::new(), opacity });
     };
-    let in_flow = |child: &NodeView<'_, Node>| !child.params().disabled && !child.params().free_placement;
+    let in_flow = |child: &NodeView<'_, Node>| !child.params().node.disabled && !child.params().item.free_placement;
     if let Some(geometry) = view.grid_geometry() {
         // Each in-flow item's columns and rows, `[start, end)`.
         let x_main = matches!(geometry.main_axis, craft_layout::Axis::X);
         let items: Vec<[[u32; 2]; 2]> = view.children().filter(in_flow).filter_map(|child| {
             let [main, cross] = child.grid_cell()?;
-            let span = child.params().grid_span;
+            let span = child.params().item.grid_span;
             let (column, row, columns, rows) = if x_main { (main, cross, span.x, span.y) } else { (cross, main, span.y, span.x) };
             Some([[column, column + u32::from(columns.max(1))], [row, row + u32::from(rows.max(1))]])
         }).collect();

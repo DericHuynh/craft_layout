@@ -1,6 +1,8 @@
 //! Complete small stacks with ready pixel and Fill leaves.
 #![allow(unexpected_cfgs)]
 
+#[cfg(test)]
+use crate::{BoxRules, ChildrenParams, ItemParams};
 #[allow(unused_imports)]
 use crate::units::Lu;
 use crate::declarations::{Axis, ChildrenLayout, ContentMeasure, LayoutParams, Size, TextContent};
@@ -57,32 +59,32 @@ struct BoundedLeaf {
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 fn leaf<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Option<BoundedLeaf> {
     let cross = axis.other();
-    let Size::Pixels(main) = *params.size.component(axis) else { return None; };
+    let Size::Pixels(main) = *params.rules.size.component(axis) else { return None; };
     let main = main;
-    let Size::Pixels(cross_size) = *params.size.component(cross) else { return None; };
+    let Size::Pixels(cross_size) = *params.rules.size.component(cross) else { return None; };
     let cross_size = cross_size;
-    let bound = match (*params.min_size.component(axis), *params.max_size.component(axis)) {
+    let bound = match (*params.rules.min.component(axis), *params.rules.max.component(axis)) {
         (Some(Size::Fill), None) => Kind::Min,
         (None, Some(Size::Fill)) => Kind::Max,
         _ => return None,
     };
-    if params.disabled || params.free_placement || params.reframed()
-        || !crate::arrangement::lineless(&params.children_layout)
-        || params.min_size.component(cross).is_some() || params.max_size.component(cross).is_some()
-        || !F::finite(main) || !F::finite(cross_size) || !F::finite(params.fill_weight) || params.custom_size_rule()
+    if params.node.disabled || params.item.free_placement || params.reframed()
+        || !crate::arrangement::lineless(&params.layout.arrangement)
+        || params.rules.min.component(cross).is_some() || params.rules.max.component(cross).is_some()
+        || !F::finite(main) || !F::finite(cross_size) || !F::finite(params.item.fill_weight) || params.custom_size_rule()
         || !params.extensions().sizing_within(crate::specializations::FIXED_CHILD)
     {
         return None;
     }
-    let [main_start, main_end] = *params.margin.component(axis);
-    let [cross_start, cross_end] = *params.margin.component(cross);
+    let [main_start, main_end] = *params.item.margin.component(axis);
+    let [cross_start, cross_end] = *params.item.margin.component(cross);
     let margins = F::margin(main_start).add(F::margin(main_end));
     let cross_margins = F::margin(cross_start).add(F::margin(cross_end));
     let outer_cross = if cross_margins.0 == 0 { cross_size } else { cross_size.add(cross_margins) };
     Some(BoundedLeaf {
-        main, cross: cross_size, margins, outer_cross, weight: (params.fill_weight), bound,
+        main, cross: cross_size, margins, outer_cross, weight: (params.item.fill_weight), bound,
         spans: crate::declarations::grid_searched(params),
-        start: matches!(*params.position.component(cross), Pos::Start)
+        start: matches!(*params.item.position.component(cross), Pos::Start)
             && main_start.is_zero() && main_end.is_zero() && cross_start.is_zero() && cross_end.is_zero(),
     })
 }
@@ -129,7 +131,7 @@ fn publish_leaf<T: Records + ?Sized>(axis: Axis, leaf: &BoundedLeaf, bound: Lu, 
 ))]
 pub(crate) fn ready<T: BoundRecords + ?Sized>(tree: &mut T, node: T::Id) -> Option<(Axis, Lu)> {
     let params = tree.params(node);
-    let ChildrenLayout::Sequence { axis, spacing, lines: None, arrange: _ } = params.children_layout else { return None; };
+    let ChildrenLayout::Sequence { axis, spacing, lines: None, arrange: _ } = params.layout.arrangement else { return None; };
     let spacing = spacing;
     match axis {
         Axis::X => ready_on_axis::<T, true>(tree, node, spacing),
@@ -151,13 +153,13 @@ fn ready_on_axis<T: BoundRecords + ?Sized, const HORIZONTAL: bool>(
     let axis = if HORIZONTAL { Axis::X } else { Axis::Y };
     let cross = axis.other();
     let params = tree.params(node);
-    let Size::Pixels(main) = *params.size.component(axis) else { return None; };
+    let Size::Pixels(main) = *params.rules.size.component(axis) else { return None; };
     let main = main;
-    if !matches!(*params.size.component(cross), Size::FitContent)
-        || params.disabled || !matches!(params.text, TextContent::None)
-        || !matches!(params.content_measure, ContentMeasure::None)
-        || params.min_size.x.is_some() || params.max_size.x.is_some()
-        || params.min_size.y.is_some() || params.max_size.y.is_some()
+    if !matches!(*params.rules.size.component(cross), Size::FitContent)
+        || params.node.disabled || !matches!(params.measure.text, TextContent::None)
+        || !matches!(params.measure.custom, ContentMeasure::None)
+        || params.rules.min.x.is_some() || params.rules.max.x.is_some()
+        || params.rules.min.y.is_some() || params.rules.max.y.is_some()
         || !T::Float::finite(main) || !T::Float::finite(spacing)
     {
         return None;
@@ -167,7 +169,7 @@ fn ready_on_axis<T: BoundRecords + ?Sized, const HORIZONTAL: bool>(
     #[cfg(verus_keep_ghost)]
     proof! { tree.order().node_facts(node); }
     let first_params = tree.params(first);
-    if matches!(*first_params.size.component(axis), Size::Fill) {
+    if matches!(*first_params.rules.size.component(axis), Size::Fill) {
         return regular_fill(tree, node, first, axis, spacing, main);
     }
     let a = leaf::<T::Float>(first_params, axis)?;
@@ -215,7 +217,7 @@ fn publish_parent<T: Records + ?Sized>(params: &LayoutParams, axis: Axis, main: 
     data.flags.0 = flags;
     data.n_placed_children = 2;
     data.publish_axis(axis, main, main, 0);
-    prepare_frame::publish_fit::<T::Float>(cross, max_cross, params.image, Some(axis), spacing, 2, cross_padding,
+    prepare_frame::publish_fit::<T::Float>(cross, max_cross, params.measure.image, Some(axis), spacing, 2, cross_padding,
         &mut data.flags.0, &mut data.values);
     let fit = data.values[slot_index(cross, Kind::Regular)];
     if !T::Float::finite(fit) { return None; }
@@ -253,29 +255,29 @@ fn pixel_bound<F: FrameFloat>(size: Option<Size>) -> Option<Option<Lu>> {
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 fn fill_leaf<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Option<FillLeaf> {
     let cross = axis.other();
-    if !matches!(*params.size.component(axis), Size::Fill) { return None; }
-    let Size::Pixels(cross_size) = *params.size.component(cross) else { return None; };
+    if !matches!(*params.rules.size.component(axis), Size::Fill) { return None; }
+    let Size::Pixels(cross_size) = *params.rules.size.component(cross) else { return None; };
     let cross_size = cross_size;
-    if params.disabled || params.free_placement || params.reframed()
-        || !crate::arrangement::lineless(&params.children_layout)
-        || params.min_size.component(cross).is_some() || params.max_size.component(cross).is_some()
-        || !F::finite(cross_size) || !F::finite(params.fill_weight)
+    if params.node.disabled || params.item.free_placement || params.reframed()
+        || !crate::arrangement::lineless(&params.layout.arrangement)
+        || params.rules.min.component(cross).is_some() || params.rules.max.component(cross).is_some()
+        || !F::finite(cross_size) || !F::finite(params.item.fill_weight)
         || !params.extensions().sizing_within(crate::specializations::SIZED_CHILD)
     {
         return None;
     }
-    let min = pixel_bound::<F>(*params.min_size.component(axis))?;
-    let max = pixel_bound::<F>(*params.max_size.component(axis))?;
+    let min = pixel_bound::<F>(*params.rules.min.component(axis))?;
+    let max = pixel_bound::<F>(*params.rules.max.component(axis))?;
     if matches!((min, max), (Some(a), Some(b)) if a.0 > b.0) { return None; }
-    let [main_start, main_end] = *params.margin.component(axis);
-    let [cross_start, cross_end] = *params.margin.component(cross);
+    let [main_start, main_end] = *params.item.margin.component(axis);
+    let [cross_start, cross_end] = *params.item.margin.component(cross);
     let margins = F::margin(main_start).add(F::margin(main_end));
     let cross_margins = F::margin(cross_start).add(F::margin(cross_end));
     let outer_cross = if cross_margins.0 == 0 { cross_size } else { cross_size.add(cross_margins) };
     Some(FillLeaf {
-        min, max, cross: cross_size, margins, outer_cross, weight: (params.fill_weight),
+        min, max, cross: cross_size, margins, outer_cross, weight: (params.item.fill_weight),
         spans: crate::declarations::grid_searched(params),
-        start: matches!(*params.position.component(cross), Pos::Start)
+        start: matches!(*params.item.position.component(cross), Pos::Start)
             && main_start.is_zero() && main_end.is_zero() && cross_start.is_zero() && cross_end.is_zero(),
     })
 }
@@ -378,20 +380,20 @@ fn ready_fill_pair_preserves_resolver_values_and_ranks() {
     for axis in [X, Y] {
         for (minimum, maximum) in [(Some(Lu::from_px(91.25)), None), (None, Some(Lu::from_px(26.5)))] {
             let mut root = LayoutParams {
-                size: Xy::new_symm(Size::FitContent),
-                children_layout: ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing: Lu::from_px(1.25), lines: None },
+                rules: BoxRules { size: Xy::new_symm(Size::FitContent), ..LayoutParams::DEFAULT.rules },
+                layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing: Lu::from_px(1.25), lines: None }, ..LayoutParams::DEFAULT.layout },
                 ..LayoutParams::DEFAULT
             };
-            root.size[axis] = Size::Pixels(Lu::from_px(108.5));
-            root.padding[axis] = [Lu::from_px(2.25), Lu::from_px(1.75)];
-            let mut first = LayoutParams { size: Xy::new_symm(Size::Fill), fill_weight: Lu::from_px(1.25), ..LayoutParams::DEFAULT };
-            first.size[axis.other()] = Size::Pixels(Lu::from_px(16.25));
-            first.margin[axis] = [Margin::px(Lu::from_px(-0.25)).unwrap(), Margin::px(Lu::from_px(0.75)).unwrap()];
+            root.rules.size[axis] = Size::Pixels(Lu::from_px(108.5));
+            root.rules.padding[axis] = [Lu::from_px(2.25), Lu::from_px(1.75)];
+            let mut first = LayoutParams { rules: BoxRules { size: Xy::new_symm(Size::Fill), ..LayoutParams::DEFAULT.rules }, item: ItemParams { fill_weight: Lu::from_px(1.25), ..LayoutParams::DEFAULT.item }, ..LayoutParams::DEFAULT };
+            first.rules.size[axis.other()] = Size::Pixels(Lu::from_px(16.25));
+            first.item.margin[axis] = [Margin::px(Lu::from_px(-0.25)).unwrap(), Margin::px(Lu::from_px(0.75)).unwrap()];
             let mut second = first;
-            second.fill_weight = Lu::from_px(2.5);
-            second.size[axis.other()] = Size::Pixels(Lu::from_px(13.5));
-            second.min_size[axis] = minimum.map(Size::Pixels);
-            second.max_size[axis] = maximum.map(Size::Pixels);
+            second.item.fill_weight = Lu::from_px(2.5);
+            second.rules.size[axis.other()] = Size::Pixels(Lu::from_px(13.5));
+            second.rules.min[axis] = minimum.map(Size::Pixels);
+            second.rules.max[axis] = maximum.map(Size::Pixels);
             let mut tree = Fixture {
                 params: [root, first, second], records: [NodeLayoutData::new(); 3], layout: LayoutData::new(),
             };
@@ -446,18 +448,20 @@ fn ready_pair_placement_matches_the_general_write_order_and_rectangle_bits() {
 
     for axis in [X, Y] {
         let mode = ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing: Lu::from_px(1.25), lines: None };
-        let root = LayoutParams { size: Xy::new_symm(Size::Pixels(Lu::px(250))), children_layout: mode, ..LayoutParams::DEFAULT };
-        let leading = LayoutParams { size: Xy::new_symm(Size::Pixels(Lu::from_px(13.5))), ..LayoutParams::DEFAULT };
-        let mut parent = LayoutParams { size: Xy::new_symm(Size::FitContent), children_layout: mode, ..LayoutParams::DEFAULT };
-        parent.size[axis] = Size::Pixels(Lu::px(100));
-        parent.padding[axis] = [Lu::from_px(2.25), Lu::ONE];
-        parent.padding[axis.other()] = [Lu::ZERO, Lu::from_px(0.25)];
+        let root = LayoutParams { rules: BoxRules { size: Xy::new_symm(Size::Pixels(Lu::px(250))), ..LayoutParams::DEFAULT.rules }, layout: ChildrenParams { arrangement: mode, ..LayoutParams::DEFAULT.layout }, ..LayoutParams::DEFAULT };
+        let leading = LayoutParams { rules: BoxRules { size: Xy::new_symm(Size::Pixels(Lu::from_px(13.5))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT };
+        let mut parent = LayoutParams { rules: BoxRules { size: Xy::new_symm(Size::FitContent), ..LayoutParams::DEFAULT.rules }, layout: ChildrenParams { arrangement: mode, ..LayoutParams::DEFAULT.layout }, ..LayoutParams::DEFAULT };
+        parent.rules.size[axis] = Size::Pixels(Lu::px(100));
+        parent.rules.padding[axis] = [Lu::from_px(2.25), Lu::ONE];
+        parent.rules.padding[axis.other()] = [Lu::ZERO, Lu::from_px(0.25)];
         let mut first = LayoutParams {
-            size: Xy::new_symm(Size::Pixels(Lu::px(10))), position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT
+            rules: BoxRules { size: Xy::new_symm(Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules },
+            item: ItemParams { position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item },
+            ..LayoutParams::DEFAULT
         };
-        first.min_size[axis] = Some(Size::Fill);
+        first.rules.min[axis] = Some(Size::Fill);
         let mut second = first;
-        second.size[axis.other()] = Size::Pixels(Lu::ZERO);
+        second.rules.size[axis.other()] = Size::Pixels(Lu::ZERO);
         let mut tree = Fixture {
             params: [root, leading, parent, first, second, leading],
             records: [NodeLayoutData::new(); 6],

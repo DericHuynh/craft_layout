@@ -30,19 +30,32 @@ fn specs_lay_out_as_their_params() {
 
     let mut b = LayoutTree::<()>::new();
     let broot = b.root();
-    let row = |spacing| LayoutParams { size: Xy::new(Size::Fill, Size::Fill), position: Xy::new_symm(Pos::Start), anchor: Xy::new_symm(Anchor::Start),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing, lines: None }, ..LayoutParams::DEFAULT };
+    let row = |spacing| LayoutParams {
+        rules: BoxRules { size: Xy::new(Size::Fill, Size::Fill), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing, lines: None }, ..LayoutParams::DEFAULT.layout },
+        item: ItemParams { position: Xy::new_symm(Pos::Start), anchor: Xy::new_symm(Anchor::Start), ..LayoutParams::DEFAULT.item },
+        ..LayoutParams::DEFAULT
+    };
     b.update_node_params(&broot, row(Lu::px(4))).unwrap();
-    let start = |p: LayoutParams| LayoutParams { position: Xy::new_symm(Pos::Start), anchor: Xy::new_symm(Anchor::Start), ..p };
-    let bfixed = b.add_node(&broot, start(LayoutParams { size: Xy::new(Size::Pixels(Lu::px(50)), Size::Pixels(Lu::px(20))), ..LayoutParams::DEFAULT })).unwrap();
-    let bgrow = b.add_node(&broot, start(LayoutParams { size: Xy::new(Size::Fill, Size::Fill), fill_weight: Lu::px(2),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: Some(craft_layout::Lines::new(Lu::px(3))) }, ..LayoutParams::DEFAULT })).unwrap();
-    let bfree = b.add_node(&broot, LayoutParams { size: Xy::new(Size::Pixels(Lu::px(10)), Size::Pixels(Lu::px(10))), free_placement: true,
-        position: Xy::new(Pos::PixelsFromEnd(Lu::px(5)), Pos::Start), anchor: Xy::new(Anchor::End, Anchor::Start), ..LayoutParams::DEFAULT }).unwrap();
-    let bgrid = b.add_node(&bgrow, start(LayoutParams { size: Xy::new(Size::Fill, Size::FitContent),
-        children_layout: ChildrenLayout::Grid { columns: MainAxisCellSize::Count(3), spacing_x: Lu::px(2), spacing_y: Lu::px(2), main_axis: Axis::X, backfill: false, lanes: false },
-        ..LayoutParams::DEFAULT })).unwrap();
-    let bcells: Vec<_> = (0..4).map(|i| b.add_node(&bgrid, start(LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(10))), grid_span: Xy::new(if i == 1 { 2 } else { 1 }, 1), ..LayoutParams::DEFAULT })).unwrap()).collect();
+    let start = |p: LayoutParams| LayoutParams { item: ItemParams { position: Xy::new_symm(Pos::Start), anchor: Xy::new_symm(Anchor::Start), ..p.item }, ..p };
+    let bfixed = b.add_node(&broot, start(LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(50)), Size::Pixels(Lu::px(20))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT })).unwrap();
+    let bgrow = b.add_node(&broot, start(LayoutParams {
+        rules: BoxRules { size: Xy::new(Size::Fill, Size::Fill), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: Some(craft_layout::Lines::new(Lu::px(3))) }, ..LayoutParams::DEFAULT.layout },
+        item: ItemParams { fill_weight: Lu::px(2), ..LayoutParams::DEFAULT.item },
+        ..LayoutParams::DEFAULT
+    })).unwrap();
+    let bfree = b.add_node(&broot, LayoutParams {
+        rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(10)), Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules },
+        item: ItemParams { free_placement: true, position: Xy::new(Pos::PixelsFromEnd(Lu::px(5)), Pos::Start), anchor: Xy::new(Anchor::End, Anchor::Start), ..LayoutParams::DEFAULT.item },
+        ..LayoutParams::DEFAULT
+    }).unwrap();
+    let bgrid = b.add_node(&bgrow, start(LayoutParams {
+        rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Grid { columns: MainAxisCellSize::Count(3), spacing_x: Lu::px(2), spacing_y: Lu::px(2), main_axis: Axis::X, backfill: false, lanes: false }, ..LayoutParams::DEFAULT.layout },
+        ..LayoutParams::DEFAULT
+    })).unwrap();
+    let bcells: Vec<_> = (0..4).map(|i| b.add_node(&bgrid, start(LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules }, item: ItemParams { grid_span: Xy::new(if i == 1 { 2 } else { 1 }, 1), ..LayoutParams::DEFAULT.item }, ..LayoutParams::DEFAULT })).unwrap()).collect();
     b.solve_layout(WINDOW).unwrap();
 
     let ours: Vec<NodeId> = [root.id(), fixed.id(), grow.id(), free.id(), grid.id()].into_iter().cloned().chain(cells.iter().map(|c| c.id().clone())).collect();
@@ -104,7 +117,7 @@ fn a_part_edit_keeps_the_other_parts_and_relays_out() {
         let first = tree.add_child(&root, rules, measure, Overlay::default(), item).unwrap();
         let second = tree.add_child(&root, BoxRules::sized(Size::Fill, Size::Pixels(Lu::px(30))), Measure::NONE, Overlay::default(), SequenceItem::DEFAULT).unwrap();
         // What no part of the spec holds: its shape, set through its parameters.
-        let shaped = LayoutParams { outline: Outline::Capsule, ..*tree.params(first.id()).unwrap() };
+        let shaped = LayoutParams { node: NodeParams { outline: Outline::Capsule, ..(*tree.params(first.id()).unwrap()).node }, ..*tree.params(first.id()).unwrap() };
         tree.update_node_params(first.id(), shaped).unwrap();
         let ids = vec![root.id().clone(), first.id().clone(), second.id().clone()];
         (tree, ids)
@@ -125,14 +138,14 @@ fn a_part_edit_keeps_the_other_parts_and_relays_out() {
     let (mut fresh, fresh_ids) = build(wider, Sequence::ROW.gap(Lu::px(4)), item, Measure::NONE);
     fresh.solve_layout(WINDOW).unwrap();
     assert_eq!(rects(&tree, &ids), rects(&fresh, &fresh_ids), "rules");
-    assert_eq!(tree.params(&ids[1]).unwrap().outline, Outline::Capsule, "its shape stays");
+    assert_eq!(tree.params(&ids[1]).unwrap().node.outline, Outline::Capsule, "its shape stays");
     // Item.
     tree.set_item(&ids[1], Item::Sequence(moved)).unwrap();
     tree.solve_layout(WINDOW).unwrap();
     let (mut fresh, fresh_ids) = build(wider, Sequence::ROW.gap(Lu::px(4)), moved, Measure::NONE);
     fresh.solve_layout(WINDOW).unwrap();
     assert_eq!(rects(&tree, &ids), rects(&fresh, &fresh_ids), "item");
-    assert_eq!(tree.params(&ids[1]).unwrap().padding, wider.padding, "its rules stay");
+    assert_eq!(tree.params(&ids[1]).unwrap().rules.padding, wider.padding, "its rules stay");
     // Measure.
     tree.set_measure(&ids[1], image).unwrap();
     tree.solve_layout(WINDOW).unwrap();
@@ -146,7 +159,7 @@ fn a_part_edit_keeps_the_other_parts_and_relays_out() {
     fresh.solve_layout(WINDOW).unwrap();
     assert_eq!(rects(&tree, &ids), rects(&fresh, &fresh_ids), "layout");
     let params = *tree.params(&ids[1]).unwrap();
-    assert_eq!((params.outline, params.fill_weight, params.image), (Outline::Capsule, Lu::px(3), Some(Xy::new(Lu::px(12), Lu::px(34)))));
+    assert_eq!((params.node.outline, params.item.fill_weight, params.measure.image), (Outline::Capsule, Lu::px(3), Some(Xy::new(Lu::px(12), Lu::px(34)))));
     // The same part written again changes nothing.
     tree.set_rules(&ids[1], wider).unwrap();
     assert!(!tree.solve_layout(WINDOW).unwrap().rebuilt_graph);
@@ -160,14 +173,14 @@ fn a_part_edit_keeps_its_own_visibility() {
     let root = tree.set_root(BoxRules::FILL, Measure::NONE, Sequence::ROW).unwrap();
     let group = tree.add_child(&root, BoxRules::FIT, Measure::NONE, Sequence::ROW, SequenceItem::DEFAULT).unwrap();
     let leaf = tree.add_child(&group, BoxRules::sized(Size::Pixels(Lu::px(10)), Size::Pixels(Lu::px(10))), Measure::NONE, Overlay::default(), SequenceItem::DEFAULT).unwrap();
-    let hidden = LayoutParams { disabled: true, ..*tree.params(group.id()).unwrap() };
+    let hidden = LayoutParams { node: NodeParams { disabled: true, ..(*tree.params(group.id()).unwrap()).node }, ..*tree.params(group.id()).unwrap() };
     tree.update_node_params(group.id(), hidden).unwrap();
     tree.solve_layout(WINDOW).unwrap();
     // Edited while hidden by its parent.
     tree.set_rules(leaf.id(), BoxRules::sized(Size::Pixels(Lu::px(25)), Size::Pixels(Lu::px(10)))).unwrap();
-    let shown = LayoutParams { disabled: false, ..*tree.params(group.id()).unwrap() };
+    let shown = LayoutParams { node: NodeParams { disabled: false, ..(*tree.params(group.id()).unwrap()).node }, ..*tree.params(group.id()).unwrap() };
     tree.update_node_params(group.id(), shown).unwrap();
     tree.solve_layout(WINDOW).unwrap();
-    assert!(!tree.params(leaf.id()).unwrap().disabled, "shown again with its parent");
+    assert!(!tree.params(leaf.id()).unwrap().node.disabled, "shown again with its parent");
     assert_eq!(tree.layout(leaf.id()).unwrap().x, [Lu::ZERO, Lu::px(25)]);
 }

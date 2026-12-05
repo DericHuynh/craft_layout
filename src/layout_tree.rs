@@ -178,7 +178,7 @@ impl<T> LayoutTree<T> {
     fn from_arena(mut nodes: SlotMap<NodeKey, LayoutNode>) -> Self {
         let mut params_table = crate::params_table::ParamsTable::new();
         let root_params = params_table.intern(&LayoutParams::DEFAULT);
-        let root = nodes.insert_reserved(LayoutNode::initialized(root_params, LayoutParams::DEFAULT.disabled, ROOT_INCARNATION));
+        let root = nodes.insert_reserved(LayoutNode::initialized(root_params, LayoutParams::DEFAULT.node.disabled, ROOT_INCARNATION));
         LayoutTree {
             nodes, params_table, rects: Vec::new(), own_disabled: Vec::new(), any_turned: false, contexts: None, text_heights: text_measure_cache::Cache::new::<crate::vec_memory::RustVec>(),
             content_sizes: Column::default(),
@@ -306,7 +306,7 @@ impl<T> LayoutTree<T> {
             };
             let params = self.params_table.get(self.nodes.get(parent)?.params);
             (parent == destination_parent && self.batch.first()?.can_retain_reorder(parent, params))
-                .then_some((parent, self.previous_of(key), params.children_layout))
+                .then_some((parent, self.previous_of(key), params.layout.arrangement))
         })();
         let live = self.nodes.len();
         let result = links::relocate::move_handles(self, node, destination, live);
@@ -343,12 +343,12 @@ impl<T> LayoutTree<T> {
         // Its own visibility is the edit's only when the edit names it: a
         // part edit carries the stored flag, which its ancestors may have set.
         if among.has(crate::incremental::Parts::NODE) {
-            self.set_own_disabled(i, params.disabled);
+            self.set_own_disabled(i, params.node.disabled);
             if let Some(parent) = parent {
-                params.disabled |= self.nodes.get(parent).ok_or(TreeError::StaleNode)?.disabled();
+                params.node.disabled |= self.nodes.get(parent).ok_or(TreeError::StaleNode)?.disabled();
             }
         }
-        if params.reframed() || params.containment.avoids_corners() || params.contour_spacing {
+        if params.reframed() || params.layout.containment.avoids_corners() || params.layout.contour_spacing {
             self.any_turned = true;
         }
         // A contour-spaced parent's content size reads its children's
@@ -358,7 +358,7 @@ impl<T> LayoutTree<T> {
         let contour_parent = match parent {
             Some(parent) => self.nodes.get(parent).is_some_and(|p| {
                 let params = self.params_table.get(p.params);
-                params.contour_spacing || params.containment == crate::geometry::Containment::AvoidCornersPerItem
+                params.layout.contour_spacing || params.layout.containment == crate::geometry::Containment::AvoidCornersPerItem
             }),
             None => false,
         };
@@ -366,7 +366,7 @@ impl<T> LayoutTree<T> {
         let old = *self.params_table.get(node.params);
         // Its children's clearance is the tree's to keep (`refresh_clearances`).
         if !core::mem::take(&mut self.keeping_clearance) {
-            params.children_clearance = old.children_clearance;
+            params.layout.clearance = old.layout.clearance;
         }
         // The parts the edit changes: all of them compared here, or only
         // the ones a typed setter wrote.
@@ -377,12 +377,12 @@ impl<T> LayoutTree<T> {
         if let Some(batch) = self.batch.first_mut() {
             if contour_parent { batch.graph_changed(); } else { batch.parameters_changed(i, &old, &params, parts); }
         }
-        let disabled_changed = old.disabled != params.disabled;
+        let disabled_changed = old.node.disabled != params.node.disabled;
         node.params = self.params_table.replace(node.params, &params);
-        node.identity = structural_guard::with_disabled(node.identity, params.disabled);
+        node.identity = structural_guard::with_disabled(node.identity, params.node.disabled);
         if disabled_changed {
-            self.set_subtree_disabled(i, params.disabled);
-            if !params.disabled {
+            self.set_subtree_disabled(i, params.node.disabled);
+            if !params.node.disabled {
                 self.restore_own_disabled(i);
             }
         }
@@ -781,16 +781,16 @@ impl<T> LayoutTree<T> {
         let mut changed = Vec::new();
         for (key, node) in self.nodes.iter() {
             let params = self.params_table.get(node.params);
-            if !params.containment.avoids_corners() { continue; }
+            if !params.layout.containment.avoids_corners() { continue; }
             let clearance = self.clearance_of(key, params);
-            if !clearance.same_input(&params.children_clearance) {
+            if !clearance.same_input(&params.layout.clearance) {
                 changed.push((key, clearance));
             }
         }
         for (key, clearance) in changed {
             let Some(node) = self.nodes.get(key) else { continue };
             let mut params = *self.params_table.get(node.params);
-            params.children_clearance = clearance;
+            params.layout.clearance = clearance;
             let id = self.node_id(key);
             self.keeping_clearance = true;
             let _ = self.update_parts(&id, params, crate::incremental::Parts::LAYOUT);
@@ -803,13 +803,13 @@ impl<T> LayoutTree<T> {
     /// to the edges like a picture.
     fn band(p: &LayoutParams) -> bool {
         let spans = |size: crate::Size| matches!(size, crate::Size::Fill | crate::Size::Frac(_));
-        matches!(p.text, crate::TextContent::None) && matches!(p.content_measure, crate::ContentMeasure::None)
-            && (spans(p.size.x) || spans(p.size.y))
+        matches!(p.measure.text, crate::TextContent::None) && matches!(p.measure.custom, crate::ContentMeasure::None)
+            && (spans(p.rules.size.x) || spans(p.rules.size.y))
     }
 
     fn clearance_of(&self, key: NodeKey, params: &LayoutParams) -> Xy<[Lu; 2]> {
         let none = Xy { x: [Lu::ZERO; 2], y: [Lu::ZERO; 2] };
-        if !matches!(params.text, crate::TextContent::None) || !matches!(params.content_measure, crate::ContentMeasure::None) || params.image.is_some() {
+        if !matches!(params.measure.text, crate::TextContent::None) || !matches!(params.measure.custom, crate::ContentMeasure::None) || params.measure.image.is_some() {
             return none;
         }
         let mut least = Xy { x: [Lu::INFINITY; 2], y: [Lu::INFINITY; 2] };
@@ -818,15 +818,15 @@ impl<T> LayoutTree<T> {
         while let Some(c) = child {
             let Some(record) = self.nodes.get(c) else { break };
             let p = self.params_table.get(record.params);
-            if !p.disabled && !p.free_placement {
+            if !p.node.disabled && !p.item.free_placement {
                 any = true;
                 let own = if p.reframed() {
                     none
-                } else if record.first_child.is_none() && (p.image.is_some() || Self::band(p)) {
+                } else if record.first_child.is_none() && (p.measure.image.is_some() || Self::band(p)) {
                     Xy { x: [Lu::INFINITY; 2], y: [Lu::INFINITY; 2] }
                 } else {
                     let pad = |v: Lu| if v > Lu::ZERO { v } else { Lu::ZERO };
-                    Xy { x: p.padding.x.map(pad), y: p.padding.y.map(pad) }
+                    Xy { x: p.rules.padding.x.map(pad), y: p.rules.padding.y.map(pad) }
                 };
                 for s in 0..2 {
                     least.x[s] = least.x[s].min(own.x[s]);
@@ -849,7 +849,7 @@ impl<T> LayoutTree<T> {
         let id = self.next_incarnation;
         let next = next_incarnation(self.nodes.len(), id).ok_or(TreeError::Capacity)?;
         let interned = self.params_table.intern(&params);
-        let record = LayoutNode::initialized(interned, params.disabled, id);
+        let record = LayoutNode::initialized(interned, params.node.disabled, id);
         let (i, _) = match insert_record(&mut self.nodes, &mut self.contexts, record, context) {
             Ok(inserted) => inserted,
             Err(error) => {
@@ -857,10 +857,10 @@ impl<T> LayoutTree<T> {
                 return Err(error);
             }
         };
-        self.set_own_disabled(i, params.disabled);
+        self.set_own_disabled(i, params.node.disabled);
         self.next_incarnation = next;
         // A turned node turns off fast paths: it is read on its other axis.
-        if params.reframed() || params.containment.avoids_corners() || params.contour_spacing {
+        if params.reframed() || params.layout.containment.avoids_corners() || params.layout.contour_spacing {
             self.any_turned = true;
             if let Some(batch) = self.batch.first_mut() {
                 batch.graph_changed();
@@ -942,8 +942,8 @@ impl<T> links::VisibilityWalk for LayoutTree<T> {
         let node = self.nodes.get_mut(id)?;
         links::apply_visibility(&mut node.identity, disabled);
         let mut params = *self.params_table.get(node.params);
-        if params.disabled != node.disabled() {
-            params.disabled = node.disabled();
+        if params.node.disabled != node.disabled() {
+            params.node.disabled = node.disabled();
             node.params = self.params_table.replace(node.params, &params);
         }
         self.next_in_subtree(root, id, true)
@@ -1203,7 +1203,7 @@ impl<'a, T, M, C> Adapter<'a, T, M, C> {
     }
 }
 
-const MISSING_NODE_PARAMS: LayoutParams = LayoutParams { disabled: true, ..LayoutParams::DEFAULT };
+const MISSING_NODE_PARAMS: LayoutParams = LayoutParams { node: NodeParams { disabled: true, ..LayoutParams::DEFAULT.node }, ..LayoutParams::DEFAULT };
 
 impl<T, M, C> Kernel for Adapter<'_, T, M, C>
 where
@@ -1484,7 +1484,7 @@ mod tests {
             let mut tree = LayoutTree::<()>::new();
             let root = tree.root();
             let mut style = LayoutParams {
-                size: Xy::new_symm(Size::Pixels(Lu::from_px(10.375))),
+                rules: BoxRules { size: Xy::new_symm(Size::Pixels(Lu::from_px(10.375))), ..LayoutParams::DEFAULT.rules },
                 ..LayoutParams::DEFAULT
             };
             let child = tree.add_node(&root, style).unwrap();
@@ -1509,7 +1509,7 @@ mod tests {
                 window
             };
             // A placement edit keeps the graph too.
-            style.position.x = Pos::End;
+            style.item.position.x = Pos::End;
             tree.update_node_params(&child, style).unwrap();
             assert!(!tree.solve_layout(changed_window).unwrap().rebuilt_graph);
             assert_ne!(words(tree.layout(&child).unwrap()), initial);
@@ -1537,7 +1537,7 @@ mod tests {
         assert_eq!(adapter.parent(key), None);
         assert_eq!(adapter.first_child(key), None);
         assert_eq!(adapter.next_sibling(key), None);
-        assert!(adapter.node_layout_params(key).disabled);
+        assert!(adapter.node_layout_params(key).node.disabled);
         let root_layout = adapter.node_layout_data(root.key()).size();
         adapter.node_layout_data_mut(key).values[slot_index(Axis::X, Kind::Final)] = crate::units::Lu::px(10);
         assert_eq!(adapter.node_layout_data(root.key()).size(), root_layout);
@@ -1564,7 +1564,7 @@ mod tests {
 
         tree.solve_layout(Xy::new_symm(Lu::px(40))).unwrap();
         assert_eq!(tree.layout(&child), Ok(Xy::new_symm([Lu::ZERO, Lu::px(40)])));
-        tree.update_node_params(&child, LayoutParams { disabled: true, ..LayoutParams::DEFAULT }).unwrap();
+        tree.update_node_params(&child, LayoutParams { node: NodeParams { disabled: true, ..LayoutParams::DEFAULT.node }, ..LayoutParams::DEFAULT }).unwrap();
         assert_eq!(tree.layout(&child), Err(TreeError::LayoutUnavailable));
         assert!(tree.children(&root).unwrap().eq([child.clone()]));
         tree.remove(&child).unwrap();
@@ -1576,7 +1576,7 @@ mod tests {
         let mut tree = LayoutTree::<()>::new();
         let root = tree.root();
         let mut frame = *tree.params(&root).unwrap();
-        frame.children_layout = ChildrenLayout::Sequence {
+        frame.layout.arrangement = ChildrenLayout::Sequence {
             axis: Axis::X,
             arrange: Arrange::Start,
             spacing: Lu::ONE,
@@ -1584,8 +1584,8 @@ mod tests {
         };
         tree.update_node_params(&root, frame).unwrap();
         let mut params = LayoutParams {
-            size: Xy::new_symm(Size::Pixels(Lu::px(10))),
-            position: Xy::new_symm(Pos::Start),
+            rules: BoxRules { size: Xy::new_symm(Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules },
+            item: ItemParams { position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item },
             ..LayoutParams::DEFAULT
         };
         let first = tree.add_node(&root, params).unwrap();
@@ -1596,17 +1596,17 @@ mod tests {
         tree.solve_layout(window).unwrap();
         assert_eq!(tree.layout(&second).unwrap().x, [Lu::px(11), Lu::px(21)]);
 
-        params.position.y = Pos::End;
+        params.item.position.y = Pos::End;
         tree.update_node_params(&first, params).unwrap();
         tree.invalidate();
         tree.solve_layout(window).unwrap();
         assert_eq!(tree.layout(&first).unwrap().y, [Lu::px(90), Lu::px(100)]);
 
-        params.free_placement = true;
+        params.item.free_placement = true;
         tree.update_node_params(&first, params).unwrap();
-        frame.disabled = true;
+        frame.node.disabled = true;
         tree.update_node_params(&root, frame).unwrap();
-        frame.disabled = false;
+        frame.node.disabled = false;
         tree.update_node_params(&root, frame).unwrap();
         for _ in 0..2 {
             tree.invalidate();
@@ -1622,17 +1622,16 @@ mod tests {
         let root = tree.root();
         tree.set_pixel_scale(Some(PixelScale::new(Lu::from_px(1.25)).unwrap()));
         let mut group_style = LayoutParams {
-            size: Xy::new(Size::Pixels(Lu::px(125)), Size::Pixels(Lu::from_px(34.5))),
-            max_size: Xy::new(Some(Size::Pixels(Lu::from_px(101.25))), None),
-            children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::from_px(2.25), lines: None },
-            position: Xy::new_symm(Pos::Start),
+            rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(125)), Size::Pixels(Lu::from_px(34.5))), max: Xy::new(Some(Size::Pixels(Lu::from_px(101.25))), None), ..LayoutParams::DEFAULT.rules },
+            layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::from_px(2.25), lines: None }, ..LayoutParams::DEFAULT.layout },
+            item: ItemParams { position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item },
             ..LayoutParams::DEFAULT
         };
         let group = tree.add_node(&root, group_style).unwrap();
         let left = tree.add_node(&group, LayoutParams::DEFAULT).unwrap();
         let right = tree.add_node(&group, LayoutParams::DEFAULT).unwrap();
         let peer = tree.add_node(&root, LayoutParams {
-            size: Xy::new_symm(Size::Pixels(Lu::px(9))),
+            rules: BoxRules { size: Xy::new_symm(Size::Pixels(Lu::px(9))), ..LayoutParams::DEFAULT.rules },
             ..LayoutParams::DEFAULT
         }).unwrap();
         for _ in 0..6 {
@@ -1644,10 +1643,10 @@ mod tests {
         let words = |r: XyRect| [r.x, r.y].map(|edges| edges.map(Lu::to_bits));
         for weight in [Lu::from_px(2.5), Lu::ONE, Lu::px(3)] {
             let previous_right = tree.layout(&right).unwrap();
-            left_style.fill_weight = weight;
+            left_style.item.fill_weight = weight;
             tree.update_node_params(&left, left_style).unwrap();
-            group_style.position.x = Pos::Pixels(weight * Lu::from_px(8.25));
-            group_style.size.x = Size::Pixels(Lu::px(135) + weight);
+            group_style.item.position.x = Pos::Pixels(weight * Lu::from_px(8.25));
+            group_style.rules.size.x = Size::Pixels(Lu::px(135) + weight);
             tree.update_node_params(&group, group_style).unwrap();
             let mut full = tree.clone();
             full.solve_layout(window).unwrap();
@@ -1675,35 +1674,39 @@ mod tests {
             tree.set_pixel_scale(Some(PixelScale::try_from(Lu::from_px(1.25)).unwrap()));
             let root = tree.root();
             tree.update_node_params(&root, LayoutParams {
-                children_layout: mode, padding: Xy::new_symm([Lu::from_px(1.375), Lu::from_px(2.625)]), ..LayoutParams::DEFAULT
+                rules: BoxRules { padding: Xy::new_symm([Lu::from_px(1.375), Lu::from_px(2.625)]), ..LayoutParams::DEFAULT.rules },
+                layout: ChildrenParams { arrangement: mode, ..LayoutParams::DEFAULT.layout },
+                ..LayoutParams::DEFAULT
             }).unwrap();
             let leaf = LayoutParams {
-                size: Xy::new(Size::Pixels(Lu::from_px(26.375)), Size::Pixels(Lu::from_px(17.125))),
-                position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT
+                rules: BoxRules { size: Xy::new(Size::Pixels(Lu::from_px(26.375)), Size::Pixels(Lu::from_px(17.125))), ..LayoutParams::DEFAULT.rules },
+                item: ItemParams { position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item },
+                ..LayoutParams::DEFAULT
             };
             let clean = tree.add_node(&root, leaf).unwrap();
             let branch = tree.add_node(&root, LayoutParams {
-                children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::from_px(1.75), lines: None },
+                layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::from_px(1.75), lines: None }, ..leaf.layout },
                 ..leaf
             }).unwrap();
             let nested = tree.add_node(&branch, LayoutParams {
-                size: Xy::new_symm(Size::Pixels(Lu::from_px(6.125))), ..leaf
+                rules: BoxRules { size: Xy::new_symm(Size::Pixels(Lu::from_px(6.125))), ..leaf.rules },
+                ..leaf
             }).unwrap();
-            tree.add_node(&branch, LayoutParams { size: Xy::new_symm(Size::Pixels(Lu::from_px(4.375))), ..leaf }).unwrap();
-            let free = tree.add_node(&root, LayoutParams { free_placement: true, ..leaf }).unwrap();
+            tree.add_node(&branch, LayoutParams { rules: BoxRules { size: Xy::new_symm(Size::Pixels(Lu::from_px(4.375))), ..leaf.rules }, ..leaf }).unwrap();
+            let free = tree.add_node(&root, LayoutParams { item: ItemParams { free_placement: true, ..leaf.item }, ..leaf }).unwrap();
             let viewport = Xy::new(Lu::from_px(74.25), Lu::from_px(83.75));
             tree.solve_layout(viewport).unwrap();
             let clean_rect = tree.layout(&clean).unwrap();
             let nested_rect = tree.layout(&nested).unwrap();
 
             let mut branch_params = *tree.params(&branch).unwrap();
-            branch_params.position.x = Pos::End;
-            branch_params.children_origin_flipped.x = true;
+            branch_params.item.position.x = Pos::End;
+            branch_params.layout.origin_flipped.x = true;
             tree.update_node_params(&branch, branch_params).unwrap();
             let mut free_params = *tree.params(&free).unwrap();
-            free_params.position = Xy::new(Pos::Pixels(Lu::from_px(99.25)), Pos::Pixels(Lu::from_px(19.125)));
-            free_params.anchor = Xy::new_symm(Anchor::Center);
-            free_params.window_overflow.x = WindowOverflow::Clamp;
+            free_params.item.position = Xy::new(Pos::Pixels(Lu::from_px(99.25)), Pos::Pixels(Lu::from_px(19.125)));
+            free_params.item.anchor = Xy::new_symm(Anchor::Center);
+            free_params.item.window_overflow.x = WindowOverflow::Clamp;
             tree.update_node_params(&free, free_params).unwrap();
 
             let mut full = tree.clone();
@@ -1728,8 +1731,8 @@ mod tests {
         let root = tree.root();
         let parent = tree.add_node(&root, LayoutParams::DEFAULT).unwrap();
         let params = LayoutParams {
-            size: Xy::new_symm(Size::FitContent),
-            text: TextContent::Fixed,
+            rules: BoxRules { size: Xy::new_symm(Size::FitContent), ..LayoutParams::DEFAULT.rules },
+            measure: Measure { text: TextContent::Fixed, ..LayoutParams::DEFAULT.measure },
             ..LayoutParams::DEFAULT
         };
         let node = tree.add_node(&root, params).unwrap();
@@ -1845,9 +1848,9 @@ mod tests {
         let first = add(&subtree, 3);
         let last = add(&subtree, 4);
         let nested = add(&last, 5);
-        tree.update_node_params(&subtree, LayoutParams { disabled: true, ..LayoutParams::DEFAULT }).unwrap();
-        assert!([&subtree, &first, &last, &nested].into_iter().all(|id| tree.params(id).unwrap().disabled));
-        assert!([&root, &left, &right].into_iter().all(|id| !tree.params(id).unwrap().disabled));
+        tree.update_node_params(&subtree, LayoutParams { node: NodeParams { disabled: true, ..LayoutParams::DEFAULT.node }, ..LayoutParams::DEFAULT }).unwrap();
+        assert!([&subtree, &first, &last, &nested].into_iter().all(|id| tree.params(id).unwrap().node.disabled));
+        assert!([&root, &left, &right].into_iter().all(|id| !tree.params(id).unwrap().node.disabled));
         tree.remove(&subtree).unwrap();
         assert_eq!(dropped.borrow().as_slice(), &[1, 4, 5, 3]);
         assert!(tree.children(&root).unwrap().eq([left, right]));

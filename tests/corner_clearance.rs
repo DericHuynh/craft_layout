@@ -10,15 +10,14 @@ use craft_layout::*;
 const WINDOW: Xy<Lu> = Xy::new(Lu::px(640), Lu::px(480));
 
 fn fixed(w: Lu, h: Lu) -> LayoutParams {
-    LayoutParams { size: Xy::new(Size::Pixels(w), Size::Pixels(h)), position: Xy::new_symm(Pos::Start), anchor: Xy::new(Anchor::Start, Anchor::Start), ..LayoutParams::DEFAULT }
+    LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(w), Size::Pixels(h)), ..LayoutParams::DEFAULT.rules }, item: ItemParams { position: Xy::new_symm(Pos::Start), anchor: Xy::new(Anchor::Start, Anchor::Start), ..LayoutParams::DEFAULT.item }, ..LayoutParams::DEFAULT }
 }
 
 fn card(containment: Containment, radius: Lu, width: Lu, height: Size) -> LayoutParams {
     LayoutParams {
-        size: Xy::new(Size::Pixels(width), height),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
-        containment,
-        outline: Outline::Rounded([radius; 4]),
+        rules: BoxRules { size: Xy::new(Size::Pixels(width), height), ..(fixed(Lu::ZERO, Lu::ZERO)).rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, containment, ..(fixed(Lu::ZERO, Lu::ZERO)).layout },
+        node: NodeParams { outline: Outline::Rounded([radius; 4]), ..(fixed(Lu::ZERO, Lu::ZERO)).node },
         ..fixed(Lu::ZERO, Lu::ZERO)
     }
 }
@@ -27,14 +26,13 @@ fn card(containment: Containment, radius: Lu, width: Lu, height: Size) -> Layout
 /// `vertical` above and below.
 fn row(height: Lu, padding: Lu, vertical: Lu) -> LayoutParams {
     LayoutParams {
-        size: Xy::new(Size::Fill, Size::Pixels(height)),
-        padding: Xy::new([padding, padding], [vertical, vertical]),
+        rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(height)), padding: Xy::new([padding, padding], [vertical, vertical]), ..(fixed(Lu::ZERO, Lu::ZERO)).rules },
         ..fixed(Lu::ZERO, Lu::ZERO)
     }
 }
 
 fn photo(height: Lu) -> LayoutParams {
-    LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(height)), image: Some(Xy::new(Lu::px(400), Lu::px(300))), ..fixed(Lu::ZERO, Lu::ZERO) }
+    LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(height)), ..(fixed(Lu::ZERO, Lu::ZERO)).rules }, measure: Measure { image: Some(Xy::new(Lu::px(400), Lu::px(300))), ..(fixed(Lu::ZERO, Lu::ZERO)).measure }, ..fixed(Lu::ZERO, Lu::ZERO) }
 }
 
 fn rect(tree: &LayoutTree<()>, node: &NodeId) -> [Lu; 4] {
@@ -52,12 +50,12 @@ fn inside(x: Lu, y: Lu, w: Lu, h: Lu, r: Lu) -> bool {
 fn build(card_params: LayoutParams, children: &[LayoutParams]) -> (LayoutTree<()>, NodeId, Vec<NodeId>) {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
-    tree.update_node_params(&root, LayoutParams { children_layout: ChildrenLayout::Free, ..fixed(Lu::px(640), Lu::px(480)) }).unwrap();
+    tree.update_node_params(&root, LayoutParams { layout: ChildrenParams { arrangement: ChildrenLayout::Free, ..(fixed(Lu::px(640), Lu::px(480))).layout }, ..fixed(Lu::px(640), Lu::px(480)) }).unwrap();
     let card: NodeId = tree.add_node(&root, card_params).unwrap().into();
     let items = children.iter().map(|c| {
         let item: NodeId = tree.add_node(&card, *c).unwrap().into();
         // A row holds a label; a photo holds nothing.
-        if c.image.is_none() { tree.add_node(&item, fixed(Lu::px(60), Lu::px(16))).unwrap(); }
+        if c.measure.image.is_none() { tree.add_node(&item, fixed(Lu::px(60), Lu::px(16))).unwrap(); }
         item
     }).collect();
     tree.solve_layout(WINDOW).unwrap();
@@ -76,7 +74,7 @@ fn padded_rows_sit_flush_in_a_rounded_card() {
             assert_eq!(rect(&tree, r), [Lu::ZERO, Lu::px(300), Lu::px(44) * Lu::px(i as i32), Lu::px(44) * Lu::px((i + 1) as i32)], "{containment:?}, row {i}");
         }
         assert_eq!(rect(&tree, &card)[2..], [Lu::ZERO, Lu::px(176)], "{containment:?}: the card hugs its rows");
-        assert_eq!(tree.params(&card).unwrap().children_clearance, Xy::new([Lu::px(16), Lu::px(16)], [Lu::ZERO, Lu::ZERO]));
+        assert_eq!(tree.params(&card).unwrap().layout.clearance, Xy::new([Lu::px(16), Lu::px(16)], [Lu::ZERO, Lu::ZERO]));
     }
 }
 
@@ -121,7 +119,7 @@ fn thin_padding_keeps_the_content_inside_the_curve() {
 fn a_bare_child_keeps_every_box_off_the_curve() {
     let (tree, card, items) = build(card(Containment::AvoidCorners, Lu::px(20), Lu::px(200), Size::Pixels(Lu::px(120))), &[row(Lu::px(30), Lu::px(16), Lu::ZERO), row(Lu::px(30), Lu::ZERO, Lu::ZERO)]);
     let full = insets(Outline::Rounded([Lu::px(20); 4]), [[Lu::ZERO; 2]; 2], Lu::px(200), Lu::px(120), false);
-    assert_eq!(tree.params(&card).unwrap().children_clearance, Xy::new([Lu::ZERO; 2], [Lu::ZERO; 2]));
+    assert_eq!(tree.params(&card).unwrap().layout.clearance, Xy::new([Lu::ZERO; 2], [Lu::ZERO; 2]));
     for item in &items {
         assert_eq!(rect(&tree, item)[0], full[0]);
     }
@@ -165,9 +163,9 @@ fn warm_edits_lay_out_as_fresh() {
 fn empty_bands_bleed_and_dots_stay_clear() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
-    tree.update_node_params(&root, LayoutParams { children_layout: ChildrenLayout::Free, ..fixed(Lu::px(640), Lu::px(480)) }).unwrap();
+    tree.update_node_params(&root, LayoutParams { layout: ChildrenParams { arrangement: ChildrenLayout::Free, ..(fixed(Lu::px(640), Lu::px(480))).layout }, ..fixed(Lu::px(640), Lu::px(480)) }).unwrap();
     let card_id = tree.add_node(&root, card(Containment::AvoidCorners, Lu::px(24), Lu::px(120), Size::FitContent)).unwrap();
-    let bands: Vec<NodeId> = (0..3).map(|_| tree.add_node(&card_id, LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(60))), ..fixed(Lu::ZERO, Lu::ZERO) }).unwrap().into()).collect();
+    let bands: Vec<NodeId> = (0..3).map(|_| tree.add_node(&card_id, LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(60))), ..(fixed(Lu::ZERO, Lu::ZERO)).rules }, ..fixed(Lu::ZERO, Lu::ZERO) }).unwrap().into()).collect();
     tree.solve_layout(WINDOW).unwrap();
     for (i, b) in bands.iter().enumerate() {
         assert_eq!(rect(&tree, b), [Lu::ZERO, Lu::px(120), Lu::px(60) * Lu::px(i as i32), Lu::px(60) * Lu::px((i + 1) as i32)], "band {i}");

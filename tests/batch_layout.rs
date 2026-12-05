@@ -1,3 +1,4 @@
+use craft_layout::{BoxRules, ChildrenParams, ItemParams, Measure, NodeParams};
 use craft_layout::Lu;
 use craft_layout::{
     Arrange, Axis, BatchLayoutError, BatchLayoutStats, ChildrenLayout, ContentMeasure,
@@ -12,7 +13,7 @@ fn ceil_div(total: Lu, per: Lu) -> Lu {
 
 fn pixels(width: Lu, height: Lu) -> LayoutParams {
     LayoutParams {
-        size: Xy::new(Size::Pixels(width), Size::Pixels(height)),
+        rules: BoxRules { size: Xy::new(Size::Pixels(width), Size::Pixels(height)), ..LayoutParams::DEFAULT.rules },
         ..LayoutParams::DEFAULT
     }
 }
@@ -94,11 +95,14 @@ fn first_stack_solve_checks_an_inexact_allocation_range() {
             .add_node(
                 &root,
                 LayoutParams {
-                    children_layout: ChildrenLayout::Sequence {
-                        axis: Axis::X,
-                        arrange: Arrange::Start,
-                        spacing: Lu::ZERO,
-                        lines: None,
+                    layout: ChildrenParams {
+                        arrangement: ChildrenLayout::Sequence {
+                            axis: Axis::X,
+                            arrange: Arrange::Start,
+                            spacing: Lu::ZERO,
+                            lines: None,
+                        },
+                        ..(pixels(Lu::px(1600), Lu::px(40))).layout
                     },
                     ..pixels(Lu::px(1600), Lu::px(40))
                 },
@@ -130,18 +134,21 @@ fn forced_stack_recompute_uses_the_new_sibling_weight_order() {
     tree.update_node_params(
         &root,
         LayoutParams {
-            children_layout: ChildrenLayout::Sequence {
-                axis: Axis::X,
-                arrange: Arrange::Start,
-                spacing: Lu::ZERO,
-                lines: None,
+            layout: ChildrenParams {
+                arrangement: ChildrenLayout::Sequence {
+                    axis: Axis::X,
+                    arrange: Arrange::Start,
+                    spacing: Lu::ZERO,
+                    lines: None,
+                },
+                ..LayoutParams::DEFAULT.layout
             },
             ..LayoutParams::DEFAULT
         },
     )
     .unwrap();
     let fill = LayoutParams {
-        size: Xy::new(Size::Fill, Size::Pixels(Lu::px(8))),
+        rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(8))), ..LayoutParams::DEFAULT.rules },
         ..LayoutParams::DEFAULT
     };
     let first = tree.add_node(&root, fill).unwrap();
@@ -149,7 +156,7 @@ fn forced_stack_recompute_uses_the_new_sibling_weight_order() {
     tree.add_node(
         &root,
         LayoutParams {
-            fill_weight: Lu::px(16777216),
+            item: ItemParams { fill_weight: Lu::px(16777216), ..fill.item },
             ..fill
         },
     )
@@ -177,19 +184,22 @@ fn warm_stack_runs_rebind_prepared_sizes_and_margins() {
     tree.update_node_params(
         &root,
         LayoutParams {
-            children_layout: ChildrenLayout::Sequence {
-                axis: Axis::Y,
-                arrange: Arrange::Start,
-                spacing: Lu::HALF,
-                lines: None,
+            rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+            layout: ChildrenParams {
+                arrangement: ChildrenLayout::Sequence {
+                    axis: Axis::Y,
+                    arrange: Arrange::Start,
+                    spacing: Lu::HALF,
+                    lines: None,
+                },
+                ..LayoutParams::DEFAULT.layout
             },
-            size: Xy::new(Size::Fill, Size::FitContent),
             ..LayoutParams::DEFAULT
         },
     )
     .unwrap();
     let child = LayoutParams {
-        size: Xy::new(Size::Fill, Size::Pixels(Lu::px(8))),
+        rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(8))), ..LayoutParams::DEFAULT.rules },
         ..LayoutParams::DEFAULT
     };
     let first = tree.add_node(&root, child).unwrap();
@@ -202,8 +212,8 @@ fn warm_stack_runs_rebind_prepared_sizes_and_margins() {
     assert!(!tree.solve_layout(viewport).unwrap().rebuilt_graph);
 
     let edited = LayoutParams {
-        size: Xy::new(Size::Fill, Size::Pixels(Lu::px(14))),
-        margin: Xy::new([Margin::px(Lu::from_px(3.25)).unwrap(); 2], child.margin.y),
+        rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(14))), ..child.rules },
+        item: ItemParams { margin: Xy::new([Margin::px(Lu::from_px(3.25)).unwrap(); 2], child.item.margin.y), ..child.item },
         ..child
     };
     for style in [edited, child] {
@@ -225,12 +235,15 @@ fn a_new_structural_dependency_repairs_the_retained_order() {
     let window = Xy::new(Lu::px(200), Lu::px(100));
     capture_batch(&mut tree, window);
     let fit = LayoutParams {
-        size: Xy::new(Size::FitContent, Size::Fill),
-        children_layout: ChildrenLayout::Sequence {
-            axis: Axis::X,
-            arrange: Arrange::Start,
-            spacing: Lu::px(2),
-            lines: None,
+        rules: BoxRules { size: Xy::new(Size::FitContent, Size::Fill), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams {
+            arrangement: ChildrenLayout::Sequence {
+                axis: Axis::X,
+                arrange: Arrange::Start,
+                spacing: Lu::px(2),
+                lines: None,
+            },
+            ..LayoutParams::DEFAULT.layout
         },
         ..LayoutParams::DEFAULT
     };
@@ -259,7 +272,7 @@ fn the_cold_frame_captures_an_order_that_later_edits_can_repair() {
     tree.update_node_params(
         &root,
         LayoutParams {
-            size: Xy::new(Size::AspectRatio(Lu::from_px(1.25)), Size::Fill),
+            rules: BoxRules { size: Xy::new(Size::AspectRatio(Lu::from_px(1.25)), Size::Fill), ..LayoutParams::DEFAULT.rules },
             ..LayoutParams::DEFAULT
         },
     )
@@ -281,12 +294,15 @@ fn the_cold_frame_captures_an_order_that_later_edits_can_repair() {
     // The child's Regular width was dormant on the first solve. The new
     // intrinsic root needs it before the root's existing width producers.
     let fit = LayoutParams {
-        size: Xy::new(Size::FitContent, Size::Fill),
-        children_layout: ChildrenLayout::Sequence {
-            axis: Axis::X,
-            arrange: Arrange::Start,
-            spacing: Lu::ZERO,
-            lines: None,
+        rules: BoxRules { size: Xy::new(Size::FitContent, Size::Fill), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams {
+            arrangement: ChildrenLayout::Sequence {
+                axis: Axis::X,
+                arrange: Arrange::Start,
+                spacing: Lu::ZERO,
+                lines: None,
+            },
+            ..LayoutParams::DEFAULT.layout
         },
         ..LayoutParams::DEFAULT
     };
@@ -303,7 +319,7 @@ fn the_cold_frame_captures_an_order_that_later_edits_can_repair() {
     tree.update_node_params(
         &child,
         LayoutParams {
-            size: Xy::new_symm(Size::AspectRatio(Lu::ONE)),
+            rules: BoxRules { size: Xy::new_symm(Size::AspectRatio(Lu::ONE)), ..fixed.rules },
             ..fixed
         },
     )
@@ -327,8 +343,8 @@ fn a_content_edit_uses_the_retained_order_and_leaves_unrelated_text_cached() {
     let mut tree = LayoutTree::<usize>::new();
     let root = tree.root();
     let style = LayoutParams {
-        size: Xy::new(Size::FitContent, Size::Pixels(Lu::px(4))),
-        text: TextContent::Fixed,
+        rules: BoxRules { size: Xy::new(Size::FitContent, Size::Pixels(Lu::px(4))), ..LayoutParams::DEFAULT.rules },
+        measure: Measure { text: TextContent::Fixed, ..LayoutParams::DEFAULT.measure },
         ..LayoutParams::DEFAULT
     };
     let edited = tree.add_node_with_context(&root, style, 8).unwrap();
@@ -370,8 +386,8 @@ fn a_returning_wrap_width_reuses_height_until_the_content_changes() {
         .add_node_with_context(
             &root,
             LayoutParams {
-                size: Xy::new(Size::Fill, Size::FitContent),
-                text: TextContent::Wrapping,
+                rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+                measure: Measure { text: TextContent::Wrapping, ..LayoutParams::DEFAULT.measure },
                 ..LayoutParams::DEFAULT
             },
             70,
@@ -414,7 +430,7 @@ fn a_pixel_value_edit_reseeds_the_prepared_producer_without_rebuilding() {
         .add_node(
             &parent,
             LayoutParams {
-                size: Xy::new(Size::Frac(Lu::HALF), Size::Pixels(Lu::px(10))),
+                rules: BoxRules { size: Xy::new(Size::Frac(Lu::HALF), Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules },
                 ..LayoutParams::DEFAULT
             },
         )
@@ -440,7 +456,7 @@ fn visibility_reuses_a_complete_schedule_and_reseeds_a_reopened_subtree() {
         .add_node(
             &child,
             LayoutParams {
-                size: Xy::new(Size::Frac(Lu::HALF), Size::Pixels(Lu::px(10))),
+                rules: BoxRules { size: Xy::new(Size::Frac(Lu::HALF), Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules },
                 ..LayoutParams::DEFAULT
             },
         )
@@ -450,7 +466,7 @@ fn visibility_reuses_a_complete_schedule_and_reseeds_a_reopened_subtree() {
     tree.update_node_params(
         &parent,
         LayoutParams {
-            disabled: true,
+            node: NodeParams { disabled: true, ..(pixels(Lu::px(100), Lu::px(35))).node },
             ..pixels(Lu::px(100), Lu::px(35))
         },
     )
@@ -472,8 +488,8 @@ fn visibility_reuses_a_complete_schedule_and_reseeds_a_reopened_subtree() {
 fn reenabled_text_reuses_unwrapped_width_until_its_context_changes() {
     let mut tree = LayoutTree::<usize>::new();
     let style = LayoutParams {
-        size: Xy::new(Size::FitContent, Size::Pixels(Lu::px(4))),
-        text: TextContent::Fixed,
+        rules: BoxRules { size: Xy::new(Size::FitContent, Size::Pixels(Lu::px(4))), ..LayoutParams::DEFAULT.rules },
+        measure: Measure { text: TextContent::Fixed, ..LayoutParams::DEFAULT.measure },
         ..LayoutParams::DEFAULT
     };
     let node = tree.add_node_with_context(&tree.root(), style, 12).unwrap();
@@ -482,7 +498,7 @@ fn reenabled_text_reuses_unwrapped_width_until_its_context_changes() {
         tree.solve_layout_with_measure(window, text)
     });
     let hidden = LayoutParams {
-        disabled: true,
+        node: NodeParams { disabled: true, ..style.node },
         ..style
     };
     tree.update_node_params(&node, hidden).unwrap();
@@ -513,11 +529,14 @@ fn visibility_recomputes_a_stack_fraction_when_its_parent_keeps_the_same_size() 
     tree.update_node_params(
         &root,
         LayoutParams {
-            children_layout: ChildrenLayout::Sequence {
-                axis: Axis::X,
-                arrange: Arrange::Start,
-                spacing: Lu::px(10),
-                lines: None,
+            layout: ChildrenParams {
+                arrangement: ChildrenLayout::Sequence {
+                    axis: Axis::X,
+                    arrange: Arrange::Start,
+                    spacing: Lu::px(10),
+                    lines: None,
+                },
+                ..LayoutParams::DEFAULT.layout
             },
             ..LayoutParams::DEFAULT
         },
@@ -527,7 +546,7 @@ fn visibility_recomputes_a_stack_fraction_when_its_parent_keeps_the_same_size() 
         .add_node(
             &root,
             LayoutParams {
-                size: Xy::new(Size::Frac(Lu::HALF), Size::Pixels(Lu::px(10))),
+                rules: BoxRules { size: Xy::new(Size::Frac(Lu::HALF), Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules },
                 ..LayoutParams::DEFAULT
             },
         )
@@ -541,7 +560,7 @@ fn visibility_recomputes_a_stack_fraction_when_its_parent_keeps_the_same_size() 
     tree.update_node_params(
         &sibling,
         LayoutParams {
-            disabled: true,
+            node: NodeParams { disabled: true, ..(pixels(Lu::px(40), Lu::px(10))).node },
             ..pixels(Lu::px(40), Lu::px(10))
         },
     )
@@ -557,14 +576,14 @@ fn initially_hidden_subtree_can_reuse_the_all_visible_schedule() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
     let style = LayoutParams {
-        size: Xy::new(Size::Frac(Lu::HALF), Size::Pixels(Lu::px(10))),
+        rules: BoxRules { size: Xy::new(Size::Frac(Lu::HALF), Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules },
         ..LayoutParams::DEFAULT
     };
     let hidden = tree
         .add_node(
             &root,
             LayoutParams {
-                disabled: true,
+                node: NodeParams { disabled: true, ..style.node },
                 ..style
             },
         )
@@ -584,14 +603,14 @@ fn hidden_sizing_cycle_falls_back_to_the_visible_requests() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
     let style = LayoutParams {
-        size: Xy::new_symm(Size::AspectRatio(Lu::ONE)),
+        rules: BoxRules { size: Xy::new_symm(Size::AspectRatio(Lu::ONE)), ..LayoutParams::DEFAULT.rules },
         ..LayoutParams::DEFAULT
     };
     let hidden = tree
         .add_node(
             &root,
             LayoutParams {
-                disabled: true,
+                node: NodeParams { disabled: true, ..style.node },
                 ..style
             },
         )
@@ -610,10 +629,8 @@ fn hidden_sizing_cycle_falls_back_to_the_visible_requests() {
 fn dependent_content_reads_the_current_prepared_width() {
     let mut tree = LayoutTree::<Lu>::new();
     let mut style = LayoutParams {
-        size: Xy::new(Size::Pixels(Lu::px(32)), Size::FitContent),
-        padding: Xy::new([Lu::ONE; 2], [Lu::px(2); 2]),
-        max_size: Xy::new(None, Some(Size::Pixels(Lu::px(55)))),
-        content_measure: ContentMeasure::HeightForWidth,
+        rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(32)), Size::FitContent), padding: Xy::new([Lu::ONE; 2], [Lu::px(2); 2]), max: Xy::new(None, Some(Size::Pixels(Lu::px(55)))), ..LayoutParams::DEFAULT.rules },
+        measure: Measure { custom: ContentMeasure::HeightForWidth, ..LayoutParams::DEFAULT.measure },
         ..LayoutParams::DEFAULT
     };
     let child = tree
@@ -631,7 +648,7 @@ fn dependent_content_reads_the_current_prepared_width() {
         tree.solve_layout_with_measurers(window, no_text, measure)
     });
     assert_eq!(tree.layout(&child).unwrap().y, [Lu::from_px(40.5), Lu::from_px(59.5)]);
-    style.size.x = Size::Pixels(Lu::px(42));
+    style.rules.size.x = Size::Pixels(Lu::px(42));
     tree.update_node_params(&child, style).unwrap();
     tree.update_node_context(&child, Some(Lu::px(4))).unwrap();
     let stats = tree
@@ -657,12 +674,15 @@ fn wrap_resize_replaces_old_line_boundaries() {
         .add_node(
             &tree.root(),
             LayoutParams {
-                size: Xy::new(Size::Fill, Size::FitContent),
-                children_layout: ChildrenLayout::Sequence {
-                    axis: Axis::X,
-                    arrange: Arrange::Start,
-                    spacing: Lu::px(2),
-                    lines: Some(craft_layout::Lines::new(Lu::px(3))),
+                rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+                layout: ChildrenParams {
+                    arrangement: ChildrenLayout::Sequence {
+                        axis: Axis::X,
+                        arrange: Arrange::Start,
+                        spacing: Lu::px(2),
+                        lines: Some(craft_layout::Lines::new(Lu::px(3))),
+                    },
+                    ..LayoutParams::DEFAULT.layout
                 },
                 ..LayoutParams::DEFAULT
             },
@@ -687,28 +707,37 @@ fn forward_stack_placement_matches_full_across_size_and_style_edits() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
     let mut root_style = LayoutParams {
-        children_layout: ChildrenLayout::Sequence {
-            axis: Axis::Y,
-            arrange: Arrange::Start,
-            spacing: Lu::from_px(0.375),
-            lines: None,
+        rules: BoxRules { padding: Xy::new([Lu::from_px(0.125), Lu::from_px(0.25)], [Lu::ZERO, Lu::from_px(1.5)]), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams {
+            arrangement: ChildrenLayout::Sequence {
+                axis: Axis::Y,
+                arrange: Arrange::Start,
+                spacing: Lu::from_px(0.375),
+                lines: None,
+            },
+            ..LayoutParams::DEFAULT.layout
         },
-        padding: Xy::new([Lu::from_px(0.125), Lu::from_px(0.25)], [Lu::ZERO, Lu::from_px(1.5)]),
         ..LayoutParams::DEFAULT
     };
     tree.update_node_params(&root, root_style).unwrap();
     let mut group_style = LayoutParams {
-        size: Xy::new(Size::Pixels(Lu::from_px(62.5)), Size::FitContent),
-        children_layout: ChildrenLayout::Sequence {
-            axis: Axis::X,
-            arrange: Arrange::Start,
-            spacing: Lu::from_px(0.625),
-            lines: None,
+        rules: BoxRules { size: Xy::new(Size::Pixels(Lu::from_px(62.5)), Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams {
+            arrangement: ChildrenLayout::Sequence {
+                axis: Axis::X,
+                arrange: Arrange::Start,
+                spacing: Lu::from_px(0.625),
+                lines: None,
+            },
+            ..LayoutParams::DEFAULT.layout
         },
-        margin: Xy::new(
-            [Margin::px(Lu::from_px(-0.625)).unwrap(), Margin::ZERO],
-            [Margin::ZERO; 2],
-        ),
+        item: ItemParams {
+            margin: Xy::new(
+                [Margin::px(Lu::from_px(-0.625)).unwrap(), Margin::ZERO],
+                [Margin::ZERO; 2],
+            ),
+            ..LayoutParams::DEFAULT.item
+        },
         ..LayoutParams::DEFAULT
     };
     let group = tree.add_node(&root, group_style).unwrap();
@@ -725,12 +754,12 @@ fn forward_stack_placement_matches_full_across_size_and_style_edits() {
     assert!(!tree.solve_layout(window).unwrap().rebuilt_graph);
     matches_full(&tree, window, zero);
 
-    group_style.position.x = Pos::Start;
+    group_style.item.position.x = Pos::Start;
     tree.update_node_params(&group, group_style).unwrap();
     assert!(!tree.solve_layout(window).unwrap().rebuilt_graph);
     matches_full(&tree, window, zero);
 
-    root_style.children_layout = ChildrenLayout::Sequence {
+    root_style.layout.arrangement = ChildrenLayout::Sequence {
         axis: Axis::Y,
         arrange: Arrange::Center,
         spacing: Lu::from_px(0.375),
@@ -752,7 +781,7 @@ fn a_first_edit_cycle_is_reported_and_a_subsequent_edit_recovers() {
         .add_node(
             &root,
             LayoutParams {
-                size: Xy::new_symm(Size::AspectRatio(Lu::ONE)),
+                rules: BoxRules { size: Xy::new_symm(Size::AspectRatio(Lu::ONE)), ..LayoutParams::DEFAULT.rules },
                 ..LayoutParams::DEFAULT
             },
         )
@@ -787,19 +816,22 @@ fn returning_viewport_reuses_only_unchanged_measurements_and_declarations() {
     tree.update_node_params(
         &root,
         LayoutParams {
-            children_layout: ChildrenLayout::Sequence {
-                axis: Axis::Y,
-                arrange: Arrange::Start,
-                spacing: Lu::ONE,
-                lines: None,
+            layout: ChildrenParams {
+                arrangement: ChildrenLayout::Sequence {
+                    axis: Axis::Y,
+                    arrange: Arrange::Start,
+                    spacing: Lu::ONE,
+                    lines: None,
+                },
+                ..LayoutParams::DEFAULT.layout
             },
             ..LayoutParams::DEFAULT
         },
     )
     .unwrap();
     let style = LayoutParams {
-        size: Xy::new(Size::Fill, Size::FitContent),
-        text: TextContent::Fixed,
+        rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        measure: Measure { text: TextContent::Fixed, ..LayoutParams::DEFAULT.measure },
         ..LayoutParams::DEFAULT
     };
     let child = tree.add_node_with_context(&root, style, 5).unwrap();
@@ -828,7 +860,7 @@ fn returning_viewport_reuses_only_unchanged_measurements_and_declarations() {
     tree.update_node_params(
         &child,
         LayoutParams {
-            padding: Xy::new([Lu::ZERO; 2], [Lu::px(2), Lu::px(3)]),
+            rules: BoxRules { padding: Xy::new([Lu::ZERO; 2], [Lu::px(2), Lu::px(3)]), ..style.rules },
             ..style
         },
     )
@@ -847,22 +879,28 @@ fn width_grid_memo_keeps_visibility_and_content_in_its_inputs() {
     tree.update_node_params(
         &root,
         LayoutParams {
-            children_layout: ChildrenLayout::Sequence {
-                axis: Axis::Y,
-                arrange: Arrange::Start,
-                spacing: Lu::from_px(1.25),
-                lines: None,
+            layout: ChildrenParams {
+                arrangement: ChildrenLayout::Sequence {
+                    axis: Axis::Y,
+                    arrange: Arrange::Start,
+                    spacing: Lu::from_px(1.25),
+                    lines: None,
+                },
+                ..LayoutParams::DEFAULT.layout
             },
             ..LayoutParams::DEFAULT
         },
     )
     .unwrap();
     let banner_style = LayoutParams {
-        children_layout: ChildrenLayout::Sequence {
-            axis: Axis::X,
-            arrange: Arrange::Start,
-            spacing: Lu::ONE,
-            lines: Some(craft_layout::Lines::new(Lu::ONE)),
+        layout: ChildrenParams {
+            arrangement: ChildrenLayout::Sequence {
+                axis: Axis::X,
+                arrange: Arrange::Start,
+                spacing: Lu::ONE,
+                lines: Some(craft_layout::Lines::new(Lu::ONE)),
+            },
+            ..(pixels(Lu::px(8), Lu::px(4))).layout
         },
         ..pixels(Lu::px(8), Lu::px(4))
     };
@@ -871,21 +909,24 @@ fn width_grid_memo_keeps_visibility_and_content_in_its_inputs() {
         .add_node(
             &root,
             LayoutParams {
-                size: Xy::new(Size::Fill, Size::FitContent),
-                children_layout: ChildrenLayout::Grid {
-                    main_axis: Axis::X,
-                    columns: MainAxisCellSize::Width(Lu::px(25)),
-                    spacing_x: Lu::px(2),
-                    spacing_y: Lu::ONE,
-                    backfill: false, lanes: false
+                rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+                layout: ChildrenParams {
+                    arrangement: ChildrenLayout::Grid {
+                        main_axis: Axis::X,
+                        columns: MainAxisCellSize::Width(Lu::px(25)),
+                        spacing_x: Lu::px(2),
+                        spacing_y: Lu::ONE,
+                        backfill: false, lanes: false
+                    },
+                    ..LayoutParams::DEFAULT.layout
                 },
                 ..LayoutParams::DEFAULT
             },
         )
         .unwrap();
     let style = LayoutParams {
-        size: Xy::new(Size::Fill, Size::FitContent),
-        text: TextContent::Wrapping,
+        rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        measure: Measure { text: TextContent::Wrapping, ..LayoutParams::DEFAULT.measure },
         ..LayoutParams::DEFAULT
     };
     let child = tree.add_node_with_context(&grid, style, 80).unwrap();
@@ -915,7 +956,7 @@ fn width_grid_memo_keeps_visibility_and_content_in_its_inputs() {
     tree.update_node_params(
         &banner,
         LayoutParams {
-            size: Xy::new(Size::Pixels(Lu::px(8)), Size::Pixels(Lu::from_px(9.375))),
+            rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(8)), Size::Pixels(Lu::from_px(9.375))), ..banner_style.rules },
             ..banner_style
         },
     )
@@ -932,7 +973,7 @@ fn width_grid_memo_keeps_visibility_and_content_in_its_inputs() {
     tree.update_node_params(
         &child,
         LayoutParams {
-            disabled: true,
+            node: NodeParams { disabled: true, ..style.node },
             ..style
         },
     )
@@ -955,11 +996,14 @@ fn isolated_tail_edits_reuse_the_batch_order_across_visibility_and_resizes() {
         tree.update_node_params(
             &root,
             LayoutParams {
-                children_layout: ChildrenLayout::Sequence {
-                    axis: Axis::Y,
-                    spacing: Lu::from_px(1.375),
-                    arrange: Arrange::Start,
-                    lines: None,
+                layout: ChildrenParams {
+                    arrangement: ChildrenLayout::Sequence {
+                        axis: Axis::Y,
+                        spacing: Lu::from_px(1.375),
+                        arrange: Arrange::Start,
+                        lines: None,
+                    },
+                    ..LayoutParams::DEFAULT.layout
                 },
                 ..LayoutParams::DEFAULT
             },
@@ -970,7 +1014,7 @@ fn isolated_tail_edits_reuse_the_batch_order_across_visibility_and_resizes() {
             .add_node(
                 &root,
                 LayoutParams {
-                    disabled: true,
+                    node: NodeParams { disabled: true, ..fixed.node },
                     ..fixed
                 },
             )
@@ -985,12 +1029,15 @@ fn isolated_tail_edits_reuse_the_batch_order_across_visibility_and_resizes() {
                 .add_node(
                     &root,
                     LayoutParams {
-                        size: Xy::new(Size::Fill, Size::FitContent),
-                        children_layout: ChildrenLayout::Sequence {
-                            axis: Axis::Y,
-                            spacing: Lu::from_px(2.875),
-                            arrange: Arrange::Center,
-                            lines: None,
+                        rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+                        layout: ChildrenParams {
+                            arrangement: ChildrenLayout::Sequence {
+                                axis: Axis::Y,
+                                spacing: Lu::from_px(2.875),
+                                arrange: Arrange::Center,
+                                lines: None,
+                            },
+                            ..LayoutParams::DEFAULT.layout
                         },
                         ..LayoutParams::DEFAULT
                     },
@@ -1000,8 +1047,8 @@ fn isolated_tail_edits_reuse_the_batch_order_across_visibility_and_resizes() {
                 .add_node_with_context(
                     &branch,
                     LayoutParams {
-                        size: Xy::new(Size::FitContent, Size::FitContent),
-                        text: TextContent::Fixed,
+                        rules: BoxRules { size: Xy::new(Size::FitContent, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+                        measure: Measure { text: TextContent::Fixed, ..LayoutParams::DEFAULT.measure },
                         ..LayoutParams::DEFAULT
                     },
                     revision + 12,
@@ -1021,7 +1068,7 @@ fn isolated_tail_edits_reuse_the_batch_order_across_visibility_and_resizes() {
             tree.update_node_params(
                 &toggle,
                 LayoutParams {
-                    disabled: true,
+                    node: NodeParams { disabled: true, ..fixed.node },
                     ..fixed
                 },
             )
@@ -1045,7 +1092,7 @@ fn localized_batch_tail_respects_cyclic_and_dependent_boundaries() {
         .add_node(
             &root,
             LayoutParams {
-                size: Xy::new_symm(Size::AspectRatio(Lu::ONE)),
+                rules: BoxRules { size: Xy::new_symm(Size::AspectRatio(Lu::ONE)), ..LayoutParams::DEFAULT.rules },
                 ..LayoutParams::DEFAULT
             },
         )
@@ -1058,11 +1105,14 @@ fn localized_batch_tail_respects_cyclic_and_dependent_boundaries() {
     tree.update_node_params(
         &root,
         LayoutParams {
-            children_layout: ChildrenLayout::Sequence {
-                axis: Axis::Y,
-                spacing: Lu::px(6),
-                arrange: Arrange::Start,
-                lines: None,
+            layout: ChildrenParams {
+                arrangement: ChildrenLayout::Sequence {
+                    axis: Axis::Y,
+                    spacing: Lu::px(6),
+                    arrange: Arrange::Start,
+                    lines: None,
+                },
+                ..LayoutParams::DEFAULT.layout
             },
             ..LayoutParams::DEFAULT
         },
@@ -1072,7 +1122,7 @@ fn localized_batch_tail_respects_cyclic_and_dependent_boundaries() {
         .add_node(
             &root,
             LayoutParams {
-                size: Xy::new(Size::Fill, Size::Frac(Lu::HALF)),
+                rules: BoxRules { size: Xy::new(Size::Fill, Size::Frac(Lu::HALF)), ..LayoutParams::DEFAULT.rules },
                 ..LayoutParams::DEFAULT
             },
         )

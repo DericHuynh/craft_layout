@@ -107,9 +107,9 @@ verus! {
 
 pub(crate) open spec fn raw_size(params: LayoutParams, vertical: bool, kind: Kind) -> Option<Size> {
     match kind {
-        Kind::Min => if vertical { params.min_size.y } else { params.min_size.x },
-        Kind::Max => if vertical { params.max_size.y } else { params.max_size.x },
-        Kind::Regular => Some(if vertical { params.size.y } else { params.size.x }),
+        Kind::Min => if vertical { params.rules.min.y } else { params.rules.min.x },
+        Kind::Max => if vertical { params.rules.max.y } else { params.rules.max.x },
+        Kind::Regular => Some(if vertical { params.rules.size.y } else { params.rules.size.x }),
         _ => None,
     }
 }
@@ -137,9 +137,9 @@ pub(crate) fn read_declaration<A: Declarations + ?Sized>(host: &A, slot: Request
     let params = host.params(slot.node);
     let axis = slot.axis();
     let size = match slot.kind {
-        Kind::Min => *params.min_size.component(axis),
-        Kind::Max => *params.max_size.component(axis),
-        Kind::Regular => Some(*params.size.component(axis)),
+        Kind::Min => *params.rules.min.component(axis),
+        Kind::Max => *params.rules.max.component(axis),
+        Kind::Regular => Some(*params.rules.size.component(axis)),
         Kind::Final | Kind::EvenShare | Kind::Flow => return None,
     };
     size
@@ -159,8 +159,8 @@ pub(crate) fn read_declaration<A: Declarations + ?Sized>(host: &A, slot: Request
 pub(crate) fn final_presence<A: Declarations + ?Sized>(host: &A, slot: Request<A::Id>) -> (bool, bool, bool) {
     let params = host.params(slot.node);
     let axis = slot.axis();
-    let minimum = *params.min_size.component(axis);
-    let maximum = *params.max_size.component(axis);
+    let minimum = *params.rules.min.component(axis);
+    let maximum = *params.rules.max.component(axis);
     (true, minimum.is_some(), maximum.is_some())
 }
 

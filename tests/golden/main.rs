@@ -72,7 +72,7 @@ impl Frame {
 /// Whether some enabled node has a negative width or height.
 fn has_negative_extent(tree: &Tree) -> bool {
     reachable(tree).iter().any(|node| {
-        if tree.params(node).unwrap().disabled { return false; }
+        if tree.params(node).unwrap().node.disabled { return false; }
         let rect = tree.layout(node).unwrap();
         rect.x[1] - rect.x[0] < Lu::ZERO || rect.y[1] - rect.y[0] < Lu::ZERO
     })
@@ -87,7 +87,7 @@ fn hash(tree: &Tree) -> u64 {
         }
     };
     for node in reachable(tree) {
-        let disabled = tree.params(&node).unwrap().disabled;
+        let disabled = tree.params(&node).unwrap().node.disabled;
         feed(u64::from(disabled));
         if !disabled {
             let rect = tree.layout(&node).unwrap();
@@ -240,7 +240,7 @@ fn rounding<S: Solver>(tape: &mut Tape) {
         tree.set_pixel_scale(scale);
         let root = tree.root();
         let mut root_params = *tree.params(&root).unwrap();
-        root_params.children_layout = ChildrenLayout::Free;
+        root_params.layout.arrangement = ChildrenLayout::Free;
         tree.update_node_params(&root, root_params).unwrap();
         let mut groups = [
             ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::from_px(0.25), lines: None },
@@ -254,7 +254,7 @@ fn rounding<S: Solver>(tape: &mut Tape) {
         ]
         .map(|children_layout| {
             let group = tree
-                .add_node(&root, LayoutParams { children_layout, size: Xy::new(Size::Pixels(Lu::px(120)), Size::Pixels(Lu::px(90))), ..LayoutParams::DEFAULT })
+                .add_node(&root, LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(120)), Size::Pixels(Lu::px(90))), ..LayoutParams::DEFAULT.rules }, layout: ChildrenParams { arrangement: children_layout, ..LayoutParams::DEFAULT.layout }, ..LayoutParams::DEFAULT })
                 .unwrap();
             let children = std::array::from_fn::<_, 4, _>(|_| {
                 tree.add_node_with_context(&group, random_params(&mut rng), rng.random_range(0..80)).unwrap()
@@ -274,10 +274,10 @@ fn rounding<S: Solver>(tape: &mut Tape) {
                 let old = &children[slot];
                 let written = raw.iter().find(|(id, _)| id == &**old).map(|(_, params)| *params);
                 let mut params = if group_index == 2 { written.unwrap() } else { *tree.params(old).unwrap() };
-                params.margin.x = [Margin::px(-Lu::HALF).unwrap(), Margin::px(Lu::HALF).unwrap()];
-                params.margin.y = [Margin::px(Lu::from_px(1.5)).unwrap(), Margin::px(Lu::from_px(-0.25)).unwrap()];
+                params.item.margin.x = [Margin::px(-Lu::HALF).unwrap(), Margin::px(Lu::HALF).unwrap()];
+                params.item.margin.y = [Margin::px(Lu::from_px(1.5)).unwrap(), Margin::px(Lu::from_px(-0.25)).unwrap()];
                 if frame % 3 == 0 {
-                    params.size.x = Size::Pixels(Lu::ZERO);
+                    params.rules.size.x = Size::Pixels(Lu::ZERO);
                     tree.update_node_params(old, params).unwrap();
                     tree.move_node(old, Destination::Before(&children[(slot + 1) % children.len()])).unwrap();
                     if group_index == 2 {

@@ -1,6 +1,7 @@
 //! The first view uses the owned solver. When a subsequent solve needs work,
 //! the pilot captures the current graph and takes over with batch Pearce–Kelly.
 
+use crate::NodeParams;
 #[allow(unused_imports)]
 use crate::units::Lu;
 #[allow(unused_imports)]
@@ -285,8 +286,8 @@ impl State {
         let mut next = frame.nodes[row].and_then(Node::first);
         while let Some(child) = next {
             let params = &frame.params[child];
-            if params.subgrid_rows
-                || matches!(params.children_layout, ChildrenLayout::Grid { columns: MainAxisCellSize::Subgrid, spacing_x: _, spacing_y: _, main_axis: _, backfill: _, lanes: _ })
+            if params.layout.subgrid_rows
+                || matches!(params.layout.arrangement, ChildrenLayout::Grid { columns: MainAxisCellSize::Subgrid, spacing_x: _, spacing_y: _, main_axis: _, backfill: _, lanes: _ })
             {
                 return true;
             }
@@ -315,7 +316,7 @@ impl State {
         }
         if let Some(frame) = &self.frame
             && !frame.back_edges.is_empty()
-            && old.disabled != new.disabled
+            && old.node.disabled != new.node.disabled
         {
             // A visibility edit changes the search's roots, so it can move the
             // back edges. Other edits that change edges rebuild below. The
@@ -323,7 +324,7 @@ impl State {
             self.graph_changed();
             return;
         }
-        if old.disabled != new.disabled {
+        if old.node.disabled != new.node.disabled {
             self.viewport_memo.invalidate();
         } else {
             self.viewport_memo.edit_style(key);
@@ -344,12 +345,12 @@ impl State {
         }
         // Visibility edits can update inherited flags across a subtree.
         // The capture or visibility refresh reads those rows from the tree.
-        if old.disabled == new.disabled
+        if old.node.disabled == new.node.disabled
             && let Some(frame) = &mut self.frame
             && let Some(node) = frame.indices.get(&key)
         {
-            let disabled = frame.params[node].disabled;
-            frame.params.set(node, &LayoutParams { disabled, ..*new });
+            let disabled = frame.params[node].node.disabled;
+            frame.params.set(node, &LayoutParams { node: NodeParams { disabled, ..new.node }, ..*new });
         }
         // A placement edit: its rules and its content size it, so only an
         // item, a layout or a visibility change can be one.
@@ -365,7 +366,7 @@ impl State {
             && let (
                 ChildrenLayout::Grid { spacing_x: ax, spacing_y: ay, columns: _, main_axis: _, backfill: _, lanes: _ },
                 ChildrenLayout::Grid { spacing_x: bx, spacing_y: by, columns: _, main_axis: _, backfill: _, lanes: _ },
-            ) = (&old.children_layout, &new.children_layout)
+            ) = (&old.layout.arrangement, &new.layout.arrangement)
             && (!ax.same_input(bx) || !ay.same_input(by))
             && self.has_subgrid_item(key)
         {
@@ -391,7 +392,7 @@ impl State {
         use crate::prepare_frame::FrameFloat;
         let frame = self.frame.as_ref()?;
         let row = frame.indices.get(&key)?;
-        let stack = crate::arrangement::stack(&frame.params[row].children_layout)?;
+        let stack = crate::arrangement::stack(&frame.params[row].layout.arrangement)?;
         let vertical = stack.axis == Axis::Y;
         let child = frame.stack_sums.child_at(row, vertical, RustFloat::to_units(offset), RustFloat::to_units(stack.spacing))?;
         frame.nodes.get(child).copied().flatten().map(|node| node.key)
@@ -739,12 +740,12 @@ impl<T: Solve<NodeId = usize> + ?Sized> crate::solve::capture_graph::CaptureSour
 
     #[inline]
     fn is_disabled(&self, node: usize) -> bool {
-        self.node_layout_params(node).disabled
+        self.node_layout_params(node).node.disabled
     }
 
     #[inline]
     fn root_extra(&self, node: usize) -> Option<Request<usize>> {
-        let wrap = crate::arrangement::wrap(&self.node_layout_params(node).children_layout)?;
+        let wrap = crate::arrangement::wrap(&self.node_layout_params(node).layout.arrangement)?;
         Some(sizing_requests::target(node, wrap.axis == Axis::Y, Kind::EvenShare))
     }
 }
@@ -1072,7 +1073,7 @@ impl Frame {
                 nodes[node] = links;
                 self.params.set(node, params);
             }
-            if params.disabled {
+            if params.node.disabled {
                 continue;
             }
             visible.push(node);
@@ -1087,12 +1088,12 @@ impl Frame {
                     &mut data.flags.0,
                 );
             }
-            has_flow |= params.children_layout.wraps();
+            has_flow |= params.layout.arrangement.wraps();
             let data = &mut records[node];
-            if params.children_layout.wraps() {
+            if params.layout.arrangement.wraps() {
                 data.flags.0 |= NodeFlags::WRAP_CONTAINER;
             }
-            let width_grid = match params.children_layout {
+            let width_grid = match params.layout.arrangement {
                 ChildrenLayout::Grid {
                     columns: MainAxisCellSize::Width(_) | MainAxisCellSize::FitWidth(_),
                     main_axis, spacing_x: _, spacing_y: _, backfill: _, lanes: _ } => Some(main_axis),
@@ -1163,7 +1164,7 @@ impl Frame {
     /// publish cells and tracks that the schedule cannot show in their
     /// provisional state to a back edge's reader.
     fn needs_search_frames(&self) -> bool {
-        let grid = |row: usize| crate::arrangement::any_grid(&self.params[row].children_layout);
+        let grid = |row: usize| crate::arrangement::any_grid(&self.params[row].layout.arrangement);
         let in_grid = |row: usize| {
             grid(row) || self.nodes[row].and_then(Node::parent).is_some_and(grid)
         };
@@ -1208,7 +1209,7 @@ impl Frame {
             let vertical = task.is_some_and(|task| task.vertical);
             let axis = if vertical { Axis::Y } else { Axis::X };
             let params = &self.params[node];
-            let both = matches!((params.size.x, params.size.y), (Size::AspectRatio(_), Size::AspectRatio(_)));
+            let both = matches!((params.rules.size.x, params.rules.size.y), (Size::AspectRatio(_), Size::AspectRatio(_)));
             let ratio = LayoutWarning::AspectRatioOnBothAxes { node: key };
             let cycle = LayoutWarning::Cycle { node: key, axis };
             for warning in both.then_some(ratio).into_iter().chain([cycle]) {
@@ -1222,7 +1223,7 @@ impl Frame {
     fn begin_all_visible_capture(&mut self, population: usize) -> bool {
         if self.visible.len() == population
             || self.params.iter().any(|params| {
-                !crate::arrangement::lineless(&params.children_layout)
+                !crate::arrangement::lineless(&params.layout.arrangement)
             })
         {
             return false;
@@ -1230,10 +1231,10 @@ impl Frame {
         // Visibility removes requests in Stack and Free containers.
         // These modes have no extra grid assignment or flow state.
         for (row, node) in self.nodes.iter().enumerate() {
-            if node.is_none() || !self.params[row].disabled {
+            if node.is_none() || !self.params[row].node.disabled {
                 continue;
             }
-            self.params.update(row, |params| params.disabled = false);
+            self.params.update(row, |params| params.node.disabled = false);
             let params = &self.params[row];
             self.visible.push(row);
             crate::prepare_nodes::seed_pixels::<RustFloat>(
@@ -1277,27 +1278,27 @@ impl Frame {
                 if self.visibility_marks[row] & VISITED == 0 {
                     self.visibility_marks[row] |= VISITED;
                     let params = source.node_layout_params(node.key);
-                    let was_disabled = self.params[row].disabled;
+                    let was_disabled = self.params[row].node.disabled;
                     if was_disabled {
                         // Reenabling a branch makes all descendants visible.
                         // Reuse requires that same visibility before hiding.
                         park = None;
                     }
-                    if row == root && !was_disabled && !params.disabled && mark_placement {
+                    if row == root && !was_disabled && !params.node.disabled && mark_placement {
                         // The edit was canceled before this solve, but the
                         // hide unpublished the branch's rectangles.
                         self.republish_subtree(row);
                     }
-                    if was_disabled != params.disabled {
-                        self.params.update(row, |own| own.disabled = params.disabled);
-                        if params.disabled {
+                    if was_disabled != params.node.disabled {
+                        self.params.update(row, |own| own.node.disabled = params.node.disabled);
+                        if params.node.disabled {
                             self.active_nodes -= 1;
                         } else {
                             self.active_nodes += 1;
                         }
-                        if !params.disabled && !restore {
+                        if !params.node.disabled && !restore {
                             self.mark_node(row);
-                            let width_grid = match params.children_layout {
+                            let width_grid = match params.layout.arrangement {
                                 ChildrenLayout::Grid {
                                     columns: MainAxisCellSize::Width(_) | MainAxisCellSize::FitWidth(_),
                                     main_axis, spacing_x: _, spacing_y: _, backfill: _, lanes: _ } => Some(main_axis),
@@ -1310,7 +1311,7 @@ impl Frame {
                             );
                         }
                         if (!restore || row == root)
-                            && !params.free_placement
+                            && !params.item.free_placement
                             && let Some(parent) = node.parent()
                         {
                             self.visibility_marks[parent] |= CHILDREN_CHANGED;
@@ -1318,7 +1319,7 @@ impl Frame {
                         // A resumed root forces placement of its restored
                         // descendants as a unit.
                         if mark_placement && (!restore || row == root) {
-                            self.mark_visibility_change(source, row, !params.disabled);
+                            self.mark_visibility_change(source, row, !params.node.disabled);
                         }
                     }
                     if let Some(child) = node.first() {
@@ -1343,12 +1344,12 @@ impl Frame {
         self.parked_visibility = park;
         let child_flags = NodeFlags::FLEX_CHILD_X | NodeFlags::FLEX_CHILD_Y | NodeFlags::GRID_SPANS;
         for row in 0..self.visibility_marks.len() {
-            if self.visibility_marks[row] & CHILDREN_CHANGED == 0 || self.params[row].disabled {
+            if self.visibility_marks[row] & CHILDREN_CHANGED == 0 || self.params[row].node.disabled {
                 continue;
             }
             let params = &self.params[row];
-            let stack_axis = crate::arrangement::stack(&params.children_layout).map(|stack| stack.axis);
-            if !matches!(params.children_layout, ChildrenLayout::Free)
+            let stack_axis = crate::arrangement::stack(&params.layout.arrangement).map(|stack| stack.axis);
+            if !matches!(params.layout.arrangement, ChildrenLayout::Free)
                 || placement::has_intrinsic_declaration(params)
             {
                 self.mark_node(row);
@@ -1375,12 +1376,12 @@ impl Frame {
                 let mut child = first;
                 while let Some(node) = child {
                     let params = &self.params[node];
-                    if !params.disabled
-                        && !params.free_placement
+                    if !params.node.disabled
+                        && !params.item.free_placement
                         && [
-                            Some(params.size[axis]),
-                            params.min_size[axis],
-                            params.max_size[axis],
+                            Some(params.rules.size[axis]),
+                            params.rules.min[axis],
+                            params.rules.max[axis],
                         ]
                         .into_iter()
                         .any(|size| matches!(size, Some(Size::Frac(_))))
@@ -1564,7 +1565,7 @@ impl Frame {
         }
         for key in content {
             if let Some(node) = self.indices.get(key)
-                && !self.params[node].disabled
+                && !self.params[node].node.disabled
             {
                 readers::content_edited(&mut inbox, node);
             }
@@ -1574,7 +1575,7 @@ impl Frame {
                 continue;
             };
             let params = *host.node_layout_params(node);
-            if params.disabled {
+            if params.node.disabled {
                 continue;
             }
             if mark_placement {
@@ -1611,7 +1612,7 @@ impl Frame {
         table.clear();
         for row in 0..self.nodes.len() {
             let Some(node) = self.nodes[row] else { continue };
-            let layout = &self.params[row].children_layout;
+            let layout = &self.params[row].layout.arrangement;
             if ![Axis::X, Axis::Y].into_iter().any(|axis| crate::arrangement::layout_reads_of(layout, crate::arrangement::Phase::Allocate, axis == Axis::Y).chain) {
                 continue;
             }
@@ -1803,9 +1804,9 @@ fn direct_size(
         // A chained item's Final across its chain (`Reads::chain`): the
         // items after it follow where it ends, which can move while its own
         // size stays. The general path notifies them every time.
-        let chained = !style.free_placement && nodes[node].and_then(Node::parent).is_some_and(|parent| {
-            let along = if style.turned { axis } else { axis.other() };
-            crate::arrangement::layout_reads_of(&params[parent].children_layout, crate::arrangement::Phase::Allocate, along == Axis::Y).chain
+        let chained = !style.item.free_placement && nodes[node].and_then(Node::parent).is_some_and(|parent| {
+            let along = if style.node.turned { axis } else { axis.other() };
+            crate::arrangement::layout_reads_of(&params[parent].layout.arrangement, crate::arrangement::Phase::Allocate, along == Axis::Y).chain
         });
         if chained {
             return (DirectSize::Generic, 0);
@@ -1822,7 +1823,7 @@ fn direct_size(
     // A turned node's Fill reads its parent on its other axis: the
     // finisher's path (`sizing_finish::parent_slot`), not these shortcuts.
     if kind != Kind::Regular
-        || !matches!(style.size[axis], Size::Fill)
+        || !matches!(style.rules.size[axis], Size::Fill)
         || !params.extensions(node).sizing_within(crate::specializations::DIRECT_SIZE)
     {
         return (DirectSize::Generic, 0);
@@ -1832,14 +1833,14 @@ fn direct_size(
     };
     // A parent that keeps its children off its corners insets them by its
     // outline: the general path.
-    if params[parent].containment.avoids_corners() {
+    if params[parent].layout.containment.avoids_corners() {
         return (DirectSize::Generic, 0);
     }
     // The parent's specialization (`arrangement`): which fast path sizes a
     // child's Fill directly. A layout none of them claims is general.
-    let layout = &params[parent].children_layout;
+    let layout = &params[parent].layout.arrangement;
     let direct = if let Some(stack) = crate::arrangement::stack(layout) {
-        if style.free_placement {
+        if style.item.free_placement {
             // Out of the flow: the parent's box less its margins.
             DirectSize::ParentFillMargins
         } else if stack.axis == axis {
@@ -1848,14 +1849,14 @@ fn direct_size(
             DirectSize::ParentFillMargins
         }
     } else if let Some(wrap) = crate::arrangement::wrap(layout) {
-        if style.free_placement {
+        if style.item.free_placement {
             DirectSize::Generic
         } else if wrap.axis == axis {
             DirectSize::WrapMainFill
         } else {
             DirectSize::WrapCrossFill
         }
-    } else if style.free_placement {
+    } else if style.item.free_placement {
         DirectSize::ParentFillMargins
     } else if matches!(layout, ChildrenLayout::Free) {
         DirectSize::ParentFill
@@ -2265,7 +2266,7 @@ impl<A: Kernel<NodeId = NodeKey>> SlotEval for Host<'_, A> {
 #[inline(always)]
 fn evaluate_slot<E: SlotEval>(host: &mut E, slot: ScheduledSlot, context: &SlotContext<'_>, grid_tracks: &mut Xy<Option<GridFillTrack>>) -> (usize, bool) {
     let node = slot.node(context.vertices);
-    if context.skip_hidden && host.node_layout_params(node).disabled {
+    if context.skip_hidden && host.node_layout_params(node).node.disabled {
         return (0, false);
     }
     if slot.prepared {
@@ -2282,7 +2283,7 @@ fn evaluate_slot<E: SlotEval>(host: &mut E, slot: ScheduledSlot, context: &SlotC
         return (1, previous.is_none_or(|bits| bits != value.to_bits()));
     }
     let wrap_share = kind == Kind::EvenShare
-        && crate::arrangement::wrap(&host.node_layout_params(node).children_layout).is_some();
+        && crate::arrangement::wrap(&host.node_layout_params(node).layout.arrangement).is_some();
     if matches!(direct, DirectSize::Final | DirectSize::IntrinsicFinal)
         && host.record_mut(node).try_finish_unbounded_final::<RustFloat>(
             axis,
@@ -2293,7 +2294,7 @@ fn evaluate_slot<E: SlotEval>(host: &mut E, slot: ScheduledSlot, context: &SlotC
         let changed = previous.is_none_or(|bits| bits != value.to_bits());
         let refresh_count_grid = context.rebuilt
             && !context.all_dirty
-            && crate::arrangement::any_grid(&host.node_layout_params(node).children_layout) && host.node_layout_params(node).grid_fixed_count().is_some();
+            && crate::arrangement::any_grid(&host.node_layout_params(node).layout.arrangement) && host.node_layout_params(node).grid_fixed_count().is_some();
         if context.mark_placement {
             if changed {
                 host.mark_slot(node, PlacementMark::Final(axis));
@@ -2334,7 +2335,7 @@ fn evaluate_slot<E: SlotEval>(host: &mut E, slot: ScheduledSlot, context: &SlotC
                 || crate::grid_content::templated(*host.node_layout_params(node), axis == Axis::Y)
                 || (context.rebuilt
                     && !context.all_dirty
-                    && crate::arrangement::any_grid(&host.node_layout_params(node).children_layout) && host.node_layout_params(node).grid_fixed_count().is_some())));
+                    && crate::arrangement::any_grid(&host.node_layout_params(node).layout.arrangement) && host.node_layout_params(node).grid_fixed_count().is_some())));
     if context.mark_placement && node < context.ordinary_placement {
         if final_changed {
             host.mark_slot(node, PlacementMark::Final(axis));
@@ -2454,7 +2455,7 @@ mod direct {
             )),
             DirectSize::StackFill => Some(
                 host.record(parent).values[slot_index(axis, Kind::EvenShare)]
-                    * host.node_layout_params(node).fill_weight,
+                    * host.node_layout_params(node).item.fill_weight,
             ),
             DirectSize::WrapMainFill => {
                 let record = host.record(parent);
@@ -2469,7 +2470,7 @@ mod direct {
                         crate::flow::wrap_metrics::Metric::Share,
                     )
                 };
-                Some(share * host.node_layout_params(node).fill_weight)
+                Some(share * host.node_layout_params(node).item.fill_weight)
             }
             DirectSize::WrapCrossFill => {
                 let extent = wrap_value(host, 
@@ -2526,7 +2527,7 @@ mod direct {
             let params = host.node_layout_params(parent);
             let ChildrenLayout::Grid {
                 spacing_x,
-                spacing_y, columns: _, main_axis: _, backfill: _, lanes: _ } = params.children_layout
+                spacing_y, columns: _, main_axis: _, backfill: _, lanes: _ } = params.layout.arrangement
             else {
                 return None;
             };
@@ -2553,7 +2554,7 @@ mod direct {
         }
         let entry = cached.as_ref()?;
         let style = host.node_layout_params(node);
-        let span = style.grid_span[axis];
+        let span = style.item.grid_span[axis];
         let extent = if span <= 1 {
             entry.unit_extent
         } else {
@@ -2567,7 +2568,7 @@ mod direct {
 }
 
 const ABSENT: LayoutParams = LayoutParams {
-    disabled: true,
+    node: NodeParams { disabled: true, ..LayoutParams::DEFAULT.node },
     ..LayoutParams::DEFAULT
 };
 
@@ -2688,10 +2689,10 @@ impl<A: Kernel<NodeId = NodeKey>, const GRID_OUTPUT: bool> Kernel
 /// changed (`Frame::assign_grids`), in either evaluator.
 fn assign_count_grids<A: Kernel<NodeId = NodeKey>>(host: &mut Host<'_, A>, count_grids: &[usize]) {
     for &node in count_grids {
-        if host.node_layout_params(node).disabled {
+        if host.node_layout_params(node).node.disabled {
             continue;
         }
-        if let ChildrenLayout::Grid { main_axis, backfill, columns: _, spacing_x: _, spacing_y: _, lanes: _ } = host.node_layout_params(node).children_layout
+        if let ChildrenLayout::Grid { main_axis, backfill, columns: _, spacing_x: _, spacing_y: _, lanes: _ } = host.node_layout_params(node).layout.arrangement
             && let Some(count) = host.node_layout_params(node).grid_fixed_count()
         {
             host.assign_grid_cells(node, count as usize, Lu::count_wide(count as u128), main_axis, backfill);

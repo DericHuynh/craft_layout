@@ -7,8 +7,8 @@ use rand::{Rng, SeedableRng, rngs::StdRng};
 
 fn column() -> LayoutParams {
     LayoutParams {
-        size: Xy::new(Size::Fill, Size::FitContent),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::from_px(1.5), lines: None },
+        rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::from_px(1.5), lines: None }, ..LayoutParams::DEFAULT.layout },
         ..LayoutParams::DEFAULT
     }
 }
@@ -19,12 +19,12 @@ fn row(rng: &mut StdRng) -> LayoutParams {
         1 => Size::Frac(Lu::from_px(0.01)),
         _ => Size::Pixels(Lu::px(rng.random_range(10..40) as i32) + Lu::from_px(0.3)),
     };
-    let mut p = LayoutParams { size: Xy::new(Size::Fill, height), ..LayoutParams::DEFAULT };
+    let mut p = LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, height), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT };
     if rng.random_range(0..4) == 0 {
-        p.margin.y = [Margin::px(Lu::px(rng.random_range(0..5) as i32) * Lu::from_px(0.7)).unwrap(), Margin::px(Lu::ONE).unwrap()];
+        p.item.margin.y = [Margin::px(Lu::px(rng.random_range(0..5) as i32) * Lu::from_px(0.7)).unwrap(), Margin::px(Lu::ONE).unwrap()];
     }
     if rng.random_range(0..8) == 0 {
-        p.min_size.y = Some(Size::Pixels(Lu::px(15)));
+        p.rules.min.y = Some(Size::Pixels(Lu::px(15)));
     }
     p
 }
@@ -47,7 +47,7 @@ fn check_seek(tree: &LayoutTree<()>, col: &NodeId, rows: &[ChildId], seed: u64, 
     let order: Vec<NodeId> = tree.children(col).unwrap().map(NodeId::from).collect();
     let first = order.iter().find_map(|n| tree.layout(n).ok().map(|r| (n.clone(), r)));
     let Some((first, rect)) = first else { return 0 };
-    let Some(top) = tree.params(&first).unwrap().margin.y[0].as_px() else { return 0 };
+    let Some(top) = tree.params(&first).unwrap().item.margin.y[0].as_px() else { return 0 };
     let origin = rect.y[0] - top;
     let mut answered = 0;
     for row in rows {
@@ -76,9 +76,9 @@ fn a_long_column_under_random_edits_matches_a_scheduled_solve() {
         // A nested long stack: the column's rows hold one too.
         let inner = NodeId::from(rows[3].clone());
         let mut p = column();
-        p.size.y = Size::FitContent;
+        p.rules.size.y = Size::FitContent;
         tree.update_node_params(&inner, p).unwrap();
-        for _ in 0..40 { tree.add_node(&inner, LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::from_px(3.25))), ..LayoutParams::DEFAULT }).unwrap(); }
+        for _ in 0..40 { tree.add_node(&inner, LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::from_px(3.25))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap(); }
         tree.solve_layout(window).unwrap();
         for step in 0..150 {
             match rng.random_range(0..9) {
@@ -86,7 +86,7 @@ fn a_long_column_under_random_edits_matches_a_scheduled_solve() {
                 2 => { let r = tree.add_node(&col, row(&mut rng)).unwrap(); let at = rng.random_range(0..rows.len()); tree.move_node(&r, Destination::Before(&rows[at])).unwrap(); rows.push(r); }
                 3 => { let r = tree.add_node(&col, row(&mut rng)).unwrap(); rows.push(r); }
                 4 if rows.len() > 50 => { let at = rng.random_range(4..rows.len()); let r = rows.remove(at); tree.remove(&r).unwrap(); }
-                5 => { let at = rng.random_range(0..rows.len()); let mut p = *tree.params(&rows[at]).unwrap(); p.disabled = !p.disabled; tree.update_node_params(&rows[at], p).unwrap(); }
+                5 => { let at = rng.random_range(0..rows.len()); let mut p = *tree.params(&rows[at]).unwrap(); p.node.disabled = !p.node.disabled; tree.update_node_params(&rows[at], p).unwrap(); }
                 6 => { let a = rng.random_range(4..rows.len()); let b = rng.random_range(4..rows.len()); if a != b { tree.move_node(&rows[a], Destination::Before(&rows[b])).unwrap(); } }
                 7 => tree.invalidate(),
                 _ => { let w = Lu::px(rng.random_range(200..500) as i32); tree.solve_layout(Xy::new(w, Lu::px(600))).unwrap(); }
@@ -115,7 +115,7 @@ fn seeks_in_a_long_column_find_each_row() {
         let mut rng = StdRng::seed_from_u64(seed);
         let fixed = |rng: &mut StdRng| {
             let mut p = row(rng);
-            if matches!(p.size.y, Size::Frac(_)) { p.size.y = Size::Pixels(Lu::px(12)); }
+            if matches!(p.rules.size.y, Size::Frac(_)) { p.rules.size.y = Size::Pixels(Lu::px(12)); }
             p
         };
         let mut tree = LayoutTree::<()>::new();
@@ -129,7 +129,7 @@ fn seeks_in_a_long_column_find_each_row() {
                 1 => { let r = tree.add_node(&col, fixed(&mut rng)).unwrap(); let at = rng.random_range(0..rows.len()); tree.move_node(&r, Destination::Before(&rows[at])).unwrap(); rows.push(r); }
                 2 if rows.len() > 60 => { let at = rng.random_range(0..rows.len()); let r = rows.remove(at); tree.remove(&r).unwrap(); }
                 3 => { let a = rng.random_range(0..rows.len()); let b = rng.random_range(0..rows.len()); if a != b { tree.move_node(&rows[a], Destination::Before(&rows[b])).unwrap(); } }
-                4 => { let at = rng.random_range(0..rows.len()); let mut p = *tree.params(&rows[at]).unwrap(); p.disabled = !p.disabled; tree.update_node_params(&rows[at], p).unwrap(); }
+                4 => { let at = rng.random_range(0..rows.len()); let mut p = *tree.params(&rows[at]).unwrap(); p.node.disabled = !p.node.disabled; tree.update_node_params(&rows[at], p).unwrap(); }
                 _ => { let r = tree.add_node(&col, fixed(&mut rng)).unwrap(); rows.push(r); }
             }
             tree.solve_layout(window).unwrap();

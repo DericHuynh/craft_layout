@@ -38,13 +38,13 @@ spec fn read_inputs<A: ValueModel + ?Sized>(tree: &A, node: A::Id) -> ChildInput
 /// child is turned (`sizing_requests::across`). Every read here is a
 /// parent's read of a child, so each is on this axis.
 pub(crate) open spec fn axis_of(inputs: ChildInputs, vertical: bool) -> bool {
-    sizing_requests::across(vertical, inputs.layout.turned)
+    sizing_requests::across(vertical, inputs.layout.node.turned)
 }
 
 /// A transformed child, as its parent sees it (`GEOMETRY.md` §2.3): an
 /// inflexible item that declares only its content, its footprint.
 pub(crate) open spec fn transformed(inputs: ChildInputs) -> bool {
-    inputs.layout.transform is Some
+    inputs.layout.node.transform is Some
 }
 
 /// A transformed child's two local Finals, its footprint's inputs.
@@ -62,7 +62,7 @@ pub(crate) open spec fn finals_agree(a: ChildInputs, b: ChildInputs) -> bool {
 /// own word (`input_word`) otherwise.
 pub(crate) open spec fn seen_word<F: fill::FloatModel>(inputs: ChildInputs, vertical: bool, kind: Kind) -> Lu {
     if transformed(inputs) && (kind is Regular || kind is Final) {
-        F::footprint_value(inputs.layout.outline, inputs.layout.transform.unwrap().linear, finals(inputs), vertical)
+        F::footprint_value(inputs.layout.node.outline, inputs.layout.node.transform.unwrap().linear, finals(inputs), vertical)
     } else { input_word(inputs, vertical, kind) }
 }
 
@@ -153,7 +153,7 @@ pub(crate) open spec fn automatic_under_max<F: fill::FloatModel>(inputs: ChildIn
 
 /// The child's size rule along `vertical`, as its parent reads it.
 pub(crate) open spec fn rule_of(inputs: ChildInputs, vertical: bool) -> crate::declarations::SizeRule {
-    if axis_of(inputs, vertical) { inputs.layout.size_rule.y } else { inputs.layout.size_rule.x }
+    if axis_of(inputs, vertical) { inputs.layout.rules.rule.y } else { inputs.layout.rules.rule.x }
 }
 
 /// A flex item, as its stack reads it (`SizeBase::Flex`); a transformed
@@ -191,7 +191,7 @@ pub(crate) closed spec fn inputs_fill_terms<F: fill::FloatModel>(
         let max = bound_input(inputs, vertical, Kind::Max, false);
         if content.is_some() || min.is_some() || max.is_some() {
             let capped = content.is_some() && excluded(declaration(inputs, vertical, Kind::Max), false);
-            let rule = if axis_of(inputs, vertical) { inputs.layout.size_rule.y } else { inputs.layout.size_rule.x };
+            let rule = if axis_of(inputs, vertical) { inputs.layout.rules.rule.y } else { inputs.layout.rules.rule.x };
             let weight = content_weight::<F>(rule.fill_unit is Content, content, weight);
             Terms::Constrained(FillNumber::new(weight), FillChild::bounds::<F>(content, min, max, capped, weight))
         } else {
@@ -238,11 +238,11 @@ pub(crate) trait Values: ValueModel {
 #[cfg_attr(verus_keep_ghost, verus_spec(returns word::<A, F>(tree, node, vertical, kind), no_unwind))]
 fn read<A: Values + ?Sized, F: FloatOps + crate::geometry::ShapeFloat>(tree: &A, node: A::Id, vertical: bool, kind: Kind) -> Lu {
     let params = tree.params(node);
-    if let Some(transform) = params.transform {
+    if let Some(transform) = params.node.transform {
         if matches!(kind, Kind::Regular | Kind::Final) {
             let words = tree.words(node);
             let size = [slots::read_slot(words, 0, Kind::Final), slots::read_slot(words, 1, Kind::Final)];
-            return F::footprint(params.outline, transform.linear, size, vertical);
+            return F::footprint(params.node.outline, transform.linear, size, vertical);
         }
     }
     slots::read_slot(tree.words(node), child_axis(tree, node, vertical) as usize, kind)
@@ -251,9 +251,9 @@ fn read<A: Values + ?Sized, F: FloatOps + crate::geometry::ShapeFloat>(tree: &A,
 /// The child's own axis for its parent's `vertical` (`axis_of`).
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(axis => ensures axis == sizing_requests::across(vertical, tree.layout(node).turned), no_unwind))]
+#[cfg_attr(verus_keep_ghost, verus_spec(axis => ensures axis == sizing_requests::across(vertical, tree.layout(node).node.turned), no_unwind))]
 fn child_axis<A: ValueModel + ?Sized>(tree: &A, node: A::Id, vertical: bool) -> bool {
-    sizing_requests::across(vertical, tree.params(node).turned)
+    sizing_requests::across(vertical, tree.params(node).node.turned)
 }
 
 /// Whether it is a flex item along its parent's `vertical` (`flexes`).
@@ -272,7 +272,7 @@ fn flex_item<A: ValueModel + ?Sized>(tree: &A, node: A::Id, vertical: bool) -> b
     no_unwind
 ))]
 fn declared_size<A: ValueModel + ?Sized>(tree: &A, node: A::Id, vertical: bool, kind: Kind) -> Option<Size> {
-    if tree.params(node).transform.is_some() {
+    if tree.params(node).node.transform.is_some() {
         return if matches!(kind, Kind::Regular) { Some(Size::FitContent) } else { None };
     }
     sizing_requests::read_declaration(tree, target(node, child_axis(tree, node, vertical), kind))
@@ -345,7 +345,7 @@ pub(crate) fn pre_growth<A: Values + ?Sized, F: FloatOps + crate::geometry::Shap
     };
     let min = capped_automatic::<A, F>(tree, node, vertical, min, max);
     // A flex item's hypothetical size starts from its basis.
-    let size = tree.params(node).size_rule.component(if child_axis(tree, node, vertical) { RuleAxis::Y } else { RuleAxis::X }).base.basis_of(size);
+    let size = tree.params(node).rules.rule.component(if child_axis(tree, node, vertical) { RuleAxis::Y } else { RuleAxis::X }).base.basis_of(size);
     let size = match max { Some(max) => F::min(size, max), None => size };
     match min { Some(min) => F::max(size, min), None => size }
 }
@@ -356,7 +356,7 @@ pub(crate) fn pre_growth<A: Values + ?Sized, F: FloatOps + crate::geometry::Shap
 pub(crate) fn fill_terms<A: Values + ?Sized, F: FloatOps + crate::geometry::ShapeFloat>(tree: &A, node: A::Id, vertical: bool, weight: Lu) -> Terms<FillNumber<F>> {
     // A flex item: its basis (its Regular), its declared bounds and its
     // factors; never its Final, which reads the share.
-    let rule = tree.params(node).size_rule.component(if child_axis(tree, node, vertical) { RuleAxis::Y } else { RuleAxis::X });
+    let rule = tree.params(node).rules.rule.component(if child_axis(tree, node, vertical) { RuleAxis::Y } else { RuleAxis::X });
     if flex_item(tree, node, vertical) {
         let shrink = match rule.base { crate::declarations::SizeBase::Flex { shrink, .. } => shrink, _ => Lu::ZERO };
         let size = read::<A, F>(tree, node, vertical, Kind::Regular);
@@ -386,7 +386,7 @@ pub(crate) fn fill_terms<A: Values + ?Sized, F: FloatOps + crate::geometry::Shap
         if collection::has_constraint(content, min, max) {
             let capped = content.is_some() && skips(declared_size(tree, node, vertical, Kind::Max), false);
             let weight = match content {
-                Some(size) if matches!(tree.params(node).size_rule.component(if child_axis(tree, node, vertical) { RuleAxis::Y } else { RuleAxis::X }).fill_unit, FillUnit::Content)
+                Some(size) if matches!(tree.params(node).rules.rule.component(if child_axis(tree, node, vertical) { RuleAxis::Y } else { RuleAxis::X }).fill_unit, FillUnit::Content)
                     && F::below(Lu::ZERO, size) => F::multiply(weight, size),
                 _ => weight,
             };

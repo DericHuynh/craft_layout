@@ -12,22 +12,24 @@ fn grid(width: Option<Lu>, columns: &[Track], rows: Option<&[Track]>, items: &[X
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
     tree.update_node_params(&root, LayoutParams {
-        size: Xy::new(width.map_or(Size::FitContent, Size::Pixels), Size::FitContent),
-        position: Xy::new_symm(Pos::Start),
-        anchor: Xy::new_symm(Anchor::Start),
-        children_layout: ChildrenLayout::Grid {
-            columns: GridTemplate::list(columns).unwrap().columns(),
-            spacing_x: Lu::ZERO,
-            spacing_y: Lu::ZERO,
-            main_axis: Axis::X,
-            backfill: false,
-            lanes: false,
+        rules: BoxRules { size: Xy::new(width.map_or(Size::FitContent, Size::Pixels), Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams {
+            arrangement: ChildrenLayout::Grid {
+                columns: GridTemplate::list(columns).unwrap().columns(),
+                spacing_x: Lu::ZERO,
+                spacing_y: Lu::ZERO,
+                main_axis: Axis::X,
+                backfill: false,
+                lanes: false,
+            },
+            grid_rows: rows.map(|rows| GridTracks::new(rows).unwrap()),
+            ..LayoutParams::DEFAULT.layout
         },
-        grid_rows: rows.map(|rows| GridTracks::new(rows).unwrap()),
+        item: ItemParams { position: Xy::new_symm(Pos::Start), anchor: Xy::new_symm(Anchor::Start), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     }).unwrap();
     // Items at their cells' start.
-    let item = |size| LayoutParams { size, position: Xy::new_symm(Pos::Start), anchor: Xy::new_symm(Anchor::Start), ..LayoutParams::DEFAULT };
+    let item = |size| LayoutParams { rules: BoxRules { size, ..LayoutParams::DEFAULT.rules }, item: ItemParams { position: Xy::new_symm(Pos::Start), anchor: Xy::new_symm(Anchor::Start), ..LayoutParams::DEFAULT.item }, ..LayoutParams::DEFAULT };
     let nodes: Vec<_> = items.iter().map(|&size| tree.add_node(&root, item(size)).unwrap()).collect();
     tree.solve_layout(Xy::new(Lu::px(1000), Lu::px(1000))).unwrap();
     let rects: Vec<XyRect> = nodes.iter().map(|n| tree.layout(n).unwrap()).collect();
@@ -85,21 +87,23 @@ fn content_tracks_follow_edits() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
     tree.update_node_params(&root, LayoutParams {
-        size: Xy::new(Size::Pixels(Lu::px(200)), Size::FitContent),
-        position: Xy::new_symm(Pos::Start),
-        anchor: Xy::new_symm(Anchor::Start),
-        children_layout: ChildrenLayout::Grid {
-            columns: GridTemplate::list(&[Track::max_content(), Track::fr(Lu::ONE)]).unwrap().columns(),
-            spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, main_axis: Axis::X, backfill: false, lanes: false,
+        rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(200)), Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams {
+            arrangement: ChildrenLayout::Grid {
+                columns: GridTemplate::list(&[Track::max_content(), Track::fr(Lu::ONE)]).unwrap().columns(),
+                spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, main_axis: Axis::X, backfill: false, lanes: false,
+            },
+            ..LayoutParams::DEFAULT.layout
         },
+        item: ItemParams { position: Xy::new_symm(Pos::Start), anchor: Xy::new_symm(Anchor::Start), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     }).unwrap();
-    let first = tree.add_node(&root, LayoutParams { size: px(Lu::px(30), Lu::px(10)), ..LayoutParams::DEFAULT }).unwrap();
-    let second = tree.add_node(&root, LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT }).unwrap();
+    let first = tree.add_node(&root, LayoutParams { rules: BoxRules { size: px(Lu::px(30), Lu::px(10)), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
+    let second = tree.add_node(&root, LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
     tree.solve_layout(Xy::new(Lu::px(1000), Lu::px(1000))).unwrap();
     assert_eq!(tree.layout(&second).unwrap().x, [Lu::px(30), Lu::px(200)]);
     // Widen the first item: its track follows, and the fr track shrinks.
-    tree.update_node_params(&first, LayoutParams { size: px(Lu::px(90), Lu::px(10)), ..LayoutParams::DEFAULT }).unwrap();
+    tree.update_node_params(&first, LayoutParams { rules: BoxRules { size: px(Lu::px(90), Lu::px(10)), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
     tree.solve_layout(Xy::new(Lu::px(1000), Lu::px(1000))).unwrap();
     assert_eq!(tree.layout(&second).unwrap().x, [Lu::px(90), Lu::px(200)]);
     // A fresh solve agrees.
@@ -116,22 +120,24 @@ fn an_items_margins_count_toward_its_track() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
     tree.update_node_params(&root, LayoutParams {
-        size: Xy::new(Size::Pixels(Lu::px(200)), Size::FitContent),
-        position: Xy::new_symm(Pos::Start),
-        anchor: Xy::new_symm(Anchor::Start),
-        children_layout: ChildrenLayout::Grid {
-            columns: GridTemplate::list(&[Track::max_content(), Track::fr(Lu::ONE)]).unwrap().columns(),
-            spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, main_axis: Axis::X, backfill: false, lanes: false,
+        rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(200)), Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams {
+            arrangement: ChildrenLayout::Grid {
+                columns: GridTemplate::list(&[Track::max_content(), Track::fr(Lu::ONE)]).unwrap().columns(),
+                spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, main_axis: Axis::X, backfill: false, lanes: false,
+            },
+            ..LayoutParams::DEFAULT.layout
         },
+        item: ItemParams { position: Xy::new_symm(Pos::Start), anchor: Xy::new_symm(Anchor::Start), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     }).unwrap();
     let item = |margin: Lu| LayoutParams {
-        size: px(Lu::px(30), Lu::px(10)),
-        margin: Xy::new([Margin::px(margin).unwrap(); 2], [Margin::ZERO; 2]),
+        rules: BoxRules { size: px(Lu::px(30), Lu::px(10)), ..LayoutParams::DEFAULT.rules },
+        item: ItemParams { margin: Xy::new([Margin::px(margin).unwrap(); 2], [Margin::ZERO; 2]), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     };
     let first = tree.add_node(&root, item(Lu::ZERO)).unwrap();
-    let second = tree.add_node(&root, LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT }).unwrap();
+    let second = tree.add_node(&root, LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
     tree.solve_layout(Xy::new(Lu::px(1000), Lu::px(1000))).unwrap();
     assert_eq!(tree.layout(&second).unwrap().x, [Lu::px(30), Lu::px(200)]);
     tree.update_node_params(&first, item(Lu::px(5))).unwrap();
@@ -151,18 +157,19 @@ fn a_margin_edit_moves_its_item_in_a_fixed_template() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
     tree.update_node_params(&root, LayoutParams {
-        size: Xy::new(Size::Pixels(Lu::px(200)), Size::FitContent),
-        children_layout: ChildrenLayout::Grid {
-            columns: GridTemplate::list(&[Track::px(Lu::px(50)), Track::fr(Lu::ONE)]).unwrap().columns(),
-            spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, main_axis: Axis::X, backfill: false, lanes: false,
+        rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(200)), Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams {
+            arrangement: ChildrenLayout::Grid {
+                columns: GridTemplate::list(&[Track::px(Lu::px(50)), Track::fr(Lu::ONE)]).unwrap().columns(),
+                spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, main_axis: Axis::X, backfill: false, lanes: false,
+            },
+            ..LayoutParams::DEFAULT.layout
         },
         ..LayoutParams::DEFAULT
     }).unwrap();
     let item = |margin: Lu| LayoutParams {
-        size: px(Lu::px(30), Lu::px(10)),
-        position: Xy::new_symm(Pos::Start),
-        anchor: Xy::new_symm(Anchor::Start),
-        margin: Xy::new([Margin::px(margin).unwrap(); 2], [Margin::ZERO; 2]),
+        rules: BoxRules { size: px(Lu::px(30), Lu::px(10)), ..LayoutParams::DEFAULT.rules },
+        item: ItemParams { position: Xy::new_symm(Pos::Start), anchor: Xy::new_symm(Anchor::Start), margin: Xy::new([Margin::px(margin).unwrap(); 2], [Margin::ZERO; 2]), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     };
     let first = tree.add_node(&root, item(Lu::ZERO)).unwrap();

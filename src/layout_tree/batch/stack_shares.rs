@@ -114,8 +114,8 @@ fn compile_share(
     axis: Axis,
 ) -> Option<Share> {
     let p = &params[row];
-    let crate::arrangement::Stack { axis: main, spacing, arrange: _ } = crate::arrangement::stack(&p.children_layout)?;
-    if main != axis || p.disabled {
+    let crate::arrangement::Stack { axis: main, spacing, arrange: _ } = crate::arrangement::stack(&p.layout.arrangement)?;
+    if main != axis || p.node.disabled {
         return None;
     }
     let mut next = nodes[row].and_then(Node::first);
@@ -125,7 +125,7 @@ fn compile_share(
     while let Some(child) = next {
         let style = &params[child];
         next = nodes[child].and_then(Node::next);
-        if style.disabled || style.free_placement {
+        if style.node.disabled || style.item.free_placement {
             continue;
         }
         // Shares in units of content, and what no claim covers, run on the
@@ -133,17 +133,17 @@ fn compile_share(
         if !params.extensions(child).sizing_within(crate::specializations::STACK_SHARE_CHILD) {
             return None;
         }
-        let [start, end] = style.margin[axis];
+        let [start, end] = style.item.margin[axis];
         if start.as_px().unwrap_or(Lu::ZERO) != Lu::ZERO || end.as_px().unwrap_or(Lu::ZERO) != Lu::ZERO {
             return None;
         }
-        let share_weight = style.fill_weight;
+        let share_weight = style.item.fill_weight;
         if !share_weight.is_finite() || share_weight < Lu::ZERO {
             return None;
         }
-        let regular = style.size[axis];
-        let min = style.min_size[axis];
-        let max = style.max_size[axis];
+        let regular = style.rules.size[axis];
+        let min = style.rules.min[axis];
+        let max = style.rules.max[axis];
         if !matches!(
             (regular, min, max),
             (Size::Fill, _, _) | (_, Some(Size::Fill), _) | (_, _, Some(Size::Fill))

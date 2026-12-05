@@ -2,10 +2,10 @@
 //! items checked against their parent's layout, typed handles.
 
 use super::{ChildId, LayoutTree, NodeId, TreeError};
-use crate::declarations::{Axis, ChildrenLayout, LayoutParams, Xy};
+use crate::declarations::{Axis, BoxRules, ChildrenLayout, LayoutParams, Measure, Xy};
 use crate::incremental::Parts;
 use crate::model::{
-    Arrangement, BoxRules, Grid, GridItem, Handle, Item, Layout, LayoutKind, Measure, NodeSpec, Overlay, OverlayItem, Place,
+    Arrangement, Grid, GridItem, Handle, Item, Layout, LayoutKind, NodeSpec, Overlay, OverlayItem, Place,
     Sequence, SequenceItem, kind_of,
 };
 use alloc::vec::Vec;
@@ -49,15 +49,13 @@ impl<T> LayoutTree<T> {
     /// Changes `node`'s size rules and padding. Only this part is written
     /// and compared (`LAYOUT.md` §2.5): the node's other parameters stay.
     pub fn set_rules(&mut self, node: &NodeId, rules: BoxRules) -> Result<(), TreeError> {
-        let mut params = *self.params(node)?;
-        rules.lower_into(&mut params);
+        let params = LayoutParams { rules, ..*self.params(node)? };
         self.update_parts(node, params, Parts::RULES)
     }
 
     /// Changes `node`'s own content.
     pub fn set_measure(&mut self, node: &NodeId, measure: Measure) -> Result<(), TreeError> {
-        let mut params = *self.params(node)?;
-        measure.lower_into(&mut params);
+        let params = LayoutParams { measure, ..*self.params(node)? };
         self.update_parts(node, params, Parts::MEASURE)
     }
 
@@ -149,7 +147,7 @@ impl<T> LayoutTree<T> {
     pub fn rearrange<P: Arrangement, L: Arrangement>(
         &mut self, node: Handle<P>, layout: L, mut items: impl FnMut(&ChildId) -> L::Item,
     ) -> Result<Handle<L>, TreeError> {
-        let free: Vec<bool> = self.children(&node.id)?.map(|child| self.params(&child).is_ok_and(|p| p.free_placement)).collect();
+        let free: Vec<bool> = self.children(&node.id)?.map(|child| self.params(&child).is_ok_and(|p| p.item.free_placement)).collect();
         let mut index = 0;
         let kept = |tree: &Self, child: &ChildId| tree.spec(child).map(|spec| spec.item);
         let mut olds = Vec::new();
@@ -167,13 +165,12 @@ impl<T> LayoutTree<T> {
 
 /// `params` as a spec, its item read under `parent` (`None`: the root).
 fn raise(params: &LayoutParams, parent: Option<&LayoutParams>) -> Option<NodeSpec> {
-    let rules = BoxRules { size: params.size, min: params.min_size, max: params.max_size, rule: params.size_rule, padding: params.padding };
-    let measure = Measure { text: params.text, image: params.image, custom: params.content_measure };
-    let mirrored_x = params.children_origin_flipped.x;
-    let layout = match params.children_layout {
+    let (rules, measure) = (params.rules, params.measure);
+    let mirrored_x = params.layout.origin_flipped.x;
+    let layout = match params.layout.arrangement {
         ChildrenLayout::Free => Layout::Overlay(Overlay { mirrored: mirrored_x }),
         ChildrenLayout::Sequence { axis, arrange, spacing, lines } => {
-            let reverse = params.children_origin_flipped[axis];
+            let reverse = params.layout.origin_flipped[axis];
             // A row's x flip is its reversal; a column's is its mirroring.
             let (reverse, mirrored) = match axis {
                 Axis::X => (reverse, false),
@@ -183,10 +180,10 @@ fn raise(params: &LayoutParams, parent: Option<&LayoutParams>) -> Option<NodeSpe
         }
         ChildrenLayout::Grid { columns, spacing_x, spacing_y, main_axis: Axis::X, backfill, lanes } => Layout::Grid(Grid {
             columns: crate::declarations::GridTemplate::from_columns(columns),
-            rows: params.grid_rows,
-            subgrid_rows: params.subgrid_rows,
-            implicit: params.implicit_tracks,
-            track_align: params.track_align,
+            rows: params.layout.grid_rows,
+            subgrid_rows: params.layout.subgrid_rows,
+            implicit: params.layout.implicit_tracks,
+            track_align: params.layout.track_align,
             gap: Xy::new(spacing_x, spacing_y),
             dense: backfill,
             lanes,
@@ -194,32 +191,32 @@ fn raise(params: &LayoutParams, parent: Option<&LayoutParams>) -> Option<NodeSpe
         }),
         ChildrenLayout::Grid { .. } => return None,
     };
-    let place = |axis: Axis| Place { pos: params.position[axis], anchor: params.anchor[axis] };
+    let place = |axis: Axis| Place { pos: params.item.position[axis], anchor: params.item.anchor[axis] };
     let item = match parent {
         None => Item::Root,
-        Some(_) if params.free_placement => Item::Overlay(OverlayItem {
+        Some(_) if params.item.free_placement => Item::Overlay(OverlayItem {
             place: Xy::new(place(Axis::X), place(Axis::Y)),
-            margin: params.margin,
-            margins_move: params.free_margins,
-            window_overflow: params.window_overflow,
+            margin: params.item.margin,
+            margins_move: params.item.free_margins,
+            window_overflow: params.item.window_overflow,
         }),
-        Some(parent) => match parent.children_layout {
+        Some(parent) => match parent.layout.arrangement {
             ChildrenLayout::Free => Item::Overlay(OverlayItem {
                 place: Xy::new(place(Axis::X), place(Axis::Y)),
-                margin: params.margin,
-                margins_move: params.free_margins,
-                window_overflow: params.window_overflow,
+                margin: params.item.margin,
+                margins_move: params.item.free_margins,
+                window_overflow: params.item.window_overflow,
             }),
             ChildrenLayout::Sequence { axis, .. } => {
-                Item::Sequence(SequenceItem { weight: params.fill_weight, cross: place(axis.other()), margin: params.margin })
+                Item::Sequence(SequenceItem { weight: params.item.fill_weight, cross: place(axis.other()), margin: params.item.margin })
             }
             ChildrenLayout::Grid { .. } => Item::Grid(GridItem {
-                start: params.grid_start,
-                span: params.grid_span,
+                start: params.item.grid_start,
+                span: params.item.grid_span,
                 place: Xy::new(place(Axis::X), place(Axis::Y)),
-                margin: params.margin,
+                margin: params.item.margin,
             }),
         },
     };
-    Some(NodeSpec { rules, measure, layout, item, disabled: params.disabled })
+    Some(NodeSpec { rules, measure, layout, item, disabled: params.node.disabled })
 }

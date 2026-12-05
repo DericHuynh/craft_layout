@@ -2,6 +2,7 @@
 //! `minmax` tracks, spans, placement at the track offsets and a grid sized
 //! by its content. Every frame is also solved from scratch, with and without
 //! ordered frames, and compared bit for bit.
+use craft_layout::{BoxRules, ChildrenParams, ItemParams};
 use craft_layout::Lu;
 
 use craft_layout::{
@@ -44,20 +45,21 @@ fn columns(tree: &Tree, nodes: &[ChildId]) -> Vec<[Lu; 2]> {
 fn grid(width: Size, tracks: &[Track], spacing: Lu) -> LayoutParams {
     let tracks = if tracks.is_empty() { &[Track::fr(Lu::ONE)][..] } else { tracks };
     LayoutParams {
-        size: Xy::new(width, Size::FitContent),
-        position: Xy::new(Pos::Start, Pos::Start),
-        anchor: Xy::new(Anchor::Start, Anchor::Start),
-        padding: Xy::new([Lu::px(5), Lu::px(5)], [Lu::ZERO, Lu::ZERO]),
-        children_layout: ChildrenLayout::Grid {
-            columns: MainAxisCellSize::Tracks(GridTracks::new(tracks).unwrap()),
-            spacing_x: spacing, spacing_y: Lu::px(2), main_axis: Axis::X, backfill: false, lanes: false
+        rules: BoxRules { size: Xy::new(width, Size::FitContent), padding: Xy::new([Lu::px(5), Lu::px(5)], [Lu::ZERO, Lu::ZERO]), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams {
+            arrangement: ChildrenLayout::Grid {
+                columns: MainAxisCellSize::Tracks(GridTracks::new(tracks).unwrap()),
+                spacing_x: spacing, spacing_y: Lu::px(2), main_axis: Axis::X, backfill: false, lanes: false
+            },
+            ..LayoutParams::DEFAULT.layout
         },
+        item: ItemParams { position: Xy::new(Pos::Start, Pos::Start), anchor: Xy::new(Anchor::Start, Anchor::Start), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     }
 }
 
 fn cell(span: u16) -> LayoutParams {
-    LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(10))), grid_span: Xy::new(span, 1), ..LayoutParams::DEFAULT }
+    LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules }, item: ItemParams { grid_span: Xy::new(span, 1), ..LayoutParams::DEFAULT.item }, ..LayoutParams::DEFAULT }
 }
 
 #[test]
@@ -106,7 +108,7 @@ fn a_content_sized_grid_fits_its_widest_item_per_fr() {
     let mut tree = Tree::new();
     let root = tree.root();
     let g = tree.add_node(&root, grid(Size::FitContent, &[Track::px(Lu::px(40)), Track::fr(Lu::ONE), Track::fr(Lu::px(2))], Lu::px(4))).unwrap();
-    let fixed = |w| LayoutParams { size: Xy::new(Size::Pixels(w), Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT };
+    let fixed = |w| LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(w), Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT };
     let a = tree.add_node(&g, fixed(Lu::px(20))).unwrap();
     let b = tree.add_node(&g, fixed(Lu::px(30))).unwrap();
     let c = tree.add_node(&g, fixed(Lu::px(25))).unwrap();
@@ -123,7 +125,7 @@ fn flipped_grids_place_from_the_end_and_edits_resize() {
     let mut tree = Tree::new();
     let root = tree.root();
     let mut params = grid(Size::Pixels(Lu::px(310)), &[Track::px(Lu::px(100)), Track::fr(Lu::ONE)], Lu::ZERO);
-    params.children_origin_flipped = Xy::new(true, false);
+    params.layout.origin_flipped = Xy::new(true, false);
     let g = tree.add_node(&root, params).unwrap();
     let items: Vec<ChildId> = (0..2).map(|_| tree.add_node(&g, cell(1)).unwrap()).collect();
     solve(&mut tree);
@@ -137,11 +139,9 @@ fn flipped_grids_place_from_the_end_and_edits_resize() {
 
 fn width_grid(columns: MainAxisCellSize) -> LayoutParams {
     LayoutParams {
-        size: Xy::new(Size::Pixels(Lu::px(310)), Size::FitContent),
-        position: Xy::new(Pos::Start, Pos::Start),
-        anchor: Xy::new(Anchor::Start, Anchor::Start),
-        padding: Xy::new([Lu::px(5), Lu::px(5)], [Lu::ZERO, Lu::ZERO]),
-        children_layout: ChildrenLayout::Grid { columns, spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, main_axis: Axis::X, backfill: false, lanes: false },
+        rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(310)), Size::FitContent), padding: Xy::new([Lu::px(5), Lu::px(5)], [Lu::ZERO, Lu::ZERO]), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Grid { columns, spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, main_axis: Axis::X, backfill: false, lanes: false }, ..LayoutParams::DEFAULT.layout },
+        item: ItemParams { position: Xy::new(Pos::Start, Pos::Start), anchor: Xy::new(Anchor::Start, Anchor::Start), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     }
 }
@@ -188,7 +188,7 @@ fn bases_that_overflow_shrink_when_the_template_asks() {
         let tracks = GridTracks::new(&[Track::px(Lu::px(200)), Track::minmax(Lu::px(100), Lu::ONE)]).unwrap();
         let tracks = if shrink { tracks.shrink_bases() } else { tracks };
         let mut params = grid(Size::Pixels(Lu::px(160)), &[], Lu::ZERO);
-        params.children_layout = ChildrenLayout::Grid {
+        params.layout.arrangement = ChildrenLayout::Grid {
             columns: MainAxisCellSize::Tracks(tracks), spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, main_axis: Axis::X, backfill: false, lanes: false
         };
         let g = tree.add_node(&root, params).unwrap();
@@ -207,11 +207,14 @@ fn a_subgrid_lines_up_with_the_tracks_it_spans() {
     let _first = tree.add_node(&g, cell(1)).unwrap();
     // A subgrid spanning the last two columns.
     let sub = tree.add_node(&g, LayoutParams {
-        size: Xy::new(Size::Fill, Size::FitContent),
-        grid_span: Xy::new(2, 1),
-        children_layout: ChildrenLayout::Grid {
-            columns: MainAxisCellSize::Subgrid, spacing_x: Lu::px(99), spacing_y: Lu::ZERO, main_axis: Axis::X, backfill: false, lanes: false
+        rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams {
+            arrangement: ChildrenLayout::Grid {
+                columns: MainAxisCellSize::Subgrid, spacing_x: Lu::px(99), spacing_y: Lu::ZERO, main_axis: Axis::X, backfill: false, lanes: false
+            },
+            ..LayoutParams::DEFAULT.layout
         },
+        item: ItemParams { grid_span: Xy::new(2, 1), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     }).unwrap();
     let inner: Vec<ChildId> = (0..3).map(|_| tree.add_node(&sub, cell(1)).unwrap()).collect();
@@ -226,16 +229,19 @@ fn a_subgrid_of_a_uniform_grid_keeps_its_cells() {
     let mut tree = Tree::new();
     let root = tree.root();
     let mut outer = grid(Size::Pixels(Lu::px(310)), &[], Lu::ZERO);
-    outer.children_layout = ChildrenLayout::Grid {
+    outer.layout.arrangement = ChildrenLayout::Grid {
         columns: MainAxisCellSize::Count(3), spacing_x: Lu::px(5), spacing_y: Lu::ZERO, main_axis: Axis::X, backfill: false, lanes: false
     };
     let g = tree.add_node(&root, outer).unwrap();
     let sub = tree.add_node(&g, LayoutParams {
-        size: Xy::new(Size::Fill, Size::FitContent),
-        grid_span: Xy::new(3, 1),
-        children_layout: ChildrenLayout::Grid {
-            columns: MainAxisCellSize::Subgrid, spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, main_axis: Axis::X, backfill: false, lanes: false
+        rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams {
+            arrangement: ChildrenLayout::Grid {
+                columns: MainAxisCellSize::Subgrid, spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, main_axis: Axis::X, backfill: false, lanes: false
+            },
+            ..LayoutParams::DEFAULT.layout
         },
+        item: ItemParams { grid_span: Xy::new(3, 1), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     }).unwrap();
     let inner: Vec<ChildId> = (0..3).map(|_| tree.add_node(&sub, cell(1)).unwrap()).collect();

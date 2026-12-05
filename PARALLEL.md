@@ -155,6 +155,28 @@ An evaluation of the codebase (2026-12-04) found the attribute-grammar core soun
 - R2d. Measurement on shared reference. Done: `SlotMeasure` (`batch/slot_host.rs`), the four measurements an isolated slot asks for, on `&self`. Sequentially it is `SourceMeasure`, the frame's source and row text-width cache behind cells, so the measurements and their order are those of direct evaluation. P3 gives each worker a `Sync` one (the source's own measurement made `&self`, or measured ahead per P2).
 - R2e. A slot evaluates against shared state. Done: isolated evaluation runs every slot on its own `SlotHost`, which holds the links, parameters, records and chain links by shared reference and writes only what it owns: working copies of the records it changes (`Overlay`), its mark and warnings (`SlotOutput`), and its frame data (a worker `LayoutData`: scratch, memo caches, the grid tracks of the pass, the warned flag). After the slot, `slot_host::isolated` merges the overlay's changed words and bits into the records, ORs the warned flag, and hands the mark and warnings to the frame host's `commit_slot`; the grid tracks are published at the end of the pass (`Host::end_isolated`). Slot evaluation is one generic function over `SlotEval` (the frame's direct sizes, records and outputs beside the solver's tree interface) in both evaluators (`evaluate_slot`; ordered `compute`), and the direct sizes are free functions over it (`batch::direct`), so direct and isolated evaluation share the code. The back-edge injection stays on the frame host around the slot. Not isolated: the warm sweep (disabled in isolated evaluation) and the prepare fast paths, which P3 schedules as whole programs. Checked: `real_workloads --isolated` (all workloads, both evaluators, 40 frames), `conformance --isolated` in release and debug (5,062), suites; callgrind on the direct path about 1% fewer instructions than before.
 
+### R3. Interned parameter parts: design
+
+**Measured (2026-12-05).** An interned `LayoutParams` is 1,112 bytes (the params table's docs said 160). The tracks are most of it: `children_layout` 288 (a grid's column template inline), `grid_rows` 264, `implicit_tracks` 64. The sizes, bounds and margins are 32 each; the item's fields 150 in all. Its fields are read in about 3,700 places across the engine, the proofs, ui, css and the tests, and built in 800 literals.
+
+**The target.** A node's parameters are its five parts, each owned by one party (`incremental::Parts`, `LAYOUT.md` §2.5):
+
+| Part | Type | Fields |
+| --- | --- | --- |
+| rules | `BoxRules` (the typed model's, plus `scrolls`) | `size`, `min`, `max`, `rule`, `padding`, `scrolls` |
+| measure | `Measure` (the typed model's) | `text`, `image`, `custom` |
+| layout | `ChildrenParams` | `arrangement` (`ChildrenLayout`), `grid_rows`, `subgrid_rows`, `implicit_tracks`, `track_align`, `origin_flipped`, `containment`, `contour_spacing`, `clearance` |
+| item | `ItemParams`, then typed by the parent (`Item`) | placement: `position`, `anchor`, `margin`, `fill_weight`, `grid_span`, `grid_start`, `free_placement`, `free_margins`, `offset`, `auto_margins`, `safe`, `static_position`, `window_overflow` |
+| node | `NodeParams` | `disabled`, `turned`, `transform`, `outline` |
+
+The params table interns each part in its own table, and a node holds five ids. The solver reads a view: one reference per part, so a read is `params.rules.size` whether it is built or stored. Nodes built alike share every part. Leaves share one layout part (which holds the tracks), so the tracks are out of line where they are not used. A changed part is found by comparing ids, without comparing fields. The typed model lowers part by part, and rules and measure need no lowering. Typed items (`LAYOUT.md` §2.3) make a field the parent does not read unrepresentable in the stored form, as it already is in the typed API.
+
+**Increments** (each sequential, bit-identical, committed on its own):
+- R3a. Nested parts (done 2026-12-05: about 4,000 reads and literals across the engine, the proofs, ui, css, tests and benchmarks moved by a compiler-driven script; `BoxRules` and `Measure` are the typed model's; `SameInput` per part, `Parts::differing` compares parts; root 2,412 verified in both configurations; suites, conformance 5,062, golden corpus and workload hashes unchanged). `LayoutParams` becomes `{ rules, measure, layout, item, node }`, with the renames above. Every read and literal migrates, by a compiler-driven script: each read takes its part's path, and each literal groups its fields by part. Exhaustive patterns (`extensions`, `Parts::differing`, `same_input`, the Kani oracle) name the parts. `safe_arrange` is the parent's: it moves to the layout part, with its edits seeded as a layout change.
+- R3b. Per-part interning and the read view. `ParamsColumn` holds five ids per row; `Kernel::node_layout_params` returns the view; `Parts::differing` compares ids where both sides are stored.
+- R3c. Typed items. The item part becomes `Item` (`Root`, `Sequence`, `Grid`, `Overlay`); reads of a field only one kind holds go through the kind (a `Sequence` item's weight). The flat item fields leave `LayoutParams`; the conformance translator and the corpus build items by their parent.
+- R3d. The documentation (`LAYOUT.md` §2.5, the params table's docs) and the memory figures.
+
 ### R4b. A shared graph kernel: evaluation scope
 
 **Question:** should craft_reactive's core run on the same verified graph machinery as layout?

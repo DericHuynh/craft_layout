@@ -52,11 +52,11 @@ fn single_edits_match_full() {
                     let after = reachable(&tree);
                     for (k, n) in after.iter().enumerate() {
                         let p = tree.params(n).unwrap();
-                        if before.get(k) != Some(p) { println!("  edited #{k}: {:?}\n    -> {:?}", before.get(k).map(|p| (p.size, p.min_size, p.max_size, p.padding, p.children_layout, p.fill_weight)), (p.size, p.min_size, p.max_size, p.padding, p.children_layout, p.fill_weight)); }
+                        if before.get(k) != Some(p) { println!("  edited #{k}: {:?}\n    -> {:?}", before.get(k).map(|p| (p.rules.size, p.rules.min, p.rules.max, p.rules.padding, p.layout.arrangement, p.item.fill_weight)), (p.rules.size, p.rules.min, p.rules.max, p.rules.padding, p.layout.arrangement, p.item.fill_weight)); }
                     }
                     for &k in diff.iter().take(6) {
                         let p = tree.params(&a[k].0).unwrap();
-                        println!("  node #{k} got {:?} want {:?}\n    size {:?} min {:?} max {:?} layout {:?} text {:?} parent {:?}", a[k].1, b[k].1, p.size, p.min_size, p.max_size, p.children_layout, p.text, tree.parent(&a[k].0).unwrap().map(|q| after.iter().position(|x| x == &q)));
+                        println!("  node #{k} got {:?} want {:?}\n    size {:?} min {:?} max {:?} layout {:?} text {:?} parent {:?}", a[k].1, b[k].1, p.rules.size, p.rules.min, p.rules.max, p.layout.arrangement, p.measure.text, tree.parent(&a[k].0).unwrap().map(|q| after.iter().position(|x| x == &q)));
                     }
                 }
             }
@@ -69,8 +69,8 @@ fn single_edits_match_full() {
 fn stack_only(tree: &mut Tree) {
     for node in reachable(tree) {
         let mut params = *tree.params(&node).unwrap();
-        if !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. }) {
-            params.children_layout = ChildrenLayout::Sequence { arrange: Arrange::Start, axis: Axis::Y, spacing: Lu::px(2), lines: None };
+        if !matches!(params.layout.arrangement, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. }) {
+            params.layout.arrangement = ChildrenLayout::Sequence { arrange: Arrange::Start, axis: Axis::Y, spacing: Lu::px(2), lines: None };
             tree.update_node_params(&node, params).unwrap();
         }
     }
@@ -92,12 +92,12 @@ fn ordered_only(tree: &mut Tree) {
         let mut params = *tree.params(&node).unwrap();
         let before = params;
         for axis in [Axis::X, Axis::Y] {
-            params.size[axis] = unratio(params.size[axis]);
-            params.min_size[axis] = params.min_size[axis].map(unratio);
-            params.max_size[axis] = params.max_size[axis].map(unratio);
+            params.rules.size[axis] = unratio(params.rules.size[axis]);
+            params.rules.min[axis] = params.rules.min[axis].map(unratio);
+            params.rules.max[axis] = params.rules.max[axis].map(unratio);
         }
-        if !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. }) {
-            params.children_layout = ChildrenLayout::Sequence { arrange: Arrange::Start, axis: Axis::Y, spacing: Lu::px(2), lines: None };
+        if !matches!(params.layout.arrangement, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. }) {
+            params.layout.arrangement = ChildrenLayout::Sequence { arrange: Arrange::Start, axis: Axis::Y, spacing: Lu::px(2), lines: None };
         }
         if params != before {
             tree.update_node_params(&node, params).unwrap();
@@ -169,10 +169,10 @@ fn sequences(shape: fn(&mut Tree), mostly_ordered: bool) {
                 if bad <= 5 {
                     println!("sequence {sequence} step {step} {mutation:?}: {diff} of {} nodes differ, {stats:?}", a.len());
                     let all = reachable(&tree);
-                    for (k, n) in all.iter().enumerate() { let p = tree.params(n).unwrap(); if before.get(k) != Some(p) { println!("  edited #{k}: {:?} -> size {:?} min {:?} max {:?} pad {:?} layout {:?} w {}", before.get(k).map(|q| (q.size, q.min_size, q.max_size, q.padding, q.children_layout, q.fill_weight)), p.size, p.min_size, p.max_size, p.padding, p.children_layout, p.fill_weight); } }
+                    for (k, n) in all.iter().enumerate() { let p = tree.params(n).unwrap(); if before.get(k) != Some(p) { println!("  edited #{k}: {:?} -> size {:?} min {:?} max {:?} pad {:?} layout {:?} w {}", before.get(k).map(|q| (q.rules.size, q.rules.min, q.rules.max, q.rules.padding, q.layout.arrangement, q.item.fill_weight)), p.rules.size, p.rules.min, p.rules.max, p.rules.padding, p.layout.arrangement, p.item.fill_weight); } }
                     for k in (0..a.len()).filter(|&k| a[k].1.map(|r| [r.x, r.y]) != b[k].1.map(|r| [r.x, r.y])) {
                         let p = tree.params(&a[k].0).unwrap();
-                        println!("  #{k} got {:?} want {:?} size {:?} pos {:?} layout {:?} parent {:?} pad {:?}", a[k].1, b[k].1, p.size, p.position, p.children_layout, tree.parent(&a[k].0).unwrap().map(|q| all.iter().position(|x| x == &q)), p.padding);
+                        println!("  #{k} got {:?} want {:?} size {:?} pos {:?} layout {:?} parent {:?} pad {:?}", a[k].1, b[k].1, p.rules.size, p.item.position, p.layout.arrangement, tree.parent(&a[k].0).unwrap().map(|q| all.iter().position(|x| x == &q)), p.rules.padding);
                     }
                 }
                 break;

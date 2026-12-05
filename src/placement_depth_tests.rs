@@ -28,7 +28,9 @@ impl DeepTree {
             ChildrenLayout::Grid { columns: MainAxisCellSize::Count(1), main_axis: X, spacing_x: Lu::HALF, spacing_y: Lu::HALF, backfill: false, lanes: false },
         ];
         let params = layouts.map(|children_layout| LayoutParams {
-            children_layout, size: Xy::new_symm(Size::Pixels(Lu::px(8))), ..LayoutParams::DEFAULT
+            rules: BoxRules { size: Xy::new_symm(Size::Pixels(Lu::px(8))), ..LayoutParams::DEFAULT.rules },
+            layout: ChildrenParams { arrangement: children_layout, ..LayoutParams::DEFAULT.layout },
+            ..LayoutParams::DEFAULT
         });
         Self { depth, params, data: vec![data; depth * 2 + 1], layout: LayoutData::new(), order: Vec::new() }
     }

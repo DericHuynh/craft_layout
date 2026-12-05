@@ -41,7 +41,7 @@ use crate::placement::{modes, node::{PlacementLinks, finite_from_order}};
 #[cfg(verus_keep_ghost)]
 verus! {
 pub(crate) closed spec fn hidden<T: Records + ?Sized>(tree: &T) -> spec_fn(T::Id) -> bool {
-    |id: T::Id| tree.layout_params(id).disabled
+    |id: T::Id| tree.layout_params(id).node.disabled
 }
 
 pub(crate) open spec fn enabled_wrap_children<T: Records + ?Sized>(tree: &T, parent: T::Id) -> bool {
@@ -122,7 +122,7 @@ fn following<T: Records + ?Sized>(tree: &T, parent: T::Id, child: T::Id) -> Opti
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 fn margin<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Lu {
-    let [start, end] = *params.margin.component(axis);
+    let [start, end] = *params.item.margin.component(axis);
     F::margin(start).add(F::margin(end))
 }
 
@@ -135,16 +135,16 @@ fn with_margin(size: Lu, margin: Lu) -> Lu { if margin.0 == 0 { size } else { si
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 fn independent(params: &LayoutParams, axis: Axis) -> bool {
-    params.min_size.component(axis).is_none() && params.max_size.component(axis).is_none()
+    params.rules.min.component(axis).is_none() && params.rules.max.component(axis).is_none()
 }
 
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 fn starts_on_cross(params: &LayoutParams, cross: Axis) -> bool {
-    let [left, right] = params.margin.x;
-    let [top, bottom] = params.margin.y;
-    matches!(params.position.component(cross), Pos::Start)
+    let [left, right] = params.item.margin.x;
+    let [top, bottom] = params.item.margin.y;
+    matches!(params.item.position.component(cross), Pos::Start)
         && left.is_zero() && right.is_zero() && top.is_zero() && bottom.is_zero()
 }
 
@@ -171,7 +171,7 @@ fn store<T: Records + ?Sized>(tree: &mut T, parent: T::Id, mut next: Option<T::I
         count -= 1;
         let size = if has_fills {
             let params = tree.params(child);
-            if matches!(params.size.component(cross), Size::Fill) {
+            if matches!(params.rules.size.component(cross), Size::Fill) {
                 let margin = margin::<T::Float>(params, cross);
                 Some(if margin.0 == 0 { extent } else { T::Float::max(extent.sub(margin), Lu::ZERO) })
             } else { None }
@@ -201,18 +201,18 @@ fn store<T: Records + ?Sized>(tree: &mut T, parent: T::Id, mut next: Option<T::I
 pub(crate) fn try_prepare<T: Records + ?Sized>(tree: &mut T, parent: T::Id, data: &mut NodeLayoutData) {
     if data.n_placed_children < 4 || data.n_placed_children == u32::MAX { return; }
     let params = tree.params(parent);
-    let ChildrenLayout::Sequence { axis, spacing, lines: Some(crate::declarations::Lines { gap: line_spacing, .. }), .. } = params.children_layout else { return; };
+    let ChildrenLayout::Sequence { axis, spacing, lines: Some(crate::declarations::Lines { gap: line_spacing, .. }), .. } = params.layout.arrangement else { return; };
     let (spacing, line_spacing) = ((spacing), (line_spacing));
     let cross = axis.other();
-    if !matches!(params.size.component(cross), Size::FitContent)
-        || !matches!(params.size.component(axis), Size::Pixels(_))
+    if !matches!(params.rules.size.component(cross), Size::FitContent)
+        || !matches!(params.rules.size.component(axis), Size::Pixels(_))
         || data.flags.check_state(axis, Kind::Final) != SOLVED
         || !independent(params, axis) || !independent(params, cross)
         || !T::Float::finite(spacing) || !T::Float::finite(line_spacing)
     {
         return;
     }
-    let [pad_start, pad_end] = *params.padding.component(axis);
+    let [pad_start, pad_end] = *params.rules.padding.component(axis);
     let (pad_start, pad_end) = ((pad_start), (pad_end));
     let main_final = slot_index(axis, Kind::Final);
     let cross_regular = slot_index(cross, Kind::Regular);
@@ -245,11 +245,11 @@ pub(crate) fn try_prepare<T: Records + ?Sized>(tree: &mut T, parent: T::Id, data
     while let Some(child) = next {
         next = following(tree, parent, child);
         let params = tree.params(child);
-        if params.disabled || params.free_placement
-            || !matches!(params.size.component(axis), Size::Pixels(_))
-            || !matches!(params.size.component(cross), Size::Pixels(_) | Size::Fill)
+        if params.node.disabled || params.item.free_placement
+            || !matches!(params.rules.size.component(axis), Size::Pixels(_))
+            || !matches!(params.rules.size.component(cross), Size::Pixels(_) | Size::Fill)
             || !independent(params, axis) || !independent(params, cross)
-            || !matches!(params.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
+            || !matches!(params.layout.arrangement, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
             || tree.first(child).is_some()
         { return; }
         #[cfg(verus_keep_ghost)]
@@ -262,7 +262,7 @@ pub(crate) fn try_prepare<T: Records + ?Sized>(tree: &mut T, parent: T::Id, data
         #[cfg(verus_keep_ghost)]
         { accepted = accept(accepted, child); }
         let record = tree.record(child);
-        let fill = matches!(params.size.component(cross), Size::Fill);
+        let fill = matches!(params.rules.size.component(cross), Size::Fill);
         if record.flags.check_state(axis, Kind::Final) != SOLVED
             || (fill && (record.flags.check_state(cross, Kind::Regular) != UNSOLVED
                 || record.flags.check_state(cross, Kind::Final) != UNSOLVED))
@@ -311,7 +311,7 @@ pub(crate) fn try_prepare<T: Records + ?Sized>(tree: &mut T, parent: T::Id, data
         let params = tree.params(child);
         let record = tree.record(child);
         let base = with_margin(record.values[main_final], margin::<T::Float>(params, axis));
-        let preferred = if matches!(params.size.component(cross), Size::Fill) { Lu::ZERO } else { record.values[cross_regular] };
+        let preferred = if matches!(params.rules.size.component(cross), Size::Fill) { Lu::ZERO } else { record.values[cross_regular] };
         let rise = with_margin(preferred, margin::<T::Float>(params, cross));
         let combined = if count == 0 { base } else { wrap_lines::extend_main(width, spacing, base) };
         if count != 0 && wrap_lines::beyond_limit(combined, limit) {
@@ -433,8 +433,8 @@ fn save_rows<I: Copy>(rows: &Vec<PreparedStackLeaf<I>>) -> (saved: Ghost<Seq<Pre
 fn take_run<T: StartActions + ?Sized>(tree: &mut T, parent: T::Id) -> Option<PackedRun<T::Id>> {
     let expected = tree.record(parent).n_placed_children;
     let params = tree.params(parent);
-    if !matches!(params.children_layout, ChildrenLayout::Sequence { arrange: Arrange::Start, lines: Some(_), .. })
-        || params.children_origin_flipped.x || params.children_origin_flipped.y
+    if !matches!(params.layout.arrangement, ChildrenLayout::Sequence { arrange: Arrange::Start, lines: Some(_), .. })
+        || params.layout.origin_flipped.x || params.layout.origin_flipped.y
         || expected < 16
     {
         return None;
@@ -476,7 +476,7 @@ fn take_run<T: StartActions + ?Sized>(tree: &mut T, parent: T::Id) -> Option<Pac
     no_unwind
 ))]
 pub(crate) fn try_leaf_wrap<T: StartActions + ?Sized>(tree: &mut T, parent: T::Id) -> Option<u32> {
-    let ChildrenLayout::Sequence { axis, lines: Some(_), .. } = tree.params(parent).children_layout else { return None; };
+    let ChildrenLayout::Sequence { axis, lines: Some(_), .. } = tree.params(parent).layout.arrangement else { return None; };
     let mut run = take_run(tree, parent);
     // Keep axis selection outside both child walks.
     let result = match axis {
@@ -552,18 +552,18 @@ fn prepare_leaf_wrap<T: StartActions + ?Sized, const HORIZONTAL: bool>(
     run: &mut Option<PackedRun<T::Id>>,
 ) -> Option<u32> {
     let params = tree.params(parent);
-    let ChildrenLayout::Sequence { spacing, lines: Some(crate::declarations::Lines { gap: line_spacing, .. }), .. } = params.children_layout else { return None; };
+    let ChildrenLayout::Sequence { spacing, lines: Some(crate::declarations::Lines { gap: line_spacing, .. }), .. } = params.layout.arrangement else { return None; };
     let (spacing, line_spacing) = ((spacing), (line_spacing));
     let axis = if HORIZONTAL { Axis::X } else { Axis::Y };
     let cross = axis.other();
-    if !matches!(params.size.component(cross), Size::FitContent)
+    if !matches!(params.rules.size.component(cross), Size::FitContent)
         || !independent(params, axis) || !independent(params, cross)
         || !T::Float::finite(spacing) || !T::Float::finite(line_spacing)
     { return None; }
-    let Size::Pixels(parent_size) = *params.size.component(axis) else { return None; };
+    let Size::Pixels(parent_size) = *params.rules.size.component(axis) else { return None; };
     let parent_size = parent_size;
     if !T::Float::finite(parent_size) { return None; }
-    let [pad_start, pad_end] = *params.padding.component(axis);
+    let [pad_start, pad_end] = *params.rules.padding.component(axis);
     let (pad_start, pad_end) = ((pad_start), (pad_end));
     let limit = T::Float::max(parent_size.sub(pad_start.add(pad_end)), Lu::ZERO);
     if !T::Float::finite(limit) { return None; }
@@ -609,16 +609,16 @@ fn prepare_leaf_wrap<T: StartActions + ?Sized, const HORIZONTAL: bool>(
     while let Some(child) = next {
         next = following(tree, parent, child);
         let p = tree.params(child);
-        let Size::Pixels(main) = *p.size.component(axis) else { return None; };
+        let Size::Pixels(main) = *p.rules.size.component(axis) else { return None; };
         let main = main;
-        let other = match *p.size.component(cross) {
+        let other = match *p.rules.size.component(cross) {
             Size::Pixels(other) => other,
             Size::Fill => { has_fills = true; Lu::ZERO },
             _ => return None,
         };
-        if p.disabled || p.free_placement || !independent(p, axis) || !independent(p, cross)
+        if p.node.disabled || p.item.free_placement || !independent(p, axis) || !independent(p, cross)
             || !T::Float::finite(main) || !T::Float::finite(other)
-            || !matches!(p.children_layout, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
+            || !matches!(p.layout.arrangement, ChildrenLayout::Free | ChildrenLayout::Sequence { lines: None, .. })
             || tree.first(child).is_some()
         { return None; }
         #[cfg(verus_keep_ghost)]
@@ -635,13 +635,13 @@ fn prepare_leaf_wrap<T: StartActions + ?Sized, const HORIZONTAL: bool>(
             modes::leaf_path_push(links, hidden(old(tree)), head, line@, child);
         }
         has_spans |= crate::declarations::grid_searched(p);
-        let [left, right] = p.margin.x;
-        let [top, bottom] = p.margin.y;
+        let [left, right] = p.item.margin.x;
+        let [top, bottom] = p.item.margin.y;
         let zero_margins = left.is_zero() && right.is_zero() && top.is_zero() && bottom.is_zero();
         #[cfg(verus_keep_ghost)]
         let admitted_rows = save_run(run);
         {
-            direct_start = direct_start && zero_margins && matches!(p.position.component(cross), Pos::Start);
+            direct_start = direct_start && zero_margins && matches!(p.item.position.component(cross), Pos::Start);
             if !direct_start {
                 if let Some(run) = run { run.recording = false; }
             }
@@ -794,7 +794,7 @@ fn write_leaf_line<T: StartActions + ?Sized, const HORIZONTAL: bool>(
             assert(remaining@ == seq![child] + line_ids(tree.order(), next, (count - 1) as nat));
         }
         let params = tree.params(child);
-        let (x, y, fill) = match (params.size.x, params.size.y) {
+        let (x, y, fill) = match (params.rules.size.x, params.rules.size.y) {
             (Size::Pixels(x), Size::Pixels(y)) => ((x), (y), false),
             (Size::Pixels(x), Size::Fill) if matches!(cross_axis, Y) => {
                 let margin = if zero_margins { Lu::ZERO } else { margin::<T::Float>(params, Y) };

@@ -12,63 +12,11 @@
 
 use crate::Lu;
 use crate::declarations::{
-    Axis, ChildrenLayout, ContentMeasure, GridTemplate, LayoutParams, Lines, Margin, Size, SizeRule, TextContent,
+    Axis, BoxRules, ChildrenLayout, GridTemplate, LayoutParams, Lines, Margin, Measure,
     Xy,
 };
 use crate::placement_geometry::{Anchor, Arrange, Pos, WindowOverflow};
 use core::marker::PhantomData;
-
-/// A node's size on each axis and its padding: `clamp(base, min, max)` per
-/// axis (`SizeRule`), with padding on its two sides.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BoxRules {
-    pub size: Xy<Size>,
-    pub min: Xy<Option<Size>>,
-    pub max: Xy<Option<Size>>,
-    pub rule: Xy<SizeRule>,
-    /// Start and end on each axis, physical (left, right; top, bottom).
-    pub padding: Xy<[Lu; 2]>,
-}
-
-impl BoxRules {
-    /// As big as its content on both axes.
-    pub const FIT: BoxRules = BoxRules::sized(Size::FitContent, Size::FitContent);
-    /// As big as its parent gives it on both axes.
-    pub const FILL: BoxRules = BoxRules::sized(Size::Fill, Size::Fill);
-
-    /// `width` × `height`, no bounds, no padding.
-    pub const fn sized(width: Size, height: Size) -> BoxRules {
-        BoxRules {
-            size: Xy { x: width, y: height },
-            min: Xy { x: None, y: None },
-            max: Xy { x: None, y: None },
-            rule: Xy { x: SizeRule::DEFAULT, y: SizeRule::DEFAULT },
-            padding: Xy { x: [Lu::ZERO, Lu::ZERO], y: [Lu::ZERO, Lu::ZERO] },
-        }
-    }
-
-    /// With `padding` on every side.
-    pub const fn padded(mut self, padding: Lu) -> BoxRules {
-        self.padding = Xy { x: [padding, padding], y: [padding, padding] };
-        self
-    }
-}
-
-/// A node's own content: text, a fixed-size image, a custom measure.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Measure {
-    pub text: TextContent,
-    pub image: Option<Xy<Lu>>,
-    pub custom: ContentMeasure,
-}
-
-impl Measure {
-    /// No content of its own: sized by its children.
-    pub const NONE: Measure = Measure { text: TextContent::None, image: None, custom: ContentMeasure::None };
-
-    /// Wrapping text, measured by the kernel.
-    pub const TEXT: Measure = Measure { text: TextContent::Wrapping, image: None, custom: ContentMeasure::None };
-}
 
 /// Children one after another along `axis`, `gap` apart; broken into lines
 /// when it has `lines`.
@@ -285,34 +233,11 @@ impl NodeSpec {
     /// The parameters the solver reads (`LayoutParams`): each of its fields
     /// comes from one part here.
     pub fn lower(&self) -> LayoutParams {
-        let mut params = LayoutParams::DEFAULT;
-        self.rules.lower_into(&mut params);
-        self.measure.lower_into(&mut params);
-        params.disabled = self.disabled;
+        let mut params = LayoutParams { rules: self.rules, measure: self.measure, ..LayoutParams::DEFAULT };
+        params.node.disabled = self.disabled;
         self.layout.lower_into(&mut params);
         self.item.lower_into(&mut params);
         params
-    }
-}
-
-impl BoxRules {
-    /// Writes this part into `params`: its sizes, rule and padding.
-    pub(crate) fn lower_into(&self, params: &mut LayoutParams) {
-        let BoxRules { size, min, max, rule, padding } = *self;
-        params.size = size;
-        params.min_size = min;
-        params.max_size = max;
-        params.size_rule = rule;
-        params.padding = padding;
-    }
-}
-
-impl Measure {
-    /// Writes this part into `params`: its text, image and custom measure.
-    pub(crate) fn lower_into(&self, params: &mut LayoutParams) {
-        params.text = self.text;
-        params.image = self.image;
-        params.content_measure = self.custom;
     }
 }
 
@@ -320,29 +245,29 @@ impl Layout {
     /// Writes this part into `params`: the arrangement, its frame's
     /// direction and a grid's rows, replacing the layout they held.
     pub(crate) fn lower_into(&self, params: &mut LayoutParams) {
-        params.children_origin_flipped = LayoutParams::DEFAULT.children_origin_flipped;
-        params.grid_rows = None;
-        params.subgrid_rows = false;
-        params.implicit_tracks = LayoutParams::DEFAULT.implicit_tracks;
-        params.track_align = LayoutParams::DEFAULT.track_align;
+        params.layout.origin_flipped = LayoutParams::DEFAULT.layout.origin_flipped;
+        params.layout.grid_rows = None;
+        params.layout.subgrid_rows = false;
+        params.layout.implicit_tracks = LayoutParams::DEFAULT.layout.implicit_tracks;
+        params.layout.track_align = LayoutParams::DEFAULT.layout.track_align;
         match *self {
             Layout::Overlay(Overlay { mirrored }) => {
-                params.children_layout = ChildrenLayout::Free;
-                params.children_origin_flipped.x = mirrored;
+                params.layout.arrangement = ChildrenLayout::Free;
+                params.layout.origin_flipped.x = mirrored;
             }
             Layout::Sequence(Sequence { axis, gap, arrange, reverse, mirrored, lines }) => {
-                params.children_layout = ChildrenLayout::Sequence { axis, arrange, spacing: gap, lines };
-                params.children_origin_flipped[axis] = reverse;
+                params.layout.arrangement = ChildrenLayout::Sequence { axis, arrange, spacing: gap, lines };
+                params.layout.origin_flipped[axis] = reverse;
                 if mirrored {
-                    params.children_origin_flipped.x = !params.children_origin_flipped.x;
+                    params.layout.origin_flipped.x = !params.layout.origin_flipped.x;
                 }
             }
             Layout::Grid(Grid { columns, rows, subgrid_rows, implicit, track_align, gap, dense, lanes, mirrored }) => {
-                params.grid_rows = rows;
-                params.subgrid_rows = subgrid_rows;
-                params.implicit_tracks = implicit;
-                params.track_align = track_align;
-                params.children_layout = ChildrenLayout::Grid {
+                params.layout.grid_rows = rows;
+                params.layout.subgrid_rows = subgrid_rows;
+                params.layout.implicit_tracks = implicit;
+                params.layout.track_align = track_align;
+                params.layout.arrangement = ChildrenLayout::Grid {
                     columns: columns.columns(),
                     spacing_x: gap.x,
                     spacing_y: gap.y,
@@ -350,7 +275,7 @@ impl Layout {
                     backfill: dense,
                     lanes,
                 };
-                params.children_origin_flipped.x = mirrored;
+                params.layout.origin_flipped.x = mirrored;
             }
         }
     }
@@ -361,39 +286,39 @@ impl Item {
     /// replacing the item they held.
     pub(crate) fn lower_into(&self, params: &mut LayoutParams) {
         let default = LayoutParams::DEFAULT;
-        params.position = Xy::new_symm(Pos::Start);
-        params.anchor = Xy::new_symm(Anchor::Start);
-        params.margin = default.margin;
-        params.fill_weight = default.fill_weight;
-        params.grid_span = default.grid_span;
-        params.grid_start = default.grid_start;
-        params.free_placement = false;
-        params.free_margins = false;
-        params.window_overflow = default.window_overflow;
+        params.item.position = Xy::new_symm(Pos::Start);
+        params.item.anchor = Xy::new_symm(Anchor::Start);
+        params.item.margin = default.item.margin;
+        params.item.fill_weight = default.item.fill_weight;
+        params.item.grid_span = default.item.grid_span;
+        params.item.grid_start = default.item.grid_start;
+        params.item.free_placement = false;
+        params.item.free_margins = false;
+        params.item.window_overflow = default.item.window_overflow;
         match *self {
             Item::Root => {}
             Item::Sequence(SequenceItem { weight, cross, margin }) => {
                 // Along the sequence its position is ignored: both axes take
                 // the cross placement.
-                params.fill_weight = weight;
-                params.position = Xy::new_symm(cross.pos);
-                params.anchor = Xy::new_symm(cross.anchor);
-                params.margin = margin;
+                params.item.fill_weight = weight;
+                params.item.position = Xy::new_symm(cross.pos);
+                params.item.anchor = Xy::new_symm(cross.anchor);
+                params.item.margin = margin;
             }
             Item::Grid(GridItem { start, span, place, margin }) => {
-                params.grid_start = start;
-                params.grid_span = span;
-                params.position = Xy::new(place.x.pos, place.y.pos);
-                params.anchor = Xy::new(place.x.anchor, place.y.anchor);
-                params.margin = margin;
+                params.item.grid_start = start;
+                params.item.grid_span = span;
+                params.item.position = Xy::new(place.x.pos, place.y.pos);
+                params.item.anchor = Xy::new(place.x.anchor, place.y.anchor);
+                params.item.margin = margin;
             }
             Item::Overlay(OverlayItem { place, margin, margins_move, window_overflow }) => {
-                params.free_placement = true;
-                params.free_margins = margins_move;
-                params.position = Xy::new(place.x.pos, place.y.pos);
-                params.anchor = Xy::new(place.x.anchor, place.y.anchor);
-                params.margin = margin;
-                params.window_overflow = window_overflow;
+                params.item.free_placement = true;
+                params.item.free_margins = margins_move;
+                params.item.position = Xy::new(place.x.pos, place.y.pos);
+                params.item.anchor = Xy::new(place.x.anchor, place.y.anchor);
+                params.item.margin = margin;
+                params.item.window_overflow = window_overflow;
             }
         }
     }
@@ -401,7 +326,7 @@ impl Item {
 
 /// The kind of layout `params` arrange their children in.
 pub(crate) const fn kind_of(params: &LayoutParams) -> LayoutKind {
-    match params.children_layout {
+    match params.layout.arrangement {
         ChildrenLayout::Free => LayoutKind::Overlay,
         ChildrenLayout::Sequence { .. } => LayoutKind::Sequence,
         ChildrenLayout::Grid { .. } => LayoutKind::Grid,

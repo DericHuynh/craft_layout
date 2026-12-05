@@ -114,37 +114,42 @@ pub fn random_params(rng: &mut StdRng) -> LayoutParams {
     if let (Size::AspectRatio(_), Size::AspectRatio(_)) = (size.x, size.y) {
         size.y = Size::FitContent;
     }
+    // Drawn in the corpus's order, which the golden files depend on.
+    let fill_weight = factor(rng, 0.5, 2.0);
+    let padding = Xy::new([whole(rng, 0.0, 8.0), Lu::ZERO], [Lu::ZERO, whole(rng, 0.0, 8.0)]);
+    let arrangement = random_children_layout(rng);
+    let free_placement = rng.random_bool(0.08);
+    let disabled = rng.random_bool(0.03);
+    let position = Xy::new(random_pos(rng), random_pos(rng));
+    let anchor = Xy::new(random_anchor(rng), random_anchor(rng));
+    let origin_flipped = Xy::new(rng.random_bool(0.2), rng.random_bool(0.2));
+    let window_overflow = Xy::new(random_window_overflow(rng), random_window_overflow(rng));
+    let text = match rng.random_range(0..20) {
+        0..3 => TextContent::Wrapping,
+        3 => TextContent::Fixed,
+        _ => TextContent::None,
+    };
     let mut params = LayoutParams {
-        size,
-        fill_weight: factor(rng, 0.5, 2.0),
-        padding: Xy::new([whole(rng, 0.0, 8.0), Lu::ZERO], [Lu::ZERO, whole(rng, 0.0, 8.0)]),
-        children_layout: random_children_layout(rng),
-        free_placement: rng.random_bool(0.08),
-        disabled: rng.random_bool(0.03),
-        position: Xy::new(random_pos(rng), random_pos(rng)),
-        anchor: Xy::new(random_anchor(rng), random_anchor(rng)),
-        children_origin_flipped: Xy::new(rng.random_bool(0.2), rng.random_bool(0.2)),
-        window_overflow: Xy::new(random_window_overflow(rng), random_window_overflow(rng)),
-        text: match rng.random_range(0..20) {
-            0..3 => TextContent::Wrapping,
-            3 => TextContent::Fixed,
-            _ => TextContent::None,
-        },
+        rules: BoxRules { size, padding, ..LayoutParams::DEFAULT.rules },
+        measure: Measure { text, ..LayoutParams::DEFAULT.measure },
+        layout: ChildrenParams { arrangement, origin_flipped, ..LayoutParams::DEFAULT.layout },
+        item: ItemParams { fill_weight, free_placement, position, anchor, window_overflow, ..LayoutParams::DEFAULT.item },
+        node: NodeParams { disabled, ..LayoutParams::DEFAULT.node },
         ..LayoutParams::DEFAULT
     };
     for axis in [Axis::X, Axis::Y] {
         if rng.random_bool(0.15) {
-            params.min_size[axis] = Some(random_min_size(rng));
+            params.rules.min[axis] = Some(random_min_size(rng));
         }
         if rng.random_bool(0.1) {
-            params.max_size[axis] = Some(random_max_size(rng));
+            params.rules.max[axis] = Some(random_max_size(rng));
         }
     }
     if rng.random_bool(0.15) {
-        params.grid_span = Xy::new(rng.random_range(1..4), rng.random_range(1..4));
+        params.item.grid_span = Xy::new(rng.random_range(1..4), rng.random_range(1..4));
     }
     if rng.random_bool(0.2) {
-        params.image = Some(Xy::new(whole(rng, 5.0, 50.0), whole(rng, 5.0, 50.0)));
+        params.measure.image = Some(Xy::new(whole(rng, 5.0, 50.0), whole(rng, 5.0, 50.0)));
     }
     params
 }
@@ -168,14 +173,14 @@ pub fn random_tree(rng: &mut StdRng) -> Tree {
     let mut tree = Tree::with_capacity(128).unwrap();
     let root = tree.root();
     let mut params = *tree.params(&root).unwrap();
-    params.children_layout = random_children_layout(rng);
-    params.padding = Xy::new([whole(rng, 0.0, 8.0); 2], [whole(rng, 0.0, 8.0); 2]);
+    params.layout.arrangement = random_children_layout(rng);
+    params.rules.padding = Xy::new([whole(rng, 0.0, 8.0); 2], [whole(rng, 0.0, 8.0); 2]);
     // The root is sized as a child of the window, so it can have any size.
     if rng.random_bool(0.3) {
         let random = random_params(rng);
-        params.size = random.size;
-        params.min_size = random.min_size;
-        params.max_size = random.max_size;
+        params.rules.size = random.rules.size;
+        params.rules.min = random.rules.min;
+        params.rules.max = random.rules.max;
     }
     tree.update_node_params(&root, params).unwrap();
     let mut budget = rng.random_range(5..200);
@@ -191,7 +196,7 @@ pub fn reachable(tree: &Tree) -> Vec<NodeId> {
     let mut nodes = Vec::new();
     let mut stack = vec![tree.root()];
     while let Some(i) = stack.pop() {
-        if !tree.params(&i).unwrap().disabled {
+        if !tree.params(&i).unwrap().node.disabled {
             stack.extend(tree.children(&i).unwrap().map(NodeId::from));
         }
         nodes.push(i);
@@ -235,7 +240,7 @@ pub const STRUCTURAL_MUTATIONS: [Mutation; 6] = [Mutation::SizeKind, Mutation::L
 /// Changes the tree, which records the change by itself. It usually changes one of the `hot` nodes, if they are enabled, as an animation does.
 pub fn mutate(tree: &mut Tree, window: &mut Xy<Lu>, rng: &mut StdRng, mutation: Mutation, hot: &[NodeId]) {
     let nodes = reachable(tree);
-    let enabled: Vec<&NodeId> = nodes.iter().filter(|i| !tree.params(i).unwrap().disabled).collect();
+    let enabled: Vec<&NodeId> = nodes.iter().filter(|i| !tree.params(i).unwrap().node.disabled).collect();
     let non_root: Vec<ChildId> = nodes.iter().filter_map(NodeId::as_child).collect();
     let hot: Vec<&NodeId> = hot.iter().filter(|i| enabled.contains(i)).collect();
     let i = match hot.is_empty() || rng.random_bool(0.3) {
@@ -248,14 +253,14 @@ pub fn mutate(tree: &mut Tree, window: &mut Xy<Lu>, rng: &mut StdRng, mutation: 
     match mutation {
         Mutation::Number => {
             let changed = match rng.random_range(0..8) {
-                0 => renumber(old.size[axis], rng).map(|size| params.size[axis] = size).is_some(),
-                1 => old.min_size[axis].and_then(|size| renumber(size, rng)).map(|size| params.min_size[axis] = Some(size)).is_some(),
-                2 => old.max_size[axis].and_then(|size| renumber(size, rng)).map(|size| params.max_size[axis] = Some(size)).is_some(),
-                3 if params.image.is_some() => {
-                    params.image = Some(Xy::new(whole(rng, 5.0, 50.0), whole(rng, 5.0, 50.0)));
+                0 => renumber(old.rules.size[axis], rng).map(|size| params.rules.size[axis] = size).is_some(),
+                1 => old.rules.min[axis].and_then(|size| renumber(size, rng)).map(|size| params.rules.min[axis] = Some(size)).is_some(),
+                2 => old.rules.max[axis].and_then(|size| renumber(size, rng)).map(|size| params.rules.max[axis] = Some(size)).is_some(),
+                3 if params.measure.image.is_some() => {
+                    params.measure.image = Some(Xy::new(whole(rng, 5.0, 50.0), whole(rng, 5.0, 50.0)));
                     true
                 }
-                4 => match &mut params.children_layout {
+                4 => match &mut params.layout.arrangement {
                     ChildrenLayout::Sequence { spacing, lines: None, .. } => {
                         *spacing = whole(rng, 0.0, 10.0);
                         true
@@ -267,7 +272,7 @@ pub fn mutate(tree: &mut Tree, window: &mut Xy<Lu>, rng: &mut StdRng, mutation: 
                     }
                     ChildrenLayout::Free | ChildrenLayout::Sequence { lines: Some(_), .. } => false,
                 },
-                5 => match &mut params.children_layout {
+                5 => match &mut params.layout.arrangement {
                     ChildrenLayout::Grid { columns: MainAxisCellSize::Width(width), .. } => {
                         *width = whole(rng, 20.0, 60.0);
                         true
@@ -275,43 +280,43 @@ pub fn mutate(tree: &mut Tree, window: &mut Xy<Lu>, rng: &mut StdRng, mutation: 
                     _ => false,
                 },
                 6 => {
-                    params.fill_weight = factor(rng, 0.5, 2.0);
+                    params.item.fill_weight = factor(rng, 0.5, 2.0);
                     true
                 }
                 _ => false,
             };
             if ! changed {
-                params.padding[axis][rng.random_range(0..2)] = whole(rng, 0.0, 8.0);
+                params.rules.padding[axis][rng.random_range(0..2)] = whole(rng, 0.0, 8.0);
             }
         }
         Mutation::Content => {
-            let text_nodes: Vec<&NodeId> = enabled.iter().copied().filter(|i| tree.params(i).unwrap().text != TextContent::None).collect();
+            let text_nodes: Vec<&NodeId> = enabled.iter().copied().filter(|i| tree.params(i).unwrap().measure.text != TextContent::None).collect();
             let i = if text_nodes.is_empty() { i } else { text_nodes[rng.random_range(0..text_nodes.len())] };
             tree.update_node_context(i, Some(rng.random_range(0..40))).unwrap();
             return;
         }
         Mutation::SizeKind => {
             let mut new = random_size(rng);
-            while std::mem::discriminant(&new) == std::mem::discriminant(&old.size[axis]) || (matches!(new, Size::AspectRatio(_)) && matches!(old.size[axis.other()], Size::AspectRatio(_))) {
+            while std::mem::discriminant(&new) == std::mem::discriminant(&old.rules.size[axis]) || (matches!(new, Size::AspectRatio(_)) && matches!(old.rules.size[axis.other()], Size::AspectRatio(_))) {
                 new = random_size(rng);
             }
-            params.size[axis] = new;
+            params.rules.size[axis] = new;
         }
         Mutation::Layout => {
             let mut new = random_children_layout(rng);
-            while new == old.children_layout {
+            while new == old.layout.arrangement {
                 new = random_children_layout(rng);
             }
-            params.children_layout = new;
+            params.layout.arrangement = new;
         }
         Mutation::Placement => match rng.random_range(0..5) {
-            0 => params.position[axis] = random_pos(rng),
-            1 => params.anchor[axis] = random_anchor(rng),
-            2 => params.children_origin_flipped[axis] = ! params.children_origin_flipped[axis],
-            3 => params.window_overflow[axis] = random_window_overflow(rng),
-            _ => match &mut params.children_layout {
+            0 => params.item.position[axis] = random_pos(rng),
+            1 => params.item.anchor[axis] = random_anchor(rng),
+            2 => params.layout.origin_flipped[axis] = ! params.layout.origin_flipped[axis],
+            3 => params.item.window_overflow[axis] = random_window_overflow(rng),
+            _ => match &mut params.layout.arrangement {
                 ChildrenLayout::Sequence { arrange, lines: None, .. } => *arrange = random_arrange(rng),
-                _ => params.position[axis] = random_pos(rng),
+                _ => params.item.position[axis] = random_pos(rng),
             },
         },
         Mutation::Add => {
@@ -344,7 +349,7 @@ pub fn mutate(tree: &mut Tree, window: &mut Xy<Lu>, rng: &mut StdRng, mutation: 
             // The parent of a reachable node is enabled, so the whole subtree can be enabled or disabled. The tree applies the change to the descendants, leaving those disabled by their own params disabled.
             let i = &non_root[rng.random_range(0..non_root.len())];
             let mut params = *tree.params(i).unwrap();
-            params.disabled = ! params.disabled;
+            params.node.disabled = ! params.node.disabled;
             tree.update_node_params(i, params).unwrap();
             return;
         }

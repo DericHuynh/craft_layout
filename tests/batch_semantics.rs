@@ -3,6 +3,7 @@
 //! default solver. Every scenario runs the Batch scheduler itself: the first
 //! `solve_layout*` call is served by the default solver, so `solve`
 //! invalidates and solves again, and asserts that the Batch graph did the work.
+use craft_layout::{BoxRules, ChildrenParams, ItemParams, Measure, NodeParams};
 use craft_layout::Lu;
 
 use craft_layout::{
@@ -50,28 +51,27 @@ fn assert_rect(tree: &Tree, node: &NodeId, expected: [Lu; 4]) {
 }
 
 fn px(w: Lu, h: Lu) -> LayoutParams {
-    LayoutParams { size: Xy::new(Size::Pixels(w), Size::Pixels(h)), ..LayoutParams::DEFAULT }
+    LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(w), Size::Pixels(h)), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }
 }
 
 /// Pins a root child to the window's top-left corner.
 fn top_left(params: LayoutParams) -> LayoutParams {
     LayoutParams {
-        position: Xy::new(Pos::Start, Pos::Start),
-        anchor: Xy::new(Anchor::Start, Anchor::Start),
+        item: ItemParams { position: Xy::new(Pos::Start, Pos::Start), anchor: Xy::new(Anchor::Start, Anchor::Start), ..params.item },
         ..params
     }
 }
 
 fn stack(axis: Axis, arrange: Arrange, spacing: Lu, size: Xy<Size>) -> LayoutParams {
     LayoutParams {
-        size,
-        children_layout: ChildrenLayout::Sequence { axis, arrange, spacing, lines: None },
+        rules: BoxRules { size, ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis, arrange, spacing, lines: None }, ..LayoutParams::DEFAULT.layout },
         ..LayoutParams::DEFAULT
     }
 }
 
 fn pad(params: LayoutParams, all: Lu) -> LayoutParams {
-    LayoutParams { padding: Xy::new([all; 2], [all; 2]), ..params }
+    LayoutParams { rules: BoxRules { padding: Xy::new([all; 2], [all; 2]), ..params.rules }, ..params }
 }
 
 fn child(tree: &mut Tree, parent: &NodeId, params: LayoutParams) -> ChildId {
@@ -94,8 +94,7 @@ fn free_placement_positions_and_anchors() {
     let mut tree = Tree::new();
     let root = tree.root();
     let at = |x, y, ax, ay| LayoutParams {
-        position: Xy::new(x, y),
-        anchor: Xy::new(ax, ay),
+        item: ItemParams { position: Xy::new(x, y), anchor: Xy::new(ax, ay), ..(px(Lu::px(100), Lu::px(50))).item },
         ..px(Lu::px(100), Lu::px(50))
     };
     let tl = child(&mut tree, &root, at(Pos::Start, Pos::Start, Anchor::Start, Anchor::Start));
@@ -119,10 +118,10 @@ fn row_divides_free_space_by_fill_weight() {
         top_left(pad(stack(Axis::X, Arrange::Start, Lu::px(10), Xy::new(Size::Pixels(Lu::px(500)), Size::Pixels(Lu::px(100)))), Lu::px(20))),
     );
     let row_id: NodeId = (*row).clone();
-    let a = child(&mut tree, &row_id, LayoutParams { size: Xy::new(Size::Pixels(Lu::px(50)), Size::Fill), ..LayoutParams::DEFAULT });
+    let a = child(&mut tree, &row_id, LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(50)), Size::Fill), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT });
     let b = child(&mut tree, &row_id, LayoutParams::DEFAULT);
-    let c = child(&mut tree, &row_id, LayoutParams { fill_weight: Lu::px(3), ..LayoutParams::DEFAULT });
-    let d = child(&mut tree, &row_id, LayoutParams { size: Xy::new(Size::Pixels(Lu::px(30)), Size::Fill), ..LayoutParams::DEFAULT });
+    let c = child(&mut tree, &row_id, LayoutParams { item: ItemParams { fill_weight: Lu::px(3), ..LayoutParams::DEFAULT.item }, ..LayoutParams::DEFAULT });
+    let d = child(&mut tree, &row_id, LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(30)), Size::Fill), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT });
     solve(&mut tree, WINDOW);
     // Inner width 460, three gaps of 10, fixed 80: 350 free, split 1:3.
     assert_rect(&tree, &row, [Lu::ZERO, Lu::ZERO, Lu::px(500), Lu::px(100)]);
@@ -169,7 +168,7 @@ fn fit_content_column_wraps_children_and_centers_cross_axis() {
     let col_id: NodeId = (*col).clone();
     let wide = child(&mut tree, &col_id, px(Lu::px(100), Lu::px(20)));
     let narrow = child(&mut tree, &col_id, px(Lu::px(60), Lu::px(30)));
-    let left = child(&mut tree, &col_id, LayoutParams { position: Xy::new(Pos::Start, Pos::Center), anchor: Xy::new(Anchor::Start, Anchor::Center), ..px(Lu::px(40), Lu::px(10)) });
+    let left = child(&mut tree, &col_id, LayoutParams { item: ItemParams { position: Xy::new(Pos::Start, Pos::Center), anchor: Xy::new(Anchor::Start, Anchor::Center), ..(px(Lu::px(40), Lu::px(10))).item }, ..px(Lu::px(40), Lu::px(10)) });
     solve(&mut tree, WINDOW);
     assert_rect(&tree, &col, [Lu::ZERO, Lu::ZERO, Lu::px(120), Lu::px(90)]);
     assert_rect(&tree, &wide, [Lu::px(10), Lu::px(10), Lu::px(110), Lu::px(30)]);
@@ -184,9 +183,8 @@ fn frac_is_a_fraction_of_the_parent_content_box() {
     let panel = child(&mut tree, &root, top_left(pad(px(Lu::px(400), Lu::px(200)), Lu::px(20))));
     let panel_id: NodeId = (*panel).clone();
     let quarter = child(&mut tree, &panel_id, LayoutParams {
-        size: Xy::new(Size::Frac(Lu::from_px(0.25)), Size::Frac(Lu::HALF)),
-        position: Xy::new(Pos::Start, Pos::Start),
-        anchor: Xy::new(Anchor::Start, Anchor::Start),
+        rules: BoxRules { size: Xy::new(Size::Frac(Lu::from_px(0.25)), Size::Frac(Lu::HALF)), ..LayoutParams::DEFAULT.rules },
+        item: ItemParams { position: Xy::new(Pos::Start, Pos::Start), anchor: Xy::new(Anchor::Start, Anchor::Start), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     });
     solve(&mut tree, WINDOW);
@@ -200,7 +198,7 @@ fn max_size_caps_fill_and_redistributes() {
     let root = tree.root();
     let row = child(&mut tree, &root, top_left(stack(Axis::X, Arrange::Start, Lu::ZERO, Xy::new(Size::Pixels(Lu::px(400)), Size::Pixels(Lu::px(40))))));
     let row_id: NodeId = (*row).clone();
-    let capped = child(&mut tree, &row_id, LayoutParams { max_size: Xy::new(Some(Size::Pixels(Lu::px(100))), None), ..LayoutParams::DEFAULT });
+    let capped = child(&mut tree, &row_id, LayoutParams { rules: BoxRules { max: Xy::new(Some(Size::Pixels(Lu::px(100))), None), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT });
     let rest = child(&mut tree, &row_id, LayoutParams::DEFAULT);
     solve(&mut tree, WINDOW);
     assert_rect(&tree, &capped, [Lu::ZERO, Lu::ZERO, Lu::px(100), Lu::px(40)]);
@@ -213,7 +211,7 @@ fn min_size_floors_fill() {
     let root = tree.root();
     let row = child(&mut tree, &root, top_left(stack(Axis::X, Arrange::Start, Lu::ZERO, Xy::new(Size::Pixels(Lu::px(400)), Size::Pixels(Lu::px(40))))));
     let row_id: NodeId = (*row).clone();
-    let floored = child(&mut tree, &row_id, LayoutParams { min_size: Xy::new(Some(Size::Pixels(Lu::px(300))), None), ..LayoutParams::DEFAULT });
+    let floored = child(&mut tree, &row_id, LayoutParams { rules: BoxRules { min: Xy::new(Some(Size::Pixels(Lu::px(300))), None), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT });
     let rest = child(&mut tree, &row_id, LayoutParams::DEFAULT);
     solve(&mut tree, WINDOW);
     assert_rect(&tree, &floored, [Lu::ZERO, Lu::ZERO, Lu::px(300), Lu::px(40)]);
@@ -226,7 +224,7 @@ fn aspect_ratio_follows_other_axis() {
     let root = tree.root();
     let row = child(&mut tree, &root, top_left(stack(Axis::X, Arrange::Start, Lu::ZERO, Xy::new(Size::FitContent, Size::Pixels(Lu::px(120))))));
     let row_id: NodeId = (*row).clone();
-    let thumb = child(&mut tree, &row_id, LayoutParams { size: Xy::new(Size::AspectRatio(Lu::from_px(1.5)), Size::Fill), ..LayoutParams::DEFAULT });
+    let thumb = child(&mut tree, &row_id, LayoutParams { rules: BoxRules { size: Xy::new(Size::AspectRatio(Lu::from_px(1.5)), Size::Fill), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT });
     solve(&mut tree, WINDOW);
     let r = rect(&tree, &thumb);
     assert_eq!(r[3] - r[1], Lu::px(120));
@@ -244,8 +242,8 @@ fn wrapping_text_reflows_with_width() {
     let col = child(&mut tree, &root, top_left(stack(Axis::Y, Arrange::Start, Lu::ZERO, Xy::new(Size::Pixels(Lu::px(200)), Size::FitContent))));
     let col_id: NodeId = (*col).clone();
     let para = tree.add_node_with_context(&col_id, LayoutParams {
-        size: Xy::new(Size::Fill, Size::FitContent),
-        text: TextContent::Wrapping,
+        rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        measure: Measure { text: TextContent::Wrapping, ..LayoutParams::DEFAULT.measure },
         ..LayoutParams::DEFAULT
     }, TEXT).unwrap();
     solve(&mut tree, WINDOW);
@@ -265,9 +263,8 @@ fn fixed_text_sizes_to_its_content() {
     let mut tree = Tree::new();
     let root = tree.root();
     let label = tree.add_node_with_context(&root, top_left(LayoutParams {
-        size: Xy::new(Size::FitContent, Size::FitContent),
-        text: TextContent::Fixed,
-        padding: Xy::new([Lu::px(4); 2], [Lu::px(2); 2]),
+        rules: BoxRules { size: Xy::new(Size::FitContent, Size::FitContent), padding: Xy::new([Lu::px(4); 2], [Lu::px(2); 2]), ..LayoutParams::DEFAULT.rules },
+        measure: Measure { text: TextContent::Fixed, ..LayoutParams::DEFAULT.measure },
         ..LayoutParams::DEFAULT
     }), "Save file").unwrap();
     solve(&mut tree, WINDOW);
@@ -279,8 +276,8 @@ fn wrap_breaks_lines_on_overflow() {
     let mut tree = Tree::new();
     let root = tree.root();
     let wrap = child(&mut tree, &root, top_left(LayoutParams {
-        size: Xy::new(Size::Pixels(Lu::px(300)), Size::FitContent),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::px(10), lines: Some(craft_layout::Lines::new(Lu::px(5))) },
+        rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(300)), Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::px(10), lines: Some(craft_layout::Lines::new(Lu::px(5))) }, ..LayoutParams::DEFAULT.layout },
         ..LayoutParams::DEFAULT
     }));
     let wrap_id: NodeId = (*wrap).clone();
@@ -299,18 +296,21 @@ fn grid_count_divides_width_into_equal_cells() {
     let mut tree = Tree::new();
     let root = tree.root();
     let grid = child(&mut tree, &root, top_left(LayoutParams {
-        size: Xy::new(Size::Pixels(Lu::px(320)), Size::FitContent),
-        children_layout: ChildrenLayout::Grid {
-            columns: MainAxisCellSize::Count(3),
-            spacing_x: Lu::px(10),
-            spacing_y: Lu::px(10),
-            main_axis: Axis::X,
-            backfill: false, lanes: false
+        rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(320)), Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams {
+            arrangement: ChildrenLayout::Grid {
+                columns: MainAxisCellSize::Count(3),
+                spacing_x: Lu::px(10),
+                spacing_y: Lu::px(10),
+                main_axis: Axis::X,
+                backfill: false, lanes: false
+            },
+            ..LayoutParams::DEFAULT.layout
         },
         ..LayoutParams::DEFAULT
     }));
     let grid_id: NodeId = (*grid).clone();
-    let cells: Vec<_> = (0..5).map(|_| child(&mut tree, &grid_id, LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(40))), ..LayoutParams::DEFAULT })).collect();
+    let cells: Vec<_> = (0..5).map(|_| child(&mut tree, &grid_id, LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(40))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT })).collect();
     solve(&mut tree, WINDOW);
     for (i, cell) in cells.iter().enumerate() {
         let (row, col) = (Lu::px((i / 3) as i32), Lu::px((i % 3) as i32));
@@ -326,11 +326,11 @@ fn edits_update_geometry_on_the_batch_path() {
     // A full-window app shell: header, body row (sidebar + content), footer.
     let shell = child(&mut tree, &root, stack(Axis::Y, Arrange::Start, Lu::ZERO, Xy::new(Size::Fill, Size::Fill)));
     let shell_id: NodeId = (*shell).clone();
-    let header = child(&mut tree, &shell_id, LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(40))), ..LayoutParams::DEFAULT });
+    let header = child(&mut tree, &shell_id, LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(40))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT });
     let body = child(&mut tree, &shell_id, stack(Axis::X, Arrange::Start, Lu::ZERO, Xy::new(Size::Fill, Size::Fill)));
-    let footer = child(&mut tree, &shell_id, LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(20))), ..LayoutParams::DEFAULT });
+    let footer = child(&mut tree, &shell_id, LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(20))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT });
     let body_id: NodeId = (*body).clone();
-    let sidebar = child(&mut tree, &body_id, LayoutParams { size: Xy::new(Size::Pixels(Lu::px(200)), Size::Fill), ..LayoutParams::DEFAULT });
+    let sidebar = child(&mut tree, &body_id, LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(200)), Size::Fill), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT });
     let content = child(&mut tree, &body_id, LayoutParams::DEFAULT);
     solve(&mut tree, WINDOW);
     assert_rect(&tree, &header, [Lu::ZERO, Lu::ZERO, Lu::px(800), Lu::px(40)]);
@@ -345,7 +345,7 @@ fn edits_update_geometry_on_the_batch_path() {
 
     // Widen the sidebar.
     let sidebar_id: NodeId = (*sidebar).clone();
-    tree.update_node_params(&sidebar_id, LayoutParams { size: Xy::new(Size::Pixels(Lu::px(300)), Size::Fill), ..LayoutParams::DEFAULT }).unwrap();
+    tree.update_node_params(&sidebar_id, LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(300)), Size::Fill), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
     resolve(&mut tree, Xy::new(Lu::px(1000), Lu::px(500)));
     assert_rect(&tree, &sidebar, [Lu::ZERO, Lu::px(40), Lu::px(300), Lu::px(480)]);
     assert_rect(&tree, &content, [Lu::px(300), Lu::px(40), Lu::px(1000), Lu::px(480)]);
@@ -357,12 +357,12 @@ fn edits_update_geometry_on_the_batch_path() {
     assert_rect(&tree, &sidebar, [Lu::px(700), Lu::px(40), Lu::px(1000), Lu::px(480)]);
 
     // Hide the sidebar: content takes the whole row.
-    tree.update_node_params(&sidebar_id, LayoutParams { size: Xy::new(Size::Pixels(Lu::px(300)), Size::Fill), disabled: true, ..LayoutParams::DEFAULT }).unwrap();
+    tree.update_node_params(&sidebar_id, LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(300)), Size::Fill), ..LayoutParams::DEFAULT.rules }, node: NodeParams { disabled: true, ..LayoutParams::DEFAULT.node }, ..LayoutParams::DEFAULT }).unwrap();
     resolve(&mut tree, Xy::new(Lu::px(1000), Lu::px(500)));
     assert_rect(&tree, &content, [Lu::ZERO, Lu::px(40), Lu::px(1000), Lu::px(480)]);
 
     // Show it again.
-    tree.update_node_params(&sidebar_id, LayoutParams { size: Xy::new(Size::Pixels(Lu::px(300)), Size::Fill), ..LayoutParams::DEFAULT }).unwrap();
+    tree.update_node_params(&sidebar_id, LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(300)), Size::Fill), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
     resolve(&mut tree, Xy::new(Lu::px(1000), Lu::px(500)));
     assert_rect(&tree, &content, [Lu::ZERO, Lu::px(40), Lu::px(700), Lu::px(480)]);
     assert_rect(&tree, &sidebar, [Lu::px(700), Lu::px(40), Lu::px(1000), Lu::px(480)]);
@@ -373,7 +373,7 @@ fn edits_update_geometry_on_the_batch_path() {
     assert_rect(&tree, &content, [Lu::ZERO, Lu::px(40), Lu::px(700), Lu::px(500)]);
 
     // Insert a toolbar between the header and the body.
-    let toolbar = tree.add_node(&shell_id, LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(30))), ..LayoutParams::DEFAULT }).unwrap();
+    let toolbar = tree.add_node(&shell_id, LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(30))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
     tree.move_node(&toolbar, Destination::Before(&body)).unwrap();
     resolve(&mut tree, Xy::new(Lu::px(1000), Lu::px(500)));
     assert_rect(&tree, &toolbar, [Lu::ZERO, Lu::px(40), Lu::px(1000), Lu::px(70)]);
@@ -387,13 +387,12 @@ fn text_edit_grows_fit_content_parents() {
     let card = child(&mut tree, &root, top_left(pad(stack(Axis::Y, Arrange::Start, Lu::ZERO, Xy::new(Size::Pixels(Lu::px(160)), Size::FitContent)), Lu::px(8))));
     let card_id: NodeId = (*card).clone();
     let body = tree.add_node_with_context(&card_id, LayoutParams {
-        size: Xy::new(Size::Fill, Size::FitContent),
-        text: TextContent::Wrapping,
+        rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        measure: Measure { text: TextContent::Wrapping, ..LayoutParams::DEFAULT.measure },
         ..LayoutParams::DEFAULT
     }, "short").unwrap();
     let below = child(&mut tree, &root, LayoutParams {
-        position: Xy::new(Pos::Start, Pos::Start),
-        anchor: Xy::new(Anchor::Start, Anchor::Start),
+        item: ItemParams { position: Xy::new(Pos::Start, Pos::Start), anchor: Xy::new(Anchor::Start, Anchor::Start), ..(px(Lu::px(10), Lu::px(10))).item },
         ..px(Lu::px(10), Lu::px(10))
     });
     solve(&mut tree, WINDOW);
@@ -421,7 +420,7 @@ fn hidden_child_leaves_no_extra_gap() {
     assert_rect(&tree, &row, [Lu::ZERO, Lu::ZERO, Lu::px(170), Lu::px(20)]);
     assert_rect(&tree, &c, [Lu::px(120), Lu::ZERO, Lu::px(170), Lu::px(20)]);
 
-    tree.update_node_params(&b, LayoutParams { disabled: true, ..px(Lu::px(50), Lu::px(20)) }).unwrap();
+    tree.update_node_params(&b, LayoutParams { node: NodeParams { disabled: true, ..(px(Lu::px(50), Lu::px(20))).node }, ..px(Lu::px(50), Lu::px(20)) }).unwrap();
     resolve(&mut tree, WINDOW);
     assert_rect(&tree, &a, [Lu::ZERO, Lu::ZERO, Lu::px(50), Lu::px(20)]);
     assert_rect(&tree, &c, [Lu::px(60), Lu::ZERO, Lu::px(110), Lu::px(20)]);
@@ -453,7 +452,7 @@ fn fill_in_fit_content_parent_takes_sibling_extent() {
     let col = child(&mut tree, &root, top_left(stack(Axis::Y, Arrange::Start, Lu::ZERO, Xy::new(Size::FitContent, Size::FitContent))));
     let col_id: NodeId = (*col).clone();
     child(&mut tree, &col_id, px(Lu::px(120), Lu::px(20)));
-    let divider = child(&mut tree, &col_id, LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::ONE)), ..LayoutParams::DEFAULT });
+    let divider = child(&mut tree, &col_id, LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::ONE)), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT });
     child(&mut tree, &col_id, px(Lu::px(80), Lu::px(20)));
     solve(&mut tree, WINDOW);
     assert_rect(&tree, &col, [Lu::ZERO, Lu::ZERO, Lu::px(120), Lu::px(41)]);
@@ -468,8 +467,8 @@ fn reflow_tree() -> (Tree, ChildId) {
     let col = child(&mut tree, &root, top_left(stack(Axis::Y, Arrange::Start, Lu::ZERO, Xy::new(Size::Fill, Size::FitContent))));
     let col_id: NodeId = (*col).clone();
     let para = tree.add_node_with_context(&col_id, LayoutParams {
-        size: Xy::new(Size::Fill, Size::FitContent),
-        text: TextContent::Wrapping,
+        rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        measure: Measure { text: TextContent::Wrapping, ..LayoutParams::DEFAULT.measure },
         ..LayoutParams::DEFAULT
     }, "word word word word word word word word word word").unwrap();
     (tree, para)

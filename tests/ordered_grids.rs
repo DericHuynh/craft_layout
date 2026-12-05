@@ -8,8 +8,8 @@ fn grid(columns: u32, rows: bool) -> LayoutParams {
     // Five and over: a grid by column width, of that many pixels times ten.
     let columns = if columns >= 5 { MainAxisCellSize::Width(Lu::px(columns as i32) * Lu::px(10)) } else { MainAxisCellSize::Count(columns) };
     LayoutParams {
-        size: Xy::new(Size::Fill, Size::FitContent),
-        children_layout: ChildrenLayout::Grid { columns, spacing_x: Lu::px(4), spacing_y: Lu::from_px(2.5), main_axis: if rows { Axis::X } else { Axis::Y }, backfill: false, lanes: false },
+        rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Grid { columns, spacing_x: Lu::px(4), spacing_y: Lu::from_px(2.5), main_axis: if rows { Axis::X } else { Axis::Y }, backfill: false, lanes: false }, ..LayoutParams::DEFAULT.layout },
         ..LayoutParams::DEFAULT
     }
 }
@@ -20,7 +20,7 @@ fn item(rng: &mut StdRng) -> LayoutParams {
         1 => Size::FitContent,
         _ => Size::Pixels(Lu::px(rng.random_range(8..60) as i32) + Lu::from_px(0.25)),
     };
-    LayoutParams { size: Xy::new(size(rng), size(rng)), ..LayoutParams::DEFAULT }
+    LayoutParams { rules: BoxRules { size: Xy::new(size(rng), size(rng)), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }
 }
 
 fn rects(tree: &LayoutTree<()>) -> Vec<Option<XyRect>> {
@@ -39,8 +39,8 @@ fn a_frame_with_a_count_grid_is_ordered() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
     let column = LayoutParams {
-        size: Xy::new(Size::Fill, Size::FitContent),
-        children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None },
+        rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..LayoutParams::DEFAULT.layout },
         ..LayoutParams::DEFAULT
     };
     let col = NodeId::from(tree.add_node(&root, column).unwrap());
@@ -75,12 +75,12 @@ fn count_grids_under_random_edits_match_the_scheduler() {
         // The grid sits in a column, below a fixed row: an island inside an
         // ordered region.
         let column = LayoutParams {
-            size: Xy::new(Size::Fill, Size::FitContent),
-            children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::px(3), lines: None },
+            rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+            layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::px(3), lines: None }, ..LayoutParams::DEFAULT.layout },
             ..LayoutParams::DEFAULT
         };
         let col = NodeId::from(tree.add_node(&root, column).unwrap());
-        tree.add_node(&col, LayoutParams { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(20))), ..LayoutParams::DEFAULT }).unwrap();
+        tree.add_node(&col, LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(20))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
         let g = NodeId::from(tree.add_node(&col, grid(rng.random_range(1..5), rng.random_bool(0.5))).unwrap());
         let mut items: Vec<ChildId> = (0..rng.random_range(3..20)).map(|_| tree.add_node(&g, item(&mut rng)).unwrap()).collect();
         tree.solve_layout(window).unwrap();
@@ -89,7 +89,7 @@ fn count_grids_under_random_edits_match_the_scheduler() {
                 0 => { let at = rng.random_range(0..items.len()); let p = item(&mut rng); tree.update_node_params(&items[at], p).unwrap(); }
                 1 => { let r = tree.add_node(&g, item(&mut rng)).unwrap(); items.push(r); }
                 2 if items.len() > 2 => { let at = rng.random_range(0..items.len()); let r = items.remove(at); tree.remove(&r).unwrap(); }
-                3 => { let at = rng.random_range(0..items.len()); let mut p = *tree.params(&items[at]).unwrap(); p.disabled = !p.disabled; tree.update_node_params(&items[at], p).unwrap(); }
+                3 => { let at = rng.random_range(0..items.len()); let mut p = *tree.params(&items[at]).unwrap(); p.node.disabled = !p.node.disabled; tree.update_node_params(&items[at], p).unwrap(); }
                 _ => { let p = grid(rng.random_range(1..5), rng.random_bool(0.5)); tree.update_node_params(&g, p).unwrap(); }
             }
             let stats = tree.solve_layout(window).unwrap();

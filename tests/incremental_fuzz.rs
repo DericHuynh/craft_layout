@@ -24,8 +24,8 @@ fn assert_same_layout(incremental: &Tree, full: &Tree, context: &str) {
     let full_nodes = reachable(full);
     assert_eq!(incremental_nodes.len(), full_nodes.len(), "{context}: reachable nodes");
     for (i, j) in incremental_nodes.iter().zip(&full_nodes) {
-        let disabled = full.params(j).unwrap().disabled;
-        assert_eq!(incremental.params(i).unwrap().disabled, disabled);
+        let disabled = full.params(j).unwrap().node.disabled;
+        assert_eq!(incremental.params(i).unwrap().node.disabled, disabled);
         if disabled {
             continue;
         }
@@ -42,7 +42,7 @@ fn mixed_regions_match_full_solve_with_rounding() {
         tree.set_pixel_scale(scale);
         let root = tree.root();
         let mut root_params = *tree.params(&root).unwrap();
-        root_params.children_layout = ChildrenLayout::Free;
+        root_params.layout.arrangement = ChildrenLayout::Free;
         tree.update_node_params(&root, root_params).unwrap();
 
         let mut groups = [
@@ -56,8 +56,8 @@ fn mixed_regions_match_full_solve_with_rounding() {
             },
         ].map(|children_layout| {
             let group = tree.add_node(&root, LayoutParams {
-                children_layout,
-                size: Xy::new(Size::Pixels(Lu::px(120)), Size::Pixels(Lu::px(90))),
+                rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(120)), Size::Pixels(Lu::px(90))), ..LayoutParams::DEFAULT.rules },
+                layout: ChildrenParams { arrangement: children_layout, ..LayoutParams::DEFAULT.layout },
                 ..LayoutParams::DEFAULT
             }).unwrap();
             let children = std::array::from_fn::<_, 4, _>(|_| {
@@ -71,10 +71,10 @@ fn mixed_regions_match_full_solve_with_rounding() {
                 let slot = frame % children.len();
                 let old = &children[slot];
                 let mut params = *tree.params(old).unwrap();
-                params.margin.x = [Margin::px(-Lu::HALF).unwrap(), Margin::px(Lu::HALF).unwrap()];
-                params.margin.y = [Margin::px(Lu::from_px(1.5)).unwrap(), Margin::px(Lu::from_px(-0.25)).unwrap()];
+                params.item.margin.x = [Margin::px(-Lu::HALF).unwrap(), Margin::px(Lu::HALF).unwrap()];
+                params.item.margin.y = [Margin::px(Lu::from_px(1.5)).unwrap(), Margin::px(Lu::from_px(-0.25)).unwrap()];
                 if frame % 3 == 0 {
-                    params.size.x = Size::Pixels(Lu::ZERO);
+                    params.rules.size.x = Size::Pixels(Lu::ZERO);
                     tree.update_node_params(old, params).unwrap();
                     tree.move_node(old, Destination::Before(&children[(slot + 1) % children.len()])).unwrap();
                 } else {

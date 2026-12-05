@@ -89,61 +89,63 @@ fn size(rng: &mut Rng, low: Lu, high: Lu) -> Size {
 
 fn container(rng: &mut Rng) -> LayoutParams {
     LayoutParams {
-        size: Xy::new(size(rng, Lu::px(120), Lu::px(420)), size(rng, Lu::px(80), Lu::px(300))),
-        padding: Xy::new([rng.between(Lu::ZERO, Lu::px(30)), rng.between(Lu::ZERO, Lu::px(30))], [rng.between(Lu::ZERO, Lu::px(30)), rng.between(Lu::ZERO, Lu::px(30))]),
-        children_layout: layout(rng),
-        grid_rows: if rng.chance(3) { rows(rng) } else { None },
-        // Its parent's rows, where its parent is a grid.
-        subgrid_rows: rng.chance(5),
-        containment: if rng.1 { Containment::Box } else { rng.pick(&[Containment::Box, Containment::AvoidCorners, Containment::AvoidCorners, Containment::AvoidCornersPerItem, Containment::AvoidCornersPerItem]) },
-        outline: outline(rng),
-        contour_spacing: !rng.1 && rng.chance(3),
+        rules: BoxRules { size: Xy::new(size(rng, Lu::px(120), Lu::px(420)), size(rng, Lu::px(80), Lu::px(300))), padding: Xy::new([rng.between(Lu::ZERO, Lu::px(30)), rng.between(Lu::ZERO, Lu::px(30))], [rng.between(Lu::ZERO, Lu::px(30)), rng.between(Lu::ZERO, Lu::px(30))]), ..LayoutParams::DEFAULT.rules },
+        layout: ChildrenParams {
+            arrangement: layout(rng),
+            grid_rows: if rng.chance(3) { rows(rng) } else { None },
+            // Its parent's rows, where its parent is a grid.
+    subgrid_rows: rng.chance(5),
+            containment: if rng.1 { Containment::Box } else { rng.pick(&[Containment::Box, Containment::AvoidCorners, Containment::AvoidCorners, Containment::AvoidCornersPerItem, Containment::AvoidCornersPerItem]) },
+            contour_spacing: !rng.1 && rng.chance(3),
+            ..LayoutParams::DEFAULT.layout
+        },
+        node: NodeParams { outline: outline(rng), ..LayoutParams::DEFAULT.node },
         ..LayoutParams::DEFAULT
     }
 }
 
 fn item(rng: &mut Rng) -> LayoutParams {
     LayoutParams {
-        size: Xy::new(size(rng, Lu::px(10), Lu::px(90)), size(rng, Lu::px(8), Lu::px(60))),
-        outline: if rng.chance(3) { outline(rng) } else { Outline::Rect },
+        rules: BoxRules { size: Xy::new(size(rng, Lu::px(10), Lu::px(90)), size(rng, Lu::px(8), Lu::px(60))), ..LayoutParams::DEFAULT.rules },
+        node: NodeParams { outline: if rng.chance(3) { outline(rng) } else { Outline::Rect }, ..LayoutParams::DEFAULT.node },
         ..LayoutParams::DEFAULT
     }
 }
 
 /// One field of `p` changed, by name.
 fn edit(rng: &mut Rng, p: LayoutParams) -> (&'static str, LayoutParams) {
-    let spaced = |spacing: Lu, cross: Lu| match p.children_layout {
+    let spaced = |spacing: Lu, cross: Lu| match p.layout.arrangement {
         ChildrenLayout::Sequence { axis, arrange, lines, .. } => ChildrenLayout::Sequence { axis, arrange, spacing, lines },
         ChildrenLayout::Grid { columns, main_axis, backfill, lanes, .. } => ChildrenLayout::Grid { columns, spacing_x: spacing, spacing_y: cross, main_axis, backfill, lanes },
         other => other,
     };
     match rng.below(24) {
-        0 => ("size x", LayoutParams { size: Xy::new(size(rng, Lu::px(60), Lu::px(420)), p.size.y), ..p }),
-        1 => ("size y", LayoutParams { size: Xy::new(p.size.x, size(rng, Lu::px(40), Lu::px(300))), ..p }),
-        2 => ("min x", LayoutParams { min_size: Xy::new(if rng.chance(3) { None } else { Some(Size::Pixels(rng.between(Lu::px(20), Lu::px(300)))) }, p.min_size.y), ..p }),
-        3 => ("min y", LayoutParams { min_size: Xy::new(p.min_size.x, if rng.chance(3) { None } else { Some(Size::Pixels(rng.between(Lu::px(20), Lu::px(300)))) }), ..p }),
-        4 => ("max x", LayoutParams { max_size: Xy::new(if rng.chance(3) { None } else { Some(Size::Pixels(rng.between(Lu::px(20), Lu::px(300)))) }, p.max_size.y), ..p }),
-        5 => ("max y", LayoutParams { max_size: Xy::new(p.max_size.x, if rng.chance(3) { None } else { Some(Size::Pixels(rng.between(Lu::px(20), Lu::px(300)))) }), ..p }),
-        6 => ("padding x", LayoutParams { padding: Xy::new([rng.between(Lu::ZERO, Lu::px(40)), rng.between(Lu::ZERO, Lu::px(40))], p.padding.y), ..p }),
-        7 => ("padding y", LayoutParams { padding: Xy::new(p.padding.x, [rng.between(Lu::ZERO, Lu::px(40)), rng.between(Lu::ZERO, Lu::px(40))]), ..p }),
-        8 | 9 => ("spacing", LayoutParams { children_layout: spaced(rng.between(Lu::ZERO, Lu::px(40)), rng.between(Lu::ZERO, Lu::px(24))), ..p }),
-        10 => ("margin", LayoutParams { margin: Xy::new([px(rng.between(Lu::ZERO, Lu::px(14))), px(rng.between(Lu::ZERO, Lu::px(14)))], [px(rng.between(Lu::ZERO, Lu::px(14))), px(rng.between(Lu::ZERO, Lu::px(14)))]), ..p }),
-        11 => ("outline", LayoutParams { outline: outline(rng), ..p }),
-        12 if !rng.1 => ("containment", LayoutParams { containment: rng.pick(&[Containment::Box, Containment::AvoidCorners, Containment::AvoidCornersPerItem]), ..p }),
-        13 if !rng.1 => ("contour spacing", LayoutParams { contour_spacing: !p.contour_spacing, ..p }),
-        12 | 13 => ("anchor", LayoutParams { anchor: Xy::new(rng.pick(&[Anchor::Start, Anchor::Center, Anchor::End]), rng.pick(&[Anchor::Start, Anchor::Center, Anchor::End])), ..p }),
-        14 => ("flipped", LayoutParams { children_origin_flipped: Xy::new(rng.chance(2), rng.chance(2)), ..p }),
-        15 => ("position", LayoutParams { position: Xy::new(rng.pick(&[Pos::Start, Pos::Center, Pos::End]), rng.pick(&[Pos::Start, Pos::Center, Pos::End])), ..p }),
-        16 => ("layout", LayoutParams { children_layout: layout(rng), ..p }),
-        17 => ("weight", LayoutParams { fill_weight: rng.between(Lu::HALF, Lu::px(4)), ..p }),
-        18 => ("rows", LayoutParams { grid_rows: rows(rng), ..p }),
-        19 => ("turned", LayoutParams { turned: !p.turned, ..p }),
-        20 => ("span", LayoutParams { grid_span: Xy::new(1 + rng.below(2) as u16, 1 + rng.below(2) as u16), ..p }),
+        0 => ("size x", LayoutParams { rules: BoxRules { size: Xy::new(size(rng, Lu::px(60), Lu::px(420)), p.rules.size.y), ..p.rules }, ..p }),
+        1 => ("size y", LayoutParams { rules: BoxRules { size: Xy::new(p.rules.size.x, size(rng, Lu::px(40), Lu::px(300))), ..p.rules }, ..p }),
+        2 => ("min x", LayoutParams { rules: BoxRules { min: Xy::new(if rng.chance(3) { None } else { Some(Size::Pixels(rng.between(Lu::px(20), Lu::px(300)))) }, p.rules.min.y), ..p.rules }, ..p }),
+        3 => ("min y", LayoutParams { rules: BoxRules { min: Xy::new(p.rules.min.x, if rng.chance(3) { None } else { Some(Size::Pixels(rng.between(Lu::px(20), Lu::px(300)))) }), ..p.rules }, ..p }),
+        4 => ("max x", LayoutParams { rules: BoxRules { max: Xy::new(if rng.chance(3) { None } else { Some(Size::Pixels(rng.between(Lu::px(20), Lu::px(300)))) }, p.rules.max.y), ..p.rules }, ..p }),
+        5 => ("max y", LayoutParams { rules: BoxRules { max: Xy::new(p.rules.max.x, if rng.chance(3) { None } else { Some(Size::Pixels(rng.between(Lu::px(20), Lu::px(300)))) }), ..p.rules }, ..p }),
+        6 => ("padding x", LayoutParams { rules: BoxRules { padding: Xy::new([rng.between(Lu::ZERO, Lu::px(40)), rng.between(Lu::ZERO, Lu::px(40))], p.rules.padding.y), ..p.rules }, ..p }),
+        7 => ("padding y", LayoutParams { rules: BoxRules { padding: Xy::new(p.rules.padding.x, [rng.between(Lu::ZERO, Lu::px(40)), rng.between(Lu::ZERO, Lu::px(40))]), ..p.rules }, ..p }),
+        8 | 9 => ("spacing", LayoutParams { layout: ChildrenParams { arrangement: spaced(rng.between(Lu::ZERO, Lu::px(40)), rng.between(Lu::ZERO, Lu::px(24))), ..p.layout }, ..p }),
+        10 => ("margin", LayoutParams { item: ItemParams { margin: Xy::new([px(rng.between(Lu::ZERO, Lu::px(14))), px(rng.between(Lu::ZERO, Lu::px(14)))], [px(rng.between(Lu::ZERO, Lu::px(14))), px(rng.between(Lu::ZERO, Lu::px(14)))]), ..p.item }, ..p }),
+        11 => ("outline", LayoutParams { node: NodeParams { outline: outline(rng), ..p.node }, ..p }),
+        12 if !rng.1 => ("containment", LayoutParams { layout: ChildrenParams { containment: rng.pick(&[Containment::Box, Containment::AvoidCorners, Containment::AvoidCornersPerItem]), ..p.layout }, ..p }),
+        13 if !rng.1 => ("contour spacing", LayoutParams { layout: ChildrenParams { contour_spacing: !p.layout.contour_spacing, ..p.layout }, ..p }),
+        12 | 13 => ("anchor", LayoutParams { item: ItemParams { anchor: Xy::new(rng.pick(&[Anchor::Start, Anchor::Center, Anchor::End]), rng.pick(&[Anchor::Start, Anchor::Center, Anchor::End])), ..p.item }, ..p }),
+        14 => ("flipped", LayoutParams { layout: ChildrenParams { origin_flipped: Xy::new(rng.chance(2), rng.chance(2)), ..p.layout }, ..p }),
+        15 => ("position", LayoutParams { item: ItemParams { position: Xy::new(rng.pick(&[Pos::Start, Pos::Center, Pos::End]), rng.pick(&[Pos::Start, Pos::Center, Pos::End])), ..p.item }, ..p }),
+        16 => ("layout", LayoutParams { layout: ChildrenParams { arrangement: layout(rng), ..p.layout }, ..p }),
+        17 => ("weight", LayoutParams { item: ItemParams { fill_weight: rng.between(Lu::HALF, Lu::px(4)), ..p.item }, ..p }),
+        18 => ("rows", LayoutParams { layout: ChildrenParams { grid_rows: rows(rng), ..p.layout }, ..p }),
+        19 => ("turned", LayoutParams { node: NodeParams { turned: !p.node.turned, ..p.node }, ..p }),
+        20 => ("span", LayoutParams { item: ItemParams { grid_span: Xy::new(1 + rng.below(2) as u16, 1 + rng.below(2) as u16), ..p.item }, ..p }),
         // Scrolling decides whether an automatic minimum is a floor (found
         // by edit seeding's read sets: no slot lists it).
-        21 => ("scrolls", LayoutParams { scrolls: Xy::new(rng.chance(2), rng.chance(2)), ..p }),
-        22 => ("automatic minimum", LayoutParams { min_size: Xy::new(if rng.chance(2) { Some(Size::Automatic) } else { p.min_size.x }, if rng.chance(2) { Some(Size::Automatic) } else { p.min_size.y }), ..p }),
-        _ => ("implicit", LayoutParams { implicit_tracks: Xy::new(None, if rng.chance(2) { Some(Track::px(rng.between(Lu::px(10), Lu::px(50)))) } else { None }), ..p }),
+        21 => ("scrolls", LayoutParams { rules: BoxRules { scrolls: Xy::new(rng.chance(2), rng.chance(2)), ..p.rules }, ..p }),
+        22 => ("automatic minimum", LayoutParams { rules: BoxRules { min: Xy::new(if rng.chance(2) { Some(Size::Automatic) } else { p.rules.min.x }, if rng.chance(2) { Some(Size::Automatic) } else { p.rules.min.y }), ..p.rules }, ..p }),
+        _ => ("implicit", LayoutParams { layout: ChildrenParams { implicit_tracks: Xy::new(None, if rng.chance(2) { Some(Track::px(rng.between(Lu::px(10), Lu::px(50)))) } else { None }), ..p.layout }, ..p }),
     }
 }
 
@@ -159,8 +161,8 @@ impl Scene {
     fn new(rng: &mut Rng) -> Self {
         let mut items: Vec<_> = (0..2 + rng.below(4)).map(|_| item(rng)).collect();
         // Something that follows the content region on both axes.
-        items.push(LayoutParams { size: Xy::new_symm(Size::Fill), ..LayoutParams::DEFAULT });
-        items.push(LayoutParams { size: Xy::new(size(rng, Lu::px(60), Lu::px(160)), size(rng, Lu::px(40), Lu::px(120))), ..container(rng) });
+        items.push(LayoutParams { rules: BoxRules { size: Xy::new_symm(Size::Fill), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT });
+        items.push(LayoutParams { rules: BoxRules { size: Xy::new(size(rng, Lu::px(60), Lu::px(160)), size(rng, Lu::px(40), Lu::px(120))), ..(container(rng)).rules }, ..container(rng) });
         Self { container: container(rng), items, nested: (0..2 + rng.below(2)).map(|_| item(rng)).collect() }
     }
 
@@ -178,8 +180,8 @@ impl Scene {
         let mut tree: LayoutTree = LayoutTree::new();
         let root = tree.root();
         tree.update_node_params(&root, LayoutParams {
-            size: Xy::new_symm(Size::Fill),
-            children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::px(3), lines: None },
+            rules: BoxRules { size: Xy::new_symm(Size::Fill), ..LayoutParams::DEFAULT.rules },
+            layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::px(3), lines: None }, ..LayoutParams::DEFAULT.layout },
             ..LayoutParams::DEFAULT
         }).unwrap();
         let container: NodeId = tree.add_node(&root, self.container).unwrap().into();
@@ -209,8 +211,8 @@ fn frame(tree: &mut LayoutTree, nodes: &[NodeId]) -> Vec<Option<[[i64; 2]; 2]>> 
 
 /// What a scene's node declares, without the defaults.
 fn brief(p: &LayoutParams) -> String {
-    let rows = p.grid_rows.map(|rows| rows.tracks().to_vec());
-    let columns = match p.children_layout {
+    let rows = p.layout.grid_rows.map(|rows| rows.tracks().to_vec());
+    let columns = match p.layout.arrangement {
         ChildrenLayout::Grid { columns: MainAxisCellSize::Tracks(t), main_axis, spacing_x, spacing_y, backfill, lanes } =>
             format!(" main {main_axis:?} gaps {spacing_x} {spacing_y} backfill {backfill} lanes {lanes} columns {:?}", t.tracks()),
         ChildrenLayout::Grid { columns, main_axis, spacing_x, spacing_y, backfill, lanes } => format!(" grid {columns:?} main {main_axis:?} gaps {spacing_x} {spacing_y} backfill {backfill} lanes {lanes}"),
@@ -218,10 +220,10 @@ fn brief(p: &LayoutParams) -> String {
     };
     format!(
         "size {:?} {:?} min {:?} {:?} max {:?} {:?} pad {:?} {:?} margin {:?} weight {} pos {:?} {:?} anchor {:?} {:?} span {:?} {:?} flipped {} {} turned {} {:?} {:?} contour {} implicit {:?} subrows {} rows {rows:?}{columns}",
-        p.size.x, p.size.y, p.min_size.x, p.min_size.y, p.max_size.x, p.max_size.y, p.padding.x, p.padding.y,
-        (p.margin.x != LayoutParams::DEFAULT.margin.x) || (p.margin.y != LayoutParams::DEFAULT.margin.y), p.fill_weight, p.position.x, p.position.y, p.anchor.x, p.anchor.y,
-        p.grid_span.x, p.grid_span.y, p.children_origin_flipped.x, p.children_origin_flipped.y, p.turned, p.containment, p.outline, p.contour_spacing,
-        p.implicit_tracks.y.is_some(), p.subgrid_rows,
+        p.rules.size.x, p.rules.size.y, p.rules.min.x, p.rules.min.y, p.rules.max.x, p.rules.max.y, p.rules.padding.x, p.rules.padding.y,
+        (p.item.margin.x != LayoutParams::DEFAULT.item.margin.x) || (p.item.margin.y != LayoutParams::DEFAULT.item.margin.y), p.item.fill_weight, p.item.position.x, p.item.position.y, p.item.anchor.x, p.item.anchor.y,
+        p.item.grid_span.x, p.item.grid_span.y, p.layout.origin_flipped.x, p.layout.origin_flipped.y, p.node.turned, p.layout.containment, p.node.outline, p.layout.contour_spacing,
+        p.layout.implicit_tracks.y.is_some(), p.layout.subgrid_rows,
     )
 }
 
@@ -271,8 +273,8 @@ fn run(seeds: std::ops::Range<u64>, steps: usize, plain: bool) {
                 let rect = |r: Option<[[i64; 2]; 2]>| r.map(|r| r.map(|a| a.map(Lu::from_units)));
                 failures.push(format!(
                     "seed {seed} step {step}: {history:?}\n    first: warm {:?} fresh {:?}\n    stale nodes {stale:?} of {}; container {:?} {:?} contour {} turned {} flipped {:?} rows {} size {:?}\n    layout {:?}\n    edited from {:?}",
-                    rect(warm[stale[0]]), rect(cold[stale[0]]), warm.len(), c.containment, c.outline, c.contour_spacing, c.turned, c.children_origin_flipped, c.grid_rows.is_some(), c.size, c.children_layout,
-                    (old.children_layout, old.padding, old.containment),
+                    rect(warm[stale[0]]), rect(cold[stale[0]]), warm.len(), c.layout.containment, c.node.outline, c.layout.contour_spacing, c.node.turned, c.layout.origin_flipped, c.layout.grid_rows.is_some(), c.rules.size, c.layout.arrangement,
+                    (old.layout.arrangement, old.rules.padding, old.layout.containment),
                 ));
                 break;
             }

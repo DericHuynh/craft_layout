@@ -157,7 +157,7 @@ pub(crate) open spec fn grid_track_of<A: FinishModel + ?Sized>(access: &A, child
 }
 
 pub(crate) open spec fn assigns_width_grid(params: LayoutParams, axis: Axis) -> bool {
-    match params.children_layout {
+    match params.layout.arrangement {
         ChildrenLayout::Grid { main_axis, columns: MainAxisCellSize::Width(_) | MainAxisCellSize::FitWidth(_), .. } =>
             main_axis.index() == axis.index(),
         _ => false,
@@ -170,7 +170,7 @@ pub(crate) open spec fn has_unbounded_final_inputs(params: LayoutParams, axis: A
     &&& fit == (sizing_requests::raw_size(params, axis.index() == 1, Kind::Regular)
         is Some && sizing_requests::raw_size(params, axis.index() == 1, Kind::Regular).unwrap() is FitContent)
     // A corner-avoiding node's Final is capped at its declared bound.
-    &&& !params.containment.avoids_corners()
+    &&& !params.layout.containment.avoids_corners()
     // A flex item's Final adds its share to its Regular.
     &&& !params.flexes_on(axis)
 }
@@ -281,13 +281,13 @@ pub(crate) open spec fn grid_span<F: FrameFloat>(grid: GridTrack, span: u16) -> 
 /// it spans, or as many equal tracks as its span, with the parent's gap
 /// when the parent is a grid on that axis.
 pub(crate) open spec fn subgrid_from(params: LayoutParams, parent: Option<LayoutParams>, column: u32) -> (GridTracks, Lu) {
-    match params.children_layout {
+    match params.layout.arrangement {
         ChildrenLayout::Grid { main_axis, spacing_x, spacing_y, .. } => {
             let own = if main_axis is Y { spacing_y } else { spacing_x };
-            let span = if main_axis is Y { params.grid_span.y } else { params.grid_span.x };
+            let span = if main_axis is Y { params.item.grid_span.y } else { params.item.grid_span.x };
             let n: nat = if span == 0 { 1 } else if span as nat > MAX_GRID_TRACKS as nat { MAX_GRID_TRACKS as nat } else { span as nat };
             match parent {
-                Some(outer) => match outer.children_layout {
+                Some(outer) => match outer.layout.arrangement {
                     ChildrenLayout::Grid { columns: MainAxisCellSize::Tracks(template), main_axis: axis, spacing_x: gx, spacing_y: gy, .. }
                         if axis.index() == main_axis.index() => {
                         let start: nat = if column as nat >= crate::grid_template::tracks_len(template) { 0 } else { column as nat };
@@ -325,13 +325,13 @@ pub(crate) open spec fn subgrid_tracks<A: FinishModel + ?Sized>(access: &A, grid
 /// the parent is a grid on the same main axis with one; otherwise as many
 /// equal tracks as it spans, with its own gap.
 pub(crate) open spec fn subgrid_rows_from(params: LayoutParams, parent: Option<LayoutParams>, row: u32) -> (GridTracks, Lu) {
-    match params.children_layout {
+    match params.layout.arrangement {
         ChildrenLayout::Grid { main_axis, spacing_x, spacing_y, .. } => {
             let own = if main_axis is Y { spacing_x } else { spacing_y };
-            let span = if main_axis is Y { params.grid_span.x } else { params.grid_span.y };
+            let span = if main_axis is Y { params.item.grid_span.x } else { params.item.grid_span.y };
             let n: nat = if span == 0 { 1 } else if span as nat > MAX_GRID_TRACKS as nat { MAX_GRID_TRACKS as nat } else { span as nat };
             match parent {
-                Some(outer) => match (outer.children_layout, outer.grid_rows) {
+                Some(outer) => match (outer.layout.arrangement, outer.layout.grid_rows) {
                     (ChildrenLayout::Grid { main_axis: axis, spacing_x: gx, spacing_y: gy, .. }, Some(template))
                         if axis.index() == main_axis.index() => {
                         let start: nat = if row as nat >= crate::grid_template::tracks_len(template) { 0 } else { row as nat };
@@ -380,7 +380,7 @@ pub(crate) open spec fn budget_on<A: FinishModel + ?Sized>(access: &A, node: A::
         Some(parent) => {
             let params = access.finish_layout(node);
             let inner = parent_inner(access, target(node, vertical, Kind::Final), parent);
-            if params.free_placement { inner }
+            if params.item.free_placement { inner }
             else { subtract_margins::<A::Float>(inner, margin_pair::<A::Float>(params, axis_of(vertical))) }
         },
     }
@@ -391,9 +391,9 @@ pub(crate) open spec fn budget_on<A: FinishModel + ?Sized>(access: &A, node: A::
 /// (`geometry::fit_budget`).
 pub(crate) open spec fn transformed_extent<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>) -> Lu {
     let params = access.finish_layout(slot.node);
-    let transform = params.transform.unwrap();
+    let transform = params.node.transform.unwrap();
     let budget = [budget_on(access, slot.node, false), budget_on(access, slot.node, true)];
-    let size = crate::geometry::fitted::<A::Float>(params.outline, transform, crate::geometry::aspect_of(&params), budget);
+    let size = crate::geometry::fitted::<A::Float>(params.node.outline, transform, crate::geometry::aspect_of(&params), budget);
     // Reflowed text: its width is the host's (`Fit::Reflow`).
     if !slot.vertical && transform.fit is Reflow { access.finish_reflow(slot.node, transform.linear, budget) }
     else if slot.vertical { size[1] } else { size[0] }
@@ -405,12 +405,12 @@ pub(crate) open spec fn parent_extent_in<A: FinishModel + ?Sized>(access: &A, sl
         None => viewport_extent(access, slot.axis()),
         Some(parent) => {
             let params = access.finish_layout(slot.node);
-            let layout = access.finish_layout(parent).children_layout;
+            let layout = access.finish_layout(parent).layout.arrangement;
             let inner = parent_inner(access, slot, parent);
             // Out of the flow, a Fill is its parent's content box less its
             // margins, as in the flow (CSS: an absolutely positioned box
             // between opposite insets).
-            if params.free_placement {
+            if params.item.free_placement {
                 if fill { subtract_margins::<A::Float>(inner, margin_pair::<A::Float>(params, slot.axis())) } else { inner }
             } else {
                 let reads = layout_reads(layout, Phase::Allocate, slot.vertical);
@@ -435,10 +435,10 @@ pub(crate) open spec fn grid_cell<A: FinishModel + ?Sized>(access: &A, slot: Req
     let params = access.finish_layout(slot.node);
     crate::geometry::GridCell {
         along: grid_track_of(access, slot.node, main_axis, slot.vertical),
-        span: if slot.vertical { params.grid_span.y } else { params.grid_span.x },
+        span: if slot.vertical { params.item.grid_span.y } else { params.item.grid_span.x },
         count,
         across: grid_track_of(access, slot.node, main_axis, !slot.vertical),
-        span_across: if slot.vertical { params.grid_span.x } else { params.grid_span.y },
+        span_across: if slot.vertical { params.item.grid_span.x } else { params.item.grid_span.y },
     }
 }
 
@@ -450,7 +450,7 @@ pub(crate) open spec fn grid_cell<A: FinishModel + ?Sized>(access: &A, slot: Req
 pub(crate) open spec fn extended<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>, parent: A::Id, extent: Lu, count: Option<Lu>) -> Lu {
     let p = access.finish_layout(parent);
     if p.per_cell_grid() {
-        let main_axis = match p.children_layout { ChildrenLayout::Grid { main_axis, .. } => main_axis, _ => Axis::X };
+        let main_axis = match p.layout.arrangement { ChildrenLayout::Grid { main_axis, .. } => main_axis, _ => Axis::X };
         let outer = access.finish_values(parent)[key(target(parent, slot.vertical, Kind::Final)).1 as int];
         A::Float::sum(extent, <A::Float as crate::geometry::ShapeModel>::cell_extension_value(crate::geometry::shape_fields(p), outer, slot.vertical,
             grid_cell(access, slot, main_axis, count)))
@@ -472,7 +472,7 @@ pub(crate) open spec fn shared_fill_extent<A: FinishModel + ?Sized>(access: &A, 
     let value = line_share(access, slot, parent);
     // A line of flex items shares a negative amount when it shrinks; a
     // `Fill` child then keeps nothing.
-    A::Float::product(A::Float::maximum(value, Lu::ZERO), (access.finish_layout(slot.node).fill_weight))
+    A::Float::product(A::Float::maximum(value, Lu::ZERO), (access.finish_layout(slot.node).item.fill_weight))
 }
 
 pub(crate) open spec fn scalar_declaration<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>) -> Option<Size> {
@@ -517,7 +517,7 @@ pub(crate) open spec fn reads_parent_extent<A: FinishModel + ?Sized>(
 }
 
 pub(crate) open spec fn wrap_cross<I>(context: ParentContext, slot: Request<I>) -> bool {
-    !context.child.free_placement && layout_reads(context.layout, Phase::Allocate, slot.vertical).line
+    !context.child.item.free_placement && layout_reads(context.layout, Phase::Allocate, slot.vertical).line
 }
 
 /// Whether `child` is its parent's first or last in-flow child.
@@ -534,7 +534,7 @@ pub(crate) open spec fn edge_item<I>(topology: sizing_requests::Topology<I>, par
 pub(crate) open spec fn pulled<A: FinishModel + ?Sized>(access: &A, node: A::Id, axis: Axis) -> bool {
     let rows = flow_params(access, node);
     exists|j: int| 0 <= j < rows.len() && #[trigger] rows[j] is Some && {
-        let m = if axis is X { rows[j]->Some_0.margin.x } else { rows[j]->Some_0.margin.y };
+        let m = if axis is X { rows[j]->Some_0.item.margin.x } else { rows[j]->Some_0.item.margin.y };
         m[0].pulls() || m[1].pulls()
     }
 }
@@ -545,9 +545,9 @@ pub(crate) open spec fn pulled<A: FinishModel + ?Sized>(access: &A, node: A::Id,
 /// its parameters.
 pub(crate) open spec fn middle_item<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>, parent: A::Id) -> bool {
     let p = access.finish_layout(parent);
-    &&& p.containment is AvoidCornersPerItem
-    &&& !access.finish_layout(slot.node).free_placement
-    &&& match p.children_layout {
+    &&& p.layout.containment is AvoidCornersPerItem
+    &&& !access.finish_layout(slot.node).item.free_placement
+    &&& match p.layout.arrangement {
         ChildrenLayout::Sequence { axis, lines: None, .. } => axis.index() != slot.axis().index() && !pulled(access, parent, axis),
         _ => false,
     }
@@ -562,7 +562,7 @@ pub(crate) open spec fn item_extent<A: FinishModel + ?Sized>(access: &A, slot: R
 }
 
 pub(crate) open spec fn grid_other_axis<I>(context: ParentContext, slot: Request<I>) -> bool {
-    !context.child.free_placement && layout_reads(context.layout, Phase::Allocate, slot.vertical).across
+    !context.child.item.free_placement && layout_reads(context.layout, Phase::Allocate, slot.vertical).across
 }
 
 proof fn read_dependency<A: FinishModel>(access: &A, slot: Request<A::Id>, input: Request<A::Id>)
@@ -673,7 +673,7 @@ pub(crate) trait FinishAccess: FinishModel {
     /// says (`forms_match` ties it to the parameters).
     #[cfg_attr(verus_keep_ghost, verus_spec(transformed =>
         ensures transformed == (self.topology().transformed)(node),
-            transformed == self.finish_layout(node).transform is Some,
+            transformed == self.finish_layout(node).node.transform is Some,
         no_unwind
     ))]
     fn transformed(&self, node: Self::Id) -> bool;
@@ -718,7 +718,7 @@ pub(crate) trait FinishAccess: FinishModel {
         ensures wrap_cross(context, parent_slot(self, slot)) == (self.topology().parent_flow)(slot, parent),
             grid_other_axis(context, parent_slot(self, slot)) == (self.topology().parent_other)(slot, parent),
             *context.child == self.finish_layout(slot.node),
-            context.layout == self.finish_layout(parent).children_layout,
+            context.layout == self.finish_layout(parent).layout.arrangement,
         no_unwind
     ))]
     fn parent_context(&self, slot: Request<Self::Id>, parent: Self::Id) -> ParentContext<'_>;
@@ -765,7 +765,7 @@ pub(crate) trait FinishAccess: FinishModel {
     #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_spec(gaps => ensures gaps == declared_gaps(self, node, axis), no_unwind))]
     fn stack_gaps(&self, node: Self::Id, axis: Axis) -> Lu {
-        let layout = self.params(node).children_layout;
+        let layout = self.params(node).layout.arrangement;
         let ChildrenLayout::Sequence { axis: main, spacing, .. } = layout else {
             return Lu::ZERO;
         };
@@ -814,7 +814,7 @@ fn grid_tracks<A: FinishAccess + ?Sized>(access: &A, slot: Request<A::Id>) -> Lu
 #[cfg(verus_keep_ghost)]
 verus! {
 pub(crate) open spec fn margin_pair<F: FrameFloat>(params: LayoutParams, axis: Axis) -> [Lu; 2] {
-    let margins = if axis is X { params.margin.x } else { params.margin.y };
+    let margins = if axis is X { params.item.margin.x } else { params.item.margin.y };
     [F::margin_value(margins[0]), F::margin_value(margins[1])]
 }
 
@@ -823,7 +823,7 @@ pub(crate) open spec fn gap_extent<F: FrameFloat>(spacing: Lu, count: u32) -> Lu
 }
 
 pub(crate) open spec fn declared_gaps<A: FinishModel + ?Sized>(access: &A, node: A::Id, axis: Axis) -> Lu {
-    match access.finish_layout(node).children_layout {
+    match access.finish_layout(node).layout.arrangement {
         ChildrenLayout::Sequence { axis: main, spacing, .. } =>
             if main.index() == axis.index() { gap_extent::<A::Float>((spacing), access.finish_child_count(node)) }
             else { Lu::ZERO },
@@ -848,11 +848,11 @@ pub(crate) open spec fn contour_saving<A: FinishModel + ?Sized>(access: &A, node
 /// less what contour spacing saves (`GEOMETRY.md` §5).
 pub(crate) open spec fn content_gaps<A: FinishModel + ?Sized>(access: &A, node: A::Id, axis: Axis) -> Lu {
     let gaps = declared_gaps(access, node, axis);
-    if access.finish_layout(node).contour_spacing { A::Float::difference(gaps, contour_saving(access, node, axis)) } else { gaps }
+    if access.finish_layout(node).layout.contour_spacing { A::Float::difference(gaps, contour_saving(access, node, axis)) } else { gaps }
 }
 
 pub(crate) open spec fn pad_extent<F: FrameFloat>(params: LayoutParams, axis: Axis) -> Lu {
-    let pads = if axis is X { params.padding.x } else { params.padding.y };
+    let pads = if axis is X { params.rules.padding.x } else { params.rules.padding.y };
     F::sum((pads[0]), (pads[1]))
 }
 
@@ -867,14 +867,14 @@ pub(crate) open spec fn inherent_extent<F: FrameFloat>(children: Lu, own: Lu, ga
 
 /// The node's padding along `axis`, start and end.
 pub(crate) open spec fn pad_pair(params: LayoutParams, axis: Axis) -> [Lu; 2] {
-    if axis is X { params.padding.x } else { params.padding.y }
+    if axis is X { params.rules.padding.x } else { params.rules.padding.y }
 }
 
 /// A node's content region along `axis` at an outer extent `outer`: less its
 /// padding, or its outline's insets when it avoids its corners
 /// (`GEOMETRY.md` §4, `geometry::region`).
 pub(crate) open spec fn content_extent<F: FrameFloat>(params: LayoutParams, axis: Axis, outer: Lu) -> Lu {
-    if params.containment.avoids_corners() { F::region_value(crate::geometry::shape_fields(params), outer, axis is Y) }
+    if params.layout.containment.avoids_corners() { F::region_value(crate::geometry::shape_fields(params), outer, axis is Y) }
     else { inner_extent::<F>(outer, pad_extent::<F>(params, axis)) }
 }
 
@@ -882,7 +882,7 @@ pub(crate) open spec fn content_extent<F: FrameFloat>(params: LayoutParams, axis
 /// its children and its own, plus gaps) with its padding, or the least
 /// extent whose region holds it when it avoids its corners (`geometry::contain`).
 pub(crate) open spec fn inherent_outer<F: FrameFloat>(params: LayoutParams, axis: Axis, children: Lu, own: Lu, gaps: Lu) -> Lu {
-    if params.containment.avoids_corners() {
+    if params.layout.containment.avoids_corners() {
         F::contain_value(crate::geometry::shape_fields(params), F::sum(F::maximum(children, own), gaps), axis is Y)
     } else { inherent_extent::<F>(children, own, gaps, pad_extent::<F>(params, axis)) }
 }
@@ -911,7 +911,7 @@ pub(crate) fn padding(params: &LayoutParams, axis: Axis) -> Lu {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(value => ensures value == pad_extent::<F>(*params, axis), no_unwind))]
 pub(crate) fn padding_for<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Lu {
-    let [start, end] = *params.padding.component(axis);
+    let [start, end] = *params.rules.padding.component(axis);
     F::add(start, end)
 }
 
@@ -953,7 +953,7 @@ pub(crate) fn intrinsic_extent<F: FrameFloat>(children: Lu, own: Lu, gaps: Lu, p
 #[cfg_attr(verus_keep_ghost, verus_spec(gaps => ensures gaps == content_gaps(access, node, axis), no_unwind))]
 pub(crate) fn content_gaps_of<A: FinishAccess + ?Sized>(access: &A, node: A::Id, axis: Axis) -> Lu {
     let gaps = access.stack_gaps(node, axis);
-    if access.params(node).contour_spacing { A::Float::subtract(gaps, access.contour_saving(node, axis)) } else { gaps }
+    if access.params(node).layout.contour_spacing { A::Float::subtract(gaps, access.contour_saving(node, axis)) } else { gaps }
 }
 
 /// `content_extent`.
@@ -961,7 +961,7 @@ pub(crate) fn content_gaps_of<A: FinishAccess + ?Sized>(access: &A, node: A::Id,
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(value => ensures value == content_extent::<F>(*params, axis, outer), no_unwind))]
 pub(crate) fn content_of<F: FrameFloat>(params: &LayoutParams, axis: Axis, outer: Lu) -> Lu {
-    if params.containment.avoids_corners() {
+    if params.layout.containment.avoids_corners() {
         F::region(params, outer, matches!(axis, Axis::Y))
     } else {
         inner::<F>(outer, padding_for::<F>(params, axis))
@@ -973,7 +973,7 @@ pub(crate) fn content_of<F: FrameFloat>(params: &LayoutParams, axis: Axis, outer
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(value => ensures value == inherent_outer::<F>(*params, axis, children, own, gaps), no_unwind))]
 pub(crate) fn outer_of<F: FrameFloat>(params: &LayoutParams, axis: Axis, children: Lu, own: Lu, gaps: Lu) -> Lu {
-    if params.containment.avoids_corners() {
+    if params.layout.containment.avoids_corners() {
         F::contain(params, F::add(F::max(children, own), gaps), matches!(axis, Axis::Y))
     } else {
         intrinsic_extent::<F>(children, own, gaps, padding_for::<F>(params, axis))
@@ -1043,14 +1043,14 @@ fn parent_size<A: FinishAccess>(access: &mut A, slot: Request<A::Id>, fill: bool
             assert(x == budget_on(&*old(access), slot.node, false));
             assert(y == budget_on(&*old(access), slot.node, true));
         }
-        let transform = match params.transform {
+        let transform = match params.node.transform {
             Some(transform) => transform,
             None => crate::geometry::LayoutTransform { linear: crate::geometry::Linear { a: Lu::ONE, b: Lu::ZERO, c: Lu::ZERO, d: Lu::ONE }, fit: crate::geometry::Fit::MaxArea },
         };
         if !slot.vertical && matches!(transform.fit, crate::geometry::Fit::Reflow) {
             return access.reflow_width(slot.node, transform.linear, [x, y]);
         }
-        let size = crate::geometry::fit_budget::<A::Float>(params.outline, transform, crate::geometry::aspect_of(&params), [x, y]);
+        let size = crate::geometry::fit_budget::<A::Float>(params.node.outline, transform, crate::geometry::aspect_of(&params), [x, y]);
         return if slot.vertical { size[1] } else { size[0] };
     }
     // The dispatcher's slot, and the same slot on the parent's axis
@@ -1069,7 +1069,7 @@ fn parent_size<A: FinishAccess>(access: &mut A, slot: Request<A::Id>, fill: bool
     let params = context.child;
     let layout = context.layout;
     let reads = crate::arrangement::layout_reads_of(&layout, Phase::Allocate, slot.vertical);
-    if !params.free_placement && reads.line {
+    if !params.item.free_placement && reads.line {
         // Its line's extent, from the parent's Flow.
         #[cfg(verus_keep_ghost)]
         proof! {
@@ -1103,7 +1103,7 @@ fn parent_size<A: FinishAccess>(access: &mut A, slot: Request<A::Id>, fill: bool
     }
     let outer = read(access, parent_final);
     let inner = content_of::<A::Float>(access.params(parent), axis, outer);
-    if params.free_placement {
+    if params.item.free_placement {
         return if fill { inside_margins::<A::Float>(inner, A::margins(params, axis)) } else { inner };
     }
     #[cfg(verus_keep_ghost)]
@@ -1141,7 +1141,7 @@ fn budget<A: FinishAccess>(access: &A, slot: Request<A::Id>, parent: A::Id, vert
     }
     let params = access.params(slot.node);
     let inner = content_of::<A::Float>(access.params(parent), axis, read(access, parent_final));
-    if params.free_placement { inner } else { inside_margins::<A::Float>(inner, A::margins(params, axis)) }
+    if params.item.free_placement { inner } else { inside_margins::<A::Float>(inner, A::margins(params, axis)) }
 }
 
 /// `extended`: a per-cell grid's item's cell extent, extended toward the
@@ -1156,16 +1156,16 @@ fn budget<A: FinishAccess>(access: &A, slot: Request<A::Id>, parent: A::Id, vert
 fn extend_cell<A: FinishAccess>(access: &A, slot: Request<A::Id>, parent: A::Id, outer: Lu, extent: Lu, count: Option<Lu>) -> Lu {
     let p = access.params(parent);
     if !p.per_cell_grid() { return extent; }
-    let ChildrenLayout::Grid { main_axis, .. } = p.children_layout else { return extent; };
+    let ChildrenLayout::Grid { main_axis, .. } = p.layout.arrangement else { return extent; };
     let params = access.params(slot.node);
     let along_main = (matches!(main_axis, Axis::Y)) == slot.vertical;
     let (column, row) = (access.grid_column(slot.node), access.grid_row(slot.node));
     let cell = crate::geometry::GridCell {
         along: if along_main { column } else { row },
-        span: if slot.vertical { params.grid_span.y } else { params.grid_span.x },
+        span: if slot.vertical { params.item.grid_span.y } else { params.item.grid_span.x },
         count,
         across: if along_main { row } else { column },
-        span_across: if slot.vertical { params.grid_span.x } else { params.grid_span.y },
+        span_across: if slot.vertical { params.item.grid_span.x } else { params.item.grid_span.y },
     };
     A::Float::add(extent, <A::Float as crate::geometry::ShapeFloat>::cell_extension(p, outer, slot.vertical, cell))
 }
@@ -1189,14 +1189,14 @@ pub(crate) fn subgrid_columns<A: FinishAccess + ?Sized>(access: &A, grid: A::Id)
     no_unwind
 ))]
 pub(crate) fn subgrid_of(params: &LayoutParams, parent: Option<&LayoutParams>, column: u32) -> (GridTracks, Lu) {
-    let ChildrenLayout::Grid { main_axis, spacing_x, spacing_y, .. } = params.children_layout else {
+    let ChildrenLayout::Grid { main_axis, spacing_x, spacing_y, .. } = params.layout.arrangement else {
         return (crate::grid_template::uniform_tracks(1), Lu::ZERO);
     };
     let own = if matches!(main_axis, Axis::Y) { spacing_y } else { spacing_x };
-    let span = *params.grid_span.component(main_axis);
+    let span = *params.item.grid_span.component(main_axis);
     let n = if span == 0 { 1 } else if span as usize > MAX_GRID_TRACKS { MAX_GRID_TRACKS } else { span as usize };
     let Some(outer) = parent else { return (crate::grid_template::uniform_tracks(n), own) };
-    match outer.children_layout {
+    match outer.layout.arrangement {
         ChildrenLayout::Grid { columns: MainAxisCellSize::Tracks(template), main_axis: axis, spacing_x: gx, spacing_y: gy, .. }
             if axis.index() == main_axis.index() => {
             let len = if template.len as usize <= MAX_GRID_TRACKS { template.len as usize } else { MAX_GRID_TRACKS };
@@ -1232,14 +1232,14 @@ pub(crate) fn subgrid_rows<A: FinishAccess + ?Sized>(access: &A, grid: A::Id) ->
     no_unwind
 ))]
 pub(crate) fn subgrid_rows_of(params: &LayoutParams, parent: Option<&LayoutParams>, row: u32) -> (GridTracks, Lu) {
-    let ChildrenLayout::Grid { main_axis, spacing_x, spacing_y, .. } = params.children_layout else {
+    let ChildrenLayout::Grid { main_axis, spacing_x, spacing_y, .. } = params.layout.arrangement else {
         return (crate::grid_template::uniform_tracks(1), Lu::ZERO);
     };
     let own = if matches!(main_axis, Axis::Y) { spacing_x } else { spacing_y };
-    let span = if matches!(main_axis, Axis::Y) { params.grid_span.x } else { params.grid_span.y };
+    let span = if matches!(main_axis, Axis::Y) { params.item.grid_span.x } else { params.item.grid_span.y };
     let n = if span == 0 { 1 } else if span as usize > MAX_GRID_TRACKS { MAX_GRID_TRACKS } else { span as usize };
     let Some(outer) = parent else { return (crate::grid_template::uniform_tracks(n), own) };
-    match (outer.children_layout, outer.grid_rows) {
+    match (outer.layout.arrangement, outer.layout.grid_rows) {
         (ChildrenLayout::Grid { main_axis: axis, spacing_x: gx, spacing_y: gy, .. }, Some(template))
             if axis.index() == main_axis.index() => {
             let len = if template.len as usize <= MAX_GRID_TRACKS { template.len as usize } else { MAX_GRID_TRACKS };
@@ -1264,11 +1264,11 @@ pub(crate) open spec fn clamp_extent<F: FloatBounds>(size: Lu, min: Option<Lu>, 
 /// its parent the minimum applies (`grid_content::automatic_floor`).
 pub(crate) open spec fn automatic_floor_at<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>) -> bool {
     let pv = parent_vertical(access, slot);
-    !(if slot.vertical { access.finish_layout(slot.node).scrolls.y } else { access.finish_layout(slot.node).scrolls.x })
+    !(if slot.vertical { access.finish_layout(slot.node).rules.scrolls.y } else { access.finish_layout(slot.node).rules.scrolls.x })
     && match (access.topology().parent)(slot.node) {
         Some(parent) => crate::grid_content::automatic_floor(access.finish_layout(parent), pv,
             access.finish_grid_column(slot.node), access.finish_grid_row(slot.node),
-            if pv { access.finish_layout(slot.node).grid_span.y } else { access.finish_layout(slot.node).grid_span.x }),
+            if pv { access.finish_layout(slot.node).item.grid_span.y } else { access.finish_layout(slot.node).item.grid_span.x }),
         None => true,
     }
 }
@@ -1280,7 +1280,7 @@ pub(crate) open spec fn automatic_cap_at<A: FinishModel + ?Sized>(access: &A, sl
     match (access.topology().parent)(slot.node) {
         Some(parent) => crate::grid_content::automatic_cap::<A::Float>(access.finish_layout(parent), pv,
             access.finish_grid_column(slot.node), access.finish_grid_row(slot.node),
-            if pv { access.finish_layout(slot.node).grid_span.y } else { access.finish_layout(slot.node).grid_span.x }),
+            if pv { access.finish_layout(slot.node).item.grid_span.y } else { access.finish_layout(slot.node).item.grid_span.x }),
         None => None,
     }
 }
@@ -1310,7 +1310,7 @@ pub(crate) open spec fn bound_word<A: FinishModel + ?Sized>(access: &A, slot: Re
 /// times the weight, and the content multiplies it (`FillUnit::Content`).
 pub(crate) open spec fn scales_fill<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>, kind: Kind) -> bool {
     let bound = target(slot.node, slot.vertical, kind);
-    &&& (if slot.vertical { access.finish_layout(slot.node).size_rule.y } else { access.finish_layout(slot.node).size_rule.x }).fill_unit is Content
+    &&& (if slot.vertical { access.finish_layout(slot.node).rules.rule.y } else { access.finish_layout(slot.node).rules.rule.x }).fill_unit is Content
     &&& scalar_declaration(access, bound) == Some(Size::Fill)
     &&& (access.topology().stack_parent)(bound).is_some()
     &&& scalar_declaration(access, target(slot.node, slot.vertical, Kind::Regular)) != Some(Size::Fill)
@@ -1329,7 +1329,7 @@ pub(crate) open spec fn final_bound<A: FinishModel + ?Sized>(access: &A, slot: R
 /// (`LayoutParams::stretch`), where that maximum is not a stack share.
 pub(crate) open spec fn stretches<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>) -> bool {
     let max = target(slot.node, slot.vertical, Kind::Max);
-    &&& (if slot.vertical { access.finish_layout(slot.node).size_rule.y } else { access.finish_layout(slot.node).size_rule.x }).base is Maximum
+    &&& (if slot.vertical { access.finish_layout(slot.node).rules.rule.y } else { access.finish_layout(slot.node).rules.rule.x }).base is Maximum
     &&& scalar_declaration(access, max) == Some(Size::Fill)
     &&& (access.topology().stack_parent)(max).is_none()
 }
@@ -1340,11 +1340,11 @@ pub(crate) open spec fn stretches<A: FinishModel + ?Sized>(access: &A, slot: Req
 pub(crate) open spec fn flex_extent<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>, parent: A::Id) -> Lu {
     let share = line_share(access, slot, parent);
     let params = access.finish_layout(slot.node);
-    let basis = (if slot.vertical { params.size_rule.y } else { params.size_rule.x }).base.basis_of(direct_regular(access, slot));
-    let shrink = match (if slot.vertical { params.size_rule.y } else { params.size_rule.x }).base {
+    let basis = (if slot.vertical { params.rules.rule.y } else { params.rules.rule.x }).base.basis_of(direct_regular(access, slot));
+    let shrink = match (if slot.vertical { params.rules.rule.y } else { params.rules.rule.x }).base {
         crate::declarations::SizeBase::Flex { shrink, .. } => shrink, _ => Lu::ZERO,
     };
-    let weight = if share.0 < 0 { A::Float::product(shrink, basis) } else { params.fill_weight };
+    let weight = if share.0 < 0 { A::Float::product(shrink, basis) } else { params.item.fill_weight };
     clamp_extent::<A::Float>(A::Float::sum(basis, A::Float::product(weight, share)),
         final_bound(access, slot, Kind::Min), final_bound(access, slot, Kind::Max))
 }
@@ -1373,7 +1373,7 @@ pub(crate) open spec fn non_flex_extent<A: FinishModel + ?Sized>(access: &A, slo
 /// makes that hold by construction. It never binds for a declared size:
 /// the bound is that size, or the minimum above it.
 pub(crate) open spec fn capped_extent<F: FloatBounds + crate::geometry::ShapeModel>(params: LayoutParams, axis: Axis, size: Lu) -> Lu {
-    if params.containment.avoids_corners() { F::minimum(size, F::declared_bound_value(crate::geometry::shape_fields(params), axis)) } else { size }
+    if params.layout.containment.avoids_corners() { F::minimum(size, F::declared_bound_value(crate::geometry::shape_fields(params), axis)) } else { size }
 }
 }
 
@@ -1401,9 +1401,9 @@ fn bound<A: FinishAccess>(access: &A, slot: Request<A::Id>, kind: Kind) -> Optio
         // In its parent's frame (`parent_slot`): its spans and tracks there.
         let pv = sizing_requests::across(slot.vertical, access.turned(slot.node));
         let paxis = if pv { Axis::Y } else { Axis::X };
-        let floor = !*access.params(slot.node).scrolls.component(slot.axis()) && match access.parent(slot.node) {
+        let floor = !*access.params(slot.node).rules.scrolls.component(slot.axis()) && match access.parent(slot.node) {
             Some(parent) => crate::grid_content::automatic_floor_of(access.params(parent), pv,
-                access.grid_column(slot.node), access.grid_row(slot.node), *access.params(slot.node).grid_span.component(paxis)),
+                access.grid_column(slot.node), access.grid_row(slot.node), *access.params(slot.node).item.grid_span.component(paxis)),
             None => true,
         };
         if !floor { return None; }
@@ -1411,7 +1411,7 @@ fn bound<A: FinishAccess>(access: &A, slot: Request<A::Id>, kind: Kind) -> Optio
         // fixed tracks it spans.
         let cap = match access.parent(slot.node) {
             Some(parent) => crate::grid_content::automatic_cap_of::<A::Float>(access.params(parent), pv,
-                access.grid_column(slot.node), access.grid_row(slot.node), *access.params(slot.node).grid_span.component(paxis)),
+                access.grid_column(slot.node), access.grid_row(slot.node), *access.params(slot.node).item.grid_span.component(paxis)),
             None => None,
         };
         let regular = target(slot.node, slot.vertical, Kind::Regular);
@@ -1460,7 +1460,7 @@ fn bound<A: FinishAccess>(access: &A, slot: Request<A::Id>, kind: Kind) -> Optio
 fn scaled_bound<A: FinishAccess>(access: &A, slot: Request<A::Id>, kind: Kind, regular: Lu) -> Option<Lu> {
     let value = bound(access, slot, kind)?;
     let input = target(slot.node, slot.vertical, kind);
-    if matches!(access.params(slot.node).size_rule.component(slot.axis()).fill_unit, FillUnit::Content) && matches!(access.declaration(input), Some(Size::Fill))
+    if matches!(access.params(slot.node).rules.rule.component(slot.axis()).fill_unit, FillUnit::Content) && matches!(access.declaration(input), Some(Size::Fill))
         && access.stack_parent(input).is_some()
         && !matches!(access.declaration(target(slot.node, slot.vertical, Kind::Regular)), Some(Size::Fill))
         && A::Float::positive(regular)
@@ -1481,21 +1481,21 @@ fn scaled_bound<A: FinishAccess>(access: &A, slot: Request<A::Id>, kind: Kind, r
     no_unwind
 ))]
 pub(crate) fn unbounded_final_input(params: &LayoutParams, axis: Axis) -> Option<bool> {
-    if params.min_size.component(axis).is_some() || params.max_size.component(axis).is_some()
-        || params.containment.avoids_corners()
+    if params.rules.min.component(axis).is_some() || params.rules.max.component(axis).is_some()
+        || params.layout.containment.avoids_corners()
         // A flex item's Final adds its share to its Regular.
         || params.flexes_on(axis)
-        || matches!(params.children_layout, ChildrenLayout::Grid {
+        || matches!(params.layout.arrangement, ChildrenLayout::Grid {
             main_axis, columns: MainAxisCellSize::Width(_), ..
         } if main_axis.index() == axis.index())
-        || matches!(params.children_layout, ChildrenLayout::Grid {
+        || matches!(params.layout.arrangement, ChildrenLayout::Grid {
             main_axis, columns: MainAxisCellSize::FitWidth(_), ..
         } if main_axis.index() == axis.index())
         || crate::grid_content::templated(*params, matches!(axis, Axis::Y))
     {
         return None;
     }
-    Some(matches!(*params.size.component(axis), Size::FitContent))
+    Some(matches!(*params.rules.size.component(axis), Size::FitContent))
 }
 
 #[inline]
@@ -1532,7 +1532,7 @@ fn final_size<A: FinishAccess>(access: &mut A, slot: Request<A::Id>) -> Lu {
     let max_slot = target(slot.node, slot.vertical, Kind::Max);
     // A flex item: its basis plus its share of its line (css-flexbox §9.7).
     if let Some(parent) = access.flex_parent(slot) {
-        let shrink = match access.params(slot.node).size_rule.component(axis).base { SizeBase::Flex { shrink, .. } => shrink, _ => Lu::ZERO };
+        let shrink = match access.params(slot.node).rules.rule.component(axis).base { SizeBase::Flex { shrink, .. } => shrink, _ => Lu::ZERO };
         {
             let share_slot = target(parent, sizing_requests::across(slot.vertical, access.turned(slot.node)), Kind::EvenShare);
             #[cfg(verus_keep_ghost)]
@@ -1546,13 +1546,13 @@ fn final_size<A: FinishAccess>(access: &mut A, slot: Request<A::Id>) -> Lu {
             };
             // Its grow factor when the line grows, its shrink factor times
             // its basis when it shrinks; then clamped (`FlexTerm::size`).
-            let basis = access.params(slot.node).size_rule.component(axis).base.basis_of(initial);
-            let weight = if share.0 < 0 { A::Float::multiply(shrink, basis) } else { access.params(slot.node).fill_weight };
+            let basis = access.params(slot.node).rules.rule.component(axis).base.basis_of(initial);
+            let weight = if share.0 < 0 { A::Float::multiply(shrink, basis) } else { access.params(slot.node).item.fill_weight };
             let grown = A::Float::add(basis, A::Float::multiply(weight, share));
             return clamp::<A::Float>(grown, min, max);
         }
     }
-    let stretched = matches!(access.params(slot.node).size_rule.component(axis).base, SizeBase::Maximum)
+    let stretched = matches!(access.params(slot.node).rules.rule.component(axis).base, SizeBase::Maximum)
         && matches!(access.declaration(max_slot), Some(Size::Fill)) && access.stack_parent(max_slot).is_none();
     let size = if stretched {
         // The parent's space is the size; the minimum still floors it.
@@ -1562,13 +1562,13 @@ fn final_size<A: FinishAccess>(access: &mut A, slot: Request<A::Id>) -> Lu {
         clamp::<A::Float>(initial, min, max)
     };
     // Capped at its declared bound when it avoids its corners (`capped_extent`).
-    let size = if access.params(slot.node).containment.avoids_corners() {
+    let size = if access.params(slot.node).layout.containment.avoids_corners() {
         A::Float::min(size, <A::Float as crate::geometry::ShapeFloat>::declared_bound(access.params(slot.node), axis))
     } else { size };
     if flags.0 & NodeFlags::flex_child(axis) != 0
         && size.0 <= padding_for::<A::Float>(access.params(slot.node), axis).0
-        && matches!(*access.params(slot.node).size.component(axis), Size::FitContent)
-        && !access.params(slot.node).children_layout.wraps()
+        && matches!(*access.params(slot.node).rules.size.component(axis), Size::FitContent)
+        && !access.params(slot.node).layout.arrangement.wraps()
     {
         access.warn(slot, Warning::FitContentCollapsed);
     }
@@ -1581,7 +1581,7 @@ fn final_size<A: FinishAccess>(access: &mut A, slot: Request<A::Id>) -> Lu {
     requires ready_inputs(old(access), slot), slot.kind is Final ==> regular_present(old(access), slot),
     ensures slot.kind is Final ==> value == final_extent(old(access), slot),
         slot.kind is EvenShare ==> value == flow::even_share_value(old(access), slot),
-        slot.kind is Flow ==> match old(access).finish_layout(slot.node).children_layout {
+        slot.kind is Flow ==> match old(access).finish_layout(slot.node).layout.arrangement {
             ChildrenLayout::Sequence { axis, lines: Some(crate::declarations::Lines { gap: line_spacing, .. }), .. } => {
                 &&& flow::cross_writes_from(old(access), final(access), slot, axis, None)
                 &&& flow::cross_extent_and_words(old(access), final(access), slot, (line_spacing), value)
@@ -1677,7 +1677,7 @@ pub(crate) fn compute_size<A: FlowAccess>(access: &mut A, slot: Request<A::Id>) 
                     // shrinks; a `Fill` child (basis and shrink factor zero)
                     // then keeps nothing, not a negative size.
                     let value = A::Float::max(value, Lu::ZERO);
-                    A::Float::multiply(value, access.params(slot.node).fill_weight)
+                    A::Float::multiply(value, access.params(slot.node).item.fill_weight)
                 } else {
                     parent_size(access, slot, true)
                 }
@@ -1793,7 +1793,7 @@ pub(crate) fn store_size<I: Copy>(record: &mut crate::node_data::NodeLayoutData,
             &&& final(access).measurement_requests() == old(access).measurement_requests()
         },
         slot.kind is EvenShare ==> stored.value == flow::even_share_value(old(access), slot),
-        slot.kind is Flow ==> match old(access).finish_layout(slot.node).children_layout {
+        slot.kind is Flow ==> match old(access).finish_layout(slot.node).layout.arrangement {
             ChildrenLayout::Sequence { axis, lines: Some(crate::declarations::Lines { gap: line_spacing, .. }), .. } => {
                 &&& flow::cross_writes_from(old(access), final(access), slot, axis, None)
                 &&& flow::cross_extent_and_words(old(access), final(access), slot, (line_spacing), stored.value)
@@ -1854,7 +1854,7 @@ pub(crate) fn finish_size<A: FinishPublication>(access: &mut A, slot: Request<A:
         // Where its arrangement declares that its Final writes tracks,
         // it writes what its children read of the Final.
         if crate::arrangement::reads_of::<A::Float>(access.params(slot.node), Phase::Finish, slot.vertical).tracks {
-            let layout = access.params(slot.node).children_layout;
+            let layout = access.params(slot.node).layout.arrangement;
             #[cfg(verus_keep_ghost)]
             proof! { crate::arrangement::arranged_is_of(layout); }
             arranged(&layout).finish(access, slot);
@@ -1904,11 +1904,11 @@ pub(crate) open spec fn same_parent_inputs_in<A: FinishModel>(numeric: &A, full:
     &&& match parent {
         None => viewport_extent(numeric, slot.axis()) == viewport_extent(full, slot.axis()),
         Some(parent) => {
-            let child_free = numeric.finish_layout(slot.node).free_placement;
+            let child_free = numeric.finish_layout(slot.node).item.free_placement;
             let params = numeric.finish_layout(parent);
-            let context = ParentContext { child: &numeric.finish_layout(slot.node), layout: params.children_layout };
+            let context = ParentContext { child: &numeric.finish_layout(slot.node), layout: params.layout.arrangement };
             let parent_final = target(parent, slot.vertical, Kind::Final);
-            &&& params.children_layout == full.finish_layout(parent).children_layout
+            &&& params.layout.arrangement == full.finish_layout(parent).layout.arrangement
             &&& if wrap_cross(context, slot) {
                 let flow = target(parent, slot.vertical, Kind::Flow);
                 &&& producer_phase(numeric, flow) == producer_phase(full, flow)
@@ -1921,7 +1921,7 @@ pub(crate) open spec fn same_parent_inputs_in<A: FinishModel>(numeric: &A, full:
                 &&& numeric.finish_values(parent)[key(parent_final).1 as int]
                     == full.finish_values(parent)[key(parent_final).1 as int]
                 // What its arrangement's budget reads besides (`same_budget_reads`).
-                &&& !child_free ==> arranged(&params.children_layout).same_budget_reads(numeric, full, slot, parent)
+                &&& !child_free ==> arranged(&params.layout.arrangement).same_budget_reads(numeric, full, slot, parent)
             }
         },
     }
@@ -1959,7 +1959,7 @@ pub(crate) open spec fn same_scalar_inputs<A: FinishModel>(numeric: &A, full: &A
             &&& (numeric.topology().transformed)(slot.node) == (full.topology().transformed)(slot.node)
             &&& match shared_parent {
                 Some(parent) if !(numeric.topology().transformed)(slot.node) => {
-                    &&& numeric.finish_layout(slot.node).fill_weight == full.finish_layout(slot.node).fill_weight
+                    &&& numeric.finish_layout(slot.node).item.fill_weight == full.finish_layout(slot.node).item.fill_weight
                     &&& same_shared_fill_inputs(numeric, full, slot, parent)
                 },
                 _ => same_parent_inputs(numeric, full, slot),
@@ -1981,10 +1981,10 @@ proof fn matching_parent_extent<A: FinishModel>(numeric: &A, full: &A, slot: Req
         let ps = parent_slot(numeric, slot);
         if let Some(parent) = (numeric.topology().parent)(slot.node) {
             let params = numeric.finish_layout(parent);
-            let context = ParentContext { child: &numeric.finish_layout(slot.node), layout: params.children_layout };
-            if !wrap_cross(context, ps) && !numeric.finish_layout(slot.node).free_placement {
+            let context = ParentContext { child: &numeric.finish_layout(slot.node), layout: params.layout.arrangement };
+            if !wrap_cross(context, ps) && !numeric.finish_layout(slot.node).item.free_placement {
                 // The arrangement's obligation.
-                arranged(&params.children_layout).budget_local(numeric, full, ps, parent, parent_inner(numeric, ps, parent));
+                arranged(&params.layout.arrangement).budget_local(numeric, full, ps, parent, parent_inner(numeric, ps, parent));
             }
         }
     }
@@ -2050,8 +2050,8 @@ pub(crate) fn compare_wrap_flow_producers<A: FinishPublication>(
     numeric: &mut A, full: &mut A, slot: Request<A::Id>, axis: Axis, line_spacing: Lu,
 ) -> (stored: (StoredSize<A::Id>, StoredSize<A::Id>))
     requires slot.kind is Flow, ready_inputs(old(numeric), slot), ready_inputs(old(full), slot),
-        old(numeric).finish_layout(slot.node).children_layout == old(full).finish_layout(slot.node).children_layout,
-        match old(full).finish_layout(slot.node).children_layout {
+        old(numeric).finish_layout(slot.node).layout.arrangement == old(full).finish_layout(slot.node).layout.arrangement,
+        match old(full).finish_layout(slot.node).layout.arrangement {
             ChildrenLayout::Sequence { axis: main, lines: Some(crate::declarations::Lines { gap: spacing, .. }), .. } => main == axis && (spacing) == line_spacing,
             _ => false,
         },
@@ -2066,7 +2066,7 @@ pub(crate) fn compare_wrap_flow_producers<A: FinishPublication>(
     let incremental = finish_size(numeric, slot);
     let reference = finish_size(full, slot);
     proof {
-        match old(numeric).finish_layout(slot.node).children_layout {
+        match old(numeric).finish_layout(slot.node).layout.arrangement {
             ChildrenLayout::Sequence { lines: Some(crate::declarations::Lines { gap, .. }), .. } => {
                 flow::matching_wrap_flow(old(numeric), old(full), numeric, full, slot, axis, gap,
                     incremental.value, reference.value);
@@ -2084,7 +2084,7 @@ pub(crate) open spec fn same_intrinsic_leaf_inputs<A: FinishModel + IntrinsicOra
     let opposite = target(slot.node, !slot.vertical, Kind::Final);
     let requests = measurement_requests_for(numeric, slot);
     &&& params == full.finish_layout(slot.node)
-    &&& (params.text_wraps_on(slot.axis()) || params.content_measure.reads_other_axis(slot.axis()))
+    &&& (params.text_wraps_on(slot.axis()) || params.measure.custom.reads_other_axis(slot.axis()))
         ==> numeric.finish_values(slot.node)[key(opposite).1 as int] == full.finish_values(slot.node)[key(opposite).1 as int]
     &&& forall |i: int| 0 <= i < requests.len() ==> {
         let (node, request) = #[trigger] requests[i];
@@ -2105,7 +2105,7 @@ pub(crate) proof fn matching_own_content<A: FinishModel + IntrinsicOracle<A::Id>
     if text_request(numeric, slot).is_some() {
         assert(requests[0] == (slot.node, text_request(numeric, slot).unwrap()));
     }
-    if !(numeric.finish_layout(slot.node).content_measure is None) {
+    if !(numeric.finish_layout(slot.node).measure.custom is None) {
         assert(requests[requests.len() - 1] == (slot.node, intrinsic::canonical_request(numeric, slot)));
     }
 }
@@ -2137,7 +2137,7 @@ pub(crate) fn compare_free_intrinsic_producers<A: FinishPublication>(
 
 /// Grid width on its main axis supplies both operands from its declaration.
 pub(crate) open spec fn reads_intrinsic_grid_scan<A: FinishModel>(access: &A, slot: Request<A::Id>) -> bool {
-    match access.finish_layout(slot.node).children_layout {
+    match access.finish_layout(slot.node).layout.arrangement {
         ChildrenLayout::Grid { columns: MainAxisCellSize::Width(_) | MainAxisCellSize::FitWidth(_), main_axis, .. } =>
             main_axis.index() != slot.axis().index(),
         ChildrenLayout::Grid { .. } => true,
@@ -2347,32 +2347,32 @@ pub(crate) struct FinishFields {
 
 pub(crate) open spec fn finish_fields(p: LayoutParams) -> FinishFields {
     FinishFields {
-        position: p.position,
-        size: p.size,
-        min_size: p.min_size,
-        max_size: p.max_size,
-        padding: p.padding,
-        margin: p.margin,
-        children_layout: p.children_layout,
-        free_placement: p.free_placement,
-        free_margins: p.free_margins,
-        grid_rows: p.grid_rows,
-        subgrid_rows: p.subgrid_rows,
-        implicit_tracks: p.implicit_tracks,
-        scrolls: p.scrolls,
-        grid_span: p.grid_span,
-        children_origin_flipped: p.children_origin_flipped,
-        turned: p.turned,
-        transform: p.transform,
-        outline: p.outline,
-        containment: p.containment,
-        contour_spacing: p.contour_spacing,
-        children_clearance: p.children_clearance,
-        fill_weight: p.fill_weight,
-        size_rule: p.size_rule,
-        text: p.text,
-        content_measure: p.content_measure,
-        image: p.image,
+        position: p.item.position,
+        size: p.rules.size,
+        min_size: p.rules.min,
+        max_size: p.rules.max,
+        padding: p.rules.padding,
+        margin: p.item.margin,
+        children_layout: p.layout.arrangement,
+        free_placement: p.item.free_placement,
+        free_margins: p.item.free_margins,
+        grid_rows: p.layout.grid_rows,
+        subgrid_rows: p.layout.subgrid_rows,
+        implicit_tracks: p.layout.implicit_tracks,
+        scrolls: p.rules.scrolls,
+        grid_span: p.item.grid_span,
+        children_origin_flipped: p.layout.origin_flipped,
+        turned: p.node.turned,
+        transform: p.node.transform,
+        outline: p.node.outline,
+        containment: p.layout.containment,
+        contour_spacing: p.layout.contour_spacing,
+        children_clearance: p.layout.clearance,
+        fill_weight: p.item.fill_weight,
+        size_rule: p.rules.rule,
+        text: p.measure.text,
+        content_measure: p.measure.custom,
+        image: p.measure.image,
     }
 }
 
@@ -2403,7 +2403,7 @@ pub(crate) proof fn flow_fields_reads<A: FinishModel>(a: &A, b: &A, node: A::Id)
     assert forall|axis: Axis| #[trigger] pulled(a, node, axis) == pulled(b, node, axis) by {
         if pulled(a, node, axis) {
             let j = choose|j: int| 0 <= j < fa.len() && #[trigger] fa[j] is Some && {
-                let m = if axis is X { fa[j]->Some_0.margin.x } else { fa[j]->Some_0.margin.y };
+                let m = if axis is X { fa[j]->Some_0.item.margin.x } else { fa[j]->Some_0.item.margin.y };
                 m[0].pulls() || m[1].pulls()
             };
             assert(finish_fields(fa[j]->Some_0).margin == finish_fields(fb[j]->Some_0).margin);
@@ -2411,7 +2411,7 @@ pub(crate) proof fn flow_fields_reads<A: FinishModel>(a: &A, b: &A, node: A::Id)
         }
         if pulled(b, node, axis) {
             let j = choose|j: int| 0 <= j < fb.len() && #[trigger] fb[j] is Some && {
-                let m = if axis is X { fb[j]->Some_0.margin.x } else { fb[j]->Some_0.margin.y };
+                let m = if axis is X { fb[j]->Some_0.item.margin.x } else { fb[j]->Some_0.item.margin.y };
                 m[0].pulls() || m[1].pulls()
             };
             assert(fa[j] is Some);
@@ -2455,7 +2455,7 @@ pub(crate) proof fn same_fields_spans<F: FrameFloat>(p: LayoutParams, q: LayoutP
     decreases n,
 {
     assert(finish_fields(p).children_layout == finish_fields(q).children_layout);
-    assert(p.grid_rows == q.grid_rows && p.implicit_tracks == q.implicit_tracks);
+    assert(p.layout.grid_rows == q.layout.grid_rows && p.layout.implicit_tracks == q.layout.implicit_tracks);
     if n > 0 {
         same_fields_spans::<F>(p, q, vertical, start, (n - 1) as nat, gap);
         assert(crate::grid_content::track_at(p, vertical, (start + n - 1) as nat) == crate::grid_content::track_at(q, vertical, (start + n - 1) as nat));
@@ -2471,7 +2471,7 @@ pub(crate) proof fn same_fields_automatic<F: FrameFloat>(p: LayoutParams, q: Lay
         crate::grid_content::automatic_cap::<F>(p, vertical, column, row, span) == crate::grid_content::automatic_cap::<F>(q, vertical, column, row, span),
 {
     assert(finish_fields(p).children_layout == finish_fields(q).children_layout);
-    if let ChildrenLayout::Grid { main_axis, spacing_x, spacing_y, .. } = p.children_layout {
+    if let ChildrenLayout::Grid { main_axis, spacing_x, spacing_y, .. } = p.layout.arrangement {
         let start = if (main_axis is Y) == vertical { column } else { row };
         let n: nat = if span == 0 { 1 } else { span as nat };
         same_fields_spans::<F>(p, q, vertical, start as nat, n, if vertical { (spacing_y) } else { (spacing_x) });
@@ -2490,7 +2490,7 @@ pub(crate) open spec fn same_data<A: FinishModel>(a: &A, b: &A, slot: Request<A:
         &&& same_flag_data(a.finish_flags(p), b.finish_flags(p))
         &&& a.finish_child_count(p) == b.finish_child_count(p)
         // A per-item sequence's middle items read whether a sibling pulls (`pulled`).
-        &&& a.finish_layout(p).containment is AvoidCornersPerItem ==> flow_fields(a, p) == flow_fields(b, p)
+        &&& a.finish_layout(p).layout.containment is AvoidCornersPerItem ==> flow_fields(a, p) == flow_fields(b, p)
     }
 }
 
@@ -2517,9 +2517,9 @@ pub(crate) struct ScalarFields {
 
 pub(crate) open spec fn scalar_fields(p: LayoutParams) -> ScalarFields {
     ScalarFields {
-        size: p.size, min_size: p.min_size, max_size: p.max_size, size_rule: p.size_rule, fill_weight: p.fill_weight,
-        margin: p.margin, free_placement: p.free_placement, free_margins: p.free_margins, position: p.position,
-        grid_span: p.grid_span, outline: p.outline, transform: p.transform, turned: p.turned,
+        size: p.rules.size, min_size: p.rules.min, max_size: p.rules.max, size_rule: p.rules.rule, fill_weight: p.item.fill_weight,
+        margin: p.item.margin, free_placement: p.item.free_placement, free_margins: p.item.free_margins, position: p.item.position,
+        grid_span: p.item.grid_span, outline: p.node.outline, transform: p.node.transform, turned: p.node.turned,
     }
 }
 
@@ -2535,7 +2535,7 @@ pub(crate) open spec fn same_scalar_data<A: FinishModel>(a: &A, b: &A, slot: Req
         &&& #[trigger] same_fields(a.finish_layout(p), b.finish_layout(p))
         &&& same_flag_data(a.finish_flags(p), b.finish_flags(p))
         &&& a.finish_child_count(p) == b.finish_child_count(p)
-        &&& a.finish_layout(p).containment is AvoidCornersPerItem ==> flow_fields(a, p) == flow_fields(b, p)
+        &&& a.finish_layout(p).layout.containment is AvoidCornersPerItem ==> flow_fields(a, p) == flow_fields(b, p)
     }
 }
 
@@ -2570,9 +2570,9 @@ pub(crate) struct FinalFields {
 
 pub(crate) open spec fn final_fields(p: LayoutParams) -> FinalFields {
     FinalFields {
-        size: p.size, min_size: p.min_size, max_size: p.max_size, size_rule: p.size_rule, scrolls: p.scrolls,
-        grid_span: p.grid_span, transform: p.transform, turned: p.turned, shape: crate::geometry::shape_fields(p),
-        fill_weight: p.fill_weight,
+        size: p.rules.size, min_size: p.rules.min, max_size: p.rules.max, size_rule: p.rules.rule, scrolls: p.rules.scrolls,
+        grid_span: p.item.grid_span, transform: p.node.transform, turned: p.node.turned, shape: crate::geometry::shape_fields(p),
+        fill_weight: p.item.fill_weight,
     }
 }
 
@@ -2610,8 +2610,8 @@ pub(crate) proof fn same_data_final<A: FinishModel>(a: &A, b: &A, slot: Request<
 pub(crate) open spec fn same_share_data<A: FinishModel>(a: &A, b: &A, slot: Request<A::Id>) -> bool {
     &&& a.topology() == b.topology()
     &&& crate::geometry::shape_fields(a.finish_layout(slot.node)) == crate::geometry::shape_fields(b.finish_layout(slot.node))
-    &&& a.finish_layout(slot.node).turned == b.finish_layout(slot.node).turned
-    &&& a.finish_layout(slot.node).transform == b.finish_layout(slot.node).transform
+    &&& a.finish_layout(slot.node).node.turned == b.finish_layout(slot.node).node.turned
+    &&& a.finish_layout(slot.node).node.transform == b.finish_layout(slot.node).node.transform
     &&& same_flag_data(a.finish_flags(slot.node), b.finish_flags(slot.node))
     &&& a.finish_window() == b.finish_window()
     &&& forall|l: crate::geometry::Linear, budget: [Lu; 2]| #[trigger] a.finish_reflow(slot.node, l, budget) == b.finish_reflow(slot.node, l, budget)
@@ -2619,7 +2619,7 @@ pub(crate) open spec fn same_share_data<A: FinishModel>(a: &A, b: &A, slot: Requ
         &&& #[trigger] same_fields(a.finish_layout(p), b.finish_layout(p))
         &&& same_flag_data(a.finish_flags(p), b.finish_flags(p))
         &&& a.finish_child_count(p) == b.finish_child_count(p)
-        &&& a.finish_layout(p).containment is AvoidCornersPerItem ==> flow_fields(a, p) == flow_fields(b, p)
+        &&& a.finish_layout(p).layout.containment is AvoidCornersPerItem ==> flow_fields(a, p) == flow_fields(b, p)
     }
 }
 
@@ -2669,7 +2669,7 @@ pub(crate) open spec fn parent_links<A: FinishModel>(a: &A, slot: Request<A::Id>
     &&& forall|p: A::Id| (a.topology().flex_parent)(slot) == Some(p) ==> #[trigger] (a.topology().parent)(slot.node) == Some(p)
     &&& forall|p: A::Id| #[trigger] (a.topology().parent)(slot.node) == Some(p) ==>
         (a.topology().parent_flow)(slot, p) == wrap_cross(
-            ParentContext { child: &a.finish_layout(slot.node), layout: a.finish_layout(p).children_layout }, parent_slot(a, slot))
+            ParentContext { child: &a.finish_layout(slot.node), layout: a.finish_layout(p).layout.arrangement }, parent_slot(a, slot))
 }
 
 /// The host's standing premise: the dispatcher's form of each declaration
@@ -2682,9 +2682,9 @@ pub(crate) open spec fn forms_match<A: FinishModel>(a: &A, node: A::Id, vertical
     &&& (a.topology().flexes)(target(node, vertical, Kind::Regular))
         == a.finish_layout(node).flexes_on(if vertical { crate::declarations::Axis::Y } else { crate::declarations::Axis::X })
     // Whether it is turned is its parameters' `turned`.
-    &&& (a.topology().turned)(node) == a.finish_layout(node).turned
+    &&& (a.topology().turned)(node) == a.finish_layout(node).node.turned
     // Whether it is transformed is whether its parameters hold a transform.
-    &&& (a.topology().transformed)(node) == a.finish_layout(node).transform is Some
+    &&& (a.topology().transformed)(node) == a.finish_layout(node).node.transform is Some
 }
 
 /// A scalar declaration (Pixels, AspectRatio, Frac, Fill) is local.
@@ -2762,7 +2762,7 @@ proof fn parent_locality<A: FinishModel>(a: &A, b: &A, slot: Request<A::Id>, fil
         Some(p) => {
             let same = target(p, ps.vertical, Kind::Final);
             let inputs = sizing_requests::inputs(t, slot);
-            let layout = a.finish_layout(p).children_layout;
+            let layout = a.finish_layout(p).layout.arrangement;
             assert(same_fields(a.finish_layout(p), b.finish_layout(p)));
             // The parent's words in `same_state`: its Flow's phase for a line.
             assert(grid_track_word(a, same) == grid_track_word(b, same));
@@ -2770,7 +2770,7 @@ proof fn parent_locality<A: FinishModel>(a: &A, b: &A, slot: Request<A::Id>, fil
                 // Its parent's Final along the axis is listed.
                 assert(inputs.contains(same)) by { assert(inputs[0] == same); }
                 assert(parent_inner(a, ps, p) == parent_inner(b, ps, p));
-                if !a.finish_layout(slot.node).free_placement {
+                if !a.finish_layout(slot.node).item.free_placement {
                     // The arrangement's obligations: its budget reads only
                     // what it says, and that is data and state tracked here.
                     crate::arrangement::arranged_is_of(layout);
@@ -2797,7 +2797,7 @@ pub(crate) proof fn final_locality<A: FinishModel>(a: &A, b: &A, slot: Request<A
     assert(direct_regular(a, slot) == direct_regular(b, slot));
     if let Some(parent) = (t.parent)(slot.node) {
         let pv = parent_vertical(a, slot);
-        let span = if pv { a.finish_layout(slot.node).grid_span.y } else { a.finish_layout(slot.node).grid_span.x };
+        let span = if pv { a.finish_layout(slot.node).item.grid_span.y } else { a.finish_layout(slot.node).item.grid_span.x };
         assert(final_fields(a.finish_layout(slot.node)).grid_span == final_fields(b.finish_layout(slot.node)).grid_span);
         same_fields_automatic::<A::Float>(a.finish_layout(parent), b.finish_layout(parent), pv, a.finish_grid_column(slot.node), a.finish_grid_row(slot.node), span);
     }
@@ -2828,8 +2828,8 @@ pub(crate) proof fn final_locality<A: FinishModel>(a: &A, b: &A, slot: Request<A
         let share_slot = target(parent, sizing_requests::across(slot.vertical, (t.turned)(slot.node)), Kind::EvenShare);
         assert(inputs.contains(share_slot));
         assert(a.finish_values(parent)[key(share_slot).1 as int] == b.finish_values(parent)[key(share_slot).1 as int]);
-        assert(a.finish_layout(slot.node).fill_weight == b.finish_layout(slot.node).fill_weight);
-        assert(a.finish_layout(slot.node).size_rule == b.finish_layout(slot.node).size_rule);
+        assert(a.finish_layout(slot.node).item.fill_weight == b.finish_layout(slot.node).item.fill_weight);
+        assert(a.finish_layout(slot.node).rules.rule == b.finish_layout(slot.node).rules.rule);
         assert((t.parent)(slot.node) == Some(parent));
         assert(same_fields(a.finish_layout(parent), b.finish_layout(parent)));
         assert(same_flag_data(a.finish_flags(parent), b.finish_flags(parent)));
@@ -2927,7 +2927,7 @@ pub(crate) proof fn share_locality<A: flow::FlowShareModel>(a: &A, b: &A, slot: 
         },
     ensures flow::even_share_value(a, slot) == flow::even_share_value(b, slot),
 {
-    if !a.finish_layout(slot.node).children_layout.wraps() {
+    if !a.finish_layout(slot.node).layout.arrangement.wraps() {
         let t = a.topology();
         let v = slot.vertical;
         let inputs = sizing_requests::inputs(t, slot);
@@ -3075,7 +3075,7 @@ proof fn child_listed<I: Copy>(t: sizing_requests::Topology<I>, slot: Request<I>
 /// (`Reads::line`), and otherwise what its arrangement gives
 /// (`SizingModel::content_value`).
 pub(crate) open spec fn intrinsic_children<A: FinishModel + ?Sized>(a: &A, slot: Request<A::Id>) -> (Lu, Lu) {
-    let layout = a.finish_layout(slot.node).children_layout;
+    let layout = a.finish_layout(slot.node).layout.arrangement;
     if layout_reads(layout, Phase::Intrinsic, slot.vertical).line { (intrinsic::intrinsic_flow_word(a, slot), Lu::ZERO) }
     else { arranged(&layout).content_value(a, slot) }
 }
@@ -3109,7 +3109,7 @@ pub(crate) proof fn intrinsic_cases<A: FinishModel + IntrinsicOracle<A::Id>>(a: 
 /// its layout measures through Flow, and lists its opposite Final when its
 /// text or content measure reads that axis.
 pub(crate) open spec fn intrinsic_links<A: FinishModel>(a: &A, slot: Request<A::Id>) -> bool {
-    &&& (a.topology().intrinsic_flow)(slot) == intrinsic::intrinsic_uses_flow(slot, a.finish_layout(slot.node).children_layout)
+    &&& (a.topology().intrinsic_flow)(slot) == intrinsic::intrinsic_uses_flow(slot, a.finish_layout(slot.node).layout.arrangement)
     &&& a.finish_layout(slot.node).intrinsic_reads_other_axis(slot.axis()) ==> (a.topology().intrinsic_other)(slot)
 }
 
@@ -3223,7 +3223,7 @@ pub(crate) proof fn intrinsic_locality<A: FinishModel + IntrinsicOracle<A::Id>>(
         // The children's contributions agree, and the arrangement's content
         // reads only them and what is tracked for the slot.
         intrinsic::stack_rows_local(a, b, slot);
-        let layout = a.finish_layout(slot.node).children_layout;
+        let layout = a.finish_layout(slot.node).layout.arrangement;
         arranged(&layout).content_reads_tracked(a, b, slot);
         arranged(&layout).content_local(a, b, slot);
     }
@@ -3536,7 +3536,7 @@ pub(crate) proof fn wrap_share_locality<A: flow::FlowShareModel>(a: &A, b: &A, s
     let own_inner = flow::share_inner(a, slot);
     let limit = flow::break_limit(a, slot, slot.axis(), first, own_inner, spacing);
     assert(flow::cache_rows(a, slot) == flow::cache_rows(b, slot));
-    if a.finish_layout(slot.node).children_layout.balanced() && first.is_some() {
+    if a.finish_layout(slot.node).layout.arrangement.balanced() && first.is_some() {
         flow::share_extents_agree(flow::suffix_scan_rows(a, slot, slot.axis(), first, false), flow::suffix_scan_rows(b, slot, slot.axis(), first, false));
     }
     assert(flow::break_limit(b, slot, slot.axis(), first, own_inner, spacing) == limit);

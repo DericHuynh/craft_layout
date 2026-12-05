@@ -57,26 +57,32 @@ pub(crate) fn params(node: &LayoutNode, parent_axis: Option<Axis>) -> Option<Lay
         _ => ChildrenLayout::Sequence { axis, spacing, arrange: Arrange::Start, lines: None },
     };
     Some(LayoutParams {
-        size: Xy::new(size(node.width, Axis::X), size(node.height, Axis::Y)),
-        min_size: Xy::new(
-            node.min_width.map(|value| size(Some(value), Axis::X)),
-            node.min_height.map(|value| size(Some(value), Axis::Y)),
-        ),
-        max_size: Xy::new(
-            node.max_width.map(|value| size(Some(value), Axis::X)),
-            node.max_height.map(|value| size(Some(value), Axis::Y)),
-        ),
-        fill_weight,
-        padding: Xy::new(
-            [padding(node.padding_left), padding(node.padding_right)],
-            [padding(node.padding_top), padding(node.padding_bottom)],
-        ),
-        margin: Xy::new(
-            [margin(node.margin_left)?, margin(node.margin_right)?],
-            [margin(node.margin_top)?, margin(node.margin_bottom)?],
-        ),
-        children_layout,
-        position: Xy::new_symm(Pos::Start),
+        rules: BoxRules {
+            size: Xy::new(size(node.width, Axis::X), size(node.height, Axis::Y)),
+            min: Xy::new(
+                node.min_width.map(|value| size(Some(value), Axis::X)),
+                node.min_height.map(|value| size(Some(value), Axis::Y)),
+            ),
+            max: Xy::new(
+                node.max_width.map(|value| size(Some(value), Axis::X)),
+                node.max_height.map(|value| size(Some(value), Axis::Y)),
+            ),
+            padding: Xy::new(
+                [padding(node.padding_left), padding(node.padding_right)],
+                [padding(node.padding_top), padding(node.padding_bottom)],
+            ),
+            ..LayoutParams::DEFAULT.rules
+        },
+        layout: ChildrenParams { arrangement: children_layout, ..LayoutParams::DEFAULT.layout },
+        item: ItemParams {
+            fill_weight,
+            margin: Xy::new(
+                [margin(node.margin_left)?, margin(node.margin_right)?],
+                [margin(node.margin_top)?, margin(node.margin_bottom)?],
+            ),
+            position: Xy::new_symm(Pos::Start),
+            ..LayoutParams::DEFAULT.item
+        },
         ..LayoutParams::DEFAULT
     })
 }

@@ -119,7 +119,7 @@ pub enum Fit {
 #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns aspect_of(params), no_unwind))]
 pub(crate) fn aspect_of(params: &crate::declarations::LayoutParams) -> Lu {
-    match (params.size.x, params.size.y) {
+    match (params.rules.size.x, params.rules.size.y) {
         (_, crate::declarations::Size::AspectRatio(ratio)) => ratio,
         (crate::declarations::Size::AspectRatio(ratio), _) => ratio,
         _ => Lu::ONE,
@@ -252,18 +252,18 @@ pub struct ShapeFields {
 
 pub open spec fn shape_fields(p: LayoutParams) -> ShapeFields {
     ShapeFields {
-        outline: p.outline,
-        padding: p.padding,
-        size: p.size,
-        size_rule: p.size_rule,
-        min_size: p.min_size,
-        max_size: p.max_size,
-        children_layout: p.children_layout,
-        containment: p.containment,
-        children_origin_flipped: p.children_origin_flipped,
-        grid_rows: p.grid_rows,
-        contour_spacing: p.contour_spacing,
-        children_clearance: p.children_clearance,
+        outline: p.node.outline,
+        padding: p.rules.padding,
+        size: p.rules.size,
+        size_rule: p.rules.rule,
+        min_size: p.rules.min,
+        max_size: p.rules.max,
+        children_layout: p.layout.arrangement,
+        containment: p.layout.containment,
+        children_origin_flipped: p.layout.origin_flipped,
+        grid_rows: p.layout.grid_rows,
+        contour_spacing: p.layout.contour_spacing,
+        children_clearance: p.layout.clearance,
     }
 }
 
@@ -282,15 +282,15 @@ pub struct ChildShape {
 
 pub open spec fn child_shape(p: LayoutParams) -> ChildShape {
     ChildShape {
-        outline: p.outline,
-        turned: p.turned,
-        transformed: p.transform is Some,
-        position: p.position,
-        size: p.size,
-        size_rule: p.size_rule,
-        min_size: p.min_size,
-        max_size: p.max_size,
-        margin: p.margin,
+        outline: p.node.outline,
+        turned: p.node.turned,
+        transformed: p.node.transform is Some,
+        position: p.item.position,
+        size: p.rules.size,
+        size_rule: p.rules.rule,
+        min_size: p.rules.min,
+        max_size: p.rules.max,
+        margin: p.item.margin,
     }
 }
 
@@ -1070,8 +1070,8 @@ fn item_sides_gaps(outline: Outline, padding: [[Lu; 2]; 2], own: [[Lu; 2]; 2], g
 /// tracks only add); `None` where its layout decides it.
 #[cfg(not(verus_keep_ghost))]
 fn static_tracks(params: &LayoutParams, axis: crate::Axis) -> Option<u32> {
-    let crate::ChildrenLayout::Grid { main_axis, columns, .. } = params.children_layout else { return None };
-    if main_axis == axis { columns.fixed_count() } else { params.grid_rows.map(|rows| rows.len() as u32) }
+    let crate::ChildrenLayout::Grid { main_axis, columns, .. } = params.layout.arrangement else { return None };
+    if main_axis == axis { columns.fixed_count() } else { params.layout.grid_rows.map(|rows| rows.len() as u32) }
 }
 
 /// How far a per-cell grid's item extends past its cell along `vertical`'s
@@ -1086,7 +1086,7 @@ fn static_tracks(params: &LayoutParams, axis: crate::Axis) -> Option<u32> {
 /// it, rounded down.
 #[cfg(not(verus_keep_ghost))]
 pub(crate) fn cell_extensions(params: &LayoutParams, outer: Lu, vertical: bool, cell: GridCell) -> [Lu; 2] {
-    let crate::ChildrenLayout::Grid { spacing_x, spacing_y, .. } = params.children_layout else { return [Lu::ZERO; 2] };
+    let crate::ChildrenLayout::Grid { spacing_x, spacing_y, .. } = params.layout.arrangement else { return [Lu::ZERO; 2] };
     if !params.per_cell_grid() || !outer.is_finite() { return [Lu::ZERO; 2]; }
     let axis = if vertical { crate::Axis::Y } else { crate::Axis::X };
     let gap = if vertical { spacing_x } else { spacing_y };
@@ -1099,8 +1099,8 @@ pub(crate) fn cell_extensions(params: &LayoutParams, outer: Lu, vertical: bool, 
     };
     let bound = bound(declared_bound(params, axis.other()));
     let pads = paddings(params);
-    let full = side_insets(params.outline, pads, outer.to_px(), bound, vertical);
-    let relieved = item_sides_gaps(params.outline, pads, NO_CLEARANCE, [before, after], outer.to_px(), bound, vertical);
+    let full = side_insets(params.node.outline, pads, outer.to_px(), bound, vertical);
+    let relieved = item_sides_gaps(params.node.outline, pads, NO_CLEARANCE, [before, after], outer.to_px(), bound, vertical);
     let first = cell.along == 0;
     let last = matches!(cell.count, Some(count) if count.is_finite() && Lu::count_wide((cell.along as u64 + cell.span.max(1) as u64) as u128) >= count);
     let reach = |s: usize| round_down((full[s] - relieved[s]).max(0.0));
@@ -1114,7 +1114,7 @@ pub(crate) fn cell_extensions(params: &LayoutParams, outer: Lu, vertical: bool, 
 /// size them or a parent's tracks do).
 #[cfg(not(verus_keep_ghost))]
 pub(crate) fn grid_cell_extensions(params: &LayoutParams, size: [Lu; 2], cell: [Lu; 2], span: [u16; 2], lines: [Lu; 2]) -> [[Lu; 2]; 2] {
-    let crate::ChildrenLayout::Grid { main_axis, columns, .. } = params.children_layout else { return [[Lu::ZERO; 2]; 2] };
+    let crate::ChildrenLayout::Grid { main_axis, columns, .. } = params.layout.arrangement else { return [[Lu::ZERO; 2]; 2] };
     if !params.per_cell_grid() { return [[Lu::ZERO; 2]; 2]; }
     let index = |v: Lu| if v.is_finite() && v >= Lu::ZERO { v.whole() as u32 } else { 0 };
     [0usize, 1].map(|a| {
@@ -1127,7 +1127,7 @@ pub(crate) fn grid_cell_extensions(params: &LayoutParams, size: [Lu; 2], cell: [
             None
         } else if main && matches!(columns, crate::MainAxisCellSize::Subgrid) {
             return [Lu::ZERO; 2];
-        } else if !main && params.grid_rows.is_some() {
+        } else if !main && params.layout.grid_rows.is_some() {
             None
         } else {
             Some(lines[a])
@@ -1149,29 +1149,29 @@ pub(crate) fn grid_cell_extensions(params: &LayoutParams, size: [Lu; 2], cell: [
 #[cfg(not(verus_keep_ghost))]
 pub fn declared_bound(params: &LayoutParams, axis: crate::Axis) -> Lu {
     use crate::declarations::{Size, SizeBase};
-    if !matches!(params.size_rule.component(axis).base, SizeBase::Regular) { return Lu::INFINITY; }
+    if !matches!(params.rules.rule.component(axis).base, SizeBase::Regular) { return Lu::INFINITY; }
     let pixels = |size: Option<Size>| match size { Some(Size::Pixels(v)) if v.is_finite() => Some(v), _ => None };
-    let upper = match (pixels(Some(*params.size.component(axis))), pixels(*params.max_size.component(axis))) {
+    let upper = match (pixels(Some(*params.rules.size.component(axis))), pixels(*params.rules.max.component(axis))) {
         (Some(size), Some(max)) => size.min(max),
         (Some(bound), None) | (None, Some(bound)) => bound,
         (None, None) => return Lu::INFINITY,
     };
-    match *params.min_size.component(axis) {
+    match *params.rules.min.component(axis) {
         None => upper,
         Some(Size::Pixels(min)) if min.is_finite() => upper.max(min),
-        Some(Size::Fill) if pixels(*params.max_size.component(axis)).is_some() => upper,
+        Some(Size::Fill) if pixels(*params.rules.max.component(axis)).is_some() => upper,
         _ => Lu::INFINITY,
     }
 }
 
 #[cfg(not(verus_keep_ghost))]
 #[inline]
-fn paddings(params: &LayoutParams) -> [[Lu; 2]; 2] { [params.padding.x, params.padding.y] }
+fn paddings(params: &LayoutParams) -> [[Lu; 2]; 2] { [params.rules.padding.x, params.rules.padding.y] }
 
 /// Its children's own clearance, `[x, y]` (`LayoutParams::children_clearance`).
 #[cfg(not(verus_keep_ghost))]
 #[inline]
-fn clearances(params: &LayoutParams) -> [[Lu; 2]; 2] { [params.children_clearance.x, params.children_clearance.y] }
+fn clearances(params: &LayoutParams) -> [[Lu; 2]; 2] { [params.layout.clearance.x, params.layout.clearance.y] }
 
 /// Its children's clearance as its insets along `vertical` read it: with
 /// that axis's own sides infinite where the other axis alone keeps its
@@ -1206,7 +1206,7 @@ fn clearances_on(params: &LayoutParams, vertical: bool) -> [[Lu; 2]; 2] {
 /// axes.
 #[cfg(not(verus_keep_ghost))]
 fn carries(params: &LayoutParams, vertical: bool) -> bool {
-    if !matches!(params.outline, Outline::Capsule) { return true; }
+    if !matches!(params.node.outline, Outline::Capsule) { return true; }
     if declared_bound(params, across_of(vertical)).is_finite() { return true; }
     // Left to the other axis, its padding is the depth the other's curve is
     // read at: with none, the other would need its whole radius, and with
@@ -1218,7 +1218,7 @@ fn carries(params: &LayoutParams, vertical: bool) -> bool {
     if !(least > Lu::ZERO && least + least >= other[0].max(other[1])) { return true; }
     let own = if vertical { crate::Axis::Y } else { crate::Axis::X };
     if declared_bound(params, own).is_finite() { return false; }
-    let runs_down = matches!(params.children_layout, crate::ChildrenLayout::Sequence { axis: crate::Axis::Y, .. });
+    let runs_down = matches!(params.layout.arrangement, crate::ChildrenLayout::Sequence { axis: crate::Axis::Y, .. });
     vertical != runs_down
 }
 
@@ -1230,21 +1230,21 @@ fn across_of(vertical: bool) -> crate::Axis { if vertical { crate::Axis::X } els
 /// `outer` there, with its declared bound across (`region`).
 #[cfg(not(verus_keep_ghost))]
 pub(crate) fn node_region(params: &LayoutParams, outer: Lu, vertical: bool) -> Lu {
-    region_clear(params.outline, paddings(params), clearances_on(params, vertical), outer, declared_bound(params, across_of(vertical)), vertical)
+    region_clear(params.node.outline, paddings(params), clearances_on(params, vertical), outer, declared_bound(params, across_of(vertical)), vertical)
 }
 
 /// The least extent along `vertical` whose region holds `content` (`contain`).
 #[cfg(not(verus_keep_ghost))]
 pub(crate) fn node_contain(params: &LayoutParams, content: Lu, vertical: bool) -> Lu {
-    contain_clear(params.outline, paddings(params), clearances_on(params, vertical), content, declared_bound(params, across_of(vertical)), vertical)
+    contain_clear(params.node.outline, paddings(params), clearances_on(params, vertical), content, declared_bound(params, across_of(vertical)), vertical)
 }
 
 /// A per-item sequence's middle items' extent across it, `vertical` the
 /// cross axis, at a box of extent `outer` there (`item_region`).
 #[cfg(not(verus_keep_ghost))]
 pub(crate) fn node_item_region(params: &LayoutParams, outer: Lu, vertical: bool) -> Lu {
-    let spacing = match params.children_layout { crate::ChildrenLayout::Sequence { spacing, .. } => spacing, _ => Lu::ZERO };
-    item_region_clear(params.outline, paddings(params), clearances_on(params, vertical), spacing, outer, declared_bound(params, across_of(vertical)), vertical)
+    let spacing = match params.layout.arrangement { crate::ChildrenLayout::Sequence { spacing, .. } => spacing, _ => Lu::ZERO };
+    item_region_clear(params.node.outline, paddings(params), clearances_on(params, vertical), spacing, outer, declared_bound(params, across_of(vertical)), vertical)
 }
 
 /// A contained node's content insets on a `size` box, `[x, y]` (`insets`,
@@ -1254,8 +1254,8 @@ pub(crate) fn node_item_region(params: &LayoutParams, outer: Lu, vertical: bool)
 pub(crate) fn box_insets(params: &LayoutParams, size: [Lu; 2]) -> [[Lu; 2]; 2] {
     let pads = paddings(params);
     [
-        insets_clear(params.outline, pads, clearances_on(params, false), size[0], declared_bound(params, crate::Axis::Y), false),
-        insets_clear(params.outline, pads, clearances_on(params, true), size[1], declared_bound(params, crate::Axis::X), true),
+        insets_clear(params.node.outline, pads, clearances_on(params, false), size[0], declared_bound(params, crate::Axis::Y), false),
+        insets_clear(params.node.outline, pads, clearances_on(params, true), size[1], declared_bound(params, crate::Axis::X), true),
     ]
 }
 
@@ -1263,11 +1263,11 @@ pub(crate) fn box_insets(params: &LayoutParams, size: [Lu; 2]) -> [[Lu; 2]; 2] {
 /// (`item_insets`); `None` for any other node.
 #[cfg(not(verus_keep_ghost))]
 pub(crate) fn middle_insets(params: &LayoutParams, size: [Lu; 2]) -> Option<[Lu; 2]> {
-    let crate::ChildrenLayout::Sequence { axis, spacing, lines: None, .. } = params.children_layout else { return None };
-    if params.containment != Containment::AvoidCornersPerItem { return None; }
+    let crate::ChildrenLayout::Sequence { axis, spacing, lines: None, .. } = params.layout.arrangement else { return None };
+    if params.layout.containment != Containment::AvoidCornersPerItem { return None; }
     let cross_vertical = matches!(axis, crate::Axis::X);
     let cross = if cross_vertical { size[1] } else { size[0] };
-    Some(item_sides(params.outline, paddings(params), clearances_on(params, cross_vertical), spacing, cross.to_px(), bound(declared_bound(params, axis)), cross_vertical).map(round_up))
+    Some(item_sides(params.node.outline, paddings(params), clearances_on(params, cross_vertical), spacing, cross.to_px(), bound(declared_bound(params, axis)), cross_vertical).map(round_up))
 }
 
 /// The radii drawn for `outline` on a `w × h` box: top left, top right,
@@ -1337,10 +1337,10 @@ pub(crate) fn furthest_end<T: PartialOrd + Copy>(earlier: Option<T>, rect: [[T; 
 #[cfg(not(verus_keep_ghost))]
 fn exact_extent(params: &LayoutParams, axis: crate::Axis) -> Option<Lu> {
     use crate::declarations::{Size, SizeBase};
-    let Size::Pixels(size) = *params.size.component(axis) else { return None };
-    if !size.is_finite() || !matches!(params.size_rule.component(axis).base, SizeBase::Regular) { return None; }
+    let Size::Pixels(size) = *params.rules.size.component(axis) else { return None };
+    if !size.is_finite() || !matches!(params.rules.rule.component(axis).base, SizeBase::Regular) { return None; }
     let bound = |b: Option<Size>| match b { None => Some(None), Some(Size::Pixels(v)) if v.is_finite() => Some(Some(v)), _ => None };
-    let (min, max) = (bound(*params.min_size.component(axis))?, bound(*params.max_size.component(axis))?);
+    let (min, max) = (bound(*params.rules.min.component(axis))?, bound(*params.rules.max.component(axis))?);
     let size = match max { Some(max) => size.min(max), None => size };
     Some(match min { Some(min) => size.max(min), None => size })
 }
@@ -1357,9 +1357,9 @@ fn exact_extent(params: &LayoutParams, axis: crate::Axis) -> Option<Lu> {
 /// spacing never places one later than box spacing would.
 #[cfg(not(verus_keep_ghost))]
 pub(crate) fn contour_saving<'a>(parent: &LayoutParams, axis: crate::Axis, children: impl Iterator<Item = &'a LayoutParams>) -> Lu {
-    let crate::ChildrenLayout::Sequence { axis: main, spacing: gap, lines: None, .. } = parent.children_layout else { return Lu::ZERO };
-    if !parent.contour_spacing || main != axis || parent.children_origin_flipped.x || parent.children_origin_flipped.y
-        || parent.containment == Containment::AvoidCornersPerItem || !gap.is_finite() {
+    let crate::ChildrenLayout::Sequence { axis: main, spacing: gap, lines: None, .. } = parent.layout.arrangement else { return Lu::ZERO };
+    if !parent.layout.contour_spacing || main != axis || parent.layout.origin_flipped.x || parent.layout.origin_flipped.y
+        || parent.layout.containment == Containment::AvoidCornersPerItem || !gap.is_finite() {
         return Lu::ZERO;
     }
     let x = matches!(axis, crate::Axis::X);
@@ -1371,7 +1371,7 @@ pub(crate) fn contour_saving<'a>(parent: &LayoutParams, axis: crate::Axis, child
     let mut earlier: Option<Lu> = None;
     let (mut boxed, mut end, mut count) = (0.0f64, f64::NEG_INFINITY, 0u32);
     for child in children {
-        if child.turned || child.transform.is_some() || !matches!(child.position.component(cross), crate::Pos::Start) { return Lu::ZERO; }
+        if child.node.turned || child.node.transform.is_some() || !matches!(child.item.position.component(cross), crate::Pos::Start) { return Lu::ZERO; }
         let (Some(size), Some(thickness)) = (exact_extent(child, axis), exact_extent(child, cross)) else { return Lu::ZERO };
         let [m0, m1] = crate::flow::margins(child, axis);
         let c0 = crate::flow::margins(child, cross)[0];
@@ -1382,13 +1382,13 @@ pub(crate) fn contour_saving<'a>(parent: &LayoutParams, axis: crate::Axis, child
         rect[across] = [c0, c0 + thickness];
         cursor = start + size + m1 + gap;
         if let Some((before, before_rect)) = previous {
-            let moved = contour_start_after(before, before_rect, child.outline, rect, x, earlier);
+            let moved = contour_start_after(before, before_rect, child.node.outline, rect, x, earlier);
             let back = moved - rect[along][0];
             cursor += back;
             rect[along] = [rect[along][0] + back, rect[along][1] + back];
             earlier = furthest_end(earlier, before_rect, x);
         }
-        previous = Some((child.outline, rect));
+        previous = Some((child.node.outline, rect));
         boxed += size.to_px() + m0.to_px() + m1.to_px();
         end = end.max(rect[along][1].to_px() + m1.to_px());
         count += 1;

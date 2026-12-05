@@ -57,7 +57,7 @@ fn item(rng: &mut StdRng) -> LayoutParams {
         1 => Size::FitContent,
         _ => Size::Pixels(Lu::px(rng.random_range(8..60) as i32) + Lu::from_px(0.25)),
     };
-    LayoutParams { size: Xy::new(size(rng), size(rng)), ..LayoutParams::DEFAULT }
+    LayoutParams { rules: BoxRules { size: Xy::new(size(rng), size(rng)), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }
 }
 
 #[test]
@@ -66,8 +66,8 @@ fn depth_first_and_scheduled_agree_on_width_grids() {
     for seed in 0..40u64 {
         let mut rng = StdRng::seed_from_u64(seed);
         let grid = LayoutParams {
-            size: Xy::new(Size::Fill, Size::FitContent),
-            children_layout: ChildrenLayout::Grid { columns: MainAxisCellSize::Width(Lu::px(rng.random_range(5..12) as i32) * Lu::px(10)), spacing_x: Lu::px(4), spacing_y: Lu::from_px(2.5), main_axis: if rng.random_bool(0.5) { Axis::X } else { Axis::Y }, backfill: false, lanes: false },
+            rules: BoxRules { size: Xy::new(Size::Fill, Size::FitContent), ..LayoutParams::DEFAULT.rules },
+            layout: ChildrenParams { arrangement: ChildrenLayout::Grid { columns: MainAxisCellSize::Width(Lu::px(rng.random_range(5..12) as i32) * Lu::px(10)), spacing_x: Lu::px(4), spacing_y: Lu::from_px(2.5), main_axis: if rng.random_bool(0.5) { Axis::X } else { Axis::Y }, backfill: false, lanes: false }, ..LayoutParams::DEFAULT.layout },
             ..LayoutParams::DEFAULT
         };
         let items: Vec<LayoutParams> = (0..rng.random_range(3..20)).map(|_| item(&mut rng)).collect();
@@ -81,7 +81,7 @@ fn depth_first_and_scheduled_agree_on_width_grids() {
         let ids: Vec<NodeId> = items.iter().map(|p| NodeId::from(tree.add_node(&tg, *p).unwrap())).collect();
         tree.solve_layout(window).unwrap();
         for (i, id) in ids.iter().enumerate() {
-            assert_eq!(tree.layout(id).ok(), dfs.output[g + 1 + i], "seed {seed} item {i} {:?}", items[i].size);
+            assert_eq!(tree.layout(id).ok(), dfs.output[g + 1 + i], "seed {seed} item {i} {:?}", items[i].rules.size);
         }
     }
 }
