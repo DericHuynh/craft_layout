@@ -610,16 +610,37 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                 let (name, sides) = if axis == Axis::X { ("width", ["left", "right"]) } else { ("height", ["top", "bottom"]) };
                 let Some(Value::Px(size)) = parent.value(name) else { return None };
                 let sum = |kind: &str| sides.iter().map(|side| px(&parent, &format!("{kind}-{side}")).unwrap_or(Lu::ZERO)).fold(Lu::ZERO, |a, b| a + b);
+                // A scrollbar across the axis is inside the border, outside
+                // the padding box.
+                let across = if axis == Axis::X { "overflow-y" } else { "overflow-x" };
+                let gutter = if parent.keyword(across, "visible") == "scroll" { parent.number("scrollbar-width", Lu::ZERO).unwrap_or(Lu::ZERO) } else { Lu::ZERO };
                 Some(match parent.keyword("box-sizing", "border-box") {
-                    "content-box" => size + sum("padding"),
-                    _ => size - sum("border"),
+                    "content-box" => size + sum("padding") - gutter,
+                    _ => size - sum("border") - gutter,
                 })
             };
+            // Percentage sizes are of that padding box too: exact in pixels
+            // where it is.
+            for axis in [Axis::X, Axis::Y] {
+                if let Some(room) = padding_box(axis) {
+                    let resolve = |size: Size| match size { Size::Frac(f) => Size::Pixels(room * f), other => other };
+                    declared[axis] = declared[axis].map(resolve);
+                    params.min_size[axis] = params.min_size[axis].map(resolve);
+                    params.max_size[axis] = params.max_size[axis].map(resolve);
+                }
+            }
             for (axis, start, end) in [(Axis::X, "left", "right"), (Axis::Y, "top", "bottom")] {
                 let mirrored = flipped && axis == Axis::X;
                 let [pad_start, pad_end] = parent_padding[axis];
                 let auto = |v: Option<Value>| matches!(v, None | Some(Value::Auto));
                 let (start_inset, end_inset) = (style.value(start), style.value(end));
+                // A percentage inset is of the containing block's padding
+                // box: exact in pixels where that is.
+                let resolved = |inset: Option<Value>| match (inset, padding_box(axis)) {
+                    (Some(Value::Percent(p)), Some(room)) => Some(Value::Px(room * p)),
+                    (inset, _) => inset,
+                };
+                let (start_inset, end_inset) = (resolved(start_inset), resolved(end_inset));
                 // Both insets and a size: `auto` margins take the space left
                 // (CSS 2 §10.3.7, §10.6.4), both centring the box, unless it
                 // overflows, where the start margin is zero; one pushes the
