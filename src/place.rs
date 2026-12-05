@@ -45,6 +45,13 @@ impl<T: ?Sized + Kernel, S: Borrow<Snapper>, const UNSNAPPED: bool> NodeOutput<'
     #[inline(always)]
     fn snapper(&self) -> Option<&Snapper> { if UNSNAPPED { None } else { self.snapper.as_ref().map(Borrow::borrow) } }
 
+    /// Whether the node has no relative offset (`LayoutParams::offset`).
+    #[inline(always)]
+    fn unmoved(&self, id: T::NodeId) -> bool {
+        let offset = self.tree.node_layout_params(id).offset;
+        offset.x == Lu::ZERO && offset.y == Lu::ZERO
+    }
+
     /// The slot a reframed node takes in its parent: its size swapped when
     /// turned (`LayoutParams::turned`), its footprint under a layout
     /// transform (`geometry::footprint`); `None` for any other node, whose
@@ -122,6 +129,15 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_no
 
     #[inline(always)]
     fn subtract_edges(left: Lu, right: Lu) -> Lu { left - right }
+
+    #[inline(always)]
+    fn add_edges(left: Lu, right: Lu) -> Lu { left + right }
+
+    #[inline(always)]
+    fn offset(&self, node: T::NodeId) -> [Lu; 2] {
+        let offset = self.tree.node_layout_params(node).offset;
+        [offset.x, offset.y]
+    }
 
     #[inline(always)]
     fn write(&mut self, node: T::NodeId, absolute: placement_node::Edges, local: placement_node::Edges) {
@@ -392,6 +408,9 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
         {
             self.fresh_placement && self.snapper().is_none()
                 && self.tree.node_layout_data(id).prepared_placement & NodeLayoutData::PREPARED_PAIR != 0
+                // Both leaves publish their placed boxes: neither is moved.
+                && self.tree.first_child(id).is_some_and(|first| self.unmoved(first)
+                    && self.tree.next_sibling(first).is_some_and(|second| self.unmoved(second)))
         }
     }
 
@@ -404,7 +423,13 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
             if record.prepared_placement & ready == 0 { return None; }
             let prepared = &mut self.tree.layout_data().packed_stack_leaves;
             if prepared.next_parent() != Some(id) { return None; }
-            prepared.take_span()
+            let [start, end] = prepared.take_span()?;
+            // A moved leaf publishes more than its packed box.
+            for index in start..end {
+                let leaf = self.tree.layout_data().packed_stack_leaves.rows[index].id;
+                if !self.unmoved(leaf) { return None; }
+            }
+            Some([start, end])
         }
     }
 
@@ -413,8 +438,17 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
         if self.fresh_placement && UNSNAPPED
             && self.tree.node_layout_data(id).prepared_placement & NodeLayoutData::PREPARED_UNIFORM_LEAVES != 0
         {
+            let mut moved = false;
+            for index in 0..self.tree.layout_data().packed_stack_leaves.uniform_ids.len() {
+                let leaf = self.tree.layout_data().packed_stack_leaves.uniform_ids[index];
+                moved |= !self.unmoved(leaf);
+            }
             let workspace = &mut self.tree.layout_data().packed_stack_leaves;
             if let Some((parent, size)) = workspace.uniform_run {
+                if parent == id && moved {
+                    workspace.uniform_run = None;
+                    return None;
+                }
                 if parent == id {
                     workspace.uniform_run = None;
                     return Some((size, RustVec::take(&mut workspace.uniform_ids)));

@@ -115,6 +115,7 @@ pub(crate) trait SiblingTarget<I>: NodeTarget<I> + FreePlacementInputs<I> {
                 final(self).plain() == old(self).plain(),
             final(self).rectangles() == old(self).rectangles(), final(self).rounding() == old(self).rounding(),
             forall|id: I| #[trigger] final(self).mark(id) == old(self).mark(id),
+            forall|node: I| #[trigger] final(self).relative_offset(node) == old(self).relative_offset(node),
         no_unwind
     ))]
     fn window_size(&mut self, x: bool) -> Lu;
@@ -152,7 +153,9 @@ pub(crate) open spec fn aligned_start_style(params: LayoutParams, cross: Axis) -
 }
 
 pub(crate) open spec fn plain_start_child<I, T: StackTarget<I>>(tree: &T, id: I, horizontal: bool) -> bool {
-    (tree.start_aligned())(id, horizontal) && tree.links().first(id).is_none()
+    &&& (tree.start_aligned())(id, horizontal) && tree.links().first(id).is_none()
+    // Nor moved by a relative offset: its published box is the placed one.
+    &&& node::unmoved(tree, id)
 }
 }
 
@@ -382,6 +385,7 @@ pub(crate) trait ParentTarget<I>: StackTarget<I> + WrapTarget<I> + GridTarget<I>
                 let pair = self.links().leaf_pair(id);
                 &&& pair.is_some()
                 &&& !(self.hidden())(pair.unwrap().0) && !(self.hidden())(pair.unwrap().1)
+                &&& node::unmoved(self, pair.unwrap().0) && node::unmoved(self, pair.unwrap().1)
             },
         no_unwind
     ))]
@@ -400,8 +404,10 @@ pub(crate) trait ParentTarget<I>: StackTarget<I> + WrapTarget<I> + GridTarget<I>
                 &&& start < end <= old(self).packed_rows().len()
                 &&& leaf_path(old(self).links(), old(self).hidden(), old(self).links().first(id),
                     packed_ids(old(self).packed_rows(), start as int, end as int), None)
+                &&& forall|k: int| start <= k < end ==> node::unmoved(old(self), #[trigger] old(self).packed_rows()[k].id)
             },
             forall|other: I| #[trigger] final(self).mark(other) == old(self).mark(other),
+            forall|node: I| #[trigger] final(self).relative_offset(node) == old(self).relative_offset(node),
         no_unwind
     ))]
     fn packed_leaf_span(&mut self, id: I) -> Option<[usize; 2]>;
@@ -419,8 +425,10 @@ pub(crate) trait ParentTarget<I>: StackTarget<I> + WrapTarget<I> + GridTarget<I>
                 let rows = result.unwrap().1@;
                 &&& old(self).uniform_rows(id) == Some((result.unwrap().0, rows))
                 &&& leaf_path(old(self).links(), old(self).hidden(), old(self).links().first(id), rows, None)
+                &&& forall|k: int| 0 <= k < rows.len() ==> node::unmoved(old(self), #[trigger] rows[k])
             },
             forall|other: I| #[trigger] final(self).mark(other) == old(self).mark(other),
+            forall|node: I| #[trigger] final(self).relative_offset(node) == old(self).relative_offset(node),
         no_unwind
     ))]
     fn take_uniform_leaves(&mut self, id: I) -> Option<([Lu; 2], Vec<I>)>;
@@ -430,6 +438,7 @@ pub(crate) trait ParentTarget<I>: StackTarget<I> + WrapTarget<I> + GridTarget<I>
             final(self).rectangles() == old(self).rectangles(),
             final(self).hidden() == old(self).hidden(), final(self).plain() == old(self).plain(),
             forall|other: I| #[trigger] final(self).mark(other) == old(self).mark(other),
+            forall|node: I| #[trigger] final(self).relative_offset(node) == old(self).relative_offset(node),
         no_unwind
     ))]
     fn recycle_uniform_leaves(&mut self, ids: Vec<I>);
@@ -439,6 +448,7 @@ pub(crate) trait ParentTarget<I>: StackTarget<I> + WrapTarget<I> + GridTarget<I>
             final(self).rectangles() == old(self).rectangles(), rows@ == old(self).packed_rows(),
             final(self).hidden() == old(self).hidden(), final(self).plain() == old(self).plain(),
             forall|other: I| #[trigger] final(self).mark(other) == old(self).mark(other),
+            forall|node: I| #[trigger] final(self).relative_offset(node) == old(self).relative_offset(node),
         no_unwind
     ))]
     fn take_packed_leaves(&mut self) -> Vec<PreparedStackLeaf<I>>;
@@ -448,6 +458,7 @@ pub(crate) trait ParentTarget<I>: StackTarget<I> + WrapTarget<I> + GridTarget<I>
             final(self).rectangles() == old(self).rectangles(), final(self).packed_rows() == rows@,
             final(self).hidden() == old(self).hidden(), final(self).plain() == old(self).plain(),
             forall|other: I| #[trigger] final(self).mark(other) == old(self).mark(other),
+            forall|node: I| #[trigger] final(self).relative_offset(node) == old(self).relative_offset(node),
         no_unwind
     ))]
     fn put_packed_leaves(&mut self, rows: Vec<PreparedStackLeaf<I>>);
@@ -1989,16 +2000,18 @@ macro_rules! positioned_siblings {
         } else { old(tree).written() }),
         match branch {
             Some(b) => node::visits(old(tree).mark(id), PARTIAL) && b.parent == id
-                && Some(b.first) == old(tree).links().first(id) && b.rect == rect
-                && b.origin == node::snapped_origin((old(tree).rounding())(rect))
+                && Some(b.first) == old(tree).links().first(id) && b.rect == node::shifted(old(tree), id, rect)
+                && b.origin == node::snapped_origin(node::shifted(old(tree), id, (old(tree).rounding())(rect)))
                 && b.partial == (PARTIAL && !node::writes(old(tree).mark(id), PARTIAL)),
             None => !node::visits(old(tree).mark(id), PARTIAL) || old(tree).links().first(id).is_none(),
         },
     no_unwind
 ))]
 pub(crate) fn emit<I: Copy, T: SiblingTarget<I>, const PARTIAL: bool>(tree: &mut T, id: I, rect: Edges, origin: [Lu; 2]) -> Option<Branch<I>> {
+    // Its children are placed in its frame as moved by its offset.
+    let moved = node::shift(tree, id, rect);
     let Some((first, origin, partial)) = node::publish::<_, _, PARTIAL>(tree, id, rect, origin) else { return None };
-    Some(Branch { parent: id, first, rect, origin, partial })
+    Some(Branch { parent: id, first, rect: moved, origin, partial })
 }
 
 #[cfg(verus_keep_ghost)]
@@ -2050,6 +2063,7 @@ pub(crate) proof fn same_written_free_node<I, T: SiblingTarget<I>>(
         crate::placement_adapter::free_style_from((retained.free_declarations())(id))
             == crate::placement_adapter::free_style_from((fresh.free_declarations())(id)),
         retained.placement_window() == fresh.placement_window(), retained.rounding() == fresh.rounding(),
+        retained.relative_offset(id) == fresh.relative_offset(id),
         node::writes(retained.mark(id), true),
     ensures node::resulting_rectangles(retained, id, free_node_rect(retained, id, frame), frame.origin, true)[id]
         == node::resulting_rectangles(fresh, id, free_node_rect(fresh, id, frame), frame.origin, false)[id],
@@ -2071,6 +2085,7 @@ pub(crate) proof fn same_written_free_node<I, T: SiblingTarget<I>>(
             final(tree).plain() == old(tree).plain(),
         final(tree).rectangles() == old(tree).rectangles(), final(tree).rounding() == old(tree).rounding(),
         forall|id: I| #[trigger] final(tree).mark(id) == old(tree).mark(id),
+        forall|id: I| #[trigger] final(tree).relative_offset(id) == old(tree).relative_offset(id),
     no_unwind
 ))]
 pub(crate) fn free_rect<I: Copy, T: SiblingTarget<I>>(tree: &mut T, id: I, frame: &Frame, size: [Lu; 2]) -> Edges {
@@ -2120,8 +2135,8 @@ pub(crate) fn free_rect<I: Copy, T: SiblingTarget<I>>(tree: &mut T, id: I, frame
         } else { old(tree).written() }),
         match branch {
             Some(b) => node::visits(old(tree).mark(id), PARTIAL) && b.parent == id
-                && Some(b.first) == old(tree).links().first(id) && b.rect == free_node_rect(old(tree), id, *frame)
-                && b.origin == node::snapped_origin((old(tree).rounding())(b.rect))
+                && Some(b.first) == old(tree).links().first(id) && b.rect == node::shifted(old(tree), id, free_node_rect(old(tree), id, *frame))
+                && b.origin == node::snapped_origin(node::shifted(old(tree), id, (old(tree).rounding())(free_node_rect(old(tree), id, *frame))))
                 && b.partial == (PARTIAL && !node::writes(old(tree).mark(id), PARTIAL)),
             None => !node::visits(old(tree).mark(id), PARTIAL) || old(tree).links().first(id).is_none(),
         },
@@ -2886,6 +2901,8 @@ fn load_plain_leaf<I: Copy, T: StackTarget<I>>(tree: &T, id: I, x: bool) -> Opti
     {
         return None;
     }
+    let [moved_x, moved_y] = tree.offset(id);
+    if moved_x.0 != 0 || moved_y.0 != 0 { return None; }
     let child = tree.stack_data(id);
     Some(PlainLeaf { id, size: child.stack_size(), dirty: child.dirty(), next: tree.next_sibling(id) })
 }
@@ -2894,11 +2911,13 @@ fn load_plain_leaf<I: Copy, T: StackTarget<I>>(tree: &T, id: I, x: bool) -> Opti
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(
     requires leaf.dirty == dirty_work(old(tree).mark(leaf.id)),
+        node::unmoved(old(tree), leaf.id),
     ensures final(tree).links() == old(tree).links(),
         final(tree).hidden() == old(tree).hidden(), final(tree).plain() == old(tree).plain(),
         final(tree).written() == old(tree).written().push(leaf.id),
         final(tree).rounding() == old(tree).rounding(),
         final(tree).start_aligned() == old(tree).start_aligned(),
+        forall|node: I| #[trigger] final(tree).relative_offset(node) == old(tree).relative_offset(node),
         forall|id: I| #[trigger] final(tree).solved_size(id) == old(tree).solved_size(id),
         ({
             let (raw, cursor) = start_step::<M>(*old(position), cross, x, leaf.size, gap);
@@ -2929,6 +2948,7 @@ fn emit_plain_leaf<I: Copy, T: StackTarget<I>, M: StackMath>(
         final(tree).hidden() == old(tree).hidden(), final(tree).plain() == old(tree).plain(),
         final(tree).rounding() == old(tree).rounding(),
         final(tree).start_aligned() == old(tree).start_aligned(),
+        forall|node: I| #[trigger] final(tree).relative_offset(node) == old(tree).relative_offset(node),
         final(next).is_some() ==> !plain_start_child(old(tree), final(next).unwrap(), X),
         forall|id: I| #[trigger] final(tree).solved_size(id) == old(tree).solved_size(id),
         old(tree).links().cost(*final(next)) <= old(tree).links().cost(*old(next)),
@@ -2964,6 +2984,7 @@ fn paired_start_leaves<I: Copy, T: StackTarget<I>, M: StackMath, const X: bool>(
             tree.hidden() == old(tree).hidden(), tree.plain() == old(tree).plain(),
             tree.rounding() == old(tree).rounding(),
             tree.start_aligned() == old(tree).start_aligned(),
+            forall|node: I| #[trigger] tree.relative_offset(node) == old(tree).relative_offset(node),
             cross == (if X { M::sum(frame.edges[1][0], frame.padding[1][0]) }
                 else { M::sum(frame.edges[0][0], frame.padding[0][0]) }),
             forall|id: I| #[trigger] tree.solved_size(id) == old(tree).solved_size(id),
@@ -3216,6 +3237,9 @@ fn place_pair<I: Copy, T: ParentTarget<I>, M: StackMath>(tree: &mut T, branch: &
     let spacing = spacing;
     if flipped[0] || flipped[1] || contour { return false; }
     let Some(second) = tree.next_sibling(branch.first) else { return false; };
+    // Moved leaves publish more than their placed boxes.
+    let ([first_x, first_y], [second_x, second_y]) = (tree.offset(branch.first), tree.offset(second));
+    if first_x.0 != 0 || first_y.0 != 0 || second_x.0 != 0 || second_y.0 != 0 { return false; }
     let x = matches!(axis, Axis::X);
     let (main, cross) = axes(x);
     let mut position = M::add(branch.rect[main][0], padding[main][0]);
@@ -3314,6 +3338,7 @@ fn place_packed_leaves<I: Copy, T: ParentTarget<I>, M: StackMath>(tree: &mut T, 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(
     requires start <= end <= rows.len(),
+        forall|k: int| start <= k < end ==> node::unmoved(old(tree), #[trigger] rows@[k].id),
     ensures final(tree).links() == old(tree).links(), final(tree).hidden() == old(tree).hidden(),
         final(tree).plain() == old(tree).plain(),
         final(tree).written() == old(tree).written() + packed_ids(rows@, start as int, end as int),
@@ -3335,6 +3360,8 @@ fn publish_packed_stack<I: Copy, T: ParentTarget<I>, M: StackMath, const HORIZON
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant start <= at <= end <= rows.len(),
             tree.links() == old(tree).links(),
+            forall|node: I| #[trigger] tree.relative_offset(node) == old(tree).relative_offset(node),
+            forall|k: int| start <= k < end ==> node::unmoved(old(tree), #[trigger] rows@[k].id),
             tree.hidden() == old(tree).hidden(), tree.plain() == old(tree).plain(),
             tree.written() == old(tree).written() + packed_ids(rows@, start as int, at as int),
             (tree.rectangles(), cursor) == draw_rows::<I, T, _, _>(old(tree).rectangles(), rows@.subrange(start as int, at as int),
@@ -3351,6 +3378,8 @@ fn publish_packed_stack<I: Copy, T: ParentTarget<I>, M: StackMath, const HORIZON
         let (left, top) = if HORIZONTAL { (from, across) } else { (across, from) };
         let [width, height] = row.size;
         let rect = [[left, M::add(left, width)], [top, M::add(top, height)]];
+        #[cfg(verus_keep_ghost)]
+        proof! { assert(node::unmoved(old(tree), rows@[at as int].id)); assert(tree.relative_offset(row.id) == old(tree).relative_offset(row.id)); }
         node::write_snapped(tree, row.id, rect, branch.origin, false);
         #[cfg(verus_keep_ghost)]
         proof! {
@@ -3380,6 +3409,7 @@ fn publish_packed_stack<I: Copy, T: ParentTarget<I>, M: StackMath, const HORIZON
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(
     requires start <= end <= rows.len(),
+        forall|k: int| start <= k < end ==> node::unmoved(old(tree), #[trigger] rows@[k].id),
     ensures final(tree).links() == old(tree).links(), final(tree).hidden() == old(tree).hidden(),
         final(tree).plain() == old(tree).plain(),
         final(tree).written() == old(tree).written() + packed_ids(rows@, start as int, end as int),
@@ -3402,6 +3432,8 @@ fn publish_packed_wrap<I: Copy, T: ParentTarget<I>, M: StackMath, const HORIZONT
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant start <= at <= end <= rows.len(), tree.links() == old(tree).links(),
+            forall|node: I| #[trigger] tree.relative_offset(node) == old(tree).relative_offset(node),
+            forall|k: int| start <= k < end ==> node::unmoved(old(tree), #[trigger] rows@[k].id),
             tree.hidden() == old(tree).hidden(), tree.plain() == old(tree).plain(),
             tree.written() == old(tree).written() + packed_ids(rows@, start as int, at as int),
             (tree.rectangles(), (position, cross_cursor, cross_start)) == draw_rows::<I, T, _, _>(old(tree).rectangles(),
@@ -3420,6 +3452,8 @@ fn publish_packed_wrap<I: Copy, T: ParentTarget<I>, M: StackMath, const HORIZONT
         let (left, top) = if HORIZONTAL { (position, cross_start) } else { (cross_start, position) };
         let rect = [[left, M::add(left, width)], [top, M::add(top, height)]];
         position = M::add(position, row.advance);
+        #[cfg(verus_keep_ghost)]
+        proof! { assert(node::unmoved(old(tree), rows@[at as int].id)); assert(tree.relative_offset(row.id) == old(tree).relative_offset(row.id)); }
         node::write_snapped(tree, row.id, rect, branch.origin, false);
         #[cfg(verus_keep_ghost)]
         proof! {
@@ -3438,6 +3472,7 @@ fn publish_packed_wrap<I: Copy, T: ParentTarget<I>, M: StackMath, const HORIZONT
 #[inline(never)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(
+    requires forall|k: int| 0 <= k < ids@.len() ==> node::unmoved(old(tree), #[trigger] ids@[k]),
     ensures final(tree).links() == old(tree).links(), final(tree).hidden() == old(tree).hidden(),
         final(tree).plain() == old(tree).plain(),
         final(tree).written() == old(tree).written() + ids@,
@@ -3464,6 +3499,8 @@ fn emit_uniform_leaves<I: Copy, T: ParentTarget<I>, M: StackMath, const X: bool>
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant at <= ids.len(), tree.links() == old(tree).links(),
+            forall|node: I| #[trigger] tree.relative_offset(node) == old(tree).relative_offset(node),
+            forall|k: int| 0 <= k < ids@.len() ==> node::unmoved(old(tree), #[trigger] ids@[k]),
             tree.hidden() == old(tree).hidden(), tree.plain() == old(tree).plain(),
             tree.written() == old(tree).written() + ids@.take(at as int),
             (tree.rectangles(), cursor) == draw_rows::<I, T, _, _>(old(tree).rectangles(), ids@.take(at as int), position,
@@ -3473,6 +3510,8 @@ fn emit_uniform_leaves<I: Copy, T: ParentTarget<I>, M: StackMath, const X: bool>
     while at < ids.len() {
         let id = ids[at];
         let rect = M::place_start(&mut cursor, cross_start, X, size, gap);
+        #[cfg(verus_keep_ghost)]
+        proof! { assert(node::unmoved(old(tree), ids@[at as int])); assert(tree.relative_offset(id) == old(tree).relative_offset(id)); }
         node::write_snapped(tree, id, rect, branch.origin, false);
         #[cfg(verus_keep_ghost)]
         proof! {
@@ -3490,6 +3529,7 @@ fn emit_uniform_leaves<I: Copy, T: ParentTarget<I>, M: StackMath, const X: bool>
 #[inline(never)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(placed =>
+    requires forall|k: int| 0 <= k < rows@.len() ==> node::unmoved(old(tree), #[trigger] rows@[k]),
     ensures final(tree).links() == old(tree).links(), final(tree).hidden() == old(tree).hidden(),
         final(tree).plain() == old(tree).plain(),
         if placed {

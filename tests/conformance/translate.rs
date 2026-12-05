@@ -416,11 +416,29 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
     // Placement as an item of its parent.
     let absolute = match style.keyword("position", "relative") {
         "relative" => {
-            for side in ["left", "right", "top", "bottom"] {
-                if !matches!(style.value(side), None | Some(Value::Auto)) {
-                    return unsupported("relative offsets");
+            // Relative offsets move the placed box (CSS 2 §9.4.3): `left`
+            // over `right` unless the containing block runs right to left,
+            // `top` over `bottom`.
+            let parent_rtl = matches!(context, Parent::Flex { rtl: true, .. } | Parent::Block { rtl: true } | Parent::Grid { rtl: true, .. });
+            let inset = |name: &str| -> Result<Option<Lu>> {
+                match style.value(name) {
+                    None | Some(Value::Auto) => Ok(None),
+                    Some(Value::Px(v)) => Ok(Some(v)),
+                    _ => unsupported("relative offsets"),
                 }
-            }
+            };
+            let (left, right, top, bottom) = (inset("left")?, inset("right")?, inset("top")?, inset("bottom")?);
+            params.offset.x = match (left, right) {
+                (Some(l), Some(r)) => if parent_rtl { -r } else { l },
+                (Some(l), None) => l,
+                (None, Some(r)) => -r,
+                (None, None) => Lu::ZERO,
+            };
+            params.offset.y = match (top, bottom) {
+                (Some(t), _) => t,
+                (None, Some(b)) => -b,
+                (None, None) => Lu::ZERO,
+            };
             false
         }
         "absolute" => true,

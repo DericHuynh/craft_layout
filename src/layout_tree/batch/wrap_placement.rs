@@ -33,6 +33,7 @@ impl Frame {
                 let rise = params.size[axis.other()];
                 if params.disabled
                     || params.free_placement
+                    || params.offset != crate::Xy::new(crate::Lu::ZERO, crate::Lu::ZERO)
                     || !nonnegative_pixels(params.size[axis])
                     || !(matches!(rise, Size::Fill) || nonnegative_pixels(rise))
                     || !unbounded(params)

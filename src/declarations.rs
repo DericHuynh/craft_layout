@@ -790,6 +790,12 @@ pub struct LayoutParams {
     /// its start margin is `margin[1]`, as CSS's `margin-right` in a right-to-left box.
     /// Off by default.
     pub free_margins: bool,
+    /// Moves the placed box, and its descendants with it, by this much once
+    /// placed, as CSS's relative positioning (`position: relative` with
+    /// `left`/`top`): nothing reads it, so neither its parent, nor its
+    /// siblings, nor its size follow. Physical, applied after pixel
+    /// snapping. Zero by default.
+    pub offset: Xy<Lu>,
     /// In a `Grid`, the tracks across its main axis (its rows, for a grid of
     /// columns; CSS `grid-template-rows`), sized from its inner size as the
     /// main axis's template is: fixed, `fr` and `minmax(px, fr)` tracks, and
@@ -964,6 +970,7 @@ impl LayoutParams {
         children_layout: ChildrenLayout::Free,
         free_placement: false,
         free_margins: false,
+        offset: Xy { x: Lu::ZERO, y: Lu::ZERO },
         grid_rows: None,
         subgrid_rows: false,
         implicit_tracks: Xy { x: None, y: None },

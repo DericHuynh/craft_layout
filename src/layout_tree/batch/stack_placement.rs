@@ -60,6 +60,7 @@ impl Frame {
             self.nodes.iter().zip(self.params.iter()).all(|(node, params)| {
                 node.is_none_or(|node| {
                     !params.free_placement
+                        && params.offset == Xy::new(Lu::ZERO, Lu::ZERO)
                         && (node.first().is_none()
                             || (!params.children_origin_flipped.x
                                 && !params.children_origin_flipped.y
@@ -211,6 +212,7 @@ impl Frame {
             self.nodes.iter().zip(self.params.iter()).all(|(node, params)| {
                 node.is_none_or(|node| {
                     !params.free_placement
+                        && params.offset == Xy::new(Lu::ZERO, Lu::ZERO)
                         && (node.first().is_none()
                             || (!params.children_origin_flipped.x
                                 && !params.children_origin_flipped.y

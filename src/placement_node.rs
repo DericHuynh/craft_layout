@@ -184,6 +184,9 @@ pub trait NodeModel<I> {
     spec fn rectangles(&self) -> Map<I, (Edges, Edges)>;
     spec fn rounding(&self) -> spec_fn(Edges) -> Edges;
     spec fn edge_difference(left: Lu, right: Lu) -> Lu;
+    spec fn edge_sum(left: Lu, right: Lu) -> Lu;
+    /// The node's relative offset (`LayoutParams::offset`).
+    spec fn relative_offset(&self, node: I) -> [Lu; 2];
 }
 }
 
@@ -208,6 +211,7 @@ pub(crate) trait NodeTarget<I>: NodeModel<I> {
             final(self).rectangles() == old(self).rectangles(),
             final(self).rounding() == old(self).rounding(),
             forall|id: I| #[trigger] final(self).solved_size(id) == old(self).solved_size(id),
+            forall|id: I| #[trigger] final(self).relative_offset(id) == old(self).relative_offset(id),
             final(self).start_aligned() == old(self).start_aligned(),
         no_unwind
     ))]
@@ -219,6 +223,12 @@ pub(crate) trait NodeTarget<I>: NodeModel<I> {
     #[cfg_attr(verus_keep_ghost, verus_spec(returns Self::edge_difference(left, right), no_unwind))]
     fn subtract_edges(left: Lu, right: Lu) -> Lu;
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(returns Self::edge_sum(left, right), no_unwind))]
+    fn add_edges(left: Lu, right: Lu) -> Lu;
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(returns self.relative_offset(node), no_unwind))]
+    fn offset(&self, node: I) -> [Lu; 2];
+
     #[cfg_attr(verus_keep_ghost, verus_spec(
         ensures final(self).written() == old(self).written().push(node),
             final(self).rectangles() == old(self).rectangles().insert(node, (rect, local)),
@@ -228,6 +238,7 @@ pub(crate) trait NodeTarget<I>: NodeModel<I> {
             final(self).rounding() == old(self).rounding(),
             forall|other: I| #[trigger] final(self).mark(other) == old(self).mark(other),
             forall|id: I| #[trigger] final(self).solved_size(id) == old(self).solved_size(id),
+            forall|id: I| #[trigger] final(self).relative_offset(id) == old(self).relative_offset(id),
             final(self).start_aligned() == old(self).start_aligned(),
         no_unwind
     ))]
@@ -259,11 +270,25 @@ pub(crate) open spec fn published_edges<I, T: NodeModel<I> + ?Sized>(rect: Edges
     rect
 }
 
+/// The node has no relative offset: what it publishes is its placed box.
+pub(crate) open spec fn unmoved<I, T: NodeModel<I> + ?Sized>(target: &T, node: I) -> bool {
+    target.relative_offset(node)[0].0 == 0 && target.relative_offset(node)[1].0 == 0
+}
+
+/// `rect` moved by the node's relative offset.
+pub(crate) open spec fn shifted<I, T: NodeModel<I>>(target: &T, node: I, rect: Edges) -> Edges {
+    let [[left, right], [top, bottom]] = rect;
+    let [x, y] = target.relative_offset(node);
+    if x.0 == 0 && y.0 == 0 { rect } else {
+        [[T::edge_sum(left, x), T::edge_sum(right, x)], [T::edge_sum(top, y), T::edge_sum(bottom, y)]]
+    }
+}
+
 pub(crate) open spec fn resulting_rectangles<I, T: NodeModel<I>>(
     target: &T, node: I, rect: Edges, origin: [Lu; 2], partial: bool,
 ) -> Map<I, (Edges, Edges)> {
     if writes(target.mark(node), partial) {
-        let absolute = (target.rounding())(rect);
+        let absolute = shifted(target, node, (target.rounding())(rect));
         target.rectangles().insert(node, (published_edges::<I, T>(absolute),
             published_edges::<I, T>(relative_edges::<I, T>(absolute, origin))))
     } else {
@@ -311,6 +336,17 @@ pub(crate) fn snapped_origin(rect: Edges) -> [Lu; 2] {
     [left, top]
 }
 
+/// `rect` moved by `node`'s relative offset.
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(returns shifted(target, node, rect), no_unwind))]
+pub(crate) fn shift<I: Copy, T: NodeTarget<I>>(target: &T, node: I, rect: Edges) -> Edges {
+    let [[left, right], [top, bottom]] = rect;
+    let [x, y] = target.offset(node);
+    if x.0 == 0 && y.0 == 0 { return rect; }
+    [[T::add_edges(left, x), T::add_edges(right, x)], [T::add_edges(top, y), T::add_edges(bottom, y)]]
+}
+
 /// Publish edges that have already been rounded by either snapper.
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -320,17 +356,19 @@ pub(crate) fn snapped_origin(rect: Edges) -> [Lu; 2] {
             final(target).plain() == old(target).plain(),
         final(target).rounding() == old(target).rounding(),
         final(target).written() == old(target).written().push(node),
-        final(target).rectangles() == old(target).rectangles().insert(node, (published_edges::<I, T>(rect),
-            published_edges::<I, T>(relative_edges::<I, T>(rect, origin)))),
+        final(target).rectangles() == old(target).rectangles().insert(node, (published_edges::<I, T>(shifted(old(target), node, rect)),
+            published_edges::<I, T>(relative_edges::<I, T>(shifted(old(target), node, rect), origin)))),
         forall|id: I| #[trigger] final(target).mark(id) ==
             if reset && id == node { Some(PlacementWork::Clean) } else { old(target).mark(id) },
         forall|id: I| #[trigger] final(target).solved_size(id) == old(target).solved_size(id),
         final(target).start_aligned() == old(target).start_aligned(),
+        forall|node: I| #[trigger] final(target).relative_offset(node) == old(target).relative_offset(node),
     no_unwind
 ))]
 pub(crate) fn write_snapped<I: Copy, T: NodeTarget<I>>(
     target: &mut T, node: I, rect: Edges, origin: [Lu; 2], reset: bool,
 ) {
+    let rect = shift(target, node, rect);
     if reset { target.clear_work(node); }
     let local = local_edges::<I, T>(rect, origin);
     target.write(node, rect, local);
@@ -354,7 +392,7 @@ pub(crate) fn write_snapped<I: Copy, T: NodeTarget<I>>(
         match branch {
             Some((first, origin, partial)) => visits(old(target).mark(node), PARTIAL)
                 && Some(first) == old(target).links().first(node)
-                && origin == snapped_origin((old(target).rounding())(rect))
+                && origin == snapped_origin(shifted(old(target), node, (old(target).rounding())(rect)))
                 && partial == (PARTIAL && !writes(old(target).mark(node), PARTIAL)),
             None => !visits(old(target).mark(node), PARTIAL) || old(target).links().first(node).is_none(),
         },
@@ -371,10 +409,12 @@ pub(crate) fn publish<I: Copy, T: NodeTarget<I>, const PARTIAL: bool>(
     } else { true };
 
     let output = target.snap(rect);
+    // Its children are placed in its frame as moved by its offset.
+    let moved = shift(target, node, output);
     if write {
         write_snapped(target, node, output, parent_origin, false);
     }
     let Some(first) = target.first_child(node) else { return None };
     // A changed frame forces all its descendants to publish.
-    Some((first, snapped_origin(output), PARTIAL && !write))
+    Some((first, snapped_origin(moved), PARTIAL && !write))
 }

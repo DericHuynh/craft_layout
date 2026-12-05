@@ -147,7 +147,7 @@ impl NodeChange {
 
 /// Whether an edit changes only how a node is placed, never how anything is
 /// sized: its position, anchor, children's origin, window overflow, free
-/// margins, and its margins while it is free-placed.
+/// margins, relative offset, and its margins while it is free-placed.
 pub(crate) fn placement_only(old: LayoutParams, new: LayoutParams) -> bool {
     // A free node's margins only move it: they never size it.
     let free = old.free_placement && new.free_placement;
@@ -157,6 +157,7 @@ pub(crate) fn placement_only(old: LayoutParams, new: LayoutParams) -> bool {
         children_origin_flipped: old.children_origin_flipped,
         window_overflow: old.window_overflow,
         free_margins: old.free_margins,
+        offset: old.offset,
         margin: if free { old.margin } else { new.margin },
         ..new
     })
