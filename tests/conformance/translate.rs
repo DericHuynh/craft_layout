@@ -259,7 +259,8 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
     params.padding = Xy::new([edges("left")? + gutter_left, edges("right")? + gutter_right], [edges("top")?, edges("bottom")? + gutter.y]);
     // A block item's `auto` inline margins share the spare space across its
     // container (`craft_css::BlockFlow::auto_margins`).
-    let block_item = matches!(context, Parent::Block { .. });
+    let positioned = matches!(style.keyword("position", "relative"), "absolute");
+    let block_item = matches!(context, Parent::Block { .. }) && !positioned;
     // A grid item's `auto` margins align it in its area.
     let grid_item = matches!(context, Parent::Grid { .. }) && !matches!(style.keyword("position", "relative"), "absolute");
     // A flex item's `auto` margins across its line align it there, and
@@ -271,14 +272,18 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
     };
     let inline = |name: &str| -> Result<(Margin, bool)> {
         match style.value(name) {
-            Some(Value::Auto) if block_item || grid_item || flex_cross == Some(Axis::X) || flex_main == Some(Axis::X) => Ok((Margin::ZERO, true)),
+            // An absolute box's `auto` margins take the space its insets
+            // leave, where they do (below).
+            Some(Value::Auto) if block_item || grid_item || flex_cross == Some(Axis::X) || flex_main == Some(Axis::X) || positioned => Ok((Margin::ZERO, true)),
             _ => Ok((margin(&style, name)?, false)),
         }
     };
     let ((left, left_auto), (right, right_auto)) = (inline("margin-left")?, inline("margin-right")?);
     let block_margin = |name: &str| -> Result<(Margin, bool)> {
         match style.value(name) {
-            Some(Value::Auto) if grid_item || flex_cross == Some(Axis::Y) || flex_main == Some(Axis::Y) => Ok((Margin::ZERO, true)),
+            Some(Value::Auto) if grid_item || flex_cross == Some(Axis::Y) || flex_main == Some(Axis::Y) || positioned => Ok((Margin::ZERO, true)),
+            // A block box's vertical `auto` margins are zero.
+            Some(Value::Auto) if block_item => Ok((Margin::ZERO, false)),
             _ => Ok((margin(&style, name)?, false)),
         }
     };
@@ -508,9 +513,6 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
         "absolute" => true,
         other => return unsupported(format!("position={other}")),
     };
-    if absolute && (left_auto || right_auto) {
-        return unsupported("auto margins out of flow");
-    }
 
     let grow = style.number("flex-grow", Lu::ZERO)?;
     let shrink = style.number("flex-shrink", Lu::ONE)?;
@@ -601,11 +603,58 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                 }
                 None => Xy::new([Lu::ZERO; 2], [Lu::ZERO; 2]),
             };
+            // The containing block's size on an axis, where its parent
+            // gives it in pixels: its padding box.
+            let padding_box = |axis: Axis| -> Option<Lu> {
+                let parent = Style::new(xml.parent_element()?);
+                let (name, sides) = if axis == Axis::X { ("width", ["left", "right"]) } else { ("height", ["top", "bottom"]) };
+                let Some(Value::Px(size)) = parent.value(name) else { return None };
+                let sum = |kind: &str| sides.iter().map(|side| px(&parent, &format!("{kind}-{side}")).unwrap_or(Lu::ZERO)).fold(Lu::ZERO, |a, b| a + b);
+                Some(match parent.keyword("box-sizing", "border-box") {
+                    "content-box" => size + sum("padding"),
+                    _ => size - sum("border"),
+                })
+            };
             for (axis, start, end) in [(Axis::X, "left", "right"), (Axis::Y, "top", "bottom")] {
                 let mirrored = flipped && axis == Axis::X;
                 let [pad_start, pad_end] = parent_padding[axis];
                 let auto = |v: Option<Value>| matches!(v, None | Some(Value::Auto));
                 let (start_inset, end_inset) = (style.value(start), style.value(end));
+                // Both insets and a size: `auto` margins take the space left
+                // (CSS 2 §10.3.7, §10.6.4), both centring the box, unless it
+                // overflows, where the start margin is zero; one pushes the
+                // box to the other side. Otherwise they are zero.
+                let autos = if axis == Axis::X { [left_auto, right_auto] } else { [top_auto, bottom_auto] };
+                if let (Some(Value::Px(a)), Some(Value::Px(b)), Some(Size::Pixels(size)), true) = (start_inset, end_inset, declared[axis], autos[0] || autos[1]) {
+                    let fold = |params: &mut LayoutParams, side: usize, by: Lu| -> Result<()> {
+                        let m = params.margin[axis][side];
+                        params.margin[axis][side] = Margin::px(m.as_px().unwrap_or(Lu::ZERO) + by).ok_or_else(|| String::from("absolute insets"))?;
+                        Ok(())
+                    };
+                    // The physical side the box keeps to: 0 the start
+                    // (left, top), 1 the end, None centred.
+                    let side = match autos {
+                        [true, false] => Some(1),
+                        [false, true] => Some(0),
+                        _ => {
+                            let Some(room) = padding_box(axis) else { return unsupported("absolute auto margins") };
+                            let margins = params.margin[axis][0].as_px().unwrap_or(Lu::ZERO) + params.margin[axis][1].as_px().unwrap_or(Lu::ZERO);
+                            if room - a - b - margins - size < Lu::ZERO {
+                                // The containing block's start: right to left, its right.
+                                Some(if mirrored { 1 } else { 0 })
+                            } else { None }
+                        }
+                    };
+                    fold(&mut params, 0, a - pad_start)?;
+                    fold(&mut params, 1, b - pad_end)?;
+                    let (pos, anchor) = match side {
+                        None => (Pos::Center, Anchor::Center),
+                        Some(physical) => if (physical == 0) != mirrored { (Pos::Start, Anchor::Start) } else { (Pos::End, Anchor::End) },
+                    };
+                    params.position[axis] = pos;
+                    params.anchor[axis] = anchor;
+                    continue;
+                }
                 // Over-constrained (both insets and a size): the end inset
                 // is ignored, the start one in a right-to-left parent's X.
                 let (start_inset, end_inset) = match (start_inset, end_inset) {
@@ -888,7 +937,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
     if own_flex_main.is_none() && display == "block" {
         flow.container(&node);
     }
-    flow.auto_margins(&node, [left_auto, right_auto]);
+    flow.auto_margins(&node, if absolute { [false, false] } else { [left_auto, right_auto] });
     let child_context = match (own_flex_main, display) {
         (Some(main), _) => Parent::Flex {
             main,
