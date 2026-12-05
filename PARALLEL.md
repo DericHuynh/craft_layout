@@ -127,6 +127,34 @@ An evaluation of the codebase (2026-12-04) found the attribute-grammar core soun
 | R4b | Graph kernel (evaluation scope) | see below. |
 | R5 | Arrangements own reads and equations | `LAYOUT.md` §2.2 finished: each arrangement states its reads and its equations together; dependency rows are derived from them. |
 
+### R2. Pure slot evaluation: design
+
+**What a slot's evaluation writes today** (the batch frame's `compute`, the finishers' access traits `FinishAccess`, `FlowAccess`, `IntrinsicRows`, and `Solve`):
+
+| Write | Where | Whose state |
+| --- | --- | --- |
+| The value (`publish`) and its phase (`set_state` unsolved, then solved) | every slot | the slot's own word |
+| Warnings (`warn`, `warn_cycle`, `warn_both_axes_ratio`) | finishers | the frame's list |
+| Measurement (`text_width`, `text_min_width`, `text_height`, `reflow_width`, `window_extent`) and its caches | intrinsic, ratio, wrap producers | the host's caches; the callback is `FnMut` |
+| Line marks and line words (`mark_line`, `wrap_effects`, `reset_wrap_output`, `finish_wrap_output`) | a wrap's Flow and Share | its children's records |
+| Grid cells and tracks (`assign_width_grid`, `assign_grid_cells`, `resolve_content_tracks`, `track_content`) | a grid's Final | its children's cells, its own tracks |
+| Fill scratch (`take_fill_spill`, `return_fill_spill`) | shares | a reused buffer, no state |
+| Chain memos (`note_chained_final`, `lane_memos`) | chained Finals | the pass's memo, read by the next sibling |
+| Placement marks (`mark_final_output`, `mark_sized_output`) | after a slot | the node's placement work |
+| Cycle cuts (`cycle_cut::inject`, `restore`) | around a back edge's reader | the producer's word, temporarily |
+
+**The target.** A slot evaluates against a `View` (`&`: parameters, links, published words) and writes into its own `SlotOutput`: its value, its warnings, its line writes, its grid writes, its chain memo, its placement marks. Measurement is a service (`&self`) whose caches are its own business: one per worker later, a `RefCell` now. A cycle cut becomes a view override: the reader's view answers the producer's provisional value; nothing is written. The commit applies an output: the value and phase to the slot's word, line and grid writes to the children's records (each child has one parent, so one writer), marks, warnings and memos to the frame. A slot that reads what it wrote in the same evaluation (a wrap's scan reads the line words it stamped) reads through its output first: the access object is the view plus the output, writes going to the output.
+
+**Why it stays verified.** The finishers keep their traits; what changes is the host implementing them (glue, verified where it is today). Their postconditions already describe writes as effects on a model state (`flow::LineWrite`, `wrap_effects`, the `after`/`before` states of `measure_share`); the commit is proved to apply them to the words the sequential path wrote.
+
+**Increments** (each sequential, bit-identical, committed on its own):
+
+- R2a. Placement marks, warnings and chain memos returned as effects; the commit applies them after the slot.
+- R2b. Measurement as a `&self` service.
+- R2c. Cycle cuts as view overrides.
+- R2d. Line writes and grid writes buffered in the output, read through it, applied at commit.
+- R2e. Values and phases published at commit; the host holds `&` to records during evaluation. Every frame then evaluates through view, output, commit.
+
 ### R4b. A shared graph kernel: evaluation scope
 
 **Question:** should craft_reactive's core run on the same verified graph machinery as layout?
