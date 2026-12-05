@@ -13,11 +13,12 @@ impl Frame {
         for &parent in &self.visible {
             let params = &self.params[parent];
             // A wrap that starts its lines: the memo's specialization.
-            let Some(crate::arrangement::Wrap { axis, arrange: Arrange::Start, spacing: _, lines: _ }) = crate::arrangement::wrap(&params.children_layout)
+            let Some(crate::arrangement::Wrap { axis, arrange: Arrange::Start, spacing: _, lines }) = crate::arrangement::wrap(&params.children_layout)
             else {
                 continue;
             };
             if !matches!(params.size[axis.other()], Size::FitContent)
+                || !crate::arrangement::greedy(&lines)
                 || params.children_layout.last_line() != crate::LastLine::Same
                 || params.children_origin_flipped.x
                 || params.children_origin_flipped.y

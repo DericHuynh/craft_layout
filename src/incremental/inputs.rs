@@ -111,7 +111,12 @@ impl SameInput for ChildrenLayout {
                 axis == other_axis && arrange == other_arrange && spacing.same_input(other_spacing)
                     && match (lines, other_lines) {
                         (None, None) => true,
-                        (Some(a), Some(b)) => a.gap.same_input(&b.gap) && a.balance == b.balance && a.last_line == b.last_line,
+                        (Some(a), Some(b)) => {
+                            // Exhaustive: a new field has to be compared.
+                            let crate::declarations::Lines { gap, balance, last_line, align, stretch } = *a;
+                            gap.same_input(&b.gap) && balance == b.balance && last_line == b.last_line
+                                && align == b.align && stretch == b.stretch
+                        }
                         _ => false,
                     },
             (Grid { columns, spacing_x, spacing_y, main_axis, backfill, lanes },

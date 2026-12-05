@@ -129,3 +129,30 @@ fn automatic_margins_share_the_space_a_line_leaves() {
     solve(&mut tree);
     assert_eq!(at(&tree, &bar, &a)[0], Lu::px(-14));
 }
+
+#[test]
+fn stretched_lines_share_the_room_across_a_wrap() {
+    let mut tree = Tree::new();
+    let root = tree.root();
+    let lines = craft_layout::Lines { stretch: true, ..craft_layout::Lines::new(Lu::ZERO) };
+    let bar = tree.add_node(&root, row()).unwrap();
+    let wrap_of = |tree: &mut Tree, lines| {
+        tree.add_node(&bar, LayoutParams {
+            size: Xy::new(Size::Pixels(Lu::px(100)), Size::Pixels(Lu::px(100))),
+            children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: Some(lines) },
+            ..LayoutParams::DEFAULT
+        }).unwrap()
+    };
+    let centered = |w, h| LayoutParams { position: Xy::new(craft_layout::Pos::Center, craft_layout::Pos::Center), anchor: Xy::new(craft_layout::Anchor::Center, craft_layout::Anchor::Center), ..sized(w, h) };
+    let packed = wrap_of(&mut tree, craft_layout::Lines::new(Lu::ZERO));
+    tree.add_node(&packed, centered(10, 10)).unwrap();
+    tree.add_node(&packed, centered(10, 20)).unwrap();
+    let wrap = wrap_of(&mut tree, lines);
+    let a = tree.add_node(&wrap, centered(10, 10)).unwrap();
+    let b = tree.add_node(&wrap, centered(10, 20)).unwrap();
+    tree.set_pixel_scale(Some(craft_layout::PixelScale::ONE));
+    solve(&mut tree);
+    // One line, stretched to the wrap's 100: the items centre in it.
+    assert_eq!(at(&tree, &wrap, &a)[1], Lu::px(45));
+    assert_eq!(at(&tree, &wrap, &b)[1], Lu::px(40));
+}

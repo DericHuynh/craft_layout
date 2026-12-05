@@ -554,14 +554,16 @@ pub(crate) fn wrap(layout: &ChildrenLayout) -> Option<Wrap> {
     }
 }
 
-/// Lines broken greedily with the last arranged like the others: what the
-/// wrap leaf roster and the wrap placement memo are written for.
+/// Lines broken greedily with the last arranged like the others, packed at
+/// the start: what the wrap leaf roster and the wrap placement memo are
+/// written for.
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns greedy(lines), no_unwind))]
 pub(crate) fn greedy(lines: &Lines) -> bool {
-    let Lines { gap: _, balance, last_line } = *lines;
-    !balance && match last_line { crate::declarations::LastLine::Same => true, _ => false }
+    let Lines { gap: _, balance, last_line, align, stretch } = *lines;
+    !balance && !stretch && match last_line { crate::declarations::LastLine::Same => true, _ => false }
+        && match align { Arrange::Start => true, _ => false }
 }
 
 /// A layout with no line or track state of its own: an overlay or a stack.

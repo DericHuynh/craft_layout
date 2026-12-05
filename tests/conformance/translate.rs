@@ -338,10 +338,38 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                             Parent::Block { .. } => main == Axis::X,
                             _ => false,
                         };
-                    if !content_cross && !matches!(style.keyword("align-content", "normal"), "flex-start" | "start") {
-                        return unsupported("multi-line align-content");
+                    // `align-content` arranges the lines across the wrap
+                    // (`Lines::align`), `normal` stretching them
+                    // (`Lines::stretch`). Stretched lines resize the items
+                    // stretched across them, which craft does not yet: such
+                    // a wrap with room to share is unsupported.
+                    let (align, stretch) = match style.keyword("align-content", "normal") {
+                        "normal" | "stretch" => (Arrange::Start, true),
+                        "flex-start" | "start" => (Arrange::Start, false),
+                        "flex-end" | "end" => (Arrange::End, false),
+                        "center" => (Arrange::Center, false),
+                        "space-between" => (Arrange::SpaceBetween, false),
+                        "space-around" => (Arrange::SpaceAround, false),
+                        "space-evenly" => (Arrange::SpaceEvenly, false),
+                        other => return unsupported(format!("align-content={other}")),
+                    };
+                    if stretch && !content_cross {
+                        let parent_align = style.keyword("align-items", "normal");
+                        let stretched = xml.children().filter(|c| c.is_element()).any(|child| {
+                            let child = Style::new(child);
+                            let own = child.keyword("align-self", "auto");
+                            let how = if own == "auto" { parent_align } else { own };
+                            let auto_size = matches!(child.value(size), None | Some(Value::Auto));
+                            let auto_margin = [start, end].iter().any(|side| matches!(child.value(&format!("margin-{side}")), Some(Value::Auto)));
+                            matches!(how, "normal" | "stretch") && auto_size && !auto_margin
+                                && child.keyword("position", "relative") != "absolute"
+                        });
+                        if stretched {
+                            return unsupported("multi-line align-content");
+                        }
                     }
-                    ChildrenLayout::Sequence { axis: main, arrange, spacing: main_gap, lines: Some(craft_layout::Lines::new(cross_gap)) }
+                    let lines = craft_layout::Lines { align, stretch, ..craft_layout::Lines::new(cross_gap) };
+                    ChildrenLayout::Sequence { axis: main, arrange, spacing: main_gap, lines: Some(lines) }
                 }
                 other => return unsupported(format!("flex-wrap={other}")),
             };
@@ -485,8 +513,11 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                     declared[axis] = Some(if fills { Size::Fill } else { Size::FitContent });
                 }
             }
-            params.position = Xy::new(Pos::Start, Pos::Start);
-            params.anchor = Xy::new(Anchor::Start, Anchor::Start);
+            // Its direction is the viewport's: an in-flow root right to left
+            // starts at the right of a viewport with a width.
+            let from_right = rtl && definite.x && !absolute;
+            params.position = Xy::new(if from_right { Pos::End } else { Pos::Start }, Pos::Start);
+            params.anchor = Xy::new(if from_right { Anchor::End } else { Anchor::Start }, Anchor::Start);
             // It is placed freely in the viewport, by its margins too.
             params.free_placement = true;
             params.free_margins = true;
@@ -657,6 +688,13 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                     params.size_rule[cross].base = SizeBase::Maximum;
                 } else {
                     declared[cross] = Some(if stretch { Size::Fill } else { Size::FitContent });
+                    // Unstretched, its width fits its content to the line
+                    // (css-flexbox §9.4: fit-content against the available
+                    // space), the line being the container in a single line.
+                    if !stretch && cross == Axis::X && !wraps && params.max_size[cross].is_none() && aspect.is_none() {
+                        params.max_size[cross] = Some(Size::Fill);
+                        if params.min_size[cross].is_none() { params.min_size[cross] = Some(Size::MinContent); }
+                    }
                 }
             }
             let (pos, anchor) = match alignment {

@@ -261,6 +261,8 @@ pub(crate) struct WrapCursor<I> {
     pub cross_edges: [Lu; 2],
     pub main_position: Lu,
     pub gap: Lu,
+    /// What each line grows by across the wrap (`Lines::stretch`).
+    pub line_extra: Lu,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -2498,12 +2500,49 @@ fn wrap_cross<I: Copy, T: WrapTarget<I>, M: StackMath + FloatBounds>(tree: &T, i
     M::with_margin(size, start.add(end))
 }
 
+/// Where a wrap's first line starts across it, the space between lines and
+/// what each line grows by: the lines' extents (`scan_placed_line`) and the
+/// room they leave, stretched into them, else arranged by `align`.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    requires tree.links().finite(), consistent_cursor(tree.links(), Some(first)),
+    no_unwind
+))]
+fn wrap_lines_start<I: Copy, T: WrapTarget<I>, M: StackMath + FloatBounds>(
+    tree: &T, first: I, x: bool, spacing: Lu, cross_range: [Lu; 2], line_spacing: Lu, align: Arrange, stretch: bool,
+) -> (Lu, Lu, Lu) {
+    let mut next = Some(first);
+    let mut lines = 0u32;
+    let mut crosses = Lu::ZERO;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant tree.links().finite(), consistent_cursor(tree.links(), next),
+        decreases tree.links().cost(next),
+    ))]
+    while next.is_some() {
+        let line = scan_placed_line::<_, _, M>(tree, next, x, spacing);
+        if line.count == 0 { break; }
+        crosses = crosses.add(line.cross);
+        lines = lines.saturating_add(1);
+        next = line.next;
+    }
+    let total = if lines > 0 { crosses.add(line_spacing.mul(Lu::count_wide(between_gaps(lines) as u128))) } else { crosses };
+    let free = cross_range[1].sub(cross_range[0]).sub(total);
+    if stretch && lines > 0 && free.0 > 0 {
+        return (cross_range[0], line_spacing, free.div(Lu::count(lines)));
+    }
+    let (start, gap) = geometry::line_start_and_gap::<M>(align, cross_range, total, lines, line_spacing);
+    (start, gap, Lu::ZERO)
+}
+
 /// Placement replays the saved line starts against the resolved sizes. The
 /// first in-flow item is consumed even if it is marked as a line start.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(
+#[cfg_attr(verus_keep_ghost, verus_spec(line =>
     requires tree.links().finite(), consistent_cursor(tree.links(), start),
+    ensures consistent_cursor(tree.links(), line.next),
+        tree.links().cost(line.next) <= tree.links().cost(start),
+        line.count > 0 ==> tree.links().cost(line.next) < tree.links().cost(start),
     no_unwind
 ))]
 fn scan_placed_line<I: Copy, T: WrapTarget<I>, M: StackMath + FloatBounds>(
@@ -2515,6 +2554,8 @@ fn scan_placed_line<I: Copy, T: WrapTarget<I>, M: StackMath + FloatBounds>(
     let mut cross = Lu::ZERO;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant tree.links().finite(), consistent_cursor(tree.links(), next),
+            tree.links().cost(next) <= tree.links().cost(start),
+            count > 0 ==> tree.links().cost(next) < tree.links().cost(start),
         decreases tree.links().cost(next),
     ))]
     while let Some(id) = next {
@@ -2575,7 +2616,7 @@ pub(crate) fn wrap<I: Copy, T: WrapTarget<I>, M: StackMath + FloatBounds, const 
             cursor.main_position = position;
             cursor.gap = gap;
             cursor.cross_edges = M::place(
-                &mut cursor.cross_position, frame.flipped[cross], cross_range, line.cross, [Lu::ZERO, Lu::ZERO], cursor.line_spacing,
+                &mut cursor.cross_position, frame.flipped[cross], cross_range, M::add(line.cross, cursor.line_extra), [Lu::ZERO, Lu::ZERO], cursor.line_spacing,
             );
             cursor.next_line = line.next;
         }
@@ -2901,11 +2942,18 @@ fn cursor_for<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds>(tree: &T,
                 && matches!(arrange, Arrange::Start) && tree.placed_children(parent) >= 8;
             Chain::Stack { x, position, gap, batch, paired_leaves, contour: contour && !flipped[0] && !flipped[1], items, auto_share }
         }
-        Arranged::Sequence(Sequence { axis, arrange, spacing, lines: Some(crate::declarations::Lines { gap: line_spacing, .. }) }) => {
+        Arranged::Sequence(Sequence { axis, arrange, spacing, lines: Some(crate::declarations::Lines { gap: line_spacing, align, stretch, .. }) }) => {
             let x = matches!(axis, Axis::X);
             let (_, cross) = axes(x);
-            let [cross_position, _] = geometry::inner_range::<M>(frame.edges[cross], frame.padding[cross]);
-            let ready_cross = !partial && matches!(arrange, Arrange::Start) && tree.ready_wrap_lines(parent);
+            let cross_range = geometry::inner_range::<M>(frame.edges[cross], frame.padding[cross]);
+            // Lines arranged across the wrap: their extents first.
+            let packed = matches!(align, Arrange::Start) && !stretch;
+            let (cross_position, line_spacing, line_extra) = if packed {
+                (cross_range[0], line_spacing, Lu::ZERO)
+            } else {
+                wrap_lines_start::<_, _, M>(tree, first, x, spacing, cross_range, line_spacing, align, stretch)
+            };
+            let ready_cross = !partial && packed && matches!(arrange, Arrange::Start) && tree.ready_wrap_lines(parent);
             let last_arrange = match tree.wrap_last_line(parent) {
                 crate::declarations::LastLine::Same => arrange,
                 crate::declarations::LastLine::Start => Arrange::Start,
@@ -2916,7 +2964,7 @@ fn cursor_for<I: Copy, T: ParentTarget<I>, M: StackMath + FloatBounds>(tree: &T,
                 x, arrange, last_arrange, lined: false, spacing: (spacing), line_spacing: (line_spacing), next_line: Some(first), cross_position,
                 ready_cross,
                 ready_start: ready_cross && !flipped[0] && !flipped[1] && tree.ready_wrap_start(parent),
-                cross_edges: [Lu::ZERO, Lu::ZERO], main_position: Lu::ZERO, gap: Lu::ZERO,
+                cross_edges: [Lu::ZERO, Lu::ZERO], main_position: Lu::ZERO, gap: Lu::ZERO, line_extra,
             })
         }
         Arranged::Grid(Grid { spacing_x, spacing_y, columns, main_axis, lanes, .. }) => {
@@ -3385,7 +3433,8 @@ fn place_packed_leaves<I: Copy, T: ParentTarget<I>, M: StackMath>(tree: &mut T, 
     if contour { return false; }
     let (axis, wrap) = match layout {
         ChildrenLayout::Sequence { axis, arrange: Arrange::Start, lines: None, .. } => (axis, None),
-        ChildrenLayout::Sequence { axis, arrange: Arrange::Start, lines: Some(crate::declarations::Lines { gap: line_spacing, .. }), .. } => (axis, Some(line_spacing)),
+        // Lines packed at the start; arranged or stretched lines take the cursor.
+        ChildrenLayout::Sequence { axis, arrange: Arrange::Start, lines: Some(crate::declarations::Lines { gap: line_spacing, align: Arrange::Start, stretch: false, .. }), .. } => (axis, Some(line_spacing)),
         _ => return false,
     };
     if flipped[0] || flipped[1] { return false; }

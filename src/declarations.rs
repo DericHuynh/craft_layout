@@ -644,11 +644,20 @@ pub struct Lines {
     pub balance: bool,
     /// How the last line is arranged when there is more than one.
     pub last_line: LastLine,
+    /// How the lines are arranged across the wrap when they leave it room
+    /// (CSS's `align-content`): together at its start, end or centre, or
+    /// with the room spread between and around them. Placement only.
+    pub align: Arrange,
+    /// Whether the lines share the room the wrap leaves across them, each
+    /// growing by an equal part (CSS's `align-content: stretch`), before
+    /// `align`. Placement only: what is placed in a line is not resized.
+    pub stretch: bool,
 }
 
 impl Lines {
-    /// Greedy lines `gap` apart, the last arranged like the others.
-    pub const fn new(gap: Lu) -> Lines { Lines { gap, balance: false, last_line: LastLine::Same } }
+    /// Greedy lines `gap` apart, the last arranged like the others, packed
+    /// at the start.
+    pub const fn new(gap: Lu) -> Lines { Lines { gap, balance: false, last_line: LastLine::Same, align: Arrange::Start, stretch: false } }
 }
 
 /// How a wrap's last line is arranged.

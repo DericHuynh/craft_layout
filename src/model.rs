@@ -104,7 +104,7 @@ impl Sequence {
 
     /// Wrapping into lines `gap` apart, greedily, the last arranged like the others.
     pub const fn wrap(mut self, gap: Lu) -> Sequence {
-        self.lines = Some(Lines { gap, balance: false, last_line: LastLine::Same });
+        self.lines = Some(Lines::new(gap));
         self
     }
 }
