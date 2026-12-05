@@ -7,16 +7,16 @@ block_percent_width_child_overflow: same as chrome
   root.0: 0 0 80x10
   root.1: 0 10 120x10
 
-block_percent_width_content_wider: differs from chrome
-  root: 0 0 60x30  (chrome 0 0 120x20)
+block_percent_width_content_wider: same as chrome
+  root: 0 0 120x20
   root.0: 0 0 60x10
-  root.1: 0 10 60x20  (chrome 0 10 120x10)
+  root.1: 0 10 120x10
 
-column_paragraph_height_from_stretch: differs from chrome
-  root: 0 0 60x30  (chrome 0 0 120x20)
-  root.0: 0 0 60x30  (chrome 0 0 120x20)
+column_paragraph_height_from_stretch: same as chrome
+  root: 0 0 120x20
+  root.0: 0 0 120x20
   root.0.0: 0 0 60x10
-  root.0.1: 0 10 60x20  (chrome 0 10 120x10)
+  root.0.1: 0 10 120x10
 
 column_wrap_container_width: same as chrome
   root: 0 0 90x100
@@ -24,11 +24,11 @@ column_wrap_container_width: same as chrome
   root.1: 30 0 30x60
   root.2: 60 0 30x60
 
-column_wrap_text_items: differs from chrome
+column_wrap_text_items: same as chrome
   root: 0 0 40x30
-  root.0: 0 0 0x10  (chrome 0 0 40x10)
-  root.1: 0 10 0x10  (chrome 0 10 40x10)
-  root.2: 0 20 0x10  (chrome 0 20 40x10)
+  root.0: 0 0 40x10
+  root.1: 0 10 40x10
+  root.2: 0 20 40x10
 
 flex_column_min_content: same as chrome
   root: 0 0 50x20
@@ -166,15 +166,15 @@ percent_tracks_in_fit_content: same as chrome
   root.0: 0 0 40x10
   root.1: 40 0 40x10
 
-percent_width_content_wider: differs from chrome
-  root: 0 0 60x70  (chrome 0 0 120x30)
+percent_width_content_wider: same as chrome
+  root: 0 0 120x30
   root.0: 0 0 60x10
-  root.1: 0 10 30x60  (chrome 0 10 60x20)
+  root.1: 0 10 60x20
 
-percent_width_full_content_wider: differs from chrome
-  root: 0 0 60x30  (chrome 0 0 120x20)
+percent_width_full_content_wider: same as chrome
+  root: 0 0 120x20
   root.0: 0 0 60x10
-  root.1: 0 10 60x20  (chrome 0 10 120x10)
+  root.1: 0 10 120x10
 
 percent_width_in_fit_content: same as chrome
   root: 0 0 100x20

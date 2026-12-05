@@ -44,7 +44,7 @@ pub(crate) open spec fn content_request<F: FrameFloat>(axis: Axis, known: Xy<Opt
 }
 
 pub(crate) open spec fn opposite_content<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>) -> Lu {
-    let opposite = target(slot.node, !slot.vertical, Kind::Final);
+    let opposite = sizing_requests::constraint_source(access.topology(), slot);
     content_extent::<A::Float>(access.finish_layout(slot.node), opposite.axis(), access.finish_values(slot.node)[key(opposite).1 as int])
 }
 
@@ -541,10 +541,10 @@ pub(crate) open spec fn grid_intrinsic_value<A: FinishModel + ?Sized>(access: &A
             let children = match columns {
                 // Lanes over a template: where the chain of its items ends.
                 _ if crate::arrangement::template_lanes(&columns, lanes) && main_axis.index() != slot.axis().index() =>
-                    access.finish_content_extent(slot.node, slot.vertical, cell),
+                    access.finish_content_extent(slot.node, slot.vertical, cell, min_content_slot(access, slot)),
                 // Tracks sized by their items: as their own sizing gives them.
                 _ if crate::grid_content::sized_axis::<A::Float>(access.finish_layout(slot.node), slot.vertical) =>
-                    access.finish_content_extent(slot.node, slot.vertical, cell),
+                    access.finish_content_extent(slot.node, slot.vertical, cell, min_content_slot(access, slot)),
                 MainAxisCellSize::Tracks(template) if main_axis.index() == slot.axis().index() =>
                     crate::grid_template::content_extent::<A::Float>(template, cell, (spacing)),
                 // A row template across the main axis: as its columns' template is.
@@ -578,6 +578,10 @@ pub(crate) trait IntrinsicContent: FinishAccess + IntrinsicOracle<Self::Id> {
         no_unwind
     ))]
     fn wrapping_text(&self, slot: Request<Self::Id>) -> bool;
+
+    /// `Topology::measure_basis`.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == (self.topology().measure_basis)(slot), no_unwind))]
+    fn measures_at_basis(&self, slot: Request<Self::Id>) -> bool;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(cross =>
         ensures cross == params.measure.custom.reads_other_axis(slot.axis()),
@@ -652,6 +656,14 @@ fn pixel_max<A: IntrinsicContent>(access: &A, node: A::Id, params: &LayoutParams
     }
 }
 
+/// `sizing_requests::constraint_source`.
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == sizing_requests::constraint_source(access.topology(), slot), no_unwind))]
+fn constraint_source<A: IntrinsicContent + ?Sized>(access: &A, slot: Request<A::Id>) -> Request<A::Id> {
+    target(slot.node, !slot.vertical, if access.measures_at_basis(slot) { Kind::Regular } else { Kind::Final })
+}
+
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(value =>
@@ -667,7 +679,7 @@ fn custom_content<A: IntrinsicContent>(access: &mut A, slot: Request<A::Id>) -> 
     access.track_content();
     let params = access.params(slot.node);
     let known = if access.content_needs_constraint(slot, params) {
-        let other = target(slot.node, !slot.vertical, Kind::Final);
+        let other = constraint_source(access, slot);
         #[cfg(verus_keep_ghost)]
         proof! { intrinsic_constraint_is_ready(access, slot); }
         let content = content_of::<A::Float>(access.params(slot.node), other.axis(), read(access, other));
@@ -697,7 +709,7 @@ pub(crate) fn intrinsic_content<A: IntrinsicContent>(access: &mut A, slot: Reque
         _ => {
             access.track_content();
             if access.wrapping_text(slot) {
-                let input = target(slot.node, false, Kind::Final);
+                let input = constraint_source(access, slot);
                 #[cfg(verus_keep_ghost)]
                 proof! { intrinsic_constraint_is_ready(access, slot); }
                 let width = content_of::<A::Float>(access.params(slot.node), X, read(access, input));
@@ -870,6 +882,8 @@ pub(crate) trait IntrinsicRows: IntrinsicContent + ChildCount {
         ensures layout == self.finish_layout(slot.node).layout.arrangement,
             intrinsic_uses_flow(slot, layout) == (self.topology().intrinsic_flow)(slot),
             intrinsic_tracks_need_other(slot, layout) ==> (self.topology().intrinsic_other)(slot),
+            // A node that scans its own tracks reads its Final across.
+            intrinsic_tracks_need_other(slot, layout) ==> !(self.topology().measure_basis)(slot),
         no_unwind
     ))]
     fn intrinsic_layout(&self, slot: Request<Self::Id>) -> ChildrenLayout;
@@ -1776,8 +1790,9 @@ pub(crate) proof fn own_extent_local<A: FinishModel + IntrinsicOracle<A::Id>>(a:
     requires
         super::same_fields(a.finish_layout(slot.node), b.finish_layout(slot.node)),
         forall|req: MeasureRequest| #[trigger] (a.measurement())(slot.node, req) == (b.measurement())(slot.node, req),
+        a.topology() == b.topology(),
         a.finish_layout(slot.node).intrinsic_reads_other_axis(slot.axis()) ==> {
-            let opposite = target(slot.node, !slot.vertical, Kind::Final);
+            let opposite = sizing_requests::constraint_source(a.topology(), slot);
             a.finish_values(slot.node)[key(opposite).1 as int] == b.finish_values(slot.node)[key(opposite).1 as int]
         },
     ensures own_extent(a, slot) == own_extent(b, slot),

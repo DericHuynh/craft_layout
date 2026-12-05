@@ -335,10 +335,12 @@ impl Default for SizeRule {
 pub enum SizeBase {
     /// Its Regular size.
     Regular,
-    /// Its `Fill` maximum, outside a stack's main axis: the parent's space
-    /// there, floored by its minimum. Its Regular size still counts toward
-    /// a content-sized parent (a stretched child that keeps its minimum
-    /// free, for example for `MinContent`).
+    /// Its `Fill` or `Frac` maximum, outside a stack's main axis: the
+    /// parent's space there, or that fraction of it, floored by its
+    /// minimum. Its Regular size still counts toward a content-sized parent
+    /// (a stretched child that keeps its minimum free, for example for
+    /// `MinContent`; a CSS percentage, which counts as `auto` while its
+    /// parent is sized by its content, css-sizing-3 §5.2.1c).
     Maximum,
     /// A flex item's size along its stack's main axis (css-flexbox §9.7):
     /// from its flex basis it takes its share of the line's free space,

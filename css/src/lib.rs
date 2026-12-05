@@ -106,9 +106,9 @@ impl BlockFlow {
             let adjoins = block_item && can_collapse(&params) && !starts_context(container, &params);
             let mut flow = Flow::new(
                 adjoins && params.rules.padding.y[0] == Lu::ZERO,
-                adjoins && params.rules.padding.y[1] == Lu::ZERO && params.rules.size.y == Size::FitContent && zero_minimum(&params),
+                adjoins && params.rules.padding.y[1] == Lu::ZERO && auto_height(&params) && zero_minimum(&params),
             );
-            let auto_height = matches!(params.rules.size.y, Size::FitContent);
+            let auto_height = auto_height(&params);
             let children: Vec<NodeId> = tree.children(container)?.map(|child| (*child).clone()).collect();
             let mut placed = Vec::new();
             for child in &children {
@@ -197,6 +197,14 @@ fn item_rules(params: &mut LayoutParams, [left, right]: [bool; 2], auto_height_p
             };
         }
     }
+}
+
+/// Whether a box's height is its content's: a content size it does not
+/// trade for its maximum (`SizeBase::Maximum`, a stretched box or a CSS
+/// percentage, whose height is its parent's space or a fraction of it).
+fn auto_height(params: &LayoutParams) -> bool {
+    matches!(params.rules.size.y, Size::FitContent)
+        && !(matches!(params.rules.rule.y.base, craft_layout::SizeBase::Maximum) && params.rules.max.y.is_some_and(is_flex))
 }
 
 fn is_flex(size: Size) -> bool {

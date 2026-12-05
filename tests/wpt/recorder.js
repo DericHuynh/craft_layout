@@ -132,7 +132,9 @@
     const display = getComputedStyle(e).display;
     if (display === 'contents') reasons.add('display=contents');
     if (display.startsWith('inline') && display !== 'inline-flex' && display !== 'inline-grid' && display !== 'inline-block' && depth > 1) reasons.add(`display=${display}`);
-    if (e.tagName === 'IMG' || e.tagName === 'CANVAS' || e.tagName === 'INPUT' || e.tagName === 'SVG' || e.tagName === 'IFRAME') reasons.add(`<${e.tagName.toLowerCase()}>`);
+    const tag = e.tagName.toLowerCase();
+    // Replaced elements and form controls: their own intrinsic sizes.
+    if (['img', 'canvas', 'input', 'svg', 'iframe', 'video', 'object', 'embed', 'button', 'select', 'textarea', 'math', 'progress', 'meter'].includes(tag)) reasons.add(`<${tag}>`);
     const elements = [];
     let words = '';
     for (const child of e.childNodes) {
@@ -185,6 +187,11 @@
     const contentLeft = box.left + parseFloat(pcs.borderLeftWidth) + parseFloat(pcs.paddingLeft);
     const contentTop = box.top + parseFloat(pcs.borderTopWidth) + parseFloat(pcs.paddingTop);
     const width = parent.clientWidth - parseFloat(pcs.paddingLeft) - parseFloat(pcs.paddingRight);
+    // Its height too where the page gives it one (not \`auto\`): the case's
+    // percentages of it resolve.
+    const declaredHeight = value(parent.computedStyleMap(), 'height');
+    const height = declaredHeight && declaredHeight !== 'auto' && parent !== document.body
+      ? parent.clientHeight - parseFloat(pcs.paddingTop) - parseFloat(pcs.paddingBottom) : null;
     const checks = [];
     const check = (e) => {
       const at = nodes.indexOf(e);
@@ -217,7 +224,7 @@
     for (const e of [node, ...node.querySelectorAll('*')]) check(e);
     const why = reasons.size ? ` unsupported="${xml([...reasons].join('; '))}"` : '';
     cases.push(`  <case selector="${xml(selector)}" ordinal="${ordinal}" viewport-width="${width}"${why}>\n` +
-      `    <input>\n      <div display="block" box-sizing="content-box" direction="ltr" position="absolute" width="${width}px">\n${input}      </div>\n    </input>\n${checks.join('\n')}\n  </case>\n`);
+      `    <input>\n      <div display="block" box-sizing="content-box" direction="ltr" position="absolute" width="${width}px"${height == null ? '' : ` height="${height}px"`}>\n${input}      </div>\n    </input>\n${checks.join('\n')}\n  </case>\n`);
   }
 
   window.checkLayout = function (selectorList) {
@@ -228,7 +235,10 @@
       window.__craftScrollbar = probe.offsetWidth - probe.clientWidth;
       probe.remove();
     }
-    let ordinal = 0;
+    // A test may check the same selector after each of several changes:
+    // the call's number keeps the cases apart.
+    window.__craftCalls = (window.__craftCalls || 0) + 1;
+    let ordinal = window.__craftCalls > 1 ? (window.__craftCalls - 1) * 1000 : 0;
     for (const node of document.querySelectorAll(selectorList)) {
       try { record(node, selectorList, ordinal); } catch (e) { cases.push(`  <case selector="${xml(selectorList)}" ordinal="${ordinal}" unsupported="${xml('extraction: ' + e)}"/>\n`); }
       ordinal += 1;

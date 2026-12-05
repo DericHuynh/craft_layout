@@ -370,6 +370,7 @@ pub(crate) open spec fn extend<I: Copy>(topology: Topology<I>, live: Set<I>) -> 
             && (topology.parent_other)(slot, parent),
         intrinsic_flow: |slot: Request<I>| live.contains(slot.node) && (topology.intrinsic_flow)(slot),
         intrinsic_other: |slot: Request<I>| live.contains(slot.node) && (topology.intrinsic_other)(slot),
+        measure_basis: |slot: Request<I>| live.contains(slot.node) && (topology.measure_basis)(slot),
         children: |node: I| if live.contains(node) { (topology.children)(node) } else { Seq::empty() },
         flow_mode: |node: I| if live.contains(node) { (topology.flow_mode)(node) } else { FlowMode::Other },
         content_tracks: |slot: Request<I>| live.contains(slot.node) && (topology.content_tracks)(slot),

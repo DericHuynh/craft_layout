@@ -2634,7 +2634,7 @@ pub(crate) open spec fn hides<A: CaptureSource, B: CaptureSource>(a: &A, b: &B) 
     &&& u.parent_flow == t.parent_flow && u.parent_other == t.parent_other
     &&& u.intrinsic_flow == t.intrinsic_flow && u.intrinsic_other == t.intrinsic_other
     &&& u.flow_mode == t.flow_mode && u.content_tracks == t.content_tracks && u.turned == t.turned
-    &&& u.transformed == t.transformed && u.chain == t.chain
+    &&& u.transformed == t.transformed && u.chain == t.chain && u.measure_basis == t.measure_basis
     &&& u.flex_parent == t.flex_parent && u.flexes == t.flexes
     // A static sequence has no place for a slot that follows a sibling:
     // such trees are scheduled (`batch::ordered::shape_of`).
@@ -2959,7 +2959,8 @@ pub(crate) proof fn inputs_hidden<A: CaptureSource, B: CaptureSource>(a: &A, b: 
                         let tc = sizing_requests::child_prefix(t, slot, count);
                         if (u.intrinsic_flow)(slot) {
                         } else {
-                            let other = sizing_requests::target(slot.node, !slot.vertical, Kind::Final);
+                            let other = sizing_requests::constraint_source(u, slot);
+                            assert(sizing_requests::constraint_source(t, slot) == other);
                             if (u.intrinsic_other)(slot) {
                                 assert(ins == uc.push(other));
                                 if input != other {

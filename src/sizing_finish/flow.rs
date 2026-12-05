@@ -1662,6 +1662,7 @@ pub(crate) proof fn share_reads_local<A: FlowShareModel + ?Sized>(a: &A, b: &A, 
 }
 
 /// Two share scans over agreeing reads write the same lines.
+#[verifier::spinoff_prover]
 pub(crate) proof fn share_traces_agree<A: FlowShareModel + ?Sized>(a: &A, b: &A, slot: Request<A::Id>, axis: Axis,
     own: Lu, limit: Lu, spacing: Lu, first: Option<A::Id>, wa: Seq<LineWrite<A::Id>>, wb: Seq<LineWrite<A::Id>>)
     requires

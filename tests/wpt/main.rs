@@ -12,6 +12,7 @@
 //! cargo test --test wpt -- --verbose          # print every failure
 //! cargo test --test wpt -- --unsupported      # print every unsupported case's reason
 //! cargo test --test wpt -- --update           # rewrite the ratchet
+//! cargo test --test wpt -- --dump "ID"        # print one case's nodes (an id from --verbose)
 //! ```
 //!
 //! Cases listed in `tests/wpt/passing.txt` must keep passing.
@@ -70,7 +71,10 @@ fn number(raw: Option<&str>) -> Option<f64> {
     raw.and_then(|v| v.trim().parse().ok())
 }
 
-fn run_case(case: roxmltree::Node) -> (Outcome, bool) {
+/// The case whose nodes `--dump <id>` prints.
+static DUMP: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+fn run_case(case: roxmltree::Node, id: &str) -> (Outcome, bool) {
     let checks: Vec<_> = case.children().filter(|n| n.has_tag_name("check")).collect();
     let chrome_fails = checks.iter().any(|c| match (number(c.attribute("expected")), number(c.attribute("chrome"))) {
         (Some(e), Some(g)) => (e - g).abs() >= TOLERANCE,
@@ -109,6 +113,14 @@ fn run_case(case: roxmltree::Node) -> (Outcome, bool) {
         let f = |v: Lu| v.to_px();
         Some([f(r.x[0] - origin[0]), f(r.y[0] - origin[1]), f(r.x[1] - r.x[0]), f(r.y[1] - r.y[0])])
     };
+    if DUMP.get().is_some_and(|wanted| id.contains(wanted.as_str())) {
+        println!("== {id}");
+        for (index, (built, _)) in nodes.iter().enumerate() {
+            let params = tree.params(&built.node).unwrap();
+            println!("node {index}: rect {:?}\n  rules {:?}\n  layout {:?}\n  item pos {:?} anchor {:?} weight {:?}", rect(index), params.rules, params.layout.arrangement, params.item.position, params.item.anchor, params.item.fill_weight);
+        }
+        for warning in tree.warnings() { println!("  warning: {warning}"); }
+    }
     let mut failures = Vec::new();
     let mut checked = 0;
     for check in &checks {
@@ -171,6 +183,9 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let flag = |name: &str| args.iter().any(|a| a == name);
     let filter = args.iter().position(|a| a == "--filter").and_then(|at| args.get(at + 1)).cloned().unwrap_or_default();
+    if let Some(at) = args.iter().position(|a| a == "--dump") {
+        let _ = DUMP.set(args.get(at + 1).cloned().unwrap_or_default());
+    }
     let dir = cases_dir();
     let mut paths = Vec::new();
     files(&dir, &mut paths);
@@ -190,7 +205,7 @@ fn main() {
         if !test.contains(&filter) { continue; }
         for case in document.root_element().children().filter(|n| n.has_tag_name("case")) {
             let id = format!("{test} {} {}", case.attribute("selector").unwrap_or(""), case.attribute("ordinal").unwrap_or(""));
-            let (outcome, chrome_fails) = std::panic::catch_unwind(|| run_case(case))
+            let (outcome, chrome_fails) = std::panic::catch_unwind(|| run_case(case, &id))
                 .unwrap_or_else(|_| (Outcome::Fail("panicked".into()), false));
             cases.push(Case { id, outcome, chrome_fails });
         }

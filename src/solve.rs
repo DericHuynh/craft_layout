@@ -239,6 +239,22 @@ pub(crate) trait Solve: Kernel {
 
     /// The parent of `i`, if `i` is placed in a stack on `axis`.
     #[inline(always)]
+    /// `Topology::measure_basis`: an in-flow item of a wrap whose lines run
+    /// along `axis` measures its own content there at its Regular across
+    /// (its fit-content size), not at the size its line stretches it to.
+    /// Never for a node whose arrangement scans its tracks across.
+    fn measures_at_basis(&self, i: Self::NodeId, axis: Axis, kind: Kind) -> bool {
+        if !matches!(kind, Kind::Regular | Kind::Min | Kind::Max) { return false; }
+        let params = self.node_layout_params(i);
+        if params.item.free_placement || params.node.disabled || params.node.turned || params.node.transform.is_some()
+            || arrangement::layout_reads_of(&params.layout.arrangement, Phase::Intrinsic, axis == Axis::Y).across
+        {
+            return false;
+        }
+        let Some(parent) = self.parent(i) else { return false };
+        matches!(arrangement::wrap(&self.node_layout_params(parent).layout.arrangement), Some(wrap) if wrap.axis == axis)
+    }
+
     fn stack_parent(&self, i: Self::NodeId, axis: Axis) -> Option<Self::NodeId> {
         let parent = self.parent(i)?;
         // A transformed node fills its budget, not a share.
@@ -1162,10 +1178,11 @@ impl<T: Solve + ?Sized> sizing_finish::FinishAccess for SizingFinisher<'_, T> {
         resolved_subgrid_window(&*self.tree, grid, rows, |node, vertical| find_tracks(&self.tracks, self.written.as_ref(), node, vertical))
     }
 
-    fn content_extent(&self, node: Self::Id, vertical: bool, _cell: Lu) -> Lu {
+    fn content_extent(&self, node: Self::Id, vertical: bool, _cell: Lu, min: bool) -> Lu {
         // Lanes over a template: where the chain of its items ends.
         if let Some(extent) = self.tree.chain_extent(node, if vertical { Y } else { X }) { return extent; }
-        let (sizes, gap) = sized_tracks(&*self.tree, node, if vertical { Y } else { X }, crate::grid_sizing::Space::MaxContent, None);
+        let space = if min { crate::grid_sizing::Space::MinContent } else { crate::grid_sizing::Space::MaxContent };
+        let (sizes, gap) = sized_tracks(&*self.tree, node, if vertical { Y } else { X }, space, None);
         if sizes.is_empty() { Lu::ZERO } else { crate::grid_sizing::span_extent(&sizes, gap, 0, sizes.len()) }
     }
 
@@ -1201,6 +1218,11 @@ impl<T: Solve + ?Sized> sizing_finish::IntrinsicContent for SizingFinisher<'_, T
     #[inline(always)]
     fn wrapping_text(&self, slot: sizing_requests::Request<Self::Id>) -> bool {
         self.tree.text_wraps(slot.node, slot.axis())
+    }
+
+    #[inline(always)]
+    fn measures_at_basis(&self, slot: sizing_requests::Request<Self::Id>) -> bool {
+        self.tree.measures_at_basis(slot.node, slot.axis(), slot.kind)
     }
 
     #[inline(always)]
@@ -1447,6 +1469,11 @@ impl<T: Solve + ?Sized> sizing_requests::RequestSource for T {
     fn content_tracks(&self, slot: sizing_requests::Request<Self::Id>) -> bool {
         matches!(slot.kind, Kind::Final)
             && arrangement::reads_of::<RustFloat>(self.node_layout_params(slot.node), Phase::Finish, slot.vertical).items
+    }
+
+    #[inline(always)]
+    fn measures_at_basis(&self, slot: sizing_requests::Request<Self::Id>) -> bool {
+        Solve::measures_at_basis(self, slot.node, slot.axis(), slot.kind)
     }
 
     #[inline(always)]

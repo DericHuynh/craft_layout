@@ -1000,6 +1000,11 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
             for (axis, how) in [(Axis::X, justify), (Axis::Y, alignment)] {
                 // Normal alignment stretches an item without a size, else starts it.
                 let stretch = how == Align::Stretch && declared[axis].is_none() && aspect.is_none();
+                // A percentage depends on the grid area: the automatic
+                // minimum applies to it as to an `auto` size (css-grid §6.6).
+                if matches!(declared[axis], Some(Size::Frac(_))) && content[axis] && params.rules.min[axis].is_none() {
+                    params.rules.min[axis] = Some(Size::Automatic);
+                }
                 if declared[axis].is_none() {
                     // The item counts its content toward its tracks (and,
                     // where they read it, with CSS's automatic minimum, at
@@ -1080,6 +1085,23 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                     keep => keep,
                 };
             }
+        }
+    }
+    // A percentage width is cyclic while its parent is sized by its content,
+    // and a grid item's percentages while the tracks are: it counts as
+    // `auto` (its content) toward that size, then resolves against the
+    // space it gives (css-sizing-3 §5.2.1c): a `Frac` maximum the node
+    // takes as its size (`SizeBase::Maximum`). Where the parent is definite
+    // nothing reads its content, and the Final is the same.
+    for axis in [Axis::X, Axis::Y] {
+        if (axis == Axis::X || grid_item) && !positioned
+            && let Some(Size::Frac(fraction)) = declared[axis]
+            && params.rules.max[axis].is_none()
+            && matches!(params.rules.rule[axis].base, SizeBase::Regular)
+        {
+            declared[axis] = Some(Size::FitContent);
+            params.rules.max[axis] = Some(Size::Frac(fraction));
+            params.rules.rule[axis].base = SizeBase::Maximum;
         }
     }
     params.rules.size = Xy::new(declared.x.unwrap_or(Size::FitContent), declared.y.unwrap_or(Size::FitContent));

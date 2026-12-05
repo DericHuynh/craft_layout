@@ -192,6 +192,12 @@ pub(crate) struct Topology<I> {
     pub parent_other: spec_fn(Request<I>, I) -> bool,
     pub intrinsic_flow: spec_fn(Request<I>) -> bool,
     pub intrinsic_other: spec_fn(Request<I>) -> bool,
+    /// An intrinsic slot whose own content (text, a custom measure) is
+    /// measured at the node's Regular on the other axis, not its Final
+    /// (`constraint_source`): an item of a wrap whose lines run along the
+    /// slot's axis, whose size across is its line's, which its size here
+    /// decides (css-flexbox §9.2: measured at its fit-content size).
+    pub measure_basis: spec_fn(Request<I>) -> bool,
     pub children: spec_fn(I) -> Seq<Child<I>>,
     pub flow_mode: spec_fn(I) -> FlowMode,
     /// A grid's Final along an axis whose tracks read their items
@@ -350,8 +356,15 @@ pub(crate) open spec fn intrinsic_inputs<I: Copy>(topology: Topology<I>, slot: R
         child_prefix(topology, slot, (topology.children)(slot.node).len())
     });
     if (topology.intrinsic_other)(slot) {
-        inputs.push(target(slot.node, !slot.vertical, Kind::Final))
+        inputs.push(constraint_source(topology, slot))
     } else { inputs }
+}
+
+/// What an intrinsic slot's constraint across reads: the node's other
+/// Final, or its other Regular where it is measured before its line is
+/// known (`Topology::measure_basis`).
+pub(crate) open spec fn constraint_source<I: Copy>(topology: Topology<I>, slot: Request<I>) -> Request<I> {
+    target(slot.node, !slot.vertical, if (topology.measure_basis)(slot) { Kind::Regular } else { Kind::Final })
 }
 
 /// `base`, then the slot's chain input when it has one.
@@ -537,6 +550,8 @@ pub(crate) trait RequestSource: RequestView {
     fn content_tracks(&self, slot: Request<Self::Id>) -> bool;
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == (self.topology().intrinsic_other)(slot), no_unwind))]
     fn intrinsic_uses_other_axis(&self, slot: Request<Self::Id>) -> bool;
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == (self.topology().measure_basis)(slot), no_unwind))]
+    fn measures_at_basis(&self, slot: Request<Self::Id>) -> bool;
     #[cfg_attr(verus_keep_ghost, verus_spec(first =>
         ensures first == child_at((self.topology().children)(parent), 0),
         no_unwind
@@ -837,7 +852,8 @@ fn intrinsic<A: RequestAccess>(access: &mut A, slot: Request<A::Id>) {
         access.emit(input);
     }
     if access.source().intrinsic_uses_other_axis(slot) {
-        access.emit(target(slot.node, !slot.vertical, Kind::Final));
+        let kind = if access.source().measures_at_basis(slot) { Kind::Regular } else { Kind::Final };
+        access.emit(target(slot.node, !slot.vertical, kind));
     }
     #[cfg(verus_keep_ghost)]
     proof! {

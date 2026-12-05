@@ -289,10 +289,10 @@ impl<'a> SizingModel for Grid<'a> {
             // Lanes over a template: where the chain of its items ends,
             // its tallest lane once each is placed at its final size.
             _ if crate::arrangement::template_lanes(self.columns, self.lanes) && !along =>
-                access.finish_content_extent(slot.node, slot.vertical, cell),
+                access.finish_content_extent(slot.node, slot.vertical, cell, intrinsic::min_content_slot(access, slot)),
             // Tracks sized by their items: as their own sizing gives them.
             _ if crate::grid_content::sized_axis::<A::Float>(params, slot.vertical) =>
-                access.finish_content_extent(slot.node, slot.vertical, cell),
+                access.finish_content_extent(slot.node, slot.vertical, cell, intrinsic::min_content_slot(access, slot)),
             // A template's flexible tracks each take the widest item per `fr` unit.
             MainAxisCellSize::Tracks(template) if along =>
                 crate::grid_template::content_extent::<A::Float>(template, cell, (spacing)),
@@ -314,7 +314,7 @@ impl<'a> SizingModel for Grid<'a> {
         // The track counts its Finals wrote, and its item-sized tracks.
         &&& grid_track_word(a, slot) == grid_track_word(b, slot)
         &&& grid_track_word(a, across) == grid_track_word(b, across)
-        &&& forall|cell: Lu| #[trigger] a.finish_content_extent(slot.node, slot.vertical, cell) == b.finish_content_extent(slot.node, slot.vertical, cell)
+        &&& forall|cell: Lu, min: bool| #[trigger] a.finish_content_extent(slot.node, slot.vertical, cell, min) == b.finish_content_extent(slot.node, slot.vertical, cell, min)
     }
 
     proof fn content_local<A: FinishModel>(&self, a: &A, b: &A, slot: Request<A::Id>) {
@@ -628,13 +628,15 @@ impl<'a> Sizing for Grid<'a> {
         let equal_lanes = self.lanes && !along
             && match self.columns { MainAxisCellSize::Tracks(_) | MainAxisCellSize::Subgrid => false, _ => true };
         let rows = access.params(slot.node).layout.grid_rows;
+        // Its min-content size, or its max-content one (`intrinsic::min_content_slot`).
+        let min_content = matches!(access.declaration(slot), Some(Size::MinContent | Size::Automatic));
         let children = match self.columns {
             // Lanes over a template: where the chain of its items ends.
             _ if crate::arrangement::template_lanes(self.columns, self.lanes) && !along =>
-                access.content_extent(slot.node, slot.vertical, cell),
+                access.content_extent(slot.node, slot.vertical, cell, min_content),
             // Tracks sized by their items: as their own sizing gives them.
             _ if crate::grid_content::sized_axis_of::<A::Float>(access.params(slot.node), slot.vertical) =>
-                access.content_extent(slot.node, slot.vertical, cell),
+                access.content_extent(slot.node, slot.vertical, cell, min_content),
             MainAxisCellSize::Tracks(template) if along =>
                 crate::grid_template::content_size::<A::Float>(template, cell, spacing),
             // A row template across the main axis: as its columns' template is.

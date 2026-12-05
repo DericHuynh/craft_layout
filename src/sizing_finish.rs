@@ -106,8 +106,9 @@ pub(crate) trait FinishModel: IntrinsicOracle<Self::Id> {
     /// (`grid_content::sized_axis`), as its Final sized them.
     spec fn finish_track_span(&self, node: Self::Id, vertical: bool, start: u32, span: u16) -> Lu;
     /// A content grid's extent across `vertical` sized by its items, each
-    /// flexible track `cell` per `fr` unit.
-    spec fn finish_content_extent(&self, node: Self::Id, vertical: bool, cell: Lu) -> Lu;
+    /// flexible track `cell` per `fr` unit; under a min-content constraint
+    /// when `min` (its min-content size), else a max-content one.
+    spec fn finish_content_extent(&self, node: Self::Id, vertical: bool, cell: Lu, min: bool) -> Lu;
     /// A subgrid's window of its parent's tracks as the parent's Final
     /// sized them, as fixed tracks with the parent's gap: its columns, or
     /// (`rows`) its rows across its main axis. `None` unless the parent's
@@ -582,9 +583,9 @@ pub(crate) open spec fn is_intrinsic<A: FinishModel + ?Sized>(access: &A, slot: 
 
 proof fn intrinsic_constraint_is_ready<A: FinishModel>(access: &A, slot: Request<A::Id>)
     requires is_intrinsic(access, slot), ready_inputs(access, slot), (access.topology().intrinsic_other)(slot),
-    ensures is_ready(access, target(slot.node, !slot.vertical, Kind::Final)),
+    ensures is_ready(access, sizing_requests::constraint_source(access.topology(), slot)),
 {
-    let other = target(slot.node, !slot.vertical, Kind::Final);
+    let other = sizing_requests::constraint_source(access.topology(), slot);
     let inputs = sizing_requests::inputs(access.topology(), slot);
     assert(inputs.len() > 0 && inputs[inputs.len() - 1] == other);
     read_dependency(access, slot, other);
@@ -772,8 +773,8 @@ pub(crate) trait FinishAccess: FinishModel {
     fn track_span(&self, node: Self::Id, vertical: bool, start: u32, span: u16) -> Lu;
 
     /// Grid `node`'s extent across `vertical` from what its items contribute.
-    #[cfg_attr(verus_keep_ghost, verus_spec(extent => ensures extent == self.finish_content_extent(node, vertical, cell), no_unwind))]
-    fn content_extent(&self, node: Self::Id, vertical: bool, cell: Lu) -> Lu;
+    #[cfg_attr(verus_keep_ghost, verus_spec(extent => ensures extent == self.finish_content_extent(node, vertical, cell, min), no_unwind))]
+    fn content_extent(&self, node: Self::Id, vertical: bool, cell: Lu, min: bool) -> Lu;
 
     /// Subgrid `grid`'s window of its parent's item-sized tracks, as sized
     /// (`finish_subgrid_window`).
@@ -1352,7 +1353,7 @@ pub(crate) open spec fn final_bound<A: FinishModel + ?Sized>(access: &A, slot: R
 pub(crate) open spec fn stretches<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>) -> bool {
     let max = target(slot.node, slot.vertical, Kind::Max);
     &&& (if slot.vertical { access.finish_layout(slot.node).rules.rule.y } else { access.finish_layout(slot.node).rules.rule.x }).base is Maximum
-    &&& scalar_declaration(access, max) == Some(Size::Fill)
+    &&& (scalar_declaration(access, max) == Some(Size::Fill) || scalar_declaration(access, max) matches Some(Size::Frac(_)))
     &&& (access.topology().stack_parent)(max).is_none()
 }
 
@@ -1624,7 +1625,7 @@ fn final_size<A: FinishAccess>(access: &mut A, slot: Request<A::Id>) -> Lu {
     }
     let base = final_base_of(access, slot, initial);
     let stretched = matches!(access.params(slot.node).rules.rule.component(axis).base, SizeBase::Maximum)
-        && matches!(access.declaration(max_slot), Some(Size::Fill)) && access.stack_parent(max_slot).is_none();
+        && matches!(access.declaration(max_slot), Some(Size::Fill | Size::Frac(_))) && access.stack_parent(max_slot).is_none();
     let size = if stretched {
         // The parent's space is the size; the minimum still floors it.
         let space = match max { Some(space) => space, None => base };
@@ -2155,9 +2156,10 @@ pub(crate) open spec fn same_intrinsic_leaf_inputs<A: FinishModel + IntrinsicOra
     numeric: &A, full: &A, slot: Request<A::Id>,
 ) -> bool {
     let params = numeric.finish_layout(slot.node);
-    let opposite = target(slot.node, !slot.vertical, Kind::Final);
+    let opposite = sizing_requests::constraint_source(numeric.topology(), slot);
     let requests = measurement_requests_for(numeric, slot);
     &&& params == full.finish_layout(slot.node)
+    &&& (numeric.topology().measure_basis)(slot) == (full.topology().measure_basis)(slot)
     &&& (params.text_wraps_on(slot.axis()) || params.measure.custom.reads_other_axis(slot.axis()))
         ==> numeric.finish_values(slot.node)[key(opposite).1 as int] == full.finish_values(slot.node)[key(opposite).1 as int]
     &&& forall |i: int| 0 <= i < requests.len() ==> {
@@ -2233,8 +2235,8 @@ pub(crate) open spec fn same_intrinsic_inputs<A: FinishModel + IntrinsicOracle<A
     &&& reads_intrinsic_grid_scan(numeric, slot) ==> grid_track_word(numeric, target(slot.node, !slot.vertical, Kind::Final))
         == grid_track_word(full, target(slot.node, !slot.vertical, Kind::Final))
     &&& flow_intrinsic(numeric, slot) ==> intrinsic_flow_word(numeric, slot) == intrinsic_flow_word(full, slot)
-    &&& forall|cell: Lu| #[trigger] numeric.finish_content_extent(slot.node, slot.vertical, cell)
-        == full.finish_content_extent(slot.node, slot.vertical, cell)
+    &&& forall|cell: Lu, min: bool| #[trigger] numeric.finish_content_extent(slot.node, slot.vertical, cell, min)
+        == full.finish_content_extent(slot.node, slot.vertical, cell, min)
 }
 
 pub(crate) open spec fn intrinsic_warnings<A: FinishModel>(access: &A, slot: Request<A::Id>) -> Seq<FinishEffect<A::Id>> {
@@ -2723,7 +2725,7 @@ pub(crate) open spec fn same_state<A: FinishModel>(a: &A, b: &A, slot: Request<A
     &&& a.finish_grid_row(slot.node) == b.finish_grid_row(slot.node)
     &&& grid_track_word(a, target(slot.node, slot.vertical, Kind::Final)) == grid_track_word(b, target(slot.node, slot.vertical, Kind::Final))
     &&& grid_track_word(a, target(slot.node, !slot.vertical, Kind::Final)) == grid_track_word(b, target(slot.node, !slot.vertical, Kind::Final))
-    &&& forall|cell: Lu| #[trigger] a.finish_content_extent(slot.node, slot.vertical, cell) == b.finish_content_extent(slot.node, slot.vertical, cell)
+    &&& forall|cell: Lu, min: bool| #[trigger] a.finish_content_extent(slot.node, slot.vertical, cell, min) == b.finish_content_extent(slot.node, slot.vertical, cell, min)
     &&& forall|p: A::Id| (a.topology().parent)(slot.node) == Some(p) ==> {
         &&& #[trigger] grid_track_word(a, target(p, parent_vertical(a, slot), Kind::Final)) == grid_track_word(b, target(p, parent_vertical(a, slot), Kind::Final))
         &&& subgrid_tracks(a, p) == subgrid_tracks(b, p)
@@ -3247,9 +3249,9 @@ pub(crate) proof fn intrinsic_locality<A: FinishModel + IntrinsicOracle<A::Id>>(
     let base = sizing_requests::chained(t, slot, if flowing { seq![target(slot.node, v, Kind::Flow)] } else { prefix });
     assert(target(slot.node, slot.vertical, slot.kind) == slot);
     assert(inputs == sizing_requests::intrinsic_inputs(t, slot));
-    assert(inputs == if (t.intrinsic_other)(slot) { base.push(target(slot.node, !v, Kind::Final)) } else { base });
+    assert(inputs == if (t.intrinsic_other)(slot) { base.push(sizing_requests::constraint_source(t, slot)) } else { base });
     if a.finish_layout(slot.node).intrinsic_reads_other_axis(slot.axis()) {
-        let opposite = target(slot.node, !v, Kind::Final);
+        let opposite = sizing_requests::constraint_source(t, slot);
         assert(inputs[inputs.len() - 1] == opposite);
         assert(inputs.contains(opposite));
     }
