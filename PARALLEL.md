@@ -1,0 +1,114 @@
+# Parallel layout and styling
+
+Layout in craft is already a dependency graph: the batch scheduler captures one vertex per sizing slot and one edge per input the verified request dispatcher lists (`sizing_requests::request_inputs`), orders the vertices topologically (Pearce–Kelly, `robust_order`), and evaluates them in that order. Styling in craft_ui is per element. Both are graphs whose independent parts can run at the same time. This document is the plan for doing so, and its running record.
+
+## 1. What there is to run in parallel
+
+`cargo bench --bench real_workloads -- --graph` prints each workload's first scheduled solve as a graph (`LayoutTree::dependency_profile`):
+
+| Workload | Nodes | Slots | Edges | Critical path | Slots / path |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| browser/article_reflow | 97 | 507 | 669 | 12 | 42 |
+| browser/product_catalog | 521 | 1,942 | 1,652 | 12 | 162 |
+| compositor/tiled_split_resize | 218 | 741 | 618 | 14 | 53 |
+| compositor/floating_drag_and_raise | 162 | 520 | 392 | 9 | 58 |
+| cad/docked_viewport | 132 | 532 | 520 | 16 | 33 |
+| cad/assembly_inspector | 266 | 1,064 | 884 | 9 | 118 |
+
+The graphs are shallow and wide: the critical path grows with tree depth (9 to 16 slots), the slot count with the node count. A wavefront schedule (each level the slots whose inputs the levels before computed) has 33 to 160 slots per level on these trees, and far more on large ones.
+
+The work is fine-grained. On the same workloads (`--frames 30`, `--cold`):
+
+| | Time |
+| --- | --- |
+| A warm incremental frame | 4–30 µs |
+| A full solve | 30–90 µs |
+| A cold first solve | 80–300 µs |
+
+Waking a sleeping thread costs about 5–20 µs, and each level of a wavefront costs a synchronization. So:
+
+- **Incremental frames stay sequential.** They touch tens of slots; there is nothing to gain.
+- **Parallelism is for large work:** a cold solve or a large invalidation of a tree in the thousands of nodes, where a level holds hundreds of slots and the solve takes milliseconds. A cost estimate (slots, measured text) picks the schedule per solve.
+- **Grain is a chunk, never a slot.** Each task takes a contiguous run of a level, of at least a few hundred slots.
+
+## 2. Why it is correct
+
+The scheduler's soundness already rests on locality, proved for every slot of every layout (`sizing_finish::finish_locality`): a slot's value depends only on its data, on the state its parent's producers wrote for it, and on the values of the inputs the dispatcher lists. Two consequences carry over to parallel evaluation unchanged:
+
+1. **Any topological order gives the same values.** A slot reads only inputs that precede it; their values do not depend on the order either (induction over the order). Evaluating a level in any order, or at once, is one more topological order.
+2. **Determinism.** The values are a function of the inputs, so a parallel solve is bit-identical to a sequential one, on every run and every thread count. The golden suites compare exact bits and keep doing so.
+
+What a proof must add is the absence of interference: concurrent slots write disjoint state and read nothing a concurrent slot writes. Section 3 is the discipline that makes that true; section 5 is how it is checked.
+
+## 3. Architecture
+
+### 3.1 Levels
+
+The depth of a vertex is one more than the deepest vertex it reads (`dependency_profile` computes it in one pass over the execution order). Sorting the execution order by depth is still a topological order, and it groups each level contiguously. The captured graph is static across warm frames, so levels are computed at capture and kept with the execution order.
+
+### 3.2 Evaluation without shared mutable state
+
+Today a slot evaluates through one `Host` holding `&mut` to the records, the frame data and the measurement source. Evaluation splits into:
+
+- **A read view** (`&`): parameters, links, and the published words of earlier levels.
+- **Each slot's own output:** its value, and the side effects it has today, returned instead of written:
+  - the line words a wrap's Flow stamps on its children (`wrap_effects`);
+  - warnings;
+  - memo entries (lane memos, grid track divisions, text width cache).
+- **A commit after each chunk** writes the values and merges the effects. A node's slots write distinct words of its record; a wrap's line words belong to its children, which no other producer writes.
+
+The verified finishers already read through an access trait (`FinishAccess`) and return the value, so most of the split is in the host glue, not in verified code.
+
+### 3.3 Measurement
+
+The host's measurement callback is `FnMut` today. A parallel solve needs `Fn + Sync` (text shaping is the costliest work in a solve and the most worth spreading), with per-worker caches merged after the solve. The API keeps `FnMut` for the sequential path; the parallel path asks for the stronger bound.
+
+### 3.4 Executor
+
+craft_layout stays `no_std`. It defines the one operation it needs:
+
+```rust
+pub trait Workers {
+    /// Run `task(i)` for each `i` in `0..count`, in any order, returning when all are done.
+    fn for_each(&self, count: usize, task: &(dyn Fn(usize) + Sync));
+}
+```
+
+`Sequential` is the default and the only implementation in `no_std`. A `parallel` feature adds one over `std::thread::scope` (a persistent pool to keep wakeups off the critical path). On wasm, threads need shared memory (`SharedArrayBuffer`, cross-origin isolation): a later target, with the same trait.
+
+### 3.5 Placement
+
+Placement is a top-down walk: a node's rectangle needs only its parent's frame. Sibling subtrees are independent, so large subtrees go to tasks (work stealing over subtree roots above a size threshold); rectangles are per node and disjoint. The incremental marks (`PlacementWork`) partition the same way.
+
+### 3.6 Styling and the UI pipeline
+
+craft_ui resolves an element's style from its own refinements, plus a small inherited set from its parent (`ui/STYLING.md` §2): independent per element once its parent is resolved, so the same wavefront applies by tree depth. Two things stand in the way:
+
+- **Shared ownership is `Rc`.** Interned styles are `Rc<Style>`; a parallel resolve needs `Arc` or an arena of styles indexed by id. The arena is better for memory too.
+- **The reactive graph (`craft_reactive`) is single-threaded.** Rules run on the UI thread. Parallel styling applies to the resolution of already-computed refinements, not to running rules.
+
+Text shaping and paint tiling are the other candidates, and likely the larger ones: shaping is independent per text run, and the tiler's passes per tile.
+
+## 4. Phases
+
+| # | Phase | Outcome |
+| --- | --- | --- |
+| P0 | Measure the graphs | `dependency_profile`, `--graph` (done) |
+| P1 | Levels | execution order sorted by depth at capture; proof that depth order is topological; level ranges kept; no behavior change |
+| P2 | Read view and slot outputs | host split into a read view and per-slot outputs (§3.2); a commit step; still sequential, bit-identical |
+| P3 | `Workers` and a threaded solve | the trait, a `parallel` feature, a cost threshold; parallel cold and large solves; a benchmark of large trees (10k–100k nodes) to set the threshold |
+| P4 | Parallel measurement | `Fn + Sync` measurement, per-worker caches, text measured in parallel |
+| P5 | Parallel placement | subtree tasks |
+| P6 | Styling | interned styles in an arena; resolution by depth level; then shaping and tiling |
+| P7 | wasm threads | the `Workers` implementation on shared memory |
+
+## 5. Verification
+
+- **P1:** depth strictly increases along every edge, so the sorted order is topological; the existing sweep theorem then holds for it.
+- **P2:** the read view and commit are verified glue: a slot's evaluation reads only the view, and the commit writes its outputs to the words the sequential path wrote.
+- **P3:** interference freedom. A chunk's writes are disjoint from every other chunk's in the level, and from every read in the level, which holds because each slot writes only its own words and its children's line words, and every reader of those words is in a later level. This is a statement about the level partition and the write sets, provable on the model without modeling threads.
+- **Always:** golden suites run both schedules and compare bits; a test runs every workload with 1, 2 and 8 workers.
+
+## 6. Record
+
+- 2026-12-04: P0. `LayoutTree::dependency_profile` and `real_workloads --graph`; the measurements in §1.

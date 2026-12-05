@@ -14,7 +14,7 @@ use craft_layout::Lu;
 
 const DEFAULT_FRAMES: usize = 120;
 const WARMUP_FRAMES: usize = 24;
-const USAGE: &str = "Usage: cargo bench --bench real_workloads -- [--frames N] [--filter NAME] [--verify-only] [--phase-timings [--runs N]] [--cold [--runs N]] [--golden | --record-golden] [--scheduled]";
+const USAGE: &str = "Usage: cargo bench --bench real_workloads -- [--frames N] [--filter NAME] [--verify-only] [--phase-timings [--runs N]] [--cold [--runs N]] [--golden | --record-golden] [--scheduled] [--graph]";
 
 /// `--scheduled`: run every frame on the batch scheduler, even those whose
 /// sizing follows the tree (ordered frames), to compare the two evaluators.
@@ -287,6 +287,22 @@ fn cases() -> impl Iterator<Item = Case> {
         })
 }
 
+/// `--graph`: each workload's first scheduled solve, as a dependency graph:
+/// slots, edges, critical path, and their ratio, the parallelism a
+/// dependency-ordered schedule has.
+fn graph_profiles(filter: &str) -> Result<(), String> {
+    SCHEDULED.store(true, std::sync::atomic::Ordering::Relaxed);
+    println!("workload\tnodes\tslots\tedges\tcritical_path\tparallelism");
+    for mut case in cases().filter(|case| case.name.contains(filter)) {
+        case.layout_batch();
+        let nodes = snapshot(&case.tree).len();
+        let profile = case.tree.dependency_profile().ok_or_else(|| format!("{} ran no scheduled frame", case.name))?;
+        println!("{}\t{nodes}\t{}\t{}\t{}\t{:.1}", case.name, profile.slots, profile.edges, profile.critical_path,
+            profile.slots as f64 / profile.critical_path.max(1) as f64);
+    }
+    Ok(())
+}
+
 fn execute() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let mut frames = NonZeroUsize::new(DEFAULT_FRAMES).unwrap();
@@ -296,6 +312,7 @@ fn execute() -> Result<(), String> {
     let mut runs: Option<NonZeroUsize> = None;
     let mut golden_mode: Option<bool> = None;
     let mut cold_mode = false;
+    let mut graph = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             // Cargo appends this argument to custom benchmark executables.
@@ -311,6 +328,7 @@ fn execute() -> Result<(), String> {
             "--phase-timings" => telemetry = true,
             "--cold" => cold_mode = true,
             "--scheduled" => SCHEDULED.store(true, std::sync::atomic::Ordering::Relaxed),
+            "--graph" => graph = true,
             "--golden" => golden_mode = Some(false),
             "--record-golden" => golden_mode = Some(true),
             "--runs" => {
@@ -333,6 +351,9 @@ fn execute() -> Result<(), String> {
     }
     if cold_mode {
         return cold(&filter, runs.map_or(41, NonZeroUsize::get));
+    }
+    if graph {
+        return graph_profiles(&filter);
     }
     if telemetry {
         if verify_only {

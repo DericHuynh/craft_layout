@@ -387,6 +387,29 @@ impl State {
         frame.nodes.get(child).copied().flatten().map(|node| node.key)
     }
 
+    /// The shape of the last scheduled frame's dependency graph: its slots,
+    /// its edges, and its critical path (the longest chain of slots, each
+    /// reading the one before). Slots over critical path is the parallelism
+    /// a dependency-ordered schedule has. `None` without a scheduled frame.
+    pub(super) fn dependency_profile(&self) -> Option<DependencyProfile> {
+        let frame = self.frame.as_ref()?;
+        let vertices = frame.graph.vertex_count();
+        let mut depth = alloc::vec![0u32; vertices];
+        let (mut edges, mut critical_path) = (0usize, 0u32);
+        // The execution order is topological: a slot's depth is final when
+        // its turn comes.
+        for slot in &frame.execution {
+            let Some(&own) = depth.get(slot.vertex) else { continue };
+            let reached = own + 1;
+            critical_path = critical_path.max(reached);
+            for &reader in frame.graph.successors(slot.vertex) {
+                edges += 1;
+                if let Some(next) = depth.get_mut(reader) { *next = (*next).max(reached); }
+            }
+        }
+        Some(DependencyProfile { slots: frame.execution.len(), edges, critical_path: critical_path as usize })
+    }
+
     /// Whether the node is a relayout boundary (`boundary`), as of the last
     /// solve: `None` when it has not been laid out.
     pub(super) fn relayout_boundary<A: MemoSource>(&mut self, source: &mut A, key: NodeKey) -> Option<Result<bool, BatchLayoutError>> {
@@ -733,6 +756,18 @@ struct WalkNode {
     first: usize,
     next: usize,
     dense: usize,
+}
+
+/// The shape of a scheduled frame's dependency graph
+/// (`LayoutTree::dependency_profile`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DependencyProfile {
+    /// The scheduled sizing slots.
+    pub slots: usize,
+    /// The dependency edges among them.
+    pub edges: usize,
+    /// The longest chain of slots, each reading the one before.
+    pub critical_path: usize,
 }
 
 #[derive(Debug, Default)]

@@ -609,6 +609,14 @@ impl<T> LayoutTree<T> {
         Ok(self.batch.first().and_then(|state| state.stack_child_at(key, offset)).map(|child| self.node_id(child)))
     }
 
+    /// The shape of the last solve's dependency graph, where the scheduler
+    /// ran it: its sizing slots, edges and critical path. A diagnostic for
+    /// how much a dependency-ordered schedule could run in parallel.
+    #[doc(hidden)]
+    pub fn dependency_profile(&self) -> Option<batch::DependencyProfile> {
+        self.batch.first().and_then(|state| state.dependency_profile())
+    }
+
     /// Whether `node` is a relayout boundary (`FRAMEWORK.md` §12.2): neither
     /// its parent nor its siblings read its layout, so an edit inside its
     /// subtree that leaves it a boundary (it may change what the node
