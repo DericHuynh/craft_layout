@@ -362,7 +362,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
         let params = self.tree.node_layout_params(grid);
         if !params.subgrid_rows { return None; }
         // The parent's rows as it sized them from its items, where it does.
-        if let Some(window) = crate::solve::resolved_subgrid_window(self.tree, grid, true, &self.tracks) { return Some(window); }
+        if let Some(window) = crate::solve::resolved_subgrid_window(self.tree, grid, true, |node, vertical| self.tracks.iter().find(|(g, v, _)| *g == node && *v == vertical).map(|entry| &entry.2)) { return Some(window); }
         let parent = self.tree.parent(grid).map(|parent| *self.tree.node_layout_params(parent));
         let cell = crate::placement_adapter::grid_cell(self.tree, grid);
         // The assigned row across the parent's main axis.
@@ -376,7 +376,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     }
 
     fn subgrid_template(&self, grid: T::NodeId) -> (crate::declarations::GridTracks, Lu) {
-        if let Some(window) = crate::solve::resolved_subgrid_window(self.tree, grid, false, &self.tracks) { return window; }
+        if let Some(window) = crate::solve::resolved_subgrid_window(self.tree, grid, false, |node, vertical| self.tracks.iter().find(|(g, v, _)| *g == node && *v == vertical).map(|entry| &entry.2)) { return window; }
         let parent = self.tree.parent(grid).map(|parent| *self.tree.node_layout_params(parent));
         let params = self.tree.node_layout_params(grid);
         // Its column along the parent's main axis: its lane in a parent

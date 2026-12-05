@@ -618,9 +618,10 @@ pub(crate) trait Solve: Kernel {
         self.note_chained_final(sizing_request(slot));
         let lane = self.chained_lane_along(sizing_request(slot));
         let tracks = core::mem::take(&mut self.layout_data().content_tracks);
-        let mut finisher = SizingFinisher { tree: self, retain_grid_cells: false, tracks, lane };
+        let mut finisher = SizingFinisher { tree: self, retain_grid_cells: false, tracks, written: None, lane };
         let stored = sizing_finish::finish_size(&mut finisher, sizing_request(slot));
-        let tracks = finisher.tracks;
+        let (mut tracks, written) = (finisher.tracks, finisher.written);
+        commit_tracks(&mut tracks, written);
         self.layout_data().content_tracks = tracks;
         stored
     }
@@ -631,9 +632,10 @@ pub(crate) trait Solve: Kernel {
         self.note_chained_final(slot);
         let lane = self.chained_lane_along(slot);
         let tracks = core::mem::take(&mut self.layout_data().content_tracks);
-        let mut finisher = SizingFinisher { tree: self, retain_grid_cells: true, tracks, lane };
+        let mut finisher = SizingFinisher { tree: self, retain_grid_cells: true, tracks, written: None, lane };
         let stored = sizing_finish::finish_size(&mut finisher, slot);
-        let tracks = finisher.tracks;
+        let (mut tracks, written) = (finisher.tracks, finisher.written);
+        commit_tracks(&mut tracks, written);
         self.layout_data().content_tracks = tracks;
         stored
     }
@@ -852,8 +854,11 @@ impl<T: Solve + ?Sized> sizing_child::Values for T {
 struct SizingFinisher<'a, T: Solve + ?Sized> {
     tree: &'a mut T,
     retain_grid_cells: bool,
-    /// `LayoutData::content_tracks`, held for the slot.
+    /// `LayoutData::content_tracks`, as the slot reads them.
     tracks: Vec<(T::NodeId, bool, crate::grid_sizing::SizedTracks)>,
+    /// The tracks this slot resolved (a grid's Final): its output, read
+    /// before `tracks` and applied when the slot finishes (`commit_tracks`).
+    written: Option<(T::NodeId, bool, crate::grid_sizing::SizedTracks)>,
     /// The slot's node's lane when it is a chained item's slot that reads
     /// it (`Solve::chained_lane_along`).
     lane: Option<(T::NodeId, u32)>,
@@ -957,8 +962,8 @@ fn axis_sizing<T: Solve + ?Sized>(tree: &T, grid: T::NodeId, axis: Axis) -> (Vec
 /// along its main axis, or (`rows`) its rows across it, as fixed tracks
 /// with the parent's gap. `tracks` are the frame's resolved content tracks.
 /// For sizing, placement and the inspection view alike.
-pub(crate) fn resolved_subgrid_window<T: Solve + ?Sized>(
-    tree: &T, grid: T::NodeId, rows: bool, tracks: &[(T::NodeId, bool, crate::grid_sizing::SizedTracks)],
+pub(crate) fn resolved_subgrid_window<'t, T: Solve + ?Sized>(
+    tree: &T, grid: T::NodeId, rows: bool, tracks: impl Fn(T::NodeId, bool) -> Option<&'t crate::grid_sizing::SizedTracks>,
 ) -> Option<(crate::declarations::GridTracks, Lu)> {
     let params = tree.node_layout_params(grid);
     let ChildrenLayout::Grid { columns, main_axis, .. } = &params.children_layout else { return None; };
@@ -971,7 +976,7 @@ pub(crate) fn resolved_subgrid_window<T: Solve + ?Sized>(
     if !matches!(outer.children_layout, ChildrenLayout::Grid { main_axis: axis, .. } if axis == *main_axis) { return None; }
     let axis = if rows { main_axis.other() } else { *main_axis };
     if !crate::grid_content::sized_axis_of::<RustFloat>(outer, axis == Y) { return None; }
-    let (_, _, sized) = tracks.iter().find(|(node, vertical, _)| *node == parent && *vertical == (axis == Y))?;
+    let sized = tracks(parent, axis == Y)?;
     let start = if rows {
         let row = tree.node_layout_data(grid).grid_cell::<RustFloat>()[axis];
         if row.is_finite() && row >= Lu::ZERO { row.whole() as usize } else { 0 }
@@ -982,6 +987,29 @@ pub(crate) fn resolved_subgrid_window<T: Solve + ?Sized>(
     let window = sized.sizes.get(start..(start + span).min(sized.sizes.len()))?;
     let fixed: Vec<Track> = window.iter().map(|&size| Track::px(size)).collect();
     Some((crate::declarations::GridTracks::new(&fixed)?, sized.gap))
+}
+
+/// A grid's content tracks along an axis: what the slot resolved itself,
+/// else what is published.
+fn find_tracks<'t, I: PartialEq + Copy>(
+    tracks: &'t [(I, bool, crate::grid_sizing::SizedTracks)], written: Option<&'t (I, bool, crate::grid_sizing::SizedTracks)>,
+    node: I, vertical: bool,
+) -> Option<&'t crate::grid_sizing::SizedTracks> {
+    match written {
+        Some((grid, axis, sized)) if *grid == node && *axis == vertical => Some(sized),
+        _ => tracks.iter().find(|(grid, axis, _)| *grid == node && *axis == vertical).map(|entry| &entry.2),
+    }
+}
+
+/// Publish the tracks a slot resolved (`SizingFinisher::written`).
+fn commit_tracks<I: PartialEq + Copy>(
+    tracks: &mut alloc::vec::Vec<(I, bool, crate::grid_sizing::SizedTracks)>, written: Option<(I, bool, crate::grid_sizing::SizedTracks)>,
+) {
+    let Some((node, vertical, sizes)) = written else { return };
+    match tracks.iter_mut().find(|(grid, axis, _)| *grid == node && *axis == vertical) {
+        Some(entry) => entry.2 = sizes,
+        None => tracks.push((node, vertical, sizes)),
+    }
 }
 
 /// The sizes of `grid`'s tracks along `axis` in `space`.
@@ -1123,15 +1151,15 @@ impl<T: Solve + ?Sized> sizing_finish::FinishAccess for SizingFinisher<'_, T> {
 
     #[inline]
     fn track_span(&self, node: Self::Id, vertical: bool, start: u32, span: u16) -> Lu {
-        match self.tracks.iter().find(|(grid, axis, _)| *grid == node && *axis == vertical) {
-            Some((_, _, tracks)) => tracks.edges(start as usize, span as usize).1,
+        match find_tracks(&self.tracks, self.written.as_ref(), node, vertical) {
+            Some(tracks) => tracks.edges(start as usize, span as usize).1,
             None => Lu::ZERO,
         }
     }
 
     #[inline]
     fn subgrid_window(&self, grid: Self::Id, rows: bool) -> Option<(crate::declarations::GridTracks, Lu)> {
-        resolved_subgrid_window(&*self.tree, grid, rows, &self.tracks)
+        resolved_subgrid_window(&*self.tree, grid, rows, |node, vertical| find_tracks(&self.tracks, self.written.as_ref(), node, vertical))
     }
 
     fn content_extent(&self, node: Self::Id, vertical: bool, _cell: Lu) -> Lu {
@@ -1231,14 +1259,14 @@ impl<T: Solve + ?Sized> sizing_finish::IntrinsicRows for SizingFinisher<'_, T> {
 /// A child's contribution to its stack parent's fixed extent along
 /// `vertical`, in units (`sizing_finish::intrinsic::child_units`).
 pub(crate) fn stack_child_units<T: Solve + ?Sized>(tree: &mut T, parent: T::NodeId, child: T::NodeId, vertical: bool) -> sizing_finish::intrinsic::StackContribution {
-    let finisher = SizingFinisher { tree, retain_grid_cells: true, tracks: Vec::new(), lane: None };
+    let finisher = SizingFinisher { tree, retain_grid_cells: true, tracks: Vec::new(), written: None, lane: None };
     sizing_finish::intrinsic::child_units(&finisher, sizing_requests::target(parent, vertical, Kind::Regular), child)
 }
 
 /// The stack's fixed extent in units by a scan, `None` with a fraction.
 #[cfg(debug_assertions)]
 pub(crate) fn stack_scanned_units<T: Solve + ?Sized>(tree: &mut T, parent: T::NodeId, vertical: bool) -> Option<i128> {
-    let finisher = SizingFinisher { tree, retain_grid_cells: true, tracks: Vec::new(), lane: None };
+    let finisher = SizingFinisher { tree, retain_grid_cells: true, tracks: Vec::new(), written: None, lane: None };
     sizing_finish::intrinsic::scanned_units(&finisher, sizing_requests::target(parent, vertical, Kind::Regular))
 }
 
@@ -1331,10 +1359,7 @@ impl<T: Solve + ?Sized> sizing_finish::FinishPublication for SizingFinisher<'_, 
         let inner = sizing_finish::content_of::<RustFloat>(&params, axis, self.tree.get_solved_value(slot.node, axis, Kind::Final));
         let (sizes, gap) = sized_tracks(&*self.tree, slot.node, axis, crate::grid_sizing::Space::Definite(inner), Some(inner));
         let sizes = crate::grid_sizing::SizedTracks::aligned(sizes, gap, Some(inner), params.track_align[axis]);
-        match self.tracks.iter_mut().find(|(grid, vertical, _)| *grid == slot.node && *vertical == slot.vertical) {
-            Some(entry) => entry.2 = sizes,
-            None => self.tracks.push((slot.node, slot.vertical, sizes)),
-        }
+        self.written = Some((slot.node, slot.vertical, sizes));
     }
 }
 
