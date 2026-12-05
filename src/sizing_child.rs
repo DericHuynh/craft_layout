@@ -124,6 +124,7 @@ pub(crate) closed spec fn inputs_before_growth<F: fill::FloatModel>(
             && rule_of(inputs, vertical).base.caps_minimum() => Some(F::minimum(min, size)),
         other => other,
     };
+    let min = automatic_under_max::<F>(inputs, vertical, min, bound_input(inputs, vertical, Kind::Max, fractions));
     let capped = match bound_input(inputs, vertical, Kind::Max, fractions) {
         Some(max) => F::minimum(size, max),
         None => size,
@@ -138,6 +139,15 @@ pub(crate) closed spec fn before_growth<A: ValueModel + ?Sized, F: fill::FloatMo
     tree: &A, node: A::Id, vertical: bool, fractions: bool,
 ) -> Lu {
     inputs_before_growth::<F>(read_inputs(tree, node), vertical, fractions)
+}
+
+/// An automatic minimum capped by a definite maximum (css-flexbox §4.5).
+pub(crate) open spec fn automatic_under_max<F: fill::FloatModel>(inputs: ChildInputs, vertical: bool, min: Option<Lu>, max: Option<Lu>) -> Option<Lu> {
+    match (min, max) {
+        (Some(min), Some(max)) if declaration(inputs, vertical, Kind::Min) == Some(Size::Automatic)
+            && (declaration(inputs, vertical, Kind::Max) matches Some(Size::Pixels(_))) => Some(F::minimum(min, max)),
+        (min, _) => min,
+    }
 }
 
 /// The child's size rule along `vertical`, as its parent reads it.
@@ -162,6 +172,7 @@ pub(crate) closed spec fn inputs_fill_terms<F: fill::FloatModel>(
                 && rule_of(inputs, vertical).base.caps_minimum() => Some(F::minimum(min, basis)),
             other => other,
         };
+        let min = automatic_under_max::<F>(inputs, vertical, min, bound_input(inputs, vertical, Kind::Max, false));
         Terms::Flex(fill::FlexTerm {
             basis,
             min,
@@ -303,6 +314,18 @@ pub(crate) fn any_fill<A: ValueModel + ?Sized>(tree: &A, node: A::Id, vertical: 
     skips(declared_size(tree, node, vertical, Kind::Max), false)
 }
 
+/// An automatic minimum capped by a definite maximum (css-flexbox §4.5).
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(returns automatic_under_max::<F>(read_inputs(tree, node), vertical, min, max), no_unwind))]
+fn capped_automatic<A: Values + ?Sized, F: FloatOps + crate::geometry::ShapeFloat>(tree: &A, node: A::Id, vertical: bool, min: Option<Lu>, max: Option<Lu>) -> Option<Lu> {
+    match (min, max) {
+        (Some(min), Some(max)) if matches!(declared_size(tree, node, vertical, Kind::Min), Some(Size::Automatic))
+            && matches!(declared_size(tree, node, vertical, Kind::Max), Some(Size::Pixels(_))) => Some(F::min(min, max)),
+        (min, _) => min,
+    }
+}
+
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns before_growth::<A, F>(tree, node, vertical, fractions), no_unwind))]
@@ -320,6 +343,7 @@ pub(crate) fn pre_growth<A: Values + ?Sized, F: FloatOps + crate::geometry::Shap
             && matches!(declared, Some(Size::Pixels(_))) && rule.base.caps_minimum() => Some(F::min(min, size)),
         other => other,
     };
+    let min = capped_automatic::<A, F>(tree, node, vertical, min, max);
     let size = match max { Some(max) => F::min(size, max), None => size };
     match min { Some(min) => F::max(size, min), None => size }
 }
@@ -342,10 +366,12 @@ pub(crate) fn fill_terms<A: Values + ?Sized, F: FloatOps + crate::geometry::Shap
                 && rule.base.caps_minimum() => Some(F::min(min, basis)),
             other => other,
         };
+        let max = read_bound::<A, F>(tree, node, vertical, Kind::Max, false);
+        let min = capped_automatic::<A, F>(tree, node, vertical, min, max);
         return Terms::Flex(FlexTerm {
             basis,
             min,
-            max: read_bound::<A, F>(tree, node, vertical, Kind::Max, false),
+            max,
             grow: weight,
             shrink,
         });

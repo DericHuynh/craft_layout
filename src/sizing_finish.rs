@@ -1298,6 +1298,10 @@ pub(crate) open spec fn bound_word<A: FinishModel + ?Sized>(access: &A, slot: Re
                 && (if slot.vertical { params.size_rule.y } else { params.size_rule.x }).base.caps_minimum() {
                 A::Float::minimum(word, direct_regular(access, slot))
             } else { word };
+            // And by a definite maximum (css-flexbox §4.5).
+            let sized = if sizing_requests::resolved_size(params, slot.vertical, Kind::Max) matches Some(Size::Pixels(_)) {
+                A::Float::minimum(sized, access.finish_values(slot.node)[key(target(slot.node, slot.vertical, Kind::Max)).1 as int])
+            } else { sized };
             Some(match automatic_cap_at(access, slot) { Some(cap) => A::Float::minimum(sized, cap), None => sized })
         } else { Some(word) }
     } else { None }
@@ -1427,6 +1431,16 @@ fn bound<A: FinishAccess>(access: &A, slot: Request<A::Id>, kind: Kind) -> Optio
             }
             A::Float::min(word, read(access, regular))
         } else { word };
+        // And by a definite maximum (css-flexbox §4.5).
+        let max = target(slot.node, slot.vertical, Kind::Max);
+        let sized = if matches!(access.declaration(max), Some(Size::Pixels(_))) {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                is_final_input(access, slot, Kind::Max);
+                read_dependency(access, slot, max);
+            }
+            A::Float::min(sized, read(access, max))
+        } else { sized };
         return Some(match cap { Some(cap) => A::Float::min(sized, cap), None => sized });
     }
     #[cfg(verus_keep_ghost)]
@@ -2798,6 +2812,13 @@ pub(crate) proof fn final_locality<A: FinishModel>(a: &A, b: &A, slot: Request<A
         if bound_word(a, slot, kind).is_some() {
             assert((t.form)(bound) == form(scalar_declaration(a, bound)));
             is_final_input(a, slot, kind);
+            // An automatic minimum reads the definite maximum too.
+            let max = target(slot.node, slot.vertical, Kind::Max);
+            assert(scalar_declaration(a, max) == sizing_requests::resolved_size(a.finish_layout(slot.node), slot.vertical, Kind::Max));
+            if sizing_requests::resolved_size(a.finish_layout(slot.node), slot.vertical, Kind::Max) is Some {
+                assert((t.form)(max) == form(scalar_declaration(a, max)));
+                is_final_input(a, slot, Kind::Max);
+            }
         }
     }
     assert(bound_word(a, slot, Kind::Min) == bound_word(b, slot, Kind::Min));

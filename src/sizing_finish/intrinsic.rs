@@ -131,10 +131,15 @@ pub(crate) open spec fn pre_grow_bound<A: FinishModel + ?Sized>(access: &A, chil
             let rule = if child.vertical { access.finish_layout(child.node).size_rule.y } else { access.finish_layout(child.node).size_rule.x };
             // An automatic minimum is capped by a definite size that is
             // the child's declared one (CSS's specified size suggestion).
-            Some(if child.kind is Min && size == Size::Automatic
+            let word = if child.kind is Min && size == Size::Automatic
                 && (child_declaration(access, regular) matches Some(Size::Pixels(_))) && rule.base.caps_minimum()
             {
                 A::Float::minimum(word, access.finish_values(regular.node)[key(regular).1 as int])
+            } else { word };
+            // And by a definite maximum (css-flexbox §4.5).
+            let max = target(child.node, child.vertical, Kind::Max);
+            Some(if child.kind is Min && size == Size::Automatic && (child_declaration(access, max) matches Some(Size::Pixels(_))) {
+                A::Float::minimum(word, access.finish_values(max.node)[key(max).1 as int])
             } else { word })
         }
         _ => None,
@@ -173,7 +178,8 @@ pub(crate) open spec fn row_input<A: FinishModel + ?Sized>(access: &A, slot: Req
     if min_content_slot(access, slot) && (child_declaration(access, min) == Some(Size::MinContent)
         || child_declaration(access, min) == Some(Size::Automatic))
         && !(child_declaration(access, target(child, v, Kind::Regular)) matches Some(Size::Pixels(_))) {
-        access.finish_values(child)[key(min).1 as int]
+        // Its minimum as bounded (`pre_grow_bound`): under a definite maximum.
+        pre_grow_bound(access, min).unwrap()
     } else { pre_grow_input(access, target(child, v, Kind::Regular)) }
     }
 }
@@ -921,6 +927,34 @@ pub(crate) fn scanned_units<A: IntrinsicRows>(access: &A, slot: Request<A::Id>) 
     (!fraction).then_some(units)
 }
 
+/// An automatic minimum `word` of `input` capped by a definite maximum.
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires is_intrinsic(access, slot), ready_inputs(access, slot), !(access.topology().intrinsic_flow)(slot),
+        child_bound(access, slot, cursor@),
+        child == (access.topology().children)(slot.node)[cursor@ as int].node,
+        input.node == child, input.kind is Min, !(access.topology().transformed)(child),
+        input.vertical == child_vertical(access, slot.vertical, child),
+    ensures ({
+        let max = target(child, input.vertical, Kind::Max);
+        result == if child_declaration(access, max) matches Some(Size::Pixels(_)) {
+            A::Float::minimum(word, access.finish_values(max.node)[key(max).1 as int])
+        } else { word }
+    }),
+    no_unwind
+))]
+fn automatic_under_max<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, child: A::Id, input: Request<A::Id>, word: Lu,
+    #[cfg(verus_keep_ghost)] cursor: Ghost<nat>,
+) -> Lu {
+    let max = target(child, input.vertical, Kind::Max);
+    if matches!(access.declaration(max), Some(Size::Pixels(_))) {
+        #[cfg(verus_keep_ghost)]
+        proof! { child_value_ready(access, slot, max, cursor@); }
+        A::Float::min(word, read(access, max))
+    } else { word }
+}
+
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
@@ -948,7 +982,11 @@ fn intrinsic_bound<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, child: A:
     {
         #[cfg(verus_keep_ghost)]
         proof! { child_value_ready(access, slot, regular, cursor@); }
-        return Some(A::Float::min(word, read(access, regular)));
+        let word = A::Float::min(word, read(access, regular));
+        return Some(automatic_under_max(access, slot, child, input, word, #[cfg(verus_keep_ghost)] cursor));
+    }
+    if matches!(kind, Kind::Min) && matches!(size, Size::Automatic) {
+        return Some(automatic_under_max(access, slot, child, input, word, #[cfg(verus_keep_ghost)] cursor));
     }
     Some(word)
 }

@@ -372,7 +372,12 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
             own_justify_content = (static_keyword(style.keyword("justify-content", "normal")), reverse);
             own_align = align(style.keyword("align-items", "normal"))?.unwrap_or(Align::Stretch);
             params.children_layout = match style.keyword("flex-wrap", "nowrap") {
-                "nowrap" => ChildrenLayout::Sequence { axis: main, arrange, spacing: main_gap, lines: None },
+                "nowrap" => {
+                    // A single-line container ignores `align-content`
+                    // (css-flexbox §8.4).
+                    let _ = style.keyword("align-content", "normal");
+                    ChildrenLayout::Sequence { axis: main, arrange, spacing: main_gap, lines: None }
+                }
                 wrap @ ("wrap" | "wrap-reverse") => {
                     // `wrap-reverse` swaps cross-start and cross-end: the
                     // lines stack, and items align, from the cross end.
