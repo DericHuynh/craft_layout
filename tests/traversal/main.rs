@@ -12,6 +12,7 @@
 //! ```sh
 //! cargo test --test traversal                 # check the snapshots
 //! cargo test --test traversal -- --update     # rewrite them
+//! cargo test --test traversal -- --dump NAME  # print a fixture's parameters
 //! ```
 
 #[path = "../conformance/ahem.rs"]
@@ -90,7 +91,23 @@ fn run(raw: &str) -> Result<(Node, Node), String> {
     tree.solve_layout_with_measure(Xy::new(window.x.unwrap_or(UNBOUNDED), window.y.unwrap_or(UNBOUNDED)), measure)
         .map_err(|error| format!("solve: {error:?}"))?;
     let chrome = expected(expectations.first_element_child().ok_or("no expectations")?);
+    if DUMP.get().is_some_and(|name| raw.contains(&format!("name=\"{name}__"))) {
+        dump(&tree, &built, 0);
+        for warning in tree.warnings() {
+            println!("warning: {warning}");
+        }
+    }
     Ok((laid_out(&tree, &built, [Lu::ZERO, Lu::ZERO]), chrome))
+}
+
+/// The fixture whose parameters `--dump <name>` prints.
+static DUMP: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+fn dump(tree: &Tree, built: &Built, depth: usize) {
+    println!("{:indent$}{:?}", "", tree.params(&built.node).unwrap(), indent = depth * 2);
+    for child in &built.children {
+        dump(tree, child, depth + 1);
+    }
 }
 
 fn same(craft: &Node, chrome: &Node) -> bool {
@@ -117,7 +134,11 @@ fn describe(craft: &Node, chrome: &Node, path: &str, out: &mut String) {
 }
 
 fn main() {
-    let update = std::env::args().any(|a| a == "--update");
+    let args: Vec<String> = std::env::args().collect();
+    let update = args.iter().any(|a| a == "--update");
+    if let Some(at) = args.iter().position(|a| a == "--dump") {
+        let _ = DUMP.set(args.get(at + 1).cloned().unwrap_or_default());
+    }
     let mut names: Vec<PathBuf> = std::fs::read_dir(here().join("xml"))
         .expect("tests/traversal/xml")
         .filter_map(|e| e.ok().map(|e| e.path()))

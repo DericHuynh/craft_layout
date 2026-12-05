@@ -123,7 +123,8 @@ impl Frame {
         let declaration = scalar_declaration(style, axis, kind);
         match declaration {
             Some(Size::Pixels(_)) => (DirectSize::Pixels, 0),
-            Some(Size::AspectRatio(_)) => (DirectSize::Ratio, 0),
+            // Across a flex line a ratio reads the basis (`sizing_requests::ratio_source`).
+            Some(Size::AspectRatio(_)) if !style.flexes_on(axis.other()) => (DirectSize::Ratio, 0),
             Some(Size::Fill | Size::Frac(_)) => {
                 let fill = matches!(declaration, Some(Size::Fill));
                 let Some(parent) = self.nodes[node].and_then(Node::parent) else {

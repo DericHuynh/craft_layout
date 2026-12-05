@@ -23,7 +23,7 @@ Layouts where an engine built on tree passes (Blink's LayoutNG) and craft's depe
 Recorded in `snapshots.txt`; none is fixed or listed as a divergence yet.
 
 - **Cyclic percentages** (`percent_width_content_wider`, `percent_width_full_content_wider`, `block_percent_width_content_wider`, `column_paragraph_height_from_stretch`): craft keeps the graph's answer. CSS asks for Chrome's, so by PARITY.md's rule this is to match, not to strip, unless the policy says otherwise.
-- **A ratio box beside stretched items** (`giraffe_full`, `giraffe_ratio_height_from_label`): the stretched siblings of a box with `aspect-ratio` in a content-sized column get width 0 (and the paragraph wraps at 0). Likely a defect.
+- **A ratio box beside stretched items** (`giraffe_full`, `giraffe_ratio_height_from_label`), fixed 2026-12-05: the ratio box's width read its flexed height, closing a cycle through the content-sized column (its width reads the box's, which reads the line, which reads the column), so the stretched siblings got width 0. Now a ratio across a flex line transfers the item's basis for its contribution (`sizing_requests::ratio_source`) and the flexed size for its Final (`sizing_finish::final_base`), as css-flexbox §9.9.2 and css-sizing-4 §5.1 ask.
 - **Text items in a column wrap** (`column_wrap_text_items`): width 0 where Chrome gives their text width. Likely a defect.
 - **`width: min-content` column** (`giraffe_column_min_content`): craft sizes it to the max-content (120) where Chrome uses the largest min-content (80). Likely a defect.
 - **A ratio box in a grid row** (`grid_ratio_second_column_pass`): 0x0 where Chrome's second column pass gives 40x40.

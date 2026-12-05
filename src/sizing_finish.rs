@@ -173,6 +173,9 @@ pub(crate) open spec fn has_unbounded_final_inputs(params: LayoutParams, axis: A
     &&& !params.layout.containment.avoids_corners()
     // A flex item's Final adds its share to its Regular.
     &&& !params.flexes_on(axis)
+    // A ratio across a flex line takes the flexed size (`final_base`).
+    &&& !(sizing_requests::raw_size(params, axis.index() == 1, Kind::Regular).unwrap() is AspectRatio
+        && params.flexes_on(if axis.index() == 1 { Axis::X } else { Axis::Y }))
 }
 
 pub(crate) open spec fn permits_direct_final(params: LayoutParams, axis: Axis, flags: NodeFlags) -> bool {
@@ -487,7 +490,7 @@ pub(crate) open spec fn declared_scalar<A: FinishModel + ?Sized>(access: &A, slo
     match scalar_declaration(access, slot) {
         Some(Size::Pixels(px)) => Some((px)),
         Some(Size::AspectRatio(ratio)) => Some(aspect::<A::Float>(slot.axis(),
-            access.finish_values(slot.node)[key(target(slot.node, !slot.vertical, Kind::Final)).1 as int], ratio)),
+            access.finish_values(slot.node)[key(sizing_requests::ratio_source(access.topology(), slot)).1 as int], ratio)),
         Some(Size::Frac(fraction)) => Some(A::Float::product(parent_extent(access, slot, false), fraction)),
         Some(Size::Fill) => Some(match (access.topology().stack_parent)(slot) {
             Some(parent) if !(access.topology().transformed)(slot.node) => shared_fill_extent(access, slot, parent),
@@ -603,9 +606,14 @@ proof fn is_final_input<A: FinishModel>(access: &A, slot: Request<A::Id>, kind: 
     let through_min = sizing_requests::declaration_prefix(access.topology(), slot, false, 2);
     let declared = sizing_requests::declaration_prefix(access.topology(), slot, false, 3);
     let all = sizing_requests::inputs(access.topology(), slot);
-    // Its declarations come first; its content inputs and chain input follow.
-    assert(all == sizing_requests::chained(access.topology(), slot, declared + sizing_requests::content_inputs(access.topology(), slot))
-        + sizing_requests::flex_input(access.topology(), slot));
+    // Its declarations come first; its content inputs, chain input, line
+    // share and ratio input follow.
+    let head = sizing_requests::chained(access.topology(), slot, declared + sizing_requests::content_inputs(access.topology(), slot));
+    let tail = sizing_requests::flex_input(access.topology(), slot) + sizing_requests::ratio_final_input(access.topology(), slot);
+    assert(all == head + tail);
+    assert forall|i: int| 0 <= i < declared.len() implies #[trigger] all[i] == declared[i] by {
+        assert(head[i] == declared[i]);
+    }
     assert(prefix == if form(regular).is_some() { Seq::<Request<A::Id>>::empty().push(regular) } else { Seq::empty() });
     assert(through_min == if form(min).is_some() { prefix.push(min) } else { prefix });
     assert(declared == if form(max).is_some() { through_min.push(max) } else { through_min });
@@ -626,8 +634,22 @@ proof fn flex_share_input<A: FinishModel>(access: &A, slot: Request<A::Id>, pare
     let base = sizing_requests::chained(t, slot, sizing_requests::declaration_prefix(t, slot, false, 3) + sizing_requests::content_inputs(t, slot));
     let all = sizing_requests::inputs(t, slot);
     assert(sizing_requests::flex_input(t, slot) == seq![share]);
-    assert(all == base + seq![share]);
+    assert(all == base + seq![share] + sizing_requests::ratio_final_input(t, slot));
     assert(all[base.len() as int] == share);
+}
+
+proof fn ratio_final_read<A: FinishModel>(access: &A, slot: Request<A::Id>)
+    requires slot.kind is Final, sizing_requests::ratio_across_flex(access.topology(), slot),
+    ensures sizing_requests::inputs(access.topology(), slot).contains(target(slot.node, !slot.vertical, Kind::Final)),
+{
+    let t = access.topology();
+    let other = target(slot.node, !slot.vertical, Kind::Final);
+    let base = sizing_requests::chained(t, slot, sizing_requests::declaration_prefix(t, slot, false, 3) + sizing_requests::content_inputs(t, slot))
+        + sizing_requests::flex_input(t, slot);
+    let all = sizing_requests::inputs(t, slot);
+    assert(sizing_requests::ratio_final_input(t, slot) == seq![other]);
+    assert(all == base + seq![other]);
+    assert(all[base.len() as int] == other);
 }
 
 } // verus!
@@ -1356,12 +1378,23 @@ pub(crate) open spec fn final_extent<A: FinishModel + ?Sized>(access: &A, slot: 
     }
 }
 
+/// What a Final clamps: its Regular, or across a flex line from a ratio
+/// (`sizing_requests::ratio_across_flex`) the ratio of the other axis's
+/// flexed Final, where its Regular transferred the basis.
+pub(crate) open spec fn final_base<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>) -> Lu {
+    match sizing_requests::resolved_size(access.finish_layout(slot.node), slot.vertical, Kind::Regular) {
+        Some(Size::AspectRatio(ratio)) if sizing_requests::ratio_across_flex(access.topology(), slot) =>
+            aspect::<A::Float>(slot.axis(), access.finish_values(slot.node)[key(target(slot.node, !slot.vertical, Kind::Final)).1 as int], ratio),
+        _ => direct_regular(access, slot),
+    }
+}
+
 pub(crate) open spec fn non_flex_extent<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>) -> Lu {
     let size = if stretches(access, slot) {
-        let space = match final_bound(access, slot, Kind::Max) { Some(space) => space, None => direct_regular(access, slot) };
+        let space = match final_bound(access, slot, Kind::Max) { Some(space) => space, None => final_base(access, slot) };
         clamp_extent::<A::Float>(space, final_bound(access, slot, Kind::Min), None)
     } else {
-        clamp_extent::<A::Float>(direct_regular(access, slot), final_bound(access, slot, Kind::Min),
+        clamp_extent::<A::Float>(final_base(access, slot), final_bound(access, slot, Kind::Min),
             final_bound(access, slot, Kind::Max))
     };
     capped_extent::<A::Float>(access.finish_layout(slot.node), slot.axis(), size)
@@ -1485,6 +1518,9 @@ pub(crate) fn unbounded_final_input(params: &LayoutParams, axis: Axis) -> Option
         || params.layout.containment.avoids_corners()
         // A flex item's Final adds its share to its Regular.
         || params.flexes_on(axis)
+        // A ratio across a flex line takes the flexed size (`final_base`).
+        || (matches!(*params.rules.size.component(axis), Size::AspectRatio(_))
+            && params.flexes_on(if axis.index() == 1 { Axis::X } else { Axis::Y }))
         || matches!(params.layout.arrangement, ChildrenLayout::Grid {
             main_axis, columns: MainAxisCellSize::Width(_), ..
         } if main_axis.index() == axis.index())
@@ -1496,6 +1532,40 @@ pub(crate) fn unbounded_final_input(params: &LayoutParams, axis: Axis) -> Option
         return None;
     }
     Some(matches!(*params.rules.size.component(axis), Size::FitContent))
+}
+
+/// `final_base`: the Regular, or the ratio of the other axis's flexed Final.
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(value =>
+    requires slot.kind is Final, ready_inputs(access, slot), regular == direct_regular(access, slot),
+    ensures value == final_base(access, slot),
+        permits_direct_final(access.finish_layout(slot.node), slot.axis(), access.finish_flags(slot.node)) ==> value == regular,
+    no_unwind
+))]
+fn final_base_of<A: FinishAccess>(access: &A, slot: Request<A::Id>, regular: Lu) -> Lu {
+    let declared = target(slot.node, slot.vertical, Kind::Regular);
+    match access.declaration(declared) {
+        Some(Size::AspectRatio(ratio)) => {
+            if access.flex_parent(target(slot.node, !slot.vertical, Kind::Regular)).is_none() {
+                return regular;
+            }
+            let other = target(slot.node, !slot.vertical, Kind::Final);
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                // The other axis flexes (`flex_parent`), so no direct Final.
+                let params = access.finish_layout(slot.node);
+                assert(target(slot.node, !slot.vertical, Kind::Regular).axis() == (if slot.axis().index() == 1 { Axis::X } else { Axis::Y }));
+                assert(sizing_requests::raw_size(params, slot.axis().index() == 1, Kind::Regular).unwrap() is AspectRatio);
+                assert(!permits_direct_final(params, slot.axis(), access.finish_flags(slot.node)));
+                assert(sizing_requests::ratio_across_flex(access.topology(), slot));
+                ratio_final_read(access, slot);
+                read_dependency(access, slot, other);
+            }
+            aspect_size::<A::Float>(slot.axis(), read(access, other), ratio)
+        }
+        _ => regular,
+    }
 }
 
 #[inline]
@@ -1552,14 +1622,15 @@ fn final_size<A: FinishAccess>(access: &mut A, slot: Request<A::Id>) -> Lu {
             return clamp::<A::Float>(grown, min, max);
         }
     }
+    let base = final_base_of(access, slot, initial);
     let stretched = matches!(access.params(slot.node).rules.rule.component(axis).base, SizeBase::Maximum)
         && matches!(access.declaration(max_slot), Some(Size::Fill)) && access.stack_parent(max_slot).is_none();
     let size = if stretched {
         // The parent's space is the size; the minimum still floors it.
-        let space = match max { Some(space) => space, None => initial };
+        let space = match max { Some(space) => space, None => base };
         clamp::<A::Float>(space, min, None)
     } else {
-        clamp::<A::Float>(initial, min, max)
+        clamp::<A::Float>(base, min, max)
     };
     // Capped at its declared bound when it avoids its corners (`capped_extent`).
     let size = if access.params(slot.node).layout.containment.avoids_corners() {
@@ -1642,7 +1713,9 @@ pub(crate) fn compute_size<A: FlowAccess>(access: &mut A, slot: Request<A::Id>) 
             None => A::Float::from_word(cycle_rules::provisional_bits(matches!(slot.kind, Kind::Max))),
             Some(Size::Pixels(pixels)) => pixels,
             Some(Size::AspectRatio(ratio)) => {
-                let opposite = target(slot.node, !slot.vertical, Kind::Final);
+                // The basis across a flex line, else the other Final (`ratio_source`).
+                let basis = target(slot.node, !slot.vertical, Kind::Regular);
+                let opposite = if access.flex_parent(basis).is_some() { basis } else { target(slot.node, !slot.vertical, Kind::Final) };
                 #[cfg(verus_keep_ghost)]
                 proof! {
                     let deps = sizing_requests::inputs(access.topology(), slot);
@@ -1949,8 +2022,9 @@ pub(crate) open spec fn same_scalar_inputs<A: FinishModel>(numeric: &A, full: &A
     &&& match declaration {
         Some(Size::Pixels(_)) => true,
         Some(Size::AspectRatio(_)) => {
-            let opposite = target(slot.node, !slot.vertical, Kind::Final);
-            numeric.finish_values(slot.node)[key(opposite).1 as int] == full.finish_values(slot.node)[key(opposite).1 as int]
+            let opposite = sizing_requests::ratio_source(numeric.topology(), slot);
+            &&& opposite == sizing_requests::ratio_source(full.topology(), slot)
+            &&& numeric.finish_values(slot.node)[key(opposite).1 as int] == full.finish_values(slot.node)[key(opposite).1 as int]
         },
         Some(Size::Frac(_)) => same_parent_inputs(numeric, full, slot),
         Some(Size::Fill) => {
@@ -2702,7 +2776,7 @@ pub(crate) proof fn scalar_locality<A: FinishModel>(a: &A, b: &A, slot: Request<
     assert(scalar_declaration(a, slot) == scalar_declaration(b, slot));
     match scalar_declaration(a, slot) {
         Some(Size::AspectRatio(_)) => {
-            let opposite = target(slot.node, !slot.vertical, Kind::Final);
+            let opposite = sizing_requests::ratio_source(t, slot);
             assert(inputs == seq![opposite]);
             assert(inputs.contains(opposite)) by { assert(inputs[0] == opposite); }
         },
@@ -2822,6 +2896,14 @@ pub(crate) proof fn final_locality<A: FinishModel>(a: &A, b: &A, slot: Request<A
     }
     assert(bound_word(a, slot, Kind::Min) == bound_word(b, slot, Kind::Min));
     assert(bound_word(a, slot, Kind::Max) == bound_word(b, slot, Kind::Max));
+    // A ratio across a flex line reads the other axis's flexed Final.
+    if sizing_requests::ratio_across_flex(t, slot) {
+        ratio_final_read(a, slot);
+        let other = target(slot.node, !slot.vertical, Kind::Final);
+        assert(inputs.contains(other));
+        assert(a.finish_values(slot.node)[key(other).1 as int] == b.finish_values(slot.node)[key(other).1 as int]);
+    }
+    assert(final_base(a, slot) == final_base(b, slot));
     // A flex item: its line's share is an input too.
     if let Some(parent) = (t.flex_parent)(slot) {
         flex_share_input(a, slot, parent);

@@ -456,10 +456,35 @@ pub(crate) open spec fn ordered_children<I: Copy>(topology: Topology<I>, slot: R
     }
 }
 
+/// What a ratio reads of its other axis: that axis's Final, except across
+/// a flex line, where it reads the item's basis there (its Regular). An
+/// item's contribution to its container transfers its preferred size on
+/// the line's axis, not the size the line flexes it to (css-flexbox
+/// §9.9.2, css-sizing-4 §5.1); its Final across reads the flexed size
+/// (`ratio_final_input`). Reading the flexed size for the contribution
+/// would close a cycle through a content-sized container: its size across
+/// reads the item's, which reads the line, which reads the container.
+pub(crate) open spec fn ratio_source<I: Copy>(topology: Topology<I>, slot: Request<I>) -> Request<I> {
+    let basis = target(slot.node, !slot.vertical, Kind::Regular);
+    if (topology.flex_parent)(basis) is Some { basis } else { target(slot.node, !slot.vertical, Kind::Final) }
+}
+
+/// Whether `slot`'s axis takes its size from a ratio of a flexed axis
+/// (`ratio_source`): its Final then reads the other axis's flexed Final.
+pub(crate) open spec fn ratio_across_flex<I: Copy>(topology: Topology<I>, slot: Request<I>) -> bool {
+    &&& (topology.form)(target(slot.node, slot.vertical, Kind::Regular)) == Some(Form::Ratio)
+    &&& (topology.flex_parent)(target(slot.node, !slot.vertical, Kind::Regular)) is Some
+}
+
+/// A Final across a flex line from a ratio reads the flexed Final.
+pub(crate) open spec fn ratio_final_input<I: Copy>(topology: Topology<I>, slot: Request<I>) -> Seq<Request<I>> {
+    if ratio_across_flex(topology, slot) { seq![target(slot.node, !slot.vertical, Kind::Final)] } else { Seq::empty() }
+}
+
 pub(crate) open spec fn inputs<I: Copy>(topology: Topology<I>, slot: Request<I>) -> Seq<Request<I>> {
     match slot.kind {
         Kind::Final => chained(topology, slot, declaration_prefix(topology, slot, false, 3) + content_inputs(topology, slot))
-            + flex_input(topology, slot),
+            + flex_input(topology, slot) + ratio_final_input(topology, slot),
         Kind::EvenShare => wrap_inputs(topology, slot.node, slot.vertical, Producer::Share),
         Kind::Flow => match (topology.flow_mode)(slot.node) {
             FlowMode::Wrap(main) => wrap_inputs(topology, slot.node, main, Producer::Cross),
@@ -472,7 +497,7 @@ pub(crate) open spec fn inputs<I: Copy>(topology: Topology<I>, slot: Request<I>)
             Some(form) if (topology.transformed)(slot.node) && (form is Fill || form is Fraction) => parent_inputs(topology, slot),
             Some(form) => match form.input_for(if form is Fill { (topology.stack_parent)(slot) } else { None }) {
                 Input::None => Seq::empty(),
-                Input::OppositeFinal => seq![target(slot.node, !slot.vertical, Kind::Final)],
+                Input::OppositeFinal => seq![ratio_source(topology, slot)],
                 Input::ParentFinal => parent_inputs(topology, slot),
                 Input::ParentShare(parent) => seq![target(parent, across(slot.vertical, (topology.turned)(slot.node)), Kind::EvenShare)],
                 Input::IntrinsicChildren => intrinsic_inputs(topology, slot),
@@ -568,6 +593,44 @@ pub(crate) trait RequestAccess: RequestModel {
         no_unwind
     ))]
     fn emit(&mut self, slot: Request<Self::Id>);
+}
+
+/// `ratio_final_input`, emitted.
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    ensures final(access).topology() == old(access).topology(),
+        final(access).projection() == old(access).projection(),
+        final(access).context() == old(access).context(),
+        final(access).requests() == old(access).requests()
+            + ratio_final_input(old(access).topology(), slot).map_values(old(access).projection()),
+    no_unwind
+))]
+fn ratio_final_emission<A: RequestAccess>(access: &mut A, slot: Request<A::Id>) {
+    if ratio_across_flex_of(access.source(), slot) {
+        access.emit(target(slot.node, !slot.vertical, Kind::Final));
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(access.requests() =~= old(access).requests()
+            + ratio_final_input(access.topology(), slot).map_values(access.projection()));
+    }
+}
+
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == ratio_source(source.topology(), slot), no_unwind))]
+pub(crate) fn ratio_source_of<S: RequestSource + ?Sized>(source: &S, slot: Request<S::Id>) -> Request<S::Id> {
+    let basis = target(slot.node, !slot.vertical, Kind::Regular);
+    if source.flex_parent(basis).is_some() { basis } else { target(slot.node, !slot.vertical, Kind::Final) }
+}
+
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == ratio_across_flex(source.topology(), slot), no_unwind))]
+pub(crate) fn ratio_across_flex_of<S: RequestSource + ?Sized>(source: &S, slot: Request<S::Id>) -> bool {
+    matches!(source.form(target(slot.node, slot.vertical, Kind::Regular)), Some(Form::Ratio))
+        && source.flex_parent(target(slot.node, !slot.vertical, Kind::Regular)).is_some()
 }
 
 #[inline(always)]
@@ -1043,6 +1106,7 @@ pub(crate) fn request_inputs<A: RequestAccess>(mut access: A, slot: Request<A::I
             if let Some(parent) = access.source().flex_parent(slot) {
                 access.emit(target(parent, across(slot.vertical, access.source().turned(slot.node)), Kind::EvenShare));
             }
+            ratio_final_emission(&mut access, slot);
         }
         Kind::EvenShare => access = wrap(access, slot.node, slot.vertical, Producer::Share),
         Kind::Flow => match access.source().flow_mode(slot.node) {
@@ -1057,7 +1121,7 @@ pub(crate) fn request_inputs<A: RequestAccess>(mut access: A, slot: Request<A::I
                 } else {
                 match form.input_for(stack) {
                     Input::None => {}
-                    Input::OppositeFinal => access.emit(target(slot.node, !slot.vertical, Kind::Final)),
+                    Input::OppositeFinal => access.emit(ratio_source_of(access.source(), slot)),
                     Input::ParentFinal => parent(&mut access, slot),
                     Input::ParentShare(parent) => access.emit(target(parent, across(slot.vertical, access.source().turned(slot.node)), Kind::EvenShare)),
                     Input::IntrinsicChildren => intrinsic(&mut access, slot),

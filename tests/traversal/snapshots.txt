@@ -70,11 +70,11 @@ giraffe_column_stretched_paragraph: same as chrome
   root.0: 0 0 120x10
   root.1: 0 10 120x10
 
-giraffe_full: differs from chrome
-  root: 0 0 240x180  (chrome 0 0 240x70)
-  root.0: 0 0 0x10  (chrome 0 0 240x10)
-  root.1: 0 10 0x120  (chrome 0 10 240x10)
-  root.2: 0 130 240x50  (chrome 0 20 240x50)
+giraffe_full: same as chrome
+  root: 0 0 240x70
+  root.0: 0 0 240x10
+  root.1: 0 10 240x10
+  root.2: 0 20 240x50
 
 giraffe_grid_auto_track: same as chrome
   root: 0 0 120x20
@@ -93,9 +93,9 @@ giraffe_paragraph_padding: same as chrome
   root.0: 0 0 140x10
   root.1: 0 10 140x30
 
-giraffe_ratio_height_from_label: differs from chrome
+giraffe_ratio_height_from_label: same as chrome
   root: 0 0 100x60
-  root.0: 0 0 0x10  (chrome 0 0 100x10)
+  root.0: 0 0 100x10
   root.1: 0 10 100x50
 
 giraffe_ratio_stretched_in_column: same as chrome
