@@ -98,6 +98,79 @@ fn a_nested_field_is_tracked_alone() {
 }
 
 #[derive(PartialEq, Clone, Debug, Model)]
+pub struct Settings { pub volume: u32, pub muted: bool }
+
+#[derive(PartialEq, Clone, Debug, Model)]
+pub struct Player { pub enabled: bool, #[model] pub settings: Settings, pub title: String }
+
+fn player() -> Player { Player { enabled: false, settings: Settings { volume: 5, muted: false }, title: "a".into() } }
+
+/// Invalidation goes up a model, never sideways: a write to a field (or a
+/// nested field) reaches the readers of that field, of every model around
+/// it and of the whole value; a write to a sibling passes them by. A rule
+/// that reads `cx[player].settings` reads the whole player (`cx[player]`
+/// is the whole value; which field is used after it is not seen), so it
+/// runs again for any field; reading `cx[player.settings]` is what tracks
+/// the settings alone.
+#[test]
+fn invalidation_goes_up_a_model_not_sideways() {
+    let runs: [Cell<u32>; 5] = Default::default();
+    let count = |i: usize| runs[i].set(runs[i].get() + 1);
+    root(|cx| {
+        let p = cx.model(player());
+        let whole_settings = cx.derive(|cx| { count(0); cx[p].settings.clone() });
+        let settings = cx.derive(|cx| { count(1); cx[p.settings].clone() });
+        let volume = cx.derive(|cx| { count(2); cx[p.settings.volume] });
+        let enabled = cx.derive(|cx| { count(3); cx[p.enabled] });
+        let muted = cx.derive(|cx| { count(4); cx[p.settings.muted] });
+        macro_rules! read { ($cx:expr) => { ($cx[whole_settings].volume, $cx[settings].volume, $cx[volume], $cx[enabled], $cx[muted]) } }
+        let runs = || runs.each_ref().map(|r| r.get());
+        assert_eq!(runs(), [1, 1, 1, 1, 1]);
+
+        // Up: a nested field reaches its model's readers and the whole's.
+        cx[p.settings.volume] = 7;
+        assert_eq!(read!(cx), (7, 7, 7, false, false));
+        assert_eq!(runs(), [2, 2, 2, 1, 1], "volume: its readers, the settings', the whole's; not muted's or enabled's");
+
+        // Up: the nested model written whole reaches its fields' readers
+        // (down) and the whole's (up), not a sibling field's.
+        cx[p.settings] = Settings { volume: 9, muted: true };
+        assert_eq!(read!(cx), (9, 9, 9, false, true));
+        assert_eq!(runs(), [3, 3, 3, 1, 2], "the settings whole: every settings reader and the whole's; not enabled's");
+
+        // Sideways: a sibling of the settings passes the settings' readers by.
+        cx[p.enabled] = true;
+        assert_eq!(read!(cx), (9, 9, 9, true, true));
+        assert_eq!(runs(), [4, 3, 3, 2, 2], "enabled: the whole's reader and its own; not `cx[p.settings]`'s");
+
+        // Sideways inside the nested model: muted passes volume by.
+        cx[p.settings.muted] = false;
+        let _ = read!(cx);
+        assert_eq!(runs(), [5, 4, 3, 2, 3], "muted: its own, the settings', the whole's; not volume's");
+
+        cx[p.title].push('b');
+        let _ = read!(cx);
+        assert_eq!(runs(), [6, 4, 3, 2, 3], "title: the whole's reader alone");
+    });
+}
+
+/// The same for effects, which is what a binding is: an effect on
+/// `cx[player.settings]` delivers for a write to a settings field, and
+/// not for one to `enabled`.
+#[test]
+fn an_effect_on_a_nested_model_delivers_for_its_fields_only() {
+    let delivered = Cell::new(Vec::<u32>::new());
+    root(|cx| {
+        let p = cx.model(player());
+        cx.effect(|cx| cx[p.settings].volume, |_, v| { let mut d = delivered.take(); d.push(v); delivered.set(d); });
+        cx.transaction(|cx| cx[p.settings.volume] = 6);
+        cx.transaction(|cx| cx[p.enabled] = true);
+        cx.transaction(|cx| cx[p.settings] = Settings { volume: 8, muted: true });
+        assert_eq!(delivered.take(), vec![5, 6, 8], "the first run, then the two settings writes; enabled passes by");
+    });
+}
+
+#[derive(PartialEq, Clone, Debug, Model)]
 pub struct Note { pub title: String, pub body: String, #[model] pub style: Editor }
 
 fn note(title: &str) -> Note { Note { title: title.into(), body: String::new(), style: Editor { wrap: true, size: 14, font: "Inter".into() } } }
