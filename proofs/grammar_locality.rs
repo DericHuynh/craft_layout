@@ -22,7 +22,9 @@ pub(crate) open spec fn links_agree<I>(t: Topology<I>) -> bool {
 
 /// A Fill's stack parent is its parent.
 pub(crate) open spec fn stack_parents<I>(t: Topology<I>) -> bool {
-    forall |s: Request<I>| #[trigger] (t.stack_parent)(s) is Some ==> (t.parent)(s.node) == (t.stack_parent)(s)
+    &&& forall |s: Request<I>| #[trigger] (t.stack_parent)(s) is Some ==> (t.parent)(s.node) == (t.stack_parent)(s)
+    // A flex item's stack is its parent too.
+    &&& forall |s: Request<I>| #[trigger] (t.flex_parent)(s) is Some ==> (t.parent)(s.node) == (t.flex_parent)(s)
 }
 
 /// A read the grammar allows (`FRAMEWORK.md` §3.4's vocabulary by where it
@@ -240,6 +242,18 @@ pub(crate) proof fn inputs_are_local<I: Copy>(t: Topology<I>, slot: Request<I>)
             }
             local_concat(t, slot, sr::declaration_prefix(t, slot, false, 3), content);
             local_chained(t, slot, sr::declaration_prefix(t, slot, false, 3) + content);
+            // A flex item's line share, at its parent.
+            let chained_base = sr::chained(t, slot, sr::declaration_prefix(t, slot, false, 3) + content);
+            if let Some(parent) = (t.flex_parent)(slot) {
+                assert((t.parent)(slot.node) == Some(parent));
+                let share = target(parent, sr::across(slot.vertical, (t.turned)(slot.node)), Kind::EvenShare);
+                assert(sr::flex_input(t, slot) == seq![share]);
+                assert(local_read(t, slot, share));
+                local_push(t, slot, chained_base, share);
+                assert(chained_base.push(share) =~= chained_base + sr::flex_input(t, slot));
+            } else {
+                assert(chained_base + sr::flex_input(t, slot) =~= chained_base);
+            }
         }
         Kind::EvenShare => wrap_local(t, slot, slot.vertical, Producer::Share),
         Kind::Flow => match (t.flow_mode)(slot.node) {

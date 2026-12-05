@@ -398,7 +398,9 @@ pub(crate) open spec fn pixel_final<F: FrameFloat>(
         (if axis is X { params.min_size.x } else { params.min_size.y }).is_some(),
         (if axis is X { params.max_size.x } else { params.max_size.y }).is_some(),
         (width_grid_axis.is_some() && width_grid_axis.unwrap().index() == axis.index())
-            || crate::grid_content::templated(params, axis is Y),
+            || crate::grid_content::templated(params, axis is Y)
+            // A flex item's Final adds its share to its Regular.
+            || params.flexes_on(axis),
     )
 }
 
@@ -450,7 +452,9 @@ fn seed_axis<F: FrameFloat>(
     let grid_depends_on_axis = match width_grid_axis {
         Some(main) => main.index() == axis.index(),
         None => false,
-    } || crate::grid_content::templated(*params, matches!(axis, Axis::Y));
+    } || crate::grid_content::templated(*params, matches!(axis, Axis::Y))
+        // A flex item's Final adds its share to its Regular.
+        || params.flexes_on(axis);
     if !cycle_rules::ready_pixel_finals(
         F::finite(pixels), params.min_size.component(axis).is_some(), params.max_size.component(axis).is_some(),
         grid_depends_on_axis,

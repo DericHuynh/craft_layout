@@ -80,8 +80,8 @@ pub(crate) fn sizing_structure_changed(old: &LayoutParams, current: &LayoutParam
         || old.image.is_some() != current.image.is_some()
         || !same_sizing_layout(old.children_layout, current.children_layout)
         // How a size combines its declarations changes what every axis reads.
-        || old.size_rule.x.base as u8 != current.size_rule.x.base as u8
-        || old.size_rule.y.base as u8 != current.size_rule.y.base as u8
+        || old.size_rule.x.base.kind() != current.size_rule.x.base.kind()
+        || old.size_rule.y.base.kind() != current.size_rule.y.base.kind()
         || old.size_rule.x.fill_unit as u8 != current.size_rule.x.fill_unit as u8
         || old.size_rule.y.fill_unit as u8 != current.size_rule.y.fill_unit as u8
         || !same_axis_declarations(old, current, X)

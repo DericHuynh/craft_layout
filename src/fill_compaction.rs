@@ -427,14 +427,254 @@ fn seed_spill<M: SpillMemory>(spill: &mut Vec<FillChild>, inline: &mut InlineCon
     M::copy_inline(spill, prefix);
 }
 
+#[derive(Clone, Copy)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verifier::allow(autoderive_clone_without_spec))]
 pub(crate) enum Terms<N: Copy> {
     Fixed(N),
     Unconstrained(N),
     Constrained(N, FillChild),
+    /// A flex item (`SizeBase::Flex`): its basis, bounds and factors. A
+    /// line with one is resolved by `flex_share`.
+    Flex(FlexTerm),
 }
 
+/// A flex item's inputs to its line: its basis (its Regular size), its
+/// declared bounds, and its grow and shrink factors.
+#[derive(Clone, Copy, Debug)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verifier::allow(autoderive_clone_without_spec))]
+pub(crate) struct FlexTerm {
+    pub basis: Lu,
+    pub min: Option<Lu>,
+    pub max: Option<Lu>,
+    pub grow: Lu,
+    pub shrink: Lu,
+}
+
+impl FlexTerm {
+    /// Its hypothetical size: its basis, clamped by its bounds.
+    #[inline]
+    #[cfg_attr(verus_keep_ghost, verus_verify)]
+    #[cfg_attr(verus_keep_ghost, verus_spec(returns flex_hypothetical::<F>(*self), no_unwind))]
+    pub(crate) fn hypothetical<F: FloatOps>(&self) -> Lu {
+        let size = match self.max { Some(max) => F::min(self.basis, max), None => self.basis };
+        match self.min { Some(min) => F::max(size, min), None => size }
+    }
+}
+
+/// A line's state while `flex_share` reads its rows: the space left, the
+/// weight and the flex factors of the children that flex, whether any does,
+/// and the largest weight of an unconstrained one.
+#[derive(Clone, Copy)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verifier::allow(autoderive_clone_without_spec))]
+pub(crate) struct FlexLine {
+    pub space: Lu,
+    pub weight: Lu,
+    pub factors: Lu,
+    pub flexing: bool,
+    pub widest: Option<Lu>,
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+pub(crate) open spec fn flex_hypothetical<F: FloatOps>(item: FlexTerm) -> Lu {
+    let size = match item.max { Some(max) => F::minimum(item.basis, max), None => item.basis };
+    match item.min { Some(min) => F::maximum(size, min), None => size }
+}
+
+pub(crate) closed spec fn margin_sum<F: FloatOps>(row: ChildTerms<FillNumber<F>>) -> Lu {
+    F::sum(row.margins[0].value, row.margins[1].value)
+}
+
+/// A child's hypothetical size in a line of flex items: a fixed child's
+/// size, a `Fill` child's floor (its basis is zero), a flex item's clamped
+/// basis.
+pub(crate) closed spec fn hypothetical_term<F: FloatOps>(terms: Terms<FillNumber<F>>) -> Lu {
+    match terms {
+        Terms::Fixed(size) => size.value,
+        Terms::Unconstrained(_) => Lu::ZERO,
+        Terms::Constrained(_, fill) => F::maximum(fill.min, Lu::ZERO),
+        Terms::Flex(item) => flex_hypothetical::<F>(item),
+    }
+}
+
+/// The outer hypothetical sizes of the first `n` rows, summed in order.
+pub(crate) closed spec fn outer_sum<F: FloatOps>(rows: Seq<ChildTerms<FillNumber<F>>>, n: nat) -> Lu
+    decreases n,
+{
+    if n == 0 || n > rows.len() { Lu::ZERO }
+    else { F::sum(F::sum(outer_sum::<F>(rows, (n - 1) as nat), margin_sum::<F>(rows[n - 1])), hypothetical_term::<F>(rows[n - 1].terms)) }
+}
+
+pub(crate) closed spec fn shifted<F: FloatOps>(bound: Option<Lu>, basis: Lu) -> Option<Lu> {
+    match bound { Some(b) => Some(F::difference(b, basis)), None => None }
+}
+
+pub(crate) closed spec fn widened<F: FloatOps>(widest: Option<Lu>, weight: Lu) -> Option<Lu> {
+    Some(match widest { Some(old) => F::maximum(old, F::magnitude(weight)), None => F::magnitude(weight) })
+}
+
+/// One row read: what it takes from the space and adds to the weight, and
+/// the bounds it gives the freeze loop.
+pub(crate) closed spec fn flex_step<F: FloatOps>(line: FlexLine, fills: Seq<FillChild>, row: ChildTerms<FillNumber<F>>, grows: bool)
+    -> (FlexLine, Seq<FillChild>)
+{
+    let line = FlexLine { space: F::difference(line.space, margin_sum::<F>(row)), ..line };
+    match row.terms {
+        Terms::Fixed(size) => (FlexLine { space: F::difference(line.space, size.value), ..line }, fills),
+        Terms::Unconstrained(w) => if grows {
+            (FlexLine { weight: F::sum(line.weight, w.value), factors: F::sum(line.factors, w.value), flexing: true,
+                widest: widened::<F>(line.widest, w.value), ..line }, fills)
+        } else { (line, fills) },
+        Terms::Constrained(w, fill) => if grows {
+            (FlexLine { weight: F::sum(line.weight, w.value), factors: F::sum(line.factors, w.value), flexing: true, ..line }, fills.push(fill))
+        } else {
+            (FlexLine { space: F::difference(line.space, F::maximum(fill.min, Lu::ZERO)), ..line }, fills)
+        },
+        Terms::Flex(item) => {
+            let hypothetical = flex_hypothetical::<F>(item);
+            let factor = if grows { item.grow } else { item.shrink };
+            let frozen = !F::less(Lu::ZERO, factor) || (grows && F::less(hypothetical, item.basis))
+                || (!grows && F::less(item.basis, hypothetical));
+            if frozen {
+                (FlexLine { space: F::difference(line.space, hypothetical), ..line }, fills)
+            } else {
+                let w = if grows { item.grow } else { F::product(item.shrink, item.basis) };
+                (FlexLine { space: F::difference(line.space, item.basis), weight: F::sum(line.weight, w),
+                    factors: F::sum(line.factors, factor), flexing: true, ..line },
+                 fills.push(FillChild::bounds::<F>(None, shifted::<F>(item.min, item.basis), shifted::<F>(item.max, item.basis), false, w)))
+            }
+        }
+    }
+}
+
+/// The first `n` rows read from an empty line with `budget` to share.
+pub(crate) closed spec fn flex_fold<F: FloatOps>(rows: Seq<ChildTerms<FillNumber<F>>>, grows: bool, budget: Lu, n: nat)
+    -> (FlexLine, Seq<FillChild>)
+    decreases n,
+{
+    if n == 0 || n > rows.len() {
+        (FlexLine { space: budget, weight: Lu::ZERO, factors: Lu::ZERO, flexing: false, widest: None }, Seq::empty())
+    } else {
+        let prior = flex_fold::<F>(rows, grows, budget, (n - 1) as nat);
+        flex_step::<F>(prior.0, prior.1, rows[n - 1], grows)
+    }
+}
+
+/// The share of a line with flex items (see `flex_share`).
+pub(crate) closed spec fn flex_line_share<F: FloatOps>(rows: Seq<ChildTerms<FillNumber<F>>>, budget: Lu) -> Lu {
+    let grows = F::less(outer_sum::<F>(rows, rows.len()), budget);
+    let (line, fills) = flex_fold::<F>(rows, grows, budget, rows.len());
+    if !line.flexing || !F::less(Lu::ZERO, F::magnitude(line.weight)) { Lu::ZERO } else {
+        let space = if F::less(line.factors, Lu::ONE) { F::product(line.space, line.factors) } else { line.space };
+        frozen_share::<F>(fills, space, line.weight, line.widest)
+    }
+}
+}
+
+/// The share of a line with flex items (css-flexbox §9.7), signed:
+/// negative when the line shrinks. Its rows are its in-flow children in
+/// sibling order; `budget` is the line's inner size less its gaps.
+///
+/// The line grows when its outer hypothetical sizes sum below the budget,
+/// else it shrinks. Children that cannot flex keep their hypothetical size:
+/// fixed children; `Fill` children shrinking (their basis is zero, their
+/// shrink factor zero: their floor); flex items whose factor is zero, or
+/// growing from a basis above their hypothetical size, or shrinking from
+/// one below it. The rest enter the freeze loop in excess over their basis:
+/// the budget less their bases, their bounds less their basis, weighted by
+/// their grow factor or their shrink factor times their basis (a `Fill`
+/// child growing is the case of a zero basis). When the factors of the
+/// flexing children sum below one, they take only that fraction of the
+/// free space.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(share =>
+    ensures share == flex_line_share::<F>(rows@, budget),
+    no_unwind
+))]
+pub(crate) fn flex_share<F: FloatOps, V: VecMemory>(rows: &[ChildTerms<FillNumber<F>>], budget: Lu) -> Lu {
+    // Outer hypothetical sizes: does the line grow or shrink?
+    let mut hypothetical = Lu::ZERO;
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= rows.len(), hypothetical == outer_sum::<F>(rows@, i as nat),
+        decreases rows.len() - i,
+    ))]
+    while i < rows.len() {
+        let row = rows[i];
+        hypothetical = F::add(hypothetical, F::add(row.margins[0].value, row.margins[1].value));
+        let term = match row.terms {
+            Terms::Fixed(size) => size.value,
+            Terms::Unconstrained(_) => Lu::ZERO,
+            Terms::Constrained(_, fill) => F::max(fill.min, Lu::ZERO),
+            Terms::Flex(item) => item.hypothetical::<F>(),
+        };
+        hypothetical = F::add(hypothetical, term);
+        i += 1;
+    }
+    let grows = F::below(hypothetical, budget);
+    let mut line = FlexLine { space: budget, weight: Lu::ZERO, factors: Lu::ZERO, flexing: false, widest: None };
+    let mut fills: Vec<FillChild> = V::empty();
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= rows.len(), (line, fills@) == flex_fold::<F>(rows@, grows, budget, i as nat),
+        decreases rows.len() - i,
+    ))]
+    while i < rows.len() {
+        let row = rows[i];
+        line.space = F::subtract(line.space, F::add(row.margins[0].value, row.margins[1].value));
+        match row.terms {
+            Terms::Fixed(size) => line.space = F::subtract(line.space, size.value),
+            Terms::Unconstrained(w) => if grows {
+                line.weight = F::add(line.weight, w.value);
+                line.factors = F::add(line.factors, w.value);
+                line.flexing = true;
+                let magnitude = F::abs(w.value);
+                line.widest = Some(match line.widest { Some(old) => F::max(old, magnitude), None => magnitude });
+            },
+            Terms::Constrained(w, fill) => if grows {
+                line.weight = F::add(line.weight, w.value);
+                line.factors = F::add(line.factors, w.value);
+                line.flexing = true;
+                V::append(&mut fills, fill);
+            } else {
+                line.space = F::subtract(line.space, F::max(fill.min, Lu::ZERO));
+            },
+            Terms::Flex(item) => {
+                let hypothetical = item.hypothetical::<F>();
+                let factor = if grows { item.grow } else { item.shrink };
+                let frozen = !F::below(Lu::ZERO, factor) || (grows && F::below(hypothetical, item.basis))
+                    || (!grows && F::below(item.basis, hypothetical));
+                if frozen {
+                    line.space = F::subtract(line.space, hypothetical);
+                } else {
+                    let w = if grows { item.grow } else { F::multiply(item.shrink, item.basis) };
+                    line.space = F::subtract(line.space, item.basis);
+                    line.weight = F::add(line.weight, w);
+                    line.factors = F::add(line.factors, factor);
+                    line.flexing = true;
+                    let min = match item.min { Some(b) => Some(F::subtract(b, item.basis)), None => None };
+                    let max = match item.max { Some(b) => Some(F::subtract(b, item.basis)), None => None };
+                    V::append(&mut fills, FillChild::new_with::<F>(None, min, max, false, w));
+                }
+            }
+        }
+        i += 1;
+    }
+    if !line.flexing || !F::below(Lu::ZERO, F::abs(line.weight)) { return Lu::ZERO; }
+    // The flexing children's factors summing below one take only that
+    // fraction of the free space.
+    let space = if F::below(line.factors, Lu::ONE) { F::multiply(line.space, line.factors) } else { line.space };
+    freeze_fill_share::<F>(fills.as_mut_slice(), space, line.weight, line.widest)
+}
+
+
+
+#[derive(Clone, Copy)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verifier::allow(autoderive_clone_without_spec))]
 pub(crate) struct ChildTerms<N: Copy> {
     pub margins: [N; 2],
     pub terms: Terms<N>,
@@ -493,6 +733,8 @@ verus! {
                         Terms::Fixed(size) => (charge(charged, size), bounds),
                         Terms::Unconstrained(weight) => (record_worst(add_weight(charged, weight), weight), bounds),
                         Terms::Constrained(weight, fill) => (add_weight(charged, weight), bounds.push(fill)),
+                        // Never folded: a line with a flex item runs `flex_share`.
+                        Terms::Flex(_) => (charged, bounds),
                     }
                 }
             };
@@ -608,6 +850,8 @@ fn collect_with<I: Children, S: SpillMemory, V: CapacityMemory>(source: &mut I, 
                     collection.weight(weight);
                     collection.mark_unconstrained(weight);
                 }
+                // Never reached: a line with a flex item runs `flex_share`.
+                Terms::Flex(_) => {}
                 Terms::Constrained(weight, fill) => {
                     collection.weight(weight);
                     if !inline.push(fill) {
@@ -625,6 +869,29 @@ fn collect_with<I: Children, S: SpillMemory, V: CapacityMemory>(source: &mut I, 
 
 #[cfg(verus_keep_ghost)]
 verus! {
+/// The rows that are there (in-flow children), in order.
+pub(crate) open spec fn present_rows<N: Copy>(rows: Seq<Option<ChildTerms<N>>>) -> Seq<ChildTerms<N>>
+    decreases rows.len(),
+{
+    if rows.len() == 0 { Seq::empty() } else {
+        let rest = present_rows(rows.drop_first());
+        match rows[0] { Some(row) => seq![row] + rest, None => rest }
+    }
+}
+
+/// Whether some row is a flex item's.
+pub(crate) open spec fn any_flex<N: Copy>(rows: Seq<Option<ChildTerms<N>>>) -> bool
+    decreases rows.len(),
+{
+    rows.len() > 0 && ((rows[0] matches Some(row) && row.terms is Flex) || any_flex(rows.drop_first()))
+}
+
+/// A line's share: css-flexbox §9.7 when one of its children is a flex
+/// item (`flex_share`), else the `Fill` distribution.
+pub(crate) open spec fn flow_line_share<F: FloatOps>(rows: Seq<Option<ChildTerms<FillNumber<F>>>>, budget: Lu) -> Lu {
+    if any_flex(rows) { flex_line_share::<F>(present_rows(rows), budget) } else { share_for_rows::<F>(rows, budget) }
+}
+
 pub(crate) closed spec fn share_for_rows<F: FloatOps>(rows: Seq<Option<ChildTerms<FillNumber<F>>>>, budget: Lu) -> Lu {
     let gathered = collect_rows(rows, fresh(FillNumber::<F>::new(budget)), Seq::empty());
     let (budget, weight, worst) = finish(gathered.0);

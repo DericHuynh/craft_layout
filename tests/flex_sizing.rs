@@ -328,3 +328,75 @@ fn changing_only_the_fill_unit_resizes() {
     solve(&mut tree);
     assert_widths(&tree, &[&wide, &narrow], &[Lu::px(100), Lu::px(100)]);
 }
+
+/// A flex item (`SizeBase::Flex`): `basis` along the row, growing by
+/// `grow` and shrinking by `shrink` (css-flexbox §9.7).
+fn flex(basis: Size, grow: Lu, shrink: Lu) -> LayoutParams {
+    LayoutParams {
+        size: Xy::new(basis, Size::Fill),
+        fill_weight: grow,
+        size_rule: Xy::new(SizeRule { base: SizeBase::Flex { shrink, sized: false }, ..SizeRule::DEFAULT }, SizeRule::DEFAULT),
+        ..LayoutParams::DEFAULT
+    }
+}
+
+/// Growing from a basis: the free space beyond the bases goes by the grow
+/// factors (100 + 2·50 and 50 + 1·50 in a 300 row).
+#[test]
+fn flex_items_grow_from_their_basis() {
+    let mut tree = Tree::new();
+    let root = tree.root();
+    let bar = tree.add_node(&root, row(Lu::px(300))).unwrap();
+    let a = tree.add_node(&bar, flex(Size::Pixels(Lu::px(100)), Lu::px(2), Lu::ONE)).unwrap();
+    let b = tree.add_node(&bar, flex(Size::Pixels(Lu::px(50)), Lu::ONE, Lu::ONE)).unwrap();
+    solve(&mut tree);
+    assert_widths(&tree, &[&a, &b], &[Lu::px(200), Lu::px(100)]);
+}
+
+/// Shrinking: the overflow is taken in proportion to shrink factor times
+/// basis (a 100 row over bases 200 and 100 with factors 1 and 2: 100 over,
+/// taken 200:200, 50 each).
+#[test]
+fn flex_items_shrink_by_factor_times_basis() {
+    let mut tree = Tree::new();
+    let root = tree.root();
+    let bar = tree.add_node(&root, row(Lu::px(200))).unwrap();
+    let a = tree.add_node(&bar, flex(Size::Pixels(Lu::px(200)), Lu::ONE, Lu::ONE)).unwrap();
+    let b = tree.add_node(&bar, flex(Size::Pixels(Lu::px(100)), Lu::ONE, Lu::px(2))).unwrap();
+    solve(&mut tree);
+    assert_widths(&tree, &[&a, &b], &[Lu::px(150), Lu::px(50)]);
+}
+
+/// A maximum freezes an item and the others take what it leaves; a zero
+/// factor keeps the basis; edits re-solve to the same bits as from scratch.
+#[test]
+fn flex_items_freeze_at_their_bounds_and_follow_edits() {
+    let mut tree = Tree::new();
+    let root = tree.root();
+    let bar = tree.add_node(&root, row(Lu::px(400))).unwrap();
+    let capped = tree.add_node(&bar, LayoutParams { max_size: Xy::new(Some(Size::Pixels(Lu::px(120))), None), ..flex(Size::Pixels(Lu::px(100)), Lu::ONE, Lu::ONE) }).unwrap();
+    let free = tree.add_node(&bar, flex(Size::Pixels(Lu::px(100)), Lu::ONE, Lu::ONE)).unwrap();
+    let rigid = tree.add_node(&bar, flex(Size::Pixels(Lu::px(50)), Lu::ZERO, Lu::ONE)).unwrap();
+    solve(&mut tree);
+    // 150 free: the capped one stops at 120, the free one takes 130 more.
+    assert_widths(&tree, &[&capped, &free, &rigid], &[Lu::px(120), Lu::px(230), Lu::px(50)]);
+    // The row narrows to 200: 50 over, by factor times basis 100:100:50.
+    tree.update_node_params(&bar, row(Lu::px(200))).unwrap();
+    solve(&mut tree);
+    assert_widths(&tree, &[&capped, &free, &rigid], &[Lu::px(80), Lu::px(80), Lu::px(40)]);
+}
+
+/// A content basis: the item's text is its basis, and it grows from there.
+#[test]
+fn a_flex_item_grows_from_its_content() {
+    let mut tree = Tree::new();
+    let root = tree.root();
+    let bar = tree.add_node(&root, row(Lu::px(200))).unwrap();
+    let text = tree.add_node_with_context(&bar, LayoutParams { text: TextContent::Fixed, ..flex(Size::FitContent, Lu::ONE, Lu::ONE) }, "aaaa").unwrap();
+    let other = tree.add_node(&bar, flex(Size::Pixels(Lu::px(40)), Lu::ONE, Lu::ONE)).unwrap();
+    solve(&mut tree);
+    // Bases 28.8 and 40, 131.2 free, half each.
+    let half = (Lu::px(200) - Lu::px(4) * CHAR - Lu::px(40)) / Lu::px(2);
+    assert_widths(&tree, &[&text, &other], &[Lu::px(4) * CHAR + half, Lu::px(40) + half]);
+}
+

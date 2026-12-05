@@ -13,7 +13,7 @@ use crate::{cycles::kernel as slots, fill::kernel as fill, stack_share::kernel a
 use crate::solve::{cycle_rules as slots, fill_compaction as fill, fill_collection as collection};
 use crate::declarations::{FillUnit, Axis as RuleAxis};
 use crate::declarations::Size;
-use fill::{FillChild, FillNumber, FloatOps, Terms};
+use fill::{FillChild, FillNumber, FlexTerm, FloatOps, Terms};
 use sizing_requests::{Declarations, target};
 use slots::{Kind, N_SLOTS};
 #[cfg(verus_keep_ghost)]
@@ -97,7 +97,10 @@ spec fn bound<A: ValueModel + ?Sized>(
     bound_input(read_inputs(tree, node), vertical, kind, fractions)
 }
 
+/// Whether its size comes from its line's share: a `Fill` declaration, or
+/// a flex item (`SizeBase::Flex`).
 pub(crate) closed spec fn inputs_use_fill(inputs: ChildInputs, vertical: bool) -> bool {
+    flexes(inputs, vertical) ||
     excluded(declaration(inputs, vertical, Kind::Regular), false) ||
     excluded(declaration(inputs, vertical, Kind::Min), false) ||
     excluded(declaration(inputs, vertical, Kind::Max), false)
@@ -115,11 +118,17 @@ pub(crate) closed spec fn inputs_before_growth<F: fill::FloatModel>(
     } else {
         seen_word::<F>(inputs, vertical, Kind::Regular)
     };
+    let min = match bound_input(inputs, vertical, Kind::Min, fractions) {
+        Some(min) if declaration(inputs, vertical, Kind::Min) == Some(Size::Automatic)
+            && (declaration(inputs, vertical, Kind::Regular) matches Some(Size::Pixels(_)))
+            && rule_of(inputs, vertical).base.caps_minimum() => Some(F::minimum(min, size)),
+        other => other,
+    };
     let capped = match bound_input(inputs, vertical, Kind::Max, fractions) {
         Some(max) => F::minimum(size, max),
         None => size,
     };
-    match bound_input(inputs, vertical, Kind::Min, fractions) {
+    match min {
         Some(min) => F::maximum(capped, min),
         None => capped,
     }
@@ -131,10 +140,36 @@ pub(crate) closed spec fn before_growth<A: ValueModel + ?Sized, F: fill::FloatMo
     inputs_before_growth::<F>(read_inputs(tree, node), vertical, fractions)
 }
 
+/// The child's size rule along `vertical`, as its parent reads it.
+pub(crate) open spec fn rule_of(inputs: ChildInputs, vertical: bool) -> crate::declarations::SizeRule {
+    if axis_of(inputs, vertical) { inputs.layout.size_rule.y } else { inputs.layout.size_rule.x }
+}
+
+/// A flex item, as its stack reads it (`SizeBase::Flex`); a transformed
+/// child is read by its footprint instead.
+pub(crate) open spec fn flexes(inputs: ChildInputs, vertical: bool) -> bool {
+    inputs.layout.flexes_on(if axis_of(inputs, vertical) { crate::declarations::Axis::Y } else { crate::declarations::Axis::X })
+}
+
 pub(crate) closed spec fn inputs_fill_terms<F: fill::FloatModel>(
     inputs: ChildInputs, vertical: bool, weight: Lu,
 ) -> Terms<FillNumber<F>> {
-    if inputs_use_fill(inputs, vertical) {
+    if flexes(inputs, vertical) {
+        let basis = seen_word::<F>(inputs, vertical, Kind::Regular);
+        let min = match bound_input(inputs, vertical, Kind::Min, false) {
+            Some(min) if declaration(inputs, vertical, Kind::Min) == Some(Size::Automatic)
+                && (declaration(inputs, vertical, Kind::Regular) matches Some(Size::Pixels(_)))
+                && rule_of(inputs, vertical).base.caps_minimum() => Some(F::minimum(min, basis)),
+            other => other,
+        };
+        Terms::Flex(fill::FlexTerm {
+            basis,
+            min,
+            max: bound_input(inputs, vertical, Kind::Max, false),
+            grow: weight,
+            shrink: match rule_of(inputs, vertical).base { crate::declarations::SizeBase::Flex { shrink, .. } => shrink, _ => Lu::ZERO },
+        })
+    } else if inputs_use_fill(inputs, vertical) {
         let content = if excluded(declaration(inputs, vertical, Kind::Regular), false) {
             None
         } else {
@@ -209,6 +244,14 @@ fn child_axis<A: ValueModel + ?Sized>(tree: &A, node: A::Id, vertical: bool) -> 
     sizing_requests::across(vertical, tree.params(node).turned)
 }
 
+/// Whether it is a flex item along its parent's `vertical` (`flexes`).
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures out == flexes(read_inputs(tree, node), vertical), no_unwind))]
+fn flex_item<A: ValueModel + ?Sized>(tree: &A, node: A::Id, vertical: bool) -> bool {
+    tree.params(node).flexes_on(if child_axis(tree, node, vertical) { RuleAxis::Y } else { RuleAxis::X })
+}
+
 /// The child's declaration for its parent's `vertical`, on its own axis.
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -254,6 +297,7 @@ fn read_bound<A: Values + ?Sized, F: FloatOps + crate::geometry::ShapeFloat>(tre
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns has_fill(tree, node, vertical), no_unwind))]
 pub(crate) fn any_fill<A: ValueModel + ?Sized>(tree: &A, node: A::Id, vertical: bool) -> bool {
+    flex_item(tree, node, vertical) ||
     skips(declared_size(tree, node, vertical, Kind::Regular), false) ||
     skips(declared_size(tree, node, vertical, Kind::Min), false) ||
     skips(declared_size(tree, node, vertical, Kind::Max), false)
@@ -267,6 +311,15 @@ pub(crate) fn pre_growth<A: Values + ?Sized, F: FloatOps + crate::geometry::Shap
     let size = if skips(declared, fractions) { Lu::ZERO } else { read::<A, F>(tree, node, vertical, Kind::Regular) };
     let min = read_bound::<A, F>(tree, node, vertical, Kind::Min, fractions);
     let max = read_bound::<A, F>(tree, node, vertical, Kind::Max, fractions);
+    // An automatic minimum is capped by a definite size that is the
+    // node's declared one, as its Final caps it (CSS's specified size
+    // suggestion).
+    let rule = tree.params(node).size_rule.component(if child_axis(tree, node, vertical) { RuleAxis::Y } else { RuleAxis::X });
+    let min = match min {
+        Some(min) if matches!(declared_size(tree, node, vertical, Kind::Min), Some(Size::Automatic))
+            && matches!(declared, Some(Size::Pixels(_))) && rule.base.caps_minimum() => Some(F::min(min, size)),
+        other => other,
+    };
     let size = match max { Some(max) => F::min(size, max), None => size };
     match min { Some(min) => F::max(size, min), None => size }
 }
@@ -275,6 +328,28 @@ pub(crate) fn pre_growth<A: Values + ?Sized, F: FloatOps + crate::geometry::Shap
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns planned_terms::<A, F>(tree, node, vertical, weight), no_unwind))]
 pub(crate) fn fill_terms<A: Values + ?Sized, F: FloatOps + crate::geometry::ShapeFloat>(tree: &A, node: A::Id, vertical: bool, weight: Lu) -> Terms<FillNumber<F>> {
+    // A flex item: its basis (its Regular), its declared bounds and its
+    // factors; never its Final, which reads the share.
+    let rule = tree.params(node).size_rule.component(if child_axis(tree, node, vertical) { RuleAxis::Y } else { RuleAxis::X });
+    if flex_item(tree, node, vertical) {
+        let shrink = match rule.base { crate::declarations::SizeBase::Flex { shrink, .. } => shrink, _ => Lu::ZERO };
+        let basis = read::<A, F>(tree, node, vertical, Kind::Regular);
+        // An automatic minimum is capped by a basis that is the declared
+        // size (`SizeBase::caps_minimum`), as its Final caps it.
+        let min = match read_bound::<A, F>(tree, node, vertical, Kind::Min, false) {
+            Some(min) if matches!(declared_size(tree, node, vertical, Kind::Min), Some(Size::Automatic))
+                && matches!(declared_size(tree, node, vertical, Kind::Regular), Some(Size::Pixels(_)))
+                && rule.base.caps_minimum() => Some(F::min(min, basis)),
+            other => other,
+        };
+        return Terms::Flex(FlexTerm {
+            basis,
+            min,
+            max: read_bound::<A, F>(tree, node, vertical, Kind::Max, false),
+            grow: weight,
+            shrink,
+        });
+    }
     if any_fill(tree, node, vertical) {
         let declared = declared_size(tree, node, vertical, Kind::Regular);
         let content = if skips(declared, false) { None } else { Some(read::<A, F>(tree, node, vertical, Kind::Regular)) };
@@ -306,7 +381,8 @@ pub(crate) open spec fn fill_reads(inputs: ChildInputs, vertical: bool, kind: Ki
     !transformed(inputs) && {
     let resolved = |k: Kind| declaration(inputs, vertical, k);
     let fills = |k: Kind| resolved(k) is Some && resolved(k).unwrap() is Fill;
-    if fills(Kind::Regular) || fills(Kind::Min) || fills(Kind::Max) {
+    // A flex item's terms read its declarations too, never its Final.
+    if flexes(inputs, vertical) || fills(Kind::Regular) || fills(Kind::Min) || fills(Kind::Max) {
         (kind is Regular || kind is Min || kind is Max) && resolved(kind) is Some && !(resolved(kind).unwrap() is Fill)
     } else {
         kind is Final

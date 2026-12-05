@@ -1019,6 +1019,11 @@ impl<T: Solve + ?Sized> sizing_finish::FinishAccess for SizingFinisher<'_, T> {
     }
 
     #[inline(always)]
+    fn flex_parent(&self, slot: sizing_requests::Request<Self::Id>) -> Option<Self::Id> {
+        sizing_requests::RequestSource::flex_parent(self.tree, slot)
+    }
+
+    #[inline(always)]
     fn params(&self, node: Self::Id) -> &LayoutParams {
         self.tree.node_layout_params(node)
     }
@@ -1374,6 +1379,18 @@ impl<T: Solve + ?Sized> sizing_requests::RequestSource for T {
     #[inline(always)]
     fn stack_parent(&self, slot: sizing_requests::Request<Self::Id>) -> Option<Self::Id> {
         Solve::stack_parent(self, slot.node, slot.axis())
+    }
+
+    #[inline(always)]
+    fn flex_parent(&self, slot: sizing_requests::Request<Self::Id>) -> Option<Self::Id> {
+        if self.node_layout_params(slot.node).flexes_on(slot.axis()) {
+            Solve::stack_parent(self, slot.node, slot.axis())
+        } else { None }
+    }
+
+    #[inline(always)]
+    fn flexes(&self, slot: sizing_requests::Request<Self::Id>) -> bool {
+        self.node_layout_params(slot.node).flexes_on(slot.axis())
     }
 
     #[inline(always)]

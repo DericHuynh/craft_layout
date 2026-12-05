@@ -340,6 +340,45 @@ pub enum SizeBase {
     /// a content-sized parent (a stretched child that keeps its minimum
     /// free, for example for `MinContent`).
     Maximum,
+    /// A flex item's size along its stack's main axis (css-flexbox §9.7):
+    /// its Regular size is its flex basis, and it takes its share of the
+    /// line's free space from there, `fill_weight` (its `flex-grow`) of it
+    /// when the line has room, `shrink` times its basis less when the line
+    /// overflows, then its minimum and maximum clamp it. Outside a stack's
+    /// main axis it is `Regular`.
+    Flex {
+        /// Its `flex-shrink`.
+        shrink: Lu,
+        /// Whether its basis is its declared size (CSS's `flex-basis:
+        /// auto` over a definite `width` or `height`): it then caps its
+        /// automatic minimum, as CSS's specified size suggestion. Another
+        /// basis (`flex-basis: 0`, content) does not.
+        sized: bool,
+    },
+}
+
+impl SizeBase {
+    /// Which base, without a flex item's factor: what the dependency
+    /// structure depends on (a factor is data).
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(returns self.kind(), no_unwind))]
+    pub(crate) const fn kind(self) -> u8 {
+        match self { SizeBase::Regular => 0, SizeBase::Maximum => 1, SizeBase::Flex { .. } => 2 }
+    }
+
+    /// Whether a definite Regular caps the automatic minimum: always but
+    /// for a flex item whose basis is not its declared size.
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(returns self.caps_minimum(), no_unwind))]
+    pub(crate) const fn caps_minimum(self) -> bool { !matches!(self, SizeBase::Flex { sized: false, .. }) }
+
+    /// Whether it is a flex item's base.
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(returns self.flexes(), no_unwind))]
+    pub(crate) const fn flexes(self) -> bool { matches!(self, SizeBase::Flex { .. }) }
 }
 
 /// What a `Fill` bound counts in.
@@ -357,6 +396,18 @@ pub enum FillUnit {
 }
 
 impl LayoutParams {
+    /// Whether it is a flex item along `axis` (`SizeBase::Flex`): its rule
+    /// says so, its basis is not `Fill` (a basis is its own; a `Fill`
+    /// Regular would read the share it feeds), and it has no layout
+    /// transform (its parent reads its footprint).
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(returns self.flexes_on(axis), no_unwind))]
+    pub(crate) fn flexes_on(&self, axis: Axis) -> bool {
+        let (rule, size) = if axis.index() == 1 { (self.size_rule.y, self.size.y) } else { (self.size_rule.x, self.size.x) };
+        rule.base.flexes() && !matches!(size, Size::Fill) && self.transform.is_none()
+    }
+
     /// Whether either axis departs from the default size rule (fast paths
     /// that recompute sizes leave such nodes to the general path).
     #[inline(always)]

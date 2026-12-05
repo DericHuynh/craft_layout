@@ -18,6 +18,9 @@ pub(crate) open spec fn closed<I: Copy>(topology: Topology<I>, live: Set<I>) -> 
         #[trigger] optional(live, (topology.parent)(id))
     &&& forall |slot: Request<I>| live.contains(slot.node) ==>
         #[trigger] optional(live, (topology.stack_parent)(slot))
+    // The stack a flex item takes its share from.
+    &&& forall |slot: Request<I>| live.contains(slot.node) ==>
+        #[trigger] optional(live, (topology.flex_parent)(slot))
     &&& forall |id: I, index: int| live.contains(id) && 0 <= index < (topology.children)(id).len() ==>
         live.contains((#[trigger] (topology.children)(id)[index]).node)
     // The sibling a chained slot follows.
@@ -186,6 +189,7 @@ pub(crate) proof fn inputs_stay_in_neighborhood<I: Copy>(topology: Topology<I>, 
     requires live.contains(slot.node),
         declaration_input(topology, slot) is ParentFinal ==> optional(live, (topology.parent)(slot.node)),
         declaration_input(topology, slot) is ParentShare ==> optional(live, (topology.stack_parent)(slot)),
+        optional(live, (topology.flex_parent)(slot)),
         forall |i: int| 0 <= i < (topology.children)(slot.node).len() ==>
             live.contains((#[trigger] (topology.children)(slot.node)[i]).node),
         chain_live(live, (topology.chain)(slot)),
@@ -212,6 +216,11 @@ pub(crate) proof fn inputs_stay_in_neighborhood<I: Copy>(topology: Topology<I>, 
                 concatenate(live, base, seq![input]);
                 assert(base.push(input) =~= base + seq![input]);
             }
+            // A flex item's line share, at its stack parent.
+            let chained_base = chained(topology, slot, base);
+            assert(all(live, chained_base));
+            assert(all(live, flex_input(topology, slot)));
+            concatenate(live, chained_base, flex_input(topology, slot));
         }
         Kind::EvenShare => wrap_targets(topology, live, slot, slot.vertical, Producer::Share),
         Kind::Flow => match (topology.flow_mode)(slot.node) {
@@ -280,6 +289,7 @@ pub(crate) proof fn inputs_stay_live<I: Copy>(topology: Topology<I>, live: Set<I
 {
     assert(optional(live, (topology.parent)(slot.node)));
     assert(optional(live, (topology.stack_parent)(slot)));
+    assert(optional(live, (topology.flex_parent)(slot)));
     assert(chain_live(live, (topology.chain)(slot)));
     inputs_stay_in_neighborhood(topology, live, slot);
 }
@@ -320,6 +330,9 @@ pub(crate) proof fn live_links_close<I: Copy>(topology: Topology<I>, live: Set<I
         forall |node: I| live.contains(node) ==> #[trigger] optional(live, (topology.parent)(node)),
         forall |slot: Request<I>| (#[trigger] (topology.stack_parent)(slot)).is_some()
             ==> (topology.stack_parent)(slot) == (topology.parent)(slot.node),
+        // A flex item's stack is its parent.
+        forall |slot: Request<I>| (#[trigger] (topology.flex_parent)(slot)).is_some()
+            ==> (topology.flex_parent)(slot) == (topology.parent)(slot.node),
         forall |node: I| live.contains(node) ==> #[trigger] chain(child_ids(topology, node), first(node), sibling),
         // A chained slot follows a sibling, a live node.
         forall |slot: Request<I>| live.contains(slot.node) ==> #[trigger] chain_live(live, (topology.chain)(slot)),
@@ -328,6 +341,12 @@ pub(crate) proof fn live_links_close<I: Copy>(topology: Topology<I>, live: Set<I
     assert forall |slot: Request<I>| live.contains(slot.node)
         implies #[trigger] optional(live, (topology.stack_parent)(slot)) by {
         if (topology.stack_parent)(slot).is_some() {
+            assert(optional(live, (topology.parent)(slot.node)));
+        }
+    }
+    assert forall |slot: Request<I>| live.contains(slot.node)
+        implies #[trigger] optional(live, (topology.flex_parent)(slot)) by {
+        if (topology.flex_parent)(slot).is_some() {
             assert(optional(live, (topology.parent)(slot.node)));
         }
     }
@@ -357,6 +376,8 @@ pub(crate) open spec fn extend<I: Copy>(topology: Topology<I>, live: Set<I>) -> 
         turned: |node: I| live.contains(node) && (topology.turned)(node),
         transformed: |node: I| live.contains(node) && (topology.transformed)(node),
         chain: |slot: Request<I>| if live.contains(slot.node) { (topology.chain)(slot) } else { None },
+        flex_parent: |slot: Request<I>| if live.contains(slot.node) { (topology.flex_parent)(slot) } else { None },
+        flexes: |slot: Request<I>| live.contains(slot.node) && (topology.flexes)(slot),
     }
 }
 

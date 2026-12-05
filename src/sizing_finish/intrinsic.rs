@@ -125,7 +125,18 @@ pub(crate) open spec fn child_declaration<A: FinishModel + ?Sized>(access: &A, c
 
 pub(crate) open spec fn pre_grow_bound<A: FinishModel + ?Sized>(access: &A, child: Request<A::Id>) -> Option<Lu> {
     match child_declaration(access, child) {
-        Some(size) if !size.is_flex() => Some(access.finish_values(child.node)[key(child).1 as int]),
+        Some(size) if !size.is_flex() => {
+            let word = access.finish_values(child.node)[key(child).1 as int];
+            let regular = target(child.node, child.vertical, Kind::Regular);
+            let rule = if child.vertical { access.finish_layout(child.node).size_rule.y } else { access.finish_layout(child.node).size_rule.x };
+            // An automatic minimum is capped by a definite size that is
+            // the child's declared one (CSS's specified size suggestion).
+            Some(if child.kind is Min && size == Size::Automatic
+                && (child_declaration(access, regular) matches Some(Size::Pixels(_))) && rule.base.caps_minimum()
+            {
+                A::Float::minimum(word, access.finish_values(regular.node)[key(regular).1 as int])
+            } else { word })
+        }
         _ => None,
     }
 }
@@ -928,7 +939,18 @@ fn intrinsic_bound<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, child: A:
     if size.is_flex() { return None; }
     #[cfg(verus_keep_ghost)]
     proof! { child_value_ready(access, slot, input, cursor@); }
-    Some(read(access, input))
+    let word = read(access, input);
+    let regular = target(child, input.vertical, Kind::Regular);
+    // An automatic minimum is capped by a definite declared size.
+    if matches!(kind, Kind::Min) && matches!(size, Size::Automatic)
+        && matches!(access.declaration(regular), Some(Size::Pixels(_)))
+        && access.params(child).size_rule.component(input.axis()).base.caps_minimum()
+    {
+        #[cfg(verus_keep_ghost)]
+        proof! { child_value_ready(access, slot, regular, cursor@); }
+        return Some(A::Float::min(word, read(access, regular)));
+    }
+    Some(word)
 }
 
 #[inline(always)]

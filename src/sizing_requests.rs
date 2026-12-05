@@ -209,6 +209,13 @@ pub(crate) struct Topology<I> {
     /// A grid whose lanes are a template chains its items: each one's lane
     /// is chosen once the one before it is placed.
     pub chain: spec_fn(Request<I>) -> Option<Request<I>>,
+    /// The stack parent whose share a flex item takes along the slot's axis
+    /// (`SizeBase::Flex`): its Final reads that parent's `EvenShare`, and
+    /// the parent's share reads its declarations, not its Final.
+    pub flex_parent: spec_fn(Request<I>) -> Option<I>,
+    /// Whether the node is a flex item along the slot's axis
+    /// (`LayoutParams::flexes_on`): its stack reads its declarations.
+    pub flexes: spec_fn(Request<I>) -> bool,
 }
 
 pub(crate) trait RequestView {
@@ -396,6 +403,7 @@ pub(crate) open spec fn wrap_declaration<I: Copy>(
 }
 
 pub(crate) open spec fn wrap_has_fill<I: Copy>(topology: Topology<I>, child: I, main: bool) -> bool {
+    ||| (topology.flexes)(target(child, main, Kind::Regular))
     ||| (topology.form)(target(child, main, Kind::Regular)) is Some && (topology.form)(target(child, main, Kind::Regular)).unwrap() is Fill
     ||| (topology.form)(target(child, main, Kind::Min)) is Some && (topology.form)(target(child, main, Kind::Min)).unwrap() is Fill
     ||| (topology.form)(target(child, main, Kind::Max)) is Some && (topology.form)(target(child, main, Kind::Max)).unwrap() is Fill
@@ -429,6 +437,14 @@ pub(crate) open spec fn wrap_inputs<I: Copy>(
         )
 }
 
+/// A flex item's Final reads its line's share (`Topology::flex_parent`).
+pub(crate) open spec fn flex_input<I: Copy>(topology: Topology<I>, slot: Request<I>) -> Seq<Request<I>> {
+    match (topology.flex_parent)(slot) {
+        Some(parent) => seq![target(parent, across(slot.vertical, (topology.turned)(slot.node)), Kind::EvenShare)],
+        None => Seq::empty(),
+    }
+}
+
 pub(crate) open spec fn ordered_children<I: Copy>(topology: Topology<I>, slot: Request<I>) -> bool {
     match slot.kind {
         Kind::EvenShare => wrap_spec::distinct(wrap_rows(topology, slot.node, slot.vertical)),
@@ -442,7 +458,8 @@ pub(crate) open spec fn ordered_children<I: Copy>(topology: Topology<I>, slot: R
 
 pub(crate) open spec fn inputs<I: Copy>(topology: Topology<I>, slot: Request<I>) -> Seq<Request<I>> {
     match slot.kind {
-        Kind::Final => chained(topology, slot, declaration_prefix(topology, slot, false, 3) + content_inputs(topology, slot)),
+        Kind::Final => chained(topology, slot, declaration_prefix(topology, slot, false, 3) + content_inputs(topology, slot))
+            + flex_input(topology, slot),
         Kind::EvenShare => wrap_inputs(topology, slot.node, slot.vertical, Producer::Share),
         Kind::Flow => match (topology.flow_mode)(slot.node) {
             FlowMode::Wrap(main) => wrap_inputs(topology, slot.node, main, Producer::Cross),
@@ -478,6 +495,13 @@ pub(crate) trait RequestSource: RequestView {
     fn stack_parent(&self, slot: Request<Self::Id>) -> Option<Self::Id>;
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == (self.topology().parent)(node), no_unwind))]
     fn parent(&self, node: Self::Id) -> Option<Self::Id>;
+    /// The stack parent whose share a flex item takes along `slot`'s axis
+    /// (`SizeBase::Flex`), if it is one there.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == (self.topology().flex_parent)(slot), no_unwind))]
+    fn flex_parent(&self, slot: Request<Self::Id>) -> Option<Self::Id>;
+    /// Whether the node is a flex item along `slot`'s axis.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == (self.topology().flexes)(slot), no_unwind))]
+    fn flexes(&self, slot: Request<Self::Id>) -> bool;
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == (self.topology().parent_flow)(slot, parent), no_unwind))]
     fn parent_uses_flow(&self, slot: Request<Self::Id>, parent: Self::Id) -> bool;
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == (self.topology().parent_other)(slot, parent), no_unwind))]
@@ -913,7 +937,9 @@ impl<A: RequestAccess> FlowRequestSchedule for WrapBinding<A> {
         if self.access.source().transformed(child) { return true; }
         // A turned child is read on its other axis (`across`).
         let main = across(self.main, self.access.source().turned(child));
-        matches!(self.access.source().form(target(child, main, Kind::Regular)), Some(Form::Fill))
+        // A flex item's declarations, never its Final, feed the share.
+        self.access.source().flexes(target(child, main, Kind::Regular))
+            || matches!(self.access.source().form(target(child, main, Kind::Regular)), Some(Form::Fill))
             || matches!(self.access.source().form(target(child, main, Kind::Min)), Some(Form::Fill))
             || matches!(self.access.source().form(target(child, main, Kind::Max)), Some(Form::Fill))
     }
@@ -1012,6 +1038,10 @@ pub(crate) fn request_inputs<A: RequestAccess>(mut access: A, slot: Request<A::I
             }
             if let Some(input) = access.source().chain(slot) {
                 access.emit(input);
+            }
+            // A flex item's Final takes its share of its line.
+            if let Some(parent) = access.source().flex_parent(slot) {
+                access.emit(target(parent, across(slot.vertical, access.source().turned(slot.node)), Kind::EvenShare));
             }
         }
         Kind::EvenShare => access = wrap(access, slot.node, slot.vertical, Producer::Share),

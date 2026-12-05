@@ -155,6 +155,8 @@ impl NodeLayoutData {
         if !matches!(main_size, Size::Pixels(_) | Size::AspectRatio(_))
             || params.min_size.x.is_some() || params.min_size.y.is_some()
             || params.max_size.x.is_some() || params.max_size.y.is_some()
+            // A flex item's Final adds its share to its Regular.
+            || params.custom_size_rule()
         {
             return None;
         }

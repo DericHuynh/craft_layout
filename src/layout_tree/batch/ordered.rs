@@ -121,6 +121,13 @@ fn shape_of<A: Solve<NodeId = usize>>(host: &A, node: usize) -> Option<u32> {
         {
             return None;
         }
+        // Nor does a flex item's Final, which reads its line's share
+        // (`SizeBase::Flex`): such a frame runs on the scheduler.
+        if RequestSource::flex_parent(host, sizing_requests::target(node, vertical, Kind::Final)).is_some()
+            || RequestSource::flexes(host, sizing_requests::target(node, vertical, Kind::Regular))
+        {
+            return None;
+        }
         for kind in [Kind::Regular, Kind::Min, Kind::Max] {
             let slot = sizing_requests::target(node, vertical, kind);
             let code = match RequestSource::form(host, slot) {

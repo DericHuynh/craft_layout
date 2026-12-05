@@ -2635,9 +2635,14 @@ pub(crate) open spec fn hides<A: CaptureSource, B: CaptureSource>(a: &A, b: &B) 
     &&& u.intrinsic_flow == t.intrinsic_flow && u.intrinsic_other == t.intrinsic_other
     &&& u.flow_mode == t.flow_mode && u.content_tracks == t.content_tracks && u.turned == t.turned
     &&& u.transformed == t.transformed && u.chain == t.chain
+    &&& u.flex_parent == t.flex_parent && u.flexes == t.flexes
     // A static sequence has no place for a slot that follows a sibling:
     // such trees are scheduled (`batch::ordered::shape_of`).
     &&& forall|slot: Request<usize>| (#[trigger] (t.chain)(slot)) is None
+    // Nor for a flex item, whose Final reads its line's share: such trees
+    // are scheduled too.
+    &&& forall|slot: Request<usize>| (#[trigger] (t.flex_parent)(slot)) is None
+    &&& forall|slot: Request<usize>| !#[trigger] (t.flexes)(slot)
     &&& forall|p: usize| #[trigger] (u.children)(p).len() == (t.children)(p).len()
     &&& forall|p: usize, j: int| 0 <= j < (t.children)(p).len() ==> {
         &&& (#[trigger] (u.children)(p)[j]).node == (t.children)(p)[j].node

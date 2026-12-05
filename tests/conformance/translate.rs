@@ -8,7 +8,7 @@ use crate::ahem::AhemText;
 use crate::css::{Style, Value};
 use craft_layout::{
     Anchor, Arrange, Axis, ChildrenLayout, GridTemplate, GridTracks, LayoutParams, LayoutTree, MainAxisCellSize, Margin, NodeId, Pos,
-    Lu, Size, SizeBase, TextContent, Track, TrackMax, TrackMin, Xy, FillUnit,
+    Lu, Size, SizeBase, TextContent, Track, TrackMax, TrackMin, Xy,
 };
 
 pub type Tree = LayoutTree<AhemText>;
@@ -24,7 +24,7 @@ pub enum Parent {
     /// stretched items are too.
     /// `justify`: its `justify-content` keyword and whether its direction
     /// is reversed, for an absolute child's static position.
-    Flex { main: Axis, align_items: Align, rtl: bool, wraps: bool, definite_cross: bool, justify: (&'static str, bool) },
+    Flex { main: Axis, align_items: Align, rtl: bool, wraps: bool, definite_cross: bool, definite_main: bool, justify: (&'static str, bool) },
     Block { rtl: bool },
     /// A grid: its items stretch on both axes unless they align. `content`:
     /// whether its tracks on each axis read their items.
@@ -525,37 +525,34 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                 }
             }
         }
-        Parent::Flex { main, align_items, wraps, definite_cross, .. } => {
+        Parent::Flex { main, align_items, wraps, definite_cross, definite_main, .. } => {
             let cross = main.other();
-            if grow > Lu::ZERO {
-                if !matches!(basis, Some(Value::Px(v)) if v == Lu::ZERO) && !matches!(basis, Some(Value::Percent(p)) if p == Lu::ZERO) {
-                    return unsupported("flex-grow with a non-zero basis");
-                }
-                declared[main] = Some(Size::Fill);
-                params.fill_weight = grow;
-                // CSS's automatic minimum (`min-width: auto`): a growing
-                // item is never narrower than its content.
-                if params.min_size[main].is_none() && !params.scrolls[main] {
-                    params.min_size[main] = Some(Size::Automatic);
-                }
-            } else if let Some(basis) = basis {
-                declared[main] = size(Some(basis), "flex-basis", extra(main))?;
+            // A flex item (css-flexbox §9.7): its Regular size is its basis
+            // (`flex-basis`, else under `auto` its main size, else its
+            // content), `fill_weight` its `flex-grow`, the rule's `shrink`
+            // its `flex-shrink`, and its minimum CSS's automatic one
+            // (`min-width: auto`) unless it scrolls.
+            // Under `auto` a definite main size is the basis, and caps the
+            // automatic minimum (CSS's specified size suggestion).
+            let sized = matches!(basis, None | Some(Value::Auto)) && matches!(declared[main], Some(Size::Pixels(_)));
+            let basis = match basis {
+                None | Some(Value::Auto) => declared[main].unwrap_or(Size::FitContent),
+                Some(Value::Content) => Size::FitContent,
+                // A percentage of an indefinite container is `content`.
+                Some(Value::Percent(_)) if !definite_main => Size::FitContent,
+                other => size(other, "flex-basis", extra(main))?.unwrap_or(Size::FitContent),
+            };
+            declared[main] = Some(basis);
+            params.fill_weight = grow;
+            // A basis that fills its line (`stretch`) is the line's size: a
+            // `Fill` item; any other is a flex item's.
+            if basis == Size::Fill {
+                params.fill_weight = Lu::ONE;
+            } else {
+                params.size_rule[main].base = SizeBase::Flex { shrink, sized };
             }
-            if declared[main].is_none() {
-                declared[main] = Some(Size::FitContent);
-            }
-            // CSS's flex-shrink: an item that does not grow shrinks with an
-            // overflowing line in proportion to its size (a `Fill` maximum
-            // counted in its content), down to its automatic minimum.
-            if grow == Lu::ZERO && shrink > Lu::ZERO && !wraps && params.max_size[main].is_none()
-                && matches!(declared[main], Some(Size::Pixels(_) | Size::FitContent))
-            {
-                params.max_size[main] = Some(Size::Fill);
-                params.size_rule[main].fill_unit = FillUnit::Content;
-                params.fill_weight = shrink;
-                if params.min_size[main].is_none() && matches!(declared[main], Some(Size::FitContent)) {
-                    params.min_size[main] = Some(Size::Automatic);
-                }
+            if params.min_size[main].is_none() && !params.scrolls[main] {
+                params.min_size[main] = Some(Size::Automatic);
             }
             let alignment = align_self.unwrap_or(align_items);
             if declared[cross].is_none() {
@@ -687,6 +684,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
             rtl,
             wraps: matches!(params_of_node.children_layout, ChildrenLayout::Sequence { lines: Some(_), .. }),
             definite_cross: matches!(params_of_node.size[main.other()], Size::Pixels(_) | Size::Fill),
+            definite_main: matches!(params_of_node.size[main], Size::Pixels(_) | Size::Fill),
             justify: own_justify_content,
         },
         (None, "block") => Parent::Block { rtl },

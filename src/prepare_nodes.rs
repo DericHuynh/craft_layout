@@ -814,7 +814,8 @@ pub(crate) fn begin<T: StartActions + ?Sized>(
             Some(value) if value.axis.index() == axis.index() => Some(value),
             _ => match *params.size.component(axis) {
                 Size::Pixels(size) if T::Float::finite(size) && params.min_size.component(axis).is_none()
-                    && params.max_size.component(axis).is_none() => Some(KnownAxis { axis, size: (size), rank: 0 }),
+                    && params.max_size.component(axis).is_none() && !params.flexes_on(axis)
+                    => Some(KnownAxis { axis, size: (size), rank: 0 }),
                 _ => None,
             },
         };

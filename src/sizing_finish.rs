@@ -171,6 +171,8 @@ pub(crate) open spec fn has_unbounded_final_inputs(params: LayoutParams, axis: A
         is Some && sizing_requests::raw_size(params, axis.index() == 1, Kind::Regular).unwrap() is FitContent)
     // A corner-avoiding node's Final is capped at its declared bound.
     &&& !params.containment.avoids_corners()
+    // A flex item's Final adds its share to its Regular.
+    &&& !params.flexes_on(axis)
 }
 
 pub(crate) open spec fn permits_direct_final(params: LayoutParams, axis: Axis, flags: NodeFlags) -> bool {
@@ -455,14 +457,22 @@ pub(crate) open spec fn extended<A: FinishModel + ?Sized>(access: &A, slot: Requ
     } else { extent }
 }
 
-pub(crate) open spec fn shared_fill_extent<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>, parent: A::Id) -> Lu {
+/// The share of `slot`'s line: its stack's `EvenShare`, or in a wrap its
+/// own line's.
+pub(crate) open spec fn line_share<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>, parent: A::Id) -> Lu {
     let share = target(parent, parent_vertical(access, slot), Kind::EvenShare);
-    let value = if access.finish_flags(parent).0 & NodeFlags::WRAP_CONTAINER == 0 {
+    if access.finish_flags(parent).0 & NodeFlags::WRAP_CONTAINER == 0 {
         access.finish_values(parent)[key(share).1 as int]
     } else {
         line_extent(access, slot.node, producer_phase(access, share), wrap_metrics::Metric::Share)
-    };
-    A::Float::product(value, (access.finish_layout(slot.node).fill_weight))
+    }
+}
+
+pub(crate) open spec fn shared_fill_extent<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>, parent: A::Id) -> Lu {
+    let value = line_share(access, slot, parent);
+    // A line of flex items shares a negative amount when it shrinks; a
+    // `Fill` child then keeps nothing.
+    A::Float::product(A::Float::maximum(value, Lu::ZERO), (access.finish_layout(slot.node).fill_weight))
 }
 
 pub(crate) open spec fn scalar_declaration<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>) -> Option<Size> {
@@ -594,7 +604,8 @@ proof fn is_final_input<A: FinishModel>(access: &A, slot: Request<A::Id>, kind: 
     let declared = sizing_requests::declaration_prefix(access.topology(), slot, false, 3);
     let all = sizing_requests::inputs(access.topology(), slot);
     // Its declarations come first; its content inputs and chain input follow.
-    assert(all == sizing_requests::chained(access.topology(), slot, declared + sizing_requests::content_inputs(access.topology(), slot)));
+    assert(all == sizing_requests::chained(access.topology(), slot, declared + sizing_requests::content_inputs(access.topology(), slot))
+        + sizing_requests::flex_input(access.topology(), slot));
     assert(prefix == if form(regular).is_some() { Seq::<Request<A::Id>>::empty().push(regular) } else { Seq::empty() });
     assert(through_min == if form(min).is_some() { prefix.push(min) } else { prefix });
     assert(declared == if form(max).is_some() { through_min.push(max) } else { through_min });
@@ -602,6 +613,21 @@ proof fn is_final_input<A: FinishModel>(access: &A, slot: Request<A::Id>, kind: 
     assert(0 <= wanted < declared.len());
     assert(declared[wanted] == target(slot.node, slot.vertical, kind));
     assert(all[wanted] == declared[wanted]);
+}
+
+/// A flex item's Final reads its line's share: its last input.
+proof fn flex_share_input<A: FinishModel>(access: &A, slot: Request<A::Id>, parent: A::Id)
+    requires slot.kind is Final, (access.topology().flex_parent)(slot) == Some(parent),
+    ensures sizing_requests::inputs(access.topology(), slot).contains(
+        target(parent, sizing_requests::across(slot.vertical, (access.topology().turned)(slot.node)), Kind::EvenShare)),
+{
+    let t = access.topology();
+    let share = target(parent, sizing_requests::across(slot.vertical, (t.turned)(slot.node)), Kind::EvenShare);
+    let base = sizing_requests::chained(t, slot, sizing_requests::declaration_prefix(t, slot, false, 3) + sizing_requests::content_inputs(t, slot));
+    let all = sizing_requests::inputs(t, slot);
+    assert(sizing_requests::flex_input(t, slot) == seq![share]);
+    assert(all == base + seq![share]);
+    assert(all[base.len() as int] == share);
 }
 
 } // verus!
@@ -626,6 +652,14 @@ pub(crate) trait FinishAccess: FinishModel {
         no_unwind
     ))]
     fn stack_parent(&self, slot: Request<Self::Id>) -> Option<Self::Id>;
+
+    /// The stack parent whose share a flex item takes (`Topology::flex_parent`).
+    #[cfg_attr(verus_keep_ghost, verus_spec(parent =>
+        ensures parent == (self.topology().flex_parent)(slot),
+            parent is Some ==> self.finish_layout(slot.node).flexes_on(slot.axis()),
+        no_unwind
+    ))]
+    fn flex_parent(&self, slot: Request<Self::Id>) -> Option<Self::Id>;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(params => ensures *params == self.finish_layout(node), no_unwind))]
     fn params(&self, node: Self::Id) -> &LayoutParams;
@@ -1260,7 +1294,8 @@ pub(crate) open spec fn bound_word<A: FinishModel + ?Sized>(access: &A, slot: Re
         if kind is Min && resolved == Some(Size::Automatic) {
             // A content-based minimum is capped by a definite size, and by
             // the fixed tracks it spans.
-            let sized = if sizing_requests::resolved_size(params, slot.vertical, Kind::Regular) matches Some(Size::Pixels(_)) {
+            let sized = if (sizing_requests::resolved_size(params, slot.vertical, Kind::Regular) matches Some(Size::Pixels(_)))
+                && (if slot.vertical { params.size_rule.y } else { params.size_rule.x }).base.caps_minimum() {
                 A::Float::minimum(word, direct_regular(access, slot))
             } else { word };
             Some(match automatic_cap_at(access, slot) { Some(cap) => A::Float::minimum(sized, cap), None => sized })
@@ -1296,7 +1331,29 @@ pub(crate) open spec fn stretches<A: FinishModel + ?Sized>(access: &A, slot: Req
     &&& (access.topology().stack_parent)(max).is_none()
 }
 
+/// A flex item's Final (css-flexbox §9.7): its basis (its Regular) plus
+/// its grow factor times its line's share, or its shrink factor times its
+/// basis times a negative share, clamped by its bounds.
+pub(crate) open spec fn flex_extent<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>, parent: A::Id) -> Lu {
+    let share = line_share(access, slot, parent);
+    let basis = direct_regular(access, slot);
+    let params = access.finish_layout(slot.node);
+    let shrink = match (if slot.vertical { params.size_rule.y } else { params.size_rule.x }).base {
+        crate::declarations::SizeBase::Flex { shrink, .. } => shrink, _ => Lu::ZERO,
+    };
+    let weight = if share.0 < 0 { A::Float::product(shrink, basis) } else { params.fill_weight };
+    clamp_extent::<A::Float>(A::Float::sum(basis, A::Float::product(weight, share)),
+        final_bound(access, slot, Kind::Min), final_bound(access, slot, Kind::Max))
+}
+
 pub(crate) open spec fn final_extent<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>) -> Lu {
+    match (access.topology().flex_parent)(slot) {
+        Some(parent) => flex_extent(access, slot, parent),
+        None => non_flex_extent(access, slot),
+    }
+}
+
+pub(crate) open spec fn non_flex_extent<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>) -> Lu {
     let size = if stretches(access, slot) {
         let space = match final_bound(access, slot, Kind::Max) { Some(space) => space, None => direct_regular(access, slot) };
         clamp_extent::<A::Float>(space, final_bound(access, slot, Kind::Min), None)
@@ -1361,7 +1418,8 @@ fn bound<A: FinishAccess>(access: &A, slot: Request<A::Id>, kind: Kind) -> Optio
             read_dependency(access, slot, input);
         }
         let word = read(access, input);
-        let sized = if matches!(access.declaration(regular), Some(Size::Pixels(_))) {
+        let sized = if matches!(access.declaration(regular), Some(Size::Pixels(_)))
+            && access.params(slot.node).size_rule.component(slot.axis()).base.caps_minimum() {
             #[cfg(verus_keep_ghost)]
             proof! {
                 is_final_input(access, slot, Kind::Regular);
@@ -1413,6 +1471,8 @@ fn scaled_bound<A: FinishAccess>(access: &A, slot: Request<A::Id>, kind: Kind, r
 pub(crate) fn unbounded_final_input(params: &LayoutParams, axis: Axis) -> Option<bool> {
     if params.min_size.component(axis).is_some() || params.max_size.component(axis).is_some()
         || params.containment.avoids_corners()
+        // A flex item's Final adds its share to its Regular.
+        || params.flexes_on(axis)
         || matches!(params.children_layout, ChildrenLayout::Grid {
             main_axis, columns: MainAxisCellSize::Width(_), ..
         } if main_axis.index() == axis.index())
@@ -1458,6 +1518,27 @@ fn final_size<A: FinishAccess>(access: &mut A, slot: Request<A::Id>) -> Lu {
     let axis = slot.axis();
     let flags = access.flags(slot.node);
     let max_slot = target(slot.node, slot.vertical, Kind::Max);
+    // A flex item: its basis plus its share of its line (css-flexbox §9.7).
+    if let Some(parent) = access.flex_parent(slot) {
+        let shrink = match access.params(slot.node).size_rule.component(axis).base { SizeBase::Flex { shrink, .. } => shrink, _ => Lu::ZERO };
+        {
+            let share_slot = target(parent, sizing_requests::across(slot.vertical, access.turned(slot.node)), Kind::EvenShare);
+            #[cfg(verus_keep_ghost)]
+            proof! { flex_share_input(access, slot, parent); read_dependency(access, slot, share_slot); }
+            // A wrap keeps each line's share with its items.
+            let flags = access.flags(parent);
+            let share = if flags.0 & NodeFlags::WRAP_CONTAINER == 0 {
+                read(access, share_slot)
+            } else {
+                line_metric(access, slot.node, flags.check_state(slot.axis(), Kind::EvenShare), wrap_metrics::Metric::Share)
+            };
+            // Its grow factor when the line grows, its shrink factor times
+            // its basis when it shrinks; then clamped (`FlexTerm::size`).
+            let weight = if share.0 < 0 { A::Float::multiply(shrink, initial) } else { access.params(slot.node).fill_weight };
+            let grown = A::Float::add(initial, A::Float::multiply(weight, share));
+            return clamp::<A::Float>(grown, min, max);
+        }
+    }
     let stretched = matches!(access.params(slot.node).size_rule.component(axis).base, SizeBase::Maximum)
         && matches!(access.declaration(max_slot), Some(Size::Fill)) && access.stack_parent(max_slot).is_none();
     let size = if stretched {
@@ -1579,6 +1660,10 @@ pub(crate) fn compute_size<A: FlowAccess>(access: &mut A, slot: Request<A::Id>) 
                     } else {
                         line_metric(access, slot.node, flags.check_state(slot.axis(), Kind::EvenShare), wrap_metrics::Metric::Share)
                     };
+                    // A line of flex items shares a negative amount when it
+                    // shrinks; a `Fill` child (basis and shrink factor zero)
+                    // then keeps nothing, not a negative size.
+                    let value = A::Float::max(value, Lu::ZERO);
                     A::Float::multiply(value, access.params(slot.node).fill_weight)
                 } else {
                     parent_size(access, slot, true)
@@ -2466,12 +2551,15 @@ pub(crate) struct FinalFields {
     pub transform: Option<crate::geometry::LayoutTransform>,
     pub turned: bool,
     pub shape: crate::geometry::ShapeFields,
+    /// A flex item's grow factor (`SizeBase::Flex`).
+    pub fill_weight: Lu,
 }
 
 pub(crate) open spec fn final_fields(p: LayoutParams) -> FinalFields {
     FinalFields {
         size: p.size, min_size: p.min_size, max_size: p.max_size, size_rule: p.size_rule, scrolls: p.scrolls,
         grid_span: p.grid_span, transform: p.transform, turned: p.turned, shape: crate::geometry::shape_fields(p),
+        fill_weight: p.fill_weight,
     }
 }
 
@@ -2482,7 +2570,11 @@ pub(crate) open spec fn same_final_data<A: FinishModel>(a: &A, b: &A, slot: Requ
     &&& final_fields(a.finish_layout(slot.node)) == final_fields(b.finish_layout(slot.node))
     &&& same_flag_data(a.finish_flags(slot.node), b.finish_flags(slot.node))
     &&& a.finish_window() == b.finish_window()
-    &&& forall|p: A::Id| (a.topology().parent)(slot.node) == Some(p) ==> #[trigger] same_fields(a.finish_layout(p), b.finish_layout(p))
+    &&& forall|p: A::Id| (a.topology().parent)(slot.node) == Some(p) ==> {
+        &&& #[trigger] same_fields(a.finish_layout(p), b.finish_layout(p))
+        // A flex item reads whether its parent wraps (its line's share).
+        &&& same_flag_data(a.finish_flags(p), b.finish_flags(p))
+    }
 }
 
 /// Agreeing on all of a node's fields, they agree on its Final ones.
@@ -2491,6 +2583,7 @@ pub(crate) proof fn same_data_final<A: FinishModel>(a: &A, b: &A, slot: Request<
     ensures same_final_data(a, b, slot),
 {
     let (x, y) = (finish_fields(a.finish_layout(slot.node)), finish_fields(b.finish_layout(slot.node)));
+    assert(x.fill_weight == y.fill_weight);
     assert(x.size == y.size && x.min_size == y.min_size && x.max_size == y.max_size && x.size_rule == y.size_rule);
     assert(x.scrolls == y.scrolls && x.grid_span == y.grid_span && x.transform == y.transform && x.turned == y.turned);
     assert(x.outline == y.outline && x.padding == y.padding && x.children_layout == y.children_layout && x.containment == y.containment);
@@ -2556,10 +2649,11 @@ pub(crate) open spec fn same_state<A: FinishModel>(a: &A, b: &A, slot: Request<A
 }
 
 /// The host's links between the dispatcher's topology and the parameters:
-/// a Fill's stack parent is its parent, and a slot reads its parent's Flow
+/// a Fill's stack parent and a flex item's flex parent are its parent, and a slot reads its parent's Flow
 /// exactly when it is a Wrap item's cross axis.
 pub(crate) open spec fn parent_links<A: FinishModel>(a: &A, slot: Request<A::Id>) -> bool {
     &&& forall|p: A::Id| (a.topology().stack_parent)(slot) == Some(p) ==> #[trigger] (a.topology().parent)(slot.node) == Some(p)
+    &&& forall|p: A::Id| (a.topology().flex_parent)(slot) == Some(p) ==> #[trigger] (a.topology().parent)(slot.node) == Some(p)
     &&& forall|p: A::Id| #[trigger] (a.topology().parent)(slot.node) == Some(p) ==>
         (a.topology().parent_flow)(slot, p) == wrap_cross(
             ParentContext { child: &a.finish_layout(slot.node), layout: a.finish_layout(p).children_layout }, parent_slot(a, slot))
@@ -2571,6 +2665,9 @@ pub(crate) open spec fn forms_match<A: FinishModel>(a: &A, node: A::Id, vertical
     &&& forall|kind: Kind| (kind is Regular || kind is Min || kind is Max) ==>
         #[trigger] (a.topology().form)(target(node, vertical, kind))
             == form(scalar_declaration(a, target(node, vertical, kind)))
+    // Whether it is a flex item is its parameters' `flexes_on`.
+    &&& (a.topology().flexes)(target(node, vertical, Kind::Regular))
+        == a.finish_layout(node).flexes_on(if vertical { crate::declarations::Axis::Y } else { crate::declarations::Axis::X })
     // Whether it is turned is its parameters' `turned`.
     &&& (a.topology().turned)(node) == a.finish_layout(node).turned
     // Whether it is transformed is whether its parameters hold a transform.
@@ -2677,10 +2774,7 @@ pub(crate) proof fn final_locality<A: FinishModel>(a: &A, b: &A, slot: Request<A
     requires
         slot.kind is Final, regular_present(a, slot),
         same_final_data(a, b, slot), same_input_values(a, b, slot),
-        forms_match(a, slot.node, slot.vertical),
-        // The cell its parent assigned it: where an automatic minimum applies.
-        a.finish_grid_column(slot.node) == b.finish_grid_column(slot.node),
-        a.finish_grid_row(slot.node) == b.finish_grid_row(slot.node),
+        forms_match(a, slot.node, slot.vertical), same_state(a, b, slot), parent_links(a, slot),
     ensures final_extent(a, slot) == final_extent(b, slot),
 {
     let t = a.topology();
@@ -2708,6 +2802,24 @@ pub(crate) proof fn final_locality<A: FinishModel>(a: &A, b: &A, slot: Request<A
     }
     assert(bound_word(a, slot, Kind::Min) == bound_word(b, slot, Kind::Min));
     assert(bound_word(a, slot, Kind::Max) == bound_word(b, slot, Kind::Max));
+    // A flex item: its line's share is an input too.
+    if let Some(parent) = (t.flex_parent)(slot) {
+        flex_share_input(a, slot, parent);
+        let share_slot = target(parent, sizing_requests::across(slot.vertical, (t.turned)(slot.node)), Kind::EvenShare);
+        assert(inputs.contains(share_slot));
+        assert(a.finish_values(parent)[key(share_slot).1 as int] == b.finish_values(parent)[key(share_slot).1 as int]);
+        assert(a.finish_layout(slot.node).fill_weight == b.finish_layout(slot.node).fill_weight);
+        assert(a.finish_layout(slot.node).size_rule == b.finish_layout(slot.node).size_rule);
+        assert((t.parent)(slot.node) == Some(parent));
+        assert(same_fields(a.finish_layout(parent), b.finish_layout(parent)));
+        assert(same_flag_data(a.finish_flags(parent), b.finish_flags(parent)));
+        assert(share_slot == target(parent, parent_vertical(a, slot), Kind::EvenShare));
+        assert(grid_track_word(a, target(parent, parent_vertical(a, slot), Kind::Final)) == grid_track_word(b, target(parent, parent_vertical(a, slot), Kind::Final)));
+        assert(producer_phase(a, share_slot) == producer_phase(b, share_slot));
+        assert(a.wrap_words()[slot.node] == b.wrap_words()[slot.node]);
+        assert(line_share(a, slot, parent) == line_share(b, slot, parent));
+        assert(flex_extent(a, slot, parent) == flex_extent(b, slot, parent));
+    }
 }
 
 

@@ -10,19 +10,19 @@ craft is scored against Chrome's own rectangles: the 6,604 browser-generated fix
 
 ## Where it stands
 
-2026-12-04 (start): **2,951 pass, 593 fail, 0 diverge, 3,060 unsupported**; now **3,439 pass, 505 fail, 2,660 unsupported** (fixtures come in fours: border-box and content-box, left-to-right and right-to-left).
+2026-12-04 (start): **2,951 pass, 593 fail, 0 diverge, 3,060 unsupported**; now **3,827 pass, 489 fail, 2,288 unsupported** (fixtures come in fours: border-box and content-box, left-to-right and right-to-left).
 
 | Category | Pass | Fail | Diverges | Unsupported | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| block | 409 | 115 | 0 | 596 | 1,120 |
-| blockflex | 24 | 16 | 0 | 12 | 52 |
-| blockgrid | 52 | 4 | 0 | 0 | 56 |
+| block | 573 | 123 | 0 | 424 | 1,120 |
+| blockflex | 40 | 8 | 0 | 4 | 52 |
+| blockgrid | 56 | 0 | 0 | 0 | 56 |
 | contain | 0 | 0 | 0 | 32 | 32 |
-| flex | 841 | 271 | 0 | 1,628 | 2,740 |
+| flex | 1,449 | 175 | 0 | 1,116 | 2,740 |
 | float | 0 | 0 | 0 | 160 | 160 |
-| grid | 1,581 | 151 | 0 | 608 | 2,340 |
-| gridflex | 4 | 20 | 0 | 20 | 44 |
-| leaf | 40 | 16 | 0 | 4 | 60 |
+| grid | 1,637 | 167 | 0 | 536 | 2,340 |
+| gridflex | 28 | 0 | 0 | 16 | 44 |
+| leaf | 44 | 16 | 0 | 0 | 60 |
 
 ## Phases, by fixtures unlocked
 
@@ -43,6 +43,16 @@ craft is scored against Chrome's own rectangles: the 6,604 browser-generated fix
 
 Out of scope unless asked: `flex-wrap: balance` (116, a Chrome experiment, not in a CSS specification) and `contain` (32).
 
+## Phase 1 design: flexible lengths from a basis
+
+- **Declaration.** `SizeBase::Flex { shrink, sized }` on the item's main axis: its Regular size is the flex basis (`Pixels`, `FitContent`, `Frac`), `fill_weight` is `flex-grow`, `shrink` is `flex-shrink`; its `min_size`/`max_size` are CSS's (`Automatic` for `min-width: auto`).
+- **Reads.** The stack parent's `EvenShare` reads a Flex child as it reads a child with a `Fill` declaration: its Regular, Min and Max words (`wrap_has_fill` counts it), never its Final. The child's Final reads its own declarations and, new, its stack parent's `EvenShare` (`inputs(Final)`).
+- **The line (css-flexbox §9.7).** The producer sums the line's outer hypothetical sizes (fixed children's Finals, `Fill` children's floors, Flex children's `clamp(basis, min, max)`) and grows when they are less than the inner size, else shrinks. Flex children that cannot flex (factor zero; growing with a basis above their hypothetical size, shrinking with one below) are fixed at their hypothetical size; the rest enter the verified freeze loop in excess-over-basis coordinates: the budget less their bases, bounds `min − basis` and `max − basis`, weight `flex-grow` or `flex-shrink × basis`. The share it publishes is signed (negative when shrinking); a line with no Flex child keeps today's floor at zero. When the unfrozen factors sum below one, the free space is scaled by that sum.
+- **The item.** `Final = clamp(basis + w·s, min, max)`, with `w` the grow factor when `s ≥ 0`, else `flex-shrink × basis`. This is the freeze loop's own result: a child frozen at a bound stays past it as the share moves the other way.
+- **Automatic minimum.** CSS's content-based minimum is capped by the specified size suggestion: a definite declared size caps it, and a flex item's basis only when that basis is its declared size (`sized`, `SizeBase::caps_minimum`; `flex-basis: 0` does not cap it). The cap applies in the Final, the share terms and intrinsic rows.
+- **Wraps.** A flex item in a wrap reads its own line's share from the line words.
+- **Fast paths** reject the rule (`custom_size_rule`), so only the verified general path runs it.
+
 ## Expected divergences (to confirm by reproducing first)
 
 - **The giraffe, wrapping half.** A content-sized box whose `Fill` child wraps: craft gives the child the width its siblings give the box, and wraps it there. CSS (and Chrome) size the box to the paragraph's unwrapped max-content. Craft's answer is the one the dependency graph has.
@@ -58,3 +68,4 @@ Each is a hypothesis until phase work reproduces Chrome's number exactly; only t
 - 2026-12-04, 3,113 → 3,399: an absolute child of a flex container without insets sits at its static position (css-flexbox §4.1: `justify-content` and its alignment as the only item); insets count from the padding box, end insets and both insets with an `auto` size translate, and an absolute box's margins apply (`free_margins`). Engine: a free node's margins are physical on a flipped axis too (its start margin is `margin[1]` there), as `LayoutParams::margin` says; spec and code changed together, `proofs/view.rs` 2,343 verified, 0 errors, both configurations. A percentage of an indefinite viewport axis is `auto` (this passes `chrome_issue_325928327`, the giraffe's ratio half, which Chrome now gets right too). `aspect-ratio` with neither axis given takes its height from its content width; `stretch` sizes are `Fill`, `min-content` is `MinContent`.
 - Engine gap found: a grid item's min-content contribution is read from its `Min` slot only when its minimum is `Automatic`; with a declared `min-width` it falls back to its max-content (the 40 `grid_intrinsic_track_sizes_001_*` failures). Needs the item's min-content measured apart from its minimum.
 - 2026-12-04, 3,399 → 3,439: a block container's `align-content` aligns its content as one subject (css-align-3 §5.4), distribution falling back as for one subject; `align-items` does not apply to it.
+- 2026-12-04, 3,439 → 3,827: phase 1, flexible lengths (design above). Every flex item is a `SizeBase::Flex` item now (the translator's zero-basis `Fill` and shrink emulation are gone); a `stretch` basis stays a `Fill`; a percentage basis of an indefinite container is `content`. Engine: `fill_compaction::flex_share` (verified against `flex_line_share`), the Final's new share input through the topology's `flex_parent`, the capped automatic minimum; ordered frames decline flex nodes. `proofs/view.rs` 2,363 verified, 0 errors, both configurations. The runner no longer fails on two hints whose outcome is CSS's own: `FitContentCollapsed` (an empty item from a zero basis) and `ImpossibleFracChildren` (percentages of a content-sized box, which CSS sizes as `auto`); rectangles are still compared.

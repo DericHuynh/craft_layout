@@ -1248,13 +1248,20 @@ impl<'a, A: FlowAccess> fill::Children for FlowFill<'a, A> {
         final(access).ready() == old(access).ready(),
         final(access).wrap_effects() == old(access).wrap_effects(),
         final(access).wrap_words() == old(access).wrap_words(),
-        out == fill::share_for_rows::<A::ShareFloat>(old(access).fill_rows(axis, first, stop), budget),
+        out == fill::flow_line_share::<A::ShareFloat>(old(access).fill_rows(axis, first, stop), budget),
         same_scan_fields(old(access), final(access)),
     no_unwind
 ))]
 fn resolve_flow_fill<A: FlowAccess>(access: &mut A, axis: Axis, budget: Lu,
     first: Option<A::Id>, stop: Option<A::Id>,
 ) -> Lu {
+    // A line with a flex item runs css-flexbox §9.7 (`fill::flex_share`).
+    if let Some(rows) = flex_rows(access, axis, first, stop) {
+        let share = fill::flex_share::<A::ShareFloat, A::ShareMemory>(rows.as_slice(), budget);
+        #[cfg(verus_keep_ghost)]
+        proof! { assert(same_scan_fields(old(access), access)); }
+        return share;
+    }
     let share = {
         let mut input = FlowFill { access: &mut *access, axis };
         let result = fill::distribute_with::<_, A::ShareFloat, A::ShareSpill, A::ShareMemory>(
@@ -1280,6 +1287,80 @@ fn resolve_flow_fill<A: FlowAccess>(access: &mut A, axis: Axis, budget: Lu,
     share
 }
 
+/// The line's rows when one of them is a flex item, in sibling order.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    requires admitted_fill(access, axis, first, stop),
+    ensures match out {
+        Some(rows) => fill::any_flex(access.fill_rows(axis, first, stop)) && rows@ == fill::present_rows(access.fill_rows(axis, first, stop)),
+        None => !fill::any_flex(access.fill_rows(axis, first, stop)),
+    },
+    no_unwind
+))]
+fn flex_rows<A: FlowAccess>(access: &A, axis: Axis, first: Option<A::Id>, stop: Option<A::Id>)
+    -> Option<Vec<fill::ChildTerms<fill::FillNumber<A::ShareFloat>>>>
+{
+    let mut rows: Vec<fill::ChildTerms<fill::FillNumber<A::ShareFloat>>> = A::ShareMemory::empty();
+    let mut flex = false;
+    let mut next = first;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant next.is_some() ==> access.fill_live(next.unwrap()),
+            access.fill_rows(axis, None, stop).len() == 0,
+            fill::present_rows(access.fill_rows(axis, first, stop)) == rows@ + fill::present_rows(access.fill_rows(axis, next, stop)),
+            fill::any_flex(access.fill_rows(axis, first, stop)) == (flex || fill::any_flex(access.fill_rows(axis, next, stop))),
+        ensures next.is_none(),
+            fill::present_rows(access.fill_rows(axis, first, stop)) == rows@ + fill::present_rows(access.fill_rows(axis, next, stop)),
+            fill::any_flex(access.fill_rows(axis, first, stop)) == (flex || fill::any_flex(access.fill_rows(axis, next, stop))),
+        decreases access.fill_remaining(next, stop),
+    ))]
+    while next.is_some() {
+        let child = match next { Some(child) => child, None => break };
+        let step = access.fill_row(child, axis, stop);
+        let (following, row) = match step {
+            Some(step) => step,
+            None => {
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    let here = access.fill_rows(axis, next, stop);
+                    assert(here.len() == 0);
+                    assert(fill::present_rows(here) =~= Seq::empty());
+                    assert(!fill::any_flex(here));
+                }
+                next = None;
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    let none = access.fill_rows(axis, next, stop);
+                    assert(fill::present_rows(none) =~= Seq::empty());
+                    assert(!fill::any_flex(none));
+                }
+                break;
+            }
+        };
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            let here = access.fill_rows(axis, next, stop);
+            let rest = access.fill_rows(axis, following, stop);
+            assert(here.drop_first() =~= rest);
+            if let Some(r) = row { assert(rows@.push(r) + fill::present_rows(rest) =~= rows@ + (seq![r] + fill::present_rows(rest))); }
+        }
+        if let Some(row) = row {
+            flex = flex || matches!(row.terms, fill::Terms::Flex(_));
+            A::ShareMemory::append(&mut rows, row);
+        }
+        next = following;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        let tail = access.fill_rows(axis, next, stop);
+        assert(next.is_none());
+        assert(tail.len() == 0);
+        assert(fill::present_rows(tail) =~= Seq::empty());
+        assert(!fill::any_flex(tail));
+        assert(rows@ + Seq::<fill::ChildTerms<fill::FillNumber<A::ShareFloat>>>::empty() =~= rows@);
+    }
+    if flex { Some(rows) } else { None }
+}
+
 #[cfg(verus_keep_ghost)]
 verus! {
 
@@ -1296,7 +1377,7 @@ pub(crate) open spec fn even_share_value<A: FlowShareModel + ?Sized>(access: &A,
         let gaps = declared_gaps(access, slot.node, slot.axis());
         let budget = inner_extent::<A::Float>(share_inner(access, slot), gaps);
         let rows = segment_fill_rows(access, slot, slot.axis(), first, None);
-        fill::share_for_rows::<A::ShareFloat>(rows, budget)
+        fill::flow_line_share::<A::ShareFloat>(rows, budget)
     }
 }
 
@@ -1337,7 +1418,7 @@ pub(crate) open spec fn share_line_writes<A: FlowShareModel + ?Sized>(before: &A
     let start = if next.is_some() { seq![LineWrite::Start(next.unwrap())] } else { Seq::empty() };
     if has_fill {
         start.push(LineWrite::Metric(first, next, wrap_metrics::Metric::Share,
-            fill::share_for_rows::<A::ShareFloat>(segment_fill_rows(before, slot, axis, first, next), line_budget::<A>(own, spacing, count))))
+            fill::flow_line_share::<A::ShareFloat>(segment_fill_rows(before, slot, axis, first, next), line_budget::<A>(own, spacing, count))))
     } else { start }
 }
 
