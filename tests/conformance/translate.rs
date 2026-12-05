@@ -243,7 +243,9 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
 
     // Box edges. Borders lay out exactly like padding.
     let edges = |side: &str| -> Result<Lu> { Ok(px(&style, &format!("padding-{side}"))? + px(&style, &format!("border-{side}"))?) };
-    params.padding = Xy::new([edges("left")?, edges("right")? + gutter.x], [edges("top")?, edges("bottom")? + gutter.y]);
+    // The vertical scrollbar sits at the inline end: the left, right to left.
+    let (gutter_left, gutter_right) = if rtl { (gutter.x, Lu::ZERO) } else { (Lu::ZERO, gutter.x) };
+    params.padding = Xy::new([edges("left")? + gutter_left, edges("right")? + gutter_right], [edges("top")?, edges("bottom")? + gutter.y]);
     // A block item's `auto` inline margins share the spare space across its
     // container (`craft_css::BlockFlow::auto_margins`).
     let block_item = matches!(context, Parent::Block { .. });
@@ -269,7 +271,9 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
         "content-box" => true,
         other => return unsupported(format!("box-sizing={other}")),
     };
-    let extra = |axis: Axis| if content_box { params.padding[axis][0] + params.padding[axis][1] } else { Lu::ZERO };
+    // A content-box size adds padding and borders, not the scrollbar
+    // gutter, which comes out of the content box (css-overflow-3 §3.1).
+    let extra = |axis: Axis| if content_box { params.padding[axis][0] + params.padding[axis][1] - gutter[axis] } else { Lu::ZERO };
     let (extra_x, extra_y) = (extra(Axis::X), extra(Axis::Y));
 
     let width = size(style.value("width"), "width", extra_x)?;
@@ -662,6 +666,24 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
         }
     }
     params.size = Xy::new(declared.x.unwrap_or(Size::FitContent), declared.y.unwrap_or(Size::FitContent));
+    // A box is never smaller than its padding and borders: the content box
+    // clamps at zero (css-sizing-3 §3.3, `box-sizing`), whatever the size,
+    // maximum or minimum asks. A scrollbar gutter gives way instead.
+    for axis in [Axis::X, Axis::Y] {
+        let edges = params.padding[axis][0] + params.padding[axis][1] - gutter[axis];
+        if edges <= Lu::ZERO { continue; }
+        let floor = |size: Size| match size { Size::Pixels(v) if v < edges => Size::Pixels(edges), other => other };
+        params.size[axis] = floor(params.size[axis]);
+        params.max_size[axis] = params.max_size[axis].map(floor);
+        // A content-sized box already holds its edges.
+        let sized_by_content = matches!(params.size[axis], Size::FitContent | Size::MinContent)
+            && !matches!(params.size_rule[axis].base, SizeBase::Flex { .. });
+        params.min_size[axis] = match params.min_size[axis] {
+            None if sized_by_content => None,
+            None => Some(Size::Pixels(edges)),
+            Some(min) => Some(floor(min)),
+        };
+    }
 
     let unread = style.unread();
     if !unread.is_empty() {
