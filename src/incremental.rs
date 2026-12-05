@@ -158,6 +158,7 @@ pub(crate) fn placement_only(old: LayoutParams, new: LayoutParams) -> bool {
         window_overflow: old.window_overflow,
         free_margins: old.free_margins,
         offset: old.offset,
+        auto_margins: old.auto_margins,
         margin: if free { old.margin } else { new.margin },
         ..new
     })

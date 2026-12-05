@@ -1,5 +1,7 @@
-//! Relative offsets (`LayoutParams::offset`, CSS's `position: relative`):
-//! a moved node takes its descendants along and nothing else follows. Every
+//! Placement-only declarations: relative offsets (`LayoutParams::offset`,
+//! CSS's `position: relative`), where a moved node takes its descendants
+//! along and nothing else follows, and automatic margins
+//! (`LayoutParams::auto_margins`), which share the space a line leaves. Every
 //! scenario also re-solves from scratch, with and without ordered frames,
 //! and compares the exact bits, so the incremental, batch and ordered paths
 //! agree.
@@ -93,4 +95,37 @@ fn a_moved_leaf_leaves_the_packed_paths() {
     solve(&mut tree);
     assert_eq!(at(&tree, &bar, &leaves[7]), [Lu::px(72), Lu::px(2)]);
     assert_eq!(at(&tree, &bar, &leaves[8]), [Lu::px(80), Lu::ZERO]);
+}
+
+fn auto(width: i32, sides: [bool; 2]) -> LayoutParams {
+    LayoutParams { auto_margins: Xy::new(sides, [false, false]), ..sized(width, 10) }
+}
+
+fn fixed_row(width: i32, arrange: Arrange) -> LayoutParams {
+    LayoutParams {
+        size: Xy::new(Size::Pixels(Lu::px(width)), Size::FitContent),
+        children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange, spacing: Lu::px(2), lines: None },
+        ..LayoutParams::DEFAULT
+    }
+}
+
+#[test]
+fn automatic_margins_share_the_space_a_line_leaves() {
+    let mut tree = Tree::new();
+    let root = tree.root();
+    // 100 wide, children 10 + 20 + 10 and two gaps of 2: 56 left, over three
+    // automatic margins, 56/3 each; the arrangement places nothing.
+    let bar = tree.add_node(&root, fixed_row(100, Arrange::Center)).unwrap();
+    let a = tree.add_node(&bar, sized(10, 10)).unwrap();
+    let b = tree.add_node(&bar, auto(20, [true, true])).unwrap();
+    let c = tree.add_node(&bar, auto(10, [true, false])).unwrap();
+    solve(&mut tree);
+    let share = Lu::px(56) / Lu::px(3);
+    assert_eq!(at(&tree, &bar, &a)[0], Lu::ZERO);
+    assert_eq!(at(&tree, &bar, &b)[0], Lu::px(12) + share);
+    assert_eq!(at(&tree, &bar, &c)[0], Lu::px(34) + share * Lu::px(3));
+    // Without room they are zero and the arrangement places the line.
+    tree.update_node_params(&bar, fixed_row(30, Arrange::End)).unwrap();
+    solve(&mut tree);
+    assert_eq!(at(&tree, &bar, &a)[0], Lu::px(-14));
 }

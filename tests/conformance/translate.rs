@@ -251,21 +251,23 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
     let block_item = matches!(context, Parent::Block { .. });
     // A grid item's `auto` margins align it in its area.
     let grid_item = matches!(context, Parent::Grid { .. }) && !matches!(style.keyword("position", "relative"), "absolute");
-    // A flex item's `auto` margins across its line align it there.
-    let flex_cross = match context {
-        Parent::Flex { main, .. } if !matches!(style.keyword("position", "relative"), "absolute") => Some(main.other()),
-        _ => None,
+    // A flex item's `auto` margins across its line align it there, and
+    // along a single line share the space it leaves (`auto_margins`).
+    let (flex_cross, flex_main) = match context {
+        Parent::Flex { main, wraps, .. } if !matches!(style.keyword("position", "relative"), "absolute") =>
+            (Some(main.other()), if wraps { None } else { Some(main) }),
+        _ => (None, None),
     };
     let inline = |name: &str| -> Result<(Margin, bool)> {
         match style.value(name) {
-            Some(Value::Auto) if block_item || grid_item || flex_cross == Some(Axis::X) => Ok((Margin::ZERO, true)),
+            Some(Value::Auto) if block_item || grid_item || flex_cross == Some(Axis::X) || flex_main == Some(Axis::X) => Ok((Margin::ZERO, true)),
             _ => Ok((margin(&style, name)?, false)),
         }
     };
     let ((left, left_auto), (right, right_auto)) = (inline("margin-left")?, inline("margin-right")?);
     let block_margin = |name: &str| -> Result<(Margin, bool)> {
         match style.value(name) {
-            Some(Value::Auto) if grid_item || flex_cross == Some(Axis::Y) => Ok((Margin::ZERO, true)),
+            Some(Value::Auto) if grid_item || flex_cross == Some(Axis::Y) || flex_main == Some(Axis::Y) => Ok((Margin::ZERO, true)),
             _ => Ok((margin(&style, name)?, false)),
         }
     };
@@ -633,6 +635,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
             // from stretching (css-flexbox §8.1): both centre it, one
             // pushes it to the other side.
             let cross_auto = if cross == Axis::X { (left_auto, right_auto) } else { (top_auto, bottom_auto) };
+            params.auto_margins[main] = if main == Axis::X { [left_auto, right_auto] } else { [top_auto, bottom_auto] };
             let alignment = match cross_auto {
                 (true, true) => Align::Center,
                 (true, false) => Align::End,

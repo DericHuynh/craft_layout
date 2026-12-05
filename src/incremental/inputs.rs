@@ -176,12 +176,12 @@ impl SameInput for LayoutParams {
     /// in their sizes. `Parts::differing` says in which parts two records
     /// differ; this is whether they do at all.
     fn same_input(&self, other: &Self) -> bool {
-        let Self { position, size, min_size, max_size, padding, margin, children_layout, free_placement, free_margins, offset, grid_rows, subgrid_rows, implicit_tracks, track_align, scrolls,
+        let Self { position, size, min_size, max_size, padding, margin, children_layout, free_placement, free_margins, offset, auto_margins, grid_rows, subgrid_rows, implicit_tracks, track_align, scrolls,
             grid_span, grid_start, text, content_measure, image, anchor, children_origin_flipped, turned, transform, outline, containment, contour_spacing, children_clearance, window_overflow,
             fill_weight, size_rule, disabled } = self;
         size.same_input(&other.size) && min_size.same_input(&other.min_size) && max_size.same_input(&other.max_size)
             && padding.same_input(&other.padding) && *margin == other.margin && children_layout.same_input(&other.children_layout)
-            && *free_placement == other.free_placement && *free_margins == other.free_margins && offset.same_input(&other.offset) && same_rows(grid_rows, &other.grid_rows) && *subgrid_rows == other.subgrid_rows && same_implicit(implicit_tracks, &other.implicit_tracks) && *track_align == other.track_align && *scrolls == other.scrolls && *grid_span == other.grid_span && *grid_start == other.grid_start && *text == other.text
+            && *free_placement == other.free_placement && *free_margins == other.free_margins && offset.same_input(&other.offset) && *auto_margins == other.auto_margins && same_rows(grid_rows, &other.grid_rows) && *subgrid_rows == other.subgrid_rows && same_implicit(implicit_tracks, &other.implicit_tracks) && *track_align == other.track_align && *scrolls == other.scrolls && *grid_span == other.grid_span && *grid_start == other.grid_start && *text == other.text
             && *content_measure == other.content_measure && image.same_input(&other.image)
             && position.same_input(&other.position) && anchor.same_input(&other.anchor)
             && *children_origin_flipped == other.children_origin_flipped && *turned == other.turned && transform.same_input(&other.transform) && outline.same_input(&other.outline) && *containment == other.containment && *contour_spacing == other.contour_spacing && children_clearance.same_input(&other.children_clearance) && *window_overflow == other.window_overflow

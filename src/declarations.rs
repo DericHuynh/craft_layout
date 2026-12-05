@@ -796,6 +796,14 @@ pub struct LayoutParams {
     /// siblings, nor its size follow. Physical, applied after pixel
     /// snapping. Zero by default.
     pub offset: Xy<Lu>,
+    /// Which margins are automatic (`[start, end]` per axis, physical, as
+    /// `margin`): in a stack, the space its in-flow children leave on its
+    /// axis is shared equally among their automatic margins on that axis,
+    /// before its arrangement, which then has no space to place (CSS's
+    /// `margin: auto` in a flex line). Placement only: sizing reads the
+    /// margin, zero for an automatic one. Elsewhere they are that margin.
+    /// None by default.
+    pub auto_margins: Xy<[bool; 2]>,
     /// In a `Grid`, the tracks across its main axis (its rows, for a grid of
     /// columns; CSS `grid-template-rows`), sized from its inner size as the
     /// main axis's template is: fixed, `fr` and `minmax(px, fr)` tracks, and
@@ -971,6 +979,7 @@ impl LayoutParams {
         free_placement: false,
         free_margins: false,
         offset: Xy { x: Lu::ZERO, y: Lu::ZERO },
+        auto_margins: Xy { x: [false, false], y: [false, false] },
         grid_rows: None,
         subgrid_rows: false,
         implicit_tracks: Xy { x: None, y: None },

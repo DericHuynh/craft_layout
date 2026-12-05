@@ -20,6 +20,10 @@ use crate::prepare_nodes::{install_fixed, seed_pixels};
 use crate::placement_work::PlacementWork;
 #[cfg(verus_keep_ghost)]
 use crate::placement::kernel::PlacementWork;
+#[cfg(not(verus_keep_ghost))]
+use crate::place::placement_modes::zero_margins;
+#[cfg(verus_keep_ghost)]
+use crate::placement::modes::zero_margins;
 use crate::vec_memory::{CapacityMemory, FallibleVecMemory, VecMemory};
 #[cfg(verus_keep_ghost)]
 use crate::vec_memory::CapacityModel;
@@ -72,8 +76,7 @@ pub(crate) open spec fn visible_roster<I>(order: Order<I>, first: I, rows: Seq<I
 }
 
 pub(crate) open spec fn no_margin(params: LayoutParams) -> bool {
-    params.margin.x[0].is_zero() && params.margin.x[1].is_zero()
-        && params.margin.y[0].is_zero() && params.margin.y[1].is_zero()
+    crate::placement::modes::no_margins(params)
 }
 
 pub(crate) open spec fn aligned_leaf(params: LayoutParams, cross: Axis) -> bool {
@@ -116,15 +119,6 @@ fn save_ids<I: Copy>(ids: &Vec<I>) -> (out: Ghost<Seq<I>>)
     ensures out@ == ids@,
     no_unwind
 { Ghost(ids@) }
-}
-
-#[inline(always)]
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(verus_keep_ghost, verus_spec(zero => ensures zero == no_margin(*params), no_unwind))]
-fn zero_margins(params: &LayoutParams) -> bool {
-    let [left, right] = params.margin.x;
-    let [top, bottom] = params.margin.y;
-    left.is_zero() && right.is_zero() && top.is_zero() && bottom.is_zero()
 }
 
 #[inline(always)]

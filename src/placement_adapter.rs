@@ -163,8 +163,7 @@ pub(crate) open spec fn stack_inputs<F: FrameFloat>(style: StackStyle, params: L
     &&& style.pos == [params.position.x, params.position.y] && style.anchor == [params.anchor.x, params.anchor.y]
     &&& style.margin == [[F::margin_value(params.margin.x[0]), F::margin_value(params.margin.x[1])],
         [F::margin_value(params.margin.y[0]), F::margin_value(params.margin.y[1])]]
-    &&& style.zero_margins == (params.margin.x[0].is_zero() && params.margin.x[1].is_zero()
-        && params.margin.y[0].is_zero() && params.margin.y[1].is_zero())
+    &&& style.zero_margins == crate::placement::modes::no_margins(params)
 }
 }
 
