@@ -4,7 +4,8 @@ mod compositor;
 mod telemetry;
 
 use craft_layout::{
-    BatchLayoutError, BatchLayoutStats, LayoutTree, NodeId, TreeError, Xy, measure_monospace_text,
+    Arrange, Axis, BatchLayoutError, BatchLayoutStats, ChildrenLayout, LayoutParams, LayoutTree, NodeId, Size, TextContent, TreeError, Xy,
+    measure_monospace_text,
 };
 use std::hint::black_box;
 use std::num::NonZeroUsize;
@@ -298,6 +299,45 @@ fn graph_profiles(filter: &str) -> Result<(), String> {
         let nodes = snapshot(&case.tree).len();
         let profile = case.tree.dependency_profile().ok_or_else(|| format!("{} ran no scheduled frame", case.name))?;
         println!("{}\t{nodes}\t{}\t{}\t{}\t{:.1}", case.name, profile.slots, profile.edges, profile.critical_path,
+            profile.slots as f64 / profile.critical_path.max(1) as f64);
+    }
+    // Large documents: a column of rows, each a wrapping label, a fixed
+    // label and an icon, with its cold first-solve time.
+    println!("\nrows\tnodes\tslots\tedges\tcritical_path\tparallelism\tcold_us\tfull_us");
+    for rows in [1_000, 5_000, 20_000] {
+        let mut tree: LayoutTree<String> = LayoutTree::new();
+        tree.set_ordered_frames(false).unwrap();
+        let root = tree.root();
+        let column = tree.add_node(&root, LayoutParams {
+            size: Xy::new(Size::Pixels(Lu::px(800)), Size::FitContent),
+            children_layout: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::px(4), lines: None },
+            ..LayoutParams::DEFAULT
+        }).unwrap();
+        for row in 0..rows {
+            let line = tree.add_node(&column, LayoutParams {
+                size: Xy::new(Size::Fill, Size::FitContent),
+                children_layout: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::px(8), lines: None },
+                ..LayoutParams::DEFAULT
+            }).unwrap();
+            tree.add_node_with_context(&line, LayoutParams { size: Xy::new(Size::Fill, Size::FitContent), text: TextContent::Wrapping, ..LayoutParams::DEFAULT },
+                format!("row {row} has a description long enough to wrap across the label")).unwrap();
+            tree.add_node_with_context(&line, LayoutParams { size: Xy::new(Size::FitContent, Size::FitContent), text: TextContent::Fixed, ..LayoutParams::DEFAULT },
+                format!("{row}")).unwrap();
+            tree.add_node(&line, LayoutParams { size: Xy::new(Size::Pixels(Lu::px(16)), Size::Pixels(Lu::px(16))), ..LayoutParams::DEFAULT }).unwrap();
+        }
+        let start = Instant::now();
+        tree.solve_layout_with_measure(Xy::new(Lu::px(800), Lu::px(600)), measure_monospace_text).map_err(|error| error.to_string())?;
+        let cold = start.elapsed().as_secs_f64() * 1e6;
+        let profile = tree.dependency_profile().ok_or("no scheduled frame")?;
+        // Every slot again over the retained graph: the evaluation alone.
+        let mut full = f64::MAX;
+        for _ in 0..5 {
+            tree.invalidate();
+            let start = Instant::now();
+            tree.solve_layout_with_measure(Xy::new(Lu::px(800), Lu::px(600)), measure_monospace_text).map_err(|error| error.to_string())?;
+            full = full.min(start.elapsed().as_secs_f64() * 1e6);
+        }
+        println!("{rows}\t{}\t{}\t{}\t{}\t{:.1}\t{cold:.0}\t{full:.0}", rows * 4 + 1, profile.slots, profile.edges, profile.critical_path,
             profile.slots as f64 / profile.critical_path.max(1) as f64);
     }
     Ok(())

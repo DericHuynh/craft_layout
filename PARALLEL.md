@@ -15,7 +15,18 @@ Layout in craft is already a dependency graph: the batch scheduler captures one 
 | cad/docked_viewport | 132 | 532 | 520 | 16 | 33 |
 | cad/assembly_inspector | 266 | 1,064 | 884 | 9 | 118 |
 
-The graphs are shallow and wide: the critical path grows with tree depth (9 to 16 slots), the slot count with the node count. A wavefront schedule (each level the slots whose inputs the levels before computed) has 33 to 160 slots per level on these trees, and far more on large ones.
+The graphs are shallow and wide: the critical path grows with tree depth (9 to 16 slots), the slot count with the node count. A wavefront schedule (each level the slots whose inputs the levels before computed) has 33 to 160 slots per level on these trees, and far more on large ones. The same command builds large documents (a column of rows, each a wrapping label, a fixed label and an icon) and times their cold first solve and a full re-solve over the retained graph:
+
+| Rows | Nodes | Slots | Critical path | Slots / path | Cold solve | Full re-solve |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 4,001 | 16,007 | 10 | 1,601 | 3.3 ms | 0.76 ms |
+| 5,000 | 20,001 | 80,007 | 10 | 8,001 | 17 ms | 3.7 ms |
+| 20,000 | 80,001 | 320,007 | 10 | 32,001 | 60 ms | 14.6 ms |
+
+Two findings set the order of the work:
+
+- **Most of a cold solve is building the graph, not evaluating it:** about three quarters (capture, rows, the topological order). Capture is local per node (a slot's edges are its dispatcher inputs), so it parallelizes as well as evaluation does; and for a freshly captured graph, depth levels are a topological order, which can replace the incremental Pearce–Kelly ordering on that path.
+- **Evaluation is a quarter, and its levels are thousands wide** on large trees: the wavefront has room for every core.
 
 The work is fine-grained. On the same workloads (`--frames 30`, `--cold`):
 
@@ -95,6 +106,7 @@ Text shaping and paint tiling are the other candidates, and likely the larger on
 | --- | --- | --- |
 | P0 | Measure the graphs | `dependency_profile`, `--graph` (done) |
 | P1 | Levels | execution order sorted by depth at capture; proof that depth order is topological; level ranges kept; no behavior change |
+| P1b | Parallel capture | a fresh capture's per-node edge rows built in chunks and concatenated; its order from depth levels (Kahn) instead of Pearce–Kelly; the cold solve's larger part |
 | P2 | Read view and slot outputs | host split into a read view and per-slot outputs (§3.2); a commit step; still sequential, bit-identical |
 | P3 | `Workers` and a threaded solve | the trait, a `parallel` feature, a cost threshold; parallel cold and large solves; a benchmark of large trees (10k–100k nodes) to set the threshold |
 | P4 | Parallel measurement | `Fn + Sync` measurement, per-worker caches, text measured in parallel |
@@ -111,4 +123,4 @@ Text shaping and paint tiling are the other candidates, and likely the larger on
 
 ## 6. Record
 
-- 2026-12-04: P0. `LayoutTree::dependency_profile` and `real_workloads --graph`; the measurements in §1.
+- 2026-12-04: P0. `LayoutTree::dependency_profile` and `real_workloads --graph` (with large documents); the measurements in §1.
