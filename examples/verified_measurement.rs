@@ -2,6 +2,7 @@
 #![allow(unexpected_cfgs)]
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+use craft_layout::{BoxRules, ItemParams, Measure};
 #[cfg(not(verus_keep_ghost))]
 use craft_layout::measurement as craft_measurement;
 #[cfg(verus_keep_ghost)]
@@ -160,9 +161,9 @@ fn main() {
         let widget = tree.add_node_with_context(
             &tree.root(),
             LayoutParams {
-                size: Xy::new(Size::Pixels(Lu::px(20)), Size::FitContent),
-                position: Xy::new_symm(Pos::Start),
-                content_measure: ContentMeasure::HeightForWidth,
+                rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(20)), Size::FitContent), ..LayoutParams::DEFAULT.rules },
+                measure: Measure { custom: ContentMeasure::HeightForWidth, ..LayoutParams::DEFAULT.measure },
+                item: ItemParams { position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item },
                 ..LayoutParams::DEFAULT
             },
             Widget {
