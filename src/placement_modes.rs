@@ -519,7 +519,7 @@ pub(crate) trait RootTarget<I>: SiblingTarget<I> {
             forall|id: I| #[trigger] final(self).mark(id) == old(self).mark(id),
         no_unwind
     ))]
-    fn pixel_scale(&mut self) -> Option<Lu>;
+    fn pixel_scale(&mut self) -> Option<crate::units::Factor>;
 }
 
 /// What passes from one child to the next while their parent places them
@@ -2807,7 +2807,7 @@ fn sized_edges<M: StackMath + FloatBounds>(edges: [Lu; 2], frame: &Frame, axis: 
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 fn template_sizing<M: StackMath + FloatBounds>(
     template: Option<crate::declarations::GridTracks>, size: Lu, padding: [Lu; 2], spacing: Lu,
-) -> Option<(crate::declarations::GridTracks, Lu, Option<Lu>, Lu)> {
+) -> Option<(crate::declarations::GridTracks, Lu, Option<crate::units::Factor>, Lu)> {
     let Some(tracks) = template else { return None };
     let inner = M::max(size.sub(padding[0]).sub(padding[1]), Lu::ZERO);
     let (unit, scale) = crate::grid_template::track_sizing::<M>(&tracks, inner, spacing);
@@ -2821,7 +2821,7 @@ fn template_sizing<M: StackMath + FloatBounds>(
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(requires axis < 2, no_unwind))]
 fn template_edges<M: StackMath + FloatBounds>(
-    edges: [Lu; 2], frame: &Frame, axis: usize, tracks: Option<(crate::declarations::GridTracks, Lu, Option<Lu>, Lu)>, cell: Lu, span: u16, spacing: Lu,
+    edges: [Lu; 2], frame: &Frame, axis: usize, tracks: Option<(crate::declarations::GridTracks, Lu, Option<crate::units::Factor>, Lu)>, cell: Lu, span: u16, spacing: Lu,
 ) -> [Lu; 2] {
     let Some((tracks, unit, scale, inner)) = tracks else { return edges };
     let track = if cell.0 >= 0 && cell.0 < (Lu::px(1024)).0 { cell.whole() as u32 } else { 0 };
@@ -4158,7 +4158,7 @@ pub(crate) fn place_subtree<
         }),
     no_unwind
 ))]
-pub(crate) fn root_plan<I: Copy, T: RootTarget<I>>(tree: &mut T) -> Option<(I, Edges, Option<Lu>)> {
+pub(crate) fn root_plan<I: Copy, T: RootTarget<I>>(tree: &mut T) -> Option<(I, Edges, Option<crate::units::Factor>)> {
     tree.clear_scale_changed();
     let root = tree.root_id();
     if tree.disabled(root) { return None; }

@@ -1,4 +1,4 @@
-use craft_layout::{BoxRules, ChildrenParams, ItemParams, Measure};
+use craft_layout::{BoxRules, ChildrenParams, Factor, ItemParams, Measure};
 use craft_layout::{
     Anchor, Arrange, Axis, ChildId, ChildrenLayout, Destination, LayoutParams, LayoutTree, NodeId,
     Pos, Size, TextContent, Xy,
@@ -134,7 +134,7 @@ fn drawing_view(
     tree: &mut LayoutTree<String>,
     parent: &NodeId,
     orientation: &str,
-    weight: Lu,
+    weight: Factor,
 ) -> ChildId {
     let view = tree
         .add_node(
@@ -264,8 +264,8 @@ fn docked_viewport() -> Case {
     }
 
     let views = container(&mut tree, &workbench, Axis::Y, FILL, Lu::px(6), Lu::ZERO);
-    let active_view = drawing_view(&mut tree, &views, RESIZES[0].2, Lu::px(2));
-    drawing_view(&mut tree, &views, "Right projection", Lu::ONE);
+    let active_view = drawing_view(&mut tree, &views, RESIZES[0].2, Factor::whole(2));
+    drawing_view(&mut tree, &views, "Right projection", Factor::ONE);
 
     let inspector = container(
         &mut tree,
@@ -535,7 +535,7 @@ fn assembly_inspector() -> Case {
         .pop()
         .expect("chassis ends with the access panel");
 
-    drawing_view(&mut tree, &body, "Mill head assembly · exploded view", Lu::ONE);
+    drawing_view(&mut tree, &body, "Mill head assembly · exploded view", Factor::ONE);
     let inspector = container(
         &mut tree,
         &body,

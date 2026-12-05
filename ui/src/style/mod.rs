@@ -1076,7 +1076,7 @@ fn size_of(length: Length, viewport: f32) -> Option<Size> {
     match length {
         Length::Auto => None,
         Length::Px(value) => Some(Size::Pixels(crate::math::lu(value))),
-        Length::Frac(fraction) => Some(Size::Frac(crate::math::lu(fraction))),
+        Length::Frac(fraction) => Some(Size::Frac(crate::math::factor(fraction))),
         Length::Screen => Some(Size::Pixels(crate::math::lu(viewport))),
         Length::Fit => Some(Size::FitContent),
         Length::Fill => Some(Size::Fill),
@@ -1125,7 +1125,7 @@ fn layout_frame(params: &mut LayoutParams, style: &Style, parent: Option<&Style>
     let outline = if !style.radius.iter().any(|&r| r > 0.0) { craft_layout::Outline::Rect }
         else if style.corners == 2.0 && style.radius.iter().all(|&r| r >= 9999.0) { craft_layout::Outline::Capsule }
         else if style.corners == 2.0 { craft_layout::Outline::Rounded((style.radius).map(crate::math::lu)) }
-        else { craft_layout::Outline::Superellipse((style.radius).map(crate::math::lu), crate::math::lu(style.corners)) };
+        else { craft_layout::Outline::Superellipse((style.radius).map(crate::math::lu), crate::math::factor(style.corners)) };
     params.layout.contour_spacing = style.contour_spacing;
     if style.containment != craft_layout::Containment::Box {
         params.layout.containment = style.containment;
@@ -1140,7 +1140,7 @@ fn layout_frame(params: &mut LayoutParams, style: &Style, parent: Option<&Style>
             && params.rules.size.x == Size::FitContent && matches!(params.rules.min.x, None | Some(Size::MinContent)) && style.aspect.is_none()
             && params.rules.size.y == Size::FitContent && params.rules.min.y.is_none()
         {
-            params.rules.min.x = Some(Size::AspectRatio(craft_layout::Lu::ONE));
+            params.rules.min.x = Some(Size::AspectRatio(craft_layout::Factor::ONE));
         }
     }
     // Its contour-spaced siblings read its shape.
@@ -1162,8 +1162,8 @@ fn layout_frame(params: &mut LayoutParams, style: &Style, parent: Option<&Style>
 pub(crate) fn axis_map(linear: craft_layout::Linear) -> Option<bool> {
     let unit = |v: f32| v == 1.0 || v == -1.0;
     let (a, b, c, d) = (linear.a, linear.b, linear.c, linear.d);
-    if unit(crate::math::px(a)) && unit(crate::math::px(d)) && b == craft_layout::Lu::ZERO && c == craft_layout::Lu::ZERO { Some(false) }
-    else if unit(crate::math::px(b)) && unit(crate::math::px(c)) && a == craft_layout::Lu::ZERO && d == craft_layout::Lu::ZERO { Some(true) }
+    if unit(crate::math::number(a)) && unit(crate::math::number(d)) && b == craft_layout::Factor::ZERO && c == craft_layout::Factor::ZERO { Some(false) }
+    else if unit(crate::math::number(b)) && unit(crate::math::number(c)) && a == craft_layout::Factor::ZERO && d == craft_layout::Factor::ZERO { Some(true) }
     else { None }
 }
 
@@ -1292,7 +1292,7 @@ fn translate<'s>(style: &Style, parent: Option<&'s Style>, context: &ParamsConte
         _ => TextContent::None,
     };
     if style.grow > 0.0 {
-        params.item.fill_weight = crate::math::lu(style.grow);
+        params.item.fill_weight = crate::math::factor(style.grow);
     }
     let (start, span) = areas::lower(&style.grid_place, style.col_span, parent.and_then(|parent| parent.grid_areas.as_deref()));
     params.item.grid_span = Xy::new(span[0], span[1]);
@@ -1353,7 +1353,7 @@ fn translate<'s>(style: &Style, parent: Option<&'s Style>, context: &ParamsConte
         // the whole leaves nothing to solve with: it is its content toward
         // the parent's size, then fills the size the parent comes to, as
         // Chrome lays a stretched item's children out again to do.
-        if let (Some(Size::Frac(share)), true) = (explicit, context.parent_fit[axis_index(axis)] && !absolute) && share >= crate::math::lu(1.0) && basis.is_none() && params.rules.min[axis].is_none() {
+        if let (Some(Size::Frac(share)), true) = (explicit, context.parent_fit[axis_index(axis)] && !absolute) && share >= craft_layout::Factor::ONE && basis.is_none() && params.rules.min[axis].is_none() {
             params.rules.size[axis] = Size::FitContent;
             params.rules.min[axis] = Some(Size::Frac(share));
         }
@@ -1379,7 +1379,7 @@ fn translate<'s>(style: &Style, parent: Option<&'s Style>, context: &ParamsConte
                 (_, own) => own,
             });
         }
-        if capped { params.rules.max[axis] = Some(Size::Frac(crate::math::lu(1.0))); }
+        if capped { params.rules.max[axis] = Some(Size::Frac(craft_layout::Factor::ONE)); }
         // Whether it shrinks with its line: its own `flex_shrink`, or the
         // rule for its parent's axis when it has no size of its own (a
         // content-sized `Length::Fit` shrinks as an auto one does).
@@ -1397,9 +1397,9 @@ fn translate<'s>(style: &Style, parent: Option<&'s Style>, context: &ParamsConte
 fn proportion(params: &mut LayoutParams, style: &Style) {
     if let Some(ratio) = style.aspect {
         if style.height == Length::Auto {
-            params.rules.size.y = Size::AspectRatio(crate::math::lu(ratio));
+            params.rules.size.y = Size::AspectRatio(crate::math::factor(ratio));
         } else if style.width == Length::Auto {
-            params.rules.size.x = Size::AspectRatio(crate::math::lu(ratio));
+            params.rules.size.x = Size::AspectRatio(crate::math::factor(ratio));
         }
     }
 }
@@ -1432,10 +1432,10 @@ fn place(term: &mut Term<'_>, style: &Style, parent: Option<&Style>) {
             }
             let (position, anchor) = match (start, end) {
                 (Some(Inset::Px(value)), _) => (Pos::Pixels(crate::math::lu(value)), Anchor::Start),
-                (Some(Inset::Frac(fraction)), _) => (Pos::Frac(crate::math::lu(fraction)), Anchor::Start),
+                (Some(Inset::Frac(fraction)), _) => (Pos::Frac(crate::math::factor(fraction)), Anchor::Start),
                 // From the far side, as CSS `right` and `bottom`.
                 (None, Some(Inset::Px(value))) => (Pos::PixelsFromEnd(crate::math::lu(value)), Anchor::End),
-                (None, Some(Inset::Frac(fraction))) => (Pos::Frac(crate::math::lu(1.0 - fraction)), Anchor::End),
+                (None, Some(Inset::Frac(fraction))) => (Pos::Frac(crate::math::factor(1.0 - fraction)), Anchor::End),
                 (None, None) => (Pos::Start, Anchor::Start),
             };
             params.item.position[axis] = position;

@@ -105,7 +105,7 @@ fn mixed_sequences_match_full() {
             }
         }
         if rng.random_bool(0.3) {
-            tree.set_pixel_scale(Some(PixelScale::try_from(Lu::from_px(1.5)).unwrap()));
+            tree.set_pixel_scale(Some(PixelScale::try_from(Factor::from_f64(1.5)).unwrap()));
         }
         tree.solve_layout_with_measure(window, measure).unwrap();
         if acyclic_only && !cycles(&tree).is_empty() {
@@ -116,7 +116,7 @@ fn mixed_sequences_match_full() {
             let label = format!("sequence {sequence} step {step}");
             match rng.random_range(0..40) {
                 0 => {
-                    let scale = [None, Some(Lu::ONE), Some(Lu::from_px(1.25)), Some(Lu::px(2))][rng.random_range(0..4)];
+                    let scale = [None, Some(Factor::ONE), Some(Factor::from_f64(1.25)), Some(Factor::whole(2))][rng.random_range(0..4)];
                     tree.set_pixel_scale(scale.map(|s| PixelScale::try_from(s).unwrap()));
                     check(&mut tree, window, &format!("{label} scale {scale:?}"));
                     continue;
@@ -181,7 +181,7 @@ fn degenerate_windows_match_full() {
     let mut tree = Tree::new();
     let root = tree.root();
     tree.update_node_params(&root, stack(Axis::X)).unwrap();
-    let fill = LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Frac(Lu::HALF)), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT };
+    let fill = LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Frac(Factor::HALF)), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT };
     for _ in 0..3 {
         tree.add_node(&root, fill).unwrap();
     }
@@ -336,7 +336,7 @@ fn a_cycle_appears_and_disappears_in_a_warm_sequence() {
     let window = Xy::new(Lu::px(300), Lu::px(200));
     engage(&mut tree, window);
     // The child's width now reads its FitContent parent, which reads the child.
-    tree.update_node_params(&child, LayoutParams { rules: BoxRules { size: Xy::new(Size::Frac(Lu::HALF), Size::Pixels(Lu::px(20))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
+    tree.update_node_params(&child, LayoutParams { rules: BoxRules { size: Xy::new(Size::Frac(Factor::HALF), Size::Pixels(Lu::px(20))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
     check(&mut tree, window, "cycle appears");
     tree.update_node_params(&sibling, px(Lu::px(12), Lu::px(21))).unwrap();
     check(&mut tree, window, "edit beside the cycle");
@@ -344,8 +344,8 @@ fn a_cycle_appears_and_disappears_in_a_warm_sequence() {
     check(&mut tree, window, "cycle removed");
     assert!(cycles(&tree).is_empty());
     let mut params = *tree.params(&child).unwrap();
-    params.rules.size.x = Size::AspectRatio(Lu::ONE);
-    params.rules.size.y = Size::AspectRatio(Lu::ONE);
+    params.rules.size.x = Size::AspectRatio(Factor::ONE);
+    params.rules.size.y = Size::AspectRatio(Factor::ONE);
     tree.update_node_params(&child, params).unwrap();
     check(&mut tree, window, "aspect ratio on both axes");
     tree.remove(&child).unwrap();

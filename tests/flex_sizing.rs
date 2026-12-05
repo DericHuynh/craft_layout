@@ -4,6 +4,7 @@
 //! frames, and compares the exact bits, so the incremental, batch and
 //! ordered paths agree.
 use craft_layout::{BoxRules, ChildrenParams, ItemParams, Measure};
+use craft_layout::Factor;
 use craft_layout::Lu;
 
 use craft_layout::{
@@ -318,7 +319,7 @@ fn changing_only_the_fill_unit_resizes() {
 /// A flex item (`SizeBase::Flex`): `basis` along the row (its size, no
 /// basis of its own), growing by `grow` and shrinking by `shrink`
 /// (css-flexbox §9.7).
-fn flex(basis: Size, grow: Lu, shrink: Lu) -> LayoutParams {
+fn flex(basis: Size, grow: Factor, shrink: Factor) -> LayoutParams {
     LayoutParams {
         rules: BoxRules { size: Xy::new(basis, Size::Fill), rule: Xy::new(SizeRule { base: SizeBase::Flex { shrink, basis: None }, ..SizeRule::DEFAULT }, SizeRule::DEFAULT), ..LayoutParams::DEFAULT.rules },
         item: ItemParams { fill_weight: grow, ..LayoutParams::DEFAULT.item },
@@ -333,8 +334,8 @@ fn flex_items_grow_from_their_basis() {
     let mut tree = Tree::new();
     let root = tree.root();
     let bar = tree.add_node(&root, row(Lu::px(300))).unwrap();
-    let a = tree.add_node(&bar, flex(Size::Pixels(Lu::px(100)), Lu::px(2), Lu::ONE)).unwrap();
-    let b = tree.add_node(&bar, flex(Size::Pixels(Lu::px(50)), Lu::ONE, Lu::ONE)).unwrap();
+    let a = tree.add_node(&bar, flex(Size::Pixels(Lu::px(100)), Factor::whole(2), Factor::ONE)).unwrap();
+    let b = tree.add_node(&bar, flex(Size::Pixels(Lu::px(50)), Factor::ONE, Factor::ONE)).unwrap();
     solve(&mut tree);
     assert_widths(&tree, &[&a, &b], &[Lu::px(200), Lu::px(100)]);
 }
@@ -347,8 +348,8 @@ fn flex_items_shrink_by_factor_times_basis() {
     let mut tree = Tree::new();
     let root = tree.root();
     let bar = tree.add_node(&root, row(Lu::px(200))).unwrap();
-    let a = tree.add_node(&bar, flex(Size::Pixels(Lu::px(200)), Lu::ONE, Lu::ONE)).unwrap();
-    let b = tree.add_node(&bar, flex(Size::Pixels(Lu::px(100)), Lu::ONE, Lu::px(2))).unwrap();
+    let a = tree.add_node(&bar, flex(Size::Pixels(Lu::px(200)), Factor::ONE, Factor::ONE)).unwrap();
+    let b = tree.add_node(&bar, flex(Size::Pixels(Lu::px(100)), Factor::ONE, Factor::whole(2))).unwrap();
     solve(&mut tree);
     assert_widths(&tree, &[&a, &b], &[Lu::px(150), Lu::px(50)]);
 }
@@ -360,9 +361,9 @@ fn flex_items_freeze_at_their_bounds_and_follow_edits() {
     let mut tree = Tree::new();
     let root = tree.root();
     let bar = tree.add_node(&root, row(Lu::px(400))).unwrap();
-    let capped = tree.add_node(&bar, LayoutParams { rules: BoxRules { max: Xy::new(Some(Size::Pixels(Lu::px(120))), None), ..(flex(Size::Pixels(Lu::px(100)), Lu::ONE, Lu::ONE)).rules }, ..flex(Size::Pixels(Lu::px(100)), Lu::ONE, Lu::ONE) }).unwrap();
-    let free = tree.add_node(&bar, flex(Size::Pixels(Lu::px(100)), Lu::ONE, Lu::ONE)).unwrap();
-    let rigid = tree.add_node(&bar, flex(Size::Pixels(Lu::px(50)), Lu::ZERO, Lu::ONE)).unwrap();
+    let capped = tree.add_node(&bar, LayoutParams { rules: BoxRules { max: Xy::new(Some(Size::Pixels(Lu::px(120))), None), ..(flex(Size::Pixels(Lu::px(100)), Factor::ONE, Factor::ONE)).rules }, ..flex(Size::Pixels(Lu::px(100)), Factor::ONE, Factor::ONE) }).unwrap();
+    let free = tree.add_node(&bar, flex(Size::Pixels(Lu::px(100)), Factor::ONE, Factor::ONE)).unwrap();
+    let rigid = tree.add_node(&bar, flex(Size::Pixels(Lu::px(50)), Factor::ZERO, Factor::ONE)).unwrap();
     solve(&mut tree);
     // 150 free: the capped one stops at 120, the free one takes 130 more.
     assert_widths(&tree, &[&capped, &free, &rigid], &[Lu::px(120), Lu::px(230), Lu::px(50)]);
@@ -378,8 +379,8 @@ fn a_flex_item_grows_from_its_content() {
     let mut tree = Tree::new();
     let root = tree.root();
     let bar = tree.add_node(&root, row(Lu::px(200))).unwrap();
-    let text = tree.add_node_with_context(&bar, LayoutParams { measure: Measure { text: TextContent::Fixed, ..(flex(Size::FitContent, Lu::ONE, Lu::ONE)).measure }, ..flex(Size::FitContent, Lu::ONE, Lu::ONE) }, "aaaa").unwrap();
-    let other = tree.add_node(&bar, flex(Size::Pixels(Lu::px(40)), Lu::ONE, Lu::ONE)).unwrap();
+    let text = tree.add_node_with_context(&bar, LayoutParams { measure: Measure { text: TextContent::Fixed, ..(flex(Size::FitContent, Factor::ONE, Factor::ONE)).measure }, ..flex(Size::FitContent, Factor::ONE, Factor::ONE) }, "aaaa").unwrap();
+    let other = tree.add_node(&bar, flex(Size::Pixels(Lu::px(40)), Factor::ONE, Factor::ONE)).unwrap();
     solve(&mut tree);
     // Bases 28.8 and 40, 131.2 free, half each.
     let half = (Lu::px(200) - Lu::px(4) * CHAR - Lu::px(40)) / Lu::px(2);
@@ -400,15 +401,15 @@ fn a_content_sized_row_counts_sizes_clamped_by_bases() {
         layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..LayoutParams::DEFAULT.layout },
         ..LayoutParams::DEFAULT
     }).unwrap();
-    let based = |size: Size, basis: i32, grow: Lu| LayoutParams {
-        rules: BoxRules { size: Xy::new(size, Size::Pixels(Lu::px(10))), rule: Xy::new(SizeRule { base: SizeBase::Flex { shrink: Lu::ONE, basis: Some(Lu::px(basis)) }, ..SizeRule::DEFAULT }, SizeRule::DEFAULT), ..LayoutParams::DEFAULT.rules },
+    let based = |size: Size, basis: i32, grow: Factor| LayoutParams {
+        rules: BoxRules { size: Xy::new(size, Size::Pixels(Lu::px(10))), rule: Xy::new(SizeRule { base: SizeBase::Flex { shrink: Factor::ONE, basis: Some(Lu::px(basis)) }, ..SizeRule::DEFAULT }, SizeRule::DEFAULT), ..LayoutParams::DEFAULT.rules },
         item: ItemParams { fill_weight: grow, ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     };
     // Empty, basis 50, no growing: contributes min(0, 50) = 0.
-    let empty = tree.add_node(&bar, based(Size::FitContent, 50, Lu::ZERO)).unwrap();
+    let empty = tree.add_node(&bar, based(Size::FitContent, 50, Factor::ZERO)).unwrap();
     // 30 wide, basis 0, growing: contributes its 30, then grows from 0.
-    let sized = tree.add_node(&bar, based(Size::Pixels(Lu::px(30)), 0, Lu::ONE)).unwrap();
+    let sized = tree.add_node(&bar, based(Size::Pixels(Lu::px(30)), 0, Factor::ONE)).unwrap();
     tree.solve_layout_with_measure(WINDOW, measure_monospace_text).unwrap();
     assert_eq!(width(&tree, &bar), Lu::px(30));
     // The row is 30; bases 50 and 0 overflow it by 20, taken from the

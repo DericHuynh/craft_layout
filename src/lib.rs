@@ -74,7 +74,7 @@ mod attribute_grammar;
 mod sum_tree;
 #[allow(dead_code)]
 pub(crate) mod units;
-pub use units::Lu;
+pub use units::{Factor, Lu};
 #[allow(dead_code)]
 pub(crate) mod length;
 mod arrangement;
@@ -452,19 +452,19 @@ impl measurement::SizeBits {
 
 /// A positive finite number of physical pixels per logical pixel.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PixelScale(Lu);
+pub struct PixelScale(Factor);
 
 impl PixelScale {
     /// One physical pixel per logical pixel.
-    pub const ONE: Self = Self(Lu::ONE);
+    pub const ONE: Self = Self(Factor::ONE);
 
     /// Returns the scale if it is positive and finite.
-    pub const fn new(scale: Lu) -> Option<Self> {
+    pub const fn new(scale: Factor) -> Option<Self> {
         if scale.units() > 0 && scale.is_finite() { Some(Self(scale)) } else { None }
     }
 
     /// The number of physical pixels per logical pixel.
-    pub const fn get(self) -> Lu {
+    pub const fn get(self) -> Factor {
         self.0
     }
 }
@@ -481,10 +481,10 @@ impl core::fmt::Display for InvalidPixelScale {
 
 impl core::error::Error for InvalidPixelScale {}
 
-impl TryFrom<Lu> for PixelScale {
+impl TryFrom<Factor> for PixelScale {
     type Error = InvalidPixelScale;
 
-    fn try_from(scale: Lu) -> Result<Self, Self::Error> {
+    fn try_from(scale: Factor) -> Result<Self, Self::Error> {
         Self::new(scale).ok_or(InvalidPixelScale)
     }
 }
@@ -506,7 +506,7 @@ pub struct LayoutData<I> {
     pub(crate) occupied_scratch: Vec<u64>,
     /// The `window_size` of the last solve.
     pub(crate) window_size: Xy<crate::units::Lu>,
-    pub(crate) pixel_scale: Option<Lu>,
+    pub(crate) pixel_scale: Option<Factor>,
     pub(crate) placement_scale_changed: bool,
     pub(crate) prepare_stack: Vec<(prepare_frame::PrepareFrame<I>, I)>,
     pub(crate) sizing_stack: Vec<SizingTask<I>>,
@@ -567,19 +567,20 @@ impl<I> Default for LayoutData<I> {
 #[cfg(test)]
 mod numeric_input_tests {
     use crate::Lu;
-    use super::{InvalidPixelScale, Margin, PixelScale};
+    use super::{Factor, InvalidPixelScale, Margin, PixelScale};
 
     #[test]
     fn pixel_scale_accepts_only_positive_finite_values() {
-        const MIN_SCALE: Lu = Lu::from_units(1);
+        const MIN_SCALE: Factor = Factor::from_units(1);
         const SMALLEST: Option<PixelScale> = PixelScale::new(MIN_SCALE);
-        const INVALID: Option<PixelScale> = PixelScale::new(Lu::INFINITY);
+        const INVALID: Option<PixelScale> = PixelScale::new(Factor::INFINITY);
+        const LARGEST: Factor = Factor::from_units(i64::MAX - 1);
 
-        assert_eq!(PixelScale::ONE.get(), Lu::ONE);
+        assert_eq!(PixelScale::ONE.get(), Factor::ONE);
         assert_eq!(SMALLEST.unwrap().get().units(), 1);
-        assert_eq!(PixelScale::try_from(Lu::MAX).unwrap().get(), Lu::MAX);
+        assert_eq!(PixelScale::try_from(LARGEST).unwrap().get(), LARGEST);
         assert_eq!(INVALID, None);
-        for scale in [Lu::ZERO, -Lu::ONE, -MIN_SCALE, Lu::NEG_INFINITY] {
+        for scale in [Factor::ZERO, -Factor::ONE, -MIN_SCALE, -Factor::INFINITY] {
             assert_eq!(PixelScale::try_from(scale), Err(InvalidPixelScale));
         }
     }

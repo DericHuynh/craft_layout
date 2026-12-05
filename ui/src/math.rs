@@ -67,3 +67,16 @@ pub(crate) fn lu(px: f32) -> craft_layout::Lu {
 pub(crate) fn px(length: craft_layout::Lu) -> f32 {
     length.to_px() as f32
 }
+
+/// A UI factor (a fraction, ratio, weight, scale or angle) as a layout
+/// factor, at the nearest unit; NaN is zero.
+#[inline(always)]
+pub(crate) fn factor(value: f32) -> craft_layout::Factor {
+    craft_layout::Factor::from_f64(value as f64)
+}
+
+/// A layout factor as a UI number.
+#[inline(always)]
+pub(crate) fn number(value: craft_layout::Factor) -> f32 {
+    value.to_f64() as f32
+}

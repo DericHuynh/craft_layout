@@ -4,6 +4,7 @@
 //! also solved from scratch, with and without ordered frames.
 
 use craft_layout::{BoxRules, ChildrenParams, ItemParams};
+use craft_layout::Factor;
 use craft_layout::{Anchor, Axis, ChildId, ChildrenLayout, GridTracks, LayoutParams, LayoutTree, MainAxisCellSize, NodeId, Pos, Size, Track, Xy};
 use craft_layout::Lu;
 
@@ -106,7 +107,7 @@ fn edits_restack_the_later_items() {
 fn a_template_grid_has_lanes_of_its_tracks() {
     // Lanes of 50 and 200: the second ends first, so the third item takes it
     // (a grid of rows would start a second row in the first track).
-    let tracks = MainAxisCellSize::Tracks(GridTracks::new(&[Track::px(Lu::px(50)), Track::fr(Lu::ONE)]).unwrap());
+    let tracks = MainAxisCellSize::Tracks(GridTracks::new(&[Track::px(Lu::px(50)), Track::fr(Factor::ONE)]).unwrap());
     let (mut tree, _, nodes) = build(lanes(tracks, Lu::px(250), Lu::ZERO), &[(Lu::px(30), 1), (Lu::px(10), 1), (Lu::px(10), 1)]);
     solve(&mut tree);
     assert_eq!(tree.layout(&nodes[2]).unwrap(), Xy::new([Lu::px(50), Lu::px(250)], [Lu::px(10), Lu::px(20)]));
@@ -163,7 +164,7 @@ fn template(tracks: &[Track], width: Lu, gap: Lu) -> LayoutParams {
 
 /// As tall as it is wide: its height reads its lane.
 fn square(span: u16) -> LayoutParams {
-    LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::AspectRatio(Lu::ONE)), ..LayoutParams::DEFAULT.rules }, item: ItemParams { grid_span: Xy::new(span, 1), ..LayoutParams::DEFAULT.item }, ..LayoutParams::DEFAULT }
+    LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::AspectRatio(Factor::ONE)), ..LayoutParams::DEFAULT.rules }, item: ItemParams { grid_span: Xy::new(span, 1), ..LayoutParams::DEFAULT.item }, ..LayoutParams::DEFAULT }
 }
 
 fn rects(tree: &Tree, nodes: &[ChildId]) -> Vec<[Lu; 4]> {
@@ -206,7 +207,7 @@ fn an_items_height_follows_the_lane_its_predecessors_leave_it() {
 #[test]
 fn template_lanes_share_fractions_and_span() {
     // 1fr and 2fr of 320 less a gap of 20: 100 and 200.
-    let (mut tree, g, nodes) = build(template(&[Track::fr(Lu::ONE), Track::fr(Lu::px(2))], Lu::px(320), Lu::px(20)), &[(Lu::px(30), 1), (Lu::px(10), 2), (Lu::px(25), 1), (Lu::px(5), 1)]);
+    let (mut tree, g, nodes) = build(template(&[Track::fr(Factor::ONE), Track::fr(Factor::whole(2))], Lu::px(320), Lu::px(20)), &[(Lu::px(30), 1), (Lu::px(10), 2), (Lu::px(25), 1), (Lu::px(5), 1)]);
     solve(&mut tree);
     assert_eq!(rects(&tree, &nodes), [
         [Lu::ZERO, Lu::px(100), Lu::ZERO, Lu::px(30)],
@@ -246,7 +247,7 @@ fn edits_move_later_items_between_template_lanes() {
     assert!(width.x[1] - width.x[0] == Lu::px(100) || width.x[1] - width.x[0] == Lu::px(200));
     tree.update_node_params(&g, template(&[Track::px(Lu::px(150)), Track::px(Lu::px(50)), Track::px(Lu::px(100))], Lu::px(300), Lu::ZERO)).unwrap();
     solve(&mut tree);
-    tree.update_node_params(&g, LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(450)), Size::FitContent), ..(template(&[Track::fr(Lu::ONE), Track::fr(Lu::px(2))], Lu::px(450), Lu::ZERO)).rules }, ..template(&[Track::fr(Lu::ONE), Track::fr(Lu::px(2))], Lu::px(450), Lu::ZERO) }).unwrap();
+    tree.update_node_params(&g, LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(450)), Size::FitContent), ..(template(&[Track::fr(Factor::ONE), Track::fr(Factor::whole(2))], Lu::px(450), Lu::ZERO)).rules }, ..template(&[Track::fr(Factor::ONE), Track::fr(Factor::whole(2))], Lu::px(450), Lu::ZERO) }).unwrap();
     solve(&mut tree);
     assert_eq!(tree.layout(&nodes[0]).unwrap().x, [Lu::ZERO, Lu::px(150)]);
 }
@@ -279,7 +280,7 @@ fn subgrid_in(parent_tracks: &[Track], width: Lu, gap: Lu, span: u16, items: &[(
 fn a_subgrids_lanes_are_the_parents_tracks_it_spans() {
     // The parent: 100, 60, then two equal shares of the rest, 10 apart:
     // 500 - 30 - 160 = 310, 155 each. The subgrid spans the last three.
-    let tracks = [Track::px(Lu::px(100)), Track::px(Lu::px(60)), Track::fr(Lu::ONE), Track::fr(Lu::ONE)];
+    let tracks = [Track::px(Lu::px(100)), Track::px(Lu::px(60)), Track::fr(Factor::ONE), Track::fr(Factor::ONE)];
     let (mut tree, sub, nodes) = subgrid_in(&tracks, Lu::px(500), Lu::px(10), 3, &[(Lu::px(40), 1), (Lu::px(20), 1), (Lu::px(30), 1), (Lu::px(25), 1), (Lu::px(10), 2)]);
     solve(&mut tree);
     let r = tree.layout(&sub).unwrap();

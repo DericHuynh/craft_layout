@@ -1,7 +1,7 @@
 // Ordered arithmetic while collecting the inputs to a Fill distribution.
 #![allow(unexpected_cfgs)]
 #[allow(unused_imports)]
-use crate::units::Lu;
+use crate::units::{Factor, Lu};
 #[cfg(verus_keep_ghost)]
 use super::*;
 #[cfg(verus_keep_ghost)]
@@ -62,21 +62,61 @@ impl Numeric for Lu {
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct FillCollection<F: Copy = Lu> {
-    pub budget: F,
-    pub weight: F,
-    pub worst: Option<F>,
+/// Weights: sums of factors, never clamped.
+#[cfg(verus_keep_ghost)]
+verus! {
+impl NumericModel for Factor {
+    open spec fn zero_bits() -> Self { Factor(0) }
+    open spec fn sum(left: Self, right: Self) -> Self { crate::units::factor_sum(left, right) }
+    open spec fn charge(left: Self, right: Self) -> Self { crate::units::factor_difference(left, right) }
+    open spec fn clamp_nonnegative(value: Self) -> Self { if value.0 > 0 { value } else { Factor(0) } }
+    open spec fn max_weight(old: Option<Self>, weight: Self) -> Self {
+        match old {
+            Some(current) => crate::units::factor_max(current, crate::units::factor_magnitude(weight)),
+            None => crate::units::factor_magnitude(weight),
+        }
+    }
+}
 }
 
-impl<F: Numeric> FillCollection<F> {
+#[cfg(not(verus_keep_ghost))]
+impl NumericModel for Factor {}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl Numeric for Factor {
+    #[inline(always)]
+    fn zero() -> Self { Factor::ZERO }
+    #[inline(always)]
+    fn add(self, other: Self) -> Self { Factor::add(self, other) }
+    #[inline(always)]
+    fn subtract(self, other: Self) -> Self { Factor::sub(self, other) }
+    #[inline(always)]
+    fn nonnegative(self) -> Self { if self.0 > 0 { self } else { Factor::ZERO } }
+    #[inline(always)]
+    fn unconstrained(old: Option<Self>, weight: Self) -> Self {
+        let magnitude = weight.abs();
+        match old { Some(current) => current.max(magnitude), None => magnitude }
+    }
+}
+
+/// A Fill distribution's inputs as they are collected: the budget left
+/// (lengths), the weight shared (factors), and the largest weight of an
+/// unconstrained child.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct FillCollection<F: Copy = Lu, W: Copy = Factor> {
+    pub budget: F,
+    pub weight: W,
+    pub worst: Option<W>,
+}
+
+impl<F: Numeric, W: Numeric> FillCollection<F, W> {
     #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_verify)]
-    #[cfg_attr(verus_keep_ghost, verus_spec(returns fresh(budget), no_unwind))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(returns fresh::<F, W>(budget), no_unwind))]
     pub fn new(budget: F) -> Self {
         Self {
             budget,
-            weight: F::zero(),
+            weight: W::zero(),
             worst: None,
         }
     }
@@ -101,21 +141,21 @@ impl<F: Numeric> FillCollection<F> {
     #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_verify)]
     #[cfg_attr(verus_keep_ghost, verus_spec(ensures *final(self) == add_weight(*old(self),weight), no_unwind))]
-    pub fn weight(&mut self, weight: F) {
+    pub fn weight(&mut self, weight: W) {
         self.weight = self.weight.add(weight);
     }
 
     #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_verify)]
     #[cfg_attr(verus_keep_ghost, verus_spec(ensures *final(self) == record_worst(*old(self),weight), no_unwind))]
-    pub fn mark_unconstrained(&mut self, weight: F) {
-        self.worst = Some(F::unconstrained(self.worst, weight));
+    pub fn mark_unconstrained(&mut self, weight: W) {
+        self.worst = Some(W::unconstrained(self.worst, weight));
     }
 
     #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_verify)]
     #[cfg_attr(verus_keep_ghost, verus_spec(returns finish(self), no_unwind))]
-    pub fn finish(self) -> (F, F, Option<F>) {
+    pub fn finish(self) -> (F, W, Option<W>) {
         (self.budget.nonnegative(), self.weight, self.worst)
     }
 }

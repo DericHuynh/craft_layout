@@ -1,4 +1,5 @@
 use craft_layout::{BoxRules, ChildrenParams, ItemParams, Measure, NodeParams};
+use craft_layout::Factor;
 use craft_layout::Lu;
 use craft_layout::{
     Arrange, Axis, BatchLayoutError, BatchLayoutStats, ChildrenLayout, ContentMeasure,
@@ -156,7 +157,7 @@ fn forced_stack_recompute_uses_the_new_sibling_weight_order() {
     tree.add_node(
         &root,
         LayoutParams {
-            item: ItemParams { fill_weight: Lu::px(16777216), ..fill.item },
+            item: ItemParams { fill_weight: Factor::whole(16777216), ..fill.item },
             ..fill
         },
     )
@@ -272,7 +273,7 @@ fn the_cold_frame_captures_an_order_that_later_edits_can_repair() {
     tree.update_node_params(
         &root,
         LayoutParams {
-            rules: BoxRules { size: Xy::new(Size::AspectRatio(Lu::from_px(1.25)), Size::Fill), ..LayoutParams::DEFAULT.rules },
+            rules: BoxRules { size: Xy::new(Size::AspectRatio(Factor::from_f64(1.25)), Size::Fill), ..LayoutParams::DEFAULT.rules },
             ..LayoutParams::DEFAULT
         },
     )
@@ -319,7 +320,7 @@ fn the_cold_frame_captures_an_order_that_later_edits_can_repair() {
     tree.update_node_params(
         &child,
         LayoutParams {
-            rules: BoxRules { size: Xy::new_symm(Size::AspectRatio(Lu::ONE)), ..fixed.rules },
+            rules: BoxRules { size: Xy::new_symm(Size::AspectRatio(Factor::ONE)), ..fixed.rules },
             ..fixed
         },
     )
@@ -430,7 +431,7 @@ fn a_pixel_value_edit_reseeds_the_prepared_producer_without_rebuilding() {
         .add_node(
             &parent,
             LayoutParams {
-                rules: BoxRules { size: Xy::new(Size::Frac(Lu::HALF), Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules },
+                rules: BoxRules { size: Xy::new(Size::Frac(Factor::HALF), Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules },
                 ..LayoutParams::DEFAULT
             },
         )
@@ -456,7 +457,7 @@ fn visibility_reuses_a_complete_schedule_and_reseeds_a_reopened_subtree() {
         .add_node(
             &child,
             LayoutParams {
-                rules: BoxRules { size: Xy::new(Size::Frac(Lu::HALF), Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules },
+                rules: BoxRules { size: Xy::new(Size::Frac(Factor::HALF), Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules },
                 ..LayoutParams::DEFAULT
             },
         )
@@ -546,7 +547,7 @@ fn visibility_recomputes_a_stack_fraction_when_its_parent_keeps_the_same_size() 
         .add_node(
             &root,
             LayoutParams {
-                rules: BoxRules { size: Xy::new(Size::Frac(Lu::HALF), Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules },
+                rules: BoxRules { size: Xy::new(Size::Frac(Factor::HALF), Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules },
                 ..LayoutParams::DEFAULT
             },
         )
@@ -576,7 +577,7 @@ fn initially_hidden_subtree_can_reuse_the_all_visible_schedule() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
     let style = LayoutParams {
-        rules: BoxRules { size: Xy::new(Size::Frac(Lu::HALF), Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules },
+        rules: BoxRules { size: Xy::new(Size::Frac(Factor::HALF), Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules },
         ..LayoutParams::DEFAULT
     };
     let hidden = tree
@@ -603,7 +604,7 @@ fn hidden_sizing_cycle_falls_back_to_the_visible_requests() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
     let style = LayoutParams {
-        rules: BoxRules { size: Xy::new_symm(Size::AspectRatio(Lu::ONE)), ..LayoutParams::DEFAULT.rules },
+        rules: BoxRules { size: Xy::new_symm(Size::AspectRatio(Factor::ONE)), ..LayoutParams::DEFAULT.rules },
         ..LayoutParams::DEFAULT
     };
     let hidden = tree
@@ -781,7 +782,7 @@ fn a_first_edit_cycle_is_reported_and_a_subsequent_edit_recovers() {
         .add_node(
             &root,
             LayoutParams {
-                rules: BoxRules { size: Xy::new_symm(Size::AspectRatio(Lu::ONE)), ..LayoutParams::DEFAULT.rules },
+                rules: BoxRules { size: Xy::new_symm(Size::AspectRatio(Factor::ONE)), ..LayoutParams::DEFAULT.rules },
                 ..LayoutParams::DEFAULT
             },
         )
@@ -964,7 +965,7 @@ fn width_grid_memo_keeps_visibility_and_content_in_its_inputs() {
     tree.solve_layout_with_measure(wide, measure).unwrap();
     assert_eq!(tree.layout(&grid).unwrap().y[0], Lu::from_px(10.625));
     matches_full(&tree, wide, measure);
-    tree.set_pixel_scale(craft_layout::PixelScale::new(Lu::from_px(1.25)));
+    tree.set_pixel_scale(craft_layout::PixelScale::new(Factor::from_f64(1.25)));
     tree.solve_layout_with_measure(narrow, measure)
         .unwrap();
     matches_full(&tree, narrow, measure);
@@ -989,7 +990,7 @@ fn width_grid_memo_keeps_visibility_and_content_in_its_inputs() {
 
 #[test]
 fn isolated_tail_edits_reuse_the_batch_order_across_visibility_and_resizes() {
-    for scale in [None, craft_layout::PixelScale::new(Lu::from_px(1.3))] {
+    for scale in [None, craft_layout::PixelScale::new(Factor::from_f64(1.3))] {
         let mut tree = LayoutTree::<usize>::new();
         tree.set_pixel_scale(scale);
         let root = tree.root();
@@ -1092,7 +1093,7 @@ fn localized_batch_tail_respects_cyclic_and_dependent_boundaries() {
         .add_node(
             &root,
             LayoutParams {
-                rules: BoxRules { size: Xy::new_symm(Size::AspectRatio(Lu::ONE)), ..LayoutParams::DEFAULT.rules },
+                rules: BoxRules { size: Xy::new_symm(Size::AspectRatio(Factor::ONE)), ..LayoutParams::DEFAULT.rules },
                 ..LayoutParams::DEFAULT
             },
         )
@@ -1122,7 +1123,7 @@ fn localized_batch_tail_respects_cyclic_and_dependent_boundaries() {
         .add_node(
             &root,
             LayoutParams {
-                rules: BoxRules { size: Xy::new(Size::Fill, Size::Frac(Lu::HALF)), ..LayoutParams::DEFAULT.rules },
+                rules: BoxRules { size: Xy::new(Size::Fill, Size::Frac(Factor::HALF)), ..LayoutParams::DEFAULT.rules },
                 ..LayoutParams::DEFAULT
             },
         )

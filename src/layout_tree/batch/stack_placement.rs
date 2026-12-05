@@ -205,7 +205,7 @@ impl Frame {
     fn place_snapped_stacks<A: Kernel<NodeId = NodeKey>>(
         &mut self,
         source: &mut A,
-        scale: Lu,
+        scale: crate::units::Factor,
     ) -> bool {
         let placement = &mut self.stack_placement;
         let eligible = *placement.snapped_eligible.get_or_insert_with(|| {

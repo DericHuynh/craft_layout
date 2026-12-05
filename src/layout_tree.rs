@@ -106,7 +106,7 @@ pub struct LayoutTree<T = ()> {
     root: NodeKey,
     owner: TreeIdentity,
     next_incarnation: u64,
-    pixel_scale: Option<Lu>,
+    pixel_scale: Option<crate::units::Factor>,
     warnings: Vec<LayoutWarning<NodeId>>,
     // The batch scheduler, allocated by the first solve. It solves every
     // frame, including the first.
@@ -1476,7 +1476,7 @@ mod tests {
 
     #[test]
     fn the_scheduler_solves_the_first_frame_and_keeps_its_graph() {
-        let scale = PixelScale::new(Lu::from_px(1.25));
+        let scale = PixelScale::new(Factor::from_f64(1.25));
         let window = Xy::new(Lu::from_px(100.25), Lu::from_px(50.75));
         let words = |rect: XyRect| [rect.x, rect.y].map(|edges| edges.map(Lu::to_bits));
 
@@ -1496,7 +1496,7 @@ mod tests {
 
             // An idle frame and a scale round trip keep the graph and the view.
             assert!(!tree.solve_layout(window).unwrap().rebuilt_graph);
-            tree.set_pixel_scale(PixelScale::new(Lu::px(2)));
+            tree.set_pixel_scale(PixelScale::new(Factor::whole(2)));
             tree.set_pixel_scale(scale);
             assert!(!tree.solve_layout(window).unwrap().rebuilt_graph);
             assert_eq!(words(tree.layout(&child).unwrap()), initial);
@@ -1620,7 +1620,7 @@ mod tests {
     fn numeric_placement_tracks_weight_and_clamped_style_edits() {
         let mut tree: LayoutTree = LayoutTree::new();
         let root = tree.root();
-        tree.set_pixel_scale(Some(PixelScale::new(Lu::from_px(1.25)).unwrap()));
+        tree.set_pixel_scale(Some(PixelScale::new(Factor::from_f64(1.25)).unwrap()));
         let mut group_style = LayoutParams {
             rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(125)), Size::Pixels(Lu::from_px(34.5))), max: Xy::new(Some(Size::Pixels(Lu::from_px(101.25))), None), ..LayoutParams::DEFAULT.rules },
             layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::from_px(2.25), lines: None }, ..LayoutParams::DEFAULT.layout },
@@ -1641,12 +1641,12 @@ mod tests {
         tree.solve_layout(window).unwrap();
         let mut left_style = *tree.params(&left).unwrap();
         let words = |r: XyRect| [r.x, r.y].map(|edges| edges.map(Lu::to_bits));
-        for weight in [Lu::from_px(2.5), Lu::ONE, Lu::px(3)] {
+        for weight in [crate::Factor::from_f64(2.5), crate::Factor::ONE, crate::Factor::whole(3)] {
             let previous_right = tree.layout(&right).unwrap();
             left_style.item.fill_weight = weight;
             tree.update_node_params(&left, left_style).unwrap();
             group_style.item.position.x = Pos::Pixels(weight * Lu::from_px(8.25));
-            group_style.rules.size.x = Size::Pixels(Lu::px(135) + weight);
+            group_style.rules.size.x = Size::Pixels(Lu::px(135) + Lu::ONE.scale(weight));
             tree.update_node_params(&group, group_style).unwrap();
             let mut full = tree.clone();
             full.solve_layout(window).unwrap();
@@ -1671,7 +1671,7 @@ mod tests {
         ];
         for mode in modes {
             let mut tree = LayoutTree::<()>::new();
-            tree.set_pixel_scale(Some(PixelScale::try_from(Lu::from_px(1.25)).unwrap()));
+            tree.set_pixel_scale(Some(PixelScale::try_from(Factor::from_f64(1.25)).unwrap()));
             let root = tree.root();
             tree.update_node_params(&root, LayoutParams {
                 rules: BoxRules { padding: Xy::new_symm([Lu::from_px(1.375), Lu::from_px(2.625)]), ..LayoutParams::DEFAULT.rules },

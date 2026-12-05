@@ -56,7 +56,7 @@ enum Phase {
     /// No view was published.
     Never,
     /// A full solve published this window and scale, and nothing was registered since.
-    Clean { window: Xy<Lu>, scale: Option<Lu> },
+    Clean { window: Xy<Lu>, scale: Option<crate::units::Factor> },
     /// A full solve published the view and edits were registered since.
     Edited,
     /// The scheduler published the view.

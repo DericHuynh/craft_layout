@@ -3,6 +3,7 @@
 //! by its content. Every frame is also solved from scratch, with and without
 //! ordered frames, and compared bit for bit.
 use craft_layout::{BoxRules, ChildrenParams, ItemParams};
+use craft_layout::Factor;
 use craft_layout::Lu;
 
 use craft_layout::{
@@ -43,7 +44,7 @@ fn columns(tree: &Tree, nodes: &[ChildId]) -> Vec<[Lu; 2]> {
 }
 
 fn grid(width: Size, tracks: &[Track], spacing: Lu) -> LayoutParams {
-    let tracks = if tracks.is_empty() { &[Track::fr(Lu::ONE)][..] } else { tracks };
+    let tracks = if tracks.is_empty() { &[Track::fr(Factor::ONE)][..] } else { tracks };
     LayoutParams {
         rules: BoxRules { size: Xy::new(width, Size::FitContent), padding: Xy::new([Lu::px(5), Lu::px(5)], [Lu::ZERO, Lu::ZERO]), ..LayoutParams::DEFAULT.rules },
         layout: ChildrenParams {
@@ -67,7 +68,7 @@ fn fixed_and_flexible_tracks() {
     let mut tree = Tree::new();
     let root = tree.root();
     // 510 wide, 5 padding each side, two 10 gaps: 480 for tracks.
-    let g = tree.add_node(&root, grid(Size::Pixels(Lu::px(510)), &[Track::px(Lu::px(100)), Track::fr(Lu::ONE), Track::fr(Lu::px(3))], Lu::px(10))).unwrap();
+    let g = tree.add_node(&root, grid(Size::Pixels(Lu::px(510)), &[Track::px(Lu::px(100)), Track::fr(Factor::ONE), Track::fr(Factor::whole(3))], Lu::px(10))).unwrap();
     let items: Vec<ChildId> = (0..6).map(|_| tree.add_node(&g, cell(1)).unwrap()).collect();
     solve(&mut tree);
     // 380 shared 1:3 after the fixed 100.
@@ -82,7 +83,7 @@ fn fixed_and_flexible_tracks() {
 fn spans_take_their_tracks_and_the_gaps_between() {
     let mut tree = Tree::new();
     let root = tree.root();
-    let g = tree.add_node(&root, grid(Size::Pixels(Lu::px(510)), &[Track::px(Lu::px(100)), Track::fr(Lu::ONE), Track::fr(Lu::px(3))], Lu::px(10))).unwrap();
+    let g = tree.add_node(&root, grid(Size::Pixels(Lu::px(510)), &[Track::px(Lu::px(100)), Track::fr(Factor::ONE), Track::fr(Factor::whole(3))], Lu::px(10))).unwrap();
     let wide = tree.add_node(&g, cell(2)).unwrap();
     let last = tree.add_node(&g, cell(1)).unwrap();
     let all = tree.add_node(&g, cell(3)).unwrap();
@@ -94,11 +95,11 @@ fn spans_take_their_tracks_and_the_gaps_between() {
 fn minmax_tracks_freeze_at_their_base() {
     let mut tree = Tree::new();
     let root = tree.root();
-    let g = tree.add_node(&root, grid(Size::Pixels(Lu::px(210)), &[Track::minmax(Lu::px(150), Lu::ONE), Track::fr(Lu::ONE)], Lu::ZERO)).unwrap();
+    let g = tree.add_node(&root, grid(Size::Pixels(Lu::px(210)), &[Track::minmax(Lu::px(150), Factor::ONE), Track::fr(Factor::ONE)], Lu::ZERO)).unwrap();
     let items: Vec<ChildId> = (0..2).map(|_| tree.add_node(&g, cell(1)).unwrap()).collect();
     solve(&mut tree);
     assert_eq!(columns(&tree, &items), [[Lu::px(5), Lu::px(155)], [Lu::px(155), Lu::px(205)]], "frozen at 150, the other takes 50");
-    tree.update_node_params(&g, grid(Size::Pixels(Lu::px(410)), &[Track::minmax(Lu::px(150), Lu::ONE), Track::fr(Lu::ONE)], Lu::ZERO)).unwrap();
+    tree.update_node_params(&g, grid(Size::Pixels(Lu::px(410)), &[Track::minmax(Lu::px(150), Factor::ONE), Track::fr(Factor::ONE)], Lu::ZERO)).unwrap();
     solve(&mut tree);
     assert_eq!(columns(&tree, &items), [[Lu::px(5), Lu::px(205)], [Lu::px(205), Lu::px(405)]], "with room, even shares");
 }
@@ -107,7 +108,7 @@ fn minmax_tracks_freeze_at_their_base() {
 fn a_content_sized_grid_fits_its_widest_item_per_fr() {
     let mut tree = Tree::new();
     let root = tree.root();
-    let g = tree.add_node(&root, grid(Size::FitContent, &[Track::px(Lu::px(40)), Track::fr(Lu::ONE), Track::fr(Lu::px(2))], Lu::px(4))).unwrap();
+    let g = tree.add_node(&root, grid(Size::FitContent, &[Track::px(Lu::px(40)), Track::fr(Factor::ONE), Track::fr(Factor::whole(2))], Lu::px(4))).unwrap();
     let fixed = |w| LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(w), Size::Pixels(Lu::px(10))), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT };
     let a = tree.add_node(&g, fixed(Lu::px(20))).unwrap();
     let b = tree.add_node(&g, fixed(Lu::px(30))).unwrap();
@@ -124,14 +125,14 @@ fn a_content_sized_grid_fits_its_widest_item_per_fr() {
 fn flipped_grids_place_from_the_end_and_edits_resize() {
     let mut tree = Tree::new();
     let root = tree.root();
-    let mut params = grid(Size::Pixels(Lu::px(310)), &[Track::px(Lu::px(100)), Track::fr(Lu::ONE)], Lu::ZERO);
+    let mut params = grid(Size::Pixels(Lu::px(310)), &[Track::px(Lu::px(100)), Track::fr(Factor::ONE)], Lu::ZERO);
     params.layout.origin_flipped = Xy::new(true, false);
     let g = tree.add_node(&root, params).unwrap();
     let items: Vec<ChildId> = (0..2).map(|_| tree.add_node(&g, cell(1)).unwrap()).collect();
     solve(&mut tree);
     assert_eq!(columns(&tree, &items), [[Lu::px(205), Lu::px(305)], [Lu::px(5), Lu::px(205)]]);
     // A new template re-sizes the children on the next frame.
-    params = grid(Size::Pixels(Lu::px(310)), &[Track::fr(Lu::ONE), Track::fr(Lu::ONE)], Lu::ZERO);
+    params = grid(Size::Pixels(Lu::px(310)), &[Track::fr(Factor::ONE), Track::fr(Factor::ONE)], Lu::ZERO);
     tree.update_node_params(&g, params).unwrap();
     solve(&mut tree);
     assert_eq!(columns(&tree, &items), [[Lu::px(5), Lu::px(155)], [Lu::px(155), Lu::px(305)]]);
@@ -185,7 +186,7 @@ fn bases_that_overflow_shrink_when_the_template_asks() {
     for (shrink, expected) in [(false, [[Lu::px(5), Lu::px(205)], [Lu::px(205), Lu::px(305)]]), (true, [[Lu::px(5), Lu::px(105)], [Lu::px(105), Lu::px(155)]])] {
         let mut tree = Tree::new();
         let root = tree.root();
-        let tracks = GridTracks::new(&[Track::px(Lu::px(200)), Track::minmax(Lu::px(100), Lu::ONE)]).unwrap();
+        let tracks = GridTracks::new(&[Track::px(Lu::px(200)), Track::minmax(Lu::px(100), Factor::ONE)]).unwrap();
         let tracks = if shrink { tracks.shrink_bases() } else { tracks };
         let mut params = grid(Size::Pixels(Lu::px(160)), &[], Lu::ZERO);
         params.layout.arrangement = ChildrenLayout::Grid {
@@ -203,7 +204,7 @@ fn a_subgrid_lines_up_with_the_tracks_it_spans() {
     let mut tree = Tree::new();
     let root = tree.root();
     // Outer tracks 100 | 95 | 285 (as in `fixed_and_flexible_tracks`).
-    let g = tree.add_node(&root, grid(Size::Pixels(Lu::px(510)), &[Track::px(Lu::px(100)), Track::fr(Lu::ONE), Track::fr(Lu::px(3))], Lu::px(10))).unwrap();
+    let g = tree.add_node(&root, grid(Size::Pixels(Lu::px(510)), &[Track::px(Lu::px(100)), Track::fr(Factor::ONE), Track::fr(Factor::whole(3))], Lu::px(10))).unwrap();
     let _first = tree.add_node(&g, cell(1)).unwrap();
     // A subgrid spanning the last two columns.
     let sub = tree.add_node(&g, LayoutParams {
@@ -258,7 +259,7 @@ fn a_subgrid_of_a_uniform_grid_keeps_its_cells() {
 fn grid_geometry_reports_the_tracks_and_cells() {
     let mut tree = Tree::new();
     let root = tree.root();
-    let g = tree.add_node(&root, grid(Size::Pixels(Lu::px(510)), &[Track::px(Lu::px(100)), Track::fr(Lu::ONE), Track::fr(Lu::px(3))], Lu::px(10))).unwrap();
+    let g = tree.add_node(&root, grid(Size::Pixels(Lu::px(510)), &[Track::px(Lu::px(100)), Track::fr(Factor::ONE), Track::fr(Factor::whole(3))], Lu::px(10))).unwrap();
     let items: Vec<ChildId> = (0..4).map(|_| tree.add_node(&g, cell(1)).unwrap()).collect();
     solve(&mut tree);
     let geometry = tree.view(&g).unwrap().grid_geometry().unwrap();

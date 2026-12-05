@@ -16,7 +16,7 @@
 //! the results, and `fit_budget` checks the fit at run
 //! time, so its result fits by construction.
 #![allow(unexpected_cfgs)]
-use crate::units::Lu;
+use crate::units::{Factor, Lu};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -31,66 +31,67 @@ use crate::declarations::LayoutParams;
 #[cfg_attr(verus_keep_ghost, verifier::allow(autoderive_clone_without_spec))]
 pub struct Linear {
     /// How far a local x step moves along the parent's x (`M11`).
-    pub a: Lu,
+    pub a: Factor,
     /// How far a local x step moves along the parent's y (`M12`).
-    pub b: Lu,
+    pub b: Factor,
     /// How far a local y step moves along the parent's x (`M21`).
-    pub c: Lu,
+    pub c: Factor,
     /// How far a local y step moves along the parent's y (`M22`).
-    pub d: Lu,
+    pub d: Factor,
 }
 
 impl Linear {
     /// The identity.
-    pub const IDENTITY: Linear = Linear { a: Lu::ONE, b: Lu::ZERO, c: Lu::ZERO, d: Lu::ONE };
+    pub const IDENTITY: Linear = Linear { a: Factor::ONE, b: Factor::ZERO, c: Factor::ZERO, d: Factor::ONE };
 
     /// Rotation by `degrees`, clockwise (CSS `rotate` on a y-down screen).
     /// Multiples of 90° are exact.
     #[cfg(not(verus_keep_ghost))]
-    pub fn rotation(degrees: Lu) -> Linear {
+    pub fn rotation(degrees: Factor) -> Linear {
         let (sin, cos) = sin_cos_degrees(degrees);
-        Linear { a: cos, b: sin, c: -sin, d: cos }
+        Linear { a: cos, b: sin, c: Factor::ZERO - sin, d: cos }
     }
 
     /// Scale by `x` and `y`.
-    pub const fn scale(x: Lu, y: Lu) -> Linear {
-        Linear { a: x, b: Lu::ZERO, c: Lu::ZERO, d: y }
+    pub const fn scale(x: Factor, y: Factor) -> Linear {
+        Linear { a: x, b: Factor::ZERO, c: Factor::ZERO, d: y }
     }
 
     /// Skew by angles from the y axis (`x_degrees`) and the x axis
     /// (`y_degrees`), as CSS `skew`.
     #[cfg(not(verus_keep_ghost))]
-    pub fn skew(x_degrees: Lu, y_degrees: Lu) -> Linear {
-        let tan = |degrees: Lu| Lu::from_px(libm::tan(degrees.to_px().to_radians()));
-        Linear { a: Lu::ONE, b: tan(y_degrees), c: tan(x_degrees), d: Lu::ONE }
+    pub fn skew(x_degrees: Factor, y_degrees: Factor) -> Linear {
+        let tan = |degrees: Factor| Factor::from_f64(libm::tan(degrees.to_f64().to_radians()));
+        Linear { a: Factor::ONE, b: tan(y_degrees), c: tan(x_degrees), d: Factor::ONE }
     }
 
     /// `inner`, then this.
     #[cfg(not(verus_keep_ghost))]
     pub fn then(self, inner: Linear) -> Linear {
         Linear {
-            a: self.a * inner.a + self.c * inner.b,
-            b: self.b * inner.a + self.d * inner.b,
-            c: self.a * inner.c + self.c * inner.d,
-            d: self.b * inner.c + self.d * inner.d,
+            a: self.a.mul(inner.a) + self.c.mul(inner.b),
+            b: self.b.mul(inner.a) + self.d.mul(inner.b),
+            c: self.a.mul(inner.c) + self.c.mul(inner.d),
+            d: self.b.mul(inner.c) + self.d.mul(inner.d),
         }
     }
 }
 
 /// `sin` and `cos` of `degrees`, exact at multiples of 90°.
 #[cfg(not(verus_keep_ghost))]
-pub fn sin_cos_degrees(degrees: Lu) -> (Lu, Lu) {
-    let quarter = Lu::px(90).units();
+pub fn sin_cos_degrees(degrees: Factor) -> (Factor, Factor) {
+    let quarter = Factor::whole(90).units();
+    let minus_one = Factor::ZERO - Factor::ONE;
     if degrees.units() % quarter == 0 {
         match (degrees.units() / quarter).rem_euclid(4) {
-            0 => (Lu::ZERO, Lu::ONE),
-            1 => (Lu::ONE, Lu::ZERO),
-            2 => (Lu::ZERO, -Lu::ONE),
-            _ => (-Lu::ONE, Lu::ZERO),
+            0 => (Factor::ZERO, Factor::ONE),
+            1 => (Factor::ONE, Factor::ZERO),
+            2 => (Factor::ZERO, minus_one),
+            _ => (minus_one, Factor::ZERO),
         }
     } else {
-        let radians = degrees.to_px().to_radians();
-        (Lu::from_px(libm::sin(radians)), Lu::from_px(libm::cos(radians)))
+        let radians = degrees.to_f64().to_radians();
+        (Factor::from_f64(libm::sin(radians)), Factor::from_f64(libm::cos(radians)))
     }
 }
 
@@ -118,11 +119,11 @@ pub enum Fit {
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns aspect_of(params), no_unwind))]
-pub(crate) fn aspect_of(params: &crate::declarations::LayoutParams) -> Lu {
+pub(crate) fn aspect_of(params: &crate::declarations::LayoutParams) -> Factor {
     match (params.rules.size.x, params.rules.size.y) {
         (_, crate::declarations::Size::AspectRatio(ratio)) => ratio,
         (crate::declarations::Size::AspectRatio(ratio), _) => ratio,
-        _ => Lu::ONE,
+        _ => Factor::ONE,
     }
 }
 
@@ -222,7 +223,7 @@ pub enum Outline {
     /// square). Below 1 concave (CSS `K < 0`): the convex curve of exponent
     /// `1/n` mirrored about the box's corner (½ a scoop), 0 a notch;
     /// footprints hold its hull, whose corners are bevels.
-    Superellipse([Lu; 4], Lu),
+    Superellipse([Lu; 4], Factor),
     /// The ellipse inscribed in its box.
     Ellipse,
 }
@@ -305,7 +306,7 @@ pub open spec fn child_shapes(children: Seq<Option<LayoutParams>>) -> Seq<Option
 pub trait ShapeModel {
     spec fn footprint_value(outline: Outline, linear: Linear, size: [Lu; 2], vertical: bool) -> Lu;
     spec fn max_area_value(linear: Linear, budget: [Lu; 2]) -> [Lu; 2];
-    spec fn aspect_area_value(linear: Linear, ratio: Lu, budget: [Lu; 2]) -> [Lu; 2];
+    spec fn aspect_area_value(linear: Linear, ratio: Factor, budget: [Lu; 2]) -> [Lu; 2];
     /// A contained node's content extent along `vertical` at a box of
     /// extent `outer` there (`region`, with its declared bound across).
     spec fn region_value(params: ShapeFields, outer: Lu, vertical: bool) -> Lu;
@@ -354,7 +355,7 @@ pub(crate) trait ShapeFloat: ShapeModel {
         ensures size == Self::aspect_area_value(linear, ratio, budget),
         no_unwind
     ))]
-    fn aspect_area(linear: Linear, ratio: Lu, budget: [Lu; 2]) -> [Lu; 2];
+    fn aspect_area(linear: Linear, ratio: Factor, budget: [Lu; 2]) -> [Lu; 2];
 
     #[cfg_attr(verus_keep_ghost, verus_spec(extent =>
         ensures extent == Self::region_value(shape_fields(*params), outer, vertical),
@@ -413,7 +414,7 @@ impl ShapeFloat for crate::placement_geometry::RustFloat {
     }
 
     #[inline]
-    fn aspect_area(linear: Linear, ratio: Lu, budget: [Lu; 2]) -> [Lu; 2] {
+    fn aspect_area(linear: Linear, ratio: Factor, budget: [Lu; 2]) -> [Lu; 2] {
         aspect_area(linear, ratio, budget)
     }
 
@@ -433,7 +434,7 @@ pub(crate) open spec fn fits<F: crate::prepare_frame::FrameFloat>(outline: Outli
 }
 
 /// The box `fit` chooses for `budget`, before its footprint is checked.
-pub(crate) open spec fn candidate<F: crate::prepare_frame::FrameFloat>(transform: LayoutTransform, ratio: Lu, budget: [Lu; 2]) -> [Lu; 2] {
+pub(crate) open spec fn candidate<F: crate::prepare_frame::FrameFloat>(transform: LayoutTransform, ratio: Factor, budget: [Lu; 2]) -> [Lu; 2] {
     match transform.fit {
         Fit::Scale => F::aspect_area_value(transform.linear, ratio, budget),
         _ => F::max_area_value(transform.linear, budget),
@@ -442,7 +443,7 @@ pub(crate) open spec fn candidate<F: crate::prepare_frame::FrameFloat>(transform
 
 /// What `fit_budget` gives: the fit's candidate when its footprint fits,
 /// otherwise the empty box.
-pub(crate) open spec fn fitted<F: crate::prepare_frame::FrameFloat>(outline: Outline, transform: LayoutTransform, ratio: Lu, budget: [Lu; 2]) -> [Lu; 2] {
+pub(crate) open spec fn fitted<F: crate::prepare_frame::FrameFloat>(outline: Outline, transform: LayoutTransform, ratio: Factor, budget: [Lu; 2]) -> [Lu; 2] {
     let candidate = candidate::<F>(transform, ratio, budget);
     if fits::<F>(outline, transform.linear, candidate, budget) { candidate } else { [Lu::ZERO, Lu::ZERO] }
 }
@@ -459,7 +460,7 @@ pub(crate) open spec fn fitted<F: crate::prepare_frame::FrameFloat>(outline: Out
         size == [Lu::ZERO, Lu::ZERO] || fits::<F>(outline, transform.linear, size, budget),
     no_unwind
 ))]
-pub(crate) fn fit_budget<F: crate::prepare_frame::FrameFloat>(outline: Outline, transform: LayoutTransform, ratio: Lu, budget: [Lu; 2]) -> [Lu; 2] {
+pub(crate) fn fit_budget<F: crate::prepare_frame::FrameFloat>(outline: Outline, transform: LayoutTransform, ratio: Factor, budget: [Lu; 2]) -> [Lu; 2] {
     let linear = transform.linear;
     let candidate = match transform.fit {
         Fit::Scale => F::aspect_area(linear, ratio, budget),
@@ -537,18 +538,18 @@ pub fn footprint(outline: Outline, linear: Linear, size: [Lu; 2], vertical: bool
     let (p, q) = if vertical { (linear.b, linear.d) } else { (linear.a, linear.c) };
     let size = size.map(|s| s.max(Lu::ZERO));
     if !(size[0].is_finite() && size[1].is_finite() && p.is_finite() && q.is_finite()) {
-        let along = |k: Lu, s: Lu| if k == Lu::ZERO || s == Lu::ZERO { Lu::ZERO } else { Lu::INFINITY };
+        let along = |k: Factor, s: Lu| if k == Factor::ZERO || s == Lu::ZERO { Lu::ZERO } else { Lu::INFINITY };
         return along(p, size[0]).add(along(q, size[1]));
     }
     // A box's footprint is exact in units, rounded up once: a quarter
     // turn's footprint is exactly the other side.
     if let Outline::Rect = outline {
-        let per = i128::from(Lu::PER_PX);
+        let per = i128::from(Factor::PER_ONE);
         let sum = i128::from(p.units()).abs() * i128::from(size[0].units()) + i128::from(q.units()).abs() * i128::from(size[1].units());
         let units = (sum + per - 1) / per;
         return if units >= i128::from(Lu::MAX.units()) { Lu::INFINITY } else { Lu::from_units(units as i64) };
     }
-    let (p, q) = (p.to_px().abs(), q.to_px().abs());
+    let (p, q) = (p.to_f64().abs(), q.to_f64().abs());
     let [w, h] = size.map(Lu::to_px);
     let extent = match outline {
         Outline::Rect => unreachable!(),
@@ -572,8 +573,8 @@ pub fn footprint(outline: Outline, linear: Linear, size: [Lu; 2], vertical: bool
 
 /// A superellipse's exponent as layout reads it: at least 1 (convex).
 #[cfg(not(verus_keep_ghost))]
-fn exponent(n: Lu) -> f64 {
-    n.to_px().clamp(1.0, 1.0e4)
+fn exponent(n: Factor) -> f64 {
+    n.to_f64().clamp(1.0, 1.0e4)
 }
 
 /// The norm dual to the `n`-norm of `(p, q)` (both non-negative): the
@@ -619,7 +620,7 @@ pub fn max_area(linear: Linear, budget: [Lu; 2]) -> [Lu; 2] {
     if bw == 0.0 || bh == 0.0 {
         return [Lu::ZERO; 2];
     }
-    let [a, b, c, d] = [linear.a, linear.b, linear.c, linear.d].map(|v| v.to_px());
+    let [a, b, c, d] = [linear.a, linear.b, linear.c, linear.d].map(|v| v.to_f64());
     if a * d == b * c {
         // Singular: nothing of positive area maps into a box.
         return [Lu::ZERO; 2];
@@ -675,7 +676,7 @@ pub fn max_area(linear: Linear, budget: [Lu; 2]) -> [Lu; 2] {
 /// nothing narrower is tried: it is returned when nothing fits.
 #[cfg(not(verus_keep_ghost))]
 pub fn reflow_width(linear: Linear, budget: [Lu; 2], min_width: Lu, max_width: Lu, mut height: impl FnMut(Lu) -> Lu) -> Lu {
-    let [a, b, c, d] = [linear.a, linear.b, linear.c, linear.d].map(|v| v.to_px().abs());
+    let [a, b, c, d] = [linear.a, linear.b, linear.c, linear.d].map(|v| v.to_f64().abs());
     let [bw, bh] = budget.map(Lu::to_px);
     let min_width = if min_width.is_finite() { min_width.max(Lu::ZERO) } else { Lu::ZERO };
     let max_width = if max_width.is_finite() { max_width.max(min_width) } else { min_width };
@@ -721,8 +722,8 @@ pub fn reflow_width(linear: Linear, budget: [Lu; 2], min_width: Lu, max_width: L
 /// non-positive or non-finite ratio, or a singular map, gives the empty
 /// box; an unbounded budget is the other's, as `max_area` takes it.
 #[cfg(not(verus_keep_ghost))]
-pub fn aspect_area(linear: Linear, ratio: Lu, budget: [Lu; 2]) -> [Lu; 2] {
-    let ratio = ratio.to_px();
+pub fn aspect_area(linear: Linear, ratio: Factor, budget: [Lu; 2]) -> [Lu; 2] {
+    let ratio = ratio.to_f64();
     if !(ratio.is_finite() && ratio > 0.0) { return [Lu::ZERO; 2]; }
     let [mut bw, mut bh] = budget.map(px);
     match (bw.is_finite(), bh.is_finite()) {
@@ -731,7 +732,7 @@ pub fn aspect_area(linear: Linear, ratio: Lu, budget: [Lu; 2]) -> [Lu; 2] {
         (true, false) => bh = bw,
         _ => {}
     }
-    let [a, b, c, d] = [linear.a, linear.b, linear.c, linear.d].map(|v| v.to_px());
+    let [a, b, c, d] = [linear.a, linear.b, linear.c, linear.d].map(|v| v.to_f64());
     if a * d == b * c { return [Lu::ZERO; 2]; }
     let [a, b, c, d] = [a, b, c, d].map(f64::abs);
     let across = a + c / ratio;
@@ -766,8 +767,8 @@ enum Curve {
 #[cfg(not(verus_keep_ghost))]
 fn curve(outline: Outline) -> Curve {
     match outline {
-        Outline::Superellipse(_, n) if n >= Lu::ONE => Curve::Convex(n.to_px().min(1.0e4)),
-        Outline::Superellipse(_, n) if n.to_px() > 1.0e-4 => Curve::Concave(1.0 / n.to_px()),
+        Outline::Superellipse(_, n) if n >= Factor::ONE => Curve::Convex(n.to_f64().min(1.0e4)),
+        Outline::Superellipse(_, n) if n.to_f64() > 1.0e-4 => Curve::Concave(1.0 / n.to_f64()),
         Outline::Superellipse(..) => Curve::Concave(f64::INFINITY),
         _ => Curve::Convex(2.0),
     }

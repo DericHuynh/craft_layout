@@ -1,9 +1,12 @@
 //! Layout units (`FRAMEWORK.md` §7.4): lengths as signed 64-bit counts of
 //! `1/PER_PX` px, verified with Verus (`proofs/view.rs`).
 //!
-//! Every length and factor in the engine and its API is a `Lu`: the type
-//! and its arithmetic, each operation's result stated over `int` and
-//! proved. Verus models integers exactly, so proofs about layout values
+//! Every length in the engine and its API is a `Lu`, and every factor (a
+//! fraction, ratio, weight, flex factor, scale or angle) a [`Factor`], 16
+//! fractional bits in an `i64`: the types and their arithmetic, each
+//! operation's result stated over `int` and proved. A length meets a factor
+//! only through typed products (`Lu::scale`, `Lu::unscale`, `Lu::ratio_to`,
+//! `Factor::weigh`), each rounding once. Verus models integers exactly, so proofs about layout values
 //! reason about the numbers themselves.
 //!
 //! The scale is one constant, `PER_PX` = 2^16 (48.16 fixed point: ±1.4·10^14
@@ -51,8 +54,6 @@ pub const PER_PX: i64 = 65536;
 /// point). Sums are exact; products and quotients round half to even.
 /// [`Lu::INFINITY`] stands for unbounded space and absorbs sums.
 ///
-/// Factors (fractions, aspect ratios, weights, scales) use the same
-/// representation, with [`Lu::ONE`] as 1.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg(not(verus_keep_ghost))]
 pub struct Lu(pub(crate) i64);
@@ -480,33 +481,7 @@ impl Lu {
         no_unwind
     ))]
     pub fn mul(self, other: Lu) -> Lu {
-        if !self.is_finite() || !other.is_finite() {
-            return if self.0 == 0 || other.0 == 0 { Lu::ZERO }
-                else if (self.0 > 0) == (other.0 > 0) { Lu::INFINITY } else { Lu::NEG_INFINITY };
-        }
-        // Lengths below 2^31 units (32,768 px), the usual case: in `i64`.
-        if -0x8000_0000 < self.0 && self.0 < 0x8000_0000 && -0x8000_0000 < other.0 && other.0 < 0x8000_0000 {
-            #[cfg(verus_keep_ghost)]
-            proof! {
-                assert(-0x4000_0000_0000_0000 <= (self.0 as int) * (other.0 as int) <= 0x4000_0000_0000_0000) by (nonlinear_arith)
-                    requires -0x8000_0000 < self.0 < 0x8000_0000, -0x8000_0000 < other.0 < 0x8000_0000;
-            }
-            let product = self.0 * other.0;
-            let r = round_div_i64(product, PER_PX);
-            #[cfg(verus_keep_ghost)]
-            proof! {
-                assert(-0x4000_0000_0000 <= r <= 0x4000_0000_0000) by (nonlinear_arith)
-                    requires r as int == round_div(product as int, 65536), -0x4000_0000_0000_0000 <= product <= 0x4000_0000_0000_0000;
-            }
-            return Lu(r);
-        }
-        #[cfg(verus_keep_ghost)]
-        proof! {
-            assert(-0x4000_0000_0000_0000_0000_0000_0000_0000 <= (self.0 as int) * (other.0 as int) <= 0x4000_0000_0000_0000_0000_0000_0000_0000) by (nonlinear_arith)
-                requires -0x7fff_ffff_ffff_ffff <= self.0 <= 0x7fff_ffff_ffff_ffff, -0x7fff_ffff_ffff_ffff <= other.0 <= 0x7fff_ffff_ffff_ffff;
-        }
-        let product = self.0 as i128 * other.0 as i128;
-        Lu(clamp_finite_i128(round_div_i128(product, PER_PX as i128)))
+        Lu(mul_units(self.0, other.0, PER_PX))
     }
 
     /// The fixed-point quotient `self · PER_PX / other`, rounded half to
@@ -524,41 +499,7 @@ impl Lu {
         no_unwind
     ))]
     pub fn div(self, other: Lu) -> Lu {
-        if other.0 == 0 {
-            return if self.0 == 0 { Lu::ZERO } else if self.0 > 0 { Lu::INFINITY } else { Lu::NEG_INFINITY };
-        }
-        if !self.is_finite() {
-            return if (self.0 > 0) == (other.0 > 0) { Lu::INFINITY } else { Lu::NEG_INFINITY };
-        }
-        if !other.is_finite() {
-            return Lu::ZERO;
-        }
-        // A dividend below 2^46 units (2^30 px): in `i64`.
-        if -0x4000_0000_0000 < self.0 && self.0 < 0x4000_0000_0000 {
-            #[cfg(verus_keep_ghost)]
-            proof! {
-                assert(-0x4000_0000_0000_0000 <= (self.0 as int) * 65536 <= 0x4000_0000_0000_0000) by (nonlinear_arith)
-                    requires -0x4000_0000_0000 < self.0 < 0x4000_0000_0000;
-            }
-            let (n, d) = if other.0 > 0 { (self.0 * PER_PX, other.0) } else { (-(self.0 * PER_PX), -other.0) };
-            let r = round_div_i64(n, d);
-            #[cfg(verus_keep_ghost)]
-            proof! {
-                vstd::arithmetic::div_mod::lemma_fundamental_div_mod(n as int, d as int);
-                assert(-0x4000_0000_0000_0001 <= r <= 0x4000_0000_0000_0001) by (nonlinear_arith)
-                    requires r as int == round_div(n as int, d as int), -0x4000_0000_0000_0000 <= n <= 0x4000_0000_0000_0000, d >= 1,
-                        n as int == d as int * (n as int / d as int) + (n as int % d as int), 0 <= (n as int % d as int) < (d as int);
-            }
-            return Lu(r);
-        }
-        #[cfg(verus_keep_ghost)]
-        proof! {
-            assert(-0x8000_0000_0000_0000_0000 <= (self.0 as int) * 65536 <= 0x8000_0000_0000_0000_0000) by (nonlinear_arith)
-                requires -0x8000_0000_0000_0000 <= self.0 <= 0x7fff_ffff_ffff_ffff;
-        }
-        let (n, d) = if other.0 > 0 { (self.0 as i128 * PER_PX as i128, other.0 as i128) }
-            else { (-(self.0 as i128) * PER_PX as i128, -(other.0 as i128)) };
-        Lu(clamp_finite_i128(round_div_i128(n, d)))
+        Lu(div_units(self.0, PER_PX, other.0))
     }
 
     /// The raw unit count as a word, for exact comparison and packing.
@@ -724,7 +665,7 @@ fn round_div_i128(n: i128, d: i128) -> i128 {
     ensures r as int == round_div(n as int, d as int),
     no_unwind
 ))]
-fn round_div_i64(n: i64, d: i64) -> i64 {
+const fn round_div_i64(n: i64, d: i64) -> i64 {
     let m: u64 = if n >= 0 { n as u64 } else { (-n) as u64 };
     let du = d as u64;
     let q0 = m / du;
@@ -927,6 +868,456 @@ pub(crate) fn split<M: crate::vec_memory::VecMemory>(budget: Lu, weights: &[u32]
         assert(floors@.subrange(n as int, n as int) =~= Seq::<i64>::empty());
     }
     shares
+}
+
+/// Units per whole factor: factors keep 16 fractional bits.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const PER_ONE: i64 = 65536;
+
+/// A factor: a fraction, an aspect ratio, a weight, a flex factor, a
+/// percentage over 100. A whole number of 1/65536 in an `i64` (16 fractional
+/// bits, as Chrome's `LayoutUnit` keeps lengths at 1/64 px but its factors
+/// as floats): lengths times factors round once, and sums of many weights
+/// stay exact. [`Factor::INFINITY`] stands for an unbounded ratio.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg(not(verus_keep_ghost))]
+pub struct Factor(pub(crate) i64);
+
+/// The proofs' view of [`Factor`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg(verus_keep_ghost)]
+#[verus_verify]
+pub struct Factor(pub i64);
+
+#[cfg(verus_keep_ghost)]
+verus! {
+
+/// Whether a unit count is one of the infinities (the `i64` extremes).
+pub open spec fn units_inf(a: i64) -> bool {
+    a == i64::MAX || a == i64::MIN
+}
+
+/// `a · b / d` in units with infinities absorbing: an infinity times a
+/// nonzero value is the infinity of the product's sign, times zero zero.
+pub open spec fn product_units(a: i64, b: i64, d: int) -> int {
+    if units_inf(a) || units_inf(b) {
+        if a == 0 || b == 0 { 0 } else if (a > 0) == (b > 0) { i64::MAX as int } else { i64::MIN as int }
+    } else {
+        clamp_finite(round_div(a as int * b as int, d))
+    }
+}
+
+/// `a · s / b` in units with infinities absorbing: a nonzero value over zero
+/// is the infinity of its sign, zero over zero zero; an infinity over a
+/// nonzero value the infinity of the quotient's sign, a finite value over an
+/// infinity zero.
+pub open spec fn quotient_units(a: i64, s: int, b: i64) -> int {
+    if b == 0 {
+        if a == 0 { 0 } else if a > 0 { i64::MAX as int } else { i64::MIN as int }
+    } else if units_inf(a) {
+        if (a > 0) == (b > 0) { i64::MAX as int } else { i64::MIN as int }
+    } else if units_inf(b) {
+        0
+    } else if b > 0 {
+        clamp_finite(round_div(a as int * s, b as int))
+    } else {
+        clamp_finite(round_div(-(a as int) * s, -(b as int)))
+    }
+}
+
+/// A factor's value in units of 1/65536.
+pub open spec fn fvalue(f: Factor) -> int {
+    f.0 as int
+}
+
+/// A length times a factor ([`Lu::scale`]).
+pub closed spec fn scaled(l: Lu, f: Factor) -> Lu { Lu(product_units(l.0, f.0, PER_ONE as int) as i64) }
+/// A length over a factor ([`Lu::unscale`]).
+pub closed spec fn unscaled(l: Lu, f: Factor) -> Lu { Lu(quotient_units(l.0, PER_ONE as int, f.0) as i64) }
+/// The ratio of two lengths ([`Lu::ratio_to`]).
+pub closed spec fn ratio_of(a: Lu, b: Lu) -> Factor { Factor(quotient_units(a.0, PER_ONE as int, b.0) as i64) }
+/// A factor times a length, as a factor ([`Factor::weigh`]).
+pub closed spec fn weighed(f: Factor, l: Lu) -> Factor { Factor(product_units(f.0, l.0, PER_PX as int) as i64) }
+/// The sum of two factors ([`Factor::add`]).
+pub closed spec fn factor_sum(a: Factor, b: Factor) -> Factor { Factor(add_spec(Lu(a.0), Lu(b.0)) as i64) }
+/// The difference of two factors ([`Factor::sub`]).
+pub closed spec fn factor_difference(a: Factor, b: Factor) -> Factor { Factor(sub_spec(Lu(a.0), Lu(b.0)) as i64) }
+
+/// The larger of two factors ([`Factor::max`]).
+pub closed spec fn factor_max(a: Factor, b: Factor) -> Factor { if a.0 >= b.0 { a } else { b } }
+/// A factor's magnitude ([`Factor::abs`]).
+pub closed spec fn factor_magnitude(f: Factor) -> Factor {
+    if f.0 == i64::MIN { Factor(i64::MAX) } else if f.0 < 0 { Factor((-f.0) as i64) } else { f }
+}
+
+/// Rounding moves a quotient by at most one past the dividend.
+pub(crate) proof fn round_div_bound(n: int, d: int)
+    requires d >= 1,
+    ensures n >= 0 ==> 0 <= round_div(n, d) <= n + 1,
+        n < 0 ==> n <= round_div(n, d) <= 0,
+{
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(n, d);
+    vstd::arithmetic::div_mod::lemma_mod_bound(n, d);
+    let q = n / d;
+    let r = n % d;
+    if n >= 0 {
+        assert(0 <= q <= n) by (nonlinear_arith) requires n == d * q + r, 0 <= r < d, d >= 1, n >= 0;
+    } else {
+        assert(n <= q < 0) by (nonlinear_arith) requires n == d * q + r, 0 <= r < d, d >= 1, n < 0;
+    }
+}
+
+} // verus!
+
+/// [`product_units`]: `a · b / d`, rounded half to even and saturated short
+/// of the infinities. Operands below 2^31 units multiply in `i64`.
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires 0 < d <= 0x1_0000_0000,
+    ensures r as int == product_units(a, b, d as int),
+    no_unwind
+))]
+fn mul_units(a: i64, b: i64, d: i64) -> i64 {
+    if a == i64::MAX || a == i64::MIN || b == i64::MAX || b == i64::MIN {
+        return if a == 0 || b == 0 { 0 } else if (a > 0) == (b > 0) { i64::MAX } else { i64::MIN };
+    }
+    if -0x8000_0000 < a && a < 0x8000_0000 && -0x8000_0000 < b && b < 0x8000_0000 {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(-0x4000_0000_0000_0000 <= (a as int) * (b as int) <= 0x4000_0000_0000_0000) by (nonlinear_arith)
+                requires -0x8000_0000 < a < 0x8000_0000, -0x8000_0000 < b < 0x8000_0000;
+        }
+        let product = a * b;
+        let r = round_div_i64(product, d);
+        #[cfg(verus_keep_ghost)]
+        proof! { round_div_bound(product as int, d as int); }
+        return r;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(-0x4000_0000_0000_0000_0000_0000_0000_0000 <= (a as int) * (b as int) <= 0x4000_0000_0000_0000_0000_0000_0000_0000) by (nonlinear_arith)
+            requires -0x7fff_ffff_ffff_ffff <= a <= 0x7fff_ffff_ffff_ffff, -0x7fff_ffff_ffff_ffff <= b <= 0x7fff_ffff_ffff_ffff;
+    }
+    let product = a as i128 * b as i128;
+    #[cfg(verus_keep_ghost)]
+    proof! { round_div_bound(product as int, d as int); }
+    clamp_finite_i128(round_div_i128(product, d as i128))
+}
+
+/// [`quotient_units`]: `a · s / b`, rounded half to even and saturated
+/// short of the infinities. A dividend small enough multiplies in `i64`.
+#[inline(always)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r =>
+    requires 0 < s <= 0x1_0000_0000,
+    ensures r as int == quotient_units(a, s as int, b),
+    no_unwind
+))]
+fn div_units(a: i64, s: i64, b: i64) -> i64 {
+    if b == 0 {
+        return if a == 0 { 0 } else if a > 0 { i64::MAX } else { i64::MIN };
+    }
+    if a == i64::MAX || a == i64::MIN {
+        return if (a > 0) == (b > 0) { i64::MAX } else { i64::MIN };
+    }
+    if b == i64::MAX || b == i64::MIN {
+        return 0;
+    }
+    // |a · s| below 2^62: in `i64`.
+    if -0x4000_0000 < a && a < 0x4000_0000 {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(-0x4000_0000_0000_0000 <= (a as int) * (s as int) <= 0x4000_0000_0000_0000) by (nonlinear_arith)
+                requires -0x4000_0000 < a < 0x4000_0000, 0 < s <= 0x1_0000_0000;
+        }
+        let (n, d) = if b > 0 { (a * s, b) } else { (-(a * s), -b) };
+        let r = round_div_i64(n, d);
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(n as int == if b > 0 { a as int * s as int } else { -(a as int) * s as int }) by (nonlinear_arith)
+                requires n as int == if b > 0 { a as int * s as int } else { -(a as int * s as int) };
+            round_div_bound(n as int, d as int);
+        }
+        return r;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(-0x8000_0000_0000_0000_0000_0000 <= (a as int) * (s as int) <= 0x8000_0000_0000_0000_0000_0000) by (nonlinear_arith)
+            requires -0x8000_0000_0000_0000 <= a <= 0x7fff_ffff_ffff_ffff, 0 < s <= 0x1_0000_0000;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(-0x8000_0000_0000_0000_0000_0000 <= -(a as int) * (s as int) <= 0x8000_0000_0000_0000_0000_0000) by (nonlinear_arith)
+            requires -0x8000_0000_0000_0000 <= a <= 0x7fff_ffff_ffff_ffff, 0 < s <= 0x1_0000_0000;
+    }
+    let (n, d) = if b > 0 { (a as i128 * s as i128, b as i128) } else { (-(a as i128) * s as i128, -(b as i128)) };
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(n as int == if b > 0 { a as int * s as int } else { -(a as int) * s as int });
+        round_div_bound(n as int, d as int);
+    }
+    clamp_finite_i128(round_div_i128(n, d))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl Factor {
+    pub const ZERO: Factor = Factor(0);
+    /// One: the whole.
+    pub const ONE: Factor = Factor(PER_ONE);
+    /// One half.
+    pub const HALF: Factor = Factor(PER_ONE / 2);
+    /// An unbounded factor (a ratio over zero).
+    pub const INFINITY: Factor = Factor(i64::MAX);
+    /// Units per whole factor.
+    pub const PER_ONE: i64 = PER_ONE;
+
+    /// A factor of `units` units (1/65536 each).
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r.0 == units, no_unwind))]
+    pub const fn from_units(units: i64) -> Factor {
+        Factor(units)
+    }
+
+    /// The factor in units (1/65536 each).
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == self.0, no_unwind))]
+    pub const fn units(self) -> i64 {
+        self.0
+    }
+
+    /// The whole number `n`.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures fvalue(r) == n as int * PER_ONE as int, no_unwind))]
+    pub const fn whole(n: i32) -> Factor {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(-0x8000_0000_0000 <= (n as int) * 65536 <= 0x8000_0000_0000) by (nonlinear_arith)
+                requires -0x8000_0000 <= n <= 0x7fff_ffff;
+        }
+        Factor(n as i64 * PER_ONE)
+    }
+
+    /// The count `n` as a whole factor.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures fvalue(r) == n as int * PER_ONE as int, no_unwind))]
+    pub const fn count(n: u32) -> Factor {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(0 <= (n as int) * 65536 <= 0x1_0000_0000_0000) by (nonlinear_arith)
+                requires 0 <= n <= 0xffff_ffff;
+        }
+        Factor(n as i64 * PER_ONE)
+    }
+
+    /// The ratio `num / den` (`den > 0`), rounded half to even.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        requires den > 0,
+        ensures fvalue(r) == round_div(num as int * PER_ONE as int, den as int),
+        no_unwind
+    ))]
+    pub const fn ratio(num: i32, den: i32) -> Factor {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(-0x8000_0000_0000 <= (num as int) * 65536 <= 0x8000_0000_0000) by (nonlinear_arith)
+                requires -0x8000_0000 <= num <= 0x7fff_ffff;
+        }
+        Factor(round_div_i64(num as i64 * PER_ONE, den as i64))
+    }
+
+    /// Whether it is neither infinity.
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == !units_inf(self.0), no_unwind))]
+    pub const fn is_finite(self) -> bool {
+        self.0 != i64::MAX && self.0 != i64::MIN
+    }
+
+    /// The sum, with infinities absorbing and finite results saturated
+    /// short of them.
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures fvalue(r) == add_spec(Lu(self.0), Lu(other.0)), r == factor_sum(self, other),
+        no_unwind
+    ))]
+    pub fn add(self, other: Factor) -> Factor {
+        Factor(Lu(self.0).add(Lu(other.0)).0)
+    }
+
+    /// The difference, with infinities absorbing and finite results
+    /// saturated short of them.
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures fvalue(r) == sub_spec(Lu(self.0), Lu(other.0)), r == factor_difference(self, other),
+        no_unwind
+    ))]
+    pub fn sub(self, other: Factor) -> Factor {
+        Factor(Lu(self.0).sub(Lu(other.0)).0)
+    }
+
+    /// The larger.
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures fvalue(r) == if fvalue(self) >= fvalue(other) { fvalue(self) } else { fvalue(other) }, r == factor_max(self, other),
+        no_unwind
+    ))]
+    pub fn max(self, other: Factor) -> Factor {
+        if self.0 >= other.0 { self } else { other }
+    }
+
+    /// The smaller.
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures fvalue(r) == if fvalue(self) <= fvalue(other) { fvalue(self) } else { fvalue(other) },
+        no_unwind
+    ))]
+    pub fn min(self, other: Factor) -> Factor {
+        if self.0 <= other.0 { self } else { other }
+    }
+
+    /// The magnitude (−∞ becomes +∞).
+    #[cfg_attr(verus_keep_ghost, verus_spec(r =>
+        ensures fvalue(r) == if fvalue(self) < 0 { if self.0 == i64::MIN { i64::MAX as int } else { -fvalue(self) } } else { fvalue(self) }, r == factor_magnitude(self),
+        no_unwind
+    ))]
+    pub const fn abs(self) -> Factor {
+        if self.0 == i64::MIN { Factor::INFINITY } else if self.0 < 0 { Factor(-self.0) } else { self }
+    }
+
+    /// The factor times a length, as a factor: `self · length` in pixels
+    /// (a flex item's scaled shrink factor: its shrink factor times its
+    /// basis).
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures fvalue(r) == product_units(self.0, length.0, PER_PX as int), r == weighed(self, length), no_unwind))]
+    pub fn weigh(self, length: Lu) -> Factor {
+        Factor(mul_units(self.0, length.0, PER_PX))
+    }
+
+    /// The product of two factors.
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures fvalue(r) == product_units(self.0, other.0, PER_ONE as int), no_unwind))]
+    pub fn mul(self, other: Factor) -> Factor {
+        Factor(mul_units(self.0, other.0, PER_ONE))
+    }
+
+    /// The raw unit count as a word, for exact comparison and packing.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == self.0 as u64, no_unwind))]
+    pub(crate) const fn to_bits(self) -> u64 {
+        self.0 as u64
+    }
+
+    /// The inverse of [`Factor::to_bits`].
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r.0 == word as i64, no_unwind))]
+    pub(crate) const fn from_bits(word: u64) -> Factor {
+        Factor(word as i64)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl Lu {
+    /// The length times a factor, rounded half to even.
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures value(r) == product_units(self.0, factor.0, PER_ONE as int), r == scaled(self, factor), no_unwind))]
+    pub fn scale(self, factor: Factor) -> Lu {
+        Lu(mul_units(self.0, factor.0, PER_ONE))
+    }
+
+    /// The length over a factor, rounded half to even.
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures value(r) == quotient_units(self.0, PER_ONE as int, factor.0), r == unscaled(self, factor), no_unwind))]
+    pub fn unscale(self, factor: Factor) -> Lu {
+        Lu(div_units(self.0, PER_ONE, factor.0))
+    }
+
+    /// The ratio of two lengths, as a factor, rounded half to even.
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures fvalue(r) == quotient_units(self.0, PER_ONE as int, other.0), r == ratio_of(self, other), no_unwind))]
+    pub fn ratio_to(self, other: Lu) -> Factor {
+        Factor(div_units(self.0, PER_ONE, other.0))
+    }
+}
+
+#[cfg(not(verus_keep_ghost))]
+impl Factor {
+    /// The nearest factor to `x` (ties to even); NaN gives zero and values
+    /// past the range give the infinities.
+    pub const fn from_f64(x: f64) -> Factor {
+        Factor(round_units(x * PER_ONE as f64).0)
+    }
+
+    /// The factor as `f64`: exact below 2^53 units.
+    pub fn to_f64(self) -> f64 {
+        match self.0 {
+            i64::MAX => f64::INFINITY,
+            i64::MIN => f64::NEG_INFINITY,
+            units => units as f64 / PER_ONE as f64,
+        }
+    }
+}
+
+/// A factor written as a number (`"0.5"`, `"2"`, `"inf"`).
+#[cfg(not(verus_keep_ghost))]
+impl core::str::FromStr for Factor {
+    type Err = core::num::ParseFloatError;
+
+    fn from_str(text: &str) -> Result<Factor, Self::Err> {
+        text.parse::<f64>().map(Factor::from_f64)
+    }
+}
+
+#[cfg(not(verus_keep_ghost))]
+impl core::fmt::Display for Factor {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}", self.to_f64())
+    }
+}
+
+#[cfg(not(verus_keep_ghost))]
+impl core::ops::Add for Factor {
+    type Output = Factor;
+    #[inline(always)]
+    fn add(self, other: Factor) -> Factor { Factor::add(self, other) }
+}
+
+#[cfg(not(verus_keep_ghost))]
+impl core::ops::Sub for Factor {
+    type Output = Factor;
+    #[inline(always)]
+    fn sub(self, other: Factor) -> Factor { Factor::sub(self, other) }
+}
+
+#[cfg(not(verus_keep_ghost))]
+impl core::ops::Mul<Factor> for Lu {
+    type Output = Lu;
+    #[inline(always)]
+    fn mul(self, factor: Factor) -> Lu { Lu::scale(self, factor) }
+}
+
+#[cfg(not(verus_keep_ghost))]
+impl core::ops::Mul<Lu> for Factor {
+    type Output = Lu;
+    #[inline(always)]
+    fn mul(self, length: Lu) -> Lu { Lu::scale(length, self) }
+}
+
+#[cfg(not(verus_keep_ghost))]
+impl core::ops::Neg for Factor {
+    type Output = Factor;
+    #[inline(always)]
+    fn neg(self) -> Factor { Factor::ZERO.sub(self) }
+}
+
+#[cfg(not(verus_keep_ghost))]
+impl core::ops::Div<Factor> for Lu {
+    type Output = Lu;
+    #[inline(always)]
+    fn div(self, factor: Factor) -> Lu { Lu::unscale(self, factor) }
+}
+
+#[cfg(not(verus_keep_ghost))]
+impl core::iter::Sum for Factor {
+    fn sum<I: Iterator<Item = Factor>>(iter: I) -> Factor { iter.fold(Factor::ZERO, Factor::add) }
+}
+
+#[cfg(not(verus_keep_ghost))]
+impl core::ops::AddAssign for Factor {
+    #[inline(always)]
+    fn add_assign(&mut self, other: Factor) { *self = Factor::add(*self, other); }
 }
 
 // Pixels as `f64`, for literals and for hosts that measure in floats: the

@@ -17,7 +17,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let root = tree.root();
 
     let hstack = tree.add_node(&root, stack(Axis::X, Lu::px(15), Lu::px(15)))?;
-    tree.add_node(&hstack, LayoutParams { rules: BoxRules { size: Xy::new(Size::AspectRatio(Lu::HALF), Size::Fill), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT })?;
+    tree.add_node(&hstack, LayoutParams { rules: BoxRules { size: Xy::new(Size::AspectRatio(Factor::HALF), Size::Fill), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT })?;
 
     let vstack = tree.add_node(&hstack, stack(Axis::Y, Lu::ZERO, Lu::px(12)))?;
     tree.add_node_with_context(&vstack, text(Xy::new(Size::FitContent, Size::FitContent)), "Single line text")?;

@@ -1,4 +1,4 @@
-use crate::Lu;
+use crate::{Factor, Lu};
 use crate::{Anchor, BoxRules, ChildrenLayout, ChildrenParams, ItemParams, LayoutParams, MainAxisCellSize, Measure, NodeParams, Pos, Size, Xy};
 
 /// Cache keys must preserve the sign of zero. For example, an aspect-ratio
@@ -8,6 +8,12 @@ pub(crate) trait SameInput {
 }
 
 impl SameInput for Lu {
+    fn same_input(&self, other: &Self) -> bool {
+        self.to_bits() == other.to_bits()
+    }
+}
+
+impl SameInput for Factor {
     fn same_input(&self, other: &Self) -> bool {
         self.to_bits() == other.to_bits()
     }
@@ -71,7 +77,8 @@ impl SameInput for Pos {
     fn same_input(&self, other: &Self) -> bool {
         use Pos::*;
         match (self, other) {
-            (Pixels(a), Pixels(b)) | (PixelsFromEnd(a), PixelsFromEnd(b)) | (Frac(a), Frac(b)) => a.same_input(b),
+            (Pixels(a), Pixels(b)) | (PixelsFromEnd(a), PixelsFromEnd(b)) => a.same_input(b),
+            (Frac(a), Frac(b)) => a.same_input(b),
             (Start, Start) | (Center, Center) | (End, End) => true,
             _ => false,
         }
@@ -162,12 +169,13 @@ impl crate::Track {
     fn same_track(&self, other: &Self) -> bool {
         use crate::{TrackMax, TrackMin};
         let min = match (self.min, other.min) {
-            (TrackMin::Px(a), TrackMin::Px(b)) | (TrackMin::Percent(a), TrackMin::Percent(b)) => a.same_input(&b),
+            (TrackMin::Px(a), TrackMin::Px(b)) => a.same_input(&b),
+            (TrackMin::Percent(a), TrackMin::Percent(b)) => a.same_input(&b),
             (a, b) => core::mem::discriminant(&a) == core::mem::discriminant(&b),
         };
         let max = match (self.max, other.max) {
-            (TrackMax::Px(a), TrackMax::Px(b)) | (TrackMax::Fr(a), TrackMax::Fr(b))
-            | (TrackMax::FitContent(a), TrackMax::FitContent(b)) | (TrackMax::Percent(a), TrackMax::Percent(b))
+            (TrackMax::Px(a), TrackMax::Px(b)) | (TrackMax::FitContent(a), TrackMax::FitContent(b)) => a.same_input(&b),
+            (TrackMax::Fr(a), TrackMax::Fr(b)) | (TrackMax::Percent(a), TrackMax::Percent(b))
             | (TrackMax::FitContentPercent(a), TrackMax::FitContentPercent(b)) => a.same_input(&b),
             (a, b) => core::mem::discriminant(&a) == core::mem::discriminant(&b),
         };

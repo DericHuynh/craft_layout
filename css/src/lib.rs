@@ -224,7 +224,8 @@ fn can_collapse(params: &LayoutParams) -> bool {
 fn zero_minimum(params: &LayoutParams) -> bool {
     match params.rules.min.y {
         None => true,
-        Some(Size::Pixels(value) | Size::Frac(value)) => value == Lu::ZERO,
+        Some(Size::Pixels(value)) => value == Lu::ZERO,
+        Some(Size::Frac(value)) => value == craft_layout::Factor::ZERO,
         _ => false,
     }
 }
@@ -233,9 +234,11 @@ fn zero_minimum(params: &LayoutParams) -> bool {
 /// padding or border, no content of its own, a zero minimum) and a zero
 /// height, its declared one or its content's.
 fn through_candidate(params: &LayoutParams, nested: Option<BlockMargins>, in_flow: bool) -> bool {
-    let clamped = matches!(params.rules.max.y, Some(Size::Pixels(value) | Size::Frac(value)) if value == Lu::ZERO);
+    let clamped = matches!(params.rules.max.y, Some(Size::Pixels(value)) if value == Lu::ZERO)
+        || matches!(params.rules.max.y, Some(Size::Frac(value)) if value == craft_layout::Factor::ZERO);
     let zero_height = clamped || match params.rules.size.y {
-        Size::Pixels(value) | Size::Frac(value) => value == Lu::ZERO,
+        Size::Pixels(value) => value == Lu::ZERO,
+        Size::Frac(value) => value == craft_layout::Factor::ZERO,
         Size::FitContent => match nested {
             Some(nested) => nested.all_through,
             None => !in_flow,

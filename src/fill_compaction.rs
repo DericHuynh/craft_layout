@@ -1,7 +1,7 @@
 // In-place Fill compaction. Verus checks this same code against a scalar pass.
 #![allow(unexpected_cfgs)]
 #[allow(unused_imports)]
-use crate::units::Lu;
+use crate::units::{Factor, Lu};
 #[allow(unused_imports)]
 use alloc::vec::Vec;
 use core::marker::PhantomData;
@@ -37,13 +37,12 @@ verus! {
     pub trait FloatModel: Copy + crate::geometry::ShapeModel {
         spec fn sum(a: Lu, b: Lu) -> Lu;
         spec fn difference(a: Lu, b: Lu) -> Lu;
-        spec fn product(a: Lu, b: Lu) -> Lu;
         spec fn less(a: Lu, b: Lu) -> bool;
         spec fn magnitude(value: Lu) -> Lu;
         spec fn is_finite(value: Lu) -> bool;
         spec fn negative_infinity() -> Lu;
         spec fn positive_infinity() -> Lu;
-        spec fn available_share(budget: Lu, frozen: Lu, weight: Lu) -> Lu;
+        spec fn available_share(budget: Lu, frozen: Lu, weight: Factor) -> Lu;
         spec fn minimum(a: Lu, b: Lu) -> Lu;
         spec fn maximum(a: Lu, b: Lu) -> Lu;
     }
@@ -78,9 +77,6 @@ pub(crate) trait FloatOps: FloatModel {
     #[cfg_attr(verus_keep_ghost, verus_spec(returns Self::difference(a, b), no_unwind))]
     fn subtract(a: Lu, b: Lu) -> Lu;
 
-    #[cfg_attr(verus_keep_ghost, verus_spec(returns Self::product(a, b), no_unwind))]
-    fn multiply(a: Lu, b: Lu) -> Lu;
-
     #[cfg_attr(verus_keep_ghost, verus_spec(returns Self::less(a, b), no_unwind))]
     fn below(a: Lu, b: Lu) -> bool;
 
@@ -97,7 +93,7 @@ pub(crate) trait FloatOps: FloatModel {
     fn infinity() -> Lu;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(returns Self::available_share(budget, frozen, weight), no_unwind))]
-    fn share(budget: Lu, frozen: Lu, weight: Lu) -> Lu;
+    fn share(budget: Lu, frozen: Lu, weight: Factor) -> Lu;
 
 
     #[cfg_attr(verus_keep_ghost, verus_spec(returns Self::minimum(a, b), no_unwind))]
@@ -117,13 +113,11 @@ impl FloatModel for RustFloat {}
 #[cfg(not(verus_keep_ghost))]
 impl FloatOps for RustFloat {
     #[inline(always)]
-    fn share(budget: Lu, frozen: Lu, weight: Lu) -> Lu { budget_share(budget, frozen, weight) }
+    fn share(budget: Lu, frozen: Lu, weight: Factor) -> Lu { budget_share(budget, frozen, weight) }
     #[inline(always)]
     fn add(a: Lu, b: Lu) -> Lu { a + b }
     #[inline(always)]
     fn subtract(a: Lu, b: Lu) -> Lu { a - b }
-    #[inline(always)]
-    fn multiply(a: Lu, b: Lu) -> Lu { a * b }
     #[inline(always)]
     fn below(a: Lu, b: Lu) -> bool { a < b }
     #[inline(always)]
@@ -217,13 +211,13 @@ const EVEN_SHARE_EPSILON: Lu = crate::units::Lu(66);
 pub(crate) struct FillChild {
     min: Lu,
     max: Lu,
-    pub weight: Lu,
+    pub weight: Factor,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 pub(crate) const fn empty_fill() -> FillChild {
-    FillChild { min: Lu::ZERO, max: Lu::ZERO, weight: Lu::ZERO }
+    FillChild { min: Lu::ZERO, max: Lu::ZERO, weight: Factor::ZERO }
 }
 
 #[cfg(not(verus_keep_ghost))]
@@ -235,7 +229,7 @@ impl FillChild {
     #[cfg(all(test, not(verus_keep_ghost)))]
     #[inline]
     pub(crate) fn new(
-        content: Option<Lu>, min: Option<Lu>, max: Option<Lu>, capped_by_content: bool, weight: Lu,
+        content: Option<Lu>, min: Option<Lu>, max: Option<Lu>, capped_by_content: bool, weight: Factor,
     ) -> Self {
         Self::new_with::<RustFloat>(content, min, max, capped_by_content, weight)
     }
@@ -247,7 +241,7 @@ impl FillChild {
         no_unwind
     ))]
     pub(crate) fn new_with<F: FloatOps>(
-        content: Option<Lu>, min: Option<Lu>, max: Option<Lu>, capped_by_content: bool, weight: Lu,
+        content: Option<Lu>, min: Option<Lu>, max: Option<Lu>, capped_by_content: bool, weight: Factor,
     ) -> Self {
         // An absent bound is the infinity on its side. Fold the intrinsic
         // constraint into the interval once, preserving the minimum's precedence.
@@ -278,7 +272,7 @@ impl FillChild {
     #[cfg_attr(verus_keep_ghost, verus_verify)]
     #[cfg_attr(verus_keep_ghost, verus_spec(returns self.resolved::<F>(share), no_unwind))]
     fn resolve<F: FloatOps>(self, share: Lu) -> (Lu, Lu) {
-        let target = F::multiply(share, self.weight);
+        let target = share.scale(self.weight);
         let size = self.clamp::<F>(target);
         (size, F::subtract(size, target))
     }
@@ -288,7 +282,7 @@ impl FillChild {
 verus! {
     impl FillChild {
         pub(crate) closed spec fn bounds<F: FloatModel>(
-            content: Option<Lu>, min: Option<Lu>, max: Option<Lu>, capped: bool, weight: Lu,
+            content: Option<Lu>, min: Option<Lu>, max: Option<Lu>, capped: bool, weight: Factor,
         ) -> FillChild {
             let min = match min { Some(value) => value, None => F::negative_infinity() };
             let max = match max { Some(value) => value, None => F::positive_infinity() };
@@ -308,7 +302,7 @@ verus! {
         }
 
         closed spec fn resolved<F: FloatModel>(&self, share: Lu) -> (Lu, Lu) {
-            let target = F::product(share, self.weight);
+            let target = crate::units::scaled(share, self.weight);
             let size = self.clamped::<F>(target);
             (size, F::difference(size, target))
         }
@@ -432,8 +426,8 @@ fn seed_spill<M: SpillMemory>(spill: &mut Vec<FillChild>, inline: &mut InlineCon
 #[cfg_attr(verus_keep_ghost, verifier::allow(autoderive_clone_without_spec))]
 pub(crate) enum Terms<N: Copy> {
     Fixed(N),
-    Unconstrained(N),
-    Constrained(N, FillChild),
+    Unconstrained(Factor),
+    Constrained(Factor, FillChild),
     /// A flex item (`SizeBase::Flex`): its basis, bounds and factors. A
     /// line with one is resolved by `flex_share`.
     Flex(FlexTerm),
@@ -448,8 +442,8 @@ pub(crate) struct FlexTerm {
     pub basis: Lu,
     pub min: Option<Lu>,
     pub max: Option<Lu>,
-    pub grow: Lu,
-    pub shrink: Lu,
+    pub grow: Factor,
+    pub shrink: Factor,
 }
 
 impl FlexTerm {
@@ -471,10 +465,10 @@ impl FlexTerm {
 #[cfg_attr(verus_keep_ghost, verifier::allow(autoderive_clone_without_spec))]
 pub(crate) struct FlexLine {
     pub space: Lu,
-    pub weight: Lu,
-    pub factors: Lu,
+    pub weight: Factor,
+    pub factors: Factor,
     pub flexing: bool,
-    pub widest: Option<Lu>,
+    pub widest: Option<Factor>,
 }
 
 #[cfg(verus_keep_ghost)]
@@ -512,8 +506,8 @@ pub(crate) closed spec fn shifted<F: FloatOps>(bound: Option<Lu>, basis: Lu) -> 
     match bound { Some(b) => Some(F::difference(b, basis)), None => None }
 }
 
-pub(crate) closed spec fn widened<F: FloatOps>(widest: Option<Lu>, weight: Lu) -> Option<Lu> {
-    Some(match widest { Some(old) => F::maximum(old, F::magnitude(weight)), None => F::magnitude(weight) })
+pub(crate) closed spec fn widened<F: FloatOps>(widest: Option<Factor>, weight: Factor) -> Option<Factor> {
+    Some(match widest { Some(old) => crate::units::factor_max(old, crate::units::factor_magnitude(weight)), None => crate::units::factor_magnitude(weight) })
 }
 
 /// One row read: what it takes from the space and adds to the weight, and
@@ -525,25 +519,25 @@ pub(crate) closed spec fn flex_step<F: FloatOps>(line: FlexLine, fills: Seq<Fill
     match row.terms {
         Terms::Fixed(size) => (FlexLine { space: F::difference(line.space, size.value), ..line }, fills),
         Terms::Unconstrained(w) => if grows {
-            (FlexLine { weight: F::sum(line.weight, w.value), factors: F::sum(line.factors, w.value), flexing: true,
-                widest: widened::<F>(line.widest, w.value), ..line }, fills)
+            (FlexLine { weight: crate::units::factor_sum(line.weight, w), factors: crate::units::factor_sum(line.factors, w), flexing: true,
+                widest: widened::<F>(line.widest, w), ..line }, fills)
         } else { (line, fills) },
         Terms::Constrained(w, fill) => if grows {
-            (FlexLine { weight: F::sum(line.weight, w.value), factors: F::sum(line.factors, w.value), flexing: true, ..line }, fills.push(fill))
+            (FlexLine { weight: crate::units::factor_sum(line.weight, w), factors: crate::units::factor_sum(line.factors, w), flexing: true, ..line }, fills.push(fill))
         } else {
             (FlexLine { space: F::difference(line.space, F::maximum(fill.min, Lu::ZERO)), ..line }, fills)
         },
         Terms::Flex(item) => {
             let hypothetical = flex_hypothetical::<F>(item);
             let factor = if grows { item.grow } else { item.shrink };
-            let frozen = !F::less(Lu::ZERO, factor) || (grows && F::less(hypothetical, item.basis))
+            let frozen = !(factor.0 > 0) || (grows && F::less(hypothetical, item.basis))
                 || (!grows && F::less(item.basis, hypothetical));
             if frozen {
                 (FlexLine { space: F::difference(line.space, hypothetical), ..line }, fills)
             } else {
-                let w = if grows { item.grow } else { F::product(item.shrink, item.basis) };
-                (FlexLine { space: F::difference(line.space, item.basis), weight: F::sum(line.weight, w),
-                    factors: F::sum(line.factors, factor), flexing: true, ..line },
+                let w = if grows { item.grow } else { crate::units::weighed(item.shrink, item.basis) };
+                (FlexLine { space: F::difference(line.space, item.basis), weight: crate::units::factor_sum(line.weight, w),
+                    factors: crate::units::factor_sum(line.factors, factor), flexing: true, ..line },
                  fills.push(FillChild::bounds::<F>(None, shifted::<F>(item.min, item.basis), shifted::<F>(item.max, item.basis), false, w)))
             }
         }
@@ -556,7 +550,7 @@ pub(crate) closed spec fn flex_fold<F: FloatOps>(rows: Seq<ChildTerms<FillNumber
     decreases n,
 {
     if n == 0 || n > rows.len() {
-        (FlexLine { space: budget, weight: Lu::ZERO, factors: Lu::ZERO, flexing: false, widest: None }, Seq::empty())
+        (FlexLine { space: budget, weight: Factor::ZERO, factors: Factor::ZERO, flexing: false, widest: None }, Seq::empty())
     } else {
         let prior = flex_fold::<F>(rows, grows, budget, (n - 1) as nat);
         flex_step::<F>(prior.0, prior.1, rows[n - 1], grows)
@@ -567,8 +561,8 @@ pub(crate) closed spec fn flex_fold<F: FloatOps>(rows: Seq<ChildTerms<FillNumber
 pub(crate) closed spec fn flex_line_share<F: FloatOps>(rows: Seq<ChildTerms<FillNumber<F>>>, budget: Lu) -> Lu {
     let grows = F::less(outer_sum::<F>(rows, rows.len()), budget);
     let (line, fills) = flex_fold::<F>(rows, grows, budget, rows.len());
-    if !line.flexing || !F::less(Lu::ZERO, F::magnitude(line.weight)) { Lu::ZERO } else {
-        let space = if F::less(line.factors, Lu::ONE) { F::product(line.space, line.factors) } else { line.space };
+    if !line.flexing || !(crate::units::factor_magnitude(line.weight).0 > 0) { Lu::ZERO } else {
+        let space = if line.factors.0 < crate::units::PER_ONE { crate::units::scaled(line.space, line.factors) } else { line.space };
         frozen_share::<F>(fills, space, line.weight, line.widest)
     }
 }
@@ -615,7 +609,7 @@ pub(crate) fn flex_share<F: FloatOps, V: VecMemory>(rows: &[ChildTerms<FillNumbe
         i += 1;
     }
     let grows = F::below(hypothetical, budget);
-    let mut line = FlexLine { space: budget, weight: Lu::ZERO, factors: Lu::ZERO, flexing: false, widest: None };
+    let mut line = FlexLine { space: budget, weight: Factor::ZERO, factors: Factor::ZERO, flexing: false, widest: None };
     let mut fills: Vec<FillChild> = V::empty();
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -628,15 +622,15 @@ pub(crate) fn flex_share<F: FloatOps, V: VecMemory>(rows: &[ChildTerms<FillNumbe
         match row.terms {
             Terms::Fixed(size) => line.space = F::subtract(line.space, size.value),
             Terms::Unconstrained(w) => if grows {
-                line.weight = F::add(line.weight, w.value);
-                line.factors = F::add(line.factors, w.value);
+                line.weight = line.weight.add(w);
+                line.factors = line.factors.add(w);
                 line.flexing = true;
-                let magnitude = F::abs(w.value);
-                line.widest = Some(match line.widest { Some(old) => F::max(old, magnitude), None => magnitude });
+                let magnitude = w.abs();
+                line.widest = Some(match line.widest { Some(old) => old.max(magnitude), None => magnitude });
             },
             Terms::Constrained(w, fill) => if grows {
-                line.weight = F::add(line.weight, w.value);
-                line.factors = F::add(line.factors, w.value);
+                line.weight = line.weight.add(w);
+                line.factors = line.factors.add(w);
                 line.flexing = true;
                 V::append(&mut fills, fill);
             } else {
@@ -645,15 +639,15 @@ pub(crate) fn flex_share<F: FloatOps, V: VecMemory>(rows: &[ChildTerms<FillNumbe
             Terms::Flex(item) => {
                 let hypothetical = item.hypothetical::<F>();
                 let factor = if grows { item.grow } else { item.shrink };
-                let frozen = !F::below(Lu::ZERO, factor) || (grows && F::below(hypothetical, item.basis))
+                let frozen = !(factor.0 > 0) || (grows && F::below(hypothetical, item.basis))
                     || (!grows && F::below(item.basis, hypothetical));
                 if frozen {
                     line.space = F::subtract(line.space, hypothetical);
                 } else {
-                    let w = if grows { item.grow } else { F::multiply(item.shrink, item.basis) };
+                    let w = if grows { item.grow } else { item.shrink.weigh(item.basis) };
                     line.space = F::subtract(line.space, item.basis);
-                    line.weight = F::add(line.weight, w);
-                    line.factors = F::add(line.factors, factor);
+                    line.weight = line.weight.add(w);
+                    line.factors = line.factors.add(factor);
                     line.flexing = true;
                     let min = match item.min { Some(b) => Some(F::subtract(b, item.basis)), None => None };
                     let max = match item.max { Some(b) => Some(F::subtract(b, item.basis)), None => None };
@@ -663,10 +657,10 @@ pub(crate) fn flex_share<F: FloatOps, V: VecMemory>(rows: &[ChildTerms<FillNumbe
         }
         i += 1;
     }
-    if !line.flexing || !F::below(Lu::ZERO, F::abs(line.weight)) { return Lu::ZERO; }
+    if !line.flexing || !(line.weight.abs().0 > 0) { return Lu::ZERO; }
     // The flexing children's factors summing below one take only that
     // fraction of the free space.
-    let space = if F::below(line.factors, Lu::ONE) { F::multiply(line.space, line.factors) } else { line.space };
+    let space = if line.factors.0 < crate::units::PER_ONE { line.space.scale(line.factors) } else { line.space };
     freeze_fill_share::<F>(fills.as_mut_slice(), space, line.weight, line.widest)
 }
 
@@ -718,8 +712,8 @@ verus! {
 
     /// Preserve margin/size/weight order and the exact order of bounded rows.
     pub(crate) closed spec fn collect_rows<N: NumericModel>(rows: Seq<Option<ChildTerms<N>>>,
-        totals: FillCollection<N>, bounds: Seq<FillChild>,
-    ) -> (FillCollection<N>, Seq<FillChild>)
+        totals: FillCollection<N, Factor>, bounds: Seq<FillChild>,
+    ) -> (FillCollection<N, Factor>, Seq<FillChild>)
         decreases rows.len(),
     {
         if rows.len() == 0 {
@@ -804,8 +798,8 @@ pub(crate) fn distribute<I: Children<Number = FillNumber<RustFloat>>>(
 ))]
 fn collect_with<I: Children, S: SpillMemory, V: CapacityMemory>(source: &mut I, first: Option<I::Child>,
     end: Option<I::Child>, budget: I::Number, spill: &mut Vec<FillChild>, inline: &mut InlineConstraints<FillChild>,
-) -> (I::Number, I::Number, Option<I::Number>) {
-    let mut collection = FillCollection::new(budget);
+) -> (I::Number, Factor, Option<Factor>) {
+    let mut collection = FillCollection::<I::Number, Factor>::new(budget);
     let mut next = first;
     #[cfg(verus_keep_ghost)]
     proof! { assert(collected(spill@, *inline) =~= Seq::<FillChild>::empty()); }
@@ -895,8 +889,7 @@ pub(crate) open spec fn flow_line_share<F: FloatOps>(rows: Seq<Option<ChildTerms
 pub(crate) closed spec fn share_for_rows<F: FloatOps>(rows: Seq<Option<ChildTerms<FillNumber<F>>>>, budget: Lu) -> Lu {
     let gathered = collect_rows(rows, fresh(FillNumber::<F>::new(budget)), Seq::empty());
     let (budget, weight, worst) = finish(gathered.0);
-    resolved_share::<F>(gathered.1, budget.value, weight.value,
-        match worst { Some(value) => Some(value.value), None => None })
+    resolved_share::<F>(gathered.1, budget.value, weight, worst)
 }
 }
 
@@ -920,11 +913,10 @@ where
     let empty = empty_fill();
     let mut inline = inline_constraints([empty, empty, empty, empty, empty, empty, empty, empty]);
     let (budget, weight, worst) = collect_with::<I, S, V>(source, first, end, FillNumber::<F>::new(budget), &mut spill, &mut inline);
-    let worst = match worst { Some(value) => Some(value.value), None => None };
     if spill.is_empty() {
-        return resolve_fill_share_with::<F>(inline.as_mut_slice(), budget.value, weight.value, worst);
+        return resolve_fill_share_with::<F>(inline.as_mut_slice(), budget.value, weight, worst);
     }
-    let share = resolve_fill_share_with::<F>(spill.as_mut_slice(), budget.value, weight.value, worst);
+    let share = resolve_fill_share_with::<F>(spill.as_mut_slice(), budget.value, weight, worst);
     V::clear(&mut spill);
     source.return_spill(spill);
     share
@@ -1205,7 +1197,7 @@ struct FreezePass<F> {
     _float: PhantomData<F>,
 }
 
-type Totals = (Lu, Lu);
+type Totals = (Lu, Factor);
 
 #[cfg(verus_keep_ghost)]
 verus! {
@@ -1228,7 +1220,7 @@ verus! {
 
     impl<F: FloatModel> AccountModel<Totals, Totals> for FreezePass<F> {
         closed spec fn accounted(self, totals: Totals, data: Totals) -> Totals {
-            (F::sum(totals.0, data.0), F::difference(totals.1, data.1))
+            (F::sum(totals.0, data.0), crate::units::factor_difference(totals.1, data.1))
         }
     }
 }
@@ -1269,12 +1261,12 @@ impl<F: FloatOps> Project<FillChild, (bool, Totals)> for FreezePass<F> {
 impl<F: FloatOps> Account<Totals, Totals> for FreezePass<F> {
     #[inline(always)]
     fn account(&self, (total, weight): Totals, (size, frozen_weight): Totals) -> Totals {
-        (F::add(total, size), F::subtract(weight, frozen_weight))
+        (F::add(total, size), weight.sub(frozen_weight))
     }
 }
 
 #[cfg(all(test, not(verus_keep_ghost)))]
-pub(crate) fn resolve_fill_share(fills: &mut [FillChild], budget: Lu, weight: Lu, worst: Option<Lu>) -> Lu {
+pub(crate) fn resolve_fill_share(fills: &mut [FillChild], budget: Lu, weight: Factor, worst: Option<Factor>) -> Lu {
     resolve_fill_share_with::<RustFloat>(fills, budget, weight, worst)
 }
 
@@ -1282,17 +1274,17 @@ pub(crate) fn resolve_fill_share(fills: &mut [FillChild], budget: Lu, weight: Lu
 verus! {
 
 pub(crate) closed spec fn single_share<F: FloatOps>(
-    child: FillChild, budget: Lu, weight: Lu, worst: Option<Lu>,
+    child: FillChild, budget: Lu, weight: Factor, worst: Option<Factor>,
 ) -> Option<Lu> {
     let share = F::available_share(budget, Lu::ZERO, weight);
     match worst {
         None => Some(share),
-        Some(unconstrained) => if !F::is_finite(F::product(share, unconstrained)) {
+        Some(unconstrained) => if !F::is_finite(crate::units::scaled(share, unconstrained)) {
             None
         } else {
             let pair = child.resolved::<F>(share);
             if F::less(EVEN_SHARE_EPSILON, F::magnitude(pair.1)) {
-                Some(F::available_share(budget, F::sum(Lu::ZERO, pair.0), F::difference(weight, child.weight)))
+                Some(F::available_share(budget, F::sum(Lu::ZERO, pair.0), crate::units::factor_difference(weight, child.weight)))
             } else { Some(share) }
         },
     }
@@ -1301,7 +1293,7 @@ pub(crate) closed spec fn single_share<F: FloatOps>(
 /// The scalar passes consume the original ordered constraints. Every
 /// recursive step freezes at least one and never changes survivor order.
 pub(crate) closed spec fn ordered_share<F: FloatOps>(
-    active: Seq<FillChild>, budget: Lu, totals: Totals, worst: Option<Lu>, previous: Lu,
+    active: Seq<FillChild>, budget: Lu, totals: Totals, worst: Option<Factor>, previous: Lu,
 ) -> Lu
     decreases active.len(),
 {
@@ -1333,14 +1325,14 @@ pub(crate) closed spec fn ordered_share<F: FloatOps>(
 /// children frozen at their floors already overflow the budget, the others
 /// get nothing rather than a negative size.
 pub(crate) open spec fn resolved_share<F: FloatOps>(
-    active: Seq<FillChild>, budget: Lu, weight: Lu, worst: Option<Lu>,
+    active: Seq<FillChild>, budget: Lu, weight: Factor, worst: Option<Factor>,
 ) -> Lu {
     let share = frozen_share::<F>(active, budget, weight, worst);
     if F::less(share, Lu::ZERO) { Lu::ZERO } else { share }
 }
 
 pub(crate) open spec fn frozen_share<F: FloatOps>(
-    active: Seq<FillChild>, budget: Lu, weight: Lu, worst: Option<Lu>,
+    active: Seq<FillChild>, budget: Lu, weight: Factor, worst: Option<Factor>,
 ) -> Lu {
     let short = if active.len() == 1 { single_share::<F>(active[0], budget, weight, worst) } else { None };
     match short {
@@ -1371,18 +1363,18 @@ fn save_fill_prefix(active: &[FillChild]) -> (before: Ghost<Seq<FillChild>>)
     ensures out == single_share::<F>(child, budget, unfrozen_weight, max_unconstrained_weight),
     no_unwind
 ))]
-pub(crate) fn single_constraint_share<F: FloatOps>(child: FillChild, budget: Lu, unfrozen_weight: Lu,
-    max_unconstrained_weight: Option<Lu>,
+pub(crate) fn single_constraint_share<F: FloatOps>(child: FillChild, budget: Lu, unfrozen_weight: Factor,
+    max_unconstrained_weight: Option<Factor>,
 ) -> Option<Lu> {
     let share = F::share(budget, Lu::ZERO, unfrozen_weight);
     let Some(unconstrained) = max_unconstrained_weight else { return Some(share); };
-    if !F::finite(F::multiply(share, unconstrained)) { return None; }
+    if !F::finite(share.scale(unconstrained)) { return None; }
     // The single violation determines which direction freezes. Once
     // it freezes, only unconstrained children receive the next share.
     let (size, violation) = child.resolve::<F>(share);
     if F::below(EVEN_SHARE_EPSILON, F::abs(violation)) {
         let frozen_total = F::add(Lu::ZERO, size);
-        let remaining_weight = F::subtract(unfrozen_weight, child.weight);
+        let remaining_weight = unfrozen_weight.sub(child.weight);
         return Some(F::share(budget, frozen_total, remaining_weight));
     }
     Some(share)
@@ -1394,7 +1386,7 @@ pub(crate) fn single_constraint_share<F: FloatOps>(child: FillChild, budget: Lu,
     no_unwind
 ))]
 pub(crate) fn resolve_fill_share_with<F: FloatOps>(
-    fills: &mut [FillChild], budget: Lu, weight: Lu, max_unconstrained_weight: Option<Lu>,
+    fills: &mut [FillChild], budget: Lu, weight: Factor, max_unconstrained_weight: Option<Factor>,
 ) -> Lu {
     let share = freeze_fill_share::<F>(fills, budget, weight, max_unconstrained_weight);
     if F::below(share, Lu::ZERO) { Lu::ZERO } else { share }
@@ -1408,7 +1400,7 @@ pub(crate) fn resolve_fill_share_with<F: FloatOps>(
     no_unwind
 ))]
 fn freeze_fill_share<F: FloatOps>(
-    fills: &mut [FillChild], budget: Lu, weight: Lu, max_unconstrained_weight: Option<Lu>,
+    fills: &mut [FillChild], budget: Lu, weight: Factor, max_unconstrained_weight: Option<Factor>,
 ) -> Lu {
     let mut unfrozen_weight = weight;
     if fills.len() == 1 {

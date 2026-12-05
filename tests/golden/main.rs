@@ -235,7 +235,7 @@ fn sequences<S: Solver>(tape: &mut Tape) {
 fn rounding<S: Solver>(tape: &mut Tape) {
     let mut rng = StdRng::seed_from_u64(0x8e47_35ca_ec51_2f90);
     let window = Xy::new(Lu::px(640), Lu::px(480));
-    for (index, scale) in [None, Some(PixelScale::ONE), Some(PixelScale::new(Lu::from_px(1.25)).unwrap())].into_iter().enumerate() {
+    for (index, scale) in [None, Some(PixelScale::ONE), Some(PixelScale::new(Factor::from_f64(1.25)).unwrap())].into_iter().enumerate() {
         let mut tree = Tree::new();
         tree.set_pixel_scale(scale);
         let root = tree.root();

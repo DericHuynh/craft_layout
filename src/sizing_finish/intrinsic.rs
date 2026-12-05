@@ -2,7 +2,7 @@
 #![allow(unexpected_cfgs)]
 
 #[allow(unused_imports)]
-use crate::units::Lu;
+use crate::units::{Factor, Lu};
 use super::*;
 use crate::declarations::{ContentMeasure, TextContent, X, Xy, Y};
 use crate::length::{Fl, fl};
@@ -207,7 +207,7 @@ pub(crate) struct StackRow {
     pub(crate) minimum: Option<Lu>,
     pub(crate) maximum: Option<Lu>,
     pub(crate) margins: [Lu; 2],
-    pub(crate) fraction: Option<Lu>,
+    pub(crate) fraction: Option<Factor>,
     pub(crate) span: u16,
     /// The span on the other axis: the lanes a lanes grid's item covers.
     pub(crate) other_span: u16,
@@ -276,16 +276,16 @@ pub(crate) open spec fn stack_row_extent<F: FrameFloat>(row: StackRow) -> Lu {
 /// The fixed extent is a sum of layout units (`FRAMEWORK.md` §7): exact and
 /// associative, so any grouping of the children (a sum tree) gives it.
 pub(crate) open spec fn stack_row_progress<F: FrameFloat>(
-    row: StackRow, estimate: Lu, current: (int, Lu, bool),
-) -> (int, Lu, bool) {
+    row: StackRow, estimate: Lu, current: (int, Factor, bool),
+) -> (int, Factor, bool) {
     let (extent, free_frac, has_frac) = current;
     let margin = F::sum(row.margins[0], row.margins[1]);
     match row.fraction {
         Some(frac) => {
             let extent = extent + F::units(margin);
-            let wanted = F::product(estimate, frac);
+            let wanted = crate::units::scaled(estimate, frac);
             let allowed = clamp_extent::<F>(wanted, row.minimum, row.maximum);
-            if F::number_eq(allowed, wanted) { (extent, F::sum(free_frac, (frac)), true) }
+            if F::number_eq(allowed, wanted) { (extent, crate::units::factor_sum(free_frac, frac), true) }
             else { (extent + F::units(allowed), free_frac, true) }
         }
         None => (extent + F::units(stack_row_extent::<F>(row)), free_frac, has_frac),
@@ -296,10 +296,10 @@ pub(crate) open spec fn stack_row_progress<F: FrameFloat>(
 /// fraction (in the rows' order), and whether a row is a fraction.
 pub(crate) closed spec fn stack_prefix<F: FrameFloat>(
     rows: Seq<Option<StackRow>>, estimate: Lu, end: nat,
-) -> (int, Lu, bool)
+) -> (int, Factor, bool)
     decreases end,
 {
-    if end == 0 { (0int, Lu::ZERO, false) } else {
+    if end == 0 { (0int, Factor::ZERO, false) } else {
         let before = stack_prefix::<F>(rows, estimate, (end - 1) as nat);
         match rows[end - 1] {
             Some(row) => stack_row_progress::<F>(row, estimate, before), None => before,
@@ -909,7 +909,7 @@ pub(crate) trait IntrinsicRows: IntrinsicContent + ChildCount {
     /// step, `child_units`).
     #[cfg_attr(verus_keep_ghost, verus_spec(units =>
         ensures units matches Some(u) ==>
-            stack_prefix::<Self::Float>(stack_rows(self, slot), Lu::ZERO, stack_rows(self, slot).len()) == (u as int, Lu::ZERO, false),
+            stack_prefix::<Self::Float>(stack_rows(self, slot), Lu::ZERO, stack_rows(self, slot).len()) == (u as int, Factor::ZERO, false),
         no_unwind
     ))]
     fn stack_units(&self, slot: Request<Self::Id>) -> Option<i128>;
@@ -933,7 +933,7 @@ pub(crate) enum StackContribution {
 pub(crate) fn child_units<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, child: A::Id) -> StackContribution {
     let (_, in_flow) = access.child(slot.node, child);
     if !in_flow { return StackContribution::OutOfFlow; }
-    let (units, _, fraction) = scan_stack_child(access, slot, child, Lu::ZERO, (0, Lu::ZERO, false));
+    let (units, _, fraction) = scan_stack_child(access, slot, child, Lu::ZERO, (0, Factor::ZERO, false));
     if fraction { StackContribution::Fraction } else { StackContribution::Units(units) }
 }
 
@@ -1077,7 +1077,7 @@ fn transformed_contribution<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, 
         child_final_ready(access, slot, y, cursor@);
     }
     let params = access.params(child);
-    let linear = match params.node.transform { Some(transform) => transform.linear, None => crate::geometry::Linear { a: Lu::ONE, b: Lu::ZERO, c: Lu::ZERO, d: Lu::ONE } };
+    let linear = match params.node.transform { Some(transform) => transform.linear, None => crate::geometry::Linear { a: Factor::ONE, b: Factor::ZERO, c: Factor::ZERO, d: Factor::ONE } };
     <A::Float as crate::geometry::ShapeFloat>::footprint(params.node.outline, linear, [read(access, x), read(access, y)], slot.vertical)
 }
 
@@ -1153,9 +1153,9 @@ fn add_margin<F: FrameFloat>(size: Lu, margin: Lu) -> Lu {
     no_unwind
 ))]
 fn scan_stack_child<A: IntrinsicRows>(
-    access: &A, slot: Request<A::Id>, child: A::Id, estimate: Lu, current: (i128, Lu, bool),
+    access: &A, slot: Request<A::Id>, child: A::Id, estimate: Lu, current: (i128, Factor, bool),
     #[cfg(verus_keep_ghost)] cursor: Ghost<nat>,
-) -> (i128, Lu, bool) {
+) -> (i128, Factor, bool) {
     let (extent, free_frac, has_frac) = current;
     // A transformed child is an inflexible item (`stack_row`).
     let declaration = if access.transformed(child) { None }
@@ -1169,11 +1169,11 @@ fn scan_stack_child<A: IntrinsicRows>(
         #[cfg(verus_keep_ghost)]
         proof! { A::Float::units_bounded(margin); }
         let extent = extent + margin_units;
-        let wanted = A::Float::multiply(estimate, frac);
+        let wanted = estimate.scale(frac);
         let minimum = intrinsic_bound(access, slot, child, Kind::Min, #[cfg(verus_keep_ghost)] cursor);
         let maximum = intrinsic_bound(access, slot, child, Kind::Max, #[cfg(verus_keep_ghost)] cursor);
         let allowed = clamp::<A::Float>(wanted, minimum, maximum);
-        if A::Float::equal_numbers(allowed, wanted) { (extent, A::Float::add(free_frac, frac), true) }
+        if A::Float::equal_numbers(allowed, wanted) { (extent, free_frac.add(frac), true) }
         else {
             let allowed_units = A::Float::to_units(allowed);
             #[cfg(verus_keep_ghost)]
@@ -1248,22 +1248,22 @@ fn scan_grid_child<A: IntrinsicRows>(
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(scan =>
     requires is_intrinsic(access, slot), ready_inputs(access, slot), !(access.topology().intrinsic_flow)(slot),
-    ensures no_in_flow_children(access, slot.node) ==> scan == (Lu::ZERO, Lu::ZERO, false),
+    ensures no_in_flow_children(access, slot.node) ==> scan == (Lu::ZERO, Factor::ZERO, false),
         measure is Largest ==> {
             let rows = stack_rows(access, slot);
-            scan == (largest_prefix::<A::Float>(rows, free_scan(measure), rows.len()), Lu::ZERO, false)
+            scan == (largest_prefix::<A::Float>(rows, free_scan(measure), rows.len()), Factor::ZERO, false)
         },
         measure is Grid ==> {
             let rows = stack_rows(access, slot);
             let (tracks, spacing) = grid_scan(measure);
-            scan == (grid_prefix::<A::Float>(rows, tracks, spacing, rows.len()), Lu::ZERO, false)
+            scan == (grid_prefix::<A::Float>(rows, tracks, spacing, rows.len()), Factor::ZERO, false)
         },
     no_unwind
 ))]
-pub(super) fn scan_extent<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, measure: Extent) -> (Lu, Lu, bool) {
+pub(super) fn scan_extent<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, measure: Extent) -> (Lu, Factor, bool) {
     let mut next = access.first_child(slot.node);
     let mut extent = Lu::ZERO;
-    let free_frac = Lu::ZERO;
+    let free_frac = Factor::ZERO;
     let has_frac = false;
     #[cfg(verus_keep_ghost)]
     let mut cursor = start_children();
@@ -1279,14 +1279,14 @@ pub(super) fn scan_extent<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, me
             !(access.topology().intrinsic_flow)(slot),
             cursor@ <= (access.topology().children)(slot.node).len(),
             next == sizing_requests::child_at((access.topology().children)(slot.node), cursor@),
-            no_in_flow_children(access, slot.node) ==> extent == Lu::ZERO && free_frac == Lu::ZERO && !has_frac,
+            no_in_flow_children(access, slot.node) ==> extent == Lu::ZERO && free_frac == Factor::ZERO && !has_frac,
             stack_rows(access, slot).len() == (access.topology().children)(slot.node).len(),
             measure is Largest ==> (extent, free_frac, has_frac)
-                == (largest_prefix::<A::Float>(stack_rows(access, slot), free_scan(measure), cursor@), Lu::ZERO, false),
+                == (largest_prefix::<A::Float>(stack_rows(access, slot), free_scan(measure), cursor@), Factor::ZERO, false),
             measure is Grid ==> {
                 let (tracks, spacing) = grid_scan(measure);
                 (extent, free_frac, has_frac)
-                    == (grid_prefix::<A::Float>(stack_rows(access, slot), tracks, spacing, cursor@), Lu::ZERO, false)
+                    == (grid_prefix::<A::Float>(stack_rows(access, slot), tracks, spacing, cursor@), Factor::ZERO, false)
             },
         ensures cursor@ == (access.topology().children)(slot.node).len(),
         decreases (access.topology().children)(slot.node).len() - cursor@,
@@ -1349,13 +1349,13 @@ pub(super) fn scan_extent<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, me
 #[cfg_attr(verus_keep_ghost, verus_spec(scan =>
     requires is_intrinsic(access, slot), ready_inputs(access, slot), !(access.topology().intrinsic_flow)(slot),
     ensures (scan.0 as int, scan.1, scan.2) == stack_prefix::<A::Float>(stack_rows(access, slot), estimate, stack_rows(access, slot).len()),
-        no_in_flow_children(access, slot.node) ==> scan == (0i128, Lu::ZERO, false),
+        no_in_flow_children(access, slot.node) ==> scan == (0i128, Factor::ZERO, false),
     no_unwind
 ))]
-pub(super) fn scan_stack<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, estimate: Lu) -> (i128, Lu, bool) {
+pub(super) fn scan_stack<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, estimate: Lu) -> (i128, Factor, bool) {
     let mut next = access.first_child(slot.node);
     let mut extent = 0i128;
-    let mut free_frac = Lu::ZERO;
+    let mut free_frac = Factor::ZERO;
     let mut has_frac = false;
     #[cfg(verus_keep_ghost)]
     let mut cursor = start_children();
@@ -1371,7 +1371,7 @@ pub(super) fn scan_stack<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, est
             cursor@ <= (access.topology().children)(slot.node).len(),
             (access.topology().children)(slot.node).len() <= 0xffff_ffff,
             next == sizing_requests::child_at((access.topology().children)(slot.node), cursor@),
-            no_in_flow_children(access, slot.node) ==> extent == 0i128 && free_frac == Lu::ZERO && !has_frac,
+            no_in_flow_children(access, slot.node) ==> extent == 0i128 && free_frac == Factor::ZERO && !has_frac,
             stack_rows(access, slot).len() == (access.topology().children)(slot.node).len(),
             (extent as int, free_frac, has_frac) == stack_prefix::<A::Float>(stack_rows(access, slot), estimate, cursor@),
             -(cursor@ as int) * 0x8000_0000_0000_0000int <= extent <= (cursor@ as int) * 0x8000_0000_0000_0000int,
@@ -1498,26 +1498,26 @@ pub(super) fn scan_lanes<A: IntrinsicRows>(access: &A, slot: Request<A::Id>, spa
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 /// 0.999.
-const MAX_FIT_STACK_FRAC: Lu = crate::units::Lu(65470);
+const MAX_FIT_STACK_FRAC: Factor = crate::units::Factor(65470);
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) const MAX_FIT_STACK_STEPS: usize = 64;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 /// One part in 2^16.
-const FIT_STACK_EPSILON: Lu = crate::units::Lu(1);
+const FIT_STACK_EPSILON: Factor = crate::units::Factor(1);
 
 #[cfg(verus_keep_ghost)]
 verus! {
 
 spec fn fit_iteration<F: FrameFloat>(
-    scan: (int, Lu, bool), estimate: Lu, overflow: bool,
+    scan: (int, Factor, bool), estimate: Lu, overflow: bool,
 ) -> ((Lu, bool), bool) {
     let (units, free_frac, has_frac) = scan;
     let fixed = F::of_units(units);
     if !has_frac { ((fixed, false), true) } else {
-        let within = F::at_most(free_frac, MAX_FIT_STACK_FRAC);
-        let next = if within { F::quotient(fixed, F::difference(Lu::ONE, free_frac)) } else { fixed };
+        let within = free_frac.0 <= MAX_FIT_STACK_FRAC.0;
+        let next = if within { crate::units::unscaled(fixed, crate::units::factor_difference(Factor::ONE, free_frac)) } else { fixed };
         let settled = F::at_most(F::magnitude(F::difference(next, estimate)),
-            F::product(FIT_STACK_EPSILON, F::maximum(F::magnitude(next), Lu::ONE)));
+            crate::units::scaled(F::maximum(F::magnitude(next), Lu::ONE), FIT_STACK_EPSILON));
         ((next, overflow || !within), settled)
     }
 }
@@ -1543,7 +1543,7 @@ proof fn fit_done<F: FrameFloat>(rows: Seq<Option<StackRow>>, estimate: Lu, over
 { reveal(fit_stack_recipe); }
 
 proof fn fit_next<F: FrameFloat>(
-    rows: Seq<Option<StackRow>>, estimate: Lu, overflow: bool, remaining: nat, scan: (int, Lu, bool),
+    rows: Seq<Option<StackRow>>, estimate: Lu, overflow: bool, remaining: nat, scan: (int, Factor, bool),
 )
     requires remaining > 0, scan == stack_prefix::<F>(rows, estimate, rows.len()),
     ensures fit_stack_recipe::<F>(rows, estimate, overflow, remaining) == {
@@ -1586,7 +1586,7 @@ pub(super) fn fit_stack<A: IntrinsicRows>(access: &mut A, slot: Request<A::Id>) 
         #[cfg(verus_keep_ghost)]
         proof! {
             let rows = stack_rows(access, slot);
-            fit_next::<A::Float>(rows, Lu::ZERO, false, MAX_FIT_STACK_STEPS as nat, (units as int, Lu::ZERO, false));
+            fit_next::<A::Float>(rows, Lu::ZERO, false, MAX_FIT_STACK_STEPS as nat, (units as int, Factor::ZERO, false));
         }
         return A::Float::from_units(units);
     }
@@ -1621,15 +1621,15 @@ pub(super) fn fit_stack<A: IntrinsicRows>(access: &mut A, slot: Request<A::Id>) 
             fit_next::<A::Float>(stack_rows(access, slot), estimate, overflow, (MAX_FIT_STACK_STEPS - step) as nat, (scan.0 as int, scan.1, scan.2));
         }
         if !has_frac { return fixed; }
-        let next = if A::Float::less_or_equal(free_frac, MAX_FIT_STACK_FRAC) {
-            A::Float::divide(fixed, A::Float::subtract(Lu::ONE, free_frac))
+        let next = if free_frac.0 <= MAX_FIT_STACK_FRAC.0 {
+            fixed.unscale(Factor::ONE.sub(free_frac))
         } else {
             overflow = true;
             fixed
         };
         let settled = A::Float::less_or_equal(
             A::Float::absolute(A::Float::subtract(next, estimate)),
-            A::Float::multiply(FIT_STACK_EPSILON, A::Float::max(A::Float::absolute(next), Lu::ONE)),
+            A::Float::max(A::Float::absolute(next), Lu::ONE).scale(FIT_STACK_EPSILON),
         );
         estimate = next;
         if settled { break; }

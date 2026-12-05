@@ -10,23 +10,23 @@ use kernel::{FillCollection, NumericModel};
 
 verus! {
 
-pub open spec fn fresh<F:NumericModel>(budget:F) -> FillCollection<F> {
-    FillCollection { budget, weight:F::zero_bits(), worst:None }
+pub open spec fn fresh<F:NumericModel,W:NumericModel>(budget:F) -> FillCollection<F,W> {
+    FillCollection { budget, weight:W::zero_bits(), worst:None }
 }
 
-pub open spec fn charge<F:NumericModel>(state:FillCollection<F>,cost:F) -> FillCollection<F> {
+pub open spec fn charge<F:NumericModel,W:NumericModel>(state:FillCollection<F,W>,cost:F) -> FillCollection<F,W> {
     FillCollection { budget:F::charge(state.budget,cost), ..state }
 }
 
-pub open spec fn add_weight<F:NumericModel>(state:FillCollection<F>,weight:F) -> FillCollection<F> {
-    FillCollection { weight:F::sum(state.weight,weight), ..state }
+pub open spec fn add_weight<F:NumericModel,W:NumericModel>(state:FillCollection<F,W>,weight:W) -> FillCollection<F,W> {
+    FillCollection { weight:W::sum(state.weight,weight), ..state }
 }
 
-pub open spec fn record_worst<F:NumericModel>(state:FillCollection<F>,weight:F) -> FillCollection<F> {
-    FillCollection { worst:Some(F::max_weight(state.worst,weight)), ..state }
+pub open spec fn record_worst<F:NumericModel,W:NumericModel>(state:FillCollection<F,W>,weight:W) -> FillCollection<F,W> {
+    FillCollection { worst:Some(W::max_weight(state.worst,weight)), ..state }
 }
 
-pub open spec fn finish<F:NumericModel>(state:FillCollection<F>) -> (F,F,Option<F>) {
+pub open spec fn finish<F:NumericModel,W:NumericModel>(state:FillCollection<F,W>) -> (F,W,Option<W>) {
     (F::clamp_nonnegative(state.budget),state.weight,state.worst)
 }
 
@@ -47,7 +47,7 @@ pub struct ChildShare<F> {
 }
 
 pub struct Bundle<F:NumericModel> {
-    pub totals: FillCollection<F>,
+    pub totals: FillCollection<F, F>,
     pub bounds: Seq<Bounds<F>>,
 }
 

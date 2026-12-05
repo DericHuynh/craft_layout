@@ -62,7 +62,7 @@ fn deep_placement_keeps_preorder_on_a_small_thread_stack() {
     std::thread::Builder::new().stack_size(128 * 1024).spawn(|| {
         let depth = 10_000;
         let mut tree = DeepTree::new(depth);
-        tree.layout.set_pixel_scale(Some(PixelScale::new(Lu::from_px(1.5)).unwrap()));
+        tree.layout.set_pixel_scale(Some(PixelScale::new(Factor::from_f64(1.5)).unwrap()));
         let expected: Vec<_> = (0..=depth).chain((depth + 1..=2 * depth).rev()).collect();
         tree.place_nodes_with::<false>(false);
         assert_eq!(tree.order, expected);

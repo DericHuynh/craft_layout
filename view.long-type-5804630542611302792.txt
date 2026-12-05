@@ -1,0 +1,1 @@
+(I, [[units::Lu; 2]; 2], std::option::Option<units::Factor>): vstd::prelude::SpecEq<(I, [[units::Lu; 2]; 2], std::option::Option<units::Lu>)>

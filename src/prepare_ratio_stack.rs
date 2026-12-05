@@ -94,7 +94,7 @@ fn prepare<T: StartActions + ?Sized, const VERTICAL: bool>(
         let unsupported = params.node.disabled | params.item.free_placement | params.reframed() | !no_bounds(params)
             | !crate::arrangement::lineless(&params.layout.arrangement) | !params.extensions().sizing_within(crate::specializations::SIZED_CHILD);
         if unsupported || tree.first(child).is_some() { return None; }
-        let cross_size = T::Float::multiply(available, fraction);
+        let cross_size = available.scale(fraction);
         let main_size = aspect_size::<T::Float>(main, cross_size, ratio);
         if !T::Float::finite(cross_size) | !T::Float::finite(main_size) { return None; }
         if crate::declarations::grid_searched(params) { flags |= NodeFlags::GRID_SPANS; }

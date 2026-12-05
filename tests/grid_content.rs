@@ -60,12 +60,12 @@ fn stretched_items_take_their_auto_tracks() {
 #[test]
 fn fixed_flexible_and_content_tracks_together() {
     // 300: a 40 track, an auto track holding 70, and an fr track for the rest.
-    let (_, items) = grid(Some(Lu::px(300)), &[Track::px(Lu::px(40)), Track::auto(), Track::fr(Lu::ONE)],
+    let (_, items) = grid(Some(Lu::px(300)), &[Track::px(Lu::px(40)), Track::auto(), Track::fr(Factor::ONE)],
         None, &[px(Lu::px(10), Lu::px(10)), px(Lu::px(70), Lu::px(10)), Xy::new(Size::Fill, Size::Pixels(Lu::px(10)))]);
     assert_eq!(items[1].x, [Lu::px(40), Lu::px(110)], "the auto track grows to its item before the fr track shares");
     assert_eq!(items[2].x, [Lu::px(110), Lu::px(300)]);
     // fit-content caps at its limit; min- and max-content take their items.
-    let (_, items) = grid(Some(Lu::px(400)), &[Track::fit_content(Lu::px(40)), Track::max_content(), Track::fr(Lu::ONE)],
+    let (_, items) = grid(Some(Lu::px(400)), &[Track::fit_content(Lu::px(40)), Track::max_content(), Track::fr(Factor::ONE)],
         None, &[px(Lu::px(60), Lu::px(10)), px(Lu::px(25), Lu::px(10)), Xy::new(Size::Fill, Size::Pixels(Lu::px(10)))]);
     // The fit-content track's floor is its item's 60 (its minimum
     // contribution), above its 40 limit.
@@ -90,7 +90,7 @@ fn content_tracks_follow_edits() {
         rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(200)), Size::FitContent), ..LayoutParams::DEFAULT.rules },
         layout: ChildrenParams {
             arrangement: ChildrenLayout::Grid {
-                columns: GridTemplate::list(&[Track::max_content(), Track::fr(Lu::ONE)]).unwrap().columns(),
+                columns: GridTemplate::list(&[Track::max_content(), Track::fr(Factor::ONE)]).unwrap().columns(),
                 spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, main_axis: Axis::X, backfill: false, lanes: false,
             },
             ..LayoutParams::DEFAULT.layout
@@ -123,7 +123,7 @@ fn an_items_margins_count_toward_its_track() {
         rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(200)), Size::FitContent), ..LayoutParams::DEFAULT.rules },
         layout: ChildrenParams {
             arrangement: ChildrenLayout::Grid {
-                columns: GridTemplate::list(&[Track::max_content(), Track::fr(Lu::ONE)]).unwrap().columns(),
+                columns: GridTemplate::list(&[Track::max_content(), Track::fr(Factor::ONE)]).unwrap().columns(),
                 spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, main_axis: Axis::X, backfill: false, lanes: false,
             },
             ..LayoutParams::DEFAULT.layout
@@ -160,7 +160,7 @@ fn a_margin_edit_moves_its_item_in_a_fixed_template() {
         rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(200)), Size::FitContent), ..LayoutParams::DEFAULT.rules },
         layout: ChildrenParams {
             arrangement: ChildrenLayout::Grid {
-                columns: GridTemplate::list(&[Track::px(Lu::px(50)), Track::fr(Lu::ONE)]).unwrap().columns(),
+                columns: GridTemplate::list(&[Track::px(Lu::px(50)), Track::fr(Factor::ONE)]).unwrap().columns(),
                 spacing_x: Lu::ZERO, spacing_y: Lu::ZERO, main_axis: Axis::X, backfill: false, lanes: false,
             },
             ..LayoutParams::DEFAULT.layout

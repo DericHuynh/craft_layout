@@ -34,7 +34,7 @@ fn fixed_rows_size_a_content_sized_grid_and_its_cells() {
 fn fr_rows_share_a_fixed_height() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
-    let g = tree.add_node(&root, grid(&[Track::px(Lu::px(20)), Track::fr(Lu::ONE), Track::fr(Lu::px(3))], Size::Pixels(Lu::px(220)))).unwrap();
+    let g = tree.add_node(&root, grid(&[Track::px(Lu::px(20)), Track::fr(Factor::ONE), Track::fr(Factor::whole(3))], Size::Pixels(Lu::px(220)))).unwrap();
     let cells: Vec<_> = (0..6).map(|_| tree.add_node(&g, cell()).unwrap()).collect();
     tree.solve_layout(Xy::new(Lu::px(400), Lu::px(400))).unwrap();
     let ys: Vec<[Lu; 2]> = cells.iter().step_by(2).map(|c| tree.layout(c).unwrap().y).collect();
@@ -60,7 +60,7 @@ fn an_item_spans_rows_and_their_gaps() {
 fn fr_rows_follow_their_content_incrementally() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
-    let g = tree.add_node(&root, grid(&[Track::fr(Lu::ONE), Track::fr(Lu::px(2))], Size::FitContent)).unwrap();
+    let g = tree.add_node(&root, grid(&[Track::fr(Factor::ONE), Track::fr(Factor::whole(2))], Size::FitContent)).unwrap();
     let sized = |h: Lu| LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(h)), ..(cell()).rules }, ..cell() };
     let a = tree.add_node(&g, sized(Lu::px(20))).unwrap();
     let _b = tree.add_node(&g, cell()).unwrap();
@@ -96,7 +96,7 @@ fn editing_the_template_lays_the_grid_out_again() {
 #[test]
 fn a_grid_spec_lowers_its_rows() {
     let rows = GridTracks::new(&[Track::px(Lu::px(40))]);
-    let spec = Grid { rows, ..Grid::columns(GridTemplate::repeat(2, Track::fr(Lu::ONE))) };
+    let spec = Grid { rows, ..Grid::columns(GridTemplate::repeat(2, Track::fr(Factor::ONE))) };
     let params = NodeSpec::new(BoxRules::FILL, Layout::Grid(spec), Item::Root).lower();
     assert_eq!(params.layout.grid_rows, rows);
 }
@@ -151,7 +151,7 @@ fn a_subgrids_rows_are_the_parents_rows_it_spans() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
     // Rows of 30, 50 and the rest of 200 less two gaps of 10: 100.
-    let g = tree.add_node(&root, grid(&[Track::px(Lu::px(30)), Track::px(Lu::px(50)), Track::fr(Lu::ONE)], Size::Pixels(Lu::px(200)))).unwrap();
+    let g = tree.add_node(&root, grid(&[Track::px(Lu::px(30)), Track::px(Lu::px(50)), Track::fr(Factor::ONE)], Size::Pixels(Lu::px(200)))).unwrap();
     let first = tree.add_node(&g, card(3)).unwrap();
     let second = tree.add_node(&g, card(2)).unwrap();
     let parts: Vec<ChildId> = (0..3).map(|_| tree.add_node(&first, cell()).unwrap()).collect();
@@ -181,7 +181,7 @@ fn a_subgrid_placed_lower_takes_the_rows_from_there() {
 fn subgrid_rows_follow_edits() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
-    let rows = [Track::px(Lu::px(30)), Track::px(Lu::px(50)), Track::fr(Lu::ONE)];
+    let rows = [Track::px(Lu::px(30)), Track::px(Lu::px(50)), Track::fr(Factor::ONE)];
     let g = tree.add_node(&root, grid(&rows, Size::Pixels(Lu::px(200)))).unwrap();
     let first = tree.add_node(&g, card(3)).unwrap();
     let parts: Vec<ChildId> = (0..3).map(|_| tree.add_node(&first, cell()).unwrap()).collect();
@@ -194,7 +194,7 @@ fn subgrid_rows_follow_edits() {
     solved(&mut tree);
     assert_eq!(ys(&tree, &parts), [[Lu::ZERO, Lu::px(30)], [Lu::px(40), Lu::px(90)], [Lu::px(100), Lu::px(200)]]);
     // The parent's template and height.
-    tree.update_node_params(&g, grid(&[Track::px(Lu::px(10)), Track::fr(Lu::ONE), Track::fr(Lu::ONE)], Size::Pixels(Lu::px(230)))).unwrap();
+    tree.update_node_params(&g, grid(&[Track::px(Lu::px(10)), Track::fr(Factor::ONE), Track::fr(Factor::ONE)], Size::Pixels(Lu::px(230)))).unwrap();
     solved(&mut tree);
     assert_eq!(ys(&tree, &parts), [[Lu::ZERO, Lu::px(10)], [Lu::px(20), Lu::px(120)], [Lu::px(130), Lu::px(230)]]);
     // Fewer rows spanned: its window shrinks, and its third part has no row.

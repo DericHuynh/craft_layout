@@ -48,7 +48,7 @@ struct BoundedLeaf {
     cross: Lu,
     margins: Lu,
     outer_cross: Lu,
-    weight: Lu,
+    weight: crate::units::Factor,
     bound: Kind,
     spans: bool,
     start: bool,
@@ -71,7 +71,7 @@ fn leaf<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Option<BoundedLeaf>
     if params.node.disabled || params.item.free_placement || params.reframed()
         || !crate::arrangement::lineless(&params.layout.arrangement)
         || params.rules.min.component(cross).is_some() || params.rules.max.component(cross).is_some()
-        || !F::finite(main) || !F::finite(cross_size) || !F::finite(params.item.fill_weight) || params.custom_size_rule()
+        || !F::finite(main) || !F::finite(cross_size) || !params.item.fill_weight.is_finite() || params.custom_size_rule()
         || !params.extensions().sizing_within(crate::specializations::FIXED_CHILD)
     {
         return None;
@@ -93,7 +93,7 @@ fn leaf<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Option<BoundedLeaf>
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
 fn target<F: FrameFloat>(leaf: &BoundedLeaf, share: Lu) -> Option<(Lu, Lu)> {
-    let bound = share.mul(leaf.weight);
+    let bound = share.scale(leaf.weight);
     if !F::finite(bound) { return None; }
     let final_size = match leaf.bound {
         Kind::Min if bound.0 >= leaf.main.0 => F::max(leaf.main, bound),
@@ -183,7 +183,7 @@ fn ready_on_axis<T: BoundRecords + ?Sized, const HORIZONTAL: bool>(
     if !T::Float::finite(main_padding) || !T::Float::finite(cross_padding) { return None; }
     let available = fill_budget::after_gaps(inner::<T::Float>(main, main_padding), spacing);
     let available = fill_budget::charge(fill_budget::charge(available, a.margins), b.margins);
-    let weight = T::Float::add(T::Float::add(Lu::ZERO, a.weight), b.weight);
+    let weight = crate::units::Factor::ZERO.add(a.weight).add(b.weight);
     let share = fill_budget::share(fill_budget::nonnegative(available), Lu::ZERO, weight);
     if !T::Float::finite(share) { return None; }
     // If neither tentative target crosses its opposite pixel limit,
@@ -235,7 +235,7 @@ struct FillLeaf {
     cross: Lu,
     margins: Lu,
     outer_cross: Lu,
-    weight: Lu,
+    weight: crate::units::Factor,
     spans: bool,
     start: bool,
 }
@@ -261,7 +261,7 @@ fn fill_leaf<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Option<FillLea
     if params.node.disabled || params.item.free_placement || params.reframed()
         || !crate::arrangement::lineless(&params.layout.arrangement)
         || params.rules.min.component(cross).is_some() || params.rules.max.component(cross).is_some()
-        || !F::finite(cross_size) || !F::finite(params.item.fill_weight)
+        || !F::finite(cross_size) || !params.item.fill_weight.is_finite()
         || !params.extensions().sizing_within(crate::specializations::SIZED_CHILD)
     {
         return None;
@@ -322,21 +322,21 @@ fn regular_fill<T: BoundRecords + ?Sized>(tree: &mut T, node: T::Id, first: T::I
     if !T::Float::finite(main_padding) || !T::Float::finite(cross_padding) { return None; }
     let available = fill_budget::after_gaps(inner::<T::Float>(main, main_padding), spacing);
     let available = fill_budget::nonnegative(fill_budget::charge(fill_budget::charge(available, a.margins), b.margins));
-    let weight = T::Float::add(T::Float::add(Lu::ZERO, a.weight), b.weight);
+    let weight = crate::units::Factor::ZERO.add(a.weight).add(b.weight);
     let share = match (a_bound, b_bound) {
         (true, true) => return None,
         (false, false) => fill_budget::share(available, Lu::ZERO, weight),
         _ => {
             let (bounded, other) = if a_bound { (&a, &b) } else { (&b, &a) };
             let terms = fill::FillChild::new_with::<T::BoundFloat>(None, bounded.min, bounded.max, false, bounded.weight);
-            let share = fill::single_constraint_share::<T::BoundFloat>(terms, available, weight, Some(T::BoundFloat::abs(other.weight)))?;
+            let share = fill::single_constraint_share::<T::BoundFloat>(terms, available, weight, Some(other.weight.abs()))?;
             // As the general resolver: a floor that overflows leaves the other nothing.
             if T::BoundFloat::below(share, Lu::ZERO) { Lu::ZERO } else { share }
         }
     };
 
-    let a_size = share.mul(a.weight);
-    let b_size = share.mul(b.weight);
+    let a_size = share.scale(a.weight);
+    let b_size = share.scale(b.weight);
     if !T::Float::finite(a_size) || !T::Float::finite(b_size) { return None; }
     let max_cross = T::Float::max(T::Float::max(Lu::ZERO, a.outer_cross), b.outer_cross);
     let spans = if a.spans || b.spans { NodeFlags::GRID_SPANS } else { 0 };
@@ -386,11 +386,11 @@ fn ready_fill_pair_preserves_resolver_values_and_ranks() {
             };
             root.rules.size[axis] = Size::Pixels(Lu::from_px(108.5));
             root.rules.padding[axis] = [Lu::from_px(2.25), Lu::from_px(1.75)];
-            let mut first = LayoutParams { rules: BoxRules { size: Xy::new_symm(Size::Fill), ..LayoutParams::DEFAULT.rules }, item: ItemParams { fill_weight: Lu::from_px(1.25), ..LayoutParams::DEFAULT.item }, ..LayoutParams::DEFAULT };
+            let mut first = LayoutParams { rules: BoxRules { size: Xy::new_symm(Size::Fill), ..LayoutParams::DEFAULT.rules }, item: ItemParams { fill_weight: crate::units::Factor::from_f64(1.25), ..LayoutParams::DEFAULT.item }, ..LayoutParams::DEFAULT };
             first.rules.size[axis.other()] = Size::Pixels(Lu::from_px(16.25));
             first.item.margin[axis] = [Margin::px(Lu::from_px(-0.25)).unwrap(), Margin::px(Lu::from_px(0.75)).unwrap()];
             let mut second = first;
-            second.item.fill_weight = Lu::from_px(2.5);
+            second.item.fill_weight = crate::units::Factor::from_f64(2.5);
             second.rules.size[axis.other()] = Size::Pixels(Lu::from_px(13.5));
             second.rules.min[axis] = minimum.map(Size::Pixels);
             second.rules.max[axis] = maximum.map(Size::Pixels);
@@ -420,7 +420,7 @@ fn ready_fill_pair_preserves_resolver_values_and_ranks() {
 fn ready_pair_placement_matches_the_general_write_order_and_rectangle_bits() {
     #[allow(unused_imports)]
     use alloc::{borrow::ToOwned, boxed::Box, string::{String, ToString}, vec::Vec};
-    use crate::{Lu, Arrange, LayoutData, PixelScale, Kernel, XyRect, declarations::{X, Xy, Y}, place::Place};
+    use crate::{Factor, Lu, Arrange, LayoutData, PixelScale, Kernel, XyRect, declarations::{X, Xy, Y}, place::Place};
 
     struct Fixture {
         params: [LayoutParams; 6],
@@ -469,7 +469,7 @@ fn ready_pair_placement_matches_the_general_write_order_and_rectangle_bits() {
             writes: Vec::new(),
         };
 
-        for scale in [None, PixelScale::new(Lu::from_px(1.25))] {
+        for scale in [None, PixelScale::new(Factor::from_f64(1.25))] {
             tree.layout.set_pixel_scale(scale);
             tree.solve_layout(Xy::new_symm(Lu::px(250)));
             assert_ne!(tree.records[2].prepared_placement & NodeLayoutData::PREPARED_PAIR, 0);

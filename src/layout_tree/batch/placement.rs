@@ -339,7 +339,7 @@ fn mark_subtree(nodes: &[Option<Node>], records: &mut [NodeLayoutData], node: us
 
 #[cfg(test)]
 mod tests {
-    use crate::Lu;
+    use crate::{Factor, Lu};
     use crate::{BoxRules, ChildrenParams, ItemParams, Measure};
     #[allow(unused_imports)]
     use alloc::{borrow::ToOwned, boxed::Box, string::{String, ToString}, vec::Vec};
@@ -410,7 +410,7 @@ mod tests {
         ] {
             let mut tree = LayoutTree::<()>::new();
             let root = tree.root();
-            tree.set_pixel_scale(Some(PixelScale::try_from(Lu::from_px(1.25)).unwrap()));
+            tree.set_pixel_scale(Some(PixelScale::try_from(Factor::from_f64(1.25)).unwrap()));
             tree.update_node_params(
                 &root,
                 LayoutParams {
@@ -500,7 +500,7 @@ mod tests {
         let mut tree = LayoutTree::<()>::new();
         let root = tree.root();
         let viewport = Xy::new(Lu::px(120), Lu::px(200));
-        tree.set_pixel_scale(Some(PixelScale::try_from(Lu::from_px(1.25)).unwrap()));
+        tree.set_pixel_scale(Some(PixelScale::try_from(Factor::from_f64(1.25)).unwrap()));
         tree.update_node_params(
             &root,
             LayoutParams {
@@ -569,7 +569,7 @@ mod tests {
         let mut tree = LayoutTree::<()>::new();
         let root = tree.root();
         let viewport = Xy::new(Lu::from_px(120.5), Lu::from_px(200.25));
-        tree.set_pixel_scale(PixelScale::new(Lu::from_px(1.5)));
+        tree.set_pixel_scale(PixelScale::new(Factor::from_f64(1.5)));
         let mut style = LayoutParams {
             node: NodeParams { disabled: true, ..(fixed()).node },
             ..fixed()
@@ -687,7 +687,7 @@ mod tests {
 
     #[test]
     fn stack_reorder_keeps_the_order_and_updates_sibling_geometry() {
-        for scale in [None, PixelScale::new(Lu::from_px(1.3))] {
+        for scale in [None, PixelScale::new(Factor::from_f64(1.3))] {
             let viewport = Xy::new_symm(Lu::from_px(122.375));
             let mut tree = LayoutTree::<()>::new();
             tree.set_pixel_scale(scale);

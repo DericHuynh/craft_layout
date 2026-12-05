@@ -1,7 +1,7 @@
 //! Value reads and publication for a slot whose sizing dependencies are ready.
 #![allow(unexpected_cfgs)]
 #[allow(unused_imports)]
-use crate::units::Lu;
+use crate::units::{Factor, Lu};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -476,7 +476,7 @@ pub(crate) open spec fn shared_fill_extent<A: FinishModel + ?Sized>(access: &A, 
     let value = line_share(access, slot, parent);
     // A line of flex items shares a negative amount when it shrinks; a
     // `Fill` child then keeps nothing.
-    A::Float::product(A::Float::maximum(value, Lu::ZERO), (access.finish_layout(slot.node).item.fill_weight))
+    crate::units::scaled(A::Float::maximum(value, Lu::ZERO), access.finish_layout(slot.node).item.fill_weight)
 }
 
 pub(crate) open spec fn scalar_declaration<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>) -> Option<Size> {
@@ -492,7 +492,7 @@ pub(crate) open spec fn declared_scalar<A: FinishModel + ?Sized>(access: &A, slo
         Some(Size::Pixels(px)) => Some((px)),
         Some(Size::AspectRatio(ratio)) => Some(aspect::<A::Float>(slot.axis(),
             access.finish_values(slot.node)[key(sizing_requests::ratio_source(access.topology(), slot)).1 as int], ratio)),
-        Some(Size::Frac(fraction)) => Some(A::Float::product(parent_extent(access, slot, false), fraction)),
+        Some(Size::Frac(fraction)) => Some(crate::units::scaled(parent_extent(access, slot, false), fraction)),
         Some(Size::Fill) => Some(match (access.topology().stack_parent)(slot) {
             Some(parent) if !(access.topology().transformed)(slot.node) => shared_fill_extent(access, slot, parent),
             _ => parent_extent(access, slot, true),
@@ -1068,7 +1068,7 @@ fn parent_size<A: FinishAccess>(access: &mut A, slot: Request<A::Id>, fill: bool
         }
         let transform = match params.node.transform {
             Some(transform) => transform,
-            None => crate::geometry::LayoutTransform { linear: crate::geometry::Linear { a: Lu::ONE, b: Lu::ZERO, c: Lu::ZERO, d: Lu::ONE }, fit: crate::geometry::Fit::MaxArea },
+            None => crate::geometry::LayoutTransform { linear: crate::geometry::Linear { a: Factor::ONE, b: Factor::ZERO, c: Factor::ZERO, d: Factor::ONE }, fit: crate::geometry::Fit::MaxArea },
         };
         if !slot.vertical && matches!(transform.fit, crate::geometry::Fit::Reflow) {
             return access.reflow_width(slot.node, transform.linear, [x, y]);
@@ -1365,10 +1365,10 @@ pub(crate) open spec fn flex_extent<A: FinishModel + ?Sized>(access: &A, slot: R
     let params = access.finish_layout(slot.node);
     let basis = (if slot.vertical { params.rules.rule.y } else { params.rules.rule.x }).base.basis_of(direct_regular(access, slot));
     let shrink = match (if slot.vertical { params.rules.rule.y } else { params.rules.rule.x }).base {
-        crate::declarations::SizeBase::Flex { shrink, .. } => shrink, _ => Lu::ZERO,
+        crate::declarations::SizeBase::Flex { shrink, .. } => shrink, _ => Factor::ZERO,
     };
-    let weight = if share.0 < 0 { A::Float::product(shrink, basis) } else { params.item.fill_weight };
-    clamp_extent::<A::Float>(A::Float::sum(basis, A::Float::product(weight, share)),
+    let weight = if share.0 < 0 { crate::units::weighed(shrink, basis) } else { params.item.fill_weight };
+    clamp_extent::<A::Float>(A::Float::sum(basis, crate::units::scaled(share, weight)),
         final_bound(access, slot, Kind::Min), final_bound(access, slot, Kind::Max))
 }
 
@@ -1603,7 +1603,7 @@ fn final_size<A: FinishAccess>(access: &mut A, slot: Request<A::Id>) -> Lu {
     let max_slot = target(slot.node, slot.vertical, Kind::Max);
     // A flex item: its basis plus its share of its line (css-flexbox §9.7).
     if let Some(parent) = access.flex_parent(slot) {
-        let shrink = match access.params(slot.node).rules.rule.component(axis).base { SizeBase::Flex { shrink, .. } => shrink, _ => Lu::ZERO };
+        let shrink = match access.params(slot.node).rules.rule.component(axis).base { SizeBase::Flex { shrink, .. } => shrink, _ => Factor::ZERO };
         {
             let share_slot = target(parent, sizing_requests::across(slot.vertical, access.turned(slot.node)), Kind::EvenShare);
             #[cfg(verus_keep_ghost)]
@@ -1618,8 +1618,8 @@ fn final_size<A: FinishAccess>(access: &mut A, slot: Request<A::Id>) -> Lu {
             // Its grow factor when the line grows, its shrink factor times
             // its basis when it shrinks; then clamped (`FlexTerm::size`).
             let basis = access.params(slot.node).rules.rule.component(axis).base.basis_of(initial);
-            let weight = if share.0 < 0 { A::Float::multiply(shrink, basis) } else { access.params(slot.node).item.fill_weight };
-            let grown = A::Float::add(basis, A::Float::multiply(weight, share));
+            let weight = if share.0 < 0 { shrink.weigh(basis) } else { access.params(slot.node).item.fill_weight };
+            let grown = A::Float::add(basis, share.scale(weight));
             return clamp::<A::Float>(grown, min, max);
         }
     }
@@ -1727,7 +1727,7 @@ pub(crate) fn compute_size<A: FlowAccess>(access: &mut A, slot: Request<A::Id>) 
                 let size = read(access, opposite);
                 aspect_size::<A::Float>(slot.axis(), size, ratio)
             }
-            Some(Size::Frac(fraction)) => A::Float::multiply(parent_size(access, slot, false), fraction),
+            Some(Size::Frac(fraction)) => parent_size(access, slot, false).scale(fraction),
             Some(Size::FitContent | Size::MinContent | Size::Automatic) => fit_content(access, slot),
             Some(Size::Fill) => {
                 // A transformed node fills its budget, never a share.
@@ -1751,7 +1751,7 @@ pub(crate) fn compute_size<A: FlowAccess>(access: &mut A, slot: Request<A::Id>) 
                     // shrinks; a `Fill` child (basis and shrink factor zero)
                     // then keeps nothing, not a negative size.
                     let value = A::Float::max(value, Lu::ZERO);
-                    A::Float::multiply(value, access.params(slot.node).item.fill_weight)
+                    value.scale(access.params(slot.node).item.fill_weight)
                 } else {
                     parent_size(access, slot, true)
                 }
@@ -2414,7 +2414,7 @@ pub(crate) struct FinishFields {
     pub containment: crate::geometry::Containment,
     pub contour_spacing: bool,
     pub children_clearance: crate::declarations::Xy<[Lu; 2]>,
-    pub fill_weight: Lu,
+    pub fill_weight: Factor,
     pub size_rule: crate::declarations::Xy<crate::declarations::SizeRule>,
     pub text: crate::declarations::TextContent,
     pub content_measure: crate::declarations::ContentMeasure,
@@ -2580,7 +2580,7 @@ pub(crate) struct ScalarFields {
     pub min_size: crate::declarations::Xy<Option<Size>>,
     pub max_size: crate::declarations::Xy<Option<Size>>,
     pub size_rule: crate::declarations::Xy<crate::declarations::SizeRule>,
-    pub fill_weight: Lu,
+    pub fill_weight: Factor,
     pub margin: crate::declarations::Xy<[crate::declarations::Margin; 2]>,
     pub free_placement: bool,
     pub free_margins: bool,
@@ -2641,7 +2641,7 @@ pub(crate) struct FinalFields {
     pub turned: bool,
     pub shape: crate::geometry::ShapeFields,
     /// A flex item's grow factor (`SizeBase::Flex`).
-    pub fill_weight: Lu,
+    pub fill_weight: Factor,
 }
 
 pub(crate) open spec fn final_fields(p: LayoutParams) -> FinalFields {

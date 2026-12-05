@@ -16,8 +16,8 @@ pub fn whole(rng: &mut StdRng, low: f32, high: f32) -> Lu {
 
 /// A factor (a fraction, ratio or weight) from `low..high`, drawn as the
 /// original generator drew it.
-pub fn factor(rng: &mut StdRng, low: f32, high: f32) -> Lu {
-    Lu::from_px(f64::from(rng.random_range(low..high)))
+pub fn factor(rng: &mut StdRng, low: f32, high: f32) -> Factor {
+    Factor::from_f64(f64::from(rng.random_range(low..high)))
 }
 
 /// Measures the fake text. Each character is 8 pixels wide and 16 pixels high, and a wrapped line has as many characters as fit.

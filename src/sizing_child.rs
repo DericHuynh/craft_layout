@@ -2,7 +2,7 @@
 #![allow(unexpected_cfgs)]
 
 #[allow(unused_imports)]
-use crate::units::Lu;
+use crate::units::{Factor, Lu};
 #[cfg(verus_keep_ghost)]
 use super::sizing_requests;
 #[cfg(not(verus_keep_ghost))]
@@ -163,7 +163,7 @@ pub(crate) open spec fn flexes(inputs: ChildInputs, vertical: bool) -> bool {
 }
 
 pub(crate) closed spec fn inputs_fill_terms<F: fill::FloatModel>(
-    inputs: ChildInputs, vertical: bool, weight: Lu,
+    inputs: ChildInputs, vertical: bool, weight: Factor,
 ) -> Terms<FillNumber<F>> {
     if flexes(inputs, vertical) {
         let size = seen_word::<F>(inputs, vertical, Kind::Regular);
@@ -179,7 +179,7 @@ pub(crate) closed spec fn inputs_fill_terms<F: fill::FloatModel>(
             min,
             max: bound_input(inputs, vertical, Kind::Max, false),
             grow: weight,
-            shrink: match rule_of(inputs, vertical).base { crate::declarations::SizeBase::Flex { shrink, .. } => shrink, _ => Lu::ZERO },
+            shrink: match rule_of(inputs, vertical).base { crate::declarations::SizeBase::Flex { shrink, .. } => shrink, _ => Factor::ZERO },
         })
     } else if inputs_use_fill(inputs, vertical) {
         let content = if excluded(declaration(inputs, vertical, Kind::Regular), false) {
@@ -193,9 +193,9 @@ pub(crate) closed spec fn inputs_fill_terms<F: fill::FloatModel>(
             let capped = content.is_some() && excluded(declaration(inputs, vertical, Kind::Max), false);
             let rule = if axis_of(inputs, vertical) { inputs.layout.rules.rule.y } else { inputs.layout.rules.rule.x };
             let weight = content_weight::<F>(rule.fill_unit is Content, content, weight);
-            Terms::Constrained(FillNumber::new(weight), FillChild::bounds::<F>(content, min, max, capped, weight))
+            Terms::Constrained(weight, FillChild::bounds::<F>(content, min, max, capped, weight))
         } else {
-            Terms::Unconstrained(FillNumber::new(weight))
+            Terms::Unconstrained(weight)
         }
     } else {
         Terms::Fixed(FillNumber::new(seen_word::<F>(inputs, vertical, Kind::Final)))
@@ -207,15 +207,15 @@ pub(crate) closed spec fn inputs_fill_terms<F: fill::FloatModel>(
 /// and that content is positive. An empty item keeps its weight: it is
 /// capped at nothing anyway, and a zero weight would leave a share of zero
 /// for the items frozen before it.
-pub(crate) open spec fn content_weight<F: fill::FloatModel>(by_content: bool, content: Option<Lu>, weight: Lu) -> Lu {
+pub(crate) open spec fn content_weight<F: fill::FloatModel>(by_content: bool, content: Option<Lu>, weight: Factor) -> Factor {
     match content {
-        Some(size) if by_content && F::less(Lu::ZERO, size) => F::product(weight, size),
+        Some(size) if by_content && F::less(Lu::ZERO, size) => crate::units::weighed(weight, size),
         _ => weight,
     }
 }
 
 pub(crate) closed spec fn planned_terms<A: ValueModel + ?Sized, F: fill::FloatModel>(
-    tree: &A, node: A::Id, vertical: bool, weight: Lu,
+    tree: &A, node: A::Id, vertical: bool, weight: Factor,
 ) -> Terms<FillNumber<F>> {
     inputs_fill_terms::<F>(read_inputs(tree, node), vertical, weight)
 }
@@ -353,12 +353,12 @@ pub(crate) fn pre_growth<A: Values + ?Sized, F: FloatOps + crate::geometry::Shap
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(returns planned_terms::<A, F>(tree, node, vertical, weight), no_unwind))]
-pub(crate) fn fill_terms<A: Values + ?Sized, F: FloatOps + crate::geometry::ShapeFloat>(tree: &A, node: A::Id, vertical: bool, weight: Lu) -> Terms<FillNumber<F>> {
+pub(crate) fn fill_terms<A: Values + ?Sized, F: FloatOps + crate::geometry::ShapeFloat>(tree: &A, node: A::Id, vertical: bool, weight: Factor) -> Terms<FillNumber<F>> {
     // A flex item: its basis (its Regular), its declared bounds and its
     // factors; never its Final, which reads the share.
     let rule = tree.params(node).rules.rule.component(if child_axis(tree, node, vertical) { RuleAxis::Y } else { RuleAxis::X });
     if flex_item(tree, node, vertical) {
-        let shrink = match rule.base { crate::declarations::SizeBase::Flex { shrink, .. } => shrink, _ => Lu::ZERO };
+        let shrink = match rule.base { crate::declarations::SizeBase::Flex { shrink, .. } => shrink, _ => Factor::ZERO };
         let size = read::<A, F>(tree, node, vertical, Kind::Regular);
         let basis = rule.base.basis_of(size);
         // An automatic minimum is capped by a definite size (CSS's
@@ -387,12 +387,12 @@ pub(crate) fn fill_terms<A: Values + ?Sized, F: FloatOps + crate::geometry::Shap
             let capped = content.is_some() && skips(declared_size(tree, node, vertical, Kind::Max), false);
             let weight = match content {
                 Some(size) if matches!(tree.params(node).rules.rule.component(if child_axis(tree, node, vertical) { RuleAxis::Y } else { RuleAxis::X }).fill_unit, FillUnit::Content)
-                    && F::below(Lu::ZERO, size) => F::multiply(weight, size),
+                    && F::below(Lu::ZERO, size) => weight.weigh(size),
                 _ => weight,
             };
-            Terms::Constrained(FillNumber::new(weight), FillChild::new_with::<F>(content, min, max, capped, weight))
+            Terms::Constrained(weight, FillChild::new_with::<F>(content, min, max, capped, weight))
         } else {
-            Terms::Unconstrained(FillNumber::new(weight))
+            Terms::Unconstrained(weight)
         }
     } else {
         Terms::Fixed(FillNumber::new(read::<A, F>(tree, node, vertical, Kind::Final)))
@@ -420,7 +420,7 @@ pub(crate) open spec fn fill_reads(inputs: ChildInputs, vertical: bool, kind: Ki
 
 /// A child's fill terms read only its layout, flag bits and `fill_reads`
 /// words.
-pub(crate) proof fn fill_terms_local<F: fill::FloatModel>(a: ChildInputs, b: ChildInputs, vertical: bool, weight: Lu)
+pub(crate) proof fn fill_terms_local<F: fill::FloatModel>(a: ChildInputs, b: ChildInputs, vertical: bool, weight: Factor)
     requires
         super::sizing_finish::same_fields(a.layout, b.layout), transformed(a) ==> finals_agree(a, b),
         forall|kind: Kind| #[trigger] fill_reads(a, vertical, kind) ==> input_word(a, vertical, kind) == input_word(b, vertical, kind),

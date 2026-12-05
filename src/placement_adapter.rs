@@ -243,8 +243,8 @@ pub(crate) fn clear_work<T: Records + ?Sized>(tree: &mut T, id: T::Id) {
 
 #[cfg(verus_keep_ghost)]
 verus! {
-pub(crate) open spec fn scale_word<F: FrameFloat>(scale: Option<Lu>) -> Option<u64> {
-    match scale { Some(value) => Some(F::word(value)), None => None }
+pub(crate) open spec fn scale_word<F: FrameFloat>(scale: Option<crate::units::Factor>) -> Option<u64> {
+    match scale { Some(value) => Some(value.0 as u64), None => None }
 }
 }
 
@@ -256,9 +256,9 @@ pub(crate) open spec fn scale_word<F: FrameFloat>(scale: Option<Lu>) -> Option<u
         *final(dirty) == update_scale_dirty(*old(dirty), scale_word::<F>(*old(current)) != scale_word::<F>(next)),
     no_unwind
 ))]
-pub(crate) fn set_scale<F: FrameFloat>(current: &mut Option<Lu>, dirty: &mut bool, next: Option<Lu>) {
+pub(crate) fn set_scale<F: FrameFloat>(current: &mut Option<crate::units::Factor>, dirty: &mut bool, next: Option<crate::units::Factor>) {
     let changed = match (*current, next) {
-        (Some(current), Some(next)) => F::bits(current) != F::bits(next),
+        (Some(current), Some(next)) => current.to_bits() != next.to_bits(),
         (None, None) => false,
         _ => true,
     };

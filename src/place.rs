@@ -534,12 +534,12 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     fn root_id(&self) -> T::NodeId { self.tree.root() }
 
     #[inline(always)]
-    fn pixel_scale(&mut self) -> Option<Lu> { if UNSNAPPED { None } else { self.tree.layout_data().pixel_scale } }
+    fn pixel_scale(&mut self) -> Option<crate::units::Factor> { if UNSNAPPED { None } else { self.tree.layout_data().pixel_scale } }
 }
 
 impl<T: Kernel + ?Sized, const UNSNAPPED: bool> placement_entry::RootPlacementTarget<T::NodeId> for NodeOutput<'_, T, Snapper, UNSNAPPED> {
     #[inline(always)]
-    fn prepare_rounding(&mut self, scale: Option<Lu>) { if !UNSNAPPED { self.snapper = scale.map(Snapper::new); } }
+    fn prepare_rounding(&mut self, scale: Option<crate::units::Factor>) { if !UNSNAPPED { self.snapper = scale.map(Snapper::new); } }
 }
 
 impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_entry::FreeTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
@@ -707,17 +707,17 @@ mod tests {
     fn snapping_moves_each_edge_to_a_nearest_device_pixel() {
         let mut rng = rand::rngs::StdRng::seed_from_u64(0x52_47);
         for _ in 0..10_000 {
-            let scale = Lu::from_units(rng.random_range(Lu::PER_PX / 8..=Lu::PER_PX * 4));
+            let scale = crate::units::Factor::from_units(rng.random_range(crate::units::Factor::PER_ONE / 8..=crate::units::Factor::PER_ONE * 4));
             let edges: [Lu; 4] = core::array::from_fn(|_| Lu::from_units(rng.random_range(-(1i64 << 40)..(1i64 << 40))));
             let snapped = snap_rect(Xy::new([edges[0], edges[1]], [edges[2], edges[3]]), &Snapper::new(scale));
-            // A device pixel in units: `PER_PX` over the scale in pixels.
-            let device = i128::from(Lu::PER_PX) * i128::from(Lu::PER_PX) / i128::from(scale.units());
+            // A device pixel in units: `PER_PX` over the scale.
+            let device = i128::from(Lu::PER_PX) * i128::from(crate::units::Factor::PER_ONE) / i128::from(scale.units());
             for (edge, actual) in edges.into_iter().zip([snapped.x[0], snapped.x[1], snapped.y[0], snapped.y[1]]) {
                 let moved = (i128::from(actual.units()) - i128::from(edge.units())).abs();
                 assert!(2 * moved <= device + 2, "edge={edge}, scale={scale}, snapped={actual}");
             }
         }
-        let infinite = snap_rect(Xy::new([Lu::NEG_INFINITY, Lu::INFINITY], [Lu::ZERO, Lu::INFINITY]), &Snapper::new(Lu::TWO));
+        let infinite = snap_rect(Xy::new([Lu::NEG_INFINITY, Lu::INFINITY], [Lu::ZERO, Lu::INFINITY]), &Snapper::new(crate::units::Factor::whole(2)));
         assert_eq!(infinite, Xy::new([Lu::NEG_INFINITY, Lu::INFINITY], [Lu::ZERO, Lu::INFINITY]));
     }
 }

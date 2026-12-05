@@ -1,6 +1,6 @@
 //! Public layout declarations and their fixed-axis accessors.
 #![allow(unexpected_cfgs)]
-use crate::units::Lu;
+use crate::units::{Factor, Lu};
 
 #[cfg(not(verus_keep_ghost))]
 #[cfg(not(verus_keep_ghost))]
@@ -139,7 +139,7 @@ pub enum Size {
     /// A fraction of the parent element.
     ///
     /// Collapses to zero if the parent has a size of zero, or if it's `FitContent` and has no other children that can give it a size.
-    Frac(Lu),
+    Frac(Factor),
     /// Fill all the available space in the parent element.
     ///
     /// Multiple `Fill` children in a stack or wrap line divide its main-axis space according
@@ -162,7 +162,7 @@ pub enum Size {
     /// it always applies. As a size, the same as `MinContent`.
     Automatic,
     /// A size that depends on the size of this same element in the other axis, according to an aspect ratio.
-    AspectRatio(Lu),
+    AspectRatio(Factor),
 }
 
 impl Size {
@@ -301,7 +301,7 @@ impl GridTemplate {
 
 /// `n` equal flexible columns, as `grid-cols-n`.
 impl From<u16> for GridTemplate {
-    fn from(columns: u16) -> Self { Self::repeat(u32::from(columns), Track::fr(Lu::ONE)) }
+    fn from(columns: u16) -> Self { Self::repeat(u32::from(columns), Track::fr(Factor::ONE)) }
 }
 
 impl From<GridTemplate> for MainAxisCellSize {
@@ -352,7 +352,7 @@ pub enum SizeBase {
     /// (§9.9.1). Outside a stack's main axis it is `Regular`.
     Flex {
         /// Its `flex-shrink`.
-        shrink: Lu,
+        shrink: Factor,
         /// Its flex basis where it is a length of its own (`flex-basis:
         /// 50px`); `None` for its Regular size (`auto`, `content`).
         basis: Option<Lu>,
@@ -387,7 +387,7 @@ impl SizeBase {
     #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_verify(dual_spec, open))]
     #[cfg_attr(verus_keep_ghost, verus_spec(returns self.contribution(size, grow, vertical), no_unwind))]
-    pub(crate) const fn contribution(self, size: Lu, grow: Lu, vertical: bool) -> Lu {
+    pub(crate) const fn contribution(self, size: Lu, grow: Factor, vertical: bool) -> Lu {
         match self {
             SizeBase::Flex { basis: Some(basis), .. } if vertical => basis,
             SizeBase::Flex { basis: Some(basis), shrink } => {
@@ -589,7 +589,7 @@ pub enum TrackMin {
     MaxContent,
     /// At least this fraction of the grid's inner size when that is
     /// definite; otherwise as `Auto` (CSS percentages).
-    Percent(Lu),
+    Percent(Factor),
 }
 
 /// A track's upper bound (CSS's maximum track sizing function).
@@ -599,7 +599,7 @@ pub enum TrackMax {
     /// Grows to this many logical pixels when there is room.
     Px(Lu),
     /// A weight in the space left after every other track (CSS `fr`).
-    Fr(Lu),
+    Fr(Factor),
     /// Grows to its items' sizes, then shares what is left with the other
     /// `Auto` tracks (CSS `auto`).
     Auto,
@@ -612,10 +612,10 @@ pub enum TrackMax {
     FitContent(Lu),
     /// Grows to this fraction of the grid's inner size when that is
     /// definite; otherwise as `Auto` (CSS percentages).
-    Percent(Lu),
+    Percent(Factor),
     /// `FitContent` with its limit a fraction of the grid's inner size;
     /// without a definite size, unlimited.
-    FitContentPercent(Lu),
+    FitContentPercent(Factor),
 }
 
 /// One track of a grid template: a lower bound and an upper bound, as CSS's
@@ -635,10 +635,10 @@ impl Track {
     /// A fixed track, `px` logical pixels.
     pub const fn px(px: Lu) -> Self { Self { min: TrackMin::Px(px), max: TrackMax::Px(px) } }
     /// A flexible track with weight `fr` that can shrink to nothing (CSS
-    /// `minmax(0, 1fr)`; CSS's plain `1fr` is `Track::between(TrackMin::Auto, TrackMax::Fr(Lu::ONE))`).
-    pub const fn fr(fr: Lu) -> Self { Self { min: TrackMin::Px(Lu::ZERO), max: TrackMax::Fr(fr) } }
+    /// `minmax(0, 1fr)`; CSS's plain `1fr` is `Track::between(TrackMin::Auto, TrackMax::Fr(Factor::ONE))`).
+    pub const fn fr(fr: Factor) -> Self { Self { min: TrackMin::Px(Lu::ZERO), max: TrackMax::Fr(fr) } }
     /// A flexible track that never shrinks below `min` (CSS `minmax(min, fr)`).
-    pub const fn minmax(min: Lu, fr: Lu) -> Self { Self { min: TrackMin::Px(min), max: TrackMax::Fr(fr) } }
+    pub const fn minmax(min: Lu, fr: Factor) -> Self { Self { min: TrackMin::Px(min), max: TrackMax::Fr(fr) } }
     /// Sized by its items, stretching into what is left (CSS `auto`).
     pub const fn auto() -> Self { Self { min: TrackMin::Auto, max: TrackMax::Auto } }
     /// As wide as its items' minimum contributions (CSS `min-content`).
@@ -1085,7 +1085,7 @@ pub struct ItemParams {
     /// [`free_margins`](Self::free_margins) is set.
     pub margin: Xy<[Margin; 2]>,
     /// In a stack, the `Fill` children share the free space in proportion to their weight. It has no effect on the other axis.
-    pub fill_weight: Lu,
+    pub fill_weight: Factor,
     /// Whether this node should occupy more than one cell if this node is a child of a grid.
     pub grid_span: Xy<u16>,
     /// Explicit grid placement: the lines this node starts at on each axis, from 1, as
@@ -1142,7 +1142,7 @@ impl ItemParams {
         position: Xy { x: Pos::Center, y: Pos::Center },
         anchor: Xy { x: Anchor::Center, y: Anchor::Center },
         margin: Xy::new_symm([Margin::ZERO; 2]),
-        fill_weight: Lu::ONE,
+        fill_weight: Factor::ONE,
         grid_span: Xy { x: 1, y: 1 },
         grid_start: Xy { x: 0, y: 0 },
         free_placement: false,

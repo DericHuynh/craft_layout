@@ -4,15 +4,13 @@
 #[cfg(test)]
 use crate::{BoxRules, ChildrenParams, ItemParams};
 #[allow(unused_imports)]
-use crate::units::Lu;
+use crate::units::{Factor, Lu};
 #[allow(unused_imports)]
 use alloc::vec::Vec;
 use crate::declarations::{Axis, ChildrenLayout, LayoutParams, Size, X, Y};
 use crate::fill_budget;
 use crate::{Pos, node_data::NodeLayoutData};
 use crate::node_flags::{NodeFlags, slot_index};
-#[cfg(not(verus_keep_ghost))]
-use crate::placement_geometry::FloatBounds;
 #[cfg(not(verus_keep_ghost))]
 use crate::placement_geometry::Arrange;
 use crate::prepare_frame::FrameFloat;
@@ -32,7 +30,7 @@ use crate::vec_memory::CapacityModel;
 #[cfg(not(verus_keep_ghost))]
 use crate::solve::cycle_rules::Kind;
 #[cfg(verus_keep_ghost)]
-use crate::{cycles::kernel::Kind, placement::geometry::{Arrange, FloatBounds}, prepare_frame::Order, prepare_nodes::live, sizing_pass::remaining};
+use crate::{cycles::kernel::Kind, placement::geometry::Arrange, prepare_frame::Order, prepare_nodes::live, sizing_pass::remaining};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -158,12 +156,12 @@ fn next_child<T: Records + ?Sized>(tree: &T, parent: T::Id, child: T::Id) -> Opt
 ))]
 fn eligible_leaf<T: Records + ?Sized, const UNIT: bool>(tree: &T, child: T::Id) -> Option<&LayoutParams> {
     let p = tree.params(child);
-    if UNIT && T::Float::bits(p.item.fill_weight) != T::Float::bits(Lu::ONE) { return None; }
+    if UNIT && p.item.fill_weight.to_bits() != Factor::ONE.to_bits() { return None; }
     if p.node.disabled || p.item.free_placement || p.reframed() || !p.extensions().sizing_within(crate::specializations::SIZED_CHILD) || !matches!((p.rules.size.x, p.rules.size.y), (Size::Fill, Size::Fill))
         || !no_bounds(p) || !zero_margins(p)
         || !crate::arrangement::lineless(&p.layout.arrangement)
         || crate::declarations::grid_searched(p)
-        || (!UNIT && !T::Float::positive(p.item.fill_weight))
+        || (!UNIT && !(p.item.fill_weight.0 > 0 && p.item.fill_weight.is_finite()))
         || tree.first(child).is_some()
     {
         return None;
@@ -243,7 +241,7 @@ fn prepare_unit<T: StartActions + ?Sized, const COLLECT: bool>(
     ids: &mut Vec<T::Id>,
 ) -> Option<Summary> {
     let (main, cross) = if matches!(axis, Axis::X) { (width, height) } else { (height, width) };
-    let share = fill_budget::share(main, Lu::ZERO, Lu::count(expected));
+    let share = fill_budget::share(main, Lu::ZERO, Factor::count(expected));
     if !T::Float::finite(share) { return None; }
     let mut data = T::empty_record();
     data.publish_axis(axis.other(), cross, cross, 2);
@@ -606,12 +604,12 @@ fn prepare_two<T: Records + ?Sized>(
     }
     let aw = a.item.fill_weight;
     let bw = b.item.fill_weight;
-    let total = T::Float::add(T::Float::add(Lu::ZERO, aw), bw);
+    let total = Factor::ZERO.add(aw).add(bw);
     let (main, cross) = if matches!(axis, Axis::X) { (width, height) } else { (height, width) };
     let share = fill_budget::share(main, Lu::ZERO, total);
-    let asize = T::Float::multiply(share, aw);
-    let bsize = T::Float::multiply(share, bw);
-    if !T::Float::finite(total) || !T::Float::finite(asize) || !T::Float::finite(bsize) { return None; }
+    let asize = share.scale(aw);
+    let bsize = share.scale(bw);
+    if !total.is_finite() || !T::Float::finite(asize) || !T::Float::finite(bsize) { return None; }
     let pair = matches!(*a.item.position.component(axis.other()), Pos::Start)
         && matches!(*b.item.position.component(axis.other()), Pos::Start);
 
@@ -684,8 +682,8 @@ pub(crate) fn try_prepare<T: StartActions + ?Sized>(tree: &mut T, parent: T::Id)
         if prepared.is_some() { return prepared; }
     }
     let mut next = Some(first);
-    let mut total = Lu::ZERO;
-    let mut max_weight = Lu::ZERO;
+    let mut total = Factor::ZERO;
+    let mut max_weight = Factor::ZERO;
     let mut count = 0u32;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant tree.order() == old(tree).order(), tree.order().ordered(),
@@ -704,13 +702,13 @@ pub(crate) fn try_prepare<T: StartActions + ?Sized>(tree: &mut T, parent: T::Id)
     while let Some(child) = next {
         let weight = eligible_leaf::<T, false>(tree, child)?.item.fill_weight;
         count = count.saturating_add(1);
-        total = T::Float::add(total, weight);
-        max_weight = T::Float::max(max_weight, weight);
+        total = total.add(weight);
+        max_weight = max_weight.max(weight);
         next = next_child(tree, parent, child);
     }
     let (main, cross) = if matches!(axis, Axis::X) { (width, height) } else { (height, width) };
     let share = fill_budget::share(main, Lu::ZERO, total);
-    if !T::Float::finite(total) || !T::Float::finite(T::Float::multiply(share, max_weight)) { return None; }
+    if !total.is_finite() || !T::Float::finite(share.scale(max_weight)) { return None; }
 
     // The parent starts at levels 0/1. Its EvenShare reads its Final, then
     // each leaf Regular reads EvenShare and its Final reads Regular.
@@ -742,7 +740,7 @@ pub(crate) fn try_prepare<T: StartActions + ?Sized>(tree: &mut T, parent: T::Id)
             }
         }
         let params = tree.params(child);
-        let value = T::Float::multiply(share, params.item.fill_weight);
+        let value = share.scale(params.item.fill_weight);
         pair = pair && matches!(*params.item.position.component(cross_axis), Pos::Start);
         let mut data = base;
         data.publish_axis(axis, value, value, 3);

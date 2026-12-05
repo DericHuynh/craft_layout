@@ -38,7 +38,7 @@ fn a_ratio_child_orders_y_before_x() {
     let mut tree = LayoutTree::<Lu>::new();
     let root = tree.root();
     let p = NodeId::from(tree.add_node(&root, p()).unwrap());
-    let a = NodeId::from(tree.add_node(&p, LayoutParams { rules: BoxRules { size: Xy::new(Size::AspectRatio(Lu::HALF), Size::Fill), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap());
+    let a = NodeId::from(tree.add_node(&p, LayoutParams { rules: BoxRules { size: Xy::new(Size::AspectRatio(Factor::HALF), Size::Fill), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap());
     let stats = tree.solve_layout_with_content_measure(window, measure).unwrap();
     assert!(stats.ordered, "{stats:?}");
     let pl = tree.layout(&p).unwrap();
@@ -80,7 +80,7 @@ fn both_contexts_at_once_are_a_cycle() {
         ..LayoutParams::DEFAULT
     }, Lu::px(12000)).unwrap());
     let p = NodeId::from(tree.add_node(&q, p()).unwrap());
-    tree.add_node(&p, LayoutParams { rules: BoxRules { size: Xy::new(Size::AspectRatio(Lu::HALF), Size::Fill), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
+    tree.add_node(&p, LayoutParams { rules: BoxRules { size: Xy::new(Size::AspectRatio(Factor::HALF), Size::Fill), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
     let stats = tree.solve_layout_with_content_measure(window, measure).unwrap();
     assert!(!stats.ordered, "a cyclic document is not an ordered frame: {stats:?}");
     assert!(tree.warnings().iter().any(|w| matches!(w, LayoutWarning::Cycle { .. })), "{:?}", tree.warnings());

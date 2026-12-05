@@ -2,7 +2,7 @@
 #![allow(unexpected_cfgs)]
 
 #[allow(unused_imports)]
-use crate::units::Lu;
+use crate::units::{Factor, Lu};
 use crate::declarations::{Axis, ChildrenLayout, LayoutParams, MainAxisCellSize, Size, X, Y, Xy};
 use crate::node_data::NodeLayoutData;
 use crate::node_flags::{NodeFlags, slot_index};
@@ -29,7 +29,6 @@ use crate::{placement::geometry::FloatClassification, prepare_frame::FrameWords,
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 use cycle_rules::{Kind, SOLVED, UNSOLVED};
-use fill::FloatOps;
 use sizing_finish::{GridTrack, clamp, inner, inside_margins, padding};
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -373,7 +372,7 @@ enum LocalSize {
 struct LocalChild<I> {
     node: I,
     size: LocalSize,
-    weight: Lu,
+    weight: Factor,
     margins: [Lu; 2],
 }
 
@@ -386,7 +385,7 @@ struct LocalChild<I> {
 ))]
 fn local_child<A: Records + ?Sized>(tree: &A, node: A::Id, axis: Axis, cross: Axis) -> Option<LocalChild<A::Id>> {
     let params = tree.params(node);
-    if params.node.disabled || params.item.free_placement || params.reframed() || !A::Float::finite(params.item.fill_weight) || params.custom_size_rule()
+    if params.node.disabled || params.item.free_placement || params.reframed() || !params.item.fill_weight.is_finite() || params.custom_size_rule()
         || params.layout.containment.avoids_corners() || !params.extensions().sizing_within(crate::specializations::LOCAL_SHARE_CHILD)
         || !crate::arrangement::lineless(&params.layout.arrangement)
     {
@@ -482,7 +481,7 @@ fn local_results<A: Records + ?Sized>(children: &[Option<LocalChild<A::Id>>; LOC
     #[cfg_attr(verus_keep_ghost, verus_spec(invariant index <= count <= LOCAL_BOUNDS, decreases count-index))]
     while index < count {
         let item = children[index]?;
-        let bound = share.mul(item.weight);
+        let bound = share.scale(item.weight);
         if !A::Float::finite(bound) { return None; }
         let final_size = match item.size {
             LocalSize::Pixels { regular, capped: false } => {
@@ -508,13 +507,13 @@ fn local_results<A: Records + ?Sized>(children: &[Option<LocalChild<A::Id>>; LOC
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(requires count <= LOCAL_BOUNDS, no_unwind))]
 fn resolve_local_bounds<A: BoundRecords + ?Sized>(children: &[Option<LocalChild<A::Id>>; LOCAL_BOUNDS], count: usize, budget: Lu,
-    weight: Lu,
+    weight: Factor,
 ) -> Option<Lu> {
     let empty = fill::empty_fill();
     let mut fills = [empty, empty, empty, empty];
     let mut index = 0;
     let mut used = 0;
-    let mut widest = None;
+    let mut widest: Option<Factor> = None;
     #[cfg_attr(verus_keep_ghost, verus_spec(invariant used <= index <= count <= LOCAL_BOUNDS, decreases count-index))]
     while index < count {
         let item = children[index]?;
@@ -522,8 +521,8 @@ fn resolve_local_bounds<A: BoundRecords + ?Sized>(children: &[Option<LocalChild<
         let (content, min, max, capped) = match item.size {
             LocalSize::Pixels { regular, capped } => (Some(regular), None, None, capped),
             LocalSize::Fill { min: None, max: None } => {
-                let weight = A::BoundFloat::abs(item.weight);
-                widest = Some(if let Some(old) = widest { <A::BoundFloat as FloatOps>::max(old, weight) } else { weight });
+                let weight = item.weight.abs();
+                widest = Some(if let Some(old) = widest { old.max(weight) } else { weight });
                 continue;
             }
             LocalSize::Fill { min, max } => (None, min, max, false),
@@ -550,7 +549,7 @@ fn local_bounds<A: BoundRecords + ?Sized>(tree: &mut A, node: A::Id, axis: Axis)
     let mut next = first_child(tree, node);
     let own = inner::<A::Float>(value(tree, node, axis, Kind::Final), padding(tree.params(node), axis));
     let mut budget = fill_budget::after_gaps(own, stack_gaps(tree, node, axis));
-    let mut weight = Lu::ZERO;
+    let mut weight = Factor::ZERO;
     let mut children: [Option<LocalChild<A::Id>>; LOCAL_BOUNDS] = [None, None, None, None];
     let mut count = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
@@ -635,7 +634,7 @@ fn stack<A: Access + ?Sized, const PIXEL_BOUNDS: bool>(tree: &mut A, node: A::Id
     let first = first_child(tree, node);
     let own = inner::<A::Float>(value(tree, node, axis, Kind::Final), padding(tree.params(node), axis));
     let mut budget = fill_budget::after_gaps(own, stack_gaps(tree, node, axis));
-    let mut total_weight = Lu::ZERO;
+    let mut total_weight = Factor::ZERO;
     let mut needs_cross = false;
     let cross = axis.other();
     let mut next = first;
@@ -689,7 +688,7 @@ fn stack<A: Access + ?Sized, const PIXEL_BOUNDS: bool>(tree: &mut A, node: A::Id
     while let Some(child) = next {
         next = following(tree, node, child);
         if tree.params(child).node.disabled { continue; }
-        let regular = A::Float::multiply(share, tree.params(child).item.fill_weight);
+        let regular = share.scale(tree.params(child).item.fill_weight);
         let (min, max) = if PIXEL_BOUNDS {
             (bound(tree, child, axis, Kind::Min), bound(tree, child, axis, Kind::Max))
         } else { (None, None) };

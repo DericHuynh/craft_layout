@@ -112,9 +112,9 @@ fn weighted_fill_is_distributed_within_each_wrap_line() {
         item: ItemParams { fill_weight: weight, ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     };
-    let first = tree.add_node(&root, proportional(Lu::px(50), Lu::ONE)).unwrap();
-    let second = tree.add_node(&root, proportional(Lu::ZERO, Lu::px(3))).unwrap();
-    let third = tree.add_node(&root, proportional(Lu::px(60), Lu::ONE)).unwrap();
+    let first = tree.add_node(&root, proportional(Lu::px(50), Factor::ONE)).unwrap();
+    let second = tree.add_node(&root, proportional(Lu::ZERO, Factor::whole(3))).unwrap();
+    let third = tree.add_node(&root, proportional(Lu::px(60), Factor::ONE)).unwrap();
     tree.solve_layout(Xy::new_symm(Lu::px(100))).unwrap();
     assert_eq!(tree.layout(&first).unwrap(), rect([Lu::ZERO, Lu::px(50)], [Lu::ZERO, Lu::px(10)]));
     assert_eq!(tree.layout(&second).unwrap(), rect([Lu::px(52), Lu::px(100)], [Lu::ZERO, Lu::px(10)]));
@@ -174,7 +174,7 @@ fn stack_fill_items_follow_incremental_weight_margin_and_pixel_changes() {
     tree.add_node(&row, LayoutParams { node: NodeParams { disabled: true, ..LayoutParams::DEFAULT.node }, ..LayoutParams::DEFAULT }).unwrap();
     let second = tree.add_node(&row, LayoutParams {
         rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(9))), ..LayoutParams::DEFAULT.rules },
-        item: ItemParams { fill_weight: Lu::px(2), position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item },
+        item: ItemParams { fill_weight: Factor::whole(2), position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     }).unwrap();
     // The fixed descendants also leave room in the incremental solver's work budget.
@@ -190,7 +190,7 @@ fn stack_fill_items_follow_incremental_weight_margin_and_pixel_changes() {
     tree.update_node_params(&row, stack).unwrap();
     item.rules.size.y = Size::Pixels(Lu::px(15));
     item.item.margin.x = edges(Lu::px(3), Lu::px(5));
-    item.item.fill_weight = Lu::px(2);
+    item.item.fill_weight = Factor::whole(2);
     tree.update_node_params(&first, item).unwrap();
     assert!(matches!(tree.solve_layout(window), Ok(_)));
     assert_eq!(tree.layout(&row).unwrap(), rect([Lu::ZERO, Lu::px(126)], [Lu::ZERO, Lu::px(15)]));
@@ -263,7 +263,7 @@ fn custom_content_can_use_a_resolved_height_without_replacing_text_measurement()
     let mut tree = LayoutTree::<()>::new();
     let root = tree.root();
     let child = tree.add_node(&root, LayoutParams {
-        rules: BoxRules { size: Xy::new(Size::FitContent, Size::Frac(Lu::HALF)), padding: Xy::new([Lu::px(2), Lu::px(3)], [Lu::px(4), Lu::px(6)]), ..LayoutParams::DEFAULT.rules },
+        rules: BoxRules { size: Xy::new(Size::FitContent, Size::Frac(Factor::HALF)), padding: Xy::new([Lu::px(2), Lu::px(3)], [Lu::px(4), Lu::px(6)]), ..LayoutParams::DEFAULT.rules },
         measure: Measure { custom: ContentMeasure::WidthForHeight, text: TextContent::Fixed, ..LayoutParams::DEFAULT.measure },
         ..LayoutParams::DEFAULT
     }).unwrap();
@@ -290,7 +290,7 @@ fn pixel_rounding_tiles_nested_fractional_rectangles_and_can_be_disabled() {
         ..LayoutParams::DEFAULT
     }).unwrap();
     let children = std::array::from_fn::<_, 3, _>(|_| tree.add_node(&row, LayoutParams::DEFAULT).unwrap());
-    tree.set_pixel_scale(Some(PixelScale::new(Lu::px(2)).unwrap()));
+    tree.set_pixel_scale(Some(PixelScale::new(Factor::whole(2)).unwrap()));
     tree.solve_layout(Xy::new_symm(Lu::px(100))).unwrap();
     let [first, second, third] = children.map(|child| tree.layout(&child).unwrap());
     assert_eq!(tree.layout(&row).unwrap().x, [Lu::HALF, Lu::from_px(10.5)]);
@@ -398,7 +398,7 @@ fn ordinary_block_root_replay_matches_a_fresh_reflow() {
     tree.add_node_with_context(&page, text, Lu::from_px(13.25)).unwrap();
     let mut section_with_padding = section;
     section_with_padding.rules.padding.x = [Lu::from_px(1.25), Lu::px(2)];
-    let scale = PixelScale::new(Lu::from_px(1.25)).unwrap();
+    let scale = PixelScale::new(Factor::from_f64(1.25)).unwrap();
     tree.set_pixel_scale(Some(scale));
     let measure = |_: NodeId, value: Option<&mut Lu>, width: Option<Lu>| {
         Xy::new(Lu::ZERO, value.copied().unwrap_or(Lu::ZERO) + width.unwrap_or(Lu::ZERO) * Lu::from_px(0.125))

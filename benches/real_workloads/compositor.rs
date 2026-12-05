@@ -1,4 +1,5 @@
 use craft_layout::{BoxRules, ChildrenParams, ItemParams, Measure, NodeParams};
+use craft_layout::Factor;
 use craft_layout::{
     Anchor, Arrange, Axis, ChildId, ChildrenLayout, Destination, LayoutParams, LayoutTree, NodeId,
     PixelScale, Pos, Size, TextContent, WindowOverflow, Xy,
@@ -91,10 +92,10 @@ fn set_position(params: &mut LayoutParams, x: Lu, y: Lu) {
 }
 
 fn tiled_workspace() -> Case {
-    const WEIGHTS: [Lu; 6] = [Lu::from_px(1.20), Lu::from_px(1.45), Lu::from_px(1.25), Lu::from_px(0.95), Lu::from_px(1.15), Lu::ONE];
+    const WEIGHTS: [Factor; 6] = [Factor::from_f64(1.20), Factor::from_f64(1.45), Factor::from_f64(1.25), Factor::from_f64(0.95), Factor::from_f64(1.15), Factor::ONE];
     let mut tree = LayoutTree::new();
     tree.set_pixel_scale(Some(
-        PixelScale::try_from(Lu::from_px(1.25)).expect("valid fractional scale"),
+        PixelScale::try_from(Factor::from_f64(1.25)).expect("valid fractional scale"),
     ));
     let root = tree.root();
     tree.update_node_params(&root, stack(Axis::Y, Lu::ZERO, Lu::ZERO))
@@ -178,7 +179,7 @@ fn floating_workspace() -> Case {
     ];
     let mut tree = LayoutTree::new();
     tree.set_pixel_scale(Some(
-        PixelScale::try_from(Lu::from_px(1.5)).expect("valid fractional scale"),
+        PixelScale::try_from(Factor::from_f64(1.5)).expect("valid fractional scale"),
     ));
     let root = tree.root();
     let surface_layer = add(&mut tree, &root, LayoutParams::DEFAULT);

@@ -1124,7 +1124,7 @@ pub(crate) struct ShapedRow {
 pub(crate) fn shaped_rows(radius: [f32; 4], corners: f32, outer: [f32; 2], content: [f32; 4], line_height: f32) -> Vec<ShapedRow> {
     let outline = if !radius.iter().any(|&r| r > 0.0) { craft_layout::Outline::Rect }
         else if corners == 2.0 { craft_layout::Outline::Rounded((radius).map(crate::math::lu)) }
-        else { craft_layout::Outline::Superellipse((radius).map(crate::math::lu), crate::math::lu(corners)) };
+        else { craft_layout::Outline::Superellipse((radius).map(crate::math::lu), crate::math::factor(corners)) };
     let [left, top, width, height] = content;
     let mut rows = Vec::new();
     if !(line_height > 0.0) { return rows; }

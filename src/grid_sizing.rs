@@ -23,7 +23,7 @@
 #![allow(unexpected_cfgs)]
 
 #[allow(unused_imports)]
-use crate::units::Lu;
+use crate::units::{Factor, Lu};
 use alloc::vec::Vec;
 use crate::declarations::{Track, TrackMax, TrackMin};
 
@@ -79,7 +79,7 @@ enum Min { Px(Lu), Auto, MinContent, MaxContent }
 
 /// A track's upper bound with its lengths in units and percentages resolved.
 #[derive(Clone, Copy, Debug)]
-enum Max { Px(Lu), Fr(Lu), Auto, MinContent, MaxContent, FitContent(Lu) }
+enum Max { Px(Lu), Fr(Factor), Auto, MinContent, MaxContent, FitContent(Lu) }
 
 #[derive(Clone, Copy, Debug)]
 struct State {
@@ -105,7 +105,7 @@ impl State {
         gutter
     }
     fn flexible(&self) -> bool { matches!(self.max, Max::Fr(_)) }
-    fn flex_factor(&self) -> Lu { match self.max { Max::Fr(fr) => fr, _ => Lu::ZERO } }
+    fn flex_factor(&self) -> Factor { match self.max { Max::Fr(fr) => fr, _ => Factor::ZERO } }
     fn min_fixed(&self) -> Option<Lu> { match self.min { Min::Px(px) => Some(px), _ => None } }
     fn max_fixed(&self) -> Option<Lu> { match self.max { Max::Px(px) => Some(px), _ => None } }
     /// A fixed upper bound or a `fit-content()` argument.
@@ -296,14 +296,14 @@ fn single_span(tracks: &mut [State], batch: &[&SizingItem], available: Space) {
     }
 }
 
-fn flex_sum(tracks: &[State]) -> Lu { tracks.iter().filter(|track| track.flexible()).map(State::flex_factor).sum() }
+fn flex_sum(tracks: &[State]) -> Factor { tracks.iter().filter(|track| track.flexible()).map(State::flex_factor).sum() }
 
 /// For an item crossing flexible tracks: its contribution beyond the
 /// spanned inflexible tracks, scaled by the crossed `fr` sum clamped at one.
 fn flex_scaled(tracks: &[State], item: &SizingItem, space: Lu) -> Lu {
     let spanned = &tracks[range(item)];
     let inflexible: Lu = spanned.iter().filter(|track| !track.flexible()).map(|track| track.base).sum();
-    let scale = flex_sum(spanned).min(Lu::ONE);
+    let scale = flex_sum(spanned).min(Factor::ONE);
     inflexible + (space - inflexible).max(Lu::ZERO) * scale
 }
 
@@ -413,18 +413,18 @@ fn to_base(flex: bool, space: Lu, tracks: &mut [State], affected: &dyn Fn(&State
 ) {
     if flex {
         let filter = |track: &State| track.flexible() && affected(track);
-        let sum: Lu = tracks.iter().filter(|track| filter(track)).map(State::flex_factor).sum();
-        if sum > Lu::ZERO {
+        let sum: Factor = tracks.iter().filter(|track| filter(track)).map(State::flex_factor).sum();
+        if sum > Factor::ZERO {
             to_base_by(space, tracks, &filter, &|track: &State| track.flex_factor(), limit, contribution);
         } else {
-            to_base_by(space, tracks, &filter, &|_: &State| Lu::ONE, limit, contribution);
+            to_base_by(space, tracks, &filter, &|_: &State| Factor::ONE, limit, contribution);
         }
     } else {
-        to_base_by(space, tracks, affected, &|_: &State| Lu::ONE, limit, contribution);
+        to_base_by(space, tracks, affected, &|_: &State| Factor::ONE, limit, contribution);
     }
 }
 
-fn to_base_by(space: Lu, tracks: &mut [State], affected: &dyn Fn(&State) -> bool, share: &dyn Fn(&State) -> Lu,
+fn to_base_by(space: Lu, tracks: &mut [State], affected: &dyn Fn(&State) -> bool, share: &dyn Fn(&State) -> Factor,
     limit: &dyn Fn(&State) -> Lu, contribution: Contribution,
 ) {
     if space == Lu::ZERO || !tracks.iter().any(|track| affected(track)) { return; }
@@ -456,9 +456,9 @@ fn to_limit(space: Lu, tracks: &mut [State], affected: &dyn Fn(&State) -> bool) 
     let sizes: Lu = tracks.iter().map(sized).sum();
     let extra = (space - sizes).max(Lu::ZERO);
     let growable = |track: &State| affected(track) && (track.infinitely_growable || track.limit == Lu::INFINITY);
-    let extra = up_to_limits(extra, tracks, &growable, &|_: &State| Lu::ONE, &sized, &|track: &State| track.fit_limit);
+    let extra = up_to_limits(extra, tracks, &growable, &|_: &State| Factor::ONE, &sized, &|track: &State| track.fit_limit);
     if extra > Lu::ZERO {
-        up_to_limits(extra, tracks, affected, &|_: &State| Lu::ONE, &sized, &|track: &State| track.fit_limit);
+        up_to_limits(extra, tracks, affected, &|_: &State| Factor::ONE, &sized, &|track: &State| track.fit_limit);
     }
     for track in tracks.iter_mut() {
         if track.incurred > track.planned_limit { track.planned_limit = track.incurred; }
@@ -468,15 +468,15 @@ fn to_limit(space: Lu, tracks: &mut [State], affected: &dyn Fn(&State) -> bool) 
 
 /// Share `space` among the affected tracks (in proportion to `share`),
 /// each up to `limit` on its `size`; what could not be placed.
-fn up_to_limits(space: Lu, tracks: &mut [State], affected: &dyn Fn(&State) -> bool, share: &dyn Fn(&State) -> Lu,
+fn up_to_limits(space: Lu, tracks: &mut [State], affected: &dyn Fn(&State) -> bool, share: &dyn Fn(&State) -> Factor,
     size: &dyn Fn(&State) -> Lu, limit: &dyn Fn(&State) -> Lu,
 ) -> Lu {
     let mut space = space;
     for _ in 0..tracks.len() + 1 {
         if space <= SPACE_THRESHOLD { break; }
         let open = |track: &State| affected(track) && size(track) + track.incurred < limit(track);
-        let sum: Lu = tracks.iter().filter(|track| open(track)).map(share).sum();
-        if sum == Lu::ZERO { break; }
+        let sum: Factor = tracks.iter().filter(|track| open(track)).map(share).sum();
+        if sum == Factor::ZERO { break; }
         let step = tracks.iter().filter(|track| open(track))
             .map(|track| (limit(track) - size(track) - track.incurred) / share(track))
             .fold(Lu::INFINITY, Lu::min)
@@ -504,7 +504,7 @@ fn maximise(tracks: &mut [State], available: Space) {
         for track in tracks.iter_mut() { track.base = track.limit; }
     } else if free > Lu::ZERO {
         let base = |track: &State| track.base;
-        up_to_limits(free, tracks, &|_: &State| true, &|_: &State| Lu::ONE, &base, &|track: &State| track.fit_limited());
+        up_to_limits(free, tracks, &|_: &State| true, &|_: &State| Factor::ONE, &base, &|track: &State| track.fit_limited());
         for track in tracks.iter_mut() {
             track.base += track.incurred;
             track.incurred = Lu::ZERO;
@@ -518,13 +518,13 @@ fn size_of_fr(tracks: &[State], space: Lu) -> Lu {
     let mut size = Lu::INFINITY;
     for _ in 0..tracks.len() + 1 {
         let mut used = Lu::ZERO;
-        let mut factors = Lu::ZERO;
+        let mut factors = Factor::ZERO;
         for track in tracks {
             if track.flexible() && track.flex_factor() * size >= track.base { factors += track.flex_factor(); }
             else { used += track.base; }
         }
         let previous = size;
-        size = (space - used) / factors.max(Lu::ONE);
+        size = (space - used) / factors.max(Factor::ONE);
         let valid = tracks.iter().all(|track| !track.flexible()
             || track.flex_factor() * size >= track.base || track.flex_factor() * previous < track.base);
         if valid { break; }
@@ -542,7 +542,7 @@ fn expand_flexible(tracks: &mut [State], items: &[SizingItem], min_size: Option<
         Space::MinContent => Lu::ZERO,
         Space::MaxContent => {
             let by_tracks = tracks.iter().filter(|track| track.flexible())
-                .map(|track| if track.flex_factor() > Lu::ONE { track.base / track.flex_factor() } else { track.base })
+                .map(|track| if track.flex_factor() > Factor::ONE { track.base / track.flex_factor() } else { track.base })
                 .fold(Lu::ZERO, Lu::max);
             let by_items = items.iter().filter(|item| crosses_flexible(tracks, item))
                 .map(|item| size_of_fr(&tracks[range(item)], item.max_content))
@@ -649,7 +649,7 @@ mod tests {
 
     #[test]
     fn flexible_tracks_grow_to_a_spanning_item() {
-        let fr = Track::between(TrackMin::Auto, TrackMax::Fr(Lu::ONE));
+        let fr = Track::between(TrackMin::Auto, TrackMax::Fr(Factor::ONE));
         // 1fr 1fr in 44, one item of 100 across both: 50 each.
         assert_eq!(size_tracks(axis(&[fr, fr], Some(Lu::px(44))), &[item(0, 2, Lu::px(100))]), [Lu::px(50), Lu::px(50)]);
         // 1fr 1fr 1fr: a 60 item in the first, a 150 item across all three.
@@ -665,8 +665,8 @@ mod tests {
 
     #[test]
     fn fixed_and_flexible_tracks() {
-        assert_eq!(size_tracks(axis(&[Track::px(Lu::px(100)), Track::fr(Lu::ONE), Track::fr(Lu::px(3))], Some(Lu::px(500))), &[]), [Lu::px(100), Lu::px(100), Lu::px(300)]);
-        let tracks = [Track::px(Lu::px(100)), Track::fr(Lu::ONE)];
+        assert_eq!(size_tracks(axis(&[Track::px(Lu::px(100)), Track::fr(Factor::ONE), Track::fr(Factor::whole(3))], Some(Lu::px(500))), &[]), [Lu::px(100), Lu::px(100), Lu::px(300)]);
+        let tracks = [Track::px(Lu::px(100)), Track::fr(Factor::ONE)];
         let mut a = axis(&tracks, Some(Lu::px(500)));
         a.gap = Lu::px(10);
         assert_eq!(size_tracks(a, &[]), [Lu::px(100), Lu::px(390)]);

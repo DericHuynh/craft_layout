@@ -240,7 +240,7 @@ impl GridMemo {
     pub(super) fn prepare_output(
         &mut self,
         window: Xy<Lu>,
-        scale: Option<Lu>,
+        scale: Option<crate::units::Factor>,
     ) -> Option<GridOutput<'_>> {
         let index = self.output_index.take()?;
         if scale.is_some() || !window.x.is_finite() || !window.y.is_finite() {

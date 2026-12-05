@@ -17,11 +17,11 @@ fn specs_lay_out_as_their_params() {
     let mut a = LayoutTree::<()>::new();
     let root = a.set_root(BoxRules::FILL, Measure::NONE, Sequence::ROW.gap(Lu::px(4))).unwrap();
     let fixed = a.add_child(&root, BoxRules::sized(Size::Pixels(Lu::px(50)), Size::Pixels(Lu::px(20))), Measure::NONE, Overlay::default(), SequenceItem::DEFAULT).unwrap();
-    let grow = a.add_child(&root, BoxRules::sized(Size::Fill, Size::Fill), Measure::NONE, Sequence::COLUMN.wrap(Lu::px(3)), SequenceItem { weight: Lu::px(2), ..SequenceItem::DEFAULT }).unwrap();
+    let grow = a.add_child(&root, BoxRules::sized(Size::Fill, Size::Fill), Measure::NONE, Sequence::COLUMN.wrap(Lu::px(3)), SequenceItem { weight: Factor::whole(2), ..SequenceItem::DEFAULT }).unwrap();
     let free = a.add_free(&root, BoxRules::sized(Size::Pixels(Lu::px(10)), Size::Pixels(Lu::px(10))), Measure::NONE, Overlay::default(),
         OverlayItem { place: Xy::new(Place { pos: Pos::PixelsFromEnd(Lu::px(5)), anchor: Anchor::End }, Place::START), ..OverlayItem::DEFAULT }).unwrap();
     let grid = a.add_child(&grow, BoxRules::sized(Size::Fill, Size::FitContent), Measure::NONE,
-        Grid { gap: Xy::new(Lu::px(2), Lu::px(2)), ..Grid::columns(GridTemplate::repeat(3, Track::fr(Lu::ONE))) }, SequenceItem::DEFAULT).unwrap();
+        Grid { gap: Xy::new(Lu::px(2), Lu::px(2)), ..Grid::columns(GridTemplate::repeat(3, Track::fr(Factor::ONE))) }, SequenceItem::DEFAULT).unwrap();
     let cells: Vec<_> = (0..4).map(|i| {
         let span = if i == 1 { 2 } else { 1 };
         a.add_child(&grid, BoxRules::sized(Size::Fill, Size::Pixels(Lu::px(10))), Measure::NONE, Overlay::default(), GridItem { span: Xy::new(span, 1), ..GridItem::DEFAULT }).unwrap()
@@ -42,7 +42,7 @@ fn specs_lay_out_as_their_params() {
     let bgrow = b.add_node(&broot, start(LayoutParams {
         rules: BoxRules { size: Xy::new(Size::Fill, Size::Fill), ..LayoutParams::DEFAULT.rules },
         layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: Some(craft_layout::Lines::new(Lu::px(3))) }, ..LayoutParams::DEFAULT.layout },
-        item: ItemParams { fill_weight: Lu::px(2), ..LayoutParams::DEFAULT.item },
+        item: ItemParams { fill_weight: Factor::whole(2), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     })).unwrap();
     let bfree = b.add_node(&broot, LayoutParams {
@@ -81,7 +81,7 @@ fn items_must_fit_their_parents_layout() {
     assert_eq!(tree.set_item(&a, Item::Grid(GridItem::DEFAULT)), Err(TreeError::ItemMismatch));
     // Row to column keeps the items; row to grid needs new ones.
     tree.set_layout(&root, Layout::Sequence(Sequence::COLUMN)).unwrap();
-    let to_grid = Layout::Grid(Grid::columns(GridTemplate::repeat(2, Track::fr(Lu::ONE))));
+    let to_grid = Layout::Grid(Grid::columns(GridTemplate::repeat(2, Track::fr(Factor::ONE))));
     assert_eq!(tree.set_layout(&root, to_grid), Err(TreeError::ItemMismatch), "the children's sequence items do not fit a grid");
     let before = *tree.params(&a).unwrap();
     tree.set_layout_with(&root, to_grid, |child| if **child == *free { Item::Overlay(OverlayItem::DEFAULT) } else { Item::Grid(GridItem { span: Xy::new(2, 1), ..GridItem::DEFAULT }) }).unwrap();
@@ -99,7 +99,7 @@ fn rearranging_a_typed_node_gives_a_handle_of_its_new_layout() {
     let mut tree = LayoutTree::<()>::new();
     let root = tree.set_root(BoxRules::FILL, Measure::NONE, Sequence::COLUMN).unwrap();
     let kids: Vec<_> = (0..3).map(|_| tree.add_child(&root, BoxRules::sized(Size::Fill, Size::Pixels(Lu::px(10))), Measure::NONE, Overlay::default(), SequenceItem::DEFAULT).unwrap()).collect();
-    let grid: Handle<Grid> = tree.rearrange(root, Grid::columns(GridTemplate::repeat(3, Track::fr(Lu::ONE))), |_| GridItem::DEFAULT).unwrap();
+    let grid: Handle<Grid> = tree.rearrange(root, Grid::columns(GridTemplate::repeat(3, Track::fr(Factor::ONE))), |_| GridItem::DEFAULT).unwrap();
     tree.solve_layout(WINDOW).unwrap();
     let xs: Vec<Lu> = kids.iter().map(|k| tree.layout(k.id()).unwrap().x[0]).collect();
     assert!((xs[1] - Lu::from_px(133.333)).abs() < Lu::from_px(0.01) && (xs[2] - Lu::from_px(266.667)).abs() < Lu::from_px(0.01), "three columns: {xs:?}");
@@ -126,7 +126,7 @@ fn a_part_edit_keeps_the_other_parts_and_relays_out() {
     let item = SequenceItem::DEFAULT;
     let margin = Xy::new([Margin::px(Lu::px(6)).unwrap(), Margin::ZERO], [Margin::ZERO; 2]);
     let wider = BoxRules::sized(Size::Pixels(Lu::px(90)), Size::Pixels(Lu::px(20))).padded(Lu::px(2));
-    let moved = SequenceItem { weight: Lu::px(3), cross: Place::CENTER, margin };
+    let moved = SequenceItem { weight: Factor::whole(3), cross: Place::CENTER, margin };
     let image = Measure { image: Some(Xy::new(Lu::px(12), Lu::px(34))), ..Measure::NONE };
     let column = Sequence::COLUMN.gap(Lu::px(5));
 
@@ -159,7 +159,7 @@ fn a_part_edit_keeps_the_other_parts_and_relays_out() {
     fresh.solve_layout(WINDOW).unwrap();
     assert_eq!(rects(&tree, &ids), rects(&fresh, &fresh_ids), "layout");
     let params = *tree.params(&ids[1]).unwrap();
-    assert_eq!((params.node.outline, params.item.fill_weight, params.measure.image), (Outline::Capsule, Lu::px(3), Some(Xy::new(Lu::px(12), Lu::px(34)))));
+    assert_eq!((params.node.outline, params.item.fill_weight, params.measure.image), (Outline::Capsule, Factor::whole(3), Some(Xy::new(Lu::px(12), Lu::px(34)))));
     // The same part written again changes nothing.
     tree.set_rules(&ids[1], wider).unwrap();
     assert!(!tree.solve_layout(WINDOW).unwrap().rebuilt_graph);

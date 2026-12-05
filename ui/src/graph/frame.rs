@@ -796,7 +796,7 @@ pub(crate) fn rotation_of(data: &Node, bounds: &Bounds, scale: f32) -> Option<Ma
     }
     let (cx, cy) = ((bounds.x + bounds.width * 0.5) * scale, (bounds.y + bounds.height * 0.5) * scale);
     // The layout map's entries as paint reads them.
-    let layout = layout.map(|l| [l.a, l.b, l.c, l.d].map(crate::math::px));
+    let layout = layout.map(|l| [l.a, l.b, l.c, l.d].map(crate::math::number));
     let turn = layout.map(|[a, b, c, d]| Mat { a, b, c, d, e: cx - (a * cx + c * cy), f: cy - (b * cx + d * cy) });
     let Some(t) = visual else { return turn };
     // Its slot: the bounds of its box mapped, about its centre.

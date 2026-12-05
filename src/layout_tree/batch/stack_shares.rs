@@ -1,5 +1,5 @@
 #[allow(unused_imports)]
-use crate::units::Lu;
+use crate::units::{Factor, Lu};
 #[allow(unused_imports)]
 use alloc::vec::Vec;
 use super::{Node, ScheduledSlot};
@@ -28,8 +28,8 @@ enum Bounds {
 struct Share {
     padding: Lu,
     gaps: Lu,
-    weight: Lu,
-    max_unconstrained: Option<Lu>,
+    weight: Factor,
+    max_unconstrained: Option<Factor>,
     bounds: Bounds,
 }
 
@@ -119,8 +119,8 @@ fn compile_share(
         return None;
     }
     let mut next = nodes[row].and_then(Node::first);
-    let mut weight = Lu::ZERO;
-    let mut max_unconstrained: Option<Lu> = None;
+    let mut weight = Factor::ZERO;
+    let mut max_unconstrained: Option<Factor> = None;
     let mut bounds = Bounds::None;
     while let Some(child) = next {
         let style = &params[child];
@@ -138,7 +138,7 @@ fn compile_share(
             return None;
         }
         let share_weight = style.item.fill_weight;
-        if !share_weight.is_finite() || share_weight < Lu::ZERO {
+        if !share_weight.is_finite() || share_weight < Factor::ZERO {
             return None;
         }
         let regular = style.rules.size[axis];

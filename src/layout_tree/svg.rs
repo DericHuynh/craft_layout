@@ -442,6 +442,14 @@ struct SvgNumbers([(u64, ArrayString<SVG_NUMBER_CAPACITY>); 1 << SVG_NUMBER_CACH
 
 /// The length nearest to `value` rounded to hundredths of a pixel, as a
 /// label has room for.
+/// A factor at the nearest hundredth, written as a length of that many pixels.
+fn factor_hundredths(value: crate::units::Factor) -> Lu {
+    if !value.is_finite() { return if value.units() > 0 { Lu::INFINITY } else { Lu::NEG_INFINITY }; }
+    let nearest = |n: i128, d: i128| (2 * n + n.signum() * d) / (2 * d);
+    let hundredths = nearest(i128::from(value.units()) * 100, i128::from(crate::units::Factor::PER_ONE));
+    Lu::from_units(nearest(hundredths * i128::from(Lu::PER_PX), 100) as i64)
+}
+
 fn hundredths(value: Lu) -> Lu {
     if value.is_infinite() { return value; }
     let per = i128::from(Lu::PER_PX);
@@ -492,13 +500,14 @@ impl SvgNumbers {
             Size::MinContent => return svg.write_str("min-content"),
             Size::Automatic => return svg.write_str("auto"),
             Size::Pixels(value) => (value, "px"),
-            Size::Frac(value) => (value, "fr"),
+            Size::Frac(value) => (factor_hundredths(value), "fr"),
             Size::AspectRatio(value) => {
                 svg.write_str("ratio ")?;
-                (value, "")
+                (factor_hundredths(value), "")
             }
         };
-        self.write_number(svg, hundredths(value))?;
+        let value = match size { Size::Pixels(value) => hundredths(value), _ => value };
+        self.write_number(svg, value)?;
         svg.write_str(suffix)
     }
 }

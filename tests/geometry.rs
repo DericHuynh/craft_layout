@@ -5,6 +5,7 @@
 //! versions are proved in `proofs/geometry.rs`.
 
 use craft_layout::{Linear, Lu, Outline, footprint, max_area};
+use craft_layout::Factor;
 use rand::{Rng, SeedableRng, rngs::StdRng};
 
 /// Points on the boundary of `outline` on a `w × h` box centred at the
@@ -42,7 +43,7 @@ fn boundary(outline: Outline, w: f64, h: f64, steps: usize) -> Vec<(f64, f64)> {
             }
         }
         Outline::Superellipse(radii, n) => {
-            let n = n.to_px().max(1.0);
+            let n = n.to_f64().max(1.0);
             let r = radii.map(|r| r.max(Lu::ZERO).to_px().min(w.min(h) / 2.0));
             // Each corner's curve |x/r|ⁿ + |y/r|ⁿ = 1 about its centre.
             let corner = |points: &mut Vec<(f64, f64)>, cx: f64, cy: f64, r: f64, sx: f64, sy: f64| {
@@ -67,6 +68,11 @@ fn draw(rng: &mut StdRng, low: f64, high: f64) -> Lu {
     Lu::from_px(rng.random_range(low..high))
 }
 
+/// A factor drawn from `low..high`.
+fn factor(rng: &mut StdRng, low: f64, high: f64) -> Factor {
+    Factor::from_f64(rng.random_range(low..high))
+}
+
 /// A length in `low..=high`, any unit.
 fn between(rng: &mut StdRng, low: Lu, high: Lu) -> Lu {
     Lu::from_units(rng.random_range(low.units()..=high.units()))
@@ -74,9 +80,9 @@ fn between(rng: &mut StdRng, low: Lu, high: Lu) -> Lu {
 
 fn random_linear(rng: &mut StdRng) -> Linear {
     match rng.random_range(0..3) {
-        0 => Linear::rotation(draw(rng, -360.0, 360.0)),
-        1 => Linear::rotation(draw(rng, -90.0, 90.0)).then(Linear::scale(draw(rng, 0.2, 3.0), draw(rng, 0.2, 3.0))),
-        _ => Linear { a: draw(rng, -3.0, 3.0), b: draw(rng, -3.0, 3.0), c: draw(rng, -3.0, 3.0), d: draw(rng, -3.0, 3.0) },
+        0 => Linear::rotation(factor(rng, -360.0, 360.0)),
+        1 => Linear::rotation(factor(rng, -90.0, 90.0)).then(Linear::scale(factor(rng, 0.2, 3.0), factor(rng, 0.2, 3.0))),
+        _ => Linear { a: factor(rng, -3.0, 3.0), b: factor(rng, -3.0, 3.0), c: factor(rng, -3.0, 3.0), d: factor(rng, -3.0, 3.0) },
     }
 }
 
@@ -85,10 +91,10 @@ fn random_outline(rng: &mut StdRng) -> Outline {
         0 => Outline::Rect,
         1 => Outline::Rounded([0; 4].map(|_| draw(rng, 0.0, 60.0))),
         2 => Outline::Capsule,
-        3 => Outline::Superellipse([0; 4].map(|_| draw(rng, 0.0, 60.0)), draw(rng, 1.0, 8.0)),
+        3 => Outline::Superellipse([0; 4].map(|_| draw(rng, 0.0, 60.0)), factor(rng, 1.0, 8.0)),
         // Concave corners: a scoop, a deeper one, a notch, any.
         4 => Outline::Superellipse([0; 4].map(|_| draw(rng, 0.0, 60.0)),
-            [Lu::HALF, Lu::from_px(0.25), Lu::ZERO, draw(rng, 0.05, 1.0)][rng.random_range(0..4)]),
+            [Factor::HALF, Factor::from_f64(0.25), Factor::ZERO, factor(rng, 0.05, 1.0)][rng.random_range(0..4)]),
         _ => Outline::Ellipse,
     }
 }
@@ -101,7 +107,7 @@ fn footprints_hold_the_transformed_outline() {
         let size = [draw(&mut rng, 0.0, 400.0), draw(&mut rng, 0.0, 400.0)];
         let points = boundary(outline, size[0].to_px(), size[1].to_px(), 64);
         for vertical in [false, true] {
-            let (p, q) = if vertical { (linear.b.to_px(), linear.d.to_px()) } else { (linear.a.to_px(), linear.c.to_px()) };
+            let (p, q) = if vertical { (linear.b.to_f64(), linear.d.to_f64()) } else { (linear.a.to_f64(), linear.c.to_f64()) };
             let (lo, hi) = points.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &(x, y)| {
                 let v = p * x + q * y;
                 (lo.min(v), hi.max(v))
@@ -127,13 +133,13 @@ fn footprints_hold_the_transformed_outline() {
 #[test]
 fn rectangle_footprints_are_exact_where_exact() {
     // A quarter turn swaps the sides exactly.
-    let turn = Linear::rotation(Lu::px(90));
-    assert_eq!(turn, Linear { a: Lu::ZERO, b: Lu::ONE, c: -Lu::ONE, d: Lu::ZERO });
+    let turn = Linear::rotation(Factor::whole(90));
+    assert_eq!(turn, Linear { a: Factor::ZERO, b: Factor::ONE, c: -Factor::ONE, d: Factor::ZERO });
     assert_eq!(footprint(Outline::Rect, turn, [Lu::px(100), Lu::px(30)], false), Lu::px(30));
     assert_eq!(footprint(Outline::Rect, turn, [Lu::px(100), Lu::px(30)], true), Lu::px(100));
     assert_eq!(footprint(Outline::Rect, Linear::IDENTITY, [Lu::px(100), Lu::px(30)], false), Lu::px(100));
     // A circle's footprint ignores the angle (§2.4: symmetry by formula).
-    for degrees in [0, 17, 45, 133].map(Lu::px) {
+    for degrees in [0, 17, 45, 133].map(Factor::whole) {
         let f = footprint(Outline::Ellipse, Linear::rotation(degrees), [Lu::px(50), Lu::px(50)], false);
         // The rotation's sine and cosine are lengths, each within half a
         // unit, so its rows' norm is within 2⁻¹⁶ of one.
@@ -156,7 +162,7 @@ fn the_maximal_area_box_fits_and_is_not_beaten() {
         let fy = footprint(Outline::Rect, linear, [w, h], true);
         assert!(fx <= budget[0] && fy <= budget[1], "{linear:?} {budget:?}: [{w}, {h}] has footprint [{fx}, {fy}]");
         // No box on a grid over the feasible region has a larger area.
-        let [a, b, c, d] = [linear.a, linear.b, linear.c, linear.d].map(|v| v.to_px().abs());
+        let [a, b, c, d] = [linear.a, linear.b, linear.c, linear.d].map(|v| v.to_f64().abs());
         let (bw, bh) = (budget[0].to_px(), budget[1].to_px());
         let w_max = [(a, bw), (b, bh)].into_iter().filter(|&(k, _)| k > 0.0).map(|(k, s)| s / k).fold(f64::INFINITY, f64::min);
         if !w_max.is_finite() { continue; }
@@ -176,18 +182,18 @@ fn the_maximal_area_box_fits_and_is_not_beaten() {
 #[test]
 fn maximal_area_matches_wpf_on_the_simple_cases() {
     // Scale: the budget divided by the scale.
-    assert_eq!(max_area(Linear::scale(Lu::px(2), Lu::px(4)), [Lu::px(200), Lu::px(100)]), [Lu::px(100), Lu::px(25)]);
+    assert_eq!(max_area(Linear::scale(Factor::whole(2), Factor::whole(4)), [Lu::px(200), Lu::px(100)]), [Lu::px(100), Lu::px(25)]);
     // A quarter turn: the budget swapped.
-    assert_eq!(max_area(Linear::rotation(Lu::px(90)), [Lu::px(200), Lu::px(100)]), [Lu::px(100), Lu::px(200)]);
+    assert_eq!(max_area(Linear::rotation(Factor::whole(90)), [Lu::px(200), Lu::px(100)]), [Lu::px(100), Lu::px(200)]);
     // 45° in a square: the inscribed square of half the side over √2 each
     // way: w = h = S/√2 · ... the midpoint rule gives S/(2·cos 45°) = S/√2.
-    let [w, h] = max_area(Linear::rotation(Lu::px(45)), [Lu::px(100), Lu::px(100)]);
+    let [w, h] = max_area(Linear::rotation(Factor::whole(45)), [Lu::px(100), Lu::px(100)]);
     let side = 100.0 / 2f64.sqrt();
     assert!((w.to_px() - side).abs() < 1e-3 && (h.to_px() - side).abs() < 1e-3, "[{w}, {h}]");
     // Singular: nothing fits.
-    assert_eq!(max_area(Linear { a: Lu::ONE, b: Lu::ONE, c: Lu::ONE, d: Lu::ONE }, [Lu::px(100), Lu::px(100)]), [Lu::ZERO, Lu::ZERO]);
+    assert_eq!(max_area(Linear { a: Factor::ONE, b: Factor::ONE, c: Factor::ONE, d: Factor::ONE }, [Lu::px(100), Lu::px(100)]), [Lu::ZERO, Lu::ZERO]);
     // An unbounded axis takes the bounded one's budget (WPF's square).
-    let [w, h] = max_area(Linear::rotation(Lu::px(30)), [Lu::INFINITY, Lu::px(100)]);
+    let [w, h] = max_area(Linear::rotation(Factor::whole(30)), [Lu::INFINITY, Lu::px(100)]);
     assert!(w.is_finite() && h.is_finite() && w > Lu::ZERO && h > Lu::ZERO);
 }
 
@@ -197,14 +203,14 @@ fn the_aspect_box_keeps_its_aspect_and_fits() {
     let mut rng = StdRng::seed_from_u64(13);
     for _ in 0..5_000 {
         let linear = random_linear(&mut rng);
-        let ratio = draw(&mut rng, 0.2, 5.0);
+        let ratio = factor(&mut rng, 0.2, 5.0);
         let budget = [draw(&mut rng, 1.0, 600.0), draw(&mut rng, 1.0, 600.0)];
         let [w, h] = aspect_area(linear, ratio, budget);
         if w == Lu::ZERO && h == Lu::ZERO { continue; }
         // Each side is rounded down to the unit, so the aspect is within a
         // unit of the smaller side.
         let unit = 1.0 / Lu::PER_PX as f64;
-        let (wp, hp, rp) = (w.to_px(), h.to_px(), ratio.to_px());
+        let (wp, hp, rp) = (w.to_px(), h.to_px(), ratio.to_f64());
         assert!((wp / hp - rp).abs() <= rp * 1e-5 + 2.0 * unit * (1.0 + rp) / hp.min(wp), "{linear:?}: [{w}, {h}] not of aspect {ratio}");
         let fx = footprint(Outline::Rect, linear, [w, h], false);
         let fy = footprint(Outline::Rect, linear, [w, h], true);
@@ -303,9 +309,9 @@ fn insets_put_the_content_corner_on_the_curve() {
     let [l, _] = insets(Outline::Capsule, pill, Lu::px(120), Lu::INFINITY, false);
     assert!((l.to_px() - 60.0 * k).abs() < 1e-3, "{l}");
     // A scoop takes its diagonal, 1/√2 of its radius; a notch its radius.
-    let [l, _] = insets(Outline::Superellipse([Lu::px(20); 4], Lu::HALF), [[Lu::ZERO; 2]; 2], Lu::px(200), Lu::px(100), false);
+    let [l, _] = insets(Outline::Superellipse([Lu::px(20); 4], Factor::HALF), [[Lu::ZERO; 2]; 2], Lu::px(200), Lu::px(100), false);
     assert!((l.to_px() - 20.0 / 2f64.sqrt()).abs() < 1e-4, "{l}");
-    let [l, _] = insets(Outline::Superellipse([Lu::px(20); 4], Lu::ZERO), [[Lu::ZERO; 2]; 2], Lu::px(200), Lu::px(100), false);
+    let [l, _] = insets(Outline::Superellipse([Lu::px(20); 4], Factor::ZERO), [[Lu::ZERO; 2]; 2], Lu::px(200), Lu::px(100), false);
     assert!((l - Lu::px(20)).abs() < Lu::from_px(1e-4), "{l}");
 }
 
@@ -330,7 +336,7 @@ fn inside(outline: Outline, w: f64, h: f64, x: f64, y: f64) -> bool {
             u * u + v * v <= 1.0 + 1e-9
         }
         Outline::Superellipse(radii, n) => {
-            let n = n.to_px();
+            let n = n.to_f64();
             let r = radii.map(|r| r.max(Lu::ZERO).to_px().min(w.min(h) / 2.0));
             // Each corner, from its box corner: `a`, `b` in along x and y.
             [(0.0, 0.0, r[0]), (w, 0.0, r[1]), (w, h, r[2]), (0.0, h, r[3])].iter().all(|&(bx, by, r)| {
@@ -465,7 +471,7 @@ fn reflow_finds_the_widest_width_that_fits() {
         };
         let max_width = words.iter().sum::<Lu>() + space * Lu::px((words.len() - 1) as i32);
         let min_width = words.iter().copied().fold(Lu::ZERO, Lu::max);
-        let linear = Linear::rotation(draw(&mut rng, -60.0, 60.0));
+        let linear = Linear::rotation(factor(&mut rng, -60.0, 60.0));
         let budget = [draw(&mut rng, 60.0, 500.0), draw(&mut rng, 60.0, 500.0)];
         let w = reflow_width(linear, budget, min_width, max_width, height);
         let fits = |w: Lu| footprint(Outline::Rect, linear, [w, height(w)], false) <= budget[0] * (Lu::ONE + Lu::from_px(1e-5)) + Lu::from_px(1e-3)

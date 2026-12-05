@@ -143,14 +143,14 @@ const NO_MARGIN: Xy<[Margin; 2]> = Xy { x: [Margin::ZERO, Margin::ZERO], y: [Mar
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SequenceItem {
     /// Its weight in the free space when its size along the sequence is `Fill`.
-    pub weight: Lu,
+    pub weight: crate::units::Factor,
     /// Where it sits across the sequence (and across its line).
     pub cross: Place,
     pub margin: Xy<[Margin; 2]>,
 }
 
 impl SequenceItem {
-    pub const DEFAULT: SequenceItem = SequenceItem { weight: Lu::ONE, cross: Place::START, margin: NO_MARGIN };
+    pub const DEFAULT: SequenceItem = SequenceItem { weight: crate::units::Factor::ONE, cross: Place::START, margin: NO_MARGIN };
 }
 
 /// A child of a `Grid`.

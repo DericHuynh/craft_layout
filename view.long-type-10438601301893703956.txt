@@ -1,0 +1,1 @@
+(vstd::prelude::int, units::Factor, bool): vstd::prelude::SpecEq<(vstd::prelude::int, units::Lu, bool)>

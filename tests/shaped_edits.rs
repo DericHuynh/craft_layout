@@ -59,8 +59,8 @@ fn layout(rng: &mut Rng) -> ChildrenLayout {
         _ => ChildrenLayout::Grid {
             columns: match rng.below(5) {
                 0 => MainAxisCellSize::Width(rng.between(Lu::px(30), Lu::px(120))),
-                1 => MainAxisCellSize::Tracks(GridTracks::new(&[Track::px(rng.between(Lu::px(20), Lu::px(90))), Track::fr(Lu::ONE), Track::auto()]).unwrap()),
-                2 => MainAxisCellSize::Tracks(GridTracks::new(&[Track::fr(Lu::ONE), Track::fr(Lu::px(2))]).unwrap()),
+                1 => MainAxisCellSize::Tracks(GridTracks::new(&[Track::px(rng.between(Lu::px(20), Lu::px(90))), Track::fr(Factor::ONE), Track::auto()]).unwrap()),
+                2 => MainAxisCellSize::Tracks(GridTracks::new(&[Track::fr(Factor::ONE), Track::fr(Factor::whole(2))]).unwrap()),
                 // Its parent's tracks, where its parent is a grid with a template.
                 3 if rng.chance(2) => MainAxisCellSize::Subgrid,
                 _ => MainAxisCellSize::Count(2 + rng.below(2)),
@@ -73,7 +73,7 @@ fn layout(rng: &mut Rng) -> ChildrenLayout {
 
 fn rows(rng: &mut Rng) -> Option<GridTracks> {
     match rng.below(4) {
-        0 => Some(GridTracks::new(&[Track::px(rng.between(Lu::px(12), Lu::px(60))), Track::fr(Lu::ONE)]).unwrap()),
+        0 => Some(GridTracks::new(&[Track::px(rng.between(Lu::px(12), Lu::px(60))), Track::fr(Factor::ONE)]).unwrap()),
         1 => Some(GridTracks::new(&[Track::auto(), Track::px(rng.between(Lu::px(12), Lu::px(60))), Track::min_content()]).unwrap()),
         _ => None,
     }
@@ -137,7 +137,7 @@ fn edit(rng: &mut Rng, p: LayoutParams) -> (&'static str, LayoutParams) {
         14 => ("flipped", LayoutParams { layout: ChildrenParams { origin_flipped: Xy::new(rng.chance(2), rng.chance(2)), ..p.layout }, ..p }),
         15 => ("position", LayoutParams { item: ItemParams { position: Xy::new(rng.pick(&[Pos::Start, Pos::Center, Pos::End]), rng.pick(&[Pos::Start, Pos::Center, Pos::End])), ..p.item }, ..p }),
         16 => ("layout", LayoutParams { layout: ChildrenParams { arrangement: layout(rng), ..p.layout }, ..p }),
-        17 => ("weight", LayoutParams { item: ItemParams { fill_weight: rng.between(Lu::HALF, Lu::px(4)), ..p.item }, ..p }),
+        17 => ("weight", LayoutParams { item: ItemParams { fill_weight: Factor::from_f64(rng.between(Lu::HALF, Lu::px(4)).to_px()), ..p.item }, ..p }),
         18 => ("rows", LayoutParams { layout: ChildrenParams { grid_rows: rows(rng), ..p.layout }, ..p }),
         19 => ("turned", LayoutParams { node: NodeParams { turned: !p.node.turned, ..p.node }, ..p }),
         20 => ("span", LayoutParams { item: ItemParams { grid_span: Xy::new(1 + rng.below(2) as u16, 1 + rng.below(2) as u16), ..p.item }, ..p }),

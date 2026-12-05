@@ -281,7 +281,7 @@ fn a_rounded_grid_widens_its_edge_cells() {
     // Corners need what the whole-box rule gives them: no closer.
     assert!(cells[0][0] >= whole[0][0] - Lu::from_px(1e-3) && cells[0][2] >= whole[0][2] - Lu::from_px(1e-3));
     // With a row template the rows are counted: the left middle reaches left.
-    let rows = GridTracks::new(&[Track::fr(Lu::ONE), Track::fr(Lu::ONE), Track::fr(Lu::ONE)]).unwrap();
+    let rows = GridTracks::new(&[Track::fr(Factor::ONE), Track::fr(Factor::ONE), Track::fr(Factor::ONE)]).unwrap();
     let (_, _, wrows) = build(Some(rows), false);
     let (_, _, crows) = build(Some(rows), true);
     for (i, r) in crows.iter().enumerate() { assert!(inside(*r), "item {i} {r:?} leaves the rounded box (row template)"); }
@@ -315,7 +315,7 @@ fn random_rounded_grids_keep_their_items_inside() {
         let count = rng.random_range(1..13usize);
         let rows = rng.random_bool(0.3).then(|| {
             let n = count.div_ceil(columns as usize).max(1).min(8);
-            GridTracks::new(&vec![Track::fr(Lu::ONE); n]).unwrap()
+            GridTracks::new(&vec![Track::fr(Factor::ONE); n]).unwrap()
         });
         let main_axis = if rng.random_bool(0.5) { Axis::X } else { Axis::Y };
         let grid = |containment| LayoutParams {

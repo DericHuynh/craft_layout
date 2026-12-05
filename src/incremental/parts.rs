@@ -109,7 +109,7 @@ mod tests {
             (Parts::ITEM, LayoutParams { item: ItemParams { position: Xy::new(Pos::Center, Pos::Start), ..base.item }, ..base }),
             (Parts::ITEM, LayoutParams { item: ItemParams { anchor: Xy::new(Anchor::End, Anchor::Start), ..base.item }, ..base }),
             (Parts::ITEM, LayoutParams { item: ItemParams { margin: Xy::new([Margin::px(Lu::ONE).unwrap(), Margin::ZERO], [Margin::ZERO; 2]), ..base.item }, ..base }),
-            (Parts::ITEM, LayoutParams { item: ItemParams { fill_weight: Lu::px(2), ..base.item }, ..base }),
+            (Parts::ITEM, LayoutParams { item: ItemParams { fill_weight: Factor::whole(2), ..base.item }, ..base }),
             (Parts::ITEM, LayoutParams { item: ItemParams { grid_span: Xy::new(2, 1), ..base.item }, ..base }),
             (Parts::ITEM, LayoutParams { item: ItemParams { grid_start: Xy::new(1, 2), ..base.item }, ..base }),
             (Parts::ITEM, LayoutParams { item: ItemParams { free_placement: true, ..base.item }, ..base }),
@@ -117,7 +117,7 @@ mod tests {
             (Parts::ITEM, LayoutParams { item: ItemParams { window_overflow: Xy::new(WindowOverflow::Clamp, WindowOverflow::Ignore), ..base.item }, ..base }),
             (Parts::NODE, LayoutParams { node: NodeParams { disabled: true, ..base.node }, ..base }),
             (Parts::NODE, LayoutParams { node: NodeParams { turned: true, ..base.node }, ..base }),
-            (Parts::NODE, LayoutParams { node: NodeParams { transform: Some(LayoutTransform { linear: Linear { a: Lu::ZERO, b: Lu::ONE, c: -Lu::ONE, d: Lu::ZERO }, fit: Fit::MaxArea }), ..base.node }, ..base }),
+            (Parts::NODE, LayoutParams { node: NodeParams { transform: Some(LayoutTransform { linear: Linear { a: Factor::ZERO, b: Factor::ONE, c: -Factor::ONE, d: Factor::ZERO }, fit: Fit::MaxArea }), ..base.node }, ..base }),
             (Parts::NODE, LayoutParams { node: NodeParams { outline: Outline::Capsule, ..base.node }, ..base }),
         ];
         assert!(Parts::differing(&base, &base, Parts::ALL).is_empty() && base.same_input(&base));

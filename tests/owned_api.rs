@@ -1,4 +1,5 @@
 use craft_layout::{BoxRules, ChildrenParams, ItemParams, Measure, NodeParams};
+use craft_layout::Factor;
 use craft_layout::{ChildrenLayout, Destination, BatchLayoutStats, LayoutParams, LayoutTree, Size, TextContent, TreeError, Xy};
 use craft_layout::Lu;
 
@@ -477,7 +478,7 @@ fn free_margins_offset_a_free_node_and_edits_match_a_fresh_solve() {
     // `left: 50%; margin-left: -8px` on a 16px thumb: centered on the middle.
     let mut params = LayoutParams {
         rules: BoxRules { size: Xy::new_symm(Size::Pixels(Lu::px(16))), ..LayoutParams::DEFAULT.rules },
-        item: ItemParams { position: Xy::new(Pos::Frac(Lu::HALF), Pos::Start), anchor: Xy::new_symm(Anchor::Start), margin: Xy::new(margin(Lu::px(-8), Lu::ZERO), margin(Lu::ZERO, Lu::ZERO)), free_placement: true, ..LayoutParams::DEFAULT.item },
+        item: ItemParams { position: Xy::new(Pos::Frac(Factor::HALF), Pos::Start), anchor: Xy::new_symm(Anchor::Start), margin: Xy::new(margin(Lu::px(-8), Lu::ZERO), margin(Lu::ZERO, Lu::ZERO)), free_placement: true, ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     };
     let thumb = tree.add_node(&root, params).unwrap();

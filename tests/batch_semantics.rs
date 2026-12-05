@@ -4,6 +4,7 @@
 //! `solve_layout*` call is served by the default solver, so `solve`
 //! invalidates and solves again, and asserts that the Batch graph did the work.
 use craft_layout::{BoxRules, ChildrenParams, ItemParams, Measure, NodeParams};
+use craft_layout::Factor;
 use craft_layout::Lu;
 
 use craft_layout::{
@@ -100,7 +101,7 @@ fn free_placement_positions_and_anchors() {
     let tl = child(&mut tree, &root, at(Pos::Start, Pos::Start, Anchor::Start, Anchor::Start));
     let br = child(&mut tree, &root, at(Pos::End, Pos::End, Anchor::End, Anchor::End));
     let pixel = child(&mut tree, &root, at(Pos::Pixels(Lu::px(40)), Pos::Pixels(Lu::px(30)), Anchor::Start, Anchor::Start));
-    let frac = child(&mut tree, &root, at(Pos::Frac(Lu::from_px(0.25)), Pos::Frac(Lu::HALF), Anchor::Start, Anchor::Center));
+    let frac = child(&mut tree, &root, at(Pos::Frac(Factor::from_f64(0.25)), Pos::Frac(Factor::HALF), Anchor::Start, Anchor::Center));
     solve(&mut tree, WINDOW);
     assert_rect(&tree, &tl, [Lu::ZERO, Lu::ZERO, Lu::px(100), Lu::px(50)]);
     assert_rect(&tree, &br, [Lu::px(700), Lu::px(550), Lu::px(800), Lu::px(600)]);
@@ -120,7 +121,7 @@ fn row_divides_free_space_by_fill_weight() {
     let row_id: NodeId = (*row).clone();
     let a = child(&mut tree, &row_id, LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(50)), Size::Fill), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT });
     let b = child(&mut tree, &row_id, LayoutParams::DEFAULT);
-    let c = child(&mut tree, &row_id, LayoutParams { item: ItemParams { fill_weight: Lu::px(3), ..LayoutParams::DEFAULT.item }, ..LayoutParams::DEFAULT });
+    let c = child(&mut tree, &row_id, LayoutParams { item: ItemParams { fill_weight: Factor::whole(3), ..LayoutParams::DEFAULT.item }, ..LayoutParams::DEFAULT });
     let d = child(&mut tree, &row_id, LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(30)), Size::Fill), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT });
     solve(&mut tree, WINDOW);
     // Inner width 460, three gaps of 10, fixed 80: 350 free, split 1:3.
@@ -183,7 +184,7 @@ fn frac_is_a_fraction_of_the_parent_content_box() {
     let panel = child(&mut tree, &root, top_left(pad(px(Lu::px(400), Lu::px(200)), Lu::px(20))));
     let panel_id: NodeId = (*panel).clone();
     let quarter = child(&mut tree, &panel_id, LayoutParams {
-        rules: BoxRules { size: Xy::new(Size::Frac(Lu::from_px(0.25)), Size::Frac(Lu::HALF)), ..LayoutParams::DEFAULT.rules },
+        rules: BoxRules { size: Xy::new(Size::Frac(Factor::from_f64(0.25)), Size::Frac(Factor::HALF)), ..LayoutParams::DEFAULT.rules },
         item: ItemParams { position: Xy::new(Pos::Start, Pos::Start), anchor: Xy::new(Anchor::Start, Anchor::Start), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     });
@@ -224,7 +225,7 @@ fn aspect_ratio_follows_other_axis() {
     let root = tree.root();
     let row = child(&mut tree, &root, top_left(stack(Axis::X, Arrange::Start, Lu::ZERO, Xy::new(Size::FitContent, Size::Pixels(Lu::px(120))))));
     let row_id: NodeId = (*row).clone();
-    let thumb = child(&mut tree, &row_id, LayoutParams { rules: BoxRules { size: Xy::new(Size::AspectRatio(Lu::from_px(1.5)), Size::Fill), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT });
+    let thumb = child(&mut tree, &row_id, LayoutParams { rules: BoxRules { size: Xy::new(Size::AspectRatio(Factor::from_f64(1.5)), Size::Fill), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT });
     solve(&mut tree, WINDOW);
     let r = rect(&tree, &thumb);
     assert_eq!(r[3] - r[1], Lu::px(120));

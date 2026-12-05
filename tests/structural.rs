@@ -18,7 +18,7 @@ fn fixed_fill_group_matches_the_general_path_on_both_axes() {
                 layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..LayoutParams::DEFAULT.layout },
                 ..LayoutParams::DEFAULT
             }).unwrap();
-            let children = [Lu::px(16777216), Lu::ONE, Lu::px(2), Lu::px(4096)].map(|fill_weight| {
+            let children = [Factor::whole(16777216), Factor::ONE, Factor::whole(2), Factor::whole(4096)].map(|fill_weight| {
                 tree.add_node(&root, LayoutParams { item: ItemParams { fill_weight, ..LayoutParams::DEFAULT.item }, ..LayoutParams::DEFAULT }).unwrap()
             });
             if disabled_child {
@@ -28,7 +28,7 @@ fn fixed_fill_group_matches_the_general_path_on_both_axes() {
         };
         let (mut fast, fast_children) = make_tree(false);
         let (mut general, general_children) = make_tree(true);
-        for weight in [Lu::ONE, Lu::px(8)] {
+        for weight in [Factor::ONE, Factor::whole(8)] {
             for (tree, child) in [(&mut fast, &fast_children[1]), (&mut general, &general_children[1])] {
                 tree.update_node_params(child, LayoutParams { item: ItemParams { fill_weight: weight, ..LayoutParams::DEFAULT.item }, ..LayoutParams::DEFAULT }).unwrap();
                 tree.solve_layout(WINDOW).unwrap();
@@ -68,7 +68,7 @@ fn warm_unit_fill_rechecks_current_count_and_weights() {
                 children.push(tree.add_node(root, LayoutParams::DEFAULT).unwrap());
             }
             if frame == 3 {
-                tree.update_node_params(&children[83], LayoutParams { item: ItemParams { fill_weight: Lu::px(2), ..LayoutParams::DEFAULT.item }, ..LayoutParams::DEFAULT }).unwrap();
+                tree.update_node_params(&children[83], LayoutParams { item: ItemParams { fill_weight: Factor::whole(2), ..LayoutParams::DEFAULT.item }, ..LayoutParams::DEFAULT }).unwrap();
             }
             tree.invalidate();
             tree.solve_layout(WINDOW).unwrap();
@@ -95,7 +95,7 @@ fn warm_fill_pair_rechecks_the_current_siblings() {
                 item: ItemParams { position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item },
                 ..LayoutParams::DEFAULT
             }).unwrap();
-            let children = [Lu::ONE, Lu::from_px(2.25)].map(|fill_weight| {
+            let children = [Factor::ONE, Factor::from_f64(2.25)].map(|fill_weight| {
                 tree.add_node(&panel, LayoutParams {
                     item: ItemParams { fill_weight, position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item },
                     ..LayoutParams::DEFAULT
@@ -112,7 +112,7 @@ fn warm_fill_pair_rechecks_the_current_siblings() {
             for (tree, panel, children) in [(&mut fast, &fast_panel, &fast_children), (&mut general, &general_panel, &general_children)] {
                 if frame == 2 {
                     tree.update_node_params(&children[1], LayoutParams {
-                        item: ItemParams { fill_weight: Lu::from_px(13.25), position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item },
+                        item: ItemParams { fill_weight: Factor::from_f64(13.25), position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item },
                         ..LayoutParams::DEFAULT
                     }).unwrap();
                 } else if frame == 3 {
@@ -199,7 +199,7 @@ fn adjacent_aspect_ratio_edits_select_the_same_bound_as_a_full_solve() {
     let mut tree = LayoutTree::new();
     let root = tree.root();
     let mut params = LayoutParams {
-        rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(10)), Size::AspectRatio(Lu::ZERO)), min: Xy::new(None, Some(Size::Pixels(Lu::ONE))), max: Xy::new(None, Some(Size::Pixels(Lu::px(20)))), ..LayoutParams::DEFAULT.rules },
+        rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(10)), Size::AspectRatio(Factor::ZERO)), min: Xy::new(None, Some(Size::Pixels(Lu::ONE))), max: Xy::new(None, Some(Size::Pixels(Lu::px(20)))), ..LayoutParams::DEFAULT.rules },
         item: ItemParams { position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     };
@@ -210,7 +210,7 @@ fn adjacent_aspect_ratio_edits_select_the_same_bound_as_a_full_solve() {
     assert_eq!(tree.layout(&leaf).unwrap().y, [Lu::ZERO, Lu::px(20)]);
     // One unit below zero is an unbounded negative height (the minimum);
     // zero an unbounded one (the maximum).
-    for (ratio, height) in [(Lu::from_units(-1), Lu::ONE), (Lu::ZERO, Lu::px(20))] {
+    for (ratio, height) in [(Factor::from_units(-1), Lu::ONE), (Factor::ZERO, Lu::px(20))] {
         params.rules.size.y = Size::AspectRatio(ratio);
         tree.update_node_params(&leaf, params).unwrap();
         let (outcome, _) = compare_full(&mut tree, WINDOW);
@@ -314,7 +314,7 @@ fn insert_reorder_and_remove_preserve_unrelated_measurements() {
 fn reparent_and_coalesced_edits_preserve_subsequent_dependencies() {
     let (mut tree, first, cold_label) = independent_panels();
     let grid = tree.add_node(&tree.root(), LayoutParams {
-        rules: BoxRules { size: Xy::new(Size::Frac(Lu::HALF), Size::Pixels(Lu::px(45))), ..(row()).rules },
+        rules: BoxRules { size: Xy::new(Size::Frac(Factor::HALF), Size::Pixels(Lu::px(45))), ..(row()).rules },
         layout: ChildrenParams {
             arrangement: ChildrenLayout::Grid {
                 columns: MainAxisCellSize::Count(3), main_axis: Axis::X,
@@ -327,7 +327,7 @@ fn reparent_and_coalesced_edits_preserve_subsequent_dependencies() {
     let item = tree.add_node(&first, LayoutParams { rules: BoxRules { size: Xy::new_symm(Size::Fill), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT }).unwrap();
     let child = tree.add_node_with_context(&item, label(), 33).unwrap();
     let neighbor = tree.add_node_with_context(&grid, label(), 9).unwrap();
-    tree.set_pixel_scale(Some(PixelScale::new(Lu::from_px(1.5)).unwrap()));
+    tree.set_pixel_scale(Some(PixelScale::new(Factor::from_f64(1.5)).unwrap()));
     solve(&mut tree, WINDOW).0.unwrap();
 
     tree.move_node(&item, Destination::Before(&neighbor)).unwrap();
@@ -378,7 +378,7 @@ fn a_structural_edit_can_introduce_and_remove_a_sizing_cycle() {
     let (mut tree, panel, _) = independent_panels();
     solve(&mut tree, WINDOW).0.unwrap();
     let cyclic = tree.add_node(&panel, LayoutParams {
-        rules: BoxRules { size: Xy::new_symm(Size::AspectRatio(Lu::from_px(1.5))), ..LayoutParams::DEFAULT.rules },
+        rules: BoxRules { size: Xy::new_symm(Size::AspectRatio(Factor::from_f64(1.5))), ..LayoutParams::DEFAULT.rules },
         ..LayoutParams::DEFAULT
     }).unwrap();
     compare_structural(&mut tree, WINDOW);
@@ -414,7 +414,7 @@ fn moving_a_cyclic_leaf_replays_the_full_axis_order() {
         ..fixed_parent
     }).unwrap();
     let leaf = tree.add_node(&first, LayoutParams {
-        rules: BoxRules { size: Xy::new(Size::AspectRatio(Lu::px(2)), Size::AspectRatio(Lu::px(4))), min: Xy::new(Some(Size::Pixels(Lu::px(7))), Some(Size::Pixels(Lu::ONE))), ..LayoutParams::DEFAULT.rules },
+        rules: BoxRules { size: Xy::new(Size::AspectRatio(Factor::whole(2)), Size::AspectRatio(Factor::whole(4))), min: Xy::new(Some(Size::Pixels(Lu::px(7))), Some(Size::Pixels(Lu::ONE))), ..LayoutParams::DEFAULT.rules },
         item: ItemParams { position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     }).unwrap();
@@ -452,13 +452,13 @@ fn moving_a_cyclic_subtree_uses_the_new_fixed_parent_boundary() {
         ..fixed
     }).unwrap();
     let region = tree.add_node(&first, LayoutParams {
-        rules: BoxRules { size: Xy::new(Size::Frac(Lu::HALF), Size::FitContent), ..LayoutParams::DEFAULT.rules },
+        rules: BoxRules { size: Xy::new(Size::Frac(Factor::HALF), Size::FitContent), ..LayoutParams::DEFAULT.rules },
         layout: ChildrenParams { arrangement: ChildrenLayout::Free, ..LayoutParams::DEFAULT.layout },
         item: ItemParams { position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     }).unwrap();
     tree.add_node(&region, LayoutParams {
-        rules: BoxRules { size: Xy::new(Size::AspectRatio(Lu::px(2)), Size::AspectRatio(Lu::px(4))), min: Xy::new(Some(Size::Pixels(Lu::px(7))), Some(Size::Pixels(Lu::ONE))), ..LayoutParams::DEFAULT.rules },
+        rules: BoxRules { size: Xy::new(Size::AspectRatio(Factor::whole(2)), Size::AspectRatio(Factor::whole(4))), min: Xy::new(Some(Size::Pixels(Lu::px(7))), Some(Size::Pixels(Lu::ONE))), ..LayoutParams::DEFAULT.rules },
         ..LayoutParams::DEFAULT
     }).unwrap();
 
@@ -597,7 +597,7 @@ fn stack_tail_batches_cross_the_zero_share_boundary() {
 
     tree.remove(&fourth).unwrap();
     tree.remove(&third).unwrap();
-    let replacement = tree.add_node_with_context(&stack, LayoutParams { item: ItemParams { fill_weight: Lu::px(2), ..item.item }, ..item }, 17).unwrap();
+    let replacement = tree.add_node_with_context(&stack, LayoutParams { item: ItemParams { fill_weight: Factor::whole(2), ..item.item }, ..item }, 17).unwrap();
     assert_eq!(compare_structural(&mut tree, WINDOW), [NodeId::from(replacement.clone())]);
     assert_eq!(tree.layout(&first).unwrap().y, [Lu::ZERO, Lu::from_px(0.75)]);
     assert_eq!(tree.layout(&replacement).unwrap().y, [Lu::from_px(8.5), Lu::px(10)]);
@@ -652,7 +652,7 @@ fn fit_content_root_tracks_insertions_and_removals() {
 fn structural_style_and_content_edits_use_the_new_window() {
     let (mut tree, panel, cold_label) = independent_panels();
     let mut style = *tree.params(&panel).unwrap();
-    style.rules.size.x = Size::Frac(Lu::HALF);
+    style.rules.size.x = Size::Frac(Factor::HALF);
     tree.update_node_params(&panel, style).unwrap();
     let child = tree.add_node_with_context(&panel, label(), 27).unwrap();
     solve(&mut tree, WINDOW).0.unwrap();
@@ -764,16 +764,16 @@ fn cyclic_column_region_keeps_full_placement() {
         ..LayoutParams::DEFAULT
     }).unwrap();
     let nested = tree.add_node(&parent, LayoutParams {
-        rules: BoxRules { size: Xy::new(Size::Fill, Size::Fill), min: Xy::new(None, Some(Size::Frac(Lu::from_px(0.65)))), ..LayoutParams::DEFAULT.rules },
+        rules: BoxRules { size: Xy::new(Size::Fill, Size::Fill), min: Xy::new(None, Some(Size::Frac(Factor::from_f64(0.65)))), ..LayoutParams::DEFAULT.rules },
         layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..LayoutParams::DEFAULT.layout },
         item: ItemParams { margin: Xy::new([Margin::ZERO; 2], [Margin::px(Lu::px(4)).unwrap(), Margin::px(Lu::px(-3)).unwrap()]), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     }).unwrap();
-    tree.set_pixel_scale(Some(PixelScale::new(Lu::from_px(1.25)).unwrap()));
+    tree.set_pixel_scale(Some(PixelScale::new(Factor::from_f64(1.25)).unwrap()));
     solve(&mut tree, WINDOW).0.unwrap();
 
     let cyclic = tree.add_node(&nested, LayoutParams {
-        rules: BoxRules { size: Xy::new(Size::AspectRatio(Lu::px(2)), Size::AspectRatio(Lu::HALF)), min: Xy::new(Some(Size::Pixels(Lu::px(5))), Some(Size::Pixels(Lu::px(7)))), ..LayoutParams::DEFAULT.rules },
+        rules: BoxRules { size: Xy::new(Size::AspectRatio(Factor::whole(2)), Size::AspectRatio(Factor::HALF)), min: Xy::new(Some(Size::Pixels(Lu::px(5))), Some(Size::Pixels(Lu::px(7)))), ..LayoutParams::DEFAULT.rules },
         item: ItemParams { margin: Xy::new([Margin::ZERO; 2], [Margin::px(Lu::from_px(8.5)).unwrap(), Margin::px(Lu::from_px(-2.25)).unwrap()]), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     }).unwrap();
@@ -814,15 +814,15 @@ fn cyclic_stack_share_replays_declared_bounds_in_document_order() {
     }).unwrap();
     let fill = tree.add_node(&stack, LayoutParams {
         rules: BoxRules { size: Xy::new(Size::Fill, Size::Pixels(Lu::px(8))), ..LayoutParams::DEFAULT.rules },
-        item: ItemParams { fill_weight: Lu::px(2), ..LayoutParams::DEFAULT.item },
+        item: ItemParams { fill_weight: Factor::whole(2), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     }).unwrap();
-    tree.set_pixel_scale(Some(PixelScale::new(Lu::from_px(1.25)).unwrap()));
+    tree.set_pixel_scale(Some(PixelScale::new(Factor::from_f64(1.25)).unwrap()));
     solve(&mut tree, WINDOW).0.unwrap();
 
     let cyclic = tree.add_node(&stack, LayoutParams {
-        rules: BoxRules { size: Xy::new(Size::Fill, Size::AspectRatio(Lu::from_px(0.75))), min: Xy::new(Some(Size::AspectRatio(Lu::from_px(1.5))), Some(Size::Pixels(Lu::px(7)))), max: Xy::new(Some(Size::Pixels(Lu::px(42))), None), ..LayoutParams::DEFAULT.rules },
-        item: ItemParams { margin: Xy::new([Margin::px(Lu::from_px(1.25)).unwrap(), Margin::px(-Lu::HALF).unwrap()], [Margin::ZERO; 2]), fill_weight: Lu::from_px(1.5), ..LayoutParams::DEFAULT.item },
+        rules: BoxRules { size: Xy::new(Size::Fill, Size::AspectRatio(Factor::from_f64(0.75))), min: Xy::new(Some(Size::AspectRatio(Factor::from_f64(1.5))), Some(Size::Pixels(Lu::px(7)))), max: Xy::new(Some(Size::Pixels(Lu::px(42))), None), ..LayoutParams::DEFAULT.rules },
+        item: ItemParams { margin: Xy::new([Margin::px(Lu::from_px(1.25)).unwrap(), Margin::px(-Lu::HALF).unwrap()], [Margin::ZERO; 2]), fill_weight: Factor::from_f64(1.5), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     }).unwrap();
     assert!(!compare_structural(&mut tree, WINDOW).contains(&cold));

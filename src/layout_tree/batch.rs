@@ -434,7 +434,7 @@ impl State {
         source: &mut A,
         population: usize,
         window: Xy<Lu>,
-        scale: Option<Lu>,
+        scale: Option<crate::units::Factor>,
     ) -> Result<BatchLayoutStats, BatchLayoutError> {
         let local_repair = match self.apply_splices(source) {
             Some(repaired) => Some(repaired),

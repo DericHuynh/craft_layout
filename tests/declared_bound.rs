@@ -58,7 +58,7 @@ fn the_bound_holds_where_it_is_declared_and_is_absent_elsewhere() {
         LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(80)), Size::Pixels(Lu::px(40))), max: Xy::new(Some(Size::Fill), None), ..base.rules }, ..base },
         LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(10)), Size::Pixels(Lu::px(20))), min: Xy::new(Some(Size::Pixels(Lu::px(30))), Some(Size::Pixels(Lu::px(25)))), ..base.rules }, ..base },
         LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(30)), Size::Pixels(Lu::px(50))), ..base.rules }, node: NodeParams { turned: true, ..base.node }, ..base },
-        LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(30)), Size::Pixels(Lu::px(50))), ..base.rules }, node: NodeParams { transform: Some(LayoutTransform { linear: Linear::rotation(Lu::px(30)), fit: Fit::MaxArea }), ..base.node }, ..base },
+        LayoutParams { rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(30)), Size::Pixels(Lu::px(50))), ..base.rules }, node: NodeParams { transform: Some(LayoutTransform { linear: Linear::rotation(Factor::whole(30)), fit: Fit::MaxArea }), ..base.node }, ..base },
     ];
     let nodes: Vec<NodeId> = declared.iter().map(|p| tree.add_node(&root, *p).unwrap().into()).collect();
     tree.solve_layout(Xy::new(Lu::px(800), Lu::px(600))).unwrap();

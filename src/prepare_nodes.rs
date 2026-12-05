@@ -2,7 +2,7 @@
 #![allow(unexpected_cfgs)]
 
 #[allow(unused_imports)]
-use crate::units::Lu;
+use crate::units::{Factor, Lu};
 #[allow(unused_imports)]
 use alloc::vec::Vec;
 #[path = "prepare_fill_stack.rs"]
@@ -322,7 +322,7 @@ fn plain_fill_share<T: Records + ?Sized>(
     let _ = parent;
     let mut next = first;
     let mut count = 0u32;
-    let mut weight = Lu::ZERO;
+    let mut weight = Factor::ZERO;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant live(tree, parent), tree.order().ordered(),
             next.is_some() ==> tree.order().child(parent, next.unwrap()),
@@ -343,11 +343,11 @@ fn plain_fill_share<T: Records + ?Sized>(
             return None;
         }
         count = cycle_rules::add_count(count, 1);
-        weight = T::Float::add(weight, params.item.fill_weight);
+        weight = weight.add(params.item.fill_weight);
     }
     let gaps = T::Float::multiply(spacing, T::Float::max(T::Float::subtract(Lu::count(count), Lu::ONE), Lu::ZERO));
     let share = fill_budget::share(fill_budget::after_gaps(inner, gaps), Lu::ZERO, weight);
-    if count > 0 && T::Float::finite(weight) && T::Float::finite(share) { Some(share) } else { None }
+    if count > 0 && weight.is_finite() && T::Float::finite(share) { Some(share) } else { None }
 }
 
 
@@ -458,7 +458,7 @@ fn prepare_fill_leaf_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
     let axis = if VERTICAL { Axis::Y } else { Axis::X };
     let cross = axis.other();
     let gaps = T::Float::multiply(frame.spacing, T::Float::max(T::Float::subtract(Lu::count(expected), Lu::ONE), Lu::ZERO));
-    let size = fill_budget::share(fill_budget::after_gaps(inner, gaps), Lu::ZERO, Lu::count(expected));
+    let size = fill_budget::share(fill_budget::after_gaps(inner, gaps), Lu::ZERO, Factor::count(expected));
     if !T::Float::finite(size) { return None; }
     let mut rows: Option<(u32, u32)> = None;
     let mut record = T::empty_record();
@@ -739,7 +739,7 @@ fn inherited_axis<F: FrameFloat, I>(frame: &PrepareFrame<I>, params: &LayoutPara
         return None;
     }
     let (size, increment) = if matches!(frame.stack_axis, Some(main) if main.index() == axis.index()) {
-        (F::multiply(inner, params.item.fill_weight), 3)
+        (inner.scale(params.item.fill_weight), 3)
     } else {
         let [start, end] = *params.item.margin.component(axis);
         (sizing_finish::inside_margins::<F>(inner, [F::margin(start), F::margin(end)]), 2)

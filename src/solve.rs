@@ -1734,7 +1734,7 @@ mod tests {
                 params: [
                     LayoutParams { rules: BoxRules { size: Xy::new_symm(Size::FitContent), ..LayoutParams::DEFAULT.rules }, layout: ChildrenParams { arrangement: children_layout, ..LayoutParams::DEFAULT.layout }, ..LayoutParams::DEFAULT },
                     LayoutParams {
-                        rules: BoxRules { size: Xy::new(Size::AspectRatio(Lu::px(2)), Size::FitContent), ..LayoutParams::DEFAULT.rules },
+                        rules: BoxRules { size: Xy::new(Size::AspectRatio(Factor::whole(2)), Size::FitContent), ..LayoutParams::DEFAULT.rules },
                         measure: Measure { custom: ContentMeasure::HeightForWidth, ..LayoutParams::DEFAULT.measure },
                         ..LayoutParams::DEFAULT
                     },
@@ -1835,7 +1835,7 @@ mod tests {
         let window = Xy::new(Lu::px(100), Lu::px(100));
         let mut tree = LayoutTree::<()>::new();
         let grid = tree.add_node(&tree.root(), LayoutParams {
-            rules: BoxRules { size: Xy::new(Size::AspectRatio(Lu::px(2)), Size::FitContent), min: Xy::new(None, Some(Size::Pixels(Lu::px(20)))), ..LayoutParams::DEFAULT.rules },
+            rules: BoxRules { size: Xy::new(Size::AspectRatio(Factor::whole(2)), Size::FitContent), min: Xy::new(None, Some(Size::Pixels(Lu::px(20)))), ..LayoutParams::DEFAULT.rules },
             layout: ChildrenParams {
                 arrangement: ChildrenLayout::Grid {
                     columns: MainAxisCellSize::Width(Lu::px(12)), main_axis: X,
@@ -1877,7 +1877,7 @@ mod tests {
             for min in bounds {
                 for max in bounds {
                     for capped in [false, true] {
-                        let fill = FillChild::new(content, min, max, capped, Lu::ONE);
+                        let fill = FillChild::new(content, min, max, capped, crate::Factor::ONE);
                         for target in [Lu::px(-7), Lu::ZERO, Lu::from_px(2.5), Lu::px(8), Lu::NEG_INFINITY, Lu::INFINITY] {
                             let raw = match content {
                                 Some(content) if capped => content.min(target),
@@ -1897,13 +1897,14 @@ mod tests {
         // At share 1 the violations are [1e8, 0.5, -1e8, 0.25]. In sibling order
         // they sum to 0.25 and the minima freeze. A pairwise SIMD sum gives zero.
         let px = Lu::from_px;
+        let weight = crate::Factor::from_f64;
         let mut fills = [
-            FillChild::new(None, Some(px(2e8)), None, false, px(1e8)),
-            FillChild::new(None, Some(px(1.5)), None, false, Lu::ONE),
-            FillChild::new(None, None, Some(Lu::ZERO), false, px(1e8)),
-            FillChild::new(None, Some(px(1.25)), None, false, Lu::ONE),
+            FillChild::new(None, Some(px(2e8)), None, false, weight(1e8)),
+            FillChild::new(None, Some(px(1.5)), None, false, crate::Factor::ONE),
+            FillChild::new(None, None, Some(Lu::ZERO), false, weight(1e8)),
+            FillChild::new(None, Some(px(1.25)), None, false, crate::Factor::ONE),
         ];
-        assert_eq!(resolve_fill_share(&mut fills, px(2e8), px(2e8), Some(Lu::ONE)), Lu::ZERO);
+        assert_eq!(resolve_fill_share(&mut fills, px(2e8), weight(2e8), Some(crate::Factor::ONE)), Lu::ZERO);
     }
 
     #[test]
@@ -1943,7 +1944,7 @@ mod tests {
                     let run = |force_ordinary: bool| {
                         let mut tree: LayoutTree = LayoutTree::new();
                         let grid = tree.add_node(&tree.root(), LayoutParams {
-                            rules: BoxRules { size: Xy::new(Size::Frac(Lu::from_px(0.75)), Size::Fill), padding: Xy::new([Lu::from_px(2.75), Lu::from_px(1.5)], [Lu::ZERO, Lu::px(3)]), ..LayoutParams::DEFAULT.rules },
+                            rules: BoxRules { size: Xy::new(Size::Frac(Factor::from_f64(0.75)), Size::Fill), padding: Xy::new([Lu::from_px(2.75), Lu::from_px(1.5)], [Lu::ZERO, Lu::px(3)]), ..LayoutParams::DEFAULT.rules },
                             layout: ChildrenParams {
                                 arrangement: ChildrenLayout::Grid {
                                     columns: MainAxisCellSize::Count(3), spacing_x: spacing, spacing_y: Lu::from_px(1.25),
@@ -2147,11 +2148,11 @@ mod tests {
         // X Fit -> first child's ratio -> its Final X bound -> the parent's
         // share. The second ratio then enters cross Flow while share is active.
         tree.add_node(&root, LayoutParams {
-            rules: BoxRules { size: Xy::new_symm(Size::AspectRatio(Lu::ONE)), min: Xy::new(Some(Size::Fill), None), ..LayoutParams::DEFAULT.rules },
+            rules: BoxRules { size: Xy::new_symm(Size::AspectRatio(Factor::ONE)), min: Xy::new(Some(Size::Fill), None), ..LayoutParams::DEFAULT.rules },
             ..LayoutParams::DEFAULT
         }).unwrap();
         tree.add_node(&root, LayoutParams {
-            rules: BoxRules { size: Xy::new(Size::AspectRatio(Lu::ONE), Size::Fill), ..LayoutParams::DEFAULT.rules },
+            rules: BoxRules { size: Xy::new(Size::AspectRatio(Factor::ONE), Size::Fill), ..LayoutParams::DEFAULT.rules },
             ..LayoutParams::DEFAULT
         }).unwrap();
         tree.add_node(&root, LayoutParams {
@@ -2202,8 +2203,8 @@ mod tests {
             stack.rules.padding[cross] = [Lu::px(4), Lu::px(8)];
             let parent = tree.add_node(&tree.root(), stack).unwrap();
             let mut leaf = LayoutParams::DEFAULT;
-            leaf.rules.size[cross] = Size::Frac(Lu::HALF);
-            leaf.rules.size[main] = Size::AspectRatio(Lu::px(2));
+            leaf.rules.size[cross] = Size::Frac(Factor::HALF);
+            leaf.rules.size[main] = Size::AspectRatio(Factor::whole(2));
             let id = tree.add_node(&parent, leaf).unwrap();
             let window = Xy::new_symm(Lu::px(100));
             tree.solve_layout(window).unwrap();

@@ -203,8 +203,8 @@ pub(crate) open spec fn declaration_input<F: FrameFloat>(size: Option<Size>) -> 
         Some(Size::Fill) => (1, 0),
         Some(Size::FitContent) => (2, 0),
         Some(Size::Pixels(value)) => (4, F::word(value)),
-        Some(Size::Frac(value)) => (5, F::word(value)),
-        Some(Size::AspectRatio(value)) => (6, F::word(value)),
+        Some(Size::Frac(value)) => (5, value.0 as u64),
+        Some(Size::AspectRatio(value)) => (6, value.0 as u64),
         Some(Size::MinContent) => (7, 0),
         Some(Size::Automatic) => (8, 0),
     }
@@ -244,8 +244,8 @@ fn encoded_declaration<F: FrameFloat>(size: Option<Size>) -> (u8, crate::units::
         Some(Size::Fill) => (1, 0),
         Some(Size::FitContent) => (2, 0),
         Some(Size::Pixels(value)) => (4, F::bits(value)),
-        Some(Size::Frac(value)) => (5, F::bits(value)),
-        Some(Size::AspectRatio(value)) => (6, F::bits(value)),
+        Some(Size::Frac(value)) => (5, value.to_bits()),
+        Some(Size::AspectRatio(value)) => (6, value.to_bits()),
         Some(Size::MinContent) => (7, 0),
         Some(Size::Automatic) => (8, 0),
     }

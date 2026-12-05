@@ -108,7 +108,7 @@ fn rounded_stack_and_grid_keep_preorder_and_parent_local_bits() {
         tree.params[0].layout.arrangement = mode;
         let (mut raw_tree, mut rounded) = (tree.clone(), tree.clone());
         raw_tree.solve_layout(window);
-        rounded.layout.set_pixel_scale(Some(PixelScale::new(Lu::from_px(scale)).unwrap()));
+        rounded.layout.set_pixel_scale(Some(PixelScale::new(Factor::from_f64(scale)).unwrap()));
         rounded.solve_layout(window);
         assert_eq!(raw_tree.write_order, expected_order);
         assert_eq!(rounded.write_order, expected_order);
@@ -119,7 +119,7 @@ fn rounded_stack_and_grid_keep_preorder_and_parent_local_bits() {
                 // An explicit zero margin, through the general position resolver.
                 params.item.margin.x[1] = Margin::px(Lu::ZERO).unwrap();
             }
-            general.layout.set_pixel_scale(Some(PixelScale::new(Lu::from_px(scale)).unwrap()));
+            general.layout.set_pixel_scale(Some(PixelScale::new(Factor::from_f64(scale)).unwrap()));
             general.solve_layout(window);
             assert_eq!(general.write_order, expected_order);
             general
@@ -243,7 +243,7 @@ fn a_retained_width_grid_supplies_a_nonzero_cell_to_a_rebuilt_subtree() {
 #[test]
 fn grid_replay_keeps_the_clean_spanned_cell_and_publishes_the_edited_subtree() {
     let viewport = Xy::new(Lu::from_px(94.25), Lu::from_px(82.5));
-    let scale = PixelScale::new(Lu::from_px(1.25)).unwrap();
+    let scale = PixelScale::new(Factor::from_f64(1.25)).unwrap();
     let bits = |rect: XyRect| (rect.x.map(Lu::units), rect.y.map(Lu::units));
     for retained in [false, true] {
         let mut tree = Adapter {
@@ -266,7 +266,7 @@ fn grid_replay_keeps_the_clean_spanned_cell_and_publishes_the_edited_subtree() {
         };
         tree.params[1] = LayoutParams {
             rules: BoxRules { size: Xy::new(Size::Pixels(Lu::from_px(49.5)), Size::Pixels(Lu::from_px(17.75))), ..LayoutParams::DEFAULT.rules },
-            item: ItemParams { grid_span: Xy::new(2, 1), position: Xy::new(Pos::Frac(Lu::from_px(0.375)), Pos::End), margin: Xy::new([Margin::px(Lu::from_px(1.25)).unwrap(), Margin::ZERO], [Margin::ZERO; 2]), ..LayoutParams::DEFAULT.item },
+            item: ItemParams { grid_span: Xy::new(2, 1), position: Xy::new(Pos::Frac(Factor::from_f64(0.375)), Pos::End), margin: Xy::new([Margin::px(Lu::from_px(1.25)).unwrap(), Margin::ZERO], [Margin::ZERO; 2]), ..LayoutParams::DEFAULT.item },
             ..LayoutParams::DEFAULT
         };
         tree.params[2] = LayoutParams {
@@ -310,7 +310,7 @@ fn a_retained_fractional_parent_supplies_its_size_to_a_rebuilt_subtree() {
     let window = Xy::new(Lu::from_px(80.5), Lu::from_px(64.5));
     let mut tree = Adapter { retained: true, ..Adapter::default() };
     tree.params[1] = LayoutParams {
-        rules: BoxRules { size: Xy::new(Size::Frac(Lu::HALF), Size::Frac(Lu::from_px(0.25))), ..LayoutParams::DEFAULT.rules },
+        rules: BoxRules { size: Xy::new(Size::Frac(Factor::HALF), Size::Frac(Factor::from_f64(0.25))), ..LayoutParams::DEFAULT.rules },
         item: ItemParams { position: Xy::new_symm(Pos::Pixels(Lu::from_px(0.375))), anchor: Xy::new_symm(Anchor::Start), ..LayoutParams::DEFAULT.item },
         ..LayoutParams::DEFAULT
     };
@@ -319,7 +319,7 @@ fn a_retained_fractional_parent_supplies_its_size_to_a_rebuilt_subtree() {
         layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::Y, arrange: Arrange::Start, spacing: Lu::ZERO, lines: None }, ..LayoutParams::DEFAULT.layout },
         ..LayoutParams::DEFAULT
     };
-    tree.layout.set_pixel_scale(Some(PixelScale::new(Lu::px(2)).unwrap()));
+    tree.layout.set_pixel_scale(Some(PixelScale::new(Factor::whole(2)).unwrap()));
     tree.solve_layout(window);
     let writes = tree.writes;
 
@@ -334,7 +334,7 @@ fn a_retained_fractional_parent_supplies_its_size_to_a_rebuilt_subtree() {
         parent: tree.parent, first: tree.first, params: tree.params,
         ..Adapter::default()
     };
-    fresh.layout.set_pixel_scale(Some(PixelScale::new(Lu::px(2)).unwrap()));
+    fresh.layout.set_pixel_scale(Some(PixelScale::new(Factor::whole(2)).unwrap()));
     fresh.solve_layout(window);
     let bits = |r: XyRect| (r.x.map(Lu::units), r.y.map(Lu::units));
     assert_eq!(
@@ -454,7 +454,7 @@ fn rounded_local_coordinates_share_the_absolute_edges() {
         measure: Measure { custom: ContentMeasure::HeightForWidth, ..LayoutParams::DEFAULT.measure },
         ..LayoutParams::DEFAULT
     };
-    tree.layout.set_pixel_scale(Some(PixelScale::new(Lu::px(2)).unwrap()));
+    tree.layout.set_pixel_scale(Some(PixelScale::new(Factor::whole(2)).unwrap()));
     tree.solve_layout(Xy::new_symm(Lu::px(100)));
     assert_eq!(
         tree.output[2],
@@ -518,14 +518,14 @@ fn incremental_layout_restores_a_manually_placed_free_subtree() {
 fn adjacent_ratio_edits_match_full_layout_for_registered_and_unlocalized_changes() {
     // A zero ratio is an unbounded height (the maximum); one unit below
     // zero is an unbounded negative one (the minimum).
-    let below = Lu::from_units(-1);
+    let below = Factor::from_units(-1);
     let window = Xy::new_symm(Lu::px(100));
     for localized in [true, false] {
         let mut tree = Adapter { retained: true, ..Adapter::default() };
         tree.first[1] = None;
         tree.parent[2] = Some(0);
         tree.next[1] = Some(2);
-        for (id, ratio) in [(1, Lu::ZERO), (2, below)] {
+        for (id, ratio) in [(1, Factor::ZERO), (2, below)] {
             tree.params[id] = LayoutParams {
                 rules: BoxRules { size: Xy::new(Size::Pixels(Lu::px(10)), Size::AspectRatio(ratio)), min: Xy::new(None, Some(Size::Pixels(Lu::ONE))), max: Xy::new(None, Some(Size::Pixels(Lu::px(20)))), ..LayoutParams::DEFAULT.rules },
                 item: ItemParams { position: Xy::new_symm(Pos::Start), ..LayoutParams::DEFAULT.item },
@@ -537,7 +537,7 @@ fn adjacent_ratio_edits_match_full_layout_for_registered_and_unlocalized_changes
         assert_eq!(tree.output[2].unwrap().0.y, [Lu::ZERO, Lu::ONE]);
 
         // Adjacent declarations, one unit apart, swap.
-        for (id, ratio) in [(1, below), (2, Lu::ZERO)] {
+        for (id, ratio) in [(1, below), (2, Factor::ZERO)] {
             let old = tree.params[id];
             tree.params[id].rules.size.y = Size::AspectRatio(ratio);
             if localized { tree.register_node_change(id, &old); }
@@ -601,7 +601,7 @@ fn numeric_width_grid_reuses_cells_only_while_columns_agree() {
             },
             ..LayoutParams::DEFAULT
         };
-        template.layout.set_pixel_scale(Some(PixelScale::new(Lu::from_px(1.25)).unwrap()));
+        template.layout.set_pixel_scale(Some(PixelScale::new(Factor::from_f64(1.25)).unwrap()));
         let mut incremental = template.clone();
         incremental.solve_layout(window(Lu::px(200)));
         for width in [Lu::px(204), Lu::px(165), Lu::px(164), Lu::px(216), Lu::px(200)] {
@@ -808,7 +808,7 @@ fn unspecified_child_list_edits_handle_reorder_removal_and_reused_ids() {
     solve_unknown(&mut tree);
     assert_eq!(tree.output[1].unwrap().1.x, [Lu::px(74), Lu::px(100)]);
 
-    tree.params[1].rules.size.x = Size::Frac(Lu::HALF);
+    tree.params[1].rules.size.x = Size::Frac(Factor::HALF);
     solve_unknown(&mut tree);
     assert_eq!(tree.output[1].unwrap().1.x, [Lu::from_px(51.5), Lu::px(100)]);
 }
@@ -817,8 +817,8 @@ fn unspecified_child_list_edits_handle_reorder_removal_and_reused_ids() {
 fn an_existing_subtree_can_become_the_adapter_root() {
     let mut tree = Adapter::default();
     let window = Xy::new(Lu::px(120), Lu::px(80));
-    tree.params[1].rules.size.x = Size::Frac(Lu::HALF);
-    tree.params[2].rules.size.x = Size::Frac(Lu::HALF);
+    tree.params[1].rules.size.x = Size::Frac(Factor::HALF);
+    tree.params[2].rules.size.x = Size::Frac(Factor::HALF);
     for params in &mut tree.params {
         params.item.position = Xy::new_symm(Pos::Start);
     }
@@ -883,7 +883,7 @@ fn retained_rectangles_refresh_on_placement_edits_resize_and_scale() {
     assert_eq!(tree.writes[2], 3);
     assert_eq!(tree.output[2].unwrap().0.x, [Lu::px(190), Lu::from_px(200.25)]);
 
-    tree.layout.set_pixel_scale(Some(PixelScale::new(Lu::px(2)).unwrap()));
+    tree.layout.set_pixel_scale(Some(PixelScale::new(Factor::whole(2)).unwrap()));
     attach_first(&mut tree);
     check(&mut tree, larger);
     assert_eq!(tree.writes[2], 4);
@@ -1163,21 +1163,21 @@ fn retained_view_matches_a_fresh_full_build_across_edits() {
     // Replace the detached node with a new instance using the same host ID.
     tree.data[2] = NodeLayoutData::new();
     tree.output[2] = None;
-    tree.params[2].rules.size.x = Size::Frac(Lu::from_px(0.75));
+    tree.params[2].rules.size.x = Size::Frac(Factor::from_f64(0.75));
     tree.first[3] = Some(2);
     tree.parent[2] = Some(3);
     tree.register_structural_change();
-    check(&mut tree, window, Some(PixelScale::new(Lu::from_px(1.5)).unwrap()), &[0, 3, 2, 1]);
+    check(&mut tree, window, Some(PixelScale::new(Factor::from_f64(1.5)).unwrap()), &[0, 3, 2, 1]);
 
     tree.params[3].node.disabled = true;
     tree.params[2].node.disabled = true;
     tree.register_structural_change();
-    check(&mut tree, window, Some(PixelScale::new(Lu::from_px(1.5)).unwrap()), &[0, 1]);
+    check(&mut tree, window, Some(PixelScale::new(Factor::from_f64(1.5)).unwrap()), &[0, 1]);
     tree.params[2].rules.size.y = Size::Pixels(Lu::from_px(13.75));
     tree.params[2].node.disabled = false;
     tree.params[3].node.disabled = false;
     tree.register_structural_change();
-    check(&mut tree, Xy::new(Lu::from_px(120.625), Lu::from_px(60.25)), Some(PixelScale::new(Lu::px(2)).unwrap()), &[0, 3, 2, 1]);
+    check(&mut tree, Xy::new(Lu::from_px(120.625), Lu::from_px(60.25)), Some(PixelScale::new(Factor::whole(2)).unwrap()), &[0, 3, 2, 1]);
 }
 
 #[test]
@@ -1285,7 +1285,7 @@ fn check_fill_leaf_count(main: Axis, cross: Axis) {
     tree.params[5].rules.max[main] = Some(Size::Pixels(Lu::from_px(12.75)));
     check(&mut tree);
     tree.params[5].rules.max[main] = None;
-    tree.params[6].item.fill_weight = Lu::from_px(2.25);
+    tree.params[6].item.fill_weight = Factor::from_f64(2.25);
     check(&mut tree);
 }
 
@@ -1349,7 +1349,7 @@ fn cross_fill_line_matches_late_fallback() {
             if iteration == 3 {
                 tree.params[4].item.position[cross] = Pos::Start;
                 fallback.params[4].item.position[cross] = Pos::Start;
-                let scale = Some(PixelScale::new(Lu::from_px(1.25)).unwrap());
+                let scale = Some(PixelScale::new(Factor::from_f64(1.25)).unwrap());
                 tree.layout.set_pixel_scale(scale);
                 fallback.layout.set_pixel_scale(scale);
             }
@@ -1470,8 +1470,8 @@ fn fixed_fraction_ratio_run_preserves_nested_output_and_fallback() {
                 ..LayoutParams::DEFAULT
             };
             for (offset, (fraction, ratio)) in [
-                (Lu::HALF, Lu::from_px(1.25)), (Lu::ZERO, Lu::from_px(-1.5)), (Lu::from_px(0.625), Lu::from_px(3.25)),
-                (Lu::from_px(-0.25), Lu::from_px(2.75)), (Lu::ZERO, Lu::from_px(1.5)), (Lu::from_px(0.125), Lu::from_px(-1.25)),
+                (Factor::HALF, Factor::from_f64(1.25)), (Factor::ZERO, Factor::from_f64(-1.5)), (Factor::from_f64(0.625), Factor::from_f64(3.25)),
+                (Factor::from_f64(-0.25), Factor::from_f64(2.75)), (Factor::ZERO, Factor::from_f64(1.5)), (Factor::from_f64(0.125), Factor::from_f64(-1.25)),
             ].into_iter().enumerate() {
                 let size = if axis == Axis::X {
                     Xy::new(Size::AspectRatio(ratio), Size::Frac(fraction))
@@ -1587,7 +1587,7 @@ fn warm_wrap_rows_keep_preorder_and_exact_edges_after_fallback() {
         let disabled = HORIZONTAL + LEAVES - 1;
         tree.params[disabled].node.disabled = frame == 2;
         let window = Xy::new(Lu::px(100) - Lu::from_px(0.25) * Lu::px(frame as i32), Lu::from_px(175.25));
-        let scale = (frame == 4).then(|| PixelScale::new(Lu::from_px(1.25)).unwrap());
+        let scale = (frame == 4).then(|| PixelScale::new(Factor::from_f64(1.25)).unwrap());
         tree.params[VERTICAL + 1].rules.size.y = if frame == 3 { Size::Pixels(Lu::ZERO) } else { Size::Pixels(Lu::px(2)) };
         let mut fresh = tree.clone();
         fresh.layout = LayoutData::new();
@@ -1725,7 +1725,7 @@ fn checked_flow_replay_matches_the_full_adapter_view() {
         layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::Start, spacing: Lu::from_px(0.75), lines: Some(craft_layout::Lines::new(Lu::ONE)) }, ..LayoutParams::DEFAULT.layout },
         ..LayoutParams::DEFAULT
     };
-    tree.tree.params[2].rules.size = Xy::new(Size::Frac(Lu::HALF), Size::FitContent);
+    tree.tree.params[2].rules.size = Xy::new(Size::Frac(Factor::HALF), Size::FitContent);
     tree.tree.params[3].rules.size = Xy::new(Size::Pixels(Lu::from_px(14.5)), Size::FitContent);
     tree.tree.params[2].measure.text = TextContent::Wrapping;
     tree.tree.params[3].measure.text = TextContent::Wrapping;
@@ -1744,7 +1744,7 @@ fn checked_flow_replay_matches_the_full_adapter_view() {
 
 #[test]
 fn flow_replay_publishes_exact_rounded_rectangles_in_document_order() {
-    let scale = PixelScale::new(Lu::from_px(1.25)).unwrap();
+    let scale = PixelScale::new(Factor::from_f64(1.25)).unwrap();
     let bits = |r: XyRect| [r.x.map(Lu::units), r.y.map(Lu::units)];
     let modes = [
         ChildrenLayout::Sequence { axis: Axis::X, arrange: Arrange::SpaceAround, spacing: Lu::from_px(0.75), lines: Some(craft_layout::Lines::new(Lu::from_px(2.125))) },

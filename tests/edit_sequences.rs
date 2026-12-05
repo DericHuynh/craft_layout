@@ -130,7 +130,7 @@ fn sequences(shape: fn(&mut Tree), mostly_ordered: bool) {
         let mut budget = 400;
         while budget > 0 { add_random_subtree(&mut tree, &mut rng, &root, 6, &mut budget); }
         shape(&mut tree);
-        if sequence % 2 == 1 { tree.set_pixel_scale(Some(PixelScale::try_from(Lu::from_px(1.5)).unwrap())); }
+        if sequence % 2 == 1 { tree.set_pixel_scale(Some(PixelScale::try_from(Factor::from_f64(1.5)).unwrap())); }
         if tree.solve_layout_with_measure(window, measure).is_err() { continue; }
         if tree.warnings().iter().any(|w| matches!(w, LayoutWarning::Cycle { .. })) { continue; }
         let hot: Vec<NodeId> = reachable(&tree).into_iter().take(8).collect();

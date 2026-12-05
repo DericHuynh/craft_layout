@@ -42,11 +42,11 @@ fn layouts() -> Vec<(&'static str, ChildrenLayout)> {
         ("wrap", sequence(Axis::X, Lu::px(4), Some(Lines::new(Lu::px(5))))),
         ("grid of 2", grid(MainAxisCellSize::Count(2), false)),
         ("grid by width", grid(MainAxisCellSize::Width(Lu::px(70)), false)),
-        ("grid template", grid(MainAxisCellSize::Tracks(tracks(&[Track::px(Lu::px(60)), Track::fr(Lu::ONE), Track::auto()])), false)),
+        ("grid template", grid(MainAxisCellSize::Tracks(tracks(&[Track::px(Lu::px(60)), Track::fr(Factor::ONE), Track::auto()])), false)),
         ("lanes", grid(MainAxisCellSize::Count(3), true)),
         // Lanes over a template: each item's width follows its lane, which
         // follows the heights of the items before it.
-        ("template lanes", grid(MainAxisCellSize::Tracks(tracks(&[Track::px(Lu::px(60)), Track::fr(Lu::ONE), Track::fr(Lu::px(2))])), true)),
+        ("template lanes", grid(MainAxisCellSize::Tracks(tracks(&[Track::px(Lu::px(60)), Track::fr(Factor::ONE), Track::fr(Factor::whole(2))])), true)),
     ]
 }
 
@@ -58,8 +58,8 @@ fn edits() -> Vec<Edit> {
         ("size y px", |p| LayoutParams { rules: BoxRules { size: Xy::new(p.rules.size.x, Size::Pixels(Lu::px(77))), ..p.rules }, ..p }),
         ("size x fill", |p| LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, p.rules.size.y), ..p.rules }, ..p }),
         ("size y fit", |p| LayoutParams { rules: BoxRules { size: Xy::new(p.rules.size.x, Size::FitContent), ..p.rules }, ..p }),
-        ("size x frac", |p| LayoutParams { rules: BoxRules { size: Xy::new(Size::Frac(Lu::from_px(0.4)), p.rules.size.y), ..p.rules }, ..p }),
-        ("size y ratio", |p| LayoutParams { rules: BoxRules { size: Xy::new(p.rules.size.x, Size::AspectRatio(Lu::px(2))), ..p.rules }, ..p }),
+        ("size x frac", |p| LayoutParams { rules: BoxRules { size: Xy::new(Size::Frac(Factor::from_f64(0.4)), p.rules.size.y), ..p.rules }, ..p }),
+        ("size y ratio", |p| LayoutParams { rules: BoxRules { size: Xy::new(p.rules.size.x, Size::AspectRatio(Factor::whole(2))), ..p.rules }, ..p }),
         ("min x", |p| LayoutParams { rules: BoxRules { min: Xy::new(Some(Size::Pixels(Lu::px(150))), p.rules.min.y), ..p.rules }, ..p }),
         ("min y", |p| LayoutParams { rules: BoxRules { min: Xy::new(p.rules.min.x, Some(Size::Pixels(Lu::px(90)))), ..p.rules }, ..p }),
         ("max x", |p| LayoutParams { rules: BoxRules { max: Xy::new(Some(Size::Pixels(Lu::px(25))), p.rules.max.y), ..p.rules }, ..p }),
@@ -174,7 +174,7 @@ fn edits() -> Vec<Edit> {
             layout: ChildrenParams {
                 arrangement: match p.layout.arrangement {
                     ChildrenLayout::Grid { columns: MainAxisCellSize::Tracks(_), spacing_x, spacing_y, main_axis, backfill, lanes } =>
-                        ChildrenLayout::Grid { columns: MainAxisCellSize::Tracks(tracks(&[Track::fr(Lu::px(2)), Track::px(Lu::px(40)), Track::min_content()])), spacing_x, spacing_y, main_axis, backfill, lanes },
+                        ChildrenLayout::Grid { columns: MainAxisCellSize::Tracks(tracks(&[Track::fr(Factor::whole(2)), Track::px(Lu::px(40)), Track::min_content()])), spacing_x, spacing_y, main_axis, backfill, lanes },
                     other => other,
                 },
                 ..p.layout
@@ -192,7 +192,7 @@ fn edits() -> Vec<Edit> {
             },
             ..p
         }),
-        ("grid rows", |p| LayoutParams { layout: ChildrenParams { grid_rows: Some(tracks(&[Track::px(Lu::px(20)), Track::fr(Lu::ONE)])), ..p.layout }, ..p }),
+        ("grid rows", |p| LayoutParams { layout: ChildrenParams { grid_rows: Some(tracks(&[Track::px(Lu::px(20)), Track::fr(Factor::ONE)])), ..p.layout }, ..p }),
         ("grid rows by content", |p| LayoutParams { layout: ChildrenParams { grid_rows: Some(tracks(&[Track::auto(), Track::min_content()])), ..p.layout }, ..p }),
         ("subgrid rows", |p| LayoutParams { layout: ChildrenParams { subgrid_rows: true, ..p.layout }, ..p }),
         ("subgrid rows spanning", |p| LayoutParams { layout: ChildrenParams { subgrid_rows: true, arrangement: grid(MainAxisCellSize::Count(2), false), ..p.layout }, item: ItemParams { grid_span: Xy::new(1, 2), ..p.item }, ..p }),
@@ -208,11 +208,11 @@ fn edits() -> Vec<Edit> {
         // Item.
         ("position", |p| LayoutParams { item: ItemParams { position: Xy::new(Pos::Center, Pos::End), ..p.item }, ..p }),
         ("position px", |p| LayoutParams { item: ItemParams { position: Xy::new(Pos::Pixels(Lu::px(13)), Pos::PixelsFromEnd(Lu::px(4))), ..p.item }, ..p }),
-        ("anchor", |p| LayoutParams { item: ItemParams { anchor: Xy::new(Anchor::Center, Anchor::End), position: Xy::new(Pos::Frac(Lu::HALF), Pos::Frac(Lu::HALF)), ..p.item }, ..p }),
+        ("anchor", |p| LayoutParams { item: ItemParams { anchor: Xy::new(Anchor::Center, Anchor::End), position: Xy::new(Pos::Frac(Factor::HALF), Pos::Frac(Factor::HALF)), ..p.item }, ..p }),
         ("margin x", |p| LayoutParams { item: ItemParams { margin: Xy::new([px(Lu::px(6)), px(Lu::px(2))], p.item.margin.y), ..p.item }, ..p }),
         ("margin y", |p| LayoutParams { item: ItemParams { margin: Xy::new(p.item.margin.x, [px(Lu::px(3)), px(Lu::px(8))]), ..p.item }, ..p }),
         ("negative margin", |p| LayoutParams { item: ItemParams { margin: Xy::new([px(Lu::px(-5)), px(Lu::ZERO)], [px(Lu::px(-2)), px(Lu::ZERO)]), ..p.item }, ..p }),
-        ("fill weight", |p| LayoutParams { rules: BoxRules { size: Xy::new_symm(Size::Fill), ..p.rules }, item: ItemParams { fill_weight: Lu::from_px(3.5), ..p.item }, ..p }),
+        ("fill weight", |p| LayoutParams { rules: BoxRules { size: Xy::new_symm(Size::Fill), ..p.rules }, item: ItemParams { fill_weight: Factor::from_f64(3.5), ..p.item }, ..p }),
         ("span", |p| LayoutParams { item: ItemParams { grid_span: Xy::new(2, 1), ..p.item }, ..p }),
         ("span rows", |p| LayoutParams { item: ItemParams { grid_span: Xy::new(1, 2), ..p.item }, ..p }),
         ("start", |p| LayoutParams { item: ItemParams { grid_start: Xy::new(2, 2), ..p.item }, ..p }),
@@ -227,12 +227,12 @@ fn edits() -> Vec<Edit> {
         ("disabled", |p| LayoutParams { node: NodeParams { disabled: true, ..p.node }, ..p }),
         ("turned", |p| LayoutParams { node: NodeParams { turned: true, ..p.node }, ..p }),
         ("transform", |p| LayoutParams {
-            node: NodeParams { transform: Some(LayoutTransform { linear: Linear { a: Lu::from_px(0.8), b: Lu::from_px(0.6), c: Lu::from_px(-0.6), d: Lu::from_px(0.8) }, fit: Fit::MaxArea }), ..p.node },
+            node: NodeParams { transform: Some(LayoutTransform { linear: Linear { a: Factor::from_f64(0.8), b: Factor::from_f64(0.6), c: Factor::from_f64(-0.6), d: Factor::from_f64(0.8) }, fit: Fit::MaxArea }), ..p.node },
             ..p
         }),
         ("outline", |p| LayoutParams { node: NodeParams { outline: Outline::Ellipse, ..p.node }, ..p }),
         ("outline under a transform", |p| LayoutParams {
-            node: NodeParams { outline: Outline::Capsule, transform: Some(LayoutTransform { linear: Linear { a: Lu::from_px(0.8), b: Lu::from_px(0.6), c: Lu::from_px(-0.6), d: Lu::from_px(0.8) }, fit: Fit::Scale }), ..p.node },
+            node: NodeParams { outline: Outline::Capsule, transform: Some(LayoutTransform { linear: Linear { a: Factor::from_f64(0.8), b: Factor::from_f64(0.6), c: Factor::from_f64(-0.6), d: Factor::from_f64(0.8) }, fit: Fit::Scale }), ..p.node },
             ..p
         }),
     ]

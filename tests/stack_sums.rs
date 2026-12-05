@@ -16,7 +16,7 @@ fn column() -> LayoutParams {
 fn row(rng: &mut StdRng) -> LayoutParams {
     let height = match rng.random_range(0..10) {
         0 => Size::FitContent,
-        1 => Size::Frac(Lu::from_px(0.01)),
+        1 => Size::Frac(Factor::from_f64(0.01)),
         _ => Size::Pixels(Lu::px(rng.random_range(10..40) as i32) + Lu::from_px(0.3)),
     };
     let mut p = LayoutParams { rules: BoxRules { size: Xy::new(Size::Fill, height), ..LayoutParams::DEFAULT.rules }, ..LayoutParams::DEFAULT };

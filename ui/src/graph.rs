@@ -2523,7 +2523,7 @@ impl Graph {
     /// pixel (`None` for unsnapped), as a canvas at `devicePixelRatio` wants
     /// for crisp edges.
     pub(crate) fn set_pixel_scale(&mut self, scale: Option<f32>) {
-        self.tree.set_pixel_scale(scale.and_then(|scale| craft_layout::PixelScale::new(crate::math::lu(scale))));
+        self.tree.set_pixel_scale(scale.and_then(|scale| craft_layout::PixelScale::new(crate::math::factor(scale))));
         self.scale = scale.filter(|scale| scale.is_finite() && *scale > 0.0).unwrap_or(1.0);
         self.layout_dirty = true;
         self.invalidate_all();

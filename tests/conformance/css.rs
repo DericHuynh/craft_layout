@@ -3,20 +3,20 @@
 //! Values the parser does not recognize become `Value::Other`, which the
 //! translator reports as unsupported instead of silently dropping.
 
-use craft_layout::Lu;
+use craft_layout::{Factor, Lu};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Value {
     Auto,
     Px(Lu),
-    Percent(Lu),
+    Percent(Factor),
     MaxContent,
     MinContent,
     FitContent,
     Stretch,
     Content,
-    Number(Lu),
+    Number(Factor),
     Other,
 }
 
@@ -36,7 +36,7 @@ impl Value {
             return px.parse().map_or(Self::Other, Self::Px);
         }
         if let Some(percent) = raw.strip_suffix('%') {
-            return percent.parse::<Lu>().map_or(Self::Other, |p| Self::Percent(p / Lu::px(100)));
+            return percent.parse::<Lu>().map_or(Self::Other, |p| Self::Percent(p.ratio_to(Lu::px(100))));
         }
         raw.parse().map_or(Self::Other, Self::Number)
     }
@@ -83,7 +83,7 @@ impl Style {
         Some(base * percent / Lu::px(100))
     }
 
-    pub fn number(&self, name: &str, initial: Lu) -> Result<Lu, String> {
+    pub fn number<T: core::str::FromStr>(&self, name: &str, initial: T) -> Result<T, String> {
         match self.get(name) {
             None => Ok(initial),
             Some(raw) => raw.parse().map_err(|_| format!("{name}={raw}")),

@@ -8,7 +8,7 @@ use crate::ahem::AhemText;
 use crate::css::{Style, Value};
 use craft_layout::{
     Anchor, Arrange, Axis, ChildrenLayout, GridTemplate, GridTracks, LayoutParams, LayoutTree, MainAxisCellSize, Margin, NodeId, Pos,
-    Lu, Size, SizeBase, TextContent, Track, TrackMax, TrackMin, Xy,
+    Factor, Lu, Size, SizeBase, TextContent, Track, TrackMax, TrackMin, Xy,
 };
 
 pub type Tree = LayoutTree<AhemText>;
@@ -44,7 +44,7 @@ fn track_min(text: &str) -> Option<TrackMin> {
         "min-content" => TrackMin::MinContent,
         "max-content" => TrackMin::MaxContent,
         _ => match text.strip_suffix('%') {
-            Some(percent) => TrackMin::Percent(percent.parse::<Lu>().ok()? / Lu::px(100)),
+            Some(percent) => TrackMin::Percent(percent.parse::<Lu>().ok()?.ratio_to(Lu::px(100))),
             None => TrackMin::Px(text.strip_suffix("px")?.parse().ok()?),
         },
     })
@@ -59,7 +59,7 @@ fn track_max(text: &str) -> Option<TrackMax> {
         "max-content" => TrackMax::MaxContent,
         _ => match (text.strip_suffix("fr"), text.strip_suffix('%')) {
             (Some(fr), _) => TrackMax::Fr(fr.parse().ok()?),
-            (_, Some(percent)) => TrackMax::Percent(percent.parse::<Lu>().ok()? / Lu::px(100)),
+            (_, Some(percent)) => TrackMax::Percent(percent.parse::<Lu>().ok()?.ratio_to(Lu::px(100))),
             _ => TrackMax::Px(text.strip_suffix("px")?.parse().ok()?),
         },
     })
@@ -79,14 +79,14 @@ fn track(part: &str) -> Result<Vec<Track>> {
     let mut out = Vec::new();
     if let Some(px) = number(part, "px") {
         out.push(Track::px(px));
-    } else if let Some(fr) = number(part, "fr") {
+    } else if let Some(fr) = part.trim().strip_suffix("fr").and_then(|v| v.parse::<Factor>().ok()) {
         out.push(Track::between(TrackMin::Auto, TrackMax::Fr(fr)));
     } else if let (Some(min), Some(max)) = (track_min(part), track_max(part)) {
         out.push(Track::between(min, max));
     } else if let Some(limit) = part.strip_prefix("fit-content(").and_then(|p| p.strip_suffix(')')).and_then(|p| number(p, "px")) {
         out.push(Track::fit_content(limit));
     } else if let Some(percent) = part.strip_prefix("fit-content(").and_then(|p| p.strip_suffix(')')).and_then(|p| number(p, "%")) {
-        out.push(Track::between(TrackMin::Auto, TrackMax::FitContentPercent(percent / Lu::px(100))));
+        out.push(Track::between(TrackMin::Auto, TrackMax::FitContentPercent(percent.ratio_to(Lu::px(100)))));
     } else if let Some(inner) = part.strip_prefix("minmax(").and_then(|p| p.strip_suffix(')')) {
         let (min, max) = inner.split_once(',').ok_or("minmax")?;
         match (track_min(min), track_max(max)) {
@@ -208,7 +208,7 @@ fn px(style: &Style, name: &str) -> Result<Lu> {
     match style.value(name) {
         None => Ok(Lu::ZERO),
         Some(Value::Px(v)) => Ok(v),
-        Some(Value::Number(v)) if v == Lu::ZERO => Ok(Lu::ZERO),
+        Some(Value::Number(v)) if v == Factor::ZERO => Ok(Lu::ZERO),
         Some(other) => unsupported(format!("{name}={other:?}")),
     }
 }
@@ -610,8 +610,8 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
         other => return unsupported(format!("position={other}")),
     };
 
-    let grow = style.number("flex-grow", Lu::ZERO)?;
-    let shrink = style.number("flex-shrink", Lu::ONE)?;
+    let grow = style.number("flex-grow", Factor::ZERO)?;
+    let shrink = style.number("flex-shrink", Factor::ONE)?;
     let basis = style.value("flex-basis");
     let (self_raw, self_safe) = strip_safe(style.keyword("align-self", "auto"));
     let align_self = align(self_raw)?;
@@ -845,7 +845,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                     (a, Some(Value::Px(v))) if auto(a) => (Pos::PixelsFromEnd(v - pad_end), Anchor::End),
                     // A fraction of the padding box is one of the content
                     // box only without padding.
-                    (Some(Value::Percent(p)), b) if auto(b) && pad_start == Lu::ZERO && pad_end == Lu::ZERO && mirrored => (Pos::Frac(Lu::ONE - p), Anchor::End),
+                    (Some(Value::Percent(p)), b) if auto(b) && pad_start == Lu::ZERO && pad_end == Lu::ZERO && mirrored => (Pos::Frac(Factor::ONE - p), Anchor::End),
                     (Some(Value::Percent(p)), b) if auto(b) && pad_start == Lu::ZERO && pad_end == Lu::ZERO => (Pos::Frac(p), Anchor::Start),
                     // Both insets and no size: the box spans between them,
                     // its margins inside (each inset added to its margin).
@@ -915,7 +915,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                 Some(basis) => params.rules.rule[main].base = SizeBase::Flex { shrink, basis },
                 None => {
                     declared[main] = Some(Size::Fill);
-                    params.item.fill_weight = Lu::ONE;
+                    params.item.fill_weight = Factor::ONE;
                 }
             }
             if params.rules.min[main].is_none() && !params.rules.scrolls[main] {
@@ -1068,7 +1068,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
         let authored = !matches!(style.value(if other == Axis::X { "width" } else { "height" }), None | Some(Value::Auto));
         if !authored {
             // The ratio is width over height.
-            let across = |v: Lu| if derived == Axis::Y { v.mul(ratio) } else { v.div(ratio) };
+            let across = |v: Lu| if derived == Axis::Y { v.scale(ratio) } else { v.unscale(ratio) };
             if let Some(Size::Pixels(v)) = params.rules.max[derived] {
                 let t = across(v);
                 params.rules.max[other] = match params.rules.max[other] {

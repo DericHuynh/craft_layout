@@ -18,15 +18,14 @@ pub(super) struct FillAxis {
 #[derive(Debug, Clone, Copy)]
 enum Input {
     Parent(Lu),
-    Share(Lu),
+    Share(crate::units::Factor),
 }
 
 impl Input {
     fn same(self, other: Self) -> bool {
         match (self, other) {
-            (Self::Parent(left), Self::Parent(right)) | (Self::Share(left), Self::Share(right)) => {
-                left.to_bits() == right.to_bits()
-            }
+            (Self::Parent(left), Self::Parent(right)) => left.to_bits() == right.to_bits(),
+            (Self::Share(left), Self::Share(right)) => left.to_bits() == right.to_bits(),
             _ => false,
         }
     }

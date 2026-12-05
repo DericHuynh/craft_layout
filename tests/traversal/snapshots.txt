@@ -157,9 +157,9 @@ percent_height_in_stretched_item: same as chrome
   root.1: 30 0 40x100
   root.1.0: 0 0 20x50
 
-percent_margin_in_fit_content: unsupported: margin-left=Percent(Lu(16384))
+percent_margin_in_fit_content: unsupported: margin-left=Percent(Factor(16384))
 
-percent_padding_in_fit_content: unsupported: padding-left=Percent(Lu(32768))
+percent_padding_in_fit_content: unsupported: padding-left=Percent(Factor(32768))
 
 percent_tracks_in_fit_content: same as chrome
   root: 0 0 80x10
