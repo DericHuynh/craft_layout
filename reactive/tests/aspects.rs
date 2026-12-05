@@ -189,11 +189,11 @@ fn an_entry_s_cells_are_made_once_and_asked_for_anywhere() {
 #[derive(PartialEq, Clone, Debug, Model)]
 pub struct Sound { pub enabled: bool, pub volume: f32, pub name: String, #[model] pub editor: Editor }
 
-/// Several fields borrowed mutably at once, checked by the compiler as a
-/// struct's fields are: only the fields written through are marked, a
-/// field only read is not, a nested model's field marks its range.
+/// Fields written one after another: each write marks only its field's
+/// readers, a field only read is not marked, a nested model's field marks
+/// its range.
 #[test]
-fn fields_are_written_together_and_marked_alone() {
+fn fields_written_in_turn_are_marked_alone() {
     let (enabled_runs, volume_runs, name_runs, wrap_runs) = (Cell::new(0), Cell::new(0), Cell::new(0), Cell::new(0));
     root(|cx| {
         let s = cx.model(Sound { enabled: false, volume: 0.5, name: "a".into(), editor: Editor { wrap: true, size: 14, font: "Inter".into() } });
@@ -204,29 +204,24 @@ fn fields_are_written_together_and_marked_alone() {
         macro_rules! read { ($cx:expr) => { ($cx[enabled], $cx[volume], $cx[name], $cx[wrap]) } }
         let runs = || (enabled_runs.get(), volume_runs.get(), name_runs.get(), wrap_runs.get());
         let _ = read!(cx);
-        let len = cx.write_fields(s, |mut f| {
-            let a = &mut *f.enabled;
-            let b = &mut *f.volume;
-            *a = true;
-            *b += 0.25;
-            f.name.len()
+        let len = cx[s.name].len();
+        cx.transaction(|cx| {
+            cx[s.enabled] = true;
+            cx[s.volume] += 0.25;
         });
         assert_eq!(len, 1, "a field read, not written");
         assert_eq!(read!(cx), (true, 0.75, 1, true));
         assert_eq!(runs(), (2, 2, 1, 1), "the two written fields' readers alone");
-        cx.write_fields(s, |mut f| { f.editor.wrap = false; });
+        cx[s.editor.wrap] = false;
         assert_eq!(read!(cx), (true, 0.75, 1, false));
         assert_eq!(runs(), (2, 2, 1, 2), "a nested model's field: its readers");
-        cx.write_fields(s, |f| { let _ = *f.volume; });
-        let _ = read!(cx);
-        assert_eq!(runs(), (2, 2, 1, 2), "nothing written: nothing marked");
     });
 }
 
-/// A collection's entry, and a panic: the entry's fields are written
-/// together; a panic marks nothing, and what was written stays.
+/// A collection's entry: its fields written in turn, each marking only
+/// its readers.
 #[test]
-fn an_entrys_fields_are_written_together_and_a_panic_marks_nothing() {
+fn an_entrys_fields_are_written_in_turn() {
     let runs = Cell::new(0);
     root(|cx| {
         let sounds = cx.keyed::<u32, Sound>();
@@ -234,11 +229,9 @@ fn an_entrys_fields_are_written_together_and_a_panic_marks_nothing() {
         let one = cx.entry(sounds, 1);
         let reader = cx.derive(|cx| { runs.set(runs.get() + 1); cx[one.volume] });
         assert_eq!((cx[reader], runs.get()), (0.1, 1));
-        cx.write_fields(one, |mut f| { *f.volume = 0.2; *f.enabled = true; });
+        cx[one.enabled] = true;
+        assert_eq!((cx[reader], runs.get()), (0.1, 1), "another field: the volume reader stays");
+        cx[one.volume] = 0.2;
         assert_eq!((cx[reader], runs.get()), (0.2, 2));
-        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cx.write_fields(one, |mut f| { *f.volume = 0.3; panic!("midway"); })));
-        assert!(caught.is_err());
-        assert_eq!(cx.get(sounds, &1).map(|s| s.volume), Some(0.3), "the write stays");
-        assert_eq!((cx[reader], runs.get()), (0.2, 2), "but is not marked, as a panicking handler's");
     });
 }

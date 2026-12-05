@@ -17,14 +17,13 @@ error[E0499]: cannot borrow `*cx` as mutable more than once at a time
 9 |     *a = *b > 0.0;
   |     ------------- first borrow later used here
   |
-  = help: craft: `cx[..]` borrows all of `cx`, so two fields can't be held mutably at once this way; for fields of one model use `cx.write_fields(settings, |mut f| { *f.enabled = ..; *f.volume = ..; })` ..
+  = help: craft: `cx[..]` borrows all of `cx`, so two fields can't be held mutably at once: write `cx[settings.enabled]`, then `cx[settings.volume]` ..
 ```
 
 | rustc error | the note |
 |---|---|
-| E0499, two `cx[..]` held mutably | write one then the other, `cx.transaction`; `cx.write_fields` for fields of one model |
+| E0499, two `cx[..]` held mutably | write one then the other (copy a value out first if one needs the other), in `cx.transaction` |
 | E0502, a `cx[..]` read or write still in use | copy the value out first |
-| E0502, `cx` used inside `write_fields` | read what the closure needs before the call |
 | E0596, a write in a rule | rules only read; write in an effect's apply or a handler |
 | E0594, `cx[derived] = ..` | derived values are computed; write their inputs, or use `cx.writable` |
 | E0521, a handle escaping its root or scope | keep the value, or make the handle outside |

@@ -320,17 +320,14 @@ pub fn explain(diagnostic: &Value, load: &mut dyn FnMut(&str) -> Option<String>)
                 match (model(ia), model(ib)) {
                     (Some(ma), Some(mb)) if ma == mb => {
                         let (fa, fb) = (&ia[ma.len() + 1..], &ib[mb.len() + 1..]);
-                        notes.push(format!("craft: `{cx}[..]` borrows all of `{cx}`, so two fields can't be held mutably at once this way; for fields of one model use `{cx}.write_fields({ma}, |mut f| {{ *f.{fa} = ..; *f.{fb} = ..; }})`, which marks only the fields written"));
+                        notes.push(format!("craft: `{cx}[..]` borrows all of `{cx}`, so two fields can't be held mutably at once: write `{cx}[{ma}.{fa}]`, then `{cx}[{ma}.{fb}]` (each marks only its field; copy a value out first if one needs the other: `let v = {cx}[{ma}.{fb}].clone();`), in `{cx}.transaction(|{cx}| ..)` to have readers see both as one change"));
                     }
                     _ => notes.push(format!("craft: `{cx}[..]` borrows all of `{cx}`, so two handles can't be held mutably at once: write `{cx}[{ia}]`, then `{cx}[{ib}]` (copy a value out first if one needs the other: `let v = {cx}[{ib}];`), and wrap them in `{cx}.transaction(|{cx}| ..)` to have readers see both as one change")),
                 }
             }
         }
         "E0502" => {
-            let lent = spans.iter().any(|s| s.label.starts_with("first borrow occurs due to use of"));
-            if lent && let Some(p) = primary && let Some((name, _)) = p.text().split_once(".write_fields(") && name.bytes().all(is_ident) {
-                notes.push(format!("craft: `{name}` is lent to `write_fields` while its closure runs; read what the closure needs before the call (`let v = {name}[..];`) and use `v` inside"));
-            } else if let Some(p) = primary && let Some(other) = spans.iter().find(|s| !s.primary && s.label.ends_with("borrow occurs here"))
+            if let Some(p) = primary && let Some(other) = spans.iter().find(|s| !s.primary && s.label.ends_with("borrow occurs here"))
                 && let (Some(ip), Some(io)) = (p.context_index(), other.context_index()) {
                 let cx = p.text();
                 if message.contains("as mutable because it is also borrowed as immutable") {

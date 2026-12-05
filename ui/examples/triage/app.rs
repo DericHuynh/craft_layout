@@ -12,7 +12,7 @@
 //! |---|---|---|
 //! | Words | `M`, `Prio`, `Stage`, `Duty`, `German` | messages, arguments, plurals, selects, terms, parts, `ALL`, translations, `language_pack!`, `messages_for!`, `Text::spans` |
 //! | Names | `#[name(..)]` | ids, groups, peers, containers, preferences, actions (`NamedAction`, `keymap`, `cx.enable`, `shortcut`, `run_action`) |
-//! | Data | `Issue`, `Person`, `Tracker` | `#[derive(Model)]` (nested), `keyed`, entries, field handles, `lens`, `write_fields`, transactions, effects, `which` |
+//! | Data | `Issue`, `Person`, `Tracker` | `#[derive(Model)]` (nested), `keyed`, entries, field handles, `lens`, transactions, effects, `which` |
 //! | Queries | `Tracker::insights` | `filter`, `sort_by`, `select`, `partition`, `count`, `sum`, `distinct`, `group_by`, `window`, `first`, `map`, `join`, `rows`, `family`, `filter_map`, `project`, `derive_in_place`, `writable`, `untracked` |
 //! | Server | `Server`, `Tracker::detail` | `resource`, `optimistic`, `action`, `loading`, `catch`, `task`, `enter`, `HostCell`, `Shared` |
 //! | Shell | `shell` | title bar, menu bar, sidebar, resizable panes, status bar, palette, toasts, window open/close requests |
@@ -317,8 +317,7 @@ enum Page { Issues, Board, Insights, Settings }
 pub struct Person { pub name: String, pub duty: Duty }
 
 /// An issue: each field a handle of its own, so a rule reading the
-/// title does not run for a change of stage. `IssueFields` lets a
-/// handler hold several fields mutably at once (`write_fields`).
+/// title does not run for a change of stage.
 #[derive(Clone, PartialEq, Debug, Model)]
 pub struct Issue { pub title: String, pub prio: Prio, pub stage: Stage, pub points: u32, pub done: bool, pub due: Option<craft_ui::intl::Date>, pub impact: usize, #[model] pub assignee: Person }
 
@@ -425,13 +424,14 @@ impl<'b> Tracker<'b> {
         cx[issue.done] = true;
     }
 
-    /// Two fields of one issue held mutably at once: the compiler checks
-    /// they are different fields, and only these two fields' readers run.
+    /// Two fields of one issue written in turn, as one change: only these
+    /// two fields' readers run, once.
     fn mark_reviewed(self, cx: &mut Ctx, id: u32) {
         let issue = cx.entry(self.issues, id);
-        cx.write_fields(issue, |mut f| {
-            *f.stage = Stage::Review;
-            *f.points = (*f.points).max(1);
+        cx.transaction(|cx| {
+            cx[issue.stage] = Stage::Review;
+            let points = cx[issue.points].max(1);
+            cx[issue.points] = points;
         });
     }
 

@@ -22,16 +22,15 @@
 //! |---|---|
 //! | read several cells at once | `&cx[a]` and `&cx[b]` together |
 //! | write one cell | `cx[a] = ..`, `cx[a] += ..`, `&mut cx[a]` |
-//! | write two cells | one after the other, or a transaction |
-//! | write two fields of one model at once | `cx.write_fields(model, |mut f| ..)` |
+//! | write two cells, or two fields | one after the other, or a transaction |
+//! | use a value while writing another | read (clone) it first, then write |
 //! | write a model whole | `&mut cx[model]` (all its fields' readers run) |
 //! | write from a rule | not possible: a rule gets `&Cx`; use an effect or handler |
 //! | keep a handle past its root or scope | not possible: handles borrow their scope |
 
 use craft_reactive::{Model, root};
 
-/// A model: each field is a handle of its own. The third name makes
-/// `write_fields` available for it.
+/// A model: each field is a handle of its own.
 #[derive(Clone, PartialEq, Debug, Model)]
 pub struct Settings { pub enabled: bool, pub volume: f32, pub name: String }
 
@@ -124,33 +123,19 @@ fn main() {
         //     *a = *b > 0.0;
         // error[E0499]: cannot borrow `*cx` as mutable more than once at a time
 
-        // Allowed: two fields at once with `write_fields`. Each field is a
-        // `FieldMut`; the compiler checks they are different fields, as for
-        // any struct's. Only the fields written through are marked.
-        cx.write_fields(settings, |mut f| {
-            let a = &mut *f.enabled;
-            let b = &mut *f.volume;
-            *a = true;
-            *b += 0.25;
-            // Reading a field marks nothing.
-            assert_eq!(f.name.as_str(), "out");
-        });
-        assert_eq!((cx[settings.enabled], cx[settings.volume]), (true, 1.0));
+        // Allowed: the same two fields one after the other: each borrow ends
+        // before the next, and each marks only its field's readers.
+        cx[settings.enabled] = true;
+        cx[settings.volume] += 0.25;
+        assert_eq!((cx[settings.enabled], cx[settings.volume]), (true, 0.5));
 
-        // Rejected: the same field twice inside `write_fields`.
-        //     cx.write_fields(settings, |mut s| {
-        //         let a = &mut *s.volume;
-        //         let b = &mut *s.volume;
-        //         *a += *b;
-        //     });
-        // error[E0499]: cannot borrow `s.volume` as mutable more than once at a time
-
-        // Rejected: `cx` inside `write_fields`: it is lent to the call.
-        //     cx.write_fields(settings, |mut s| { *s.volume = cx[y] as f32; });
-        // error[E0502]: cannot borrow `*cx` as mutable because it is also borrowed as immutable
-        // Read what you need first:
+        // Allowed: one value used to write another: read (a clone, for a
+        // value that is not `Copy`) first, then write.
         let level = cx[y] as f32;
-        cx.write_fields(settings, |mut s| { *s.volume = level; });
+        let name = cx[settings.name].clone();
+        cx[settings.volume] = level;
+        cx[settings.name] = name + "!";
+        assert_eq!(cx[settings.name], "out!");
 
         // Allowed: the whole model in one borrow, its fields side by side.
         // Every reader of any field runs again.

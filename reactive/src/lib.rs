@@ -188,8 +188,7 @@ pub use scope::{Child, HandlerId, Scope, Scoped};
 /// `cx[app]` is the whole value. A field marked `#[model]` is a model in
 /// turn, its fields handles too (`cx[app.editor.wrap]`): writing
 /// `app.editor` reaches the readers of each of its fields, writing
-/// `app.editor.wrap` only that field's. Its fields can also be borrowed
-/// mutably all at once ([`Cx::write_fields`]).
+/// `app.editor.wrap` only that field's.
 ///
 /// ```
 /// use craft_reactive::Model;
@@ -211,9 +210,8 @@ pub use scope::{Child, HandlerId, Scope, Scoped};
 /// });
 /// ```
 ///
-/// It makes `AppCells` (the handles `cx.model` returns) and `AppFields`
-/// (every field borrowed mutably together). Fields must not be zero-sized
-/// (each is named by its offset). A model's fields, nested ones counted one
+/// It makes `AppCells` (the handles `cx.model` returns). Fields must not
+/// be zero-sized (each is named by its offset). A model's fields, nested ones counted one
 /// each, share 64 aspect bits; past 64 they share the last. A model is a
 /// struct with named fields and no generics:
 ///
@@ -1040,15 +1038,13 @@ fn choose<'s, K: PartialEq + core::hash::Hash>(cx: &mut Cx<'s, '_>, chosen: &Inp
 }
 
 /// What `#[derive(Model)]` makes of a struct (the struct itself is the
-/// user's): its field table, its handles (`NameCells`), its fields
-/// borrowed together (`NameFields`), and the `Model` and `Place` impls.
+/// user's): its field table, its handles (`NameCells`), and the `Model`
+/// and `Place` impls.
 /// An implementation detail of the derive; see [`Model`](derive@Model).
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __model_impl {
-    ($vis:vis $name:ident : $cells:ident, $fields:ident { $($(#[$kind:ident])? $fvis:vis $field:ident : $ty:ty),* $(,)? }) => {
-        $crate::__model_fields!($vis $name, $fields; $($fvis $field : $ty, [$($kind)?]),*);
-
+    ($vis:vis $name:ident : $cells:ident { $($(#[$kind:ident])? $fvis:vis $field:ident : $ty:ty),* $(,)? }) => {
         impl $name {
             #[doc(hidden)]
             pub const __FIELD_OFFSETS: &'static [usize] = &[$(::core::mem::offset_of!($name, $field)),*];
@@ -1110,26 +1106,6 @@ macro_rules! __model_impl {
     };
 }
 
-/// A model's fields struct and its [`Fields`] impl.
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __model_fields {
-    ($vis:vis $name:ident, $fields:ident; $($fvis:vis $field:ident : $ty:ty, [$($kind:ident)?]),*) => {
-        /// Every field of the model at once, each a [`FieldMut`]
-        /// (`cx.write_fields(handle, |f| ..)`).
-        $vis struct $fields<'a> { $($fvis $field: $crate::FieldMut<'a, $ty>,)* }
-
-        impl $crate::Fields for $name {
-            type Mut<'a> = $fields<'a>;
-            fn split<'a>(value: &'a mut Self, base: u32, written: &'a ::core::cell::Cell<$crate::Aspects>) -> $fields<'a> {
-                // Safe destructuring: the compiler splits the borrow.
-                let $name { $($field),* } = value;
-                $fields { $($field: $crate::FieldMut::new($field, $crate::__aspect_range(base + <$crate::FieldAt<$name, { ::core::mem::offset_of!($name, $field) }> as $crate::FieldOf<$name>>::START, $crate::__model_width!([$($kind)?] $ty)), written),)* }
-            }
-        }
-    };
-}
-
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __model_width {
@@ -1172,44 +1148,6 @@ pub trait Model: Sized {
     /// is `whole` itself seen as that field), nested models' cells kept in
     /// `store` with their parent's.
     fn cells<'h, C: Project + 'h>(whole: &'h C, store: &mut Store<'_, 'h>) -> Self::Cells<'h, C> where Self: 'h;
-}
-
-/// One field of a model, borrowed mutably alongside its siblings
-/// ([`Cx::write_fields`]): reading it marks nothing; writing through it
-/// (`*f.volume += 0.1`) notes its field, marked changed when the closure
-/// returns.
-pub struct FieldMut<'a, T> {
-    value: &'a mut T,
-    aspects: Aspects,
-    written: &'a core::cell::Cell<Aspects>,
-}
-
-impl<'a, T> FieldMut<'a, T> {
-    #[doc(hidden)]
-    pub fn new(value: &'a mut T, aspects: Aspects, written: &'a core::cell::Cell<Aspects>) -> Self { FieldMut { value, aspects, written } }
-}
-
-impl<T> core::ops::Deref for FieldMut<'_, T> {
-    type Target = T;
-    #[inline]
-    fn deref(&self) -> &T { self.value }
-}
-
-impl<T> core::ops::DerefMut for FieldMut<'_, T> {
-    #[inline]
-    fn deref_mut(&mut self) -> &mut T {
-        self.written.set(self.written.get() | self.aspects);
-        self.value
-    }
-}
-
-/// A model whose fields can be borrowed mutably together
-/// ([`Cx::write_fields`]): every `#[derive(Model)]` struct is one.
-pub trait Fields: Model {
-    /// One [`FieldMut`] per field.
-    type Mut<'a> where Self: 'a;
-    #[doc(hidden)]
-    fn split<'a>(value: &'a mut Self, base: u32, written: &'a core::cell::Cell<Aspects>) -> Self::Mut<'a>;
 }
 
 /// Where a model's cells are kept: with the cell's scope ([`Cx::model`]),
@@ -2975,8 +2913,7 @@ impl<'s, 'env> Cx<'s, 'env> {
         // SAFETY: `&mut self` means no shared reference into any value is
         // alive; the storage lives as long as the context.
         let inner = unsafe { &mut *keyed.inner.get() };
-        // No aspects: the entry reached to write later (`Cx::write_fields`);
-        // nothing changed yet.
+        // No aspects: nothing changed.
         if aspects == 0 { return inner; }
         // An entry no rule has read has no node, and no reader to mark.
         let node = inner.slots[slot as usize].node.get();
@@ -3355,56 +3292,6 @@ impl<'s, 'env> Cx<'s, 'env> {
             self.flush();
             self.free_ended();
         }
-    }
-
-    /// Writes several fields of one model at once, each a `&mut` of its
-    /// own (`cx.write_fields(settings, |s| { *s.enabled = true; *s.volume
-    /// += 0.1; })`): the compiler checks they are different fields, as it
-    /// does for any struct's. Exactly the fields written through are
-    /// marked, when `f` returns, so only their readers run again. If `f`
-    /// panics nothing is marked; what it wrote stays, as a panicking
-    /// handler's writes do.
-    ///
-    /// ```
-    /// #[derive(Clone, PartialEq, craft_reactive::Model)]
-    /// pub struct Settings { pub enabled: bool, pub volume: f32 }
-    ///
-    /// craft_reactive::root(|cx| {
-    ///     let settings = cx.model(Settings { enabled: false, volume: 0.5 });
-    ///     cx.write_fields(settings, |mut s| {
-    ///         let a = &mut *s.enabled;
-    ///         let b = &mut *s.volume;
-    ///         *a = true;
-    ///         *b += 0.1;
-    ///     });
-    ///     assert!(cx[settings.enabled]);
-    /// });
-    /// ```
-    ///
-    /// The same field twice does not compile:
-    ///
-    /// ```compile_fail,E0499
-    /// #[derive(Clone, PartialEq, craft_reactive::Model)]
-    /// pub struct Settings { pub enabled: bool, pub volume: f32 }
-    ///
-    /// craft_reactive::root(|cx| {
-    ///     let settings = cx.model(Settings { enabled: false, volume: 0.5 });
-    ///     cx.write_fields(settings, |mut s| {
-    ///         let a = &mut *s.volume;
-    ///         let b = &mut *s.volume;
-    ///         *a += 0.1;
-    ///         *b += 0.1;
-    ///     });
-    /// });
-    /// ```
-    pub fn write_fields<H: PlaceMut<'s, Value = T> + ?Sized, T: Fields + 's, R>(&mut self, handle: &H, f: impl FnOnce(T::Mut<'_>) -> R) -> R {
-        let base = Place::aspect_base(handle);
-        let written = core::cell::Cell::new(0);
-        // The value, reached without marking anything (no aspects).
-        let out = f(T::split(handle.write_aspects(self, 0), base, &written));
-        let aspects = written.get();
-        if aspects != 0 { let _ = handle.write_aspects(self, aspects); }
-        out
     }
 
     /// Writes `value` unless it equals the current one.
@@ -4152,7 +4039,7 @@ impl<'s, 'env> Graph<'s, 'env> {
     /// A value changed: its direct subscribers become dirty and everything
     /// downstream at least "check"; outputs reached are queued.
     fn write(&mut self, id: u32, aspects: Aspects) {
-        // No aspects: a value reached to write later (`Cx::write_fields`).
+        // No aspects: nothing changed.
         if aspects == 0 { return; }
         if self.log_writes { self.written.push(id); }
         if self.nodes[id as usize].subscribers.is_empty() { return; }
@@ -4269,9 +4156,8 @@ impl<'s, H: Write<'s> + ?Sized> PlaceMut<'s> for H {
         unsafe { &mut *self.value_mut() }
     }
 
-    /// As `write_in`, marking only `aspects` of this handle's: a model's
-    /// fields written together (`Cx::write_fields`), or none to reach the
-    /// value first.
+    /// As `write_in`, marking only `aspects` of this handle's (a field's,
+    /// or a key's of a [`Which`]).
     #[inline]
     fn write_aspects<'a, 'env>(&self, cx: &'a mut Cx<'s, 'env>, aspects: Aspects) -> &'a mut H::Value {
         if H::DERIVED { cx.refresh(self.node()); cx.release(self.node()); }

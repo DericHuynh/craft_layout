@@ -33,14 +33,13 @@ fn notes() -> Vec<(String, String, Vec<String>)> {
 fn every_mistake_is_explained_and_nothing_else() {
     let found = notes();
     let expect: &[(&str, &str, &[&str])] = &[
-        ("cx_in_write_fields", "E0502", &["craft: `cx` is lent to `write_fields`"]),
         ("handle_escapes_root", "E0521", &["craft: a handle borrows the root or scope"]),
         ("plain_vec", "E0499", &[]),
         ("plain_vec", "E0596", &[]),
         ("read_while_writing", "E0502", &["craft: `&cx[x]` keeps all of `cx` borrowed"]),
         ("scope_handle_escapes", "E0521", &["craft: a handle borrows the root or scope"]),
         ("two_cells", "E0499", &["craft: `cx[..]` borrows all of `cx`, so two handles"]),
-        ("two_fields", "E0499", &["craft: `cx[..]` borrows all of `cx`, so two fields", "cx.write_fields(settings, |mut f| { *f.enabled = ..; *f.volume = ..; })"]),
+        ("two_fields", "E0499", &["craft: `cx[..]` borrows all of `cx`, so two fields", "write `cx[settings.enabled]`, then `cx[settings.volume]`"]),
         ("ui_handler", "E0499", &["craft: `cx[..]` borrows all of `cx`, so two handles"]),
         ("ui_handler", "E0499", &["craft: `cx[..]` borrows all of `cx`, so two handles"]),
         ("ui_handler", "E0596", &["craft: a rule (`derive`"]),
