@@ -188,6 +188,23 @@ fn px(style: &Style, name: &str) -> Result<Lu> {
     }
 }
 
+/// The width of a box's containing block where it is in pixels: its
+/// parent's content box, or for an absolutely positioned box its padding
+/// box; less a scrollbar gutter.
+fn containing_width(xml: roxmltree::Node, positioned: bool) -> Option<Lu> {
+    let parent = Style::new(xml.parent_element()?);
+    // A grid item's containing block is its grid area.
+    if !positioned && parent.keyword("display", "flex") == "grid" { return None; }
+    let Some(Value::Px(width)) = parent.value("width") else { return None };
+    let sum = |kind: &str| ["left", "right"].iter().map(|side| px(&parent, &format!("{kind}-{side}")).unwrap_or(Lu::ZERO)).fold(Lu::ZERO, |a, b| a + b);
+    let gutter = if parent.keyword("overflow-y", "visible") == "scroll" { parent.number("scrollbar-width", Lu::ZERO).unwrap_or(Lu::ZERO) } else { Lu::ZERO };
+    let content = match parent.keyword("box-sizing", "border-box") {
+        "content-box" => width,
+        _ => width - sum("padding") - sum("border"),
+    } - gutter;
+    Some(if positioned { content + sum("padding") } else { content })
+}
+
 fn margin(style: &Style, name: &str) -> Result<Margin> {
     match style.value(name) {
         None => Ok(Margin::ZERO),
@@ -253,7 +270,23 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
     }
 
     // Box edges. Borders lay out exactly like padding.
-    let edges = |side: &str| -> Result<Lu> { Ok(px(&style, &format!("padding-{side}"))? + px(&style, &format!("border-{side}"))?) };
+    // Percentage paddings and margins, on every side, are of the
+    // containing block's width (CSS 2 §8.3, §8.4): exact in pixels where
+    // that width is.
+    let containing = containing_width(xml, matches!(style.keyword("position", "relative"), "absolute"));
+    let percent_px = |name: &str| -> Result<Lu> {
+        match (style.value(name), containing) {
+            (Some(Value::Percent(_)), Some(width)) => style.percent_of(name, width).ok_or_else(|| format!("{name}")),
+            _ => px(&style, name),
+        }
+    };
+    let percent_margin = |name: &str| -> Result<Margin> {
+        match (style.value(name), containing) {
+            (Some(Value::Percent(_)), Some(width)) => style.percent_of(name, width).and_then(Margin::px).ok_or_else(|| format!("{name}")),
+            _ => margin(&style, name),
+        }
+    };
+    let edges = |side: &str| -> Result<Lu> { Ok(percent_px(&format!("padding-{side}"))? + px(&style, &format!("border-{side}"))?) };
     // The vertical scrollbar sits at the inline end: the left, right to left.
     let (gutter_left, gutter_right) = if rtl { (gutter.x, Lu::ZERO) } else { (Lu::ZERO, gutter.x) };
     params.padding = Xy::new([edges("left")? + gutter_left, edges("right")? + gutter_right], [edges("top")?, edges("bottom")? + gutter.y]);
@@ -275,7 +308,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
             // An absolute box's `auto` margins take the space its insets
             // leave, where they do (below).
             Some(Value::Auto) if block_item || grid_item || flex_cross == Some(Axis::X) || flex_main == Some(Axis::X) || positioned => Ok((Margin::ZERO, true)),
-            _ => Ok((margin(&style, name)?, false)),
+            _ => Ok((percent_margin(name)?, false)),
         }
     };
     let ((left, left_auto), (right, right_auto)) = (inline("margin-left")?, inline("margin-right")?);
@@ -284,7 +317,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
             Some(Value::Auto) if grid_item || flex_cross == Some(Axis::Y) || flex_main == Some(Axis::Y) || positioned => Ok((Margin::ZERO, true)),
             // A block box's vertical `auto` margins are zero.
             Some(Value::Auto) if block_item => Ok((Margin::ZERO, false)),
-            _ => Ok((margin(&style, name)?, false)),
+            _ => Ok((percent_margin(name)?, false)),
         }
     };
     let ((top, top_auto), (bottom, bottom_auto)) = (block_margin("margin-top")?, block_margin("margin-bottom")?);
@@ -636,11 +669,11 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
                 let (start_inset, end_inset) = (style.value(start), style.value(end));
                 // A percentage inset is of the containing block's padding
                 // box: exact in pixels where that is.
-                let resolved = |inset: Option<Value>| match (inset, padding_box(axis)) {
-                    (Some(Value::Percent(p)), Some(room)) => Some(Value::Px(room * p)),
+                let resolved = |name: &str, inset: Option<Value>| match (inset, padding_box(axis)) {
+                    (Some(Value::Percent(_)), Some(room)) => style.percent_of(name, room).map(Value::Px),
                     (inset, _) => inset,
                 };
-                let (start_inset, end_inset) = (resolved(start_inset), resolved(end_inset));
+                let (start_inset, end_inset) = (resolved(start, start_inset), resolved(end, end_inset));
                 // Both insets and a size: `auto` margins take the space left
                 // (CSS 2 §10.3.7, §10.6.4), both centring the box, unless it
                 // overflows, where the start margin is zero; one pushes the

@@ -75,6 +75,14 @@ impl Style {
         self.get(name).map(Value::parse)
     }
 
+    /// A percentage property of `base`, exactly: the percent as a length
+    /// times `base`, over a hundred (`Value::Percent` keeps only the
+    /// fraction, which loses the last digits of `1%`).
+    pub fn percent_of(&self, name: &str, base: Lu) -> Option<Lu> {
+        let percent = self.get(name)?.strip_suffix('%')?.parse::<Lu>().ok()?;
+        Some(base * percent / Lu::px(100))
+    }
+
     pub fn number(&self, name: &str, initial: Lu) -> Result<Lu, String> {
         match self.get(name) {
             None => Ok(initial),
