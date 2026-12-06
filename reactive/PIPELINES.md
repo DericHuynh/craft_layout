@@ -88,6 +88,57 @@ Source ──batch of deltas──▶ Stage ∘ Stage ∘ … ──batch of del
   Root or scope is the one thing a builder decides. Sinks never touch
   `Build`, `Scoped` or `Ui`.
 
+## 3a. Properties carried down the chain
+
+A chain's type carries properties that each method reads to choose its
+behaviour (user direction, 2026-12-05). They are zero-sized type
+parameters, so choosing costs nothing at run time and a wrong use is a
+compile error.
+
+| Property | Values | Set by |
+|---|---|---|
+| Order | `KeyOrder` (default), `SortedBy<B>`, `Unordered` | `iter()`, `.sort_by(b)`, `.unordered()` |
+| Execution | `Sequential` (default), `Parallel` | `.parallel()`, `.sequential()` |
+
+```rust
+items.iter().parallel().filter(..).sort_by(|_, _, t| t.due).take(20).collect(cx); // parallel, sorted window
+items.iter().unordered().map(..).collect(cx);       // a bag: dense, swap-back removal
+items.iter().parallel().filter(..).sequential().max(cx);
+```
+
+**Stages pass properties through.** `map`, `filter` and `filter_map` keep
+the order, `sort_by` replaces it, and `unordered` drops it. A future
+re-keying stage (`group_by`) resets it to the new key's order.
+`parallel`/`sequential` switch execution from that point on.
+
+**Order decides what exists and how ties break.**
+
+- `first`, `last`, `nth`, `position` and `take` exist only on a positional
+  order (`KeyOrder`, `SortedBy`), through a `Positional` bound.
+- Under key order, `max`/`min` break ties by key. Under `Unordered` any
+  winner will do: no tie counting and no scan for the next tie.
+- `collect` makes a keyed collection under key order and a sorted list
+  under `SortedBy`. Under `Unordered` it makes a bag: a dense vector with
+  swap-back removal, O(1) a change, contiguous to iterate and to split.
+- Correctness: under a positional order a result equals one computed from
+  scratch. Under `Unordered` it equals it as a set (ties and order may
+  differ). Debug builds check accordingly.
+
+**Execution decides how the work runs.**
+
+- Under `Parallel`, stages split by slot range and the order by block
+  range (§6). Closures must be `Send + Sync`, and cell reads use the
+  two-phase log.
+- A sink without `combine` is a compile error under `Parallel` until a
+  `.sequential()` precedes it.
+- On wasm without threads, `Parallel` runs the same chunked code on one
+  worker.
+
+**Selection.** Each sink is a trait with an implementation per (order,
+execution) pair, for example `Max for (KeyOrder, Sequential)` is today's
+best-with-ties engine. The compiler picks the engine, with no run-time
+branch.
+
 ## 4. Closures that read the graph
 
 A stage closure keeps today's signature, `|cx, key, value|`, and may read
@@ -164,8 +215,8 @@ graph's marking and notification stay on one thread.
 | # | Step | Status |
 |---|------|--------|
 | 1 | Sorted blocks replace the treap (`chain::Tree`) | done 2026-12-05: 470 → 363 ns, change + `first` |
-| 2 | Pipeline node and the `Sink` trait. Port `Sum`, `Count`, `Best`, `Collect`. `map(..).sum()` without a projection. `Build` becomes `own` | next |
-| 3 | `sort_by` as a stage; `first`, `last`, `nth`, `position`, `take` as sinks after it; `sorted_iter` becomes `iter().sort_by` | |
+| 2 | Pipeline node and the `Sink` trait, with the chain's property parameters (order, execution; §3a). Port `Sum`, `Count`, `Best`, `Collect`. `map(..).sum()` without a projection. `Build` becomes `own` | next |
+| 3 | `sort_by` as a stage setting `SortedBy`; `first`, `last`, `nth`, `position`, `take` as `Positional` sinks; `sorted_iter` becomes `iter().sort_by`; `unordered()` with the bag `collect` and tie-free `max`/`min` | |
 | 4 | Lazy entry nodes: an entry gets a node only once its run reads a cell | |
 | 5 | `combine` on sinks, and the chunked test executor in the fuzzers | |
 | 6 | `par_iter()` on a parallel executor behind a feature: slot-range and block-range splits, two-phase reads | |
