@@ -87,7 +87,7 @@ pub(crate) const FOCUS: u32 = 4;
 pub(crate) const FOCUS_VISIBLE: u32 = 8;
 /// Focus is on the element or a descendant (`:focus-within`).
 pub(crate) const FOCUS_WITHIN: u32 = 16;
-/// The rest of the kit's states, set with `Command::State`.
+/// The rest of the kit's states, set with `Attr::State`.
 pub(crate) const CHECKED: u32 = 1 << 5;
 pub(crate) const SELECTED: u32 = 1 << 6;
 pub(crate) const EXPANDED: u32 = 1 << 7;
@@ -976,7 +976,7 @@ crate::local::window_local! {
 /// borrowed, see `reactive::request_flush`). Queued commands are applied
 /// before and after `f`, so `f` sees every mutation sent before it.
 pub(crate) fn with<R>(f: impl FnOnce(&mut Graph) -> R) -> Option<R> {
-    debug_assert!(!crate::rx::in_rule(), "a rule reached the window (graph::with): a rule reads cells only; read the window through a key the frame writes (bounds, text_revision), reactive/FAMILIES.md 3.9");
+    debug_assert!(!crate::rx::in_rule(), "a rule reached the window (graph::with): a rule reads cells only; read the window through a cell the frame writes (bounds, caret places), reactive/FAMILIES.md 3.9");
     let result = GRAPH.with(|cell| {
         let mut guard = cell.try_borrow_mut().ok()?;
         let graph = guard.as_mut()?;
@@ -990,48 +990,64 @@ pub(crate) fn with<R>(f: impl FnOnce(&mut Graph) -> R) -> Option<R> {
 
 
 
-/// Reads the window from a rule, the way a build reads a file after its
-/// timestamp: `revision` is a key the frame writes whenever what `f` reads
-/// changed (`Element::text_revision`), and the rule reads it first, so it
-/// runs again whenever the answer can differ. The window, read any other
-/// way in a rule, is an untracked dependency (`reactive/FAMILIES.md` §3.9).
-pub(crate) fn with_keyed<R>(cx: &crate::rx::Ctx, revision: &craft_reactive::Input<'static, u64>, f: impl FnOnce(&mut Graph) -> R) -> Option<R> {
-    let _ = cx[revision];
-    crate::rx::outside_rule(|| with(f))
-}
-
 /// A mutation of the element graph from view code: bindings, cleanups and
 /// reconciliation queue these instead of borrowing the graph, so a mutation
 /// made while the graph is borrowed (from a destructor, or a reentrant
 /// flush) waits for the borrow to end instead of failing.
 pub(crate) enum Command {
-    Text(El, ElementText),
-    TextSpans(El, Vec<crate::text::TextSpan>),
     Style(El, Box<Style>),
     Canvas(El, Option<Rc<Vec<CanvasOp>>>),
     Anchor(El, Option<AnchorSpec>),
     Remove(El),
-    ScrollTo(El, (f32, f32)),
-    /// A state assistive technology reads.
-    State(El, crate::a11y::State, bool),
-    /// An app's state (`Names<kind::State>`), as its bit.
-    StateBit(El, u32, bool),
     /// The style layers that resolve an element's style and what each
     /// sets, in resolution order, for the inspector.
     Layers(El, Vec<(String, Vec<&'static str>)>),
-    /// A range's value, minimum and maximum, for assistive technology.
-    Value(El, Option<[f32; 3]>),
-    /// The value as text, for assistive technology.
-    ValueText(El, ElementText),
-    /// The accessible name, and the message it came from.
-    Label(El, ElementText, Option<crate::name::NameId>),
-    /// Whether Tab stops at a focusable element.
-    TabStop(El, bool),
-    /// Whether an element is inert (leaving): see `Node::inert`.
-    Inert(El, bool),
     /// An overlay that takes focus when it opens and gives it back when
     /// it goes; with `trap`, Tab stays inside it meanwhile (a modal).
     FocusScope(El, bool),
+}
+
+/// An element's property a binding sets (`reactive/FAMILIES.md` §3.10, U1):
+/// one of its input attributes, written by its binding family's delivery
+/// straight into the element, not through the command queue.
+pub(crate) enum Attr {
+    Text(ElementText),
+    TextSpans(Vec<crate::text::TextSpan>),
+    /// The accessible name, and the message it came from.
+    Label(ElementText, Option<crate::name::NameId>),
+    /// The value as text, for assistive technology.
+    ValueText(ElementText),
+    /// A range's value, minimum and maximum, for assistive technology.
+    Value(Option<[f32; 3]>),
+    /// Whether Tab stops at a focusable element.
+    TabStop(bool),
+    /// Whether an element is inert (leaving): see `Node::inert`.
+    Inert(bool),
+    /// A state assistive technology reads.
+    State(crate::a11y::State, bool),
+    /// An app's state (`Names<kind::State>`), as its bit.
+    StateBit(u32, bool),
+    /// An offset the app asked for, applied after the next layout.
+    ScrollTo((f32, f32)),
+}
+
+crate::local::window_local! {
+    /// Attributes set while the graph was busy (from a destructor, or a
+    /// flush inside a graph borrow): set when it is next free, in order.
+    static PENDING: RefCell<Vec<(El, Attr)>> = RefCell::new(Vec::new());
+}
+
+/// Sets attribute `attr` of `el` now, or as soon as the graph is free.
+pub(crate) fn set(el: El, attr: Attr) {
+    let mut attr = Some(attr);
+    let set = GRAPH.with(|cell| {
+        let Ok(mut guard) = cell.try_borrow_mut() else { return false };
+        let Some(graph) = guard.as_mut() else { return false };
+        graph.apply_commands();
+        graph.set_attr(el, attr.take().expect("not set yet"));
+        true
+    });
+    if !set && let Some(attr) = attr { PENDING.with(|p| p.borrow_mut().push((el, attr))); }
 }
 
 /// Apply `command` to the graph now, after any queued before it, or queue it
@@ -1043,83 +1059,93 @@ pub(crate) fn send(command: Command) {
 
 impl Graph {
     fn apply_commands(&mut self) {
+        // Attributes set while the graph was busy, first: they were set
+        // before anything queued now.
+        let pending = PENDING.with(|p| core::mem::take(&mut *p.borrow_mut()));
+        for (el, attr) in pending { self.set_attr(el, attr); }
         while let Some(command) = COMMANDS.with(|commands| {
             let mut commands = commands.borrow_mut();
             (!commands.is_empty()).then(|| commands.remove(0))
         }) {
             match command {
-                Command::Text(el, text) => self.set_text(el, text),
-                Command::TextSpans(el, spans) => self.set_spans(el, spans),
                 Command::Style(el, style) => self.set_style(el, *style),
                 Command::Canvas(el, canvas) => self.set_canvas(el, canvas),
                 Command::Anchor(el, anchor) => self.set_anchor(el, anchor),
                 Command::Remove(el) => self.remove(el),
-                // Applied after the next layout, against the content it lays
-                // out: an offset written with the content that needs it
-                // (rows inserted above, then the offset that keeps the
-                // reader's place) is not clamped to the old content.
-                Command::ScrollTo(el, offset) => self.after_layout(AfterLayout::ScrollTo(el, offset)),
-                Command::Value(el, value) => {
-                    if let Some(data) = self.data_mut(el) {
-                        data.extra_mut().semantics.get_or_insert_with(Default::default).value = value;
-                    }
-                }
                 Command::FocusScope(el, trap) => {
                     let visible = self.focus.focused.and_then(|focused| self.data(focused)).is_some_and(|data| data.state & FOCUS_VISIBLE != 0);
                     self.focus.modals.push((el, self.focus.focused, visible, trap));
                     self.focus.modal_focus = Some((el, visible));
                 }
-                Command::Label(el, text, key) => {
-                    if let Some(data) = self.data_mut(el) {
-                        let semantics = data.extra_mut().semantics.get_or_insert_with(Default::default);
-                        semantics.label = Some(text);
-                        semantics.label_message = key;
-                    }
-                }
-                Command::ValueText(el, text) => {
-                    if let Some(data) = self.data_mut(el) {
-                        // Read aloud, not shaped: the isolation marks go.
-                        let text = if text.as_str().contains(['\u{2068}', '\u{2069}']) { ElementText::Owned(crate::strings::strip_isolates(text.as_str()).0) } else { text };
-                        data.extra_mut().semantics.get_or_insert_with(Default::default).value_text = Some(text);
-                    }
-                }
-                Command::Inert(el, inert) => {
-                    let was = self.data(el).is_some_and(|data| data.inert);
-                    if let Some(data) = self.data_mut(el) {
-                        data.inert = inert;
-                    }
-                    // Leaving: focus goes back now, not when it is removed.
-                    if inert && !was {
-                        self.release_focus(el);
-                    }
-                }
-                Command::TabStop(el, stop) => {
-                    if let Some(data) = self.data_mut(el) {
-                        data.skip_tab = !stop;
-                    }
-                }
-                Command::State(el, state, on) => {
-                    if state.is_semantic()
-                        && let Some(data) = self.data_mut(el)
-                    {
-                        data.extra_mut().semantics.get_or_insert_with(Default::default).set(state, on);
-                    }
-                    self.set_state_bit(el, state.bit(), on);
-                    // A control disabled while pressed is no longer pressed
-                    // (as `:active` ends on a disabled button): the press
-                    // does not show, and it does not come back when the
-                    // control is enabled again before the release.
-                    if state == crate::a11y::State::Disabled && on {
-                        self.set_state_bit(el, ACTIVE, false);
-                    }
-                }
-                Command::StateBit(el, bit, on) => self.set_state_bit(el, bit, on),
                 Command::Layers(el, layers) => {
                     if let Some(data) = self.data_mut(el) {
                         data.extra_mut().layers = Some(layers.into_boxed_slice());
                     }
                 }
             }
+        }
+    }
+
+    /// Sets an element's attribute (`set`).
+    fn set_attr(&mut self, el: El, attr: Attr) {
+        match attr {
+            Attr::Text(text) => self.set_text(el, text),
+            Attr::TextSpans(spans) => self.set_spans(el, spans),
+            // Applied after the next layout, against the content it lays
+            // out: an offset written with the content that needs it (rows
+            // inserted above, then the offset that keeps the reader's
+            // place) is not clamped to the old content.
+            Attr::ScrollTo(offset) => self.after_layout(AfterLayout::ScrollTo(el, offset)),
+            Attr::Value(value) => {
+                if let Some(data) = self.data_mut(el) {
+                    data.extra_mut().semantics.get_or_insert_with(Default::default).value = value;
+                }
+            }
+            Attr::Label(text, key) => {
+                if let Some(data) = self.data_mut(el) {
+                    let semantics = data.extra_mut().semantics.get_or_insert_with(Default::default);
+                    semantics.label = Some(text);
+                    semantics.label_message = key;
+                }
+            }
+            Attr::ValueText(text) => {
+                if let Some(data) = self.data_mut(el) {
+                    // Read aloud, not shaped: the isolation marks go.
+                    let text = if text.as_str().contains(['\u{2068}', '\u{2069}']) { ElementText::Owned(crate::strings::strip_isolates(text.as_str()).0) } else { text };
+                    data.extra_mut().semantics.get_or_insert_with(Default::default).value_text = Some(text);
+                }
+            }
+            Attr::Inert(inert) => {
+                let was = self.data(el).is_some_and(|data| data.inert);
+                if let Some(data) = self.data_mut(el) {
+                    data.inert = inert;
+                }
+                // Leaving: focus goes back now, not when it is removed.
+                if inert && !was {
+                    self.release_focus(el);
+                }
+            }
+            Attr::TabStop(stop) => {
+                if let Some(data) = self.data_mut(el) {
+                    data.skip_tab = !stop;
+                }
+            }
+            Attr::State(state, on) => {
+                if state.is_semantic()
+                    && let Some(data) = self.data_mut(el)
+                {
+                    data.extra_mut().semantics.get_or_insert_with(Default::default).set(state, on);
+                }
+                self.set_state_bit(el, state.bit(), on);
+                // A control disabled while pressed is no longer pressed (as
+                // `:active` ends on a disabled button): the press does not
+                // show, and it does not come back when the control is
+                // enabled again before the release.
+                if state == crate::a11y::State::Disabled && on {
+                    self.set_state_bit(el, ACTIVE, false);
+                }
+            }
+            Attr::StateBit(bit, on) => self.set_state_bit(el, bit, on),
         }
     }
 }

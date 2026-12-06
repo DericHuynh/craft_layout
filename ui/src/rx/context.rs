@@ -78,17 +78,9 @@ impl Drop for RuleRunning {
     }
 }
 
-/// The window read in a rule, allowed for `f` only (`graph::with_keyed`).
-pub(crate) fn outside_rule<R>(f: impl FnOnce() -> R) -> R {
-    let outer = RULES.with(|r| r.replace(0));
-    let out = f();
-    RULES.with(|r| r.set(outer));
-    out
-}
-
 /// Whether a rule is running (debug builds): a rule reads cells, never the
 /// window, which shows what the projection delivered and is read back as
-/// keys the frame writes (bounds, `text_revision`): `reactive/FAMILIES.md`
+/// cells the frame writes (bounds, caret places): `reactive/FAMILIES.md`
 /// §3.9.
 pub(crate) fn in_rule() -> bool { RULES.with(|r| r.get()) != 0 }
 

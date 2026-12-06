@@ -1,6 +1,7 @@
 //! What an element costs: live heap bytes per element, measured by a
 //! counting allocator over two tree sizes (fixed costs cancel).
 use craft_ui::prelude::*;
+use craft_ui::rx::components::{Checkbox, Switch};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 struct Row(u32);
@@ -236,4 +237,11 @@ fn element_costs() {
     per_element("styled div", |_, _| column().w(px(40.0)).h(px(20.0)).bg(rgb(0x336699)).into());
     per_element("text", |_, i| label(Text::data(&format!("row {i}"))).into());
     per_element("div with id", |_, i| column().id(Row(i as u32)).into());
+    // Reactive rows: what their bindings cost (`reactive/FAMILIES.md` §7,
+    // step 1b's measure).
+    per_element("bound text", |cx, i| { let n = cx.input(i as u32); text(move |cx| Text::data(format!("{}", cx[n]))).into() });
+    per_element("settings row (label, checkbox, switch)", |cx, i| {
+        let (on, wifi) = (cx.input(i % 2 == 0), cx.input(false));
+        row().child(label(Text::data(&format!("setting {i}")))).child(Checkbox::new(on).label(Text::fixed("on"))).child(Switch::new(wifi).label(Text::fixed("wifi"))).into()
+    });
 }

@@ -6,7 +6,22 @@
 use super::*;
 use craft_reactive::Bindings;
 
-type Family<T, D> = &'static Bindings<'static, 'static, T, D>;
+type Family<T, D> = &'static Bindings<'static, 'static, T, At<D>>;
+
+/// A binding's target, and the contexts it was built under: its family
+/// enters them around its compute (`around`), so a compute is the
+/// builder's box as it is, not a second box capturing them.
+pub(super) struct At<D> {
+    pub(super) to: D,
+    contexts: super::context::Contexts,
+}
+
+/// Runs a binding's compute under the contexts it was built in (marked as
+/// a rule in debug builds).
+fn around<D>(at: &At<D>, compute: &mut dyn FnMut()) {
+    let _rule = super::context::RuleRunning::enter();
+    if at.contexts.is_empty() { compute() } else { super::context::with_contexts(at.contexts.clone(), || compute()) }
+}
 
 /// A built text's element and what its delivery last sent.
 pub(super) struct TextTarget {
@@ -38,18 +53,18 @@ crate::local::window_local! {
 /// Makes the families with the root.
 pub(super) fn install(root: &mut Ctx) {
     let families = Families {
-        text: root.bindings(deliver_text),
-        label: root.bindings(|_, &mut el, text: &super::Text| {
+        text: root.bindings_around(deliver_text, around),
+        label: root.bindings_around(|_, at, text: &super::Text| {
             let key = text.message_parts().map(|(key, _)| key);
-            graph::send(Command::Label(el, ElementText::Owned(text.clone().into_words()), key));
-        }),
-        value_text: root.bindings(|_, &mut el, text: &super::Text| graph::send(Command::ValueText(el, ElementText::Owned(text.clone().into_words())))),
-        value: root.bindings(|_, &mut el, v: &Option<[f32; 3]>| graph::send(Command::Value(el, *v))),
-        tab_stop: root.bindings(|_, &mut el, on: &bool| graph::send(Command::TabStop(el, *on))),
-        inert: root.bindings(|_, &mut el, on: &bool| graph::send(Command::Inert(el, *on))),
-        state_bit: root.bindings(|_, &mut (el, bit), on: &bool| graph::send(Command::StateBit(el, bit, *on))),
-        state: root.bindings(|_, &mut (el, state), on: &bool| graph::send(Command::State(el, state, *on))),
-        scroll_to: root.bindings(|_, &mut el, at: &(f32, f32)| graph::send(Command::ScrollTo(el, *at))),
+            graph::set(at.to, graph::Attr::Label(ElementText::Owned(text.clone().into_words()), key));
+        }, around),
+        value_text: root.bindings_around(|_, at, text: &super::Text| graph::set(at.to, graph::Attr::ValueText(ElementText::Owned(text.clone().into_words()))), around),
+        value: root.bindings_around(|_, at, v: &Option<[f32; 3]>| graph::set(at.to, graph::Attr::Value(*v)), around),
+        tab_stop: root.bindings_around(|_, at, on: &bool| graph::set(at.to, graph::Attr::TabStop(*on)), around),
+        inert: root.bindings_around(|_, at, on: &bool| graph::set(at.to, graph::Attr::Inert(*on)), around),
+        state_bit: root.bindings_around(|_, at, on: &bool| { let (el, bit) = at.to; graph::set(el, graph::Attr::StateBit(bit, *on)) }, around),
+        state: root.bindings_around(|_, at, on: &bool| { let (el, state) = at.to; graph::set(el, graph::Attr::State(state, *on)) }, around),
+        scroll_to: root.bindings_around(|_, at, to: &(f32, f32)| graph::set(at.to, graph::Attr::ScrollTo(*to)), around),
     };
     FAMILIES.with(|f| f.set(Some(families)));
 }
@@ -61,13 +76,14 @@ pub(super) fn uninstall() { FAMILIES.with(|f| f.set(None)); }
 pub(super) fn families() -> Families { FAMILIES.with(|f| f.get()).expect("the root is running") }
 
 /// A built text: its words, its runs' colors, its message key.
-fn deliver_text(_: &mut Ctx, target: &mut TextTarget, (text, _): &(super::Text, u64)) {
+fn deliver_text(_: &mut Ctx, at: &mut At<TextTarget>, (text, _): &(super::Text, u64)) {
+    let target = &mut at.to;
     let el = target.el;
-    graph::send(Command::Text(el, ElementText::Owned(text.shown())));
+    graph::set(el, graph::Attr::Text(ElementText::Owned(text.shown())));
     let (had_runs, had_key) = target.had;
     if !text.runs().is_empty() || had_runs {
         let theme = target.own.as_ref().map_or_else(crate::theme::current_theme, |t| t.now());
-        graph::send(Command::TextSpans(el, text.runs().iter().map(|run| run.resolve(&theme)).collect()));
+        graph::set(el, graph::Attr::TextSpans(text.runs().iter().map(|run| run.resolve(&theme)).collect()));
     }
     let (key, origin) = (text.key(), text.origin());
     target.had = (!text.runs().is_empty(), key.is_some());
@@ -84,14 +100,7 @@ impl<'b> Ui<'b> {
     /// Binds `compute` to `target` in `family`, ending with this scope;
     /// run under the contexts it was built in.
     pub(super) fn bind<T: PartialEq + 'static, D: 'static>(&mut self, family: Family<T, D>, target: D, compute: Box<dyn Fn(&Ctx) -> T + 'b>) {
-        let contexts = super::context::captured();
-        if contexts.is_empty() {
-            // The builder's box, as it is (marked as a rule in debug builds).
-            #[cfg(debug_assertions)]
-            let compute: Box<dyn Fn(&Ctx) -> T + 'b> = Box::new(move |cx| { let _rule = super::context::RuleRunning::enter(); compute(cx) });
-            self.0.bind_boxed(family, target, compute);
-        } else {
-            self.0.bind(family, target, move |cx| { let _rule = super::context::RuleRunning::enter(); super::context::with_contexts(contexts.clone(), || compute(cx)) });
-        }
+        // The builder's box, as it is: the family enters the contexts.
+        self.0.bind_boxed(family, At { to: target, contexts: super::context::captured() }, compute);
     }
 }

@@ -248,7 +248,17 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let ed: &'b Editor<'b> = cx.alloc(Editor { value, caret, anchor, preedit, history, read_only });
     let text_ref = cx.node_ref();
     let text_bounds = cx.bounds_cell();
-    let shaped = cx.input(0u64);
+    // Where the caret and the selection's ends are: a layout output the
+    // frame writes for the bytes asked about (`Element::caret_places`).
+    let places = cx.input(None::<alloc::rc::Rc<super::CaretPlaces>>);
+    let asked = cx.derive(move |cx| {
+        let (anchor, caret) = ed.latest(cx);
+        let at = caret + cx[ed.preedit].len();
+        let mut bytes = alloc::vec![at, anchor.min(caret), anchor.max(caret)];
+        bytes.sort_unstable();
+        bytes.dedup();
+        bytes
+    });
     // The host's way in while this field has focus.
     let erased = cx.handler(move |cx, req: &HostReq| {
         let cx = cx;
@@ -258,7 +268,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             OwnedOp::Paste(t) => { ed.insert(cx, t); HostOut::Done }
             OwnedOp::Compose(_) if ed.read_only => HostOut::Done,
             OwnedOp::Compose(t) => { cx[ed.preedit] = t.clone(); HostOut::Done }
-            OwnedOp::Caret => HostOut::Caret(caret_at(cx, text_ref, shaped, ed.latest(cx).1 + cx[ed.preedit].len())),
+            OwnedOp::Caret => HostOut::Caret(caret_at(cx, places, text_bounds, ed.latest(cx).1 + cx[ed.preedit].len())),
         };
         *req.out.borrow_mut() = Some(out);
     });
@@ -273,14 +283,9 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         shown
     };
     // Where a byte of the shown text is, relative to the field's content
-    // box: read after layout (`text_bounds` changes when it moves).
-    let place = move |cx: &Ctx, byte: usize| -> Option<(f32, f32, f32)> {
-        let origin = cx[text_bounds];
-        // The window's text, read under its revision, which comes back
-        // after each frame that changed it.
-        let rect = caret_at(cx, text_ref, shaped, byte)?;
-        Some((rect.x - origin.x, rect.y - origin.y, rect.height))
-    };
+    // box: a layout output (`places`), written after the layout that put
+    // the text there, for the bytes `asked` names.
+    let place = move |cx: &Ctx, byte: usize| -> Option<(f32, f32, f32)> { cx[places].as_ref()?.at(byte) };
     let caret_place = move |cx: &Ctx| place(cx, ed.latest(cx).1 + cx[preedit].len());
     let selection = move |cx: &Ctx| {
         let (a, c) = ed.latest(cx);
@@ -295,9 +300,9 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let scroll = cx.input((0.0f32, 0.0f32));
     let field_bounds = cx.bounds_cell();
     let follow = cx.input(false);
-    // Also once the edited text is laid out (its revision): the caret's
-    // place is known only then (`text_revision`).
-    cx.effect(move |cx| (ed.latest(cx), cx[value].len(), cx[preedit].clone(), cx[shaped]), move |cx, _| { let cx = cx; if !cx[follow] { cx[follow] = true; } });
+    // Also once the edited text is laid out (its places): the caret's
+    // place is known only then.
+    cx.effect(move |cx| (ed.latest(cx), cx[value].len(), cx[preedit].clone(), cx[places].clone()), move |cx, _| { let cx = cx; if !cx[follow] { cx[follow] = true; } });
     cx.effect(move |cx| {
         if !cx[follow] { return None; }
         let (x, y, h) = caret_place(cx)?;
@@ -368,7 +373,8 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                 // Several lines: Up and Down go to the line shown above or
                 // below, at the caret's distance across.
                 Key::Up | Key::Down if rows.is_some() => {
-                    let Some(rect) = caret_at(cx, text_ref, shaped, at) else { return };
+                    // A handler reads the window: the caret where it is now.
+                    let Some(rect) = cx[text_ref].and_then(|el| crate::graph::with(|graph| graph.first_text_child(el.0).and_then(|text| graph.text_caret(text, at))).flatten()) else { return };
                     let y = if event.key == Key::Up { rect.y - rect.height / 2.0 } else { rect.y + rect.height * 1.5 };
                     let to = byte_at(cx, text_ref, (rect.x, y)).unwrap_or(if event.key == Key::Up { 0 } else { cx[value].len() });
                     ed.set_caret(cx, to, m.shift);
@@ -409,7 +415,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         .child(match rows {
             Some(rows) => div().w_full().min_h(px(20.0 * rows as f32)),
             None => div().text_no_wrap().min_h(px(20.0)),
-        }.node_ref(text_ref).bounds(text_bounds).text_revision(shaped).child(text(move |cx| Text::data(shown(cx)))))
+        }.node_ref(text_ref).bounds(text_bounds).caret_places(places, asked).child(text(move |cx| Text::data(shown(cx)))))
         .child(div().text_no_wrap().look(&look(TextInputPart::Placeholder))
             .style_with(move |cx, s| if empty(cx) { s } else { s.hidden() })
             .child(options.placeholder.element()).place(crate::rx::At::overlay(|at| at.left(px(0.0)).top(px(0.0)))))
@@ -448,13 +454,10 @@ fn byte_at(cx: &Ctx, text_ref: &Input<'static, Option<crate::view::ElementRef>>,
     }).flatten()
 }
 
-fn caret_at(cx: &Ctx, text_ref: &Input<'static, Option<crate::view::ElementRef>>, shaped: &Input<'static, u64>, byte: usize) -> Option<Bounds> {
-    // The text element is the box's only text child.
-    let el = cx[text_ref]?;
-    crate::graph::with_keyed(cx, shaped, |graph| {
-        let text = graph.first_text_child(el.0)?;
-        graph.text_caret(text, byte)
-    }).flatten()
+fn caret_at(cx: &Ctx, places: &Input<'static, Option<alloc::rc::Rc<super::CaretPlaces>>>, text_bounds: &Input<'static, Bounds>, byte: usize) -> Option<Bounds> {
+    let (x, y, height) = cx[places].as_ref()?.at(byte)?;
+    let origin = cx[text_bounds];
+    Some(Bounds::new(origin.x + x, origin.y + y, 1.0, height))
 }
 
 /// Text to select with the pointer and copy, not to edit, after the kit's

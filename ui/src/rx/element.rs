@@ -201,8 +201,9 @@ pub(crate) struct Drawing<'b> {
     pub(crate) image: Option<crate::image::ImageId>,
     /// Paints the element from cells it reads (its size, the clock).
     pub(crate) canvas: Option<Box<dyn Fn(&Ctx, &mut crate::paint::Canvas, crate::paint::Bounds) + 'b>>,
-    /// The cell its laid-out text's revision goes to ([`Element::text_revision`]).
-    pub(crate) text_revision: Option<&'b Input<'static, u64>>,
+    /// Where some bytes of its laid-out text are ([`Element::caret_places`]):
+    /// the cell they go to, and the bytes asked about.
+    pub(crate) caret_places: Option<(&'b Input<'static, Option<alloc::rc::Rc<super::CaretPlaces>>>, &'b Derived<'static, Vec<usize>>)>,
 }
 
 impl<'b> Element<'b> {
@@ -564,14 +565,14 @@ impl<'b> Element<'b> {
     /// cell: where it is in what scrolls, which scrolling does not change
     /// (a list's anchoring rule reads it).
     pub fn bounds_in_content(mut self, cell: &'b Input<'static, crate::paint::Bounds>) -> Self { self.bounds = Some((cell, true)); self }
-    /// Its text as laid out, as a cell: a revision that changes after each
-    /// layout in which its text (its first text child's) or where it is laid
-    /// out changed. A rule that asks the window where its text is (a caret,
-    /// a selection) reads it: what the window shows comes back as this
-    /// input after the frame, so the rule runs again then, never reading the
-    /// window before the text it measures is there (`reactive/FAMILIES.md`
-    /// §3.7: nothing reads what bindings deliver in the same flush).
-    pub fn text_revision(mut self, cell: &'b Input<'static, u64>) -> Self { self.drawing_part().text_revision = Some(cell); self }
+    /// Where the bytes `bytes` of its laid-out text (its first text child's)
+    /// are, relative to it, as a cell the frame writes after each layout
+    /// that moved them or when the bytes asked about change: a caret, a
+    /// selection's ends. A layout output, as its bounds are
+    /// (`reactive/FAMILIES.md` §3.10, U2): a rule reads where its text is
+    /// from this cell, never from the window, and runs again when it is
+    /// written.
+    pub fn caret_places(mut self, cell: &'b Input<'static, Option<alloc::rc::Rc<super::CaretPlaces>>>, bytes: &'b Derived<'static, Vec<usize>>) -> Self { self.drawing_part().caret_places = Some((cell, bytes)); self }
     /// Fills `slot` with this element while it is mounted ([`Ui::node_ref`]).
     pub fn node_ref(mut self, slot: &'b Input<'static, Option<crate::view::ElementRef>>) -> Self { self.node_ref = Some(slot); self }
     /// Whether Tab stops at it, following `f` (a group's one stop).

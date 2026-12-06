@@ -93,7 +93,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             let Semantics { role, label, label_message, description, live, href, value, value_text, label_rule } = semantics.map(|p| *p).unwrap_or_default();
             let Overlay { anchor, anchor_point, modal, dismiss, inert } = overlay.map(|p| *p).unwrap_or_default();
             let Scrolling { scroll, scroll_offset, scroll_range } = scrolling.map(|p| *p).unwrap_or_default();
-            let Drawing { icon, image, canvas, text_revision } = drawing.map(|p| *p).unwrap_or_default();
+            let Drawing { icon, image, canvas, caret_places } = drawing.map(|p| *p).unwrap_or_default();
             // Its style from the start (its own, before reactive styles and
             // conditions), so the graph works out its layout and text once.
             let layout = crate::style::scoped_layout();
@@ -153,7 +153,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                     true
                 });
                 cx.effect(move |cx| cx[words].0, move |cx, _| {
-                    graph::send(Command::Text(el, ElementText::Owned(cx[words].1.clone())));
+                    graph::set(el, graph::Attr::Text(ElementText::Owned(cx[words].1.clone())));
                     graph::with(|graph| if let Some(data) = graph.data_mut(el) { data.extra_mut().text_origin = Some(super::words::TextOrigin::Data); });
                 });
             }
@@ -307,9 +307,12 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                     alloc::rc::Rc::new(canvas.ops)
                 }, move |_, ops| graph::send(Command::Canvas(el, Some(ops))));
             }
-            if let Some(cell) = text_revision {
-                let id = cx.handler(move |cx, revision: &u64| if cx[cell] != *revision { cx[cell] = *revision });
-                track(cx, el, Output::Text(id, None));
+            if let Some((cell, bytes)) = caret_places {
+                let id = cx.handler(move |cx, places: &alloc::rc::Rc<super::CaretPlaces>| if cx[cell].as_ref() != Some(places) { cx[cell] = Some(places.clone()) });
+                // SAFETY: the query lives in this scope, which removes the
+                // tracked output before it ends (`track`).
+                let bytes: &'static Derived<'static, Vec<usize>> = unsafe { &*(bytes as *const Derived<'static, Vec<usize>>) };
+                track(cx, el, Output::Places(id, bytes, None));
             }
             if let Some((cell, in_content)) = bounds {
                 let id = cx.handler(move |cx, b: &crate::paint::Bounds| if cx[cell] != *b { cx[cell] = *b });

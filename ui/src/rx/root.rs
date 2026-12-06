@@ -244,8 +244,37 @@ pub(super) enum Output {
     ScrollRange(craft_reactive::HandlerId<(f32, f32)>, Option<(f32, f32)>),
     /// Which of its style conditions hold, a bit each.
     Conditions(craft_reactive::HandlerId<u64>, Rc<[crate::condition::Condition]>, Option<u64>),
-    /// Its laid-out text's revision ([`Element::text_revision`]).
-    Text(craft_reactive::HandlerId<u64>, Option<u64>),
+    /// Where some bytes of its laid-out text are ([`Element::caret_places`]):
+    /// the bytes asked about, and the text's revision and bytes last
+    /// written.
+    Places(craft_reactive::HandlerId<Rc<CaretPlaces>>, &'static craft_reactive::Derived<'static, Vec<usize>>, Option<(u64, Vec<usize>)>),
+    /// New places to deliver (`sync_bounds`' calls only).
+    PlacesNow(craft_reactive::HandlerId<Rc<CaretPlaces>>, Rc<CaretPlaces>),
+}
+
+/// Where bytes of a text are, relative to the element holding it
+/// ([`Element::caret_places`]): per byte asked about, the caret's place
+/// before it, `(x, y, line height)`. A layout output: the caret is a
+/// derived attribute of the text (`reactive/FAMILIES.md` §3.10).
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct CaretPlaces { at: Vec<(usize, (f32, f32, f32))> }
+
+impl CaretPlaces {
+    /// Where the caret before `byte` is, if `byte` was asked about.
+    pub fn at(&self, byte: usize) -> Option<(f32, f32, f32)> {
+        self.at.iter().find(|(b, _)| *b == byte).map(|&(_, place)| place)
+    }
+}
+
+/// The places of `bytes` of `el`'s text, relative to `el`.
+fn caret_places(g: &crate::graph::Graph, el: El, bytes: &[usize]) -> CaretPlaces {
+    let mut at = Vec::new();
+    if let (Some(text), Some(own)) = (g.first_text_child(el), g.bounds(el)) {
+        for &byte in bytes {
+            if let Some(rect) = g.text_caret(text, byte) { at.push((byte, (rect.x - own.x, rect.y - own.y, rect.height))); }
+        }
+    }
+    CaretPlaces { at }
 }
 
 /// The revision of `el`'s laid-out text: its first text child's words and
@@ -258,6 +287,8 @@ fn text_revision(g: &crate::graph::Graph, el: El) -> u64 {
     if let Some(text) = g.first_text_child(el) {
         if let Some(data) = g.data(text) { mix(data.text().as_bytes()); }
         if let Some(b) = g.bounds(text) { for v in [b.width, b.height] { mix(&v.to_bits().to_le_bytes()); } }
+        // Where the text sits in its element: the places are relative to it.
+        if let (Some(b), Some(own)) = (g.bounds(text), g.bounds(el)) { for v in [b.x - own.x, b.y - own.y] { mix(&v.to_bits().to_le_bytes()); } }
     }
     hash
 }
@@ -294,6 +325,10 @@ pub(crate) fn sync_bounds() -> bool {
     // checks again next frame (a container query feeding back into its
     // container: `FRAMEWORK.md` §13.3).
     let mut conditions_wait = false;
+    // The bytes each places output asks about, read first, outside any
+    // rule and before the outputs are borrowed (reading may run rules).
+    let queries: Vec<&'static craft_reactive::Derived<'static, Vec<usize>>> = TRACKED.with(|t| t.borrow().iter().filter_map(|(_, output, _)| match output { Output::Places(_, bytes, _) => Some(*bytes), _ => None }).collect());
+    let mut asked = if queries.is_empty() { Vec::new() } else { with_root(|cx| queries.iter().map(|bytes| cx[*bytes].clone()).collect::<Vec<_>>()).unwrap_or_default() }.into_iter();
     TRACKED.with(|t| {
         for (el, output, written) in t.borrow_mut().iter_mut() {
             // Written already this frame: what changed since waits for the
@@ -303,7 +338,11 @@ pub(crate) fn sync_bounds() -> bool {
                     Output::Bounds(_, last, _) => *last != graph::with(|g| g.bounds(*el)).flatten(),
                     Output::Scroll(_, last) => *last != graph::with(|g| g.data(*el).and_then(|d| d.scroll()).map(|s| s.offset)).flatten(),
                     Output::ScrollRange(_, last) => *last != graph::with(|g| g.scroll_max(*el)),
-                    Output::Text(_, last) => *last != graph::with(|g| text_revision(g, *el)),
+                    Output::Places(_, _, last) => {
+                        let wanted = asked.next().unwrap_or_default();
+                        last.as_ref().is_none_or(|(rev, b)| Some(*rev) != graph::with(|g| text_revision(g, *el)) || *b != wanted)
+                    }
+                    Output::PlacesNow(..) => false,
                     Output::Conditions(..) => {
                         conditions_wait |= all_stale || state_stale;
                         false
@@ -349,10 +388,16 @@ pub(crate) fn sync_bounds() -> bool {
                     let now = graph::with(|g| g.scroll_max(*el)).unwrap_or_default();
                     if *last != Some(now) { *last = Some(now); calls.push(Output::ScrollRange(*id, Some(now))); }
                 }
-                Output::Text(id, last) => {
-                    let now = graph::with(|g| text_revision(g, *el)).unwrap_or_default();
-                    if *last != Some(now) { *last = Some(now); calls.push(Output::Text(*id, Some(now))); }
+                Output::Places(id, _, last) => {
+                    let wanted = asked.next().unwrap_or_default();
+                    let revision = graph::with(|g| text_revision(g, *el)).unwrap_or_default();
+                    if last.as_ref() != Some(&(revision, wanted.clone())) {
+                        let places = graph::with(|g| caret_places(g, *el, &wanted)).unwrap_or_default();
+                        *last = Some((revision, wanted));
+                        calls.push(Output::PlacesNow(*id, Rc::new(places)));
+                    }
                 }
+                Output::PlacesNow(..) => {}
             }
             if calls.len() > before { *written = frame; }
         }
@@ -370,7 +415,7 @@ pub(crate) fn sync_bounds() -> bool {
             Output::Scroll(id, Some(v)) => { cx.call(id, &v); }
             Output::ScrollRange(id, Some(v)) => { cx.call(id, &v); }
             Output::Conditions(id, _, Some(v)) => { cx.call(id, &v); }
-            Output::Text(id, Some(v)) => { cx.call(id, &v); }
+            Output::PlacesNow(id, places) => { cx.call(id, &places); }
             _ => {}
         }
     }));
