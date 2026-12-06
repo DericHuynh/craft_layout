@@ -92,7 +92,7 @@ fn a_filter_map_of_a_projection_follows_its_keys() {
     root(|cx| {
         let at = cx.input(1u32);
         let window = cx.project(move |cx, out| { let n = cx[at]; out.clear(); for k in n..n + 5 { out.insert(k, k * 10); } });
-        let even = cx.filter_map(window, |_, &k, &v| (k % 2 == 0).then_some(v));
+        let even = window.iter().filter_map(|_, &k, &v| (k % 2 == 0).then_some(v)).collect(cx);
         let four = cx.derive(|cx| cx.get(even, &4).copied());
         assert_eq!((cx[four], cx.len(even)), (Some(40), 2));
         cx[at] = 5;
@@ -116,7 +116,7 @@ fn len_follows_inserts_removals_and_projections() {
         for k in (0..50).step_by(3) { cx.remove(items, &k); }
         cx.remove(items, &0);
         assert_eq!(cx[len], 33);
-        let odd = cx.filter_map(items, |_, _, &v| (v % 2 == 1).then_some(v));
+        let odd = items.iter().filter_map(|_, _, &v| (v % 2 == 1).then_some(v)).collect(cx);
         let odd_len = cx.derive(|cx| cx.len(odd));
         macro_rules! odd { ($cx:expr) => { $cx.iter(items).filter(|(_, v)| **v % 2 == 1).count() } }
         assert_eq!(cx[odd_len], odd!(cx));

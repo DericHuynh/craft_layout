@@ -44,7 +44,7 @@ fn steady_state_writes_and_reads_do_not_allocate() {
         assert_eq!(n, 0, "{n} allocations in 1000 transactions");
         let tasks = cx.keyed::<u32, i64>();
         for k in 0..10 { cx.insert(tasks, k, 0); }
-        let total = cx.fold(tasks, |_, v| *v);
+        let total = tasks.iter().sum(cx);
         let one = cx.derive(|cx| cx.get(tasks, &3).copied());
         for _ in 0..4 { *cx.get_mut(tasks, &3).unwrap() += 1; let _ = (cx[total], cx[one]); }
         let n = allocations(|| {

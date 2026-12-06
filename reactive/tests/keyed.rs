@@ -137,7 +137,7 @@ fn a_fold_counts_without_rescanning() {
     let visited = Cell::new(0);
     root(|cx| {
         let messages = cx.keyed::<u32, u32>();
-        let unread = cx.fold(messages, |_, &m| { visited.set(visited.get() + 1); (m % 2 == 0) as usize });
+        let unread = messages.iter().map(|_, _, &m| { visited.set(visited.get() + 1); (m % 2 == 0) as usize }).sum(cx);
         for m in 0..1000 {
             cx.insert(messages, m, m);
             assert_eq!(cx[unread], (m as usize) / 2 + 1);
@@ -157,7 +157,7 @@ fn a_fold_over_existing_entries_and_its_cutoff() {
         let stock = cx.keyed::<&str, (i64, i64)>();
         cx.insert(stock, "a", (2, 5));
         cx.insert(stock, "b", (1, 7));
-        let value = cx.fold(stock, |_, &(n, price)| (n, n * price));
+        let value = stock.iter().map(|_, _, &(n, price)| (n, n * price)).sum(cx);
         assert_eq!(cx[value], (3, 17));
         let any = cx.derive(|cx| { downstream.set(downstream.get() + 1); cx[value].0 > 0 });
         cx.insert(stock, "a", (2, 5));
@@ -176,8 +176,8 @@ fn matches_a_from_scratch_reference() {
         root(|cx| {
             let model = RefCell::new(std::collections::BTreeMap::<u64, i64>::new());
             let items = cx.keyed::<u64, i64>();
-            let sum = cx.fold(items, |_, &v| v);
-            let count = cx.fold(items, |k, &v| (k % 2 == 0 && v > 50) as u32);
+            let sum = items.iter().sum(cx);
+            let count = items.iter().map(|_, k, &v| (k % 2 == 0 && v > 50) as u32).sum(cx);
             let doubled = cx.family(|cx, k: &u64| cx.get(items, k).map(|v| v * 2));
             let listing = cx.derive(|cx| cx.iter(items).map(|(k, v)| (*k, *v)).collect::<Vec<_>>());
             for &(op, key, value) in &steps {
@@ -258,8 +258,8 @@ fn a_fold_over_a_projection() {
     root(|cx| {
         let tasks = cx.keyed::<u32, (bool, u32)>();
         for (id, done, hours) in [(1, false, 3), (2, true, 5), (3, false, 1)] { cx.insert(tasks, id, (done, hours)); }
-        let open = cx.filter_map(tasks, |_, _, &(done, h)| (!done).then_some(h));
-        let hours = cx.fold(open, |_, &h| h);
+        let open = tasks.iter().filter_map(|_, _, &(done, h)| (!done).then_some(h)).collect(cx);
+        let hours = open.iter().sum(cx);
         assert_eq!(cx[hours], 4);
         cx.get_mut(tasks, &2).unwrap().0 = false;
         assert_eq!(cx[hours], 9);
@@ -275,8 +275,8 @@ fn projections_read_cells_and_compose() {
         let items = cx.keyed::<u32, u32>();
         for k in 0..10 { cx.insert(items, k, k); }
         let threshold = cx.input(5u32);
-        let above = cx.filter_map(items, |cx, _, &v| (v >= cx[threshold]).then_some(v));
-        let even = cx.filter_map(above, |_, _, &v| (v % 2 == 0).then_some(v));
+        let above = items.iter().filter_map(|cx, _, &v| (v >= cx[threshold]).then_some(v)).collect(cx);
+        let even = above.iter().filter_map(|_, _, &v| (v % 2 == 0).then_some(v)).collect(cx);
         let count = cx.derive(|cx| (cx.len(above), cx.len(even)));
         assert_eq!(cx[count], (5, 2));
         cx[threshold] = 8;
@@ -325,13 +325,13 @@ fn filter_map_reruns_only_changed_entries() {
         for k in 0..100 { cx.insert(items, k, k); }
         let bonus = cx.input(0u32);
         let calls = &calls;
-        let mapped = cx.filter_map(items, move |cx, &k, &v| {
+        let mapped = items.iter().filter_map(move |cx, &k, &v| {
             calls.borrow_mut().push(k);
             // Only key 7 reads the bonus.
             let v = if k == 7 { v + cx[bonus] } else { v };
             (v % 2 == 0).then_some(v)
-        });
-        let total = cx.fold(mapped, |_, &v| v as u64);
+        }).collect(cx);
+        let total = mapped.iter().map(|_, _, &v| v as u64).sum(cx);
         assert_eq!(cx[total], (0..100).filter(|v| v % 2 == 0).sum::<u64>());
         calls.borrow_mut().clear();
         *cx.get_mut(items, &4).unwrap() = 5;
@@ -358,7 +358,7 @@ fn filter_map_readers_are_per_key() {
     root(|cx| {
         let items = cx.keyed::<u32, u32>();
         for k in 0..10 { cx.insert(items, k, k); }
-        let doubled = cx.filter_map(items, |_, _, &v| Some(v * 2));
+        let doubled = items.iter().filter_map(|_, _, &v| Some(v * 2)).collect(cx);
         let runs = &runs;
         let three = cx.derive(move |cx| { runs.set(runs.get() + 1); cx.get(doubled, &3).copied() });
         let later = cx.derive(move |cx| { runs.set(runs.get() + 1); cx.get(doubled, &20).copied() });
@@ -410,9 +410,9 @@ fn filter_map_matches_a_from_scratch_model() {
             let mut model = std::collections::BTreeMap::<u64, u64>::new();
             let items = cx.keyed::<u64, u64>();
             let limit = cx.input(25u64);
-            let small = cx.filter_map(items, |cx, _, &v| (v < cx[limit]).then_some(v));
-            let odd = cx.filter_map(small, |_, &k, &v| (v % 2 == 1).then_some(k + v));
-            let sum = cx.fold(odd, |_, &v| v);
+            let small = items.iter().filter_map(|cx, _, &v| (v < cx[limit]).then_some(v)).collect(cx);
+            let odd = small.iter().filter_map(|_, &k, &v| (v % 2 == 1).then_some(k + v)).collect(cx);
+            let sum = odd.iter().sum(cx);
             let keys = cx.derive(|cx| cx.keys(odd).copied().collect::<Vec<_>>());
             let mut lim = 25;
             for &(op, key, value) in &steps {
@@ -437,7 +437,7 @@ fn filter_map_recovers_from_a_panicking_map() {
     root(|cx| {
         let items = cx.keyed::<u32, u32>();
         for k in 0..4 { cx.insert(items, k, k); }
-        let mapped = cx.filter_map(items, |_, _, &v| { assert!(v != 99, "bad value"); Some(v + 1) });
+        let mapped = items.iter().filter_map(|_, _, &v| { assert!(v != 99, "bad value"); Some(v + 1) }).collect(cx);
         *cx.get_mut(items, &1).unwrap() = 99;
         *cx.get_mut(items, &2).unwrap() = 20;
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| { let _ = cx.get(mapped, &0); }));
@@ -454,7 +454,7 @@ fn a_key_arriving_filtered_out_reruns_no_reader() {
     let runs = Cell::new(0);
     root(|cx| {
         let items = cx.keyed::<u32, u32>();
-        let even = cx.filter_map(items, |_, _, &v| (v % 2 == 0).then_some(v));
+        let even = items.iter().filter_map(|_, _, &v| (v % 2 == 0).then_some(v)).collect(cx);
         let runs = &runs;
         let reader = cx.derive(move |cx| { runs.set(runs.get() + 1); cx.get(even, &7).copied() });
         assert_eq!(cx[reader], None);
@@ -532,7 +532,7 @@ fn changed_since_lists_each_changed_key_once() {
         assert_eq!(cx.changed_since(tasks, since).0, Some(vec![]));
 
         // A projection logs the keys whose output changed.
-        let odd = cx.filter_map(tasks, |_, _, v| (v % 2 == 1).then_some(*v));
+        let odd = tasks.iter().filter_map(|_, _, v| (v % 2 == 1).then_some(*v)).collect(cx);
         let (_, mut seen) = cx.changed_since(odd, 0);
         cx.insert(tasks, 2, 21);
         cx.insert(tasks, 0, 2);

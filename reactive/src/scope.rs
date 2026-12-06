@@ -604,10 +604,10 @@ impl<'b, 'p, 's, 'env> Scoped<'b, 'p, 's, 'env> {
         unsafe { &*(keyed as *const crate::Keyed<'s, K, V> as *const crate::Projection<'s, K, V>) }
     }
 
-    /// An aggregate over a collection, kept incrementally ([`Cx::fold`]),
+    /// An aggregate over a collection, kept incrementally ([`Iter::sum`](crate::Iter::sum)),
     /// owned by this scope: its cell goes when the scope ends, and the
     /// collection, which outlives it, stops touching it.
-    pub fn fold<K: 's, V: 's, A: crate::Group + 's, C: crate::Collection<'s, K, V> + ?Sized>(&mut self, collection: &'b C, map: impl Fn(&K, &V) -> A + 'b) -> &'b Derived<'s, A> {
+    pub(crate) fn fold_in<K: 's, V: 's, A: crate::Group + 's, C: crate::Collection<'s, K, V> + ?Sized>(&mut self, collection: &'b C, map: impl Fn(&K, &V) -> A + 'b) -> &'b Derived<'s, A> {
         // SAFETY: the source outlives this scope's `'b`; the fold leaves
         // its list when the scope is freed (`OwnedNodes::detach`).
         let keyed: &'s crate::Keyed<'s, K, V> = unsafe { &*(collection.keyed() as *const crate::Keyed<'s, K, V>) };
@@ -636,10 +636,33 @@ impl<'b, 'p, 's, 'env> Scoped<'b, 'p, 's, 'env> {
         unsafe { &*cell }
     }
 
-    /// A projection of `source`, entry by entry ([`Cx::filter_map`]), owned
+    pub(crate) fn best_by<K: Ord + Clone + 's, V: 's, A: Ord + Clone + 's, F: Fn(&K, &V) -> A + 'b, const MAX: bool, C: crate::Collection<'s, K, V> + ?Sized>(&mut self, collection: &'b C, map: F) -> &'b Derived<'s, Option<(K, A)>> {
+        // SAFETY: as in `fold`.
+        let keyed: &'s crate::Keyed<'s, K, V> = unsafe { &*(collection.keyed() as *const crate::Keyed<'s, K, V>) };
+        if let Some(driver) = keyed.driver { self.cx.refresh(driver); }
+        let id = self.cx.add_node(Kind::Input);
+        self.rec().nodes.push(id);
+        let cell = self.keep(Derived { id, value: UnsafeCell::new(None), _brand: PhantomData });
+        let state = self.keep(crate::BestState::<K, V, A, F, MAX>::new(cell, keyed, map));
+        let touch: *const (dyn crate::Touch + 'b) = state;
+        let compute: *const (dyn Recompute<'s, 'env> + 'b) = state;
+        let owned: *const (dyn crate::OwnedNodes + 'b) = state;
+        // SAFETY: as in `fold`.
+        let (touch, compute, owned): (*const (dyn crate::Touch + 's), *const (dyn Recompute<'s, 'env> + 's), *const (dyn crate::OwnedNodes + 's)) = unsafe { (core::mem::transmute(touch), core::mem::transmute(compute), core::mem::transmute(owned)) };
+        unsafe { &mut *keyed.inner.get() }.folds.push(touch);
+        self.rec().collections.push(owned);
+        let graph = self.cx.graph.get_mut();
+        graph.set_kind(id, Kind::Derived(compute));
+        graph.nodes[id as usize].mark = crate::Mark::Dirty;
+        self.cx.refresh(id);
+        // SAFETY: as in `input`.
+        unsafe { &*cell }
+    }
+
+    /// A projection of `source`, entry by entry ([`Iter::collect`](crate::Iter::collect)), owned
     /// by this scope: its entries, flags and output go when the scope ends.
     /// `source` lives at least as long (its handle outlives `'b`).
-    pub fn filter_map<K: Ord + Clone + 's, V: 's, W: PartialEq + 's, C: crate::Collection<'s, K, V> + ?Sized>(&mut self, source: &'b C, map: impl Fn(&Cx<'s, 'env>, &K, &V) -> Option<W> + 'b) -> &'b crate::Projection<'s, K, W> {
+    pub(crate) fn filter_map_in<K: Ord + Clone + 's, V: 's, W: PartialEq + 's, C: crate::Collection<'s, K, V> + ?Sized>(&mut self, source: &'b C, map: impl Fn(&Cx<'s, 'env>, &K, &V) -> Option<W> + 'b) -> &'b crate::Projection<'s, K, W> {
         // SAFETY: the rule keeps the source's address; the source outlives
         // this scope's `'b`, and the rule goes with the scope.
         let source: &'s crate::Keyed<'s, K, V> = unsafe { &*(source.keyed() as *const crate::Keyed<'s, K, V>) };
@@ -656,7 +679,7 @@ impl<'b, 'p, 's, 'env> Scoped<'b, 'p, 's, 'env> {
         let out_ref: &'s crate::Keyed<'s, K, W> = unsafe { &*out };
         let owner = self.cx.map_slot(driver);
         let map = erase!(map, dyn Fn(&Cx<'s, 'env>, &K, &V) -> Option<W> + 'b => dyn Fn(&Cx<'s, 'env>, &K, &V) -> Option<W> + 's);
-        let rule = self.keep(crate::MapRule { source, out: out_ref, map, owner, entries: core::cell::UnsafeCell::new(Vec::new()), any: core::cell::Cell::new(false), structural: core::cell::Cell::new(false), holds: core::cell::Cell::new([0; 3]), group: core::cell::Cell::new(0), adopted: core::cell::RefCell::new(BTreeMap::new()) });
+        let rule = self.keep(crate::MapRule { source, out: out_ref, map, owner, entries: core::cell::Cell::new(0), _env: core::marker::PhantomData, any: core::cell::Cell::new(false), structural: core::cell::Cell::new(false), holds: core::cell::Cell::new([0; 3]), group: core::cell::Cell::new(0), adopted: core::cell::RefCell::new(BTreeMap::new()) });
         let erased: *const (dyn crate::OwnedNodes + 'b) = rule;
         // SAFETY: the rule lives in this scope's arena (module docs).
         let erased: *const (dyn crate::OwnedNodes + 's) = unsafe { core::mem::transmute(erased) };
@@ -778,7 +801,7 @@ impl<'s, 'env> core::ops::Deref for Scoped<'_, '_, 's, 'env> {
 
 /// Writes and the root's operations (`insert`, `reload`, `transaction`)
 /// through the scope. Every creator of the root's (`input`, `derive`,
-/// `keyed`, `family`, `fold`, `project`, ...) has a scope-owned one of the
+/// `keyed`, `family`, `project`, the chains' consumers, ...) has a scope-owned one of the
 /// same name here, which method calls find first, so nothing made through
 /// a scope outlives it by accident.
 impl<'s, 'env> core::ops::DerefMut for Scoped<'_, '_, 's, 'env> {
@@ -792,4 +815,26 @@ impl<'a, 's, 'env, H: crate::Place<'s> + ?Sized> Index<&'a H> for Scoped<'_, '_,
 
 impl<'a, 's, 'env, H: crate::PlaceMut<'s> + ?Sized> IndexMut<&'a H> for Scoped<'_, '_, 's, 'env> {
     fn index_mut(&mut self, handle: &'a H) -> &mut H::Value { &mut self.cx[handle] }
+}
+
+impl<'b, 'p, 's: 'b, 'env: 's> crate::Build<'b, 's, 'env> for Scoped<'b, 'p, 's, 'env> {
+    fn __filter_map<K: Ord + Clone + 's, V: 's, W: PartialEq + 's>(&mut self, source: &'b crate::Keyed<'s, K, V>, map: impl Fn(&Cx<'s, 'env>, &K, &V) -> Option<W> + 'b) -> &'b crate::Projection<'s, K, W> { self.filter_map_in(source, map) }
+    fn __fold<K: 's, V: 's, A: crate::Group + 's>(&mut self, source: &'b crate::Keyed<'s, K, V>, map: impl Fn(&K, &V) -> A + 'b) -> &'b Derived<'s, A> { self.fold_in(source, map) }
+    fn __best<K: Ord + Clone + 's, V: 's, A: Ord + Clone + 's, const MAX: bool>(&mut self, source: &'b crate::Keyed<'s, K, V>, map: impl Fn(&K, &V) -> A + 'b) -> &'b Derived<'s, Option<(K, A)>> { self.best_by::<K, V, A, _, MAX, _>(source, map) }
+    fn __index<K: Ord + Clone + 's, S: Ord + Clone + 's, W: Clone + 's>(&mut self, source: &'b crate::Keyed<'s, K, (S, W)>) -> &'b crate::Order<'s, K, S, W> {
+        // SAFETY: the source outlives this scope's `'b`; the index leaves
+        // its list when the scope is freed (`OwnedNodes::detach`).
+        let source: &'s crate::Keyed<'s, K, (S, W)> = unsafe { &*(source as *const crate::Keyed<'s, K, (S, W)>) };
+        let index = self.keep(crate::Order::new(source));
+        let touch: *const (dyn crate::Touch + 'b) = index;
+        let owned: *const (dyn crate::OwnedNodes + 'b) = index;
+        // SAFETY: as in `fold_in`.
+        let (touch, owned): (*const (dyn crate::Touch + 's), *const (dyn crate::OwnedNodes + 's)) = unsafe { (core::mem::transmute(touch), core::mem::transmute(owned)) };
+        unsafe { &mut *source.inner.get() }.folds.push(touch);
+        self.rec().collections.push(owned);
+        // SAFETY: as in `input`.
+        unsafe { &*index }
+    }
+    fn __derive<T: PartialEq + 's>(&mut self, rule: impl Fn(&Cx<'s, 'env>) -> T + 'b) -> &'b Derived<'s, T> { self.derive(rule) }
+    fn __project<K: Ord + Clone + 's, V: PartialEq + 's>(&mut self, rule: impl Fn(&Cx<'s, 'env>, &mut crate::Draft<'_, K, V>) + 'b) -> &'b crate::Projection<'s, K, V> { self.project(rule) }
 }

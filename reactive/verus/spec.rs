@@ -184,27 +184,28 @@ impl<'a, 's, 'env> Cx<'a, 's, 'env> {
         self.cx.remove(c.h, key)
     }
 
-    /// An incremental aggregate. `map` reads no cells, so the fold has rank 1.
+    /// An incremental sum, `c.iter().map(..).sum(cx)`. `map` reads no
+    /// cells, so the sum has rank 1.
     /// (`Group` is only a bound here; its methods are not specified.)
     #[verifier::external_body]
     #[verifier::allow(undeclared_external_trait)]
-    pub fn fold<K: 's, V: 's, A: craft_reactive::Group + 's, F: Fn(&K, &V) -> A + 's>(&mut self, c: Keyed<'s, K, V>, map: F) -> (d: Derived<'s, A>)
+    pub fn sum<K: Ord + Clone + 's, V: 's, A: craft_reactive::Group + 's, F: Fn(&K, &V) -> A + 's>(&mut self, c: Keyed<'s, K, V>, map: F) -> (d: Derived<'s, A>)
         requires forall|k: &K, v: &V| call_requires(map, (k, v)),
         ensures d.rank@ == 1,
     {
-        Derived { h: self.cx.fold(c.h, map), rank: Ghost::assume_new() }
+        Derived { h: c.h.iter().map(move |_, k, v| map(k, v)).sum(&mut *self.cx), rank: Ghost::assume_new() }
     }
 
-    /// A collection mapped entry by entry, of rank `rank`: each entry's map
-    /// reads like a derive's of that rank.
+    /// A collection mapped entry by entry, `c.iter().filter_map(..).collect(cx)`,
+    /// of rank `rank`: each entry's map reads like a derive's of that rank.
     #[verifier::external_body]
-    pub fn filter_map<K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Reader<'_, 's, 'env>, &K, &V) -> Option<W> + 's>(&mut self, rank: Ghost<nat>, c: Keyed<'s, K, V>, map: F) -> (p: Projection<'s, K, W>)
+    pub fn collect<K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Reader<'_, 's, 'env>, &K, &V) -> Option<W> + 's>(&mut self, rank: Ghost<nat>, c: Keyed<'s, K, V>, map: F) -> (p: Projection<'s, K, W>)
         requires
             0 < rank@,
             forall|r: &Reader<'_, 's, 'env>, k: &K, v: &V| r.rank@ == rank@ ==> call_requires(map, (r, k, v)),
         ensures p.rank@ == rank@,
     {
-        Projection { h: self.cx.filter_map(c.h, move |cx, k, v| map(&Reader { cx, rank: Ghost::assume_new() }, k, v)), rank }
+        Projection { h: c.h.iter().filter_map(move |cx, k, v| map(&Reader { cx, rank: Ghost::assume_new() }, k, v)).collect(&mut *self.cx), rank }
     }
 
     /// A projection of rank `rank`: its rule reads like a derive's.

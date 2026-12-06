@@ -50,8 +50,8 @@ fn collections_match_references_and_key_readers_are_minimal() {
         root(|cx| {
             let items = cx.keyed::<u32, i64>();
             let limit = cx.input(10i64);
-            let small = cx.filter_map(items, |cx, _, &v| (v < cx[limit]).then_some(v * 2));
-            let odd = cx.filter_map(small, |_, &k, &v| ((v / 2) % 2 != 0).then_some(v + k as i64));
+            let small = items.iter().filter_map(|cx, _, &v| (v < cx[limit]).then_some(v * 2)).collect(cx);
+            let odd = small.iter().filter_map(|_, &k, &v| ((v / 2) % 2 != 0).then_some(v + k as i64)).collect(cx);
             let groups = cx.project(|cx, out| {
                 let mut g = BTreeMap::<i64, Vec<u32>>::new();
                 for (&k, &v) in cx.iter(items) { g.entry(v.rem_euclid(5)).or_default().push(k); }
@@ -62,8 +62,8 @@ fn collections_match_references_and_key_readers_are_minimal() {
                 out.clear();
                 if let Some((&k, &v)) = cx.iter(items).max_by_key(|(k, v)| (**v, std::cmp::Reverse(**k))) { out.insert(k, v); }
             });
-            let total = cx.fold(odd, |_, &v| v);
-            let count = cx.fold(items, |_, _| 1i64);
+            let total = odd.iter().sum(cx);
+            let count = items.iter().map(|_, _, _| 1i64).sum(cx);
             // Per-key readers over the outputs, for keys present or not.
             let mut readers = Vec::new();
             for r in 0..scale(12, 4) {

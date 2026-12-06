@@ -324,7 +324,7 @@ fn a_scopes_projection_is_freed_with_it() {
         for round in 0..1001u32 {
             if round == 1 { before = cx.__node_count(); }
             let (child, ()) = cx.scope(|cx| {
-                let evens = cx.filter_map(source, |_, _, v| (v % 20 == 0).then_some(v + 1));
+                let evens = source.iter().filter_map(|_, _, v| (v % 20 == 0).then_some(v + 1)).collect(cx);
                 cx.effect(move |cx| (cx.get(evens, &2).copied(), cx.get(evens, &6).copied(), cx.len(evens)), move |_, v| seen.borrow_mut().push(v));
             });
             if round == 0 {
@@ -466,7 +466,7 @@ fn a_scoped_fold_leaves_its_source_when_the_scope_ends() {
         let seen = Rc::new(Cell::new(0i64));
         let s = seen.clone();
         let (child, ()) = cx.scope(|cx| {
-            let total = cx.fold(items, |_, &v| v);
+            let total = items.iter().sum(cx);
             cx.effect(move |cx| cx[total], move |_, t| s.set(t));
         });
         assert_eq!(seen.get(), 30);

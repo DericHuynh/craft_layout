@@ -12,7 +12,7 @@
 //! |---|---|---|
 //! | Words | `M`, `Prio`, `Stage`, `Duty`, `German` | messages, arguments, plurals, selects, terms, parts, `ALL`, translations, `language_pack!`, `messages_for!`, `Text::spans` |
 //! | Names | `#[name(..)]` | ids, groups, peers, containers, preferences, actions (`NamedAction`, `keymap`, `cx.enable`, `shortcut`, `run_action`) |
-//! | Data | `Issue`, `Person`, `Tracker` | `#[derive(Model)]` (nested), `keyed`, entries, field handles, `lens`, `fields`, transactions, effects, `which` |
+//! | Data | `Issue`, `Person`, `Tracker` | `#[derive(Model)]` (nested), `keyed`, entries, field handles, `lens`, `fields`, collection chains, transactions, effects, `which` |
 //! | Queries | `Tracker::insights` | `filter`, `sort_by`, `select`, `partition`, `count`, `sum`, `distinct`, `group_by`, `window`, `first`, `map`, `join`, `rows`, `family`, `filter_map`, `project`, `derive_in_place`, `writable`, `untracked` |
 //! | Server | `Server`, `Tracker::detail` | `resource`, `optimistic`, `action`, `loading`, `catch`, `task`, `enter`, `HostCell`, `Shared` |
 //! | Shell | `shell` | title bar, menu bar, sidebar, resizable panes, status bar, palette, toasts, window open/close requests |
@@ -788,7 +788,7 @@ fn insights_page<'b>(cx: &mut Ui<'b>, t: Tracker<'b>, labels: &Shared<u32, &'sta
     // A value per person, made when first read and kept per key.
     let load = cx.family(move |cx, who: &u32| cx.iter(t.issues).filter(|(_, i)| !i.done && i.assignee.name == PEOPLE[*who as usize]).map(|(_, i)| i.points).sum::<u32>());
     // Per entry, kept per changed entry: the urgent titles, shouted.
-    let shouted = cx.filter_map(t.issues, |_, _, i| (i.prio == Prio::Urgent).then(|| i.title.to_uppercase()));
+    let shouted = t.issues.iter().filter_map(|_, _, i| (i.prio == Prio::Urgent).then(|| i.title.to_uppercase())).collect(cx);
     // A collection the rule rebuilds whole: words used in titles, counted.
     let words = cx.project(move |cx, out| {
         let mut counts = BTreeMap::new();

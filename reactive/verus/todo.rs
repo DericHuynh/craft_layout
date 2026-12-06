@@ -46,12 +46,12 @@ pub fn build<'a, 's, 'env>(cx: &mut Cx<'a, 's, 'env>, done: Vec<bool>) -> Todo<'
 
 /// Open tasks in a collection, counted incrementally.
 pub fn open_count<'a, 's, 'env>(cx: &mut Cx<'a, 's, 'env>, tasks: Keyed<'s, u32, bool>) -> Derived<'s, u64> {
-    cx.fold(tasks, |_id: &u32, done: &bool| -> u64 { if *done { 0 } else { 1 } })
+    cx.sum(tasks, |_id: &u32, done: &bool| -> u64 { if *done { 0 } else { 1 } })
 }
 
 /// The open tasks, mapped entry by entry (rank 1), counted at rank 2.
 pub fn open_tasks<'a, 's, 'env>(cx: &mut Cx<'a, 's, 'env>, tasks: Keyed<'s, u32, bool>) -> Derived<'s, bool> {
-    let open = cx.filter_map(Ghost(1), tasks, move |r: &Reader<'_, 's, 'env>, id: &u32, done: &bool| -> Option<()>
+    let open = cx.collect(Ghost(1), tasks, move |r: &Reader<'_, 's, 'env>, id: &u32, done: &bool| -> Option<()>
         requires r.rank@ == 1
     { if *done { None } else { Some(()) } });
     cx.derive(Ghost(2), move |r: &Reader<'_, 's, 'env>| -> bool

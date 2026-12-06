@@ -116,7 +116,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use alloc::rc::Rc;
 use core::ptr::NonNull;
-use craft_reactive::{Child, Cx, Scope, Scoped};
+use craft_reactive::{Build, Child, Cx, Scope, Scoped};
 /// The cell handles components keep and pass around.
 /// `Model` is the trait and its derive: `#[derive(Model)]` on a struct.
 pub use craft_reactive::{Derived, Field, FieldAt, FieldOf, HandlerId, Input, Keyed, Lens, Model, Place, PlaceMut, lens};
@@ -136,7 +136,7 @@ pub struct Ui<'b>(Scoped<'b, 'b, 'static, 'static>);
 pub struct Sub<'b, 'p>(Scoped<'b, 'p, 'static, 'static>);
 
 /// A component's context is its scope's ([`Scoped`]): its creators
-/// (`input`, `derive`, `keyed`, `family`, `fold`, ...), and through it the
+/// (`input`, `derive`, `keyed`, `family`, the collection chains' consumers, ...), and through it the
 /// root's reads, writes and operations (`insert`, `reload`); `Ui`'s own
 /// methods are those that also carry the view's context (its strings,
 /// theme and id scope) into what they run later.
@@ -147,6 +147,17 @@ impl<'b> core::ops::Deref for Ui<'b> {
 
 impl<'b> core::ops::DerefMut for Ui<'b> {
     fn deref_mut(&mut self) -> &mut Scoped<'b, 'b, 'static, 'static> { &mut self.0 }
+}
+
+/// A component's collection chains are its scope's: `items.iter()...
+/// .collect(cx)` goes with the component.
+impl<'b> craft_reactive::Build<'b, 'static, 'static> for Ui<'b> {
+    fn __filter_map<K: Ord + Clone + 'static, V: 'static, W: PartialEq + 'static>(&mut self, source: &'b Keyed<'static, K, V>, map: impl Fn(&Cx<'static, 'static>, &K, &V) -> Option<W> + 'b) -> &'b craft_reactive::Projection<'static, K, W> { self.0.__filter_map(source, map) }
+    fn __fold<K: 'static, V: 'static, A: craft_reactive::Group + 'static>(&mut self, source: &'b Keyed<'static, K, V>, map: impl Fn(&K, &V) -> A + 'b) -> &'b Derived<'static, A> { self.0.__fold(source, map) }
+    fn __best<K: Ord + Clone + 'static, V: 'static, A: Ord + Clone + 'static, const MAX: bool>(&mut self, source: &'b Keyed<'static, K, V>, map: impl Fn(&K, &V) -> A + 'b) -> &'b Derived<'static, Option<(K, A)>> { self.0.__best::<K, V, A, MAX>(source, map) }
+    fn __index<K: Ord + Clone + 'static, S: Ord + Clone + 'static, W: Clone + 'static>(&mut self, source: &'b Keyed<'static, K, (S, W)>) -> &'b craft_reactive::Order<'static, K, S, W> { self.0.__index(source) }
+    fn __derive<T: PartialEq + 'static>(&mut self, rule: impl Fn(&Cx<'static, 'static>) -> T + 'b) -> &'b Derived<'static, T> { self.0.__derive(rule) }
+    fn __project<K: Ord + Clone + 'static, V: PartialEq + 'static>(&mut self, rule: impl Fn(&Cx<'static, 'static>, &mut craft_reactive::Draft<'_, K, V>) + 'b) -> &'b craft_reactive::Projection<'static, K, V> { self.0.__project(rule) }
 }
 
 impl<'b, 'p> core::ops::Deref for Sub<'b, 'p> {

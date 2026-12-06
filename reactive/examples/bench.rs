@@ -91,7 +91,7 @@ fn main() {
         time("keyed insertion", 100_000, || for k in 0..100_000 { cx.insert(rows, k, 0); });
         // Filtered out (`BENCH`), the rows are still needed below.
         if cx.get(rows, &0).is_none() { for k in 0..100_000 { cx.insert(rows, k, 0); } }
-        let total = cx.fold(rows, |_, v| *v);
+        let total = rows.iter().sum(cx);
         let one = cx.derive(|cx| cx.get(rows, &500).copied());
         time("row mutation + fold + key reader", 1_000_000, || for i in 0..1_000_000u64 {
             *cx.get_mut(rows, &((i % 1000) as u32)).unwrap() += 1;
@@ -111,13 +111,13 @@ fn main() {
     root(|cx| {
         let items = cx.keyed::<u32, u32>();
         for k in 0..10_000 { cx.insert(items, k, k % 100); }
-        let in_7 = cx.filter_map(items, |_, _, &g| (g == 7).then_some(()));
-        let size = cx.fold(in_7, |_, _| 1usize);
+        let in_7 = items.iter().filter_map(|_, _, &g| (g == 7).then_some(())).collect(cx);
+        let size = in_7.iter().count(cx);
         time("regroup one of 10,000 entries + read a group (filter_map + fold)", 1_000_000, || for i in 0..1_000_000u32 {
             *cx.get_mut(items, &(i % 10_000)).unwrap() = (i / 10_000 + i) % 100;
             black_box(cx[size]);
         });
-        let doubled = cx.filter_map(items, |_, _, &g| Some(g * 2));
+        let doubled = items.iter().filter_map(|_, _, &g| Some(g * 2)).collect(cx);
         let one = cx.derive(|cx| cx.get(doubled, &500).copied());
         time("filter_map: one entry changed + key reader", 1_000_000, || for i in 0..1_000_000u32 {
             *cx.get_mut(items, &(i % 10_000)).unwrap() += 1;
@@ -221,6 +221,57 @@ fn main() {
         time("project: clear and refill 100 keys (per refill)", 100_000, || for i in 1..=100_000u32 {
             cx[round] = i;
             black_box(cx[first]);
+        });
+    });
+    // max_by over 10,000 entries: values below 1,000, and the case's own
+    // maxima of 1,000 at the keys given.
+    macro_rules! best {
+        ($ties:expr, |$cx:ident, $items:ident, $top:ident| $body:expr) => {
+            root(|$cx| {
+                let $items = $cx.keyed::<u32, u32>();
+                for k in 0..10_000u32 { $cx.insert($items, k, if $ties.contains(&k) { 1000 } else { k * 7 % 1000 }); }
+                let $top = $items.iter().max($cx);
+                black_box($cx[$top]);
+                $body;
+            })
+        };
+    }
+    best!([5000u32], |cx, items, top| time("max_by: one entry changed, winner kept", 1_000_000, || for i in 0..1_000_000u32 {
+        *cx.get_mut(items, &(i % 5000)).unwrap() = i % 1000;
+        black_box(cx[top]);
+    }));
+    best!([5000u32, 5001], |cx, items, top| time("max_by: winner removed, next tie adjacent", 1_000_000, || for _ in 0..1_000_000u32 {
+        cx.remove(items, &5000);
+        black_box(cx[top]);
+        cx.insert(items, 5000, 1000);
+        black_box(cx[top]);
+    }));
+    best!([5000u32, 6000], |cx, items, top| time("max_by: winner removed, next tie 1,000 keys on", 100_000, || for _ in 0..100_000u32 {
+        cx.remove(items, &5000);
+        black_box(cx[top]);
+        cx.insert(items, 5000, 1000);
+        black_box(cx[top]);
+    }));
+    best!([5000u32], |cx, items, top| time("max_by: the only max removed (full rescan)", 10_000, || for _ in 0..10_000u32 {
+        cx.remove(items, &5000);
+        black_box(cx[top]);
+        cx.insert(items, 5000, 1000);
+        black_box(cx[top]);
+    }));
+    root(|cx| {
+        let items = cx.keyed::<u32, u32>();
+        for k in 0..10_000u32 { cx.insert(items, k, k * 7 % 10_007); }
+        let low = items.sorted_iter(|_, _, &v| v).first(cx);
+        let page = items.sorted_iter(|_, _, &v| v).take(20).collect(cx);
+        let one = cx.derive(move |cx| cx.get(page, &0).copied());
+        black_box((cx[low], cx[one]));
+        time("sorted_iter: one entry changed + first (O(log n))", 1_000_000, || for i in 0..1_000_000u32 {
+            *cx.get_mut(items, &(i % 10_000)).unwrap() = (i * 13) % 10_007;
+            black_box(cx[low]);
+        });
+        time("sorted_iter: one entry changed + top 20 key reader", 1_000_000, || for i in 0..1_000_000u32 {
+            *cx.get_mut(items, &(i % 10_000)).unwrap() = (i * 17) % 10_007;
+            black_box(cx[one]);
         });
     });
         time("root setup and teardown (100 cells)", 10_000, || for _ in 0..10_000 {

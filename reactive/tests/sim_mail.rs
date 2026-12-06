@@ -66,7 +66,7 @@ fn app<'env>(server: Server, screen: Screen) -> App<'env, Event> {
         let selected = cx.input(None::<u32>);
 
         // The folder's messages, kept per entry.
-        let in_folder = cx.filter_map(messages, move |cx, _, m| (m.folder == cx[folder]).then(|| m.clone()));
+        let in_folder = messages.iter().filter_map(move |cx, _, m| (m.folder == cx[folder]).then(|| m.clone())).collect(cx);
 
         // Unread counts per folder: one fold per folder would need a fold
         // keyed by folder (friction 1); a projection re-run per change.

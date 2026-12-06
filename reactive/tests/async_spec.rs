@@ -373,10 +373,10 @@ fn collections_hold_per_key() {
         let rate = cx.resource(|cx| cx[limit], move |l| s.fetch(l));
         let items = cx.keyed::<u32, u32>();
         for k in 0..4 { cx.insert(items, k, k); }
-        let scaled = cx.filter_map(items, |cx, _, &v| {
+        let scaled = items.iter().filter_map(|cx, _, &v| {
             let r = cx[rate].as_deref().map_or(1, |r| r.len() as u32);
             (v * r < cx[limit]).then_some(v * r)
-        });
+        }).collect(cx);
         let top = cx.project(|cx, out| {
             let r = cx[rate].as_deref().map_or(1, |r| r.len() as u32);
             out.reconcile((0..4u32).filter(|k| k * r >= 2).map(|k| (k, k * r)));
@@ -427,8 +427,8 @@ fn holds_flow_through_filter_map_and_folds() {
         let rate = cx.resource(|cx| cx[q], move |v| s.fetch(v));
         let items = cx.keyed::<u32, u32>();
         for k in 0..3 { cx.insert(items, k, k); }
-        let scaled = cx.filter_map(items, move |cx, _, &v| Some(v * cx[rate].as_deref().map_or(1, |r| r.len() as u32)));
-        let total = cx.fold(scaled, |_, &v| v);
+        let scaled = items.iter().filter_map(move |cx, _, &v| Some(v * cx[rate].as_deref().map_or(1, |r| r.len() as u32))).collect(cx);
+        let total = scaled.iter().sum(cx);
         server.answer(cx, 1, "x");
         assert_eq!(cx[total], 3);
         cx.transaction(|cx| cx[q] = 2);
