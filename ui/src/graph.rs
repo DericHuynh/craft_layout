@@ -606,11 +606,47 @@ impl Graph {
                 parts.entry("params.node").or_default().insert(format!("{:?}", params.node));
             }
         }
+        // How far each element is from the defaults (`STORAGE.md`): its
+        // style and params as leaves, compared one by one.
+        let style_default = leaves(&format!("{:#?}", Style::default()));
+        let params_default = leaves(&format!("{:#?}", craft_layout::LayoutParams::DEFAULT));
+        let mut deviating: BTreeMap<alloc::string::String, usize> = BTreeMap::new();
+        let (mut style_off, mut params_off) = (0usize, 0usize);
+        let mut stack = alloc::vec![self.body];
+        while let Some(el) = stack.pop() {
+            stack.extend(self.tree.children(el));
+            let Some(node) = self.data(el) else { continue };
+            for (path, value) in leaves(&format!("{:#?}", &*node.style)) {
+                if style_default.iter().find(|(p, _)| *p == path).is_none_or(|(_, v)| *v != value) {
+                    style_off += 1;
+                    *deviating.entry(format!("style.{path}")).or_default() += 1;
+                }
+            }
+            if let Some(params) = self.tree.params(el) {
+                for (path, value) in leaves(&format!("{params:#?}")) {
+                    if params_default.iter().find(|(p, _)| *p == path).is_none_or(|(_, v)| *v != value) {
+                        params_off += 1;
+                        *deviating.entry(format!("params.{path}")).or_default() += 1;
+                    }
+                }
+            }
+        }
         let mut out = format!("{elements} elements\n");
+        out += &format!("  leaves: style {}, params {}; off default per element: style {:.2}, params {:.2}\n",
+            style_default.len(), params_default.len(), style_off as f64 / elements.max(1) as f64, params_off as f64 / elements.max(1) as f64);
+        let mut paths: alloc::vec::Vec<_> = deviating.into_iter().collect();
+        paths.sort_by(|a, b| b.1.cmp(&a.1));
+        for (path, n) in paths.iter().take(24) {
+            out += &format!("    off default {n:>7} ({:5.1}%) {path}\n", 100.0 * *n as f64 / elements.max(1) as f64);
+        }
         out += &format!("  bytes: Node {}, Extra {}, TextPart {}, tree slot {}, LayoutParams {}\n",
             core::mem::size_of::<Node>(), core::mem::size_of::<Extra>(), core::mem::size_of::<TextPart>(),
             elements::SLOT_BYTES, core::mem::size_of::<craft_layout::LayoutParams>());
         out += &format!("  kinds: {kinds:?}\n");
+        out += &format!("  caches: rules {} entries of {} B, text {} entries of {} B, styles table {} buckets\n",
+            self.rules_cache.borrow().len(), core::mem::size_of::<(El, RulesNode)>(),
+            self.text_cache.borrow().len(), core::mem::size_of::<(El, ResolvedText)>(),
+            self.styles.table.len());
         out += &format!("  distinct styles: {}\n", styles.len());
         for (part, values) in &parts {
             out += &format!("  distinct {part}: {}\n", values.len());
@@ -622,6 +658,40 @@ impl Graph {
         }
         out
     }
+}
+
+/// A pretty `Debug` rendering as its leaves: each scalar's path of field
+/// names and its text. For the census.
+fn leaves(pretty: &str) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)> {
+    use alloc::string::String;
+    let mut path: alloc::vec::Vec<String> = alloc::vec::Vec::new();
+    let mut out = alloc::vec::Vec::new();
+    let mut index: alloc::vec::Vec<usize> = alloc::vec::Vec::new();
+    for line in pretty.lines() {
+        let line = line.trim().trim_end_matches(',');
+        if line.starts_with('}') || line.starts_with(']') || line.starts_with(')') {
+            path.pop();
+            index.pop();
+            continue;
+        }
+        let (name, value) = match line.split_once(": ") {
+            Some((name, value)) => (String::from(name), value),
+            None => {
+                // An item of a list or tuple: named by its position.
+                let at = index.last_mut().map_or(0, |i| { *i += 1; *i - 1 });
+                (alloc::format!("{at}"), line)
+            }
+        };
+        if value.ends_with('{') || value.ends_with('[') || value.ends_with('(') {
+            path.push(name);
+            index.push(0);
+        } else if !line.is_empty() && path.len() > 0 || !line.ends_with('{') {
+            let mut full = path.iter().skip(1).cloned().collect::<alloc::vec::Vec<_>>();
+            full.push(name);
+            out.push((full.join("."), String::from(value)));
+        }
+    }
+    out
 }
 
 /// One fewer z-indexed child, unless the count saturated (it no longer

@@ -209,6 +209,49 @@ What it decides:
 - Culled segments (83% in the scrolling scenes) already keep no body;
   §3.5 extends that to the rest of the derived state.
 
+## 6a. Defaults: how far elements are from them
+
+Each element's `Style` and `LayoutParams` as leaves (126 and 65), compared
+with `Style::default()` and `LayoutParams::DEFAULT` (`tests/census.rs`
+`elements`):
+
+- Style: 0.04 leaves off default per element in plain scenes, 6 in the
+  styled divs (width, height, the four channels of `bg`).
+- Params: about 9 leaves off on *every* element, the same 9 each time:
+  craft_ui's own defaults (start anchors and positions, a column, fit
+  height) against `craft_layout`'s. Measured against the defaults of the
+  framework that made the element, an element is off default in 0 to 2
+  params leaves.
+
+So an element's content is almost all default, provided "default" is the
+framework's, per kind: the per-kind default is a constant, and only the
+deviations are data (§3.2 with "absent" meaning "the kind's default").
+
+## 6b. Caches, and what replaces each
+
+The principle: a cache keeps `f(x)` by `x` because a change to `x` is not
+observed or `f` has no cheap form. With every input change an event, the
+value is *state* maintained by deltas; with `f` in a form cheap to query,
+nothing is remembered.
+
+| Cache | What it keeps | Cost seen | Replaced by |
+| --- | --- | --- | --- |
+| `rules_cache` (`ui/src/graph.rs`) | each element's resolved layout rules, an inherited attribute | one 60 B entry per element, plus map overhead | nearest override on the path: rules declared on few elements, read by a stab of preorder intervals (§3, inherited) |
+| `text_cache` | each text element's inherited text style | one 60 B entry per text element | the same |
+| `Styles` interning table | styles by hash, weak entries swept now and then | about one bucket per element (404 for 3 live styles) | hash-consing by construction: a trie of declaration sequences, so equal builders reach one node |
+| text height table (`layout_tree/text_measure_cache.rs`), the frame's width column, the content cache | measurements by node and width | 256 buckets; 8 B per row; an entry per measured node | the measurement as a function: wrapped height is a non-increasing staircase in the width, kept once per text and rebuilt on its content event; widths are its ends |
+| shape cache (`ui/src/text.rs`, LRU 16,384) | shaped runs by font and string | up to 16,384 runs | shaped runs shared by content with exact lifetimes (refcounted from the texts that show them), not evicted |
+| `ViewportMemo` (`batch/memo.rs`) | up to 8 frames of records, 512 KB, by window size | up to 512 KB | layout as a piecewise-affine function of its constraint: between the widths where a wrap, clamp or min/max switches, positions and sizes are affine in the window; keep the coefficients and the interval, re-solve only on crossing a breakpoint |
+| `GridMemo` (`batch/grid_memo.rs`) | grid snapshots by input size, 768 KB | up to 768 KB | the same, per grid |
+| `LaneMemo` (`solve.rs`) | a lane fold's state partway through a grid's children | per chain | the fold's checkpoints as a sum tree over the children (state, maintained by splices) |
+| `CACHED_SPANS` (`grid_search.rs`) | where backfill last found room | 8 spans per grid | occupancy rows as bit planes: the next free cell is a find-next-zero over words |
+| `ContextMemo` (`ui/src/graph/frame.rs`) | what each element passes to its children while painting | per frame | composition along the path, carried by the walk (an action of the translation, opacity and clip monoids) |
+| `ChildIndex` | children by vertical extent, for bands | per long list | the child sum tree with the semidirect product (`FRAMEWORK.md` §5.4): seek by advance |
+
+Not caches, and kept: the scheduler's records (the fixpoint's state), the
+reactive engine's derived values (materialized views with exact change
+events), glyph atlases on the GPU (a device resource).
+
 ## 7. Open questions
 
 - Chunk size for packed values: bigger chunks amortize the per-chunk header,
