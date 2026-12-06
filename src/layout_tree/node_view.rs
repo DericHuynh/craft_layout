@@ -144,6 +144,14 @@ impl<'a, T> NodeView<'a, T> {
         solved::facts(&Tree(self.tree), self.key).ok_or(TreeError::LayoutUnavailable)
     }
 
+    /// The children's clearance the solver keeps for the node, if it avoids
+    /// its corners, as of the last solve (`LayoutParams`' `layout.clearance`);
+    /// zero for any other node.
+    pub fn clearance(&self) -> crate::Xy<[crate::units::Lu; 2]> {
+        use crate::units::Lu;
+        super::external::kept_clearance(&self.tree.layout_data, self.key).unwrap_or(crate::Xy { x: [Lu::ZERO; 2], y: [Lu::ZERO; 2] })
+    }
+
     /// The node's children, in order.
     #[inline]
     pub fn children(&self) -> impl Iterator<Item = NodeView<'a, T>> + use<'a, T> {

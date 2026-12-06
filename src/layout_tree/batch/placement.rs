@@ -1,11 +1,9 @@
 use crate::NodeParams;
 #[allow(unused_imports)]
 use crate::units::Lu;
-use super::super::LayoutNode;
 use super::{Frame, Host, Node, NodeKey, State};
 use crate::placement_work::PlacementWork;
 use crate::{Axis, ChildrenLayout, LayoutParams, NodeLayoutData, SameInput, Size, Kernel};
-use crate::layout_tree::arena::Arena as SlotMap;
 
 impl State {
     pub(super) fn note_visibility(
@@ -80,22 +78,10 @@ impl State {
             && self.frame.as_ref().is_some_and(|frame| frame.indices.get(&parent).is_some())
     }
 
-    pub(in crate::layout_tree) fn retain_reorder(
-        &mut self,
-        records: &SlotMap<NodeKey, LayoutNode>,
-        table: &crate::params_table::ParamsTable,
-        touched: [Option<NodeKey>; 4],
-        parent: NodeKey,
-        layout: ChildrenLayout,
-    ) {
-        let Some(record) = records.get(parent) else { return };
-        let parent_params = *table.get(record.params);
-        self.retain_reorder_of(records, &parent_params, touched, parent, layout);
-    }
-
-    /// [`retain_reorder`](Self::retain_reorder) for any tree's links, the
-    /// parent's parameters given.
-    pub(in crate::layout_tree) fn retain_reorder_of<R: super::splice::Records + ?Sized>(
+    /// Keeps a reorder among `parent`'s children in the frame: the nodes
+    /// whose links the move changed are `touched`; the parent's parameters
+    /// are given.
+    pub(in crate::layout_tree) fn retain_reorder<R: super::splice::Records + ?Sized>(
         &mut self,
         records: &R,
         parent_style: &LayoutParams,

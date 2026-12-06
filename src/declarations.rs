@@ -1046,8 +1046,9 @@ pub struct ChildrenParams {
     /// their boxes, must miss its curve, so a padded row or a picture sits
     /// flush to its edge and only its background reaches into a corner, to
     /// be clipped by the shape. Zero, the box's own rule, wherever the node
-    /// has text of its own. `LayoutTree` keeps it from the children;
-    /// whatever else is set here is overwritten there.
+    /// has text of its own. The solver keeps it from the children for a
+    /// node that avoids its corners, whatever is set here; read it with
+    /// `NodeView::clearance` or `LayoutData::clearance`.
     pub clearance: Xy<[Lu; 2]>,
     /// Where its children (as a stack, a wrap's line) are larger than its
     /// inner extent on its axis, its arrangement starts them at the start

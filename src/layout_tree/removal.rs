@@ -70,7 +70,7 @@ impl<T> DetachedNodes for Removal<'_, T> {
         let last = self.tree.last_of(id);
         let node = self.tree.nodes.remove(id)?;
         self.tree.params_table.release(node.params);
-        self.tree.content_sizes.remove(id);
+        super::external::forget_contents(&mut self.tree.layout_data, id);
         if let Some(context) = node.context.and_then(|key| self.tree.contexts.as_mut()?.remove(key)) {
             // Each retired value came from a larger slot in the same arena.
             // If amortized growth overreaches, try the representable exact size.

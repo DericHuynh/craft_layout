@@ -22,7 +22,7 @@ mod ascii_width;
 mod specs;
 
 use crate::*;
-use arena::{Arena, ArenaKey, Column, arena_key};
+use arena::{Arena, ArenaKey, arena_key};
 use alloc::sync::Arc;
 use alloc::collections::BTreeMap;
 use id::TreeIdentity;
@@ -97,29 +97,21 @@ pub struct LayoutTree<T = ()> {
     /// (its own or a disabled ancestor's); this keeps its own, so showing an
     /// ancestor again leaves it hidden (`restore_own_disabled`).
     own_disabled: Vec<u64>,
-    /// Some node has been turned (`LayoutParams::turned`); it stays set.
-    any_turned: bool,
     contexts: Option<SlotMap<DefaultKey, T>>,
-    text_heights: text_measure_cache::Cache,
-    // Custom content measurements by node, kept across solves.
-    pub(crate) content_sizes: Column<NodeKey, content_cache::Entries>,
     root: NodeKey,
     owner: TreeIdentity,
     next_incarnation: u64,
-    pixel_scale: Option<crate::units::Factor>,
     warnings: Vec<LayoutWarning<NodeId>>,
-    // The batch scheduler, allocated by the first solve. It solves every
-    // frame, including the first.
-    batch: Vec<batch::State>,
     published: Published,
-    // The frame data of the tree's own `Kernel` view. The batch scheduler
-    // keeps its frame data in its own records.
+    // The tree's layout data as a `TreeAdapter`: the pixel scale and the
+    // solver core (`external`), which schedules every frame, measures and
+    // records the edits, as for any adapter.
     pub(crate) layout_data: LayoutData<NodeKey>,
     // Nodes whose published rectangle changed, while tracking is on.
     moved: Option<Vec<NodeKey>>,
-    /// Set while `refresh_clearances` writes a node's children's clearance,
-    /// which any other edit keeps.
-    keeping_clearance: bool,
+    // The solver's borrowed-data interface is total, but the core keeps its
+    // own records: writes through the tree's view of a record land here.
+    missing_layout: NodeLayoutData,
 }
 
 impl<T: Clone> Clone for LayoutTree<T> {
@@ -136,20 +128,16 @@ impl<T: Clone> Clone for LayoutTree<T> {
             params_table: self.params_table.clone(),
             rects: self.rects.clone(),
             own_disabled: self.own_disabled.clone(),
-            any_turned: self.any_turned,
             contexts: self.contexts.clone(),
-            text_heights: text_measure_cache::Cache::new::<crate::vec_memory::RustVec>(),
-            content_sizes: Column::default(),
             root: self.root,
             owner,
             next_incarnation: self.next_incarnation,
-            pixel_scale: self.pixel_scale,
             warnings,
-            batch: Vec::new(),
             published: self.published_snapshot(),
-            layout_data: LayoutData::new(),
+            // A copied `LayoutData` keeps its pixel scale, not the core.
+            layout_data: self.layout_data.clone(),
             moved: self.moved.as_ref().map(|_| Vec::new()),
-            keeping_clearance: false,
+            missing_layout: NodeLayoutData::new(),
         }
     }
 }
@@ -180,15 +168,13 @@ impl<T> LayoutTree<T> {
         let root_params = params_table.intern(&LayoutParams::DEFAULT);
         let root = nodes.insert_reserved(LayoutNode::initialized(root_params, LayoutParams::DEFAULT.node.disabled, ROOT_INCARNATION));
         LayoutTree {
-            nodes, params_table, rects: Vec::new(), own_disabled: Vec::new(), any_turned: false, contexts: None, text_heights: text_measure_cache::Cache::new::<crate::vec_memory::RustVec>(),
-            content_sizes: Column::default(),
+            nodes, params_table, rects: Vec::new(), own_disabled: Vec::new(), contexts: None,
             root, owner: TreeIdentity::new(root),
-            next_incarnation: structural_guard::INCARNATION_STEP, pixel_scale: None, warnings: Vec::new(),
-            batch: Vec::new(),
+            next_incarnation: structural_guard::INCARNATION_STEP, warnings: Vec::new(),
             published: Published::Nothing,
             layout_data: LayoutData::new(),
             moved: None,
-            keeping_clearance: false,
+            missing_layout: NodeLayoutData::new(),
         }
     }
 
@@ -196,7 +182,7 @@ impl<T> LayoutTree<T> {
     pub(crate) fn published_window(&self) -> Xy<Lu> {
         match &self.published {
             Published::Nothing => Xy::new_symm(Lu::ZERO),
-            Published::Batch => self.batch.first().and_then(batch::State::published_window)
+            Published::Batch => self.scheduler().and_then(batch::State::published_window)
                 .map_or(Xy::new_symm(Lu::ZERO), |window| Xy::new(window.x, window.y)),
             Published::Snapshot(snapshot) => snapshot.window,
         }
@@ -206,7 +192,7 @@ impl<T> LayoutTree<T> {
     pub(crate) fn published_size(&self, key: NodeKey) -> Xy<Lu> {
         match &self.published {
             Published::Nothing => None,
-            Published::Batch => self.batch.first().and_then(|batch| batch.published_size(key))
+            Published::Batch => self.scheduler().and_then(|batch| batch.published_size(key))
                 .map(|size| Xy::new(size.x, size.y)),
             Published::Snapshot(snapshot) => snapshot.sizes.get(&key).copied(),
         }
@@ -228,13 +214,24 @@ impl<T> LayoutTree<T> {
     /// tests of the solver.
     #[cfg(test)]
     pub(crate) fn solved(&self, key: NodeKey) -> &NodeLayoutData {
-        self.batch.first().and_then(|batch| batch.record(key)).expect("a solved node")
+        self.scheduler().and_then(|batch| batch.record(key)).expect("a solved node")
     }
 
     /// The scheduler's frame data after a solve, for white-box tests.
     #[cfg(test)]
     pub(crate) fn solved_data(&self) -> &LayoutData<usize> {
-        self.batch.first().and_then(batch::State::frame_data).expect("a solved frame")
+        self.scheduler().and_then(batch::State::frame_data).expect("a solved frame")
+    }
+
+    /// The solver core's scheduler, once a solve or a setting made one.
+    fn scheduler(&self) -> Option<&batch::State> {
+        external::scheduler(&self.layout_data)
+    }
+
+    /// The tree as the solver core reads it between solves, for its edit
+    /// notices: no measurement is made then.
+    fn idle(&mut self) -> Adapter<'_, T, fn(NodeId, Option<&mut T>, Option<Lu>) -> Xy<Lu>, fn(NodeId, Option<&mut T>, ContentMeasureInput) -> Xy<Lu>> {
+        Adapter::new(self, zero_text::<T>, zero_content::<T>)
     }
 
     pub(crate) fn node_id(&self, key: NodeKey) -> NodeId {
@@ -286,46 +283,20 @@ impl<T> LayoutTree<T> {
             Destination::Before(sibling) => MoveDestination::Before(self.raw_handle(sibling)),
         };
         let key = node.key;
-        // A subtree inserted since the last solve, moving among its parent's
-        // children: the ordered frame reads its links when it applies it.
-        let keeps_insert = self.batch.first().is_some_and(|batch| batch.moves_pending_insert(key)) && {
-            let parent = self.nodes.get(key).and_then(|record| record.parent);
-            let destination_parent = match &destination {
-                MoveDestination::LastChildOf(handle) => Some(handle.key),
-                MoveDestination::Before(handle) => self.nodes.get(handle.key).and_then(|record| record.parent),
-            };
-            parent.is_some() && parent == destination_parent
+        // The core plans the move while the links still stand, as for any
+        // adapter (`register_child_moving`).
+        let destination_parent = match &destination {
+            MoveDestination::LastChildOf(handle) => Some(handle.key),
+            MoveDestination::Before(handle) => self.nodes.get(handle.key).and_then(|record| record.parent),
         };
-        let retained_reorder = (|| {
-            if keeps_insert { return None; }
-            let moved = self.nodes.get(key)?;
-            let parent = moved.parent?;
-            let destination_parent = match &destination {
-                MoveDestination::LastChildOf(handle) => handle.key,
-                MoveDestination::Before(handle) => self.nodes.get(handle.key)?.parent?,
-            };
-            let params = self.params_table.get(self.nodes.get(parent)?.params);
-            (parent == destination_parent && self.batch.first()?.can_retain_reorder(parent, params))
-                .then_some((parent, self.previous_of(key), params.layout.arrangement))
-        })();
+        let planned = self.nodes.contains_key(key) && destination_parent.is_some_and(|parent| self.nodes.contains_key(parent));
+        if let Some(parent) = destination_parent.filter(|_| planned) {
+            external::child_moving::<_, Native>(&mut self.idle(), key, parent);
+        }
         let live = self.nodes.len();
         let result = links::relocate::move_handles(self, node, destination, live);
-        if result.is_ok() && keeps_insert && let Some(batch) = self.batch.first_mut() {
-            batch.keep_moved_insert();
-        }
-        let new_previous = self.previous_of(key);
-        if result.is_ok() && let Some((parent, old_previous, layout)) = retained_reorder
-            && let Some(batch) = self.batch.first_mut()
-        {
-            // The parent and the moved node can change their first/next link.
-            // The previous sibling at either end of the move can change next.
-            batch.retain_reorder(
-                &self.nodes,
-                &self.params_table,
-                [Some(parent), Some(key), old_previous, new_previous],
-                parent,
-                layout,
-            );
+        if planned {
+            if result.is_ok() { external::child_moved::<_, Native>(&mut self.idle(), key); } else { external::unstage(&mut self.layout_data); }
         }
         result
     }
@@ -348,34 +319,13 @@ impl<T> LayoutTree<T> {
                 params.node.disabled |= self.nodes.get(parent).ok_or(TreeError::StaleNode)?.disabled();
             }
         }
-        if params.reframed() || params.layout.containment.avoids_corners() || params.layout.contour_spacing {
-            self.any_turned = true;
-        }
-        // A contour-spaced parent's content size reads its children's
-        // parameters (`geometry::contour_saving`), and a per-item one's
-        // middle items whether a sibling pulls (`sizing_finish::pulled`),
-        // not their slots: rebuild.
-        let contour_parent = match parent {
-            Some(parent) => self.nodes.get(parent).is_some_and(|p| {
-                let params = self.params_table.get(p.params);
-                params.layout.contour_spacing || params.layout.containment == crate::geometry::Containment::AvoidCornersPerItem
-            }),
-            None => false,
-        };
         let node = self.nodes.get_mut(i).ok_or(TreeError::StaleNode)?;
         let old = *self.params_table.get(node.params);
-        // Its children's clearance is the tree's to keep (`refresh_clearances`).
-        if !core::mem::take(&mut self.keeping_clearance) {
-            params.layout.clearance = old.layout.clearance;
-        }
         // The parts the edit changes: all of them compared here, or only
         // the ones a typed setter wrote.
         let parts = crate::incremental::Parts::differing(&old, &params, among);
         if parts.is_empty() {
             return Ok(());
-        }
-        if let Some(batch) = self.batch.first_mut() {
-            if contour_parent { batch.graph_changed(); } else { batch.parameters_changed(i, &old, &params, parts); }
         }
         let disabled_changed = old.node.disabled != params.node.disabled;
         node.params = self.params_table.replace(node.params, &params);
@@ -386,6 +336,7 @@ impl<T> LayoutTree<T> {
                 self.restore_own_disabled(i);
             }
         }
+        external::params_changed::<_, Native>(&mut self.idle(), i, &old, Some(parts));
         Ok(())
     }
 
@@ -395,34 +346,27 @@ impl<T> LayoutTree<T> {
     pub fn remove(&mut self, node: &ChildId) -> Result<(), TreeError> {
         let (i, parent, record) = self.resolve_child(node)?;
         let retired_leaf = if self.contexts.is_some() && record.first_child.is_none() { record.context } else { None };
-        // An ordered frame records the removal (`batch::splice`); otherwise
-        // only a frame's appended tail can be removed in place.
-        let splice = self.batch.first().and_then(|batch| batch.removal_plan(&self.nodes, i, parent));
-        let local_tail = if splice.is_some() { None } else { self.batch.first().and_then(|batch| batch.removable_tail(i)) };
-        self.unlink(i, parent)?;
+        // The core plans the removal while the links still stand, as for
+        // any adapter (`register_child_removing`).
+        external::child_removing::<_, Native>(&mut self.idle(), i);
+        if let Err(error) = self.unlink(i, parent) {
+            external::unstage(&mut self.layout_data);
+            return Err(error);
+        }
         if let Some(key) = retired_leaf {
             // A detached leaf has no remaining removal steps. Retire its
             // payload directly so it drops after the handle becomes stale.
             let removed = self.nodes.remove(i).ok_or(TreeError::StaleNode)?;
             self.params_table.release(removed.params);
-            self.content_sizes.remove(i);
+            external::forget_contents(&mut self.layout_data, i);
             let retired = self.contexts.as_mut().and_then(|contexts| contexts.remove(key));
-            if let Some(tail) = local_tail && let Some(batch) = self.batch.first_mut() {
-                batch.record_local_removal(tail);
-            }
-            if let Some(plan) = splice && let Some(batch) = self.batch.first_mut() {
-                batch.record_removal(i, plan);
-            }
+            external::structure_changed::<_, Native>(&mut self.idle());
             drop(retired);
             return Ok(());
         }
         let result = removal::remove_owned_tree(self, i);
-        if result.is_ok() && let Some(tail) = local_tail && let Some(batch) = self.batch.first_mut() {
-            batch.record_local_removal(tail);
-        }
-        if result.is_ok() && let Some(plan) = splice && let Some(batch) = self.batch.first_mut() {
-            batch.record_removal(i, plan);
-        }
+        // Recorded in place when it was planned; else the graph is captured.
+        external::structure_changed::<_, Native>(&mut self.idle());
         result
     }
 
@@ -476,10 +420,8 @@ impl<T> LayoutTree<T> {
     }
 
     fn mark_content_dirty(&mut self, i: NodeKey) {
-        if let Some(node) = self.nodes.get(i) {
-            if let Some(batch) = self.batch.first_mut() { batch.content_changed(i); }
-            self.text_heights.invalidate_node(incarnation(node.identity));
-            self.content_sizes.remove(i);
+        if self.nodes.contains_key(i) {
+            external::content_changed::<_, Native>(&mut self.idle(), i);
         }
     }
 
@@ -489,11 +431,7 @@ impl<T> LayoutTree<T> {
     /// next rebuild.
     #[doc(hidden)]
     pub fn set_ordered_frames(&mut self, enabled: bool) -> Result<(), TreeError> {
-        if self.batch.is_empty() {
-            self.batch.try_reserve_exact(1).map_err(|_| TreeError::Capacity)?;
-            self.batch.push(batch::State::default());
-        }
-        self.batch[0].set_ordered_frames(enabled);
+        external::scheduler_mut(&mut self.layout_data).set_ordered_frames(enabled);
         Ok(())
     }
 
@@ -503,25 +441,19 @@ impl<T> LayoutTree<T> {
     /// off by default.
     #[doc(hidden)]
     pub fn set_isolated_evaluation(&mut self, enabled: bool) -> Result<(), TreeError> {
-        if self.batch.is_empty() {
-            self.batch.try_reserve_exact(1).map_err(|_| TreeError::Capacity)?;
-            self.batch.push(batch::State::default());
-        }
-        self.batch[0].set_isolated_evaluation(enabled);
+        external::scheduler_mut(&mut self.layout_data).set_isolated_evaluation(enabled);
         Ok(())
     }
 
     /// Makes the next `solve_layout` measure and size every node again. Use it when the measure function changes, for example after a font change.
     pub fn invalidate(&mut self) {
-        if let Some(batch) = self.batch.first_mut() { batch.invalidate(); }
-        self.text_heights.clear::<crate::vec_memory::RustVec>();
-        self.content_sizes.clear();
+        external::invalidate(&mut self.layout_data);
     }
 
     /// Enable pixel-grid rounding for output, or disable it with `None`.
     /// The scale is the number of physical pixels per logical pixel.
     pub fn set_pixel_scale(&mut self, pixels_per_logical_pixel: Option<PixelScale>) {
-        self.pixel_scale = pixels_per_logical_pixel.map(PixelScale::get);
+        self.layout_data.set_pixel_scale(pixels_per_logical_pixel);
     }
 
     /// The parent of a node. Only the root has no parent.
@@ -620,7 +552,7 @@ impl<T> LayoutTree<T> {
     /// child, or ends before the offset.
     pub fn stack_child_at(&self, stack: &NodeId, offset: Lu) -> Result<Option<NodeId>, TreeError> {
         let key = self.resolve_node(stack).map(|_| stack.key())?;
-        Ok(self.batch.first().and_then(|state| state.stack_child_at(key, offset)).map(|child| self.node_id(child)))
+        Ok(self.scheduler().and_then(|state| state.stack_child_at(key, offset)).map(|child| self.node_id(child)))
     }
 
     /// The shape of the last solve's dependency graph, where the scheduler
@@ -628,7 +560,7 @@ impl<T> LayoutTree<T> {
     /// how much a dependency-ordered schedule could run in parallel.
     #[doc(hidden)]
     pub fn dependency_profile(&self) -> Option<batch::DependencyProfile> {
-        self.batch.first().and_then(|state| state.dependency_profile())
+        self.scheduler().and_then(|state| state.dependency_profile())
     }
 
     /// Whether `node` is a relayout boundary (`FRAMEWORK.md` §12.2): neither
@@ -639,23 +571,18 @@ impl<T> LayoutTree<T> {
     /// node has been laid out. It may miss a boundary, never invent one.
     pub fn relayout_boundary(&mut self, node: &NodeId) -> Result<Option<bool>, TreeError> {
         let key = self.resolve_node(node).map(|_| node.key())?;
-        let mut batch = core::mem::take(&mut self.batch);
-        let mut text = |_: NodeId, _: Option<&mut T>, _: Option<Lu>| Xy::new(Lu::ZERO, Lu::ZERO);
-        let mut content = |_: NodeId, _: Option<&mut T>, _: ContentMeasureInput| Xy::new(Lu::ZERO, Lu::ZERO);
-        let mut adapter = Adapter::new(self, &mut text, &mut content);
-        let answer = batch.first_mut().and_then(|state| state.relayout_boundary(&mut adapter, key));
-        self.batch = batch;
+        let answer = external::relayout_boundary::<_, Native>(&mut self.idle(), key);
         answer.transpose().map_err(|_| TreeError::Capacity)
     }
 
     /// The scheduler's record for `key` after the last solve.
     pub(crate) fn solved_record(&self, key: NodeKey) -> Option<&NodeLayoutData> {
-        self.batch.first()?.record(key)
+        self.scheduler()?.record(key)
     }
 
     /// A grid's track sizes across `vertical` as the last solve sized them from its items.
     pub(crate) fn solved_tracks(&self, key: NodeKey, vertical: bool) -> Option<&crate::grid_sizing::SizedTracks> {
-        self.batch.first()?.resolved_tracks(key, vertical)
+        self.scheduler()?.resolved_tracks(key, vertical)
     }
 
     /// The warnings from the last `solve_layout`, including a `Cycle` warning for each size that was
@@ -731,30 +658,16 @@ impl<T> LayoutTree<T> {
     ) -> Result<BatchLayoutStats, BatchLayoutError> {
         let mut text = text;
         let mut content = content;
-        let scale = self.pixel_scale;
-        // The batch scheduler solves every frame. The first solve, and the
-        // first after a structural rebuild, captures its dependency graph.
-        if self.batch.is_empty() {
-            self.batch.try_reserve_exact(1)?;
-            self.batch.push(batch::State::default());
-        }
-        if self.any_turned {
-            self.refresh_clearances();
-        }
-        if let Some(state) = self.batch.first_mut() {
-            state.any_turned |= self.any_turned;
-        }
-        let mut batch = core::mem::take(&mut self.batch);
         let previous_warnings = core::mem::take(&mut self.warnings);
-        let population = self.nodes.len();
         let mut adapter = Adapter::new(self, &mut text, &mut content);
         adapter.min_width = match &mut min_width {
             Some(measure) => Some(&mut **measure),
             None => None,
         };
-        let window = Xy::new(window.x, window.y);
-        let result = batch[0].solve(&mut adapter, population, window, scale);
-        self.batch = batch;
+        // The solver core schedules every frame, as for any adapter. The
+        // first solve, and the first after a structural rebuild, captures
+        // its dependency graph.
+        let result = external::solve_incremental::<_, Native>(&mut adapter, window);
         if result.is_ok() {
             self.published = Published::Batch;
             // The scheduler has seen every removal: freed slots may now
@@ -767,75 +680,6 @@ impl<T> LayoutTree<T> {
             self.warnings = previous_warnings;
         }
         result
-    }
-
-    /// Keeps every corner-avoiding node's `children_clearance` its
-    /// in-flow children's: on each side the least padding they have there,
-    /// infinite for a picture (an image with no children) or an empty band
-    /// across it (`band`), zero for a turned
-    /// or transformed child, whose padding is in its own frame. Zero for a
-    /// node with no in-flow children or with content of its own, which has no
-    /// padding. A change is an edit of the node's layout, seeded as its
-    /// padding's is (`NodeChange::between`).
-    fn refresh_clearances(&mut self) {
-        let mut changed = Vec::new();
-        for (key, node) in self.nodes.iter() {
-            let params = self.params_table.get(node.params);
-            if !params.layout.containment.avoids_corners() { continue; }
-            let clearance = self.clearance_of(key, params);
-            if !clearance.same_input(&params.layout.clearance) {
-                changed.push((key, clearance));
-            }
-        }
-        for (key, clearance) in changed {
-            let Some(node) = self.nodes.get(key) else { continue };
-            let mut params = *self.params_table.get(node.params);
-            params.layout.clearance = clearance;
-            let id = self.node_id(key);
-            self.keeping_clearance = true;
-            let _ = self.update_parts(&id, params, crate::incremental::Parts::LAYOUT);
-            self.keeping_clearance = false;
-        }
-    }
-
-    /// A child with nothing in it that spans its parent on an axis (a
-    /// photo's backdrop, a divider): no content to keep clear, so it runs
-    /// to the edges like a picture.
-    fn band(p: &LayoutParams) -> bool {
-        let spans = |size: crate::Size| matches!(size, crate::Size::Fill | crate::Size::Frac(_));
-        matches!(p.measure.text, crate::TextContent::None) && matches!(p.measure.custom, crate::ContentMeasure::None)
-            && (spans(p.rules.size.x) || spans(p.rules.size.y))
-    }
-
-    fn clearance_of(&self, key: NodeKey, params: &LayoutParams) -> Xy<[Lu; 2]> {
-        let none = Xy { x: [Lu::ZERO; 2], y: [Lu::ZERO; 2] };
-        if !matches!(params.measure.text, crate::TextContent::None) || !matches!(params.measure.custom, crate::ContentMeasure::None) || params.measure.image.is_some() {
-            return none;
-        }
-        let mut least = Xy { x: [Lu::INFINITY; 2], y: [Lu::INFINITY; 2] };
-        let mut any = false;
-        let mut child = self.nodes.get(key).and_then(|n| n.first_child);
-        while let Some(c) = child {
-            let Some(record) = self.nodes.get(c) else { break };
-            let p = self.params_table.get(record.params);
-            if !p.node.disabled && !p.item.free_placement {
-                any = true;
-                let own = if p.reframed() {
-                    none
-                } else if record.first_child.is_none() && (p.measure.image.is_some() || Self::band(p)) {
-                    Xy { x: [Lu::INFINITY; 2], y: [Lu::INFINITY; 2] }
-                } else {
-                    let pad = |v: Lu| if v > Lu::ZERO { v } else { Lu::ZERO };
-                    Xy { x: p.rules.padding.x.map(pad), y: p.rules.padding.y.map(pad) }
-                };
-                for s in 0..2 {
-                    least.x[s] = least.x[s].min(own.x[s]);
-                    least.y[s] = least.y[s].min(own.y[s]);
-                }
-            }
-            child = record.next_sibling;
-        }
-        if any { least } else { none }
     }
 
     fn insert_context(&mut self, value: T) -> Result<DefaultKey, TreeError> {
@@ -859,20 +703,10 @@ impl<T> LayoutTree<T> {
         };
         self.set_own_disabled(i, params.node.disabled);
         self.next_incarnation = next;
-        // A turned node turns off fast paths: it is read on its other axis.
-        if params.reframed() || params.layout.containment.avoids_corners() || params.layout.contour_spacing {
-            self.any_turned = true;
-            if let Some(batch) = self.batch.first_mut() {
-                batch.graph_changed();
-            }
-        }
-        let batch_was_clean = self.batch.first().is_some_and(batch::State::can_record_tail);
         self.link(i, parent, last, None);
-        if let Some(batch) = self.batch.first_mut()
-            && !batch.record_insert(batch_was_clean, &self.nodes, i, parent)
-        {
-            batch.record_local_append(batch_was_clean, &self.nodes, i, parent, last);
-        }
+        // Recorded as an insertion when the scheduler's frame can take it,
+        // as for any adapter (`register_child_attached`).
+        external::child_attached::<_, Native>(&mut self.idle(), i);
         Ok(ChildId(NodeId::new(&self.owner, i, id)))
     }
 
@@ -1122,7 +956,6 @@ impl<T> links::LinkStore for LayoutTree<T> {
                 }
             }
         }
-        if let Some(batch) = self.batch.first_mut() { batch.graph_changed(); }
     }
 
     fn detach_node(&mut self, node: NodeKey, parent: NodeKey) -> bool {
@@ -1158,7 +991,6 @@ impl<T> links::LinkStore for LayoutTree<T> {
             record.next_sibling = None;
             record.prev_sibling = None;
         }
-        if let Some(batch) = self.batch.first_mut() { batch.graph_changed(); }
         true
     }
 
@@ -1166,8 +998,7 @@ impl<T> links::LinkStore for LayoutTree<T> {
     fn edit_links(&mut self, key: NodeKey, edit: links::Edit<NodeKey>) {
         if let Some(node) = self.nodes.get_mut(key) {
             links::apply(node, edit);
-            if let Some(batch) = self.batch.first_mut() { batch.graph_changed(); }
-        }
+            }
     }
 }
 
@@ -1192,14 +1023,11 @@ struct Adapter<'a, T, M, C> {
     content: C,
     /// The host's longest-run text width, when it gave one.
     min_width: Option<&'a mut dyn FnMut(NodeId, Option<&mut T>) -> Lu>,
-    // The solver's borrowed-data interface is total. A missing internal key
-    // has no links or callbacks and its writes stay in this adapter.
-    missing_layout: NodeLayoutData,
 }
 
 impl<'a, T, M, C> Adapter<'a, T, M, C> {
     fn new(tree: &'a mut LayoutTree<T>, text: M, content: C) -> Self {
-        Self { tree, text, content, min_width: None, missing_layout: NodeLayoutData::new() }
+        Self { tree, text, content, min_width: None }
     }
 }
 
@@ -1260,7 +1088,7 @@ where
     #[inline(always)]
     fn node_layout_data_mut(&mut self, i: NodeKey) -> &mut NodeLayoutData {
         let _ = i;
-        &mut self.missing_layout
+        &mut self.tree.missing_layout
     }
 
     #[inline(always)]
@@ -1282,38 +1110,28 @@ where
         }
     }
 
+    // The solver core remembers wrapped heights and content sizes.
     fn measure_text_height(&mut self, i: NodeKey, wrap_width: Option<Lu>) -> Lu {
-        if let Some(width) = wrap_width {
-            let Some(node) = self.tree.nodes.get(i) else { return Lu::ZERO; };
-            let identity = incarnation(node.identity);
-            let owner = &self.tree.owner;
-            let contexts = &mut self.tree.contexts;
-            let text = &mut self.text;
-            let mut measure = |identity: u64, width| {
-                let id = NodeId::new(owner, i, identity);
-                let context = node.context.and_then(|key| contexts.as_mut()?.get_mut(key));
-                text(id, context, Some(Lu::from_bits(width))).y.to_bits()
-            };
-            let bits = self.tree.text_heights.query::<crate::vec_memory::RustVec, _>(identity, width.to_bits(), &mut measure);
-            return Lu::from_bits(bits);
-        }
         let Some((id, context)) = self.tree.measurement_inputs(i) else { return Lu::ZERO; };
         (self.text)(id, context, wrap_width).y
     }
 
     fn measure_content(&mut self, i: NodeKey, input: ContentMeasureInput) -> Xy<Lu> {
-        // The callback gives the same bits for the same node, input and
-        // content, so a remembered result stands in for a call.
-        let key = content_cache::key(&input);
-        if let Some(size) = self.tree.content_sizes.get(i).and_then(|entries| entries.find(key)) {
-            return size;
-        }
         let Some((id, context)) = self.tree.measurement_inputs(i) else { return Xy::new_symm(Lu::ZERO); };
-        let size = (self.content)(id, context, input);
-        if let Some(entry) = self.tree.content_sizes.entry(i, Default::default) {
-            entry.remember(key, size);
-        }
-        size
+        (self.content)(id, context, input)
+    }
+
+    #[inline(always)]
+    fn previous_sibling(&self, i: NodeKey) -> Option<NodeKey> {
+        self.tree.previous_of(i)
+    }
+
+    // What the scheduler reuses of a viewport's work: the rectangle last
+    // written, of any live node.
+    #[inline]
+    fn output_rect(&self, i: NodeKey) -> Option<XyRect> {
+        self.tree.nodes.get(i)?;
+        self.tree.rects.get(i.index()).copied()
     }
 
     #[inline(always)]
@@ -1347,19 +1165,39 @@ where
     }
 }
 
-impl<T, M, C> batch::MemoSource for Adapter<'_, T, M, C>
+/// `LayoutTree`'s keys for the solver core: its node keys are the
+/// scheduler's, its parameters carry a disabled ancestor's flag, and its
+/// arena frees a removed node's key after the next solve.
+pub(crate) struct Native;
+
+impl<T, M, C> external::KeySpace<Adapter<'_, T, M, C>> for Native
 where
     M: FnMut(NodeId, Option<&mut T>, Option<Lu>) -> Xy<Lu>,
     C: FnMut(NodeId, Option<&mut T>, ContentMeasureInput) -> Xy<Lu>,
 {
-    fn batch_rectangle(&self, key: NodeKey) -> Option<XyRect> {
-        self.tree.nodes.get(key)?;
-        self.tree.rects.get(key.index()).copied()
+    const HIDES_INHERITED: bool = true;
+    #[inline(always)]
+    fn key(_: &external::Keys<NodeKey>, tree: &Adapter<'_, T, M, C>, id: NodeKey) -> Option<NodeKey> {
+        tree.tree.nodes.contains_key(id).then_some(id)
     }
-
-    fn restore_batch_rectangle(&mut self, key: NodeKey, rectangle: XyRect) {
-        // A restored view publishes like a solved one.
-        self.write_output_rect(key, rectangle, rectangle);
+    #[inline(always)]
+    fn id(_: &external::Keys<NodeKey>, tree: &Adapter<'_, T, M, C>, key: NodeKey) -> Option<NodeKey> {
+        tree.tree.nodes.contains_key(key).then_some(key)
+    }
+    fn owner(_: &external::Keys<NodeKey>, tree: &Adapter<'_, T, M, C>, key: NodeKey) -> u64 {
+        tree.tree.nodes.get(key).map_or(0, |node| incarnation(node.identity))
+    }
+    fn sync(_: &mut external::Keys<NodeKey>, tree: &mut Adapter<'_, T, M, C>) -> Result<usize, BatchLayoutError> {
+        Ok(tree.tree.nodes.len())
+    }
+    fn keep(_: &mut external::Keys<NodeKey>, _: &mut Adapter<'_, T, M, C>, _: NodeKey) -> Result<(), BatchLayoutError> {
+        Ok(())
+    }
+    fn retire(_: &mut external::Keys<NodeKey>, _: NodeKey, _: NodeKey) -> bool {
+        true
+    }
+    fn bound(_: &external::Keys<NodeKey>, tree: &Adapter<'_, T, M, C>) -> usize {
+        tree.tree.nodes.bound() + 1
     }
 }
 
@@ -1491,7 +1329,7 @@ mod tests {
             tree.set_pixel_scale(scale);
             // The first frame captures the scheduler's graph.
             assert!(tree.solve_layout(window).unwrap().rebuilt_graph);
-            assert_eq!(tree.batch.len(), 1);
+            assert!(tree.scheduler().is_some());
             let initial = words(tree.layout(&child).unwrap());
 
             // An idle frame and a scale round trip keep the graph and the view.
@@ -1884,7 +1722,7 @@ mod text_measure_binding_tests {
             },
             |_: NodeId, _: Option<&mut Rc<Cell<u64>>>, _: ContentMeasureInput| Xy::new_symm(Lu::ZERO),
         );
-        let bits = adapter.measure_text_height(key, Some(width)).to_bits();
+        let bits = external::measured_height::<_, Native>(&mut adapter, key, width).to_bits();
         (bits, calls)
     }
 

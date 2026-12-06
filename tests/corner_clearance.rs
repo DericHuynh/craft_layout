@@ -74,7 +74,7 @@ fn padded_rows_sit_flush_in_a_rounded_card() {
             assert_eq!(rect(&tree, r), [Lu::ZERO, Lu::px(300), Lu::px(44) * Lu::px(i as i32), Lu::px(44) * Lu::px((i + 1) as i32)], "{containment:?}, row {i}");
         }
         assert_eq!(rect(&tree, &card)[2..], [Lu::ZERO, Lu::px(176)], "{containment:?}: the card hugs its rows");
-        assert_eq!(tree.params(&card).unwrap().layout.clearance, Xy::new([Lu::px(16), Lu::px(16)], [Lu::ZERO, Lu::ZERO]));
+        assert_eq!(tree.view(&card).unwrap().clearance(), Xy::new([Lu::px(16), Lu::px(16)], [Lu::ZERO, Lu::ZERO]));
     }
 }
 
@@ -119,7 +119,7 @@ fn thin_padding_keeps_the_content_inside_the_curve() {
 fn a_bare_child_keeps_every_box_off_the_curve() {
     let (tree, card, items) = build(card(Containment::AvoidCorners, Lu::px(20), Lu::px(200), Size::Pixels(Lu::px(120))), &[row(Lu::px(30), Lu::px(16), Lu::ZERO), row(Lu::px(30), Lu::ZERO, Lu::ZERO)]);
     let full = insets(Outline::Rounded([Lu::px(20); 4]), [[Lu::ZERO; 2]; 2], Lu::px(200), Lu::px(120), false);
-    assert_eq!(tree.params(&card).unwrap().layout.clearance, Xy::new([Lu::ZERO; 2], [Lu::ZERO; 2]));
+    assert_eq!(tree.view(&card).unwrap().clearance(), Xy::new([Lu::ZERO; 2], [Lu::ZERO; 2]));
     for item in &items {
         assert_eq!(rect(&tree, item)[0], full[0]);
     }

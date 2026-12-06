@@ -234,7 +234,7 @@ pub trait TreeAdapter {
     /// A full solve needs no registered edits. The next incremental solve
     /// captures the dependency graph again.
     fn solve_layout(&mut self, window_size: Xy<Lu>) where Self: Sized {
-        layout_tree::external::solve_full(self, window_size);
+        layout_tree::external::solve_full::<Self, layout_tree::external::Ticketed>(self, window_size);
     }
 
     /// Reuses the previous solve after registered changes. Report edits with
@@ -245,7 +245,7 @@ pub trait TreeAdapter {
     /// dependency graph; later solves reevaluate only the slots the edits reach.
     fn solve_layout_incremental(&mut self, window_size: Xy<Lu>) -> Result<BatchLayoutStats, BatchLayoutError>
     where Self: Sized {
-        layout_tree::external::solve_incremental(self, window_size)
+        layout_tree::external::solve_incremental::<Self, layout_tree::external::Ticketed>(self, window_size)
     }
 
     /// Solves incrementally, then publishes a full solve and compares the two
@@ -254,18 +254,18 @@ pub trait TreeAdapter {
     /// view stays published either way.
     fn solve_layout_incremental_checked(&mut self, window_size: Xy<Lu>) -> Result<BatchLayoutStats, BatchLayoutError>
     where Self: Sized {
-        layout_tree::external::solve_checked(self, window_size)
+        layout_tree::external::solve_checked::<Self, layout_tree::external::Ticketed>(self, window_size)
     }
 
     /// Records that the params of a node changed for incremental relayouts.
     /// Call it after the tree has the new params.
     fn register_node_change(&mut self, i: Self::NodeId, old: &LayoutParams) where Self: Sized {
-        layout_tree::external::node_changed(self, i, old);
+        layout_tree::external::node_changed::<Self, layout_tree::external::Ticketed>(self, i, old);
     }
 
     /// Records that the text or other intrinsic content of a node changed for incremental relayouts.
     fn register_content_change(&mut self, i: Self::NodeId) where Self: Sized {
-        layout_tree::external::content_changed(self, i);
+        layout_tree::external::content_changed::<Self, layout_tree::external::Ticketed>(self, i);
     }
 
     /// Records a removal or a reorder within `parent` after updating the tree links.
@@ -275,14 +275,14 @@ pub trait TreeAdapter {
     /// [`LayoutTree`] records its own: the next solve does not capture the
     /// dependency graph again.
     fn register_children_change(&mut self, _parent: Self::NodeId) where Self: Sized {
-        layout_tree::external::structure_changed(self);
+        layout_tree::external::structure_changed::<Self, layout_tree::external::Ticketed>(self);
     }
 
     /// Announces that `child` and its subtree are about to be removed: call
     /// it while the child is still linked, then
     /// [`Self::register_children_change`] with its parent once it is gone.
     fn register_child_removing(&mut self, child: Self::NodeId) where Self: Sized {
-        layout_tree::external::child_removing(self, child);
+        layout_tree::external::child_removing::<Self, layout_tree::external::Ticketed>(self, child);
     }
 
     /// Announces that `child` is about to become a child of `parent`: call it
@@ -291,13 +291,13 @@ pub trait TreeAdapter {
     /// same parent's children is then kept in place, as [`LayoutTree`] keeps
     /// its own.
     fn register_child_moving(&mut self, child: Self::NodeId, parent: Self::NodeId) where Self: Sized {
-        layout_tree::external::child_moving(self, child, parent);
+        layout_tree::external::child_moving::<Self, layout_tree::external::Ticketed>(self, child, parent);
     }
 
     /// Records the move [`Self::register_child_moving`] announced, after the
     /// tree links are updated.
     fn register_child_moved(&mut self, child: Self::NodeId) where Self: Sized {
-        layout_tree::external::child_moved(self, child);
+        layout_tree::external::child_moved::<Self, layout_tree::external::Ticketed>(self, child);
     }
 
     /// Records an insertion after updating the tree links: `child` and its
@@ -312,7 +312,7 @@ pub trait TreeAdapter {
         tree_walk::registered_parent(self, self.root(), child)?;
         // Recorded in place when the scheduler's frame can take it, as
         // `LayoutTree` records its own insertions.
-        layout_tree::external::child_attached(self, child);
+        layout_tree::external::child_attached::<Self, layout_tree::external::Ticketed>(self, child);
         Ok(())
     }
 
@@ -321,7 +321,7 @@ pub trait TreeAdapter {
     /// live links and parameters. Initialize replacement nodes with
     /// [`NodeLayoutData::new`], even when reusing a node ID.
     fn register_structural_change(&mut self) where Self: Sized {
-        layout_tree::external::unknown_changed(self);
+        layout_tree::external::unknown_changed::<Self, layout_tree::external::Ticketed>(self);
     }
 
     /// Repositions a subtree using its solved sizes and its parent's unrounded
@@ -338,7 +338,7 @@ pub trait TreeAdapter {
     /// by the adapter's accessors.
     fn place_free_placed_subtree(&mut self, node: Self::NodeId, parent_rect: XyRect) -> Result<(), FreePlacementError>
     where Self: Sized {
-        layout_tree::external::place_free(self, node, parent_rect)
+        layout_tree::external::place_free::<Self, layout_tree::external::Ticketed>(self, node, parent_rect)
     }
 }
 

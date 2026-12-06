@@ -215,7 +215,7 @@ struct Slot<I> {
     mark: u32,
 }
 
-struct Keys<I> {
+pub(crate) struct Keys<I> {
     slots: Vec<Slot<I>>,
     free: Vec<u32>,
     mark: u32,
@@ -316,6 +316,57 @@ impl<I: Copy + Eq> Keys<I> {
     }
 }
 
+/// How the core names a tree's nodes with the scheduler's keys.
+pub(crate) trait KeySpace<A: TreeAdapter> {
+    /// The tree's own parameters already hide what is under a disabled
+    /// ancestor (as `LayoutTree` keeps them), so the core keeps no hidden
+    /// overlays for it.
+    const HIDES_INHERITED: bool = false;
+    fn key(keys: &Keys<A::NodeId>, tree: &A, id: A::NodeId) -> Option<NodeKey>;
+    fn id(keys: &Keys<A::NodeId>, tree: &A, key: NodeKey) -> Option<A::NodeId>;
+    /// A word naming `key`'s node for as long as it has the key.
+    fn owner(keys: &Keys<A::NodeId>, tree: &A, key: NodeKey) -> u64;
+    /// Gives every node of the tree a key: the population.
+    fn sync(keys: &mut Keys<A::NodeId>, tree: &mut A) -> Result<usize, BatchLayoutError>;
+    /// Gives `id` a key if it has none.
+    fn keep(keys: &mut Keys<A::NodeId>, tree: &mut A, id: A::NodeId) -> Result<(), BatchLayoutError>;
+    /// Frees `key` once the scheduler has seen its node's removal; whether
+    /// it named `id`.
+    fn retire(keys: &mut Keys<A::NodeId>, key: NodeKey, id: A::NodeId) -> bool;
+    /// More than any key's index.
+    fn bound(keys: &Keys<A::NodeId>, tree: &A) -> usize;
+}
+
+/// Keys for any tree: a table of the tree's IDs, each node holding its
+/// ticket to its slot (`TreeAdapter::layout_ticket`).
+pub(crate) struct Ticketed;
+
+impl<A: TreeAdapter> KeySpace<A> for Ticketed {
+    #[inline]
+    fn key(keys: &Keys<A::NodeId>, tree: &A, id: A::NodeId) -> Option<NodeKey> {
+        keys.key(tree.layout_ticket(id), id)
+    }
+    #[inline]
+    fn id(keys: &Keys<A::NodeId>, _: &A, key: NodeKey) -> Option<A::NodeId> {
+        keys.id(key)
+    }
+    fn owner(keys: &Keys<A::NodeId>, _: &A, key: NodeKey) -> u64 {
+        keys.owner(key)
+    }
+    fn sync(keys: &mut Keys<A::NodeId>, tree: &mut A) -> Result<usize, BatchLayoutError> {
+        keys.sync(tree)
+    }
+    fn keep(keys: &mut Keys<A::NodeId>, tree: &mut A, id: A::NodeId) -> Result<(), BatchLayoutError> {
+        keys.keep(tree, id)
+    }
+    fn retire(keys: &mut Keys<A::NodeId>, key: NodeKey, id: A::NodeId) -> bool {
+        keys.retire(key, id)
+    }
+    fn bound(keys: &Keys<A::NodeId>, _: &A) -> usize {
+        keys.slots.len() + 1
+    }
+}
+
 /// The node after `id` in preorder.
 fn following<A: TreeAdapter>(tree: &A, id: A::NodeId) -> Option<A::NodeId> {
     if let Some(child) = tree.first_child(id) {
@@ -334,7 +385,7 @@ fn following<A: TreeAdapter>(tree: &A, id: A::NodeId) -> Option<A::NodeId> {
 const ABSENT: LayoutParams = LayoutParams { node: NodeParams { disabled: true, ..LayoutParams::DEFAULT.node }, ..LayoutParams::DEFAULT };
 
 /// The custom tree as the scheduler sees it, addressed by key.
-struct Bridge<'a, A: TreeAdapter> {
+struct Bridge<'a, A: TreeAdapter, K: KeySpace<A>> {
     tree: &'a mut A,
     keys: &'a Keys<A::NodeId>,
     overlays: &'a Overlays,
@@ -343,41 +394,49 @@ struct Bridge<'a, A: TreeAdapter> {
     scratch: NodeLayoutData,
     // A checked solve records the scheduler's view instead of publishing it.
     capture: Option<&'a mut Vec<(A::NodeId, XyRect, XyRect)>>,
+    space: core::marker::PhantomData<K>,
 }
 
-impl<A: TreeAdapter> Bridge<'_, A> {
-    #[inline]
+impl<A: TreeAdapter, K: KeySpace<A>> Bridge<'_, A, K> {
+    #[inline(always)]
     fn key(&self, id: A::NodeId) -> NodeKey {
-        self.keys.key(self.tree.layout_ticket(id), id).unwrap_or(NodeKey::from_index(u32::MAX as usize - 1))
+        K::key(self.keys, self.tree, id).unwrap_or(NodeKey::from_index(u32::MAX as usize - 1))
     }
 
-    #[inline]
+    #[inline(always)]
     fn id(&self, key: NodeKey) -> Option<A::NodeId> {
-        self.keys.id(key)
+        K::id(self.keys, self.tree, key)
     }
 }
 
-impl<A: TreeAdapter> TreeAdapter for Bridge<'_, A> {
+impl<A: TreeAdapter, K: KeySpace<A>> TreeAdapter for Bridge<'_, A, K> {
     type NodeId = NodeKey;
 
+    #[inline(always)]
     fn root(&self) -> NodeKey {
         self.key(self.tree.root())
     }
+    #[inline(always)]
     fn parent(&self, i: NodeKey) -> Option<NodeKey> {
         Some(self.key(self.tree.parent(self.id(i)?)?))
     }
+    #[inline(always)]
     fn first_child(&self, i: NodeKey) -> Option<NodeKey> {
         Some(self.key(self.tree.first_child(self.id(i)?)?))
     }
+    #[inline(always)]
     fn next_sibling(&self, i: NodeKey) -> Option<NodeKey> {
         Some(self.key(self.tree.next_sibling(self.id(i)?)?))
     }
+    #[inline(always)]
     fn previous_sibling(&self, i: NodeKey) -> Option<NodeKey> {
         Some(self.key(self.tree.previous_sibling(self.id(i)?)?))
     }
+    #[inline(always)]
     fn stack_units(&self, i: NodeKey, vertical: bool) -> Option<i128> {
         self.tree.stack_units(self.id(i)?, vertical)
     }
+    #[inline(always)]
     fn node_layout_params(&self, i: NodeKey) -> &LayoutParams {
         if let Some(overlay) = self.overlays.get(i) && self.id(i).is_some() {
             return &overlay.params;
@@ -389,13 +448,17 @@ impl<A: TreeAdapter> TreeAdapter for Bridge<'_, A> {
     }
     // The scheduler keeps its records in its frame: as `LayoutTree`, the
     // tree's own records are not read.
+    #[inline(always)]
     fn node_layout_data(&self, _: NodeKey) -> &NodeLayoutData { &self.scratch }
+    #[inline(always)]
     fn node_layout_data_mut(&mut self, _: NodeKey) -> &mut NodeLayoutData { &mut self.scratch }
+    #[inline(always)]
     fn layout_data(&mut self) -> &mut LayoutData<NodeKey> {
         self.data
     }
     // Measurements depend only on the node, its input and its content, so a
     // remembered result stands in for a call until the content changes.
+    #[inline(always)]
     fn measure_text_width(&mut self, i: NodeKey) -> Lu {
         self.id(i).map_or(Lu::ZERO, |id| self.tree.measure_text_width(id))
     }
@@ -405,7 +468,7 @@ impl<A: TreeAdapter> TreeAdapter for Bridge<'_, A> {
     fn measure_text_height(&mut self, i: NodeKey, wrap_width: Option<Lu>) -> Lu {
         let Some(id) = self.id(i) else { return Lu::ZERO };
         let Some(width) = wrap_width else { return self.tree.measure_text_height(id, None) };
-        let owner = self.keys.owner(i);
+        let owner = K::owner(self.keys, self.tree, i);
         let mut height = Height { tree: &mut *self.tree, id };
         Lu::from_bits(self.measures.heights.query::<crate::vec_memory::RustVec, _>(owner, width.to_bits(), &mut height))
     }
@@ -419,6 +482,7 @@ impl<A: TreeAdapter> TreeAdapter for Bridge<'_, A> {
         if let Some(entries) = self.measures.contents.entry(i, super::content_cache::Entries::default) { entries.remember(key, size); }
         size
     }
+    #[inline(always)]
     fn write_output_rect(&mut self, i: NodeKey, rect: XyRect, local_rect: XyRect) {
         let Some(id) = self.id(i) else { return };
         if let Some(view) = &mut self.capture {
@@ -427,9 +491,11 @@ impl<A: TreeAdapter> TreeAdapter for Bridge<'_, A> {
         }
         self.tree.write_output_rect(id, rect, local_rect);
     }
+    #[inline(always)]
     fn retains_output_rects(&self) -> bool {
         self.tree.retains_output_rects()
     }
+    #[inline(always)]
     fn stack_leaf_count_hint(&self, i: NodeKey) -> u32 {
         self.id(i).map_or(0, |id| self.tree.stack_leaf_count_hint(id))
     }
@@ -443,7 +509,7 @@ impl<A: TreeAdapter> TreeAdapter for Bridge<'_, A> {
     }
 }
 
-impl<A: TreeAdapter> MemoSource for Bridge<'_, A> {
+impl<A: TreeAdapter, K: KeySpace<A>> MemoSource for Bridge<'_, A, K> {
     // A tree that keeps its rectangles reads them back
     // (`TreeAdapter::output_rect`), so a viewport's work can be reused.
     fn batch_rectangle(&self, key: NodeKey) -> Option<XyRect> {
@@ -526,13 +592,13 @@ fn put_state<A: TreeAdapter>(tree: &mut A, state: Box<AdapterState<A::NodeId>>) 
 
 /// Run the full solver on the custom tree. The scheduler's frame is left as
 /// it is.
-fn full_solve<A: TreeAdapter>(
+fn full_solve<A: TreeAdapter, K: KeySpace<A>>(
     tree: &mut A,
     state: &mut AdapterState<A::NodeId>,
     window: Xy<Lu>,
     view: Option<&mut Vec<(A::NodeId, XyRect, XyRect)>>,
 ) {
-    let synced = state.keys.sync(tree).is_ok();
+    let synced = K::sync(&mut state.keys, tree).is_ok();
     state.measures.fresh(&mut state.keys.fresh);
     // The solve may replace node records, tickets included. Keep them by
     // preorder position, which the solve does not change.
@@ -557,9 +623,9 @@ fn full_solve<A: TreeAdapter>(
     state.measures.clear();
     if synced {
         for (id, measured) in measured {
-            let Some(key) = key_of(tree, state, id) else { continue };
+            let Some(key) = key_of::<A, K>(tree, state, id) else { continue };
             match measured {
-                Measured::Height(width, bits) => state.measures.heights.remember::<crate::vec_memory::RustVec>(state.keys.owner(key), width, bits),
+                Measured::Height(width, bits) => state.measures.heights.remember::<crate::vec_memory::RustVec>(K::owner(&state.keys, tree, key), width, bits),
                 Measured::Content(request, size) => {
                     if let Some(entries) = state.measures.contents.entry(key, super::content_cache::Entries::default)
                         && entries.find(request).is_none()
@@ -575,9 +641,9 @@ fn full_solve<A: TreeAdapter>(
 }
 
 /// A full solve, which needs no registered edits.
-pub(crate) fn solve_full<A: TreeAdapter>(tree: &mut A, window: Xy<Lu>) {
+pub(crate) fn solve_full<A: TreeAdapter, K: KeySpace<A>>(tree: &mut A, window: Xy<Lu>) {
     let mut state = take_state(tree);
-    full_solve(tree, &mut state, window, None);
+    full_solve::<A, K>(tree, &mut state, window, None);
     // Edits before a full solve need no registration, so the next
     // incremental solve captures the graph again.
     state.batch = batch::State::default();
@@ -586,7 +652,7 @@ pub(crate) fn solve_full<A: TreeAdapter>(tree: &mut A, window: Xy<Lu>) {
 
 /// Solve with the batch scheduler after registered edits. With `view`, the
 /// scheduler's complete view is recorded instead of published.
-fn solve_batch<A: TreeAdapter>(
+fn solve_batch<A: TreeAdapter, K: KeySpace<A>>(
     tree: &mut A,
     state: &mut AdapterState<A::NodeId>,
     window: Xy<Lu>,
@@ -595,11 +661,11 @@ fn solve_batch<A: TreeAdapter>(
     if state.batch.needs_capture() {
         // A capture retires the keys of every node that left the tree.
         state.retired.clear();
-        state.population = state.keys.sync(tree)?;
+        state.population = K::sync(&mut state.keys, tree)?;
         state.measures.fresh(&mut state.keys.fresh);
         // What is hidden under a disabled ancestor, as the scheduler reads it.
         let root = tree.root();
-        mark_hidden(tree, state, root, false);
+        mark_hidden::<A, K>(tree, state, root, false);
         // A tree solved without notices for each node (its first solve)
         // still tells the scheduler whether any node is turned.
         if !state.any_turned {
@@ -612,10 +678,10 @@ fn solve_batch<A: TreeAdapter>(
     }
     let scale = tree.layout_data().pixel_scale;
     if state.any_turned {
-        refresh_clearances(tree, state);
+        refresh_clearances::<A, K>(tree, state);
     }
     state.batch.any_turned |= state.any_turned;
-    let mut bridge = Bridge {
+    let mut bridge = Bridge::<A, K> {
         tree,
         keys: &state.keys,
         overlays: &state.overlays,
@@ -623,13 +689,14 @@ fn solve_batch<A: TreeAdapter>(
         measures: &mut state.measures,
         scratch: NodeLayoutData::new(),
         capture: view,
+        space: core::marker::PhantomData,
     };
     let result = state.batch.solve(&mut bridge, state.population, Xy::new(window.x, window.y), scale);
     if result.is_ok() {
         state.phase = Phase::Batch;
         // The scheduler has seen every removal: their keys may be reused.
         for (key, id) in core::mem::take(&mut state.retired) {
-            if !state.keys.retire(key, id) { continue; }
+            if !K::retire(&mut state.keys, key, id) { continue; }
             state.measures.contents.remove(key);
             state.overlays.set(key, None);
         }
@@ -684,8 +751,8 @@ fn clearance_of<A: TreeAdapter>(tree: &A, id: A::NodeId, params: &LayoutParams) 
 }
 
 /// The parameters the scheduler reads for `id`.
-fn effective<A: TreeAdapter>(tree: &A, state: &AdapterState<A::NodeId>, id: A::NodeId) -> LayoutParams {
-    match key_of(tree, state, id).and_then(|key| state.overlays.get(key)) {
+fn effective<A: TreeAdapter, K: KeySpace<A>>(tree: &A, state: &AdapterState<A::NodeId>, id: A::NodeId) -> LayoutParams {
+    match key_of::<A, K>(tree, state, id).and_then(|key| state.overlays.get(key)) {
         Some(overlay) => overlay.params,
         _ => *tree.node_layout_params(id),
     }
@@ -693,11 +760,12 @@ fn effective<A: TreeAdapter>(tree: &A, state: &AdapterState<A::NodeId>, id: A::N
 
 /// Marks `root`'s subtree hidden or not under its ancestors, `inherited`
 /// being whether an ancestor of `root` is disabled.
-fn mark_hidden<A: TreeAdapter>(tree: &A, state: &mut AdapterState<A::NodeId>, root: A::NodeId, inherited: bool) {
+fn mark_hidden<A: TreeAdapter, K: KeySpace<A>>(tree: &A, state: &mut AdapterState<A::NodeId>, root: A::NodeId, inherited: bool) {
+    if K::HIDES_INHERITED { return; }
     let mut stack = alloc::vec![(root, inherited)];
     while let Some((id, hidden)) = stack.pop() {
         let own = *tree.node_layout_params(id);
-        if let Some(key) = key_of(tree, state, id) {
+        if let Some(key) = key_of::<A, K>(tree, state, id) {
             let cleared = state.overlays.get(key).and_then(|overlay| overlay.cleared);
             state.overlays.set(key, Overlay::of(&own, hidden, cleared));
         }
@@ -723,13 +791,13 @@ fn under_disabled<A: TreeAdapter>(tree: &A, id: A::NodeId) -> bool {
 /// Keeps each corner-avoiding node's clearance as its children's padding
 /// says, reporting a changed one as a layout edit (as `LayoutTree` does
 /// before each solve).
-fn refresh_clearances<A: TreeAdapter>(tree: &mut A, state: &mut AdapterState<A::NodeId>) {
+fn refresh_clearances<A: TreeAdapter, K: KeySpace<A>>(tree: &mut A, state: &mut AdapterState<A::NodeId>) {
     let mut next = Some(tree.root());
     while let Some(id) = next {
         next = following(tree, id);
         let own = *tree.node_layout_params(id);
-        let Some(key) = key_of(tree, state, id) else { continue };
-        let old = effective(tree, state, id);
+        let Some(key) = key_of::<A, K>(tree, state, id) else { continue };
+        let old = effective::<A, K>(tree, state, id);
         let kept = state.overlays.get(key);
         let hidden = kept.is_some_and(|overlay| overlay.hidden);
         if !own.layout.containment.avoids_corners() {
@@ -739,7 +807,7 @@ fn refresh_clearances<A: TreeAdapter>(tree: &mut A, state: &mut AdapterState<A::
         let clearance = clearance_of(tree, id, &own);
         state.overlays.set(key, Overlay::of(&own, hidden, Some(clearance)));
         if !clearance.same_input(&old.layout.clearance) {
-            let new = effective(tree, state, id);
+            let new = effective::<A, K>(tree, state, id);
             let parts = crate::incremental::Parts::differing(&old, &new, crate::incremental::Parts::ALL);
             if !parts.is_empty() { state.batch.parameters_changed(key, &old, &new, parts); }
         }
@@ -747,23 +815,27 @@ fn refresh_clearances<A: TreeAdapter>(tree: &mut A, state: &mut AdapterState<A::
 }
 
 /// A custom tree's links by key, for recording structural edits.
-struct KeyLinks<'a, A: TreeAdapter> {
+struct KeyLinks<'a, A: TreeAdapter, K: KeySpace<A>> {
     tree: &'a A,
     keys: &'a Keys<A::NodeId>,
+    space: core::marker::PhantomData<K>,
 }
 
-impl<A: TreeAdapter> KeyLinks<'_, A> {
+impl<A: TreeAdapter, K: KeySpace<A>> KeyLinks<'_, A, K> {
     fn key(&self, id: A::NodeId) -> Option<NodeKey> {
-        self.keys.key(self.tree.layout_ticket(id), id)
+        K::key(self.keys, self.tree, id)
+    }
+    fn id(&self, key: NodeKey) -> Option<A::NodeId> {
+        K::id(self.keys, self.tree, key)
     }
 }
 
-impl<A: TreeAdapter> Records for KeyLinks<'_, A> {
-    fn bound(&self) -> usize { self.keys.slots.len() + 1 }
-    fn parent(&self, key: NodeKey) -> Option<NodeKey> { self.key(self.tree.parent(self.keys.id(key)?)?) }
-    fn first_child(&self, key: NodeKey) -> Option<NodeKey> { self.key(self.tree.first_child(self.keys.id(key)?)?) }
-    fn next_sibling(&self, key: NodeKey) -> Option<NodeKey> { self.key(self.tree.next_sibling(self.keys.id(key)?)?) }
-    fn live(&self, key: NodeKey) -> bool { self.keys.id(key).is_some() }
+impl<A: TreeAdapter, K: KeySpace<A>> Records for KeyLinks<'_, A, K> {
+    fn bound(&self) -> usize { K::bound(self.keys, self.tree) }
+    fn parent(&self, key: NodeKey) -> Option<NodeKey> { self.key(self.tree.parent(self.id(key)?)?) }
+    fn first_child(&self, key: NodeKey) -> Option<NodeKey> { self.key(self.tree.first_child(self.id(key)?)?) }
+    fn next_sibling(&self, key: NodeKey) -> Option<NodeKey> { self.key(self.tree.next_sibling(self.id(key)?)?) }
+    fn live(&self, key: NodeKey) -> bool { self.id(key).is_some() }
 }
 
 /// `root`'s subtree, in preorder.
@@ -785,21 +857,21 @@ fn subtree<A: TreeAdapter>(tree: &A, root: A::NodeId) -> Vec<A::NodeId> {
 }
 
 /// Whether the last full solve's view still stands for `window`.
-fn clean<A: TreeAdapter>(tree: &mut A, state: &AdapterState<A::NodeId>, window: Xy<Lu>) -> bool {
+fn clean<A: TreeAdapter, K: KeySpace<A>>(tree: &mut A, state: &AdapterState<A::NodeId>, window: Xy<Lu>) -> bool {
     let scale = tree.layout_data().pixel_scale;
     matches!(state.phase, Phase::Clean { window: w, scale: s } if w.same_input(&window) && s.same_input(&scale))
 }
 
-pub(crate) fn solve_incremental<A: TreeAdapter>(
+pub(crate) fn solve_incremental<A: TreeAdapter, K: KeySpace<A>>(
     tree: &mut A,
     window: Xy<Lu>,
 ) -> Result<BatchLayoutStats, BatchLayoutError> {
     // The scheduler solves the first frame too, capturing its graph.
     let mut state = take_state(tree);
-    let result = if clean(tree, &state, window) {
+    let result = if clean::<A, K>(tree, &state, window) {
         Ok(BatchLayoutStats::default())
     } else {
-        solve_batch(tree, &mut state, window, None)
+        solve_batch::<A, K>(tree, &mut state, window, None)
     };
     put_state(tree, state);
     result
@@ -807,12 +879,12 @@ pub(crate) fn solve_incremental<A: TreeAdapter>(
 
 /// Solve incrementally, then publish a full solve and compare the two views
 /// in output order and exact bits.
-pub(crate) fn solve_checked<A: TreeAdapter>(
+pub(crate) fn solve_checked<A: TreeAdapter, K: KeySpace<A>>(
     tree: &mut A,
     window: Xy<Lu>,
 ) -> Result<BatchLayoutStats, BatchLayoutError> {
     let mut state = take_state(tree);
-    if clean(tree, &state, window) {
+    if clean::<A, K>(tree, &state, window) {
         // Nothing was registered, so the incremental view is the published
         // one. Compare it, where the tree keeps it (`output_rect`), with a
         // fresh full solve.
@@ -824,7 +896,7 @@ pub(crate) fn solve_checked<A: TreeAdapter>(
         }
         if previous.iter().all(Option::is_none) { previous.clear(); }
         let mut full = Vec::new();
-        full_solve(tree, &mut state, window, Some(&mut full));
+        full_solve::<A, K>(tree, &mut state, window, Some(&mut full));
         let bits = |r: &XyRect| [r.x[0], r.x[1], r.y[0], r.y[1]].map(Lu::to_bits);
         let mut written: Vec<(A::NodeId, XyRect)> = full.iter().map(|&(id, rect, _)| (id, rect)).collect();
         let mut agree = true;
@@ -846,11 +918,11 @@ pub(crate) fn solve_checked<A: TreeAdapter>(
     let mut scheduled = Vec::new();
     // Place every node, so the recorded view is complete.
     state.batch.output_changed();
-    let result = solve_batch(tree, &mut state, window, Some(&mut scheduled));
+    let result = solve_batch::<A, K>(tree, &mut state, window, Some(&mut scheduled));
     let mut full = Vec::new();
     // The full solve publishes the reference; keep the scheduler's frame.
     let batch = core::mem::take(&mut state.batch);
-    full_solve(tree, &mut state, window, Some(&mut full));
+    full_solve::<A, K>(tree, &mut state, window, Some(&mut full));
     let stats = match result {
         Ok(stats) => stats,
         Err(error) => {
@@ -873,8 +945,8 @@ pub(crate) fn solve_checked<A: TreeAdapter>(
     if agree { Ok(stats) } else { Err(BatchLayoutError::CheckMismatch) }
 }
 
-fn key_of<A: TreeAdapter>(tree: &A, state: &AdapterState<A::NodeId>, id: A::NodeId) -> Option<NodeKey> {
-    state.keys.key(tree.layout_ticket(id), id)
+fn key_of<A: TreeAdapter, K: KeySpace<A>>(tree: &A, state: &AdapterState<A::NodeId>, id: A::NodeId) -> Option<NodeKey> {
+    K::key(&state.keys, tree, id)
 }
 
 fn edited<I>(state: &mut AdapterState<I>) {
@@ -883,28 +955,15 @@ fn edited<I>(state: &mut AdapterState<I>) {
     }
 }
 
-pub(crate) fn node_changed<A: TreeAdapter>(tree: &mut A, id: A::NodeId, old: &LayoutParams) {
+pub(crate) fn node_changed<A: TreeAdapter, K: KeySpace<A>>(tree: &mut A, id: A::NodeId, old: &LayoutParams) {
+    params_changed::<A, K>(tree, id, old, None);
+}
+
+/// [`node_changed`], with the parts that differ when the caller compared
+/// them already.
+pub(crate) fn params_changed<A: TreeAdapter, K: KeySpace<A>>(tree: &mut A, id: A::NodeId, old: &LayoutParams, known: Option<crate::incremental::Parts>) {
     let mut state = take_state(tree);
     edited(&mut state);
-    let new = *tree.node_layout_params(id);
-    if turned(&new) { state.any_turned = true; }
-    // The scheduler reads its parameters as the tree's, hidden under a
-    // disabled ancestor and with its kept clearance; a change of its own
-    // visibility hides or shows its subtree (as `LayoutTree` keeps it).
-    let hidden = key_of(tree, &state, id).and_then(|key| state.overlays.get(key)).is_some_and(|o| o.hidden);
-    let mut old = *old;
-    old.node.disabled |= hidden;
-    if let Some(key) = key_of(tree, &state, id) && let Some(kept) = state.overlays.get(key) {
-        old.layout.clearance = kept.params.layout.clearance;
-    }
-    if old.node.disabled != new.node.disabled || hidden {
-        mark_hidden(tree, &mut state, id, hidden);
-    } else if let Some(key) = key_of(tree, &state, id) {
-        let cleared = state.overlays.get(key).and_then(|overlay| overlay.cleared);
-        state.overlays.set(key, Overlay::of(&new, false, cleared));
-    }
-    let new = effective(tree, &state, id);
-    let old = &old;
     // A contour-spaced parent's content size reads its children's
     // parameters (`geometry::contour_saving`), not their slots: rebuild.
     // And a per-item one's middle items whether a sibling pulls.
@@ -912,7 +971,43 @@ pub(crate) fn node_changed<A: TreeAdapter>(tree: &mut A, id: A::NodeId, old: &La
         let params = tree.node_layout_params(parent);
         params.layout.contour_spacing || params.layout.containment == crate::geometry::Containment::AvoidCornersPerItem
     });
-    match key_of(tree, &state, id) {
+    let key = key_of::<A, K>(tree, &state, id);
+    if turned(tree.node_layout_params(id)) { state.any_turned = true; }
+    // Most edits: no overlay before or after, so the scheduler reads the
+    // tree's own parameters on both sides.
+    let overlaid = key.is_some_and(|key| state.overlays.get(key).is_some());
+    let hides = !K::HIDES_INHERITED && old.node.disabled != tree.node_layout_params(id).node.disabled;
+    if !overlaid && !hides {
+        match key {
+            Some(key) if !contour_parent => {
+                let new = tree.node_layout_params(id);
+                let parts = known.unwrap_or_else(|| crate::incremental::Parts::differing(old, new, crate::incremental::Parts::ALL));
+                if !parts.is_empty() { state.batch.parameters_changed(key, old, new, parts); }
+            }
+            _ => state.batch.graph_changed(),
+        }
+        put_state(tree, state);
+        return;
+    }
+    let new = *tree.node_layout_params(id);
+    // The scheduler reads its parameters as the tree's, hidden under a
+    // disabled ancestor and with its kept clearance; a change of its own
+    // visibility hides or shows its subtree (as `LayoutTree` keeps it).
+    let hidden = key_of::<A, K>(tree, &state, id).and_then(|key| state.overlays.get(key)).is_some_and(|o| o.hidden);
+    let mut old = *old;
+    old.node.disabled |= hidden;
+    if let Some(key) = key_of::<A, K>(tree, &state, id) && let Some(kept) = state.overlays.get(key) {
+        old.layout.clearance = kept.params.layout.clearance;
+    }
+    if !K::HIDES_INHERITED && (old.node.disabled != new.node.disabled || hidden) {
+        mark_hidden::<A, K>(tree, &mut state, id, hidden);
+    } else if let Some(key) = key_of::<A, K>(tree, &state, id) {
+        let cleared = state.overlays.get(key).and_then(|overlay| overlay.cleared);
+        state.overlays.set(key, Overlay::of(&new, false, cleared));
+    }
+    let new = effective::<A, K>(tree, &state, id);
+    let old = &old;
+    match key {
         Some(key) if !contour_parent => {
             let parts = crate::incremental::Parts::differing(old, &new, crate::incremental::Parts::ALL);
             if !parts.is_empty() { state.batch.parameters_changed(key, old, &new, parts); }
@@ -922,12 +1017,12 @@ pub(crate) fn node_changed<A: TreeAdapter>(tree: &mut A, id: A::NodeId, old: &La
     put_state(tree, state);
 }
 
-pub(crate) fn content_changed<A: TreeAdapter>(tree: &mut A, id: A::NodeId) {
+pub(crate) fn content_changed<A: TreeAdapter, K: KeySpace<A>>(tree: &mut A, id: A::NodeId) {
     let mut state = take_state(tree);
     edited(&mut state);
-    match key_of(tree, &state, id) {
+    match key_of::<A, K>(tree, &state, id) {
         Some(key) => {
-            state.measures.forget(key, state.keys.owner(key));
+            state.measures.forget(key, K::owner(&state.keys, tree, key));
             state.batch.content_changed(key);
         }
         None => state.batch.graph_changed(),
@@ -935,7 +1030,7 @@ pub(crate) fn content_changed<A: TreeAdapter>(tree: &mut A, id: A::NodeId) {
     put_state(tree, state);
 }
 
-pub(crate) fn structure_changed<A: TreeAdapter>(tree: &mut A) {
+pub(crate) fn structure_changed<A: TreeAdapter, K: KeySpace<A>>(tree: &mut A) {
     let mut state = take_state(tree);
     edited(&mut state);
     // A removal announced before: completed here.
@@ -956,48 +1051,68 @@ pub(crate) fn structure_changed<A: TreeAdapter>(tree: &mut A) {
 /// `child`'s subtree was just linked in: keyed, and recorded as an insertion
 /// when the scheduler's frame can take it (as `LayoutTree::add_node` does),
 /// else the next solve captures the graph again.
-pub(crate) fn child_attached<A: TreeAdapter>(tree: &mut A, child: A::NodeId) {
+pub(crate) fn child_attached<A: TreeAdapter, K: KeySpace<A>>(tree: &mut A, child: A::NodeId) {
     let mut state = take_state(tree);
     edited(&mut state);
-    let nodes = subtree(tree, child);
-    let mut keyed = !state.batch.needs_capture() && state.phase == Phase::Batch;
-    if keyed {
-        for &id in &nodes {
-            if state.keys.keep(tree, id).is_err() { keyed = false; break; }
-        }
-        state.measures.fresh(&mut state.keys.fresh);
+    // Recorded in place only into a frame the scheduler keeps: otherwise
+    // the next solve captures the graph, keys and all, and notices a turned
+    // node then.
+    if state.batch.needs_capture() || state.phase != Phase::Batch {
+        state.batch.graph_changed();
+        put_state(tree, state);
+        return;
     }
-    if nodes.iter().any(|&id| turned(tree.node_layout_params(id))) {
-        state.any_turned = true;
-        keyed = false;
+    let mut keyed = true;
+    let mut count = 0;
+    let mut next = Some(child);
+    while let Some(id) = next {
+        if K::keep(&mut state.keys, tree, id).is_err() { keyed = false; break; }
+        if turned(tree.node_layout_params(id)) { state.any_turned = true; keyed = false; break; }
+        count += 1;
+        next = following_within(tree, child, id);
     }
+    state.measures.fresh(&mut state.keys.fresh);
     if !keyed {
         state.batch.graph_changed();
         put_state(tree, state);
         return;
     }
-    state.population += nodes.len();
-    let hidden = under_disabled(tree, child);
-    mark_hidden(tree, &mut state, child, hidden);
-    for &id in &nodes {
+    state.population += count;
+    let hidden = !K::HIDES_INHERITED && under_disabled(tree, child);
+    mark_hidden::<A, K>(tree, &mut state, child, hidden);
+    let mut next = Some(child);
+    while let Some(id) = next {
         let was_clean = state.batch.can_record_tail();
         state.batch.graph_changed();
-        let links = KeyLinks { tree: &*tree, keys: &state.keys };
-        let (Some(key), Some(parent)) = (links.key(id), tree.parent(id).and_then(|p| links.key(p))) else { continue };
-        let previous = tree.previous_sibling(id).and_then(|p| links.key(p));
-        if !state.batch.record_insert(was_clean, &links, key, parent) {
-            state.batch.record_local_append(was_clean, &links, key, parent, previous);
+        let links = KeyLinks::<A, K> { tree: &*tree, keys: &state.keys, space: core::marker::PhantomData };
+        if let (Some(key), Some(parent)) = (links.key(id), tree.parent(id).and_then(|p| links.key(p))) {
+            let previous = tree.previous_sibling(id).and_then(|p| links.key(p));
+            if !state.batch.record_insert(was_clean, &links, key, parent) {
+                state.batch.record_local_append(was_clean, &links, key, parent, previous);
+            }
         }
+        next = following_within(tree, child, id);
     }
     put_state(tree, state);
+}
+
+/// The node after `id` in `root`'s subtree, in preorder.
+fn following_within<A: TreeAdapter>(tree: &A, root: A::NodeId, id: A::NodeId) -> Option<A::NodeId> {
+    if let Some(child) = tree.first_child(id) { return Some(child); }
+    let mut at = id;
+    loop {
+        if at == root { return None; }
+        if let Some(sibling) = tree.next_sibling(at) { return Some(sibling); }
+        at = tree.parent(at)?;
+    }
 }
 
 /// `child` is about to be unlinked and removed with its subtree: the
 /// removal is planned while its links still stand
 /// ([`TreeAdapter::register_child_removing`]).
-pub(crate) fn child_removing<A: TreeAdapter>(tree: &mut A, child: A::NodeId) {
+pub(crate) fn child_removing<A: TreeAdapter, K: KeySpace<A>>(tree: &mut A, child: A::NodeId) {
     let mut state = take_state(tree);
-    let links = KeyLinks { tree: &*tree, keys: &state.keys };
+    let links = KeyLinks::<A, K> { tree: &*tree, keys: &state.keys, space: core::marker::PhantomData };
     state.staged = match (links.key(child), tree.parent(child).and_then(|p| links.key(p))) {
         (Some(root), Some(parent)) if state.phase == Phase::Batch => {
             let keys: Vec<(NodeKey, A::NodeId)> = subtree(tree, child).into_iter().filter_map(|id| links.key(id).map(|key| (key, id))).collect();
@@ -1012,9 +1127,9 @@ pub(crate) fn child_removing<A: TreeAdapter>(tree: &mut A, child: A::NodeId) {
 
 /// `child` is about to move to be a child of `parent`: the move is planned
 /// while its links still stand ([`TreeAdapter::register_child_moving`]).
-pub(crate) fn child_moving<A: TreeAdapter>(tree: &mut A, child: A::NodeId, parent: A::NodeId) {
+pub(crate) fn child_moving<A: TreeAdapter, K: KeySpace<A>>(tree: &mut A, child: A::NodeId, parent: A::NodeId) {
     let mut state = take_state(tree);
-    let links = KeyLinks { tree: &*tree, keys: &state.keys };
+    let links = KeyLinks::<A, K> { tree: &*tree, keys: &state.keys, space: core::marker::PhantomData };
     state.staged = match (links.key(child), tree.parent(child).and_then(|p| links.key(p)), links.key(parent)) {
         (Some(key), Some(from), Some(to)) if state.phase == Phase::Batch => {
             let keeps_insert = state.batch.moves_pending_insert(key) && from == to;
@@ -1030,12 +1145,12 @@ pub(crate) fn child_moving<A: TreeAdapter>(tree: &mut A, child: A::NodeId, paren
 /// `child` moved as announced ([`TreeAdapter::register_child_moved`]): a
 /// reorder within its parent is kept in the frame when it can be, any
 /// other move captures the graph again.
-pub(crate) fn child_moved<A: TreeAdapter>(tree: &mut A, child: A::NodeId) {
+pub(crate) fn child_moved<A: TreeAdapter, K: KeySpace<A>>(tree: &mut A, child: A::NodeId) {
     let mut state = take_state(tree);
     let staged = state.staged.take();
     // Moved to where it was: nothing changed (as `LayoutTree::move_node`).
     if let Some(Staged::Move { key, parent, previous, .. }) = &staged {
-        let links = KeyLinks { tree: &*tree, keys: &state.keys };
+        let links = KeyLinks::<A, K> { tree: &*tree, keys: &state.keys, space: core::marker::PhantomData };
         let here = (links.key(child), tree.parent(child).and_then(|p| links.key(p)), tree.previous_sibling(child).and_then(|p| links.key(p)));
         if here == (Some(*key), Some(*parent), *previous) {
             put_state(tree, state);
@@ -1045,14 +1160,14 @@ pub(crate) fn child_moved<A: TreeAdapter>(tree: &mut A, child: A::NodeId) {
     edited(&mut state);
     state.batch.graph_changed();
     if let Some(Staged::Move { key, parent, previous, keeps_insert, retains }) = staged {
-        let links = KeyLinks { tree: &*tree, keys: &state.keys };
+        let links = KeyLinks::<A, K> { tree: &*tree, keys: &state.keys, space: core::marker::PhantomData };
         if links.key(child) == Some(key) {
             if keeps_insert {
                 state.batch.keep_moved_insert();
-            } else if retains && let Some(parent_id) = state.keys.id(parent) {
+            } else if retains && let Some(parent_id) = K::id(&state.keys, tree, parent) {
                 let new_previous = tree.previous_sibling(child).and_then(|p| links.key(p));
                 let parent_params = *tree.node_layout_params(parent_id);
-                state.batch.retain_reorder_of(&links, &parent_params, [Some(parent), Some(key), previous, new_previous], parent, parent_params.layout.arrangement);
+                state.batch.retain_reorder(&links, &parent_params, [Some(parent), Some(key), previous, new_previous], parent, parent_params.layout.arrangement);
             }
         }
     }
@@ -1061,23 +1176,23 @@ pub(crate) fn child_moved<A: TreeAdapter>(tree: &mut A, child: A::NodeId) {
 
 /// Edits at unknown locations, visibility included: every rectangle is
 /// published again.
-pub(crate) fn unknown_changed<A: TreeAdapter>(tree: &mut A) {
+pub(crate) fn unknown_changed<A: TreeAdapter, K: KeySpace<A>>(tree: &mut A) {
     let mut state = take_state(tree);
     edited(&mut state);
     state.batch.graph_changed();
     put_state(tree, state);
 }
 
-pub(crate) fn place_free<A: TreeAdapter>(
+pub(crate) fn place_free<A: TreeAdapter, K: KeySpace<A>>(
     tree: &mut A,
     node: A::NodeId,
     parent_rect: XyRect,
 ) -> Result<(), FreePlacementError> {
     let mut state = take_state(tree);
-    let result = match key_of(tree, &state, node).filter(|_| state.phase == Phase::Batch) {
+    let result = match key_of::<A, K>(tree, &state, node).filter(|_| state.phase == Phase::Batch) {
         // The scheduler's records hold the sizes of the last incremental solve.
         Some(key) => {
-            let mut bridge = Bridge {
+            let mut bridge = Bridge::<A, K> {
                 tree: &mut *tree,
                 keys: &state.keys,
                 overlays: &state.overlays,
@@ -1085,6 +1200,7 @@ pub(crate) fn place_free<A: TreeAdapter>(
                 measures: &mut state.measures,
                 scratch: NodeLayoutData::new(),
                 capture: None,
+                space: core::marker::PhantomData,
             };
             state.batch.place_free(&mut bridge, key, parent_rect)
         }
@@ -1160,5 +1276,96 @@ impl<I: Copy + Eq + core::fmt::Debug> LayoutData<I> {
     /// without a published rectangle. Needs [`TreeAdapter::output_rect`].
     pub fn layout_facts<A: TreeAdapter<NodeId = I>>(&self, tree: &A, id: I) -> Option<crate::LayoutFacts> {
         super::node_view::solved::facts(&SolvedView { tree, data: self }, id)
+    }
+}
+
+/// The scheduler of the tree whose layout data `data` is, once a solve or a
+/// setting made one.
+pub(in crate::layout_tree) fn scheduler<I>(data: &LayoutData<I>) -> Option<&batch::State> {
+    data.adapter.0.as_deref().map(|state| &state.batch)
+}
+
+/// The scheduler of `data`'s tree, made if it has none.
+pub(in crate::layout_tree) fn scheduler_mut<I>(data: &mut LayoutData<I>) -> &mut batch::State {
+    &mut data.adapter.0.get_or_insert_with(Box::default).batch
+}
+
+/// Makes the next solve measure and size every node again.
+pub(crate) fn invalidate<I>(data: &mut LayoutData<I>) {
+    if let Some(state) = data.adapter.0.as_deref_mut() {
+        state.batch.invalidate();
+        state.measures.clear();
+    }
+}
+
+/// Drops an announced edit that was not made.
+pub(crate) fn unstage<I>(data: &mut LayoutData<I>) {
+    if let Some(state) = data.adapter.0.as_deref_mut() {
+        state.staged = None;
+    }
+}
+
+/// Whether `key`'s node is a relayout boundary as of the last solve
+/// (`batch::State::relayout_boundary`).
+pub(crate) fn relayout_boundary<A: TreeAdapter, K: KeySpace<A>>(tree: &mut A, key: NodeKey) -> Option<Result<bool, BatchLayoutError>> {
+    let mut state = take_state(tree);
+    let mut bridge = Bridge::<A, K> {
+        tree: &mut *tree,
+        keys: &state.keys,
+        overlays: &state.overlays,
+        data: &mut state.data,
+        measures: &mut state.measures,
+        scratch: NodeLayoutData::new(),
+        capture: None,
+        space: core::marker::PhantomData,
+    };
+    let answer = state.batch.relayout_boundary(&mut bridge, key);
+    put_state(tree, state);
+    answer
+}
+
+/// Forgets the content sizes remembered for `key`, whose node left the tree
+/// (a tree that reuses keys at once, as `LayoutTree`'s arena may).
+pub(crate) fn forget_contents<I>(data: &mut LayoutData<I>, key: NodeKey) {
+    if let Some(state) = data.adapter.0.as_deref_mut() {
+        state.measures.contents.remove(key);
+    }
+}
+
+/// `id`'s wrapped text height as a solve measures it, through the core's
+/// remembered heights: for tests of what the core remembers.
+#[cfg(test)]
+pub(crate) fn measured_height<A: TreeAdapter, K: KeySpace<A>>(tree: &mut A, id: A::NodeId, width: Lu) -> Lu {
+    let mut state = take_state(tree);
+    let key = K::key(&state.keys, tree, id);
+    let mut bridge = Bridge::<A, K> {
+        tree: &mut *tree,
+        keys: &state.keys,
+        overlays: &state.overlays,
+        data: &mut state.data,
+        measures: &mut state.measures,
+        scratch: NodeLayoutData::new(),
+        capture: None,
+        space: core::marker::PhantomData,
+    };
+    let height = key.map_or(Lu::ZERO, |key| bridge.measure_text_height(key, Some(width)));
+    put_state(tree, state);
+    height
+}
+
+/// The clearance the core keeps for `key`'s node, a node that avoids its
+/// corners (`refresh_clearances`); `None` for any other.
+pub(in crate::layout_tree) fn kept_clearance<I>(data: &LayoutData<I>, key: NodeKey) -> Option<Xy<[Lu; 2]>> {
+    data.adapter.0.as_deref()?.overlays.get(key)?.cleared
+}
+
+impl<I: Copy + Eq + core::fmt::Debug> LayoutData<I> {
+    /// The children's clearance the solver keeps for `id`, a node that
+    /// avoids its corners, as of the last solve of `tree`, whose layout data
+    /// this is ([`LayoutParams`]' `layout.clearance`); zero for any other.
+    pub fn clearance<A: TreeAdapter<NodeId = I>>(&self, tree: &A, id: I) -> Xy<[Lu; 2]> {
+        let none = Xy { x: [Lu::ZERO; 2], y: [Lu::ZERO; 2] };
+        let Some(state) = self.adapter.0.as_deref() else { return none };
+        Ticketed::key(&state.keys, tree, id).and_then(|key| kept_clearance(self, key)).unwrap_or(none)
     }
 }
