@@ -88,6 +88,21 @@ impl State {
         parent: NodeKey,
         layout: ChildrenLayout,
     ) {
+        let Some(record) = records.get(parent) else { return };
+        let parent_params = *table.get(record.params);
+        self.retain_reorder_of(records, &parent_params, touched, parent, layout);
+    }
+
+    /// [`retain_reorder`](Self::retain_reorder) for any tree's links, the
+    /// parent's parameters given.
+    pub(in crate::layout_tree) fn retain_reorder_of<R: super::splice::Records + ?Sized>(
+        &mut self,
+        records: &R,
+        parent_style: &LayoutParams,
+        touched: [Option<NodeKey>; 4],
+        parent: NodeKey,
+        layout: ChildrenLayout,
+    ) {
         let Some(frame) = &mut self.frame else {
             return;
         };
@@ -106,7 +121,6 @@ impl State {
             frame.nodes[row] = Some(node);
         }
         self.graph_dirty = false;
-        let parent_style = table.get(records[parent].params);
         if has_intrinsic_declaration(parent_style) || crate::arrangement::stack(&layout).is_some()
         {
             // Recompute the parent producers because in-flow sizes are folded
@@ -199,26 +213,26 @@ impl Frame {
         mark_subtree(&self.nodes, &mut self.records, row);
     }
 
-    fn updated_sibling_links(
+    fn updated_sibling_links<R: super::splice::Records + ?Sized>(
         &self,
-        records: &SlotMap<NodeKey, LayoutNode>,
+        records: &R,
         key: NodeKey,
     ) -> Option<(usize, Node)> {
         let row = self.indices.get(&key)?;
         let old = self.nodes[row]?;
-        let record = records.get(key)?;
+        if !records.live(key) { return None; }
         let resolve = |link| match link {
             None => Some(None),
             Some(key) => self.indices.get(&key).map(Some),
         };
-        if old.parent() != resolve(record.parent)? {
+        if old.parent() != resolve(records.parent(key))? {
             return None;
         }
         let links = Node::new(
             old.key,
             old.parent(),
-            resolve(record.first_child)?,
-            resolve(record.next_sibling)?,
+            resolve(records.first_child(key))?,
+            resolve(records.next_sibling(key))?,
         )
         .ok()?;
         Some((row, links))

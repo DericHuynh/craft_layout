@@ -17,11 +17,11 @@ use alloc::vec::Vec;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
-/// An interned entry: its index plus one, so it is never zero and an
+/// An interned entry ([`ParamsTable`]): its index plus one, so it is never zero and an
 /// `Option` around a record holding one needs no tag.
 #[cfg(not(verus_keep_ghost))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ParamsId(core::num::NonZeroU32);
+pub struct ParamsId(core::num::NonZeroU32);
 
 /// The proofs see the id's word; only native builds need its niche.
 #[cfg(verus_keep_ghost)]
@@ -49,8 +49,10 @@ impl ParamsId {
 const RECENT: usize = 8;
 
 #[cfg(not(verus_keep_ghost))]
+/// Interned [`LayoutParams`]: what a tree keeps for each node is a 4-byte
+/// [`ParamsId`], and nodes built alike share one entry.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct ParamsTable {
+pub struct ParamsTable {
     entries: Vec<LayoutParams>,
     /// Each entry's rare parameters (`LayoutParams::extensions`), computed
     /// once when it is interned: what the batch fast paths check per node.
@@ -63,17 +65,19 @@ pub(crate) struct ParamsTable {
 
 #[cfg(not(verus_keep_ghost))]
 impl ParamsTable {
-    pub(crate) fn new() -> Self {
+    /// An empty table.
+    pub fn new() -> Self {
         Self::default()
     }
 
+    /// The params `id` names.
     #[inline]
-    pub(crate) fn get(&self, id: ParamsId) -> &LayoutParams {
+    pub fn get(&self, id: ParamsId) -> &LayoutParams {
         &self.entries[id.index()]
     }
 
     /// An id for `params`, holding one more reference.
-    pub(crate) fn intern(&mut self, params: &LayoutParams) -> ParamsId {
+    pub fn intern(&mut self, params: &LayoutParams) -> ParamsId {
         for &slot in &self.recent {
             let index = slot as usize;
             if index < self.entries.len() && self.counts[index] > 0 && self.entries[index].same_input(params) {
@@ -101,7 +105,7 @@ impl ParamsTable {
     }
 
     /// Drop a reference.
-    pub(crate) fn release(&mut self, id: ParamsId) {
+    pub fn release(&mut self, id: ParamsId) {
         let index = id.index();
         if let Some(count) = self.counts.get_mut(index)
             && *count > 0
@@ -114,7 +118,7 @@ impl ParamsTable {
     }
 
     /// Replace `id`'s params with `params`: the new id.
-    pub(crate) fn replace(&mut self, id: ParamsId, params: &LayoutParams) -> ParamsId {
+    pub fn replace(&mut self, id: ParamsId, params: &LayoutParams) -> ParamsId {
         if self.get(id).same_input(params) {
             return id;
         }

@@ -86,6 +86,9 @@ mod lists;
 mod shared;
 mod mount;
 mod bind;
+mod layout;
+pub use layout::CaretPlaces;
+pub(crate) use layout::{new_frame, sync_layout};
 pub use root::*;
 pub use element::*;
 pub use actions::NamedAction;
@@ -320,7 +323,13 @@ impl<'b> Ui<'b> {
     /// A cell for an element's laid-out bounds ([`Element::bounds`]): what
     /// the last layout gave, updated after each layout that moves it. Read
     /// it in a rule to follow layout (a container query, a caret).
-    pub fn bounds_cell(&mut self) -> &'b Input<'static, crate::paint::Bounds> { self.input(crate::paint::Bounds::default()) }
+    pub fn bounds_cell(&mut self) -> &'b Derived<'static, crate::paint::Bounds> { layout::bounds_cell(self) }
+    /// A cell of how far an element scrolls on each axis
+    /// ([`Element::scroll_range`]): a layout output, as [`bounds_cell`](Self::bounds_cell).
+    pub fn scroll_range_cell(&mut self) -> &'b Derived<'static, (f32, f32)> { layout::range_cell(self) }
+    /// A cell of where bytes of an element's text are
+    /// ([`Element::caret_places`]): a layout output.
+    pub fn caret_places_cell(&mut self) -> &'b Derived<'static, Option<Rc<CaretPlaces>>> { layout::places_cell(self) }
 
     /// A value easing to `target` over `duration_ms` whenever it changes,
     /// as CSS transitions do. A rule like any other: it reads the root's

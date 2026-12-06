@@ -35,10 +35,9 @@ use crate::paint::{Bounds, CanvasOp, PaintOp, PathCommand, Scene};
 use crate::style::{Background, Decoration, NodeKind, ResolvedText, Rgba, TextAlign};
 use crate::text::{GlyphPlanes, TextFormat, TextSystem};
 use alloc::rc::Rc;
-use craft_layout::{LayoutTree, NodeView};
+use super::{ElView, Elements};
 
 /// An element of the tree a walk borrows, checked once (`craft_layout::NodeView`).
-type ElView<'a> = NodeView<'a, Node>;
 
 #[cfg(feature = "std")]
 mod check;
@@ -503,21 +502,21 @@ fn footprint(op: &PaintOp, run: IRect, scale: f32) -> IRect {
 
 /// `el`'s layout rectangle as bounds, in content space.
 /// `el`'s laid-out rectangle, before any paint-time transform.
-pub(crate) fn raw_bounds(tree: &LayoutTree<Node>, el: El) -> Option<Bounds> {
-    tree.layout(&el).ok().map(|rect| Bounds::new(crate::math::px(rect.x[0]), crate::math::px(rect.y[0]), crate::math::px(rect.x[1] - rect.x[0]), crate::math::px(rect.y[1] - rect.y[0])))
+pub(crate) fn raw_bounds(tree: &Elements, el: El) -> Option<Bounds> {
+    tree.layout(el).map(|rect| Bounds::new(crate::math::px(rect.x[0]), crate::math::px(rect.y[0]), crate::math::px(rect.x[1] - rect.x[0]), crate::math::px(rect.y[1] - rect.y[0])))
 }
 
 /// Where `el` shows: its layout rectangle through its own and its
 /// ancestors' paint-time transforms. Painting, clipping, extents and hit
 /// testing all read this, so a transform is part of where a pixel lands
 /// and of `inside` (`crate::hit`).
-pub(crate) fn layout_bounds(tree: &LayoutTree<Node>, el: El) -> Option<Bounds> {
+pub(crate) fn layout_bounds(tree: &Elements, el: El) -> Option<Bounds> {
     let bounds = raw_bounds(tree, el)?;
-    Some(tree.view(&el).map_or(bounds, |view| transform_of(view).rect(&bounds)))
+    Some(tree.view(el).map_or(bounds, |view| transform_of(view).rect(&bounds)))
 }
 
 fn view_bounds(el: ElView<'_>) -> Option<Bounds> {
-    let bounds = el.layout().ok().map(|rect| Bounds::new(crate::math::px(rect.x[0]), crate::math::px(rect.y[0]), crate::math::px(rect.x[1] - rect.x[0]), crate::math::px(rect.y[1] - rect.y[0])))?;
+    let bounds = el.layout().map(|rect| Bounds::new(crate::math::px(rect.x[0]), crate::math::px(rect.y[0]), crate::math::px(rect.x[1] - rect.x[0]), crate::math::px(rect.y[1] - rect.y[0])))?;
     Some(transform_of(el).rect(&bounds))
 }
 
@@ -590,7 +589,7 @@ pub(crate) fn transform_of(el: ElView<'_>) -> Affine2 {
     let mut total = Affine2::IDENTITY;
     let mut at = Some(el);
     while let Some(view) = at {
-        if let (Some(data), Ok(rect)) = (view.context(), view.layout()) {
+        if let (Some(data), Some(rect)) = (view.context(), view.layout()) {
             let bounds = Bounds::new(crate::math::px(rect.x[0]), crate::math::px(rect.y[0]), crate::math::px(rect.x[1] - rect.x[0]), crate::math::px(rect.y[1] - rect.y[0]));
             total = match data.style.sticky {
                 // Held in view first, then its own transform about where it holds.
@@ -615,7 +614,7 @@ pub(crate) fn transform_of(el: ElView<'_>) -> Affine2 {
 /// scroll container, as CSS's containing block is). Nothing without a
 /// scroll container.
 pub(crate) fn sticky_offset(el: ElView<'_>, insets: [Option<f32>; 4], bounds: &Bounds) -> (f32, f32) {
-    let box_of = |view: ElView<'_>| view.layout().ok().map(|r| Bounds::new(crate::math::px(r.x[0]), crate::math::px(r.y[0]), crate::math::px(r.x[1] - r.x[0]), crate::math::px(r.y[1] - r.y[0])));
+    let box_of = |view: ElView<'_>| view.layout().map(|r| Bounds::new(crate::math::px(r.x[0]), crate::math::px(r.y[0]), crate::math::px(r.x[1] - r.x[0]), crate::math::px(r.y[1] - r.y[0])));
     let parent = el.parent();
     let mut at = parent;
     let mut container = None;
@@ -672,9 +671,9 @@ fn shown_radii(radius: &[f32; 4], k: f32, shown: &Bounds) -> [f32; 4] {
 /// with, in logical pixels: exactly its quad's and its clip's (the same
 /// `corner_radii` in its own space, then through its transforms). Hit
 /// testing tests this shape.
-pub(crate) fn shown_shape(tree: &LayoutTree<Node>, el: El) -> Option<(Bounds, [f32; 4])> {
+pub(crate) fn shown_shape(tree: &Elements, el: El) -> Option<(Bounds, [f32; 4])> {
     let bounds = raw_bounds(tree, el)?;
-    let view = tree.view(&el).ok()?;
+    let view = tree.view(el)?;
     let radius = sided(view.context()?).radius;
     Some(shape_of(&bounds, radius, &transform_of(view)))
 }
@@ -727,9 +726,9 @@ fn mapped(op: &PaintOp, a: Affine2) -> PaintOp {
 
 /// `el`'s layout bounds in device pixels of its content space (the pixels
 /// they touch), as its segment records them.
-pub(crate) fn device_bounds(tree: &LayoutTree<Node>, el: El, data: &Node, scale: f32) -> Option<IRect> {
+pub(crate) fn device_bounds(tree: &Elements, el: El, data: &Node, scale: f32) -> Option<IRect> {
     let absolute = raw_bounds(tree, el)?;
-    let shown = tree.view(&el).map_or(Affine2::IDENTITY, transform_of);
+    let shown = tree.view(el).map_or(Affine2::IDENTITY, transform_of);
     if is_local(data, &shown) && let (bounds, origin, Some(_)) = localized(&absolute, scale) {
         let r = px_bounds(&bounds, 0.0, scale, 0);
         return Some(IRect { x0: r.x0 + origin.0, y0: r.y0 + origin.1, x1: r.x1 + origin.0, y1: r.y1 + origin.1 });
@@ -829,15 +828,15 @@ pub(crate) fn own_place(place: &Place, data: &Node, bounds: Option<Bounds>, scal
 }
 
 /// `el`'s rotation as shown, if it has one (see `rotation_of`).
-pub(crate) fn rotation_at(tree: &LayoutTree<Node>, el: El, scale: f32) -> Option<Mat> {
-    let data = tree.context(&el).ok().flatten()?;
+pub(crate) fn rotation_at(tree: &Elements, el: El, scale: f32) -> Option<Mat> {
+    let data = tree.context(el)?;
     rotation_of(data, &layout_bounds(tree, el)?, scale)
 }
 
 /// The rotations of `el` and its ancestors, composed (outermost last
 /// applied), in device pixels: where it shows, as `Place::matrix` and its
 /// own rotation give it.
-pub(crate) fn rotations_of(tree: &LayoutTree<Node>, el: El, scale: f32) -> Option<Mat> {
+pub(crate) fn rotations_of(tree: &Elements, el: El, scale: f32) -> Option<Mat> {
     if TRANSFORMED.with(core::cell::Cell::get) == 0 {
         return None;
     }
@@ -847,7 +846,7 @@ pub(crate) fn rotations_of(tree: &LayoutTree<Node>, el: El, scale: f32) -> Optio
         if let Some(r) = rotation_at(tree, current, scale) {
             total = Some(total.map_or(r, |inner| r.then(inner)));
         }
-        at = tree.parent(&current).ok().flatten();
+        at = tree.parent(current);
     }
     total
 }
@@ -856,13 +855,13 @@ pub(crate) fn rotations_of(tree: &LayoutTree<Node>, el: El, scale: f32) -> Optio
 /// its path: its corners through, from `el` outward, each ancestor's scroll
 /// (on its content) and each element's rotation, as `Place` maps them.
 /// `None` without a rotation (the caller then subtracts scroll offsets).
-pub(crate) fn shown_corners(tree: &LayoutTree<Node>, el: El, rect: &Bounds, scale: f32) -> Option<[(f32, f32); 4]> {
+pub(crate) fn shown_corners(tree: &Elements, el: El, rect: &Bounds, scale: f32) -> Option<[(f32, f32); 4]> {
     rotations_of(tree, el, scale)?;
     let mut corners = [(rect.x, rect.y), (rect.right(), rect.y), (rect.x, rect.bottom()), (rect.right(), rect.bottom())].map(|(x, y)| (x * scale, y * scale));
     let mut at = Some(el);
     let mut first = true;
     while let Some(current) = at {
-        let Some(data) = tree.context(&current).ok().flatten() else { break };
+        let Some(data) = tree.context(current) else { break };
         if !first {
             let (sx, sy) = scroll_shift(data, scale);
             corners = corners.map(|(x, y)| (x - sx as f32, y - sy as f32));
@@ -871,7 +870,7 @@ pub(crate) fn shown_corners(tree: &LayoutTree<Node>, el: El, rect: &Bounds, scal
             corners = corners.map(|(x, y)| r.apply(x, y));
         }
         first = false;
-        at = tree.parent(&current).ok().flatten();
+        at = tree.parent(current);
     }
     Some(corners.map(|(x, y)| (x / scale, y / scale)))
 }
@@ -882,7 +881,7 @@ pub(crate) fn rotates(data: &Node) -> bool {
 }
 
 /// Where `el`'s children land, given where `el` does.
-pub(crate) fn child_place(tree: &LayoutTree<Node>, el: El, data: &Node, place: &Place, scale: f32) -> Place {
+pub(crate) fn child_place(tree: &Elements, el: El, data: &Node, place: &Place, scale: f32) -> Place {
     if !clips(data) && !rotates(data) {
         return place.clone();
     }
@@ -954,16 +953,16 @@ pub(crate) fn outline_quad(bounds: Bounds, style: &crate::style::Style, color: R
 /// The quads of `el`'s gap rules, column rules first: in a grid along its
 /// tracks (broken where an item spans the gap unless the rule is full), in
 /// a stack midway between consecutive items.
-fn gap_rules(tree: &LayoutTree<Node>, el: El, style: &crate::style::Style, opacity: f32, ops: &mut Vec<PaintOp>) {
+fn gap_rules(tree: &Elements, el: El, style: &crate::style::Style, opacity: f32, ops: &mut Vec<PaintOp>) {
     use crate::style::RuleExtent;
-    let Ok(view) = tree.view(&el) else { return };
+    let Some(view) = tree.view(el) else { return };
     let quad = |ops: &mut Vec<PaintOp>, rule: &crate::style::ResolvedRule, vertical: bool, at: f32, from: f32, to: f32| {
         let (from, to) = (from + rule.inset, to - rule.inset);
         if to <= from || rule.width <= 0.0 { return; }
         let bounds = if vertical { Bounds::new(at - rule.width / 2.0, from, rule.width, to - from) } else { Bounds::new(from, at - rule.width / 2.0, to - from, rule.width) };
         ops.push(PaintOp::Quad { bounds, background: Some(Background::Solid(rule.color)), border: [0.0; 4], border_color: [rule.color; 4], dashed: false, radius: [0.0; 4], corners: 2.0, shadows: Vec::new(), opacity });
     };
-    let in_flow = |child: &NodeView<'_, Node>| !child.params().node.disabled && !child.params().item.free_placement;
+    let in_flow = |child: &ElView<'_>| !child.params().node.disabled && !child.params().item.free_placement;
     if let Some(geometry) = view.grid_geometry() {
         // Each in-flow item's columns and rows, `[start, end)`.
         let x_main = matches!(geometry.main_axis, craft_layout::Axis::X);
@@ -1007,10 +1006,10 @@ fn gap_rules(tree: &LayoutTree<Node>, el: El, style: &crate::style::Style, opaci
     let Some(axis) = style.main_axis() else { return };
     let main = if axis == craft_layout::Axis::X { 0 } else { 1 };
     let Some(rule) = style.gap_rules[main] else { return };
-    let Ok(own) = view.layout() else { return };
+    let Some(own) = view.layout() else { return };
     let pad = [[style.padding[3] + style.border[3], style.padding[1] + style.border[1]], [style.padding[0] + style.border[0], style.padding[2] + style.border[2]]];
     let cross = if main == 0 { [own.y[0] + crate::math::lu(pad[1][0]), own.y[1] - crate::math::lu(pad[1][1])] } else { [own.x[0] + crate::math::lu(pad[0][0]), own.x[1] - crate::math::lu(pad[0][1])] };
-    let mut ranges: Vec<[f32; 2]> = view.children().filter(in_flow).filter_map(|child| child.layout().ok()).map(|r| if main == 0 { r.x } else { r.y }.map(crate::math::px)).collect();
+    let mut ranges: Vec<[f32; 2]> = view.children().filter(in_flow).filter_map(|child| child.layout()).map(|r| if main == 0 { r.x } else { r.y }.map(crate::math::px)).collect();
     ranges.sort_by(|a, b| a[0].total_cmp(&b[0]));
     for pair in ranges.windows(2) {
         quad(ops, &rule, main == 0, (pair[0][1] + pair[1][0]) / 2.0, crate::math::px(cross[0]), crate::math::px(cross[1]));
@@ -1062,14 +1061,14 @@ pub(crate) fn sided_align(align: TextAlign, rtl: bool) -> TextAlign {
 }
 
 /// Compute `el`'s segment from its style, layout and inherited state.
-pub(crate) fn compute_segment(tree: &LayoutTree<Node>, text: &mut TextSystem, el: El, data: &Node, inherited: &Inherited, scale: f32) -> Segment {
+pub(crate) fn compute_segment(tree: &Elements, text: &mut TextSystem, el: El, data: &Node, inherited: &Inherited, scale: f32) -> Segment {
     let mut segment = Segment::default();
     if !inherited.visible || !Graph::visible(data) {
         return segment;
     }
     // Built where it is laid out, then moved where it shows (`mapped`).
     let Some(absolute) = raw_bounds(tree, el) else { return segment };
-    let shown = tree.view(&el).map_or(Affine2::IDENTITY, transform_of);
+    let shown = tree.view(el).map_or(Affine2::IDENTITY, transform_of);
     // Local unless it is turned or reads its children's places (gap rules).
     let (bounds, origin, local) = if is_local(data, &shown) {
         localized(&absolute, scale)
@@ -1781,7 +1780,7 @@ impl Graph {
             Some((p, l)) => (p, *l),
             None => (place, layer),
         };
-        let data = self.tree.context(&el).ok().flatten()?;
+        let data = self.tree.context(el)?;
         // Far outside what the frame shows, its segment waits (`culled`).
         let distance = self.cull_distance(el, data, place, layer);
         let culled = distance.is_some();
@@ -2261,7 +2260,7 @@ impl Graph {
                 transformed: Vec::new(),
                 scope,
             };
-            if let Ok(start) = self.tree.view(&scope.start) {
+            if let Some(start) = self.tree.view(scope.start) {
                 crate::walk::walk::<crate::memory::Heap, _>(&mut visit, start);
             }
         }
@@ -2305,7 +2304,7 @@ impl Graph {
                 places: vec![scope.first_place(canvas)],
                 scope,
             };
-            if let Ok(start) = self.tree.view(&scope.start) {
+            if let Some(start) = self.tree.view(scope.start) {
                 crate::walk::walk::<crate::memory::Heap, _>(&mut visit, start);
             }
             let (shapes, sane) = (visit.shapes, visit.sane);
@@ -2352,7 +2351,7 @@ impl Graph {
             moved: vec![false],
             scope,
         };
-        if let Ok(start) = self.tree.view(&scope.start) {
+        if let Some(start) = self.tree.view(scope.start) {
             crate::walk::walk::<crate::memory::Heap, _>(&mut visit, start);
         }
         crate::plan::occlude::<crate::memory::Heap>(&mut rects, &armed, &covers);
@@ -2432,7 +2431,7 @@ impl Graph {
         let mut stack: Vec<Open> = Vec::new();
         let mut shift: Option<(i32, i32)> = None;
         let mut visit = |graph: &mut Graph, el: El, inherited: &Inherited, place: &Place, scene: &mut Scene| -> Option<Open> {
-            let data = graph.tree.context(&el).ok().flatten()?;
+            let data = graph.tree.context(el)?;
             if !Graph::visible(data) {
                 return None;
             }
@@ -2569,7 +2568,7 @@ fn hits_in(places: &[Place], rects: &[IRect], el: ElView<'_>) -> bool {
 
 /// The node's children that may meet `rects`, in paint order (the top of
 /// `places` is their place).
-fn kids_in<'a>(tree: &'a LayoutTree<Node>, places: &[Place], rects: &[IRect], el: ElView<'a>) -> Vec<ElView<'a>> {
+fn kids_in<'a>(tree: &'a Elements, places: &[Place], rects: &[IRect], el: ElView<'a>) -> Vec<ElView<'a>> {
     let mut out = Vec::new();
     if let (Some(place), Some(data)) = (places.last(), el.context()) {
         children_meeting(tree, el, data, rows_of(rects, all_of(rects), place.shift), &mut out);
@@ -2583,7 +2582,7 @@ fn kids_in<'a>(tree: &'a LayoutTree<Node>, places: &[Place], rects: &[IRect], el
 /// and whether anything painted after its children meets it (`clean`
 /// otherwise). The children themselves are cut from the scope.
 pub(crate) struct BackdropWalk<'a> {
-    tree: &'a LayoutTree<Node>,
+    tree: &'a Elements,
     scale: f32,
     port: [IRect; 1],
     target: El,
@@ -2598,7 +2597,7 @@ pub(crate) struct BackdropWalk<'a> {
 }
 
 impl<'a> BackdropWalk<'a> {
-    pub(crate) fn new(tree: &'a LayoutTree<Node>, scale: f32, port: IRect, target: El, start: u32, scope: &'a WalkScope, canvas: IRect) -> Self {
+    pub(crate) fn new(tree: &'a Elements, scale: f32, port: IRect, target: El, start: u32, scope: &'a WalkScope, canvas: IRect) -> Self {
         Self { tree, scale, port: [port], target, color: Some(start), clean: true, reached: false, places: vec![scope.first_place(canvas)], scope, late: Vec::new() }
     }
 
@@ -2669,7 +2668,7 @@ impl<'a> crate::walk::Walk for BackdropWalk<'a> {
 /// opacity) in paint order, and finding which of them something painted
 /// later meets (those must paint flat). Candidates are not entered.
 pub(crate) struct OrderWalk<'a> {
-    tree: &'a LayoutTree<Node>,
+    tree: &'a Elements,
     scale: f32,
     places: Vec<Place>,
     candidates: &'a [(El, IRect)],
@@ -2685,16 +2684,16 @@ pub(crate) struct OrderWalk<'a> {
 }
 
 impl<'a> OrderWalk<'a> {
-    pub(crate) fn new(tree: &'a LayoutTree<Node>, scale: f32, canvas: IRect, candidates: &'a [(El, IRect)]) -> Self {
+    pub(crate) fn new(tree: &'a Elements, scale: f32, canvas: IRect, candidates: &'a [(El, IRect)]) -> Self {
         let rects = candidates.iter().map(|c| c.1).collect();
         let mut above = Vec::new();
         for &(el, _) in candidates {
-            let mut at = tree.parent(&el).ok().flatten();
+            let mut at = tree.parent(el);
             while let Some(p) = at {
                 if !above.contains(&p) {
                     above.push(p);
                 }
-                at = tree.parent(&p).ok().flatten();
+                at = tree.parent(p);
             }
         }
         Self { tree, scale, places: vec![Place::root(canvas)], candidates, rects, reached: vec![None; candidates.len()], clean: vec![true; candidates.len()], next: 0, above }
@@ -2743,7 +2742,7 @@ impl<'a> crate::walk::Walk for OrderWalk<'a> {
         {
             let mut order = Vec::new();
             Graph::paint_order(self.tree, el.id(), data, &mut order);
-            return order.into_iter().filter_map(|c| self.tree.view(&c).ok()).collect();
+            return order.into_iter().filter_map(|c| self.tree.view(c)).collect();
         }
         kids_in(self.tree, &self.places, &self.rects, el)
     }
@@ -2803,7 +2802,7 @@ impl WalkScope {
 /// at an operation painting all of it opaquely (only the open clips carry
 /// over).
 struct EmitWalk<'a> {
-    tree: &'a LayoutTree<Node>,
+    tree: &'a Elements,
     scale: f32,
     damage: &'a [IRect],
     passes: &'a mut [Scene],
@@ -2928,7 +2927,7 @@ impl<'a> crate::walk::Walk for EmitWalk<'a> {
 /// candidate's element comes (arming it) and the opaque units of elements
 /// neither recomputed nor moved this frame.
 struct OccludeWalk<'a> {
-    tree: &'a LayoutTree<Node>,
+    tree: &'a Elements,
     scale: f32,
     frame: u64,
     rects: &'a [IRect],
@@ -2995,7 +2994,7 @@ impl<'a> crate::walk::Walk for OccludeWalk<'a> {
 /// (`crate::walk`): units where they are flat, if anywhere, and clips.
 /// Clears `sane` if a shape's coordinates could overflow.
 struct CollectWalk<'a> {
-    tree: &'a LayoutTree<Node>,
+    tree: &'a Elements,
     text: &'a mut TextSystem,
     scale: f32,
     canvas: IRect,
@@ -3097,14 +3096,14 @@ const INDEX_FROM: usize = 64;
 
 /// `el`'s children in paint order whose extents may meet device rows
 /// `rows` (in the children's space), into `out`.
-fn children_meeting<'a>(tree: &'a LayoutTree<Node>, el: ElView<'a>, data: &Node, rows: (i32, i32), out: &mut Vec<ElView<'a>>) {
+fn children_meeting<'a>(tree: &'a Elements, el: ElView<'a>, data: &Node, rows: (i32, i32), out: &mut Vec<ElView<'a>>) {
     out.clear();
     if data.z_children > 0 {
         // Rare: reorder by z-index with the handle sort paint order uses,
         // rather than instantiate another sort for views.
         let mut ordered = Vec::new();
         Graph::paint_order(tree, el.id(), data, &mut ordered);
-        out.extend(ordered.iter().filter_map(|child| tree.view(child).ok()));
+        out.extend(ordered.iter().filter_map(|&child| tree.view(child)));
     } else {
         out.extend(el.children());
     }
@@ -3132,7 +3131,7 @@ fn children_meeting<'a>(tree: &'a LayoutTree<Node>, el: ElView<'a>, data: &Node,
     out.clear();
     // The index is kept across frames, so it holds handles: only the
     // children in the window are checked again.
-    out.extend(index.children[start..end].iter().filter_map(|child| tree.view(child).ok()));
+    out.extend(index.children[start..end].iter().filter_map(|&child| tree.view(child)));
 }
 
 /// The device rows the rectangles of `mask` span, moved into a space

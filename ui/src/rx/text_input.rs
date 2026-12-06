@@ -250,7 +250,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let text_bounds = cx.bounds_cell();
     // Where the caret and the selection's ends are: a layout output the
     // frame writes for the bytes asked about (`Element::caret_places`).
-    let places = cx.input(None::<alloc::rc::Rc<super::CaretPlaces>>);
+    let places = cx.caret_places_cell();
     let asked = cx.derive(move |cx| {
         let (anchor, caret) = ed.latest(cx);
         let at = caret + cx[ed.preedit].len();
@@ -454,7 +454,7 @@ fn byte_at(cx: &Ctx, text_ref: &Input<'static, Option<crate::view::ElementRef>>,
     }).flatten()
 }
 
-fn caret_at(cx: &Ctx, places: &Input<'static, Option<alloc::rc::Rc<super::CaretPlaces>>>, text_bounds: &Input<'static, Bounds>, byte: usize) -> Option<Bounds> {
+fn caret_at(cx: &Ctx, places: &crate::rx::Derived<'static, Option<alloc::rc::Rc<super::CaretPlaces>>>, text_bounds: &crate::rx::Derived<'static, Bounds>, byte: usize) -> Option<Bounds> {
     let (x, y, height) = cx[places].as_ref()?.at(byte)?;
     let origin = cx[text_bounds];
     Some(Bounds::new(origin.x + x, origin.y + y, 1.0, height))

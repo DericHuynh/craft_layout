@@ -1,0 +1,298 @@
+//! Layout as a family of the graph (`reactive/FAMILIES.md` §3.10, U2–U3).
+//!
+//! What the layout says about an element (its bounds, how far it scrolls,
+//! which of its style conditions hold, where bytes of its text are) is a
+//! key of one projection, `outputs`, keyed by output: its rule reads the
+//! outputs asked for (a collection the elements' mounts write and their
+//! cleanups remove), the bytes a text field asks about, and the tree's
+//! revision, brings the layout up to date if it is not, and writes what
+//! each output is now. A cell reading an output reads its key: it runs
+//! again when that output changes, not when another does. No phase copies
+//! layout results into cells any more; a rule reading an output pulls the
+//! layout.
+//!
+//! Feedback through layout is a delayed read (U3): the tree's revision is
+//! written once a pass (`sync_layout`), so an output read in a pass is the
+//! layout as of the last one, and each output changes at most once a
+//! frame (a size that follows its own bounds grows a frame at a time
+//! instead of looping in one), the frame being an input the rule reads.
+//!
+//! The rule reads the window: it is the layout's own rule, the stratum
+//! that owns the tree (`context::layout_stratum`), and what it reads is
+//! keyed by the tree's revision. Every other rule reads layout through it.
+//!
+//! A scroll offset is not here: the app writes it, so it is an input the
+//! frame writes back when the layout clamps or a wheel moves it
+//! (`sync_scroll`).
+
+#[allow(unused_imports)]
+use super::*;
+use crate::paint::Bounds;
+use craft_reactive::{Draft, Projection};
+
+/// What an output asks of the layout.
+#[derive(Clone)]
+pub(super) enum Track {
+    /// Its bounds in the window, or (`true`) in the content of the scroll
+    /// container it is in (where it is in what scrolls, which scrolling
+    /// does not change).
+    Bounds(bool),
+    /// How far it can scroll on each axis.
+    Range,
+    /// Which of its style conditions hold, a bit each.
+    Conditions(Rc<[crate::condition::Condition]>),
+    /// Where the bytes a cell names are in its laid-out text.
+    Places(&'static Derived<'static, Vec<usize>>),
+}
+
+/// An output's value.
+#[derive(Clone, PartialEq, Debug)]
+pub(super) enum Out {
+    Bounds(Bounds),
+    Range((f32, f32)),
+    Conditions(u64),
+    Places(Rc<CaretPlaces>),
+}
+
+/// Where bytes of a text are, relative to the element holding it
+/// ([`Element::caret_places`]): per byte asked about, the caret's place
+/// before it, `(x, y, line height)`. The caret is a derived attribute of
+/// the text (`reactive/FAMILIES.md` §3.10).
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct CaretPlaces { at: Vec<(usize, (f32, f32, f32))> }
+
+impl CaretPlaces {
+    /// Where the caret before `byte` is, if `byte` was asked about.
+    pub fn at(&self, byte: usize) -> Option<(f32, f32, f32)> {
+        self.at.iter().find(|(b, _)| *b == byte).map(|&(_, place)| place)
+    }
+}
+
+/// The root's layout family.
+#[derive(Clone, Copy)]
+struct Layout {
+    /// The tree's revision: written once a pass.
+    tree: &'static Input<'static, u64>,
+    /// The frame (`app::settle` call).
+    frame: &'static Input<'static, u64>,
+    /// The outputs asked for, by key: the element and what it asks.
+    tracked: &'static Keyed<'static, u32, (El, Track)>,
+    /// Each output's value, and the frame it last changed in.
+    outputs: &'static Projection<'static, u32, (Out, u64)>,
+}
+
+crate::local::window_local! {
+    static LAYOUT: core::cell::Cell<Option<Layout>> = core::cell::Cell::new(None);
+    /// The next output's key.
+    static NEXT: core::cell::Cell<u32> = core::cell::Cell::new(1);
+    /// The keys of output cells made before their element (`Ui::bounds_cell`),
+    /// by the cell's address, until it is mounted.
+    static KEYS: RefCell<alloc::collections::BTreeMap<usize, u32>> = RefCell::new(alloc::collections::BTreeMap::new());
+    /// `outputs`' change count `sync_layout` last saw.
+    static SINCE: core::cell::Cell<u64> = core::cell::Cell::new(0);
+    /// Scroll offsets the frame writes back: the element, the cell's
+    /// handler, the offset last written and the frame it was.
+    static SCROLLS: RefCell<Vec<(El, craft_reactive::HandlerId<(f32, f32)>, Option<(f32, f32)>, u64)>> = RefCell::new(Vec::new());
+    static FRAME: core::cell::Cell<u64> = core::cell::Cell::new(1);
+}
+
+/// Makes the layout family with the root.
+pub(super) fn install(root: &mut Ctx) {
+    let tree: &'static Input<'static, u64> = root.input(0);
+    let frame: &'static Input<'static, u64> = root.input(1);
+    let tracked: &'static Keyed<'static, u32, (El, Track)> = root.keyed();
+    let outputs = root.project(move |cx, out| lay_out(cx, out, tree, frame, tracked));
+    LAYOUT.with(|l| l.set(Some(Layout { tree, frame, tracked, outputs })));
+}
+
+/// Forgets the family: its root is ending.
+pub(super) fn uninstall() {
+    LAYOUT.with(|l| l.set(None));
+    KEYS.with(|k| k.borrow_mut().clear());
+    SCROLLS.with(|s| s.borrow_mut().clear());
+}
+
+fn layout() -> Layout { LAYOUT.with(|l| l.get()).expect("the root is running") }
+
+/// The layout family's rule: every output asked for, as the layout says
+/// now; an output that changed already this frame keeps its value until
+/// the next.
+fn lay_out(cx: &Ctx, out: &mut Draft<'_, u32, (Out, u64)>, tree: &Input<'static, u64>, frame: &Input<'static, u64>, tracked: &Keyed<'static, u32, (El, Track)>) {
+    let _ = cx[tree];
+    let frame = cx[frame];
+    let asked: Vec<(u32, El, Track, Option<Vec<usize>>)> = cx.iter(tracked).map(|(&key, (el, track))| {
+        let bytes = match track { Track::Places(bytes) => Some(cx[*bytes].clone()), _ => None };
+        (key, *el, track.clone(), bytes)
+    }).collect();
+    let now: Vec<(u32, Out)> = super::context::layout_stratum(|| {
+        // Pulled: a read before the frame's layout phase lays out first.
+        graph::with(|g| if g.needs_layout() { g.solve() });
+        asked.iter().map(|(key, el, track, bytes)| (*key, measure(*el, track, bytes.as_deref().unwrap_or(&[])))).collect()
+    });
+    for (key, value) in now {
+        match out.get(&key) {
+            Some((old, _)) if *old == value => {}
+            // Changed already this frame: the next one takes it.
+            Some((_, at)) if *at == frame => {}
+            Some(_) => out.insert(key, (value, frame)),
+            // A first value is no change: the frame's one change is left.
+            None => out.insert(key, (value, 0)),
+        }
+    }
+    let gone: Vec<u32> = out.iter().map(|(&k, _)| k).filter(|k| cx.get(tracked, k).is_none()).collect();
+    for key in gone { out.remove(&key); }
+}
+
+/// What the layout says for one output.
+fn measure(el: El, track: &Track, bytes: &[usize]) -> Out {
+    match track {
+        Track::Bounds(in_content) => Out::Bounds(graph::with(|g| {
+            let mut b = g.bounds(el)?;
+            if *in_content {
+                // The nearest scroll container: its bounds and offset as
+                // laid out, read with the element's.
+                let mut at = g.parent(el);
+                while let Some(p) = at {
+                    if let Some(scroll) = g.data(p).and_then(|d| d.scroll()) {
+                        let pb = g.bounds(p)?;
+                        b.x = b.x - pb.x + scroll.offset.0;
+                        b.y = b.y - pb.y + scroll.offset.1;
+                        break;
+                    }
+                    at = g.parent(p);
+                }
+            }
+            Some(b)
+        }).flatten().unwrap_or_default()),
+        Track::Range => Out::Range(graph::with(|g| g.scroll_max(el)).unwrap_or_default()),
+        Track::Conditions(tests) => {
+            let own = graph::with(|g| g.state_word(el)).unwrap_or(0);
+            Out::Conditions(tests.iter().enumerate().fold(0u64, |bits, (i, c)| if c.holds(el, own) { bits | 1 << i } else { bits }))
+        }
+        Track::Places(_) => Out::Places(Rc::new(graph::with(|g| caret_places(g, el, bytes)).unwrap_or_default())),
+    }
+}
+
+/// The places of `bytes` of `el`'s text, relative to `el`.
+fn caret_places(g: &crate::graph::Graph, el: El, bytes: &[usize]) -> CaretPlaces {
+    let mut at = Vec::new();
+    if let (Some(text), Some(own)) = (g.first_text_child(el), g.bounds(el)) {
+        for &byte in bytes {
+            if let Some(rect) = g.text_caret(text, byte) { at.push((byte, (rect.x - own.x, rect.y - own.y, rect.height))); }
+        }
+    }
+    CaretPlaces { at }
+}
+
+/// A key for an output.
+fn new_key() -> u32 { NEXT.with(|n| { let k = n.get(); n.set(k + 1); k }) }
+
+/// A cell of output `key`, through `pick`, `fallback` before the layout
+/// says.
+fn output_cell<'b, T: PartialEq + 'b>(cx: &mut Ui<'b>, key: u32, pick: fn(&Out) -> Option<T>, fallback: T) -> &'b Derived<'static, T> where T: Clone {
+    let outputs = layout().outputs;
+    cx.derive(move |cx| cx.get(outputs, &key).and_then(|(out, _)| pick(out)).unwrap_or_else(|| fallback.clone()))
+}
+
+/// A bounds cell, its element given when it is mounted (`Element::bounds`).
+pub(super) fn bounds_cell<'b>(cx: &mut Ui<'b>) -> &'b Derived<'static, Bounds> {
+    let key = new_key();
+    let cell = output_cell(cx, key, |out| match out { Out::Bounds(b) => Some(*b), _ => None }, Bounds::default());
+    remember(cx, cell as *const Derived<'static, Bounds> as usize, key);
+    cell
+}
+
+/// A scroll range cell, its element given when it is mounted
+/// (`Element::scroll_range`).
+pub(super) fn range_cell<'b>(cx: &mut Ui<'b>) -> &'b Derived<'static, (f32, f32)> {
+    let key = new_key();
+    let cell = output_cell(cx, key, |out| match out { Out::Range(r) => Some(*r), _ => None }, (0.0, 0.0));
+    remember(cx, cell as *const Derived<'static, (f32, f32)> as usize, key);
+    cell
+}
+
+/// A caret places cell for the bytes `bytes` names, its element given when
+/// it is mounted (`Element::caret_places`).
+pub(super) fn places_cell<'b>(cx: &mut Ui<'b>) -> &'b Derived<'static, Option<Rc<CaretPlaces>>> {
+    let key = new_key();
+    let cell = output_cell(cx, key, |out| match out { Out::Places(p) => Some(Some(p.clone())), _ => None }, None);
+    remember(cx, cell as *const Derived<'static, Option<Rc<CaretPlaces>>> as usize, key);
+    cell
+}
+
+fn remember(cx: &mut Ui<'_>, at: usize, key: u32) {
+    KEYS.with(|k| k.borrow_mut().insert(at, key));
+    cx.on_cleanup(move |_| KEYS.with(|k| { k.borrow_mut().remove(&at); }));
+}
+
+/// The key of output cell `cell` (made by one of the `_cell` functions).
+pub(super) fn key_of<T>(cell: &Derived<'static, T>) -> u32 {
+    KEYS.with(|k| k.borrow().get(&(cell as *const Derived<'static, T> as usize)).copied()).expect("an output cell made by `Ui::bounds_cell` or its kin")
+}
+
+/// Asks the layout for `track` of `el` as output `key`, until `cx`'s scope
+/// ends.
+pub(super) fn track<'b>(cx: &mut Ui<'b>, key: u32, el: El, track: Track) {
+    let tracked = layout().tracked;
+    cx.insert(tracked, key, (el, track));
+    cx.on_cleanup(move |cx| { cx.remove(tracked, &key); });
+}
+
+/// A new output of `el` read through a cell made now (one no app code
+/// holds before the mount: a canvas's size, style conditions).
+pub(super) fn track_new<'b, T: PartialEq + Clone + 'b>(cx: &mut Ui<'b>, el: El, kind: Track, pick: fn(&Out) -> Option<T>, fallback: T) -> &'b Derived<'static, T> {
+    let key = new_key();
+    track(cx, key, el, kind);
+    output_cell(cx, key, pick, fallback)
+}
+
+/// Picks a bounds output.
+pub(super) fn pick_bounds(out: &Out) -> Option<Bounds> { match out { Out::Bounds(b) => Some(*b), _ => None } }
+/// Picks a conditions output.
+pub(super) fn pick_conditions(out: &Out) -> Option<u64> { match out { Out::Conditions(c) => Some(*c), _ => None } }
+
+/// Writes `el`'s scroll offset back to its cell after the layout clamps it
+/// or input moves it, until `cx`'s scope ends.
+pub(super) fn track_scroll<'b>(cx: &mut Ui<'b>, el: El, id: craft_reactive::HandlerId<(f32, f32)>) {
+    SCROLLS.with(|s| s.borrow_mut().push((el, id, None, 0)));
+    cx.on_cleanup(move |_| SCROLLS.with(|s| s.borrow_mut().retain(|(e, ..)| *e != el)));
+}
+
+/// A new frame (`app::settle`).
+pub(crate) fn new_frame() {
+    let frame = FRAME.with(|f| { f.set(f.get() + 1); f.get() });
+    if let Some(l) = LAYOUT.with(|l| l.get()) { with_root(|cx| cx[l.frame] = frame); }
+}
+
+/// The pass's end (`app::settle`): the tree's revision moves on, so the
+/// layout family takes in what this pass changed, and scroll offsets come
+/// back to their cells. Whether an output or an offset changed.
+pub(crate) fn sync_layout() -> bool {
+    // The state changes the graph kept for this pass, read by nothing now
+    // (the family recomputes conditions each revision).
+    graph::with(|g| { let _ = g.take_state_changes(); });
+    let scrolled = sync_scroll();
+    let Some(l) = LAYOUT.with(|l| l.get()) else { return scrolled };
+    let changed = with_root(|cx| {
+        cx.transaction(|cx| cx[l.tree] += 1);
+        let since = SINCE.with(|s| s.get());
+        let (keys, now) = cx.changed_since(l.outputs, since);
+        SINCE.with(|s| s.set(now));
+        keys.map_or(cx.len(l.outputs) > 0, |keys| !keys.is_empty())
+    }).unwrap_or(false);
+    scrolled | changed
+}
+
+/// Scroll offsets the layout or input moved, written back once a frame.
+fn sync_scroll() -> bool {
+    let frame = FRAME.with(|f| f.get());
+    let mut calls = Vec::new();
+    SCROLLS.with(|s| for (el, id, last, written) in s.borrow_mut().iter_mut() {
+        if *written == frame { continue; }
+        let now = graph::with(|g| g.data(*el).and_then(|d| d.scroll()).map(|s| s.offset)).flatten().unwrap_or_default();
+        if *last != Some(now) { *last = Some(now); *written = frame; calls.push((*id, now)); }
+    });
+    if calls.is_empty() { return false; }
+    with_root(|cx| cx.transaction(|cx| for (id, at) in calls { cx.call(id, &at); }));
+    true
+}

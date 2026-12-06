@@ -11,9 +11,11 @@
 //! 4. **Post-layout**: requests that read or are limited by the new
 //!    geometry, in the order asked (`graph::AfterLayout`): scrolls the app
 //!    wrote, then the reveal of what took focus.
-//! 5. **Outputs**: layout results bound to cells (bounds, scroll offsets,
-//!    container conditions) are written; a rule reading them may change
-//!    the tree, and another pass runs.
+//! 5. **Outputs**: the tree's revision moves on, so the layout family
+//!    (`rx::layout`: bounds, scroll ranges, container conditions, caret
+//!    places) takes in what the pass changed, and scroll offsets come back
+//!    to their cells; a rule reading an output that changed may change the
+//!    tree, and another pass runs.
 //!
 //! Painting happens after the pipeline settles, when the host asks for a
 //! frame.
@@ -79,7 +81,7 @@ fn layout() {
 
 /// Phase 5. Whether an output changed.
 fn outputs() -> bool {
-    crate::rx::sync_bounds()
+    crate::rx::sync_layout()
 }
 
 #[cfg(feature = "std")]

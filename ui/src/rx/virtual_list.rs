@@ -168,7 +168,7 @@ pub struct KeyedVirtualList<'b, K: 'static> {
     pub offset: &'b Input<'static, (f32, f32)>,
     tops: &'b craft_reactive::Derived<'static, Vec<i64>>,
     keys: &'b craft_reactive::Derived<'static, Vec<K>>,
-    viewport: &'b Input<'static, crate::paint::Bounds>,
+    viewport: &'b crate::rx::Derived<'static, crate::paint::Bounds>,
     anchor_end: &'b core::cell::Cell<bool>,
     want: &'b Input<'static, Option<K>>,
 }
@@ -213,7 +213,7 @@ pub struct ListHandle<'b, K: 'static> {
     offset: &'b Input<'static, (f32, f32)>,
     tops: &'b craft_reactive::Derived<'static, Vec<i64>>,
     keys: &'b craft_reactive::Derived<'static, Vec<K>>,
-    viewport: &'b Input<'static, crate::paint::Bounds>,
+    viewport: &'b crate::rx::Derived<'static, crate::paint::Bounds>,
     want: &'b Input<'static, Option<K>>,
 }
 

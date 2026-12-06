@@ -92,7 +92,7 @@ impl<'b> From<ScrollArea<'b>> for View<'b> {
         crate::rx::view(move |cx| {
             let ScrollArea { content, axes, show, offset, id } = area;
             let offset = offset.unwrap_or_else(|| cx.input((0.0f32, 0.0f32)));
-            let range = cx.input((0.0f32, 0.0f32));
+            let range = cx.scroll_range_cell();
             let bounds = cx.bounds_cell();
             let hovered = cx.input(false);
             // Scrolled lately: from a scroll until a moment after the last
@@ -121,7 +121,7 @@ impl<'b> From<ScrollArea<'b>> for View<'b> {
 }
 
 /// One scrollbar: its track along the area's end edge, and its thumb.
-fn bar<'b>(vertical: bool, offset: &'b crate::rx::Input<'static, (f32, f32)>, range: &'b crate::rx::Input<'static, (f32, f32)>, bounds: &'b crate::rx::Input<'static, crate::paint::Bounds>, visible: impl Fn(&Ctx) -> bool + Copy + 'b) -> View<'b> {
+fn bar<'b>(vertical: bool, offset: &'b crate::rx::Input<'static, (f32, f32)>, range: &'b crate::rx::Derived<'static, (f32, f32)>, bounds: &'b crate::rx::Derived<'static, crate::paint::Bounds>, visible: impl Fn(&Ctx) -> bool + Copy + 'b) -> View<'b> {
     crate::rx::view(move |cx| {
         let colors = crate::theme::colors();
         let pick = move |pair: (f32, f32)| if vertical { pair.1 } else { pair.0 };

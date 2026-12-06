@@ -101,7 +101,7 @@ impl Graph {
     }
 
     fn full_paint_node(&mut self, el: El, inherited: &Inherited, place: &Place, paint: &mut FullPaint) {
-        let Some(data) = self.tree.context(&el).ok().flatten() else { return };
+        let Some(data) = self.tree.context(el) else { return };
         if !Graph::visible(data) {
             return;
         }

@@ -176,15 +176,12 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             // conditions, which they override.
             conditions.sort_by_key(|(c, _)| super::element::layer_rank(c));
             let layer_names: Vec<String> = conditions.iter().map(|(c, _)| alloc::format!("when {}", c.describe())).collect();
-            // Which conditions hold, a bit each: the frame writes it after
-            // each layout, from the graph's state.
-            let holding: Option<&'b Input<'static, u64>> = if conditions.is_empty() { None } else {
+            // Which conditions hold, a bit each: an output of the layout
+            // family, from the graph's state.
+            let holding: Option<&'b Derived<'static, u64>> = if conditions.is_empty() { None } else {
                 if conditions.iter().any(|(c, _)| c.terms().iter().any(|k| matches!(k, crate::condition::Kind::Has(_)))) { graph::with(|graph| graph.watch_has(el)); }
-                let cell = cx.input(0u64);
-                let id = cx.handler(move |cx, bits: &u64| if cx[cell] != *bits { cx[cell] = *bits });
                 let tests: Rc<[crate::condition::Condition]> = conditions.iter().map(|(c, _)| c.clone()).collect();
-                track(cx, el, Output::Conditions(id, tests, None));
-                Some(cell)
+                Some(super::layout::track_new(cx, el, super::layout::Track::Conditions(tests), super::layout::pick_conditions, 0))
             };
             // The inspector's layers: what each style layer sets.
             if crate::condition::recording_layers() {
@@ -297,9 +294,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             }
             if let Some(paint) = canvas {
                 // Its size as a cell, as `bounds` gives one.
-                let size: &'b Input<'static, crate::paint::Bounds> = cx.input(crate::paint::Bounds::default());
-                let id = cx.handler(move |cx, b: &crate::paint::Bounds| if cx[size] != *b { cx[size] = *b });
-                track(cx, el, Output::Bounds(id, None, false));
+                let size = super::layout::track_new(cx, el, super::layout::Track::Bounds(false), super::layout::pick_bounds, crate::paint::Bounds::default());
                 cx.rule_effect(move |cx| {
                     let b = cx[size];
                     let mut canvas = crate::paint::Canvas::default();
@@ -308,15 +303,13 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                 }, move |_, ops| graph::send(Command::Canvas(el, Some(ops))));
             }
             if let Some((cell, bytes)) = caret_places {
-                let id = cx.handler(move |cx, places: &alloc::rc::Rc<super::CaretPlaces>| if cx[cell].as_ref() != Some(places) { cx[cell] = Some(places.clone()) });
                 // SAFETY: the query lives in this scope, which removes the
-                // tracked output before it ends (`track`).
+                // output before it ends (`layout::track`).
                 let bytes: &'static Derived<'static, Vec<usize>> = unsafe { &*(bytes as *const Derived<'static, Vec<usize>>) };
-                track(cx, el, Output::Places(id, bytes, None));
+                super::layout::track(cx, super::layout::key_of(cell), el, super::layout::Track::Places(bytes));
             }
             if let Some((cell, in_content)) = bounds {
-                let id = cx.handler(move |cx, b: &crate::paint::Bounds| if cx[cell] != *b { cx[cell] = *b });
-                track(cx, el, Output::Bounds(id, None, in_content));
+                super::layout::track(cx, super::layout::key_of(cell), el, super::layout::Track::Bounds(in_content));
             }
             if let Some((x, y)) = scroll {
                 graph::with(|graph| graph.set_scroll(el, crate::graph::Scroll { x, y, offset: (0.0, 0.0), max: (0.0, 0.0) }));
@@ -325,12 +318,11 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                     // the app's writes scroll it, clamped by the graph, and
                     // the clamped offset comes back to the cell.
                     let id = cx.handler(move |cx, at: &(f32, f32)| if cx[cell] != *at { cx[cell] = *at });
-                    track(cx, el, Output::Scroll(id, None));
+                    super::layout::track_scroll(cx, el, id);
                     cx.bind(families.scroll_to, el, Box::new(move |cx| cx[cell]));
                 }
                 if let Some(cell) = scroll_range {
-                    let id = cx.handler(move |cx, range: &(f32, f32)| if cx[cell] != *range { cx[cell] = *range });
-                    track(cx, el, Output::ScrollRange(id, None));
+                    super::layout::track(cx, super::layout::key_of(cell), el, super::layout::Track::Range);
                 }
             }
             if let Some(slot) = node_ref {

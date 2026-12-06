@@ -4,13 +4,11 @@
 
 #[allow(unused_imports)]
 use alloc::vec::Vec;
-use super::super::LayoutNode;
 use super::{
     ABSENT, Adjacency, Axis, BatchLayoutError, CaptureTask, ChildrenLayout, Dependencies, Frame,
     Host, Kind, N_SLOTS, Node, NodeKey, NodeLayoutData, Request, Requests, RustFloat, SOLVED, Size,
     State, Kernel, WalkNode, enqueue, push, refill, sizing_requests, slot_index,
 };
-use crate::layout_tree::arena::Arena as SlotMap;
 
 #[derive(Clone, Copy, Debug)]
 pub(in crate::layout_tree) struct Tail {
@@ -91,10 +89,10 @@ impl State {
         self.frame.is_some() && !self.graph_dirty
     }
 
-    pub(in crate::layout_tree) fn record_local_append(
+    pub(in crate::layout_tree) fn record_local_append<R: super::splice::Records + ?Sized>(
         &mut self,
         was_clean: bool,
-        records: &SlotMap<NodeKey, LayoutNode>,
+        records: &R,
         key: NodeKey,
         parent: NodeKey,
         previous: Option<NodeKey>,
@@ -105,13 +103,13 @@ impl State {
         if let TailEdit::Append(tail) = self.tail_edit {
             // All subsequent created nodes must descend from the pending root.
             let mut next = Some(parent);
-            for _ in 0..records.len() {
+            for _ in 0..records.bound() {
                 let Some(node) = next else { return };
                 if node == tail.root {
                     self.graph_dirty = false;
                     return;
                 }
-                next = records.get(node).and_then(|record| record.parent);
+                next = records.parent(node);
             }
         } else if matches!(self.tail_edit, TailEdit::None)
             && self

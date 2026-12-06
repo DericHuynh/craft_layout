@@ -45,6 +45,8 @@ mod warm;
 mod wrap_leaves;
 mod wrap_placement;
 pub(super) use memo::MemoSource;
+pub(super) use splice::{Records, Splice};
+pub(super) use structural_delta::Tail;
 mod slot_host;
 
 /// Failure to admit a layout to the batch solver. A rejected frame leaves

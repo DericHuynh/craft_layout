@@ -25,6 +25,30 @@ use super::*;
 use super::super::LayoutNode;
 use crate::layout_tree::arena::Arena as SlotMap;
 
+/// A tree's links, as the structural edits read them: [`LayoutTree`]'s
+/// records, or a custom tree seen through its keys (`external`). Recording
+/// an edit reads only these, so both kinds of tree record theirs alike.
+///
+/// [`LayoutTree`]: crate::LayoutTree
+pub(in crate::layout_tree) trait Records {
+    /// More than the number of live nodes: a walk up the parents ends
+    /// within it.
+    fn bound(&self) -> usize;
+    fn parent(&self, key: NodeKey) -> Option<NodeKey>;
+    fn first_child(&self, key: NodeKey) -> Option<NodeKey>;
+    fn next_sibling(&self, key: NodeKey) -> Option<NodeKey>;
+    /// Whether `key` is a live node.
+    fn live(&self, key: NodeKey) -> bool;
+}
+
+impl Records for SlotMap<NodeKey, LayoutNode> {
+    fn bound(&self) -> usize { self.len() }
+    fn parent(&self, key: NodeKey) -> Option<NodeKey> { self.get(key).and_then(|record| record.parent) }
+    fn first_child(&self, key: NodeKey) -> Option<NodeKey> { self.get(key).and_then(|record| record.first_child) }
+    fn next_sibling(&self, key: NodeKey) -> Option<NodeKey> { self.get(key).and_then(|record| record.next_sibling) }
+    fn live(&self, key: NodeKey) -> bool { self.get(key).is_some() }
+}
+
 /// A recorded structural edit of an ordered frame.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::layout_tree) enum Splice {
@@ -50,10 +74,10 @@ impl State {
     /// Whether `key` (not in the frame) lies in a subtree inserted since the
     /// last solve: its first ancestor-or-self outside the frame below a frame
     /// row is a pending root.
-    fn in_pending_insert(&self, records: &SlotMap<NodeKey, LayoutNode>, key: NodeKey) -> bool {
+    fn in_pending_insert<R: Records + ?Sized>(&self, records: &R, key: NodeKey) -> bool {
         let Some(frame) = &self.frame else { return false };
         let mut at = Some(key);
-        for _ in 0..records.len() {
+        for _ in 0..records.bound() {
             let Some(node) = at else { return false };
             if self.pending_insert(node) {
                 return true;
@@ -61,17 +85,17 @@ impl State {
             if frame.indices.get(&node).is_some() {
                 return false;
             }
-            at = records.get(node).and_then(|record| record.parent);
+            at = records.parent(node);
         }
         false
     }
 
     /// `key` was just added under `parent`. Returns whether the ordered path
     /// took it (else the tail path decides).
-    pub(in crate::layout_tree) fn record_insert(
+    pub(in crate::layout_tree) fn record_insert<R: Records + ?Sized>(
         &mut self,
         was_clean: bool,
-        records: &SlotMap<NodeKey, LayoutNode>,
+        records: &R,
         key: NodeKey,
         parent: NodeKey,
     ) -> bool {
@@ -95,9 +119,9 @@ impl State {
 
     /// Before `key` is removed from under `parent`: whether the removal can
     /// be recorded (`record_removal` after it), as what.
-    pub(in crate::layout_tree) fn removal_plan(
+    pub(in crate::layout_tree) fn removal_plan<R: Records + ?Sized>(
         &self,
-        records: &SlotMap<NodeKey, LayoutNode>,
+        records: &R,
         key: NodeKey,
         parent: NodeKey,
     ) -> Option<Option<Splice>> {
@@ -116,11 +140,11 @@ impl State {
         // A pending subtree under the removed one goes with it: rebuild.
         let under = self.splices.iter().any(|splice| {
             let Splice::Insert(root) = *splice else { return false };
-            let mut at = records.get(root).and_then(|record| record.parent);
-            for _ in 0..records.len() {
+            let mut at = records.parent(root);
+            for _ in 0..records.bound() {
                 match at {
                     Some(node) if node == key => return true,
-                    Some(node) => at = records.get(node).and_then(|record| record.parent),
+                    Some(node) => at = records.parent(node),
                     None => return false,
                 }
             }

@@ -92,6 +92,7 @@ mod vec_memory;
 mod work_stack;
 mod incremental;
 mod params_table;
+pub use params_table::{ParamsId, ParamsTable};
 mod layout_tree;
 
 
@@ -169,6 +170,15 @@ pub trait TreeAdapter {
     fn node_layout_data_mut(&mut self, i: Self::NodeId) -> &mut NodeLayoutData;
     /// The layout data for the whole tree.
     fn layout_data(&mut self) -> &mut LayoutData<Self::NodeId>;
+    /// The incremental solver's ticket for `i`: a word it sets on the nodes
+    /// it has seen, to find them again. Kept in `i`'s record by default; a
+    /// tree that only solves incrementally keeps no records when it keeps
+    /// its tickets (the scheduler holds its records itself), and needs
+    /// [`node_layout_data_mut`](Self::node_layout_data_mut) only for a full
+    /// solve. A new node's ticket is 0.
+    fn layout_ticket(&self, i: Self::NodeId) -> u64 { self.node_layout_data(i).topology_index() }
+    /// Sets [`layout_ticket`](Self::layout_ticket).
+    fn set_layout_ticket(&mut self, i: Self::NodeId, ticket: u64) { self.node_layout_data_mut(i).set_topology_index(ticket) }
     /// The width of the text in a node, without any wrapping, in logical pixels.
     fn measure_text_width(&mut self, _i: Self::NodeId) -> Lu { Lu::ZERO }
 
@@ -191,10 +201,19 @@ pub trait TreeAdapter {
     /// Edges are `Lu`: unbounded edges are `Lu::INFINITY` or `Lu::NEG_INFINITY`.
     fn write_output_rect(&mut self, i: Self::NodeId, rect: XyRect, local_rect: XyRect);
 
-    /// Whether the adapter keeps the last written bits of both rectangles for
-    /// each live node until it receives a replacement write. Return true to
-    /// skip writes to unchanged subtrees during structural relayout.
+    /// Whether the adapter keeps the last written rectangles of each live
+    /// node until it receives a replacement write. Return true to let a solve
+    /// skip subtrees whose layout it did not change. A node may still be
+    /// written the same rectangles again (as after a graph capture): a tree
+    /// that does work per change compares them, as [`LayoutTree`] does.
     fn retains_output_rects(&self) -> bool { false }
+
+    /// The absolute rectangle last written for `i`
+    /// ([`write_output_rect`](Self::write_output_rect)), for an adapter that
+    /// retains them: an incremental solve then reuses the work of a viewport
+    /// whose inputs did not change, as [`LayoutTree`] does. `None` (the
+    /// default) solves it again.
+    fn output_rect(&self, _i: Self::NodeId) -> Option<XyRect> { None }
 
     /// Capacity hint for the checked Stack leaf preparation paths.
     #[doc(hidden)]
@@ -251,12 +270,38 @@ pub trait TreeAdapter {
 
     /// Records a removal or a reorder within `parent` after updating the tree links.
     /// For a move, call this with the old parent and [`Self::register_child_attached`]
-    /// with the moved child.
+    /// with the moved child. A removal announced with
+    /// [`Self::register_child_removing`] is recorded in place, as
+    /// [`LayoutTree`] records its own: the next solve does not capture the
+    /// dependency graph again.
     fn register_children_change(&mut self, _parent: Self::NodeId) where Self: Sized {
         layout_tree::external::structure_changed(self);
     }
 
-    /// Records an insertion after updating the tree links.
+    /// Announces that `child` and its subtree are about to be removed: call
+    /// it while the child is still linked, then
+    /// [`Self::register_children_change`] with its parent once it is gone.
+    fn register_child_removing(&mut self, child: Self::NodeId) where Self: Sized {
+        layout_tree::external::child_removing(self, child);
+    }
+
+    /// Announces that `child` is about to become a child of `parent`: call it
+    /// while the child is still where it was, then
+    /// [`Self::register_child_moved`] once it has moved. A reorder among the
+    /// same parent's children is then kept in place, as [`LayoutTree`] keeps
+    /// its own.
+    fn register_child_moving(&mut self, child: Self::NodeId, parent: Self::NodeId) where Self: Sized {
+        layout_tree::external::child_moving(self, child, parent);
+    }
+
+    /// Records the move [`Self::register_child_moving`] announced, after the
+    /// tree links are updated.
+    fn register_child_moved(&mut self, child: Self::NodeId) where Self: Sized {
+        layout_tree::external::child_moved(self, child);
+    }
+
+    /// Records an insertion after updating the tree links: `child` and its
+    /// subtree, attached at once or node by node.
     ///
     /// # Errors
     ///
@@ -265,7 +310,9 @@ pub trait TreeAdapter {
     /// accepted by the adapter's accessors.
     fn register_child_attached(&mut self, child: Self::NodeId) -> Result<(), AttachmentError> where Self: Sized {
         tree_walk::registered_parent(self, self.root(), child)?;
-        layout_tree::external::structure_changed(self);
+        // Recorded in place when the scheduler's frame can take it, as
+        // `LayoutTree` records its own insertions.
+        layout_tree::external::child_attached(self, child);
         Ok(())
     }
 

@@ -118,7 +118,7 @@ pub struct Element<'b> {
     pub(crate) focusable: bool,
     pub(crate) tab_stop: Option<Box<dyn Fn(&Ctx) -> bool + 'b>>,
     /// The cell its laid-out bounds go to.
-    pub(crate) bounds: Option<(&'b Input<'static, crate::paint::Bounds>, bool)>,
+    pub(crate) bounds: Option<(&'b Derived<'static, crate::paint::Bounds>, bool)>,
     /// The slot that holds it while it is mounted.
     pub(crate) node_ref: Option<&'b Input<'static, Option<crate::view::ElementRef>>>,
     /// The recipe's look it was given, and its style right after (only
@@ -188,7 +188,7 @@ pub(crate) struct Scrolling<'b> {
     pub(crate) scroll: Option<(bool, bool)>,
     pub(crate) scroll_offset: Option<&'b Input<'static, (f32, f32)>>,
     /// The cell told how far it can scroll on each axis.
-    pub(crate) scroll_range: Option<&'b Input<'static, (f32, f32)>>,
+    pub(crate) scroll_range: Option<&'b Derived<'static, (f32, f32)>>,
 }
 
 /// What it draws besides its box: an icon, an image, a canvas painter, styled text runs. An element has this part only when one of its builders set
@@ -203,7 +203,7 @@ pub(crate) struct Drawing<'b> {
     pub(crate) canvas: Option<Box<dyn Fn(&Ctx, &mut crate::paint::Canvas, crate::paint::Bounds) + 'b>>,
     /// Where some bytes of its laid-out text are ([`Element::caret_places`]):
     /// the cell they go to, and the bytes asked about.
-    pub(crate) caret_places: Option<(&'b Input<'static, Option<alloc::rc::Rc<super::CaretPlaces>>>, &'b Derived<'static, Vec<usize>>)>,
+    pub(crate) caret_places: Option<(&'b Derived<'static, Option<alloc::rc::Rc<super::CaretPlaces>>>, &'b Derived<'static, Vec<usize>>)>,
 }
 
 impl<'b> Element<'b> {
@@ -550,7 +550,7 @@ impl<'b> Element<'b> {
     /// a write of the item's offset.
     /// Tells `cell` how far its content can scroll on each axis (its
     /// content beyond its own size, as laid out): a scrollbar's extent.
-    pub fn scroll_range(mut self, cell: &'b Input<'static, (f32, f32)>) -> Self { self.scrolling_part().scroll_range = Some(cell); self }
+    pub fn scroll_range(mut self, cell: &'b Derived<'static, (f32, f32)>) -> Self { self.scrolling_part().scroll_range = Some(cell); self }
     pub fn scroll_offset(mut self, cell: &'b Input<'static, (f32, f32)>) -> Self { self.scrolling_part().scroll_offset = Some(cell); if self.scrolling_part().scroll.is_none() { self.scrolling_part().scroll = Some((false, true)); } self }
     /// A modal: focus enters it, Tab stays inside, and focus goes back to
     /// what opened it when it goes.
@@ -560,11 +560,11 @@ impl<'b> Element<'b> {
     pub fn focus_scope(mut self) -> Self { self.overlay_part().modal = Some(false); self }
     /// Writes its laid-out bounds to `cell` after each layout that moves it
     /// ([`Ui::bounds_cell`]).
-    pub fn bounds(mut self, cell: &'b Input<'static, crate::paint::Bounds>) -> Self { self.bounds = Some((cell, false)); self }
+    pub fn bounds(mut self, cell: &'b Derived<'static, crate::paint::Bounds>) -> Self { self.bounds = Some((cell, false)); self }
     /// Its bounds in the content of the scroll container it is in, as a
     /// cell: where it is in what scrolls, which scrolling does not change
     /// (a list's anchoring rule reads it).
-    pub fn bounds_in_content(mut self, cell: &'b Input<'static, crate::paint::Bounds>) -> Self { self.bounds = Some((cell, true)); self }
+    pub fn bounds_in_content(mut self, cell: &'b Derived<'static, crate::paint::Bounds>) -> Self { self.bounds = Some((cell, true)); self }
     /// Where the bytes `bytes` of its laid-out text (its first text child's)
     /// are, relative to it, as a cell the frame writes after each layout
     /// that moved them or when the bytes asked about change: a caret, a
@@ -572,7 +572,7 @@ impl<'b> Element<'b> {
     /// (`reactive/FAMILIES.md` §3.10, U2): a rule reads where its text is
     /// from this cell, never from the window, and runs again when it is
     /// written.
-    pub fn caret_places(mut self, cell: &'b Input<'static, Option<alloc::rc::Rc<super::CaretPlaces>>>, bytes: &'b Derived<'static, Vec<usize>>) -> Self { self.drawing_part().caret_places = Some((cell, bytes)); self }
+    pub fn caret_places(mut self, cell: &'b Derived<'static, Option<alloc::rc::Rc<super::CaretPlaces>>>, bytes: &'b Derived<'static, Vec<usize>>) -> Self { self.drawing_part().caret_places = Some((cell, bytes)); self }
     /// Fills `slot` with this element while it is mounted ([`Ui::node_ref`]).
     pub fn node_ref(mut self, slot: &'b Input<'static, Option<crate::view::ElementRef>>) -> Self { self.node_ref = Some(slot); self }
     /// Whether Tab stops at it, following `f` (a group's one stop).

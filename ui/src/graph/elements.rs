@@ -1,0 +1,470 @@
+//! The element tree: craft_ui's own store of elements, their links, layout
+//! parameters, solved rectangles and graph data (`Node`), laid out by
+//! craft_layout through [`TreeAdapter`].
+//!
+//! An element is an [`El`]: a slot and the generation that slot had when the
+//! element was made, so a handle to a removed element finds nothing even
+//! after its slot is reused. Parameters are interned (`ParamsTable`): elements
+//! built alike share one. The tree keeps no solver records: it solves only
+//! incrementally, and the scheduler keeps its own, so each element holds just
+//! its solver ticket.
+//!
+//! Edits are reported to the solver as they are made (`register_*`), so a
+//! solve reevaluates only what they reach, as with craft_layout's own
+//! `LayoutTree`.
+
+use alloc::vec::Vec;
+use craft_layout::{
+    BatchLayoutError, BatchLayoutStats, LayoutData, LayoutParams, Lu, NodeLayoutData, ParamsId, ParamsTable, PixelScale, TreeAdapter, Xy,
+    XyRect,
+};
+
+use super::Node;
+
+/// An element of the tree: its slot and the slot's generation when it was
+/// made.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct El {
+    index: u32,
+    generation: u32,
+}
+
+/// No link.
+const NONE: u32 = u32::MAX;
+
+/// A record the tree never writes: what the solver reads for an element's
+/// record (it keeps its own).
+static NO_RECORD: NodeLayoutData = NodeLayoutData::new();
+
+#[derive(Clone)]
+struct Slot {
+    generation: u32,
+    parent: u32,
+    first: u32,
+    last: u32,
+    next: u32,
+    prev: u32,
+    /// Its parameters; `None` for a free slot.
+    params: Option<ParamsId>,
+    /// Hidden: it or an ancestor is disabled (it has no rectangle then).
+    hidden: bool,
+    /// A rectangle was written since it was made.
+    published: bool,
+    /// The solver's ticket (`TreeAdapter::layout_ticket`).
+    ticket: u64,
+}
+
+impl Slot {
+    fn link(link: u32) -> Option<u32> {
+        (link != NONE).then_some(link)
+    }
+}
+
+pub(crate) struct Elements {
+    slots: Vec<Slot>,
+    /// Each element's graph data, by slot.
+    nodes: Vec<Option<Node>>,
+    /// Each element's last solved absolute rectangle, by slot.
+    rects: Vec<XyRect>,
+    params: ParamsTable,
+    free: Vec<u32>,
+    layout: LayoutData<El>,
+    /// The elements whose rectangle changed since `take_moved`.
+    moved: Vec<El>,
+}
+
+impl Elements {
+    /// A tree of one element, the root, with `params` and `node`.
+    pub(crate) fn new(params: LayoutParams, node: Node) -> Self {
+        let mut tree = Elements { slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), params: ParamsTable::new(), free: Vec::new(), layout: LayoutData::new(), moved: Vec::new() };
+        let id = tree.params.intern(&params);
+        tree.slots.push(Slot { generation: 0, parent: NONE, first: NONE, last: NONE, next: NONE, prev: NONE, params: Some(id), hidden: params.node.disabled, published: false, ticket: 0 });
+        tree.nodes.push(Some(node));
+        tree.rects.push(XyRect::default());
+        tree
+    }
+
+    /// The root element.
+    pub(crate) fn root(&self) -> El {
+        El { index: 0, generation: self.slots[0].generation }
+    }
+
+    fn slot(&self, el: El) -> Option<&Slot> {
+        self.slots.get(el.index as usize).filter(|slot| slot.generation == el.generation && slot.params.is_some())
+    }
+
+    fn el(&self, index: u32) -> Option<El> {
+        let slot = self.slots.get(Slot::link(index)? as usize)?;
+        Some(El { index, generation: slot.generation })
+    }
+
+    /// Whether `el` is in the tree.
+    pub(crate) fn contains(&self, el: El) -> bool {
+        self.slot(el).is_some()
+    }
+
+    pub(crate) fn parent(&self, el: El) -> Option<El> {
+        self.el(self.slot(el)?.parent)
+    }
+
+    pub(crate) fn first_child(&self, el: El) -> Option<El> {
+        self.el(self.slot(el)?.first)
+    }
+
+    pub(crate) fn last_child(&self, el: El) -> Option<El> {
+        self.el(self.slot(el)?.last)
+    }
+
+    pub(crate) fn next_sibling(&self, el: El) -> Option<El> {
+        self.el(self.slot(el)?.next)
+    }
+
+    pub(crate) fn prev_sibling(&self, el: El) -> Option<El> {
+        self.el(self.slot(el)?.prev)
+    }
+
+    /// `el`'s children, in order.
+    pub(crate) fn children(&self, el: El) -> impl Iterator<Item = El> + '_ {
+        core::iter::successors(self.first_child(el), move |&child| self.next_sibling(child))
+    }
+
+    /// `el`'s layout parameters, as it was given them.
+    pub(crate) fn params(&self, el: El) -> Option<&LayoutParams> {
+        Some(self.params.get(self.slot(el)?.params?))
+    }
+
+    /// `el`'s graph data.
+    pub(crate) fn context(&self, el: El) -> Option<&Node> {
+        self.slot(el)?;
+        self.nodes.get(el.index as usize)?.as_ref()
+    }
+
+    pub(crate) fn context_mut(&mut self, el: El) -> Option<&mut Node> {
+        self.slot(el)?;
+        self.nodes.get_mut(el.index as usize)?.as_mut()
+    }
+
+    /// `el`'s last solved rectangle, in logical pixels; `None` before its
+    /// first solve, and while it or an ancestor is disabled.
+    pub(crate) fn layout(&self, el: El) -> Option<XyRect> {
+        let slot = self.slot(el)?;
+        (slot.published && !slot.hidden).then(|| self.rects[el.index as usize])
+    }
+
+    /// A view of `el`.
+    pub(crate) fn view(&self, el: El) -> Option<ElView<'_>> {
+        self.slot(el)?;
+        Some(ElView { tree: self, el })
+    }
+
+    /// A new element under `parent`, before `before` (one of its children)
+    /// or last; `None` when `parent` is not in the tree.
+    pub(crate) fn add(&mut self, parent: El, before: Option<El>, params: LayoutParams, node: Node) -> Option<El> {
+        let parent_hidden = self.slot(parent)?.hidden;
+        let id = self.params.intern(&params);
+        let slot = Slot { generation: 0, parent: NONE, first: NONE, last: NONE, next: NONE, prev: NONE, params: Some(id), hidden: parent_hidden || params.node.disabled, published: false, ticket: 0 };
+        let index = match self.free.pop() {
+            Some(index) => {
+                let generation = self.slots[index as usize].generation.wrapping_add(1);
+                self.slots[index as usize] = Slot { generation, ..slot };
+                self.nodes[index as usize] = Some(node);
+                index
+            }
+            None => {
+                self.slots.push(slot);
+                self.nodes.push(Some(node));
+                self.rects.push(XyRect::default());
+                (self.slots.len() - 1) as u32
+            }
+        };
+        let el = El { index, generation: self.slots[index as usize].generation };
+        self.attach(el, parent, before.filter(|&b| self.parent(b) == Some(parent)));
+        // Attached under a live parent: it cannot fail.
+        let _ = self.register_child_attached(el);
+        Some(el)
+    }
+
+    /// Moves `el` under `parent`, before `before` (one of its children) or
+    /// last. `false` when either is not in the tree, `el` is the root, or
+    /// `parent` is `el` or below it.
+    pub(crate) fn move_to(&mut self, el: El, parent: El, before: Option<El>) -> bool {
+        if !self.contains(el) || !self.contains(parent) || self.parent(el).is_none() || before == Some(el) {
+            return false;
+        }
+        let mut at = Some(parent);
+        while let Some(node) = at {
+            if node == el { return false; }
+            at = self.parent(node);
+        }
+        let before = before.filter(|&b| self.parent(b) == Some(parent));
+        if self.parent(el) == Some(parent) && self.next_sibling(el) == before {
+            return true;
+        }
+        self.register_child_moving(el, parent);
+        self.detach(el);
+        self.attach(el, parent, before);
+        let hidden = self.slot(parent).is_some_and(|slot| slot.hidden);
+        self.set_hidden(el, hidden);
+        self.register_child_moved(el);
+        true
+    }
+
+    /// Removes `el` and its subtree. `false` when it is not in the tree or
+    /// is the root.
+    pub(crate) fn remove(&mut self, el: El) -> bool {
+        let Some(parent) = self.parent(el) else { return false };
+        self.register_child_removing(el);
+        self.detach(el);
+        self.register_children_change(parent);
+        let mut stack = alloc::vec![el.index];
+        while let Some(index) = stack.pop() {
+            let slot = &mut self.slots[index as usize];
+            let mut child = slot.first;
+            if let Some(params) = slot.params.take() {
+                self.params.release(params);
+            }
+            self.nodes[index as usize] = None;
+            self.free.push(index);
+            while child != NONE {
+                stack.push(child);
+                child = self.slots[child as usize].next;
+            }
+        }
+        true
+    }
+
+    /// Gives `el` new layout parameters. `false` when it is not in the tree.
+    pub(crate) fn set_params(&mut self, el: El, params: LayoutParams) -> bool {
+        let Some(id) = self.slot(el).and_then(|slot| slot.params) else { return false };
+        let old = *self.params.get(id);
+        if old == params {
+            return true;
+        }
+        self.slots[el.index as usize].params = Some(self.params.replace(id, &params));
+        if old.node.disabled != params.node.disabled {
+            let above = self.parent(el).and_then(|parent| self.slot(parent)).is_some_and(|slot| slot.hidden);
+            self.set_hidden(el, above);
+        }
+        self.register_node_change(el, &old);
+        true
+    }
+
+    /// Records that `el`'s text or other content changed: it is measured
+    /// again.
+    pub(crate) fn content_changed(&mut self, el: El) {
+        if self.contains(el) {
+            self.register_content_change(el);
+        }
+    }
+
+    /// Lays the tree out in `window`, reevaluating what the edits since the
+    /// last solve reach.
+    pub(crate) fn solve(&mut self, window: Xy<Lu>) -> Result<BatchLayoutStats, BatchLayoutError> {
+        self.solve_layout_incremental(window)
+    }
+
+    /// The device pixels per logical pixel that rectangles snap to; `None`
+    /// for no snapping.
+    pub(crate) fn set_pixel_scale(&mut self, scale: Option<PixelScale>) {
+        self.layout.set_pixel_scale(scale);
+    }
+
+    /// The elements whose rectangle changed, or appeared, since the last
+    /// call, possibly repeated.
+    pub(crate) fn take_moved(&mut self) -> Vec<El> {
+        core::mem::take(&mut self.moved)
+    }
+
+    /// Links detached `el` under `parent`, before `before` or last.
+    fn attach(&mut self, el: El, parent: El, before: Option<El>) {
+        let (i, p) = (el.index, parent.index);
+        let next = before.map_or(NONE, |before| before.index);
+        let prev = if next == NONE { self.slots[p as usize].last } else { self.slots[next as usize].prev };
+        let slot = &mut self.slots[i as usize];
+        slot.parent = p;
+        slot.next = next;
+        slot.prev = prev;
+        if prev == NONE { self.slots[p as usize].first = i; } else { self.slots[prev as usize].next = i; }
+        if next == NONE { self.slots[p as usize].last = i; } else { self.slots[next as usize].prev = i; }
+    }
+
+    /// Unlinks `el` from its parent.
+    fn detach(&mut self, el: El) {
+        let slot = &self.slots[el.index as usize];
+        let (p, prev, next) = (slot.parent, slot.prev, slot.next);
+        if prev == NONE { self.slots[p as usize].first = next; } else { self.slots[prev as usize].next = next; }
+        if next == NONE { self.slots[p as usize].last = prev; } else { self.slots[next as usize].prev = prev; }
+        let slot = &mut self.slots[el.index as usize];
+        slot.parent = NONE;
+        slot.prev = NONE;
+        slot.next = NONE;
+    }
+
+    /// Marks `el`'s subtree hidden as its own parameters and `above` (an
+    /// ancestor is disabled) say.
+    fn set_hidden(&mut self, el: El, above: bool) {
+        let mut stack = alloc::vec![(el.index, above)];
+        while let Some((index, above)) = stack.pop() {
+            let slot = &mut self.slots[index as usize];
+            let Some(params) = slot.params else { continue };
+            let hidden = above || self.params.get(params).node.disabled;
+            slot.hidden = hidden;
+            let mut child = slot.first;
+            while child != NONE {
+                stack.push((child, hidden));
+                child = self.slots[child as usize].next;
+            }
+        }
+    }
+
+    /// Where grid `el`'s tracks are after the last solve.
+    pub(crate) fn grid_geometry(&self, el: El) -> Option<craft_layout::GridGeometry> {
+        self.slot(el)?;
+        self.layout.grid_geometry(self, el)
+    }
+
+    /// The cell grid child `el` was placed in, `[column, row]`.
+    pub(crate) fn grid_cell(&self, el: El) -> Option<[u32; 2]> {
+        self.slot(el)?;
+        self.layout.grid_cell(self, el)
+    }
+
+    /// What the solved layout says about `el`: overflow and its wrap line.
+    pub(crate) fn facts(&self, el: El) -> Option<craft_layout::LayoutFacts> {
+        self.layout(el)?;
+        self.layout.layout_facts(self, el)
+    }
+}
+
+impl TreeAdapter for Elements {
+    type NodeId = El;
+
+    fn root(&self) -> El {
+        Elements::root(self)
+    }
+    fn parent(&self, i: El) -> Option<El> {
+        Elements::parent(self, i)
+    }
+    fn first_child(&self, i: El) -> Option<El> {
+        Elements::first_child(self, i)
+    }
+    fn next_sibling(&self, i: El) -> Option<El> {
+        Elements::next_sibling(self, i)
+    }
+    fn previous_sibling(&self, i: El) -> Option<El> {
+        Elements::prev_sibling(self, i)
+    }
+    fn node_layout_params(&self, i: El) -> &LayoutParams {
+        Elements::params(self, i).unwrap_or(&LayoutParams::DEFAULT)
+    }
+    // Solved only incrementally: the scheduler keeps its own records.
+    fn node_layout_data(&self, _: El) -> &NodeLayoutData {
+        &NO_RECORD
+    }
+    fn node_layout_data_mut(&mut self, _: El) -> &mut NodeLayoutData {
+        unreachable!("the element tree is solved only incrementally")
+    }
+    fn layout_ticket(&self, i: El) -> u64 {
+        self.slot(i).map_or(0, |slot| slot.ticket)
+    }
+    fn set_layout_ticket(&mut self, i: El, ticket: u64) {
+        if self.slot(i).is_some() {
+            self.slots[i.index as usize].ticket = ticket;
+        }
+    }
+    fn layout_data(&mut self) -> &mut LayoutData<El> {
+        &mut self.layout
+    }
+    fn measure_text_width(&mut self, i: El) -> Lu {
+        self.context(i).map_or(Lu::ZERO, |node| node.text_size(None).x)
+    }
+    fn measure_text_min_width(&mut self, i: El) -> Lu {
+        self.context(i).map_or(Lu::ZERO, Node::text_min_width)
+    }
+    fn measure_text_height(&mut self, i: El, wrap_width: Option<Lu>) -> Lu {
+        self.context(i).map_or(Lu::ZERO, |node| node.text_size(wrap_width).y)
+    }
+    fn write_output_rect(&mut self, i: El, rect: XyRect, _local: XyRect) {
+        if self.slot(i).is_none() {
+            return;
+        }
+        let slot = &mut self.slots[i.index as usize];
+        let at = &mut self.rects[i.index as usize];
+        if !slot.published || !same_bits(at, &rect) {
+            slot.published = true;
+            *at = rect;
+            self.moved.push(i);
+        }
+    }
+    fn retains_output_rects(&self) -> bool {
+        true
+    }
+    fn output_rect(&self, i: El) -> Option<XyRect> {
+        let slot = self.slot(i)?;
+        slot.published.then(|| self.rects[i.index as usize])
+    }
+}
+
+/// A view of an element of a borrowed tree.
+#[derive(Clone, Copy)]
+pub(crate) struct ElView<'a> {
+    tree: &'a Elements,
+    el: El,
+}
+
+impl PartialEq for ElView<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        core::ptr::eq(self.tree, other.tree) && self.el == other.el
+    }
+}
+
+impl<'a> ElView<'a> {
+    pub(crate) fn id(&self) -> El {
+        self.el
+    }
+    pub(crate) fn params(&self) -> &'a LayoutParams {
+        self.tree.params(self.el).unwrap_or(&LayoutParams::DEFAULT)
+    }
+    pub(crate) fn context(&self) -> Option<&'a Node> {
+        self.tree.context(self.el)
+    }
+    pub(crate) fn layout(&self) -> Option<XyRect> {
+        self.tree.layout(self.el)
+    }
+    fn view(&self, el: Option<El>) -> Option<ElView<'a>> {
+        Some(ElView { tree: self.tree, el: el? })
+    }
+    pub(crate) fn parent(&self) -> Option<ElView<'a>> {
+        self.view(self.tree.parent(self.el))
+    }
+    pub(crate) fn first_child(&self) -> Option<ElView<'a>> {
+        self.view(self.tree.first_child(self.el))
+    }
+    pub(crate) fn last_child(&self) -> Option<ElView<'a>> {
+        self.view(self.tree.last_child(self.el))
+    }
+    pub(crate) fn next_sibling(&self) -> Option<ElView<'a>> {
+        self.view(self.tree.next_sibling(self.el))
+    }
+    pub(crate) fn prev_sibling(&self) -> Option<ElView<'a>> {
+        self.view(self.tree.prev_sibling(self.el))
+    }
+    pub(crate) fn children(&self) -> impl Iterator<Item = ElView<'a>> + use<'a> {
+        let tree = self.tree;
+        tree.children(self.el).map(move |el| ElView { tree, el })
+    }
+    pub(crate) fn grid_geometry(&self) -> Option<craft_layout::GridGeometry> {
+        self.tree.grid_geometry(self.el)
+    }
+    pub(crate) fn grid_cell(&self) -> Option<[u32; 2]> {
+        self.tree.grid_cell(self.el)
+    }
+    pub(crate) fn facts(&self) -> Option<craft_layout::LayoutFacts> {
+        self.tree.facts(self.el)
+    }
+}
+
+/// Whether two rectangles are the same to the bit.
+fn same_bits(a: &XyRect, b: &XyRect) -> bool {
+    a.x == b.x && a.y == b.y
+}

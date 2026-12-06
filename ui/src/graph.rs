@@ -16,9 +16,11 @@ use crate::style::{Display, NodeKind, ParamsContext, ResolvedText, Rgba, Style, 
 use crate::text::{TextBlock, TextFormat, TextSystem};
 use alloc::rc::Rc;
 use core::cell::{Cell, RefCell};
-use craft_layout::{Anchor, Axis, Destination, LayoutTree, NodeId, Pos, Size, Xy};
+use craft_layout::{Anchor, Axis, Pos, Size, Xy};
 
 mod compositor;
+mod elements;
+pub(crate) use elements::{ElView, Elements};
 mod frame;
 mod focus;
 mod a11y;
@@ -76,7 +78,7 @@ use crate::open_enum;
 const STATE_CHANGES_LISTED: usize = 32;
 
 /// An element: a node of the layout graph. Copying one costs nothing.
-pub type El = NodeId;
+pub use elements::El;
 
 /// State bits (`crate::a11y::State`): what an element is in, for styles
 /// (`.when(state, ..)`) and, for the semantic ones, assistive technology.
@@ -573,6 +575,39 @@ impl Node {
         self.text_part.as_ref().and_then(|part| part.block.as_ref())
     }
 
+    /// Its text's size, wrapped at `wrap` or on one line: what layout
+    /// measures it by.
+    pub(crate) fn text_size(&self, wrap: Option<craft_layout::Lu>) -> Xy<craft_layout::Lu> {
+        let Some(block) = self.block() else { return Xy::new(craft_layout::Lu::ZERO, craft_layout::Lu::ZERO) };
+        // `text_fit`: one line, as wide as the box allows, its height
+        // shrunk with the font.
+        if self.text_style().fit {
+            let (width, height) = block.measure(None);
+            return match wrap {
+                Some(limit) if width > crate::math::px(limit) && width > 0.0 => Xy::new(limit, crate::math::lu(height * (crate::math::px(limit) / width).max(0.05))),
+                _ => Xy::new(crate::math::lu(width), crate::math::lu(height)),
+            };
+        }
+        let (width, height) = block.measure(wrap.map(crate::math::px));
+        // A clamp shows at most its lines.
+        let shown = self.text_style().shown_lines(libm::roundf(height / block.format.line_height) as usize).0;
+        Xy::new(crate::math::lu(width), if shown == 0 { crate::math::lu(height) } else { crate::math::lu(shown as f32 * block.format.line_height) })
+    }
+
+    /// Its text's min-content width: a line that does not wrap stays
+    /// whole, and wrapping text keeps its longest word (CSS's min-content).
+    pub(crate) fn text_min_width(&self) -> craft_layout::Lu {
+        let Some(block) = self.block() else { return craft_layout::Lu::ZERO };
+        if self.text_style().fit {
+            // A fitting text shrinks to whatever room it gets.
+            craft_layout::Lu::ZERO
+        } else if self.text_style().no_wrap {
+            crate::math::lu(block.measure(None).0)
+        } else {
+            crate::math::lu(block.min_content_width())
+        }
+    }
+
     #[inline]
     pub(crate) fn text_style(&self) -> ResolvedText {
         self.text_part.as_ref().map_or_else(ResolvedText::default, |part| *part.text_style)
@@ -668,7 +703,7 @@ impl Node {
 }
 
 pub(crate) struct Graph {
-    tree: LayoutTree<Node>,
+    tree: Elements,
     /// The elements holding sticky (`Style::sticky`): where they show
     /// follows their scroller's offset and the layout.
     sticky: Vec<El>,
@@ -870,7 +905,7 @@ impl crate::hit::Hit for HitSearch<'_> {
         }
         let (x, y) = self.center_at(place);
         let k = slop as f32;
-        let corners = self.graph.tree.context(&el).ok().flatten().map_or(2.0, |data| data.style.corners);
+        let corners = self.graph.tree.context(el).map_or(2.0, |data| data.style.corners);
         crate::paint::within_shape([shape.x * s - k, shape.y * s - k, shape.width * s + 2.0 * k, shape.height * s + 2.0 * k], radii.map(|r| if r > 0.0 { r * s + k } else { 0.0 }), corners, x, y)
     }
 
@@ -1162,13 +1197,10 @@ pub(crate) fn install(width: f32, height: f32) {
     // Keep the fonts and shaping caches across graphs.
     let previous = GRAPH.with(|cell| cell.try_borrow_mut().ok().and_then(|mut slot| slot.take()));
     let text = previous.map(|graph| graph.text).or_else(|| SPARE_TEXT.with(|spare| spare.borrow_mut().take())).unwrap_or_else(TextSystem::new);
-    let mut tree: LayoutTree<Node> = LayoutTree::new();
-    let body = tree.root();
     let body_style = Rc::new(Style::default());
     let body_params = layout_params(&body_style, None, &ParamsContext { kind: NodeKind::Body, viewport, hidden: false, no_wrap: false, parent_fit: [false; 2], parent_floor: crate::style::ContentFloor::None, defaults: crate::style::LayoutDefaults::CRAFT, scroll: [false; 2] });
-    // A fresh tree's root always takes these; the results carry nothing.
-    let _ = tree.update_node_params(&body, body_params);
-    let _ = tree.update_node_context(&body, Some(Node::new(NodeKind::Body, body_style)));
+    let tree = Elements::new(body_params, Node::new(NodeKind::Body, body_style));
+    let body = tree.root();
     let mut graph = Graph {
         tree,
         has_watchers: 0,
@@ -1219,7 +1251,6 @@ pub(crate) fn install(width: f32, height: f32) {
         clips_cut: CLIPS_CUT.with(core::cell::Cell::get),
         compositor: compositor::Compositor::new(),
     };
-    graph.tree.track_moved(true);
     // The overlay layer: a window-sized absolute layer above everything,
     // which lets pointer events through except where its content is.
     if let Some(overlay) = graph.create(NodeKind::Box, body, None) {
@@ -1314,25 +1345,25 @@ impl Graph {
     }
 
     pub(crate) fn data(&self, el: El) -> Option<&Node> {
-        self.tree.context(&el).ok().flatten()
+        self.tree.context(el)
     }
 
     pub(crate) fn data_mut(&mut self, el: El) -> Option<&mut Node> {
-        self.tree.context_mut(&el).ok().flatten()
+        self.tree.context_mut(el)
     }
 
     pub(crate) fn parent(&self, el: El) -> Option<El> {
-        self.tree.parent(&el).ok().flatten()
+        self.tree.parent(el)
     }
 
     /// The sibling just before `el` (O(1)).
     pub(crate) fn prev_sibling(&self, el: El) -> Option<El> {
-        self.tree.prev_sibling(&el).ok().flatten().map(NodeId::from)
+        self.tree.prev_sibling(el)
     }
 
     /// `el`'s children, in order.
     pub(crate) fn children(&self, el: El) -> Vec<El> {
-        self.tree.children(&el).map(|children| children.map(NodeId::from).collect()).unwrap_or_default()
+        self.tree.children(el).collect()
     }
 
     /// A new element under `parent`, before `before` or last; `None` when
@@ -1360,11 +1391,7 @@ impl Graph {
         let mut node = Node::new(kind, style.clone());
         node.floor = crate::style::content_floor(&params);
         node.rtl = context.defaults.dir == crate::style::Dir::Rtl;
-        let child = self.tree.add_node_with_context(&parent, params, node).ok()?;
-        if let Some(before) = before.and_then(|before| before.as_child()) {
-            let _ = self.tree.move_node(&child, Destination::Before(&before));
-        }
-        let el = NodeId::from(child);
+        let el = self.tree.add(parent, before, params, node)?;
         // Made under the window's rules: under a scope or edit with other
         // rules (a direction, a shrink rule), its parameters follow those.
         if self.layout_rules(el) != self.layout_defaults {
@@ -1591,8 +1618,7 @@ impl Graph {
             return;
         }
         for &el in &desired {
-            if let Some(child) = el.as_child() {
-                let _ = self.tree.move_node(&child, Destination::LastChildOf(&parent));
+            if self.tree.move_to(el, parent, None) {
                 self.note_new(el, class::ORDER);
             }
         }
@@ -1644,7 +1670,7 @@ impl Graph {
 
     /// Remove `el` and its subtree.
     pub(crate) fn remove(&mut self, el: El) {
-        let Some(child) = el.as_child() else { return };
+        if self.tree.parent(el).is_none() { return; }
         if !self.tools.made_at.is_empty() { self.tools.made_at.remove(&el); }
         if !self.a11y.live_said.is_empty() { self.a11y.live_said.remove(&el); }
         if !self.image_users.is_empty() { for users in self.image_users.values_mut() { users.retain(|&u| u != el); } }
@@ -1696,7 +1722,7 @@ impl Graph {
                 *slot = None;
             }
         }
-        if self.tree.remove(&child).is_err() {
+        if !self.tree.remove(el) {
             return;
         }
         if !self.a11y.reading.is_empty() {
@@ -1707,7 +1733,7 @@ impl Graph {
             }
             // The removed subtree's own reading orders go with it.
             let tree = &self.tree;
-            self.a11y.reading.retain(|&key, _| tree.context(&key).ok().flatten().is_some());
+            self.a11y.reading.retain(|&key, _| tree.contains(key));
         }
         if let Some(parent) = parent {
             self.repaint_rules(parent);
@@ -1717,7 +1743,7 @@ impl Graph {
         if let Some(parent) = parent {
             self.refresh_has_above(parent);
         }
-        let live = |tree: &LayoutTree<Node>, el: &El| tree.params(el).is_ok();
+        let live = |tree: &Elements, el: &El| tree.contains(*el);
         self.pointer.hovered.retain(|el| live(&self.tree, el));
         self.pointer.pressed.retain(|el| live(&self.tree, el));
         if self.focus.focused.is_some_and(|el| !live(&self.tree, &el)) {
@@ -1735,25 +1761,16 @@ impl Graph {
 
     /// Move `el` before `before` under its parent, or last.
     pub(crate) fn move_before(&mut self, el: El, before: Option<El>) {
-        let Some(child) = el.as_child() else { return };
+        let Some(parent) = self.parent(el) else { return };
         // Under a parent that uses `order`, this moves the source order.
-        if let Some(parent) = self.parent(el)
-            && let Some(list) = self.a11y.reading.get_mut(&parent)
-        {
+        if let Some(list) = self.a11y.reading.get_mut(&parent) {
             list.retain(|&x| x != el);
             let at = before.and_then(|before| list.iter().position(|&x| x == before)).unwrap_or(list.len());
             list.insert(at, el);
             self.apply_order(parent);
             return;
         }
-        let result = match before.and_then(|before| before.as_child()) {
-            Some(before) => self.tree.move_node(&child, Destination::Before(&before)),
-            None => match self.parent(el) {
-                Some(parent) => self.tree.move_node(&child, Destination::LastChildOf(&parent)),
-                None => return,
-            },
-        };
-        if result.is_err() {
+        if !self.tree.move_to(el, parent, before) {
             return;
         }
         if let Some(parent) = self.parent(el) {
@@ -2156,7 +2173,7 @@ impl Graph {
     }
 
     fn fit_of(&self, el: El) -> [bool; 2] {
-        let Ok(params) = self.tree.params(&el) else { return [false; 2] };
+        let Some(params) = self.tree.params(el) else { return [false; 2] };
         [content_sized(params, Axis::X), content_sized(params, Axis::Y)]
     }
 
@@ -2198,10 +2215,10 @@ impl Graph {
         }
         // The tree keeps the params (with a hidden ancestor's `disabled`
         // merged in) and ignores an update that changes nothing.
-        let Ok(&before) = self.tree.params(&el) else { return };
+        let Some(&before) = self.tree.params(el) else { return };
         let fit_before = self.fit_of(el);
         let floor_before = self.floor_of(el);
-        if self.tree.update_node_params(&el, params).is_err() {
+        if !self.tree.set_params(el, params) {
             return;
         }
         let rtl = defaults.dir == crate::style::Dir::Rtl;
@@ -2223,11 +2240,11 @@ impl Graph {
             }
             // Its text's min-content width changes with the same params.
             if self.data(el).is_some_and(|data| data.kind == NodeKind::Text) {
-                let _ = self.tree.mark_content_changed(&el);
+                self.tree.content_changed(el);
                 self.layout_dirty = true;
             }
         }
-        if self.tree.params(&el).is_ok_and(|after| *after != before) || floor_changed {
+        if self.tree.params(el).is_some_and(|after| *after != before) || floor_changed {
             self.layout_dirty = true;
             // Children that stretch read whether this element fits its
             // content, and all read its floor.
@@ -2261,7 +2278,7 @@ impl Graph {
         let no_wrap_changed = data.text_style().no_wrap != resolved.no_wrap;
         // The text is read in place: the tree and the text system are
         // separate fields.
-        let Some(data) = self.tree.context(&el).ok().flatten() else { return };
+        let Some(data) = self.tree.context(el) else { return };
         let isolates = data.text_part.as_ref().map_or(&[][..], |part| &part.isolates[..]);
         let block = match resolved.transform {
             Transform::None => self.text.layout_rich(data.text(), format, isolates, data.text_spans()),
@@ -2272,7 +2289,7 @@ impl Graph {
             let change = part.block.set(Some(block)).and(part.text_style.set(resolved));
             self.note(el, change);
         }
-        let _ = self.tree.mark_content_changed(&el);
+        self.tree.content_changed(el);
         if no_wrap_changed {
             self.refresh_params(el);
         }
@@ -2405,7 +2422,7 @@ impl Graph {
 
     /// `el`'s layout rectangle, before scrolling.
     fn layout_rect(&self, el: El) -> Option<Bounds> {
-        let rect = self.tree.layout(&el).ok()?;
+        let rect = self.tree.layout(el)?;
         Some(Bounds::new(crate::math::px(rect.x[0]), crate::math::px(rect.y[0]), crate::math::px(rect.x[1] - rect.x[0]), crate::math::px(rect.y[1] - rect.y[0])))
     }
 
@@ -2427,7 +2444,7 @@ impl Graph {
     pub(crate) fn bounds(&self, el: El) -> Option<Bounds> {
         let rect = self.layout_rect(el)?;
         // Where it shows: through paint-time transforms.
-        let rect = self.tree.view(&el).map_or(rect, |view| frame::transform_of(view).rect(&rect));
+        let rect = self.tree.view(el).map_or(rect, |view| frame::transform_of(view).rect(&rect));
         // Under a rotation: the bounds of its corners through the scrolls
         // and rotations around it, in order.
         if let Some(corners) = frame::shown_corners(&self.tree, el, &rect, self.scale) {
@@ -2446,7 +2463,7 @@ impl Graph {
     /// corners of its box map to where `bounds` finds them.
     pub(crate) fn window_map(&self, el: El) -> Option<frame::Mat> {
         let rect = self.layout_rect(el)?;
-        let a = self.tree.view(&el).map_or(frame::Affine2::IDENTITY, frame::transform_of);
+        let a = self.tree.view(el).map_or(frame::Affine2::IDENTITY, frame::transform_of);
         // Own frame to shown layout coordinates.
         let shown = frame::Mat { a: a.sx, b: 0.0, c: 0.0, d: a.sy, e: a.sx * rect.x + a.tx, f: a.sy * rect.y + a.ty };
         if frame::rotations_of(&self.tree, el, self.scale).is_none() {
@@ -2477,7 +2494,7 @@ impl Graph {
     /// window position and line height.
     /// `el`'s first child that is text.
     pub(crate) fn first_text_child(&self, el: El) -> Option<El> {
-        self.tree.children(&el).ok()?.map(NodeId::from).find(|&child| self.data(child).is_some_and(|data| data.kind == NodeKind::Text))
+        self.tree.children(el).find(|&child| self.data(child).is_some_and(|data| data.kind == NodeKind::Text))
     }
 
     pub(crate) fn text_caret(&self, el: El, byte: usize) -> Option<Bounds> {
@@ -2534,7 +2551,7 @@ impl Graph {
     /// bit 2 first in its wrap line, bit 3 last, bit 4 in a wrap line; its
     /// line in the high half.
     pub(crate) fn facts_word(&self, el: El) -> u64 {
-        let Some(facts) = self.tree.view(&el).ok().and_then(|view| view.facts().ok()) else { return 0 };
+        let Some(facts) = self.tree.view(el).and_then(|view| view.facts()) else { return 0 };
         let bit = |on: bool, at: u32| u64::from(on) << at;
         bit(facts.overflowing[0], 0) | bit(facts.overflowing[1], 1) | bit(facts.first_in_line, 2) | bit(facts.last_in_line, 3) | bit(facts.line.is_some(), 4)
             | (u64::from(facts.line.unwrap_or(0)) << 32)
@@ -2610,40 +2627,7 @@ impl Graph {
             self.layout_dirty = false;
             self.paint_dirty = true;
             self.geometry_epoch += 1;
-            let result = self.tree.solve_layout_with_text_measures(
-                Xy::new(crate::math::lu(self.viewport.x), crate::math::lu(self.viewport.y)),
-                |_, node, wrap| {
-                    let Some(node) = node else { return Xy::new(craft_layout::Lu::ZERO, craft_layout::Lu::ZERO) };
-                    let Some(block) = node.block() else { return Xy::new(craft_layout::Lu::ZERO, craft_layout::Lu::ZERO) };
-                    // `text_fit`: one line, as wide as the box allows, its
-                    // height shrunk with the font.
-                    if node.text_style().fit {
-                        let (width, height) = block.measure(None);
-                        return match wrap {
-                            Some(limit) if width > crate::math::px(limit) && width > 0.0 => Xy::new(limit, crate::math::lu(height * (crate::math::px(limit) / width).max(0.05))),
-                            _ => Xy::new(crate::math::lu(width), crate::math::lu(height)),
-                        };
-                    }
-                    let (width, height) = block.measure(wrap.map(crate::math::px));
-                    // A clamp shows at most its lines.
-                    let shown = node.text_style().shown_lines(libm::roundf(height / block.format.line_height) as usize).0;
-                    Xy::new(crate::math::lu(width), if shown == 0 { crate::math::lu(height) } else { crate::math::lu(shown as f32 * block.format.line_height) })
-                },
-                // At min-content a line that does not wrap stays whole, and
-                // wrapping text keeps its longest word (CSS's min-content).
-                |_, node| {
-                    let Some(node) = node else { return craft_layout::Lu::ZERO };
-                    let Some(block) = node.block() else { return craft_layout::Lu::ZERO };
-                    if node.text_style().fit {
-                        // A fitting text shrinks to whatever room it gets.
-                        craft_layout::Lu::ZERO
-                    } else if node.text_style().no_wrap {
-                        crate::math::lu(block.measure(None).0)
-                    } else {
-                        crate::math::lu(block.min_content_width())
-                    }
-                },
-            );
+            let result = self.tree.solve(Xy::new(crate::math::lu(self.viewport.x), crate::math::lu(self.viewport.y)));
             match result {
                 Ok(stats) => self.tools.work.layout += stats.computed as u64,
                 Err(error) => crate::log::warn(alloc::format!("layout failed: {error:?}")),
@@ -2697,14 +2681,12 @@ impl Graph {
     }
 
     /// `el`'s children in paint order: by z-index when any child has one.
-    pub(crate) fn paint_order(tree: &LayoutTree<Node>, el: El, data: &Node, out: &mut Vec<El>) {
+    pub(crate) fn paint_order(tree: &Elements, el: El, data: &Node, out: &mut Vec<El>) {
         out.clear();
-        if let Ok(children) = tree.children(&el) {
-            out.extend(children.map(NodeId::from));
-        }
+        out.extend(tree.children(el));
         if data.z_children > 0 {
             // By z, ties in tree order (`zorder::z_order`, verified).
-            let z: Vec<i32> = out.iter().map(|child| tree.context(child).ok().flatten().map_or(0, |data| paint_z(&data.style))).collect();
+            let z: Vec<i32> = out.iter().map(|child| tree.context(*child).map_or(0, |data| paint_z(&data.style))).collect();
             let children = core::mem::take(out);
             for index in crate::zorder::z_order::<crate::memory::Heap>(&z) {
                 out.push(children[index]);

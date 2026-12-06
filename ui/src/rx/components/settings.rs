@@ -129,8 +129,8 @@ impl<'b> From<Settings<'b>> for View<'b> {
             let offset = cx.input((0.0f32, 0.0f32));
             let colors = crate::theme::colors();
             // Where each group starts in what scrolls.
-            let group_tops: Vec<Vec<&'b crate::rx::Input<'static, crate::paint::Bounds>>> = pages.iter().map(|p| p.groups.iter().map(|_| cx.bounds_cell()).collect()).collect();
-            let group_tops: &'b [Vec<&'b crate::rx::Input<'static, crate::paint::Bounds>>] = cx.alloc(group_tops);
+            let group_tops: Vec<Vec<&'b crate::rx::Derived<'static, crate::paint::Bounds>>> = pages.iter().map(|p| p.groups.iter().map(|_| cx.bounds_cell()).collect()).collect();
+            let group_tops: &'b [Vec<&'b crate::rx::Derived<'static, crate::paint::Bounds>>] = cx.alloc(group_tops);
             // The group at the top of what shows: the last titled group of
             // the page that starts above the top (a little below it counts).
             // A group chosen in the list stays marked (the content may not

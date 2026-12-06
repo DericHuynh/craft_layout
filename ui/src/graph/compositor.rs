@@ -902,7 +902,7 @@ impl Graph {
         }
         let rects: Vec<(El, IRect)> = found.iter().map(|f| (f.0, f.1)).collect();
         let mut visit = frame::OrderWalk::new(&self.tree, self.scale, canvas, &rects);
-        if let Ok(body) = self.tree.view(&self.body) {
+        if let Some(body) = self.tree.view(self.body) {
             crate::walk::walk::<crate::memory::Heap, _>(&mut visit, body);
         }
         let mut ordered: Vec<(usize, usize)> = (0..found.len()).filter(|&i| visit.clean[i]).filter_map(|i| visit.reached[i].map(|at| (at, i))).collect();
@@ -951,7 +951,7 @@ impl Graph {
         // Its origin in its layout box, through its ancestors' transforms
         // (its own leaves the origin where it is).
         let b = frame::raw_bounds(&self.tree, el)?;
-        let around = self.parent(el).and_then(|p| self.tree.view(&p).ok()).map_or(frame::Affine2::IDENTITY, frame::transform_of);
+        let around = self.parent(el).and_then(|p| self.tree.view(p)).map_or(frame::Affine2::IDENTITY, frame::transform_of);
         let (ox, oy) = (b.x + b.width * t.origin[0], b.y + b.height * t.origin[1]);
         let origin = [(around.sx * ox + around.tx) * self.scale + shift.0 as f32, (around.sy * oy + around.ty) * self.scale + shift.1 as f32];
         // Scaled, then turned (as it paints flat: `frame::rotation_of`).
@@ -1036,7 +1036,7 @@ impl Graph {
     /// `el`'s color and device rectangle, if it paints one solid square box
     /// with whole-pixel edges and nothing else, and has no children.
     fn solid_of(&self, el: El, place: &Place) -> Option<(Rgba, IRect)> {
-        if self.tree.view(&el).ok()?.first_child().is_some() {
+        if self.tree.view(el)?.first_child().is_some() {
             return None;
         }
         let data = self.data(el)?;
@@ -1069,7 +1069,7 @@ impl Graph {
         // Effect layers composite after it.
         scope.hidden = effects.to_vec();
         let mut visit = frame::BackdropWalk::new(&self.tree, self.scale, *port, el, frame::rgba8(start), &scope, self.viewport_px());
-        if let Ok(root) = self.tree.view(&scope.start) {
+        if let Some(root) = self.tree.view(scope.start) {
             crate::walk::walk::<crate::memory::Heap, _>(&mut visit, root);
         }
         let (color, clean) = visit.result();

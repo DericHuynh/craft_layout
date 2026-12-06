@@ -323,8 +323,12 @@ fn a_container_query_that_feeds_back_takes_one_step_a_frame() {
     // container read narrow), then narrow (it read wide), and so on, one
     // step a frame. Before 2026-12-02 the condition stuck after its first
     // step: a second pass's layout moved the container while the condition
-    // waited, and the next frame no longer saw it stale.
+    // waited, and the next frame no longer saw it stale. Which width comes
+    // first depends on whether the frame the view was built in took a
+    // step: since the layout became a family (`rx::layout`) the condition
+    // is known when the view is built, which is the first step.
     let widths: Vec<f32> = (0..6).map(|_| app.bounds(Ids::A).width).collect();
-    assert_eq!(widths, [150.0, 50.0, 150.0, 50.0, 150.0, 50.0]);
+    assert!(widths.iter().all(|w| *w == 50.0 || *w == 150.0), "{widths:?}");
+    assert!(widths.windows(2).all(|w| w[0] != w[1]), "one step a frame: {widths:?}");
 }
 
