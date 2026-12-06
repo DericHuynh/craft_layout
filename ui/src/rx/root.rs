@@ -431,3 +431,8 @@ pub(crate) fn drop_root() {
     QUEUED.with(|q| q.borrow_mut().clear());
     drop(root);
 }
+
+/// The app graph's census ([`craft_reactive::Cx::__census`]): which code
+/// made its derived cells, for measuring (`tests/census.rs`).
+#[doc(hidden)]
+pub fn __census() -> Option<craft_reactive::Census> { with_root(|cx| cx.__census()) }

@@ -22,6 +22,30 @@ fn time(name: &str, ops: u64, f: impl FnOnce()) {
 }
 
 fn main() {
+    // FAMILIES.md step 0: one cell many rules of the same code read.
+    root(|cx| {
+        let items = cx.keyed::<u32, u64>();
+        for k in 0..10_000u32 { cx.insert(items, k, k as u64); }
+        let factor = cx.input(1u64);
+        let total = items.iter().map(move |cx, _, &v| v * cx[factor]).sum(cx);
+        black_box(cx[total]);
+        time("shared cell read by 10,000 chain entries: write + sum (per entry)", 10_000 * 100, || for i in 0..100 { cx[factor] = 2 + i; black_box(cx[total]); });
+    });
+    root(|cx| {
+        let factor = cx.input(1u64);
+        let members = cx.family(move |cx, &k: &u32| cx[factor] * k as u64);
+        // A rule reads every member, so none is collected.
+        let all = cx.derive(move |cx| (0..10_000u32).map(|k| *cx.at(members, &k)).sum::<u64>());
+        black_box(cx[all]);
+        time("shared cell read by 10,000 family members: write + sum (per member)", 10_000 * 100, || for i in 0..100 { cx[factor] = 2 + i; black_box(cx[all]); });
+    });
+    root(|cx| {
+        let theme = cx.input(0u64);
+        let seen = std::rc::Rc::new(std::cell::Cell::new(0u64));
+        for k in 0..10_000u64 { let seen = seen.clone(); cx.effect(move |cx| cx[theme] + k, move |_, v| seen.set(seen.get().wrapping_add(v))); }
+        time("shared cell read by 10,000 effects: write + flush (per effect)", 10_000 * 100, || for i in 0..100 { cx.transaction(|cx| cx[theme] = 1 + i); });
+        black_box(seen.get());
+    });
     let (node, edge) = Cx::__sizes();
     println!("node {node} B, edge {edge} B, handle {} B\n", std::mem::size_of::<&craft_reactive::Input<u32>>());
     root(|cx| {

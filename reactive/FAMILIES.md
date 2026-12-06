@@ -1,6 +1,6 @@
 # The engine as one construct: task families over a block-sparse relation
 
-Status: accepted direction (2026-12-05), §8 decided; step 0 next. Follows PIPELINES.md §3f (consumers as
+Status: accepted direction (2026-12-05), §8 decided; step 0 measured (§7a). Follows PIPELINES.md §3f (consumers as
 folds) and DESIGN_LOG 70–71 (change actions). The public API (`cx.input`,
 `derive`, `keyed`, `family`, `project`, chains, effects, scopes, tasks)
 stays; this redesigns what is under it.
@@ -64,20 +64,31 @@ A **family** is a key space with one task function (or none, for inputs):
 - a chain stage, a `family`, a `project`'s output are derived families;
 - an effect is an output family of one.
 
-Storage is per family and by column (SoA), indexed by slot:
+Storage is per family and by column (SoA), indexed by slot. Sixty-four is
+the width of a bit operation, not a unit of memory: nothing allocates 64
+slots for a family that has three.
 
-- values in the item store (`chain::Items`: unpadded values and a
-  presence word per 64 slots);
-- marks as two bit planes, `dirty` and `check`, a `u64` per 64 slots, and
-  a summary word of which words are nonzero (the measured-block structure
-  of PIPELINES §3f: blocks of 64, a summary over them);
-- holds as three bit planes (pending, loading, waiting);
-- keys and the key index as today (`BTreeMap`; DESIGN_LOG 71 measured
+- **Values in chunks that double**: 1, 1, 2, 4, 8, ... slots. A value never
+  moves once made (a `family` member is made through `&Cx` while another
+  member's value may be borrowed), a slot's chunk and offset are a
+  leading-zeros count and a shift (O(1), no search), and the waste is at
+  most the slots in use. Presence is a bit plane like the marks.
+- **Bit planes**: `presence`, `dirty`, `check`, `changed`, and the three
+  hold planes (pending, loading, waiting). A family of up to 16 slots
+  packs the four core planes into one `u64`, 16 bits each; at the 17th
+  slot they widen to a `u64` per 64 slots each, with a summary word of
+  which words are nonzero (the measured-block structure of PIPELINES §3f).
+  Either way an operation is one word and a mask. The hold planes exist
+  only once a hold does: most families never have one.
+- **Sinks' block measures** (a fold's leaf) cover a width chosen by
+  measurement, 64 slots to start, 128 or 256 if a sweep says so (as the
+  sorted blocks' size was chosen, DESIGN_LOG 69).
+- Keys and the key index as today (`BTreeMap`; DESIGN_LOG 71 measured
   sorted blocks and kept it).
 
-A family of one keeps today's `Node` layout: singletons are most of an
-app's cells and must not pay for words they do not fill. The engine has
-two node shapes, a singleton and a column, behind one family interface.
+A cell is a family of one in this layout: its value, 8 bytes of planes,
+its edges. There is one shape, at about today's cost, behind one
+interface (§8).
 
 ### 3.2 Edges come in shapes
 
@@ -217,20 +228,83 @@ sets, Z-sets) and instantiated per consumer.
 | 5 | Verus: `scheduler.rs` over bit planes and shapes, the family refresh lemma, the change-action laws | `verus/check.sh` |
 | 6 | Parallel family refresh behind a feature (`split_at_mut` over dirty words) | PIPELINES step 6 |
 
+## 7a. Step 0: measured (2026-12-05)
+
+**Memory** (`tests/memory.rs`: live heap bytes per thing, counting
+allocator, 4,100 and 8,200 things; x86-64 / wasm32):
+
+| Thing | x86-64 | wasm32 | Allocations |
+|---|---:|---:|---:|
+| input `u64` | 54 B | 54 B | 0 (arena) |
+| derive reading one input, less the input | 125 B | 111 B | 0 |
+| effect reading one input, less the input | 490 B | 374 B | 3 |
+| keyed entry `u32 → u64`, unread | 68 B | 65 B | 0.17 |
+| keyed entry read by key in a derive (entry and derive) | 247 B | 214 B | 0.17 |
+| keyed entry under `map + sum` | 144 B | 141 B | 0.17 |
+| the same, each entry reading one outside cell | 247 B | 230 B | 0.17 |
+| keyed entry under `map + collect` | 267 B | 248 B | 0.33 |
+| keyed entry under `sort_by_key + first` | 197 B | 194 B | 0.19 |
+| `family` member `u32 → u64`, read | 236 B | 172 B | 2.17 |
+
+An entry reading an outside cell costs about 90 B more than one that
+does not (its node, rule part and edges): the broadcast subset edge
+(§3.2) makes that a bit. A family member is 172 to 236 B and two
+allocations (§8 decision 2). An effect is the costliest thing in the
+engine: 374 to 490 B and three allocations.
+
+**Census** (`ui/tests/census.rs`: live nodes of a craft_ui app, derived
+cells grouped by their rule's type). A list row with a text and two
+buttons makes about 25 nodes: 6 inputs (its click count, read entries),
+9 outputs and 10 derived cells, 9 of those the outputs' computes. A
+settings row (label, checkbox, switch): 7 inputs, 15 outputs, 19
+derived. Every derived cell is in a group of 64 or more of the same
+type. So:
+
+- **Effects are what a UI is made of**: craft_ui binds each element
+  property (text, style, a state) with an effect, 9 to 15 per row, about
+  3.4 to 7 KB a row at the measured effect cost (wasm32). They are the
+  first family to build, not collections: an *output family*, one per
+  binding kind across a component's instances (§3.6).
+- Grouping by rule type works as the family key: the effect computes'
+  closures are boxed (`Box<dyn Fn>`), so the census groups them by output
+  type, which is coarser than the code; a family key must be the closure
+  type, before boxing.
+
+**Benchmarks** (`examples/bench.rs`, per reader, one cell written then
+everything read):
+
+| Readers of one cell | ns per reader |
+|---|---:|
+| 10,000 chain entries (`map` reading it, then `sum`) | 32 |
+| 10,000 `family` members (a rule sums them) | 56 |
+| 10,000 effects (one transaction) | 37 |
+
+Also found: `family` members read only from outside rules are collected
+at the end of each transaction and made again at the next read, 4 µs a
+member; members a rule reads stay.
+
+These set step 1's order: effects (output families) first, then
+collections and chain stages, then `family`.
+
 ## 8. Decisions (2026-12-05, user: "go with your recommendations")
 
-1. **Everything is addressed as `(family, slot)`, small families stored
-   inline**: a family's first 64 slots live in its header (each bit plane
-   one `u64`), so a cell is a family of one at about today's cost; one
-   interface, one model. Whether cells group into families by creation
+1. **Everything is addressed as `(family, slot)`, small families narrow**:
+   up to 16 slots, the core planes share one `u64` in the family's header
+   and values sit in chunks sized to the slots (§3.1), so a cell is a
+   family of one at about today's cost; one interface, one model. Whether cells group into families by creation
    site (`#[track_caller]` and value type: the same signal across a
    component's instances) is measured in step 0 before it is built.
-2. **`family` members are a column**, in 64-slot chunks that never move: a
-   member is made on first read through `&Cx` while another member's value
-   may be borrowed, so a value's address is fixed for its life. About
+2. **`family` members are a column**, values in doubling chunks that
+   never move (user, 2026-12-05: not fixed 64-slot chunks, which would
+   allocate 64 values for a family of three): a member is made on first
+   read through `&Cx` while another member's value may be borrowed, so a
+   value's address is fixed for its life. About
    3 to 4 times less memory a member than a node, box and rule each
    (estimate from type sizes, measured in step 0), no allocation a member,
    one slot machinery with collections and chains.
-3. Open: whether one-key demand ever refreshes a whole family (when most
+3. **64 is a word, not a size** (user, same day): bit operations work on
+   words of 64; values, planes of small families and sinks' measures are
+   sized by use or by measurement.
+4. Open: whether one-key demand ever refreshes a whole family (when most
    entries are dirty anyway), as the bulk threshold does for sinks; and
    whether UI component families take their row's slot (§3.6).

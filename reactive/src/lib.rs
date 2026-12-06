@@ -470,6 +470,21 @@ trait Recompute<'s, 'env> {
     /// # Safety
     /// Called only through `&mut Cx`, for a node nothing reads.
     unsafe fn dispose(&self) -> Option<[Owned; 2]> { None }
+
+    /// Its concrete type's name: which code made it ([`Cx::__census`]).
+    fn site(&self) -> &'static str { core::any::type_name::<Self>() }
+}
+
+/// The graph's live nodes by kind, and its derived cells grouped by the
+/// type of their rule: cells whose rules share a type run the same code,
+/// the candidates for a column family (FAMILIES.md, step 0).
+#[doc(hidden)]
+#[derive(Debug, Default)]
+pub struct Census {
+    /// Plain cells: inputs and collection entries read by a rule.
+    pub inputs: usize,
+    pub outputs: usize,
+    pub derived: Vec<(&'static str, usize)>,
 }
 
 type Sink<'s, 'env> = Box<dyn FnMut(&mut Cx<'s, 'env>) + 's>;
@@ -3711,6 +3726,25 @@ impl<'s, 'env> Cx<'s, 'env> {
     #[doc(hidden)]
     /// Bytes per graph node and per edge (one subscriber entry plus one
     /// source entry), for benchmarks.
+    pub fn __census(&self) -> Census {
+        let graph = self.graph.borrow();
+        let mut census = Census::default();
+        let mut by: BTreeMap<&'static str, usize> = BTreeMap::new();
+        for id in 0..graph.nodes.len() {
+            match graph.kind(id as u32) {
+                Kind::Input => census.inputs += 1,
+                Kind::Output(_) => census.outputs += 1,
+                // SAFETY: a live derived cell's rule lives as long as it.
+                Kind::Derived(rule) => *by.entry(unsafe { (*rule).site() }).or_default() += 1,
+                Kind::Free => {}
+            }
+        }
+        census.derived = by.into_iter().collect();
+        census.derived.sort_by(|a, b| b.1.cmp(&a.1));
+        census
+    }
+
+    #[doc(hidden)]
     pub fn __sizes() -> (usize, usize) {
         (core::mem::size_of::<Node>(), core::mem::size_of::<(u32, Aspects)>() + core::mem::size_of::<u32>())
     }
