@@ -10,7 +10,8 @@
 //! entry re-runs when what it read changes, or its source entry does.
 //! A consumer then hears which entries changed and costs what changed:
 //! O(1) for sums and counts, O(1) for `max`/`min` until the winner
-//! leaves, O(log n) for the sorted order (an order-statistics tree).
+//! leaves, O(log n) for the sorted order (sorted blocks with a Fenwick tree of
+//! their sizes).
 //!
 //! Chains take a builder: a root's `Cx`, whose cells live as long as the
 //! root, or a scope (`Scoped`), whose cells go when it ends.
@@ -76,7 +77,7 @@ impl<'s, K, V> Keyed<'s, K, V> {
     pub fn iter<'h>(&'h self) -> Iter<'h, 's, K, V, All> { Iter { source: self, adapt: All } }
 
     /// The entries in the order of `by(cx, key, value)`, then key, kept in
-    /// an order-statistics tree: a change costs O(log n).
+    /// sorted blocks: a change costs O(log n) and a move within one block.
     ///
     /// ```
     /// craft_reactive::root(|cx| {
@@ -286,7 +287,7 @@ impl<'h, 's: 'h, K: Ord + Clone + 's, V: 's, A, B> Take<'h, 's, K, V, A, B> {
 }
 
 /// A sorted chain's order: its items' `(sort key, key)` in an
-/// order-statistics tree, kept from the changes its source (a projection
+/// order-statistics structure (sorted blocks), kept from the changes its source (a projection
 /// of `(sort key, item)` per key) reports. Made by [`Build::__index`].
 #[doc(hidden)]
 pub struct Order<'s, K, S, W> {
@@ -371,131 +372,112 @@ impl<'s, K, S, W> crate::OwnedNodes for Order<'s, K, S, W> {
     }
 }
 
-/// An order-statistics tree: a treap whose nodes know their subtree's
-/// size, so inserting, removing, and finding the item at a position or
-/// the position of an item each cost O(log n) expected.
+/// An order-statistics structure: the items sorted, in blocks of at most
+/// `BLOCK` (each a sorted array), and the blocks' sizes in a Fenwick tree,
+/// so a position is found in O(log n) as in a balanced tree.
+///
+/// Blocks, not a pointer tree: a change is a binary search over the
+/// blocks' last items, one inside a block, and a short move within it,
+/// all in contiguous memory (a treap walks some 25 dependent nodes). And a
+/// key range is a contiguous run of blocks, so `blocks.split_at_mut`
+/// hands disjoint key ranges to separate workers, checked by the borrow
+/// checker (`PIPELINES.md`).
 pub(crate) struct Tree<T> {
-    nodes: alloc::vec::Vec<TreeNode<T>>,
-    free: alloc::vec::Vec<u32>,
-    root: u32,
-    seed: u64,
+    /// Non-empty, sorted, every item of one before every item of the next.
+    blocks: alloc::vec::Vec<alloc::vec::Vec<(T, u32)>>,
+    /// Fenwick tree over the blocks' sizes (1-based).
+    sizes: alloc::vec::Vec<u32>,
+    len: usize,
 }
 
-const NIL: u32 = u32::MAX;
-
-struct TreeNode<T> {
-    item: Option<T>,
-    slot: u32,
-    priority: u32,
-    size: u32,
-    left: u32,
-    right: u32,
-}
+/// Items per block, at most. Inserting moves up to this many; a full
+/// block splits in two.
+const BLOCK: usize = 128;
 
 impl<T: Ord> Tree<T> {
-    pub(crate) fn new() -> Self { Tree { nodes: alloc::vec::Vec::new(), free: alloc::vec::Vec::new(), root: NIL, seed: 0x9e37_79b9_7f4a_7c15 } }
+    pub(crate) fn new() -> Self { Tree { blocks: alloc::vec::Vec::new(), sizes: alloc::vec::Vec::new(), len: 0 } }
 
-    fn size(&self, n: u32) -> u32 { if n == NIL { 0 } else { self.nodes[n as usize].size } }
+    pub(crate) fn len(&self) -> usize { self.len }
 
-    fn fix(&mut self, n: u32) {
-        let (l, r) = (self.nodes[n as usize].left, self.nodes[n as usize].right);
-        self.nodes[n as usize].size = 1 + self.size(l) + self.size(r);
+    /// The block `item` belongs in: the first whose last item is not
+    /// before it, else the last block.
+    fn block_of(&self, item: &T) -> usize {
+        let i = self.blocks.partition_point(|b| &b.last().expect("blocks are not empty").0 < item);
+        i.min(self.blocks.len().saturating_sub(1))
     }
 
-    fn item(&self, n: u32) -> &T { self.nodes[n as usize].item.as_ref().expect("a live node") }
-
-    /// Splits `n` into the items before `at` and the rest.
-    fn split(&mut self, n: u32, at: &T) -> (u32, u32) {
-        if n == NIL { return (NIL, NIL); }
-        if self.item(n) < at {
-            let (l, r) = self.split(self.nodes[n as usize].right, at);
-            self.nodes[n as usize].right = l;
-            self.fix(n);
-            (n, r)
-        } else {
-            let (l, r) = self.split(self.nodes[n as usize].left, at);
-            self.nodes[n as usize].left = r;
-            self.fix(n);
-            (l, n)
+    /// The Fenwick tree from the blocks' sizes, after blocks came or went.
+    fn rebuild(&mut self) {
+        let n = self.blocks.len();
+        self.sizes.clear();
+        self.sizes.resize(n + 1, 0);
+        for i in 1..=n {
+            self.sizes[i] += self.blocks[i - 1].len() as u32;
+            let parent = i + (i & i.wrapping_neg());
+            if parent <= n { self.sizes[parent] += self.sizes[i]; }
         }
     }
 
-    /// Joins `a` and `b`, every item of `a` before every item of `b`.
-    fn merge(&mut self, a: u32, b: u32) -> u32 {
-        if a == NIL { return b; }
-        if b == NIL { return a; }
-        if self.nodes[a as usize].priority > self.nodes[b as usize].priority {
-            let right = self.merge(self.nodes[a as usize].right, b);
-            self.nodes[a as usize].right = right;
-            self.fix(a);
-            a
-        } else {
-            let left = self.merge(a, self.nodes[b as usize].left);
-            self.nodes[b as usize].left = left;
-            self.fix(b);
-            b
+    /// Block `b`'s size changed by `delta`.
+    fn resize(&mut self, b: usize, delta: i32) {
+        let mut i = b + 1;
+        while i < self.sizes.len() {
+            self.sizes[i] = (self.sizes[i] as i32 + delta) as u32;
+            i += i & i.wrapping_neg();
         }
     }
 
-    pub(crate) fn len(&self) -> usize { self.size(self.root) as usize }
-
-    /// The link to `parent`'s child on side `left`, or the root's.
-    fn link(&mut self, parent: u32, left: bool, child: u32) {
-        if parent == NIL { self.root = child; }
-        else if left { self.nodes[parent as usize].left = child; }
-        else { self.nodes[parent as usize].right = child; }
-    }
-
-    /// Files `item` (not already in) with `slot`: one walk down while the
-    /// nodes outrank it, counting it in each, then the subtree below split
-    /// around it (expected O(1) in size).
+    /// Files `item` (not already in) with `slot`.
     pub(crate) fn insert(&mut self, item: T, slot: u32) {
-        self.seed ^= self.seed << 13; self.seed ^= self.seed >> 7; self.seed ^= self.seed << 17;
-        let priority = self.seed as u32;
-        let (mut parent, mut left, mut cur) = (NIL, false, self.root);
-        while cur != NIL && self.nodes[cur as usize].priority > priority {
-            self.nodes[cur as usize].size += 1;
-            parent = cur;
-            left = item < *self.item(cur);
-            cur = if left { self.nodes[cur as usize].left } else { self.nodes[cur as usize].right };
+        self.len += 1;
+        if self.blocks.is_empty() {
+            self.blocks.push(alloc::vec![(item, slot)]);
+            self.rebuild();
+            return;
         }
-        let (l, r) = self.split(cur, &item);
-        let node = TreeNode { item: Some(item), slot, priority, size: 1 + self.size(l) + self.size(r), left: l, right: r };
-        let n = match self.free.pop() { Some(n) => { self.nodes[n as usize] = node; n } None => { self.nodes.push(node); self.nodes.len() as u32 - 1 } };
-        self.link(parent, left, n);
+        let b = self.block_of(&item);
+        let block = &mut self.blocks[b];
+        let at = block.partition_point(|(x, _)| x < &item);
+        block.insert(at, (item, slot));
+        if block.len() > BLOCK {
+            let upper = block.split_off(BLOCK / 2);
+            self.blocks.insert(b + 1, upper);
+            self.rebuild();
+        } else {
+            self.resize(b, 1);
+        }
     }
 
-    /// Takes `item` out, if in: found in one walk, uncounted along a
-    /// second, replaced by its children merged (expected O(1) work).
+    /// Takes `item` out, if in.
     pub(crate) fn remove(&mut self, item: &T) {
-        let mut cur = self.root;
-        while cur != NIL && self.item(cur) != item {
-            cur = if item < self.item(cur) { self.nodes[cur as usize].left } else { self.nodes[cur as usize].right };
+        if self.blocks.is_empty() { return; }
+        let b = self.block_of(item);
+        let block = &mut self.blocks[b];
+        let at = block.partition_point(|(x, _)| x < item);
+        if at == block.len() || &block[at].0 != item { return; }
+        block.remove(at);
+        self.len -= 1;
+        if block.is_empty() {
+            self.blocks.remove(b);
+            self.rebuild();
+        } else {
+            self.resize(b, -1);
         }
-        if cur == NIL { return; }
-        let (mut parent, mut left, mut at) = (NIL, false, self.root);
-        while at != cur {
-            self.nodes[at as usize].size -= 1;
-            parent = at;
-            left = item < self.item(at);
-            at = if left { self.nodes[at as usize].left } else { self.nodes[at as usize].right };
-        }
-        let joined = self.merge(self.nodes[cur as usize].left, self.nodes[cur as usize].right);
-        self.link(parent, left, joined);
-        self.nodes[cur as usize].item = None;
-        self.free.push(cur);
     }
 
-    /// The slot of the item at position `i`.
-    pub(crate) fn nth(&self, mut i: usize) -> Option<u32> {
-        let mut n = self.root;
-        while n != NIL {
-            let left = self.size(self.nodes[n as usize].left) as usize;
-            if i < left { n = self.nodes[n as usize].left; }
-            else if i == left { return Some(self.nodes[n as usize].slot); }
-            else { i -= left + 1; n = self.nodes[n as usize].right; }
+    /// The slot of the item at position `i`: the Fenwick tree finds its
+    /// block, then it is an index.
+    pub(crate) fn nth(&self, i: usize) -> Option<u32> {
+        if i >= self.len { return None; }
+        let n = self.blocks.len();
+        let (mut pos, mut rest) = (0usize, i as u32);
+        let mut step = n.next_power_of_two();
+        while step > 0 {
+            let next = pos + step;
+            if next <= n && self.sizes[next] <= rest { pos = next; rest -= self.sizes[next]; }
+            step >>= 1;
         }
-        None
+        Some(self.blocks[pos][rest as usize].1)
     }
 }
 
@@ -513,4 +495,35 @@ impl<'s, 'env: 's> Build<'s, 's, 'env> for Cx<'s, 'env> {
     }
     fn __derive<T: PartialEq + 's>(&mut self, rule: impl Fn(&Cx<'s, 'env>) -> T + 's) -> &'s Derived<'s, T> { self.derive(rule) }
     fn __project<K: Ord + Clone + 's, V: PartialEq + 's>(&mut self, rule: impl Fn(&Cx<'s, 'env>, &mut crate::Draft<'_, K, V>) + 's) -> &'s Projection<'s, K, V> { self.project(rule) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Tree;
+    use alloc::vec::Vec;
+
+    /// Random inserts and removals across many blocks (splits, emptied
+    /// blocks), against a sorted vector: every position agrees.
+    #[test]
+    fn blocks_match_a_sorted_vector() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move || { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; seed };
+        let mut tree = Tree::new();
+        let mut model: Vec<(u32, u32)> = Vec::new();
+        let rounds = if cfg!(miri) { 600 } else { 40_000 };
+        for round in 0..rounds {
+            let item = ((next() % 3000) as u32, (next() % 7) as u32);
+            match model.binary_search(&item) {
+                Ok(at) => { model.remove(at); tree.remove(&item); }
+                Err(at) => { model.insert(at, item); tree.insert(item, item.0 * 10 + item.1); }
+            }
+            // Removing everything now and then empties blocks.
+            if round % 9000 == 8999 { for item in model.drain(..) { tree.remove(&item); } }
+            if round % 97 == 0 || model.len() < 3 {
+                assert_eq!(tree.len(), model.len());
+                for (i, &(a, b)) in model.iter().enumerate() { assert_eq!(tree.nth(i), Some(a * 10 + b), "position {i} of {}", model.len()); }
+                assert_eq!(tree.nth(model.len()), None);
+            }
+        }
+    }
 }
