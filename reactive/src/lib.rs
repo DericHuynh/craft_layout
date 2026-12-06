@@ -177,6 +177,7 @@ extern crate alloc;
 mod arena;
 mod cell;
 mod chain;
+mod measured;
 mod edges;
 mod scope;
 mod table;

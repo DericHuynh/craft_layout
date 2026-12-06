@@ -21,6 +21,7 @@
 //! root, or a scope (`Scoped`), whose cells go when it ends.
 
 use crate::{Collection, Cx, Derived, Keyed, Projection};
+use crate::measured::{Additive, Adjoined, SegTree, Tree};
 use core::iter::Sum;
 use core::ops::{AddAssign, SubAssign};
 use core::marker::PhantomData;
@@ -213,39 +214,39 @@ pub trait Chain<'h, 's, 'env>: Sized {
     /// sum from scratch gives; floats may differ in the last bits, as
     /// adding and taking out rounds.
     fn sum<C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, Self::Item> where 's: 'h, 'env: 's, Self: 'h, Self::Item: Summable + 's {
-        self.__reduce(cx, SumSink(<Self::Item as Sum>::sum(core::iter::empty())))
+        self.__reduce(cx, Total::new(Plus))
     }
 
-    /// The items multiplied, as `Iterator::product` would, kept in a
-    /// segment tree: O(log n) a change (a product cannot take a factor
-    /// back out, a zero having none to divide by).
+    /// The items multiplied, as `Iterator::product` would: a monoid with no
+    /// inverses (a zero has none to divide by), kept as each 64 slots'
+    /// product in a segment tree, O(log n) a change.
     fn product<C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, Self::Item> where 's: 'h, 'env: 's, Self: 'h, Self::Item: Multipliable + 's, for<'a> &'a Self::Item: core::ops::Mul<&'a Self::Item, Output = Self::Item> {
         let one = <Self::Item as core::iter::Product>::product(core::iter::empty());
-        self.__reduce(cx, FoldSink::new(one, |a: &Self::Item, b: &Self::Item| a * b))
+        self.__reduce(cx, Folded::new(|a: &Self::Item, b: &Self::Item| a * b, From(one)))
     }
 
-    /// The items combined by `op` from `identity`, kept in a segment tree:
-    /// O(log n) a change. As rayon's `reduce`, `op` must be associative and
+    /// The items combined by `op` from `identity`: each 64 slots' items
+    /// combined, those in a segment tree, O(log n) a change. As rayon's `reduce`, `op` must be associative and
     /// commutative, and `identity` its identity, for the result to be the
     /// same whatever order entries change in; it sees only items (map
     /// first to fold into another type).
     fn fold<C: Build<'h, 's, 'env>, F: Fn(&Self::Item, &Self::Item) -> Self::Item + 'h>(self, cx: &mut C, identity: Self::Item, op: F) -> &'h Derived<'s, Self::Item> where 's: 'h, 'env: 's, Self: 'h, Self::Item: Clone + PartialEq + 's {
-        self.__reduce(cx, FoldSink::new(identity, op))
+        self.__reduce(cx, Folded::new(op, From(identity)))
     }
 
     /// The items combined by `op`, `None` when there are none ([`fold`](Self::fold)).
     fn reduce<C: Build<'h, 's, 'env>, F: Fn(&Self::Item, &Self::Item) -> Self::Item + 'h>(self, cx: &mut C, op: F) -> &'h Derived<'s, Option<Self::Item>> where 's: 'h, 'env: 's, Self: 'h, Self::Item: Clone + PartialEq + 's {
-        self.__reduce(cx, ReduceSink { seg: Seg::new(), op })
+        self.__reduce(cx, Folded::new(op, Bare))
     }
 
     /// Whether any item satisfies `p`: counts kept, O(1) a change.
     fn any<C: Build<'h, 's, 'env>, F: Fn(&Cx<'s, 'env>, &Self::Key, &Self::Item) -> bool + 'h>(self, cx: &mut C, p: F) -> &'h Derived<'s, bool> where 's: 'h, 'env: 's, Self: 'h {
-        self.map(p).__reduce(cx, TruthSink { yes: 0, no: 0, any: true })
+        self.map(p).__reduce(cx, Total::new(Truth { any: true }))
     }
 
     /// Whether every item satisfies `p` (true with none): counts kept.
     fn all<C: Build<'h, 's, 'env>, F: Fn(&Cx<'s, 'env>, &Self::Key, &Self::Item) -> bool + 'h>(self, cx: &mut C, p: F) -> &'h Derived<'s, bool> where 's: 'h, 'env: 's, Self: 'h {
-        self.map(p).__reduce(cx, TruthSink { yes: 0, no: 0, any: false })
+        self.map(p).__reduce(cx, Total::new(Truth { any: false }))
     }
 
     /// The largest item and its key: of equal ones the last in key order,
@@ -311,11 +312,11 @@ pub trait Chain<'h, 's, 'env>: Sized {
     }
 
     /// Where the first item that satisfies `p` is in the order (std's
-    /// `position`): two orders kept, all items and those that satisfy
-    /// `p`, O(log n) a change.
+    /// `position`): one order, each item marked by `p`, the marks counted
+    /// per block, O(log n) a change.
     fn position<C: Build<'h, 's, 'env>, F: Fn(&Cx<'s, 'env>, &Self::Key, &Self::Item) -> bool + 'h>(self, cx: &mut C, p: F) -> &'h Derived<'s, Option<usize>> where 's: 'h, 'env: 's, Self::Order: Positional, Self: 'h {
         let rank = self.__ranker();
-        self.map(p).__reduce(cx, PositionSink { all: Tree::new(), hits: Tree::new(), rank })
+        self.map(p).__reduce(cx, PositionSink { tree: Tree::new(), rank })
     }
 
     /// Where `key`'s item is in the order, if present. O(log n).
@@ -372,7 +373,7 @@ pub trait Chain<'h, 's, 'env>: Sized {
     #[doc(hidden)]
     fn __count<C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, usize> where 's: 'h, 'env: 's, Self: 'h {
         let source = widen(self.__source());
-        &cx.__install(map_rule(source, move |cx: &Cx<'s, 'env>, k: &Self::Key, v: &Self::Value| self.__visit(cx, k, v, |_, _| ((), ())), Reduced::new(source, CountSink { n: 0, skipped: 0 }))).out.cell
+        &cx.__install(map_rule(source, move |cx: &Cx<'s, 'env>, k: &Self::Key, v: &Self::Value| self.__visit(cx, k, v, |_, _| ((), ())), Reduced::new(source, Total::new(Count { skipped: 0 })))).out.cell
     }
 }
 
@@ -457,7 +458,7 @@ impl<'h, 's, 'env, K: Ord + Clone + 's, V: 's> Chain<'h, 's, 'env> for Iter<'h, 
     }
 
     fn __count<C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, usize> where 's: 'h, 'env: 's, Self: 'h {
-        &cx.__install(Reduce::new(widen(self.source), |_: &Cx<'s, 'env>, _: &K, _: &V| ((), ()), CountSink { n: 0, skipped: 0 })).cell
+        &cx.__install(Reduce::new(widen(self.source), |_: &Cx<'s, 'env>, _: &K, _: &V| ((), ()), Total::new(Count { skipped: 0 }))).cell
     }
 }
 
@@ -682,7 +683,7 @@ impl<C> Positioned<C> {
     /// How many items there are between the bounds.
     pub fn count<'h, 's, 'env, B: Build<'h, 's, 'env>>(self, cx: &mut B) -> &'h Derived<'s, usize> where 's: 'h, 'env: 's, C: Chain<'h, 's, 'env> + 'h {
         let skipped = self.front + self.back;
-        self.chain.map(|_: &Cx<'s, 'env>, _: &C::Key, _: &C::Item| ()).__reduce(cx, CountSink { n: 0, skipped })
+        self.chain.map(|_: &Cx<'s, 'env>, _: &C::Key, _: &C::Item| ()).__reduce(cx, Total::new(Count { skipped }))
     }
 }
 
@@ -709,249 +710,6 @@ fn widen<'h, 's, K, V>(source: &'h Keyed<'s, K, V>) -> &'s Keyed<'s, K, V> {
     unsafe { &*(source as *const Keyed<'s, K, V>) }
 }
 
-/// An order-statistics structure: the items sorted, in blocks of at most
-/// `BLOCK` (each a sorted array), and the blocks' sizes in a Fenwick tree,
-/// so a position is found in O(log n) as in a balanced tree.
-///
-/// Blocks, not a pointer tree: a change finds its block among the blocks'
-/// last items (`fences`, contiguous), its place within the block, and
-/// moves at most a block's items, all in contiguous memory. Both searches
-/// count the items before the one sought, which for small plain items is
-/// a compare and add per item with no branch: the compiler vectorizes it
-/// (`count_before`). A key range is a contiguous run of blocks, so
-/// `blocks.split_at_mut` hands disjoint key ranges to separate workers,
-/// checked by the borrow checker (`PIPELINES.md`).
-pub(crate) struct Tree<T> {
-    /// Non-empty, sorted, every item of one before every item of the next.
-    blocks: Vec<Block<T>>,
-    /// Each block's last item, in block order: what `block_of` searches.
-    fences: Vec<T>,
-    /// Fenwick tree over the blocks' sizes (1-based).
-    sizes: Vec<u32>,
-    len: usize,
-}
-
-/// A block's items and, apart, their slots: the items contiguous, for the
-/// counting search.
-struct Block<T> { items: Vec<T>, slots: Vec<u32> }
-
-/// Items per block, at most. Inserting moves up to this many; a full
-/// block splits in two.
-const BLOCK: usize = 128;
-
-/// Searches narrow by halving to this many items, then count them.
-const WINDOW: usize = 8;
-
-/// How many of `sorted` come before `item`: its place. Halving down to a
-/// window of `WINDOW` items (a branch a step, each mispredicted half the
-/// time), then, for small plain items (numbers, small tuples of them), a
-/// count of compares with no branch, which vectorizes; items that own
-/// memory (strings), where a compare costs more, keep halving.
-#[inline]
-fn count_before<T>(sorted: &[T], item: &T, cmp: &impl Fn(&T, &T) -> core::cmp::Ordering) -> usize {
-    if !(core::mem::size_of::<T>() <= 16 && !core::mem::needs_drop::<T>()) {
-        return sorted.partition_point(|x| cmp(x, item).is_lt());
-    }
-    let (mut lo, mut hi) = (0, sorted.len());
-    while hi - lo > WINDOW {
-        let mid = lo + (hi - lo) / 2;
-        if cmp(&sorted[mid], item).is_lt() { lo = mid + 1 } else { hi = mid }
-    }
-    lo + sorted[lo..hi].iter().map(|x| cmp(x, item).is_lt() as usize).sum::<usize>()
-}
-
-impl<T> Tree<T> {
-    pub(crate) fn new() -> Self { Tree { blocks: Vec::new(), fences: Vec::new(), sizes: Vec::new(), len: 0 } }
-
-    pub(crate) fn len(&self) -> usize { self.len }
-
-    /// The tree of `sorted` (in order, distinct): cut into blocks three
-    /// quarters full, room to grow before splitting.
-    pub(crate) fn from_sorted(sorted: Vec<(T, u32)>) -> Self where T: Clone {
-        let len = sorted.len();
-        let per = BLOCK * 3 / 4;
-        let mut blocks = Vec::with_capacity(len.div_ceil(per));
-        let mut fences = Vec::with_capacity(len.div_ceil(per));
-        let mut rest = sorted.into_iter().peekable();
-        while rest.peek().is_some() {
-            let (items, slots): (Vec<T>, Vec<u32>) = rest.by_ref().take(per).unzip();
-            fences.push(items.last().expect("a block is not empty").clone());
-            blocks.push(Block { items, slots });
-        }
-        let mut tree = Tree { blocks, fences, sizes: Vec::new(), len };
-        tree.rebuild();
-        tree
-    }
-
-    /// The block `item` belongs in: the first whose last item is not
-    /// before it, else the last block. Many blocks: halve down to a window
-    /// of fences, then count.
-    fn block_of(&self, item: &T, cmp: &impl Fn(&T, &T) -> core::cmp::Ordering) -> usize {
-        count_before(&self.fences, item, cmp).min(self.blocks.len().saturating_sub(1))
-    }
-
-    /// The Fenwick tree from the blocks' sizes, after blocks came or went.
-    fn rebuild(&mut self) {
-        let n = self.blocks.len();
-        self.sizes.clear();
-        self.sizes.resize(n + 1, 0);
-        for i in 1..=n {
-            self.sizes[i] += self.blocks[i - 1].items.len() as u32;
-            let parent = i + (i & i.wrapping_neg());
-            if parent <= n { self.sizes[parent] += self.sizes[i]; }
-        }
-    }
-
-    /// Block `b`'s size changed by `delta`.
-    fn resize(&mut self, b: usize, delta: i32) {
-        let mut i = b + 1;
-        while i < self.sizes.len() {
-            self.sizes[i] = (self.sizes[i] as i32 + delta) as u32;
-            i += i & i.wrapping_neg();
-        }
-    }
-
-    /// Files `item` (not already in) with `slot`.
-    pub(crate) fn insert(&mut self, item: T, slot: u32, cmp: &impl Fn(&T, &T) -> core::cmp::Ordering) where T: Clone {
-        self.len += 1;
-        if self.blocks.is_empty() {
-            self.fences.push(item.clone());
-            self.blocks.push(Block { items: alloc::vec![item], slots: alloc::vec![slot] });
-            self.rebuild();
-            return;
-        }
-        let b = self.block_of(&item, cmp);
-        let block = &mut self.blocks[b];
-        let at = count_before(&block.items, &item, cmp);
-        if at == block.items.len() { self.fences[b] = item.clone(); }
-        block.items.insert(at, item);
-        block.slots.insert(at, slot);
-        self.resize(b, 1);
-        if self.blocks[b].items.len() > BLOCK { self.overflow(b); }
-    }
-
-    /// Block `b` holds one item too many. Moving blocks after it, and
-    /// rebuilding the sizes, costs as many steps as there are blocks, so it
-    /// is the last resort:
-    /// - the last block hands its upper half to a new last block: nothing
-    ///   moves, and the sizes grow by one (`push_size`, O(log n));
-    /// - else a neighbour with room takes items, as a B-tree rotates:
-    ///   no block is made, only two sizes change;
-    /// - else (both neighbours full) the block splits, those after it move
-    ///   along, and the sizes are rebuilt.
-    fn overflow(&mut self, b: usize) where T: Clone {
-        let last = b + 1 == self.blocks.len();
-        if last {
-            let block = &mut self.blocks[b];
-            let upper = Block { items: block.items.split_off(BLOCK / 2), slots: block.slots.split_off(BLOCK / 2) };
-            let moved = upper.items.len();
-            self.fences[b] = block.items.last().expect("a split keeps items").clone();
-            self.fences.push(upper.items.last().expect("a split keeps items").clone());
-            self.blocks.push(upper);
-            self.resize(b, -(moved as i32));
-            self.push_size(moved as u32);
-            return;
-        }
-        let right = self.blocks[b + 1].items.len();
-        if right < BLOCK {
-            // The upper part, to the front of the right neighbour.
-            let (left, rest) = self.blocks.split_at_mut(b + 1);
-            let (from, to) = (&mut left[b], &mut rest[0]);
-            let k = (from.items.len() - right).div_ceil(2);
-            let cut = from.items.len() - k;
-            to.items.splice(0..0, from.items.drain(cut..));
-            to.slots.splice(0..0, from.slots.drain(cut..));
-            self.fences[b] = from.items.last().expect("half stays").clone();
-            self.resize(b, -(k as i32));
-            self.resize(b + 1, k as i32);
-            return;
-        }
-        if b > 0 && self.blocks[b - 1].items.len() < BLOCK {
-            // The lower part, to the end of the left neighbour.
-            let (left, rest) = self.blocks.split_at_mut(b);
-            let (to, from) = (&mut left[b - 1], &mut rest[0]);
-            let k = (from.items.len() - to.items.len()).div_ceil(2);
-            to.items.extend(from.items.drain(..k));
-            to.slots.extend(from.slots.drain(..k));
-            self.fences[b - 1] = to.items.last().expect("items moved in").clone();
-            self.resize(b - 1, k as i32);
-            self.resize(b, -(k as i32));
-            return;
-        }
-        let block = &mut self.blocks[b];
-        let upper = Block { items: block.items.split_off(BLOCK / 2), slots: block.slots.split_off(BLOCK / 2) };
-        self.fences[b] = block.items.last().expect("a split keeps items").clone();
-        self.fences.insert(b + 1, upper.items.last().expect("a split keeps items").clone());
-        self.blocks.insert(b + 1, upper);
-        self.rebuild();
-    }
-
-    /// One more block at the end, of `size` items: its Fenwick node is its
-    /// size and those of the blocks its range covers, O(log n), no rebuild.
-    fn push_size(&mut self, size: u32) {
-        let i = self.sizes.len();
-        let covered = self.prefix(i - 1) - self.prefix(i - (i & i.wrapping_neg()));
-        self.sizes.push(size + covered);
-    }
-
-    /// The items in the first `i` blocks.
-    fn prefix(&self, mut i: usize) -> u32 {
-        let mut sum = 0;
-        while i > 0 { sum += self.sizes[i]; i -= i & i.wrapping_neg(); }
-        sum
-    }
-
-    /// Takes `item` out, if in.
-    pub(crate) fn remove(&mut self, item: &T, cmp: &impl Fn(&T, &T) -> core::cmp::Ordering) where T: Clone {
-        if self.blocks.is_empty() { return; }
-        let b = self.block_of(item, cmp);
-        let block = &mut self.blocks[b];
-        let at = count_before(&block.items, item, cmp);
-        if at == block.items.len() || !cmp(&block.items[at], item).is_eq() { return; }
-        block.items.remove(at);
-        block.slots.remove(at);
-        self.len -= 1;
-        if block.items.is_empty() {
-            self.blocks.remove(b);
-            self.fences.remove(b);
-            // The last block: its Fenwick node covers only blocks before it,
-            // which keep theirs; any other: blocks after it renumber.
-            if b == self.blocks.len() { self.sizes.pop(); } else { self.rebuild(); }
-        } else {
-            if at == block.items.len() { self.fences[b] = block.items[at - 1].clone(); }
-            self.resize(b, -1);
-        }
-    }
-
-    /// Where `item` is, if in: its block's place by the Fenwick tree, then
-    /// its place in the block.
-    pub(crate) fn rank(&self, item: &T, cmp: &impl Fn(&T, &T) -> core::cmp::Ordering) -> Option<usize> {
-        if self.blocks.is_empty() { return None; }
-        let b = self.block_of(item, cmp);
-        let block = &self.blocks[b];
-        let at = count_before(&block.items, item, cmp);
-        if at == block.items.len() || !cmp(&block.items[at], item).is_eq() { return None; }
-        let (mut i, mut before) = (b, 0usize);
-        while i > 0 { before += self.sizes[i] as usize; i -= i & i.wrapping_neg(); }
-        Some(before + at)
-    }
-
-    /// The slot of the item at position `i`: the Fenwick tree finds its
-    /// block, then it is an index.
-    pub(crate) fn nth(&self, i: usize) -> Option<u32> {
-        if i >= self.len { return None; }
-        let n = self.blocks.len();
-        let (mut pos, mut rest) = (0usize, i as u32);
-        let mut step = n.next_power_of_two();
-        while step > 0 {
-            let next = pos + step;
-            if next <= n && self.sizes[next] <= rest { pos = next; rest -= self.sizes[next]; }
-            step >>= 1;
-        }
-        Some(self.blocks[pos].slots[rest as usize])
-    }
-}
-
 impl<'s, 'env: 's> Build<'s, 's, 'env> for Cx<'s, 'env> {
     fn __install<P: Pipeline<'s, 'env> + 's>(&mut self, pipeline: P) -> &'s P {
         let this: *mut Installed<P> = self.alloc(Installed(pipeline));
@@ -964,7 +722,6 @@ impl<'s, 'env: 's> Build<'s, 's, 'env> for Cx<'s, 'env> {
 
 #[cfg(test)]
 mod tests {
-    use super::Tree;
     use alloc::vec::Vec;
 
     /// The item store against `Vec<Option<_>>`: the same items, each
@@ -999,83 +756,6 @@ mod tests {
         assert_eq!(zero.present.len(), 16, "a bit each");
     }
 
-    /// Appends (a new last block), prepends and clustered inserts
-    /// (neighbours taking the overflow, then splits), and removals that
-    /// empty the last block: every position right, and the sizes kept
-    /// without a rebuild equal to sizes rebuilt from scratch.
-    #[test]
-    fn overflows_keep_positions_and_sizes() {
-        let check = |tree: &Tree<(u32, u32)>, model: &[(u32, u32)]| {
-            assert_eq!(tree.len(), model.len());
-            for (i, item) in model.iter().enumerate() { assert_eq!(tree.nth(i), Some(item.1), "position {i}"); }
-            let mut fresh = Tree { blocks: Vec::new(), fences: Vec::new(), sizes: Vec::new(), len: 0 };
-            fresh.blocks = tree.blocks.iter().map(|b| super::Block { items: b.items.clone(), slots: b.slots.clone() }).collect();
-            fresh.rebuild();
-            assert_eq!(tree.sizes, fresh.sizes, "sizes as rebuilt");
-            assert!(tree.blocks.iter().all(|b| !b.items.is_empty() && b.items.len() <= super::BLOCK));
-            for (b, block) in tree.blocks.iter().enumerate() { assert_eq!(&tree.fences[b], block.items.last().unwrap()); }
-        };
-        let rounds = if cfg!(miri) { 300 } else { 5000 };
-        let mut tree = Tree::new();
-        let mut model: Vec<(u32, u32)> = Vec::new();
-        // Appends.
-        for i in 0..rounds { let item = (1_000_000 + i, i); tree.insert(item, i, &Ord::cmp); model.push(item); }
-        check(&tree, &model);
-        // Prepends.
-        for i in 0..rounds { let item = (999_999 - i, rounds + i); tree.insert(item, rounds + i, &Ord::cmp); model.insert(0, item); }
-        check(&tree, &model);
-        // Clustered inserts in the middle.
-        for i in 0..rounds { let item = (999_999 + (i % 7), 9_000_000 + i); let at = model.partition_point(|x| x < &item); tree.insert(item, 9_000_000 + i, &Ord::cmp); model.insert(at, item); }
-        check(&tree, &model);
-        // Removals from the end: the last block empties, again and again.
-        for _ in 0..rounds { let item = model.pop().unwrap(); tree.remove(&item, &Ord::cmp); }
-        check(&tree, &model);
-    }
-
-    /// Items that own memory (strings) search by halving, not counting:
-    /// the same order either way.
-    #[test]
-    fn owned_items_order_as_plain_ones() {
-        use alloc::string::{String, ToString};
-        let mut seed = 0x1234_5678_9abc_def1u64;
-        let mut next = move || { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; seed };
-        let mut tree: Tree<(String, u32)> = Tree::new();
-        let mut model: Vec<(String, u32)> = Vec::new();
-        for _ in 0..if cfg!(miri) { 300 } else { 6000 } {
-            let item = (((next() % 900) as u32).to_string(), (next() % 3) as u32);
-            match model.binary_search(&item) {
-                Ok(at) => { model.remove(at); tree.remove(&item, &Ord::cmp); }
-                Err(at) => { model.insert(at, item.clone()); tree.insert(item, at as u32, &Ord::cmp); }
-            }
-        }
-        assert_eq!(tree.len(), model.len());
-        for (i, item) in model.iter().enumerate() { assert_eq!(tree.rank(item, &Ord::cmp), Some(i)); }
-    }
-
-    /// Random inserts and removals across many blocks (splits, emptied
-    /// blocks), against a sorted vector: every position agrees.
-    #[test]
-    fn blocks_match_a_sorted_vector() {
-        let mut seed = 0x2545_f491_4f6c_dd1du64;
-        let mut next = move || { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; seed };
-        let mut tree = Tree::new();
-        let mut model: Vec<(u32, u32)> = Vec::new();
-        let rounds = if cfg!(miri) { 600 } else { 40_000 };
-        for round in 0..rounds {
-            let item = ((next() % 3000) as u32, (next() % 7) as u32);
-            match model.binary_search(&item) {
-                Ok(at) => { model.remove(at); tree.remove(&item, &Ord::cmp); }
-                Err(at) => { model.insert(at, item); tree.insert(item, item.0 * 10 + item.1, &Ord::cmp); }
-            }
-            // Removing everything now and then empties blocks.
-            if round % 9000 == 8999 { for item in model.drain(..) { tree.remove(&item, &Ord::cmp); } }
-            if round % 97 == 0 || model.len() < 3 {
-                assert_eq!(tree.len(), model.len());
-                for (i, &(a, b)) in model.iter().enumerate() { assert_eq!(tree.nth(i), Some(a * 10 + b), "position {i} of {}", model.len()); }
-                assert_eq!(tree.nth(model.len()), None);
-            }
-        }
-    }
 }
 
 // ---------------------------------------------------------------------
@@ -1156,6 +836,18 @@ impl<I> Items<I> {
         })
     }
 
+    /// Word `w`'s present bits and, when all 64 are, its items as a slice.
+    #[inline]
+    pub(crate) fn word(&self, w: usize) -> (u64, Option<&[I]>) {
+        let bits = self.present.get(w).copied().unwrap_or(0);
+        let base = w * 64;
+        let full = (bits == u64::MAX && base + 64 <= self.values.len()).then(|| {
+            // SAFETY: as in `words`.
+            unsafe { &*(&self.values[base..base + 64] as *const [core::mem::MaybeUninit<I>] as *const [I]) }
+        });
+        (bits, full)
+    }
+
     /// The present slots and their items, in slot order: a word of bits
     /// at a time, each present slot found by its lowest set bit.
     #[inline]
@@ -1234,30 +926,84 @@ pub trait Sink<K, I> {
 #[inline]
 fn bulk(changed: usize, slots: usize) -> bool { changed >= 64 && changed * 4 >= slots }
 
-/// `sum`: the total; a change takes the old item out (`-=`) and puts the
-/// new one in (`+=`).
-pub(crate) struct SumSink<W>(W);
+/// A group consumer (`sum`, `count`, `any`/`all`): its homomorphism's
+/// running total, a change subtracting the old item's image and adding the
+/// new one's, O(1).
+pub(crate) struct Total<A: Additive<I>, I> { measure: A, total: A::T }
 
-impl<K, P, W: Summable> Sink<K, (P, W)> for SumSink<W> {
-    type Out = W;
-    fn empty(&self) -> W { W::sum(core::iter::empty()) }
-    fn change<V>(&mut self, view: &View<'_, '_, K, V, (P, W)>, slot: u32, old: Option<&(P, W)>) where K: Ord {
-        if let Some((_, old)) = old { self.0 -= old; }
-        if let Some((_, new)) = view.item(slot) { self.0 += new; }
+impl<A: Additive<I>, I> Total<A, I> {
+    pub(crate) fn new(measure: A) -> Self { let total = measure.zero(); Total { measure, total } }
+}
+
+impl<K, I, A: Additive<I>> Sink<K, I> for Total<A, I> {
+    type Out = A::Out;
+    fn empty(&self) -> A::Out { self.measure.out(&self.measure.zero()) }
+    #[inline]
+    fn change<V>(&mut self, view: &View<'_, '_, K, V, I>, slot: u32, old: Option<&I>) where K: Ord {
+        if let Some(old) = old { self.measure.sub(&mut self.total, old); }
+        if let Some(new) = view.item(slot) { self.measure.add(&mut self.total, new); }
     }
-    fn finish<V>(&mut self, _: &View<'_, '_, K, V, (P, W)>) -> W where K: Ord { self.0.clone() }
+    fn finish<V>(&mut self, _: &View<'_, '_, K, V, I>) -> A::Out where K: Ord { self.measure.out(&self.total) }
     const REBUILDS: bool = true;
-    fn rebuild<V>(&mut self, view: &View<'_, '_, K, V, (P, W)>) where K: Ord {
-        let mut total = W::sum(core::iter::empty());
+    /// The image of every item: a plain loop over each full word, which
+    /// the compiler vectorizes; counting, a count of bits.
+    fn rebuild<V>(&mut self, view: &View<'_, '_, K, V, I>) where K: Ord {
+        let mut total = self.measure.zero();
         for (base, bits, full) in view.items.words() {
+            if A::UNIFORM { self.measure.add_many(&mut total, bits.count_ones() as usize); continue; }
             match full {
-                // A full word: a plain loop over 64 contiguous items.
-                Some(items) => for (_, w) in items { total += w; },
-                None => for i in Bits(bits) { if let Some((_, w)) = view.item(base + i) { total += w; } },
+                Some(items) => for item in items { self.measure.add(&mut total, item); },
+                None => for i in Bits(bits) { if let Some(item) = view.item(base + i) { self.measure.add(&mut total, item); } },
             }
         }
-        self.0 = total;
+        self.total = total;
     }
+}
+
+/// `sum`: each item to itself.
+pub(crate) struct Plus;
+
+impl<P, W: Summable> Additive<(P, W)> for Plus {
+    type T = W;
+    type Out = W;
+    fn zero(&self) -> W { W::sum(core::iter::empty()) }
+    #[inline]
+    fn add(&self, total: &mut W, (_, w): &(P, W)) { *total += w; }
+    #[inline]
+    fn sub(&self, total: &mut W, (_, w): &(P, W)) { *total -= w; }
+    fn out(&self, total: &W) -> W { total.clone() }
+}
+
+/// `count`: each item to one (`skipped`: those a `skip` leaves out, for a
+/// positioned count).
+pub(crate) struct Count { pub(crate) skipped: usize }
+
+impl<I> Additive<I> for Count {
+    type T = usize;
+    type Out = usize;
+    fn zero(&self) -> usize { 0 }
+    #[inline]
+    fn add(&self, total: &mut usize, _: &I) { *total += 1; }
+    #[inline]
+    fn sub(&self, total: &mut usize, _: &I) { *total -= 1; }
+    const UNIFORM: bool = true;
+    fn add_many(&self, total: &mut usize, n: usize) { *total += n; }
+    fn out(&self, total: &usize) -> usize { total.saturating_sub(self.skipped) }
+}
+
+/// `any`/`all`: each item to (one if yes, one): the yes count and the
+/// count, in the group of integer pairs.
+pub(crate) struct Truth { pub(crate) any: bool }
+
+impl<P> Additive<(P, bool)> for Truth {
+    type T = (usize, usize);
+    type Out = bool;
+    fn zero(&self) -> (usize, usize) { (0, 0) }
+    #[inline]
+    fn add(&self, (yes, all): &mut (usize, usize), (_, b): &(P, bool)) { *yes += *b as usize; *all += 1; }
+    #[inline]
+    fn sub(&self, (yes, all): &mut (usize, usize), (_, b): &(P, bool)) { *yes -= *b as usize; *all -= 1; }
+    fn out(&self, &(yes, all): &(usize, usize)) -> bool { if self.any { yes > 0 } else { yes == all } }
 }
 
 /// The set bits of a word, lowest first.
@@ -1268,125 +1014,56 @@ impl Iterator for Bits {
     fn next(&mut self) -> Option<u32> { if self.0 == 0 { return None; } let i = self.0.trailing_zeros(); self.0 &= self.0 - 1; Some(i) }
 }
 
-/// `count`: how many items there are.
-/// (`skipped`: those a `skip` leaves out, for a positioned count.)
-pub(crate) struct CountSink { pub(crate) n: usize, pub(crate) skipped: usize }
+/// A monoid consumer (`fold`, `reduce`, `product`): nothing can be taken
+/// back out, so values are kept to combine again: each word of 64 slots'
+/// items combined (the items stay where they are, in the item store), and
+/// those in a segment tree. A change re-combines its word (a plain loop,
+/// vectorized for numbers) and the word's path, O(64 + log n); the tree
+/// is two values per 64 items, not four per item. As rayon's `reduce`,
+/// `op` must be associative and commutative: slots are not the order.
+pub(crate) struct Folded<F: Fn(&A, &A) -> A, E, A: Clone> { tree: SegTree<Adjoined<F, A>>, op: Adjoined<F, A>, end: E }
 
-impl<K, I> Sink<K, I> for CountSink {
-    type Out = usize;
-    fn empty(&self) -> usize { 0 }
-    fn change<V>(&mut self, view: &View<'_, '_, K, V, I>, slot: u32, old: Option<&I>) where K: Ord {
-        if old.is_some() { self.n -= 1; }
-        if view.item(slot).is_some() { self.n += 1; }
-    }
-    fn finish<V>(&mut self, _: &View<'_, '_, K, V, I>) -> usize where K: Ord { self.n.saturating_sub(self.skipped) }
-    const REBUILDS: bool = true;
-    fn rebuild<V>(&mut self, view: &View<'_, '_, K, V, I>) where K: Ord {
-        self.n = view.items.present.iter().map(|w| w.count_ones() as usize).sum();
-    }
-}
+impl<A: Clone, F: Fn(&A, &A) -> A, E> Folded<F, E, A> {
+    pub(crate) fn new(op: F, end: E) -> Self { Folded { tree: SegTree::new(), op: Adjoined(op, PhantomData), end } }
 
-/// `any`/`all`: how many items said yes and no.
-pub(crate) struct TruthSink { pub(crate) yes: usize, pub(crate) no: usize, pub(crate) any: bool }
-
-impl<K, P> Sink<K, (P, bool)> for TruthSink {
-    type Out = bool;
-    fn empty(&self) -> bool { !self.any }
-    fn change<V>(&mut self, view: &View<'_, '_, K, V, (P, bool)>, slot: u32, old: Option<&(P, bool)>) where K: Ord {
-        if let Some((_, b)) = old { if *b { self.yes -= 1 } else { self.no -= 1 } }
-        if let Some((_, b)) = view.item(slot) { if *b { self.yes += 1 } else { self.no += 1 } }
-    }
-    fn finish<V>(&mut self, _: &View<'_, '_, K, V, (P, bool)>) -> bool where K: Ord { if self.any { self.yes > 0 } else { self.no == 0 } }
-    const REBUILDS: bool = true;
-    fn rebuild<V>(&mut self, view: &View<'_, '_, K, V, (P, bool)>) where K: Ord {
-        let (mut yes, mut all) = (0usize, 0usize);
-        for (base, bits, full) in view.items.words() {
-            all += bits.count_ones() as usize;
-            match full {
-                Some(items) => yes += items.iter().filter(|(_, b)| *b).count(),
-                None => for i in Bits(bits) { if view.item(base + i).is_some_and(|(_, b)| *b) { yes += 1; } },
-            }
-        }
-        (self.yes, self.no) = (yes, all - yes);
-    }
-}
-
-/// A segment tree over source slots: each node the combination of the
-/// present items below it, so a change re-combines its path, O(log n).
-/// `op` must be associative and commutative (slots are not the order).
-pub(crate) struct Seg<A> { size: usize, nodes: Vec<Option<A>> }
-
-impl<A: Clone> Seg<A> {
-    pub(crate) const fn new() -> Self { Seg { size: 0, nodes: Vec::new() } }
-
-    fn combine(a: &Option<A>, b: &Option<A>, op: &impl Fn(&A, &A) -> A) -> Option<A> {
-        match (a, b) { (Some(a), Some(b)) => Some(op(a, b)), (Some(x), None) | (None, Some(x)) => Some(x.clone()), (None, None) => None }
-    }
-
-    /// Slot `slot`'s item is `item`.
-    fn set(&mut self, slot: u32, item: Option<A>, op: &impl Fn(&A, &A) -> A) {
-        let slot = slot as usize;
-        if slot >= self.size {
-            // Twice the room, the leaves kept, the rest combined again.
-            let size = (slot + 1).next_power_of_two();
-            let mut nodes = alloc::vec![None; 2 * size];
-            for i in 0..self.size { nodes[size + i] = self.nodes[self.size + i].take(); }
-            for i in (1..size).rev() { nodes[i] = Self::combine(&nodes[2 * i], &nodes[2 * i + 1], op); }
-            (self.size, self.nodes) = (size, nodes);
-        }
-        let mut i = self.size + slot;
-        self.nodes[i] = item;
-        while i > 1 {
-            i /= 2;
-            self.nodes[i] = Self::combine(&self.nodes[2 * i], &self.nodes[2 * i + 1], op);
+    /// Word `w`'s present items combined.
+    #[inline]
+    fn word<K, V, P>(&self, view: &View<'_, '_, K, V, (P, A)>, base: u32, bits: u64, full: Option<&[(P, A)]>) -> Option<A> where K: Ord {
+        let op = &self.op.0;
+        match full {
+            Some(items) => Some(items[1..].iter().fold(items[0].1.clone(), |acc, (_, a)| op(&acc, a))),
+            None => Bits(bits).filter_map(|i| view.item(base + i)).fold(None, |acc: Option<A>, (_, a)| Some(match acc { Some(acc) => op(&acc, a), None => a.clone() })),
         }
     }
-
-    fn root(&self) -> Option<&A> { self.nodes.get(1).and_then(Option::as_ref) }
-
-    /// Every leaf from `items`, then each node combined once, bottom-up:
-    /// O(n), not O(n log n) for n changes.
-    fn refill<P, K, V>(&mut self, view: &View<'_, '_, K, V, (P, A)>, op: &impl Fn(&A, &A) -> A) where K: Ord {
-        let size = view.items.len().max(1).next_power_of_two();
-        let mut nodes = alloc::vec![None; 2 * size];
-        for (slot, (_, a)) in view.items.iter() { nodes[size + slot as usize] = Some(a.clone()); }
-        for i in (1..size).rev() { nodes[i] = Self::combine(&nodes[2 * i], &nodes[2 * i + 1], op); }
-        (self.size, self.nodes) = (size, nodes);
-    }
 }
 
-/// `fold`, `product`: the items combined from an identity.
-pub(crate) struct FoldSink<A, F> { seg: Seg<A>, identity: A, op: F }
-
-impl<A: Clone, F> FoldSink<A, F> {
-    pub(crate) fn new(identity: A, op: F) -> Self { FoldSink { seg: Seg::new(), identity, op } }
-}
-
-impl<K, P, A: Clone + PartialEq, F: Fn(&A, &A) -> A> Sink<K, (P, A)> for FoldSink<A, F> {
+/// What a fold makes of its items combined (`None`: no items).
+pub(crate) trait End<A, F> { type Out: PartialEq; fn end(&self, all: Option<A>, op: &F) -> Self::Out; }
+/// `fold`: from an identity.
+pub(crate) struct From<A>(A);
+/// `reduce`: `None` with no items.
+pub(crate) struct Bare;
+impl<A: Clone + PartialEq, F: Fn(&A, &A) -> A> End<A, F> for From<A> {
     type Out = A;
-    fn empty(&self) -> A { self.identity.clone() }
-    fn change<V>(&mut self, view: &View<'_, '_, K, V, (P, A)>, slot: u32, _: Option<&(P, A)>) where K: Ord {
-        self.seg.set(slot, view.item(slot).map(|(_, a)| a.clone()), &self.op);
-    }
-    fn finish<V>(&mut self, _: &View<'_, '_, K, V, (P, A)>) -> A where K: Ord {
-        match self.seg.root() { Some(all) => (self.op)(&self.identity, all), None => self.identity.clone() }
-    }
-    const REBUILDS: bool = true;
-    fn rebuild<V>(&mut self, view: &View<'_, '_, K, V, (P, A)>) where K: Ord { self.seg.refill(view, &self.op) }
+    fn end(&self, all: Option<A>, op: &F) -> A { match all { Some(all) => op(&self.0, &all), None => self.0.clone() } }
 }
+impl<A: PartialEq, F> End<A, F> for Bare { type Out = Option<A>; fn end(&self, all: Option<A>, _: &F) -> Option<A> { all } }
 
-/// `reduce`: the items combined, `None` with none.
-pub(crate) struct ReduceSink<A, F> { pub(crate) seg: Seg<A>, pub(crate) op: F }
-
-impl<K, P, A: Clone + PartialEq, F: Fn(&A, &A) -> A> Sink<K, (P, A)> for ReduceSink<A, F> {
-    type Out = Option<A>;
-    fn empty(&self) -> Option<A> { None }
+impl<K, P, A: Clone + PartialEq, F: Fn(&A, &A) -> A, E: End<A, F>> Sink<K, (P, A)> for Folded<F, E, A> {
+    type Out = E::Out;
+    fn empty(&self) -> E::Out { self.end.end(None, &self.op.0) }
     fn change<V>(&mut self, view: &View<'_, '_, K, V, (P, A)>, slot: u32, _: Option<&(P, A)>) where K: Ord {
-        self.seg.set(slot, view.item(slot).map(|(_, a)| a.clone()), &self.op);
+        let w = slot as usize / 64;
+        let (bits, full) = view.items.word(w);
+        let value = self.word(view, (w * 64) as u32, bits, full);
+        self.tree.set(&self.op, w, value);
     }
-    fn finish<V>(&mut self, _: &View<'_, '_, K, V, (P, A)>) -> Option<A> where K: Ord { self.seg.root().cloned() }
+    fn finish<V>(&mut self, _: &View<'_, '_, K, V, (P, A)>) -> E::Out where K: Ord { self.end.end(self.tree.total(&self.op), &self.op.0) }
     const REBUILDS: bool = true;
-    fn rebuild<V>(&mut self, view: &View<'_, '_, K, V, (P, A)>) where K: Ord { self.seg.refill(view, &self.op) }
+    fn rebuild<V>(&mut self, view: &View<'_, '_, K, V, (P, A)>) where K: Ord {
+        let words: Vec<Option<A>> = view.items.words().map(|(base, bits, full)| self.word(view, base, bits, full)).collect();
+        self.tree.refill(&self.op, words.into_iter());
+    }
 }
 
 /// How a chain breaks ties: by key (an ordered chain) or by storage slot
@@ -1633,13 +1310,13 @@ impl<K: Ord + Clone, P: Clone, W: Clone, Q: Pick<K, P, W>, R: Rank<P>> Sink<K, (
         let key = view.key(slot);
         let cmp = by(&self.rank);
         if let Some((p, _)) = old { self.tree.remove(&(p.clone(), key.clone()), &cmp); }
-        if let Some((p, _)) = new { self.tree.insert((p.clone(), key.clone()), slot, &cmp); }
+        if let Some((p, _)) = new { self.tree.insert((p.clone(), key.clone()), slot, (), &cmp); }
     }
 
     const REBUILDS: bool = true;
     fn rebuild<V>(&mut self, view: &View<'_, '_, K, V, (P, W)>) where K: Ord {
         let cmp = by(&self.rank);
-        let mut all: Vec<((P, K), u32)> = view.items.iter().map(|(slot, (p, _))| ((p.clone(), view.key(slot).clone()), slot)).collect();
+        let mut all: Vec<((P, K), u32, ())> = view.items.iter().map(|(slot, (p, _))| ((p.clone(), view.key(slot).clone()), slot, ())).collect();
         all.sort_unstable_by(|a, b| cmp(&a.0, &b.0));
         self.tree = Tree::from_sorted(all);
     }
@@ -1659,9 +1336,10 @@ impl<K: Ord + Clone, P: Clone, W: Clone, Q: Pick<K, P, W>, R: Rank<P>> Sink<K, (
     }
 }
 
-/// `position(p)`: two orders, every item and those `p` said yes to; the
-/// answer is where the first yes is among all. O(log n) a change.
-pub(crate) struct PositionSink<P, K, R> { pub(crate) all: Tree<(P, K)>, pub(crate) hits: Tree<(P, K)>, pub(crate) rank: R }
+/// `position(p)`: the order, each item marked by whether `p` said yes,
+/// and the marks counted per block: the answer is the first marked
+/// position, O(log n) a change.
+pub(crate) struct PositionSink<P, K, R> { pub(crate) tree: Tree<(P, K), bool>, pub(crate) rank: R }
 
 impl<K: Ord + Clone, P: Clone, R: Rank<P>> Sink<K, (P, bool)> for PositionSink<P, K, R> {
     type Out = Option<usize>;
@@ -1670,16 +1348,8 @@ impl<K: Ord + Clone, P: Clone, R: Rank<P>> Sink<K, (P, bool)> for PositionSink<P
     fn change<V>(&mut self, view: &View<'_, '_, K, V, (P, bool)>, slot: u32, old: Option<&(P, bool)>) where K: Ord {
         let key = view.key(slot);
         let cmp = by(&self.rank);
-        if let Some((p, hit)) = old {
-            let item = (p.clone(), key.clone());
-            if *hit { self.hits.remove(&item, &cmp); }
-            self.all.remove(&item, &cmp);
-        }
-        if let Some((p, hit)) = view.item(slot) {
-            let item = (p.clone(), key.clone());
-            if *hit { self.hits.insert(item.clone(), slot, &cmp); }
-            self.all.insert(item, slot, &cmp);
-        }
+        if let Some((p, _)) = old { self.tree.remove(&(p.clone(), key.clone()), &cmp); }
+        if let Some((p, hit)) = view.item(slot) { self.tree.insert((p.clone(), key.clone()), slot, *hit, &cmp); }
     }
 
     const REBUILDS: bool = true;
@@ -1687,15 +1357,10 @@ impl<K: Ord + Clone, P: Clone, R: Rank<P>> Sink<K, (P, bool)> for PositionSink<P
         let cmp = by(&self.rank);
         let mut all: Vec<((P, K), u32, bool)> = view.items.iter().map(|(slot, (p, hit))| ((p.clone(), view.key(slot).clone()), slot, *hit)).collect();
         all.sort_unstable_by(|a, b| cmp(&a.0, &b.0));
-        self.hits = Tree::from_sorted(all.iter().filter(|e| e.2).map(|(item, slot, _)| (item.clone(), *slot)).collect());
-        self.all = Tree::from_sorted(all.into_iter().map(|(item, slot, _)| (item, slot)).collect());
+        self.tree = Tree::from_sorted(all);
     }
 
-    fn finish<V>(&mut self, view: &View<'_, '_, K, V, (P, bool)>) -> Option<usize> where K: Ord {
-        let first = self.hits.nth(0)?;
-        let (p, _) = view.item(first)?;
-        self.all.rank(&(p.clone(), view.key(first).clone()), &by(&self.rank))
-    }
+    fn finish<V>(&mut self, _: &View<'_, '_, K, V, (P, bool)>) -> Option<usize> where K: Ord { self.tree.first_marked() }
 }
 
 /// `collect` of an unordered chain: the items in a dense vector, an item

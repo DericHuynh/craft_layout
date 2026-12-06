@@ -286,6 +286,51 @@ entry either way: about 730 instructions an entry, mostly the write path
 (the key's B-tree lookup, about 30%; marking the collection's `changes`
 cell's readers again on each write, about 20%), not the sink.
 
+## 3f. The algebra: folds out of the free monoid
+
+Every consumer is a fold: for a monoid `(M, ·, e)` and a map `f` from
+items to `M`, the one homomorphism `h` with `h([x]) = f(x)` and
+`h(xs ++ ys) = h(xs) · h(ys)`. The stages before a consumer give `f`
+(`map`, `filter` are themselves homomorphisms between free monoids, which
+is why they compose at no cost); the consumer gives `M`. An ordered chain
+folds a sequence (the free monoid), an unordered one a bag (the free
+commutative monoid, hence swap-back removal), and changes live in the
+free abelian group on the items (an entry leaving is minus its item).
+Incremental means `h(after) = h(before) · h(change)`, and what `M` allows
+decides what is kept (`src/measured.rs`):
+
+| `M` | Kept | A change | Consumers |
+|---|---|---|---|
+| a group | the total | subtract the old item's image, add the new one's: O(1) | `sum`, `count`, `any`/`all` (`Total` over an `Additive` homomorphism: `Plus`, `Count`, `Truth`) |
+| a monoid | each 64-slot word's value, those in a segment tree (`SegTree`) | the word re-combined, its path: O(64 + log n) | `fold`, `reduce`, `product` (`Folded`; `reduce` adjoins an identity, `Adjoined`) |
+| a semilattice | the winner and its tie count | O(1) unless the winner leaves | `max`/`min` and their `_by` forms (`BestSink`) |
+| counts (a group) over the sort order | sorted blocks, each block's count, and per item a mark counted per block, in Fenwick trees (`Tree<T, L>`) | O(log n) | positions: `first`, `last`, `nth`, `take`, `position_of` (no mark), `position(p)` (a mark: `p`'s answer) |
+
+The block value is the measure of Hinze and Paterson's measured trees:
+the monoid evaluated on a block, so a structure over blocks holds monoid
+values only. Which structure indexes them is the cheapest the algebra
+allows: a Fenwick tree when the values form a group (prefix sums by
+subtraction, and a search over them), a segment tree when they are only a
+monoid. Ties broken by key make the order total, so `h` depends on the
+collection alone, not on the order changes came in: the incremental
+result is the from-scratch one. Parallel execution (§6) is the
+homomorphism law itself, `h(xs ++ ys) = h(xs) · h(ys)`.
+
+What this replaced (DESIGN_LOG 70): three group sinks (`SumSink`,
+`CountSink`, `TruthSink`) are one; `FoldSink`/`ReduceSink` kept a
+segment tree with a node per slot (four `Option<A>` per item at worst,
+4.2 MB for 100,000 `u64`), now one leaf per 64 slots (66 KB);
+`position(p)` kept two sorted trees, every item and the yes items, now
+one tree with a mark per item (one byte) and the marks counted per block.
+Changes: `position(p)` 132 → 118 ns, `fold` 104 → 100 ns, `map + sum` 92
+→ 87 ns; the others within 0.5% in instructions.
+
+The layout engine's attribute grammars (FRAMEWORK.md §5, sum trees) are
+the same construct over trees instead of sequences: catamorphisms out of
+an initial algebra. One measured block tree could serve both, and would
+give folds in sort order (a sum over the top 20, prefix sums by rank) in
+O(log n), which nothing offers yet.
+
 ## 4. Closures that read the graph
 
 A stage closure keeps today's signature, `|cx, key, value|`, and may read
