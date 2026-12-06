@@ -258,6 +258,13 @@ impl<'s, 'env, T: PartialEq + 's, D: 's> Recompute<'s, 'env> for Entries<Binding
         entry.pending = true;
         ALL
     }
+    fn audit(&self, cx: &Cx<'s, 'env>, node: u32) -> Option<bool> {
+        let slot = { let graph = cx.graph.borrow(); graph.rules[graph.nodes[node as usize].rule as usize].slot };
+        let compute: *const (dyn Fn(&Cx<'s, 'env>) -> T + 's) = &**self.0.inner().slots.get(slot as usize)?.compute.as_ref()?;
+        // SAFETY: as in `recompute`.
+        let value = unsafe { (*compute)(cx) };
+        Some(self.0.inner().slots[slot as usize].value.as_ref() == Some(&value))
+    }
 }
 
 impl<'s, 'env, T: PartialEq + 's, D: 's> Flush<'s, 'env> for Bindings<'s, 'env, T, D> {

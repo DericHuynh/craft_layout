@@ -121,6 +121,8 @@ fn shown(app: &Harness, ids: &[u32]) -> Vec<String> {
 /// moves its row; a title edit does not re-sort, and re-runs only its row.
 #[test]
 fn select_filters_and_orders() {
+    // Counts its rules' runs: the audit's extra run would count.
+    craft_ui::app::__counts_rule_runs();
     use std::cell::Cell;
     use std::rc::Rc;
     let runs = Rc::new(Cell::new(0u32));

@@ -26,6 +26,8 @@ impl Names<kind::Id> for Ids {}
 /// changed re-run what reads it.
 #[test]
 fn a_row_index_follows_its_place() {
+    // Counts its rules' runs: the audit's extra run would count.
+    craft_ui::app::__counts_rule_runs();
     let list = HostCell::new(vec![10u32, 20, 30]);
     let reads = Rc::new(Cell::new(0));
     let (l, r) = (list.clone(), reads.clone());

@@ -151,27 +151,32 @@ impl<'b> Ui<'b> {
         let view = Rc::new(View { store: store.0.clone(), keyed, seen: Cell::new(store.0.seq.get()) });
         // A write in this window goes to the store: the keys that changed in
         // the view and differ from the store, after the window's rules run.
-        let (watched, pushed) = (view.clone(), view.clone());
+        // The rule reads the view alone (its change count); the store, which
+        // is outside the graph, is read by the apply (`reactive/FAMILIES.md`
+        // §3.9: a rule reads cells only).
+        let watched = view.clone();
+        let pushed = view.clone();
         let since = Cell::new(0u64);
         root.effect(
-            move |cx| {
-                let (changed, now) = cx.changed_since(watched.keyed, since.get());
+            move |cx| cx.changed_since(watched.keyed, 0).1,
+            move |cx, _| {
+                let (changed, now) = cx.changed_since(pushed.keyed, since.get());
                 since.set(now);
-                let data = watched.store.data.borrow();
-                match changed {
-                    Some(keys) => keys.into_iter().filter_map(|k| {
-                        let value = cx.get(watched.keyed, &k);
-                        (data.get(&k) != value).then(|| { let value = value.cloned(); (k, value) })
-                    }).collect(),
-                    // The first look: the view was copied from the store.
-                    None => {
-                        let mut diffs: Vec<(K, Option<V>)> = cx.iter(watched.keyed).filter(|(k, v)| data.get(k) != Some(v)).map(|(k, v)| (k.clone(), Some(v.clone()))).collect();
-                        diffs.extend(data.keys().filter(|k| cx.get(watched.keyed, k).is_none()).map(|k| (k.clone(), None)));
-                        diffs
+                let diffs: Vec<(K, Option<V>)> = {
+                    let data = pushed.store.data.borrow();
+                    match changed {
+                        Some(keys) => keys.into_iter().filter_map(|k| {
+                            let value = cx.get(pushed.keyed, &k);
+                            (data.get(&k) != value).then(|| { let value = value.cloned(); (k, value) })
+                        }).collect(),
+                        // The first look: the view was copied from the store.
+                        None => {
+                            let mut diffs: Vec<(K, Option<V>)> = cx.iter(pushed.keyed).filter(|(k, v)| data.get(k) != Some(v)).map(|(k, v)| (k.clone(), Some(v.clone()))).collect();
+                            diffs.extend(data.keys().filter(|k| cx.get(pushed.keyed, k).is_none()).map(|k| (k.clone(), None)));
+                            diffs
+                        }
                     }
-                }
-            },
-            move |_, diffs| {
+                };
                 for (key, value) in diffs {
                     let caught_up = pushed.seen.get() == pushed.store.seq.get();
                     match value {

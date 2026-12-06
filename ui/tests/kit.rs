@@ -3558,6 +3558,8 @@ mod table {
     /// alone, and an entry leaving the selection leaves the table.
     #[test]
     fn a_table_follows_its_selection_entry_by_entry() {
+        // Counts its rules' runs: the audit's extra run would count.
+        craft_ui::app::__counts_rule_runs();
         let runs = Rc::new(core::cell::Cell::new(0));
         let counted = runs.clone();
         let mut app = Harness::rx(600.0, 400.0, move |cx| {

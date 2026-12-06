@@ -976,6 +976,7 @@ crate::local::window_local! {
 /// borrowed, see `reactive::request_flush`). Queued commands are applied
 /// before and after `f`, so `f` sees every mutation sent before it.
 pub(crate) fn with<R>(f: impl FnOnce(&mut Graph) -> R) -> Option<R> {
+    debug_assert!(!crate::rx::in_rule(), "a rule reached the window (graph::with): a rule reads cells only; read the window through a key the frame writes (bounds, text_revision), reactive/FAMILIES.md 3.9");
     let result = GRAPH.with(|cell| {
         let mut guard = cell.try_borrow_mut().ok()?;
         let graph = guard.as_mut()?;
@@ -988,6 +989,16 @@ pub(crate) fn with<R>(f: impl FnOnce(&mut Graph) -> R) -> Option<R> {
 }
 
 
+
+/// Reads the window from a rule, the way a build reads a file after its
+/// timestamp: `revision` is a key the frame writes whenever what `f` reads
+/// changed (`Element::text_revision`), and the rule reads it first, so it
+/// runs again whenever the answer can differ. The window, read any other
+/// way in a rule, is an untracked dependency (`reactive/FAMILIES.md` §3.9).
+pub(crate) fn with_keyed<R>(cx: &crate::rx::Ctx, revision: &craft_reactive::Input<'static, u64>, f: impl FnOnce(&mut Graph) -> R) -> Option<R> {
+    let _ = cx[revision];
+    crate::rx::outside_rule(|| with(f))
+}
 
 /// A mutation of the element graph from view code: bindings, cleanups and
 /// reconciliation queue these instead of borrowing the graph, so a mutation

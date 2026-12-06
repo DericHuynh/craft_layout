@@ -258,7 +258,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             OwnedOp::Paste(t) => { ed.insert(cx, t); HostOut::Done }
             OwnedOp::Compose(_) if ed.read_only => HostOut::Done,
             OwnedOp::Compose(t) => { cx[ed.preedit] = t.clone(); HostOut::Done }
-            OwnedOp::Caret => HostOut::Caret(caret_at(cx, text_ref, ed.latest(cx).1 + cx[ed.preedit].len())),
+            OwnedOp::Caret => HostOut::Caret(caret_at(cx, text_ref, shaped, ed.latest(cx).1 + cx[ed.preedit].len())),
         };
         *req.out.borrow_mut() = Some(out);
     });
@@ -275,11 +275,10 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     // Where a byte of the shown text is, relative to the field's content
     // box: read after layout (`text_bounds` changes when it moves).
     let place = move |cx: &Ctx, byte: usize| -> Option<(f32, f32, f32)> {
-        // The window's text, read once it is laid out: its revision comes
-        // back after each frame that changed it.
-        let _ = cx[shaped];
         let origin = cx[text_bounds];
-        let rect = caret_at(cx, text_ref, byte)?;
+        // The window's text, read under its revision, which comes back
+        // after each frame that changed it.
+        let rect = caret_at(cx, text_ref, shaped, byte)?;
         Some((rect.x - origin.x, rect.y - origin.y, rect.height))
     };
     let caret_place = move |cx: &Ctx| place(cx, ed.latest(cx).1 + cx[preedit].len());
@@ -369,7 +368,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                 // Several lines: Up and Down go to the line shown above or
                 // below, at the caret's distance across.
                 Key::Up | Key::Down if rows.is_some() => {
-                    let Some(rect) = caret_at(cx, text_ref, at) else { return };
+                    let Some(rect) = caret_at(cx, text_ref, shaped, at) else { return };
                     let y = if event.key == Key::Up { rect.y - rect.height / 2.0 } else { rect.y + rect.height * 1.5 };
                     let to = byte_at(cx, text_ref, (rect.x, y)).unwrap_or(if event.key == Key::Up { 0 } else { cx[value].len() });
                     ed.set_caret(cx, to, m.shift);
@@ -449,10 +448,10 @@ fn byte_at(cx: &Ctx, text_ref: &Input<'static, Option<crate::view::ElementRef>>,
     }).flatten()
 }
 
-fn caret_at(cx: &Ctx, text_ref: &Input<'static, Option<crate::view::ElementRef>>, byte: usize) -> Option<Bounds> {
+fn caret_at(cx: &Ctx, text_ref: &Input<'static, Option<crate::view::ElementRef>>, shaped: &Input<'static, u64>, byte: usize) -> Option<Bounds> {
     // The text element is the box's only text child.
     let el = cx[text_ref]?;
-    crate::graph::with(|graph| {
+    crate::graph::with_keyed(cx, shaped, |graph| {
         let text = graph.first_text_child(el.0)?;
         graph.text_caret(text, byte)
     }).flatten()

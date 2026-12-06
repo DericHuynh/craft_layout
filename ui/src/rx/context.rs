@@ -46,8 +46,51 @@ pub(super) fn captured() -> Contexts {
 /// `f`, run under the context it was made in.
 pub(super) fn rule<'f, T>(f: impl Fn(&Ctx) -> T + 'f) -> impl Fn(&Ctx) -> T + 'f {
     let contexts = captured();
-    move |cx| if contexts.is_empty() { f(cx) } else { with_contexts(contexts.clone(), || f(cx)) }
+    move |cx| {
+        let _rule = RuleRunning::enter();
+        if contexts.is_empty() { f(cx) } else { with_contexts(contexts.clone(), || f(cx)) }
+    }
 }
+
+crate::local::ui_local! {
+    /// How many rules are running, nested (debug builds): the window must
+    /// not be read inside one (`in_rule`).
+    static RULES: core::cell::Cell<u32> = const { core::cell::Cell::new(0) };
+}
+
+/// A rule running, while alive (debug builds; nothing otherwise).
+pub(crate) struct RuleRunning;
+
+impl RuleRunning {
+    #[inline(always)]
+    pub(crate) fn enter() -> Self {
+        #[cfg(debug_assertions)]
+        RULES.with(|r| r.set(r.get() + 1));
+        RuleRunning
+    }
+}
+
+impl Drop for RuleRunning {
+    #[inline(always)]
+    fn drop(&mut self) {
+        #[cfg(debug_assertions)]
+        RULES.with(|r| r.set(r.get() - 1));
+    }
+}
+
+/// The window read in a rule, allowed for `f` only (`graph::with_keyed`).
+pub(crate) fn outside_rule<R>(f: impl FnOnce() -> R) -> R {
+    let outer = RULES.with(|r| r.replace(0));
+    let out = f();
+    RULES.with(|r| r.set(outer));
+    out
+}
+
+/// Whether a rule is running (debug builds): a rule reads cells, never the
+/// window, which shows what the projection delivered and is read back as
+/// keys the frame writes (bounds, `text_revision`): `reactive/FAMILIES.md`
+/// §3.9.
+pub(crate) fn in_rule() -> bool { RULES.with(|r| r.get()) != 0 }
 
 pub(super) fn with_contexts<R>(contexts: Contexts, f: impl FnOnce() -> R) -> R {
     let outer = CONTEXTS.with(|c| c.replace(contexts));

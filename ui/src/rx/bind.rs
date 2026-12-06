@@ -86,10 +86,12 @@ impl<'b> Ui<'b> {
     pub(super) fn bind<T: PartialEq + 'static, D: 'static>(&mut self, family: Family<T, D>, target: D, compute: Box<dyn Fn(&Ctx) -> T + 'b>) {
         let contexts = super::context::captured();
         if contexts.is_empty() {
-            // The builder's box, as it is.
+            // The builder's box, as it is (marked as a rule in debug builds).
+            #[cfg(debug_assertions)]
+            let compute: Box<dyn Fn(&Ctx) -> T + 'b> = Box::new(move |cx| { let _rule = super::context::RuleRunning::enter(); compute(cx) });
             self.0.bind_boxed(family, target, compute);
         } else {
-            self.0.bind(family, target, move |cx| super::context::with_contexts(contexts.clone(), || compute(cx)));
+            self.0.bind(family, target, move |cx| { let _rule = super::context::RuleRunning::enter(); super::context::with_contexts(contexts.clone(), || compute(cx)) });
         }
     }
 }

@@ -38,6 +38,7 @@ pub fn settle() {
             // Settled: components that asked are told once (`Ui::on_settled`),
             // and what they do is settled in turn.
             if crate::rx::run_settled() { continue; }
+            audit();
             return;
         }
     }
@@ -79,4 +80,32 @@ fn layout() {
 /// Phase 5. Whether an output changed.
 fn outputs() -> bool {
     crate::rx::sync_bounds()
+}
+
+#[cfg(feature = "std")]
+std::thread_local! {
+    /// This thread's test counts how often rules run: the audit's own run of
+    /// each rule would count (`__counts_rule_runs`).
+    static SKIP: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+/// For a test that counts how often its rules run (a counter in a rule):
+/// the audit (`CRAFT_AUDIT`) runs every rule once more, so it is off on
+/// this thread.
+#[doc(hidden)]
+pub fn __counts_rule_runs() {
+    #[cfg(feature = "std")]
+    SKIP.with(|s| s.set(true));
+}
+
+/// With `CRAFT_AUDIT` set, a settled frame checks rule 1: every rule's value
+/// equals its recomputation (`reactive/FAMILIES.md` §3.9).
+fn audit() {
+    #[cfg(feature = "std")]
+    {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !*ON.get_or_init(|| std::env::var_os("CRAFT_AUDIT").is_some()) || SKIP.with(|s| s.get()) { return; }
+        let mismatches = crate::rx::__audit();
+        assert!(mismatches.is_empty(), "rules whose values differ from their recomputation (an untracked read, or not deterministic): {mismatches:#?}");
+    }
 }

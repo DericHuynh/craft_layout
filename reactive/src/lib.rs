@@ -475,6 +475,35 @@ trait Recompute<'s, 'env> {
 
     /// Its concrete type's name: which code made it ([`Cx::__census`]).
     fn site(&self) -> &'static str { core::any::type_name::<Self>() }
+
+    /// Whether what node `node` holds equals its rule recomputed from the
+    /// current values, with no run and no write ([`Cx::__audit`]); `None`
+    /// for a rule that cannot say (one whose output is not a value it
+    /// keeps).
+    fn audit(&self, _cx: &Cx<'s, 'env>, _node: u32) -> Option<bool> { None }
+}
+
+/// A rule whose value differs from its recomputation ([`Cx::__audit`]):
+/// it read something untracked, or is not deterministic.
+#[doc(hidden)]
+#[derive(Debug, Clone)]
+pub struct Mismatch {
+    /// The rule's type: which code made it.
+    pub site: &'static str,
+}
+
+/// What a computation read ([`Cx::trace`], [`Cx::dependencies`]): the
+/// cells, in the order first read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Trace { nodes: Vec<u32> }
+
+impl Trace {
+    /// Whether it read `cell`.
+    pub fn reads<'s, H: Read<'s> + ?Sized>(&self, cell: &H) -> bool { self.nodes.contains(&cell.node()) }
+    /// How many cells it read.
+    pub fn len(&self) -> usize { self.nodes.len() }
+    /// Whether it read none.
+    pub fn is_empty(&self) -> bool { self.nodes.is_empty() }
 }
 
 /// The graph's live nodes by kind, and its derived cells grouped by the
@@ -689,6 +718,8 @@ struct Graph<'s, 'env> {
     /// question holds the ones it depends on.
     written: Vec<u32>,
     log_writes: bool,
+    /// While [`Cx::trace`] runs: the cells read outside any rule.
+    probe: Option<Vec<u32>>,
 }
 
 const NO_OWNER: u32 = u32::MAX;
@@ -824,6 +855,12 @@ impl<'s, 'env, T: PartialEq, F: Fn(&Cx<'s, 'env>) -> T> Recompute<'s, 'env> for 
         let value = unsafe { &mut *self.cell.value.get() };
         if *value == new { Aspects::NONE } else { cx.store(value, new); ALL }
     }
+
+    fn audit(&self, cx: &Cx<'s, 'env>, _: u32) -> Option<bool> {
+        let new = (self.f)(cx);
+        // SAFETY: audited only while clean: no mutable reference is alive.
+        Some(new == *unsafe { &*self.cell.value.get() })
+    }
 }
 
 /// A derived cell whose rule edits its value in place and says whether it
@@ -844,6 +881,14 @@ impl<'s, 'env, T: Clone, F: Fn(&Cx<'s, 'env>, &mut T) -> bool> Recompute<'s, 'en
         // final value for reads outside rules.
         let mut next = value.clone();
         if (self.f)(cx, &mut next) { cx.store(value, next); ALL } else { Aspects::NONE }
+    }
+
+    fn audit(&self, cx: &Cx<'s, 'env>, _: u32) -> Option<bool> {
+        // An in-place rule says whether it changed its value: on a copy of a
+        // consistent one, it changes nothing.
+        // SAFETY: as in `Compute::audit`.
+        let mut copy = unsafe { &*self.cell.value.get() }.clone();
+        Some(!(self.f)(cx, &mut copy))
     }
 }
 
@@ -911,6 +956,12 @@ impl<'s, 'env, T: PartialEq + Clone, F: Fn(&Cx<'s, 'env>) -> T> Recompute<'s, 'e
         *last = Some(value.clone());
         unsafe { *self.value.get() = Some(value) };
         ALL
+    }
+
+    fn audit(&self, cx: &Cx<'s, 'env>, _: u32) -> Option<bool> {
+        let value = (self.compute)(cx);
+        // SAFETY: only a run or `apply` (under `&mut Cx`) writes `last`.
+        Some(unsafe { &*self.last.get() }.as_ref() == Some(&value))
     }
 }
 
@@ -2380,7 +2431,7 @@ impl<'s, 'env> Recompute<'s, 'env> for Flag {
 impl<'s, 'env> Cx<'s, 'env> {
     fn new() -> Self {
         Cx {
-            graph: cell::GraphCell::new(Graph { nodes: table::Table::with_capacity(16), epoch: 0, runs: Vec::with_capacity(4), pool: Vec::new(), pending: Vec::new(), work: Vec::with_capacity(4), checks: Vec::with_capacity(4), free: Vec::new(), #[cfg(debug_assertions)] made: Vec::new(), #[cfg(debug_assertions)] path: Vec::new(), rules: { let mut rules = table::Table::with_capacity(16); rules.push(Rule { sources: Default::default(), payload: KindPayload { none: () }, owner: NO_OWNER, slot: 0 }); rules }, lazies: Vec::new(), free_rules: Vec::new(), extra: BTreeMap::new(), orphans: Vec::new(), diagnostics: Vec::new(), maps: Vec::new(), free_maps: Vec::new(), held: BTreeMap::new(), groups: alloc::vec![HoldGroup { parent: 0, in_flight: 0, inputs: Vec::new(), resources: Vec::new(), done: true }], node_group: BTreeMap::new(), ready: Vec::new(), written: Vec::new(), log_writes: false }),
+            graph: cell::GraphCell::new(Graph { nodes: table::Table::with_capacity(16), epoch: 0, runs: Vec::with_capacity(4), pool: Vec::new(), pending: Vec::new(), work: Vec::with_capacity(4), checks: Vec::with_capacity(4), free: Vec::new(), #[cfg(debug_assertions)] made: Vec::new(), #[cfg(debug_assertions)] path: Vec::new(), rules: { let mut rules = table::Table::with_capacity(16); rules.push(Rule { sources: Default::default(), payload: KindPayload { none: () }, owner: NO_OWNER, slot: 0 }); rules }, lazies: Vec::new(), free_rules: Vec::new(), extra: BTreeMap::new(), orphans: Vec::new(), diagnostics: Vec::new(), maps: Vec::new(), free_maps: Vec::new(), held: BTreeMap::new(), groups: alloc::vec![HoldGroup { parent: 0, in_flight: 0, inputs: Vec::new(), resources: Vec::new(), done: true }], node_group: BTreeMap::new(), ready: Vec::new(), written: Vec::new(), log_writes: false, probe: None }),
             tasks: RefCell::new(Vec::new()),
             outputs: Vec::new(),
             owned: Arena::new(4096),
@@ -3751,9 +3802,55 @@ impl<'s, 'env> Cx<'s, 'env> {
         !self.graph.borrow().nodes[handle.node() as usize].subscribers.is_empty()
     }
 
+    /// Checks rule 1 (`Build systems à la carte`, Definition 3.6): each
+    /// clean derived cell, effect compute and binding is recomputed from
+    /// the current values and compared with what it holds. A mismatch is a
+    /// rule that read something the graph did not track (a thread-local,
+    /// the window) or that is not deterministic. A debugging aid: it runs
+    /// every rule once, and a rule that reads a cell not yet up to date
+    /// brings it up to date.
     #[doc(hidden)]
-    /// Bytes per graph node and per edge (one subscriber entry plus one
-    /// source entry), for benchmarks.
+    pub fn __audit(&self) -> Vec<Mismatch> {
+        // The clean, final rules: a dirty one would run, a held one shows a
+        // value on purpose not yet its rule's.
+        let audited: Vec<(u32, *const (dyn Recompute<'s, 'env> + 's))> = {
+            let graph = self.graph.borrow();
+            (0..graph.nodes.len() as u32).filter_map(|id| match graph.kind(id) {
+                Kind::Derived(rule) if graph.nodes[id as usize].mark == Mark::Clean && graph.nodes[id as usize].hold == 0 => Some((id, rule)),
+                _ => None,
+            }).collect()
+        };
+        let mut mismatches = Vec::new();
+        for (id, rule) in audited {
+            // Freed by an earlier audit's reads (a family member collected)?
+            if !matches!(self.graph.borrow().kind(id), Kind::Derived(_)) { continue; }
+            // SAFETY: a live node's rule lives as long as it.
+            let rule = unsafe { &*rule };
+            if rule.audit(self, id) == Some(false) { mismatches.push(Mismatch { site: rule.site() }); }
+        }
+        mismatches
+    }
+
+    /// Runs `f`, and what it read: the cells, outside any rule (one it brings
+    /// up to date runs as usual). Makes no node and subscribes to nothing:
+    /// the dependencies a rule with `f`'s code would have, extracted by a
+    /// run (`FAMILIES.md` §3.9). Inside a rule, its reads are the rule's,
+    /// and the trace is empty.
+    pub fn trace<T>(&self, f: impl FnOnce(&Self) -> T) -> (T, Trace) {
+        let outer = self.graph.borrow_mut().probe.replace(Vec::new());
+        let value = f(self);
+        let nodes = core::mem::replace(&mut self.graph.borrow_mut().probe, outer).unwrap_or_default();
+        (value, Trace { nodes })
+    }
+
+    /// What derived cell `cell` read in its last run (none for a plain cell).
+    pub fn dependencies<H: Read<'s> + ?Sized>(&self, cell: &H) -> Trace {
+        Trace { nodes: self.graph.borrow().sources(cell.node()).iter().map(|&(id, _)| id).collect() }
+    }
+
+    /// Live nodes by kind, derived cells by the type of their rule
+    /// ([`Census`]).
+    #[doc(hidden)]
     pub fn __census(&self) -> Census {
         let graph = self.graph.borrow();
         let mut census = Census::default();
@@ -3772,6 +3869,8 @@ impl<'s, 'env> Cx<'s, 'env> {
         census
     }
 
+    /// Bytes per graph node and per edge (one subscriber entry plus one
+    /// source entry), for benchmarks.
     #[doc(hidden)]
     pub fn __sizes() -> (usize, usize) {
         (core::mem::size_of::<Node>(), core::mem::size_of::<(u32, Aspects)>() + core::mem::size_of::<u32>())
@@ -4228,8 +4327,11 @@ impl<'s, 'env> Graph<'s, 'env> {
     /// Records that the running cell read `aspects` of `id`.
     #[inline(always)]
     fn track(&mut self, id: u32, aspects: Aspects) {
-        // Outside a rule: nothing to record.
-        let Some(run) = self.runs.last_mut() else { return };
+        // Outside a rule: nothing to record, unless a trace is probing.
+        let Some(run) = self.runs.last_mut() else {
+            if let Some(probe) = &mut self.probe && !probe.contains(&id) { probe.push(id); }
+            return;
+        };
         // The usual read, inline: the same source as last run, in the same
         // place, in no transition. A source is in a rule's list once, so
         // one at the cursor was not read earlier in this run.

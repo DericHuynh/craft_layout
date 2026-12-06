@@ -456,6 +456,12 @@ pub(crate) fn drop_root() {
     drop(root);
 }
 
+/// The app's rules whose values differ from their recomputation
+/// ([`craft_reactive::Cx::__audit`]): each read something the graph does
+/// not track, or is not deterministic.
+#[doc(hidden)]
+pub fn __audit() -> Vec<craft_reactive::Mismatch> { with_root(|cx| cx.__audit()).unwrap_or_default() }
+
 /// The app graph's census ([`craft_reactive::Cx::__census`]): which code
 /// made its derived cells, for measuring (`tests/census.rs`).
 #[doc(hidden)]

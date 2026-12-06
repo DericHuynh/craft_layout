@@ -168,6 +168,8 @@ fn a_context_menu_a_menu_bar_and_a_hover_card_open_from_outside() {
 /// though it computes again on every write to the model.
 #[test]
 fn a_rule_on_one_field_follows_that_field_alone() {
+    // Counts its rules' runs: the audit's extra run would count.
+    craft_ui::app::__counts_rule_runs();
     use std::cell::Cell;
     use std::rc::Rc;
     let (field_runs, whole_runs, applied) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));

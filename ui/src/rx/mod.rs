@@ -340,13 +340,18 @@ impl<'b> Ui<'b> {
     pub fn animated_from(&mut self, start: Option<f32>, target: impl Fn(&Ctx) -> f32 + 'b, duration_ms: impl Fn(f32) -> f64 + 'b) -> &'b Derived<'static, f32> {
         use crate::animate::{Tween, at};
         let clock = clock();
-        let state: &'b core::cell::Cell<Option<Tween>> = self.alloc(core::cell::Cell::new(None));
-        self.derive(move |cx| {
+        // The motion under way, an input: a rule's value must not depend on
+        // when it ran (`reactive/FAMILIES.md` §3.9), so the moment a change
+        // starts is recorded by an effect, the world's side, not kept by
+        // the rule.
+        let tween: &'b Input<'static, Option<Tween>> = self.input(None);
+        let target = &*self.alloc(target);
+        self.effect(move |cx| target(cx).to_bits(), move |cx, _| {
             let to = target(cx);
             // The time now: a timer landing mid-advance has moved it, though
             // the animation clock is only set when the advance ends.
-            let now = crate::tasks::now().max(*cx.untracked(clock));
-            let tween = match state.get() {
+            let now = crate::tasks::now().max(cx[clock]);
+            let next = match cx[tween] {
                 None => match start {
                     Some(from) if from != to => Tween { from, to, start: now, duration: duration_ms(to) },
                     _ => Tween { from: to, to, start: now, duration: 0.0 },
@@ -354,10 +359,14 @@ impl<'b> Ui<'b> {
                 Some(t) if t.to != to => Tween { from: at(t, now).0, to, start: now, duration: duration_ms(to) },
                 Some(t) => t,
             };
-            state.set(Some(tween));
-            // While moving, follow the clock; once landed, stop reading it.
-            let now = if at(tween, now).1 { now } else { cx[clock] };
-            at(tween, now).0
+            cx[tween] = Some(next);
+        });
+        self.derive(move |cx| {
+            let Some(t) = cx[tween] else { return start.unwrap_or_else(|| target(cx)) };
+            // While moving, follow the clock; once landed, the value no
+            // longer depends on it, so it stops reading it.
+            let landed = at(t, *cx.untracked(clock)).1;
+            if landed { t.to } else { at(t, cx[clock]).0 }
         })
     }
 }

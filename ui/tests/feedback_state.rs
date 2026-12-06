@@ -153,6 +153,8 @@ fn row20_a_row_edited_into_another_sort_position_keeps_its_identity() {
 /// worth of work and one row repaints, with no invalidation by hand.
 #[test]
 fn row21_one_badge_change_costs_one_row() {
+    // Counts its rules' runs: the audit's extra run would count.
+    craft_ui::app::__counts_rule_runs();
     let runs = Rc::new(Cell::new(0u32));
     let r = runs.clone();
     let counts: HostCell<Vec<u32>> = HostCell::new(vec![0; 100]);

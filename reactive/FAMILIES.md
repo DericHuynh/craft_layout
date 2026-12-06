@@ -320,6 +320,73 @@ theirs come from `Const`. What only a run shows, the per-entry reads of
 outside cells, `trace` classifies: reads every slot makes are a broadcast
 subset, the rest general (step 1c).
 
+**What the audit found in craft_ui** (2026-12-06, the UI suite in debug
+with `CRAFT_AUDIT=1`). With the caret's read declared (`graph::with_keyed`),
+no other rule reaches the window; three rule kinds disagreed with their
+recomputation:
+
+- `Ui::animated_from` kept its tween in a `Cell` it wrote itself, and took
+  its start from an untracked clock: **a rule with hidden state**, a fourth
+  impurity their §8.3 does not list (§8.5 puts mutable state outside the
+  tasks, with the external system). Now the tween is an input an effect
+  sets when the target changes, and the rule is a function of the tween
+  and the clock, reading the clock untracked only once landed, when its
+  value no longer depends on it.
+- `Ui::shared`'s effect read the cross-window store in its compute, and
+  advanced a `since` counter there: an untracked read and hidden state.
+  Now its compute is the view's change count; the apply (the external
+  system) diffs against the store.
+- The text field's caret and selection styles: the window's caret
+  position, read live, against the field's origin from a bounds cell,
+  which the frame updates at most once a frame; after a move they
+  disagree for a frame. A fingerprint key cannot fix a live read mixed
+  with a snapshot: the geometry must be a value in the graph (§3.10, U2).
+
+Tests that count how often their rules run opt out of the audit
+(`app::__counts_rule_runs`): its extra run of each rule would count.
+
+### 3.10 craft_ui's element graph in the same graph
+
+craft_ui keeps a second incremental engine: the element graph
+(`ui::graph::Graph`, the element tree as `craft_layout::LayoutTree`, with
+its own dirty flags, caches as hash maps, stale lists and epochs), fed by a
+queue of 16 kinds of `Command`, and a frame pipeline (`pipeline.rs`) that
+loops up to 64 passes: focus, reactive, layout, then outputs written back
+into cells (`sync_bounds`: bounds, scroll, conditions, text revisions),
+and again if any changed. Every layout fact a rule needs makes that round
+trip, which is why `text_revision`, `with_keyed` and the guard's exception
+exist, and why a fact can be read only as a fingerprint.
+
+FRAMEWORK.md already describes style, layout, geometry and paint as one
+attribute grammar over the element tree (§0), with monoid aggregates and
+sum trees (§5), and the reactive layer as part of the same model (§14). In
+the paper's terms, one store and one task function: the keys are the
+cells and the element attributes `(element, attribute)`.
+
+| Now | Unified |
+|---|---|
+| a binding sends a `Command` | a binding writes an element's input attribute (text, style refinement, a state bit) in that attribute's column family |
+| `graph.solve()` in its own phase | layout attributes are derived keys: reading `bounds(el)` or `caret(el, byte)` brings layout up to date if it is dirty |
+| `sync_bounds` copies outputs into cells, then another pass | rules read layout attributes, dependencies the graph tracks |
+| `text_revision`, `with_keyed` | a caret is a derived attribute of a text node, read purely |
+| `rules_cache`, `text_cache`, stale lists, epochs | inherited attributes, with the engine's marks and early cutoff |
+| feedback (container queries, scroll-follow, a virtual list measuring) as implicit passes | declared delayed reads (last frame's value), bounded (FRAMEWORK §13.3) |
+| the audit covers rules | it covers layout: rule 1 and FRAMEWORK's central theorem (§15.1) are one statement |
+
+What stays: craft_layout's evaluator (static visit orders, ordered plans,
+the Pearce–Kelly residue, and their Verus proofs) is a specialized
+scheduler for the layout stratum; the unification is of keys, change
+propagation and demand, not of that inner loop. The grammar's edges stay
+within a node, a parent and child, or two siblings (FRAMEWORK §4.1): the
+static, applicative part of its dependencies, so they are edges between
+families (pointwise, aggregate), never stored per attribute. Only rules
+reading layout facts need per-reader edges.
+
+What it needs: column families (step 1c). Several attributes per element,
+for ten thousand elements, as nodes of about 250 bytes each, is out of the
+question; as columns with bit-plane marks, with layout's sweep reporting
+changed attributes as bits, it is a few bytes an attribute.
+
 ## 4. What goes away
 
 `LazyEntries`, `Touch`, `Graph::maps` and its queue, `MAPPED`,
@@ -364,6 +431,10 @@ sets, Z-sets) and instantiated per consumer.
 | 1c | Family storage for collections and chain stages: mark and hold bit planes, the item store; `LazyEntries`, `maps`, `MAPPED`, `Slot::node` replaced by the family's dirty words | no benchmark slower beyond noise (callgrind), memory per entry down |
 | 2 | Edge shapes: pointwise and broadcast subset; the run's read landing by shape | shared-cell write per entry ≥5× faster |
 | 3 | Family refresh (§3.4) for sinks, iteration and bags | batch benchmarks faster; fuzzers; Miri |
+| U1 | Element properties as input families keyed by element: bindings write an attribute's column instead of queueing a `Command` (after 1c–3: columns, edge shapes, family refresh) | the `Command` queue gone for bound properties; ui tests |
+| U2 | Layout outputs as derived families, pulled on demand: `sync_bounds`, the outputs phase and write-back cells go; the caret a derived attribute | no window read in a rule (`with_keyed` gone); the audit clean on the ui suite |
+| U3 | Feedback as declared delayed reads, bounded, in place of the 64-pass loop | container queries, scroll-follow, virtual lists on delayed reads |
+| U4 | Paint as a family over layout outputs; the GPU the one projection | damage and compositor tests |
 | 4 | Change actions: `Aspects` as leaf words, deltas to `project` rules | `extra` gone; `project` over 10,000 with one change O(1) |
 | 5 | Verus: `scheduler.rs` over bit planes and shapes, the family refresh lemma, the change-action laws | `verus/check.sh` |
 | 6 | Parallel family refresh behind a feature (`split_at_mut` over dirty words) | PIPELINES step 6 |

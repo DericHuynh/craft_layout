@@ -32,6 +32,9 @@ pub fn settle() {
     crate::pipeline::settle();
 }
 
+#[doc(hidden)]
+pub use crate::pipeline::__counts_rule_runs;
+
 /// What a harness action targets: an element by [`Id`] (or a key, the
 /// one-segment path), by its text, or a window point.
 #[derive(Clone, Copy, Debug)]
