@@ -2,6 +2,7 @@
 //! disposed, its children end first, and its memory is freed only when the
 //! outermost transaction ends.
 
+use craft_reactive::Chain;
 use craft_reactive::{root, Child};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;

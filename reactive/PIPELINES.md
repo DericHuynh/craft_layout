@@ -34,16 +34,21 @@ the plan for what is under it.
 - **Stages:** `map`, `filter` and `filter_map` compose into one closure
   `Fn(&Cx, &K, &V) -> Option<W>`. That closure runs in a `MapRule`, whose
   entries are graph nodes sharing it (`MapEntries`, slot in `Rule::slot`).
-- **Sinks (step 2):** `SumSink`, `CountSink` and `BestSink` implement one
-  `Sink` trait. A `Reduce` pipeline feeds a sink from its source directly;
-  a `MapRule` whose output is `Reduced` feeds it from its entries. Both
-  install through `Build::__install`. `collect` (the `MapRule` with a
-  `Collected` output) and the sorted `Order` still have builder methods
-  of their own until step 3.
-- **Sorted:** `sorted_iter(by)` is a second chain type with copies of the
-  adapters. Its order is kept in sorted blocks (§5).
-- **Costs that should go:** a `project` feeding a chain checks every
-  entry each time its rule runs.
+- **Sinks (steps 2–3):** `SumSink`, `CountSink`, `BestSink` and
+  `OrderSink` (with a pick: `First`, `Last`, `Nth`, `Position`, `Window`)
+  implement one `Sink` trait over items `(order key, item)`. A `Reduce`
+  pipeline feeds a sink from its source directly; a `MapRule` feeds one
+  from its entries (`Reduced`), or writes a keyed collection
+  (`Collected`, which owns it) or a bag (`Bagged`). All install through
+  `Build::__install`, the builder's one method.
+- **Order (step 3):** a chain's type carries `KeyOrder`, `SortedBy<S>` or
+  `Unordered` (§3a); `sort_by` is a stage. The order is kept in sorted
+  blocks (§5).
+- **Lazy entries (step 4):** entries feeding a sink or a bag get a node
+  only when their run reads a cell, and hear of source changes from slot
+  notices, so a `project` feeding such a chain costs what its run changed.
+  A `collect` over a `project` still checks every entry each time the
+  projection's rule runs.
 
 ## 3. Target: source, stages, sink
 
@@ -88,6 +93,40 @@ Source ──batch of deltas──▶ Stage ∘ Stage ∘ … ──batch of del
 - **`Build` is ownership only:** `fn own<P: Pipeline>(&mut self, p: P) -> &'h P::Out`.
   Root or scope is the one thing a builder decides. Sinks never touch
   `Build`, `Scoped` or `Ui`.
+
+## 3c. A trait, as `Iterator` is
+
+A chain is any type implementing `Chain<'h, 's, 'env>` (2026-12-05, user
+request): the source `Iter` and the adapters `Map`, `Filter`,
+`FilterMap`, `SortBy`, `NoOrder` (and `&C`), with consumers as the
+trait's methods. So reusable code works as with std iterators:
+
+- **Return a chain**: `fn open(tasks) -> impl Chain<'h, 's, 'env, Key = u32,
+  Item = Task, Order = KeyOrder> + Clone`, finished by each caller.
+- **Return a consumer's cell**, for a root or a scope alike: `fn open_hours<C:
+  Build<'h, 's, 'env>>(cx: &mut C, ..) -> &'h Derived<'s, u32>`.
+- **Extend**: a user trait with a blanket impl over `Chain` adds adapters, as
+  itertools extends `Iterator`. The trait carries no lifetime bounds in its
+  header, so an extension needs none either.
+- **Reuse in a component**: a list or grid takes `&T` or `T` where
+  `T: Chain + Clone` and builds several consumers from clones (a count, a
+  total, a sorted page). A chain is a description (a source handle and its
+  closures), so cloning it is cheap. Each consumer is incremental on its
+  own: a changed entry runs once in each.
+
+The entry protocol is two hidden methods: `__visit` lends an entry's item
+(the source lends its own value, no clone), and `__take` gives it owned:
+lent and cloned by default, handed over by the stages that make items
+(`map`, `filter_map`), so stages never copy what they made. Consumers that
+keep items require `Item: Clone`. Chained adapters still cost what fused
+code does: 1,240.06 instructions a change either way.
+
+`sum` requires only std traits, through `Summable`, implemented for
+every type with `Sum` (the empty sum, as `Iterator::sum`), `+=` and `-=`
+by reference, `Clone` and `PartialEq`: all std numbers, and any user type
+implementing those. Integers give the sum from scratch, overflow behaving
+as std arithmetic does (a panic in debug builds); floats may differ in the
+last bits, as adding and taking out rounds.
 
 ## 3a. Properties carried down the chain
 
@@ -139,6 +178,36 @@ re-keying stage (`group_by`) resets it to the new key's order.
 execution) pair, for example `Max for (KeyOrder, Sequential)` is today's
 best-with-ties engine. The compiler picks the engine, with no run-time
 branch.
+
+## 3b. Zero cost
+
+A chain costs what a hand-written incremental pipeline would (checked
+2026-12-05):
+
+- **Stages compose statically.** Adapters are closures in the chain's type
+  and compose into one; `map`, `filter`, `map` into `sum` runs exactly as
+  many instructions per change as the same work fused by hand into one
+  `filter_map` (1,240.06 each, by callgrind; `bench`, "zero cost").
+- **Properties are types.** Order, and how ties break (`ByKey`, `BySlot`),
+  are type parameters resolved when compiling; no comparison asks at run
+  time which kind it is.
+- **Absence costs a bit, as `Option` would like to.** A sink's per-slot
+  cache (`Items`) keeps values unpadded and presence as a bitset: `None`
+  costs one bit (an `Option<u64>` is 16 bytes, the store 8 bytes and a bit),
+  and zero-sized items (a count's) cost only their bit. The API is std's:
+  `max`, `min`, `first`, `last`, `nth` are `None` when nothing is there,
+  `position` when the key is not, `sum` of nothing is zero, `count` 0;
+  `filter_map` drops an item by returning `None`.
+- **No checks the invariants make redundant.** A sink's view indexes the
+  source's slots without a bounds check in release builds (slots never
+  go); debug builds check.
+
+What is inherent and stays: per slot the last item (a sink needs the old
+value to take it out), one indirect call per pipeline run (as every graph
+node runs), and the order's copy of each key. Testing a slot's presence
+reads a second array (the bitset): a scan that tests slots one by one in
+key order (`max`'s seek to the next tie) is about 11% slower than with
+`Option` in place; sweeps over present slots are not.
 
 ## 4. Closures that read the graph
 
@@ -217,8 +286,8 @@ graph's marking and notification stay on one thread.
 |---|------|--------|
 | 1 | Sorted blocks replace the treap (`chain::Tree`) | done 2026-12-05: 470 → 363 ns, change + `first` |
 | 2 | Pipeline node and the `Sink` trait. `Sum`, `Count`, `Best` are sinks. A chain without stages reduces its source directly (`Reduce`); with stages, its entries run in the `MapRule` into a sink (`Reduced`), with no projection. `Build::__install` owns any pipeline | done 2026-12-05: `map(..).sum()` 171 → 99 ns a change; full `max` rescan 19.3 → 14.9 µs (slot-order sweep). Left for step 3: `collect` and the sorted consumers still use `__filter_map`, `__index`, `__derive`, `__project`; the property parameters (§3a) arrive with `sort_by` and `unordered` |
-| 3 | `collect` and the order as installed pipelines (`Build` is `__install` only); the property parameters; `sort_by` as a stage setting `SortedBy`; `first`, `last`, `nth`, `position`, `take` as `Positional` sinks; `sorted_iter` becomes `iter().sort_by`; `unordered()` with the bag `collect` and tie-free `max`/`min` | |
-| 4 | Lazy entry nodes: an entry gets a node only once its run reads a cell | |
+| 3 | Every consumer an installed pipeline (`Build` is `__install` only; `collect` owns its collection). The order property (`KeyOrder`, `SortedBy<S>`, `Unordered`; items carry their order key). `sort_by` a stage; `first`, `last`, `nth`, `position`, `take(n).collect` on ordered chains (one order sink over sorted blocks); `sorted_iter` gone. `unordered()`: `collect` makes a bag, `max`/`min` break ties by slot | done 2026-12-05: change + `first` 374 → 285 ns, change + top-20 window 1,034 → 619 ns (no projection under the order); bag 147 ns vs keyed collect 179 ns per entry in or out. Execution (`parallel`/`sequential`) comes with step 5. `take(n).collect` is the window as an ordered `Vec` (readers re-run when it changes); a full sorted collection with per-position readers is later work |
+| 4 | Lazy entry nodes: an entry gets a node only once its run reads a cell | done 2026-12-05 for outputs no one reads by key (sinks, bags): an entry runs under a placeholder reader and gets its node at its first read (`Graph::materialize`); source changes come from slot notices. `map(..).sum()` 101 → 82 ns a change, and no node or edges per entry. `collect` keeps a node per entry (its keys are read through them) |
 | 5 | `combine` on sinks, and the chunked test executor in the fuzzers | |
 | 6 | `par_iter()` on a parallel executor behind a feature: slot-range and block-range splits, two-phase reads | |
-| 7 | A `project` feeding a chain checks only the entries its run changed | |
+| 7 | A `project` feeding a chain checks only the entries its run changed | done 2026-12-05 for sinks and bags (lazy entries read no source key): `project > map > sum` 144 ns a changed key at 10,000 (it was O(n)). A `collect` over a `project` still checks every entry: its entries read the source's keys, which read the projection's rule |

@@ -10,10 +10,10 @@
 //! | [`Cx::derive`] | a cell computed from others, lazily, with equality cutoff |
 //! | [`Cx::effect`] | `compute` reads like a derive; `apply` gets the result with `&mut Cx` |
 //! | [`Cx::keyed`] | a collection you write, a cell per key |
-//! | [`Keyed::iter`] | a chain over a collection: `map`, `filter`, `filter_map`, then `collect` (a collection mapped entry by entry; a change re-runs only its entry), `sum`, `count`, `max`, `min` |
+//! | [`Keyed::iter`], [`Chain`] | a chain over a collection, as `Iterator`: `map`, `filter`, `filter_map`, then `collect` (a collection mapped entry by entry; a change re-runs only its entry), `sum`, `count`, `max`, `min`; returnable, extendable, cloneable into several consumers |
 //! | [`Cx::project`] | a derived collection whose rule edits its previous output: selections, groupings |
 //! | [`Cx::family`] | a derived cell per key, made on first read, collected when unread |
-//! | [`Keyed::sorted_iter`] | the same chain in the order of a sort key, kept in O(log n) a change: `first`, `last`, `take(n).collect` |
+//! | [`Chain::sort_by`], [`Chain::unordered`] | the chain's order: sorted (O(log n) a change; `first`, `last`, `nth`, `position`, `take(n).collect`), or none (`collect` makes a bag) |
 //! | [`Cx::task`] | a future whose output arrives in a transaction, via [`Cx::poll`] |
 //!
 //! Built on those: [`Cx::writable`] (a derive you may also write, reset
@@ -183,7 +183,7 @@ mod table;
 
 use arena::Arena;
 pub use scope::{Child, HandlerId, Scope, Scoped};
-pub use chain::{All, Build, Iter, Listener, Mapped, Order, Pipeline, SortedIter, SortedSource, Take};
+pub use chain::{Build, ByKey, BySlot, Chain, Collects, Filter, FilterMap, Iter, KeyOrder, Listener, Map, NoOrder, Order, Pipeline, Positional, SortBy, SortedBy, Summable, Take, Ties, Unordered};
 
 /// Declares a struct as a model: `cx.model(value)` makes a cell of it
 /// whose fields are handles of their own: `cx[app.title]` reads the title
@@ -411,7 +411,7 @@ struct Node {
     hold: u8,
     /// `FINAL`: the value has been final once, so a pending run that
     /// overwrites it keeps a copy first (a cell loading since its creation
-    /// has nothing to keep). `MAPPED`: a [`Iter::collect`] entry, whose
+    /// has nothing to keep). `MAPPED`: a [`Chain::collect`] entry, whose
     /// projection is its rule part's `owner`.
     bits: u8,
     /// Readers (two in the node, more on the heap).
@@ -439,7 +439,7 @@ impl Node {
 struct Rule<'s, 'env> {
     sources: edges::Edges<(u32, Aspects), 1>,
     payload: KindPayload<'s, 'env>,
-    /// For a [`Iter::collect`] entry (`MAPPED`), its projection's index in
+    /// For a [`Chain::collect`] entry (`MAPPED`), its projection's index in
     /// `Graph::maps`: marking the entry queues it there. Else `NO_OWNER`.
     owner: u32,
     /// For such an entry, its source slot: its rule is the projection's,
@@ -448,6 +448,14 @@ struct Rule<'s, 'env> {
 }
 
 const NO_RULE: u32 = u32::MAX;
+
+/// A run's reader while its entry has no node yet ([`Cx::run_lazy`]): the
+/// entry gets one at its first read of a cell ([`Graph::materialize`]).
+const LAZY: u32 = u32::MAX - 1;
+
+/// A rule part with no sources that no node owns: a lazy run's until it
+/// reads (`Graph::rules[0]`, made with the graph).
+const EMPTY_RULE: u32 = 0;
 
 trait Recompute<'s, 'env> {
     /// Runs the derived cell's function and stores its result; the aspects
@@ -629,6 +637,10 @@ struct Graph<'s, 'env> {
     path: Vec<u32>,
     /// The rule parts of nodes that run ([`Rule`]), and freed ones to reuse.
     rules: table::Table<Rule<'s, 'env>>,
+    /// Per lazy run (innermost last), what its entry's node is made of if
+    /// it reads: the rule computing it, its projection's slot in `maps`,
+    /// and its source slot.
+    lazies: Vec<(*const (dyn Recompute<'s, 'env> + 's), u32, u32)>,
     free_rules: Vec<u32>,
     /// Per rule, the ranges it read this run beyond each source's own
     /// range, where no leaf lies between them would join them (a rule
@@ -640,7 +652,7 @@ struct Graph<'s, 'env> {
     /// the outermost transaction if they are family members.
     orphans: Vec<u32>,
     diagnostics: Vec<Diagnostic>,
-    /// Per [`Iter::collect`] projection, its driver and the entries marked
+    /// Per [`Chain::collect`] projection, its driver and the entries marked
     /// since it last ran: the driver re-runs those, not every entry.
     maps: Vec<(u32, Vec<u32>)>,
     /// Slots of `maps` whose projection a scope freed, to reuse.
@@ -1914,7 +1926,7 @@ impl<'s, 'env, K: Ord + Clone + 's, V: PartialEq + 's, F: Fn(&Cx<'s, 'env>, &mut
     }
 }
 
-/// A [`Iter::collect`] projection: an entry cell per source slot, run by
+/// A [`Chain::collect`] projection: an entry cell per source slot, run by
 /// the driver when queued. Output slot `i` belongs to source slot `i`, and
 /// its node is the entry cell, so a key's readers depend on that entry
 /// alone: a change elsewhere marks nothing of theirs.
@@ -1930,6 +1942,9 @@ struct MapRule<'s, 'env, K, V, W, F, O> {
     /// in its rule part, with nothing allocated for it.
     entries: core::cell::Cell<u32>,
     _env: PhantomData<fn(&'env ()) -> W>,
+    /// For a lazy output (`EntryOut::LAZY`): the source slots changed since
+    /// the last run, and each entry's node, made when it first read a cell.
+    lazy: UnsafeCell<LazyEntries>,
     /// How many entries are pending, loading and waiting, and their hold:
     /// while any is, so is the driver, and with it `iter`, `len` and folds
     /// over the output.
@@ -1937,10 +1952,35 @@ struct MapRule<'s, 'env, K, V, W, F, O> {
     group: core::cell::Cell<u32>,
 }
 
+/// A lazy [`MapRule`]'s bookkeeping: the slots its source reported
+/// changed, which are queued, and each entry's node (`NO_NODE` until its
+/// run reads a cell).
+#[derive(Default)]
+pub(crate) struct LazyEntries {
+    pub(crate) pending: Vec<u32>,
+    pub(crate) queued: Vec<bool>,
+    pub(crate) nodes: Vec<u32>,
+}
+
+impl LazyEntries {
+    /// Source slot `slot` changed.
+    pub(crate) fn touch(&mut self, slot: u32) {
+        if self.queued.len() <= slot as usize { self.queued.resize(slot as usize + 1, false); }
+        if !self.queued[slot as usize] { self.queued[slot as usize] = true; self.pending.push(slot); }
+    }
+}
+
 /// Where a [`MapRule`]'s entries' outputs go: a collection ([`Collected`],
 /// `collect`) or a sink (`chain::Reduced`, `sum`, `max`, ...).
 pub(crate) trait EntryOut<'s, 'env, K, W> {
-    /// Source slot `slot`, key `key`, has an entry now, whose node is `node`.
+    /// Entries get a node only when they read a cell, and hear of source
+    /// changes from the source's slot notices (`Touch`), not by reading
+    /// their source entries: for outputs no one reads by key (a sink, a
+    /// bag). A collection's keys are read through their entries' nodes, so
+    /// its entries have nodes from the start.
+    const LAZY: bool = false;
+    /// Source slot `slot`, key `key`, has an entry now, whose node is `node`
+    /// (`NO_NODE` while lazy).
     fn grow(&self, key: &K, slot: u32, node: u32);
     /// Entry `slot`'s output is `new`; whether that changed it.
     fn put(&self, cx: &Cx<'s, 'env>, slot: u32, new: Option<W>) -> bool;
@@ -1950,9 +1990,11 @@ pub(crate) trait EntryOut<'s, 'env, K, W> {
     fn owned_nodes(&self) -> Vec<u32>;
 }
 
-/// The outputs as a collection by key ([`Iter::collect`]).
+/// The outputs as a collection by key ([`Chain::collect`]).
 pub(crate) struct Collected<'s, K, W> {
-    out: &'s Keyed<'s, K, W>,
+    /// The collection itself, in the pipeline: its address is the
+    /// projection handle readers hold.
+    pub(crate) out: Keyed<'s, K, W>,
     any: core::cell::Cell<bool>,
     structural: core::cell::Cell<bool>,
     /// Per output slot, the flag its readers read while the key was absent
@@ -1962,8 +2004,9 @@ pub(crate) struct Collected<'s, K, W> {
 }
 
 impl<'s, K, W> Collected<'s, K, W> {
-    pub(crate) fn new(out: &'s Keyed<'s, K, W>) -> Self {
-        Collected { out, any: core::cell::Cell::new(false), structural: core::cell::Cell::new(false), adopted: RefCell::new(BTreeMap::new()) }
+    /// Its nodes are given when its pipeline attaches.
+    pub(crate) fn new() -> Self {
+        Collected { out: Keyed::empty(0, 0), any: core::cell::Cell::new(false), structural: core::cell::Cell::new(false), adopted: RefCell::new(BTreeMap::new()) }
     }
 }
 
@@ -2006,7 +2049,7 @@ impl<'s, 'env, K: Ord + Clone + 's, W: PartialEq + 's> EntryOut<'s, 'env, K, W> 
         true
     }
 
-    fn report(&self, cx: &Cx<'s, 'env>) -> Aspects { report(cx, self.out, self.any.replace(false), self.structural.replace(false)) }
+    fn report(&self, cx: &Cx<'s, 'env>) -> Aspects { report(cx, &self.out, self.any.replace(false), self.structural.replace(false)) }
 
     fn owned_nodes(&self) -> Vec<u32> {
         // Flags it adopted from readers of absent keys; the output collection
@@ -2030,11 +2073,64 @@ impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env
 }
 
 impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env>, &K, &V) -> Option<W>, O: EntryOut<'s, 'env, K, W>> MapRule<'s, 'env, K, V, W, F, O> {
+    /// A lazy rule's changed source slots: an entry with a node is marked
+    /// dirty (and so queued, `MAPPED`), one without runs here, lazily
+    /// (`Cx::run_lazy`), keeping the node its run makes if it reads a cell.
+    /// If a `map` panics, the slots not yet run are pending again.
+    fn run_changed(&self, cx: &Cx<'s, 'env>) {
+        // SAFETY: only the driver's run touches the bookkeeping; a slot
+        // notice comes only from a write (under `&mut Cx`) or a source
+        // projection's run, which finished reading `changes` above.
+        let pending = core::mem::take(&mut unsafe { &mut *self.lazy.get() }.pending);
+        struct Back<'a> { lazy: &'a UnsafeCell<LazyEntries>, pending: Vec<u32>, done: usize }
+        impl Drop for Back<'_> {
+            fn drop(&mut self) {
+                // SAFETY: as above.
+                let lazy = unsafe { &mut *self.lazy.get() };
+                for &slot in &self.pending[self.done..] { lazy.queued[slot as usize] = false; lazy.touch(slot); }
+            }
+        }
+        let mut back = Back { lazy: &self.lazy, pending, done: 0 };
+        // `MapEntries` is `repr(transparent)` over the rule.
+        let entries: *const (dyn Recompute<'s, 'env> + '_) = self as *const Self as *const MapEntries<Self>;
+        // SAFETY: as in `recompute`.
+        let compute: *const (dyn Recompute<'s, 'env> + 's) = unsafe { core::mem::transmute(entries) };
+        while back.done < back.pending.len() {
+            let slot = back.pending[back.done];
+            // SAFETY: as above.
+            let lazy = unsafe { &mut *self.lazy.get() };
+            lazy.queued[slot as usize] = false;
+            let node = lazy.nodes[slot as usize];
+            if node != NO_NODE {
+                cx.graph.borrow_mut().raise(node, Mark::Dirty);
+            } else {
+                let (_, made) = cx.run_lazy(compute, self.owner, slot, || self.run(cx, slot));
+                if let Some(node) = made {
+                    unsafe { &mut *self.lazy.get() }.nodes[slot as usize] = node;
+                    let hold = cx.graph.borrow().nodes[node as usize].hold;
+                    if hold != 0 {
+                        let mut counts = self.holds.get();
+                        for (bit, count) in counts.iter_mut().enumerate() { if hold & (1u8 << bit) != 0 { *count += 1; } }
+                        self.holds.set(counts);
+                    }
+                }
+            }
+            back.done += 1;
+        }
+    }
+
     /// Runs entry `slot`'s map; whether its output changed.
     fn run(&self, cx: &Cx<'s, 'env>, slot: u32) -> bool {
         let source = cx.keyed_read(self.source);
         let entry = &source.slots[slot as usize];
-        cx.read_key(self.source.driver, cx.entry_node(entry), ALL);
+        if !O::LAZY {
+            cx.read_key(self.source.driver, cx.entry_node(entry), ALL);
+        } else {
+            // The source's slot notices bring changes; a source entry in a
+            // transition is read, so the entry takes its hold.
+            let node = entry.node.get();
+            if node != NO_NODE && cx.graph.borrow().nodes[node as usize].hold != 0 { cx.read_key(self.source.driver, node, ALL); }
+        }
         let new = entry.value.as_ref().and_then(|value| (self.map)(cx, &entry.key, value));
         self.out.put(cx, slot, new)
     }
@@ -2042,8 +2138,9 @@ impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env
 
 impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env>, &K, &V) -> Option<W>, O: EntryOut<'s, 'env, K, W>> Recompute<'s, 'env> for MapRule<'s, 'env, K, V, W, F, O> {
     fn recompute(&self, cx: &Cx<'s, 'env>) -> Aspects {
-        // New source keys: an output slot and an entry each, queued.
-        cx.read_node(self.source.structure);
+        // New source keys: an output slot and an entry each, queued (a
+        // lazy rule reads every change; its slots come with the notices).
+        cx.read_node(if O::LAZY { self.source.changes } else { self.source.structure });
         let len = cx.keyed_read(self.source).slots.len();
         while (self.entries.get() as usize) < len {
             let slot = self.entries.get();
@@ -2054,6 +2151,12 @@ impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env
             // SAFETY: the entries' nodes go with the rule (its scope frees
             // both), so the pointer never outlives what it points to.
             let compute: *const (dyn Recompute<'s, 'env> + 's) = unsafe { core::mem::transmute(entries) };
+            if O::LAZY {
+                // SAFETY: only the driver's run touches the bookkeeping.
+                unsafe { &mut *self.lazy.get() }.nodes.push(NO_NODE);
+                self.out.grow(&key, slot, NO_NODE);
+                continue;
+            }
             let node = {
                 let mut graph = cx.graph.borrow_mut();
                 let id = graph.add(Kind::Derived(compute));
@@ -2067,6 +2170,7 @@ impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env
             };
             self.out.grow(&key, slot, node);
         }
+        if O::LAZY { self.run_changed(cx); }
         // Run the queued entries; a check-marked one may turn out clean.
         // If a `map` panics, the entries not yet run go back on the queue:
         // an entry is queued only when it leaves the clean state, so one
@@ -2234,40 +2338,6 @@ impl<'s, K, V> Drop for Family<'s, K, V> {
     }
 }
 
-/// A value a fold can keep incrementally: an abelian group, so that a
-/// changed entry's old contribution can be taken out and its new one put in.
-pub trait Group: Clone + PartialEq {
-    /// The empty aggregate.
-    fn zero() -> Self;
-    /// Adds a contribution.
-    fn add(&mut self, other: &Self);
-    /// Takes a contribution out.
-    fn sub(&mut self, other: &Self);
-}
-
-macro_rules! integer_group {
-    ($($t:ty),*) => {$(
-        impl Group for $t {
-            fn zero() -> Self { 0 }
-            fn add(&mut self, other: &Self) { *self = self.wrapping_add(*other); }
-            fn sub(&mut self, other: &Self) { *self = self.wrapping_sub(*other); }
-        }
-    )*};
-}
-integer_group!(i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize);
-
-macro_rules! tuple_group {
-    ($($name:ident $i:tt),+) => {
-        impl<$($name: Group),+> Group for ($($name,)+) {
-            fn zero() -> Self { ($($name::zero(),)+) }
-            fn add(&mut self, other: &Self) { $(self.$i.add(&other.$i);)+ }
-            fn sub(&mut self, other: &Self) { $(self.$i.sub(&other.$i);)+ }
-        }
-    };
-}
-tuple_group!(A 0, B 1);
-tuple_group!(A 0, B 1, C 2);
-tuple_group!(A 0, B 1, C 2, D 3);
 
 /// A projection's key cell: it changes when the projection's last run says
 /// so.
@@ -2289,7 +2359,7 @@ impl<'s, 'env> Recompute<'s, 'env> for Flag {
 impl<'s, 'env> Cx<'s, 'env> {
     fn new() -> Self {
         Cx {
-            graph: cell::GraphCell::new(Graph { nodes: table::Table::with_capacity(16), epoch: 0, runs: Vec::with_capacity(4), pool: Vec::new(), pending: Vec::new(), work: Vec::with_capacity(4), checks: Vec::with_capacity(4), free: Vec::new(), #[cfg(debug_assertions)] made: Vec::new(), #[cfg(debug_assertions)] path: Vec::new(), rules: table::Table::with_capacity(16), free_rules: Vec::new(), extra: BTreeMap::new(), orphans: Vec::new(), diagnostics: Vec::new(), maps: Vec::new(), free_maps: Vec::new(), held: BTreeMap::new(), groups: alloc::vec![HoldGroup { parent: 0, in_flight: 0, inputs: Vec::new(), resources: Vec::new(), done: true }], node_group: BTreeMap::new(), ready: Vec::new(), written: Vec::new(), log_writes: false }),
+            graph: cell::GraphCell::new(Graph { nodes: table::Table::with_capacity(16), epoch: 0, runs: Vec::with_capacity(4), pool: Vec::new(), pending: Vec::new(), work: Vec::with_capacity(4), checks: Vec::with_capacity(4), free: Vec::new(), #[cfg(debug_assertions)] made: Vec::new(), #[cfg(debug_assertions)] path: Vec::new(), rules: { let mut rules = table::Table::with_capacity(16); rules.push(Rule { sources: Default::default(), payload: KindPayload { none: () }, owner: NO_OWNER, slot: 0 }); rules }, lazies: Vec::new(), free_rules: Vec::new(), extra: BTreeMap::new(), orphans: Vec::new(), diagnostics: Vec::new(), maps: Vec::new(), free_maps: Vec::new(), held: BTreeMap::new(), groups: alloc::vec![HoldGroup { parent: 0, in_flight: 0, inputs: Vec::new(), resources: Vec::new(), done: true }], node_group: BTreeMap::new(), ready: Vec::new(), written: Vec::new(), log_writes: false }),
             tasks: RefCell::new(Vec::new()),
             outputs: Vec::new(),
             owned: Arena::new(4096),
@@ -3043,7 +3113,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     /// (a [`Draft`]), as in Solid's `createProjection`. A reader of one key
     /// re-runs only when that key's value changes. The rule re-runs when what
     /// it read changes; how much it does then is up to it. For a collection
-    /// mapped or filtered entry by entry, use [`Iter::collect`], which
+    /// mapped or filtered entry by entry, use [`Chain::collect`], which
     /// re-runs only the changed entries.
     ///
     /// ```
@@ -3071,22 +3141,6 @@ impl<'s, 'env> Cx<'s, 'env> {
         self.start(driver, compute);
         // SAFETY: `Projection` is `repr(transparent)`.
         unsafe { &*(keyed as *const Keyed<'s, K, V> as *const Projection<'s, K, V>) }
-    }
-
-    /// A collection mapped entry by entry, as in Solid's `mapArray`
-    /// ([`Iter::collect`]): `map` runs once per source entry, and an entry
-    /// whose `map` gives `None` is left out. When an entry changes, or a
-    /// cell its `map` read, only that entry's `map` re-runs. Keys are the
-    /// source's.
-    pub(crate) fn filter_map_in<K: Ord + Clone + 's, V: 's, W: PartialEq + 's, C: Collection<'s, K, V> + ?Sized>(&mut self, source: &'s C, map: impl Fn(&Cx<'s, 'env>, &K, &V) -> Option<W> + 's) -> &'s Projection<'s, K, W> {
-        let source = source.keyed();
-        let (driver, out) = self.projection();
-        let owner = self.map_slot(driver);
-        let rule = MapRule { source, out: Collected::new(out), map, owner, entries: core::cell::Cell::new(0), _env: PhantomData, holds: core::cell::Cell::new([0; 3]), group: core::cell::Cell::new(0) };
-        let compute: *const (dyn Recompute<'s, 'env> + 's) = self.alloc(rule);
-        self.start(driver, compute);
-        // SAFETY: `Projection` is `repr(transparent)`.
-        unsafe { &*(out as *const Keyed<'s, K, W> as *const Projection<'s, K, W>) }
     }
 
     /// A slot in `Graph::maps` for a projection driven by `driver`.
@@ -3883,6 +3937,50 @@ impl<'s, 'env> Cx<'s, 'env> {
         (out, self.finish_run(id))
     }
 
+    /// Runs `f` as the run of a projection's entry that has no node: `slot`
+    /// of the projection at `owner`, computed by `compute`. If `f` reads a
+    /// cell the entry gets a node then (`Graph::materialize`), returned
+    /// here, clean, subscribed to what it read; else nothing is made.
+    pub(crate) fn run_lazy<R>(&self, compute: *const (dyn Recompute<'s, 'env> + 's), owner: u32, slot: u32, f: impl FnOnce() -> R) -> (R, Option<u32>) {
+        {
+            let mut graph = self.graph.borrow_mut();
+            if graph.epoch == u32::MAX { graph.renumber(); }
+            graph.epoch += 1;
+            let epoch = graph.epoch;
+            graph.lazies.push((compute, owner, slot));
+            graph.runs.push(Run { reader: LAZY, epoch, rule: EMPTY_RULE, cursor: 0, tail: None, hold: 0, group: 0 });
+        }
+        // If `f` panics: the run ends, a node made is left dirty (to run
+        // again when next queued), and the caller queues the slot again.
+        struct Guard<'a, 's, 'env> { graph: &'a cell::GraphCell<Graph<'s, 'env>>, done: bool }
+        impl Drop for Guard<'_, '_, '_> {
+            fn drop(&mut self) {
+                if self.done { return; }
+                if let Ok(mut graph) = self.graph.try_borrow_mut() {
+                    let reader = graph.runs.last().map_or(LAZY, |run| run.reader);
+                    if reader == LAZY { graph.runs.pop(); graph.lazies.pop(); return; }
+                    let state = graph.end_run(reader);
+                    graph.settle(reader, state);
+                    graph.nodes[reader as usize].mark = Mark::Dirty;
+                }
+            }
+        }
+        let mut guard = Guard { graph: &self.graph, done: false };
+        let out = f();
+        guard.done = true;
+        let mut graph = self.graph.borrow_mut();
+        let reader = graph.runs.last().expect("the lazy run").reader;
+        if reader == LAZY {
+            graph.runs.pop();
+            graph.lazies.pop();
+            return (out, None);
+        }
+        let state = graph.end_run(reader);
+        graph.settle(reader, state);
+        graph.nodes[reader as usize].mark = Mark::Clean;
+        (out, Some(reader))
+    }
+
     /// A run's start, apart from its rule.
     #[inline]
     fn begin_run(&self, id: u32) {
@@ -4077,6 +4175,7 @@ impl<'s, 'env> Graph<'s, 'env> {
 
     #[inline(never)]
     fn track_any(&mut self, id: u32, aspects: Aspects) {
+        if self.runs.last().is_some_and(|run| run.reader == LAZY) { self.materialize(); }
         if self.nodes[id as usize].hold != 0 && self.runs.last().is_some_and(|run| run.reader != id) { self.track_hold(id); }
         self.track_quiet(id, aspects);
     }
@@ -4085,6 +4184,7 @@ impl<'s, 'env> Graph<'s, 'env> {
     /// such as `is_pending` re-runs on a change but is not itself held.
     #[inline]
     fn track_quiet(&mut self, id: u32, aspects: Aspects) {
+        if self.runs.last().is_some_and(|run| run.reader == LAZY) { self.materialize(); }
         // The fields apart, so the run, its sources and the read node are
         // borrowed together.
         let Graph { nodes, rules, runs, pool, extra, .. } = self;
@@ -4173,6 +4273,23 @@ impl<'s, 'env> Graph<'s, 'env> {
             }
         }
         pending
+    }
+
+    /// A lazy run's first read: its entry gets a node, computed by the
+    /// projection's rule and marked as its entry (`MAPPED`), and the run
+    /// becomes that node's run, reading into its rule part from here on.
+    #[cold]
+    fn materialize(&mut self) {
+        let (compute, owner, slot) = self.lazies.pop().expect("a lazy run has its entry");
+        let id = self.add(Kind::Derived(compute));
+        let rule = self.rule_of(id);
+        self.rules[rule as usize].owner = owner;
+        self.rules[rule as usize].slot = slot;
+        self.nodes[id as usize].bits |= MAPPED;
+        self.nodes[id as usize].mark = Mark::Computing;
+        let run = self.runs.last_mut().expect("a lazy run is active");
+        run.reader = id;
+        run.rule = rule;
     }
 
     /// The running cell read `id`, which is in a transition.

@@ -1,6 +1,7 @@
 //! Mapping collections back to values with standard iterators, as an app
 //! would write it.
 
+use craft_reactive::Chain;
 use craft_reactive::root;
 
 #[derive(Clone, PartialEq, Debug)]

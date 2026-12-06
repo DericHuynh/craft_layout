@@ -604,38 +604,6 @@ impl<'b, 'p, 's, 'env> Scoped<'b, 'p, 's, 'env> {
         unsafe { &*(keyed as *const crate::Keyed<'s, K, V> as *const crate::Projection<'s, K, V>) }
     }
 
-    /// A projection of `source`, entry by entry ([`Iter::collect`](crate::Iter::collect)), owned
-    /// by this scope: its entries, flags and output go when the scope ends.
-    /// `source` lives at least as long (its handle outlives `'b`).
-    pub(crate) fn filter_map_in<K: Ord + Clone + 's, V: 's, W: PartialEq + 's, C: crate::Collection<'s, K, V> + ?Sized>(&mut self, source: &'b C, map: impl Fn(&Cx<'s, 'env>, &K, &V) -> Option<W> + 'b) -> &'b crate::Projection<'s, K, W> {
-        // SAFETY: the rule keeps the source's address; the source outlives
-        // this scope's `'b`, and the rule goes with the scope.
-        let source: &'s crate::Keyed<'s, K, V> = unsafe { &*(source.keyed() as *const crate::Keyed<'s, K, V>) };
-        let driver = self.cx.add_node(Kind::Input);
-        let (structure, structure_flag) = self.cx.new_flag(driver);
-        let (changes, changes_flag) = self.cx.new_flag(driver);
-        let mut out = crate::Keyed::<'s, K, W>::empty(structure, changes);
-        out.driver = Some(driver);
-        *out.flags.get_mut() = alloc::vec![structure_flag, changes_flag];
-        let out = self.keep(out);
-        let erased: *const (dyn crate::OwnedNodes + 's) = out;
-        self.rec().collections.push(erased);
-        // SAFETY: as in `input`; the rule goes with the scope.
-        let out_ref: &'s crate::Keyed<'s, K, W> = unsafe { &*out };
-        let owner = self.cx.map_slot(driver);
-        let map = erase!(map, dyn Fn(&Cx<'s, 'env>, &K, &V) -> Option<W> + 'b => dyn Fn(&Cx<'s, 'env>, &K, &V) -> Option<W> + 's);
-        let rule = self.keep(crate::MapRule { source, out: crate::Collected::new(out_ref), map, owner, entries: core::cell::Cell::new(0), _env: core::marker::PhantomData, holds: core::cell::Cell::new([0; 3]), group: core::cell::Cell::new(0) });
-        let erased: *const (dyn crate::OwnedNodes + 'b) = rule;
-        // SAFETY: the rule lives in this scope's arena (module docs).
-        let erased: *const (dyn crate::OwnedNodes + 's) = unsafe { core::mem::transmute(erased) };
-        self.rec().collections.push(erased);
-        let compute: *const (dyn Recompute<'s, 'env> + 'b) = rule;
-        // SAFETY: as above.
-        let compute: *const (dyn Recompute<'s, 'env> + 's) = unsafe { core::mem::transmute(compute) };
-        self.cx.start(driver, compute);
-        // SAFETY: `Projection` is `repr(transparent)`.
-        unsafe { &*(out as *const crate::Keyed<'s, K, W> as *const crate::Projection<'s, K, W>) }
-    }
 
     /// A resource owned by this scope ([`Cx::resource`]): when the scope
     /// ends, its fetch is cancelled and its hold released.
@@ -763,7 +731,6 @@ impl<'a, 's, 'env, H: crate::PlaceMut<'s> + ?Sized> IndexMut<&'a H> for Scoped<'
 }
 
 impl<'b, 'p, 's: 'b, 'env: 's> crate::Build<'b, 's, 'env> for Scoped<'b, 'p, 's, 'env> {
-    fn __filter_map<K: Ord + Clone + 's, V: 's, W: PartialEq + 's>(&mut self, source: &'b crate::Keyed<'s, K, V>, map: impl Fn(&Cx<'s, 'env>, &K, &V) -> Option<W> + 'b) -> &'b crate::Projection<'s, K, W> { self.filter_map_in(source, map) }
     fn __install<P: crate::Pipeline<'s, 'env> + 'b>(&mut self, pipeline: P) -> &'b P {
         let this: *mut crate::chain::Installed<P> = self.keep(crate::chain::Installed(pipeline));
         let node = self.cx.add_node(Kind::Input);
@@ -779,20 +746,4 @@ impl<'b, 'p, 's: 'b, 'env: 's> crate::Build<'b, 's, 'env> for Scoped<'b, 'p, 's,
         // SAFETY: as above.
         unsafe { crate::chain::Installed::install(this, &mut self.cx, node, compute, me); &(*this).0 }
     }
-    fn __index<K: Ord + Clone + 's, S: Ord + Clone + 's, W: Clone + 's>(&mut self, source: &'b crate::Keyed<'s, K, (S, W)>) -> &'b crate::Order<'s, K, S, W> {
-        // SAFETY: the source outlives this scope's `'b`; the index leaves
-        // its list when the scope is freed (`OwnedNodes::detach`).
-        let source: &'s crate::Keyed<'s, K, (S, W)> = unsafe { &*(source as *const crate::Keyed<'s, K, (S, W)>) };
-        let index = self.keep(crate::Order::new(source));
-        let touch: *const (dyn crate::Touch + 'b) = index;
-        let owned: *const (dyn crate::OwnedNodes + 'b) = index;
-        // SAFETY: as in `fold_in`.
-        let (touch, owned): (*const (dyn crate::Touch + 's), *const (dyn crate::OwnedNodes + 's)) = unsafe { (core::mem::transmute(touch), core::mem::transmute(owned)) };
-        unsafe { &mut *source.inner.get() }.folds.push(touch);
-        self.rec().collections.push(owned);
-        // SAFETY: as in `input`.
-        unsafe { &*index }
-    }
-    fn __derive<T: PartialEq + 's>(&mut self, rule: impl Fn(&Cx<'s, 'env>) -> T + 'b) -> &'b Derived<'s, T> { self.derive(rule) }
-    fn __project<K: Ord + Clone + 's, V: PartialEq + 's>(&mut self, rule: impl Fn(&Cx<'s, 'env>, &mut crate::Draft<'_, K, V>) + 'b) -> &'b crate::Projection<'s, K, V> { self.project(rule) }
 }

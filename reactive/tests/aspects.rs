@@ -1,5 +1,6 @@
 //! Models and aspects, and panics in rules.
 
+use craft_reactive::Chain;
 use craft_reactive::{Model, root};
 use std::cell::Cell;
 

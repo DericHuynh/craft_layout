@@ -1,6 +1,7 @@
-//! Chains over collections: `iter()` and `sorted_iter(by)`, their adapters
+//! Chains over collections: `iter()`, its stages (`sort_by`, `unordered`, adapters)
 //! and consumers, against what a computation from scratch gives.
 
+use craft_reactive::Chain;
 use craft_reactive::root;
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -72,7 +73,7 @@ fn consumers_in_a_scope() {
         for _ in 0..10 {
             let (child, (sum, first)) = cx.scope(|cx| {
                 let sum = items.iter().sum(cx);
-                let first = items.sorted_iter(|_, _, &v| v).first(cx);
+                let first = items.iter().sort_by(|_, _, &v| v).first(cx);
                 (cx[sum], cx[first])
             });
             assert_eq!(sum, cx.iter(items).map(|(_, v)| *v).sum::<u32>());
@@ -92,11 +93,24 @@ fn sorted_matches_a_sort_from_scratch() {
         root(|cx| {
             let items = cx.keyed::<u32, u32>();
             let shift = cx.input(0u32);
-            macro_rules! sorted { () => { items.sorted_iter(move |cx, _, &v| (v + cx[shift]) % 7) } }
+            macro_rules! sorted { () => { items.iter().sort_by(move |cx, _, &v| (v + cx[shift]) % 7) } }
             let first = sorted!().first(cx);
             let last = sorted!().last(cx);
             let top = sorted!().take(4).collect(cx);
             let doubled_first = sorted!().filter(|_, &k, _| k % 3 != 0).map(|_, _, &v| v * 2).first(cx);
+            let third = sorted!().nth(cx, 2);
+            let where5 = sorted!().position(cx, 5);
+            // Sorted after a stage: by the stage's item.
+            let by_double = items.iter().map(|_, _, &v| v * 2).sort_by(|_, &k, &w| (w % 5, k)).take(3).collect(cx);
+            // Key order positions.
+            let lowest_key = items.iter().first(cx);
+            let keys3 = items.iter().take(3).collect(cx);
+            let key_last = items.iter().filter(|_, _, &v| v % 2 == 0).last(cx);
+            // Unordered: a bag, and extremes by value.
+            let bag = items.iter().unordered().collect(cx);
+            let odd_bag = items.iter().filter(|_, _, &v| v % 2 == 1).unordered().collect(cx);
+            let any_max = items.iter().unordered().max(cx);
+            let any_min = items.iter().map(|_, _, &v| v / 3).unordered().min(cx);
             let mut model = BTreeMap::new();
             for _ in 0..if cfg!(miri) { 40 } else { 800 } {
                 let k = rng.below(30) as u32;
@@ -112,8 +126,22 @@ fn sorted_matches_a_sort_from_scratch() {
                     order.sort();
                     assert_eq!(cx[first], order.first().map(|&(_, k, v)| (k, v)), "seed {seed}");
                     assert_eq!(cx[last], order.last().map(|&(_, k, v)| (k, v)), "seed {seed}");
-                    let want: BTreeMap<u32, u32> = order.iter().take(4).map(|&(_, k, v)| (k, v)).collect();
-                    assert_eq!(cx.iter(top).map(|(&k, &v)| (k, v)).collect::<BTreeMap<_, _>>(), want, "seed {seed}");
+                    let want: Vec<(u32, u32)> = order.iter().take(4).map(|&(_, k, v)| (k, v)).collect();
+                    assert_eq!(cx[top], want, "seed {seed}");
+                    assert_eq!(cx[third], order.get(2).map(|&(_, k, v)| (k, v)), "seed {seed}");
+                    assert_eq!(cx[where5], order.iter().position(|&(_, k, _)| k == 5), "seed {seed}");
+                    let mut doubled: Vec<(u32, u32, u32)> = model.iter().map(|(&k, &v)| ((v * 2) % 5, k, v * 2)).collect();
+                    doubled.sort();
+                    assert_eq!(cx[by_double], doubled.iter().take(3).map(|&(_, k, w)| (k, w)).collect::<Vec<_>>(), "seed {seed}");
+                    assert_eq!(cx[lowest_key], model.iter().next().map(|(&k, &v)| (k, v)), "seed {seed}");
+                    assert_eq!(cx[keys3], model.iter().take(3).map(|(&k, &v)| (k, v)).collect::<Vec<_>>(), "seed {seed}");
+                    assert_eq!(cx[key_last], model.iter().filter(|(_, v)| **v % 2 == 0).last().map(|(&k, &v)| (k, v)), "seed {seed}");
+                    let as_set = |v: &Vec<(u32, u32)>| v.iter().copied().collect::<BTreeMap<_, _>>();
+                    assert_eq!(cx[bag].len(), model.len(), "seed {seed}");
+                    assert_eq!(as_set(&cx[bag]), model, "seed {seed}");
+                    assert_eq!(as_set(&cx[odd_bag]), model.iter().filter(|(_, v)| **v % 2 == 1).map(|(&k, &v)| (k, v)).collect(), "seed {seed}");
+                    assert_eq!(cx[any_max].map(|(k, v)| (model[&k], v)), model.values().max().map(|&v| (v, v)), "seed {seed}");
+                    assert_eq!(cx[any_min].map(|(k, v)| (model[&k] / 3, v)), model.values().map(|v| v / 3).min().map(|v| (v, v)), "seed {seed}");
                     let kept = order.iter().find(|&&(_, k, _)| k % 3 != 0).map(|&(_, k, v)| (k, v * 2));
                     assert_eq!(cx[doubled_first], kept, "seed {seed}");
                 }
@@ -122,25 +150,98 @@ fn sorted_matches_a_sort_from_scratch() {
     }
 }
 
-/// A key outside the window: its reader does not re-run while the top
-/// changes elsewhere.
+/// A window's readers re-run when the window changes, not when entries
+/// outside it do.
 #[test]
-fn a_take_window_marks_only_what_enters_or_leaves() {
+fn a_take_window_changes_only_when_its_items_do() {
     let runs = Cell::new(0);
     root(|cx| {
         let items = cx.keyed::<u32, u32>();
         for k in 0..100 { cx.insert(items, k, k); }
-        let low3 = items.sorted_iter(|_, _, &v| v).take(3).collect(cx);
+        let low3 = items.iter().sort_by(|_, _, &v| v).take(3).collect(cx);
         let runs = &runs;
-        let one = cx.derive(move |cx| { runs.set(runs.get() + 1); cx.get(low3, &1).copied() });
-        assert_eq!(cx[one], Some(1));
-        for k in 50..100 { *cx.get_mut(items, &k).unwrap() += 1; let _ = cx[one]; }
+        let keys = cx.derive(move |cx| { runs.set(runs.get() + 1); cx[low3].iter().map(|&(k, _)| k).collect::<Vec<_>>() });
+        assert_eq!(cx[keys], [0, 1, 2]);
+        for k in 50..100 { *cx.get_mut(items, &k).unwrap() += 1; let _ = cx[keys]; }
         assert_eq!(runs.get(), 1, "changes outside the window");
         cx.insert(items, 200, 0);
-        assert_eq!(cx.keys(low3).copied().collect::<Vec<_>>(), [0, 1, 200]);
-        assert_eq!(cx[one], Some(1));
+        assert_eq!(cx[keys], [0, 200, 1]);
         cx.insert(items, 201, 0);
-        assert_eq!(cx[one], None, "1 left the window");
-        assert_eq!(runs.get(), 2);
+        assert_eq!(cx[keys], [0, 200, 201]);
+        assert_eq!(runs.get(), 3);
+    });
+}
+
+/// A chain into a sink makes no node per entry for stages that read no
+/// cell; an entry whose run reads one gets a node then, and only such
+/// entries re-run when that cell changes.
+#[test]
+fn entries_get_nodes_only_when_they_read_a_cell() {
+    let runs = Cell::new(0);
+    root(|cx| {
+        let items = cx.keyed::<u32, u32>();
+        for k in 0..1000 { cx.insert(items, k, k); }
+        let before = cx.__node_count();
+        let doubled = items.iter().map(|_, _, &v| v * 2).sum(cx);
+        assert_eq!(cx[doubled], 999 * 1000);
+        assert!(cx.__node_count() - before < 10, "no node per entry: {} made", cx.__node_count() - before);
+        // Only multiples of 100 read the factor.
+        let factor = cx.input(1u32);
+        let runs = &runs;
+        let before = cx.__node_count();
+        let scaled = items.iter().map(move |cx, _, &v| { runs.set(runs.get() + 1); if v % 100 == 0 { v * cx[factor] } else { v } }).sum(cx);
+        assert_eq!(cx[scaled], 999 * 500);
+        let made = cx.__node_count() - before;
+        assert!((10..20).contains(&made), "a node for each of the 10 entries that read: {made} made");
+        let ran = runs.get();
+        cx[factor] = 2;
+        assert_eq!(cx[scaled], 999 * 500 + (0..1000).step_by(100).sum::<u32>());
+        assert_eq!(runs.get() - ran, 10, "only the entries that read the factor");
+        *cx.get_mut(items, &7).unwrap() = 70;
+        assert_eq!(cx[scaled], 999 * 500 + 4500 + 63);
+        assert_eq!(runs.get() - ran, 11, "and the changed one");
+    });
+}
+
+/// A sink fed by a projection costs the keys its run changed: its entries
+/// do not each read the projection's rule.
+#[test]
+fn a_sum_over_a_projection_costs_what_it_changed() {
+    let runs = Cell::new(0);
+    root(|cx| {
+        let at = cx.input(0u32);
+        let window = cx.project(move |cx, out| { let i = cx[at]; out.insert(i % 1000, i); });
+        let runs = &runs;
+        let total = window.iter().map(move |_, _, &v| { runs.set(runs.get() + 1); v as u64 }).sum(cx);
+        // The projection runs when read: read each step.
+        for i in 0..1000 { cx[at] = i; let _ = cx[total]; }
+        assert_eq!(cx[total], (0..1000u64).sum());
+        let ran = runs.get();
+        for i in 1000..1100 { cx[at] = i; let _ = cx[total]; }
+        assert_eq!(runs.get() - ran, 100, "one entry a step, of 1,000");
+        assert_eq!(cx[total], (100..1100u64).sum());
+    });
+}
+
+/// Lazy entries' nodes go with a scope's chain.
+#[test]
+fn lazy_nodes_go_with_their_scope() {
+    root(|cx| {
+        let items = cx.keyed::<u32, u32>();
+        for k in 0..200 { cx.insert(items, k, k); }
+        let factor = cx.input(1u32);
+        let mut nodes = None;
+        for round in 0..20u32 {
+            let (child, total) = cx.scope(|cx| {
+                let total = items.iter().map(move |cx, _, &v| v * cx[factor]).sum(cx);
+                cx[total]
+            });
+            assert_eq!(total, (0..200).sum::<u32>() * (1 + round % 2));
+            cx.dispose_scope(child);
+            cx[factor] = 1 + (round + 1) % 2;
+            let now = cx.__node_count();
+            assert!(nodes.is_none_or(|n| now <= n), "freed ids are reused: {now} after {nodes:?}");
+            nodes.get_or_insert(now);
+        }
     });
 }

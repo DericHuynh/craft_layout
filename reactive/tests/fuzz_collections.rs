@@ -4,6 +4,7 @@
 //! key re-runs only when that key's value or presence changed), and family
 //! garbage collection.
 
+use craft_reactive::Chain;
 use craft_reactive::root;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;

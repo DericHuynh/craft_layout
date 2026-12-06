@@ -2,6 +2,7 @@
 //! app would use it (`App`, events, a fake server, a "screen" log). See
 //! ComptuationEngineDesignDoc.md, Appendix F, for what it found.
 
+use craft_reactive::Chain;
 use craft_reactive::{App, Cx, Keyed, Resource};
 use std::cell::RefCell;
 use std::collections::BTreeMap;

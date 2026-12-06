@@ -1,5 +1,6 @@
 //! Keyed cells (collections and families) and folds.
 
+use craft_reactive::Chain;
 use craft_reactive::root;
 use std::cell::{Cell, RefCell};
 
@@ -150,6 +151,21 @@ fn a_fold_counts_without_rescanning() {
     });
 }
 
+/// A total of two numbers, summed as std sums: `Sum` for the empty total,
+/// `+=` and `-=` by reference for an entry in and out.
+#[derive(Clone, PartialEq, Debug)]
+struct Stock { count: i64, value: i64 }
+
+impl core::iter::Sum for Stock {
+    fn sum<I: Iterator<Item = Stock>>(items: I) -> Stock { items.fold(Stock { count: 0, value: 0 }, |mut a, b| { a += &b; a }) }
+}
+impl core::ops::AddAssign<&Stock> for Stock {
+    fn add_assign(&mut self, other: &Stock) { self.count += other.count; self.value += other.value; }
+}
+impl core::ops::SubAssign<&Stock> for Stock {
+    fn sub_assign(&mut self, other: &Stock) { self.count -= other.count; self.value -= other.value; }
+}
+
 #[test]
 fn a_fold_over_existing_entries_and_its_cutoff() {
     let downstream = Cell::new(0);
@@ -157,9 +173,9 @@ fn a_fold_over_existing_entries_and_its_cutoff() {
         let stock = cx.keyed::<&str, (i64, i64)>();
         cx.insert(stock, "a", (2, 5));
         cx.insert(stock, "b", (1, 7));
-        let value = stock.iter().map(|_, _, &(n, price)| (n, n * price)).sum(cx);
-        assert_eq!(cx[value], (3, 17));
-        let any = cx.derive(|cx| { downstream.set(downstream.get() + 1); cx[value].0 > 0 });
+        let value = stock.iter().map(|_, _, &(n, price)| Stock { count: n, value: n * price }).sum(cx);
+        assert_eq!(cx[value], Stock { count: 3, value: 17 });
+        let any = cx.derive(|cx| { downstream.set(downstream.get() + 1); cx[value].count > 0 });
         cx.insert(stock, "a", (2, 5));
         assert!(cx[any]);
         assert_eq!(downstream.get(), 1, "an equal total stops propagation");

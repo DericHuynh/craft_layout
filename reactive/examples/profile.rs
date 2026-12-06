@@ -1,6 +1,7 @@
 //! One workload per run, for `valgrind --tool=callgrind`:
 //! `cargo build --release --example profile && valgrind --tool=callgrind target/release/examples/profile <workload>`.
 
+use craft_reactive::Chain;
 use craft_reactive::root;
 use std::hint::black_box;
 

@@ -2,6 +2,7 @@
 //! a [`Which`](craft_reactive::Which)'s rows, a projection's keys, and a
 //! collection's length.
 
+use craft_reactive::Chain;
 use craft_reactive::root;
 use std::cell::Cell;
 

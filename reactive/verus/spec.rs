@@ -11,6 +11,8 @@
 //! trusted boundary: each forwards to one engine call, and its spec states
 //! only ranks.
 #![allow(unused)]
+#[allow(unused_imports)]
+use craft_reactive::Chain;
 use vstd::prelude::*;
 
 verus! {
@@ -186,10 +188,10 @@ impl<'a, 's, 'env> Cx<'a, 's, 'env> {
 
     /// An incremental sum, `c.iter().map(..).sum(cx)`. `map` reads no
     /// cells, so the sum has rank 1.
-    /// (`Group` is only a bound here; its methods are not specified.)
+    /// (`Summable` is only a bound here; its methods are not specified.)
     #[verifier::external_body]
     #[verifier::allow(undeclared_external_trait)]
-    pub fn sum<K: Ord + Clone + 's, V: 's, A: craft_reactive::Group + 's, F: Fn(&K, &V) -> A + 's>(&mut self, c: Keyed<'s, K, V>, map: F) -> (d: Derived<'s, A>)
+    pub fn sum<K: Ord + Clone + 's, V: 's, A: craft_reactive::Summable + 's, F: Fn(&K, &V) -> A + 's>(&mut self, c: Keyed<'s, K, V>, map: F) -> (d: Derived<'s, A>)
         requires forall|k: &K, v: &V| call_requires(map, (k, v)),
         ensures d.rank@ == 1,
     {
@@ -199,7 +201,7 @@ impl<'a, 's, 'env> Cx<'a, 's, 'env> {
     /// A collection mapped entry by entry, `c.iter().filter_map(..).collect(cx)`,
     /// of rank `rank`: each entry's map reads like a derive's of that rank.
     #[verifier::external_body]
-    pub fn collect<K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Reader<'_, 's, 'env>, &K, &V) -> Option<W> + 's>(&mut self, rank: Ghost<nat>, c: Keyed<'s, K, V>, map: F) -> (p: Projection<'s, K, W>)
+    pub fn collect<K: Ord + Clone + 's, V: 's, W: Clone + PartialEq + 's, F: Fn(&Reader<'_, 's, 'env>, &K, &V) -> Option<W> + 's>(&mut self, rank: Ghost<nat>, c: Keyed<'s, K, V>, map: F) -> (p: Projection<'s, K, W>)
         requires
             0 < rank@,
             forall|r: &Reader<'_, 's, 'env>, k: &K, v: &V| r.rank@ == rank@ ==> call_requires(map, (r, k, v)),

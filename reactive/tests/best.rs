@@ -2,6 +2,7 @@
 //! order, always what a scan from scratch gives; and a change that leaves
 //! the winner alone runs no scan.
 
+use craft_reactive::Chain;
 use craft_reactive::root;
 use std::cell::Cell;
 use std::collections::BTreeMap;

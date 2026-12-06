@@ -1,6 +1,7 @@
 //! The §21 workloads: `cargo run --release --example bench`
 //! (`BENCH=keyed` for the workloads whose names contain it).
 
+use craft_reactive::Chain;
 use craft_reactive::{root, Cx, Model};
 
 /// An entry with fields, for the entry and `fields` workloads.
@@ -261,15 +262,15 @@ fn main() {
     root(|cx| {
         let items = cx.keyed::<u32, u32>();
         for k in 0..10_000u32 { cx.insert(items, k, k * 7 % 10_007); }
-        let low = items.sorted_iter(|_, _, &v| v).first(cx);
-        let page = items.sorted_iter(|_, _, &v| v).take(20).collect(cx);
-        let one = cx.derive(move |cx| cx.get(page, &0).copied());
+        let low = items.iter().sort_by(|_, _, &v| v).first(cx);
+        let page = items.iter().sort_by(|_, _, &v| v).take(20).collect(cx);
+        let one = cx.derive(move |cx| cx[page].iter().any(|&(k, _)| k == 0));
         black_box((cx[low], cx[one]));
-        time("sorted_iter: one entry changed + first (O(log n))", 1_000_000, || for i in 0..1_000_000u32 {
+        time("sort_by: one entry changed + first (O(log n))", 1_000_000, || for i in 0..1_000_000u32 {
             *cx.get_mut(items, &(i % 10_000)).unwrap() = (i * 13) % 10_007;
             black_box(cx[low]);
         });
-        time("sorted_iter: one entry changed + top 20 key reader", 1_000_000, || for i in 0..1_000_000u32 {
+        time("sort_by: one entry changed + top 20 window reader", 1_000_000, || for i in 0..1_000_000u32 {
             *cx.get_mut(items, &(i % 10_000)).unwrap() = (i * 17) % 10_007;
             black_box(cx[one]);
         });
@@ -287,6 +288,50 @@ fn main() {
         time("map + collect, then sum: one entry changed", 1_000_000, || for i in 0..1_000_000u32 {
             *cx.get_mut(items, &(i % 10_000)).unwrap() += 1;
             black_box(cx[staged]);
+        });
+    });
+    root(|cx| {
+        let items = cx.keyed::<u32, u64>();
+        for k in 0..10_000u32 { cx.insert(items, k, k as u64); }
+        let bag = items.iter().filter(|_, _, &v| v % 2 == 0).unordered().collect(cx);
+        let keyed = items.iter().filter(|_, _, &v| v % 2 == 0).collect(cx);
+        let size = cx.derive(move |cx| cx[bag].len());
+        let keyed_size = cx.derive(move |cx| cx.len(keyed));
+        black_box((cx[size], cx[keyed_size]));
+        time("unordered collect: one entry in or out (bag, swap-back)", 1_000_000, || for i in 0..1_000_000u32 {
+            *cx.get_mut(items, &(i % 10_000)).unwrap() += 1;
+            black_box(cx[size]);
+        });
+        time("key-order collect: one entry in or out (by key)", 1_000_000, || for i in 0..1_000_000u32 {
+            *cx.get_mut(items, &(i % 10_000)).unwrap() += 1;
+            black_box(cx[keyed_size]);
+        });
+    });
+    root(|cx| {
+        // A project feeding a chain: per step one key changes of 10,000.
+        let at = cx.input(0u32);
+        let window = cx.project(move |cx, out| { let i = cx[at]; out.insert(i % 10_000, i as u64); });
+        let total = window.iter().map(|_, _, &v| v * 2).sum(cx);
+        for i in 0..10_000u32 { cx[at] = i; black_box(cx[total]); }
+        time("project > map > sum: one key changed of 10,000", 100_000, || for i in 0..100_000u32 {
+            cx[at] = 10_000 + i;
+            black_box(cx[total]);
+        });
+    });
+    root(|cx| {
+        // Zero cost: three adapters against the same work fused by hand.
+        let items = cx.keyed::<u32, u64>();
+        for k in 0..10_000u32 { cx.insert(items, k, k as u64); }
+        let chained = items.iter().map(|_, _, &v| v + 1).filter(|_, _, &v| v % 3 != 0).map(|_, _, &v| v * 2).sum(cx);
+        let fused = items.iter().filter_map(|_, _, &v| { let v = v + 1; (v % 3 != 0).then_some(v * 2) }).sum(cx);
+        black_box((cx[chained], cx[fused]));
+        time("zero cost: map, filter, map into sum", 1_000_000, || for i in 0..1_000_000u32 {
+            *cx.get_mut(items, &(i % 10_000)).unwrap() += 1;
+            black_box(cx[chained]);
+        });
+        time("zero cost: one fused filter_map into sum", 1_000_000, || for i in 0..1_000_000u32 {
+            *cx.get_mut(items, &(i % 10_000)).unwrap() += 1;
+            black_box(cx[fused]);
         });
     });
         time("root setup and teardown (100 cells)", 10_000, || for _ in 0..10_000 {

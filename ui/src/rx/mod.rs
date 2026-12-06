@@ -119,7 +119,7 @@ use core::ptr::NonNull;
 use craft_reactive::{Build, Child, Cx, Scope, Scoped};
 /// The cell handles components keep and pass around.
 /// `Model` is the trait and its derive: `#[derive(Model)]` on a struct.
-pub use craft_reactive::{Derived, Field, FieldAt, FieldOf, HandlerId, Input, Keyed, Lens, Model, Place, PlaceMut, lens};
+pub use craft_reactive::{Chain, Derived, Field, FieldAt, FieldOf, HandlerId, Input, Keyed, Lens, Model, Place, PlaceMut, lens};
 /// Which key is chosen, read per key ([`Ui::which`]).
 pub type Which<'b, K> = craft_reactive::Which<'b, 'static, K>;
 
@@ -152,11 +152,7 @@ impl<'b> core::ops::DerefMut for Ui<'b> {
 /// A component's collection chains are its scope's: `items.iter()...
 /// .collect(cx)` goes with the component.
 impl<'b> craft_reactive::Build<'b, 'static, 'static> for Ui<'b> {
-    fn __filter_map<K: Ord + Clone + 'static, V: 'static, W: PartialEq + 'static>(&mut self, source: &'b Keyed<'static, K, V>, map: impl Fn(&Cx<'static, 'static>, &K, &V) -> Option<W> + 'b) -> &'b craft_reactive::Projection<'static, K, W> { self.0.__filter_map(source, map) }
     fn __install<P: craft_reactive::Pipeline<'static, 'static> + 'b>(&mut self, pipeline: P) -> &'b P { self.0.__install(pipeline) }
-    fn __index<K: Ord + Clone + 'static, S: Ord + Clone + 'static, W: Clone + 'static>(&mut self, source: &'b Keyed<'static, K, (S, W)>) -> &'b craft_reactive::Order<'static, K, S, W> { self.0.__index(source) }
-    fn __derive<T: PartialEq + 'static>(&mut self, rule: impl Fn(&Cx<'static, 'static>) -> T + 'b) -> &'b Derived<'static, T> { self.0.__derive(rule) }
-    fn __project<K: Ord + Clone + 'static, V: PartialEq + 'static>(&mut self, rule: impl Fn(&Cx<'static, 'static>, &mut craft_reactive::Draft<'_, K, V>) + 'b) -> &'b craft_reactive::Projection<'static, K, V> { self.0.__project(rule) }
 }
 
 impl<'b, 'p> core::ops::Deref for Sub<'b, 'p> {

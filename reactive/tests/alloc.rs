@@ -1,5 +1,6 @@
 //! No allocation on reads or steady-state writes (§21).
 
+use craft_reactive::Chain;
 use craft_reactive::root;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

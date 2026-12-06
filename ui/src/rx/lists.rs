@@ -29,7 +29,7 @@
 
 #[allow(unused_imports)]
 use super::*;
-use craft_reactive::{Keyed, Projection};
+use craft_reactive::{Chain, Keyed, Projection};
 use alloc::collections::BTreeSet;
 
 /// A cell made in a view's scope, as a feature struct keeps it
@@ -339,7 +339,7 @@ impl<'b> Ui<'b> {
     /// What `f` makes of each entry `source` keeps, per key, made again
     /// only for an entry that changed (or whose cells `f` read did):
     /// `cx.get(made, &key)`, `cx.iter(made)`.
-    pub fn map<Q: Query<'b>, W: PartialEq + 'static>(&mut self, source: Q, f: impl Fn(&Ctx, &Q::Value) -> W + 'b) -> &'b Projection<'static, Q::Key, W> {
+    pub fn map<Q: Query<'b>, W: Clone + PartialEq + 'static>(&mut self, source: Q, f: impl Fn(&Ctx, &Q::Value) -> W + 'b) -> &'b Projection<'static, Q::Key, W> {
         source.collection().iter().filter_map(move |cx, _, v| source.rank(cx, v).map(|_| f(cx, v))).collect(&mut self.0)
     }
     /// Each entry `source` keeps with the entry of `other` that `key_of`

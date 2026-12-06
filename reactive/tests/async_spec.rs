@@ -11,6 +11,7 @@
 //! "Outside rules" means a read with `&mut Cx` or in `apply`, like Solid's
 //! untracked reads in event handlers. A tick is a transaction.
 
+use craft_reactive::Chain;
 use craft_reactive::root;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
