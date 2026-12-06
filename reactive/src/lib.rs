@@ -183,7 +183,7 @@ mod table;
 
 use arena::Arena;
 pub use scope::{Child, HandlerId, Scope, Scoped};
-pub use chain::{All, Build, Iter, Mapped, Order, SortedIter, SortedSource, Take};
+pub use chain::{All, Build, Iter, Listener, Mapped, Order, Pipeline, SortedIter, SortedSource, Take};
 
 /// Declares a struct as a model: `cx.model(value)` makes a cell of it
 /// whose fields are handles of their own: `cx[app.title]` reads the title
@@ -1647,25 +1647,8 @@ pub(crate) trait OwnedNodes {
     fn detach(&self) {}
 }
 
-impl<'s, K, V, A, F> OwnedNodes for FoldState<'s, K, V, A, F> {
-    /// Its cell is the scope's own node.
-    fn owned_nodes(&self) -> Vec<u32> { Vec::new() }
-    /// The source collection stops touching it: it outlives the fold's
-    /// scope, so the fold must leave its list.
-    fn detach(&self) {
-        let me = self as *const Self as *const u8;
-        // SAFETY: the source collection outlives the fold's scope, and no
-        // reference into its inner state is alive while scopes are freed.
-        unsafe { &mut *self.keyed.inner.get() }.folds.retain(|&touch| touch as *const u8 != me);
-    }
-}
-
-impl<'s, 'env, K, V, W, F> OwnedNodes for MapRule<'s, 'env, K, V, W, F> {
-    fn owned_nodes(&self) -> Vec<u32> {
-        // Flags it adopted from readers of absent keys; its output reports
-        // the rest (driver, entries, absent flags).
-        self.adopted.borrow().values().copied().collect()
-    }
+impl<'s, 'env, K: Ord + Clone + 's, V, W: PartialEq + 's, F, O: EntryOut<'s, 'env, K, W>> OwnedNodes for MapRule<'s, 'env, K, V, W, F, O> {
+    fn owned_nodes(&self) -> Vec<u32> { self.out.owned_nodes() }
     fn map_slot(&self) -> Option<u32> { Some(self.owner) }
 }
 
@@ -1935,9 +1918,10 @@ impl<'s, 'env, K: Ord + Clone + 's, V: PartialEq + 's, F: Fn(&Cx<'s, 'env>, &mut
 /// the driver when queued. Output slot `i` belongs to source slot `i`, and
 /// its node is the entry cell, so a key's readers depend on that entry
 /// alone: a change elsewhere marks nothing of theirs.
-struct MapRule<'s, 'env, K, V, W, F> {
+struct MapRule<'s, 'env, K, V, W, F, O> {
     source: &'s Keyed<'s, K, V>,
-    out: &'s Keyed<'s, K, W>,
+    /// Where the entries' outputs go: a collection, or a sink.
+    out: O,
     map: F,
     /// This projection's index in `Graph::maps`.
     owner: u32,
@@ -1945,41 +1929,60 @@ struct MapRule<'s, 'env, K, V, W, F> {
     /// a graph node computed by this rule ([`MapEntries`]), its slot kept
     /// in its rule part, with nothing allocated for it.
     entries: core::cell::Cell<u32>,
-    _env: PhantomData<fn(&'env ())>,
-    any: core::cell::Cell<bool>,
-    structural: core::cell::Cell<bool>,
+    _env: PhantomData<fn(&'env ()) -> W>,
     /// How many entries are pending, loading and waiting, and their hold:
     /// while any is, so is the driver, and with it `iter`, `len` and folds
     /// over the output.
     holds: core::cell::Cell<[u32; 3]>,
     group: core::cell::Cell<u32>,
+}
+
+/// Where a [`MapRule`]'s entries' outputs go: a collection ([`Collected`],
+/// `collect`) or a sink (`chain::Reduced`, `sum`, `max`, ...).
+pub(crate) trait EntryOut<'s, 'env, K, W> {
+    /// Source slot `slot`, key `key`, has an entry now, whose node is `node`.
+    fn grow(&self, key: &K, slot: u32, node: u32);
+    /// Entry `slot`'s output is `new`; whether that changed it.
+    fn put(&self, cx: &Cx<'s, 'env>, slot: u32, new: Option<W>) -> bool;
+    /// The driver's run ends, its entries run: what of it changed.
+    fn report(&self, cx: &Cx<'s, 'env>) -> Aspects;
+    /// Nodes it made, freed with its scope.
+    fn owned_nodes(&self) -> Vec<u32>;
+}
+
+/// The outputs as a collection by key ([`Iter::collect`]).
+pub(crate) struct Collected<'s, K, W> {
+    out: &'s Keyed<'s, K, W>,
+    any: core::cell::Cell<bool>,
+    structural: core::cell::Cell<bool>,
     /// Per output slot, the flag its readers read while the key was absent
     /// from the source: notified when the entry's output first changes, so
     /// a key that arrives filtered out re-runs nobody.
     adopted: RefCell<BTreeMap<u32, u32>>,
 }
 
-/// A [`MapRule`] seen as its entries' rule: every entry's node computes
-/// through this one pointer, the rule's own (the closure is the
-/// collection's, not each entry's), and finds which entry it is from its
-/// running rule part's `slot`.
-#[repr(transparent)]
-struct MapEntries<R>(R);
-
-impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env>, &K, &V) -> Option<W>> Recompute<'s, 'env> for MapEntries<MapRule<'s, 'env, K, V, W, F>> {
-    fn recompute(&self, cx: &Cx<'s, 'env>) -> Aspects {
-        let slot = { let graph = cx.graph.borrow(); graph.rules[graph.runs.last().expect("an entry is running").rule as usize].slot };
-        if self.0.run(cx, slot) { ALL } else { Aspects::NONE }
+impl<'s, K, W> Collected<'s, K, W> {
+    pub(crate) fn new(out: &'s Keyed<'s, K, W>) -> Self {
+        Collected { out, any: core::cell::Cell::new(false), structural: core::cell::Cell::new(false), adopted: RefCell::new(BTreeMap::new()) }
     }
 }
 
-impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env>, &K, &V) -> Option<W>> MapRule<'s, 'env, K, V, W, F> {
-    /// Runs entry `slot`'s map; whether its output changed.
-    fn run(&self, cx: &Cx<'s, 'env>, slot: u32) -> bool {
-        let source = cx.keyed_read(self.source);
-        let entry = &source.slots[slot as usize];
-        cx.read_key(self.source.driver, cx.entry_node(entry), ALL);
-        let new = entry.value.as_ref().and_then(|value| (self.map)(cx, &entry.key, value));
+impl<'s, 'env, K: Ord + Clone + 's, W: PartialEq + 's> EntryOut<'s, 'env, K, W> for Collected<'s, K, W> {
+    fn grow(&self, key: &K, slot: u32, node: u32) {
+        // A reader of the key while it was absent read a flag: it re-runs
+        // when the entry's output changes (from absent), and then reads
+        // the entry.
+        if let Some(absent) = self.out.absent.borrow_mut().remove(key) {
+            self.adopted.borrow_mut().insert(slot, absent);
+        }
+        // SAFETY: only the driver's run grows the output, and no reference
+        // into it is alive while the driver is not clean (S4).
+        let out = unsafe { &mut *self.out.inner.get() };
+        out.slots.push(Slot { node: core::cell::Cell::new(node), key: key.clone(), value: None });
+        out.index.insert(key.clone(), slot);
+    }
+
+    fn put(&self, cx: &Cx<'s, 'env>, slot: u32, new: Option<W>) -> bool {
         // SAFETY: an entry runs only inside its driver's run: it is queued
         // whenever it leaves the clean state, and every read of the output
         // runs the driver first. So the output is not clean and no reference
@@ -2002,9 +2005,42 @@ impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env
         ChangeLog::note(&self.out.log, slot);
         true
     }
+
+    fn report(&self, cx: &Cx<'s, 'env>) -> Aspects { report(cx, self.out, self.any.replace(false), self.structural.replace(false)) }
+
+    fn owned_nodes(&self) -> Vec<u32> {
+        // Flags it adopted from readers of absent keys; the output collection
+        // reports the rest (driver, entries, absent flags).
+        self.adopted.borrow().values().copied().collect()
+    }
 }
 
-impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env>, &K, &V) -> Option<W> + 's> Recompute<'s, 'env> for MapRule<'s, 'env, K, V, W, F> {
+/// A [`MapRule`] seen as its entries' rule: every entry's node computes
+/// through this one pointer, the rule's own (the closure is the
+/// collection's, not each entry's), and finds which entry it is from its
+/// running rule part's `slot`.
+#[repr(transparent)]
+struct MapEntries<R>(R);
+
+impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env>, &K, &V) -> Option<W>, O: EntryOut<'s, 'env, K, W>> Recompute<'s, 'env> for MapEntries<MapRule<'s, 'env, K, V, W, F, O>> {
+    fn recompute(&self, cx: &Cx<'s, 'env>) -> Aspects {
+        let slot = { let graph = cx.graph.borrow(); graph.rules[graph.runs.last().expect("an entry is running").rule as usize].slot };
+        if self.0.run(cx, slot) { ALL } else { Aspects::NONE }
+    }
+}
+
+impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env>, &K, &V) -> Option<W>, O: EntryOut<'s, 'env, K, W>> MapRule<'s, 'env, K, V, W, F, O> {
+    /// Runs entry `slot`'s map; whether its output changed.
+    fn run(&self, cx: &Cx<'s, 'env>, slot: u32) -> bool {
+        let source = cx.keyed_read(self.source);
+        let entry = &source.slots[slot as usize];
+        cx.read_key(self.source.driver, cx.entry_node(entry), ALL);
+        let new = entry.value.as_ref().and_then(|value| (self.map)(cx, &entry.key, value));
+        self.out.put(cx, slot, new)
+    }
+}
+
+impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env>, &K, &V) -> Option<W>, O: EntryOut<'s, 'env, K, W>> Recompute<'s, 'env> for MapRule<'s, 'env, K, V, W, F, O> {
     fn recompute(&self, cx: &Cx<'s, 'env>) -> Aspects {
         // New source keys: an output slot and an entry each, queued.
         cx.read_node(self.source.structure);
@@ -2013,8 +2049,11 @@ impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env
             let slot = self.entries.get();
             self.entries.set(slot + 1);
             let key = cx.keyed_read(self.source).slots[slot as usize].key.clone();
-            // SAFETY: `MapEntries` is `repr(transparent)` over the rule.
-            let compute: *const (dyn Recompute<'s, 'env> + 's) = unsafe { &*(self as *const Self as *const MapEntries<Self>) };
+            // `MapEntries` is `repr(transparent)` over the rule.
+            let entries: *const (dyn Recompute<'s, 'env> + '_) = self as *const Self as *const MapEntries<Self>;
+            // SAFETY: the entries' nodes go with the rule (its scope frees
+            // both), so the pointer never outlives what it points to.
+            let compute: *const (dyn Recompute<'s, 'env> + 's) = unsafe { core::mem::transmute(entries) };
             let node = {
                 let mut graph = cx.graph.borrow_mut();
                 let id = graph.add(Kind::Derived(compute));
@@ -2026,16 +2065,7 @@ impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env
                 graph.maps[self.owner as usize].1.push(id);
                 id
             };
-            // A reader of the key while it was absent read a flag: it re-runs
-            // when the entry's output changes (from absent), and then reads
-            // the entry.
-            if let Some(absent) = self.out.absent.borrow_mut().remove(&key) {
-                self.adopted.borrow_mut().insert(slot, absent);
-            }
-            // SAFETY: as in `EntryRule::run`.
-            let out = unsafe { &mut *self.out.inner.get() };
-            out.slots.push(Slot { node: core::cell::Cell::new(node), key: key.clone(), value: None });
-            out.index.insert(key, slot);
+            self.out.grow(&key, slot, node);
         }
         // Run the queued entries; a check-marked one may turn out clean.
         // If a `map` panics, the entries not yet run go back on the queue:
@@ -2085,7 +2115,7 @@ impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env
         let counts = self.holds.get();
         let hold = (0..3).filter(|&bit| counts[bit] > 0).fold(0u8, |hold, bit| hold | 1 << bit);
         if hold == 0 { self.group.set(0); } else { cx.mark(hold, self.group.get()); }
-        report(cx, self.out, self.any.replace(false), self.structural.replace(false))
+        self.out.report(cx)
     }
 }
 
@@ -2238,232 +2268,6 @@ macro_rules! tuple_group {
 tuple_group!(A 0, B 1);
 tuple_group!(A 0, B 1, C 2);
 tuple_group!(A 0, B 1, C 2, D 3);
-
-struct FoldState<'s, K, V, A, F> {
-    cell: *const Derived<'s, A>,
-    keyed: &'s Keyed<'s, K, V>,
-    map: F,
-    /// Touched while writing the collection (`&mut Cx`), drained while
-    /// refreshing (`&Cx`): never both at once.
-    pending: UnsafeCell<Vec<u32>>,
-    queued: UnsafeCell<Vec<bool>>,
-    contributions: UnsafeCell<Vec<Option<A>>>,
-}
-
-impl<'s, K, V, A, F> Touch for FoldState<'s, K, V, A, F> {
-    fn touch(&self, slot: u32) {
-        // SAFETY: called only from collection writes, which hold `&mut Cx`;
-        // no other reference to these vectors is alive (single-threaded,
-        // and a refresh needs `&Cx`).
-        let queued = unsafe { &mut *self.queued.get() };
-        if queued.len() <= slot as usize { queued.resize(slot as usize + 1, false); }
-        if !queued[slot as usize] {
-            queued[slot as usize] = true;
-            unsafe { &mut *self.pending.get() }.push(slot);
-        }
-    }
-}
-
-impl<'s, 'env, K, V, A: Group, F: Fn(&K, &V) -> A> Recompute<'s, 'env> for FoldState<'s, K, V, A, F> {
-    fn recompute(&self, cx: &Cx<'s, 'env>) -> Aspects {
-        // A projection reports its changes when it runs: refresh it first.
-        cx.read_node(self.keyed.changes);
-        // SAFETY: refreshes hold `&Cx`, so no collection write (and no
-        // `touch`) runs now; the fold is computing, so nothing else reads
-        // these vectors.
-        let (pending, queued, contributions) = unsafe { (&mut *self.pending.get(), &mut *self.queued.get(), &mut *self.contributions.get()) };
-        // SAFETY: writes need `&mut Cx`; this is a refresh under `&Cx`.
-        let inner = unsafe { &*self.keyed.inner.get() };
-        // SAFETY: as in `Compute::recompute`.
-        let value = unsafe { &mut *(*self.cell).value.get() };
-        let mut total = value.clone();
-        for slot in pending.drain(..) {
-            queued[slot as usize] = false;
-            if contributions.len() <= slot as usize { contributions.resize_with(slot as usize + 1, || None); }
-            if let Some(old) = contributions[slot as usize].take() { total.sub(&old); }
-            let entry = &inner.slots[slot as usize];
-            if let Some(v) = &entry.value {
-                let new = (self.map)(&entry.key, v);
-                total.add(&new);
-                contributions[slot as usize] = Some(new);
-            }
-        }
-        if *value == total { Aspects::NONE } else { cx.store(value, total); ALL }
-    }
-}
-
-/// The state of [`Iter::max`] and [`Iter::min`]: each entry's last
-/// contribution, the best value, how many entries hold it, and which is
-/// first in the collection's order. The result is always what a run from
-/// scratch would give: the best value, held by the first such entry in
-/// key order.
-///
-/// A change costs O(1) unless it takes the winner away: then, if others
-/// tie with it, the next one is the first tie after the old winner's key
-/// (all ties lie after the first), found by scanning cached contributions
-/// to it; only when the best value itself is gone does the whole
-/// collection get scanned, once per read however many changes came.
-struct BestState<'s, K, V, A, F, const MAX: bool> {
-    cell: *const Derived<'s, Option<(K, A)>>,
-    keyed: &'s Keyed<'s, K, V>,
-    map: F,
-    pending: UnsafeCell<Vec<u32>>,
-    queued: UnsafeCell<Vec<bool>>,
-    contributions: UnsafeCell<Vec<Option<A>>>,
-    best: UnsafeCell<Best<A, MAX>>,
-}
-
-/// What [`BestState`] knows of the best value.
-struct Best<A, const MAX: bool> {
-    /// The best value and how many entries hold it; `None` with no
-    /// entries. Unknown while `stale`.
-    value: Option<A>,
-    ties: usize,
-    /// The first entry holding it, in key order; `None` while it left and
-    /// the next is not yet found.
-    winner: Option<u32>,
-    /// The winner that left: the next lies after its key.
-    left: Option<u32>,
-    /// The first tie that arrived while the winner was unknown.
-    candidate: Option<u32>,
-    /// The best value left: scan everything.
-    stale: bool,
-}
-
-impl<'s, K, V, A, F, const MAX: bool> BestState<'s, K, V, A, F, MAX> {
-    /// A new state over `keyed`, every present entry pending: the first
-    /// run scans them all.
-    pub(crate) fn new(cell: *const Derived<'s, Option<(K, A)>>, keyed: &'s Keyed<'s, K, V>, map: F) -> Self {
-        // SAFETY: made under `&mut Cx`: no reference into the collection is alive.
-        let inner = unsafe { &*keyed.inner.get() };
-        let live: Vec<u32> = (0..inner.slots.len() as u32).filter(|&s| inner.slots[s as usize].value.is_some()).collect();
-        let queued = (0..inner.slots.len()).map(|s| inner.slots[s].value.is_some()).collect();
-        let best = Best { value: None, ties: 0, winner: None, left: None, candidate: None, stale: false };
-        BestState { cell, keyed, map, pending: UnsafeCell::new(live), queued: UnsafeCell::new(queued), contributions: UnsafeCell::new(Vec::new()), best: UnsafeCell::new(best) }
-    }
-}
-
-impl<'s, K, V, A, F, const MAX: bool> Touch for BestState<'s, K, V, A, F, MAX> {
-    fn touch(&self, slot: u32) {
-        // SAFETY: as in `FoldState::touch`.
-        let queued = unsafe { &mut *self.queued.get() };
-        if queued.len() <= slot as usize { queued.resize(slot as usize + 1, false); }
-        if !queued[slot as usize] {
-            queued[slot as usize] = true;
-            unsafe { &mut *self.pending.get() }.push(slot);
-        }
-    }
-}
-
-impl<'s, K, V, A, F, const MAX: bool> OwnedNodes for BestState<'s, K, V, A, F, MAX> {
-    fn owned_nodes(&self) -> Vec<u32> { Vec::new() }
-    fn detach(&self) {
-        let me = self as *const Self as *const u8;
-        // SAFETY: as in `FoldState::detach`.
-        unsafe { &mut *self.keyed.inner.get() }.folds.retain(|&touch| touch as *const u8 != me);
-    }
-}
-
-impl<A: Ord, const MAX: bool> Best<A, MAX> {
-    /// Whether `a` beats `b`.
-    fn beats(a: &A, b: &A) -> bool { if MAX { a > b } else { a < b } }
-
-    /// An entry's contribution `old` went away.
-    fn remove(&mut self, slot: u32, old: &A) {
-        if self.stale || self.value.as_ref() != Some(old) { return; }
-        self.ties -= 1;
-        if self.ties == 0 { self.stale = true; return; }
-        if self.winner == Some(slot) { self.winner = None; self.left = Some(slot); }
-        // A tie that came while the winner was unknown, gone again: others
-        // may have come before it, so look at everything.
-        if self.candidate == Some(slot) { self.stale = true; }
-    }
-
-    /// An entry contributes `new`; `before(a, b)`: slot `a`'s key comes first.
-    fn insert(&mut self, slot: u32, new: &A, before: impl Fn(u32, u32) -> bool) where A: Clone {
-        if self.stale { return; }
-        match &self.value {
-            None => { self.value = Some(new.clone()); self.ties = 1; self.winner = Some(slot); }
-            Some(best) if Self::beats(new, best) => {
-                self.value = Some(new.clone());
-                self.ties = 1;
-                self.winner = Some(slot);
-                self.left = None;
-                self.candidate = None;
-            }
-            Some(best) if new == best => {
-                self.ties += 1;
-                match self.winner {
-                    Some(w) => if before(slot, w) { self.winner = Some(slot); },
-                    None => if self.candidate.is_none_or(|c| before(slot, c)) { self.candidate = Some(slot); },
-                }
-            }
-            Some(_) => {}
-        }
-    }
-}
-
-impl<'s, 'env, K: Ord + Clone, V, A: Ord + Clone, F: Fn(&K, &V) -> A, const MAX: bool> Recompute<'s, 'env> for BestState<'s, K, V, A, F, MAX> {
-    fn recompute(&self, cx: &Cx<'s, 'env>) -> Aspects {
-        // A projection reports its changes when it runs: refresh it first.
-        cx.read_node(self.keyed.changes);
-        // SAFETY: as in `FoldState::recompute`.
-        let (pending, queued, contributions, best) = unsafe { (&mut *self.pending.get(), &mut *self.queued.get(), &mut *self.contributions.get(), &mut *self.best.get()) };
-        let inner = unsafe { &*self.keyed.inner.get() };
-        let before = |a: u32, b: u32| inner.slots[a as usize].key < inner.slots[b as usize].key;
-        for slot in pending.drain(..) {
-            queued[slot as usize] = false;
-            if contributions.len() <= slot as usize { contributions.resize_with(slot as usize + 1, || None); }
-            let entry = &inner.slots[slot as usize];
-            let new = entry.value.as_ref().map(|v| (self.map)(&entry.key, v));
-            if let Some(old) = contributions[slot as usize].take() { best.remove(slot, &old); }
-            if let Some(new) = &new { best.insert(slot, new, before); }
-            contributions[slot as usize] = new;
-        }
-        if best.stale {
-            // Everything, in key order: the first best wins.
-            *best = Best { value: None, ties: 0, winner: None, left: None, candidate: None, stale: false };
-            for &slot in inner.index.values() {
-                if let Some(c) = contributions.get(slot as usize).and_then(Option::as_ref) {
-                    match &best.value {
-                        Some(b) if c == b => best.ties += 1,
-                        Some(b) if !Best::<A, MAX>::beats(c, b) => {}
-                        _ => { best.value = Some(c.clone()); best.ties = 1; best.winner = Some(slot); }
-                    }
-                }
-            }
-        } else if best.winner.is_none() && best.value.is_some() {
-            // The winner left, but ties remain, all after it: the first one
-            // after it, unless a tie that came meanwhile is earlier.
-            let after = best.left.expect("the winner that left");
-            let value = best.value.as_ref().expect("a best value");
-            let next = inner.index.range((core::ops::Bound::Excluded(&inner.slots[after as usize].key), core::ops::Bound::Unbounded))
-                .map(|(_, &slot)| slot)
-                .find(|&slot| contributions.get(slot as usize).and_then(Option::as_ref) == Some(value));
-            best.winner = match (next, best.candidate) {
-                (Some(n), Some(c)) => Some(if before(c, n) { c } else { n }),
-                (n, c) => n.or(c),
-            };
-            debug_assert!(best.winner.is_some(), "a tie remains");
-        }
-        best.left = None;
-        best.candidate = None;
-        let result = best.value.as_ref().zip(best.winner).map(|(v, w)| (inner.slots[w as usize].key.clone(), v.clone()));
-        #[cfg(debug_assertions)]
-        {
-            // What a run from scratch gives, from the cached contributions.
-            let mut fresh: Option<(&K, &A)> = None;
-            for (key, &slot) in &inner.index {
-                if let Some(c) = contributions.get(slot as usize).and_then(Option::as_ref)
-                    && fresh.is_none_or(|(_, b)| Best::<A, MAX>::beats(c, b)) { fresh = Some((key, c)); }
-            }
-            debug_assert!(result.as_ref().map(|(k, v)| (k, v)) == fresh, "max_by/min_by: incremental result differs from a full scan");
-        }
-        // SAFETY: as in `Compute::recompute`.
-        let value = unsafe { &mut *(*self.cell).value.get() };
-        if *value == result { Aspects::NONE } else { cx.store(value, result); ALL }
-    }
-}
 
 /// A projection's key cell: it changes when the projection's last run says
 /// so.
@@ -3278,7 +3082,7 @@ impl<'s, 'env> Cx<'s, 'env> {
         let source = source.keyed();
         let (driver, out) = self.projection();
         let owner = self.map_slot(driver);
-        let rule = MapRule { source, out, map, owner, entries: core::cell::Cell::new(0), _env: PhantomData, any: core::cell::Cell::new(false), structural: core::cell::Cell::new(false), holds: core::cell::Cell::new([0; 3]), group: core::cell::Cell::new(0), adopted: RefCell::new(BTreeMap::new()) };
+        let rule = MapRule { source, out: Collected::new(out), map, owner, entries: core::cell::Cell::new(0), _env: PhantomData, holds: core::cell::Cell::new([0; 3]), group: core::cell::Cell::new(0) };
         let compute: *const (dyn Recompute<'s, 'env> + 's) = self.alloc(rule);
         self.start(driver, compute);
         // SAFETY: `Projection` is `repr(transparent)`.
@@ -3613,47 +3417,6 @@ impl<'s, 'env> Cx<'s, 'env> {
         graph.orphans.push(id);
         family.members.borrow_mut().insert(key.clone(), Some(Member { cell, owned }));
         cell
-    }
-
-    /// An aggregate over a collection, kept incrementally ([`Iter::sum`],
-    /// [`Iter::count`]): `map` gives each entry's contribution, and a change
-    /// to one entry costs one `map` call, not a rescan.
-    pub(crate) fn fold_in<K: 's, V: 's, A: Group + 's, C: Collection<'s, K, V> + ?Sized>(&mut self, collection: &'s C, map: impl Fn(&K, &V) -> A + 's) -> &'s Derived<'s, A> {
-        let keyed = collection.keyed();
-        if let Some(driver) = keyed.driver { self.refresh(driver); }
-        let id = self.add_node(Kind::Input);
-        let cell = self.alloc(Derived { id, value: UnsafeCell::new(A::zero()), _brand: PhantomData });
-        // SAFETY: `&mut self`: no shared reference into the collection is alive.
-        let inner = unsafe { &mut *keyed.inner.get() };
-        let live: Vec<u32> = (0..inner.slots.len() as u32).filter(|&s| inner.slots[s as usize].value.is_some()).collect();
-        let queued = (0..inner.slots.len()).map(|s| inner.slots[s].value.is_some()).collect();
-        let state = self.alloc(FoldState { cell, keyed, map, pending: UnsafeCell::new(live), queued: UnsafeCell::new(queued), contributions: UnsafeCell::new(Vec::new()) });
-        let touch: *const (dyn Touch + 's) = state;
-        unsafe { &mut *keyed.inner.get() }.folds.push(touch);
-        let compute: *const (dyn Recompute<'s, 'env> + 's) = state;
-        let graph = self.graph.get_mut();
-        graph.set_kind(id, Kind::Derived(compute));
-        graph.nodes[id as usize].mark = Mark::Dirty;
-        self.refresh(id);
-        // SAFETY: as in `input`.
-        unsafe { &*cell }
-    }
-
-    pub(crate) fn best_by<K: Ord + Clone + 's, V: 's, A: Ord + Clone + 's, F: Fn(&K, &V) -> A + 's, const MAX: bool>(&mut self, keyed: &'s Keyed<'s, K, V>, map: F) -> &'s Derived<'s, Option<(K, A)>> {
-        if let Some(driver) = keyed.driver { self.refresh(driver); }
-        let id = self.add_node(Kind::Input);
-        let cell = self.alloc(Derived { id, value: UnsafeCell::new(None), _brand: PhantomData });
-        let state = self.alloc(BestState::<K, V, A, F, MAX>::new(cell, keyed, map));
-        let touch: *const (dyn Touch + 's) = state;
-        // SAFETY: `&mut self`: no shared reference into the collection is alive.
-        unsafe { &mut *keyed.inner.get() }.folds.push(touch);
-        let compute: *const (dyn Recompute<'s, 'env> + 's) = state;
-        let graph = self.graph.get_mut();
-        graph.set_kind(id, Kind::Derived(compute));
-        graph.nodes[id as usize].mark = Mark::Dirty;
-        self.refresh(id);
-        // SAFETY: as in `input`.
-        unsafe { &*cell }
     }
 
     fn new_node(&self) -> u32 {

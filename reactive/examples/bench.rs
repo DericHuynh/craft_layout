@@ -274,6 +274,21 @@ fn main() {
             black_box(cx[one]);
         });
     });
+    root(|cx| {
+        let items = cx.keyed::<u32, u64>();
+        for k in 0..10_000u32 { cx.insert(items, k, k as u64); }
+        let direct = items.iter().map(|_, _, &v| v * 3).sum(cx);
+        let staged = items.iter().map(|_, _, &v| v * 3).collect(cx).iter().sum(cx);
+        black_box((cx[direct], cx[staged]));
+        time("map + sum: one entry changed (into the sink)", 1_000_000, || for i in 0..1_000_000u32 {
+            *cx.get_mut(items, &(i % 10_000)).unwrap() += 1;
+            black_box(cx[direct]);
+        });
+        time("map + collect, then sum: one entry changed", 1_000_000, || for i in 0..1_000_000u32 {
+            *cx.get_mut(items, &(i % 10_000)).unwrap() += 1;
+            black_box(cx[staged]);
+        });
+    });
         time("root setup and teardown (100 cells)", 10_000, || for _ in 0..10_000 {
         root(|cx| { let a = cx.input(0); for _ in 0..50 { let _ = cx.derive(move |cx| cx[a] + 1); } let _ = cx.input(1); });
     });

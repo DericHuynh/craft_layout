@@ -153,8 +153,7 @@ impl<'b> core::ops::DerefMut for Ui<'b> {
 /// .collect(cx)` goes with the component.
 impl<'b> craft_reactive::Build<'b, 'static, 'static> for Ui<'b> {
     fn __filter_map<K: Ord + Clone + 'static, V: 'static, W: PartialEq + 'static>(&mut self, source: &'b Keyed<'static, K, V>, map: impl Fn(&Cx<'static, 'static>, &K, &V) -> Option<W> + 'b) -> &'b craft_reactive::Projection<'static, K, W> { self.0.__filter_map(source, map) }
-    fn __fold<K: 'static, V: 'static, A: craft_reactive::Group + 'static>(&mut self, source: &'b Keyed<'static, K, V>, map: impl Fn(&K, &V) -> A + 'b) -> &'b Derived<'static, A> { self.0.__fold(source, map) }
-    fn __best<K: Ord + Clone + 'static, V: 'static, A: Ord + Clone + 'static, const MAX: bool>(&mut self, source: &'b Keyed<'static, K, V>, map: impl Fn(&K, &V) -> A + 'b) -> &'b Derived<'static, Option<(K, A)>> { self.0.__best::<K, V, A, MAX>(source, map) }
+    fn __install<P: craft_reactive::Pipeline<'static, 'static> + 'b>(&mut self, pipeline: P) -> &'b P { self.0.__install(pipeline) }
     fn __index<K: Ord + Clone + 'static, S: Ord + Clone + 'static, W: Clone + 'static>(&mut self, source: &'b Keyed<'static, K, (S, W)>) -> &'b craft_reactive::Order<'static, K, S, W> { self.0.__index(source) }
     fn __derive<T: PartialEq + 'static>(&mut self, rule: impl Fn(&Cx<'static, 'static>) -> T + 'b) -> &'b Derived<'static, T> { self.0.__derive(rule) }
     fn __project<K: Ord + Clone + 'static, V: PartialEq + 'static>(&mut self, rule: impl Fn(&Cx<'static, 'static>, &mut craft_reactive::Draft<'_, K, V>) + 'b) -> &'b craft_reactive::Projection<'static, K, V> { self.0.__project(rule) }

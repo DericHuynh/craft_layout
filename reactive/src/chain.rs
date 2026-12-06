@@ -24,10 +24,9 @@ use core::marker::PhantomData;
 pub trait Build<'h, 's: 'h, 'env: 's> {
     #[doc(hidden)]
     fn __filter_map<K: Ord + Clone + 's, V: 's, W: PartialEq + 's>(&mut self, source: &'h Keyed<'s, K, V>, map: impl Fn(&Cx<'s, 'env>, &K, &V) -> Option<W> + 'h) -> &'h Projection<'s, K, W>;
+    /// Owns `pipeline`, gives it a node, and runs it once.
     #[doc(hidden)]
-    fn __fold<K: 's, V: 's, A: Group + 's>(&mut self, source: &'h Keyed<'s, K, V>, map: impl Fn(&K, &V) -> A + 'h) -> &'h Derived<'s, A>;
-    #[doc(hidden)]
-    fn __best<K: Ord + Clone + 's, V: 's, A: Ord + Clone + 's, const MAX: bool>(&mut self, source: &'h Keyed<'s, K, V>, map: impl Fn(&K, &V) -> A + 'h) -> &'h Derived<'s, Option<(K, A)>>;
+    fn __install<P: Pipeline<'s, 'env> + 'h>(&mut self, pipeline: P) -> &'h P;
     #[doc(hidden)]
     fn __index<K: Ord + Clone + 's, S: Ord + Clone + 's, W: Clone + 's>(&mut self, source: &'h Keyed<'s, K, (S, W)>) -> &'h Order<'s, K, S, W>;
     #[doc(hidden)]
@@ -148,20 +147,20 @@ impl<'h, 's, K, V, F, W> Iter<'h, 's, K, V, Mapped<F, W>> {
 // Consumers of the source's own values: straight from the collection.
 impl<'h, 's, K: Ord + Clone + 's, V: 's> Iter<'h, 's, K, V, All> {
     /// How many entries there are, kept as they come and go.
-    pub fn count<'env: 's, C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, usize> { cx.__fold(self.source, |_, _| 1usize) }
+    pub fn count<'env: 's, C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, usize> { &cx.__install(Reduce::new(widen(self.source), |_: &K, _: &V| (), CountSink(0))).cell }
 
     /// The values added up ([`Group`]): a change takes the old value out
     /// and puts the new one in.
-    pub fn sum<'env: 's, C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, V> where V: Group { cx.__fold(self.source, |_, v| v.clone()) }
+    pub fn sum<'env: 's, C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, V> where V: Group { &cx.__install(Reduce::new(widen(self.source), |_: &K, v: &V| v.clone(), SumSink(V::zero()))).cell }
 
     /// The largest value and its key, the first in key order of equal
     /// ones (what a scan from scratch gives). O(1) a change unless it
     /// takes the winner: then the next equal one after it, or, with none
     /// left, a scan on the next read.
-    pub fn max<'env: 's, C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, Option<(K, V)>> where V: Ord + Clone { cx.__best::<K, V, V, true>(self.source, |_, v| v.clone()) }
+    pub fn max<'env: 's, C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, Option<(K, V)>> where V: Ord + Clone { &cx.__install(Reduce::new(widen(self.source), |_: &K, v: &V| v.clone(), BestSink::<V, true>::new())).cell }
 
     /// The smallest value and its key ([`max`](Self::max)).
-    pub fn min<'env: 's, C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, Option<(K, V)>> where V: Ord + Clone { cx.__best::<K, V, V, false>(self.source, |_, v| v.clone()) }
+    pub fn min<'env: 's, C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, Option<(K, V)>> where V: Ord + Clone { &cx.__install(Reduce::new(widen(self.source), |_: &K, v: &V| v.clone(), BestSink::<V, false>::new())).cell }
 }
 
 // Consumers after adapters: the items, collected entry by entry, then as
@@ -174,29 +173,43 @@ impl<'h, 's, K: Ord + Clone + 's, V: 's, F, W: PartialEq + 's> Iter<'h, 's, K, V
         cx.__filter_map(self.source, self.adapt.0)
     }
 
-    /// How many items there are.
+    /// How many items there are: entries run into the count, with no
+    /// collection between.
     pub fn count<'env: 's, C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, usize> where F: Fn(&Cx<'s, 'env>, &K, &V) -> Option<W> + 'h {
-        let items = self.collect(cx);
-        cx.__fold(items.keyed(), |_, _| 1usize)
+        self.reduce(cx, CountSink(0))
     }
 
     /// The items added up ([`Iter::sum`]).
     pub fn sum<'env: 's, C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, W> where F: Fn(&Cx<'s, 'env>, &K, &V) -> Option<W> + 'h, W: Group {
-        let items = self.collect(cx);
-        cx.__fold(items.keyed(), |_, w| w.clone())
+        self.reduce(cx, SumSink(W::zero()))
     }
 
     /// The largest item and its key ([`Iter::max`]).
     pub fn max<'env: 's, C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, Option<(K, W)>> where F: Fn(&Cx<'s, 'env>, &K, &V) -> Option<W> + 'h, W: Ord + Clone {
-        let items = self.collect(cx);
-        cx.__best::<K, W, W, true>(items.keyed(), |_, w| w.clone())
+        self.reduce(cx, BestSink::<W, true>::new())
     }
 
     /// The smallest item and its key ([`Iter::max`]).
     pub fn min<'env: 's, C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, Option<(K, W)>> where F: Fn(&Cx<'s, 'env>, &K, &V) -> Option<W> + 'h, W: Ord + Clone {
-        let items = self.collect(cx);
-        cx.__best::<K, W, W, false>(items.keyed(), |_, w| w.clone())
+        self.reduce(cx, BestSink::<W, false>::new())
     }
+
+    /// The stages run per entry (a `MapRule`, tracking each entry's reads)
+    /// into `sink`.
+    fn reduce<'env: 's, C: Build<'h, 's, 'env>, S: Sink<K, W> + 'h>(self, cx: &mut C, sink: S) -> &'h Derived<'s, S::Out> where F: Fn(&Cx<'s, 'env>, &K, &V) -> Option<W> + 'h {
+        let source = widen(self.source);
+        let rule = crate::MapRule { source, out: Reduced::new(source, sink), map: self.adapt.0, owner: 0, entries: core::cell::Cell::new(0), _env: PhantomData, holds: core::cell::Cell::new([0; 3]), group: core::cell::Cell::new(0) };
+        &cx.__install(rule).out.cell
+    }
+}
+
+/// A source handle at the root's lifetime, for the pipeline that keeps it.
+/// Sound because a chain's builder lives no longer than its source
+/// (`Build<'h, ..>` takes the source's `'h`), and a scope's pipeline goes
+/// with its scope, leaving the source's listeners first (`__detach`).
+fn widen<'h, 's, K, V>(source: &'h Keyed<'s, K, V>) -> &'s Keyed<'s, K, V> {
+    // SAFETY: as above.
+    unsafe { &*(source as *const Keyed<'s, K, V>) }
 }
 
 // Sorted chains: the same adapters, the order kept.
@@ -483,8 +496,13 @@ impl<T: Ord> Tree<T> {
 
 impl<'s, 'env: 's> Build<'s, 's, 'env> for Cx<'s, 'env> {
     fn __filter_map<K: Ord + Clone + 's, V: 's, W: PartialEq + 's>(&mut self, source: &'s Keyed<'s, K, V>, map: impl Fn(&Cx<'s, 'env>, &K, &V) -> Option<W> + 's) -> &'s Projection<'s, K, W> { self.filter_map_in(source, map) }
-    fn __fold<K: 's, V: 's, A: Group + 's>(&mut self, source: &'s Keyed<'s, K, V>, map: impl Fn(&K, &V) -> A + 's) -> &'s Derived<'s, A> { self.fold_in(source, map) }
-    fn __best<K: Ord + Clone + 's, V: 's, A: Ord + Clone + 's, const MAX: bool>(&mut self, source: &'s Keyed<'s, K, V>, map: impl Fn(&K, &V) -> A + 's) -> &'s Derived<'s, Option<(K, A)>> { self.best_by::<K, V, A, _, MAX>(source, map) }
+    fn __install<P: Pipeline<'s, 'env> + 's>(&mut self, pipeline: P) -> &'s P {
+        let this: *mut Installed<P> = self.alloc(Installed(pipeline));
+        let node = self.add_node(Kind::Input);
+        let (compute, me): (*const (dyn crate::Recompute<'s, 'env> + 's), *const (dyn crate::Touch + 's)) = (this, this);
+        // SAFETY: the allocation lives as long as the root, its node too.
+        unsafe { Installed::install(this, self, node, compute, me); &(*this).0 }
+    }
     fn __index<K: Ord + Clone + 's, S: Ord + Clone + 's, W: Clone + 's>(&mut self, source: &'s Keyed<'s, K, (S, W)>) -> &'s Order<'s, K, S, W> {
         let index = self.alloc(Order::new(source));
         let touch: *const (dyn crate::Touch + 's) = index;
@@ -526,4 +544,373 @@ mod tests {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------
+// Sinks and pipelines (`PIPELINES.md` §3): a chain without stages reduces
+// its source's values directly (`Reduce`); a chain with stages runs them
+// per entry in a `MapRule` whose outputs go to a sink (`Reduced`). Either
+// is a `Pipeline`, installed by a builder, which only owns it.
+
+use crate::{Aspects, KeyedInner, Mark, Kind, ALL};
+use alloc::vec::Vec;
+use core::cell::UnsafeCell;
+
+/// What a sink sees: the source's keys (in key order through its index)
+/// and each slot's current item.
+pub(crate) struct View<'a, 's, K, V, W> {
+    inner: &'a KeyedInner<'s, K, V>,
+    items: &'a [Option<W>],
+}
+
+impl<'a, 's, K: Ord, V, W> View<'a, 's, K, V, W> {
+    #[inline]
+    fn key(&self, slot: u32) -> &'a K { &self.inner.slots[slot as usize].key }
+    #[inline]
+    fn item(&self, slot: u32) -> Option<&'a W> { self.items.get(slot as usize).and_then(Option::as_ref) }
+    /// Slot `a`'s key comes before slot `b`'s.
+    #[inline]
+    fn before(&self, a: u32, b: u32) -> bool { self.key(a) < self.key(b) }
+}
+
+/// A consumer of item changes: told each entry's old item as its new one
+/// replaces it, and asked for its result after a batch.
+pub(crate) trait Sink<K, W> {
+    type Out: PartialEq;
+    /// The result over no entries.
+    fn empty(&self) -> Self::Out;
+    /// Slot `slot`'s item went from `old` to `view.item(slot)`.
+    fn change<V>(&mut self, view: &View<'_, '_, K, V, W>, slot: u32, old: Option<&W>) where K: Ord;
+    /// The result now.
+    fn finish<V>(&mut self, view: &View<'_, '_, K, V, W>) -> Self::Out where K: Ord;
+}
+
+/// `sum`: a [`Group`]'s total; a change takes the old item out and puts
+/// the new one in.
+pub(crate) struct SumSink<W>(W);
+
+impl<K, W: Group> Sink<K, W> for SumSink<W> {
+    type Out = W;
+    fn empty(&self) -> W { W::zero() }
+    fn change<V>(&mut self, view: &View<'_, '_, K, V, W>, slot: u32, old: Option<&W>) where K: Ord {
+        if let Some(old) = old { self.0.sub(old); }
+        if let Some(new) = view.item(slot) { self.0.add(new); }
+    }
+    fn finish<V>(&mut self, _: &View<'_, '_, K, V, W>) -> W where K: Ord { self.0.clone() }
+}
+
+/// `count`: how many items there are.
+pub(crate) struct CountSink(usize);
+
+impl<K, W> Sink<K, W> for CountSink {
+    type Out = usize;
+    fn empty(&self) -> usize { 0 }
+    fn change<V>(&mut self, view: &View<'_, '_, K, V, W>, slot: u32, old: Option<&W>) where K: Ord {
+        if old.is_some() { self.0 -= 1; }
+        if view.item(slot).is_some() { self.0 += 1; }
+    }
+    fn finish<V>(&mut self, _: &View<'_, '_, K, V, W>) -> usize where K: Ord { self.0 }
+}
+
+/// `max`/`min` (DESIGN_LOG 58): the best item and its key, the first of
+/// equal ones in key order. It counts ties, and knows the winner: a change
+/// costs O(1) unless it takes the winner, then the next tie after it is
+/// found by a scan of items up to it, and with no tie left everything is
+/// scanned, once, at the next result.
+pub(crate) struct BestSink<A, const MAX: bool> {
+    value: Option<A>,
+    ties: usize,
+    winner: Option<u32>,
+    left: Option<u32>,
+    candidate: Option<u32>,
+    stale: bool,
+}
+
+impl<A: Ord + Clone, const MAX: bool> BestSink<A, MAX> {
+    pub(crate) fn new() -> Self { BestSink { value: None, ties: 0, winner: None, left: None, candidate: None, stale: false } }
+    fn beats(a: &A, b: &A) -> bool { if MAX { a > b } else { a < b } }
+}
+
+impl<K: Clone + PartialEq, A: Ord + Clone, const MAX: bool> Sink<K, A> for BestSink<A, MAX> {
+    type Out = Option<(K, A)>;
+    fn empty(&self) -> Self::Out { None }
+
+    fn change<V>(&mut self, view: &View<'_, '_, K, V, A>, slot: u32, old: Option<&A>) where K: Ord {
+        if self.stale { return; }
+        if let Some(old) = old && self.value.as_ref() == Some(old) {
+            self.ties -= 1;
+            if self.ties == 0 { self.stale = true; return; }
+            if self.winner == Some(slot) { self.winner = None; self.left = Some(slot); }
+            // A tie that came while the winner was unknown, gone again:
+            // others may have come before it, so look at everything.
+            if self.candidate == Some(slot) { self.stale = true; return; }
+        }
+        let Some(new) = view.item(slot) else { return };
+        match &self.value {
+            None => { self.value = Some(new.clone()); self.ties = 1; self.winner = Some(slot); }
+            Some(best) if Self::beats(new, best) => {
+                self.value = Some(new.clone());
+                self.ties = 1;
+                self.winner = Some(slot);
+                self.left = None;
+                self.candidate = None;
+            }
+            Some(best) if new == best => {
+                self.ties += 1;
+                match self.winner {
+                    Some(w) => if view.before(slot, w) { self.winner = Some(slot); },
+                    None => if self.candidate.is_none_or(|c| view.before(slot, c)) { self.candidate = Some(slot); },
+                }
+            }
+            Some(_) => {}
+        }
+    }
+
+    fn finish<V>(&mut self, view: &View<'_, '_, K, V, A>) -> Self::Out where K: Ord {
+        if self.stale {
+            // Everything, by a sweep of the items in slot order (contiguous,
+            // no walk of the key index), keys compared only between ties:
+            // the first best in key order wins, as from scratch.
+            let (mut best, mut ties, mut winner): (Option<&A>, usize, u32) = (None, 0, 0);
+            for (slot, item) in view.items.iter().enumerate() {
+                let (Some(c), slot) = (item, slot as u32) else { continue };
+                match best {
+                    Some(b) if c == b => { ties += 1; if view.before(slot, winner) { winner = slot; } }
+                    Some(b) if !Self::beats(c, b) => {}
+                    _ => { best = Some(c); ties = 1; winner = slot; }
+                }
+            }
+            *self = Self::new();
+            if let Some(b) = best { self.value = Some(b.clone()); self.ties = ties; self.winner = Some(winner); }
+        } else if self.winner.is_none() && self.value.is_some() {
+            // The winner left, but ties remain, all after it: the first one
+            // after it, unless a tie that came meanwhile is earlier.
+            let after = self.left.expect("the winner that left");
+            let value = self.value.as_ref().expect("a best value");
+            let next = view.inner.index.range((core::ops::Bound::Excluded(view.key(after)), core::ops::Bound::Unbounded))
+                .map(|(_, &slot)| slot)
+                .find(|&slot| view.item(slot) == Some(value));
+            self.winner = match (next, self.candidate) {
+                (Some(n), Some(c)) => Some(if view.before(c, n) { c } else { n }),
+                (n, c) => n.or(c),
+            };
+            debug_assert!(self.winner.is_some(), "a tie remains");
+        }
+        self.left = None;
+        self.candidate = None;
+        let result = self.value.as_ref().zip(self.winner).map(|(v, w)| (view.key(w).clone(), v.clone()));
+        #[cfg(debug_assertions)]
+        {
+            // What a run from scratch gives.
+            let mut fresh: Option<(&K, &A)> = None;
+            for (key, &slot) in &view.inner.index {
+                if let Some(c) = view.item(slot) && fresh.is_none_or(|(_, b)| Self::beats(c, b)) { fresh = Some((key, c)); }
+            }
+            debug_assert!(result.as_ref().map(|(k, v)| (k, v)) == fresh, "max/min: incremental result differs from a full scan");
+        }
+        result
+    }
+}
+
+/// A pipeline a builder installs: its own graph node computes it, and it
+/// may listen to a source's slot changes. An implementation detail of the
+/// chains.
+#[doc(hidden)]
+pub trait Pipeline<'s, 'env: 's> {
+    /// Made, before its first run: `node` is its node; `me` is it as a
+    /// listener, to hand to what it listens to.
+    #[doc(hidden)]
+    fn __attach(&mut self, cx: &mut Cx<'s, 'env>, node: u32, me: Listener<'s>);
+    /// Its node's run: what of its result changed.
+    #[doc(hidden)]
+    fn __run(&self, cx: &Cx<'s, 'env>) -> Aspects;
+    /// A source slot changed.
+    #[doc(hidden)]
+    fn __touch(&self, _slot: u32) {}
+    /// Nodes it made besides its own, freed with its scope.
+    #[doc(hidden)]
+    fn __owned_nodes(&self) -> Vec<u32> { Vec::new() }
+    /// Its slot in `Graph::maps`, freed with its scope.
+    #[doc(hidden)]
+    fn __map_slot(&self) -> Option<u32> { None }
+    /// Leaves what outlives it, before its scope's memory goes.
+    #[doc(hidden)]
+    fn __detach(&self) {}
+}
+
+/// A pipeline as a listener of its source's slot changes.
+#[doc(hidden)]
+pub struct Listener<'s>(*const (dyn crate::Touch + 's));
+
+/// A pipeline as the graph sees it: its node's rule, a source's listener,
+/// and a scope's owned part. `repr(transparent)`: the pipeline's address.
+#[repr(transparent)]
+pub(crate) struct Installed<P>(pub(crate) P);
+
+impl<'s, 'env: 's, P: Pipeline<'s, 'env>> crate::Recompute<'s, 'env> for Installed<P> {
+    fn recompute(&self, cx: &Cx<'s, 'env>) -> Aspects { self.0.__run(cx) }
+}
+
+impl<'s, 'env: 's, P: Pipeline<'s, 'env>> crate::Touch for Installed<P> {
+    fn touch(&self, slot: u32) { self.0.__touch(slot) }
+}
+
+impl<'s, 'env: 's, P: Pipeline<'s, 'env>> crate::OwnedNodes for Installed<P> {
+    fn owned_nodes(&self) -> Vec<u32> { self.0.__owned_nodes() }
+    fn map_slot(&self) -> Option<u32> { self.0.__map_slot() }
+    fn detach(&self) { self.0.__detach() }
+}
+
+impl<'s, 'env: 's, P: Pipeline<'s, 'env>> Installed<P> {
+    /// Installs `this` (allocated, its address final) as node `node`'s
+    /// rule, listener `me`, and runs it once.
+    ///
+    /// # Safety
+    /// `this` stays allocated until the node is freed, and `compute` and
+    /// `me` point to it.
+    pub(crate) unsafe fn install(this: *mut Self, cx: &mut Cx<'s, 'env>, node: u32, compute: *const (dyn crate::Recompute<'s, 'env> + 's), me: *const (dyn crate::Touch + 's)) {
+        // SAFETY: the caller's.
+        unsafe { (*this).0.__attach(cx, node, Listener(me)) };
+        let graph = cx.graph.get_mut();
+        graph.set_kind(node, Kind::Derived(compute));
+        graph.nodes[node as usize].mark = Mark::Dirty;
+        cx.refresh(node);
+    }
+}
+
+/// A chain without stages, reduced straight from its source: per slot the
+/// last item (`map` of the entry), and a sink.
+pub(crate) struct Reduce<'s, K, V, W, M, S: Sink<K, W>> {
+    pub(crate) cell: Derived<'s, S::Out>,
+    source: &'s Keyed<'s, K, V>,
+    map: M,
+    pending: UnsafeCell<Vec<u32>>,
+    queued: UnsafeCell<Vec<bool>>,
+    items: UnsafeCell<Vec<Option<W>>>,
+    sink: UnsafeCell<S>,
+}
+
+impl<'s, K, V, W, M, S: Sink<K, W>> Reduce<'s, K, V, W, M, S> {
+    pub(crate) fn new(source: &'s Keyed<'s, K, V>, map: M, sink: S) -> Self {
+        let empty = sink.empty();
+        Reduce { cell: Derived { id: 0, value: UnsafeCell::new(empty), _brand: PhantomData }, source, map, pending: UnsafeCell::new(Vec::new()), queued: UnsafeCell::new(Vec::new()), items: UnsafeCell::new(Vec::new()), sink: UnsafeCell::new(sink) }
+    }
+}
+
+impl<'s, 'env: 's, K: Ord, V, W, M: Fn(&K, &V) -> W, S: Sink<K, W>> Pipeline<'s, 'env> for Reduce<'s, K, V, W, M, S> {
+    fn __attach(&mut self, _cx: &mut Cx<'s, 'env>, node: u32, me: Listener<'s>) {
+        self.cell.id = node;
+        // SAFETY: made under `&mut Cx`: no reference into the source is alive.
+        let inner = unsafe { &mut *self.source.inner.get() };
+        // Every present entry, pending: the first run takes them in.
+        *self.pending.get_mut() = (0..inner.slots.len() as u32).filter(|&s| inner.slots[s as usize].value.is_some()).collect();
+        *self.queued.get_mut() = inner.slots.iter().map(|s| s.value.is_some()).collect();
+        inner.folds.push(me.0);
+    }
+
+    fn __run(&self, cx: &Cx<'s, 'env>) -> Aspects {
+        // A projection reports its changes when it runs: refresh it first.
+        cx.read_node(self.source.changes);
+        // SAFETY: refreshes hold `&Cx`, so no collection write (and no
+        // `touch`) runs now; only this run touches these.
+        let (pending, queued, items, sink) = unsafe { (&mut *self.pending.get(), &mut *self.queued.get(), &mut *self.items.get(), &mut *self.sink.get()) };
+        let inner = unsafe { &*self.source.inner.get() };
+        for slot in pending.drain(..) {
+            queued[slot as usize] = false;
+            if items.len() <= slot as usize { items.resize_with(slot as usize + 1, || None); }
+            let entry = &inner.slots[slot as usize];
+            let new = entry.value.as_ref().map(|v| (self.map)(&entry.key, v));
+            let old = core::mem::replace(&mut items[slot as usize], new);
+            sink.change(&View { inner, items }, slot, old.as_ref());
+        }
+        let result = sink.finish(&View { inner, items });
+        // SAFETY: as in `Compute::recompute`.
+        let value = unsafe { &mut *self.cell.value.get() };
+        if *value == result { Aspects::NONE } else { cx.store(value, result); ALL }
+    }
+
+    fn __touch(&self, slot: u32) {
+        // SAFETY: as in `FoldState::touch`: called only from collection
+        // writes, which hold `&mut Cx`.
+        let queued = unsafe { &mut *self.queued.get() };
+        if queued.len() <= slot as usize { queued.resize(slot as usize + 1, false); }
+        if !queued[slot as usize] {
+            queued[slot as usize] = true;
+            unsafe { &mut *self.pending.get() }.push(slot);
+        }
+    }
+
+    fn __detach(&self) {
+        let me = self as *const Self as *const u8;
+        // SAFETY: as in `FoldState::detach`.
+        unsafe { &mut *self.source.inner.get() }.folds.retain(|&touch| touch as *const u8 != me);
+    }
+}
+
+/// A [`MapRule`](crate::MapRule)'s outputs going to a sink, not a
+/// collection: per slot the last item, the slots changed in this run with
+/// their old items, and the result cell (the rule's own node).
+pub(crate) struct Reduced<'s, K, V, W, S: Sink<K, W>> {
+    pub(crate) cell: Derived<'s, S::Out>,
+    source: &'s Keyed<'s, K, V>,
+    items: UnsafeCell<Vec<Option<W>>>,
+    changed: UnsafeCell<Vec<(u32, Option<W>)>>,
+    seen: UnsafeCell<Vec<bool>>,
+    sink: UnsafeCell<S>,
+    nodes: UnsafeCell<Vec<u32>>,
+}
+
+impl<'s, K, V, W, S: Sink<K, W>> Reduced<'s, K, V, W, S> {
+    pub(crate) fn new(source: &'s Keyed<'s, K, V>, sink: S) -> Self {
+        let empty = sink.empty();
+        Reduced { cell: Derived { id: 0, value: UnsafeCell::new(empty), _brand: PhantomData }, source, items: UnsafeCell::new(Vec::new()), changed: UnsafeCell::new(Vec::new()), seen: UnsafeCell::new(Vec::new()), sink: UnsafeCell::new(sink), nodes: UnsafeCell::new(Vec::new()) }
+    }
+}
+
+impl<'s, 'env: 's, K: Ord + Clone + 's, V, W: PartialEq, S: Sink<K, W>> crate::EntryOut<'s, 'env, K, W> for Reduced<'s, K, V, W, S> {
+    fn grow(&self, _key: &K, slot: u32, node: u32) {
+        // SAFETY: only the driver's run touches these.
+        let (items, seen, nodes) = unsafe { (&mut *self.items.get(), &mut *self.seen.get(), &mut *self.nodes.get()) };
+        debug_assert_eq!(items.len(), slot as usize);
+        items.push(None);
+        seen.push(false);
+        nodes.push(node);
+    }
+
+    fn put(&self, _cx: &Cx<'s, 'env>, slot: u32, new: Option<W>) -> bool {
+        // SAFETY: as in `grow`.
+        let (items, seen, changed) = unsafe { (&mut *self.items.get(), &mut *self.seen.get(), &mut *self.changed.get()) };
+        if items[slot as usize] == new { return false; }
+        let old = core::mem::replace(&mut items[slot as usize], new);
+        // An entry may run twice in one driver run: the sink hears the
+        // first old item and the last new one.
+        if !seen[slot as usize] { seen[slot as usize] = true; changed.push((slot, old)); }
+        true
+    }
+
+    fn report(&self, cx: &Cx<'s, 'env>) -> Aspects {
+        // SAFETY: as in `grow`; the source is read under `&Cx` (S4).
+        let (items, seen, changed, sink) = unsafe { (&*self.items.get(), &mut *self.seen.get(), &mut *self.changed.get(), &mut *self.sink.get()) };
+        let inner = unsafe { &*self.source.inner.get() };
+        for (slot, old) in changed.drain(..) {
+            seen[slot as usize] = false;
+            sink.change(&View { inner, items }, slot, old.as_ref());
+        }
+        let result = sink.finish(&View { inner, items });
+        // SAFETY: as in `Compute::recompute`.
+        let value = unsafe { &mut *self.cell.value.get() };
+        if *value == result { Aspects::NONE } else { cx.store(value, result); ALL }
+    }
+
+    fn owned_nodes(&self) -> Vec<u32> { unsafe { &*self.nodes.get() }.clone() }
+}
+
+impl<'s, 'env: 's, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env>, &K, &V) -> Option<W>, S: Sink<K, W>> Pipeline<'s, 'env> for crate::MapRule<'s, 'env, K, V, W, F, Reduced<'s, K, V, W, S>> {
+    fn __attach(&mut self, cx: &mut Cx<'s, 'env>, node: u32, _: Listener<'s>) {
+        self.out.cell.id = node;
+        self.owner = cx.map_slot(node);
+    }
+    fn __run(&self, cx: &Cx<'s, 'env>) -> Aspects { crate::Recompute::recompute(self, cx) }
+    fn __owned_nodes(&self) -> Vec<u32> { crate::EntryOut::<'s, 'env, K, W>::owned_nodes(&self.out) }
+    fn __map_slot(&self) -> Option<u32> { Some(self.owner) }
 }

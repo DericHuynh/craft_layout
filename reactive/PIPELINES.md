@@ -34,15 +34,16 @@ the plan for what is under it.
 - **Stages:** `map`, `filter` and `filter_map` compose into one closure
   `Fn(&Cx, &K, &V) -> Option<W>`. That closure runs in a `MapRule`, whose
   entries are graph nodes sharing it (`MapEntries`, slot in `Rule::slot`).
-- **Sinks:** four separate engines, `FoldState` (sum, count), `BestState`
-  (max, min), `Order` (sorted) and `MapRule` (collect). Each has its own
-  pending queue and listener, and each is a hidden method on `Build`,
-  written three times (root, scope, craft_ui's `Ui`).
+- **Sinks (step 2):** `SumSink`, `CountSink` and `BestSink` implement one
+  `Sink` trait. A `Reduce` pipeline feeds a sink from its source directly;
+  a `MapRule` whose output is `Reduced` feeds it from its entries. Both
+  install through `Build::__install`. `collect` (the `MapRule` with a
+  `Collected` output) and the sorted `Order` still have builder methods
+  of their own until step 3.
 - **Sorted:** `sorted_iter(by)` is a second chain type with copies of the
   adapters. Its order is kept in sorted blocks (§5).
-- **Costs that should go:** a chain that adapts and then reduces
-  (`map(..).sum()`) collects a full projection first. A `project` feeding
-  a chain checks every entry each time its rule runs.
+- **Costs that should go:** a `project` feeding a chain checks every
+  entry each time its rule runs.
 
 ## 3. Target: source, stages, sink
 
@@ -215,8 +216,8 @@ graph's marking and notification stay on one thread.
 | # | Step | Status |
 |---|------|--------|
 | 1 | Sorted blocks replace the treap (`chain::Tree`) | done 2026-12-05: 470 → 363 ns, change + `first` |
-| 2 | Pipeline node and the `Sink` trait, with the chain's property parameters (order, execution; §3a). Port `Sum`, `Count`, `Best`, `Collect`. `map(..).sum()` without a projection. `Build` becomes `own` | next |
-| 3 | `sort_by` as a stage setting `SortedBy`; `first`, `last`, `nth`, `position`, `take` as `Positional` sinks; `sorted_iter` becomes `iter().sort_by`; `unordered()` with the bag `collect` and tie-free `max`/`min` | |
+| 2 | Pipeline node and the `Sink` trait. `Sum`, `Count`, `Best` are sinks. A chain without stages reduces its source directly (`Reduce`); with stages, its entries run in the `MapRule` into a sink (`Reduced`), with no projection. `Build::__install` owns any pipeline | done 2026-12-05: `map(..).sum()` 171 → 99 ns a change; full `max` rescan 19.3 → 14.9 µs (slot-order sweep). Left for step 3: `collect` and the sorted consumers still use `__filter_map`, `__index`, `__derive`, `__project`; the property parameters (§3a) arrive with `sort_by` and `unordered` |
+| 3 | `collect` and the order as installed pipelines (`Build` is `__install` only); the property parameters; `sort_by` as a stage setting `SortedBy`; `first`, `last`, `nth`, `position`, `take` as `Positional` sinks; `sorted_iter` becomes `iter().sort_by`; `unordered()` with the bag `collect` and tie-free `max`/`min` | |
 | 4 | Lazy entry nodes: an entry gets a node only once its run reads a cell | |
 | 5 | `combine` on sinks, and the chunked test executor in the fuzzers | |
 | 6 | `par_iter()` on a parallel executor behind a feature: slot-range and block-range splits, two-phase reads | |
