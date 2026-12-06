@@ -1,0 +1,236 @@
+# The engine as one construct: task families over a block-sparse relation
+
+Status: accepted direction (2026-12-05), §8 decided; step 0 next. Follows PIPELINES.md §3f (consumers as
+folds) and DESIGN_LOG 70–71 (change actions). The public API (`cx.input`,
+`derive`, `keyed`, `family`, `project`, chains, effects, scopes, tasks)
+stays; this redesigns what is under it.
+
+## 1. What the engine already is
+
+Four constructs are in the code today, each found separately:
+
+1. **Rules are reader programs.** The Verus model (`verus/semantics.rs`)
+   already states a rule as "given the values read so far, read one more
+   cell or finish": the free monad over reads. A run is a path through it
+   (its trace); rule 1 (consistent reads) and rule 2 (minimal runs) are
+   *verifying traces with early cutoff* in the terms of Mokhov, Mitchell
+   and Peyton Jones, "Build systems à la carte" (2018/2020): a build system
+   with monadic (dynamic) dependencies, a suspending scheduler (pull,
+   recursion) and a dirty-bit rebuilder with equality cutoff.
+2. **The store is a function from keys to tasks.** In that paper's terms
+   `Tasks k v = k -> Maybe (Task k v)`: one task *function* over a key
+   space, inputs being keys with no task. Our key space is every cell,
+   every collection entry, every family member and the collection-level
+   nodes (`structure`, `changes`). A `family` is literally `k -> Task`, a
+   chain's `MapRule` is one closure for every entry (PIPELINES' "one
+   closure per collection"), a `project` is one task with many outputs.
+3. **Values change by change actions** (DESIGN_LOG 71): overwrite
+   (`δ·δ = δ`), leaf sets under union (`Aspects`), Z-set deltas
+   (collections, DESIGN_LOG 70), partitions (holds, union-find).
+4. **Dependencies are a relation, propagation a semiring product.** The
+   push phase computes, from the written set `w`, the set reached through
+   the reads relation `R`: `marks' = marks ⊔ R·w` over the lattice
+   `Clean < Check < Dirty` (first step `Dirty`, beyond it `Check`). That is
+   a sparse matrix-vector product over a (max, min) semiring; collections'
+   deltas are the same product over the integers.
+
+## 2. Where the code fights the construct
+
+The engine's unit is the *node* (32 bytes, a `Rule` part of about 48
+bytes, a 24-byte edge list each way, 16 bytes an edge pair). Families of
+keys are not a unit, so each place where many nodes share a task grew its
+own mechanism to avoid paying per node:
+
+| Mechanism | What it is in the construct |
+|---|---|
+| `LazyEntries` (`touch`, `pending`, `queued`), `Touch` on folds, slot notices | a *pointwise* edge between two families (entry `k` reads source entry `k`), kept as a queue because the graph has no such edge |
+| `Graph::maps`, the `MAPPED` bit, `raised_special`, the projection driver | the dirty set of a family, kept as a list beside the per-node marks |
+| `Slot::node` (`NO_NODE` until read), `Graph::materialize`, `LAZY` reader | entries that have no node because per-entry nodes cost too much |
+| `Keyed::changes`, `structure`, `SATURATED` (DESIGN_LOG 71) | a family-wide edge (every entry to its readers of "anything changed"), rewalked per entry until the shortcut |
+| `Family::members` (`BTreeMap<K, Option<Member>>`), `Projection` flags, `absent` cells, `ChangeLog` | per-key bookkeeping of a family, each kind kept its own way |
+| `Graph::extra` (`BTreeMap`) | a leaf set that is not an interval |
+
+The Verus models are per mechanism for the same reason (`queue.rs` for the
+`filter_map` queue, `scheduler.rs` for marks over subscriber lists).
+
+## 3. The redesign
+
+### 3.1 Families are the unit
+
+A **family** is a key space with one task function (or none, for inputs):
+
+- an `input` or `derive` is a family of one key;
+- a `keyed` collection is an input family;
+- a chain stage, a `family`, a `project`'s output are derived families;
+- an effect is an output family of one.
+
+Storage is per family and by column (SoA), indexed by slot:
+
+- values in the item store (`chain::Items`: unpadded values and a
+  presence word per 64 slots);
+- marks as two bit planes, `dirty` and `check`, a `u64` per 64 slots, and
+  a summary word of which words are nonzero (the measured-block structure
+  of PIPELINES §3f: blocks of 64, a summary over them);
+- holds as three bit planes (pending, loading, waiting);
+- keys and the key index as today (`BTreeMap`; DESIGN_LOG 71 measured
+  sorted blocks and kept it).
+
+A family of one keeps today's `Node` layout: singletons are most of an
+app's cells and must not pay for words they do not fill. The engine has
+two node shapes, a singleton and a column, behind one family interface.
+
+### 3.2 Edges come in shapes
+
+An edge relates a reader family to a source family, in one of four
+shapes, each a block of the relation `R`:
+
+| Shape | Meaning | Stored as | Propagating a write |
+|---|---|---|---|
+| single | one cell reads one cell | today's edge (ids) | raise one node |
+| pointwise | entry `k` reads source entry `k` (a `map`, a stage) | one flag on the family pair | the written slot's bit, set in the reader's `dirty` plane |
+| broadcast subset | some entries read one cell (`cx[selected] == key` per entry) | a bitset over the reader's slots, words of 64 | `dirty[w] |= subset[w]` per nonzero word: 64 entries an instruction, vectorized |
+| general | anything else (an entry reads another entry by key) | per-entry source lists, as today | as today |
+
+A run records reads as today (the `Run` cursor over the previous trace);
+what changes is where a read lands: a read of the same family's source at
+the same key is the pointwise edge (no record), a read of a singleton
+sets the entry's bit in that singleton's subset for this family, other
+reads go to the general list.
+
+### 3.3 Propagation is the product
+
+`write(source, slots)` raises the readers through each edge block: a bit
+per slot for pointwise blocks, a word OR for subsets, today's walk for
+single and general edges. The scheduler invariant ("a node that is not
+clean has no clean subscriber", `verus/scheduler.rs`) lifts word by word:
+OR only raises bits.
+
+### 3.4 Refreshing a whole family
+
+Two kinds of demand:
+
+- **One key** (`cx.get(c, k)`, a mapped entry read by key): as today,
+  the entry's own check, its general sources one by one.
+- **The family** (a sink, `iter`, `len`, a bag, a fold): refresh the
+  family's *source families* first (a short list, deduplicated), which
+  resolves every `check` bit at once: a changed source ORs its edge block
+  into `dirty`, an unchanged one leaves it; then `check = 0`, and the
+  dirty entries run in slot order, a word of bits at a time, contiguous in
+  memory. No check stack per entry.
+
+Refreshing a source family that only undemanded entries read runs that
+source although no one asked; rule 2 still holds (it runs because
+something it read changed), laziness for that source does not. Family
+demand applies only where the whole family is demanded anyway (sinks,
+iteration), so this is the existing behaviour of `MapRule`'s driver made
+general.
+
+A family's dirty words also split with `split_at_mut` across workers,
+disjoint by construction: PIPELINES §6 for every family, not only chains.
+
+### 3.5 Change actions are declared
+
+A family's value type carries its change monoid:
+
+- overwrite with equality cutoff (cells, derives, family members);
+- leaf sets (models): `Aspects` as a `u64` of leaves for models of at
+  most 64 leaves, a word per 64 leaves with a summary word past that.
+  The same words as the marks. `Graph::extra` goes;
+- Z-set deltas (collections): a reader of a collection may ask for the
+  delta (the changed slots, already in the dirty words) instead of the
+  whole value. A `project` rule then gets its input's changed keys: the
+  derivative, as `Chain::collect` already does.
+
+### 3.6 Chains are families
+
+A chain is a family whose task is its stages fused into one closure
+(PIPELINES §3b: stages stay one closure, zero cost; a family boundary
+falls only where something materializes). How the parts meet:
+
+| Chain part | In the family model |
+|---|---|
+| `items.iter()` | the source family's slots, and its changed slots since the chain last ran (its `dirty` words ANDed with the slots that ran and changed): the Z-set delta of PIPELINES §3f, read from bit planes instead of `Touch` notices and `LazyEntries` |
+| `map`, `filter`, `filter_map`, `sort_by` stages | fused into the chain family's one task; its value column is today's `Items<(order key, item)>`, presence included (a filtered-out entry is an absent slot) |
+| an entry reading an outside cell | the chain family's edge: broadcast (a cell many entries read) or general; today's `materialize` and per-entry nodes go |
+| sinks (`Total`, `Folded`, `BestSink`, `OrderSink`) | folds attached to the chain family's value column, fed its delta; their state is over the same slot space and the same 64-slot blocks: `Folded`'s leaf per word is the family's block, bulk rebuild sweeps the family's full blocks, the threshold is a popcount of the changed plane |
+| the sink's result | a family of one (a singleton, stored inline), read by `cx[..]` like any cell |
+| `collect` | a derived column family keyed by the source's keys (key order) or a bag (unordered): a chain's output is a source for further chains |
+| `project`, `family` members | column families too, so chains run over them as over `keyed`: one `Collection` notion, any column family |
+| holds of entries | the chain family's hold planes; the driver's hold counts are their popcounts (today `MapRule::holds`) |
+
+The 64-slot block is the one unit underneath: per block a values chunk
+(fixed address), bit planes (presence, dirty, check, changed, holds), and
+per attached sink its measure (a fold leaf); Fenwick trees and segment
+trees index blocks. Marks, values and folds then share cache lines and
+sweeps, and a parallel split (§3.4) splits all of them at once.
+
+UI lists meet this directly: a list's rows are a column family, and a
+row component's state can be a family over the same slots (instances
+keyed by the row's slot), so the edges between rows and their components
+are pointwise: a changed row dirties exactly its component's slot with a
+bit, and a reordering changes only the order tree. Whether component
+families take the row's slot is a question for the UI side (§8).
+
+## 4. What goes away
+
+`LazyEntries`, `Touch`, `Graph::maps` and its queue, `MAPPED`,
+`raised_special`'s entry branch, `Slot::node` and `NO_NODE`,
+`materialize` and the `LAZY` reader, `SATURATED`, per-entry `Rule` parts
+for pointwise and broadcast reads, `Graph::extra`, and the separate
+`ChangeLog` (the dirty words since a version are the change log). The
+`Recompute` trait becomes the family task interface `run(cx, slot)`.
+
+## 5. What to expect (estimates, to be measured per step)
+
+| Case | Today | Family form |
+|---|---|---|
+| a mapped entry that reads one outside cell | node 32 B, rule part ~48 B, an edge pair 16 B: ~96 B, plus queue entries | one bit in a subset, two mark bits: under 1 B |
+| writing a cell read by 10,000 entries (`selected`) | 10,000 subscriber walks and raises | 157 word ORs |
+| a batch writing every entry of a collection | a raise and a walk per entry (`SATURATED` now skips the walk) | a bit per entry, the walk once per family |
+| a single input read by a single derive | as today | as today (singleton shape) |
+| per-key reads of a collection | as today | as today plus one bit test |
+
+The risk is the single-cell path: it must stay where it is
+(`10,000 independent bindings` 22 ns/op). The singleton shape is today's
+node so that it can.
+
+## 6. Proofs
+
+`verus/semantics.rs` (reader programs, traces, from-scratch consistency)
+does not change: it never had nodes, only cells and rules. `scheduler.rs`
+generalizes from marks over subscriber lists to marks over bit planes with
+the four edge shapes, proving the same invariant. `queue.rs` is replaced by
+a lemma that a family refresh leaves no `check` bit and runs exactly the
+entries whose sources changed. The change-action law
+`f(a ⊕ δ) = f(a) ⊕ f′(a, δ)` is stated once per monoid (overwrite, leaf
+sets, Z-sets) and instantiated per consumer.
+
+## 7. Steps, each measured before the next
+
+| # | Step | Gate |
+|---|------|------|
+| 0 | Memory per entry probe (bytes per mapped entry, per collection entry, per cell) on wasm32 and x86-64 (`per-element-memory` method), and a "shared cell read by 10,000 entries" benchmark | numbers recorded |
+| 1 | Family storage for collections and chain stages: mark and hold bit planes, the item store; `LazyEntries`, `maps`, `MAPPED`, `Slot::node` replaced by the family's dirty words | no benchmark slower beyond noise (callgrind), memory per entry down |
+| 2 | Edge shapes: pointwise and broadcast subset; the run's read landing by shape | shared-cell write per entry ≥5× faster |
+| 3 | Family refresh (§3.4) for sinks, iteration and bags | batch benchmarks faster; fuzzers; Miri |
+| 4 | Change actions: `Aspects` as leaf words, deltas to `project` rules | `extra` gone; `project` over 10,000 with one change O(1) |
+| 5 | Verus: `scheduler.rs` over bit planes and shapes, the family refresh lemma, the change-action laws | `verus/check.sh` |
+| 6 | Parallel family refresh behind a feature (`split_at_mut` over dirty words) | PIPELINES step 6 |
+
+## 8. Decisions (2026-12-05, user: "go with your recommendations")
+
+1. **Everything is addressed as `(family, slot)`, small families stored
+   inline**: a family's first 64 slots live in its header (each bit plane
+   one `u64`), so a cell is a family of one at about today's cost; one
+   interface, one model. Whether cells group into families by creation
+   site (`#[track_caller]` and value type: the same signal across a
+   component's instances) is measured in step 0 before it is built.
+2. **`family` members are a column**, in 64-slot chunks that never move: a
+   member is made on first read through `&Cx` while another member's value
+   may be borrowed, so a value's address is fixed for its life. About
+   3 to 4 times less memory a member than a node, box and rule each
+   (estimate from type sizes, measured in step 0), no allocation a member,
+   one slot machinery with collections and chains.
+3. Open: whether one-key demand ever refreshes a whole family (when most
+   entries are dirty anyway), as the bulk threshold does for sinks; and
+   whether UI component families take their row's slot (§3.6).
