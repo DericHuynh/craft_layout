@@ -73,6 +73,13 @@ pub(crate) struct Segment {
     body: Option<Box<SegmentBody>>,
 }
 
+impl Segment {
+    /// Whether it keeps a body: it paints something.
+    pub(crate) fn has_body(&self) -> bool {
+        self.body.is_some()
+    }
+}
+
 impl core::ops::Deref for Segment {
     type Target = SegmentBody;
 

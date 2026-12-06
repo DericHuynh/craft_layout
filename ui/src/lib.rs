@@ -275,6 +275,8 @@ pub mod app;
 pub mod editing;
 pub mod components;
 mod graph;
+#[doc(hidden)]
+pub use graph::__element_census;
 pub mod events;
 pub(crate) mod paint;
 mod held;

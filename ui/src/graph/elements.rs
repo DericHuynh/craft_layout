@@ -336,6 +336,10 @@ impl Elements {
     }
 }
 
+/// The bytes of one element's record in the tree (links, params id,
+/// ticket), for the census.
+pub(crate) const SLOT_BYTES: usize = core::mem::size_of::<Slot>();
+
 impl TreeAdapter for Elements {
     type NodeId = El;
 

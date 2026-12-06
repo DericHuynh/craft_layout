@@ -141,7 +141,7 @@ fn mounted(n: usize, item: for<'x> fn(&mut Ui<'x>, usize) -> View<'x>) -> isize 
     let before = live();
     let blocks = COUNT.load(Ordering::Relaxed);
     TRACK.store(usize::from(n == 4000), Ordering::Relaxed);
-    let mut app = Harness::rx(800.0, 600.0, move |cx| {
+    let mut app = Harness::measured(800.0, 600.0, move |cx| {
         let mut column = column();
         for i in 0..n {
             column = column.child(item(cx, i));
@@ -213,7 +213,7 @@ fn per_layout_node() -> f64 {
 fn attribution() {
     let n = 4000;
     TRACK.store(2, Ordering::Relaxed);
-    let mut app = Harness::rx(800.0, 600.0, move |_| {
+    let mut app = Harness::measured(800.0, 600.0, move |_| {
         let mut list = column();
         for _ in 0..n {
             list = list.child(column());

@@ -1,0 +1,220 @@
+# Storage that scales with what is used
+
+Status: design, 2026-12-06. Not built. The user's direction: "Aren't fenwick
+trees and reactive graphs exactly our signal framework? Why not just use both
+and fold it directly into a shared framework."
+
+## 1. The principle
+
+An element should cost what it *uses*, not what its type *could* hold.
+
+- A field nobody set costs about one bit.
+- A value nobody reads is not kept: it is computed when a reader asks.
+- A summary over many elements (a count, a rank, a sum of extents) costs
+  per chunk of elements, not per element, and its structure costs no
+  memory: its edges are arithmetic.
+
+## 2. Four copies of one primitive
+
+The same idea is built four times today, each by hand:
+
+| Where | What it keeps | Shape |
+| --- | --- | --- |
+| `craft_reactive` families (`FAMILIES.md` §3.1–3.3) | members in doubling chunks; `stale`/`dirty` bit planes with `ones` counts | chunked column + presence planes |
+| `craft_layout` `LayoutTree` and the adapter core (`layout_tree/external.rs`) | `own_disabled` bits; overlays as a 4-byte index column; content sizes as `Column<_, Option<_>>`; rects as a dense column | per-node columns, each its own encoding |
+| `LayoutTree`'s summed stack extents (`stack_units`, `stack_child_at`) | prefix sums of a long stack's children, for O(log n) seeks | a sum tree over one parent's children |
+| `craft_ui` `Node` (`graph.rs`) | fixed fields, plus `Option<Box<Extra>>` and `Option<Box<TextPart>>` for what most elements lack | struct with boxed optional tails |
+
+`FRAMEWORK.md` §5 already designs the fold side: aggregates classified by
+algebra (groups O(1), monoids in sum trees O(log n)), the semidirect
+product for positions, readers woken per dimension. This document is the
+storage side, and reuses that algebra.
+
+## 3. The primitive: an indexed family
+
+One structure, used by both crates:
+
+### 3.1 Slots in chunks that never move
+
+- Elements are slots. Slots live in chunks of doubling size
+  (1, 1, 2, 4, 8, …), as `family` members already do: a chunk never moves,
+  so a slot's address is stable and growth never copies.
+- A slot has a generation; a handle is (slot, generation), as `El` is.
+- Slot order is storage order. It is *not* tree or sibling order (§3.4).
+
+### 3.2 Presence planes and rank
+
+Each optional field has a **presence plane**: one bit per slot, in words.
+
+- The field's values are packed per chunk, only for slots whose bit is set.
+- A slot's value is at `rank(slot)` within its chunk: the popcount of the
+  plane's bits before it in the chunk. Two words of popcount for a chunk of
+  128 slots.
+- Setting or clearing a field shifts packed values *within one chunk* only.
+  Chunks bound the cost: O(chunk) bytes moved, never O(n).
+- Cost: about 1 bit per slot per field, plus a pointer and length per
+  chunk, plus the present values.
+
+Rank across chunks (needed for dense numbering, `select`, and counts) is a
+fold of the per-chunk counts: §3.3 with the group `(ℤ, +)`.
+
+### 3.3 Folds over chunks: Fenwick trees as reactive graphs
+
+A summary over slots (count, sum of extents, max, flags) is kept per chunk,
+and over chunks in a tree whose shape is implicit.
+
+- For a **group** (counts, sums in exact units): a Fenwick tree over chunk
+  summaries. A change at chunk `c` updates `c, c + lowbit(c), …`: O(log n)
+  words, no stored edges.
+- For a **monoid without inverse** (max, union, flags): a segment tree over
+  chunk summaries, 2× the summaries, or a recompute of one chunk when it is
+  small.
+- For **positional** folds over a *child sequence* (offsets, extents with
+  positions): `FRAMEWORK.md` §5.3–5.4's sum tree over the parent's children,
+  not over storage slots.
+
+This is the reactive graph with arithmetic edges:
+
+- A summary node's readers are computed (`i + lowbit(i)` upward,
+  `i - lowbit(i)` for a prefix), not stored in edge lists.
+- A write marks its path dirty in a plane instead of recomputing it
+  (§3.5); a read recomputes the dirty path. Lazy Fenwick: the same
+  `stale`/`dirty` planes families already keep.
+- Readers wake per summary dimension (`FRAMEWORK.md` §5.5): a count reader
+  does not wake when an extent changes.
+
+### 3.4 Order is a separate structure
+
+Storage order and tree order differ: a node moves in the tree but not in
+storage.
+
+- Small child lists (K ≤ 32, `FRAMEWORK.md` §5.3) keep linked siblings, as
+  today: a fold over them is a scan.
+- Long ones keep a sum tree of slot ids in child order, which gives rank,
+  seek and positional folds.
+- Links themselves are a column like any other. A succinct encoding
+  (preorder with subtree sizes, about 2 bits a node) is possible later; it
+  is the smallest term, so it comes last.
+
+### 3.5 Values kept only while read
+
+A **derived** field (a solved rect, a segment, caret places, a cached
+measurement) is a column whose presence bit means "materialized".
+
+- A reader (a reactive rule, a paint pass, a hit test) reads through the
+  family: a missing value is computed, stored and its bit set.
+- When the last reader of a slot's value goes, the value may be dropped and
+  its bit cleared, under a budget (as the shared text-height table already
+  bounds its memory).
+- Which values have readers is the reactive engine's knowledge already
+  (`Queue::readers`, subsets); this lets storage follow it.
+
+## 4. Where it lives
+
+A small `no_std` crate both depend on, verified like the rest
+(`craft_layout` must not depend on `craft_reactive`):
+
+- chunked columns with generations;
+- presence planes with rank and select;
+- Fenwick and segment folds over chunk summaries, lazy, with dirty planes;
+- the sum tree of `FRAMEWORK.md` §5.3 for child sequences.
+
+Proof obligations:
+
+- rank/select agree with the plane (per chunk, and the cross-chunk fold);
+- a packed value is the field's value of the slot its rank names, across
+  set and clear;
+- a Fenwick node holds the fold of its range after any order of updates and
+  lazy recomputes;
+- generations: a stale handle never reads a reused slot's value.
+
+Existing proofs to build on: `reactive/verus/planes.rs` (planes, `ones`),
+`reactive/verus/aspects.rs`, `proofs/arena.rs` (slots, generations).
+
+## 5. What moves onto it, in order
+
+Each step measured (bytes per element on wasm32, `ui/tests/memory.rs`;
+instructions per frame under callgrind) before the next. The census (§6)
+set the order:
+
+0. Without the new primitive: `text_origin` into `TextPart`, where every
+   element that has one already pays; and intern styles so identical ones
+   share one `Rc<Style>`.
+1. `craft_ui` `Node`'s optional parts as presence planes and packed
+   columns: `Extra`'s fields one by one, `TextPart`, id, segment bodies,
+   child indexes, and the sparse flags of `Node`'s fixed part.
+2. `craft_layout`'s per-node columns in the adapter core: overlays, content
+   sizes, `own_disabled`.
+3. Derived outputs read on demand (§3.5): rects, segments, caret places.
+4. Stack sums and long child lists as sum trees (`FRAMEWORK.md` §5.3).
+5. `craft_reactive` families' rank and counts through the shared folds.
+
+## 6. Census (2026-12-06)
+
+`cargo test --release --test census elements -- --ignored --nocapture`
+(`ui/tests/census.rs`, `__element_census` in `ui/src/graph.rs`), native
+sizes:
+
+- Fixed per element: `Node` 176 B, the tree's slot 40 B. Boxed when set:
+  `Extra` 232 B, `TextPart` 256 B. `LayoutParams` is 1128 B, interned.
+
+| Scene | Elements | Distinct styles | Distinct params (whole) | Distinct per part (rules, measure, layout, item, node) |
+| --- | --- | --- | --- | --- |
+| 400 empty divs | 403 | 3 | 3 | 2, 1, 2, 2, 1 |
+| 400 styled divs | 403 | 403 | 4 | 3, 1, 2, 2, 1 |
+| 400 texts | 403 | 3 | 4 | 2, 2, 2, 2, 1 |
+| list of 400 rows | 3204 | 2003 | 9 | 7, 3, 4, 4, 2 |
+| form of 100 rows | 1353 | 853 | 13 | 10, 2, 5, 4, 2 |
+
+Measured as an app runs (`Harness::measured`: no inspector records). The
+inspector's harness (`Harness::rx`) also records each element's style layers
+in `Extra` and where it was built, which put `Extra` on 99.9% of elements;
+earlier `ui/tests/memory.rs` numbers included that.
+
+Bytes per element on wasm32 as an app runs (`ui/tests/memory.rs`,
+`Harness::measured`), the baseline for §5: craft_layout node 233.5; empty
+div 776.0; styled div 607.7; div with id 788.5; text 1,729.8; bound text
+1,788.4; settings row (label, checkbox, switch) 53,249. An empty div was
+259.5 on 2026-11-29: what grew since is part of step 0.
+
+Share of elements setting each field (list of 400 rows / form of 100 rows;
+in the 400-text scenes, every text element):
+
+| Field | List | Form | Texts |
+| --- | --- | --- | --- |
+| `Extra` (any field) | 62.4% | 40.7% | 99.3% |
+| `extra.text_origin` | 37.5% | 22.2% | 99.3% |
+| `text_part`, `text.block` | 37.5% | 22.2% | 99.3% |
+| segment body (paints) | 62.5% | 48.1% | 16.1% |
+| `id` | 37.5% | 7.4% | 0% |
+| `extra.handlers`, `extra.semantics`, `focusable` | 25.0% | 14.8% | 0% |
+| `extra.icon`, `state` | 0% | 3.7% | 0% |
+| every other `Extra` field (scroll, canvas, image, anchor, peer, group, container, live, arrows, dismiss, opened_by, a11y_id, concentric, has, layers) | 0% | 0% | 0% |
+
+What it decides:
+
+- **A boxed optional tail fails as soon as one common field lands in it.**
+  Every text element makes the whole 232 B `Extra` for one field,
+  `text_origin`; the list's buttons make it for `handlers` and
+  `semantics`. Presence planes (§3.2) make that failure impossible: each
+  field costs its own bit and its own value.
+- **Params interning works** (3 to 13 distinct over thousands of elements):
+  interning per part buys nothing for params and is dropped.
+- **Style interning misses**: identically styled elements get distinct
+  `Rc<Style>`s (403 for 400 identical divs, 2003 in the list). Styles are
+  where interning pays next.
+- **Most fields are rare or unused** in these scenes (0 to 25%): the
+  presence-plane case. `Node`'s 176 B fixed part holds flags and paint state
+  that are also sparse (`state` 3.7%, `z_children` ~0%).
+- Culled segments (83% in the scrolling scenes) already keep no body;
+  §3.5 extends that to the rest of the derived state.
+
+## 7. Open questions
+
+- Chunk size for packed values: bigger chunks amortize the per-chunk header,
+  smaller ones bound the shift on set and clear. The census's densities
+  decide.
+- Whether a derived value's budget is per family or global.
+- Whether the presence plane of a field and the reactive `stale` plane of
+  the same family share words (fewer cache lines) or stay apart (simpler
+  proofs).

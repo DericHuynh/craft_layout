@@ -31,7 +31,7 @@ fn report(name: &str) {
 
 /// A keyed list of rows, each a text and two buttons, filtered and ordered.
 fn list(n: u32) -> Harness {
-    Harness::rx(400.0, 30.0 * n as f32, move |cx| {
+    Harness::measured(400.0, 30.0 * n as f32, move |cx| {
         let tasks = cx.keyed::<u32, Task>();
         for id in 0..n { cx.insert(tasks, id, Task { title: format!("task {id}"), rank: (id * 7 % 13) as i32, done: false }); }
         let open = cx.select(tasks, |_, t| (!t.done).then_some(t.rank));
@@ -52,7 +52,7 @@ fn list(n: u32) -> Harness {
 
 /// A settings form: n rows of a label, a checkbox and a switch.
 fn form(n: u32) -> Harness {
-    Harness::rx(400.0, 40.0 * n as f32, move |cx| {
+    Harness::measured(400.0, 40.0 * n as f32, move |cx| {
         let mut col = column();
         for i in 0..n {
             let on = cx.input(i % 2 == 0);
@@ -79,4 +79,29 @@ fn census() {
         report(&format!("form of {n} rows"));
         drop(app);
     }
+}
+
+/// STORAGE.md §6: what the elements of each scene use, field by field, and
+/// how many distinct values their parameters and styles take.
+/// `cargo test --release --test census elements -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn elements() {
+    let scene = |name: &str, app: Harness| {
+        let mut app = app;
+        let _ = app.frame();
+        println!("== {name}: {}", craft_ui::__element_census().expect("an app is mounted"));
+    };
+    let n = 400;
+    let column_of = |item: for<'x> fn(&mut Ui<'x>, usize) -> View<'x>| Harness::measured(800.0, 600.0, move |cx| {
+        let mut list = column();
+        for i in 0..n { list = list.child(item(cx, i)); }
+        list.into()
+    });
+    scene("empty divs", column_of(|_, _| column().into()));
+    scene("styled divs", column_of(|_, _| column().w(px(40.0)).h(px(20.0)).bg(rgb(0x336699)).into()));
+    scene("text", column_of(|_, i| label(Text::data(&format!("row {i}"))).into()));
+    scene("bound text", column_of(|cx, i| { let v = cx.input(i as u32); text(move |cx| Text::data(format!("{}", cx[v]))).into() }));
+    scene("list of 400 rows", list(400));
+    scene("form of 100 rows", form(100));
 }

@@ -138,12 +138,24 @@ impl Harness {
 
     /// A window of `width` × `height` running `app`, settled.
     pub fn rx(width: f32, height: f32, app: impl for<'b> FnOnce(&mut crate::rx::Ui<'b>) -> crate::rx::View<'b>) -> Self {
-        let window = crate::window::Window::new();
-        graph::install(width, height);
         // A harness is a developer's tool: its inspector says where each
         // element was built.
-        graph::record_sites(true);
-        crate::condition::set_record_layers(true);
+        Self::mount(width, height, true, app)
+    }
+
+    /// [`rx`](Self::rx) as an app runs, without the inspector's records
+    /// (where each element was built, its style layers): what an element
+    /// costs an app, for measuring.
+    #[doc(hidden)]
+    pub fn measured(width: f32, height: f32, app: impl for<'b> FnOnce(&mut crate::rx::Ui<'b>) -> crate::rx::View<'b>) -> Self {
+        Self::mount(width, height, false, app)
+    }
+
+    fn mount(width: f32, height: f32, inspected: bool, app: impl for<'b> FnOnce(&mut crate::rx::Ui<'b>) -> crate::rx::View<'b>) -> Self {
+        let window = crate::window::Window::new();
+        graph::install(width, height);
+        graph::record_sites(inspected);
+        crate::condition::set_record_layers(inspected);
         let rx_app = crate::rx::mount_window(move |cx| {
             crate::rx::window_surface(cx);
             app(cx)
