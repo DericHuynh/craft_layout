@@ -66,7 +66,7 @@ mod tests {
         // 0.3 px at scale 10 is device pixel 3, exactly 0.3 px within a unit.
         let snapped = tenth.snap_edge(Lu::from_px(0.3));
         assert_eq!(tenth.device(snapped), Some(3));
-        assert!((snapped.to_px() - 0.3).abs() < 1.0 / 65536.0);
+        assert!((snapped.to_px() - 0.3).abs() < 1.0 / Lu::PER_PX as f64);
         // Ties go away from zero: 0.25 px at scale 2 is device pixel 0.5 → 1.
         let double = Snapper::new(Factor::whole(2));
         assert_eq!(double.snap_edge(Lu::from_px(0.25)), Lu::HALF);

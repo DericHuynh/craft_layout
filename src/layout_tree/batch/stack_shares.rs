@@ -61,7 +61,8 @@ impl StackShares {
                 plan.max_unconstrained,
             ),
         };
-        Some(share)
+        // As the `EvenShare` slot holds it.
+        Some(share.as_slot())
     }
 
     pub(super) fn compile(

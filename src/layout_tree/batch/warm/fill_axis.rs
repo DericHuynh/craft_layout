@@ -72,7 +72,7 @@ impl FillAxis {
             Input::Share(weight) => {
                 let share =
                     host.records[self.parent].values[slot_index(self.axis, Kind::EvenShare)];
-                share * weight
+                share.as_share().apportion(weight)
             }
         };
         if !value.is_finite() {

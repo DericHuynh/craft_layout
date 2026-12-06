@@ -178,20 +178,20 @@ fn eligible_leaf<T: Records + ?Sized, const UNIT: bool>(tree: &T, child: T::Id) 
         pair ==> ready_pair_records(final(tree), parent),
         final(tree).packed_state() == old(tree).packed_state(),
         final(tree).layout_record(parent).n_placed_children == count,
-        final(tree).layout_record(parent).values[crate::cycles::kernel::slot_index(axis.index(), Kind::EvenShare) as int] == share,
+        final(tree).layout_record(parent).values[crate::cycles::kernel::slot_index(axis.index(), Kind::EvenShare) as int] == crate::units::Lu(share.0),
         forall|id: T::Id| id != parent ==> #[trigger] final(tree).layout_record(id) == old(tree).layout_record(id),
         forall|id: T::Id| #[trigger] final(tree).layout_params(id) == old(tree).layout_params(id),
     no_unwind
 ))]
 fn finish_parent<T: Records + ?Sized>(
-    tree: &mut T, parent: T::Id, axis: Axis, width: Lu, height: Lu, share: Lu, count: u32,
+    tree: &mut T, parent: T::Id, axis: Axis, width: Lu, height: Lu, share: Factor, count: u32,
     pair: bool,
 ) -> Summary {
     let mut data = T::empty_record();
     data.publish_axis(X, width, width, 0);
     data.publish_axis(Y, height, height, 0);
     let share_index = slot_index(axis, Kind::EvenShare);
-    data.publish_slot(share_index, share);
+    data.publish_slot(share_index, share.as_slot());
     // (dependency levels are no longer stored)
     data.flags.0 |= NodeFlags::FLEX_CHILD_X | NodeFlags::FLEX_CHILD_Y;
     data.n_placed_children = count;
@@ -228,10 +228,10 @@ fn finish_parent<T: Records + ?Sized>(
         summary.is_some() ==> final(tree).layout_record(parent).n_placed_children == expected,
         forall|id: T::Id| #[trigger] final(tree).layout_params(id) == old(tree).layout_params(id),
         summary.is_some() && COLLECT && final(ids).len() > 0 ==> {
-            let share = final(tree).layout_record(parent).values[crate::cycles::kernel::slot_index(axis.index(), Kind::EvenShare) as int];
+            let share = Factor(final(tree).layout_record(parent).values[crate::cycles::kernel::slot_index(axis.index(), Kind::EvenShare) as int].0);
             &&& aligned_roster(final(tree), final(ids)@, axis.other())
             &&& visible_roster(final(tree).order(), first, final(ids)@, None)
-            &&& uniform_records(final(tree), final(ids)@, size_words::<T::Float>(uniform_size(axis, width, height, share)))
+            &&& uniform_records(final(tree), final(ids)@, size_words::<T::Float>(uniform_size(axis, width, height, crate::units::apportioned(share, Factor::ONE))))
             &&& forall|i: int| 0 <= i < final(ids).len() ==> final(tree).order().child(parent, #[trigger] final(ids)@[i])
         },
     no_unwind
@@ -242,13 +242,15 @@ fn prepare_unit<T: StartActions + ?Sized, const COLLECT: bool>(
 ) -> Option<Summary> {
     let (main, cross) = if matches!(axis, Axis::X) { (width, height) } else { (height, width) };
     let share = fill_budget::share(main, Lu::ZERO, Factor::count(expected));
-    if !T::Float::finite(share) { return None; }
+    // Each child's size: the share at its unit weight.
+    let size = share.apportion(Factor::ONE);
+    if !T::Float::finite(size) { return None; }
     let mut data = T::empty_record();
     data.publish_axis(axis.other(), cross, cross, 2);
-    data.publish_axis(axis, share, share, 3);
+    data.publish_axis(axis, size, size, 3);
     #[cfg(verus_keep_ghost)]
     proof! {
-        assert(final_words::<T::Float>(data) == size_words::<T::Float>(uniform_size(axis, width, height, share)));
+        assert(final_words::<T::Float>(data) == size_words::<T::Float>(uniform_size(axis, width, height, size)));
         reveal(leaf_path);
     }
     let mut aligned = true;
@@ -262,12 +264,12 @@ fn prepare_unit<T: StartActions + ?Sized, const COLLECT: bool>(
             COLLECT ==> {
                 ids.len() == count && T::LeafMemory::capacity(ids) >= expected
                     && visible_roster(tree.order(), first, ids@, next)
-                    && uniform_records(tree, ids@, size_words::<T::Float>(uniform_size(axis, width, height, share)))
+                    && uniform_records(tree, ids@, size_words::<T::Float>(uniform_size(axis, width, height, size)))
             },
             COLLECT ==> forall|i: int| 0 <= i < ids.len() ==> tree.order().child(parent, #[trigger] ids@[i]),
             COLLECT && aligned ==> aligned_roster(tree, ids@, axis.other()),
             !COLLECT ==> ids@ == old(ids)@,
-            final_words::<T::Float>(data) == size_words::<T::Float>(uniform_size(axis, width, height, share)),
+            final_words::<T::Float>(data) == size_words::<T::Float>(uniform_size(axis, width, height, size)),
             data.placement == PlacementWork::Clean,
         ensures next.is_none(),
         decreases remaining(tree.order(), parent, next),
@@ -291,7 +293,7 @@ fn prepare_unit<T: StartActions + ?Sized, const COLLECT: bool>(
             if COLLECT {
                 let links = PlacementLinks::from_order(tree.order());
                 leaf_path_push(links, |_: T::Id| false, Some(first), prior@, child);
-                let bits = size_words::<T::Float>(uniform_size(axis, width, height, share));
+                let bits = size_words::<T::Float>(uniform_size(axis, width, height, size));
                 if aligned {
                     assert(aligned_leaf(accepted@, axis.other()));
                     assert forall|i: int| 0 <= i < ids.len()
@@ -322,7 +324,7 @@ fn prepare_unit<T: StartActions + ?Sized, const COLLECT: bool>(
     #[cfg(verus_keep_ghost)]
     proof! {
         if COLLECT && ids.len() > 0 {
-            let bits = size_words::<T::Float>(uniform_size(axis, width, height, share));
+            let bits = size_words::<T::Float>(uniform_size(axis, width, height, size));
             assert(visible_roster(tree.order(), first, ids@, None));
             assert forall |i: int| 0 <= i < ids.len() implies {
                 let record = #[trigger] tree.layout_record(ids@[i]);
@@ -370,8 +372,8 @@ fn prepare_unit_queue<T: StartActions + ?Sized>(
         prepare_unit::<T, false>(tree, parent, first, axis, width, height, expected, &mut ids)
     };
     let size = if summary.is_some() && ids.len() == expected as usize {
-        let share = tree.record(parent).values[slot_index(axis, Kind::EvenShare)];
-        Some(if matches!(axis, Axis::X) { [share, height] } else { [width, share] })
+        let size = tree.record(parent).values[slot_index(axis, Kind::EvenShare)].as_share().apportion(Factor::ONE);
+        Some(if matches!(axis, Axis::X) { [size, height] } else { [width, size] })
     } else {
         None
     };
@@ -607,8 +609,8 @@ fn prepare_two<T: Records + ?Sized>(
     let total = Factor::ZERO.add(aw).add(bw);
     let (main, cross) = if matches!(axis, Axis::X) { (width, height) } else { (height, width) };
     let share = fill_budget::share(main, Lu::ZERO, total);
-    let asize = share.scale(aw);
-    let bsize = share.scale(bw);
+    let asize = share.apportion(aw);
+    let bsize = share.apportion(bw);
     if !total.is_finite() || !T::Float::finite(asize) || !T::Float::finite(bsize) { return None; }
     let pair = matches!(*a.item.position.component(axis.other()), Pos::Start)
         && matches!(*b.item.position.component(axis.other()), Pos::Start);
@@ -708,7 +710,7 @@ pub(crate) fn try_prepare<T: StartActions + ?Sized>(tree: &mut T, parent: T::Id)
     }
     let (main, cross) = if matches!(axis, Axis::X) { (width, height) } else { (height, width) };
     let share = fill_budget::share(main, Lu::ZERO, total);
-    if !total.is_finite() || !T::Float::finite(share.scale(max_weight)) { return None; }
+    if !total.is_finite() || !T::Float::finite(share.apportion(max_weight)) { return None; }
 
     // The parent starts at levels 0/1. Its EvenShare reads its Final, then
     // each leaf Regular reads EvenShare and its Final reads Regular.
@@ -740,7 +742,7 @@ pub(crate) fn try_prepare<T: StartActions + ?Sized>(tree: &mut T, parent: T::Id)
             }
         }
         let params = tree.params(child);
-        let value = share.scale(params.item.fill_weight);
+        let value = share.apportion(params.item.fill_weight);
         pair = pair && matches!(*params.item.position.component(cross_axis), Pos::Start);
         let mut data = base;
         data.publish_axis(axis, value, value, 3);

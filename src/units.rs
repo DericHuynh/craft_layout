@@ -6,11 +6,11 @@
 //! fractional bits in an `i64`: the types and their arithmetic, each
 //! operation's result stated over `int` and proved. A length meets a factor
 //! only through typed products (`Lu::scale`, `Lu::unscale`, `Lu::ratio_to`,
-//! `Factor::weigh`), each rounding once. Verus models integers exactly, so proofs about layout values
-//! reason about the numbers themselves.
+//! `Factor::weigh`), each rounding once. Verus models integers exactly, so
+//! proofs about layout values reason about the numbers themselves.
 //!
-//! The scale is one constant, `PER_PX` = 2^16 (48.16 fixed point: ±1.4·10^14
-//! px, 1/65536 px precision). Nothing else names it: conversions go through
+//! The scale is one constant, `PER_PX` = 2^6, as Chrome's `LayoutUnit`
+//! (26.6 fixed point there; 58.6 in this `i64`: 1/64 px precision). Nothing else names it: conversions go through
 //! `from_px` and `to_px`, ratios through `scaled`, and proofs state bounds
 //! in terms of the type, so changing the scale changes no other code.
 //!
@@ -45,13 +45,14 @@ pub(crate) open spec fn word_positive(word: Word) -> bool { 0u64 < word < 0x8000
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const WORD_INFINITY: Word = 0x7fff_ffff_ffff_ffff;
 
-/// Units per CSS pixel: the one place the scale is named. 2^16 (48.16
-/// fixed point): 16 bits of sub-pixel precision, conversions by shifts.
+/// Units per CSS pixel: the one place the scale is named. 2^6, as
+/// Chrome's `LayoutUnit`: 6 bits of sub-pixel precision, conversions by
+/// shifts.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub const PER_PX: i64 = 65536;
+pub const PER_PX: i64 = 64;
 
-/// A layout length: a whole number of 1/65536 px in an `i64` (48.16 fixed
-/// point). Sums are exact; products and quotients round half to even.
+/// A layout length: a whole number of 1/64 px in an `i64` (Chrome's
+/// `LayoutUnit` scale). Sums are exact; products and quotients round half to even.
 /// [`Lu::INFINITY`] stands for unbounded space and absorbs sums.
 ///
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -376,13 +377,13 @@ impl Lu {
     /// Units per pixel.
     pub const PER_PX: i64 = PER_PX;
 
-    /// A length of `units` units (1/65536 px each).
+    /// A length of `units` units (1/64 px each).
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r.0 == units, no_unwind))]
     pub const fn from_units(units: i64) -> Lu {
         Lu(units)
     }
 
-    /// The length in units (1/65536 px each).
+    /// The length in units (1/64 px each).
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == self.0, no_unwind))]
     pub const fn units(self) -> i64 {
         self.0
@@ -403,7 +404,7 @@ impl Lu {
     pub const fn px(n: i32) -> Lu {
         #[cfg(verus_keep_ghost)]
         proof! {
-            assert(-0x8000_0000_0000 <= (n as int) * 65536 <= 0x8000_0000_0000) by (nonlinear_arith)
+            assert(-0x8000_0000_0000 <= (n as int) * 64 <= 0x8000_0000_0000) by (nonlinear_arith)
                 requires -0x8000_0000 <= n <= 0x7fff_ffff;
         }
         Lu(n as i64 * PER_PX)
@@ -414,7 +415,7 @@ impl Lu {
     pub(crate) const fn count(n: u32) -> Lu {
         #[cfg(verus_keep_ghost)]
         proof! {
-            assert(0 <= (n as int) * 65536 <= 0x1_0000_0000_0000) by (nonlinear_arith)
+            assert(0 <= (n as int) * 64 <= 0x1_0000_0000_0000) by (nonlinear_arith)
                 requires 0 <= n <= 0xffff_ffff;
         }
         Lu(n as i64 * PER_PX)
@@ -438,17 +439,17 @@ impl Lu {
         let a = self.0;
         #[cfg(verus_keep_ghost)]
         proof! {
-            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(a as int, 65536);
-            vstd::arithmetic::div_mod::lemma_mod_bound(a as int, 65536);
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(a as int, 64);
+            vstd::arithmetic::div_mod::lemma_mod_bound(a as int, 64);
         }
         if a >= 0 { a / PER_PX } else {
             let q = -((-(a + 1)) / PER_PX) - 1;
             #[cfg(verus_keep_ghost)]
             proof! {
                 let m = -(a as int + 1);
-                vstd::arithmetic::div_mod::lemma_fundamental_div_mod(m, 65536);
-                vstd::arithmetic::div_mod::lemma_mod_bound(m, 65536);
-                vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(a as int, 65536, q as int, (a as int) - 65536 * (q as int));
+                vstd::arithmetic::div_mod::lemma_fundamental_div_mod(m, 64);
+                vstd::arithmetic::div_mod::lemma_mod_bound(m, 64);
+                vstd::arithmetic::div_mod::lemma_fundamental_div_mod_converse(a as int, 64, q as int, (a as int) - 64 * (q as int));
             }
             q
         }
@@ -938,6 +939,13 @@ pub closed spec fn unscaled(l: Lu, f: Factor) -> Lu { Lu(quotient_units(l.0, PER
 pub closed spec fn ratio_of(a: Lu, b: Lu) -> Factor { Factor(quotient_units(a.0, PER_ONE as int, b.0) as i64) }
 /// A factor times a length, as a factor ([`Factor::weigh`]).
 pub closed spec fn weighed(f: Factor, l: Lu) -> Factor { Factor(product_units(f.0, l.0, PER_PX as int) as i64) }
+/// Units of a share (pixels per unit of weight, at 16 fractional bits) per
+/// unit of the length over the weight: `PER_ONE² / PER_PX`.
+pub open spec fn share_scale() -> int { PER_ONE as int * PER_ONE as int / PER_PX as int }
+/// A length over a weight, as a share ([`Lu::per`]).
+pub closed spec fn per_weight(l: Lu, w: Factor) -> Factor { Factor(quotient_units(l.0, share_scale(), w.0) as i64) }
+/// A share times a weight, as a length ([`Factor::apportion`]).
+pub closed spec fn apportioned(s: Factor, w: Factor) -> Lu { Lu(product_units(s.0, w.0, share_scale()) as i64) }
 /// The sum of two factors ([`Factor::add`]).
 pub closed spec fn factor_sum(a: Factor, b: Factor) -> Factor { Factor(add_spec(Lu(a.0), Lu(b.0)) as i64) }
 /// The difference of two factors ([`Factor::sub`]).
@@ -1208,8 +1216,53 @@ impl Factor {
     }
 }
 
+/// [`share_scale`]: a share's units per unit of a length over a weight.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const SHARE_SCALE: i64 = PER_ONE * PER_ONE / PER_PX;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl Factor {
+    /// A share times a weight: the length a child of weight `weight` takes
+    /// at this share (pixels per unit of weight), rounded half to even.
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures value(r) == product_units(self.0, weight.0, share_scale()), r == apportioned(self, weight), no_unwind))]
+    pub fn apportion(self, weight: Factor) -> Lu {
+        #[cfg(verus_keep_ghost)]
+        proof! { assert(SHARE_SCALE as int == share_scale()) by (compute_only); }
+        Lu(mul_units(self.0, weight.0, SHARE_SCALE))
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl Factor {
+    /// A share as the word of an `EvenShare` slot (or a line's share
+    /// metric): those slots hold shares, not lengths.
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r.0 == self.0, no_unwind))]
+    pub const fn as_slot(self) -> Lu {
+        Lu(self.0)
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl Lu {
+    /// An `EvenShare` slot's word as the share it holds ([`Factor::as_slot`]).
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r.0 == self.0, no_unwind))]
+    pub const fn as_share(self) -> Factor {
+        Factor(self.0)
+    }
+
+    /// The length over a weight, as a share: pixels per unit of weight at
+    /// 16 fractional bits, so a large weight times it stays within a unit.
+    #[inline(always)]
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures fvalue(r) == quotient_units(self.0, share_scale(), weight.0), r == per_weight(self, weight), no_unwind))]
+    pub fn per(self, weight: Factor) -> Factor {
+        #[cfg(verus_keep_ghost)]
+        proof! { assert(SHARE_SCALE as int == share_scale()) by (compute_only); }
+        Factor(div_units(self.0, SHARE_SCALE, weight.0))
+    }
+
     /// The length times a factor, rounded half to even.
     #[inline(always)]
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures value(r) == product_units(self.0, factor.0, PER_ONE as int), r == scaled(self, factor), no_unwind))]
@@ -1282,31 +1335,10 @@ impl core::ops::Sub for Factor {
 }
 
 #[cfg(not(verus_keep_ghost))]
-impl core::ops::Mul<Factor> for Lu {
-    type Output = Lu;
-    #[inline(always)]
-    fn mul(self, factor: Factor) -> Lu { Lu::scale(self, factor) }
-}
-
-#[cfg(not(verus_keep_ghost))]
-impl core::ops::Mul<Lu> for Factor {
-    type Output = Lu;
-    #[inline(always)]
-    fn mul(self, length: Lu) -> Lu { Lu::scale(length, self) }
-}
-
-#[cfg(not(verus_keep_ghost))]
 impl core::ops::Neg for Factor {
     type Output = Factor;
     #[inline(always)]
     fn neg(self) -> Factor { Factor::ZERO.sub(self) }
-}
-
-#[cfg(not(verus_keep_ghost))]
-impl core::ops::Div<Factor> for Lu {
-    type Output = Lu;
-    #[inline(always)]
-    fn div(self, factor: Factor) -> Lu { Lu::unscale(self, factor) }
 }
 
 #[cfg(not(verus_keep_ghost))]

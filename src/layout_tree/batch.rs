@@ -2454,8 +2454,8 @@ mod direct {
                 crate::flow::margins(host.node_layout_params(node), axis),
             )),
             DirectSize::StackFill => Some(
-                host.record(parent).values[slot_index(axis, Kind::EvenShare)]
-                    * host.node_layout_params(node).item.fill_weight,
+                host.record(parent).values[slot_index(axis, Kind::EvenShare)].as_share()
+                    .apportion(host.node_layout_params(node).item.fill_weight),
             ),
             DirectSize::WrapMainFill => {
                 let record = host.record(parent);
@@ -2470,7 +2470,7 @@ mod direct {
                         crate::flow::wrap_metrics::Metric::Share,
                     )
                 };
-                Some(share * host.node_layout_params(node).item.fill_weight)
+                Some(share.as_share().apportion(host.node_layout_params(node).item.fill_weight))
             }
             DirectSize::WrapCrossFill => {
                 let extent = wrap_value(host, 

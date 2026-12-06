@@ -1365,9 +1365,9 @@ where
 
 const FONT_SIZE: Lu = Lu::px(12);
 /// 0.6 of the font size: 7.2 px.
-const CHAR_WIDTH: Lu = Lu::from_units(471_859);
+const CHAR_WIDTH: Lu = Lu::from_px(7.2);
 /// 1.2 of the font size: 14.4 px.
-const LINE_HEIGHT: Lu = Lu::from_units(943_718);
+const LINE_HEIGHT: Lu = Lu::from_px(14.4);
 use text_scan::windows::{LineWidths, line_widths, scan_scalar_words};
 
 /// A measure function for `solve_layout_with_measure` that matches the text of `LayoutTree::to_svg`.
@@ -1645,7 +1645,7 @@ mod tests {
             let previous_right = tree.layout(&right).unwrap();
             left_style.item.fill_weight = weight;
             tree.update_node_params(&left, left_style).unwrap();
-            group_style.item.position.x = Pos::Pixels(weight * Lu::from_px(8.25));
+            group_style.item.position.x = Pos::Pixels(Lu::from_px(8.25).scale(weight));
             group_style.rules.size.x = Size::Pixels(Lu::px(135) + Lu::ONE.scale(weight));
             tree.update_node_params(&group, group_style).unwrap();
             let mut full = tree.clone();

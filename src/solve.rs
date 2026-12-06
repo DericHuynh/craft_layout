@@ -160,7 +160,7 @@ impl<T: Solve + ?Sized> sizing_fill::Access for T {
     }
 
     #[inline(always)]
-    fn bounded_share(&mut self, axis: Axis, budget: Lu, first: Option<Self::Id>) -> Lu {
+    fn bounded_share(&mut self, axis: Axis, budget: Lu, first: Option<Self::Id>) -> crate::units::Factor {
         self.distribute_fill(axis, budget, first, None)
     }
 }
@@ -686,7 +686,7 @@ pub(crate) trait Solve: Kernel {
         budget: Lu,
         next: Option<Self::NodeId>,
         end: Option<Self::NodeId>,
-    ) -> Lu {
+    ) -> crate::units::Factor {
         fill_compaction::distribute(&mut FillInputs { tree: self, axis }, next, end, budget)
     }
 
@@ -1904,7 +1904,7 @@ mod tests {
             FillChild::new(None, None, Some(Lu::ZERO), false, weight(1e8)),
             FillChild::new(None, Some(px(1.25)), None, false, crate::Factor::ONE),
         ];
-        assert_eq!(resolve_fill_share(&mut fills, px(2e8), weight(2e8), Some(crate::Factor::ONE)), Lu::ZERO);
+        assert_eq!(resolve_fill_share(&mut fills, px(2e8), weight(2e8), Some(crate::Factor::ONE)), crate::Factor::ZERO);
     }
 
     #[test]

@@ -303,7 +303,7 @@ fn execute_slots<A: Kernel<NodeId = NodeKey>>(
                                 RustFloat::max(super::direct::parent_inner(&*host, parent, axis) - gaps, Lu::ZERO)
                             }
                         };
-                        Some(extent * fraction)
+                        Some(extent.scale(fraction))
                     }
                     _ => None,
                 }

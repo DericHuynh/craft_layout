@@ -106,11 +106,12 @@ fn run(path: &Path) -> Outcome {
     if let Err(error) = flow.lower(&mut tree) {
         return Outcome::Fail(format!("block flow: {error}"));
     }
-    if rounding {
+    if rounding && std::env::var_os("CRAFT_NOROUND").is_none() {
         tree.set_pixel_scale(Some(PixelScale::ONE));
     }
     let window = Xy::new(window.x.unwrap_or(UNBOUNDED), window.y.unwrap_or(UNBOUNDED));
     tree.solve_layout_with_measure(window, measure).unwrap();
+    if std::env::var_os("CRAFT_DUMP").is_some() { dump(&tree, &built, 0); }
     // Three hints are no failures here, their outcome being CSS's: a
     // content-sized box whose content gave it no size (an empty flex item
     // from a zero basis), percentages of a content-sized box that cannot
@@ -324,4 +325,9 @@ fn main() {
         }
         panic!("{} ratcheted fixtures no longer pass", regressions.len());
     }
+}
+
+fn dump(tree: &translate::Tree, built: &translate::Built, depth: usize) {
+    eprintln!("{}{:?}\n{}  -> {:?}", "  ".repeat(depth), tree.params(&built.node), "  ".repeat(depth), tree.layout(&built.node));
+    for child in &built.children { dump(tree, child, depth + 1); }
 }

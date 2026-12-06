@@ -737,7 +737,7 @@ pub fn build(tree: &mut Tree, flow: &mut craft_css::BlockFlow, parent: &NodeId, 
             // where it is.
             for axis in [Axis::X, Axis::Y] {
                 if let Some(room) = padding_box(axis) {
-                    let resolve = |size: Size| match size { Size::Frac(f) => Size::Pixels(room * f), other => other };
+                    let resolve = |size: Size| match size { Size::Frac(f) => Size::Pixels(room.scale(f)), other => other };
                     declared[axis] = declared[axis].map(resolve);
                     params.rules.min[axis] = params.rules.min[axis].map(resolve);
                     params.rules.max[axis] = params.rules.max[axis].map(resolve);

@@ -30,6 +30,6 @@ pub fn after_gaps(inner: Lu, gaps: Lu) -> Lu {
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
-pub fn share(budget: Lu, frozen: Lu, weight: crate::units::Factor) -> Lu {
-    if weight.0 > 0 { budget.sub(frozen).unscale(weight) } else { Lu::ZERO }
+pub fn share(budget: Lu, frozen: Lu, weight: crate::units::Factor) -> crate::units::Factor {
+    if weight.0 > 0 { budget.sub(frozen).per(weight) } else { crate::units::Factor::ZERO }
 }

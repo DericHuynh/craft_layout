@@ -52,7 +52,7 @@ pub(crate) trait Access: sizing_pass::Access + BoundRecords {
         ensures final(self).order() == old(self).order(),
         no_unwind
     ))]
-    fn bounded_share(&mut self, axis: Axis, budget: Lu, first: Option<Self::Id>) -> Lu;
+    fn bounded_share(&mut self, axis: Axis, budget: Lu, first: Option<Self::Id>) -> Factor;
 }
 
 #[inline(always)]
@@ -93,9 +93,9 @@ fn dependency_level(_data: &NodeLayoutData, _axis: Axis, _kind: Kind) -> u16 {
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
-fn publish_share(data: &mut NodeLayoutData, axis: Axis, share: Lu) -> u16 {
+fn publish_share(data: &mut NodeLayoutData, axis: Axis, share: Factor) -> u16 {
     let index = slot_index(axis, Kind::EvenShare);
-    data.publish_slot(index, share);
+    data.publish_slot(index, share.as_slot());
     let level = dependency_level(data, axis, Kind::Final);
     // (dependency levels are no longer stored)
     level
@@ -472,16 +472,16 @@ fn publish_local(data: &mut NodeLayoutData, axis: Axis, size: LocalSize, value: 
     requires count <= LOCAL_BOUNDS,
     no_unwind
 ))]
-fn local_results<A: Records + ?Sized>(children: &[Option<LocalChild<A::Id>>; LOCAL_BOUNDS], count: usize, share: Lu,
+fn local_results<A: Records + ?Sized>(children: &[Option<LocalChild<A::Id>>; LOCAL_BOUNDS], count: usize, share: Factor,
     results: &mut [(Lu, Lu); LOCAL_BOUNDS],
 ) -> Option<bool> {
-    if !A::Float::finite(share) { return None; }
+    if !share.is_finite() { return None; }
     let mut constrained = false;
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(invariant index <= count <= LOCAL_BOUNDS, decreases count-index))]
     while index < count {
         let item = children[index]?;
-        let bound = share.scale(item.weight);
+        let bound = share.apportion(item.weight);
         if !A::Float::finite(bound) { return None; }
         let final_size = match item.size {
             LocalSize::Pixels { regular, capped: false } => {
@@ -508,7 +508,7 @@ fn local_results<A: Records + ?Sized>(children: &[Option<LocalChild<A::Id>>; LOC
 #[cfg_attr(verus_keep_ghost, verus_spec(requires count <= LOCAL_BOUNDS, no_unwind))]
 fn resolve_local_bounds<A: BoundRecords + ?Sized>(children: &[Option<LocalChild<A::Id>>; LOCAL_BOUNDS], count: usize, budget: Lu,
     weight: Factor,
-) -> Option<Lu> {
+) -> Option<Factor> {
     let empty = fill::empty_fill();
     let mut fills = [empty, empty, empty, empty];
     let mut index = 0;
@@ -688,7 +688,7 @@ fn stack<A: Access + ?Sized, const PIXEL_BOUNDS: bool>(tree: &mut A, node: A::Id
     while let Some(child) = next {
         next = following(tree, node, child);
         if tree.params(child).node.disabled { continue; }
-        let regular = share.scale(tree.params(child).item.fill_weight);
+        let regular = share.apportion(tree.params(child).item.fill_weight);
         let (min, max) = if PIXEL_BOUNDS {
             (bound(tree, child, axis, Kind::Min), bound(tree, child, axis, Kind::Max))
         } else { (None, None) };

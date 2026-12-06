@@ -587,7 +587,7 @@ mod numeric_input_tests {
 
     #[test]
     fn pixel_margin_accepts_signed_finite_values_and_keeps_auto_distinct() {
-        const NEGATIVE: Option<Margin> = Margin::px(Lu::from_units(-81_920));
+        const NEGATIVE: Option<Margin> = Margin::px(Lu::from_px(-1.25));
         const INVALID: Option<Margin> = Margin::px(Lu::INFINITY);
 
         assert_eq!(NEGATIVE.unwrap().as_px(), Some(Lu::from_px(-1.25)));

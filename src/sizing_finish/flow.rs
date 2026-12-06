@@ -1254,7 +1254,7 @@ impl<'a, A: FlowAccess> fill::Children for FlowFill<'a, A> {
 ))]
 fn resolve_flow_fill<A: FlowAccess>(access: &mut A, axis: Axis, budget: Lu,
     first: Option<A::Id>, stop: Option<A::Id>,
-) -> Lu {
+) -> crate::units::Factor {
     // A line with a flex item runs css-flexbox §9.7 (`fill::flex_share`).
     if let Some(rows) = flex_rows(access, axis, first, stop) {
         let share = fill::flex_share::<A::ShareFloat, A::ShareMemory>(rows.as_slice(), budget);
@@ -1377,7 +1377,8 @@ pub(crate) open spec fn even_share_value<A: FlowShareModel + ?Sized>(access: &A,
         let gaps = declared_gaps(access, slot.node, slot.axis());
         let budget = inner_extent::<A::Float>(share_inner(access, slot), gaps);
         let rows = segment_fill_rows(access, slot, slot.axis(), first, None);
-        fill::flow_line_share::<A::ShareFloat>(rows, budget)
+        // As the slot holds a share (`Factor::as_slot`).
+        Lu(fill::flow_line_share::<A::ShareFloat>(rows, budget).0)
     }
 }
 
@@ -1418,7 +1419,7 @@ pub(crate) open spec fn share_line_writes<A: FlowShareModel + ?Sized>(before: &A
     let start = if next.is_some() { seq![LineWrite::Start(next.unwrap())] } else { Seq::empty() };
     if has_fill {
         start.push(LineWrite::Metric(first, next, wrap_metrics::Metric::Share,
-            fill::flow_line_share::<A::ShareFloat>(segment_fill_rows(before, slot, axis, first, next), line_budget::<A>(own, spacing, count))))
+            Lu(fill::flow_line_share::<A::ShareFloat>(segment_fill_rows(before, slot, axis, first, next), line_budget::<A>(own, spacing, count)).0)))
     } else { start }
 }
 
@@ -1805,7 +1806,8 @@ pub(crate) fn measure_share<A: FlowAccess>(access: &mut A, slot: Request<A::Id>)
             }
             if line.has_fill {
                 let gaps = A::Float::multiply(spacing, A::Float::from_count(line.count.saturating_sub(1)));
-                let share = resolve_flow_fill(access, axis, A::Float::max(A::Float::subtract(own, gaps), Lu::ZERO), first, line.next);
+                // The line's share, as its share metric holds it.
+                let share = resolve_flow_fill(access, axis, A::Float::max(A::Float::subtract(own, gaps), Lu::ZERO), first, line.next).as_slot();
                 #[cfg(verus_keep_ghost)]
                 proof! {
                     append_write(old(access).wrap_effects(), access.wrap_effects(), |event| is_share_write(event),
@@ -1839,7 +1841,8 @@ pub(crate) fn measure_share<A: FlowAccess>(access: &mut A, slot: Request<A::Id>)
         return Lu::ZERO;
     }
     let budget = inner::<A::Float>(own, access.stack_gaps(slot.node, axis));
-    resolve_flow_fill(access, axis, budget, first, None)
+    // As the `EvenShare` slot holds it.
+    resolve_flow_fill(access, axis, budget, first, None).as_slot()
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

@@ -347,7 +347,8 @@ fn plain_fill_share<T: Records + ?Sized>(
     }
     let gaps = T::Float::multiply(spacing, T::Float::max(T::Float::subtract(Lu::count(count), Lu::ONE), Lu::ZERO));
     let share = fill_budget::share(fill_budget::after_gaps(inner, gaps), Lu::ZERO, weight);
-    if count > 0 && weight.is_finite() && T::Float::finite(share) { Some(share) } else { None }
+    // As its `EvenShare` slot holds it.
+    if count > 0 && weight.is_finite() && share.is_finite() { Some(share.as_slot()) } else { None }
 }
 
 
@@ -458,7 +459,8 @@ fn prepare_fill_leaf_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
     let axis = if VERTICAL { Axis::Y } else { Axis::X };
     let cross = axis.other();
     let gaps = T::Float::multiply(frame.spacing, T::Float::max(T::Float::subtract(Lu::count(expected), Lu::ONE), Lu::ZERO));
-    let size = fill_budget::share(fill_budget::after_gaps(inner, gaps), Lu::ZERO, Factor::count(expected));
+    let share = fill_budget::share(fill_budget::after_gaps(inner, gaps), Lu::ZERO, Factor::count(expected));
+    let size = share.apportion(Factor::ONE);
     if !T::Float::finite(size) { return None; }
     let mut rows: Option<(u32, u32)> = None;
     let mut record = T::empty_record();
@@ -491,7 +493,7 @@ fn prepare_fill_leaf_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
         let unsupported = params.node.disabled | params.item.free_placement | params.reframed() | !params.extensions().sizing_within(crate::specializations::SIZED_CHILD) | params.rules.min.x.is_some()
             | params.rules.min.y.is_some() | params.rules.max.x.is_some() | params.rules.max.y.is_some()
             | !crate::arrangement::lineless(&params.layout.arrangement)
-            | !left.is_zero() | !right.is_zero() | !T::Float::finite(pixels) | (params.item.fill_weight.0 != crate::units::PER_PX);
+            | !left.is_zero() | !right.is_zero() | !T::Float::finite(pixels) | (params.item.fill_weight.0 != crate::units::PER_ONE);
         if unsupported || tree.first(child).is_some()
         {
             return None;
@@ -561,7 +563,7 @@ fn prepare_fill_leaf_line_axis<T: StartActions + ?Sized, const VERTICAL: bool>(
     frame.n_placed_children = count;
     frame.n_nodes = count.saturating_add(1);
     frame.flags |= NodeFlags::flex_child(axis);
-    frame.known = Some(KnownStack { own, child_space: Some(size) });
+    frame.known = Some(KnownStack { own, child_space: Some(share.as_slot()) });
     { frame.fit_level = 1; }
     let summary = finish(tree, frame);
     finish_leaf_rows(tree, frame.node, rows, count);
@@ -739,7 +741,7 @@ fn inherited_axis<F: FrameFloat, I>(frame: &PrepareFrame<I>, params: &LayoutPara
         return None;
     }
     let (size, increment) = if matches!(frame.stack_axis, Some(main) if main.index() == axis.index()) {
-        (inner.scale(params.item.fill_weight), 3)
+        (inner.as_share().apportion(params.item.fill_weight), 3)
     } else {
         let [start, end] = *params.item.margin.component(axis);
         (sizing_finish::inside_margins::<F>(inner, [F::margin(start), F::margin(end)]), 2)

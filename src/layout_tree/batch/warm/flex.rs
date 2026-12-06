@@ -157,7 +157,7 @@ fn dimensions<const VERTICAL: bool>(
     available: Lu,
     cross: Axis,
 ) -> (Lu, Lu) {
-    let along = share * style.item.fill_weight;
+    let along = share.as_share().apportion(style.item.fill_weight);
     let across =
         sizing_finish::inside_margins::<RustFloat>(available, crate::flow::margins(style, cross));
     if VERTICAL {

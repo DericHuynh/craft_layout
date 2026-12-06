@@ -279,7 +279,8 @@ pub(crate) struct KnownAxis {
 #[cfg_attr(verus_keep_ghost, verifier::allow(autoderive_clone_without_spec))]
 pub(crate) struct KnownStack {
     pub own: KnownAxis,
-    // The main-axis Fill share or the available cross-axis extent.
+    // The main-axis Fill share, as its `EvenShare` slot holds it
+    // (`Factor::as_slot`), or the available cross-axis extent.
     pub child_space: Option<Lu>,
 }
 

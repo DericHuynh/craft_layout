@@ -92,8 +92,8 @@ fn leaf<F: FrameFloat>(params: &LayoutParams, axis: Axis) -> Option<BoundedLeaf>
 #[inline(always)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(no_unwind))]
-fn target<F: FrameFloat>(leaf: &BoundedLeaf, share: Lu) -> Option<(Lu, Lu)> {
-    let bound = share.scale(leaf.weight);
+fn target<F: FrameFloat>(leaf: &BoundedLeaf, share: crate::units::Factor) -> Option<(Lu, Lu)> {
+    let bound = share.apportion(leaf.weight);
     if !F::finite(bound) { return None; }
     let final_size = match leaf.bound {
         Kind::Min if bound.0 >= leaf.main.0 => F::max(leaf.main, bound),
@@ -185,7 +185,7 @@ fn ready_on_axis<T: BoundRecords + ?Sized, const HORIZONTAL: bool>(
     let available = fill_budget::charge(fill_budget::charge(available, a.margins), b.margins);
     let weight = crate::units::Factor::ZERO.add(a.weight).add(b.weight);
     let share = fill_budget::share(fill_budget::nonnegative(available), Lu::ZERO, weight);
-    if !T::Float::finite(share) { return None; }
+    if !share.is_finite() { return None; }
     // If neither tentative target crosses its opposite pixel limit,
     // the ordered Fill resolver returns this first share unchanged.
     let (a_bound, a_size) = target::<T::Float>(&a, share)?;
@@ -210,7 +210,7 @@ fn ready_on_axis<T: BoundRecords + ?Sized, const HORIZONTAL: bool>(
     no_unwind
 ))]
 fn publish_parent<T: Records + ?Sized>(params: &LayoutParams, axis: Axis, main: Lu, spacing: Lu,
-    cross_padding: Lu, max_cross: Lu, flags: u32, share: Lu,
+    cross_padding: Lu, max_cross: Lu, flags: u32, share: crate::units::Factor,
 ) -> Option<NodeLayoutData> {
     let cross = axis.other();
     let mut data = T::empty_record();
@@ -223,7 +223,7 @@ fn publish_parent<T: Records + ?Sized>(params: &LayoutParams, axis: Axis, main: 
     if !T::Float::finite(fit) { return None; }
     data.publish_axis(cross, fit, fit, 1);
     let share_index = slot_index(axis, Kind::EvenShare);
-    data.publish_slot(share_index, share);
+    data.publish_slot(share_index, share.as_slot());
     // (dependency levels are no longer stored)
     Some(data)
 }
@@ -331,12 +331,12 @@ fn regular_fill<T: BoundRecords + ?Sized>(tree: &mut T, node: T::Id, first: T::I
             let terms = fill::FillChild::new_with::<T::BoundFloat>(None, bounded.min, bounded.max, false, bounded.weight);
             let share = fill::single_constraint_share::<T::BoundFloat>(terms, available, weight, Some(other.weight.abs()))?;
             // As the general resolver: a floor that overflows leaves the other nothing.
-            if T::BoundFloat::below(share, Lu::ZERO) { Lu::ZERO } else { share }
+            if share.0 < 0 { crate::units::Factor::ZERO } else { share }
         }
     };
 
-    let a_size = share.scale(a.weight);
-    let b_size = share.scale(b.weight);
+    let a_size = share.apportion(a.weight);
+    let b_size = share.apportion(b.weight);
     if !T::Float::finite(a_size) || !T::Float::finite(b_size) { return None; }
     let max_cross = T::Float::max(T::Float::max(Lu::ZERO, a.outer_cross), b.outer_cross);
     let spans = if a.spans || b.spans { NodeFlags::GRID_SPANS } else { 0 };

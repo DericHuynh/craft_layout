@@ -476,7 +476,7 @@ pub(crate) open spec fn shared_fill_extent<A: FinishModel + ?Sized>(access: &A, 
     let value = line_share(access, slot, parent);
     // A line of flex items shares a negative amount when it shrinks; a
     // `Fill` child then keeps nothing.
-    crate::units::scaled(A::Float::maximum(value, Lu::ZERO), access.finish_layout(slot.node).item.fill_weight)
+    crate::units::apportioned(Factor(A::Float::maximum(value, Lu::ZERO).0), access.finish_layout(slot.node).item.fill_weight)
 }
 
 pub(crate) open spec fn scalar_declaration<A: FinishModel + ?Sized>(access: &A, slot: Request<A::Id>) -> Option<Size> {
@@ -1368,7 +1368,7 @@ pub(crate) open spec fn flex_extent<A: FinishModel + ?Sized>(access: &A, slot: R
         crate::declarations::SizeBase::Flex { shrink, .. } => shrink, _ => Factor::ZERO,
     };
     let weight = if share.0 < 0 { crate::units::weighed(shrink, basis) } else { params.item.fill_weight };
-    clamp_extent::<A::Float>(A::Float::sum(basis, crate::units::scaled(share, weight)),
+    clamp_extent::<A::Float>(A::Float::sum(basis, crate::units::apportioned(Factor(share.0), weight)),
         final_bound(access, slot, Kind::Min), final_bound(access, slot, Kind::Max))
 }
 
@@ -1619,7 +1619,7 @@ fn final_size<A: FinishAccess>(access: &mut A, slot: Request<A::Id>) -> Lu {
             // its basis when it shrinks; then clamped (`FlexTerm::size`).
             let basis = access.params(slot.node).rules.rule.component(axis).base.basis_of(initial);
             let weight = if share.0 < 0 { shrink.weigh(basis) } else { access.params(slot.node).item.fill_weight };
-            let grown = A::Float::add(basis, share.scale(weight));
+            let grown = A::Float::add(basis, share.as_share().apportion(weight));
             return clamp::<A::Float>(grown, min, max);
         }
     }
@@ -1751,7 +1751,7 @@ pub(crate) fn compute_size<A: FlowAccess>(access: &mut A, slot: Request<A::Id>) 
                     // shrinks; a `Fill` child (basis and shrink factor zero)
                     // then keeps nothing, not a negative size.
                     let value = A::Float::max(value, Lu::ZERO);
-                    value.scale(access.params(slot.node).item.fill_weight)
+                    value.as_share().apportion(access.params(slot.node).item.fill_weight)
                 } else {
                     parent_size(access, slot, true)
                 }
