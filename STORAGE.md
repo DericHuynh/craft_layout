@@ -252,6 +252,75 @@ Not caches, and kept: the scheduler's records (the fixpoint's state), the
 reactive engine's derived values (materialized views with exact change
 events), glyph atlases on the GPU (a device resource).
 
+## 6c. Toward 64 bytes an element: layout in the representation
+
+The user's target, 2026-12-06: an empty div near 64 B (776 B on wasm32
+today), with layout "represented more directly in the topology and
+mathematical constructs rather than computed and cached".
+
+Where an empty div's bytes go today, none of it the layout itself:
+craft_layout's node about 234 B (a 68 B record of all ten sizing slots,
+scheduler vertices and slots, a 32 B record, a 32 B rect); craft_ui's
+`Node` 176 B (paint state, flags, segment, extents, style); the caches of
+§6b, 150 to 250 B; the element store's slot, 40 B.
+
+**The principle: an element stores only what its position and kind do not
+determine.**
+
+1. **Topology: preorder with subtree sizes** (and a parent), 4 to 8 B. The
+   first child is `i + 1`, the next sibling `i + size(i)`, a subtree the
+   interval `[i, i + size(i))`: navigation, inheritance (stabbing), range
+   invalidation and paint order from one array. Edits stay local with
+   chunked preorder (blocks with gaps), as ordered frames splice intervals.
+2. **Declarations: a kind and a hash-consed patch**, 4 to 6 B; patch 0 is
+   the kind's default. Style and layout parameters are functions of (kind,
+   patch, inherited context), stored for no element.
+3. **Solver state only where the equations are not trivial.** An empty div
+   in a column has width = the parent's content width, height = 0,
+   position = its siblings' prefix: nothing to keep. Records, slots and
+   vertices exist for nodes with real computation (text, content sizes,
+   fill shares, wraps, grids, ratios, cycles); trivial nodes are contracted
+   out of the dependency graph.
+4. **Geometry: local and mostly implicit**, 0 to 16 B. Positions are
+   prefix sums of sibling advances (a scan for short lists, a sum tree for
+   long ones); sizes are stored only where computed, as `i32` (the 26.6
+   step of the units plan); absolute rects are composed by the walk that
+   needs them.
+5. **Paint state only for what paints**: segments for painting elements,
+   extents as per-chunk union summaries, flags as presence planes.
+6. **Reactive cells only for what is bound.**
+
+Budget for an empty div: preorder size and parent 8, generation 4 (or per
+chunk), kind and patch 4 to 6, presence bits about 2: **about 20 B**. A
+styled div adds a shared patch, a segment and 8 B of size when computed;
+a text its string and its staircase.
+
+**Prototype first** (`flat/`, crate `craft_flat`): the preorder store,
+kinds and patches, sparse solved sizes and a solver for the common cases
+(stacks of pixel, fill and fit-content boxes with padding and gaps, leaves
+of fixed content), measured for bytes per element on wasm32 and checked
+for exact parity with `LayoutTree` on the same random trees. Its numbers
+set the target for the engines' migration (§5).
+
+**Prototype results (2026-12-06, `flat/`):**
+
+- Parity: 3,000 random trees of 2 to 200 nodes (301,072 nodes) give the
+  same rectangles as `LayoutTree`, bit for bit (`flat/tests/parity.rs`).
+  Two of `LayoutTree`'s rules surfaced: a child that fills gives its
+  parent's content size nothing on either axis, and a fill share is
+  rounded to the nearest unit, ties to even.
+- Bytes per node on wasm32 (`flat/tests/memory.rs`, same on native):
+  empty div 12.5, styled div 12.5 (one shared patch), text with fixed
+  content 28.9 (its size is computed, so kept: 16 B as two `i64`, 8 B
+  once lengths are `i32`). Random trees keep a size for 61% of nodes;
+  trees of defaults keep none.
+- Not in the prototype yet, each with its budget: handles that survive
+  edits (a generation, 4 B or per chunk), edits without rebuilding
+  (chunked preorder), incremental solves (a dirty plane and interval
+  invalidation), paint state (segments only for painting elements), and
+  the rest of the layout grammar (wraps, grids, ratios, min/max,
+  anchors), each keeping state only where its equations need it.
+
 ## 7. Open questions
 
 - Chunk size for packed values: bigger chunks amortize the per-chunk header,

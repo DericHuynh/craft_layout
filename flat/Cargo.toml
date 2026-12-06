@@ -1,0 +1,12 @@
+[package]
+name = "craft_flat"
+version = "0.1.0"
+edition = "2024"
+description = "Prototype: layout stored as topology, per-kind defaults and sparse solved sizes (STORAGE.md §6c)"
+publish = false
+
+[dependencies]
+
+[dev-dependencies]
+craft_layout = { path = "..", default-features = false }
+rand = "0.9"
