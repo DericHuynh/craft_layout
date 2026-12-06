@@ -173,12 +173,16 @@
 extern crate self as craft_reactive;
 
 extern crate alloc;
+/// Threads, for [`chain::Par`]'s sweeps.
+#[cfg(feature = "parallel")]
+extern crate std;
 
 mod arena;
 mod cell;
 mod bindings;
 mod chain;
 mod measured;
+mod planes;
 mod edges;
 mod scope;
 mod table;
@@ -186,6 +190,10 @@ mod table;
 use arena::Arena;
 pub use scope::{Child, HandlerId, Scope, Scoped};
 pub use bindings::{Binding, Bindings};
+#[doc(hidden)]
+pub use chain::__chunked;
+#[cfg(feature = "parallel")]
+pub use chain::Par;
 pub use chain::{Build, ByKey, BySlot, Chain, Collects, Filter, FilterMap, Iter, KeyOrder, Listener, Map, NoOrder, Order, Pipeline, Positional, SortBy, SortedBy, SortedWith, SortWith, Summable, Take, Ties, Unordered, Inspect, Positioned, Multipliable};
 
 /// Declares a struct as a model: `cx.model(value)` makes a cell of it
@@ -244,53 +252,145 @@ pub const ROUND_LIMIT: u32 = 64;
 
 type Invariant<'s> = PhantomData<fn(&'s ()) -> &'s ()>;
 
-/// Which part of a value changed or was read (§14): a range of its
-/// leaves, `start..end`. A model's field is the range of its leaves (one
-/// for a plain field, its own fields' for a nested model), counted from
-/// the model's first; a whole value is every leaf. Ranges are exact for
-/// any model size: a write reaches the readers whose ranges meet its own.
+/// Which part of a value changed or was read (§14): a set of its leaves.
+/// A model's field is its leaves (one for a plain field, its own fields'
+/// for a nested model), counted from the model's first; a whole value is
+/// every leaf. Leaf sets under union are the change action of models
+/// (FAMILIES.md §3.5): a write reaches the readers whose sets meet its own.
+///
+/// In one word: leaves 0 to 62 as bits (exact under union), or, for a set
+/// reaching leaf 63 or past it, a range `start..end` (the top bit set).
+/// A union involving a range is the range covering both: exact when they
+/// meet or touch, else wider than what was read (a rule reading two
+/// fields far apart past the 63rd leaf of one model re-runs for a field
+/// between them). Every leaf set fits, so a rule's read of a cell is one
+/// set, however many fields it read.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Aspects { start: u32, end: u32 }
+pub struct Aspects([u32; 2]);
+
+/// The tag of a range ([`Aspects`]).
+const RANGE: u64 = 1 << 63;
+/// A range's end is below this.
+const END_LIMIT: u32 = u32::MAX >> 1;
 
 /// Every aspect: the whole value.
-pub const ALL: Aspects = Aspects { start: 0, end: u32::MAX };
+pub const ALL: Aspects = Aspects::range(0, END_LIMIT);
+
+/// Bits `start..end` of a word, the part below leaf 63.
+const fn bits(start: u32, end: u32) -> u64 {
+    let end = if end > 63 { 63 } else { end };
+    if start >= end { return 0; }
+    let high = (1u64 << end) - 1;
+    let low = (1u64 << start) - 1;
+    high & !low
+}
 
 impl Aspects {
     /// No aspect: nothing changed.
-    pub const NONE: Aspects = Aspects { start: 0, end: 0 };
+    pub const NONE: Aspects = Aspects([0, 0]);
+
+    /// Its word (kept as two halves, so a read beside its cell's id takes
+    /// twelve bytes, not sixteen).
+    #[inline]
+    const fn word(self) -> u64 { self.0[0] as u64 | (self.0[1] as u64) << 32 }
+
+    #[inline]
+    const fn of(word: u64) -> Aspects { Aspects([word as u32, (word >> 32) as u32]) }
 
     /// Leaves `start..end`.
     #[inline]
-    pub const fn range(start: u32, end: u32) -> Aspects { Aspects { start, end } }
+    pub const fn range(start: u32, end: u32) -> Aspects {
+        let end = if end > END_LIMIT { END_LIMIT } else { end };
+        if start >= end { return Aspects::NONE; }
+        if end <= 63 { return Aspects::of(bits(start, end)); }
+        Aspects::of(RANGE | start as u64 | (end as u64) << 32)
+    }
+
+    /// Its first leaf and the one past its last.
+    #[inline]
+    const fn bounds(self) -> (u32, u32) {
+        let w = self.word();
+        if w & RANGE != 0 { return (w as u32, ((w & !RANGE) >> 32) as u32); }
+        if w == 0 { return (0, 0); }
+        (w.trailing_zeros(), 64 - w.leading_zeros())
+    }
 
     /// Whether it holds no leaf.
     #[inline]
-    pub const fn is_empty(self) -> bool { self.start >= self.end }
+    pub const fn is_empty(self) -> bool { self.word() == 0 }
 
     /// Whether the two share a leaf.
     #[inline]
     pub const fn meets(self, other: Aspects) -> bool {
-        self.start < other.end && other.start < self.end && !self.is_empty() && !other.is_empty()
+        let (a, b) = (self.word(), other.word());
+        match (a & RANGE != 0, b & RANGE != 0) {
+            (false, false) => a & b != 0,
+            (false, true) => { let (s, e) = other.bounds(); a & bits(s, e) != 0 }
+            (true, false) => { let (s, e) = self.bounds(); b & bits(s, e) != 0 }
+            (true, true) => { let ((s1, e1), (s2, e2)) = (self.bounds(), other.bounds()); s1 < e2 && s2 < e1 }
+        }
     }
 
     /// The leaves of both.
     #[inline]
     pub const fn within(self, other: Aspects) -> Aspects {
-        let start = if self.start > other.start { self.start } else { other.start };
-        let end = if self.end < other.end { self.end } else { other.end };
-        Aspects { start, end }
+        let (a, b) = (self.word(), other.word());
+        match (a & RANGE != 0, b & RANGE != 0) {
+            (false, false) => Aspects::of(a & b),
+            (false, true) => { let (s, e) = other.bounds(); Aspects::of(a & bits(s, e)) }
+            (true, false) => { let (s, e) = self.bounds(); Aspects::of(b & bits(s, e)) }
+            (true, true) => {
+                let ((s1, e1), (s2, e2)) = (self.bounds(), other.bounds());
+                Aspects::range(if s1 > s2 { s1 } else { s2 }, if e1 < e2 { e1 } else { e2 })
+            }
+        }
     }
 
-    /// The range covering both, if no leaf lies between them (they meet
-    /// or touch): a read of both is then exactly this range.
+    /// The leaves of either: exact below leaf 63, the covering range past
+    /// it (see the type's docs).
     #[inline]
-    const fn join(self, other: Aspects) -> Option<Aspects> {
-        if self.is_empty() { return Some(other); }
-        if other.is_empty() { return Some(self); }
-        if self.start > other.end || other.start > self.end { return None; }
-        let start = if self.start < other.start { self.start } else { other.start };
-        let end = if self.end > other.end { self.end } else { other.end };
-        Some(Aspects { start, end })
+    const fn join(self, other: Aspects) -> Aspects {
+        let (a, b) = (self.word(), other.word());
+        if a & RANGE == 0 && b & RANGE == 0 { return Aspects::of(a | b); }
+        if a == 0 { return other; }
+        if b == 0 { return self; }
+        let ((s1, e1), (s2, e2)) = (self.bounds(), other.bounds());
+        Aspects::range(if s1 < s2 { s1 } else { s2 }, if e1 > e2 { e1 } else { e2 })
+    }
+}
+
+#[cfg(test)]
+mod aspect_tests {
+    use super::Aspects;
+    use alloc::collections::BTreeSet;
+
+    /// Against sets of leaves: below 63 every operation is exact; past it,
+    /// a union covers both (never less), meeting and intersecting exact.
+    #[test]
+    fn leaf_sets_match_sets() {
+        let mut seed = 0x0123_4567_89ab_cdefu64;
+        let mut next = move || { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; seed };
+        let set = |s: u32, e: u32| (s..e).collect::<BTreeSet<u32>>();
+        for _ in 0..if cfg!(miri) { 200 } else { 20_000 } {
+            let pick = |n: u64| -> (u32, u32) { let s = (n % 90) as u32; let e = s + ((n >> 8) % 12) as u32; (s, e) };
+            let ((s1, e1), (s2, e2)) = (pick(next()), pick(next()));
+            let (a, b) = (Aspects::range(s1, e1), Aspects::range(s2, e2));
+            let (x, y) = (set(s1, e1), set(s2, e2));
+            assert_eq!(a.is_empty(), x.is_empty());
+            assert_eq!(a.meets(b), !x.is_disjoint(&y), "{s1}..{e1} meets {s2}..{e2}");
+            let both: BTreeSet<u32> = x.intersection(&y).copied().collect();
+            let within = a.within(b);
+            for leaf in 0..120 { assert_eq!(within.meets(Aspects::range(leaf, leaf + 1)), both.contains(&leaf)); }
+            let either: BTreeSet<u32> = x.union(&y).copied().collect();
+            let joined = a.join(b);
+            for leaf in 0..120 {
+                let has = joined.meets(Aspects::range(leaf, leaf + 1));
+                if either.contains(&leaf) { assert!(has, "a union keeps every leaf"); }
+                if e1.max(e2) <= 63 { assert_eq!(has, either.contains(&leaf), "exact below 63"); }
+            }
+        }
+        assert!(super::ALL.meets(Aspects::range(5, 6)) && super::ALL.meets(Aspects::range(500, 501)));
+        assert!(!Aspects::NONE.meets(super::ALL));
     }
 }
 
@@ -391,7 +491,74 @@ enum Kind<'s, 'env> {
 union KindPayload<'s, 'env> {
     rule: *const (dyn Recompute<'s, 'env> + 's),
     index: usize,
+    /// A slot reader's mark and hold ([`SLOT`]).
+    state: SlotState,
     none: (),
+}
+
+/// A reader that is a family's slot, not a node (FAMILIES.md §3.1): its id
+/// is its rule part's index with this bit set. Nothing reads a slot, so it
+/// needs no subscribers or stamp, only what it read (its rule part's
+/// sources), its mark and its hold (in the rule part's payload); its
+/// family and slot are the rule part's `owner` and `slot`. A slot that has
+/// read no cell has no reader at all.
+const SLOT: u32 = 1 << 31;
+
+/// A subscriber that is a family's subset ([`Subset`]): the slots of one
+/// family that read a cell, as bits, behind one edge (FAMILIES.md §3.2's
+/// broadcast shape). Its index in `Graph::subsets` with the top two bits
+/// set; a slot reader's id has only the top bit, so rule parts number
+/// fewer than 2^30.
+const SUB: u32 = 0b11 << 30;
+
+/// Whether subscriber `id` is a subset.
+#[inline]
+fn is_subset(id: u32) -> bool { id & SUB == SUB && id < LAZY }
+
+/// How many readers a cell has before the slots of one family that read it
+/// whole share a subset: below it, an edge each costs less than a subset.
+const BROADCAST: usize = 8;
+
+/// The slots of family `owner` that read cell `source` whole, as words of
+/// bits: a write to the source ORs them into the family's planes, a word
+/// at a time, instead of raising each slot.
+struct Subset {
+    owner: u32,
+    source: u32,
+    /// `(word, bits)` by word, the empty words left out.
+    words: Vec<(u32, u64)>,
+}
+
+impl Subset {
+    fn insert(&mut self, slot: u32) {
+        let (w, bit) = (slot / 64, 1u64 << (slot % 64));
+        match self.words.binary_search_by_key(&w, |&(word, _)| word) {
+            Ok(i) => self.words[i].1 |= bit,
+            Err(i) => self.words.insert(i, (w, bit)),
+        }
+    }
+
+    /// Clears `slot`; whether it was set.
+    fn remove(&mut self, slot: u32) -> bool {
+        let (w, bit) = (slot / 64, 1u64 << (slot % 64));
+        let Ok(i) = self.words.binary_search_by_key(&w, |&(word, _)| word) else { return false };
+        if self.words[i].1 & bit == 0 { return false; }
+        self.words[i].1 &= !bit;
+        if self.words[i].1 == 0 { self.words.remove(i); }
+        true
+    }
+
+    fn slots(&self) -> impl Iterator<Item = u32> + '_ {
+        self.words.iter().flat_map(|&(w, bits)| (0..64).filter(move |b| bits & (1 << b) != 0).map(move |b| w * 64 + b))
+    }
+}
+
+/// A slot reader's state, as a node's `mark`, `hold` and `bits`.
+#[derive(Clone, Copy)]
+struct SlotState {
+    mark: Mark,
+    hold: u8,
+    bits: u8,
 }
 
 const KIND_INPUT: u8 = 0;
@@ -414,8 +581,8 @@ struct Node {
     hold: u8,
     /// `FINAL`: the value has been final once, so a pending run that
     /// overwrites it keeps a copy first (a cell loading since its creation
-    /// has nothing to keep). `MAPPED`: a [`Chain::collect`] entry, whose
-    /// projection is its rule part's `owner`.
+    /// has nothing to keep). `MAPPED`: a collection's entry read by key
+    /// ([`Chain::collect`]), whose family is its rule part's `owner`.
     bits: u8,
     /// Readers (two in the node, more on the heap).
     subscribers: edges::Edges<u32, 2>,
@@ -442,11 +609,11 @@ impl Node {
 struct Rule<'s, 'env> {
     sources: edges::Edges<(u32, Aspects), 1>,
     payload: KindPayload<'s, 'env>,
-    /// For a [`Chain::collect`] entry (`MAPPED`), its projection's index in
-    /// `Graph::maps`: marking the entry queues it there. Else `NO_OWNER`.
+    /// For a slot reader ([`SLOT`]) or a `MAPPED` entry, its family's
+    /// index in `Graph::maps`: marking it queues its slot there. Else
+    /// `NO_OWNER`.
     owner: u32,
-    /// For such an entry, its source slot: its rule is the projection's,
-    /// shared by every entry ([`MapEntries`]).
+    /// For such a reader, its slot.
     slot: u32,
 }
 
@@ -465,13 +632,12 @@ trait Recompute<'s, 'env> {
     /// that changed (none if equal).
     fn recompute(&self, cx: &Cx<'s, 'env>) -> Aspects;
 
-    /// Unlinks this cell if it is collectable (a family member) and returns
-    /// its allocations, which the caller frees once this call has returned:
-    /// freeing them inside it would free `self` under a live `&self`.
+    /// Removes this cell if it is collectable (a family member, in slot
+    /// `slot` of its rule part); whether it was.
     ///
     /// # Safety
     /// Called only through `&mut Cx`, for a node nothing reads.
-    unsafe fn dispose(&self) -> Option<[Owned; 2]> { None }
+    unsafe fn dispose(&self, _slot: u32) -> bool { false }
 
     /// Its concrete type's name: which code made it ([`Cx::__census`]).
     fn site(&self) -> &'static str { core::any::type_name::<Self>() }
@@ -602,25 +768,6 @@ struct Run {
     group: u32,
 }
 
-/// Adds a read of `aspects` to a source's range: joined when no leaf lies
-/// between them, else kept beside it in the rule's extra ranges.
-#[inline]
-fn join_read(extra: &mut BTreeMap<u32, Vec<(u32, Aspects)>>, rule: u32, source: &mut (u32, Aspects), aspects: Aspects) {
-    match source.1.join(aspects) {
-        Some(joined) => source.1 = joined,
-        None => join_extra(extra, rule, source.0, aspects),
-    }
-}
-
-#[cold]
-fn join_extra(extra: &mut BTreeMap<u32, Vec<(u32, Aspects)>>, rule: u32, id: u32, aspects: Aspects) {
-    let ranges = extra.entry(rule).or_default();
-    for range in ranges.iter_mut().filter(|r| r.0 == id) {
-        if let Some(joined) = range.1.join(aspects) { range.1 = joined; return; }
-    }
-    ranges.push((id, aspects));
-}
-
 /// Transition state bits. As in Solid 2.0:
 /// - `PENDING`: the value is the committed answer to an old question; a new
 ///   one is in a hold that has not committed ([`Cx::is_pending`]).
@@ -684,24 +831,21 @@ struct Graph<'s, 'env> {
     path: Vec<u32>,
     /// The rule parts of nodes that run ([`Rule`]), and freed ones to reuse.
     rules: table::Table<Rule<'s, 'env>>,
-    /// Per lazy run (innermost last), what its entry's node is made of if
-    /// it reads: the rule computing it, its projection's slot in `maps`,
-    /// and its source slot.
-    lazies: Vec<(*const (dyn Recompute<'s, 'env> + 's), u32, u32)>,
+    /// Per lazy run (innermost last), whose slot it is if it reads a cell
+    /// (its reader is made then): its family in `maps`, and the slot.
+    lazies: Vec<(u32, u32)>,
     free_rules: Vec<u32>,
-    /// Per rule, the ranges it read this run beyond each source's own
-    /// range, where no leaf lies between them would join them (a rule
-    /// that read `app.title` and `app.count` with `app.tags` between):
-    /// one edge per source stays, and these keep the read exact. Most
-    /// rules read one range of a cell and are never here.
-    extra: BTreeMap<u32, Vec<(u32, Aspects)>>,
     /// Cells that may have lost their last reader: collected at the end of
     /// the outermost transaction if they are family members.
     orphans: Vec<u32>,
     diagnostics: Vec<Diagnostic>,
-    /// Per [`Chain::collect`] projection, its driver and the entries marked
-    /// since it last ran: the driver re-runs those, not every entry.
-    maps: Vec<(u32, Vec<u32>)>,
+    /// The families whose slots run on their own (a chain's entries, a
+    /// binding family): per family its driver and the slots marked since
+    /// it last ran, which it re-runs, not every slot.
+    maps: Vec<Queue<'s, 'env>>,
+    /// The subsets ([`SUB`]), and freed ones to reuse.
+    subsets: Vec<Subset>,
+    free_subsets: Vec<u32>,
     /// Slots of `maps` whose projection a scope freed, to reuse.
     free_maps: Vec<u32>,
     /// Transitions: per pending node whose value a pending run replaced,
@@ -723,6 +867,109 @@ struct Graph<'s, 'env> {
 }
 
 const NO_OWNER: u32 = u32::MAX;
+
+/// Slots of one family without readers, run one after another under one
+/// placeholder run (FAMILIES.md §3.4: a family's dirty slots run in slot
+/// order): a slot that reads no cell leaves the run as it was for the
+/// next, so they share its number and its place on the run stack; one that
+/// reads a cell turns it into its new reader's run (`Graph::materialize`),
+/// which ends with it. As [`Cx::run_slot`] for each slot.
+pub(crate) struct LazyRuns<'a, 's, 'env> {
+    cx: &'a Cx<'s, 'env>,
+    owner: u32,
+    /// Whether the placeholder run is on the run stack.
+    open: core::cell::Cell<bool>,
+}
+
+impl<'s, 'env> LazyRuns<'_, 's, 'env> {
+    /// Runs `f` as slot `slot`, which has no reader; its result, and the
+    /// slot's reader now.
+    pub(crate) fn run<R>(&mut self, slot: u32, f: impl FnOnce() -> R) -> (R, u32) {
+        {
+            let mut graph = self.cx.graph.borrow_mut();
+            debug_assert_eq!(graph.reader_of(self.owner, slot), NO_NODE);
+            if self.open.get() {
+                *graph.lazies.last_mut().expect("the placeholder's slot") = (self.owner, slot);
+            } else {
+                if graph.epoch == u32::MAX { graph.renumber(); }
+                graph.epoch += 1;
+                let epoch = graph.epoch;
+                graph.lazies.push((self.owner, slot));
+                graph.runs.push(Run { reader: LAZY, epoch, rule: EMPTY_RULE, cursor: 0, tail: None, hold: 0, group: 0 });
+                self.open.set(true);
+            }
+        }
+        // If `f` panics: as `run_slot`'s, and the placeholder goes.
+        struct Guard<'a, 'b, 's, 'env> { runs: &'a LazyRuns<'b, 's, 'env>, slot: u32, done: bool }
+        impl Drop for Guard<'_, '_, '_, '_> {
+            #[inline]
+            fn drop(&mut self) { if !self.done { self.unwind() } }
+        }
+        impl Guard<'_, '_, '_, '_> {
+            #[cold]
+            fn unwind(&mut self) {
+                self.runs.open.set(false);
+                if let Ok(mut graph) = self.runs.cx.graph.try_borrow_mut() {
+                    let reader = graph.runs.last().map_or(LAZY, |run| run.reader);
+                    if reader == LAZY { graph.runs.pop(); graph.lazies.pop(); return; }
+                    let state = graph.end_run(reader);
+                    graph.settle(reader, state);
+                    graph.slot_state_mut(reader).mark = Mark::Clean;
+                    graph.maps[self.runs.owner as usize].dirty.insert(self.slot);
+                }
+            }
+        }
+        let mut guard = Guard { runs: self, slot, done: false };
+        let out = f();
+        guard.done = true;
+        let mut graph = self.cx.graph.borrow_mut();
+        let family = &mut graph.maps[self.owner as usize];
+        if !family.stale.is_empty() { family.stale.remove(slot); family.dirty.remove(slot); }
+        let reader = graph.runs.last().expect("the slot's run").reader;
+        if reader == LAZY { return (out, NO_NODE); }
+        // It read a cell: the placeholder became its reader's run.
+        self.open.set(false);
+        let state = graph.end_run(reader);
+        graph.settle(reader, state);
+        graph.slot_state_mut(reader).mark = Mark::Clean;
+        if graph.sources(reader).is_empty() && graph.hold_of(reader) == 0 { graph.free_slot_reader(reader); return (out, NO_NODE); }
+        (out, reader)
+    }
+
+    /// Takes the placeholder off the run stack: before a run of another kind.
+    pub(crate) fn close(&mut self) {
+        if !self.open.replace(false) { return; }
+        let mut graph = self.cx.graph.borrow_mut();
+        debug_assert!(graph.runs.last().is_some_and(|run| run.reader == LAZY));
+        graph.runs.pop();
+        graph.lazies.pop();
+    }
+}
+
+impl Drop for LazyRuns<'_, '_, '_> {
+    fn drop(&mut self) {
+        if !self.open.get() { return; }
+        if let Ok(mut graph) = self.cx.graph.try_borrow_mut() { graph.runs.pop(); graph.lazies.pop(); }
+    }
+}
+
+/// A family in `Graph::maps`.
+struct Queue<'s, 'env> {
+    /// Raised when a slot leaves the clean state.
+    driver: u32,
+    /// The slots marked since the family last ran them (to be checked or
+    /// run), and of those the ones a source of changed (to run): a slot
+    /// reader's mark, as bits (FAMILIES.md §3.1).
+    stale: planes::Plane,
+    dirty: planes::Plane,
+    /// Each slot's reader: a slot reader ([`SLOT`]), an entry's node
+    /// (`MAPPED`), or `NO_NODE`.
+    readers: Vec<u32>,
+    /// The family's subsets, by the cell they read.
+    subsets: Vec<(u32, u32)>,
+    /// The slots' rule, for [`Cx::__audit`] and [`Cx::__census`].
+    entries: *const (dyn Recompute<'s, 'env> + 's),
+}
 
 /// A collection entry with no graph node yet ([`Slot::node`]).
 const NO_NODE: u32 = u32::MAX;
@@ -1696,6 +1943,9 @@ pub struct Keyed<'s, K, V> {
     /// The places and their keys' model cells, freed with the collection
     /// (a place is never removed before).
     kept: RefCell<Arena>,
+    /// For a chain's output ([`Chain::collect`]), what gives an entry its
+    /// node when a rule first reads its key.
+    pub(crate) promote: Option<*const (dyn Promote<'s> + 's)>,
     _brand: Invariant<'s>,
 }
 
@@ -1739,7 +1989,7 @@ impl<'s, 'env, K: Ord + Clone + 's, V, W: PartialEq + 's, F, O: EntryOut<'s, 'en
 impl<'s, K, V> Keyed<'s, K, V> {
     fn empty(structure: u32, changes: u32) -> Self {
         let inner = KeyedInner { index: BTreeMap::new(), slots: Vec::new(), folds: Vec::new(), live: 0 };
-        Keyed { structure, changes, inner: UnsafeCell::new(inner), driver: None, flags: UnsafeCell::new(Vec::new()), absent: RefCell::new(BTreeMap::new()), log: RefCell::new(None), places: RefCell::new(BTreeMap::new()), kept: RefCell::new(Arena::new(1024)), _brand: PhantomData }
+        Keyed { structure, changes, inner: UnsafeCell::new(inner), driver: None, flags: UnsafeCell::new(Vec::new()), absent: RefCell::new(BTreeMap::new()), log: RefCell::new(None), places: RefCell::new(BTreeMap::new()), kept: RefCell::new(Arena::new(1024)), promote: None, _brand: PhantomData }
     }
 }
 
@@ -1837,6 +2087,10 @@ impl<'s, K, V> Collection<'s, K, V> for Projection<'s, K, V> {
 /// Edits are kept: a rule that inserts without removing accumulates. To
 /// replace the whole output, [`Draft::reconcile`] it with the new pairs.
 pub struct Draft<'a, K, V> {
+    /// Per source collection the rule asked [`Draft::changed`] about, the
+    /// change count it last saw and the one this run read up to (kept
+    /// when the run finishes).
+    seen: &'a RefCell<Vec<(*const u8, u64, u64)>>,
     index: &'a mut BTreeMap<K, u32>,
     slots: &'a mut Vec<Slot<K, V>>,
     live: &'a mut usize,
@@ -1858,6 +2112,23 @@ trait DraftOps<K, V> {
 }
 
 impl<'a, K: Ord + Clone, V: PartialEq> Draft<'a, K, V> {
+    /// The keys of `source` changed since this rule's last run read them
+    /// (FAMILIES.md §3.5: a collection's change is a Z-set delta, and a
+    /// rule given the delta costs what changed). `None` on its first run,
+    /// or when the changes are not known: read the source whole then. A
+    /// removed key is listed too. Tracks every change of `source`, as
+    /// [`Cx::changed_since`].
+    pub fn changed<'s, 'env, K2: Clone + 's, V2: 's, C: Collection<'s, K2, V2> + ?Sized>(&mut self, cx: &Cx<'s, 'env>, source: &C) -> Option<Vec<K2>> {
+        let at = source.keyed() as *const Keyed<'s, K2, V2> as *const u8;
+        let mut seen = self.seen.borrow_mut();
+        let i = match seen.iter().position(|e| e.0 == at) { Some(i) => i, None => { seen.push((at, 0, 0)); seen.len() - 1 } };
+        let since = seen[i].1;
+        drop(seen);
+        let (keys, now) = cx.changed_since(source, since);
+        self.seen.borrow_mut()[i].2 = now;
+        keys
+    }
+
     /// A key's value.
     pub fn get(&self, key: &K) -> Option<&V> {
         self.index.get(key).and_then(|&slot| self.slots[slot as usize].value.as_ref())
@@ -1976,6 +2247,8 @@ struct ProjectRule<'s, K, V, F> {
     keyed: &'s Keyed<'s, K, V>,
     rule: F,
     held: UnsafeCell<Vec<u32>>,
+    /// The sources' change counts its runs read ([`Draft::changed`]).
+    seen: RefCell<Vec<(*const u8, u64, u64)>>,
 }
 
 impl<'s, 'env, K: Ord + Clone + 's, V: PartialEq + 's, F: Fn(&Cx<'s, 'env>, &mut Draft<'_, K, V>)> Recompute<'s, 'env> for ProjectRule<'s, K, V, F> {
@@ -1986,8 +2259,11 @@ impl<'s, 'env, K: Ord + Clone + 's, V: PartialEq + 's, F: Fn(&Cx<'s, 'env>, &mut
         // and a read from inside the rule is a cycle, which panics first.
         let KeyedInner { index, slots, folds, live } = unsafe { &mut *keyed.inner.get() };
         let ops = Ops { cx, keyed, held: &self.held };
-        let mut draft = Draft { index, slots, live, folds, log: &keyed.log, ops: &ops, any: false, structural: false };
+        let mut draft = Draft { seen: &self.seen, index, slots, live, folds, log: &keyed.log, ops: &ops, any: false, structural: false };
         (self.rule)(cx, &mut draft);
+        // Finished: what it read of each source's changes is its own now
+        // (a run that panicked reads them again).
+        for entry in self.seen.borrow_mut().iter_mut() { entry.1 = entry.2; }
         let (any, structural) = (draft.any, draft.structural);
         // Final: what the keys held is the past.
         if !cx.run_pending() {
@@ -2009,13 +2285,11 @@ struct MapRule<'s, 'env, K, V, W, F, O> {
     map: F,
     /// This projection's index in `Graph::maps`.
     owner: u32,
-    /// How many entries it has made (one per source slot so far): each is
-    /// a graph node computed by this rule ([`MapEntries`]), its slot kept
-    /// in its rule part, with nothing allocated for it.
+    /// How many entries it has made (one per source slot so far).
     entries: core::cell::Cell<u32>,
     _env: PhantomData<fn(&'env ()) -> W>,
-    /// For a lazy output (`EntryOut::LAZY`): the source slots changed since
-    /// the last run, and each entry's node, made when it first read a cell.
+    /// Each entry's reader, and for a lazy output the source slots changed
+    /// since the last run.
     lazy: UnsafeCell<LazyEntries>,
     /// How many entries are pending, loading and waiting, and their hold:
     /// while any is, so is the driver, and with it `iter`, `len` and folds
@@ -2024,52 +2298,47 @@ struct MapRule<'s, 'env, K, V, W, F, O> {
     group: core::cell::Cell<u32>,
 }
 
-/// A lazy [`MapRule`]'s bookkeeping: the slots its source reported
-/// changed, which are queued, and each entry's node (`NO_NODE` until its
-/// run reads a cell).
+/// A [`MapRule`]'s bookkeeping: the source slots its source reported
+/// changed, a bit each. (Each entry's reader is in its family's `readers`:
+/// a slot reader, [`SLOT`]; `NO_NODE` while its runs read no cell; or, for
+/// a collection's entry a rule read by key, its node, `MAPPED`.)
 #[derive(Default)]
 pub(crate) struct LazyEntries {
-    pub(crate) pending: Vec<u32>,
-    pub(crate) queued: Vec<bool>,
-    pub(crate) nodes: Vec<u32>,
+    pub(crate) touched: planes::Plane,
 }
 
 impl LazyEntries {
     /// Source slot `slot` changed.
-    pub(crate) fn touch(&mut self, slot: u32) {
-        if self.queued.len() <= slot as usize { self.queued.resize(slot as usize + 1, false); }
-        if !self.queued[slot as usize] { self.queued[slot as usize] = true; self.pending.push(slot); }
-    }
+    pub(crate) fn touch(&mut self, slot: u32) { self.touched.insert(slot); }
 }
 
 /// Where a [`MapRule`]'s entries' outputs go: a collection ([`Collected`],
 /// `collect`) or a sink (`chain::Reduced`, `sum`, `max`, ...).
 pub(crate) trait EntryOut<'s, 'env, K, W> {
-    /// Entries get a node only when they read a cell, and hear of source
-    /// changes from the source's slot notices (`Touch`), not by reading
-    /// their source entries: for outputs no one reads by key (a sink, a
-    /// bag). A collection's keys are read through their entries' nodes, so
-    /// its entries have nodes from the start.
-    const LAZY: bool = false;
-    /// Source slot `slot`, key `key`, has an entry now, whose node is `node`
-    /// (`NO_NODE` while lazy).
-    fn grow(&self, key: &K, slot: u32, node: u32);
+    /// Source slot `slot`, key `key`, has an entry now.
+    fn grow(&self, key: &K, slot: u32);
     /// Entry `slot`'s output is `new`; whether that changed it.
     fn put(&self, cx: &Cx<'s, 'env>, slot: u32, new: Option<W>) -> bool;
+    /// Entry `slot`'s transition state changed to `hold` (its reader's,
+    /// `reader`): for an output read by key, its key's readers learn it.
+    fn settled(&self, _cx: &Cx<'s, 'env>, _slot: u32, _hold: u8, _reader: u32) {}
     /// The driver's run ends, its entries run: what of it changed.
     fn report(&self, cx: &Cx<'s, 'env>) -> Aspects;
     /// Nodes it made, freed with its scope.
     fn owned_nodes(&self) -> Vec<u32>;
 }
 
-/// The outputs as a collection by key ([`Chain::collect`]).
+/// The outputs as a collection by key ([`Chain::collect`]). An entry has
+/// a node only once a rule reads its key ([`Promote`]): the node computes
+/// the entry and is what its key's readers read, so a change elsewhere
+/// marks nothing of theirs.
 pub(crate) struct Collected<'s, K, W> {
     /// The collection itself, in the pipeline: its address is the
     /// projection handle readers hold.
     pub(crate) out: Keyed<'s, K, W>,
     any: core::cell::Cell<bool>,
     structural: core::cell::Cell<bool>,
-    /// Per output slot, the flag its readers read while the key was absent
+    /// Per output slot, the node its readers read while the key was absent
     /// from the source: notified when the entry's output first changes, so
     /// a key that arrives filtered out re-runs nobody.
     adopted: RefCell<BTreeMap<u32, u32>>,
@@ -2083,37 +2352,41 @@ impl<'s, K, W> Collected<'s, K, W> {
 }
 
 impl<'s, 'env, K: Ord + Clone + 's, W: PartialEq + 's> EntryOut<'s, 'env, K, W> for Collected<'s, K, W> {
-    fn grow(&self, key: &K, slot: u32, node: u32) {
-        // A reader of the key while it was absent read a flag: it re-runs
-        // when the entry's output changes (from absent), and then reads
-        // the entry.
+    fn grow(&self, key: &K, slot: u32) {
+        // A reader of the key while it was absent read a node: it re-runs
+        // when the entry's output changes (from absent), and then reads the
+        // entry.
         if let Some(absent) = self.out.absent.borrow_mut().remove(key) {
             self.adopted.borrow_mut().insert(slot, absent);
         }
         // SAFETY: only the driver's run grows the output, and no reference
         // into it is alive while the driver is not clean (S4).
         let out = unsafe { &mut *self.out.inner.get() };
-        out.slots.push(Slot { node: core::cell::Cell::new(node), key: key.clone(), value: None });
+        out.slots.push(Slot { node: core::cell::Cell::new(NO_NODE), key: key.clone(), value: None });
         out.index.insert(key.clone(), slot);
     }
 
     fn put(&self, cx: &Cx<'s, 'env>, slot: u32, new: Option<W>) -> bool {
-        // SAFETY: an entry runs only inside its driver's run: it is queued
-        // whenever it leaves the clean state, and every read of the output
-        // runs the driver first. So the output is not clean and no reference
-        // into it is alive (S4); the driver holds none across this call.
+        // SAFETY: an entry runs only inside its driver's run, and every
+        // read of the output runs the driver first. So the output is not
+        // clean and no reference into it is alive (S4); the driver holds
+        // none across this call.
         let out = unsafe { &mut *self.out.inner.get() };
-        let old = &mut out.slots[slot as usize].value;
+        let old = &out.slots[slot as usize].value;
         if new.is_none() && old.is_none() { return false; }
         if new.is_some() && new == *old { return false; }
         if new.is_none() != old.is_none() {
             self.structural.set(true);
             if new.is_some() { out.live += 1 } else { out.live -= 1 }
         }
-        let old = &mut out.slots[slot as usize].value;
-        cx.store(old, new);
+        // A pending run keeps the last final value for reads outside
+        // rules, by the key's node: the entry's own, or a plain one made
+        // for it (`release` drops the copy once the entry is final).
+        let entry = &mut out.slots[slot as usize];
+        let node = if entry.node.get() == NO_NODE && cx.run_pending() { cx.entry_node(entry) } else { entry.node.get() };
+        cx.store_at(node, &mut entry.value, new);
         self.any.set(true);
-        // Readers that read the key while it was absent read its flag.
+        // Readers that read the key while it was absent read its node.
         if let Some(node) = self.adopted.borrow_mut().remove(&slot) { cx.key_changed(node); }
         // SAFETY: as in `keyed_write`.
         for &fold in &out.folds { unsafe { (*fold).touch(slot) }; }
@@ -2121,19 +2394,28 @@ impl<'s, 'env, K: Ord + Clone + 's, W: PartialEq + 's> EntryOut<'s, 'env, K, W> 
         true
     }
 
+    fn settled(&self, cx: &Cx<'s, 'env>, slot: u32, hold: u8, _reader: u32) {
+        // An entry without a node is final: the copy its pending run kept
+        // goes.
+        // SAFETY: as in `put`.
+        let node = unsafe { &*self.out.inner.get() }.slots[slot as usize].node.get();
+        if node != NO_NODE && hold & (Hold::PENDING | Hold::LOADING) == 0 { cx.release(node); }
+    }
+
     fn report(&self, cx: &Cx<'s, 'env>) -> Aspects { report(cx, &self.out, self.any.replace(false), self.structural.replace(false)) }
 
     fn owned_nodes(&self) -> Vec<u32> {
-        // Flags it adopted from readers of absent keys; the output collection
-        // reports the rest (driver, entries, absent flags).
+        // Nodes it adopted from readers of absent keys; the output
+        // collection reports the rest (driver, entries, absent nodes).
         self.adopted.borrow().values().copied().collect()
     }
 }
 
-/// A [`MapRule`] seen as its entries' rule: every entry's node computes
+/// A [`MapRule`] seen as its entries' rule: an entry with a node computes
 /// through this one pointer, the rule's own (the closure is the
 /// collection's, not each entry's), and finds which entry it is from its
-/// running rule part's `slot`.
+/// running rule part's `slot`. A slot reader runs through the driver
+/// (`MapRule::run_entry`); for it this is the audit's and census's name.
 #[repr(transparent)]
 struct MapEntries<R>(R);
 
@@ -2144,60 +2426,119 @@ impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env
     }
 }
 
+/// A collection whose entries get nodes only when read by key: makes entry
+/// `slot`'s ([`Keyed::promote`]). `cx` is the `Cx<'s, 'env>` the
+/// collection was made in, its `'env` erased (as [`MemberRule`]'s).
+pub(crate) trait Promote<'s> {
+    unsafe fn promote(&self, cx: *const (), slot: u32);
+}
+
+impl<'s, 'env: 's, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env>, &K, &V) -> Option<W>> Promote<'s> for MapRule<'s, 'env, K, V, W, F, Collected<'s, K, W>> {
+    unsafe fn promote(&self, cx: *const (), slot: u32) {
+        // SAFETY: by the trait's contract.
+        let cx = unsafe { &*(cx as *const Cx<'s, 'env>) };
+        // SAFETY: the output's slots are read, not moved (its driver is
+        // clean: the caller just read it); the bookkeeping is the driver's,
+        // which is not running (a read of its own output by an entry would
+        // have found it computing, a cycle).
+        let entry = unsafe { &(&*self.out.out.inner.get()).slots[slot as usize] };
+        let mut graph = cx.graph.borrow_mut();
+        let reader = graph.reader_of(self.owner, slot);
+        let before = graph.hold_of(reader);
+        if reader != NO_NODE { graph.free_slot_reader(reader); }
+        // A key holding a value from a pending run has a plain node: it
+        // becomes the entry's, holding on.
+        let node = match entry.node.get() {
+            NO_NODE => graph.add(Kind::Derived(self.entries_rule())),
+            node => { graph.set_kind(node, Kind::Derived(self.entries_rule())); node }
+        };
+        let rule = graph.rule_of(node);
+        graph.rules[rule as usize].owner = self.owner;
+        graph.rules[rule as usize].slot = slot;
+        graph.nodes[node as usize].bits |= MAPPED;
+        graph.nodes[node as usize].mark = Mark::Dirty;
+        graph.set_reader(self.owner, slot, node);
+        drop(graph);
+        entry.node.set(node);
+        self.count_hold(cx, before, NO_NODE);
+        // Its first run, here: the driver is clean, so the entry's value is
+        // current and the run only subscribes the node to what it reads.
+        // Not through the driver's queue: raising the driver would mark the
+        // collection's flags, which the rule reading this key may have read
+        // already, and leave it clean above a marked source.
+        cx.refresh(node);
+        self.count_hold(cx, 0, node);
+    }
+}
+
 impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env>, &K, &V) -> Option<W>, O: EntryOut<'s, 'env, K, W>> MapRule<'s, 'env, K, V, W, F, O> {
-    /// A lazy rule's changed source slots: an entry with a node is marked
-    /// dirty (and so queued, `MAPPED`), one without runs here, lazily
-    /// (`Cx::run_lazy`), keeping the node its run makes if it reads a cell.
-    /// If a `map` panics, the slots not yet run are pending again.
-    fn run_changed(&self, cx: &Cx<'s, 'env>) {
-        // SAFETY: only the driver's run touches the bookkeeping; a slot
-        // notice comes only from a write (under `&mut Cx`) or a source
-        // projection's run, which finished reading `changes` above.
-        let pending = core::mem::take(&mut unsafe { &mut *self.lazy.get() }.pending);
-        struct Back<'a> { lazy: &'a UnsafeCell<LazyEntries>, pending: Vec<u32>, done: usize }
-        impl Drop for Back<'_> {
-            fn drop(&mut self) {
-                // SAFETY: as above.
-                let lazy = unsafe { &mut *self.lazy.get() };
-                for &slot in &self.pending[self.done..] { lazy.queued[slot as usize] = false; lazy.touch(slot); }
-            }
-        }
-        let mut back = Back { lazy: &self.lazy, pending, done: 0 };
+    /// Its entries' rule: this rule, seen as [`MapEntries`].
+    pub(crate) fn entries_rule(&self) -> *const (dyn Recompute<'s, 'env> + 's) {
         // `MapEntries` is `repr(transparent)` over the rule.
         let entries: *const (dyn Recompute<'s, 'env> + '_) = self as *const Self as *const MapEntries<Self>;
-        // SAFETY: as in `recompute`.
-        let compute: *const (dyn Recompute<'s, 'env> + 's) = unsafe { core::mem::transmute(entries) };
-        while back.done < back.pending.len() {
-            let slot = back.pending[back.done];
-            // SAFETY: as above.
-            let lazy = unsafe { &mut *self.lazy.get() };
-            lazy.queued[slot as usize] = false;
-            let node = lazy.nodes[slot as usize];
-            if node != NO_NODE {
-                cx.graph.borrow_mut().raise(node, Mark::Dirty);
-            } else {
-                let (_, made) = cx.run_lazy(compute, self.owner, slot, || self.run(cx, slot));
-                if let Some(node) = made {
-                    unsafe { &mut *self.lazy.get() }.nodes[slot as usize] = node;
-                    let hold = cx.graph.borrow().nodes[node as usize].hold;
-                    if hold != 0 {
-                        let mut counts = self.holds.get();
-                        for (bit, count) in counts.iter_mut().enumerate() { if hold & (1u8 << bit) != 0 { *count += 1; } }
-                        self.holds.set(counts);
-                    }
-                }
+        // SAFETY: the entries go with the rule (its scope frees both), so
+        // the pointer never outlives what it points to.
+        unsafe { core::mem::transmute(entries) }
+    }
+
+    /// Runs lazy entry `slot` (its source changed, or its reader is
+    /// stale), keeping the reader its run leaves, and counting its hold.
+    fn run_entry(&self, cx: &Cx<'s, 'env>, slot: u32, reader: u32) {
+        let before = cx.graph.borrow().hold_of(reader);
+        let (_, after) = cx.run_slot(self.owner, slot, || self.run_slot_entry(cx, slot));
+        self.count_hold(cx, before, after);
+        let hold = cx.graph.borrow().hold_of(after);
+        if hold != before { self.out.settled(cx, slot, hold, after); }
+    }
+
+    /// Runs entry `slot`, which has no reader, in a row of such entries.
+    fn run_lazy_entry(&self, cx: &Cx<'s, 'env>, lazies: &mut LazyRuns<'_, 's, 'env>, slot: u32) {
+        let (_, after) = lazies.run(slot, || self.run_slot_entry(cx, slot));
+        if after == NO_NODE { return; }
+        self.count_hold(cx, 0, after);
+        let hold = cx.graph.borrow().hold_of(after);
+        if hold != 0 { self.out.settled(cx, slot, hold, after); }
+    }
+
+    /// An entry's hold went from `before` to that of reader `after`.
+    fn count_hold(&self, cx: &Cx<'s, 'env>, before: u8, after: u32) {
+        let mut graph = cx.graph.borrow_mut();
+        let hold = graph.hold_of(after);
+        if hold != before {
+            let mut counts = self.holds.get();
+            for (bit, count) in counts.iter_mut().enumerate() {
+                let mask = 1u8 << bit;
+                if before & mask != 0 { *count -= 1; }
+                if hold & mask != 0 { *count += 1; }
             }
-            back.done += 1;
+            self.holds.set(counts);
+        }
+        if after != NO_NODE && let Some(&group) = graph.node_group.get(&after) {
+            let joined = graph.union(self.group.get(), group);
+            self.group.set(joined);
         }
     }
 
     /// Runs entry `slot`'s map; whether its output changed.
     fn run(&self, cx: &Cx<'s, 'env>, slot: u32) -> bool {
+        let reader = cx.slot_reader(self.owner, slot);
+        self.run_as(cx, slot, reader != NO_NODE && reader & SLOT == 0)
+    }
+
+    /// [`run`](Self::run) for an entry without a node (a slot reader's).
+    fn run_slot_entry(&self, cx: &Cx<'s, 'env>, slot: u32) -> bool { self.run_as(cx, slot, false) }
+
+    /// Runs entry `slot`'s map, `keyed` if the entry has a node; whether its
+    /// output changed.
+    #[inline]
+    fn run_as(&self, cx: &Cx<'s, 'env>, slot: u32, keyed: bool) -> bool {
+        // An entry with a node reads its source key: a change there marks
+        // it, and its readers, alone. (Before the source is borrowed: the
+        // key's node may be a chain entry made now, which runs.)
+        if keyed { let node = cx.key_node(self.source, slot); cx.read_key(self.source.driver, node, ALL); }
         let source = cx.keyed_read(self.source);
         let entry = &source.slots[slot as usize];
-        if !O::LAZY {
-            cx.read_key(self.source.driver, cx.entry_node(entry), ALL);
-        } else {
+        if !keyed {
             // The source's slot notices bring changes; a source entry in a
             // transition is read, so the entry takes its hold.
             let node = entry.node.get();
@@ -2210,83 +2551,84 @@ impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env
 
 impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env>, &K, &V) -> Option<W>, O: EntryOut<'s, 'env, K, W>> Recompute<'s, 'env> for MapRule<'s, 'env, K, V, W, F, O> {
     fn recompute(&self, cx: &Cx<'s, 'env>) -> Aspects {
-        // New source keys: an output slot and an entry each, queued (a
-        // lazy rule reads every change; its slots come with the notices).
-        cx.read_node(if O::LAZY { self.source.changes } else { self.source.structure });
+        // Every source change, whose slots come with the source's notices;
+        // new source keys get an output slot and an entry each.
+        cx.read_node(self.source.changes);
         let len = cx.keyed_read(self.source).slots.len();
         while (self.entries.get() as usize) < len {
             let slot = self.entries.get();
             self.entries.set(slot + 1);
             let key = cx.keyed_read(self.source).slots[slot as usize].key.clone();
-            // `MapEntries` is `repr(transparent)` over the rule.
-            let entries: *const (dyn Recompute<'s, 'env> + '_) = self as *const Self as *const MapEntries<Self>;
-            // SAFETY: the entries' nodes go with the rule (its scope frees
-            // both), so the pointer never outlives what it points to.
-            let compute: *const (dyn Recompute<'s, 'env> + 's) = unsafe { core::mem::transmute(entries) };
-            if O::LAZY {
-                // SAFETY: only the driver's run touches the bookkeeping.
-                unsafe { &mut *self.lazy.get() }.nodes.push(NO_NODE);
-                self.out.grow(&key, slot, NO_NODE);
-                continue;
-            }
-            let node = {
-                let mut graph = cx.graph.borrow_mut();
-                let id = graph.add(Kind::Derived(compute));
-                let rule = graph.rule_of(id);
-                graph.rules[rule as usize].owner = self.owner;
-                graph.rules[rule as usize].slot = slot;
-                graph.nodes[id as usize].bits |= MAPPED;
-                graph.nodes[id as usize].mark = Mark::Dirty;
-                graph.maps[self.owner as usize].1.push(id);
-                id
-            };
-            self.out.grow(&key, slot, node);
+            cx.graph.borrow_mut().set_reader(self.owner, slot, NO_NODE);
+            self.out.grow(&key, slot);
         }
-        if O::LAZY { self.run_changed(cx); }
-        // Run the queued entries; a check-marked one may turn out clean.
-        // If a `map` panics, the entries not yet run go back on the queue:
-        // an entry is queued only when it leaves the clean state, so one
-        // left dirty and unqueued would never run again.
-        struct Requeue<'a, 's, 'env> { graph: &'a cell::GraphCell<Graph<'s, 'env>>, owner: u32, queue: Vec<u32>, done: usize }
-        impl Drop for Requeue<'_, '_, '_> {
+        // Run the changed and the queued entries, a word of slots at a
+        // time; a check-marked one may turn out clean. If a `map` panics,
+        // the slots of the word not yet run go back: a slot is queued only
+        // when it leaves the clean state, so one left unqueued would never
+        // run again.
+        struct Back<'a, 's, 'env> { graph: &'a cell::GraphCell<Graph<'s, 'env>>, lazy: &'a UnsafeCell<LazyEntries>, owner: u32, touched: bool, base: u32, bits: u64, dirty: u64 }
+        impl Drop for Back<'_, '_, '_> {
             fn drop(&mut self) {
-                if self.done == self.queue.len() { return; }
-                if let Ok(mut graph) = self.graph.try_borrow_mut() {
-                    graph.maps[self.owner as usize].1.extend_from_slice(&self.queue[self.done..]);
+                if self.bits == 0 { return; }
+                // SAFETY: only the driver's run touches the bookkeeping, and
+                // it is unwinding.
+                if self.touched { unsafe { &mut *self.lazy.get() }.touched.put_back(self.base, self.bits); }
+                else if let Ok(mut graph) = self.graph.try_borrow_mut() {
+                    let family = &mut graph.maps[self.owner as usize];
+                    family.stale.put_back(self.base, self.bits);
+                    family.dirty.put_back(self.base, self.dirty & self.bits);
                 }
             }
         }
+        cx.refresh_subsets(self.owner);
         loop {
-            let queue = core::mem::take(&mut cx.graph.borrow_mut().maps[self.owner as usize].1);
-            if queue.is_empty() { break; }
-            let mut guard = Requeue { graph: &cx.graph, owner: self.owner, queue, done: 0 };
-            while guard.done < guard.queue.len() {
-                let entry = guard.queue[guard.done];
-                let before = cx.graph.borrow().nodes[entry as usize].hold;
-                cx.refresh(entry);
-                let mut graph = cx.graph.borrow_mut();
-                let after = graph.nodes[entry as usize].hold;
-                if after != before {
-                    let mut counts = self.holds.get();
-                    for (bit, count) in counts.iter_mut().enumerate() {
-                        let mask = 1u8 << bit;
-                        if before & mask != 0 { *count -= 1; }
-                        if after & mask != 0 { *count += 1; }
+            // The source's changes first: a slot both changed and queued
+            // runs once, and is clean when its queued bit comes.
+            // SAFETY: only the driver's run touches the bookkeeping; a
+            // slot notice comes only from a collection write or a source
+            // projection's run, which finished above.
+            // A queued word comes with its dirty bits: those slots run, the
+            // rest are checked first.
+            let (touched, word, dirty) = match unsafe { &mut *self.lazy.get() }.touched.take_word() {
+                Some(word) => (true, word, !0),
+                None => {
+                    let mut graph = cx.graph.borrow_mut();
+                    let family = &mut graph.maps[self.owner as usize];
+                    match family.stale.take_word() {
+                        Some(word) => (false, word, family.dirty.take_bits(word.0)),
+                        None => break,
                     }
-                    self.holds.set(counts);
                 }
-                if let Some(&group) = graph.node_group.get(&entry) {
-                    let joined = graph.union(self.group.get(), group);
-                    self.group.set(joined);
+            };
+            let mut back = Back { graph: &cx.graph, lazy: &self.lazy, owner: self.owner, touched, base: word.0, bits: word.1, dirty };
+            // Entries without readers in a row share one placeholder run.
+            let mut lazies = cx.lazy_runs(self.owner);
+            while back.bits != 0 {
+                let bit = back.bits & back.bits.wrapping_neg();
+                let slot = back.base + back.bits.trailing_zeros();
+                let reader = cx.slot_reader(self.owner, slot);
+                if reader == NO_NODE {
+                    if dirty & bit != 0 { self.run_lazy_entry(cx, &mut lazies, slot); }
+                    back.bits &= !bit;
+                    continue;
                 }
-                guard.done += 1;
+                lazies.close();
+                if reader & SLOT == 0 {
+                    // An entry with a node: it reads its source key, so a
+                    // change there marked it (and a change notice runs it).
+                    let before = cx.graph.borrow().hold_of(reader);
+                    if touched { let mut graph = cx.graph.borrow_mut(); graph.raise_queued(reader, Mark::Dirty); graph.propagate(); }
+                    cx.refresh(reader);
+                    { let mut graph = cx.graph.borrow_mut(); let family = &mut graph.maps[self.owner as usize]; family.stale.remove(slot); family.dirty.remove(slot); }
+                    self.count_hold(cx, before, reader);
+                } else if dirty & bit != 0 || cx.slot_stale(self.owner, slot) {
+                    self.run_entry(cx, slot, reader);
+                }
+                // Cleared once run: a slot whose run panics goes back too.
+                back.bits &= !bit;
             }
-            let mut queue = core::mem::take(&mut guard.queue);
-            guard.done = 0;
-            queue.clear();
-            let mut graph = cx.graph.borrow_mut();
-            let slot = &mut graph.maps[self.owner as usize].1;
-            if slot.is_empty() { *slot = queue; }
+            drop(lazies);
         }
         let counts = self.holds.get();
         let hold = (0..3).filter(|&bit| counts[bit] > 0).fold(0u8, |hold, bit| hold | 1 << bit);
@@ -2322,12 +2664,79 @@ trait Touch {
 
 /// A derived cell per key, created on first read. Handed out as
 /// `&'s Family<K, V>`.
+///
+/// The members are a column (FAMILIES.md §8, decision 2): each a slot
+/// holding its cell and key, in chunks that double (1, 1, 2, 4, ...) and
+/// never move, so a member's value stays put while others are made (a
+/// member is made through `&Cx` while another's value may be borrowed).
+/// Every member's node computes through one rule, the family's
+/// ([`MemberEntries`]), and finds its slot in its rule part.
 pub struct Family<'s, K, V> {
-    /// `None` while the key's cell is being created (a read then is a cycle).
-    members: RefCell<BTreeMap<K, Option<Member<'s, V>>>>,
+    /// Each key's slot; `CREATING` while its first run goes (a read then
+    /// is a cycle).
+    index: RefCell<BTreeMap<K, u32>>,
+    /// Chunk `c` holds slots `[2^(c-1), 2^c)` (chunk 0, slot 0): a slot's
+    /// chunk and offset are a leading-zeros count and a subtraction.
+    chunks: UnsafeCell<Vec<*mut MemberSlot<'s, K, V>>>,
+    /// Slots made, and freed ones to reuse.
+    made: core::cell::Cell<u32>,
+    free: RefCell<Vec<u32>>,
     rule: *const (dyn MemberRule<'s, K, V> + 's),
     rule_owned: Owned,
     _brand: Invariant<'s>,
+}
+
+/// A member's slot: empty, or its cell and key.
+type MemberSlot<'s, K, V> = UnsafeCell<Option<Member<'s, K, V>>>;
+
+/// A member: its cell (its node and value) and its key.
+struct Member<'s, K, V> {
+    cell: Derived<'s, V>,
+    key: K,
+}
+
+const CREATING: u32 = u32::MAX;
+
+impl<'s, K, V> Family<'s, K, V> {
+    pub(crate) fn new(rule: *const (dyn MemberRule<'s, K, V> + 's), rule_owned: Owned) -> Self {
+        Family { index: RefCell::new(BTreeMap::new()), chunks: UnsafeCell::new(Vec::new()), made: core::cell::Cell::new(0), free: RefCell::new(Vec::new()), rule, rule_owned, _brand: PhantomData }
+    }
+
+    /// Slot `slot`'s place.
+    fn slot(&self, slot: u32) -> *mut MemberSlot<'s, K, V> {
+        let chunk = 32 - slot.leading_zeros();
+        let first = if chunk == 0 { 0 } else { 1u32 << (chunk - 1) };
+        // SAFETY: the chunk list is read here and grown only by `take_slot`,
+        // never while a reference into it is alive (none is kept); a slot
+        // below `made` is in a chunk made for it.
+        unsafe { (&*self.chunks.get())[chunk as usize].add((slot - first) as usize) }
+    }
+
+    /// A slot for a new member: a freed one, or the next, making its chunk.
+    fn take_slot(&self) -> u32 {
+        if let Some(slot) = self.free.borrow_mut().pop() { return slot; }
+        let slot = self.made.get();
+        self.made.set(slot + 1);
+        let chunk = 32 - slot.leading_zeros();
+        // SAFETY: as in `slot`: no reference into the list is alive.
+        let chunks = unsafe { &mut *self.chunks.get() };
+        if chunks.len() <= chunk as usize {
+            let len = if chunk == 0 { 1 } else { 1usize << (chunk - 1) };
+            let new: Box<[MemberSlot<'s, K, V>]> = (0..len).map(|_| UnsafeCell::new(None)).collect();
+            chunks.push(Box::into_raw(new) as *mut MemberSlot<'s, K, V>);
+        }
+        slot
+    }
+
+    /// The member in slot `slot`.
+    ///
+    /// # Safety
+    /// The slot holds a member, which is not being removed.
+    unsafe fn member(&self, slot: u32) -> &Member<'s, K, V> {
+        // SAFETY: by the contract; a slot's member is written only when it
+        // is made or removed.
+        unsafe { (*(*self.slot(slot)).get()).as_ref().expect("a member") }
+    }
 }
 
 /// A family's rule with the context's `'env` erased, so that handles need
@@ -2347,62 +2756,51 @@ impl<'s, 'env: 's, K, V, F: Fn(&Cx<'s, 'env>, &'s Family<'s, K, V>, &K) -> V> Me
     }
 }
 
-struct MemberCompute<'s, K, V> {
-    cell: *const Derived<'s, V>,
-    key: K,
-    family: &'s Family<'s, K, V>,
-}
+/// A family seen as its members' rule: `repr(transparent)` over it.
+#[repr(transparent)]
+struct MemberEntries<F>(F);
 
-impl<'s, 'env, K: Ord, V: PartialEq> Recompute<'s, 'env> for MemberCompute<'s, K, V> {
-    unsafe fn dispose(&self) -> Option<[Owned; 2]> {
-        let member = self.family.members.borrow_mut().remove(&self.key);
-        member.flatten().map(|member| member.owned)
+impl<'s, 'env, K: Ord + 's, V: PartialEq + 's> Recompute<'s, 'env> for MemberEntries<Family<'s, K, V>> {
+    unsafe fn dispose(&self, slot: u32) -> bool {
+        let family = &self.0;
+        // SAFETY: by the trait's contract nothing reads the member, and the
+        // context is borrowed exclusively.
+        let member = unsafe { (*(*family.slot(slot)).get()).take() }.expect("a member");
+        family.index.borrow_mut().remove(&member.key);
+        family.free.borrow_mut().push(slot);
+        drop(member);
+        true
     }
 
     fn recompute(&self, cx: &Cx<'s, 'env>) -> Aspects {
-        // SAFETY: the rule is owned by the family, which outlives its members;
-        // `cx` is the context the family was made in (one per brand `'s`).
-        let new = unsafe { (*self.family.rule).compute(cx as *const Cx<'s, 'env> as *const (), self.family, &self.key) };
+        let slot = { let graph = cx.graph.borrow(); graph.rules[graph.runs.last().expect("a member is running").rule as usize].slot };
+        // SAFETY: a member's slot is not emptied while its node runs.
+        let member = unsafe { self.0.member(slot) };
+        // SAFETY: the family lives as long as its members, and `'s` (a
+        // member's node is freed before a scope's family); `cx` is the
+        // context it was made in (one per brand `'s`).
+        let family: &'s Family<'s, K, V> = unsafe { &*(&self.0 as *const Family<'s, K, V>) };
+        let new = unsafe { (*family.rule).compute(cx as *const Cx<'s, 'env> as *const (), family, &member.key) };
         // SAFETY: as in `Compute::recompute`.
-        let value = unsafe { &mut *(*self.cell).value.get() };
+        let value = unsafe { &mut *member.cell.value.get() };
         if *value == new { Aspects::NONE } else { cx.store(value, new); ALL }
-    }
-}
-
-/// A family member's cell and its function, freed together.
-struct Member<'s, V> {
-    cell: *const Derived<'s, V>,
-    /// The function first, then the cell.
-    owned: [Owned; 2],
-}
-
-impl<'s, V> Clone for Member<'s, V> {
-    fn clone(&self) -> Self { *self }
-}
-impl<'s, V> Copy for Member<'s, V> {}
-
-impl<'s, V> Member<'s, V> {
-    /// # Safety
-    /// Once, when nothing points to the member any more.
-    unsafe fn free(self) {
-        // SAFETY: by the contract.
-        for owned in self.owned { unsafe { (owned.drop)(owned.ptr) }; }
     }
 }
 
 impl<'s, K, V> OwnedNodes for Family<'s, K, V> {
     fn owned_nodes(&self) -> Vec<u32> {
-        // SAFETY: a member's cell lives until the family drops it.
-        self.members.borrow().values().flatten().map(|member| unsafe { (*member.cell).id }).collect()
+        // SAFETY: an indexed slot holds its member until it is removed.
+        self.index.borrow().values().filter(|&&slot| slot != CREATING).map(|&slot| unsafe { self.member(slot) }.cell.id).collect()
     }
 }
 
 impl<'s, K, V> Drop for Family<'s, K, V> {
     fn drop(&mut self) {
-        for (_, member) in core::mem::take(self.members.get_mut()) {
-            // SAFETY: the family is dropped with the context; nothing reads
-            // its members any more.
-            if let Some(member) = member { unsafe { member.free() }; }
+        for (chunk, &ptr) in self.chunks.get_mut().iter().enumerate() {
+            let len = if chunk == 0 { 1 } else { 1usize << (chunk - 1) };
+            // SAFETY: made by `take_slot` as a boxed slice of `len`; the
+            // family is dropped with the context: nothing reads its members.
+            drop(unsafe { Box::from_raw(core::ptr::slice_from_raw_parts_mut(ptr, len)) });
         }
         // SAFETY: the rule was allocated by `Cx::family` and is dropped once,
         // after every member that points to it.
@@ -2431,7 +2829,7 @@ impl<'s, 'env> Recompute<'s, 'env> for Flag {
 impl<'s, 'env> Cx<'s, 'env> {
     fn new() -> Self {
         Cx {
-            graph: cell::GraphCell::new(Graph { nodes: table::Table::with_capacity(16), epoch: 0, runs: Vec::with_capacity(4), pool: Vec::new(), pending: Vec::new(), work: Vec::with_capacity(4), checks: Vec::with_capacity(4), free: Vec::new(), #[cfg(debug_assertions)] made: Vec::new(), #[cfg(debug_assertions)] path: Vec::new(), rules: { let mut rules = table::Table::with_capacity(16); rules.push(Rule { sources: Default::default(), payload: KindPayload { none: () }, owner: NO_OWNER, slot: 0 }); rules }, lazies: Vec::new(), free_rules: Vec::new(), extra: BTreeMap::new(), orphans: Vec::new(), diagnostics: Vec::new(), maps: Vec::new(), free_maps: Vec::new(), held: BTreeMap::new(), groups: alloc::vec![HoldGroup { parent: 0, in_flight: 0, inputs: Vec::new(), resources: Vec::new(), done: true }], node_group: BTreeMap::new(), ready: Vec::new(), written: Vec::new(), log_writes: false, probe: None }),
+            graph: cell::GraphCell::new(Graph { nodes: table::Table::with_capacity(16), epoch: 0, runs: Vec::with_capacity(4), pool: Vec::new(), pending: Vec::new(), work: Vec::with_capacity(4), checks: Vec::with_capacity(4), free: Vec::new(), #[cfg(debug_assertions)] made: Vec::new(), #[cfg(debug_assertions)] path: Vec::new(), rules: { let mut rules = table::Table::with_capacity(16); rules.push(Rule { sources: Default::default(), payload: KindPayload { none: () }, owner: NO_OWNER, slot: 0 }); rules }, lazies: Vec::new(), free_rules: Vec::new(), orphans: Vec::new(), diagnostics: Vec::new(), maps: Vec::new(), subsets: Vec::new(), free_subsets: Vec::new(), free_maps: Vec::new(), held: BTreeMap::new(), groups: alloc::vec![HoldGroup { parent: 0, in_flight: 0, inputs: Vec::new(), resources: Vec::new(), done: true }], node_group: BTreeMap::new(), ready: Vec::new(), written: Vec::new(), log_writes: false, probe: None }),
             tasks: RefCell::new(Vec::new()),
             outputs: Vec::new(),
             owned: Arena::new(4096),
@@ -2759,7 +3157,7 @@ impl<'s, 'env> Cx<'s, 'env> {
         let running = graph.runs.last().expect("a run is active").reader;
         // With no copy kept yet, the value in place is the last final one,
         // if the cell was ever final: any earlier pending overwrite kept one.
-        let was_final = graph.nodes[running as usize].bits & FINAL != 0;
+        let was_final = if running == LAZY { false } else if running & SLOT != 0 { graph.slot_state(running).bits & FINAL != 0 } else { graph.nodes[running as usize].bits & FINAL != 0 };
         if pending && was_final && !graph.held.contains_key(&node) {
             let old = Box::into_raw(Box::new(core::mem::replace(slot, value)));
             graph.held.insert(node, Owned { ptr: old as *mut u8, drop: drop_box::<T> });
@@ -3210,18 +3608,20 @@ impl<'s, 'env> Cx<'s, 'env> {
     /// ```
     pub fn project<K: Ord + Clone + 's, V: PartialEq + 's>(&mut self, rule: impl Fn(&Cx<'s, 'env>, &mut Draft<'_, K, V>) + 's) -> &'s Projection<'s, K, V> {
         let (driver, keyed) = self.projection();
-        let compute: *const (dyn Recompute<'s, 'env> + 's) = self.alloc(ProjectRule { keyed, rule, held: UnsafeCell::new(Vec::new()) });
+        let compute: *const (dyn Recompute<'s, 'env> + 's) = self.alloc(ProjectRule { keyed, rule, held: UnsafeCell::new(Vec::new()), seen: RefCell::new(Vec::new()) });
         self.start(driver, compute);
         // SAFETY: `Projection` is `repr(transparent)`.
         unsafe { &*(keyed as *const Keyed<'s, K, V> as *const Projection<'s, K, V>) }
     }
 
-    /// A slot in `Graph::maps` for a projection driven by `driver`.
-    pub(crate) fn map_slot(&mut self, driver: u32) -> u32 {
+    /// A slot in `Graph::maps` for a family driven by `driver`, whose
+    /// slots' rule is `entries`.
+    pub(crate) fn map_slot(&mut self, driver: u32, entries: *const (dyn Recompute<'s, 'env> + 's)) -> u32 {
         let graph = self.graph.get_mut();
+        let queue = Queue { driver, stale: planes::Plane::default(), dirty: planes::Plane::default(), readers: Vec::new(), subsets: Vec::new(), entries };
         match graph.free_maps.pop() {
-            Some(slot) => { graph.maps[slot as usize] = (driver, Vec::new()); slot }
-            None => { graph.maps.push((driver, Vec::new())); graph.maps.len() as u32 - 1 }
+            Some(slot) => { graph.maps[slot as usize] = queue; slot }
+            None => { graph.maps.push(queue); graph.maps.len() as u32 - 1 }
         }
     }
 
@@ -3234,7 +3634,7 @@ impl<'s, 'env> Cx<'s, 'env> {
         let (changes, changes_flag) = self.new_flag(driver);
         let inner = KeyedInner { index: BTreeMap::new(), slots: Vec::new(), folds: Vec::new(), live: 0 };
         let flags = UnsafeCell::new(alloc::vec![structure_flag, changes_flag]);
-        let ptr = self.alloc(Keyed { structure, changes, inner: UnsafeCell::new(inner), driver: Some(driver), flags, absent: RefCell::new(BTreeMap::new()), log: RefCell::new(None), places: RefCell::new(BTreeMap::new()), kept: RefCell::new(Arena::new(1024)), _brand: PhantomData });
+        let ptr = self.alloc(Keyed { structure, changes, inner: UnsafeCell::new(inner), driver: Some(driver), flags, absent: RefCell::new(BTreeMap::new()), log: RefCell::new(None), places: RefCell::new(BTreeMap::new()), kept: RefCell::new(Arena::new(1024)), promote: None, _brand: PhantomData });
         // SAFETY: as in `input`.
         (driver, unsafe { &*ptr })
     }
@@ -3398,6 +3798,14 @@ impl<'s, 'env> Cx<'s, 'env> {
                 // Outside a rule there is nothing to track: an entry with no
                 // node keeps none.
                 if entry.node.get() == NO_NODE && self.graph.borrow().runs.is_empty() { return self.slot_value(entry, self.holding()); }
+                // A chain's entry read by key for the first time gets its
+                // node, which computes it.
+                if keyed.promote.is_some() && self.graph.borrow().runs.last().is_some() {
+                    let node = self.key_node(keyed, slot);
+                    let entry = &self.keyed_read(keyed).slots[slot as usize];
+                    self.read_key(keyed.driver, node, aspects);
+                    return self.slot_value(entry, self.holding());
+                }
                 // A removed key keeps its slot; reinserting writes its node.
                 let node = self.entry_node(entry);
                 self.read_key(keyed.driver, node, aspects);
@@ -3477,8 +3885,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     pub fn recursive_family<K: Ord + Clone + 's, V: PartialEq + 's, F: Fn(&Cx<'s, 'env>, &'s Family<'s, K, V>, &K) -> V + 's>(&mut self, rule: F) -> &'s Family<'s, K, V> {
         let rule = Box::into_raw(Box::new(RuleFor::<'env, F>(rule, PhantomData)));
         let rule_owned = Owned { ptr: rule as *mut u8, drop: drop_box::<RuleFor<'env, F>> };
-        let family = Family { members: RefCell::new(BTreeMap::new()), rule, rule_owned, _brand: PhantomData };
-        let ptr = self.alloc(family);
+        let ptr = self.alloc(Family::new(rule, rule_owned));
         // SAFETY: as in `input`.
         unsafe { &*ptr }
     }
@@ -3491,19 +3898,21 @@ impl<'s, 'env> Cx<'s, 'env> {
         // (`OwnedNodes`), before its memory goes. A root family lives for
         // `'s` already.
         let family: &'s Family<'s, K, V> = unsafe { &*(family as *const Family<'s, K, V>) };
-        let existing = family.members.borrow().get(key).copied();
-        let cell = match existing {
-            Some(Some(member)) => member.cell,
-            Some(None) => panic!("cycle: a family member read while it is being created"),
+        let existing = family.index.borrow().get(key).copied();
+        let cell: *const Derived<'s, V> = match existing {
+            // SAFETY: an indexed slot holds its member until it is removed,
+            // which needs `&mut Cx`.
+            Some(CREATING) => panic!("cycle: a family member read while it is being created"),
+            Some(slot) => &unsafe { family.member(slot) }.cell,
             None => self.create_member(family, key),
         };
         // SAFETY: members live as long as their family, which lives as long
-        // as the context.
+        // as the context; a member's slot never moves.
         self.read(unsafe { &*cell }, true)
     }
 
     fn create_member<K: Ord + Clone, V: PartialEq>(&self, family: &'s Family<'s, K, V>, key: &K) -> *const Derived<'s, V> {
-        family.members.borrow_mut().insert(key.clone(), None);
+        family.index.borrow_mut().insert(key.clone(), CREATING);
         let id = self.new_node();
         // If the rule panics (a cycle, say), the member was never made:
         // forget the placeholder, so a later read creates it afresh instead
@@ -3513,7 +3922,7 @@ impl<'s, 'env> Cx<'s, 'env> {
         impl<K: Ord, V> Drop for Abandon<'_, '_, '_, K, V> {
             fn drop(&mut self) {
                 if self.done { return; }
-                if let Ok(mut members) = self.family.members.try_borrow_mut() { members.remove(self.key); }
+                if let Ok(mut index) = self.family.index.try_borrow_mut() { index.remove(self.key); }
                 if let Ok(mut graph) = self.cx.graph.try_borrow_mut() {
                     let id = self.id;
                     for (source, _) in graph.take_sources(id).iter().copied() {
@@ -3531,23 +3940,39 @@ impl<'s, 'env> Cx<'s, 'env> {
         // context it was made in.
         let value = self.run_tracked(id, || unsafe { (*family.rule).compute(self as *const Self as *const (), family, key) });
         abandon.done = true;
-        let cell = Box::into_raw(Box::new(Derived { id, value: UnsafeCell::new(value), _brand: PhantomData }));
-        let compute = Box::into_raw(Box::new(MemberCompute { cell, key: key.clone(), family }));
-        let owned = [
-            Owned { ptr: compute as *mut u8, drop: drop_box::<MemberCompute<'s, K, V>> },
-            Owned { ptr: cell as *mut u8, drop: drop_box::<Derived<'s, V>> },
-        ];
-        let compute: *const (dyn Recompute<'s, 'env> + 's) = compute;
+        let slot = family.take_slot();
+        let place = family.slot(slot);
+        // SAFETY: a slot taken is empty and no reference into it is alive.
+        unsafe { *(*place).get() = Some(Member { cell: Derived { id, value: UnsafeCell::new(value), _brand: PhantomData }, key: key.clone() }) };
+        // `MemberEntries` is `repr(transparent)` over the family.
+        let compute: *const (dyn Recompute<'s, 'env> + 's) = family as *const Family<'s, K, V> as *const MemberEntries<Family<'s, K, V>>;
         let mut graph = self.graph.borrow_mut();
         graph.set_kind(id, Kind::Derived(compute));
+        let rule = graph.rule_of(id);
+        graph.rules[rule as usize].slot = slot;
         // Read untracked or by nobody, it is collected after the transaction.
         graph.orphans.push(id);
-        family.members.borrow_mut().insert(key.clone(), Some(Member { cell, owned }));
-        cell
+        drop(graph);
+        family.index.borrow_mut().insert(key.clone(), slot);
+        // SAFETY: just written.
+        &unsafe { family.member(slot) }.cell
     }
 
     fn new_node(&self) -> u32 {
         self.graph.borrow_mut().add(Kind::Input)
+    }
+
+    /// The node of `keyed`'s key at `slot`, for a rule to read: made the
+    /// first time; a chain's entry's computes it ([`Promote`]), and its
+    /// driver runs it here.
+    fn key_node<K, V>(&self, keyed: &Keyed<'s, K, V>, slot: u32) -> u32 {
+        let node = self.keyed_read(keyed).slots[slot as usize].node.get();
+        let Some(promote) = keyed.promote else { return self.entry_node(&self.keyed_read(keyed).slots[slot as usize]) };
+        if node != NO_NODE && self.graph.borrow().nodes[node as usize].is_derived() { return node; }
+        // SAFETY: the promoter lives as long as the collection; `self` is
+        // the context it was made in. The driver was just refreshed.
+        unsafe { (*promote).promote(self as *const Self as *const (), slot) };
+        self.keyed_read(keyed).slots[slot as usize].node.get()
     }
 
     /// A collection entry's node, made the first time a rule reads it.
@@ -3795,6 +4220,15 @@ impl<'s, 'env> Cx<'s, 'env> {
     /// Graph nodes allocated, freed ones included: for tests of reuse.
     pub fn __node_count(&self) -> usize { self.graph.borrow().nodes.len() }
 
+    /// How many slot readers are live: family slots whose runs read a cell.
+    #[doc(hidden)]
+    pub fn __slot_readers(&self) -> usize { self.graph.borrow().slot_readers().count() }
+
+    /// How many subsets are live: cells many slots of a family read whole,
+    /// behind one edge each.
+    #[doc(hidden)]
+    pub fn __subsets(&self) -> usize { let graph = self.graph.borrow(); graph.subsets.len() - graph.free_subsets.len() }
+
     /// Whether anything reads `handle` now: a rule, a derived cell or an
     /// effect subscribed to it. A host asks it of an animation clock: no
     /// reader, no frame to schedule.
@@ -3821,6 +4255,21 @@ impl<'s, 'env> Cx<'s, 'env> {
             }).collect()
         };
         let mut mismatches = Vec::new();
+        // The clean, final slot readers: those not freed, not a node's.
+        let slots: Vec<(u32, *const (dyn Recompute<'s, 'env> + 's))> = {
+            let graph = self.graph.borrow();
+            graph.slot_readers().filter(|&id| {
+                let (state, part) = (graph.slot_state(id), &graph.rules[(id & !SLOT) as usize]);
+                let family = &graph.maps[part.owner as usize];
+                state.mark == Mark::Clean && state.hold == 0 && !family.stale.contains(part.slot) && !family.dirty.contains(part.slot)
+            }).map(|id| (id, graph.maps[graph.rules[(id & !SLOT) as usize].owner as usize].entries)).collect()
+        };
+        for (id, rule) in slots {
+            if self.graph.borrow().rules[(id & !SLOT) as usize].owner == NO_OWNER { continue; }
+            // SAFETY: a live slot reader's family lives as long as it.
+            let rule = unsafe { &*rule };
+            if rule.audit(self, id) == Some(false) { mismatches.push(Mismatch { site: rule.site() }); }
+        }
         for (id, rule) in audited {
             // Freed by an earlier audit's reads (a family member collected)?
             if !matches!(self.graph.borrow().kind(id), Kind::Derived(_)) { continue; }
@@ -3864,6 +4313,9 @@ impl<'s, 'env> Cx<'s, 'env> {
                 Kind::Free => {}
             }
         }
+        // Slot readers, by their family's rule.
+        // SAFETY: a live slot reader's family lives as long as it.
+        for id in graph.slot_readers() { *by.entry(unsafe { (*graph.maps[graph.rules[(id & !SLOT) as usize].owner as usize].entries).site() }).or_default() += 1; }
         census.derived = by.into_iter().collect();
         census.derived.sort_by(|a, b| b.1.cmp(&a.1));
         census
@@ -4099,48 +4551,106 @@ impl<'s, 'env> Cx<'s, 'env> {
         (out, self.finish_run(id))
     }
 
-    /// Runs `f` as the run of a projection's entry that has no node: `slot`
-    /// of the projection at `owner`, computed by `compute`. If `f` reads a
-    /// cell the entry gets a node then (`Graph::materialize`), returned
-    /// here, clean, subscribed to what it read; else nothing is made.
-    pub(crate) fn run_lazy<R>(&self, compute: *const (dyn Recompute<'s, 'env> + 's), owner: u32, slot: u32, f: impl FnOnce() -> R) -> (R, Option<u32>) {
+    /// Runs `f` as slot `slot` of family `owner`: what `f` reads becomes
+    /// the slot's reader's sources. A slot with no reader gets one at its
+    /// first read of a cell (`Graph::materialize`); one whose run read
+    /// nothing and holds nothing loses it (nothing reads a slot, so such a
+    /// reader is nothing). The slot is clean after (its bits in the
+    /// family's planes cleared).
+    pub(crate) fn run_slot<R>(&self, owner: u32, slot: u32, f: impl FnOnce() -> R) -> (R, u32) {
         {
             let mut graph = self.graph.borrow_mut();
             if graph.epoch == u32::MAX { graph.renumber(); }
             graph.epoch += 1;
             let epoch = graph.epoch;
-            graph.lazies.push((compute, owner, slot));
-            graph.runs.push(Run { reader: LAZY, epoch, rule: EMPTY_RULE, cursor: 0, tail: None, hold: 0, group: 0 });
+            let reader = graph.reader_of(owner, slot);
+            if reader == NO_NODE {
+                graph.lazies.push((owner, slot));
+                graph.runs.push(Run { reader: LAZY, epoch, rule: EMPTY_RULE, cursor: 0, tail: None, hold: 0, group: 0 });
+            } else {
+                let rule = reader & !SLOT;
+                graph.runs.push(Run { reader, epoch, rule, cursor: 0, tail: None, hold: 0, group: 0 });
+                graph.slot_state_mut(reader).mark = Mark::Computing;
+            }
         }
-        // If `f` panics: the run ends, a node made is left dirty (to run
-        // again when next queued), and the caller queues the slot again.
-        struct Guard<'a, 's, 'env> { graph: &'a cell::GraphCell<Graph<'s, 'env>>, done: bool }
+        // If `f` panics: the run ends, its slot is left dirty, and the
+        // caller queues it again.
+        struct Guard<'a, 's, 'env> { graph: &'a cell::GraphCell<Graph<'s, 'env>>, owner: u32, slot: u32, done: bool }
         impl Drop for Guard<'_, '_, '_> {
-            fn drop(&mut self) {
-                if self.done { return; }
+            #[inline]
+            fn drop(&mut self) { if !self.done { self.unwind() } }
+        }
+        impl Guard<'_, '_, '_> {
+            #[cold]
+            fn unwind(&mut self) {
                 if let Ok(mut graph) = self.graph.try_borrow_mut() {
                     let reader = graph.runs.last().map_or(LAZY, |run| run.reader);
                     if reader == LAZY { graph.runs.pop(); graph.lazies.pop(); return; }
                     let state = graph.end_run(reader);
                     graph.settle(reader, state);
-                    graph.nodes[reader as usize].mark = Mark::Dirty;
+                    graph.slot_state_mut(reader).mark = Mark::Clean;
+                    graph.maps[self.owner as usize].dirty.insert(self.slot);
                 }
             }
         }
-        let mut guard = Guard { graph: &self.graph, done: false };
+        let mut guard = Guard { graph: &self.graph, owner, slot, done: false };
         let out = f();
         guard.done = true;
         let mut graph = self.graph.borrow_mut();
-        let reader = graph.runs.last().expect("the lazy run").reader;
+        let reader = graph.runs.last().expect("the slot's run").reader;
+        // Raised while it ran: it read what changed (as a computing node).
+        let family = &mut graph.maps[owner as usize];
+        if !family.stale.is_empty() { family.stale.remove(slot); family.dirty.remove(slot); }
         if reader == LAZY {
             graph.runs.pop();
             graph.lazies.pop();
-            return (out, None);
+            return (out, NO_NODE);
         }
         let state = graph.end_run(reader);
         graph.settle(reader, state);
-        graph.nodes[reader as usize].mark = Mark::Clean;
-        (out, Some(reader))
+        graph.slot_state_mut(reader).mark = Mark::Clean;
+        if graph.sources(reader).is_empty() && graph.hold_of(reader) == 0 { graph.free_slot_reader(reader); return (out, NO_NODE); }
+        (out, reader)
+    }
+
+    /// Runs of slots without readers in a row, sharing one placeholder run
+    /// ([`LazyRuns`]).
+    pub(crate) fn lazy_runs(&self, owner: u32) -> LazyRuns<'_, 's, 'env> { LazyRuns { cx: self, owner, open: core::cell::Cell::new(false) } }
+
+    /// Brings the cells family `owner`'s subsets read up to date, once each
+    /// (FAMILIES.md §3.4): one that changes marks its subset's slots dirty
+    /// a word at a time, so its readers need no check of their own for it.
+    pub(crate) fn refresh_subsets(&self, owner: u32) {
+        let mut i = 0;
+        loop {
+            let source = { let graph = self.graph.borrow(); let family = &graph.maps[owner as usize]; if family.stale.is_empty() { return; } match family.subsets.get(i) { Some(&(source, _)) => source, None => return } };
+            self.refresh(source);
+            i += 1;
+        }
+    }
+
+    /// Slot `slot`'s reader in family `owner`.
+    pub(crate) fn slot_reader(&self, owner: u32, slot: u32) -> u32 { self.graph.borrow().reader_of(owner, slot) }
+
+    /// Whether slot `slot` of family `owner`, taken from its family's
+    /// queue, must run: a source of it changed (its dirty bit), or it is to
+    /// be checked and a source it read changes when brought up to date
+    /// (which sets that bit). Otherwise it is clean now.
+    pub(crate) fn slot_stale(&self, owner: u32, slot: u32) -> bool {
+        let mut i = 0;
+        loop {
+            let source = {
+                let mut graph = self.graph.borrow_mut();
+                if graph.maps[owner as usize].dirty.contains(slot) { return true; }
+                let reader = graph.reader_of(owner, slot);
+                match (reader != NO_NODE).then(|| graph.sources(reader).get(i).map(|s| s.0)).flatten() {
+                    Some(source) => source,
+                    None => { graph.maps[owner as usize].stale.remove(slot); return false; }
+                }
+            };
+            self.refresh(source);
+            i += 1;
+        }
     }
 
     /// A run's start, apart from its rule.
@@ -4151,8 +4661,6 @@ impl<'s, 'env> Cx<'s, 'env> {
         if graph.epoch == u32::MAX { graph.renumber(); }
         graph.epoch += 1;
         let epoch = graph.epoch;
-        // This run's reads replace the last run's extra ranges.
-        if !graph.extra.is_empty() { graph.extra.remove(&rule); }
         graph.runs.push(Run { reader: id, epoch, rule, cursor: 0, tail: None, hold: 0, group: 0 });
         graph.nodes[id as usize].mark = Mark::Computing;
     }
@@ -4276,10 +4784,9 @@ impl<'s, 'env> Cx<'s, 'env> {
             let Kind::Derived(compute) = graph.kind(id) else { continue };
             let node = &graph.nodes[id as usize];
             if !node.subscribers.is_empty() || node.mark == Mark::Computing { continue; }
+            let slot = graph.rules[node.rule as usize].slot;
             // SAFETY: `&mut self`, and nothing reads this node.
-            let Some(owned) = (unsafe { (*compute).dispose() }) else { continue };
-            // SAFETY: unlinked from its family above; nothing points to it.
-            for owned in owned { unsafe { (owned.drop)(owned.ptr) }; }
+            if !unsafe { (*compute).dispose(slot) } { continue; }
             let graph = self.graph.get_mut();
             for (source, _) in graph.take_sources(id).iter().copied() {
                 let subs = &mut graph.nodes[source as usize].subscribers;
@@ -4363,19 +4870,19 @@ impl<'s, 'env> Graph<'s, 'env> {
         if self.runs.last().is_some_and(|run| run.reader == LAZY) { self.materialize(); }
         // The fields apart, so the run, its sources and the read node are
         // borrowed together.
-        let Graph { nodes, rules, runs, pool, extra, .. } = self;
+        let Graph { nodes, rules, runs, pool, .. } = self;
         let Some(run) = runs.last_mut() else { return };
         let (reader, epoch, rule) = (run.reader, run.epoch, run.rule);
         if reader == id { return; }
         let sources = &mut rules[rule as usize].sources;
         let (e, at) = nodes[id as usize].stamp;
         // Read before in this run: its aspects join the earlier read's.
-        if e == epoch && let Some(s) = sources.get_mut(at as usize) && s.0 == id { join_read(extra, rule, s, aspects); return; }
+        if e == epoch && let Some(s) = sources.get_mut(at as usize) && s.0 == id { s.1 = s.1.join(aspects); return; }
         if e > epoch {
             // A nested run since this one started overwrote the stamp: look.
             let confirmed = if run.tail.is_none() { run.cursor as usize } else { sources.len() };
             if let Some(index) = sources[..confirmed].iter().position(|s| s.0 == id) {
-                join_read(extra, rule, &mut sources[index], aspects);
+                sources[index].1 = sources[index].1.join(aspects);
                 nodes[id as usize].stamp = (epoch, index as u32);
                 return;
             }
@@ -4394,7 +4901,7 @@ impl<'s, 'env> Graph<'s, 'env> {
                 sources.push((id, aspects));
                 run.cursor += 1;
                 nodes[id as usize].stamp = (epoch, cursor as u32);
-                nodes[id as usize].subscribers.push(reader);
+                self.subscribe(id, reader, aspects);
                 return;
             }
             // The reads diverge: set the unread rest aside.
@@ -4407,7 +4914,7 @@ impl<'s, 'env> Graph<'s, 'env> {
         nodes[id as usize].stamp = (epoch, index as u32);
         // Already subscribed if the previous run read it.
         let known = run.tail.as_ref().is_some_and(|tail| tail.iter().any(|s| s.0 == id));
-        if !known { nodes[id as usize].subscribers.push(reader); }
+        if !known { self.subscribe(id, reader, aspects); }
     }
 
     /// Ends a run: unsubscribes from the sources it no longer read.
@@ -4451,21 +4958,85 @@ impl<'s, 'env> Graph<'s, 'env> {
         pending
     }
 
-    /// A lazy run's first read: its entry gets a node, computed by the
-    /// projection's rule and marked as its entry (`MAPPED`), and the run
-    /// becomes that node's run, reading into its rule part from here on.
+    /// A lazy run's first read: its slot gets a reader ([`SLOT`]), and the
+    /// run becomes that reader's, reading into its rule part from here on.
     #[cold]
     fn materialize(&mut self) {
-        let (compute, owner, slot) = self.lazies.pop().expect("a lazy run has its entry");
-        let id = self.add(Kind::Derived(compute));
-        let rule = self.rule_of(id);
-        self.rules[rule as usize].owner = owner;
-        self.rules[rule as usize].slot = slot;
-        self.nodes[id as usize].bits |= MAPPED;
-        self.nodes[id as usize].mark = Mark::Computing;
+        let (owner, slot) = self.lazies.pop().expect("a lazy run has its slot");
+        let id = self.new_slot_reader(owner, slot);
+        self.slot_state_mut(id).mark = Mark::Computing;
         let run = self.runs.last_mut().expect("a lazy run is active");
         run.reader = id;
-        run.rule = rule;
+        run.rule = id & !SLOT;
+    }
+
+    /// A reader for slot `slot` of family `owner`: a rule part, no node.
+    fn new_slot_reader(&mut self, owner: u32, slot: u32) -> u32 {
+        let rule = self.alloc_rule();
+        let part = &mut self.rules[rule as usize];
+        part.owner = owner;
+        part.slot = slot;
+        part.payload = KindPayload { state: SlotState { mark: Mark::Clean, hold: 0, bits: 0 } };
+        debug_assert!(rule & SUB == 0, "fewer than 2^30 rule parts");
+        let readers = &mut self.maps[owner as usize].readers;
+        if readers.len() <= slot as usize { readers.resize(slot as usize + 1, NO_NODE); }
+        readers[slot as usize] = rule | SLOT;
+        rule | SLOT
+    }
+
+    /// Slot `slot`'s reader in family `owner` (`NO_NODE` if none).
+    #[inline]
+    fn reader_of(&self, owner: u32, slot: u32) -> u32 {
+        self.maps[owner as usize].readers.get(slot as usize).copied().unwrap_or(NO_NODE)
+    }
+
+    /// Sets slot `slot`'s reader in family `owner`.
+    fn set_reader(&mut self, owner: u32, slot: u32, reader: u32) {
+        let readers = &mut self.maps[owner as usize].readers;
+        if readers.len() <= slot as usize { readers.resize(slot as usize + 1, NO_NODE); }
+        readers[slot as usize] = reader;
+    }
+
+    /// Slot reader `id`'s state.
+    #[inline]
+    fn slot_state(&self, id: u32) -> SlotState {
+        // SAFETY: a slot reader's payload is its state (`new_slot_reader`).
+        unsafe { self.rules[(id & !SLOT) as usize].payload.state }
+    }
+
+    #[inline]
+    fn slot_state_mut(&mut self, id: u32) -> &mut SlotState {
+        // SAFETY: as in `slot_state`.
+        unsafe { &mut self.rules[(id & !SLOT) as usize].payload.state }
+    }
+
+    /// A reader's transition state: a node's or a slot reader's.
+    #[inline]
+    fn hold_of(&self, id: u32) -> u8 {
+        if id == NO_NODE { 0 } else if id & SLOT != 0 { self.slot_state(id).hold } else { self.nodes[id as usize].hold }
+    }
+
+
+    /// The live slot readers: those the families' reader lists hold.
+    fn slot_readers(&self) -> impl Iterator<Item = u32> + '_ {
+        self.maps.iter().flat_map(|family| family.readers.iter().copied()).filter(|&reader| reader != NO_NODE && reader & SUB == SLOT)
+    }
+
+    /// Unlinks and frees slot reader `id`: leaves its sources, and gives
+    /// its rule part back.
+    fn free_slot_reader(&mut self, id: u32) {
+        let rule = id & !SLOT;
+        let sources = core::mem::take(&mut self.rules[rule as usize].sources);
+        for (source, _) in sources.iter().copied() { self.unsubscribe(source, id); }
+        let (owner, slot) = (self.rules[rule as usize].owner, self.rules[rule as usize].slot);
+        let family = &mut self.maps[owner as usize];
+        family.stale.remove(slot);
+        family.dirty.remove(slot);
+        if family.readers.get(slot as usize) == Some(&id) { family.readers[slot as usize] = NO_NODE; }
+        self.rules[rule as usize].owner = NO_OWNER;
+        self.rules[rule as usize].payload = KindPayload { none: () };
+        self.node_group.remove(&id);
+        self.free_rules.push(rule);
     }
 
     /// The running cell read `id`, which is in a transition.
@@ -4482,18 +5053,25 @@ impl<'s, 'env> Graph<'s, 'env> {
     /// A node's state after a run: its bits and its group.
     #[inline]
     fn settle(&mut self, id: u32, (hold, group): (u8, u32)) {
-        let node = &mut self.nodes[id as usize];
+        let (node_hold, bits) = self.hold_bits(id);
         // The usual run: final before and after, in no transition.
-        if hold == 0 && node.hold == 0 { node.bits |= FINAL; return; }
+        if hold == 0 && *node_hold == 0 { *bits |= FINAL; return; }
         self.settle_transition(id, hold, group);
+    }
+
+    /// A reader's hold and bits, to change: a node's or a slot reader's.
+    #[inline]
+    fn hold_bits(&mut self, id: u32) -> (&mut u8, &mut u8) {
+        if id & SLOT != 0 { let state = self.slot_state_mut(id); (&mut state.hold, &mut state.bits) }
+        else { let node = &mut self.nodes[id as usize]; (&mut node.hold, &mut node.bits) }
     }
 
     #[cold]
     fn settle_transition(&mut self, id: u32, hold: u8, group: u32) {
-        let node = &mut self.nodes[id as usize];
-        let had = node.hold & (Hold::PENDING | Hold::LOADING) != 0;
-        node.hold = hold;
-        if hold & (Hold::PENDING | Hold::LOADING) == 0 { node.bits |= FINAL; }
+        let (node_hold, bits) = self.hold_bits(id);
+        let had = *node_hold & (Hold::PENDING | Hold::LOADING) != 0;
+        *node_hold = hold;
+        if hold & (Hold::PENDING | Hold::LOADING) == 0 { *bits |= FINAL; }
         if group != 0 && hold & (Hold::PENDING | Hold::LOADING) != 0 {
             let root = self.find(group);
             self.node_group.insert(id, root);
@@ -4568,6 +5146,15 @@ impl<'s, 'env> Graph<'s, 'env> {
     }
 
     fn unsubscribe(&mut self, source: u32, reader: u32) {
+        // A slot reader in a subset of its family leaves it.
+        if reader & SUB == SLOT {
+            let part = &self.rules[(reader & !SLOT) as usize];
+            let (owner, slot) = (part.owner, part.slot);
+            if let Some(&(_, sub)) = self.maps[owner as usize].subsets.iter().find(|&&(s, _)| s == source) && self.subsets[sub as usize].remove(slot) {
+                if self.subsets[sub as usize].words.is_empty() { self.drop_subset(sub | SUB); }
+                return;
+            }
+        }
         let node = &mut self.nodes[source as usize];
         node.subscribers.retain(|&s| s != reader);
         if node.subscribers.is_empty() && node.is_derived() { self.orphans.push(source); }
@@ -4579,14 +5166,6 @@ impl<'s, 'env> Graph<'s, 'env> {
         self.sources(reader).iter().find(|s| s.0 == id).map_or(ALL, |s| s.1)
     }
 
-    /// Whether `reader` read a range of `id` beyond its source's own that
-    /// meets `aspects` ([`Graph::extra`]).
-    #[cold]
-    fn reads_extra(&self, reader: u32, id: u32, aspects: Aspects) -> bool {
-        let rule = self.nodes[reader as usize].rule;
-        self.extra.get(&rule).is_some_and(|ranges| ranges.iter().any(|&(source, read)| source == id && read.meets(aspects)))
-    }
-
     /// Whether `reader` read any of `aspects` of `id`. A whole change
     /// (`ALL`) reaches every reader without looking: only a field write
     /// asks which aspects each read, which scans the reader's sources (a
@@ -4594,18 +5173,20 @@ impl<'s, 'env> Graph<'s, 'env> {
     /// write).
     #[inline]
     fn reads(&self, reader: u32, id: u32, aspects: Aspects) -> bool {
-        aspects == ALL || self.read_by(reader, id).meets(aspects) || (!self.extra.is_empty() && self.reads_extra(reader, id, aspects))
+        aspects == ALL || self.read_by(reader, id).meets(aspects)
     }
 
     /// What `id` read last run (nothing, for a plain cell).
     #[inline]
     fn sources(&self, id: u32) -> &[(u32, Aspects)] {
+        if id & SLOT != 0 { return &self.rules[(id & !SLOT) as usize].sources; }
         match self.nodes[id as usize].rule { NO_RULE => &[], rule => &self.rules[rule as usize].sources }
     }
 
     /// `id`'s sources, to change: a node's first run gives it its rule part.
     #[inline]
     fn sources_mut(&mut self, id: u32) -> &mut edges::Edges<(u32, Aspects), 1> {
+        if id & SLOT != 0 { return &mut self.rules[(id & !SLOT) as usize].sources; }
         let rule = self.rule_of(id);
         &mut self.rules[rule as usize].sources
     }
@@ -4672,8 +5253,15 @@ impl<'s, 'env> Graph<'s, 'env> {
 
     #[cold]
     fn make_rule(&mut self, id: u32) -> u32 {
+        let rule = self.alloc_rule();
+        self.nodes[id as usize].rule = rule;
+        rule
+    }
+
+    /// A fresh rule part: no sources, no owner.
+    fn alloc_rule(&mut self) -> u32 {
         let part = Rule { sources: Default::default(), payload: KindPayload { none: () }, owner: NO_OWNER, slot: 0 };
-        let rule = match self.free_rules.pop() {
+        match self.free_rules.pop() {
             Some(rule) => { self.rules[rule as usize] = part; rule }
             None => {
                 // As the node table: by a quarter, past a few thousand.
@@ -4682,9 +5270,7 @@ impl<'s, 'env> Graph<'s, 'env> {
                 self.rules.push(part);
                 len as u32
             }
-        };
-        self.nodes[id as usize].rule = rule;
-        rule
+        }
     }
 
     #[inline]
@@ -4710,7 +5296,7 @@ impl<'s, 'env> Graph<'s, 'env> {
             Kind::Free => {
                 self.nodes[id as usize].tag = KIND_FREE;
                 let rule = core::mem::replace(&mut self.nodes[id as usize].rule, NO_RULE);
-                if rule != NO_RULE { self.rules[rule as usize].sources.clear(); self.extra.remove(&rule); self.free_rules.push(rule); }
+                if rule != NO_RULE { self.rules[rule as usize].sources.clear(); self.rules[rule as usize].owner = NO_OWNER; self.free_rules.push(rule); }
                 return;
             }
             Kind::Derived(rule) => { self.nodes[id as usize].tag = KIND_DERIVED; KindPayload { rule } }
@@ -4749,6 +5335,11 @@ impl<'s, 'env> Graph<'s, 'env> {
         if self.nodes[id as usize].subscribers.is_empty() { return; }
         for i in 0..self.nodes[id as usize].subscribers.len() {
             let sub = self.nodes[id as usize].subscribers[i];
+            // A reader already dirty stays so: nothing to raise (a batch
+            // writing a collection's entries rewalks its readers of
+            // `changes` per write; this makes each step a load and a test).
+            if sub & SLOT == 0 && self.nodes[sub as usize].mark == Mark::Dirty { continue; }
+            if is_subset(sub) { self.raise_subset(sub, Mark::Dirty, aspects); continue; }
             if self.reads(sub, id, aspects) { self.raise_queued(sub, Mark::Dirty); }
         }
         self.propagate();
@@ -4787,6 +5378,7 @@ impl<'s, 'env> Graph<'s, 'env> {
     fn changed_readers(&mut self, id: u32, aspects: Aspects) {
         for i in 0..self.nodes[id as usize].subscribers.len() {
             let sub = self.nodes[id as usize].subscribers[i];
+            if is_subset(sub) { self.raise_subset(sub, Mark::Dirty, aspects); continue; }
             if self.reads(sub, id, aspects) { self.raise_queued(sub, Mark::Dirty); }
         }
         // Normally empty: a subscriber of a cell that was not clean is not
@@ -4801,6 +5393,9 @@ impl<'s, 'env> Graph<'s, 'env> {
     /// instead of checking every one.
     #[inline]
     fn raise(&mut self, id: u32, to: Mark) -> bool {
+        // A slot reader or a subset: nothing reads a slot, so nothing more
+        // to mark.
+        if id & SLOT != 0 { if is_subset(id) { self.raise_subset(id, to, ALL) } else { self.raise_slot(id, to) } return false; }
         let node = &mut self.nodes[id as usize];
         match node.mark {
             Mark::Clean => node.mark = to,
@@ -4817,14 +5412,109 @@ impl<'s, 'env> Graph<'s, 'env> {
     #[cold]
     fn raised_special(&mut self, id: u32) {
         let node = &self.nodes[id as usize];
-        let owner = if node.bits & MAPPED != 0 { self.rules[node.rule as usize].owner } else { NO_OWNER };
+        let (owner, slot) = if node.bits & MAPPED != 0 { let part = &self.rules[node.rule as usize]; (part.owner, part.slot) } else { (NO_OWNER, 0) };
         if node.tag == KIND_OUTPUT { let Kind::Output(w) = self.kind(id) else { unreachable!() }; self.pending.push(w); }
-        if owner != NO_OWNER {
-            let (driver, queue) = &mut self.maps[owner as usize];
-            queue.push(id);
-            let driver = *driver;
-            self.raise_queued(driver, Mark::Dirty);
+        if owner != NO_OWNER { self.queue_slot(owner, slot); }
+    }
+
+    /// Raises slot reader `id`: its slot's bits in its family's planes, the
+    /// family's driver if it was clean. A running slot is not raised (as a
+    /// computing node is not): its run reads what changed.
+    #[inline(never)]
+    fn raise_slot(&mut self, id: u32, to: Mark) {
+        if self.slot_state(id).mark == Mark::Computing { return; }
+        let part = &self.rules[(id & !SLOT) as usize];
+        let (owner, slot) = (part.owner, part.slot);
+        if to == Mark::Dirty { self.maps[owner as usize].dirty.insert(slot); }
+        if self.maps[owner as usize].stale.insert(slot) { let driver = self.maps[owner as usize].driver; self.raise_queued(driver, Mark::Dirty); }
+    }
+
+    /// Raises the slots of subset `id` that read `aspects` of its cell: a
+    /// word of bits at a time into its family's planes when they read all
+    /// of it (a whole write), slot by slot otherwise.
+    #[inline(never)]
+    fn raise_subset(&mut self, id: u32, to: Mark, aspects: Aspects) {
+        let Graph { subsets, maps, rules, .. } = self;
+        let subset = &subsets[(id & !SUB) as usize];
+        let family = &mut maps[subset.owner as usize];
+        let mut any = false;
+        if aspects == ALL {
+            for &(w, bits) in &subset.words {
+                any |= family.stale.or_word(w, bits);
+                if to == Mark::Dirty { family.dirty.or_word(w, bits); }
+            }
+        } else {
+            for slot in subset.slots() {
+                let reader = family.readers[slot as usize];
+                let rule = (reader & !SLOT) as usize;
+                let read = rules[rule].sources.iter().find(|s| s.0 == subset.source).map_or(ALL, |s| s.1);
+                if !read.meets(aspects) { continue; }
+                any |= family.stale.insert(slot);
+                if to == Mark::Dirty { family.dirty.insert(slot); }
+            }
         }
+        if any { let driver = family.driver; self.raise_queued(driver, Mark::Dirty); }
+    }
+
+    /// `reader` subscribes to `id`, which it read (`aspects` of it). A slot
+    /// reader reading all of a cell that others of its family read joins
+    /// their subset, made once the cell has `BROADCAST` readers.
+    fn subscribe(&mut self, id: u32, reader: u32, aspects: Aspects) {
+        if reader & SUB == SLOT && aspects == ALL {
+            let part = &self.rules[(reader & !SLOT) as usize];
+            let (owner, slot) = (part.owner, part.slot);
+            if let Some(&(_, sub)) = self.maps[owner as usize].subsets.iter().find(|&&(source, _)| source == id) {
+                self.subsets[sub as usize].insert(slot);
+                return;
+            }
+            if self.nodes[id as usize].subscribers.len() >= BROADCAST { self.make_subset(id, reader, owner, slot); return; }
+        }
+        self.nodes[id as usize].subscribers.push(reader);
+    }
+
+    /// Gathers the slot readers of family `owner` that read all of `id`,
+    /// and `reader` (slot `slot`), into a new subset, if they are enough.
+    #[cold]
+    fn make_subset(&mut self, id: u32, reader: u32, owner: u32, slot: u32) {
+        let members: Vec<u32> = self.nodes[id as usize].subscribers.iter().copied()
+            .filter(|&sub| sub & SUB == SLOT && self.rules[(sub & !SLOT) as usize].owner == owner && self.read_by(sub, id) == ALL)
+            .collect();
+        if members.len() + 1 < BROADCAST { self.nodes[id as usize].subscribers.push(reader); return; }
+        let mut subset = Subset { owner, source: id, words: Vec::new() };
+        subset.insert(slot);
+        for &member in &members { subset.insert(self.rules[(member & !SLOT) as usize].slot); }
+        let index = match self.free_subsets.pop() {
+            Some(index) => { self.subsets[index as usize] = subset; index }
+            None => { self.subsets.push(subset); self.subsets.len() as u32 - 1 }
+        };
+        debug_assert!(index < LAZY & !SUB, "fewer than 2^30 subsets");
+        let subs = &mut self.nodes[id as usize].subscribers;
+        subs.retain(|s| !members.contains(s));
+        subs.push(index | SUB);
+        self.maps[owner as usize].subsets.push((id, index));
+    }
+
+    /// Frees subset `sub`, its cell no longer read through it.
+    fn drop_subset(&mut self, sub: u32) {
+        let index = sub & !SUB;
+        let (owner, source) = { let subset = &self.subsets[index as usize]; (subset.owner, subset.source) };
+        self.maps[owner as usize].subsets.retain(|&(_, s)| s != index);
+        self.subsets[index as usize].words = Vec::new();
+        self.free_subsets.push(index);
+        let node = &mut self.nodes[source as usize];
+        node.subscribers.retain(|&s| s != sub);
+        if node.subscribers.is_empty() && node.is_derived() { self.orphans.push(source); }
+    }
+
+    /// Queues slot `slot` with family `owner`, whose driver becomes dirty:
+    /// the slot is not among the driver's sources, so the driver re-runs
+    /// the queued slots instead of checking every one.
+    fn queue_slot(&mut self, owner: u32, slot: u32) {
+        let family = &mut self.maps[owner as usize];
+        family.stale.insert(slot);
+        family.dirty.insert(slot);
+        let driver = family.driver;
+        self.raise_queued(driver, Mark::Dirty);
     }
 }
 

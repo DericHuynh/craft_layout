@@ -172,11 +172,11 @@ fn a_take_window_changes_only_when_its_items_do() {
     });
 }
 
-/// A chain into a sink makes no node per entry for stages that read no
-/// cell; an entry whose run reads one gets a node then, and only such
+/// A chain into a sink makes no node per entry; an entry whose run reads a
+/// cell gets a slot reader then (a rule part, no node), and only such
 /// entries re-run when that cell changes.
 #[test]
-fn entries_get_nodes_only_when_they_read_a_cell() {
+fn entries_get_readers_only_when_they_read_a_cell() {
     let runs = Cell::new(0);
     root(|cx| {
         let items = cx.keyed::<u32, u32>();
@@ -188,11 +188,11 @@ fn entries_get_nodes_only_when_they_read_a_cell() {
         // Only multiples of 100 read the factor.
         let factor = cx.input(1u32);
         let runs = &runs;
-        let before = cx.__node_count();
+        let (before, readers) = (cx.__node_count(), cx.__slot_readers());
         let scaled = items.iter().map(move |cx, _, &v| { runs.set(runs.get() + 1); if v % 100 == 0 { v * cx[factor] } else { v } }).sum(cx);
         assert_eq!(cx[scaled], 999 * 500);
-        let made = cx.__node_count() - before;
-        assert!((10..20).contains(&made), "a node for each of the 10 entries that read: {made} made");
+        assert!(cx.__node_count() - before < 10, "no node per entry: {} made", cx.__node_count() - before);
+        assert_eq!(cx.__slot_readers() - readers, 10, "a reader for each of the 10 entries that read");
         let ran = runs.get();
         cx[factor] = 2;
         assert_eq!(cx[scaled], 999 * 500 + (0..1000).step_by(100).sum::<u32>());
@@ -243,5 +243,64 @@ fn lazy_nodes_go_with_their_scope() {
             assert!(nodes.is_none_or(|n| now <= n), "freed ids are reused: {now} after {nodes:?}");
             nodes.get_or_insert(now);
         }
+    });
+}
+
+/// A scope's chain whose entries read a cell of the same scope: the scope's
+/// end frees the cell while the entries' slot readers still read it (an
+/// edge from a node to a slot reader is unlinked from the reader's side,
+/// which is a rule part, not a node).
+#[test]
+fn entries_reading_their_scopes_cell_go_with_it() {
+    root(|cx| {
+        let items = cx.keyed::<u32, u32>();
+        for k in 0..5 { cx.insert(items, k, k); }
+        for round in 0..4u32 {
+            let (child, total) = cx.scope(|cx| {
+                let factor = cx.input(2 + round);
+                let total = items.iter().map(move |cx, _, &v| v * cx[factor]).sum(cx);
+                cx[total]
+            });
+            assert_eq!(total, (0..5).sum::<u32>() * (2 + round));
+            cx.dispose_scope(child);
+            cx.flush();
+        }
+    });
+}
+
+/// A rule that reads a `collect` output's changes, then a key it never read
+/// (which gives that entry its node), still re-runs on later insertions:
+/// the entry's first run does not mark what the rule already read (it once
+/// queued the entry with the driver, which marked the output's flags under
+/// the running rule and left it clean above them).
+#[test]
+fn a_tally_over_a_collect_follows_insertions() {
+    let state = std::cell::RefCell::new((0u64, BTreeMap::<u32, u32>::new()));
+    let shown = std::cell::RefCell::new(Vec::<u32>::new());
+    root(|cx| {
+        let (state, shown) = (&state, &shown);
+        let items = cx.keyed::<u32, (bool, u32)>();
+        cx.insert(items, 1, (false, 10));
+        cx.insert(items, 2, (false, 20));
+        let ranks = items.iter().filter_map(|_, _, v: &(bool, u32)| (!v.0).then_some(v.1)).collect(cx);
+        cx.effect(move |cx| {
+            let mut st = state.borrow_mut();
+            let (changed, now) = cx.changed_since(ranks, st.0);
+            st.0 = now;
+            match changed {
+                Some(ks) => for k in ks { match cx.get(ranks, &k) { Some(&v) => { st.1.insert(k, v); } None => { st.1.remove(&k); } } },
+                None => { st.1 = cx.iter(ranks).map(|(&k, &v)| (k, v)).collect(); }
+            }
+            st.1.keys().copied().collect::<Vec<_>>()
+        }, move |_, keys| *shown.borrow_mut() = keys);
+        cx.flush();
+        assert_eq!(*shown.borrow(), [1, 2]);
+        cx.transaction(|cx| cx.get_mut(items, &1).unwrap().0 = true);
+        assert_eq!(*shown.borrow(), [2]);
+        cx.transaction(|cx| cx.get_mut(items, &2).unwrap().1 = 21);
+        cx.transaction(|cx| { cx.insert(items, 3, (false, 30)); });
+        assert_eq!(*shown.borrow(), [2, 3]);
+        cx.transaction(|cx| { cx.insert(items, 4, (false, 40)); });
+        assert_eq!(*shown.borrow(), [2, 3, 4]);
     });
 }

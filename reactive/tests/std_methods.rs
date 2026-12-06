@@ -120,6 +120,10 @@ fn inspect_runs_once_per_change() {
 /// consumer, not a change per entry); results stay std's.
 #[test]
 fn bulk_batches_match_std() {
+    // Every rebuild split into random slot ranges whose totals are merged
+    // (the chunked test executor, PIPELINES §6): a parallel sweep's merge,
+    // checked without threads.
+    craft_reactive::__chunked(true);
     for seed in 1..=seeds(6, 1) {
         let mut rng = Rng(seed.wrapping_mul(0x2545_f491_4f6c_dd1d));
         root(|cx| {

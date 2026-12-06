@@ -9,6 +9,10 @@ publish = false
 # Its own workspace, so the layout engine's builds and proofs are unaffected.
 [workspace]
 
+[features]
+# Group consumers that sweep in parallel (`Chain::par`): needs `std`.
+parallel = []
+
 [dependencies]
 # `#[derive(Model)]`.
 craft_macros = { path = "macros" }

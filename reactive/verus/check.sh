@@ -9,7 +9,7 @@ mkdir -p "$out"
 export PATH="${VERUS:-$HOME/git/FeroVCS/.tools/verus-pilot/verus-x86-linux}:$PATH"
 export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-1.99.1}
 verus --edition 2024 --no-cheating --crate-type lib "$here/scheduler.rs"
-for proof in semantics queue holds slots disposal; do
+for proof in semantics queue holds slots disposal planes aspects; do
     verus --edition 2024 --no-cheating --crate-type lib "$here/$proof.rs"
 done
 # The engine names its derive crate: build that with the same toolchain.
@@ -27,4 +27,4 @@ for case in cycle slot unchecked; do
     grep -q "precondition not satisfied" "$out/$case.log" || { cat "$out/$case.log"; exit 1; }
 done
 "$out/run"
-echo "verus: scheduler, the contract (consistent, minimal), queue, holds, slots and disposal proved; specs verified, cycle attempts rejected, examples ran"
+echo "verus: scheduler, the contract (consistent, minimal), queue, holds, slots, disposal, planes and leaf sets proved; specs verified, cycle attempts rejected, examples ran"

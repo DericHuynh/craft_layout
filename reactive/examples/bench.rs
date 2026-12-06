@@ -248,6 +248,33 @@ fn main() {
             black_box(cx[first]);
         });
     });
+    // FAMILIES.md step 4: a projection of 10,000 entries, one changed: a
+    // rule that reads its source whole, and one given the delta.
+    root(|cx| {
+        let items = cx.keyed::<u32, u64>();
+        for k in 0..10_000u32 { cx.insert(items, k, k as u64); }
+        let whole = cx.project(move |cx, out| out.reconcile(cx.iter(items).filter(|(_, v)| **v % 2 == 0).map(|(k, v)| (*k, *v / 2))));
+        let one = cx.derive(move |cx| cx.get(whole, &4).copied());
+        black_box(cx[one]);
+        time("project over 10,000, one change: whole (reconcile)", 2_000, || for i in 0..2_000u32 {
+            *cx.get_mut(items, &(i % 10_000)).unwrap() += 2;
+            black_box(cx[one]);
+        });
+    });
+    root(|cx| {
+        let items = cx.keyed::<u32, u64>();
+        for k in 0..10_000u32 { cx.insert(items, k, k as u64); }
+        let delta = cx.project(move |cx, out| match out.changed(cx, items) {
+            Some(keys) => for k in keys { match cx.get(items, &k) { Some(v) if v % 2 == 0 => out.insert(k, v / 2), _ => out.remove(&k) } },
+            None => out.reconcile(cx.iter(items).filter(|(_, v)| **v % 2 == 0).map(|(k, v)| (*k, *v / 2))),
+        });
+        let one = cx.derive(move |cx| cx.get(delta, &4).copied());
+        black_box(cx[one]);
+        time("project over 10,000, one change: from the delta", 1_000_000, || for i in 0..1_000_000u32 {
+            *cx.get_mut(items, &(i % 10_000)).unwrap() += 2;
+            black_box(cx[one]);
+        });
+    });
     // max_by over 10,000 entries: values below 1,000, and the case's own
     // maxima of 1,000 at the keys given.
     macro_rules! best {

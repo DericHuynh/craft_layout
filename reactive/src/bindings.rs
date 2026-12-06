@@ -5,11 +5,11 @@
 //! derived node, an output node, two rule parts, an output record, its
 //! value twice and three allocations. A binding family keeps a slot per
 //! binding instead: its compute (one box), its target (the element and
-//! whatever its delivery needs), its last value. Each slot has a derived
-//! node, for what its compute read, computed by the family's one entry
-//! rule; a slot something it read changed is queued with the family (a
-//! mapped entry, `MAPPED`), and the flush re-runs and delivers it in its
-//! projection phase.
+//! whatever its delivery needs), its last value. A slot whose compute read
+//! a cell has a slot reader for what it read (a rule part, no node:
+//! `SLOT`); a slot something it read changed is queued with the family (a
+//! bit in its `stale` plane), and the flush re-runs and delivers it in its
+//! projection phase. A binding whose compute reads no cell has no reader.
 //!
 //! A flush has two phases (`Cx::flush`). First the effects run, in the
 //! order they were made, until nothing more changes: they may end scopes,
@@ -36,7 +36,7 @@
 //!
 //! What it does not: a delivery cannot register cleanups (`on_cleanup`).
 
-use crate::{cell, Aspects, Cx, Graph, Kind, Mark, Recompute, ALL, MAPPED};
+use crate::{Aspects, Cx, Kind, Recompute, NO_NODE, SLOT};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::cell::{Cell, UnsafeCell};
@@ -48,6 +48,11 @@ type Compute<'s, 'env, T> = Box<dyn Fn(&Cx<'s, 'env>) -> T + 's>;
 /// Handed out as `&'s Bindings` ([`Cx::bindings`]).
 pub struct Bindings<'s, 'env, T, D> {
     deliver: fn(&mut Cx<'s, 'env>, &mut D, &T),
+    /// Runs a slot's compute (the closure it is handed) with its target at
+    /// hand: what the computes of a family share runs here once, not in
+    /// each compute (craft_ui enters the contexts a binding was built
+    /// under, kept in its target).
+    around: fn(&D, &mut dyn FnMut()),
     inner: UnsafeCell<Inner<'s, 'env, T, D>>,
     /// Its slot in `Graph::maps`: its queue of slots to re-run.
     owner: Cell<u32>,
@@ -59,7 +64,6 @@ struct Inner<'s, 'env, T, D> {
 }
 
 struct Slot<'s, 'env, T, D> {
-    node: u32,
     compute: Option<Compute<'s, 'env, T>>,
     /// Taken out while it is delivered to.
     target: Option<D>,
@@ -74,8 +78,9 @@ pub struct Binding(u32);
 
 impl Binding { pub(crate) fn slot(self) -> u32 { self.0 } }
 
-/// The entries' rule: one for every slot of a family, which finds its slot
-/// in the running node's rule part. `repr(transparent)` over the family.
+/// The slots' rule, for the audit: one for every slot of a family, which
+/// finds its slot in the reader's rule part. `repr(transparent)` over the
+/// family.
 #[repr(transparent)]
 struct Entries<B>(B);
 
@@ -88,9 +93,10 @@ pub(crate) trait Unbind<'s, 'env> {
 pub(crate) trait Flush<'s, 'env> {
     /// Its queue in `Graph::maps`.
     fn owner(&self) -> u32;
-    /// Re-runs the binding computed by `node`, and delivers its value if it
-    /// changed (or waited) and nothing it read is held.
-    fn run_slot(&self, cx: &mut Cx<'s, 'env>, node: u32);
+    /// Re-runs binding `slot` if what it read changed, and delivers its
+    /// value if it changed (or waited) and nothing it read is held.
+    /// `dirty`: a source of it changed (else it is checked first).
+    fn run_slot(&self, cx: &mut Cx<'s, 'env>, slot: u32, dirty: bool);
 }
 
 const HELD: u8 = crate::Hold::PENDING | crate::Hold::LOADING;
@@ -99,14 +105,24 @@ impl<'s, 'env> Cx<'s, 'env> {
     /// A new family of bindings, delivered by `deliver` with each changed
     /// binding's target and value. Lives as long as the root.
     pub fn bindings<T: PartialEq + 's, D: 's>(&mut self, deliver: fn(&mut Cx<'s, 'env>, &mut D, &T)) -> &'s Bindings<'s, 'env, T, D> {
-        let family = self.alloc(Bindings { deliver, inner: UnsafeCell::new(Inner { slots: Vec::new(), free: Vec::new() }), owner: Cell::new(0) });
+        self.bindings_around(deliver, |_, compute| compute())
+    }
+
+    /// [`bindings`](Self::bindings) whose computes run inside `around`,
+    /// handed each one's target: state the computes need, shared by many
+    /// bindings (a context they were built under), kept once in the target
+    /// rather than captured by every compute.
+    pub fn bindings_around<T: PartialEq + 's, D: 's>(&mut self, deliver: fn(&mut Cx<'s, 'env>, &mut D, &T), around: fn(&D, &mut dyn FnMut())) -> &'s Bindings<'s, 'env, T, D> {
+        let family = self.alloc(Bindings { deliver, around, inner: UnsafeCell::new(Inner { slots: Vec::new(), free: Vec::new() }), owner: Cell::new(0) });
         // SAFETY: the allocation lives until the root ends.
         let family: &'s Bindings<'s, 'env, T, D> = unsafe { &*family };
         // The queue's driver: a node a queued slot raises, which nothing
         // reads (the flush takes the queue).
         let rule: *const (dyn Recompute<'s, 'env> + 's) = family;
         let driver = self.add_node(Kind::Derived(rule));
-        family.owner.set(self.map_slot(driver));
+        // `Entries` is `repr(transparent)` over the family.
+        let entries: *const (dyn Recompute<'s, 'env> + 's) = family as *const Bindings<'s, 'env, T, D> as *const Entries<Bindings<'s, 'env, T, D>>;
+        family.owner.set(self.map_slot(driver, entries));
         let flush: *const (dyn Flush<'s, 'env> + 's) = family;
         self.families.push(flush);
         family
@@ -116,28 +132,60 @@ impl<'s, 'env> Cx<'s, 'env> {
     pub(crate) fn slots_queued(&mut self) -> bool {
         let graph = self.graph.get_mut();
         // SAFETY: a family lives as long as the root.
-        self.families.iter().any(|&family| !graph.maps[unsafe { (*family).owner() } as usize].1.is_empty())
+        self.families.iter().any(|&family| !graph.maps[unsafe { (*family).owner() } as usize].stale.is_empty())
     }
 
     /// The projection: every family's queued slots re-run and, where their
     /// values changed and nothing they read is held, delivered. In any
-    /// order (module docs); here family by family, each queue in turn.
+    /// order (module docs); here family by family, a word of slots at a
+    /// time.
     pub(crate) fn deliver_bindings(&mut self) {
+        // If a compute panics, the slots of its word not yet run (and its
+        // own) go back on the queue: a slot is queued only when it leaves
+        // the clean state, so one left unqueued would never run again.
+        struct Back<'s, 'env> { cx: *mut Cx<'s, 'env>, owner: u32, base: u32, bits: u64, dirty: u64 }
+        impl Drop for Back<'_, '_> {
+            fn drop(&mut self) {
+                // SAFETY: the context outlives the delivery, which is
+                // unwinding: no other reference to it is in use.
+                if self.bits != 0 && let Ok(mut graph) = unsafe { &*self.cx }.graph.try_borrow_mut() {
+                    let family = &mut graph.maps[self.owner as usize];
+                    family.stale.put_back(self.base, self.bits);
+                    family.dirty.put_back(self.base, self.dirty & self.bits);
+                }
+            }
+        }
         for index in 0..self.families.len() {
             let family = self.families[index];
             // SAFETY: a family lives as long as the root.
             let owner = unsafe { (*family).owner() };
-            let queue = core::mem::take(&mut self.graph.get_mut().maps[owner as usize].1);
-            for &node in &queue { unsafe { (*family).run_slot(self, node) }; }
-            let mut queue = queue;
-            queue.clear();
-            let spare = &mut self.graph.get_mut().maps[owner as usize].1;
-            if spare.is_empty() { *spare = queue; }
+            self.refresh_subsets(owner);
+            loop {
+                let family_queue = &mut self.graph.get_mut().maps[owner as usize];
+                let Some((base, bits)) = family_queue.stale.take_word() else { break };
+                let dirty = family_queue.dirty.take_bits(base);
+                let mut back = Back { cx: self, owner, base, bits, dirty };
+                while back.bits != 0 {
+                    let bit = back.bits & back.bits.wrapping_neg();
+                    let slot = base + back.bits.trailing_zeros();
+                    // SAFETY: as above; `back` holds the context only to
+                    // put bits back while unwinding.
+                    unsafe { (*family).run_slot(&mut *back.cx, slot, dirty & bit != 0) };
+                    back.bits &= !bit;
+                }
+            }
         }
     }
 }
 
 impl<'s, 'env, T: PartialEq + 's, D: 's> Bindings<'s, 'env, T, D> {
+    /// `compute`'s value, run inside the family's `around` with `target`.
+    fn call(&self, target: &D, compute: impl FnOnce() -> T) -> T {
+        let (mut compute, mut value) = (Some(compute), None);
+        (self.around)(target, &mut || if let Some(compute) = compute.take() { value = Some(compute()) });
+        value.expect("`around` runs the compute")
+    }
+
     #[allow(clippy::mut_from_ref)]
     fn inner(&self) -> &mut Inner<'s, 'env, T, D> {
         // SAFETY: the family's storage is touched by `bind`, `unbind` and
@@ -155,51 +203,41 @@ impl<'s, 'env, T: PartialEq + 's, D: 's> Bindings<'s, 'env, T, D> {
     }
 
     pub(crate) fn bind_boxed(&'s self, cx: &mut Cx<'s, 'env>, target: D, compute: Compute<'s, 'env, T>) -> Binding {
-        let id = cx.add_node(Kind::Input);
-        let first = cx.run_tracked(id, || compute(cx));
+        // The slot it takes: its compute cannot bind (it has `&Cx`), so it
+        // is still free once the compute has run.
+        let slot = { let inner = self.inner(); inner.free.last().copied().unwrap_or(inner.slots.len() as u32) };
+        let owner = self.owner.get();
+        let (first, _) = cx.run_slot(owner, slot, || self.call(&target, || compute(cx)));
         let inner = self.inner();
-        let slot = match inner.free.pop() {
-            Some(slot) => slot,
-            None => { inner.slots.push(Slot { node: 0, compute: None, target: None, value: None, pending: false }); inner.slots.len() as u32 - 1 }
-        };
-        inner.slots[slot as usize] = Slot { node: id, compute: Some(compute), target: Some(target), value: Some(first), pending: true };
-        // `Entries` is `repr(transparent)` over the family.
-        let entries: *const (dyn Recompute<'s, 'env> + 's) = self as *const Self as *const Entries<Self>;
-        {
-            let graph = cx.graph.get_mut();
-            graph.set_kind(id, Kind::Derived(entries));
-            let rule = graph.rule_of(id);
-            graph.rules[rule as usize].owner = self.owner.get();
-            graph.rules[rule as usize].slot = slot;
-            graph.nodes[id as usize].bits |= MAPPED;
-            // Its first value is delivered by the projection of the flush
-            // that ends this transaction (a scope's build is one).
-            graph.maps[self.owner.get() as usize].1.push(id);
-        }
+        let entry = Slot { compute: Some(compute), target: Some(target), value: Some(first), pending: true };
+        if inner.free.last() == Some(&slot) { inner.free.pop(); inner.slots[slot as usize] = entry; } else { inner.slots.push(entry); }
+        // Its first value is delivered by the projection of the flush that
+        // ends this transaction (a scope's build is one).
+        cx.graph.get_mut().maps[owner as usize].stale.insert(slot);
         cx.flush();
         Binding(slot)
     }
 
     /// Ends a binding: nothing more is delivered to its target, and its
-    /// node, compute and target go.
+    /// reader, compute and target go.
     pub fn unbind(&self, cx: &mut Cx<'s, 'env>, binding: Binding) { self.unbind_slot_now(cx, binding.0) }
 
     fn unbind_slot_now(&self, cx: &mut Cx<'s, 'env>, slot: u32) {
         let inner = self.inner();
         let Some(entry) = inner.slots.get_mut(slot as usize) else { return };
         if entry.compute.is_none() { return; }
-        let id = entry.node;
         let (compute, target, value) = (entry.compute.take(), entry.target.take(), entry.value.take());
         entry.pending = false;
         inner.free.push(slot);
-        let owner = self.owner.get();
         {
             let graph = cx.graph.get_mut();
-            // A queued node would be refreshed after it is gone.
-            graph.maps[owner as usize].1.retain(|&n| n != id);
-            free_node(graph, id);
+            // A queued slot would run after it is gone.
+            let reader = graph.reader_of(self.owner.get(), slot);
+            if reader != NO_NODE { graph.free_slot_reader(reader); }
+            let family = &mut graph.maps[self.owner.get() as usize];
+            family.stale.remove(slot);
+            family.dirty.remove(slot);
         }
-        cx.release(id);
         // Dropped last, outside the graph's borrow: their drops may not
         // reach the graph, but need not be careful about it.
         drop((compute, target, value));
@@ -210,7 +248,8 @@ impl<'s, 'env, T: PartialEq + 's, D: 's> Bindings<'s, 'env, T, D> {
         let inner = self.inner();
         let Some(entry) = inner.slots.get_mut(slot as usize) else { return };
         if !entry.pending || entry.compute.is_none() { return; }
-        if cx.graph.get_mut().nodes[entry.node as usize].hold & HELD != 0 { return; }
+        let graph = cx.graph.get_mut();
+        if graph.hold_of(graph.reader_of(self.owner.get(), slot)) & HELD != 0 { return; }
         entry.pending = false;
         // Out of the slot while delivered: the delivery may bind (and so
         // move the slots).
@@ -222,47 +261,25 @@ impl<'s, 'env, T: PartialEq + 's, D: 's> Bindings<'s, 'env, T, D> {
     }
 }
 
-/// Unlinks and frees a node nothing reads: a binding's.
-fn free_node<'s, 'env>(graph: &mut Graph<'s, 'env>, id: u32) {
-    for (source, _) in graph.take_sources(id).iter().copied() {
-        let subs = &mut graph.nodes[source as usize].subscribers;
-        subs.retain(|&s| s != id);
-        if subs.is_empty() { graph.orphans.push(source); }
-    }
-    graph.set_kind(id, Kind::Free);
-    let node = &mut graph.nodes[id as usize];
-    node.mark = Mark::Clean;
-    node.hold = 0;
-    node.bits = 0;
-    graph.node_group.remove(&id);
-    graph.free.push(id);
-}
-
 /// The queue's driver: raised when a slot is queued, never read (the
 /// flush takes the queue), so never run.
 impl<'s, 'env, T: PartialEq + 's, D: 's> Recompute<'s, 'env> for Bindings<'s, 'env, T, D> {
     fn recompute(&self, _: &Cx<'s, 'env>) -> Aspects { Aspects::NONE }
 }
 
-/// A slot's run: its compute, its value kept if it changed.
+/// The slots' rule as the audit sees it: a slot runs through its family
+/// (`Flush::run_slot`), not this.
 impl<'s, 'env, T: PartialEq + 's, D: 's> Recompute<'s, 'env> for Entries<Bindings<'s, 'env, T, D>> {
-    fn recompute(&self, cx: &Cx<'s, 'env>) -> Aspects {
-        let slot = { let graph = cx.graph.borrow(); graph.rules[graph.runs.last().expect("a binding is running").rule as usize].slot };
-        let compute: *const (dyn Fn(&Cx<'s, 'env>) -> T + 's) = &**self.0.inner().slots[slot as usize].compute.as_ref().expect("a live binding runs");
-        // SAFETY: the box is not dropped while it runs: unbinding needs
-        // `&mut Cx`.
-        let value = unsafe { (*compute)(cx) };
-        let entry = &mut self.0.inner().slots[slot as usize];
-        if entry.value.as_ref() == Some(&value) { return Aspects::NONE; }
-        entry.value = Some(value);
-        entry.pending = true;
-        ALL
-    }
-    fn audit(&self, cx: &Cx<'s, 'env>, node: u32) -> Option<bool> {
-        let slot = { let graph = cx.graph.borrow(); graph.rules[graph.nodes[node as usize].rule as usize].slot };
-        let compute: *const (dyn Fn(&Cx<'s, 'env>) -> T + 's) = &**self.0.inner().slots.get(slot as usize)?.compute.as_ref()?;
-        // SAFETY: as in `recompute`.
-        let value = unsafe { (*compute)(cx) };
+    fn recompute(&self, _: &Cx<'s, 'env>) -> Aspects { unreachable!("a binding runs through its family") }
+    fn audit(&self, cx: &Cx<'s, 'env>, reader: u32) -> Option<bool> {
+        debug_assert!(reader & SLOT != 0);
+        let slot = cx.graph.borrow().rules[(reader & !SLOT) as usize].slot;
+        let entry = self.0.inner().slots.get(slot as usize)?;
+        let compute: *const (dyn Fn(&Cx<'s, 'env>) -> T + 's) = &**entry.compute.as_ref()?;
+        let target: *const D = entry.target.as_ref()?;
+        // SAFETY: the box and target are not dropped while it runs:
+        // unbinding needs `&mut Cx`.
+        let value = self.0.call(unsafe { &*target }, || unsafe { (*compute)(cx) });
         Some(self.0.inner().slots[slot as usize].value.as_ref() == Some(&value))
     }
 }
@@ -270,31 +287,21 @@ impl<'s, 'env, T: PartialEq + 's, D: 's> Recompute<'s, 'env> for Entries<Binding
 impl<'s, 'env, T: PartialEq + 's, D: 's> Flush<'s, 'env> for Bindings<'s, 'env, T, D> {
     fn owner(&self) -> u32 { self.owner.get() }
 
-    fn run_slot(&self, cx: &mut Cx<'s, 'env>, node: u32) {
-        // Unbound since it was queued (by an effect earlier in the round),
-        // or its node is another's now: nothing to run.
-        let slot = {
-            let graph = cx.graph.get_mut();
-            if !matches!(graph.kind(node), Kind::Derived(_)) || graph.nodes[node as usize].bits & MAPPED == 0 { return; }
-            let rule = &graph.rules[graph.nodes[node as usize].rule as usize];
-            if rule.owner != self.owner.get() { return; }
-            rule.slot
-        };
-        match self.inner().slots.get(slot as usize) { Some(entry) if entry.node == node && entry.compute.is_some() => {} _ => return }
-        // If its compute panics, it is queued again: a slot is queued only
-        // when it leaves the clean state, so one left dirty and unqueued
-        // would never run again.
-        struct Requeue<'a, 's, 'env> { graph: &'a cell::GraphCell<Graph<'s, 'env>>, owner: u32, node: u32, done: bool }
-        impl Drop for Requeue<'_, '_, '_> {
-            fn drop(&mut self) {
-                if self.done { return; }
-                if let Ok(mut graph) = self.graph.try_borrow_mut() { graph.maps[self.owner as usize].1.push(self.node); }
-            }
-        }
-        {
-            let mut guard = Requeue { graph: &cx.graph, owner: self.owner.get(), node, done: false };
-            cx.refresh(node);
-            guard.done = true;
+    fn run_slot(&self, cx: &mut Cx<'s, 'env>, slot: u32, dirty: bool) {
+        // Unbound since it was queued (by an effect earlier in the round):
+        // nothing to run.
+        let Some(entry) = self.inner().slots.get(slot as usize) else { return };
+        let Some(compute) = entry.compute.as_ref() else { return };
+        let reader = cx.slot_reader(self.owner.get(), slot);
+        let compute: *const (dyn Fn(&Cx<'s, 'env>) -> T + 's) = &**compute;
+        let target: *const D = entry.target.as_ref().expect("a slot not being delivered to");
+        if reader != NO_NODE && (dirty || cx.slot_stale(self.owner.get(), slot)) {
+            // SAFETY: the box and the target are not dropped or moved while
+            // it runs: unbinding and binding need `&mut Cx`, and the
+            // compute has `&Cx`.
+            let (value, _) = cx.run_slot(self.owner.get(), slot, || self.call(unsafe { &*target }, || unsafe { (*compute)(cx) }));
+            let entry = &mut self.inner().slots[slot as usize];
+            if entry.value.as_ref() != Some(&value) { entry.value = Some(value); entry.pending = true; }
         }
         self.deliver_slot(cx, slot);
     }

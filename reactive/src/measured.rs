@@ -54,6 +54,9 @@ pub(crate) trait Additive<I> {
     /// which turns a sweep into counting bits.
     const UNIFORM: bool = false;
     fn add_many(&self, _total: &mut Self::T, _n: usize) {}
+    /// Adds another total (of other items): the group's operation, which
+    /// combines totals of disjoint slot ranges (PIPELINES §6).
+    fn merge(&self, total: &mut Self::T, other: &Self::T);
     fn out(&self, total: &Self::T) -> Self::Out;
 }
 

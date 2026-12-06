@@ -167,6 +167,14 @@ pub trait Chain<'h, 's, 'env>: Sized {
     #[doc(hidden)]
     fn __ranker(&self) -> Self::Ranker;
 
+    /// Its consumer's sweeps split across threads ([`Par`]): `sum`, `count`,
+    /// `any` and `all` of a batch that rebuilds them run in parallel, the
+    /// slot ranges' totals merged. Entries still run on this thread (they
+    /// read the graph). Needs the `parallel` feature, and items that can
+    /// cross threads.
+    #[cfg(feature = "parallel")]
+    fn par(self) -> Par<Self> { Par(self) }
+
     /// Each item through `f`, in the same order.
     fn map<W, F: Fn(&Cx<'s, 'env>, &Self::Key, &Self::Item) -> W>(self, f: F) -> Map<Self, F, W> { Map { chain: self, f, _w: PhantomData } }
 
@@ -214,7 +222,7 @@ pub trait Chain<'h, 's, 'env>: Sized {
     /// sum from scratch gives; floats may differ in the last bits, as
     /// adding and taking out rounds.
     fn sum<C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, Self::Item> where 's: 'h, 'env: 's, Self: 'h, Self::Item: Summable + 's {
-        self.__reduce(cx, Total::new(Plus))
+        self.__reduce(cx, Total::<_, _, Seq>::new(Plus))
     }
 
     /// The items multiplied, as `Iterator::product` would: a monoid with no
@@ -241,12 +249,12 @@ pub trait Chain<'h, 's, 'env>: Sized {
 
     /// Whether any item satisfies `p`: counts kept, O(1) a change.
     fn any<C: Build<'h, 's, 'env>, F: Fn(&Cx<'s, 'env>, &Self::Key, &Self::Item) -> bool + 'h>(self, cx: &mut C, p: F) -> &'h Derived<'s, bool> where 's: 'h, 'env: 's, Self: 'h {
-        self.map(p).__reduce(cx, Total::new(Truth { any: true }))
+        self.map(p).__reduce(cx, Total::<_, _, Seq>::new(Truth { any: true }))
     }
 
     /// Whether every item satisfies `p` (true with none): counts kept.
     fn all<C: Build<'h, 's, 'env>, F: Fn(&Cx<'s, 'env>, &Self::Key, &Self::Item) -> bool + 'h>(self, cx: &mut C, p: F) -> &'h Derived<'s, bool> where 's: 'h, 'env: 's, Self: 'h {
-        self.map(p).__reduce(cx, Total::new(Truth { any: false }))
+        self.map(p).__reduce(cx, Total::<_, _, Seq>::new(Truth { any: false }))
     }
 
     /// The largest item and its key: of equal ones the last in key order,
@@ -373,7 +381,7 @@ pub trait Chain<'h, 's, 'env>: Sized {
     #[doc(hidden)]
     fn __count<C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, usize> where 's: 'h, 'env: 's, Self: 'h {
         let source = widen(self.__source());
-        &cx.__install(map_rule(source, move |cx: &Cx<'s, 'env>, k: &Self::Key, v: &Self::Value| self.__visit(cx, k, v, |_, _| ((), ())), Reduced::new(source, Total::new(Count { skipped: 0 })))).out.cell
+        &cx.__install(map_rule(source, move |cx: &Cx<'s, 'env>, k: &Self::Key, v: &Self::Value| self.__visit(cx, k, v, |_, _| ((), ())), Reduced::new(source, Total::<_, _, Seq>::new(Count { skipped: 0 })))).out.cell
     }
 }
 
@@ -458,7 +466,31 @@ impl<'h, 's, 'env, K: Ord + Clone + 's, V: 's> Chain<'h, 's, 'env> for Iter<'h, 
     }
 
     fn __count<C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, usize> where 's: 'h, 'env: 's, Self: 'h {
-        &cx.__install(Reduce::new(widen(self.source), |_: &Cx<'s, 'env>, _: &K, _: &V| ((), ()), Total::new(Count { skipped: 0 }))).cell
+        &cx.__install(Reduce::new(widen(self.source), |_: &Cx<'s, 'env>, _: &K, _: &V| ((), ()), Total::<_, _, Seq>::new(Count { skipped: 0 }))).cell
+    }
+}
+
+/// [`Chain::par`]: a chain whose group consumers sweep in parallel.
+#[cfg(feature = "parallel")]
+pub struct Par<C>(C);
+
+#[cfg(feature = "parallel")]
+impl<C> Par<C> {
+    /// [`Chain::sum`], its rebuilds split across threads.
+    pub fn sum<'h, 's, 'env, B: Build<'h, 's, 'env>>(self, cx: &mut B) -> &'h Derived<'s, C::Item> where 's: 'h, 'env: 's, C: Chain<'h, 's, 'env> + 'h, C::Item: Summable + Send + Sync + 's, <C::Order as Order>::Key: Sync {
+        self.0.__reduce(cx, Total::<Plus, _, Threads>::new(Plus))
+    }
+    /// [`Chain::count`], its rebuilds split across threads.
+    pub fn count<'h, 's, 'env, B: Build<'h, 's, 'env>>(self, cx: &mut B) -> &'h Derived<'s, usize> where 's: 'h, 'env: 's, C: Chain<'h, 's, 'env> + 'h, <C::Order as Order>::Key: Sync {
+        self.0.map(|_: &Cx<'s, 'env>, _: &C::Key, _: &C::Item| ()).__reduce(cx, Total::<Count, _, Threads>::new(Count { skipped: 0 }))
+    }
+    /// [`Chain::any`], its rebuilds split across threads.
+    pub fn any<'h, 's, 'env, B: Build<'h, 's, 'env>, F: Fn(&Cx<'s, 'env>, &C::Key, &C::Item) -> bool + 'h>(self, cx: &mut B, p: F) -> &'h Derived<'s, bool> where 's: 'h, 'env: 's, C: Chain<'h, 's, 'env> + 'h, <C::Order as Order>::Key: Sync {
+        self.0.map(p).__reduce(cx, Total::<Truth, _, Threads>::new(Truth { any: true }))
+    }
+    /// [`Chain::all`], its rebuilds split across threads.
+    pub fn all<'h, 's, 'env, B: Build<'h, 's, 'env>, F: Fn(&Cx<'s, 'env>, &C::Key, &C::Item) -> bool + 'h>(self, cx: &mut B, p: F) -> &'h Derived<'s, bool> where 's: 'h, 'env: 's, C: Chain<'h, 's, 'env> + 'h, <C::Order as Order>::Key: Sync {
+        self.0.map(p).__reduce(cx, Total::<Truth, _, Threads>::new(Truth { any: false }))
     }
 }
 
@@ -683,7 +715,7 @@ impl<C> Positioned<C> {
     /// How many items there are between the bounds.
     pub fn count<'h, 's, 'env, B: Build<'h, 's, 'env>>(self, cx: &mut B) -> &'h Derived<'s, usize> where 's: 'h, 'env: 's, C: Chain<'h, 's, 'env> + 'h {
         let skipped = self.front + self.back;
-        self.chain.map(|_: &Cx<'s, 'env>, _: &C::Key, _: &C::Item| ()).__reduce(cx, Total::new(Count { skipped }))
+        self.chain.map(|_: &Cx<'s, 'env>, _: &C::Key, _: &C::Item| ()).__reduce(cx, Total::<_, _, Seq>::new(Count { skipped }))
     }
 }
 
@@ -838,6 +870,9 @@ impl<I> Items<I> {
 
     /// Word `w`'s present bits and, when all 64 are, its items as a slice.
     #[inline]
+    /// How many words of presence bits there are.
+    pub(crate) fn words_len(&self) -> usize { self.present.len() }
+
     pub(crate) fn word(&self, w: usize) -> (u64, Option<&[I]>) {
         let bits = self.present.get(w).copied().unwrap_or(0);
         let base = w * 64;
@@ -929,13 +964,93 @@ fn bulk(changed: usize, slots: usize) -> bool { changed >= 64 && changed * 4 >= 
 /// A group consumer (`sum`, `count`, `any`/`all`): its homomorphism's
 /// running total, a change subtracting the old item's image and adding the
 /// new one's, O(1).
-pub(crate) struct Total<A: Additive<I>, I> { measure: A, total: A::T }
+pub(crate) struct Total<A: Additive<I>, I, X = Seq> { measure: A, total: A::T, _exec: PhantomData<X> }
 
-impl<A: Additive<I>, I> Total<A, I> {
-    pub(crate) fn new(measure: A) -> Self { let total = measure.zero(); Total { measure, total } }
+impl<A: Additive<I>, I, X> Total<A, I, X> {
+    pub(crate) fn new(measure: A) -> Self { let total = measure.zero(); Total { measure, total, _exec: PhantomData } }
 }
 
-impl<K, I, A: Additive<I>> Sink<K, I> for Total<A, I> {
+/// How a rebuild sweeps a sink's items (PIPELINES §6): in one piece, or as
+/// totals of disjoint slot ranges merged after (`Additive::merge`).
+pub(crate) trait Sweep<A: Additive<I>, I> {
+    fn total(measure: &A, items: &Items<I>) -> A::T;
+}
+
+/// The sweep in one piece, on this thread. When the chunked test executor
+/// is on ([`__chunked`]), it splits every sweep into ranges of random
+/// lengths and merges them, so the merge is checked wherever a rebuild
+/// runs, threads or not.
+pub struct Seq;
+
+static CHUNKED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static SPLITS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0x9e37_79b9_7f4a_7c15);
+
+/// Turns the chunked test executor on or off (a test aid: the fuzzers run
+/// with it, so every rebuild merges partial totals).
+#[doc(hidden)]
+pub fn __chunked(on: bool) { CHUNKED.store(on, core::sync::atomic::Ordering::Relaxed); }
+
+/// The total of the items of words `words`.
+fn range_total<A: Additive<I>, I>(measure: &A, items: &Items<I>, words: core::ops::Range<usize>) -> A::T {
+    let mut total = measure.zero();
+    for w in words {
+        let (bits, full) = items.word(w);
+        if A::UNIFORM { measure.add_many(&mut total, bits.count_ones() as usize); continue; }
+        match full {
+            Some(full) => for item in full { measure.add(&mut total, item); },
+            None => for i in Bits(bits) { if let Some(item) = items.get(w as u32 * 64 + i) { measure.add(&mut total, item); } },
+        }
+    }
+    total
+}
+
+impl<A: Additive<I>, I> Sweep<A, I> for Seq {
+    fn total(measure: &A, items: &Items<I>) -> A::T {
+        let words = items.words_len();
+        if !CHUNKED.load(core::sync::atomic::Ordering::Relaxed) { return range_total(measure, items, 0..words); }
+        let mut total = measure.zero();
+        let mut at = 0;
+        while at < words {
+            let mut seed = SPLITS.load(core::sync::atomic::Ordering::Relaxed);
+            seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17;
+            SPLITS.store(seed, core::sync::atomic::Ordering::Relaxed);
+            let len = 1 + (seed % 5) as usize;
+            let end = (at + len).min(words);
+            measure.merge(&mut total, &range_total(measure, items, at..end));
+            at = end;
+        }
+        total
+    }
+}
+
+/// The sweep split by slot ranges across threads (`std::thread::scope`),
+/// the ranges' totals merged ([`Par`]).
+#[cfg(feature = "parallel")]
+pub struct Threads;
+
+#[cfg(feature = "parallel")]
+impl<A: Additive<I> + Sync, I: Sync> Sweep<A, I> for Threads where A::T: Send {
+    fn total(measure: &A, items: &Items<I>) -> A::T {
+        let words = items.words_len();
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+        // Fewer than 64 words a thread (4,096 slots) is not worth a thread.
+        let parts = threads.min(words / 64).max(1);
+        if parts == 1 { return range_total(measure, items, 0..words); }
+        let per = words.div_ceil(parts);
+        let partials: Vec<A::T> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..parts).map(|p| {
+                let range = p * per..((p + 1) * per).min(words);
+                scope.spawn(move || range_total(measure, items, range))
+            }).collect();
+            handles.into_iter().map(|h| h.join().expect("a sweep's thread")).collect()
+        });
+        let mut total = measure.zero();
+        for partial in &partials { measure.merge(&mut total, partial); }
+        total
+    }
+}
+
+impl<K, I, A: Additive<I>, X: Sweep<A, I>> Sink<K, I> for Total<A, I, X> {
     type Out = A::Out;
     fn empty(&self) -> A::Out { self.measure.out(&self.measure.zero()) }
     #[inline]
@@ -948,15 +1063,7 @@ impl<K, I, A: Additive<I>> Sink<K, I> for Total<A, I> {
     /// The image of every item: a plain loop over each full word, which
     /// the compiler vectorizes; counting, a count of bits.
     fn rebuild<V>(&mut self, view: &View<'_, '_, K, V, I>) where K: Ord {
-        let mut total = self.measure.zero();
-        for (base, bits, full) in view.items.words() {
-            if A::UNIFORM { self.measure.add_many(&mut total, bits.count_ones() as usize); continue; }
-            match full {
-                Some(items) => for item in items { self.measure.add(&mut total, item); },
-                None => for i in Bits(bits) { if let Some(item) = view.item(base + i) { self.measure.add(&mut total, item); } },
-            }
-        }
-        self.total = total;
+        self.total = X::total(&self.measure, view.items);
     }
 }
 
@@ -971,6 +1078,7 @@ impl<P, W: Summable> Additive<(P, W)> for Plus {
     fn add(&self, total: &mut W, (_, w): &(P, W)) { *total += w; }
     #[inline]
     fn sub(&self, total: &mut W, (_, w): &(P, W)) { *total -= w; }
+    fn merge(&self, total: &mut W, other: &W) { *total += other; }
     fn out(&self, total: &W) -> W { total.clone() }
 }
 
@@ -988,6 +1096,7 @@ impl<I> Additive<I> for Count {
     fn sub(&self, total: &mut usize, _: &I) { *total -= 1; }
     const UNIFORM: bool = true;
     fn add_many(&self, total: &mut usize, n: usize) { *total += n; }
+    fn merge(&self, total: &mut usize, other: &usize) { *total += other; }
     fn out(&self, total: &usize) -> usize { total.saturating_sub(self.skipped) }
 }
 
@@ -1003,6 +1112,7 @@ impl<P> Additive<(P, bool)> for Truth {
     fn add(&self, (yes, all): &mut (usize, usize), (_, b): &(P, bool)) { *yes += *b as usize; *all += 1; }
     #[inline]
     fn sub(&self, (yes, all): &mut (usize, usize), (_, b): &(P, bool)) { *yes -= *b as usize; *all -= 1; }
+    fn merge(&self, (yes, all): &mut (usize, usize), (y, a): &(usize, usize)) { *yes += y; *all += a; }
     fn out(&self, &(yes, all): &(usize, usize)) -> bool { if self.any { yes > 0 } else { yes == all } }
 }
 
@@ -1387,9 +1497,7 @@ impl<'s, K, W> Bagged<'s, K, W> {
 }
 
 impl<'s, 'env: 's, K: Ord + Clone + 's, W: Clone + PartialEq> crate::EntryOut<'s, 'env, K, W> for Bagged<'s, K, W> {
-    const LAZY: bool = true;
-
-    fn grow(&self, key: &K, slot: u32, _node: u32) {
+    fn grow(&self, key: &K, slot: u32) {
         // SAFETY: only the driver's run touches these.
         let (keys, at, queued) = unsafe { (&mut *self.keys.get(), &mut *self.at.get(), &mut *self.queued.get()) };
         debug_assert_eq!(keys.len(), slot as usize);
@@ -1607,9 +1715,7 @@ impl<'s, K, V, W, S: Sink<K, W>> Reduced<'s, K, V, W, S> {
 }
 
 impl<'s, 'env: 's, K: Ord + Clone + 's, V, W: PartialEq, S: Sink<K, W>> crate::EntryOut<'s, 'env, K, W> for Reduced<'s, K, V, W, S> {
-    const LAZY: bool = true;
-
-    fn grow(&self, _key: &K, slot: u32, _node: u32) {
+    fn grow(&self, _key: &K, slot: u32) {
         // SAFETY: only the driver's run touches these.
         let (items, seen) = unsafe { (&mut *self.items.get(), &mut *self.seen.get()) };
         debug_assert_eq!(items.len(), slot as usize);
@@ -1654,11 +1760,10 @@ impl<'s, 'env: 's, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 
     fn __attach(&mut self, cx: &mut Cx<'s, 'env>, node: u32, me: Listener<'s>) {
         self.out.cell.id = node;
         lazy_attach(self.source, self.lazy.get_mut(), me);
-        self.owner = cx.map_slot(node);
+        self.owner = cx.map_slot(node, self.entries_rule());
     }
     fn __run(&self, cx: &Cx<'s, 'env>) -> Aspects { crate::Recompute::recompute(self, cx) }
     fn __touch(&self, slot: u32) { lazy_touch(&self.lazy, slot) }
-    fn __owned_nodes(&self) -> Vec<u32> { lazy_nodes(&self.lazy) }
     fn __map_slot(&self) -> Option<u32> { Some(self.owner) }
     fn __detach(&self) { lazy_detach(self.source, self) }
 }
@@ -1678,11 +1783,6 @@ fn lazy_touch(lazy: &UnsafeCell<crate::LazyEntries>, slot: u32) {
     unsafe { &mut *lazy.get() }.touch(slot)
 }
 
-fn lazy_nodes(lazy: &UnsafeCell<crate::LazyEntries>) -> Vec<u32> {
-    // SAFETY: read when the owning scope is freed: nothing else runs.
-    unsafe { &*lazy.get() }.nodes.iter().copied().filter(|&n| n != crate::NO_NODE).collect()
-}
-
 fn lazy_detach<'s, K, V, T>(source: &'s Keyed<'s, K, V>, me: &T) {
     let me = me as *const T as *const u8;
     // SAFETY: as in `Reduce::__detach`.
@@ -1690,7 +1790,8 @@ fn lazy_detach<'s, K, V, T>(source: &'s Keyed<'s, K, V>, me: &T) {
 }
 
 impl<'s, 'env: 's, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env>, &K, &V) -> Option<W>> Pipeline<'s, 'env> for crate::MapRule<'s, 'env, K, V, W, F, crate::Collected<'s, K, W>> {
-    fn __attach(&mut self, cx: &mut Cx<'s, 'env>, node: u32, _: Listener<'s>) {
+    fn __attach(&mut self, cx: &mut Cx<'s, 'env>, node: u32, me: Listener<'s>) {
+        lazy_attach(self.source, self.lazy.get_mut(), me);
         // The output collection's two collection-wide flags read the driver.
         let (structure, structure_flag) = cx.new_flag(node);
         let (changes, changes_flag) = cx.new_flag(node);
@@ -1699,12 +1800,18 @@ impl<'s, 'env: 's, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 
         out.changes = changes;
         out.driver = Some(node);
         *out.flags.get_mut() = alloc::vec![structure_flag, changes_flag];
-        self.owner = cx.map_slot(node);
+        let promote: *const (dyn crate::Promote<'s> + '_) = self as *const Self;
+        // SAFETY: the rule lives as long as its output (one allocation), so
+        // the pointer never outlives what it points to.
+        self.out.out.promote = Some(unsafe { core::mem::transmute::<*const (dyn crate::Promote<'s> + '_), *const (dyn crate::Promote<'s> + 's)>(promote) });
+        self.owner = cx.map_slot(node, self.entries_rule());
     }
     fn __run(&self, cx: &Cx<'s, 'env>) -> Aspects { crate::Recompute::recompute(self, cx) }
+    fn __touch(&self, slot: u32) { lazy_touch(&self.lazy, slot) }
     fn __owned_nodes(&self) -> Vec<u32> {
-        // The output's nodes (flags, entries, absent keys) and adopted
-        // flags; not the driver, which is the pipeline's own node.
+        // The output's nodes (flags, entries read by key, absent keys) and
+        // adopted nodes; not the driver, which is the pipeline's own. (The
+        // entries' slot readers go with the family, `free_ended`.)
         let driver = self.out.out.driver;
         let mut nodes = crate::OwnedNodes::owned_nodes(&self.out.out);
         nodes.retain(|&n| Some(n) != driver);
@@ -1712,17 +1819,17 @@ impl<'s, 'env: 's, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 
         nodes
     }
     fn __map_slot(&self) -> Option<u32> { Some(self.owner) }
+    fn __detach(&self) { lazy_detach(self.source, self) }
 }
 
 impl<'s, 'env: 's, K: Ord + Clone + 's, V: 's, W: Clone + PartialEq + 's, F: Fn(&Cx<'s, 'env>, &K, &V) -> Option<W>> Pipeline<'s, 'env> for crate::MapRule<'s, 'env, K, V, W, F, Bagged<'s, K, W>> {
     fn __attach(&mut self, cx: &mut Cx<'s, 'env>, node: u32, me: Listener<'s>) {
         self.out.cell.id = node;
         lazy_attach(self.source, self.lazy.get_mut(), me);
-        self.owner = cx.map_slot(node);
+        self.owner = cx.map_slot(node, self.entries_rule());
     }
     fn __run(&self, cx: &Cx<'s, 'env>) -> Aspects { crate::Recompute::recompute(self, cx) }
     fn __touch(&self, slot: u32) { lazy_touch(&self.lazy, slot) }
-    fn __owned_nodes(&self) -> Vec<u32> { lazy_nodes(&self.lazy) }
     fn __map_slot(&self) -> Option<u32> { Some(self.owner) }
     fn __detach(&self) { lazy_detach(self.source, self) }
 }

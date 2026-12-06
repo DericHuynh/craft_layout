@@ -1,6 +1,6 @@
 # The engine as one construct: task families over a block-sparse relation
 
-Status: accepted direction (2026-12-05), §8 decided; step 0 measured (§7a). Follows PIPELINES.md §3f (consumers as
+Status: accepted direction (2026-12-05), §8 decided; step 0 measured (§7a); steps 1, 1b, 1c, 2, 3, 4, 5 and 6 done (§7); U1 done, U2's gate met, the rest of U2 and U3–U4 wait on the ownership change §3.10 describes. Follows PIPELINES.md §3f (consumers as
 folds) and DESIGN_LOG 70–71 (change actions). The public API (`cx.input`,
 `derive`, `keyed`, `family`, `project`, chains, effects, scopes, tasks)
 stays; this redesigns what is under it.
@@ -245,10 +245,12 @@ the loop.
 The law that makes it sound: **nothing in the effects' phase reads what
 bindings deliver**. A rule that needs the world's answer (a caret placed
 on the laid-out text) reads it as an input the frame writes back after
-layout, in a later round, as layout bounds are: `Element::text_revision`
-writes a revision of an element's laid-out text (its words and size, not
-its position, which scrolling changes) into a cell after each frame that
-changed it, and the caret, selection and scroll-follow rules read it. Two
+layout, in a later round, as layout bounds are: `Element::caret_places`
+writes where the bytes a field asks about are in its laid-out text
+(relative to the field's text box, so scrolling changes nothing) into a
+cell after each layout that moved them, and the caret, selection and
+scroll-follow rules read it (U2, below; first a revision of the text,
+`text_revision`, under which the rules read the window). Two
 attempts that broke the law and passed tests by accident: bindings first
 (a removed row's binding re-ran on the missing entry), and bindings merged
 with effects by creation order (a caret effect read the window's text,
@@ -284,7 +286,7 @@ Their impurities (§8.3), and ours:
 
 | Theirs | Their remedy | Ours |
 |---|---|---|
-| untracked dependency ("the version of gcc") | make it a key, or mark the task volatile | `caret_at` read the window in a rule; `text_revision` makes the window's answer a key |
+| untracked dependency ("the version of gcc") | make it a key, or mark the task volatile | `caret_at` read the window in a rule; the caret's place is now a layout output the frame writes (`caret_places`), a value in the graph |
 | volatility (`RANDBETWEEN`, phony rules): "a special key RealWorld whose value is changed in every build" | a RealWorld key | the animation clock: an input written every settle |
 | non-determinism: correct means "belongs to the set of possible results" | weaker correctness, fewer cache hits; wrong results with deep constructive traces (Frankenbuilds, §8.4) | equality cutoff assumes deterministic rules: now a stated requirement, checked by the audit |
 
@@ -295,7 +297,7 @@ rest is checked:
 
 - **No world in rules** (craft_ui, debug builds): the window's accessors
   (`graph::with`) assert that no rule is running. A rule that needs the
-  world reads a key the frame writes (bounds, `text_revision`, the clock).
+  world reads a key the frame writes (bounds, caret places, the clock).
 - **The audit** (`Cx::__audit`): Definition 3.6 run: every clean derived
   cell, effect compute and binding is recomputed from the current store
   and compared with what it holds. A mismatch is an untracked dependency or
@@ -341,6 +343,8 @@ recomputation:
   which the frame updates at most once a frame; after a move they
   disagree for a frame. A fingerprint key cannot fix a live read mixed
   with a snapshot: the geometry must be a value in the graph (§3.10, U2).
+  Done (U2): the caret's places are a layout output, written with the
+  bounds, and the six tests that disagreed pass the audit.
 
 Tests that count how often their rules run opt out of the audit
 (`app::__counts_rule_runs`): its extra run of each rule would count.
@@ -387,6 +391,45 @@ for ten thousand elements, as nodes of about 250 bytes each, is out of the
 question; as columns with bit-plane marks, with layout's sweep reporting
 changed attributes as bits, it is a few bytes an attribute.
 
+**Built (2026-12-06), and what stands in the way of the rest.**
+
+- **U1, as attributes set directly.** A binding family's delivery sets its
+  element's attribute (`graph::set(el, Attr::…)`: text and its runs,
+  label, value, value text, tab stop, inert, states, state bits, scroll
+  target) straight into the element, which is where craft_ui keeps an
+  element's properties already (its layout node's context): no command is
+  queued for bound properties, and those `Command` variants are gone. When
+  the graph is busy the attribute waits in a list applied first at its
+  next borrow; across the UI suite that never happens (the projection
+  phase runs outside every graph borrow). Columns in the sense of §3.1
+  (an attribute's values side by side, by element) would need a dense
+  element index (`NodeId` is the layout tree's handle, 32 bytes) and give
+  nothing until something sweeps an attribute across elements, which is
+  U2's layout.
+- **U2, for its gate.** The caret and the selection's ends are layout
+  outputs (`Element::caret_places`): the frame computes, after layout, the
+  places of the bytes a field asks about (a derived cell of its caret and
+  anchor) relative to its text box, and writes them with the bounds; the
+  rules read that cell. No rule reads the window (`graph::with_keyed` and
+  `context::outside_rule` are gone), and the six caret and selection
+  mismatches the audit found are gone.
+- **Not built: layout pulled on demand (the rest of U2), U3, U4.** They
+  need one change of ownership first. The reactive root (`rx::root`, a
+  thread-local holding the `Cx`) and the element graph (`graph::GRAPH`, a
+  thread-local holding the layout tree) are separate owners, and the
+  graph cannot read cells: so attributes cannot be families the layout
+  reads, and layout cannot be a derived cell a rule pulls. Making layout a
+  derived family means the layout run owns the tree as its value (as a
+  projection owns its `Draft`), reads attribute families as its sources
+  (a family-wide read: their changed slots, §3.4), applies them, solves,
+  and publishes bounds as a projection keyed by element (only changed
+  bounds notify); `sync_bounds` and the outputs phase then go, the
+  pipeline's 64 passes become the flush's rounds (U3's bound), and the
+  frame's paint is the one projection (U4). That moves the frame model
+  (`pipeline.rs`), the element graph's ownership and every reader of
+  layout state (focus, hit testing, accessibility, the harness), and needs
+  its own plan before it is built.
+
 ## 4. What goes away
 
 `LazyEntries`, `Touch`, `Graph::maps` and its queue, `MAPPED`,
@@ -427,17 +470,17 @@ sets, Z-sets) and instantiated per consumer.
 |---|------|------|
 | 0 | Memory per entry probe (bytes per mapped entry, per collection entry, per cell) on wasm32 and x86-64 (`per-element-memory` method), and a "shared cell read by 10,000 entries" benchmark | numbers recorded |
 | 1 | Output families and craft_ui's binding families (§3.7 (1)), delivered in a projection phase (§3.8); on the current node machinery (a slot is a mapped entry of its family) | done 2026-12-06: a binding in a scope 253 B and 1 allocation (an effect: 562 B, 4); text, label, value, value text, tab stop, inert, state bits, states and scroll position bound; style, canvas, anchor, borrowed text still effects (their targets hold scope references). About 85 B of the 253 is the slot's node and rule part, which step 1c removes (target about 68 B, 52 B unboxed) |
-| 1b | The render graph reading binding families' changes (§3.7 (2)), contexts per scope (§3.7 (3)) | per-row bytes on wasm32 (`ui/tests/memory.rs`) |
-| 1c | Family storage for collections and chain stages: mark and hold bit planes, the item store; `LazyEntries`, `maps`, `MAPPED`, `Slot::node` replaced by the family's dirty words | no benchmark slower beyond noise (callgrind), memory per entry down |
-| 2 | Edge shapes: pointwise and broadcast subset; the run's read landing by shape | shared-cell write per entry ≥5× faster |
-| 3 | Family refresh (§3.4) for sinks, iteration and bags | batch benchmarks faster; fuzzers; Miri |
-| U1 | Element properties as input families keyed by element: bindings write an attribute's column instead of queueing a `Command` (after 1c–3: columns, edge shapes, family refresh) | the `Command` queue gone for bound properties; ui tests |
-| U2 | Layout outputs as derived families, pulled on demand: `sync_bounds`, the outputs phase and write-back cells go; the caret a derived attribute | no window read in a rule (`with_keyed` gone); the audit clean on the ui suite |
-| U3 | Feedback as declared delayed reads, bounded, in place of the 64-pass loop | container queries, scroll-follow, virtual lists on delayed reads |
-| U4 | Paint as a family over layout outputs; the GPU the one projection | damage and compositor tests |
-| 4 | Change actions: `Aspects` as leaf words, deltas to `project` rules | `extra` gone; `project` over 10,000 with one change O(1) |
-| 5 | Verus: `scheduler.rs` over bit planes and shapes, the family refresh lemma, the change-action laws | `verus/check.sh` |
-| 6 | Parallel family refresh behind a feature (`split_at_mut` over dirty words) | PIPELINES step 6 |
+| 1b | The render graph reading binding families' changes (§3.7 (2)), contexts per scope (§3.7 (3)) | done 2026-12-06 for (3): a binding's target carries the contexts it was built under and its family enters them around the compute (`Cx::bindings_around`), so a compute is the builder's box alone, not a second box capturing them. `ui/tests/memory.rs` (x86-64, with step 1c): a bound text 3,816 → 3,759 B an element, a settings row (label, checkbox, switch) 78,513 → 78,064 B. (2) is folded into U1, where a binding writes its attribute's column instead of a `Command`. The measure shows where a row's bytes are: about 78 KB a settings row, the engine's share a few hundred bytes; the rest is craft_ui's element side, U1–U4's subject |
+| 1c | Family storage for collections and chain stages: mark and hold bit planes, the item store; `LazyEntries`, `maps`, `MAPPED`, `Slot::node` replaced by the family's dirty words | done 2026-12-06 (DESIGN_LOG 74): slots read without nodes (`SLOT` readers: a rule part, no node), families' queues and source notices as bit planes, `family` members in a doubling column. A binding 251 → 215 B, an entry under `collect` 267 → 144 B, a member 236 → 195 B and 0.17 allocations; chain changes 11–23% faster. Kept: a collection key's node when a rule reads it by key (`Slot::node`; a `collect` entry's is the entry's own, `MAPPED`), since its readers must be marked by that key alone until pointwise edges (step 2) can say so |
+| 2 | Edge shapes: pointwise and broadcast subset; the run's read landing by shape | done 2026-12-06 (DESIGN_LOG 75): broadcast subsets (a family's slots reading a cell whole share one edge, made at 8 readers), slot marks as the family's `stale`/`dirty` planes, readers kept by the graph. The write per entry 94 → under 1 instruction (≫5×), the whole shared-cell case 527 → 409 instructions an entry; a single change about 6% more instructions. Pointwise edges stay the source notices (`touched`) and the key-read entries' own nodes (1c): a chain entry reads its source key only when its key is read |
+| 3 | Family refresh (§3.4) for sinks, iteration and bags | done 2026-12-06 (DESIGN_LOG 76): a write's walk skips readers already dirty (the family-wide edge walked once per batch, in effect), readerless slots in a row share one placeholder run, subsets' cells refreshed once before the queue. Batch then filtered count −11.5% instructions, batch then sum −6.7%; one change within 1% |
+| U1 | Element properties as input families keyed by element: bindings write an attribute's column instead of queueing a `Command` (after 1c–3: columns, edge shapes, family refresh) | done 2026-12-06 as attributes set directly (§3.10, "Built"): no command for bound properties; the busy-graph fallback never taken in the UI suite |
+| U2 | Layout outputs as derived families, pulled on demand: `sync_bounds`, the outputs phase and write-back cells go; the caret a derived attribute | gate met 2026-12-06: the caret a layout output (`caret_places`), no window read in a rule, `with_keyed` gone, the caret mismatches gone from the audit. Not built: layout pulled on demand (`sync_bounds` stays), which needs the ownership change §3.10 describes |
+| U3 | Feedback as declared delayed reads, bounded, in place of the 64-pass loop | not started: follows layout as a derived family (§3.10). Today layout outputs are already read a pass late and written at most once a frame each (`sync_bounds`), so the 64 passes are a cap, not the bound |
+| U4 | Paint as a family over layout outputs; the GPU the one projection | not started: follows U3 |
+| 4 | Change actions: `Aspects` as leaf words, deltas to `project` rules | done 2026-12-06 (DESIGN_LOG 77): `Aspects` one word (bits below leaf 63, a range past it), `Graph::extra` gone; `Draft::changed` gives a `project` rule its source's changed keys: 182 µs → 325 ns for one change of 10,000 |
+| 5 | Verus: `scheduler.rs` over bit planes and shapes, the family refresh lemma, the change-action laws | done 2026-12-06 (DESIGN_LOG 78): `verus/planes.rs` (planes and subsets keep the invariant; a refresh leaves no bit and runs exactly the dirty or changed slots), `verus/aspects.rs` (leaf-set laws), in `check.sh` |
+| 6 | Parallel family refresh behind a feature (`split_at_mut` over dirty words) | done 2026-12-06 for group consumers (DESIGN_LOG 79): `chain.par()` with feature `parallel` sweeps rebuilds by slot ranges across threads, merged by `Additive::merge`; a chunked test executor checks the merge in the fuzzers. Entries that read the graph stay on one thread (they need PIPELINES §6's two-phase read log) |
 
 ## 7a. Step 0: measured (2026-12-05)
 

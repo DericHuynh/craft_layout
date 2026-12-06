@@ -322,18 +322,40 @@ impl<'s, 'env> Cx<'s, 'env> {
                 nodes.extend(unsafe { (*collection).owned_nodes() });
                 if let Some(slot) = unsafe { (*collection).map_slot() } {
                     let graph = self.graph.get_mut();
-                    graph.maps[slot as usize].1.clear();
+                    // Its slots' readers, which leave their subsets (and
+                    // the subsets go with the last).
+                    let readers = core::mem::take(&mut graph.maps[slot as usize].readers);
+                    for reader in readers { if reader != crate::NO_NODE && reader & crate::SUB == crate::SLOT { graph.free_slot_reader(reader); } }
+                    debug_assert!(graph.maps[slot as usize].subsets.is_empty(), "a family's subsets go with its readers");
+                    graph.maps[slot as usize].stale.clear();
+                    graph.maps[slot as usize].dirty.clear();
                     graph.free_maps.push(slot);
                 }
             }
             let graph = self.graph.get_mut();
             for &id in &nodes {
+                // A chain entry's slot reader: no node, nothing reads it.
+                if id & crate::SLOT != 0 { graph.free_slot_reader(id); continue; }
                 for (source, _) in graph.take_sources(id).iter().copied() {
                     let subs = &mut graph.nodes[source as usize].subscribers;
                     subs.retain(|&s| s != id);
                     if subs.is_empty() { graph.orphans.push(source); }
                 }
                 for reader in core::mem::take(&mut graph.nodes[id as usize].subscribers).iter().copied() {
+                    if crate::is_subset(reader) {
+                        // Each slot of the subset forgets the cell, and the
+                        // subset goes.
+                        let index = reader & !crate::SUB;
+                        let (owner, slots): (u32, Vec<u32>) = { let subset = &graph.subsets[index as usize]; (subset.owner, subset.slots().collect()) };
+                        for slot in slots {
+                            let member = graph.reader_of(owner, slot);
+                            if member != crate::NO_NODE { graph.sources_mut(member).retain(|&(s, _)| s != id); }
+                        }
+                        graph.maps[owner as usize].subsets.retain(|&(_, s)| s != index);
+                        graph.subsets[index as usize].words = Vec::new();
+                        graph.free_subsets.push(index);
+                        continue;
+                    }
                     graph.sources_mut(reader).retain(|&(s, _)| s != id);
                 }
                 graph.set_kind(id, Kind::Free);
@@ -344,7 +366,7 @@ impl<'s, 'env> Cx<'s, 'env> {
                 graph.node_group.remove(&id);
                 graph.free.push(id);
             }
-            for &id in &nodes { self.release(id); }
+            for &id in &nodes { if id & crate::SLOT == 0 { self.release(id); } }
             // Newest first: a rule is freed before the cell it writes.
             // The scope has ended and nothing it made runs or is reachable
             // (module docs).
@@ -579,7 +601,7 @@ impl<'b, 'p, 's, 'env> Scoped<'b, 'p, 's, 'env> {
         // SAFETY: the rule lives in the family, which this scope frees after
         // its members have left the graph (module docs).
         let rule: *const (dyn crate::MemberRule<'s, K, V> + 's) = unsafe { core::mem::transmute(rule) };
-        let ptr = self.keep(crate::Family { members: core::cell::RefCell::new(BTreeMap::new()), rule, rule_owned, _brand: PhantomData });
+        let ptr = self.keep(crate::Family::new(rule, rule_owned));
         let erased: *const (dyn crate::OwnedNodes + 's) = ptr;
         self.rec().collections.push(erased);
         // SAFETY: as in `input`.
@@ -594,7 +616,7 @@ impl<'b, 'p, 's, 'env> Scoped<'b, 'p, 's, 'env> {
         let rule: *const (dyn crate::MemberRule<'s, K, V> + 'b) = boxed;
         // SAFETY: as in `family`.
         let rule: *const (dyn crate::MemberRule<'s, K, V> + 's) = unsafe { core::mem::transmute(rule) };
-        let ptr = self.keep(crate::Family { members: core::cell::RefCell::new(BTreeMap::new()), rule, rule_owned, _brand: PhantomData });
+        let ptr = self.keep(crate::Family::new(rule, rule_owned));
         let erased: *const (dyn crate::OwnedNodes + 's) = ptr;
         self.rec().collections.push(erased);
         // SAFETY: as in `input`.
@@ -616,7 +638,7 @@ impl<'b, 'p, 's, 'env> Scoped<'b, 'p, 's, 'env> {
         self.rec().collections.push(erased);
         // SAFETY: as in `input`.
         let keyed: &'s crate::Keyed<'s, K, V> = unsafe { &*out };
-        let rule = self.keep(crate::ProjectRule { keyed, rule, held: UnsafeCell::new(Vec::new()) });
+        let rule = self.keep(crate::ProjectRule { keyed, rule, held: UnsafeCell::new(Vec::new()), seen: core::cell::RefCell::new(Vec::new()) });
         let compute: *const (dyn Recompute<'s, 'env> + 'b) = rule;
         // SAFETY: the rule lives in the scope and its driver is freed with
         // it (module docs).
