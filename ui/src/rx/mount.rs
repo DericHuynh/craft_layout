@@ -93,7 +93,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             let Semantics { role, label, label_message, description, live, href, value, value_text, label_rule } = semantics.map(|p| *p).unwrap_or_default();
             let Overlay { anchor, anchor_point, modal, dismiss, inert } = overlay.map(|p| *p).unwrap_or_default();
             let Scrolling { scroll, scroll_offset, scroll_range } = scrolling.map(|p| *p).unwrap_or_default();
-            let Drawing { icon, image, canvas } = drawing.map(|p| *p).unwrap_or_default();
+            let Drawing { icon, image, canvas, text_revision } = drawing.map(|p| *p).unwrap_or_default();
             // Its style from the start (its own, before reactive styles and
             // conditions), so the graph works out its layout and text once.
             let layout = crate::style::scoped_layout();
@@ -124,37 +124,21 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                 Some(super::element::TextRule::Borrowed(f)) => (None, Some(f)),
                 None => (None, None),
             };
+            let families = super::bind::families();
             if let Some(f) = built {
                 // Run where it was built: a message is in the subtree's
                 // strings, a run's color in its theme, each time it runs.
-                let f = super::context::rule(f);
-                let own = subtree_theme();
-                // What it last sent: runs to clear, a key to clear (a key it
-                // did not set is an `aria_label`'s, and stays).
-                let had: &'b core::cell::Cell<(bool, bool)> = cx.alloc(core::cell::Cell::new((false, false)));
-                cx.effect(move |cx| {
+                // Its target keeps what it last sent: runs to clear, a key
+                // to clear (a key it did not set is an `aria_label`'s, and
+                // stays).
+                let target = super::bind::TextTarget { el, own: subtree_theme(), had: (false, false) };
+                cx.bind(families.text, target, Box::new(move |cx| {
                     let text = f(cx);
                     // Runs' colors follow the theme (its version is part of
                     // what changes); plain words do not.
                     let theme = if text.runs().is_empty() { 0 } else { super::env::track(cx, super::env::Env::Theme) };
                     (text, theme)
-                }, move |_, (text, _)| {
-                    graph::send(Command::Text(el, ElementText::Owned(text.shown())));
-                    let (had_runs, had_key) = had.get();
-                    if !text.runs().is_empty() || had_runs {
-                        let theme = own.as_ref().map_or_else(crate::theme::current_theme, |t| t.now());
-                        graph::send(Command::TextSpans(el, text.runs().iter().map(|run| run.resolve(&theme)).collect()));
-                    }
-                    let (key, origin) = (text.key(), text.origin());
-                    had.set((!text.runs().is_empty(), key.is_some()));
-                    graph::with(|graph| if let Some(data) = graph.data_mut(el) {
-                        let extra = data.extra_mut();
-                        if key.is_some() || had_key {
-                            extra.semantics.get_or_insert_with(Default::default).label_message = key;
-                        }
-                        extra.text_origin = Some(origin);
-                    });
-                });
+                }));
             }
             if let Some(f) = borrowed {
                 // The words in one buffer, rewritten where they changed, and
@@ -298,7 +282,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             }
             if focusable { graph::with(|graph| if let Some(data) = graph.data_mut(el) { data.focusable = true }); }
             if let Some(f) = tab_stop {
-                cx.rule_effect(move |cx| f(cx), move |_, on| graph::send(Command::TabStop(el, on)));
+                cx.bind(families.tab_stop, el, f);
             }
             if let Some((to, placement, gap)) = anchor {
                 cx.rule_effect(move |cx| (to.and_then(|to| cx[to]).map(|r| r.0), anchor_point.map(|p| cx[p])), move |_, (to, point)| {
@@ -323,6 +307,10 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                     alloc::rc::Rc::new(canvas.ops)
                 }, move |_, ops| graph::send(Command::Canvas(el, Some(ops))));
             }
+            if let Some(cell) = text_revision {
+                let id = cx.handler(move |cx, revision: &u64| if cx[cell] != *revision { cx[cell] = *revision });
+                track(cx, el, Output::Text(id, None));
+            }
             if let Some((cell, in_content)) = bounds {
                 let id = cx.handler(move |cx, b: &crate::paint::Bounds| if cx[cell] != *b { cx[cell] = *b });
                 track(cx, el, Output::Bounds(id, None, in_content));
@@ -335,7 +323,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                     // the clamped offset comes back to the cell.
                     let id = cx.handler(move |cx, at: &(f32, f32)| if cx[cell] != *at { cx[cell] = *at });
                     track(cx, el, Output::Scroll(id, None));
-                    cx.rule_effect(move |cx| cx[cell], move |_, at| graph::send(Command::ScrollTo(el, at)));
+                    cx.bind(families.scroll_to, el, Box::new(move |cx| cx[cell]));
                 }
                 if let Some(cell) = scroll_range {
                     let id = cx.handler(move |cx, range: &(f32, f32)| if cx[cell] != *range { cx[cell] = *range });
@@ -355,27 +343,22 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             }
             // After the semantics above, which it fills in.
             if let Some(f) = value {
-                cx.rule_effect(move |cx| f(cx), move |_, v| graph::send(Command::Value(el, v)));
+                cx.bind(families.value, el, f);
             }
             if let Some(f) = label_rule {
-                let f = super::context::rule(f);
-                cx.rule_effect(move |cx| f(cx), move |_, text| {
-                    let key = text.message_parts().map(|(key, _)| key);
-                    graph::send(Command::Label(el, crate::graph::ElementText::Owned(text.into_words()), key));
-                });
+                cx.bind(families.label, el, f);
             }
             if let Some(f) = value_text {
-                let f = super::context::rule(f);
-                cx.rule_effect(move |cx| f(cx), move |_, text| graph::send(Command::ValueText(el, crate::graph::ElementText::Owned(text.into_words()))));
+                cx.bind(families.value_text, el, f);
             }
             if let Some(f) = inert {
-                cx.rule_effect(move |cx| f(cx), move |_, on| graph::send(Command::Inert(el, on)));
+                cx.bind(families.inert, el, f);
             }
             for (bit, f) in app_states {
-                cx.rule_effect(move |cx| f(cx), move |_, on| graph::send(Command::StateBit(el, bit, on)));
+                cx.bind(families.state_bit, (el, bit), f);
             }
             for (state, f) in flags {
-                cx.rule_effect(move |cx| f(cx), move |_, on| graph::send(Command::State(el, state, on)));
+                cx.bind(families.state, (el, state), f);
             }
             if let Some(name) = id {
                 let owner = if part {

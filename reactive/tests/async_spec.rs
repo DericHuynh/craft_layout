@@ -217,7 +217,7 @@ fn f9_a_reload_is_quiet() {
         cx.effect(|cx| cx[feed].clone(), move |_, v| seen.borrow_mut().push(v));
         server.answer(cx, 7, "old");
         cx.reload(feed);
-        cx.transaction(|_| {});
+        cx.flush();
         assert!(!cx.is_pending(feed));
         assert_eq!(cx[feed].as_deref(), Some("old"));
         server.answer(cx, 7, "new");
@@ -298,7 +298,7 @@ fn d41_an_error_is_an_answer() {
         server.answer(cx, 102, "ok2");
         assert_eq!(cx[view], "failed, retry?");
         cx.reset(view);
-        cx.transaction(|_| {});
+        cx.flush();
         assert!(!cx.is_pending(view), "a reset asks again quietly");
         server.answer(cx, 2, "fine");
         assert_eq!(cx[view], "Some(\"fine\") Some(\"ok2\")");

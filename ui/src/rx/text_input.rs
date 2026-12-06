@@ -248,6 +248,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let ed: &'b Editor<'b> = cx.alloc(Editor { value, caret, anchor, preedit, history, read_only });
     let text_ref = cx.node_ref();
     let text_bounds = cx.bounds_cell();
+    let shaped = cx.input(0u64);
     // The host's way in while this field has focus.
     let erased = cx.handler(move |cx, req: &HostReq| {
         let cx = cx;
@@ -274,6 +275,9 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     // Where a byte of the shown text is, relative to the field's content
     // box: read after layout (`text_bounds` changes when it moves).
     let place = move |cx: &Ctx, byte: usize| -> Option<(f32, f32, f32)> {
+        // The window's text, read once it is laid out: its revision comes
+        // back after each frame that changed it.
+        let _ = cx[shaped];
         let origin = cx[text_bounds];
         let rect = caret_at(cx, text_ref, byte)?;
         Some((rect.x - origin.x, rect.y - origin.y, rect.height))
@@ -292,7 +296,9 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let scroll = cx.input((0.0f32, 0.0f32));
     let field_bounds = cx.bounds_cell();
     let follow = cx.input(false);
-    cx.effect(move |cx| (ed.latest(cx), cx[value].len(), cx[preedit].clone()), move |cx, _| { let cx = cx; if !cx[follow] { cx[follow] = true; } });
+    // Also once the edited text is laid out (its revision): the caret's
+    // place is known only then (`text_revision`).
+    cx.effect(move |cx| (ed.latest(cx), cx[value].len(), cx[preedit].clone(), cx[shaped]), move |cx, _| { let cx = cx; if !cx[follow] { cx[follow] = true; } });
     cx.effect(move |cx| {
         if !cx[follow] { return None; }
         let (x, y, h) = caret_place(cx)?;
@@ -404,7 +410,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         .child(match rows {
             Some(rows) => div().w_full().min_h(px(20.0 * rows as f32)),
             None => div().text_no_wrap().min_h(px(20.0)),
-        }.node_ref(text_ref).bounds(text_bounds).child(text(move |cx| Text::data(shown(cx)))))
+        }.node_ref(text_ref).bounds(text_bounds).text_revision(shaped).child(text(move |cx| Text::data(shown(cx)))))
         .child(div().text_no_wrap().look(&look(TextInputPart::Placeholder))
             .style_with(move |cx, s| if empty(cx) { s } else { s.hidden() })
             .child(options.placeholder.element()).place(crate::rx::At::overlay(|at| at.left(px(0.0)).top(px(0.0)))))

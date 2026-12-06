@@ -201,6 +201,8 @@ pub(crate) struct Drawing<'b> {
     pub(crate) image: Option<crate::image::ImageId>,
     /// Paints the element from cells it reads (its size, the clock).
     pub(crate) canvas: Option<Box<dyn Fn(&Ctx, &mut crate::paint::Canvas, crate::paint::Bounds) + 'b>>,
+    /// The cell its laid-out text's revision goes to ([`Element::text_revision`]).
+    pub(crate) text_revision: Option<&'b Input<'static, u64>>,
 }
 
 impl<'b> Element<'b> {
@@ -562,6 +564,14 @@ impl<'b> Element<'b> {
     /// cell: where it is in what scrolls, which scrolling does not change
     /// (a list's anchoring rule reads it).
     pub fn bounds_in_content(mut self, cell: &'b Input<'static, crate::paint::Bounds>) -> Self { self.bounds = Some((cell, true)); self }
+    /// Its text as laid out, as a cell: a revision that changes after each
+    /// layout in which its text (its first text child's) or where it is laid
+    /// out changed. A rule that asks the window where its text is (a caret,
+    /// a selection) reads it: what the window shows comes back as this
+    /// input after the frame, so the rule runs again then, never reading the
+    /// window before the text it measures is there (`reactive/FAMILIES.md`
+    /// §3.7: nothing reads what bindings deliver in the same flush).
+    pub fn text_revision(mut self, cell: &'b Input<'static, u64>) -> Self { self.drawing_part().text_revision = Some(cell); self }
     /// Fills `slot` with this element while it is mounted ([`Ui::node_ref`]).
     pub fn node_ref(mut self, slot: &'b Input<'static, Option<crate::view::ElementRef>>) -> Self { self.node_ref = Some(slot); self }
     /// Whether Tab stops at it, following `f` (a group's one stop).

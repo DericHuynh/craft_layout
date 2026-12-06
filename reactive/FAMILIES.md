@@ -182,6 +182,144 @@ are pointwise: a changed row dirties exactly its component's slot with a
 bit, and a reordering changes only the order tree. Whether component
 families take the row's slot is a question for the UI side (§8).
 
+### 3.7 craft_ui on families: bindings, not effects
+
+craft_ui binds each reactive element property (text, label, style,
+value, each state bit, inert, tab stop, anchor, canvas, scroll) with an
+effect at mount (`ui/src/rx/mount.rs`): a compute (a boxed closure from
+the builder) and an apply that sends a `Command` to the render graph.
+Each pays a derived node, an output node, two rule parts, an output
+record (sources, cleanups, the boxed apply), the effect's copy of the
+value for equality cutoff (the render graph keeps another), a clone of
+the captured contexts, and the closure's box: 374 to 490 B and three
+allocations, 9 to 15 a row (§7a). The box is one of the three.
+
+The redesign, in order of payoff:
+
+1. **Binding families**, one per property kind: a binding is a slot,
+   the element and its compute; the family's task calls the slot's
+   compute; delivery is the family's ("set property X of element e"),
+   so no apply closure, output node, output record or contexts copy per
+   binding. This is the engine's output family (step 1) with craft_ui as
+   its first user.
+2. **The render graph reads the families' changes**: at the end of a
+   transaction each binding family hands over its changed slots in slot
+   order (the `changed` plane), as a sink reads a chain's delta, instead
+   of a `Command` and a value copy per change; updates batch per kind.
+3. **Contexts captured once per scope**, not cloned per binding.
+4. **Unboxed computes, measured last**: families keyed by call site
+   (`#[track_caller]` and the value type), builders registering a
+   compute in its family's column when the element mounts, so a list's
+   rows keep their closures side by side and run in one monomorphized
+   loop. It costs a more generic builder API and compile time; after (1)
+   a box is one allocation the closure's size, so this waits for numbers.
+   Component-local inputs (a row's click count) as call-site input
+   families likewise.
+
+The public UI API (`text(..)`, `.style(..)`, components), handlers and
+the render graph's structure stay.
+
+### 3.8 Two phases: effects, then the projection
+
+Step 1 found why bindings could not simply be ordered among effects. The
+pure part of the engine (cells, rules) is order-free: any evaluation order
+gives the same values (rule 1). Order enters only where outputs act on the
+world, and the two kinds of output act differently:
+
+- **an effect** is any update of the world (ending scopes, writing cells,
+  starting work); two effects do not commute, so they run in an order,
+  the order they were made in, which stands for the dependencies between
+  them the graph does not see (an owner before what it made);
+- **a binding** sets one property of one target; two on distinct targets
+  commute, the same one twice is once. A round of bindings is a partial
+  map from (target, property) to values, the same world in any order.
+
+So a flush has two phases (`Cx::flush`): the effects run until nothing more
+changes (holds commit there too), then the projection: binding families
+deliver what changed, in any order. A binding whose owner ended it in the
+same flush is gone before the projection, so it never re-runs (a list
+removing a row). At the round limit the projection still runs, showing
+the state the effects left; a delivery writes no cells, so it cannot feed
+the loop.
+
+The law that makes it sound: **nothing in the effects' phase reads what
+bindings deliver**. A rule that needs the world's answer (a caret placed
+on the laid-out text) reads it as an input the frame writes back after
+layout, in a later round, as layout bounds are: `Element::text_revision`
+writes a revision of an element's laid-out text (its words and size, not
+its position, which scrolling changes) into a cell after each frame that
+changed it, and the caret, selection and scroll-follow rules read it. Two
+attempts that broke the law and passed tests by accident: bindings first
+(a removed row's binding re-ran on the missing entry), and bindings merged
+with effects by creation order (a caret effect read the window's text,
+which only creation order made current).
+
+`Cx::flush` is public: what a transaction's end does, for writes made
+outside one; inside a transaction it does nothing.
+
+### 3.9 Purity, after "Build systems à la carte"
+
+Mokhov, Mitchell and Peyton Jones (JFP 2020) model a build as
+`Tasks c k v -> k -> Store i k v -> Store i k v` with
+`Task c k v = forall f. c f => (k -> f v) -> f v`. A task cannot choose `f`:
+its only way to a value is `fetch`, its only effects those of `c`, so it
+is "completely isolated from the world … limiting side effects to those
+described by c" (§3.2). Purity is a theorem of the type. Correctness
+(§3.6) is our rule 1: inputs unchanged, every other key equal to its task
+recomputed from the final store. Order beyond dependencies cannot matter
+(§4: any order "that respects their dependencies"); so when order matters,
+a dependency is missing from the graph.
+
+Where the engine sits: a suspending scheduler (pull) with verifying traces
+and early cutoff (dirty/check marks and equality), Shake's cell of their
+Table 2, over monadic tasks (dynamic dependencies, the Verus model's reader
+programs). Effects are not tasks: an effect's compute is a task (an output
+key), its apply is their "external system", which edits inputs between
+builds; a flush's rounds are their iterative computation (§8.5: "a series
+of iterative steps", bounded, as Excel's 100 and our `ROUND_LIMIT`).
+Bindings are output keys whose store is the render graph, so the
+projection is order-free, as §4 predicts for writes of distinct keys.
+
+Their impurities (§8.3), and ours:
+
+| Theirs | Their remedy | Ours |
+|---|---|---|
+| untracked dependency ("the version of gcc") | make it a key, or mark the task volatile | `caret_at` read the window in a rule; `text_revision` makes the window's answer a key |
+| volatility (`RANDBETWEEN`, phony rules): "a special key RealWorld whose value is changed in every build" | a RealWorld key | the animation clock: an input written every settle |
+| non-determinism: correct means "belongs to the set of possible results" | weaker correctness, fewer cache hits; wrong results with deep constructive traces (Frankenbuilds, §8.4) | equality cutoff assumes deterministic rules: now a stated requirement, checked by the audit |
+
+Rust cannot give a closure's environment the rank-2 type that makes their
+tasks pure: a rule is `Fn(&Cx) -> T` and can reach thread-locals,
+`RefCell`s and the window. `&Cx` already forbids writing and creating. The
+rest is checked:
+
+- **No world in rules** (craft_ui, debug builds): the window's accessors
+  (`graph::with`) assert that no rule is running. A rule that needs the
+  world reads a key the frame writes (bounds, `text_revision`, the clock).
+- **The audit** (`Cx::__audit`): Definition 3.6 run: every clean derived
+  cell, effect compute and binding is recomputed from the current store
+  and compared with what it holds. A mismatch is an untracked dependency or
+  a non-deterministic rule. craft_ui runs it after each settle in debug
+  builds.
+
+**Dependency extraction.** Their `Const` trick (§3.7) lists an applicative
+task's dependencies by running it in a functor that records `fetch` and
+computes nothing. Our tasks are monadic, whose dependencies only a run can
+show, so extraction here records a run:
+
+- `Cx::trace(f)` runs `f` as a probe: its value, and the cells it read,
+  without making a node or subscribing to anything (nested rules it brings
+  up to date run as usual);
+- `Cx::dependencies(&cell)`: what a derived cell read in its last run, its
+  verifying trace.
+
+The applicative part of our dependencies is in types, not runs: a chain's
+stages say statically that entry `k` reads source entry `k` (the pointwise
+shape, §3.2), so a family's static edges come from its chain type, as
+theirs come from `Const`. What only a run shows, the per-entry reads of
+outside cells, `trace` classifies: reads every slot makes are a broadcast
+subset, the rest general (step 1c).
+
 ## 4. What goes away
 
 `LazyEntries`, `Touch`, `Graph::maps` and its queue, `MAPPED`,
@@ -221,7 +359,9 @@ sets, Z-sets) and instantiated per consumer.
 | # | Step | Gate |
 |---|------|------|
 | 0 | Memory per entry probe (bytes per mapped entry, per collection entry, per cell) on wasm32 and x86-64 (`per-element-memory` method), and a "shared cell read by 10,000 entries" benchmark | numbers recorded |
-| 1 | Family storage for collections and chain stages: mark and hold bit planes, the item store; `LazyEntries`, `maps`, `MAPPED`, `Slot::node` replaced by the family's dirty words | no benchmark slower beyond noise (callgrind), memory per entry down |
+| 1 | Output families and craft_ui's binding families (§3.7 (1)), delivered in a projection phase (§3.8); on the current node machinery (a slot is a mapped entry of its family) | done 2026-12-06: a binding in a scope 253 B and 1 allocation (an effect: 562 B, 4); text, label, value, value text, tab stop, inert, state bits, states and scroll position bound; style, canvas, anchor, borrowed text still effects (their targets hold scope references). About 85 B of the 253 is the slot's node and rule part, which step 1c removes (target about 68 B, 52 B unboxed) |
+| 1b | The render graph reading binding families' changes (§3.7 (2)), contexts per scope (§3.7 (3)) | per-row bytes on wasm32 (`ui/tests/memory.rs`) |
+| 1c | Family storage for collections and chain stages: mark and hold bit planes, the item store; `LazyEntries`, `maps`, `MAPPED`, `Slot::node` replaced by the family's dirty words | no benchmark slower beyond noise (callgrind), memory per entry down |
 | 2 | Edge shapes: pointwise and broadcast subset; the run's read landing by shape | shared-cell write per entry ≥5× faster |
 | 3 | Family refresh (§3.4) for sinks, iteration and bags | batch benchmarks faster; fuzzers; Miri |
 | 4 | Change actions: `Aspects` as leaf words, deltas to `project` rules | `extra` gone; `project` over 10,000 with one change O(1) |

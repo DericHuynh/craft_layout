@@ -179,7 +179,7 @@ fn main() {
         // after the change settles: that is where writes in response go.
         cx.effect(move |cx| cx[x], move |cx, now| cx[y] = now + 100);
         cx[x] = 5;
-        cx.transaction(|_| {});
+        cx.flush();
         assert_eq!(cx[y], 105);
 
         // Rejected: writing a derived value through the index. Rustc's own

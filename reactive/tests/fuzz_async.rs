@@ -99,7 +99,7 @@ fn transitions_never_show_a_mix_and_settle_to_the_reference() {
                     0 => { xv = rng.below(4); cx.transaction(|cx| cx[x] = xv); }
                     1 => { yv = rng.below(4); cx.transaction(|cx| cx[y] = yv); }
                     2 => { xv = rng.below(4); yv = rng.below(4); cx.transaction(|cx| { cx[x] = xv; cx[y] = yv; }); }
-                    3 => { let r = [a, b, c, d][rng.below(4) as usize]; cx.reload(r); cx.transaction(|_| {}); }
+                    3 => { let r = [a, b, c, d][rng.below(4) as usize]; cx.reload(r); cx.flush(); }
                     _ => { if server.answer_one(&mut rng) { cx.poll(&mut waker()); } }
                 }
                 // Outside rules.
@@ -149,7 +149,7 @@ fn reloads_are_quiet() {
             let label = cx.derive(move |cx| cx[r].clone());
             while server.answer_one(&mut rng) { cx.poll(&mut waker()); }
             for _ in 0..scale(40, 8) {
-                if rng.chance(50) { cx.reload(r); cx.transaction(|_| {}); } else if server.answer_one(&mut rng) { cx.poll(&mut waker()); }
+                if rng.chance(50) { cx.reload(r); cx.flush(); } else if server.answer_one(&mut rng) { cx.poll(&mut waker()); }
                 assert!(!cx.is_pending(r) && !cx.is_pending(label), "seed {seed}: a reload made it pending");
                 assert_eq!(cx[r].as_deref(), Some("r:5"));
             }
@@ -200,7 +200,7 @@ fn effect_churn_frees_and_reuses() {
                         cx.transaction(|cx| cx[n] = nv);
                     }
                 }
-                cx.transaction(|_| {});
+                cx.flush();
                 for &(_, id) in &live { assert_eq!(seen.borrow().get(&id), Some(&(nv * 2)), "seed {seed} step {step}: effect {id}"); }
                 peak = peak.max(cx.__node_count());
             }

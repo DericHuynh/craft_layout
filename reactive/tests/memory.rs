@@ -43,6 +43,9 @@ fn costs() {
     per("derive over one input (read once)", |cx, n| for i in 0..n as u64 { let x = cx.input(i); let d = cx.derive(move |cx| cx[x] + 1); black_box(cx[d]); });
     per("  (an input alone, to subtract)", |cx, n| for i in 0..n as u64 { let x = cx.input(i); black_box(x); });
     per("effect over one input", |cx, n| for i in 0..n as u64 { let x = cx.input(i); cx.effect(move |cx| cx[x], |_, v| { black_box(v); }); });
+    per("binding over one input (a family's slot)", |cx, n| { let family = cx.bindings(|_, _: &mut u32, _: &u64| {}); for i in 0..n as u64 { let x = cx.input(i); family.bind(cx, i as u32, move |cx| cx[x]); } });
+    per("scoped effect over one input, in one scope", |cx, n| { cx.scope(|cx| for i in 0..n as u64 { let x = cx.input(i); cx.effect(move |cx| cx[x], |_, v| { black_box(v); }); }); });
+    per("scoped binding over one input, in one scope", |cx, n| { let family = cx.bindings(|_, _: &mut u32, _: &u64| {}); cx.scope(|cx| for i in 0..n as u64 { let x = cx.input(i); cx.bind(family, i as u32, move |cx| cx[x]); }); });
     per("keyed entry u32 -> u64, unread", |cx, n| { let c = cx.keyed::<u32, u64>(); for i in 0..n as u32 { cx.insert(c, i, i as u64); } });
     per("keyed entry, read by key in a derive", |cx, n| { let c = cx.keyed::<u32, u64>(); for i in 0..n as u32 { cx.insert(c, i, i as u64); } for i in 0..n as u32 { let d = cx.derive(move |cx| cx.get(c, &i).copied()); black_box(cx[d]); } });
     per("keyed entry under map + sum", |cx, n| { let c = cx.keyed::<u32, u64>(); for i in 0..n as u32 { cx.insert(c, i, i as u64); } let s = c.iter().map(|_, _, &v| v * 2).sum(cx); black_box(cx[s]); });

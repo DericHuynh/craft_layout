@@ -51,16 +51,16 @@ fn family_members_nobody_reads_are_collected() {
         assert_eq!(cx[shown], 10);
         cx.transaction(|cx| cx[selected] = 2);
         assert_eq!(cx[shown], 20);
-        cx.transaction(|_| {});
+        cx.flush();
         assert_eq!(freed.get(), 1, "key 1 lost its reader and was collected");
         cx.transaction(|cx| cx[selected] = 1);
         assert_eq!(cx[shown], 10, "recreated on demand");
-        cx.transaction(|_| {});
+        cx.flush();
         assert_eq!(freed.get(), 2, "key 2 collected");
         assert_eq!(runs.get(), 3);
         // Read only from setup code: collected after the transaction.
         let _ = cx.at(rows, &7).0;
-        cx.transaction(|_| {});
+        cx.flush();
         assert_eq!(freed.get(), 3);
     });
     assert_eq!(freed.get(), 4, "the live member is freed with the root");

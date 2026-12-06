@@ -183,7 +183,7 @@ fn families_are_collected_under_churn() {
                     }
                     _ => { f = 1 + rng.below(5) as i64; cx.transaction(|cx| cx[factor] = f); }
                 }
-                cx.transaction(|_| {});
+                cx.flush();
                 for &(_, k, slot) in &live { assert_eq!(seen.borrow().get(&slot), Some(&(k * k * f)), "seed {seed} step {step}"); }
                 peak = peak.max(cx.__node_count());
             }

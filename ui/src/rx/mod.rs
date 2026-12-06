@@ -85,6 +85,7 @@ pub use for_each::{ForEach, ForEachIn, for_each, for_each_in};
 mod lists;
 mod shared;
 mod mount;
+mod bind;
 pub use root::*;
 pub use element::*;
 pub use actions::NamedAction;

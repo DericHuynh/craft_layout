@@ -74,10 +74,10 @@ fn cleanups_run_before_the_next_apply_on_dispose_and_at_the_end() {
         cx.effect(|cx| cx[id] * 10, move |cx, v| cx.on_cleanup(move |_| log.borrow_mut().push(format!("end {v}"))));
         cx.on_cleanup(move |_| log.borrow_mut().push("root".into()));
         cx[id] = 2;
-        cx.transaction(|_| {});
+        cx.flush();
         cx.dispose(effect);
         cx[id] = 3;
-        cx.transaction(|_| {});
+        cx.flush();
     });
     assert_eq!(*log.borrow(), [
         "open 1", "close 1 b", "close 1 a", "open 2", // newest first
@@ -101,11 +101,11 @@ fn a_cleanup_disposes_an_inner_effect() {
             cx.on_cleanup(move |cx| cx.dispose(inner));
         });
         cx[tick] = 1;
-        cx.transaction(|_| {});
+        cx.flush();
         cx[mode] = 1;
-        cx.transaction(|_| {});
+        cx.flush();
         cx[tick] = 2;
-        cx.transaction(|_| {});
+        cx.flush();
     });
     assert_eq!(*seen.borrow(), [(0, 0), (0, 1), (1, 1), (1, 2)]);
 }

@@ -244,6 +244,22 @@ pub(super) enum Output {
     ScrollRange(craft_reactive::HandlerId<(f32, f32)>, Option<(f32, f32)>),
     /// Which of its style conditions hold, a bit each.
     Conditions(craft_reactive::HandlerId<u64>, Rc<[crate::condition::Condition]>, Option<u64>),
+    /// Its laid-out text's revision ([`Element::text_revision`]).
+    Text(craft_reactive::HandlerId<u64>, Option<u64>),
+}
+
+/// The revision of `el`'s laid-out text: its first text child's words and
+/// laid-out size, hashed (FNV-1a), so a change to either changes it. Not
+/// where it is: scrolling moves the text and changes no revision (a rule
+/// that follows the caret must not undo a scroll the user made).
+fn text_revision(g: &crate::graph::Graph, el: El) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    let mut mix = |bytes: &[u8]| for &b in bytes { hash = (hash ^ b as u64).wrapping_mul(0x100_0000_01b3); };
+    if let Some(text) = g.first_text_child(el) {
+        if let Some(data) = g.data(text) { mix(data.text().as_bytes()); }
+        if let Some(b) = g.bounds(text) { for v in [b.width, b.height] { mix(&v.to_bits().to_le_bytes()); } }
+    }
+    hash
 }
 
 /// Tracks `el`'s output for `cx`'s scope, until the scope goes.
@@ -287,6 +303,7 @@ pub(crate) fn sync_bounds() -> bool {
                     Output::Bounds(_, last, _) => *last != graph::with(|g| g.bounds(*el)).flatten(),
                     Output::Scroll(_, last) => *last != graph::with(|g| g.data(*el).and_then(|d| d.scroll()).map(|s| s.offset)).flatten(),
                     Output::ScrollRange(_, last) => *last != graph::with(|g| g.scroll_max(*el)),
+                    Output::Text(_, last) => *last != graph::with(|g| text_revision(g, *el)),
                     Output::Conditions(..) => {
                         conditions_wait |= all_stale || state_stale;
                         false
@@ -332,6 +349,10 @@ pub(crate) fn sync_bounds() -> bool {
                     let now = graph::with(|g| g.scroll_max(*el)).unwrap_or_default();
                     if *last != Some(now) { *last = Some(now); calls.push(Output::ScrollRange(*id, Some(now))); }
                 }
+                Output::Text(id, last) => {
+                    let now = graph::with(|g| text_revision(g, *el)).unwrap_or_default();
+                    if *last != Some(now) { *last = Some(now); calls.push(Output::Text(*id, Some(now))); }
+                }
             }
             if calls.len() > before { *written = frame; }
         }
@@ -349,6 +370,7 @@ pub(crate) fn sync_bounds() -> bool {
             Output::Scroll(id, Some(v)) => { cx.call(id, &v); }
             Output::ScrollRange(id, Some(v)) => { cx.call(id, &v); }
             Output::Conditions(id, _, Some(v)) => { cx.call(id, &v); }
+            Output::Text(id, Some(v)) => { cx.call(id, &v); }
             _ => {}
         }
     }));
@@ -420,6 +442,7 @@ pub(super) fn ensure_root() {
         let clock: &Input<'static, f64> = root.input(crate::app::animation_time());
         CLOCK.with(|c| c.set(Some(NonNull::from(clock))));
         super::env::install(&mut root);
+        super::bind::install(&mut root);
         ROOT.with(|slot| *slot.borrow_mut() = Some(root));
     }
 }
@@ -429,6 +452,7 @@ pub(super) fn ensure_root() {
 pub(crate) fn drop_root() {
     let root = ROOT.with(|r| r.borrow_mut().take());
     QUEUED.with(|q| q.borrow_mut().clear());
+    super::bind::uninstall();
     drop(root);
 }
 

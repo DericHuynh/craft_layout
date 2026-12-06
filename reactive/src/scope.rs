@@ -79,6 +79,8 @@ pub(crate) struct ScopeRec<'s, 'env> {
     /// each made, also after it was made (entries, members), are freed with
     /// the scope's own.
     collections: Vec<*const (dyn crate::OwnedNodes + 's)>,
+    /// Its bindings ([`Scoped::bind`]): each family's slot, ended with it.
+    bindings: Vec<(*const (dyn crate::bindings::Unbind<'s, 'env> + 's), u32)>,
 }
 
 /// A handler's closure, erased to the root's lifetime (module docs): it
@@ -248,7 +250,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     /// (`open_scope` is made once per build closure).
     #[inline(never)]
     fn push_scope(&mut self, parent: u32) -> (u32, u32) {
-        let rec = ScopeRec { parent, generation: 0, live: true, children: Vec::new(), nodes: Vec::new(), effects: Vec::new(), tasks: Vec::new(), cleanups: Vec::new(), owned: crate::arena::Arena::new(256), handlers: Vec::new(), collections: Vec::new() };
+        let rec = ScopeRec { parent, generation: 0, live: true, children: Vec::new(), nodes: Vec::new(), effects: Vec::new(), tasks: Vec::new(), cleanups: Vec::new(), owned: crate::arena::Arena::new(256), handlers: Vec::new(), collections: Vec::new(), bindings: Vec::new() };
         let index = match self.free_scopes.pop() {
             Some(i) => {
                 let generation = self.scopes[i as usize].generation;
@@ -282,6 +284,8 @@ impl<'s, 'env> Cx<'s, 'env> {
         if parent != NO_SCOPE { self.scopes[parent as usize].children.retain(|&c| c != index); }
         for cleanup in core::mem::take(&mut self.scopes[i].cleanups).into_iter().rev() { cleanup(self); }
         for effect in core::mem::take(&mut self.scopes[i].effects).into_iter().rev() { self.dispose(effect); }
+        // SAFETY: a family lives as long as the root.
+        for (family, slot) in core::mem::take(&mut self.scopes[i].bindings).into_iter().rev() { unsafe { (*family).unbind_slot(self, slot) }; }
         for task in core::mem::take(&mut self.scopes[i].tasks) { self.cancel(task); }
         // Its handlers: stale from now; a running one is dropped when it
         // returns (`call`).
@@ -484,6 +488,24 @@ impl<'b, 'p, 's, 'env> Scoped<'b, 'p, 's, 'env> {
         let keys: &'b crate::WhichKeys = unsafe { &*keys };
         self.effect(source, move |cx, new| crate::choose(cx, chosen, keys, new));
         crate::Which { chosen, keys }
+    }
+
+    /// A binding of `family` that ends with this scope
+    /// ([`Bindings::bind`](crate::Bindings::bind)).
+    pub fn bind<T: PartialEq + 's, D: 's>(&mut self, family: &'s crate::Bindings<'s, 'env, T, D>, target: D, compute: impl Fn(&Cx<'s, 'env>) -> T + 'b) -> crate::Binding {
+        self.bind_boxed(family, target, Box::new(compute))
+    }
+
+    /// [`bind`](Self::bind) with a compute already boxed (a builder's):
+    /// kept as it is, not boxed again.
+    pub fn bind_boxed<T: PartialEq + 's, D: 's>(&mut self, family: &'s crate::Bindings<'s, 'env, T, D>, target: D, compute: Box<dyn Fn(&Cx<'s, 'env>) -> T + 'b>) -> crate::Binding {
+        // SAFETY: the same trait object with a longer lifetime bound; the
+        // binding ends with the scope, before `'b` can (module docs).
+        let compute = unsafe { core::mem::transmute::<Box<dyn Fn(&Cx<'s, 'env>) -> T + 'b>, Box<dyn Fn(&Cx<'s, 'env>) -> T + 's>>(compute) };
+        let binding = family.bind_boxed(&mut self.cx, target, compute);
+        let unbind: *const (dyn crate::bindings::Unbind<'s, 'env> + 's) = family;
+        self.rec().bindings.push((unbind, binding.slot()));
+        binding
     }
 
     /// An effect that stops when this scope ends ([`Cx::effect`]).

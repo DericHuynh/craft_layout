@@ -176,6 +176,7 @@ extern crate alloc;
 
 mod arena;
 mod cell;
+mod bindings;
 mod chain;
 mod measured;
 mod edges;
@@ -184,6 +185,7 @@ mod table;
 
 use arena::Arena;
 pub use scope::{Child, HandlerId, Scope, Scoped};
+pub use bindings::{Binding, Bindings};
 pub use chain::{Build, ByKey, BySlot, Chain, Collects, Filter, FilterMap, Iter, KeyOrder, Listener, Map, NoOrder, Order, Pipeline, Positional, SortBy, SortedBy, SortedWith, SortWith, Summable, Take, Ties, Unordered, Inspect, Positioned, Multipliable};
 
 /// Declares a struct as a model: `cx.model(value)` makes a cell of it
@@ -735,6 +737,9 @@ pub struct Cx<'s, 'env: 's> {
     free_outputs: Vec<usize>,
     /// Effects made so far: the next one's [`OutputNode::made`].
     effects_made: u64,
+    /// Binding families ([`Cx::bindings`]): their queued slots are
+    /// delivered once the effects have settled ([`Cx::flush`]).
+    families: Vec<*const (dyn bindings::Flush<'s, 'env> + 's)>,
     /// Each resource's node and reload counter, for `reset`.
     resources: Vec<(u32, &'s Input<'s, u64>)>,
     /// Child scopes ([`Cx::scope`]), the free ones' indices, the ones that
@@ -2388,6 +2393,7 @@ impl<'s, 'env> Cx<'s, 'env> {
             resources: Vec::new(),
             free_outputs: Vec::new(),
             effects_made: 0,
+            families: Vec::new(),
             scopes: Vec::new(),
             free_scopes: Vec::new(),
             doomed: Vec::new(),
@@ -2421,7 +2427,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     /// pending, ends its scopes and effects, and runs every cleanup. Its
     /// memory is freed when it is dropped.
     pub fn end(&mut self) {
-        self.flush();
+        self.flush_rounds();
         self.teardown();
     }
 
@@ -2955,7 +2961,7 @@ impl<'s, 'env> Cx<'s, 'env> {
         entry.in_flight -= 1;
         if entry.in_flight == 0 { graph.ready.push(root); }
         // Committed at the end of the surrounding transaction's flush.
-        self.transaction(|_| {});
+        self.flush();
     }
 
     /// A side effect: `compute` reads cells like a derive, and `apply`
@@ -3035,7 +3041,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     ///         cx.on_cleanup(move |cx| cx[log].push(format!("close {id}")));
     ///     });
     ///     cx[id] = 2;
-    ///     cx.transaction(|_| {});
+    ///     cx.flush();
     ///     assert_eq!(cx[log], ["open 1", "close 1", "open 2"]);
     /// });
     /// ```
@@ -3576,6 +3582,28 @@ impl<'s, 'env> Cx<'s, 'env> {
         delivered
     }
 
+    /// Delivers what writes outside a transaction left pending, as a
+    /// transaction's end does: effects run until nothing more changes,
+    /// holds that can commit commit, binding families deliver, ended scopes
+    /// are freed. Inside a transaction (or while effects run) it does
+    /// nothing: the transaction delivers at its end, all of its writes at
+    /// once.
+    ///
+    /// ```
+    /// craft_reactive::root(|cx| {
+    ///     let x = cx.input(1);
+    ///     let seen = cx.input(0);
+    ///     cx.effect(move |cx| cx[x], move |cx, v| cx[seen] = v);
+    ///     cx[x] = 2;
+    ///     assert_eq!(cx[seen], 1, "a write outside a transaction waits");
+    ///     cx.flush();
+    ///     assert_eq!(cx[seen], 2);
+    /// });
+    /// ```
+    pub fn flush(&mut self) {
+        if self.depth == 0 { self.flush_rounds(); self.free_ended(); self.revert_outside_actions(); }
+    }
+
     /// Groups writes: outputs are delivered once, when the outermost transaction ends.
     pub fn transaction<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
         self.depth += 1;
@@ -3589,7 +3617,7 @@ impl<'s, 'env> Cx<'s, 'env> {
     #[inline(never)]
     fn end_transaction(&mut self) {
         self.depth -= 1;
-        if self.depth == 0 { self.flush(); self.free_ended(); self.revert_outside_actions(); }
+        if self.depth == 0 { self.flush_rounds(); self.free_ended(); self.revert_outside_actions(); }
     }
 
     /// Undoes the optimistic writes made outside actions, once their
@@ -3600,7 +3628,7 @@ impl<'s, 'env> Cx<'s, 'env> {
             self.depth += 1;
             for (_, revert) in reverts { revert(self); }
             self.depth -= 1;
-            self.flush();
+            self.flush_rounds();
             self.free_ended();
         }
     }
@@ -4046,7 +4074,7 @@ impl<'s, 'env> Cx<'s, 'env> {
         self.graph.borrow_mut().track(id, aspects);
     }
 
-    fn flush(&mut self) {
+    fn flush_rounds(&mut self) {
         if self.flushing { return; }
         self.flushing = true;
         let mut round = 0;
@@ -4059,6 +4087,13 @@ impl<'s, 'env> Cx<'s, 'env> {
                 // Holds whose last fetch landed commit once nothing else is
                 // to run, so that a fetch a landing starts can still join.
                 if self.commit_ready() { continue; }
+                // Then the projection (FAMILIES.md §3.7): with the state
+                // settled (every effect run, every hold that can commit
+                // committed), binding families deliver what changed, in any
+                // order: their writes are to distinct targets, idempotent,
+                // and nothing in the effects' phase reads them. A delivery
+                // that writes cells starts another round.
+                if self.slots_queued() { self.deliver_bindings(); continue; }
                 break;
             }
             if round == ROUND_LIMIT {
@@ -4077,6 +4112,10 @@ impl<'s, 'env> Cx<'s, 'env> {
                 let graph = self.graph.get_mut();
                 for &node in &outputs { graph.nodes[node as usize].mark = Mark::Clean; }
                 graph.diagnostics.push(Diagnostic::RoundLimit { outputs });
+                // The projection still runs: what bindings show is the state
+                // as the effects left it, and a delivery writes no cells
+                // (`bindings.rs`), so it cannot feed the loop.
+                self.deliver_bindings();
                 break;
             }
             round += 1;
