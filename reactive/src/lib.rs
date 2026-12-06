@@ -1068,10 +1068,31 @@ pub const fn __sum(widths: &[u32]) -> u32 {
 /// the old and the new key run again, not every row. Made with
 /// [`Cx::which`] or [`Scoped::which`](crate::Scoped::which).
 ///
-/// A row reading `is(key)` tracks one leaf at its key's 32-bit hash;
-/// only keys whose hashes collide wake each other (they compare again and
-/// find nothing changed).
-pub struct Which<'h, 's, K> { chosen: &'h Input<'s, K> }
+/// A row reading `is(key)` reads a node of its key's own, made the first
+/// time a rule asks about that key (by its 32-bit hash: only keys whose
+/// hashes collide wake each other, and compare again to find nothing
+/// changed). A new choice marks two keys' nodes, so it costs the same
+/// with ten rows or ten thousand.
+pub struct Which<'h, 's, K> { chosen: &'h Input<'s, K>, keys: &'h WhichKeys }
+
+/// A [`Which`]'s per-key nodes, by key hash.
+pub(crate) struct WhichKeys { nodes: RefCell<BTreeMap<u32, u32>> }
+
+impl WhichKeys {
+    pub(crate) fn new() -> Self { WhichKeys { nodes: RefCell::new(BTreeMap::new()) } }
+
+    /// The node of the key with hash `hash`, made the first time.
+    fn node(&self, cx: &Cx<'_, '_>, hash: u32) -> u32 {
+        if let Some(&node) = self.nodes.borrow().get(&hash) { return node; }
+        let node = cx.new_node();
+        self.nodes.borrow_mut().insert(hash, node);
+        node
+    }
+}
+
+impl OwnedNodes for WhichKeys {
+    fn owned_nodes(&self) -> Vec<u32> { self.nodes.borrow().values().copied().collect() }
+}
 
 impl<K> Clone for Which<'_, '_, K> { fn clone(&self) -> Self { *self } }
 impl<K> Copy for Which<'_, '_, K> {}
@@ -1080,15 +1101,22 @@ impl<'h, 's, K: PartialEq + core::hash::Hash> Which<'h, 's, K> {
     /// Whether `key` is the one chosen; in a rule, it runs again when
     /// `key` becomes or stops being chosen.
     pub fn is(&self, cx: &Cx<'s, '_>, key: &K) -> bool {
-        cx.read(&Masked { handle: self.chosen, aspects: key_bit(key) }, true) == key
+        // In a rule: the key's node, and the choice's transition state
+        // without an edge (an edge would put every row in one list).
+        if !cx.graph.borrow().runs.is_empty() {
+            let node = self.keys.node(cx, key_hash(key));
+            cx.track(node, ALL);
+            cx.track_hold_of(self.chosen.node());
+        }
+        cx.read(self.chosen, false) == key
     }
     /// The chosen key; in a rule, it runs again whenever the choice moves.
     pub fn get<'a>(&self, cx: &'a Cx<'s, '_>) -> &'a K { cx.read(self.chosen, true) }
 }
 
-/// The aspect a [`Which`]'s key reads: one leaf at the key's hash, so two
-/// keys share it only if their 32-bit hashes collide.
-fn key_bit<K: core::hash::Hash + ?Sized>(key: &K) -> Aspects {
+/// A [`Which`] key's 32-bit hash: two keys share a node only if these
+/// collide.
+fn key_hash<K: core::hash::Hash + ?Sized>(key: &K) -> u32 {
     // FNV-1a: small, and spreads small integer keys over the bits.
     struct Fnv(u64);
     impl core::hash::Hasher for Fnv {
@@ -1097,36 +1125,23 @@ fn key_bit<K: core::hash::Hash + ?Sized>(key: &K) -> Aspects {
     }
     let mut h = Fnv(0xcbf2_9ce4_8422_2325);
     key.hash(&mut h);
-    let leaf = (core::hash::Hasher::finish(&h) % (u32::MAX as u64 - 1)) as u32;
-    Aspects::range(leaf, leaf + 1)
+    let h = core::hash::Hasher::finish(&h);
+    (h ^ (h >> 32)) as u32
 }
 
-/// A handle read and written as `aspects` of its cell alone.
-struct Masked<'h, H: ?Sized> { handle: &'h H, aspects: Aspects }
-
-impl<'s, H: Read<'s> + ?Sized> Read<'s> for Masked<'_, H> {
-    type Value = H::Value;
-    fn node(&self) -> u32 { self.handle.node() }
-    fn value_ptr(&self) -> *const H::Value { self.handle.value_ptr() }
-    fn held_ptr(&self, held: *const u8) -> *const H::Value { self.handle.held_ptr(held) }
-    fn outside_ptr(&self) -> Option<*const H::Value> { self.handle.outside_ptr() }
-    fn aspects(&self) -> Aspects { self.aspects }
-}
-
-impl<'s, H: Write<'s> + ?Sized> Write<'s> for Masked<'_, H> {
-    const DERIVED: bool = H::DERIVED;
-    fn value_mut(&self) -> *mut H::Value { self.handle.value_mut() }
-}
-
-/// The effect a [`Which`] runs: the new choice, written as the old
-/// key's and the new key's bits.
-fn choose<'s, K: PartialEq + core::hash::Hash>(cx: &mut Cx<'s, '_>, chosen: &Input<'s, K>, new: K) {
+/// The effect a [`Which`] runs: the new choice, marking the old key's
+/// node and the new key's.
+fn choose<'s, K: PartialEq + core::hash::Hash>(cx: &mut Cx<'s, '_>, chosen: &Input<'s, K>, keys: &WhichKeys, new: K) {
     let old = cx.read(chosen, false);
     if *old == new { return; }
-    let (was, now) = (key_bit(old), key_bit(&new));
-    // Two keys, as two writes: the old key's readers, then the new key's.
-    let _ = PlaceMut::write_in(&Masked { handle: chosen, aspects: was }, cx);
-    *PlaceMut::write_in(&Masked { handle: chosen, aspects: now }, cx) = new;
+    // The two keys' nodes, as writes (logged in a transition as the
+    // choice's own write is), then the choice, whose readers are `get`'s.
+    let nodes = keys.nodes.borrow();
+    let (was, now) = (nodes.get(&key_hash(old)).copied(), nodes.get(&key_hash(&new)).copied());
+    drop(nodes);
+    let graph = cx.graph.get_mut();
+    for node in [was, now].into_iter().flatten() { graph.write(node, ALL); }
+    *PlaceMut::write_in(chosen, cx) = new;
 }
 
 /// What `#[derive(Model)]` makes of a struct (the struct itself is the
@@ -1651,7 +1666,7 @@ impl<'s, 'env, K, V, W, F> OwnedNodes for MapRule<'s, 'env, K, V, W, F> {
 
 impl<'s, K, V> Keyed<'s, K, V> {
     fn empty(structure: u32, changes: u32) -> Self {
-        let inner = KeyedInner { index: BTreeMap::new(), slots: Vec::new(), folds: Vec::new() };
+        let inner = KeyedInner { index: BTreeMap::new(), slots: Vec::new(), folds: Vec::new(), live: 0 };
         Keyed { structure, changes, inner: UnsafeCell::new(inner), driver: None, flags: UnsafeCell::new(Vec::new()), absent: RefCell::new(BTreeMap::new()), log: RefCell::new(None), places: RefCell::new(BTreeMap::new()), kept: RefCell::new(Arena::new(1024)), _brand: PhantomData }
     }
 }
@@ -1752,6 +1767,7 @@ impl<'s, K, V> Collection<'s, K, V> for Projection<'s, K, V> {
 pub struct Draft<'a, K, V> {
     index: &'a mut BTreeMap<K, u32>,
     slots: &'a mut Vec<Slot<K, V>>,
+    live: &'a mut usize,
     folds: &'a [*const (dyn Touch + 'a)],
     log: &'a RefCell<Option<ChangeLog>>,
     ops: &'a dyn DraftOps<K, V>,
@@ -1826,6 +1842,7 @@ impl<'a, K: Ord + Clone, V: PartialEq> Draft<'a, K, V> {
 
     fn set(&mut self, slot: u32, value: Option<V>) {
         let structural = value.is_none() != self.slots[slot as usize].value.is_none();
+        if structural { if value.is_some() { *self.live += 1 } else { *self.live -= 1 } }
         self.touch(slot, structural);
         let entry = &mut self.slots[slot as usize];
         self.ops.store(entry.node.get(), &mut entry.value, value);
@@ -1865,17 +1882,23 @@ impl<'c, 's, 'env, K: Ord + Clone, V: 's> DraftOps<K, V> for Ops<'c, 's, 'env, K
     }
     fn node_for(&self, key: &K) -> u32 {
         let adopted = self.keyed.absent.borrow_mut().remove(key);
-        adopted.unwrap_or_else(|| self.cx.flag(self.keyed, self.keyed.driver.expect("a projection")))
+        adopted.unwrap_or_else(|| self.cx.new_node())
     }
-    fn changed(&self, node: u32) { flag_of(self.cx, node).changed.set(true); }
+    fn changed(&self, node: u32) { self.cx.key_changed(node); }
 }
 
 /// Reports a projection run's changes through its collection-wide flags.
 fn report<K, V>(cx: &Cx<'_, '_>, keyed: &Keyed<'_, K, V>, any: bool, structural: bool) -> Aspects {
     if any { flag_of(cx, keyed.changes).changed.set(true); }
     if structural { flag_of(cx, keyed.structure).changed.set(true); }
-    if any { ALL } else { Aspects::NONE }
+    if any { DRIVER_CHANGED } else { Aspects::NONE }
 }
+
+/// What a projection's driver reports changed: the leaf its two
+/// collection-wide flags read. A key's readers read the driver with no
+/// leaves, so its run marks them only to be checked; the run marks the
+/// keys it changed itself ([`Cx::key_changed`]).
+const DRIVER_CHANGED: Aspects = Aspects::range(0, 1);
 
 struct ProjectRule<'s, K, V, F> {
     keyed: &'s Keyed<'s, K, V>,
@@ -1889,9 +1912,9 @@ impl<'s, 'env, K: Ord + Clone + 's, V: PartialEq + 's, F: Fn(&Cx<'s, 'env>, &mut
         // SAFETY: the projection is computing, so no reference into its
         // entries is alive: every read of one refreshes this cell first (S4),
         // and a read from inside the rule is a cycle, which panics first.
-        let KeyedInner { index, slots, folds } = unsafe { &mut *keyed.inner.get() };
+        let KeyedInner { index, slots, folds, live } = unsafe { &mut *keyed.inner.get() };
         let ops = Ops { cx, keyed, held: &self.held };
-        let mut draft = Draft { index, slots, folds, log: &keyed.log, ops: &ops, any: false, structural: false };
+        let mut draft = Draft { index, slots, live, folds, log: &keyed.log, ops: &ops, any: false, structural: false };
         (self.rule)(cx, &mut draft);
         let (any, structural) = (draft.any, draft.structural);
         // Final: what the keys held is the past.
@@ -1950,7 +1973,7 @@ impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env
     fn run(&self, cx: &Cx<'s, 'env>, slot: u32) -> bool {
         let source = cx.keyed_read(self.source);
         let entry = &source.slots[slot as usize];
-        cx.read_node(cx.entry_node(entry));
+        cx.read_key(self.source.driver, cx.entry_node(entry), ALL);
         let new = entry.value.as_ref().and_then(|value| (self.map)(cx, &entry.key, value));
         // SAFETY: an entry runs only inside its driver's run: it is queued
         // whenever it leaves the clean state, and every read of the output
@@ -1960,11 +1983,15 @@ impl<'s, 'env, K: Ord + Clone + 's, V: 's, W: PartialEq + 's, F: Fn(&Cx<'s, 'env
         let old = &mut out.slots[slot as usize].value;
         if new.is_none() && old.is_none() { return false; }
         if new.is_some() && new == *old { return false; }
-        if new.is_none() != old.is_none() { self.structural.set(true); }
+        if new.is_none() != old.is_none() {
+            self.structural.set(true);
+            if new.is_some() { out.live += 1 } else { out.live -= 1 }
+        }
+        let old = &mut out.slots[slot as usize].value;
         cx.store(old, new);
         self.any.set(true);
         // Readers that read the key while it was absent read its flag.
-        if let Some(flag) = self.adopted.borrow_mut().remove(&slot) { flag_of(cx, flag).changed.set(true); }
+        if let Some(node) = self.adopted.borrow_mut().remove(&slot) { cx.key_changed(node); }
         // SAFETY: as in `keyed_write`.
         for &fold in &out.folds { unsafe { (*fold).touch(slot) }; }
         ChangeLog::note(&self.out.log, slot);
@@ -2070,6 +2097,8 @@ struct KeyedInner<'s, K, V> {
     index: BTreeMap<K, u32>,
     slots: Vec<Slot<K, V>>,
     folds: Vec<*const (dyn Touch + 's)>,
+    /// How many slots hold a value: `len` outside a transition.
+    live: usize,
 }
 
 /// One key's entry. A removed key keeps its slot (and node), reused if the
@@ -2379,8 +2408,10 @@ impl<'s, 'env> Cx<'s, 'env> {
     /// rows ask `is(cx, &id)`, and a new choice runs two rows, not all.
     pub fn which<K: PartialEq + Clone + core::hash::Hash + 's>(&mut self, source: impl Fn(&Cx<'s, 'env>) -> K + 's) -> Which<'s, 's, K> {
         let chosen = self.input(source(self));
-        self.effect(source, move |cx, new| choose(cx, chosen, new));
-        Which { chosen }
+        // SAFETY: the allocation lives until the context is dropped.
+        let keys: &'s WhichKeys = unsafe { &*self.alloc(WhichKeys::new()) };
+        self.effect(source, move |cx, new| choose(cx, chosen, keys, new));
+        Which { chosen, keys }
     }
 
     /// Creates a derived cell and computes it once.
@@ -3112,7 +3143,7 @@ impl<'s, 'env> Cx<'s, 'env> {
         // is never written through its pointer after it is shared.
         let (structure, structure_flag) = self.new_flag(driver);
         let (changes, changes_flag) = self.new_flag(driver);
-        let inner = KeyedInner { index: BTreeMap::new(), slots: Vec::new(), folds: Vec::new() };
+        let inner = KeyedInner { index: BTreeMap::new(), slots: Vec::new(), folds: Vec::new(), live: 0 };
         let flags = UnsafeCell::new(alloc::vec![structure_flag, changes_flag]);
         let ptr = self.alloc(Keyed { structure, changes, inner: UnsafeCell::new(inner), driver: Some(driver), flags, absent: RefCell::new(BTreeMap::new()), log: RefCell::new(None), places: RefCell::new(BTreeMap::new()), kept: RefCell::new(Arena::new(1024)), _brand: PhantomData });
         // SAFETY: as in `input`.
@@ -3127,13 +3158,31 @@ impl<'s, 'env> Cx<'s, 'env> {
         self.refresh(driver);
     }
 
-    /// A new flag node of a projection, reading its driver.
-    fn flag<K, V>(&self, keyed: &Keyed<'s, K, V>, driver: u32) -> u32 {
-        let (node, flag) = self.new_flag(driver);
-        // SAFETY: the flag list changes only here, and nothing holds a
-        // reference to it.
-        unsafe { &mut *keyed.flags.get() }.push(flag);
-        node
+    /// Reads a key of a collection: its node, and for a projection's key
+    /// (a plain node, which no rule computes) the projection's driver with
+    /// no leaves: a change to the driver's sources marks the reader to be
+    /// checked, and the driver's run marks it dirty only if it changes
+    /// this key. Keys do not read the driver, so a run costs the keys it
+    /// changed, not every key the projection has held.
+    /// Takes on `id`'s transition state in the running rule, as a read of
+    /// it would, without recording an edge.
+    fn track_hold_of(&self, id: u32) {
+        let mut graph = self.graph.borrow_mut();
+        if graph.nodes[id as usize].hold != 0 && graph.runs.last().is_some_and(|run| run.reader != id) { graph.track_hold(id); }
+    }
+
+    #[inline]
+    fn read_key(&self, driver: Option<u32>, node: u32, aspects: Aspects) {
+        self.refresh(node);
+        self.track(node, aspects);
+        if let Some(driver) = driver && !self.graph.borrow().nodes[node as usize].is_derived() { self.track(driver, Aspects::NONE); }
+    }
+
+    /// A projection's run changed a key: its readers become dirty, as a
+    /// rule's changed value makes its own readers (not a write: nothing
+    /// is logged for a transition).
+    fn key_changed(&self, node: u32) {
+        self.graph.borrow_mut().changed(node, ALL);
     }
 
     /// A flag node reading `driver`, and its allocation (freed by its
@@ -3193,7 +3242,9 @@ impl<'s, 'env> Cx<'s, 'env> {
             }
         };
         let structural = unsafe { &*keyed.inner.get() }.slots[slot as usize].value.is_none();
-        self.keyed_write(keyed, slot, structural).slots[slot as usize].value.replace(value)
+        let inner = self.keyed_write(keyed, slot, structural);
+        if structural { inner.live += 1; }
+        inner.slots[slot as usize].value.replace(value)
     }
 
     /// Removes a key; returns its value.
@@ -3202,7 +3253,9 @@ impl<'s, 'env> Cx<'s, 'env> {
         let inner = unsafe { &*keyed.inner.get() };
         let &slot = inner.index.get(key)?;
         inner.slots[slot as usize].value.as_ref()?;
-        self.keyed_write(keyed, slot, true).slots[slot as usize].value.take()
+        let inner = self.keyed_write(keyed, slot, true);
+        inner.live -= 1;
+        inner.slots[slot as usize].value.take()
     }
 
     /// A key's value, to change in place. The entry counts as changed.
@@ -3258,18 +3311,17 @@ impl<'s, 'env> Cx<'s, 'env> {
                 if entry.node.get() == NO_NODE && self.graph.borrow().runs.is_empty() { return self.slot_value(entry, self.holding()); }
                 // A removed key keeps its slot; reinserting writes its node.
                 let node = self.entry_node(entry);
-                self.refresh(node);
-                self.track(node, aspects);
+                self.read_key(keyed.driver, node, aspects);
                 self.slot_value(entry, self.holding())
             }
             None => {
                 let existing = keyed.absent.borrow().get(key).copied();
                 let node = existing.unwrap_or_else(|| {
-                    let node = match keyed.driver { Some(driver) => self.flag(keyed, driver), None => self.new_node() };
+                    let node = self.new_node();
                     keyed.absent.borrow_mut().insert(key.clone(), node);
                     node
                 });
-                self.read_node(node);
+                self.read_key(keyed.driver, node, ALL);
                 None
             }
         }
@@ -3281,7 +3333,10 @@ impl<'s, 'env> Cx<'s, 'env> {
         let inner = self.keyed_read(keyed);
         self.read_node(keyed.structure);
         let holding = self.holding();
-        inner.slots.iter().filter(|s| self.slot_value(s, holding).is_some()).count()
+        // During a transition a read outside rules sees held values: count.
+        if holding { return inner.slots.iter().filter(|s| self.slot_value(s, true).is_some()).count(); }
+        debug_assert_eq!(inner.live, inner.slots.iter().filter(|s| s.value.is_some()).count());
+        inner.live
     }
 
     /// The keys in order. Tracks insertions and removals, not values.

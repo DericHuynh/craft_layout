@@ -476,8 +476,14 @@ impl<'b, 'p, 's, 'env> Scoped<'b, 'p, 's, 'env> {
     pub fn which<K: PartialEq + Clone + core::hash::Hash + 's>(&mut self, source: impl Fn(&Cx<'s, 'env>) -> K + 'b) -> crate::Which<'b, 's, K> {
         let first = source(&self.cx);
         let chosen = self.input(first);
-        self.effect(source, move |cx, new| crate::choose(cx, chosen, new));
-        crate::Which { chosen }
+        // Its key nodes go with this scope, as a collection's do.
+        let keys = self.keep(crate::WhichKeys::new());
+        let erased: *const (dyn crate::OwnedNodes + 's) = keys;
+        self.rec().collections.push(erased);
+        // SAFETY: as in `input`.
+        let keys: &'b crate::WhichKeys = unsafe { &*keys };
+        self.effect(source, move |cx, new| crate::choose(cx, chosen, keys, new));
+        crate::Which { chosen, keys }
     }
 
     /// An effect that stops when this scope ends ([`Cx::effect`]).
