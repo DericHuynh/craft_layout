@@ -57,7 +57,7 @@ fn counts_sums_and_extremes() {
         let sum = items.iter().sum(cx);
         let max = items.iter().max(cx);
         let min = items.iter().map(|_, _, &v| v.abs()).min(cx);
-        assert_eq!((cx[count], cx[pos], cx[sum], cx[max], cx[min]), (4, 2, 7, Some((1, 5)), Some((4, 0))));
+        assert_eq!((cx[count], cx[pos], cx[sum], cx[max], cx[min]), (4, 2, 7, Some((3, 5)), Some((4, 0))));
         cx.remove(items, &1);
         cx.insert(items, 4, 9);
         assert_eq!((cx[count], cx[pos], cx[sum], cx[max], cx[min]), (3, 2, 11, Some((4, 9)), Some((2, 3))));
@@ -73,7 +73,7 @@ fn consumers_in_a_scope() {
         for _ in 0..10 {
             let (child, (sum, first)) = cx.scope(|cx| {
                 let sum = items.iter().sum(cx);
-                let first = items.iter().sort_by(|_, _, &v| v).first(cx);
+                let first = items.iter().sort_by_key(|_, _, &v| v).first(cx);
                 (cx[sum], cx[first])
             });
             assert_eq!(sum, cx.iter(items).map(|(_, v)| *v).sum::<u32>());
@@ -93,15 +93,15 @@ fn sorted_matches_a_sort_from_scratch() {
         root(|cx| {
             let items = cx.keyed::<u32, u32>();
             let shift = cx.input(0u32);
-            macro_rules! sorted { () => { items.iter().sort_by(move |cx, _, &v| (v + cx[shift]) % 7) } }
+            macro_rules! sorted { () => { items.iter().sort_by_key(move |cx, _, &v| (v + cx[shift]) % 7) } }
             let first = sorted!().first(cx);
             let last = sorted!().last(cx);
             let top = sorted!().take(4).collect(cx);
             let doubled_first = sorted!().filter(|_, &k, _| k % 3 != 0).map(|_, _, &v| v * 2).first(cx);
             let third = sorted!().nth(cx, 2);
-            let where5 = sorted!().position(cx, 5);
+            let where5 = sorted!().position_of(cx, 5);
             // Sorted after a stage: by the stage's item.
-            let by_double = items.iter().map(|_, _, &v| v * 2).sort_by(|_, &k, &w| (w % 5, k)).take(3).collect(cx);
+            let by_double = items.iter().map(|_, _, &v| v * 2).sort_by_key(|_, &k, &w| (w % 5, k)).take(3).collect(cx);
             // Key order positions.
             let lowest_key = items.iter().first(cx);
             let keys3 = items.iter().take(3).collect(cx);
@@ -158,7 +158,7 @@ fn a_take_window_changes_only_when_its_items_do() {
     root(|cx| {
         let items = cx.keyed::<u32, u32>();
         for k in 0..100 { cx.insert(items, k, k); }
-        let low3 = items.iter().sort_by(|_, _, &v| v).take(3).collect(cx);
+        let low3 = items.iter().sort_by_key(|_, _, &v| v).take(3).collect(cx);
         let runs = &runs;
         let keys = cx.derive(move |cx| { runs.set(runs.get() + 1); cx[low3].iter().map(|&(k, _)| k).collect::<Vec<_>>() });
         assert_eq!(cx[keys], [0, 1, 2]);

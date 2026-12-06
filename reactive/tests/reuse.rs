@@ -33,7 +33,7 @@ impl<'h, 's, 'env, C: Chain<'h, 's, 'env, Item = Task>> TaskChain<'h, 's, 'env> 
 fn summary<'h, 's, 'env, C: Build<'h, 's, 'env>, T: Chain<'h, 's, 'env, Key = u32, Item = Task, Order = KeyOrder> + Clone + 'h>(cx: &mut C, rows: &T) -> (&'h Derived<'s, usize>, &'h Derived<'s, u32>, &'h Derived<'s, Vec<(u32, u32)>>) where 's: 'h, 'env: 's, T::Value: 's {
     let count = rows.clone().count(cx);
     let total = rows.clone().hours().sum(cx);
-    let top = rows.clone().hours().sort_by(|_, _, &h| std::cmp::Reverse(h)).take(3).collect(cx);
+    let top = rows.clone().hours().sort_by_key(|_, _, &h| std::cmp::Reverse(h)).take(3).collect(cx);
     (count, total, top)
 }
 
@@ -71,7 +71,7 @@ fn a_function_returning_a_chain_finished_by_callers() {
         let count = open(tasks).count(cx);
         let hours = open(tasks).hours().sum(cx);
         let longest = open(tasks).hours().max(cx);
-        let shortest_two = open(tasks).sort_by(|_, _, t| t.hours).take(2).collect(cx);
+        let shortest_two = open(tasks).sort_by_key(|_, _, t| t.hours).take(2).collect(cx);
         assert_eq!((cx[count], cx[hours], cx[longest]), (4, 22, Some((5, 13))));
         assert_eq!(cx[shortest_two].iter().map(|(k, _)| *k).collect::<Vec<_>>(), [4, 1]);
         cx.get_mut(tasks, &5).unwrap().done = true;

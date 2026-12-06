@@ -88,7 +88,7 @@ Source ──batch of deltas──▶ Stage ∘ Stage ∘ … ──batch of del
 - **Sorting is a stage.** `sort_by(by)` keeps an `Order` and turns entry
   deltas into position deltas. `first`, `last`, `nth`, `position`,
   `take(n)` and windows are sinks after it. `sorted_iter(by)` becomes
-  `iter().sort_by(by)`: one chain type, adapters before and after
+  `iter().sort_by_key(by)`: one chain type, adapters before and after
   sorting.
 - **`Build` is ownership only:** `fn own<P: Pipeline>(&mut self, p: P) -> &'h P::Out`.
   Root or scope is the one thing a builder decides. Sinks never touch
@@ -128,6 +128,43 @@ implementing those. Integers give the sum from scratch, overflow behaving
 as std arithmetic does (a panic in debug builds); floats may differ in the
 last bits, as adding and taking out rounds.
 
+## 3d. Std's `Iterator`, incrementally
+
+Each method behaves as std's does on the items in the chain's order (key
+order by default), checked by `tests/std_methods.rs` against std over the
+same items. Ties follow std: `max*` keep the last of equal items, `min*`
+the first. Costs are per changed entry; bench at 10,000 entries.
+
+| Std | Here | Per change | Bench |
+|---|---|---|---|
+| `map`, `filter`, `filter_map`, `inspect` | adapters; may read cells | one entry run | |
+| `sort_by_key` | `sort_by_key(key)`; key may read cells | O(log n) | |
+| `sort_by` | `sort_by(compare)`: a total order, no cells | O(log n) | 110 ns + `first` |
+| `rev`, `skip`, `take` | on ordered chains; compose (`rev().skip(1).take(2)`) | O(log n) | 195 ns `rev().take(5)` |
+| `next`, `last`, `nth` | `first`, `last`, `nth` | O(log n) | |
+| `count`, `sum` | | O(1) | 93 ns `map + sum` |
+| `product`, `fold`, `reduce` | segment tree; `op` associative and commutative (as rayon's `reduce`) | O(log n) | 105 ns |
+| `any`, `all` | counts | O(1) | 114 ns |
+| `find`, `find_map` | the first match in order | O(log n) | |
+| `position` | `position(p)`: two orders kept | O(log n) | 138 ns |
+| | `position_of(key)`: where a key's item is | O(log n) | |
+| `max`, `min` | | O(1) until the winner leaves | |
+| `max_by_key`, `min_by_key`, `max_by`, `min_by` | the key or comparator sees only items; floats via `total_cmp` | O(1) until the winner leaves | 92 ns |
+| `partition`, `unzip` | two collections | as `collect` | |
+| `collect` | keyed (key order) or bag (unordered) | O(1) / O(log n) | |
+
+Not provided, and why:
+
+- `enumerate`, `step_by`, positional `zip`: an insertion shifts every later
+  position, so a change is O(n). Use `position_of`, a window
+  (`skip(n).take(m)`), or a join by key (future).
+- `chain`, `flat_map`, `flatten`: one-to-many entries or merged key spaces
+  (future).
+- `scan`, and a `fold` whose `op` depends on order: sequential state; a
+  sorted window and a derived cell instead.
+- `peekable`, `fuse`, `cycle`, `by_ref`, `try_*`: consuming a stream; a
+  chain is a description, never consumed.
+
 ## 3a. Properties carried down the chain
 
 A chain's type carries properties that each method reads to choose its
@@ -137,11 +174,11 @@ compile error.
 
 | Property | Values | Set by |
 |---|---|---|
-| Order | `KeyOrder` (default), `SortedBy<B>`, `Unordered` | `iter()`, `.sort_by(b)`, `.unordered()` |
+| Order | `KeyOrder` (default), `SortedBy<B>`, `Unordered` | `iter()`, `.sort_by_key(b)`, `.sort_by(cmp)`, `.unordered()` |
 | Execution | `Sequential` (default), `Parallel` | `.parallel()`, `.sequential()` |
 
 ```rust
-items.iter().parallel().filter(..).sort_by(|_, _, t| t.due).take(20).collect(cx); // parallel, sorted window
+items.iter().parallel().filter(..).sort_by_key(|_, _, t| t.due).take(20).collect(cx); // parallel, sorted window
 items.iter().unordered().map(..).collect(cx);       // a bag: dense, swap-back removal
 items.iter().parallel().filter(..).sequential().max(cx);
 ```
@@ -208,6 +245,46 @@ node runs), and the order's copy of each key. Testing a slot's presence
 reads a second array (the bitset): a scan that tests slots one by one in
 key order (`max`'s seek to the next tie) is about 11% slower than with
 `Option` in place; sweeps over present slots are not.
+
+## 3e. Batches and SIMD
+
+A batch that touches at least a quarter of a consumer's slots (and 64 or
+more: a transaction rewriting a list, a pipeline built over existing
+entries) updates the per-slot items, then rebuilds the sink from them
+(`Sink::rebuild`) instead of feeding it each change. The rebuilds are
+written for the compiler to vectorize at the SSE2 baseline (no
+`target-cpu`, no intrinsics): the item store hands each fully present
+64-slot word over as a plain slice (`Items::words`), and the loops over
+it have no branches or early exits.
+
+- `sum`, `count`, `any`/`all`: one sweep (`paddq` and the like: 65 of the
+  153 instructions of `SumSink<u64>::rebuild` are packed).
+- `max`/`min`: two sweeps, a branch-free select for the best value (a
+  vector max or min for numbers: 278 packed in the `u32` pipeline, 165 in
+  the `u64` one), then a compare per item for ties, keys compared only
+  between ties.
+- The order and `position(p)`: one sort, cut into blocks (a batch of all
+  100,000 entries, then `first`: 291 → 100 ns an entry).
+- `fold`/`reduce`/`product`: leaves refilled, combined bottom-up once
+  (O(n), not O(n log n)); a tree, not vectorized.
+
+The order's searches (sorted blocks) halve to a window of 8 items, then
+count the items before the one sought with a compare and add each, no
+branch (`count_before`): vectorized for small plain items (32 packed
+instructions in each `(u32, u32)` search), binary throughout for items
+that own memory. Blocks keep items and slots apart, and every block's last
+item sits in one contiguous `fences` array, so finding the block no longer
+touches each block's own allocation. Counting a whole block and all fences
+was tried first and was slower (284 → 552 ns, change + `first` at 10,000):
+at SSE2 width a lexicographic pair compare costs about 10 operations per 4
+items, more than the branches it saves. With the window, change + `first`
+at 200,000 entries 610 → 442 ns, `position_of` 650 → 488 ns, at 10,000
+284 → 257 ns.
+
+For `sum`, `max`, `count` and `any` a full batch costs about 57–61 ns an
+entry either way: about 730 instructions an entry, mostly the write path
+(the key's B-tree lookup, about 30%; marking the collection's `changes`
+cell's readers again on each write, about 20%), not the sink.
 
 ## 4. Closures that read the graph
 

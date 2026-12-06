@@ -48,20 +48,56 @@ pub struct Unordered;
 #[doc(hidden)]
 pub trait Order {
     /// What an item carries for the order: the sort key (owned, as sort
-    /// keys are: numbers, strings, enums), or nothing.
-    type Key: Ord + Clone + 'static;
+    /// keys are: numbers, strings, enums), the item itself for a
+    /// comparator's order, or nothing. Compared by the chain's `Rank`.
+    type Key: Clone + PartialEq + 'static;
     /// How ties break.
     type Ties: Ties + 'static;
 }
 impl Order for KeyOrder { type Key = (); type Ties = ByKey; }
-impl<S: Ord + Clone + 'static> Order for SortedBy<S> { type Key = S; type Ties = ByKey; }
+impl<S: Clone + PartialEq + 'static> Order for SortedBy<S> { type Key = S; type Ties = ByKey; }
+impl<W: Clone + PartialEq + 'static> Order for SortedWith<W> { type Key = W; type Ties = ByKey; }
 impl Order for Unordered { type Key = (); type Ties = BySlot; }
 
 /// An order with positions: key order, or sorted.
 #[doc(hidden)]
 pub trait Positional: Order {}
 impl Positional for KeyOrder {}
-impl<S: Ord + Clone + 'static> Positional for SortedBy<S> {}
+impl<S: Clone + PartialEq + 'static> Positional for SortedBy<S> {}
+impl<W: Clone + PartialEq + 'static> Positional for SortedWith<W> {}
+
+/// Sorted by a comparator ([`Chain::sort_by`]), then by key.
+pub struct SortedWith<W>(PhantomData<fn() -> W>);
+
+/// How two values compare for an order, `max` or `min`: by their own
+/// `Ord` (`Natural`), a key's (`KeyRank`), or a comparator's
+/// (`CmpRank`). An implementation detail of the chains.
+#[doc(hidden)]
+pub trait Rank<A> {
+    #[doc(hidden)]
+    fn rank(&self, a: &A, b: &A) -> core::cmp::Ordering;
+}
+/// By the values' own `Ord`.
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct Natural;
+impl<A: Ord> Rank<A> for Natural { #[inline] fn rank(&self, a: &A, b: &A) -> core::cmp::Ordering { a.cmp(b) } }
+/// By a key of each value.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct KeyRank<F>(F);
+impl<A, S: Ord, F: Fn(&A) -> S> Rank<A> for KeyRank<F> { #[inline] fn rank(&self, a: &A, b: &A) -> core::cmp::Ordering { (self.0)(a).cmp(&(self.0)(b)) } }
+/// By a comparator.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct CmpRank<F>(F);
+impl<A, F: Fn(&A, &A) -> core::cmp::Ordering> Rank<A> for CmpRank<F> { #[inline] fn rank(&self, a: &A, b: &A) -> core::cmp::Ordering { (self.0)(a, b) } }
+
+/// What `product` needs, all std: the empty product (`Product`, as
+/// `Iterator::product`), multiplication by reference, `Clone` and
+/// `PartialEq`. Implemented for every such type: never by hand.
+pub trait Multipliable: core::iter::Product + Clone + PartialEq where for<'a> &'a Self: core::ops::Mul<&'a Self, Output = Self> {}
+impl<T: core::iter::Product + Clone + PartialEq> Multipliable for T where for<'a> &'a T: core::ops::Mul<&'a T, Output = T> {}
 
 /// What `sum` needs, all std: the empty sum (`Sum`, as `Iterator::sum`),
 /// an item put in (`+=` by reference) and taken out (`-=`), and `Clone`
@@ -124,6 +160,12 @@ pub trait Chain<'h, 's, 'env>: Sized {
     #[doc(hidden)]
     const LENDS: bool = false;
 
+    /// How the chain's order keys compare.
+    #[doc(hidden)]
+    type Ranker: Rank<<Self::Order as Order>::Key> + Clone + 'static;
+    #[doc(hidden)]
+    fn __ranker(&self) -> Self::Ranker;
+
     /// Each item through `f`, in the same order.
     fn map<W, F: Fn(&Cx<'s, 'env>, &Self::Key, &Self::Item) -> W>(self, f: F) -> Map<Self, F, W> { Map { chain: self, f, _w: PhantomData } }
 
@@ -133,15 +175,33 @@ pub trait Chain<'h, 's, 'env>: Sized {
     /// Each item through `f`, those it gives `None` left out.
     fn filter_map<W, F: Fn(&Cx<'s, 'env>, &Self::Key, &Self::Item) -> Option<W>>(self, f: F) -> FilterMap<Self, F, W> { FilterMap { chain: self, f, _w: PhantomData } }
 
-    /// The items in the order of `by(cx, key, item)`, then key, kept in
+    /// Calls `f` on each item as its entry runs (when it or a cell its
+    /// stages read changes), passing it on unchanged.
+    fn inspect<F: Fn(&Cx<'s, 'env>, &Self::Key, &Self::Item)>(self, f: F) -> Inspect<Self, F> { Inspect { chain: self, f } }
+
+    /// The items in the order of `key(cx, key, item)`, then key, kept in
     /// sorted blocks: a change costs O(log n) and a move within one block.
-    fn sort_by<S: Ord + Clone + 'static, F: Fn(&Cx<'s, 'env>, &Self::Key, &Self::Item) -> S>(self, by: F) -> SortBy<Self, F, S> { SortBy { chain: self, by, _s: PhantomData } }
+    fn sort_by_key<S: Ord + Clone + 'static, F: Fn(&Cx<'s, 'env>, &Self::Key, &Self::Item) -> S>(self, key: F) -> SortBy<Self, F, S> { SortBy { chain: self, by: key, _s: PhantomData } }
+
+    /// The items in the order `compare` gives, then key ([`sort_by_key`](Self::sort_by_key));
+    /// floats sort with `|a, b| a.total_cmp(b)`. `compare` sees only the
+    /// items (it reads no cells: comparing happens outside entries' runs),
+    /// and must be a total order, as std's `sort_by` asks; each item is
+    /// kept a second time, in the order.
+    fn sort_by<F: Fn(&Self::Item, &Self::Item) -> core::cmp::Ordering + Clone + 'static>(self, compare: F) -> SortWith<Self, F> where Self::Item: Clone + PartialEq + 'static { SortWith { chain: self, compare } }
 
     /// The same items with no order ([`Unordered`]).
     fn unordered(self) -> NoOrder<Self> { NoOrder { chain: self } }
 
+    /// The items in reverse order, for `first`, `last`, `nth`, `take`.
+    fn rev(self) -> Positioned<Self> where Self::Order: Positional { Positioned { chain: self, front: 0, back: 0, reversed: true } }
+
+    /// The items after the first `n`, for `first`, `last`, `nth`, `take`:
+    /// `skip(n).take(m).collect` is a page.
+    fn skip(self, n: usize) -> Positioned<Self> where Self::Order: Positional { Positioned { chain: self, front: n, back: 0, reversed: false } }
+
     /// The first `n` items in the order, to collect.
-    fn take(self, n: usize) -> Take<Self> where 's: 'h, 'env: 's, Self::Order: Positional { Take { chain: self, n } }
+    fn take(self, n: usize) -> Take<Self> where Self::Order: Positional { Take { at: Positioned { chain: self, front: 0, back: 0, reversed: false }, n } }
 
     /// How many items there are: entries run into the count, with no
     /// collection between.
@@ -156,37 +216,130 @@ pub trait Chain<'h, 's, 'env>: Sized {
         self.__reduce(cx, SumSink(<Self::Item as Sum>::sum(core::iter::empty())))
     }
 
-    /// The largest item and its key: of equal ones, the first in key order
-    /// (by slot, unordered). O(1) a change unless it takes the winner: then
-    /// the next equal one after it, or, with none left, a scan on the next
-    /// read.
-    fn max<C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, Option<(Self::Key, Self::Item)>> where 's: 'h, 'env: 's, Self: 'h, Self::Item: 's, Self::Item: Ord + Clone {
-        self.__reduce(cx, BestSink::<Self::Item, true, <Self::Order as Order>::Ties>::new())
+    /// The items multiplied, as `Iterator::product` would, kept in a
+    /// segment tree: O(log n) a change (a product cannot take a factor
+    /// back out, a zero having none to divide by).
+    fn product<C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, Self::Item> where 's: 'h, 'env: 's, Self: 'h, Self::Item: Multipliable + 's, for<'a> &'a Self::Item: core::ops::Mul<&'a Self::Item, Output = Self::Item> {
+        let one = <Self::Item as core::iter::Product>::product(core::iter::empty());
+        self.__reduce(cx, FoldSink::new(one, |a: &Self::Item, b: &Self::Item| a * b))
     }
 
-    /// The smallest item and its key ([`max`](Self::max)).
-    fn min<C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, Option<(Self::Key, Self::Item)>> where 's: 'h, 'env: 's, Self: 'h, Self::Item: 's, Self::Item: Ord + Clone {
-        self.__reduce(cx, BestSink::<Self::Item, false, <Self::Order as Order>::Ties>::new())
+    /// The items combined by `op` from `identity`, kept in a segment tree:
+    /// O(log n) a change. As rayon's `reduce`, `op` must be associative and
+    /// commutative, and `identity` its identity, for the result to be the
+    /// same whatever order entries change in; it sees only items (map
+    /// first to fold into another type).
+    fn fold<C: Build<'h, 's, 'env>, F: Fn(&Self::Item, &Self::Item) -> Self::Item + 'h>(self, cx: &mut C, identity: Self::Item, op: F) -> &'h Derived<'s, Self::Item> where 's: 'h, 'env: 's, Self: 'h, Self::Item: Clone + PartialEq + 's {
+        self.__reduce(cx, FoldSink::new(identity, op))
     }
 
-    /// The first item in the order and its key. O(log n) a change.
-    fn first<C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, Option<(Self::Key, Self::Item)>> where 's: 'h, 'env: 's, Self::Order: Positional, Self: 'h, Self::Item: 's, Self::Item: Clone + PartialEq {
-        self.__reduce(cx, OrderSink::new(First))
+    /// The items combined by `op`, `None` when there are none ([`fold`](Self::fold)).
+    fn reduce<C: Build<'h, 's, 'env>, F: Fn(&Self::Item, &Self::Item) -> Self::Item + 'h>(self, cx: &mut C, op: F) -> &'h Derived<'s, Option<Self::Item>> where 's: 'h, 'env: 's, Self: 'h, Self::Item: Clone + PartialEq + 's {
+        self.__reduce(cx, ReduceSink { seg: Seg::new(), op })
+    }
+
+    /// Whether any item satisfies `p`: counts kept, O(1) a change.
+    fn any<C: Build<'h, 's, 'env>, F: Fn(&Cx<'s, 'env>, &Self::Key, &Self::Item) -> bool + 'h>(self, cx: &mut C, p: F) -> &'h Derived<'s, bool> where 's: 'h, 'env: 's, Self: 'h {
+        self.map(p).__reduce(cx, TruthSink { yes: 0, no: 0, any: true })
+    }
+
+    /// Whether every item satisfies `p` (true with none): counts kept.
+    fn all<C: Build<'h, 's, 'env>, F: Fn(&Cx<'s, 'env>, &Self::Key, &Self::Item) -> bool + 'h>(self, cx: &mut C, p: F) -> &'h Derived<'s, bool> where 's: 'h, 'env: 's, Self: 'h {
+        self.map(p).__reduce(cx, TruthSink { yes: 0, no: 0, any: false })
+    }
+
+    /// The largest item and its key: of equal ones the last in key order,
+    /// as std's `max` (by slot, unordered). O(1) a change unless it takes
+    /// the winner: then the nearest equal one, or, with none left, a scan
+    /// on the next read.
+    fn max<C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, Option<(Self::Key, Self::Item)>> where 's: 'h, 'env: 's, Self: 'h, Self::Item: Ord + Clone + 's {
+        self.__reduce(cx, BestSink::<Self::Item, true, <Self::Order as Order>::Ties, Natural>::new(Natural))
+    }
+
+    /// The smallest item and its key: of equal ones the first, as std's
+    /// `min` ([`max`](Self::max)).
+    fn min<C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, Option<(Self::Key, Self::Item)>> where 's: 'h, 'env: 's, Self: 'h, Self::Item: Ord + Clone + 's {
+        self.__reduce(cx, BestSink::<Self::Item, false, <Self::Order as Order>::Ties, Natural>::new(Natural))
+    }
+
+    /// The item with the largest `key(item)` ([`max`](Self::max)); `key`
+    /// sees only the item (comparing happens outside entries' runs).
+    fn max_by_key<C: Build<'h, 's, 'env>, S: Ord, F: Fn(&Self::Item) -> S + 'h>(self, cx: &mut C, key: F) -> &'h Derived<'s, Option<(Self::Key, Self::Item)>> where 's: 'h, 'env: 's, Self: 'h, Self::Item: Clone + PartialEq + 's {
+        self.__reduce(cx, BestSink::<Self::Item, true, <Self::Order as Order>::Ties, KeyRank<F>>::new(KeyRank(key)))
+    }
+
+    /// The item with the smallest `key(item)` ([`max_by_key`](Self::max_by_key)).
+    fn min_by_key<C: Build<'h, 's, 'env>, S: Ord, F: Fn(&Self::Item) -> S + 'h>(self, cx: &mut C, key: F) -> &'h Derived<'s, Option<(Self::Key, Self::Item)>> where 's: 'h, 'env: 's, Self: 'h, Self::Item: Clone + PartialEq + 's {
+        self.__reduce(cx, BestSink::<Self::Item, false, <Self::Order as Order>::Ties, KeyRank<F>>::new(KeyRank(key)))
+    }
+
+    /// The largest item by `compare` ([`max`](Self::max)): floats with
+    /// `|a, b| a.total_cmp(b)`; `compare` must be a total order.
+    fn max_by<C: Build<'h, 's, 'env>, F: Fn(&Self::Item, &Self::Item) -> core::cmp::Ordering + 'h>(self, cx: &mut C, compare: F) -> &'h Derived<'s, Option<(Self::Key, Self::Item)>> where 's: 'h, 'env: 's, Self: 'h, Self::Item: Clone + PartialEq + 's {
+        self.__reduce(cx, BestSink::<Self::Item, true, <Self::Order as Order>::Ties, CmpRank<F>>::new(CmpRank(compare)))
+    }
+
+    /// The smallest item by `compare` ([`max_by`](Self::max_by)).
+    fn min_by<C: Build<'h, 's, 'env>, F: Fn(&Self::Item, &Self::Item) -> core::cmp::Ordering + 'h>(self, cx: &mut C, compare: F) -> &'h Derived<'s, Option<(Self::Key, Self::Item)>> where 's: 'h, 'env: 's, Self: 'h, Self::Item: Clone + PartialEq + 's {
+        self.__reduce(cx, BestSink::<Self::Item, false, <Self::Order as Order>::Ties, CmpRank<F>>::new(CmpRank(compare)))
+    }
+
+    /// The first item in the order and its key (std's `next`). O(log n) a
+    /// change.
+    fn first<C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, Option<(Self::Key, Self::Item)>> where 's: 'h, 'env: 's, Self::Order: Positional, Self: 'h, Self::Item: Clone + PartialEq + 's {
+        Positioned::new(self).first(cx)
     }
 
     /// The last item in the order and its key.
-    fn last<C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, Option<(Self::Key, Self::Item)>> where 's: 'h, 'env: 's, Self::Order: Positional, Self: 'h, Self::Item: 's, Self::Item: Clone + PartialEq {
-        self.__reduce(cx, OrderSink::new(Last))
+    fn last<C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, Option<(Self::Key, Self::Item)>> where 's: 'h, 'env: 's, Self::Order: Positional, Self: 'h, Self::Item: Clone + PartialEq + 's {
+        Positioned::new(self).last(cx)
     }
 
     /// The item at position `i` in the order and its key.
-    fn nth<C: Build<'h, 's, 'env>>(self, cx: &mut C, i: usize) -> &'h Derived<'s, Option<(Self::Key, Self::Item)>> where 's: 'h, 'env: 's, Self::Order: Positional, Self: 'h, Self::Item: 's, Self::Item: Clone + PartialEq {
-        self.__reduce(cx, OrderSink::new(Nth(i)))
+    fn nth<C: Build<'h, 's, 'env>>(self, cx: &mut C, i: usize) -> &'h Derived<'s, Option<(Self::Key, Self::Item)>> where 's: 'h, 'env: 's, Self::Order: Positional, Self: 'h, Self::Item: Clone + PartialEq + 's {
+        Positioned::new(self).nth(cx, i)
+    }
+
+    /// The first item in the order that satisfies `p`, and its key.
+    fn find<C: Build<'h, 's, 'env>, F: Fn(&Cx<'s, 'env>, &Self::Key, &Self::Item) -> bool + 'h>(self, cx: &mut C, p: F) -> &'h Derived<'s, Option<(Self::Key, Self::Item)>> where 's: 'h, 'env: 's, Self::Order: Positional, Self: 'h, Self::Item: Clone + PartialEq + 's {
+        self.filter(p).first(cx)
+    }
+
+    /// The first `Some` that `f` gives in the order, and its key.
+    fn find_map<C: Build<'h, 's, 'env>, W: Clone + PartialEq + 's, F: Fn(&Cx<'s, 'env>, &Self::Key, &Self::Item) -> Option<W> + 'h>(self, cx: &mut C, f: F) -> &'h Derived<'s, Option<(Self::Key, W)>> where 's: 'h, 'env: 's, Self::Order: Positional, Self: 'h {
+        self.filter_map(f).first(cx)
+    }
+
+    /// Where the first item that satisfies `p` is in the order (std's
+    /// `position`): two orders kept, all items and those that satisfy
+    /// `p`, O(log n) a change.
+    fn position<C: Build<'h, 's, 'env>, F: Fn(&Cx<'s, 'env>, &Self::Key, &Self::Item) -> bool + 'h>(self, cx: &mut C, p: F) -> &'h Derived<'s, Option<usize>> where 's: 'h, 'env: 's, Self::Order: Positional, Self: 'h {
+        let rank = self.__ranker();
+        self.map(p).__reduce(cx, PositionSink { all: Tree::new(), hits: Tree::new(), rank })
     }
 
     /// Where `key`'s item is in the order, if present. O(log n).
-    fn position<C: Build<'h, 's, 'env>>(self, cx: &mut C, key: Self::Key) -> &'h Derived<'s, Option<usize>> where 's: 'h, 'env: 's, Self::Order: Positional, Self: 'h, Self::Item: 's, Self::Item: Clone + PartialEq {
-        self.__reduce(cx, OrderSink::new(Position(key)))
+    fn position_of<C: Build<'h, 's, 'env>>(self, cx: &mut C, key: Self::Key) -> &'h Derived<'s, Option<usize>> where 's: 'h, 'env: 's, Self::Order: Positional, Self: 'h, Self::Item: Clone + PartialEq + 's {
+        let rank = self.__ranker();
+        self.__reduce(cx, OrderSink::new(PositionOf(key), rank))
+    }
+
+    /// The items `p` keeps and those it does not, collected as
+    /// [`collect`](Self::collect) does: two consumers of the one chain.
+    #[allow(clippy::type_complexity)]
+    fn partition<C: Build<'h, 's, 'env>, F: Fn(&Cx<'s, 'env>, &Self::Key, &Self::Item) -> bool + Clone + 'h>(self, cx: &mut C, p: F) -> (&'h <Self::Order as Collects<'h, 's, 'env, Self::Key, Self::Item>>::Out, &'h <Self::Order as Collects<'h, 's, 'env, Self::Key, Self::Item>>::Out) where 's: 'h, 'env: 's, Self: Clone + 'h, Self::Order: Collects<'h, 's, 'env, Self::Key, Self::Item>, Self::Item: Clone {
+        let q = p.clone();
+        let yes = Filter { chain: self.clone(), keep: p }.collect(cx);
+        let no = Filter { chain: self, keep: move |cx: &Cx<'s, 'env>, k: &Self::Key, w: &Self::Item| !q(cx, k, w) }.collect(cx);
+        (yes, no)
+    }
+
+    /// Pairs' halves collected apart, as [`collect`](Self::collect) does.
+    #[allow(clippy::type_complexity)]
+    fn unzip<C: Build<'h, 's, 'env>, A: Clone + 's, B: Clone + 's>(self, cx: &mut C) -> (&'h <Self::Order as Collects<'h, 's, 'env, Self::Key, A>>::Out, &'h <Self::Order as Collects<'h, 's, 'env, Self::Key, B>>::Out) where 's: 'h, 'env: 's, Self: Chain<'h, 's, 'env, Item = (A, B)> + Clone + 'h, Self::Order: Collects<'h, 's, 'env, Self::Key, A> + Collects<'h, 's, 'env, Self::Key, B> {
+        let a = self.clone().map(|_: &Cx<'s, 'env>, _: &Self::Key, (a, _): &(A, B)| a.clone()).collect(cx);
+        let b = self.map(|_: &Cx<'s, 'env>, _: &Self::Key, (_, b): &(A, B)| b.clone()).collect(cx);
+        (a, b)
     }
 
     /// The items collected as the order has them: a keyed collection in key
@@ -219,7 +372,7 @@ pub trait Chain<'h, 's, 'env>: Sized {
     #[doc(hidden)]
     fn __count<C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, usize> where 's: 'h, 'env: 's, Self: 'h {
         let source = widen(self.__source());
-        &cx.__install(map_rule(source, move |cx: &Cx<'s, 'env>, k: &Self::Key, v: &Self::Value| self.__visit(cx, k, v, |_, _| ((), ())), Reduced::new(source, CountSink(0)))).out.cell
+        &cx.__install(map_rule(source, move |cx: &Cx<'s, 'env>, k: &Self::Key, v: &Self::Value| self.__visit(cx, k, v, |_, _| ((), ())), Reduced::new(source, CountSink { n: 0, skipped: 0 }))).out.cell
     }
 }
 
@@ -271,7 +424,7 @@ impl<'s, K, V> Keyed<'s, K, V> {
     ///     let total = prices.iter().sum(cx);
     ///     let dear = prices.iter().filter(|_, _, &p| p > 4).count(cx);
     ///     let top = prices.iter().max(cx);
-    ///     let cheapest = prices.iter().sort_by(|_, _, &p| p).first(cx);
+    ///     let cheapest = prices.iter().sort_by_key(|_, _, &p| p).first(cx);
     ///     assert_eq!((cx[total], cx[dear], cx[top], cx[cheapest]), (8, 1, Some(("cake", 5)), Some(("tea", 3))));
     ///     cx.insert(prices, "pie", 2); // each consumer takes in one entry
     ///     assert_eq!((cx[total], cx[dear], cx[top], cx[cheapest]), (10, 1, Some(("cake", 5)), Some(("pie", 2))));
@@ -291,6 +444,8 @@ impl<'h, 's, 'env, K: Ord + Clone + 's, V: 's> Chain<'h, 's, 'env> for Iter<'h, 
     type Item = V;
     type Order = KeyOrder;
     const LENDS: bool = true;
+    type Ranker = Natural;
+    fn __ranker(&self) -> Natural { Natural }
     fn __source(&self) -> &'h Keyed<'s, K, V> { self.source }
     #[inline]
     fn __visit<R>(&self, _: &Cx<'s, 'env>, _: &K, value: &V, then: impl FnOnce(&(), &V) -> R) -> Option<R> { Some(then(&(), value)) }
@@ -302,7 +457,7 @@ impl<'h, 's, 'env, K: Ord + Clone + 's, V: 's> Chain<'h, 's, 'env> for Iter<'h, 
     }
 
     fn __count<C: Build<'h, 's, 'env>>(self, cx: &mut C) -> &'h Derived<'s, usize> where 's: 'h, 'env: 's, Self: 'h {
-        &cx.__install(Reduce::new(widen(self.source), |_: &Cx<'s, 'env>, _: &K, _: &V| ((), ()), CountSink(0))).cell
+        &cx.__install(Reduce::new(widen(self.source), |_: &Cx<'s, 'env>, _: &K, _: &V| ((), ()), CountSink { n: 0, skipped: 0 })).cell
     }
 }
 
@@ -318,10 +473,21 @@ pub struct SortBy<C, F, S> { chain: C, by: F, _s: PhantomData<fn() -> S> }
 /// [`Chain::unordered`].
 #[derive(Clone)]
 pub struct NoOrder<C> { chain: C }
+/// [`Chain::inspect`].
+#[derive(Clone)]
+pub struct Inspect<C, F> { chain: C, f: F }
+/// [`Chain::sort_by`].
+#[derive(Clone)]
+pub struct SortWith<C, F> { chain: C, compare: F }
+/// [`Chain::skip`], [`Chain::rev`]: an ordered chain's positions from
+/// `front` to `len - back`, read forward or `reversed`.
+#[derive(Clone)]
+#[must_use = "`skip` and `rev` make nothing until a consumer (`first`, `last`, `nth`, `take(n).collect`, `count`) is called"]
+pub struct Positioned<C> { chain: C, front: usize, back: usize, reversed: bool }
 /// [`Chain::take`]: the first `n` items of an ordered chain, to collect.
 #[derive(Clone)]
 #[must_use = "`take` makes nothing until `collect` is called"]
-pub struct Take<C> { chain: C, n: usize }
+pub struct Take<C> { at: Positioned<C>, n: usize }
 
 impl<C: Clone, F: Clone, W> Clone for Map<C, F, W> { fn clone(&self) -> Self { Map { chain: self.chain.clone(), f: self.f.clone(), _w: PhantomData } } }
 impl<C: Clone, F: Clone, W> Clone for FilterMap<C, F, W> { fn clone(&self) -> Self { FilterMap { chain: self.chain.clone(), f: self.f.clone(), _w: PhantomData } } }
@@ -332,6 +498,8 @@ impl<'h, 's, 'env, C: Chain<'h, 's, 'env>, F: Fn(&Cx<'s, 'env>, &C::Key, &C::Ite
     type Value = C::Value;
     type Item = W;
     type Order = C::Order;
+    type Ranker = C::Ranker;
+    fn __ranker(&self) -> C::Ranker { self.chain.__ranker() }
     fn __source(&self) -> &'h Keyed<'s, C::Key, C::Value> { self.chain.__source() }
     #[inline]
     fn __visit<R>(&self, cx: &Cx<'s, 'env>, key: &C::Key, value: &C::Value, then: impl FnOnce(&<C::Order as Order>::Key, &W) -> R) -> Option<R> {
@@ -349,6 +517,8 @@ impl<'h, 's, 'env, C: Chain<'h, 's, 'env>, F: Fn(&Cx<'s, 'env>, &C::Key, &C::Ite
     type Value = C::Value;
     type Item = C::Item;
     type Order = C::Order;
+    type Ranker = C::Ranker;
+    fn __ranker(&self) -> C::Ranker { self.chain.__ranker() }
     fn __source(&self) -> &'h Keyed<'s, C::Key, C::Value> { self.chain.__source() }
     #[inline]
     fn __visit<R>(&self, cx: &Cx<'s, 'env>, key: &C::Key, value: &C::Value, then: impl FnOnce(&<C::Order as Order>::Key, &C::Item) -> R) -> Option<R> {
@@ -372,6 +542,8 @@ impl<'h, 's, 'env, C: Chain<'h, 's, 'env>, F: Fn(&Cx<'s, 'env>, &C::Key, &C::Ite
     type Value = C::Value;
     type Item = W;
     type Order = C::Order;
+    type Ranker = C::Ranker;
+    fn __ranker(&self) -> C::Ranker { self.chain.__ranker() }
     fn __source(&self) -> &'h Keyed<'s, C::Key, C::Value> { self.chain.__source() }
     #[inline]
     fn __visit<R>(&self, cx: &Cx<'s, 'env>, key: &C::Key, value: &C::Value, then: impl FnOnce(&<C::Order as Order>::Key, &W) -> R) -> Option<R> {
@@ -389,6 +561,8 @@ impl<'h, 's, 'env, C: Chain<'h, 's, 'env>, F: Fn(&Cx<'s, 'env>, &C::Key, &C::Ite
     type Value = C::Value;
     type Item = C::Item;
     type Order = SortedBy<S>;
+    type Ranker = Natural;
+    fn __ranker(&self) -> Natural { Natural }
     fn __source(&self) -> &'h Keyed<'s, C::Key, C::Value> { self.chain.__source() }
     #[inline]
     fn __visit<R>(&self, cx: &Cx<'s, 'env>, key: &C::Key, value: &C::Value, then: impl FnOnce(&S, &C::Item) -> R) -> Option<R> {
@@ -406,6 +580,8 @@ impl<'h, 's, 'env, C: Chain<'h, 's, 'env>> Chain<'h, 's, 'env> for NoOrder<C> {
     type Value = C::Value;
     type Item = C::Item;
     type Order = Unordered;
+    type Ranker = Natural;
+    fn __ranker(&self) -> Natural { Natural }
     const LENDS: bool = C::LENDS;
     fn __source(&self) -> &'h Keyed<'s, C::Key, C::Value> { self.chain.__source() }
     #[inline]
@@ -419,6 +595,44 @@ impl<'h, 's, 'env, C: Chain<'h, 's, 'env>> Chain<'h, 's, 'env> for NoOrder<C> {
 }
 
 
+impl<'h, 's, 'env, C: Chain<'h, 's, 'env>, F: Fn(&Cx<'s, 'env>, &C::Key, &C::Item)> Chain<'h, 's, 'env> for Inspect<C, F> {
+    type Key = C::Key;
+    type Value = C::Value;
+    type Item = C::Item;
+    type Order = C::Order;
+    type Ranker = C::Ranker;
+    fn __ranker(&self) -> C::Ranker { self.chain.__ranker() }
+    fn __source(&self) -> &'h Keyed<'s, C::Key, C::Value> { self.chain.__source() }
+    #[inline]
+    fn __visit<R>(&self, cx: &Cx<'s, 'env>, key: &C::Key, value: &C::Value, then: impl FnOnce(&<C::Order as Order>::Key, &C::Item) -> R) -> Option<R> {
+        self.chain.__visit(cx, key, value, |p, w| { (self.f)(cx, key, w); then(p, w) })
+    }
+    #[inline]
+    fn __take(&self, cx: &Cx<'s, 'env>, key: &C::Key, value: &C::Value) -> Option<(<C::Order as Order>::Key, C::Item)> where Self::Item: Clone {
+        let taken = self.chain.__take(cx, key, value)?;
+        (self.f)(cx, key, &taken.1);
+        Some(taken)
+    }
+}
+
+impl<'h, 's, 'env, C: Chain<'h, 's, 'env>, F: Fn(&C::Item, &C::Item) -> core::cmp::Ordering + Clone + 'static> Chain<'h, 's, 'env> for SortWith<C, F> where C::Item: Clone + PartialEq + 'static {
+    type Key = C::Key;
+    type Value = C::Value;
+    type Item = C::Item;
+    type Order = SortedWith<C::Item>;
+    type Ranker = CmpRank<F>;
+    fn __ranker(&self) -> CmpRank<F> { CmpRank(self.compare.clone()) }
+    fn __source(&self) -> &'h Keyed<'s, C::Key, C::Value> { self.chain.__source() }
+    #[inline]
+    fn __visit<R>(&self, cx: &Cx<'s, 'env>, key: &C::Key, value: &C::Value, then: impl FnOnce(&C::Item, &C::Item) -> R) -> Option<R> {
+        self.chain.__visit(cx, key, value, |_, w| then(w, w))
+    }
+    #[inline]
+    fn __take(&self, cx: &Cx<'s, 'env>, key: &C::Key, value: &C::Value) -> Option<(C::Item, C::Item)> where Self::Item: Clone {
+        self.chain.__take(cx, key, value).map(|(_, w)| (w.clone(), w))
+    }
+}
+
 /// A chain by reference: for a chain that outlives the consumers built
 /// from it (a component's, kept with it); each runs it per entry.
 impl<'r: 'h, 'h, 's, 'env, C: Chain<'h, 's, 'env>> Chain<'h, 's, 'env> for &'r C {
@@ -426,6 +640,8 @@ impl<'r: 'h, 'h, 's, 'env, C: Chain<'h, 's, 'env>> Chain<'h, 's, 'env> for &'r C
     type Value = C::Value;
     type Item = C::Item;
     type Order = C::Order;
+    type Ranker = C::Ranker;
+    fn __ranker(&self) -> C::Ranker { (**self).__ranker() }
     const LENDS: bool = C::LENDS;
     fn __source(&self) -> &'h Keyed<'s, C::Key, C::Value> { (**self).__source() }
     #[inline]
@@ -437,12 +653,45 @@ impl<'r: 'h, 'h, 's, 'env, C: Chain<'h, 's, 'env>> Chain<'h, 's, 'env> for &'r C
 }
 
 
+impl<C> Positioned<C> {
+    fn new(chain: C) -> Self { Positioned { chain, front: 0, back: 0, reversed: false } }
+    fn bounds(&self) -> Bounds { Bounds { front: self.front, back: self.back, reversed: self.reversed } }
+
+    /// The items after the next `n`.
+    pub fn skip(mut self, n: usize) -> Self { if self.reversed { self.back += n } else { self.front += n } self }
+    /// The same positions read the other way.
+    pub fn rev(mut self) -> Self { self.reversed = !self.reversed; self }
+    /// The next `n` items, to collect.
+    pub fn take(self, n: usize) -> Take<C> { Take { at: self, n } }
+
+    /// The first item and its key. O(log n) a change.
+    pub fn first<'h, 's, 'env, B: Build<'h, 's, 'env>>(self, cx: &mut B) -> &'h Derived<'s, Option<(C::Key, C::Item)>> where 's: 'h, 'env: 's, C: Chain<'h, 's, 'env> + 'h, C::Order: Positional, C::Item: Clone + PartialEq + 's {
+        let (bounds, rank) = (self.bounds(), self.chain.__ranker());
+        self.chain.__reduce(cx, OrderSink::new(At { bounds, at: Some(0) }, rank))
+    }
+    /// The last item and its key.
+    pub fn last<'h, 's, 'env, B: Build<'h, 's, 'env>>(self, cx: &mut B) -> &'h Derived<'s, Option<(C::Key, C::Item)>> where 's: 'h, 'env: 's, C: Chain<'h, 's, 'env> + 'h, C::Order: Positional, C::Item: Clone + PartialEq + 's {
+        let (bounds, rank) = (self.bounds(), self.chain.__ranker());
+        self.chain.__reduce(cx, OrderSink::new(At { bounds, at: None }, rank))
+    }
+    /// The item at position `i` and its key.
+    pub fn nth<'h, 's, 'env, B: Build<'h, 's, 'env>>(self, cx: &mut B, i: usize) -> &'h Derived<'s, Option<(C::Key, C::Item)>> where 's: 'h, 'env: 's, C: Chain<'h, 's, 'env> + 'h, C::Order: Positional, C::Item: Clone + PartialEq + 's {
+        let (bounds, rank) = (self.bounds(), self.chain.__ranker());
+        self.chain.__reduce(cx, OrderSink::new(At { bounds, at: Some(i) }, rank))
+    }
+    /// How many items there are between the bounds.
+    pub fn count<'h, 's, 'env, B: Build<'h, 's, 'env>>(self, cx: &mut B) -> &'h Derived<'s, usize> where 's: 'h, 'env: 's, C: Chain<'h, 's, 'env> + 'h {
+        let skipped = self.front + self.back;
+        self.chain.map(|_: &Cx<'s, 'env>, _: &C::Key, _: &C::Item| ()).__reduce(cx, CountSink { n: 0, skipped })
+    }
+}
+
 impl<C> Take<C> {
-    /// The first `n` items in the order: a change costs O(log n) to place
-    /// and `n` to compare the window; readers re-run when the window does.
-    pub fn collect<'h, 's: 'h, 'env: 's, B: Build<'h, 's, 'env>>(self, cx: &mut B) -> &'h Derived<'s, Vec<(C::Key, C::Item)>> where C: Chain<'h, 's, 'env> + 'h, C::Order: Positional, C::Item: Clone + PartialEq + 's {
-        let n = self.n;
-        self.chain.__reduce(cx, OrderSink::new(Window(n)))
+    /// The items, in order: a change costs O(log n) to place and `n` to
+    /// compare the window; readers re-run when the window does.
+    pub fn collect<'h, 's, 'env, B: Build<'h, 's, 'env>>(self, cx: &mut B) -> &'h Derived<'s, Vec<(C::Key, C::Item)>> where 's: 'h, 'env: 's, C: Chain<'h, 's, 'env> + 'h, C::Order: Positional, C::Item: Clone + PartialEq + 's {
+        let (bounds, n, rank) = (self.at.bounds(), self.n, self.at.chain.__ranker());
+        self.at.chain.__reduce(cx, OrderSink::new(Window { bounds, n }, rank))
     }
 }
 
@@ -464,34 +713,81 @@ fn widen<'h, 's, K, V>(source: &'h Keyed<'s, K, V>) -> &'s Keyed<'s, K, V> {
 /// `BLOCK` (each a sorted array), and the blocks' sizes in a Fenwick tree,
 /// so a position is found in O(log n) as in a balanced tree.
 ///
-/// Blocks, not a pointer tree: a change is a binary search over the
-/// blocks' last items, one inside a block, and a short move within it,
-/// all in contiguous memory (a treap walks some 25 dependent nodes). And a
-/// key range is a contiguous run of blocks, so `blocks.split_at_mut`
-/// hands disjoint key ranges to separate workers, checked by the borrow
-/// checker (`PIPELINES.md`).
+/// Blocks, not a pointer tree: a change finds its block among the blocks'
+/// last items (`fences`, contiguous), its place within the block, and
+/// moves at most a block's items, all in contiguous memory. Both searches
+/// count the items before the one sought, which for small plain items is
+/// a compare and add per item with no branch: the compiler vectorizes it
+/// (`count_before`). A key range is a contiguous run of blocks, so
+/// `blocks.split_at_mut` hands disjoint key ranges to separate workers,
+/// checked by the borrow checker (`PIPELINES.md`).
 pub(crate) struct Tree<T> {
     /// Non-empty, sorted, every item of one before every item of the next.
-    blocks: alloc::vec::Vec<alloc::vec::Vec<(T, u32)>>,
+    blocks: Vec<Block<T>>,
+    /// Each block's last item, in block order: what `block_of` searches.
+    fences: Vec<T>,
     /// Fenwick tree over the blocks' sizes (1-based).
-    sizes: alloc::vec::Vec<u32>,
+    sizes: Vec<u32>,
     len: usize,
 }
+
+/// A block's items and, apart, their slots: the items contiguous, for the
+/// counting search.
+struct Block<T> { items: Vec<T>, slots: Vec<u32> }
 
 /// Items per block, at most. Inserting moves up to this many; a full
 /// block splits in two.
 const BLOCK: usize = 128;
 
-impl<T: Ord> Tree<T> {
-    pub(crate) fn new() -> Self { Tree { blocks: alloc::vec::Vec::new(), sizes: alloc::vec::Vec::new(), len: 0 } }
+/// Searches narrow by halving to this many items, then count them.
+const WINDOW: usize = 8;
+
+/// How many of `sorted` come before `item`: its place. Halving down to a
+/// window of `WINDOW` items (a branch a step, each mispredicted half the
+/// time), then, for small plain items (numbers, small tuples of them), a
+/// count of compares with no branch, which vectorizes; items that own
+/// memory (strings), where a compare costs more, keep halving.
+#[inline]
+fn count_before<T>(sorted: &[T], item: &T, cmp: &impl Fn(&T, &T) -> core::cmp::Ordering) -> usize {
+    if !(core::mem::size_of::<T>() <= 16 && !core::mem::needs_drop::<T>()) {
+        return sorted.partition_point(|x| cmp(x, item).is_lt());
+    }
+    let (mut lo, mut hi) = (0, sorted.len());
+    while hi - lo > WINDOW {
+        let mid = lo + (hi - lo) / 2;
+        if cmp(&sorted[mid], item).is_lt() { lo = mid + 1 } else { hi = mid }
+    }
+    lo + sorted[lo..hi].iter().map(|x| cmp(x, item).is_lt() as usize).sum::<usize>()
+}
+
+impl<T> Tree<T> {
+    pub(crate) fn new() -> Self { Tree { blocks: Vec::new(), fences: Vec::new(), sizes: Vec::new(), len: 0 } }
 
     pub(crate) fn len(&self) -> usize { self.len }
 
+    /// The tree of `sorted` (in order, distinct): cut into blocks three
+    /// quarters full, room to grow before splitting.
+    pub(crate) fn from_sorted(sorted: Vec<(T, u32)>) -> Self where T: Clone {
+        let len = sorted.len();
+        let per = BLOCK * 3 / 4;
+        let mut blocks = Vec::with_capacity(len.div_ceil(per));
+        let mut fences = Vec::with_capacity(len.div_ceil(per));
+        let mut rest = sorted.into_iter().peekable();
+        while rest.peek().is_some() {
+            let (items, slots): (Vec<T>, Vec<u32>) = rest.by_ref().take(per).unzip();
+            fences.push(items.last().expect("a block is not empty").clone());
+            blocks.push(Block { items, slots });
+        }
+        let mut tree = Tree { blocks, fences, sizes: Vec::new(), len };
+        tree.rebuild();
+        tree
+    }
+
     /// The block `item` belongs in: the first whose last item is not
-    /// before it, else the last block.
-    fn block_of(&self, item: &T) -> usize {
-        let i = self.blocks.partition_point(|b| &b.last().expect("blocks are not empty").0 < item);
-        i.min(self.blocks.len().saturating_sub(1))
+    /// before it, else the last block. Many blocks: halve down to a window
+    /// of fences, then count.
+    fn block_of(&self, item: &T, cmp: &impl Fn(&T, &T) -> core::cmp::Ordering) -> usize {
+        count_before(&self.fences, item, cmp).min(self.blocks.len().saturating_sub(1))
     }
 
     /// The Fenwick tree from the blocks' sizes, after blocks came or went.
@@ -500,7 +796,7 @@ impl<T: Ord> Tree<T> {
         self.sizes.clear();
         self.sizes.resize(n + 1, 0);
         for i in 1..=n {
-            self.sizes[i] += self.blocks[i - 1].len() as u32;
+            self.sizes[i] += self.blocks[i - 1].items.len() as u32;
             let parent = i + (i & i.wrapping_neg());
             if parent <= n { self.sizes[parent] += self.sizes[i]; }
         }
@@ -516,19 +812,24 @@ impl<T: Ord> Tree<T> {
     }
 
     /// Files `item` (not already in) with `slot`.
-    pub(crate) fn insert(&mut self, item: T, slot: u32) {
+    pub(crate) fn insert(&mut self, item: T, slot: u32, cmp: &impl Fn(&T, &T) -> core::cmp::Ordering) where T: Clone {
         self.len += 1;
         if self.blocks.is_empty() {
-            self.blocks.push(alloc::vec![(item, slot)]);
+            self.fences.push(item.clone());
+            self.blocks.push(Block { items: alloc::vec![item], slots: alloc::vec![slot] });
             self.rebuild();
             return;
         }
-        let b = self.block_of(&item);
+        let b = self.block_of(&item, cmp);
         let block = &mut self.blocks[b];
-        let at = block.partition_point(|(x, _)| x < &item);
-        block.insert(at, (item, slot));
-        if block.len() > BLOCK {
-            let upper = block.split_off(BLOCK / 2);
+        let at = count_before(&block.items, &item, cmp);
+        if at == block.items.len() { self.fences[b] = item.clone(); }
+        block.items.insert(at, item);
+        block.slots.insert(at, slot);
+        if block.items.len() > BLOCK {
+            let upper = Block { items: block.items.split_off(BLOCK / 2), slots: block.slots.split_off(BLOCK / 2) };
+            self.fences[b] = block.items.last().expect("a split keeps items").clone();
+            self.fences.insert(b + 1, upper.items.last().expect("a split keeps items").clone());
             self.blocks.insert(b + 1, upper);
             self.rebuild();
         } else {
@@ -537,30 +838,33 @@ impl<T: Ord> Tree<T> {
     }
 
     /// Takes `item` out, if in.
-    pub(crate) fn remove(&mut self, item: &T) {
+    pub(crate) fn remove(&mut self, item: &T, cmp: &impl Fn(&T, &T) -> core::cmp::Ordering) where T: Clone {
         if self.blocks.is_empty() { return; }
-        let b = self.block_of(item);
+        let b = self.block_of(item, cmp);
         let block = &mut self.blocks[b];
-        let at = block.partition_point(|(x, _)| x < item);
-        if at == block.len() || &block[at].0 != item { return; }
-        block.remove(at);
+        let at = count_before(&block.items, item, cmp);
+        if at == block.items.len() || !cmp(&block.items[at], item).is_eq() { return; }
+        block.items.remove(at);
+        block.slots.remove(at);
         self.len -= 1;
-        if block.is_empty() {
+        if block.items.is_empty() {
             self.blocks.remove(b);
+            self.fences.remove(b);
             self.rebuild();
         } else {
+            if at == block.items.len() { self.fences[b] = block.items[at - 1].clone(); }
             self.resize(b, -1);
         }
     }
 
     /// Where `item` is, if in: its block's place by the Fenwick tree, then
-    /// a binary search in the block.
-    pub(crate) fn rank(&self, item: &T) -> Option<usize> {
+    /// its place in the block.
+    pub(crate) fn rank(&self, item: &T, cmp: &impl Fn(&T, &T) -> core::cmp::Ordering) -> Option<usize> {
         if self.blocks.is_empty() { return None; }
-        let b = self.block_of(item);
+        let b = self.block_of(item, cmp);
         let block = &self.blocks[b];
-        let at = block.partition_point(|(x, _)| x < item);
-        if at == block.len() || &block[at].0 != item { return None; }
+        let at = count_before(&block.items, item, cmp);
+        if at == block.items.len() || !cmp(&block.items[at], item).is_eq() { return None; }
         let (mut i, mut before) = (b, 0usize);
         while i > 0 { before += self.sizes[i] as usize; i -= i & i.wrapping_neg(); }
         Some(before + at)
@@ -578,7 +882,7 @@ impl<T: Ord> Tree<T> {
             if next <= n && self.sizes[next] <= rest { pos = next; rest -= self.sizes[next]; }
             step >>= 1;
         }
-        Some(self.blocks[pos][rest as usize].1)
+        Some(self.blocks[pos].slots[rest as usize])
     }
 }
 
@@ -629,6 +933,26 @@ mod tests {
         assert_eq!(zero.present.len(), 16, "a bit each");
     }
 
+    /// Items that own memory (strings) search by halving, not counting:
+    /// the same order either way.
+    #[test]
+    fn owned_items_order_as_plain_ones() {
+        use alloc::string::{String, ToString};
+        let mut seed = 0x1234_5678_9abc_def1u64;
+        let mut next = move || { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; seed };
+        let mut tree: Tree<(String, u32)> = Tree::new();
+        let mut model: Vec<(String, u32)> = Vec::new();
+        for _ in 0..if cfg!(miri) { 300 } else { 6000 } {
+            let item = (((next() % 900) as u32).to_string(), (next() % 3) as u32);
+            match model.binary_search(&item) {
+                Ok(at) => { model.remove(at); tree.remove(&item, &Ord::cmp); }
+                Err(at) => { model.insert(at, item.clone()); tree.insert(item, at as u32, &Ord::cmp); }
+            }
+        }
+        assert_eq!(tree.len(), model.len());
+        for (i, item) in model.iter().enumerate() { assert_eq!(tree.rank(item, &Ord::cmp), Some(i)); }
+    }
+
     /// Random inserts and removals across many blocks (splits, emptied
     /// blocks), against a sorted vector: every position agrees.
     #[test]
@@ -641,11 +965,11 @@ mod tests {
         for round in 0..rounds {
             let item = ((next() % 3000) as u32, (next() % 7) as u32);
             match model.binary_search(&item) {
-                Ok(at) => { model.remove(at); tree.remove(&item); }
-                Err(at) => { model.insert(at, item); tree.insert(item, item.0 * 10 + item.1); }
+                Ok(at) => { model.remove(at); tree.remove(&item, &Ord::cmp); }
+                Err(at) => { model.insert(at, item); tree.insert(item, item.0 * 10 + item.1, &Ord::cmp); }
             }
             // Removing everything now and then empties blocks.
-            if round % 9000 == 8999 { for item in model.drain(..) { tree.remove(&item); } }
+            if round % 9000 == 8999 { for item in model.drain(..) { tree.remove(&item, &Ord::cmp); } }
             if round % 97 == 0 || model.len() < 3 {
                 assert_eq!(tree.len(), model.len());
                 for (i, &(a, b)) in model.iter().enumerate() { assert_eq!(tree.nth(i), Some(a * 10 + b), "position {i} of {}", model.len()); }
@@ -717,6 +1041,22 @@ impl<I> Items<I> {
         old
     }
 
+    /// Each word of 64 slots: its first slot, which are present, and, when
+    /// all 64 are, their items as a plain slice: what a sweep hands the
+    /// compiler to vectorize (a partial word goes slot by slot).
+    #[inline]
+    pub(crate) fn words(&self) -> impl Iterator<Item = (u32, u64, Option<&[I]>)> + '_ {
+        self.present.iter().enumerate().map(move |(w, &bits)| {
+            let base = w * 64;
+            let full = (bits == u64::MAX && base + 64 <= self.values.len()).then(|| {
+                // SAFETY: every bit is set, so all 64 values are written and
+                // not taken (as in `get`); `MaybeUninit<I>` has `I`'s layout.
+                unsafe { &*(&self.values[base..base + 64] as *const [core::mem::MaybeUninit<I>] as *const [I]) }
+            });
+            (base as u32, bits, full)
+        })
+    }
+
     /// The present slots and their items, in slot order: a word of bits
     /// at a time, each present slot found by its lowest set bit.
     #[inline]
@@ -782,7 +1122,18 @@ pub trait Sink<K, I> {
     fn change<V>(&mut self, view: &View<'_, '_, K, V, I>, slot: u32, old: Option<&I>) where K: Ord;
     /// The result now.
     fn finish<V>(&mut self, view: &View<'_, '_, K, V, I>) -> Self::Out where K: Ord;
+    /// Whether it can recompute from the items alone ([`rebuild`](Self::rebuild)).
+    const REBUILDS: bool = false;
+    /// Recomputes from every present item, for a batch that touched most
+    /// slots: one sweep over contiguous items, which the compiler can
+    /// vectorize, in place of a change per slot.
+    fn rebuild<V>(&mut self, _view: &View<'_, '_, K, V, I>) where K: Ord {}
 }
+
+/// A batch this large (of the slots so far) is rebuilt, not changed slot
+/// by slot.
+#[inline]
+fn bulk(changed: usize, slots: usize) -> bool { changed >= 64 && changed * 4 >= slots }
 
 /// `sum`: the total; a change takes the old item out (`-=`) and puts the
 /// new one in (`+=`).
@@ -796,19 +1147,147 @@ impl<K, P, W: Summable> Sink<K, (P, W)> for SumSink<W> {
         if let Some((_, new)) = view.item(slot) { self.0 += new; }
     }
     fn finish<V>(&mut self, _: &View<'_, '_, K, V, (P, W)>) -> W where K: Ord { self.0.clone() }
+    const REBUILDS: bool = true;
+    fn rebuild<V>(&mut self, view: &View<'_, '_, K, V, (P, W)>) where K: Ord {
+        let mut total = W::sum(core::iter::empty());
+        for (base, bits, full) in view.items.words() {
+            match full {
+                // A full word: a plain loop over 64 contiguous items.
+                Some(items) => for (_, w) in items { total += w; },
+                None => for i in Bits(bits) { if let Some((_, w)) = view.item(base + i) { total += w; } },
+            }
+        }
+        self.0 = total;
+    }
+}
+
+/// The set bits of a word, lowest first.
+struct Bits(u64);
+impl Iterator for Bits {
+    type Item = u32;
+    #[inline]
+    fn next(&mut self) -> Option<u32> { if self.0 == 0 { return None; } let i = self.0.trailing_zeros(); self.0 &= self.0 - 1; Some(i) }
 }
 
 /// `count`: how many items there are.
-pub(crate) struct CountSink(usize);
+/// (`skipped`: those a `skip` leaves out, for a positioned count.)
+pub(crate) struct CountSink { pub(crate) n: usize, pub(crate) skipped: usize }
 
 impl<K, I> Sink<K, I> for CountSink {
     type Out = usize;
     fn empty(&self) -> usize { 0 }
     fn change<V>(&mut self, view: &View<'_, '_, K, V, I>, slot: u32, old: Option<&I>) where K: Ord {
-        if old.is_some() { self.0 -= 1; }
-        if view.item(slot).is_some() { self.0 += 1; }
+        if old.is_some() { self.n -= 1; }
+        if view.item(slot).is_some() { self.n += 1; }
     }
-    fn finish<V>(&mut self, _: &View<'_, '_, K, V, I>) -> usize where K: Ord { self.0 }
+    fn finish<V>(&mut self, _: &View<'_, '_, K, V, I>) -> usize where K: Ord { self.n.saturating_sub(self.skipped) }
+    const REBUILDS: bool = true;
+    fn rebuild<V>(&mut self, view: &View<'_, '_, K, V, I>) where K: Ord {
+        self.n = view.items.present.iter().map(|w| w.count_ones() as usize).sum();
+    }
+}
+
+/// `any`/`all`: how many items said yes and no.
+pub(crate) struct TruthSink { pub(crate) yes: usize, pub(crate) no: usize, pub(crate) any: bool }
+
+impl<K, P> Sink<K, (P, bool)> for TruthSink {
+    type Out = bool;
+    fn empty(&self) -> bool { !self.any }
+    fn change<V>(&mut self, view: &View<'_, '_, K, V, (P, bool)>, slot: u32, old: Option<&(P, bool)>) where K: Ord {
+        if let Some((_, b)) = old { if *b { self.yes -= 1 } else { self.no -= 1 } }
+        if let Some((_, b)) = view.item(slot) { if *b { self.yes += 1 } else { self.no += 1 } }
+    }
+    fn finish<V>(&mut self, _: &View<'_, '_, K, V, (P, bool)>) -> bool where K: Ord { if self.any { self.yes > 0 } else { self.no == 0 } }
+    const REBUILDS: bool = true;
+    fn rebuild<V>(&mut self, view: &View<'_, '_, K, V, (P, bool)>) where K: Ord {
+        let (mut yes, mut all) = (0usize, 0usize);
+        for (base, bits, full) in view.items.words() {
+            all += bits.count_ones() as usize;
+            match full {
+                Some(items) => yes += items.iter().filter(|(_, b)| *b).count(),
+                None => for i in Bits(bits) { if view.item(base + i).is_some_and(|(_, b)| *b) { yes += 1; } },
+            }
+        }
+        (self.yes, self.no) = (yes, all - yes);
+    }
+}
+
+/// A segment tree over source slots: each node the combination of the
+/// present items below it, so a change re-combines its path, O(log n).
+/// `op` must be associative and commutative (slots are not the order).
+pub(crate) struct Seg<A> { size: usize, nodes: Vec<Option<A>> }
+
+impl<A: Clone> Seg<A> {
+    pub(crate) const fn new() -> Self { Seg { size: 0, nodes: Vec::new() } }
+
+    fn combine(a: &Option<A>, b: &Option<A>, op: &impl Fn(&A, &A) -> A) -> Option<A> {
+        match (a, b) { (Some(a), Some(b)) => Some(op(a, b)), (Some(x), None) | (None, Some(x)) => Some(x.clone()), (None, None) => None }
+    }
+
+    /// Slot `slot`'s item is `item`.
+    fn set(&mut self, slot: u32, item: Option<A>, op: &impl Fn(&A, &A) -> A) {
+        let slot = slot as usize;
+        if slot >= self.size {
+            // Twice the room, the leaves kept, the rest combined again.
+            let size = (slot + 1).next_power_of_two();
+            let mut nodes = alloc::vec![None; 2 * size];
+            for i in 0..self.size { nodes[size + i] = self.nodes[self.size + i].take(); }
+            for i in (1..size).rev() { nodes[i] = Self::combine(&nodes[2 * i], &nodes[2 * i + 1], op); }
+            (self.size, self.nodes) = (size, nodes);
+        }
+        let mut i = self.size + slot;
+        self.nodes[i] = item;
+        while i > 1 {
+            i /= 2;
+            self.nodes[i] = Self::combine(&self.nodes[2 * i], &self.nodes[2 * i + 1], op);
+        }
+    }
+
+    fn root(&self) -> Option<&A> { self.nodes.get(1).and_then(Option::as_ref) }
+
+    /// Every leaf from `items`, then each node combined once, bottom-up:
+    /// O(n), not O(n log n) for n changes.
+    fn refill<P, K, V>(&mut self, view: &View<'_, '_, K, V, (P, A)>, op: &impl Fn(&A, &A) -> A) where K: Ord {
+        let size = view.items.len().max(1).next_power_of_two();
+        let mut nodes = alloc::vec![None; 2 * size];
+        for (slot, (_, a)) in view.items.iter() { nodes[size + slot as usize] = Some(a.clone()); }
+        for i in (1..size).rev() { nodes[i] = Self::combine(&nodes[2 * i], &nodes[2 * i + 1], op); }
+        (self.size, self.nodes) = (size, nodes);
+    }
+}
+
+/// `fold`, `product`: the items combined from an identity.
+pub(crate) struct FoldSink<A, F> { seg: Seg<A>, identity: A, op: F }
+
+impl<A: Clone, F> FoldSink<A, F> {
+    pub(crate) fn new(identity: A, op: F) -> Self { FoldSink { seg: Seg::new(), identity, op } }
+}
+
+impl<K, P, A: Clone + PartialEq, F: Fn(&A, &A) -> A> Sink<K, (P, A)> for FoldSink<A, F> {
+    type Out = A;
+    fn empty(&self) -> A { self.identity.clone() }
+    fn change<V>(&mut self, view: &View<'_, '_, K, V, (P, A)>, slot: u32, _: Option<&(P, A)>) where K: Ord {
+        self.seg.set(slot, view.item(slot).map(|(_, a)| a.clone()), &self.op);
+    }
+    fn finish<V>(&mut self, _: &View<'_, '_, K, V, (P, A)>) -> A where K: Ord {
+        match self.seg.root() { Some(all) => (self.op)(&self.identity, all), None => self.identity.clone() }
+    }
+    const REBUILDS: bool = true;
+    fn rebuild<V>(&mut self, view: &View<'_, '_, K, V, (P, A)>) where K: Ord { self.seg.refill(view, &self.op) }
+}
+
+/// `reduce`: the items combined, `None` with none.
+pub(crate) struct ReduceSink<A, F> { pub(crate) seg: Seg<A>, pub(crate) op: F }
+
+impl<K, P, A: Clone + PartialEq, F: Fn(&A, &A) -> A> Sink<K, (P, A)> for ReduceSink<A, F> {
+    type Out = Option<A>;
+    fn empty(&self) -> Option<A> { None }
+    fn change<V>(&mut self, view: &View<'_, '_, K, V, (P, A)>, slot: u32, _: Option<&(P, A)>) where K: Ord {
+        self.seg.set(slot, view.item(slot).map(|(_, a)| a.clone()), &self.op);
+    }
+    fn finish<V>(&mut self, _: &View<'_, '_, K, V, (P, A)>) -> Option<A> where K: Ord { self.seg.root().cloned() }
+    const REBUILDS: bool = true;
+    fn rebuild<V>(&mut self, view: &View<'_, '_, K, V, (P, A)>) where K: Ord { self.seg.refill(view, &self.op) }
 }
 
 /// How a chain breaks ties: by key (an ordered chain) or by storage slot
@@ -827,8 +1306,11 @@ impl Ties for BySlot { const BY_KEY: bool = false; }
 /// change costs O(1) unless it takes the winner, then the next tie after
 /// it is found by a scan up to it, and with no tie left everything is
 /// scanned, once, at the next result.
-pub(crate) struct BestSink<A, const MAX: bool, T> {
+pub(crate) struct BestSink<A, const MAX: bool, T, R> {
     _ties: PhantomData<fn() -> T>,
+    /// How items compare: their own order, a key's, a comparator's.
+    rank: R,
+    /// A copy of the best item, for comparing after its entry left.
     value: Option<A>,
     ties: usize,
     winner: Option<u32>,
@@ -837,22 +1319,30 @@ pub(crate) struct BestSink<A, const MAX: bool, T> {
     stale: bool,
 }
 
-impl<A: Ord + Clone, const MAX: bool, T: Ties> BestSink<A, MAX, T> {
-    pub(crate) fn new() -> Self { BestSink { _ties: PhantomData, value: None, ties: 0, winner: None, left: None, candidate: None, stale: false } }
+impl<A: Clone, const MAX: bool, T: Ties, R: Rank<A>> BestSink<A, MAX, T, R> {
+    pub(crate) fn new(rank: R) -> Self { BestSink { _ties: PhantomData, rank, value: None, ties: 0, winner: None, left: None, candidate: None, stale: false } }
     #[inline]
-    fn beats(a: &A, b: &A) -> bool { if MAX { a > b } else { a < b } }
-    /// Slot `a` comes before slot `b` among ties.
+    fn beats(&self, a: &A, b: &A) -> bool { let o = self.rank.rank(a, b); if MAX { o.is_gt() } else { o.is_lt() } }
     #[inline]
-    fn before<K: Ord, V, P>(&self, view: &View<'_, '_, K, V, (P, A)>, a: u32, b: u32) -> bool { if T::BY_KEY { view.key(a) < view.key(b) } else { a < b } }
+    fn ties_with(&self, a: &A, b: &A) -> bool { self.rank.rank(a, b).is_eq() }
+    /// Slot `a` wins over slot `b` among ties: as std, `max` keeps the
+    /// last of equal items and `min` the first, in key order (in slot
+    /// order unordered).
+    #[inline]
+    fn before<K: Ord, V, P>(&self, view: &View<'_, '_, K, V, (P, A)>, a: u32, b: u32) -> bool {
+        let earlier = if T::BY_KEY { view.key(a) < view.key(b) } else { a < b };
+        if MAX { !earlier && a != b } else { earlier }
+    }
+    fn reset(&mut self) { (self.value, self.ties, self.winner, self.left, self.candidate, self.stale) = (None, 0, None, None, None, false); }
 }
 
-impl<K: Clone + PartialEq, P, A: Ord + Clone, const MAX: bool, T: Ties> Sink<K, (P, A)> for BestSink<A, MAX, T> {
+impl<K: Clone + PartialEq, P, A: Clone + PartialEq, const MAX: bool, T: Ties, R: Rank<A>> Sink<K, (P, A)> for BestSink<A, MAX, T, R> {
     type Out = Option<(K, A)>;
     fn empty(&self) -> Self::Out { None }
 
     fn change<V>(&mut self, view: &View<'_, '_, K, V, (P, A)>, slot: u32, old: Option<&(P, A)>) where K: Ord {
         if self.stale { return; }
-        if let Some((_, old)) = old && self.value.as_ref() == Some(old) {
+        if let Some((_, old)) = old && self.value.as_ref().is_some_and(|b| self.ties_with(old, b)) {
             self.ties -= 1;
             if self.ties == 0 { self.stale = true; return; }
             if self.winner == Some(slot) { self.winner = None; self.left = Some(slot); }
@@ -863,14 +1353,14 @@ impl<K: Clone + PartialEq, P, A: Ord + Clone, const MAX: bool, T: Ties> Sink<K, 
         let Some((_, new)) = view.item(slot) else { return };
         match &self.value {
             None => { self.value = Some(new.clone()); self.ties = 1; self.winner = Some(slot); }
-            Some(best) if Self::beats(new, best) => {
+            Some(best) if self.beats(new, best) => {
                 self.value = Some(new.clone());
                 self.ties = 1;
                 self.winner = Some(slot);
                 self.left = None;
                 self.candidate = None;
             }
-            Some(best) if new == best => {
+            Some(best) if self.ties_with(new, best) => {
                 self.ties += 1;
                 match self.winner {
                     Some(w) => if self.before(view, slot, w) { self.winner = Some(slot); },
@@ -881,30 +1371,58 @@ impl<K: Clone + PartialEq, P, A: Ord + Clone, const MAX: bool, T: Ties> Sink<K, 
         }
     }
 
+    const REBUILDS: bool = true;
+    fn rebuild<V>(&mut self, _: &View<'_, '_, K, V, (P, A)>) where K: Ord { self.reset(); self.stale = true; }
+
     fn finish<V>(&mut self, view: &View<'_, '_, K, V, (P, A)>) -> Self::Out where K: Ord {
         if self.stale {
-            // Everything, by a sweep of the items in slot order (contiguous,
-            // no walk of the key index), keys compared only between ties.
-            let (mut best, mut ties, mut winner): (Option<&A>, usize, u32) = (None, 0, 0);
-            for (slot, (_, c)) in view.items.iter() {
-                match best {
-                    Some(b) if c == b => { ties += 1; if self.before(view, slot, winner) { winner = slot; } }
-                    Some(b) if !Self::beats(c, b) => {}
-                    _ => { best = Some(c); ties = 1; winner = slot; }
-                }
+            // Everything, in two sweeps over the items in slot order. First
+            // the best value: a select per item, no branch, over each full
+            // word (a vector max or min for numbers).
+            let pick = |m: A, a: &A| if self.beats(a, &m) { a.clone() } else { m };
+            let mut best: Option<A> = None;
+            for (base, bits, full) in view.items.words() {
+                let local = match full {
+                    Some(items) => items[1..].iter().fold(Some(items[0].1.clone()), |m, (_, a)| m.map(|m| pick(m, a))),
+                    None => Bits(bits).filter_map(|i| view.item(base + i)).fold(None, |m: Option<A>, (_, a)| Some(match m { Some(m) => pick(m, a), None => a.clone() })),
+                };
+                if let Some(l) = local { best = Some(match best { Some(b) => pick(b, &l), None => l }); }
             }
-            *self = Self::new();
-            if let Some(b) = best { self.value = Some(b.clone()); self.ties = ties; self.winner = Some(winner); }
+            self.reset();
+            if let Some(value) = best {
+                // Then the ties: counted by a compare per item, and the
+                // winner chosen among them alone (keys compared only there).
+                let (mut ties, mut winner) = (0usize, None::<u32>);
+                let mut take = |slot: u32| winner = Some(match winner { Some(w) if !self.before(view, slot, w) => w, _ => slot });
+                for (base, bits, full) in view.items.words() {
+                    match full {
+                        Some(items) => {
+                            let n = items.iter().filter(|(_, a)| self.ties_with(a, &value)).count();
+                            if n == 0 { continue; }
+                            ties += n;
+                            for (i, (_, a)) in items.iter().enumerate() { if self.ties_with(a, &value) { take(base + i as u32); } }
+                        }
+                        None => for i in Bits(bits) {
+                            if view.item(base + i).is_some_and(|(_, a)| self.ties_with(a, &value)) { ties += 1; take(base + i); }
+                        },
+                    }
+                }
+                self.value = Some(value);
+                self.ties = ties;
+                self.winner = winner;
+            }
         } else if self.winner.is_none() && self.value.is_some() {
-            // The winner left, but ties remain, all after it: the first one
-            // after it, unless a tie that came meanwhile is earlier.
+            // The winner left, but ties remain, all on its losing side (after
+            // it for `min`, before it for `max`): the nearest, unless a tie
+            // that came meanwhile wins over it.
             let after = self.left.expect("the winner that left");
             let value = self.value.as_ref().expect("a best value");
-            let holds = |slot: u32| view.item(slot).is_some_and(|(_, c)| c == value);
-            let next = if T::BY_KEY {
-                view.inner.index.range((core::ops::Bound::Excluded(view.key(after)), core::ops::Bound::Unbounded)).map(|(_, &slot)| slot).find(|&slot| holds(slot))
-            } else {
-                view.items.iter().map(|(slot, _)| slot).find(|&slot| slot > after && holds(slot))
+            let holds = |slot: u32| view.item(slot).is_some_and(|(_, c)| self.ties_with(c, value));
+            let next = match (T::BY_KEY, MAX) {
+                (true, false) => view.inner.index.range((core::ops::Bound::Excluded(view.key(after)), core::ops::Bound::Unbounded)).map(|(_, &slot)| slot).find(|&slot| holds(slot)),
+                (true, true) => view.inner.index.range(..view.key(after)).rev().map(|(_, &slot)| slot).find(|&slot| holds(slot)),
+                (false, false) => view.items.iter().map(|(slot, _)| slot).find(|&slot| slot > after && holds(slot)),
+                (false, true) => view.items.iter().map(|(slot, _)| slot).filter(|&slot| slot < after && holds(slot)).last(),
             };
             self.winner = match (next, self.candidate) {
                 (Some(n), Some(c)) => Some(if self.before(view, c, n) { c } else { n }),
@@ -914,13 +1432,14 @@ impl<K: Clone + PartialEq, P, A: Ord + Clone, const MAX: bool, T: Ties> Sink<K, 
         }
         self.left = None;
         self.candidate = None;
-        let result = self.value.as_ref().zip(self.winner).map(|(v, w)| (view.key(w).clone(), v.clone()));
+        // The winner's own item: equal rank need not mean an equal item.
+        let result = self.winner.and_then(|w| view.item(w).map(|(_, a)| (view.key(w).clone(), a.clone())));
         #[cfg(debug_assertions)]
         {
             // What a run from scratch gives, in the tie order.
             let mut fresh: Option<(u32, &A)> = None;
             for (slot, (_, c)) in view.items.iter() {
-                let better = match fresh { None => true, Some((w, b)) => Self::beats(c, b) || (c == b && self.before(view, slot, w)) };
+                let better = match fresh { None => true, Some((w, b)) => self.beats(c, b) || (self.ties_with(c, b) && self.before(view, slot, w)) };
                 if better { fresh = Some((slot, c)); }
             }
             debug_assert!(result.as_ref().map(|(k, v)| (k, v)) == fresh.map(|(w, b)| (view.key(w), b)), "max/min: incremental result differs from a full scan");
@@ -929,94 +1448,154 @@ impl<K: Clone + PartialEq, P, A: Ord + Clone, const MAX: bool, T: Ties> Sink<K, 
     }
 }
 
-/// The positions an ordered chain's consumers ask of its order.
+/// A positioned chain's bounds: positions `front..len - back`, read
+/// forward or `reversed`.
+#[derive(Clone, Copy)]
+pub(crate) struct Bounds { front: usize, back: usize, reversed: bool }
+
+impl Bounds {
+    fn visible(self, len: usize) -> usize { len.saturating_sub(self.front + self.back) }
+    /// The order position of the `i`th visible item.
+    fn position(self, len: usize, i: usize) -> Option<usize> {
+        if i >= self.visible(len) { return None; }
+        Some(if self.reversed { len - 1 - self.back - i } else { self.front + i })
+    }
+}
+
+/// What an ordered chain's consumer asks of its order.
 pub(crate) trait Pick<K, P, W> {
     type Out: PartialEq;
     fn empty(&self) -> Self::Out;
-    fn pick<V>(&self, tree: &Tree<(P, K)>, view: &View<'_, '_, K, V, (P, W)>) -> Self::Out where K: Ord + Clone, P: Ord + Clone, W: Clone;
+    fn pick<V>(&self, tree: &Tree<(P, K)>, view: &View<'_, '_, K, V, (P, W)>, cmp: &impl Fn(&(P, K), &(P, K)) -> core::cmp::Ordering) -> Self::Out where K: Ord + Clone, P: Clone, W: Clone;
 }
 
-/// The item at a position and its key.
-fn at<K: Ord + Clone, V, P, W: Clone>(tree: &Tree<(P, K)>, view: &View<'_, '_, K, V, (P, W)>, i: usize) -> Option<(K, W)> where P: Ord {
-    let slot = tree.nth(i)?;
+/// The item at an order position and its key.
+fn at<K: Ord + Clone, V, P, W: Clone>(tree: &Tree<(P, K)>, view: &View<'_, '_, K, V, (P, W)>, position: usize) -> Option<(K, W)> {
+    let slot = tree.nth(position)?;
     view.item(slot).map(|(_, w)| (view.key(slot).clone(), w.clone()))
 }
 
-pub(crate) struct First;
-pub(crate) struct Last;
-pub(crate) struct Nth(usize);
-pub(crate) struct Position<K>(K);
-pub(crate) struct Window(usize);
+/// The `at`th visible item (`None`: the last).
+pub(crate) struct At { bounds: Bounds, at: Option<usize> }
+/// The first `n` visible items.
+pub(crate) struct Window { bounds: Bounds, n: usize }
+/// Where a key's item is.
+pub(crate) struct PositionOf<K>(K);
 
-impl<K: PartialEq, P, W: PartialEq> Pick<K, P, W> for First {
+impl<K: PartialEq, P, W: PartialEq> Pick<K, P, W> for At {
     type Out = Option<(K, W)>;
     fn empty(&self) -> Self::Out { None }
-    fn pick<V>(&self, tree: &Tree<(P, K)>, view: &View<'_, '_, K, V, (P, W)>) -> Self::Out where K: Ord + Clone, P: Ord + Clone, W: Clone { at(tree, view, 0) }
-}
-
-impl<K: PartialEq, P, W: PartialEq> Pick<K, P, W> for Last {
-    type Out = Option<(K, W)>;
-    fn empty(&self) -> Self::Out { None }
-    fn pick<V>(&self, tree: &Tree<(P, K)>, view: &View<'_, '_, K, V, (P, W)>) -> Self::Out where K: Ord + Clone, P: Ord + Clone, W: Clone { tree.len().checked_sub(1).and_then(|last| at(tree, view, last)) }
-}
-
-impl<K: PartialEq, P, W: PartialEq> Pick<K, P, W> for Nth {
-    type Out = Option<(K, W)>;
-    fn empty(&self) -> Self::Out { None }
-    fn pick<V>(&self, tree: &Tree<(P, K)>, view: &View<'_, '_, K, V, (P, W)>) -> Self::Out where K: Ord + Clone, P: Ord + Clone, W: Clone { at(tree, view, self.0) }
-}
-
-impl<K, P, W> Pick<K, P, W> for Position<K> {
-    type Out = Option<usize>;
-    fn empty(&self) -> Self::Out { None }
-    fn pick<V>(&self, tree: &Tree<(P, K)>, view: &View<'_, '_, K, V, (P, W)>) -> Self::Out where K: Ord + Clone, P: Ord + Clone, W: Clone {
-        let &slot = view.inner.index.get(&self.0)?;
-        let (p, _) = view.item(slot)?;
-        tree.rank(&(p.clone(), self.0.clone()))
+    fn pick<V>(&self, tree: &Tree<(P, K)>, view: &View<'_, '_, K, V, (P, W)>, _: &impl Fn(&(P, K), &(P, K)) -> core::cmp::Ordering) -> Self::Out where K: Ord + Clone, P: Clone, W: Clone {
+        let len = tree.len();
+        let i = match self.at { Some(i) => i, None => self.bounds.visible(len).checked_sub(1)? };
+        at(tree, view, self.bounds.position(len, i)?)
     }
 }
 
 impl<K: PartialEq, P, W: PartialEq> Pick<K, P, W> for Window {
     type Out = Vec<(K, W)>;
     fn empty(&self) -> Self::Out { Vec::new() }
-    fn pick<V>(&self, tree: &Tree<(P, K)>, view: &View<'_, '_, K, V, (P, W)>) -> Self::Out where K: Ord + Clone, P: Ord + Clone, W: Clone {
-        (0..self.0.min(tree.len())).filter_map(|i| at(tree, view, i)).collect()
+    fn pick<V>(&self, tree: &Tree<(P, K)>, view: &View<'_, '_, K, V, (P, W)>, _: &impl Fn(&(P, K), &(P, K)) -> core::cmp::Ordering) -> Self::Out where K: Ord + Clone, P: Clone, W: Clone {
+        let len = tree.len();
+        (0..self.n.min(self.bounds.visible(len))).filter_map(|i| at(tree, view, self.bounds.position(len, i)?)).collect()
+    }
+}
+
+impl<K, P, W> Pick<K, P, W> for PositionOf<K> {
+    type Out = Option<usize>;
+    fn empty(&self) -> Self::Out { None }
+    fn pick<V>(&self, tree: &Tree<(P, K)>, view: &View<'_, '_, K, V, (P, W)>, cmp: &impl Fn(&(P, K), &(P, K)) -> core::cmp::Ordering) -> Self::Out where K: Ord + Clone, P: Clone, W: Clone {
+        let &slot = view.inner.index.get(&self.0)?;
+        let (p, _) = view.item(slot)?;
+        tree.rank(&(p.clone(), self.0.clone()), cmp)
     }
 }
 
 /// An ordered chain's positions: its items' `(order key, key)` in sorted
-/// blocks, and what to pick from them.
-pub(crate) struct OrderSink<P, K, Q> { tree: Tree<(P, K)>, pick: Q }
+/// blocks, compared by the chain's rank then key, and what to pick.
+pub(crate) struct OrderSink<P, K, Q, R> { tree: Tree<(P, K)>, pick: Q, rank: R }
 
-impl<P: Ord, K: Ord, Q> OrderSink<P, K, Q> {
-    pub(crate) fn new(pick: Q) -> Self { OrderSink { tree: Tree::new(), pick } }
+impl<P, K, Q, R> OrderSink<P, K, Q, R> {
+    pub(crate) fn new(pick: Q, rank: R) -> Self { OrderSink { tree: Tree::new(), pick, rank } }
 }
 
-impl<K: Ord + Clone, P: Ord + Clone, W: Clone, Q: Pick<K, P, W>> Sink<K, (P, W)> for OrderSink<P, K, Q> {
+/// The order of `(order key, key)` pairs: by `rank`, then by key.
+#[inline]
+fn by<P, K: Ord>(rank: &impl Rank<P>) -> impl Fn(&(P, K), &(P, K)) -> core::cmp::Ordering + '_ { move |a, b| rank.rank(&a.0, &b.0).then_with(|| a.1.cmp(&b.1)) }
+
+impl<K: Ord + Clone, P: Clone, W: Clone, Q: Pick<K, P, W>, R: Rank<P>> Sink<K, (P, W)> for OrderSink<P, K, Q, R> {
     type Out = Q::Out;
     fn empty(&self) -> Q::Out { self.pick.empty() }
 
     fn change<V>(&mut self, view: &View<'_, '_, K, V, (P, W)>, slot: u32, old: Option<&(P, W)>) where K: Ord {
         let new = view.item(slot);
         // Only the item changed, not its place.
-        if let (Some((a, _)), Some((b, _))) = (old, new) && a == b { return; }
+        if let (Some((a, _)), Some((b, _))) = (old, new) && self.rank.rank(a, b).is_eq() { return; }
         let key = view.key(slot);
-        if let Some((p, _)) = old { self.tree.remove(&(p.clone(), key.clone())); }
-        if let Some((p, _)) = new { self.tree.insert((p.clone(), key.clone()), slot); }
+        let cmp = by(&self.rank);
+        if let Some((p, _)) = old { self.tree.remove(&(p.clone(), key.clone()), &cmp); }
+        if let Some((p, _)) = new { self.tree.insert((p.clone(), key.clone()), slot, &cmp); }
+    }
+
+    const REBUILDS: bool = true;
+    fn rebuild<V>(&mut self, view: &View<'_, '_, K, V, (P, W)>) where K: Ord {
+        let cmp = by(&self.rank);
+        let mut all: Vec<((P, K), u32)> = view.items.iter().map(|(slot, (p, _))| ((p.clone(), view.key(slot).clone()), slot)).collect();
+        all.sort_unstable_by(|a, b| cmp(&a.0, &b.0));
+        self.tree = Tree::from_sorted(all);
     }
 
     fn finish<V>(&mut self, view: &View<'_, '_, K, V, (P, W)>) -> Q::Out where K: Ord {
+        let cmp = by(&self.rank);
         #[cfg(debug_assertions)]
         {
-            let mut fresh: Vec<(&P, &K)> = view.items.iter().map(|(slot, (p, _))| (p, view.key(slot))).collect();
-            fresh.sort();
+            let mut fresh: Vec<(u32, (&P, &K))> = view.items.iter().map(|(slot, (p, _))| (slot, (p, view.key(slot)))).collect();
+            fresh.sort_by(|a, b| self.rank.rank(a.1.0, b.1.0).then_with(|| a.1.1.cmp(b.1.1)));
             debug_assert_eq!(self.tree.len(), fresh.len(), "order: size");
-            for (i, (p, k)) in fresh.iter().enumerate() {
-                let slot = self.tree.nth(i).expect("in range");
-                debug_assert!(view.key(slot) == *k && view.item(slot).map(|(p, _)| p) == Some(*p), "order: differs from a sort from scratch at {i}");
+            for (i, (slot, _)) in fresh.iter().enumerate() {
+                debug_assert_eq!(self.tree.nth(i), Some(*slot), "order: differs from a sort from scratch at {i}");
             }
         }
-        self.pick.pick(&self.tree, view)
+        self.pick.pick(&self.tree, view, &cmp)
+    }
+}
+
+/// `position(p)`: two orders, every item and those `p` said yes to; the
+/// answer is where the first yes is among all. O(log n) a change.
+pub(crate) struct PositionSink<P, K, R> { pub(crate) all: Tree<(P, K)>, pub(crate) hits: Tree<(P, K)>, pub(crate) rank: R }
+
+impl<K: Ord + Clone, P: Clone, R: Rank<P>> Sink<K, (P, bool)> for PositionSink<P, K, R> {
+    type Out = Option<usize>;
+    fn empty(&self) -> Option<usize> { None }
+
+    fn change<V>(&mut self, view: &View<'_, '_, K, V, (P, bool)>, slot: u32, old: Option<&(P, bool)>) where K: Ord {
+        let key = view.key(slot);
+        let cmp = by(&self.rank);
+        if let Some((p, hit)) = old {
+            let item = (p.clone(), key.clone());
+            if *hit { self.hits.remove(&item, &cmp); }
+            self.all.remove(&item, &cmp);
+        }
+        if let Some((p, hit)) = view.item(slot) {
+            let item = (p.clone(), key.clone());
+            if *hit { self.hits.insert(item.clone(), slot, &cmp); }
+            self.all.insert(item, slot, &cmp);
+        }
+    }
+
+    const REBUILDS: bool = true;
+    fn rebuild<V>(&mut self, view: &View<'_, '_, K, V, (P, bool)>) where K: Ord {
+        let cmp = by(&self.rank);
+        let mut all: Vec<((P, K), u32, bool)> = view.items.iter().map(|(slot, (p, hit))| ((p.clone(), view.key(slot).clone()), slot, *hit)).collect();
+        all.sort_unstable_by(|a, b| cmp(&a.0, &b.0));
+        self.hits = Tree::from_sorted(all.iter().filter(|e| e.2).map(|(item, slot, _)| (item.clone(), *slot)).collect());
+        self.all = Tree::from_sorted(all.into_iter().map(|(item, slot, _)| (item, slot)).collect());
+    }
+
+    fn finish<V>(&mut self, view: &View<'_, '_, K, V, (P, bool)>) -> Option<usize> where K: Ord {
+        let first = self.hits.nth(0)?;
+        let (p, _) = view.item(first)?;
+        self.all.rank(&(p.clone(), view.key(first).clone()), &by(&self.rank))
     }
 }
 
@@ -1210,13 +1789,16 @@ impl<'s, 'env: 's, K: Ord, V, W, M: Fn(&Cx<'s, 'env>, &K, &V) -> W, S: Sink<K, W
         // `touch`) runs now; only this run touches these.
         let (pending, queued, items, sink) = unsafe { (&mut *self.pending.get(), &mut *self.queued.get(), &mut *self.items.get(), &mut *self.sink.get()) };
         let inner = unsafe { &*self.source.inner.get() };
+        // A batch touching most slots: items first, then one sweep.
+        let rebuild = S::REBUILDS && bulk(pending.len(), inner.slots.len());
         for slot in pending.drain(..) {
             queued[slot as usize] = false;
             let entry = &inner.slots[slot as usize];
             let new = entry.value.as_ref().map(|v| (self.map)(cx, &entry.key, v));
             let old = items.replace(slot, new);
-            sink.change(&View { inner, items: &*items }, slot, old.as_ref());
+            if !rebuild { sink.change(&View { inner, items: &*items }, slot, old.as_ref()); }
         }
+        if rebuild { sink.rebuild(&View { inner, items: &*items }); }
         let result = sink.finish(&View { inner, items: &*items });
         // SAFETY: as in `Compute::recompute`.
         let value = unsafe { &mut *self.cell.value.get() };
@@ -1286,6 +1868,11 @@ impl<'s, 'env: 's, K: Ord + Clone + 's, V, W: PartialEq, S: Sink<K, W>> crate::E
         // SAFETY: as in `grow`; the source is read under `&Cx` (S4).
         let (items, seen, changed, sink) = unsafe { (&*self.items.get(), &mut *self.seen.get(), &mut *self.changed.get(), &mut *self.sink.get()) };
         let inner = unsafe { &*self.source.inner.get() };
+        // A batch touching most slots: one sweep over the items.
+        if S::REBUILDS && bulk(changed.len(), items.len()) {
+            for (slot, _) in changed.drain(..) { seen[slot as usize] = false; }
+            sink.rebuild(&View { inner, items: &*items });
+        }
         for (slot, old) in changed.drain(..) {
             seen[slot as usize] = false;
             sink.change(&View { inner, items: &*items }, slot, old.as_ref());

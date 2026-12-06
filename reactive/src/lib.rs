@@ -183,7 +183,7 @@ mod table;
 
 use arena::Arena;
 pub use scope::{Child, HandlerId, Scope, Scoped};
-pub use chain::{Build, ByKey, BySlot, Chain, Collects, Filter, FilterMap, Iter, KeyOrder, Listener, Map, NoOrder, Order, Pipeline, Positional, SortBy, SortedBy, Summable, Take, Ties, Unordered};
+pub use chain::{Build, ByKey, BySlot, Chain, Collects, Filter, FilterMap, Iter, KeyOrder, Listener, Map, NoOrder, Order, Pipeline, Positional, SortBy, SortedBy, SortedWith, SortWith, Summable, Take, Ties, Unordered, Inspect, Positioned, Multipliable};
 
 /// Declares a struct as a model: `cx.model(value)` makes a cell of it
 /// whose fields are handles of their own: `cx[app.title]` reads the title

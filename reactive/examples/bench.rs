@@ -262,8 +262,8 @@ fn main() {
     root(|cx| {
         let items = cx.keyed::<u32, u32>();
         for k in 0..10_000u32 { cx.insert(items, k, k * 7 % 10_007); }
-        let low = items.iter().sort_by(|_, _, &v| v).first(cx);
-        let page = items.iter().sort_by(|_, _, &v| v).take(20).collect(cx);
+        let low = items.iter().sort_by_key(|_, _, &v| v).first(cx);
+        let page = items.iter().sort_by_key(|_, _, &v| v).take(20).collect(cx);
         let one = cx.derive(move |cx| cx[page].iter().any(|&(k, _)| k == 0));
         black_box((cx[low], cx[one]));
         time("sort_by: one entry changed + first (O(log n))", 1_000_000, || for i in 0..1_000_000u32 {
@@ -332,6 +332,73 @@ fn main() {
         time("zero cost: one fused filter_map into sum", 1_000_000, || for i in 0..1_000_000u32 {
             *cx.get_mut(items, &(i % 10_000)).unwrap() += 1;
             black_box(cx[fused]);
+        });
+    });
+    root(|cx| {
+        // The std-style consumers, one entry changed of 10,000.
+        let items = cx.keyed::<u32, u64>();
+        for k in 0..10_000u32 { cx.insert(items, k, (k as u64 * 7) % 1000); }
+        let any = items.iter().any(cx, |_, _, &v| v > 990);
+        let pos = items.iter().position(cx, |_, _, &v| v > 995);
+        let folded = items.iter().fold(cx, 0, |a, b| a.wrapping_add(*b));
+        let product = items.iter().map(|_, _, &v| (v % 2) + 1).product(cx);
+        let by_key = items.iter().max_by_key(cx, |&v| v % 97);
+        let by_cmp = items.iter().map(|_, _, &v| v as f64 * 0.5).sort_by(|a, b| a.total_cmp(b)).first(cx);
+        let back = items.iter().rev().take(5).collect(cx);
+        black_box((cx[any], cx[pos], cx[folded], cx[product], cx[by_key], cx[by_cmp], cx[back].len()));
+        macro_rules! each { ($name:expr, $read:expr) => {
+            time($name, 1_000_000, || for i in 0..1_000_000u32 {
+                *cx.get_mut(items, &(i % 10_000)).unwrap() = ((i as u64) * 13) % 1000;
+                black_box($read);
+            });
+        } }
+        each!("any: one entry changed", cx[any]);
+        each!("position(p): one entry changed (two orders)", cx[pos]);
+        each!("fold: one entry changed (segment tree)", cx[folded]);
+        each!("product: one entry changed (segment tree)", cx[product]);
+        each!("max_by_key: one entry changed", cx[by_key]);
+        each!("sort_by(compare) + first: one entry changed", cx[by_cmp]);
+        each!("rev + take 5: one entry changed", cx[back].len());
+    });
+    root(|cx| {
+        // Batches: every entry of 100,000 changed in one transaction, then
+        // each consumer read (the bulk path: one sweep, not a change each).
+        let items = cx.keyed::<u32, u64>();
+        for k in 0..100_000u32 { cx.insert(items, k, k as u64); }
+        let sum = items.iter().sum(cx);
+        let max = items.iter().max(cx);
+        let count = items.iter().filter(|_, _, &v| v % 3 == 0).count(cx);
+        let any = items.iter().any(cx, |_, _, &v| v == 7);
+        let first = items.iter().sort_by_key(|_, _, &v| v).first(cx);
+        black_box((cx[sum], cx[max], cx[count], cx[any], cx[first]));
+        let mut round = 0u64;
+        macro_rules! batch { ($name:expr, $read:expr) => {
+            time($name, 100_000 * 10, || for _ in 0..10 {
+                round += 1;
+                cx.transaction(|cx| for k in 0..100_000u32 { *cx.get_mut(items, &k).unwrap() = (k as u64 * 31 + round) % 1_000_003; });
+                black_box($read);
+            });
+        } }
+        batch!("batch of all 100,000 + sum (per entry)", cx[sum]);
+        batch!("batch of all 100,000 + max (per entry)", cx[max]);
+        batch!("batch of all 100,000 + filter count (per entry)", cx[count]);
+        batch!("batch of all 100,000 + any (per entry)", cx[any]);
+        batch!("batch of all 100,000 + sort_by_key first (per entry)", cx[first]);
+    });
+    root(|cx| {
+        // The order at size: 200,000 entries, one change, then first.
+        let items = cx.keyed::<u32, u32>();
+        for k in 0..200_000u32 { cx.insert(items, k, k.wrapping_mul(2_654_435_761) % 1_000_003); }
+        let low = items.iter().sort_by_key(|_, _, &v| v).first(cx);
+        let at = items.iter().sort_by_key(|_, _, &v| v).position_of(cx, 777);
+        black_box((cx[low], cx[at]));
+        time("sort_by_key over 200,000: one entry changed + first", 1_000_000, || for i in 0..1_000_000u32 {
+            *cx.get_mut(items, &(i % 200_000)).unwrap() = i.wrapping_mul(40_503) % 1_000_003;
+            black_box(cx[low]);
+        });
+        time("position_of over 200,000: one entry changed", 1_000_000, || for i in 0..1_000_000u32 {
+            *cx.get_mut(items, &(i % 200_000)).unwrap() = i.wrapping_mul(40_499) % 1_000_003;
+            black_box(cx[at]);
         });
     });
         time("root setup and teardown (100 cells)", 10_000, || for _ in 0..10_000 {
