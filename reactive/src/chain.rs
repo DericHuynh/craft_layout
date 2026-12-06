@@ -826,15 +826,79 @@ impl<T> Tree<T> {
         if at == block.items.len() { self.fences[b] = item.clone(); }
         block.items.insert(at, item);
         block.slots.insert(at, slot);
-        if block.items.len() > BLOCK {
+        self.resize(b, 1);
+        if self.blocks[b].items.len() > BLOCK { self.overflow(b); }
+    }
+
+    /// Block `b` holds one item too many. Moving blocks after it, and
+    /// rebuilding the sizes, costs as many steps as there are blocks, so it
+    /// is the last resort:
+    /// - the last block hands its upper half to a new last block: nothing
+    ///   moves, and the sizes grow by one (`push_size`, O(log n));
+    /// - else a neighbour with room takes items, as a B-tree rotates:
+    ///   no block is made, only two sizes change;
+    /// - else (both neighbours full) the block splits, those after it move
+    ///   along, and the sizes are rebuilt.
+    fn overflow(&mut self, b: usize) where T: Clone {
+        let last = b + 1 == self.blocks.len();
+        if last {
+            let block = &mut self.blocks[b];
             let upper = Block { items: block.items.split_off(BLOCK / 2), slots: block.slots.split_off(BLOCK / 2) };
+            let moved = upper.items.len();
             self.fences[b] = block.items.last().expect("a split keeps items").clone();
-            self.fences.insert(b + 1, upper.items.last().expect("a split keeps items").clone());
-            self.blocks.insert(b + 1, upper);
-            self.rebuild();
-        } else {
-            self.resize(b, 1);
+            self.fences.push(upper.items.last().expect("a split keeps items").clone());
+            self.blocks.push(upper);
+            self.resize(b, -(moved as i32));
+            self.push_size(moved as u32);
+            return;
         }
+        let right = self.blocks[b + 1].items.len();
+        if right < BLOCK {
+            // The upper part, to the front of the right neighbour.
+            let (left, rest) = self.blocks.split_at_mut(b + 1);
+            let (from, to) = (&mut left[b], &mut rest[0]);
+            let k = (from.items.len() - right).div_ceil(2);
+            let cut = from.items.len() - k;
+            to.items.splice(0..0, from.items.drain(cut..));
+            to.slots.splice(0..0, from.slots.drain(cut..));
+            self.fences[b] = from.items.last().expect("half stays").clone();
+            self.resize(b, -(k as i32));
+            self.resize(b + 1, k as i32);
+            return;
+        }
+        if b > 0 && self.blocks[b - 1].items.len() < BLOCK {
+            // The lower part, to the end of the left neighbour.
+            let (left, rest) = self.blocks.split_at_mut(b);
+            let (to, from) = (&mut left[b - 1], &mut rest[0]);
+            let k = (from.items.len() - to.items.len()).div_ceil(2);
+            to.items.extend(from.items.drain(..k));
+            to.slots.extend(from.slots.drain(..k));
+            self.fences[b - 1] = to.items.last().expect("items moved in").clone();
+            self.resize(b - 1, k as i32);
+            self.resize(b, -(k as i32));
+            return;
+        }
+        let block = &mut self.blocks[b];
+        let upper = Block { items: block.items.split_off(BLOCK / 2), slots: block.slots.split_off(BLOCK / 2) };
+        self.fences[b] = block.items.last().expect("a split keeps items").clone();
+        self.fences.insert(b + 1, upper.items.last().expect("a split keeps items").clone());
+        self.blocks.insert(b + 1, upper);
+        self.rebuild();
+    }
+
+    /// One more block at the end, of `size` items: its Fenwick node is its
+    /// size and those of the blocks its range covers, O(log n), no rebuild.
+    fn push_size(&mut self, size: u32) {
+        let i = self.sizes.len();
+        let covered = self.prefix(i - 1) - self.prefix(i - (i & i.wrapping_neg()));
+        self.sizes.push(size + covered);
+    }
+
+    /// The items in the first `i` blocks.
+    fn prefix(&self, mut i: usize) -> u32 {
+        let mut sum = 0;
+        while i > 0 { sum += self.sizes[i]; i -= i & i.wrapping_neg(); }
+        sum
     }
 
     /// Takes `item` out, if in.
@@ -850,7 +914,9 @@ impl<T> Tree<T> {
         if block.items.is_empty() {
             self.blocks.remove(b);
             self.fences.remove(b);
-            self.rebuild();
+            // The last block: its Fenwick node covers only blocks before it,
+            // which keep theirs; any other: blocks after it renumber.
+            if b == self.blocks.len() { self.sizes.pop(); } else { self.rebuild(); }
         } else {
             if at == block.items.len() { self.fences[b] = block.items[at - 1].clone(); }
             self.resize(b, -1);
@@ -931,6 +997,39 @@ mod tests {
         for slot in 0..1000 { zero.replace(slot, Some(((), ()))); }
         assert_eq!(zero.values.capacity() * core::mem::size_of::<core::mem::MaybeUninit<((), ())>>(), 0);
         assert_eq!(zero.present.len(), 16, "a bit each");
+    }
+
+    /// Appends (a new last block), prepends and clustered inserts
+    /// (neighbours taking the overflow, then splits), and removals that
+    /// empty the last block: every position right, and the sizes kept
+    /// without a rebuild equal to sizes rebuilt from scratch.
+    #[test]
+    fn overflows_keep_positions_and_sizes() {
+        let check = |tree: &Tree<(u32, u32)>, model: &[(u32, u32)]| {
+            assert_eq!(tree.len(), model.len());
+            for (i, item) in model.iter().enumerate() { assert_eq!(tree.nth(i), Some(item.1), "position {i}"); }
+            let mut fresh = Tree { blocks: Vec::new(), fences: Vec::new(), sizes: Vec::new(), len: 0 };
+            fresh.blocks = tree.blocks.iter().map(|b| super::Block { items: b.items.clone(), slots: b.slots.clone() }).collect();
+            fresh.rebuild();
+            assert_eq!(tree.sizes, fresh.sizes, "sizes as rebuilt");
+            assert!(tree.blocks.iter().all(|b| !b.items.is_empty() && b.items.len() <= super::BLOCK));
+            for (b, block) in tree.blocks.iter().enumerate() { assert_eq!(&tree.fences[b], block.items.last().unwrap()); }
+        };
+        let rounds = if cfg!(miri) { 300 } else { 5000 };
+        let mut tree = Tree::new();
+        let mut model: Vec<(u32, u32)> = Vec::new();
+        // Appends.
+        for i in 0..rounds { let item = (1_000_000 + i, i); tree.insert(item, i, &Ord::cmp); model.push(item); }
+        check(&tree, &model);
+        // Prepends.
+        for i in 0..rounds { let item = (999_999 - i, rounds + i); tree.insert(item, rounds + i, &Ord::cmp); model.insert(0, item); }
+        check(&tree, &model);
+        // Clustered inserts in the middle.
+        for i in 0..rounds { let item = (999_999 + (i % 7), 9_000_000 + i); let at = model.partition_point(|x| x < &item); tree.insert(item, 9_000_000 + i, &Ord::cmp); model.insert(at, item); }
+        check(&tree, &model);
+        // Removals from the end: the last block empties, again and again.
+        for _ in 0..rounds { let item = model.pop().unwrap(); tree.remove(&item, &Ord::cmp); }
+        check(&tree, &model);
     }
 
     /// Items that own memory (strings) search by halving, not counting:
