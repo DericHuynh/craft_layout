@@ -583,7 +583,7 @@ paths that have them now.
 | `bindings`, `bindings_around`, `bind`, `unbind` | yes (`src/bindings.rs`, `tests/bindings.rs`): a family of effects whose creation numbers sort after every effect's, so in each round bindings deliver after the effects; a binding whose sources a later round writes delivers again in that round (craft_reactive: once, after all rounds) |
 | `trace`, `dependencies`, `__audit`, `__census`, `take_diagnostics` (a flush stops at `ROUND_LIMIT` rounds, the rest brought up to date and reported, not a panic) | yes (`src/inspect.rs`, `tests/inspect.rs`) |
 | `App` (events in, effects out) | yes (`src/app.rs`) |
-| Verus models | not yet |
+| Verus models | yes (`verus/`, `verus/check.sh`): the pull (no clean reader of a marked source, kept by writes, check walks and runs; a walk never cleans what it passed), sinks by differences, the value chunks (`locate` as written: every slot a place; a block of 64 in one chunk, on a line), holds (answers read together reveal together) |
 
 (`__audit` runs a rule through its column's `run`, its one call site: a
 second call site, the rule called directly, kept the closures from being
