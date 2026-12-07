@@ -102,7 +102,23 @@ impl Plane {
 /// A family's marks: its planes interleaved by block of 64 slots, so a
 /// slot's marks share one cache line (a bit per plane per slot).
 #[derive(Default)]
-struct Marks { blocks: Vec<[u64; 8]> }
+struct Marks { blocks: Vec<Block> }
+
+/// One block of marks: 64 slots' planes, a cache line, aligned to one.
+#[repr(C, align(64))]
+#[derive(Clone, Copy, Default)]
+struct Block([u64; 8]);
+
+impl core::ops::Deref for Block {
+    type Target = [u64; 8];
+    #[inline(always)]
+    fn deref(&self) -> &[u64; 8] { &self.0 }
+}
+
+impl core::ops::DerefMut for Block {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut [u64; 8] { &mut self.0 }
+}
 
 const DIRTY: usize = 0;
 const CHECK: usize = 1;
@@ -120,7 +136,7 @@ impl Marks {
     /// Makes room for slot `s` (every slot of the family is made so).
     fn ensure(&mut self, s: u32) {
         let b = (s >> 6) as usize;
-        if b >= self.blocks.len() { self.blocks.resize(b + 1, [0; 8]); }
+        if b >= self.blocks.len() { self.blocks.resize(b + 1, Block::default()); }
     }
     #[inline(always)]
     fn get(&self, p: usize, s: u32) -> bool {
@@ -150,7 +166,7 @@ impl Marks {
     #[inline(always)]
     fn block(&mut self, s: u32) -> (&mut [u64; 8], u64) {
         // SAFETY: `s` is a slot of the family, made with `ensure`.
-        (unsafe { self.blocks.get_unchecked_mut((s >> 6) as usize) }, 1u64 << (s & 63))
+        (unsafe { &mut self.blocks.get_unchecked_mut((s >> 6) as usize).0 }, 1u64 << (s & 63))
     }
 
     /// Plane `p` alone.
@@ -209,19 +225,37 @@ impl<T> core::ops::IndexMut<usize> for Col<T> {
     fn index_mut(&mut self, i: usize) -> &mut T { debug_assert!(i < self.0.len()); unsafe { self.0.get_unchecked_mut(i) } }
 }
 
-/// Values that never move: chunks of 16, 32, 64, … slots, each kept as a
-/// raw pointer to its allocation, so a slot's pointer may be written
-/// through while others are borrowed (no reference to a whole chunk is
-/// ever made).
+/// A cache line: chunks start on one, and parallel work is split in whole
+/// lines, so no two threads write one line (false sharing).
+const LINE: usize = 64;
+
+/// Slot `s`'s chunk and its place there: chunks of 16, 16, 32, 64, 128, …
+/// slots, starting at slots 0, 16, 32, 64, 128, …: from 64 on, a chunk
+/// starts at a multiple of 64 slots, so a block of marks (64 slots) never
+/// straddles two chunks, and its values start on a cache line.
+#[inline(always)]
+fn locate(s: u32) -> (usize, usize) {
+    let l = 31 - (s | 15).leading_zeros();
+    ((l - 3) as usize, (s - ((1u32 << l) & !15)) as usize)
+}
+
+/// Chunk `c`'s slots.
+#[inline(always)]
+fn chunk_len(c: usize) -> usize { 1 << (c + 3).max(4) }
+
+/// Values that never move: chunks of 16, 32, 64, … slots, each starting on
+/// a cache line and kept as a raw pointer to its allocation, so a slot's
+/// pointer may be written through while others are borrowed (no reference
+/// to a whole chunk is ever made).
 struct Chunks<E> { chunks: UnsafeCell<Vec<*mut MaybeUninit<E>>>, len: core::cell::Cell<u32> }
 
 impl<E> Chunks<E> {
     fn new() -> Self { Chunks { chunks: UnsafeCell::new(Vec::new()), len: core::cell::Cell::new(0) } }
     #[inline(always)]
-    fn locate(s: u32) -> (usize, usize) {
-        let b = (s >> 4) + 1;
-        let c = 31 - b.leading_zeros();
-        (c as usize, (s - (((1u32 << c) - 1) << 4)) as usize)
+    fn locate(s: u32) -> (usize, usize) { locate(s) }
+    /// Chunk `c`'s layout: its slots, starting on a cache line.
+    fn layout(c: usize) -> core::alloc::Layout {
+        core::alloc::Layout::array::<MaybeUninit<E>>(chunk_len(c)).unwrap().align_to(LINE).unwrap()
     }
     /// A new slot holding `e`.
     fn push(&self, e: E) -> u32 {
@@ -231,8 +265,16 @@ impl<E> Chunks<E> {
         // `at`, never borrowed across either.
         let chunks = unsafe { &mut *self.chunks.get() };
         if c == chunks.len() {
-            let chunk: Box<[MaybeUninit<E>]> = (0..16usize << c).map(|_| MaybeUninit::uninit()).collect();
-            chunks.push(Box::into_raw(chunk) as *mut MaybeUninit<E>);
+            let layout = Self::layout(c);
+            let chunk = if layout.size() == 0 {
+                core::ptr::NonNull::<MaybeUninit<E>>::dangling().as_ptr()
+            } else {
+                // SAFETY: a layout of non-zero size.
+                let p = unsafe { alloc::alloc::alloc(layout) } as *mut MaybeUninit<E>;
+                if p.is_null() { alloc::alloc::handle_alloc_error(layout) }
+                p
+            };
+            chunks.push(chunk);
         }
         unsafe { (*chunks.as_ptr().add(c)).add(o).write(MaybeUninit::new(e)) };
         self.len.set(s + 1);
@@ -250,8 +292,9 @@ impl<E> Drop for Chunks<E> {
     fn drop(&mut self) {
         for s in 0..self.len.get() { unsafe { core::ptr::drop_in_place(self.at(s)) } }
         for (c, &p) in self.chunks.get_mut().iter().enumerate() {
-            // SAFETY: made by `Box::into_raw` of a slice of this length.
-            drop(unsafe { Box::from_raw(core::ptr::slice_from_raw_parts_mut(p, 16usize << c)) });
+            let layout = Self::layout(c);
+            // SAFETY: allocated in `push` with this layout.
+            if layout.size() != 0 { unsafe { alloc::alloc::dealloc(p as *mut u8, layout) } }
         }
     }
 }
@@ -423,11 +466,19 @@ pub enum Shared {}
 impl Mode for Local {}
 impl Mode for Shared {}
 
-/// What a context in mode `M` may hold: anything in [`Local`], what is
-/// `Send` in [`Shared`].
+/// The rules and effects a context in mode `M` may hold: anything in
+/// [`Local`], what is `Send` in [`Shared`] (a rule is called by one thread
+/// at a time: it moves, it is not shared).
 pub trait Holds<M: Mode> {}
 impl<T: ?Sized> Holds<Local> for T {}
 impl<T: ?Sized + Send> Holds<Shared> for T {}
+
+/// The values a context in mode `M` may hold: anything in [`Local`], what
+/// is `Send + Sync` in [`Shared`] (rules on several threads may read one
+/// value at once: `parallel`).
+pub trait Shares<M: Mode> {}
+impl<T: ?Sized> Shares<Local> for T {}
+impl<T: ?Sized + Send + Sync> Shares<Shared> for T {}
 
 // SAFETY: everything a shared context holds is `Send` (its creating
 // methods require `Holds<Shared>`), and the context is owned: moving it
@@ -1077,7 +1128,7 @@ impl<M: Mode, B: Brand, T> Ops<M, B> for InputCol<T> {
 
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// A new input cell.
-    pub fn input<T: Holds<M> + 'static>(&mut self, v: T) -> Input<T, B> {
+    pub fn input<T: Shares<M> + 'static>(&mut self, v: T) -> Input<T, B> {
         self.before_write();
         let f = self.fam_for(Kind::Input, TypeId::of::<T>(), || {
             let col = Box::new(InputCol::<T> { vals: UnsafeCell::new(Vec::new()) });
@@ -1150,7 +1201,7 @@ impl<M: Mode, B: Brand, T> Ops<M, B> for StateCol<T> { fn vals(&self) -> *const 
 
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// A new cell at `T`'s default, stored only once it differs.
-    pub fn state<T: Default + PartialEq + Holds<M> + 'static>(&mut self) -> State<T, B> {
+    pub fn state<T: Default + PartialEq + Shares<M> + 'static>(&mut self) -> State<T, B> {
         self.before_write();
         let f = self.fam_for(Kind::State, TypeId::of::<T>(), || {
             let col = Box::new(StateCol::<T> { packed: UnsafeCell::new(Packed { default: T::default(), blocks: Vec::new(), len: 0 }) });
@@ -1231,7 +1282,7 @@ impl<M: Mode, B: Brand, F: Fn(&Cx<M, B>) -> T, T: PartialEq> Ops<M, B> for Deriv
 
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// A value computed by `f` from the cells it reads, when read.
-    pub fn derive<T: PartialEq + Holds<M> + 'static, F: Fn(&Cx<M, B>) -> T + Holds<M> + 'static>(&mut self, f: F) -> Derived<T, B> {
+    pub fn derive<T: PartialEq + Shares<M> + 'static, F: Fn(&Cx<M, B>) -> T + Holds<M> + 'static>(&mut self, f: F) -> Derived<T, B> {
         self.before_write();
         let fam_id = self.fam_for(Kind::Derived, TypeId::of::<F>(), || {
             let col = Box::new(DerivedCol::<F, T> { rules: Chunks::new(), vals: Chunks::new() });
@@ -1297,7 +1348,7 @@ impl<M: Mode, B: Brand, C: Fn(&Cx<M, B>) -> T, A: FnMut(&mut Cx<M, B>, T), T: Pa
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// Runs `compute` (tracked) and hands its value to `apply` whenever it
     /// changes, when the outermost transaction ends.
-    pub fn effect<T: PartialEq + Clone + Holds<M> + 'static, C: Fn(&Cx<M, B>) -> T + Holds<M> + 'static, A: FnMut(&mut Cx<M, B>, T) + Holds<M> + 'static>(&mut self, compute: C, apply: A) {
+    pub fn effect<T: PartialEq + Clone + Shares<M> + 'static, C: Fn(&Cx<M, B>) -> T + Holds<M> + 'static, A: FnMut(&mut Cx<M, B>, T) + Holds<M> + 'static>(&mut self, compute: C, apply: A) {
         self.before_write();
         let fam_id = self.fam_for(Kind::Effect, TypeId::of::<(C, A)>(), || {
             let col = Box::new(EffectCol::<C, A, T> { rules: Chunks::new(), vals: Chunks::new() });
@@ -1387,7 +1438,7 @@ impl<M: Mode, B: Brand, K, V: PartialEq, F: Fn(&Cx<M, B>, &K) -> V> Ops<M, B> fo
 
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// A value per key, `f`'s for that key, made when a key is first read.
-    pub fn family<K: Ord + Clone + Holds<M> + 'static, V: PartialEq + Holds<M> + 'static, F: Fn(&Cx<M, B>, &K) -> V + Holds<M> + 'static>(&mut self, f: F) -> Family<K, V, B> {
+    pub fn family<K: Ord + Clone + Shares<M> + 'static, V: PartialEq + Shares<M> + 'static, F: Fn(&Cx<M, B>, &K) -> V + Holds<M> + 'static>(&mut self, f: F) -> Family<K, V, B> {
         self.before_write();
         let col = Box::new(FamilyCol::<K, V, F> { m: Members { index: UnsafeCell::new(BTreeMap::new()), keys: Chunks::new(), vals: Chunks::new() }, f });
         let fam = self.new_fam(Kind::Member, col);
@@ -1437,7 +1488,7 @@ impl<M: Mode, B: Brand, K, V> Ops<M, B> for KeyedCol<K, V> {
 
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// A new collection.
-    pub fn keyed<K: Ord + Clone + Holds<M> + 'static, V: Holds<M> + 'static>(&mut self) -> Keyed<K, V, B> {
+    pub fn keyed<K: Ord + Clone + Shares<M> + 'static, V: Shares<M> + 'static>(&mut self) -> Keyed<K, V, B> {
         let col = Box::new(KeyedCol::<K, V>(UnsafeCell::new(KeyedData { index: BTreeMap::new(), keys: Vec::new(), vals: Vec::new() })));
         let fam = self.new_fam(Kind::Keyed, col);
         Keyed::at(id(fam, 0), self.g.get_mut().root)
@@ -1554,7 +1605,7 @@ impl<K, V, B: Brand> Keyed<K, V, B> {
 impl<K: Ord + Clone + 'static, V: Clone + 'static, B: Brand> Chain<K, V, B> {
     /// Each entry mapped by `f(cx, key, value)`: virtual, never stored.
     pub fn map<M: Mode, W, F: Fn(&Cx<M, B>, &K, &V) -> W>(self, f: F) -> Mapped<K, V, F, B> { Mapped { c: self.c, f } }
-    pub fn sum<M: Mode>(self, cx: &mut Cx<M, B>) -> Derived<V, B> where V: Copy + Default + PartialEq + Add<Output = V> + Sub<Output = V> + Holds<M>, fn(&Cx<M, B>, &K, &V) -> V: Holds<M> {
+    pub fn sum<M: Mode>(self, cx: &mut Cx<M, B>) -> Derived<V, B> where V: Copy + Default + PartialEq + Add<Output = V> + Sub<Output = V> + Shares<M>, fn(&Cx<M, B>, &K, &V) -> V: Holds<M> {
         let same: fn(&Cx<M, B>, &K, &V) -> V = |_, _, v| *v;
         self.map(same).sum(cx)
     }
@@ -1609,7 +1660,7 @@ impl<M: Mode, B: Brand, K: 'static, V: Clone + 'static, F: Fn(&Cx<M, B>, &K, &V)
 
 impl<K: Ord + Clone + 'static, V: Clone + 'static, F, B: Brand> Mapped<K, V, F, B> {
     /// The sum of the mapped entries, kept by differences.
-    pub fn sum<M: Mode, S: Copy + Default + PartialEq + Add<Output = S> + Sub<Output = S> + Holds<M> + 'static>(self, cx: &mut Cx<M, B>) -> Derived<S, B> where F: Fn(&Cx<M, B>, &K, &V) -> S + Holds<M> + 'static, V: Holds<M> {
+    pub fn sum<M: Mode, S: Copy + Default + PartialEq + Add<Output = S> + Sub<Output = S> + Shares<M> + 'static>(self, cx: &mut Cx<M, B>) -> Derived<S, B> where F: Fn(&Cx<M, B>, &K, &V) -> S + Holds<M> + 'static, V: Shares<M> {
         cx.before_write();
         let src = fam_of(self.c.id);
         let col = Box::new(SumCol::<K, V, F, S> { src, f: self.f, total: Chunks::new(), deltas: UnsafeCell::new(Vec::new()), noted: UnsafeCell::new(Plane::default()), _k: PhantomData });
