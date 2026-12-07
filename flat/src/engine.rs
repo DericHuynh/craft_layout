@@ -44,9 +44,13 @@ pub trait Graph {
     fn broadcast(&self, s: u32, axis: Axis, own: Len, child: &dyn Fn(u32) -> Len, out: &mut dyn FnMut(u32, Len));
     /// The root's member along `axis`, given its content length.
     fn root(&self, axis: Axis, content: Len) -> Len;
-    /// Whether `s`'s member along a later axis reads its member along an
-    /// earlier one (a text's height, its width).
-    fn reads_across(&self, s: u32) -> bool;
+    /// Whether `s`'s member along `axis` reads its member along the other
+    /// axis (a text's height, its width; a column wrap's width, its height).
+    fn reads_across(&self, s: u32, axis: Axis) -> bool;
+    /// Whether `s`'s member along `axis` reads its children's members along
+    /// the other axis (a row wrap's height, where its children's widths
+    /// break its lines).
+    fn reads_children_across(&self, s: u32, axis: Axis) -> bool;
 }
 
 /// What a propagation computed: the members it laid out, by axis.
@@ -54,67 +58,95 @@ pub struct Propagated {
     pub lengths: [BTreeMap<u32, Len>; 2],
 }
 
+/// Most passes a propagation makes: more means members that read across
+/// axes in a cycle, whose lengths are then as the last pass left them.
+const MAX_PASSES: usize = 8;
+
 /// Propagates the edits to `stale` (the slots whose declarations, content
-/// or children changed) through `graph`, axis by axis.
+/// or children changed) through `graph`: a pass along x, one along y, then
+/// passes alternating while members that read the other axis see it change
+/// (a column wrap's width follows its height, a text's height its width).
 pub fn propagate(graph: &impl Graph, stale: &[u32]) -> Propagated {
     let edited: BTreeSet<u32> = stale.iter().copied().collect();
     let mut lengths: [BTreeMap<u32, Len>; 2] = [BTreeMap::new(), BTreeMap::new()];
-    for axis in 0..2 {
-        // Stale along this axis: the edited members, and (a later stratum)
-        // those that read a member an earlier axis changed.
-        let mut seeds: Vec<u32> = edited.iter().copied().collect();
-        if axis == 1 {
-            seeds.extend(lengths[0].keys().copied().filter(|&s| graph.reads_across(s)));
-        }
-        // Up the fold edges: the stale members and their ancestors, deepest
-        // first, each from its children (new where computed, else current).
-        let mut affected = BTreeSet::new();
-        let mut up: Vec<(u32, u32)> = Vec::new();
-        for seed in seeds {
-            let mut at = Some(seed);
-            while let Some(s) = at {
-                if !affected.insert(s) { break; }
-                let depth = core::iter::successors(graph.parent(s), |&p| graph.parent(p)).count() as u32;
-                up.push((depth, s));
-                at = graph.parent(s);
-            }
-        }
-        up.sort_unstable_by(|a, b| b.cmp(a));
-        let mut fit: BTreeMap<u32, Len> = BTreeMap::new();
-        {
-            let (before, _) = lengths.split_at(axis);
-            let other = |s: u32, a: Axis| before.get(a).and_then(|m| m.get(&s)).copied().unwrap_or_else(|| graph.current(s, a));
-            for &(_, s) in &up {
-                let content = graph.fold(s, axis, &other, &|c| fit.get(&c).copied().unwrap_or_else(|| graph.current(c, axis)));
-                fit.insert(s, content);
-            }
-        }
-        // Down the broadcast edges, from the root, with each node's "room
-        // changed" bit.
-        let root_content = fit.get(&0).copied().unwrap_or_else(|| graph.current(0, axis));
-        let new = &mut lengths[axis];
-        new.insert(0, graph.root(axis, root_content));
-        let mut queue = alloc::vec![(0u32, edited.contains(&0))];
-        while let Some((s, room_changed)) = queue.pop() {
-            let own = new[&s];
-            let mut givens: Vec<(u32, Len)> = Vec::new();
-            graph.broadcast(s, axis, own, &|c| fit.get(&c).copied().unwrap_or_else(|| new.get(&c).copied().unwrap_or_else(|| graph.current(c, axis))), &mut |c, given| givens.push((c, given)));
-            for (c, given) in givens {
-                // Changed: a kept member against what was kept (cutoff); a
-                // virtual one when what it follows changed; or one that
-                // became kept or stopped being.
-                let was = graph.previous(c, axis);
-                let kept = graph.kept(c, axis);
-                let changed = edited.contains(&c) || kept != was.is_some() || match was {
-                    Some(old) => given != old,
-                    None => room_changed && graph.follows(c, axis),
-                };
-                if affected.contains(&c) || changed {
-                    new.insert(c, given);
-                    queue.push((c, changed || edited.contains(&c)));
+    let mut pending: [Vec<u32>; 2] = [edited.iter().copied().collect(), edited.iter().copied().collect()];
+    let mut axis = 0;
+    for _ in 0..MAX_PASSES {
+        if pending[0].is_empty() && pending[1].is_empty() { break; }
+        let seeds = core::mem::take(&mut pending[axis]);
+        if !seeds.is_empty() {
+            let mut new = core::mem::take(&mut lengths[axis]);
+            let before = new.clone();
+            pass(graph, axis, &seeds, &edited, &lengths[1 - axis], &mut new);
+            // Members that read this axis across, where it changed: the
+            // member's own, or its parent's.
+            for (&s, v) in &new {
+                if before.get(&s) == Some(v) { continue; }
+                if graph.reads_across(s, 1 - axis) { pending[1 - axis].push(s); }
+                if let Some(parent) = graph.parent(s).filter(|&p| graph.reads_children_across(p, 1 - axis)) {
+                    pending[1 - axis].push(parent);
                 }
+            }
+            lengths[axis] = new;
+        }
+        axis = 1 - axis;
+    }
+    Propagated { lengths }
+}
+
+/// One pass along `axis`, from `seeds`: up the fold edges, then down the
+/// broadcast edges, into `new`; `across` the other axis's new lengths.
+fn pass(graph: &impl Graph, axis: Axis, seeds: &[u32], edited: &BTreeSet<u32>, across: &BTreeMap<u32, Len>, new: &mut BTreeMap<u32, Len>) {
+    // Up the fold edges: the seeds and their ancestors, deepest first, each
+    // from its children (new where computed, else current).
+    let mut affected = BTreeSet::new();
+    let mut up: Vec<(u32, u32)> = Vec::new();
+    for &seed in seeds {
+        let mut at = Some(seed);
+        while let Some(s) = at {
+            if !affected.insert(s) { break; }
+            let depth = core::iter::successors(graph.parent(s), |&p| graph.parent(p)).count() as u32;
+            up.push((depth, s));
+            at = graph.parent(s);
+        }
+    }
+    up.sort_unstable_by(|a, b| b.cmp(a));
+    let mut fit: BTreeMap<u32, Len> = BTreeMap::new();
+    for &(_, s) in &up {
+        let read = |c: u32, a: Axis| {
+            let map = if a == axis { &*new } else { across };
+            map.get(&c).copied().unwrap_or_else(|| graph.current(c, a))
+        };
+        let child = |c: u32| fit.get(&c).copied().unwrap_or_else(|| read(c, axis));
+        let content = graph.fold(s, axis, &read, &child);
+        fit.insert(s, content);
+    }
+    // Down the broadcast edges, from the root, with each node's "room
+    // changed" bit.
+    let root_content = fit.get(&0).copied().unwrap_or_else(|| new.get(&0).copied().unwrap_or_else(|| graph.current(0, axis)));
+    new.insert(0, graph.root(axis, root_content));
+    let mut queue = alloc::vec![(0u32, edited.contains(&0))];
+    while let Some((s, room_changed)) = queue.pop() {
+        let own = new[&s];
+        let mut givens: Vec<(u32, Len)> = Vec::new();
+        {
+            let child = |c: u32| fit.get(&c).copied().unwrap_or_else(|| new.get(&c).copied().unwrap_or_else(|| graph.current(c, axis)));
+            graph.broadcast(s, axis, own, &child, &mut |c, given| givens.push((c, given)));
+        }
+        for (c, given) in givens {
+            // Changed: a kept member against what was kept (cutoff); a
+            // virtual one when what it follows changed; or one that became
+            // kept or stopped being.
+            let was = graph.previous(c, axis);
+            let kept = graph.kept(c, axis);
+            let changed = edited.contains(&c) || kept != was.is_some() || match was {
+                Some(old) => given != old,
+                None => room_changed && graph.follows(c, axis),
+            };
+            if affected.contains(&c) || changed || new.get(&c).is_some_and(|&v| v != given) {
+                new.insert(c, given);
+                queue.push((c, changed || edited.contains(&c)));
             }
         }
     }
-    Propagated { lengths }
 }

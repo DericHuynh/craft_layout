@@ -515,7 +515,7 @@ impl Tree {
         }
         let node = self.make(spec, words);
         self.attach(node.slot, parent.slot, before.map(|b| b.slot));
-        self.dirty.push(node.slot);
+        self.mark(node.slot);
         Some(node)
     }
 
@@ -525,7 +525,7 @@ impl Tree {
         if !self.contains(node) || node.slot == 0 {
             return false;
         }
-        self.dirty.push(self.parent[node.slot()]);
+        self.mark(self.parent[node.slot()]);
         self.detach(node.slot);
         let mut stack = alloc::vec![node.slot];
         while let Some(slot) = stack.pop() {
@@ -555,10 +555,10 @@ impl Tree {
             if at == node.slot { return false; }
             at = self.parent[at as usize];
         }
-        self.dirty.push(self.parent[node.slot()]);
+        self.mark(self.parent[node.slot()]);
         self.detach(node.slot);
         self.attach(node.slot, parent.slot, before.map(|b| b.slot));
-        self.dirty.push(node.slot);
+        self.mark(node.slot);
         true
     }
 
@@ -577,7 +577,7 @@ impl Tree {
             _ => return false,
         }
         self.set_item(node.slot, spec.item);
-        self.dirty.push(node.slot);
+        self.mark(node.slot);
         true
     }
 
@@ -597,8 +597,14 @@ impl Tree {
         for (k, &w) in words.iter().enumerate() {
             self.words[at + k] = u32::try_from(w).expect("a word narrower than 65,536 px");
         }
-        self.dirty.push(node.slot);
+        self.mark(node.slot);
         true
+    }
+
+    /// Records that `slot` changed what its parent lays out, for the next
+    /// incremental solve; before the first solve nothing is incremental.
+    fn mark(&mut self, slot: u32) {
+        if self.solved { self.dirty.push(slot); }
     }
 
     /// The number of slots, free ones included.
@@ -779,6 +785,7 @@ impl Tree {
     fn solve_edits(&mut self) -> usize {
         let n = self.kind.len();
         let mut dirty = core::mem::take(&mut self.dirty);
+        self.dirty = Vec::new();
         dirty.retain(|&slot| self.kind[slot as usize] != Kind::Free && (slot == 0 || self.parent[slot as usize] != NONE));
         dirty.sort_unstable();
         dirty.dedup();
@@ -856,7 +863,7 @@ impl Tree {
     fn solve_all(&mut self, window: [Len; 2]) -> usize {
         let n = self.kind.len();
         self.window = window;
-        self.dirty.clear();
+        self.dirty = Vec::new();
         // Every member stale, none kept: the engine computes them all.
         let order = self.preorder(0);
         self.kept = [Plane::default(), Plane::default()];
@@ -1174,7 +1181,18 @@ impl engine::Graph for Tree {
         }
     }
 
-    fn reads_across(&self, s: u32) -> bool {
-        self.kind[s as usize] == Kind::Text || self.stack(s as usize).is_some_and(|stack| stack.wrap.is_some())
+    fn reads_across(&self, s: u32, axis: Axis) -> bool {
+        // A text's height reads its width; a wrap's thickness, its length.
+        match self.decl_of(s as usize) {
+            Decl::Text(_) => axis == 1,
+            Decl::Stack(stack) => stack.wrap.is_some() && axis != stack.axis,
+            Decl::Leaf(_) => false,
+        }
+    }
+
+    fn reads_children_across(&self, s: u32, axis: Axis) -> bool {
+        // A wrap's thickness: its children's lengths along its axis break
+        // its lines.
+        self.stack(s as usize).is_some_and(|stack| stack.wrap.is_some() && axis != stack.axis)
     }
 }

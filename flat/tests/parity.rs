@@ -79,7 +79,7 @@ fn random_stack(rng: &mut StdRng) -> Stack {
 
 /// A row that wraps, its lines `wrap` apart.
 fn random_wrap(rng: &mut StdRng) -> Stack {
-    Stack { axis: 0, arrange: FlatArrange::Start, wrap: Some(PX * rng.random_range(0..6)), ..random_stack(rng) }
+    Stack { axis: rng.random_range(0..2), arrange: FlatArrange::Start, wrap: Some(PX * rng.random_range(0..6)), ..random_stack(rng) }
 }
 
 /// What a wrap's child may declare: no filling (yet).
@@ -148,6 +148,8 @@ struct Pair {
     total: usize,
     /// Checks that saw a wrap break into more than one line.
     multiline: usize,
+    /// Checks skipped where LayoutTree found a cycle.
+    cycles: usize,
 }
 
 impl Pair {
@@ -158,7 +160,7 @@ impl Pair {
         let mut tree: LayoutTree<Content> = LayoutTree::new();
         let t = tree.root();
         tree.update_node_params(&t, params(&root.into())).unwrap();
-        Pair { flat, tree, ids: HashMap::from([(r, t)]), nodes: vec![r], visited: 0, total: 0, multiline: 0 }
+        Pair { flat, tree, ids: HashMap::from([(r, t)]), nodes: vec![r], visited: 0, total: 0, multiline: 0, cycles: 0 }
     }
 
     fn is_wrap(&self, node: Node) -> bool {
@@ -181,7 +183,11 @@ impl Pair {
         let before = self.before(rng, parent);
         let item = random_item(rng);
         let wrapped = self.is_wrap(parent);
-        let (node, spec, content) = match rng.random_range(0..5) {
+        // No text in a column wrap: LayoutTree measures one there at its
+        // unwrapped width whatever width it is given (a known defect,
+        // "column wrap text").
+        let column_wrap = wrapped && matches!(self.flat.decl(parent), Decl::Stack(Stack { axis: 1, .. }));
+        let (node, spec, content) = match rng.random_range(if column_wrap { 1 } else { 0 }..5) {
             0 => {
                 let mut text = random_text(rng);
                 if wrapped { in_wrap(&mut text.frame); }
@@ -232,6 +238,8 @@ impl Pair {
         let before = self.before(rng, parent);
         let mut spec = Spec { decl: self.flat.decl(node), item: self.flat.item(node) };
         if self.is_wrap(parent) && frame_of(&mut spec).size.contains(&Size::Fill) { return; }
+        let has_text = std::iter::successors(Some(vec![node]), |level: &Vec<Node>| { let next: Vec<Node> = level.iter().flat_map(|&n| self.flat.children(n)).collect(); (!next.is_empty()).then_some(next) }).flatten().any(|n| self.flat.kind(n) == craft_flat::Kind::Text);
+        if has_text && matches!(self.flat.decl(parent), Decl::Stack(Stack { axis: 1, wrap: Some(_), .. })) { return; }
         if !self.flat.move_to(node, parent, before) { return; }
         let child = self.ids[&node].as_child().unwrap();
         match before {
@@ -248,7 +256,7 @@ impl Pair {
         let mut spec = match self.flat.decl(node) {
             Decl::Stack(old) => {
                 // A wrap stays one, its children not filling.
-                let mut stack = if old.wrap.is_some() { random_wrap(rng) } else { random_stack(rng) };
+                let mut stack = if old.wrap.is_some() { Stack { axis: old.axis, ..random_wrap(rng) } } else { random_stack(rng) };
                 if node == self.flat.root() { stack.frame.size = [Size::Fill, Size::Fill]; }
                 Spec { decl: Decl::Stack(stack), item }
             }
@@ -284,11 +292,15 @@ impl Pair {
         self.total += self.nodes.len();
         // The incremental solve as a solve from scratch gives it.
         let incremental: Vec<[Len; 2]> = self.nodes.iter().map(|&n| self.flat.size_of(n)).collect();
+        let index: HashMap<Node, usize> = self.nodes.iter().enumerate().map(|(k, &n)| (n, k)).collect();
         self.flat.solve_from_scratch(window);
         for (k, &node) in self.nodes.iter().enumerate() {
             let fresh = self.flat.size_of(node);
             if fresh != incremental[k] {
                 let path: Vec<String> = std::iter::successors(Some(node), |&n| self.flat.parent(n)).map(|n| format!("{:?}", self.flat.decl(n))).collect();
+                for c in self.flat.children(node) {
+                    eprintln!("  child {:?} {:?}: incremental {:?} from scratch {:?}", c, self.flat.decl(c), incremental[index[&c]], self.flat.size_of(c));
+                }
                 panic!("{context}: incremental {:?} from scratch {fresh:?}\n path (node first):\n  {}", incremental[k], path.join("\n  "));
             }
         }
@@ -305,6 +317,14 @@ impl Pair {
                 if tops.len() > 1 { self.multiline += 1; }
             }
         }
+        // Where LayoutTree finds a dependency cycle it collapses a size to
+        // zero to break it: its layout is then a fallback, not an oracle
+        // (it declares a column wrap's width and height as reading each
+        // other, where this solves one from the other).
+        if self.tree.warnings().iter().any(|w| matches!(w, craft_layout::LayoutWarning::Cycle { .. })) {
+            self.cycles += 1;
+            return 0;
+        }
         let mut off_by_one = 0;
         for &node in &self.nodes {
             let r = self.tree.layout(&self.ids[&node]).unwrap();
@@ -314,6 +334,16 @@ impl Pair {
             if off > 1 {
                 let px = |r: [Len; 4]| r.map(|v| v as f64 / 65536.0);
                 let theirs_of = |n: Node| { let r = self.tree.layout(&self.ids[&n]).unwrap(); [r.x[0], r.x[1], r.y[0], r.y[1]].map(|v| v.units()) };
+                let mut below = Vec::new();
+                let mut stack = vec![(node, 1)];
+                while let Some((n, depth)) = stack.pop() {
+                    for c in self.flat.children(n) {
+                        below.push(format!("{:indent$}{:?} {:?}\n{:indent$}  ours {:?} theirs {:?}", "", self.flat.decl(c), self.flat.item(c), "", px(rects[&c]), px(theirs_of(c)), indent = depth * 2));
+                        stack.push((c, depth + 1));
+                    }
+                }
+                eprintln!("subtree of the node:\n{}", below.join("\n"));
+                eprintln!("LayoutTree's warnings: {:?}", self.tree.warnings());
                 let parent = self.flat.parent(node).unwrap_or(node);
                 let node = parent;
                 let children: Vec<String> = self.flat.children(node).map(|c| format!("  {:?} {:?}\n    ours {:?} theirs {:?}", self.flat.decl(c), self.flat.item(c), px(rects[&c]), px(theirs_of(c)))).collect();
@@ -330,7 +360,7 @@ impl Pair {
 fn the_prototype_lays_out_as_layout_tree_through_edits() {
     let window = [PX * 640, PX * 480];
     let (mut checked, mut off) = (0, 0);
-    let (mut visited, mut total, mut multiline) = (0, 0, 0);
+    let (mut visited, mut total, mut multiline, mut cycles) = (0, 0, 0, 0);
     for seed in 0..1000u64 {
         let mut rng = StdRng::seed_from_u64(seed);
         let mut pair = Pair::new(&mut rng);
@@ -349,8 +379,10 @@ fn the_prototype_lays_out_as_layout_tree_through_edits() {
         visited += pair.visited;
         total += pair.total;
         multiline += pair.multiline;
+        cycles += pair.cycles;
     }
     println!("solves laid out {visited} of {total} nodes ({:.0}%); {multiline} wraps seen breaking into lines", 100.0 * visited as f64 / total as f64);
+    println!("{cycles} checks not compared: LayoutTree found a cycle");
     assert!(multiline > 1000, "wraps break into lines");
     println!("{checked} node checks; {off} one unit (1/65536 px) off");
 }
