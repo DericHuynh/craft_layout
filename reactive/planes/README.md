@@ -581,7 +581,7 @@ paths that have them now.
 | scopes: `alloc` | yes, in fresh contexts (their scopes have lifetimes: the reference is the scope's; dropped when it ends) |
 | async: futures as cells, `is_pending`, `latest` | yes (`derive` of a future) |
 | async: `task`, `cancel`, `resource`, `reload`, `reset`, `loading`, `catch`, `action`, `cancel_action`, `join_action`, `leave_action`, `optimistic`, `set_optimistic` (only in an action: outside one it panics, nothing would end the write), and Solid 2.0's `affects` (what is pending is declared; `reload` is always quiet) | yes (`src/actions.rs`, `tests/actions.rs`) |
-| async: holds (Solid 2.0's transitions): a new question pending at its committed answer, held writes, merged holds revealed together, held effects, `is_pending` probes, quiet `reload`/`reset`, `affects`, `unheld` (craft_reactive's `latest` of a plain value) | yes (`tests/transitions.rs`, its `async_spec.rs` ported; deviations below) |
+| async: holds (Solid 2.0's transitions): a new question pending at its committed answer, held writes, merged holds revealed together, held effects, `is_pending` probes, quiet `reload`/`reset`, `affects`, `unheld` (craft_reactive's `latest` of a plain value) | yes (`tests/transitions.rs`, its `async_spec.rs` ported; differences below) |
 | `bindings`, `bindings_around`, `bind`, `bind_boxed`, `unbind` | yes (`src/bindings.rs`, `tests/bindings.rs`): bindings deliver once per flush, after the effects have settled (a binding about to deliver while effects are pending goes back to pending: in its own `apply`, nothing on the effects' path) |
 | `trace`, `dependencies`, `__audit` (the `audit` feature), `__census` | yes (`src/inspect.rs`, `tests/inspect.rs`) |
 | `ROUND_LIMIT`, `take_diagnostics` | here a flush past its round limit (`DEFAULT_ROUND_LIMIT`, `cx.set_round_limit(n)` for effects that chain many rounds, an animation's) is a bug: it panics in every build, the graph left sound (as Solid's loops throw); nothing is left to report, so no diagnostics |
@@ -639,8 +639,21 @@ cell never computed is computed for it. `unheld(|cx| ..)` reads past a
 hold. A cell first computed while a hold is open reads the committed
 answers (it has no last value of its own; as Solid's memos first read
 in a transition), and an async cell with no answer yet is a boundary's
-fallback. Deviations, as craft_reactive's: writes show within their
-tick, a held input reads as written.
+fallback.
+
+Differences from Solid, by design (as craft_reactive's):
+- Writes show within their tick (no microtask batching): a read right
+  after a write returns it.
+- An input is never held: read outside rules, it is its latest write.
+  What a host draws comes from cells derived from it, and those are held;
+  the input itself is where writes happen, and the code reading it
+  outside rules is mostly an event handler reading to write
+  (`let n = cx[count]; cx[count] = n + 1`). A held value there would lose
+  updates (two clicks in one hold counting once); Solid's answer is
+  setter functions (`setCount(c => c + 1)`). It would also need a copy of
+  the old value (`T: Clone` on every input) and a test on the input read
+  path. To draw an input held, read it through a derived cell
+  (`cx.derive(move |cx| cx[user])`).
 
 ## Not covered
 

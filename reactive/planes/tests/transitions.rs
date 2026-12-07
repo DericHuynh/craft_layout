@@ -444,10 +444,12 @@ fn holds_flow_through_filter_map_and_folds() {
     });
 }
 
-/// Deviation (as craft_reactive's): a plain read of the held input itself
-/// shows the written value; what derives from it is held.
+/// By design, unlike Solid: an input read outside rules is always its
+/// latest write, held or not (an event handler reads to write: a held
+/// value would lose updates, two clicks in one hold counting once). The
+/// held view is what derives from it.
 #[test]
-fn deviation_a_held_input_reads_as_written() {
+fn a_held_input_reads_as_written_so_no_update_is_lost() {
     let server = Server::default();
     root(|cx| {
         let user = cx.input(1u32);
@@ -457,8 +459,15 @@ fn deviation_a_held_input_reads_as_written() {
         server.answer(cx, 1, "ada");
         assert_eq!(cx[copy], 1);
         cx.transaction(|cx| cx[user] = 2);
-        assert_eq!((cx[user], cx[copy]), (2, 1));
+        assert_eq!((cx[user], cx[copy]), (2, 1), "the input as written; what derives from it held");
         assert!(cx.is_pending(user));
+        // Two handlers during the hold, each reading to write.
+        cx.transaction(|cx| { let n = cx[user]; cx[user] = n + 1 });
+        cx.transaction(|cx| { let n = cx[user]; cx[user] = n + 1 });
+        assert_eq!(cx[user], 4, "both counted");
+        assert_eq!(cx[copy], 1, "still held");
+        server.answer(cx, 4, "grace");
+        assert_eq!(cx[copy], 4);
     });
 }
 
