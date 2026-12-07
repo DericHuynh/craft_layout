@@ -413,6 +413,50 @@ next step is to restate its solve in those terms (change planes, shaped
 edges, virtual and kept members) as a stand-alone model, then build the
 same in craft_reactive.
 
+## 6e. Under more of CSS (2026-12-06)
+
+The user: "Grow the prototype first. It might not work at higher
+complexities of css." What each addition did to the construct, each
+checked against `LayoutTree` through random edits (`flat/tests/parity.rs`):
+
+| Added | What it needed of the engine | Result |
+| --- | --- | --- |
+| min and max bounds | nothing: rules (a bound on every length; fill shares frozen at bounds by summed violation, as CSS flexbox; a filling child gives its parent its minimum) | exact |
+| row wraps | a member reading **its children's** other axis (a wrap's lines break by its children's widths): a second cross-axis edge, besides a member reading its own other axis (a text) | exact |
+| column wraps | **strata are per member, not per axis**: a column wrap's width reads its height, a row wrap's height its width. Passes alternate (x, y, x, ...) while members that read across see a change | exact; `LayoutTree` reports a cycle on some (it declares a column wrap's width and height as reading each other), not compared there |
+| children that fill in wraps | lines broken by what children ask for, not their final sizes; fill across = the line's thickness | exact |
+| grids, fixed count and fixed/`fr` templates | rules: cells by index, the `fr` unit rounded before weighting | exact |
+
+Every length is still kept only where computed and every edge computed
+from links: **21.9 B a node, unchanged by any of it** (features cost per
+declaration, interned), and an edit to a text in a list of 1,000 rows still
+lays out 4 nodes.
+
+**Where it stops: a genuine cycle.** A column wrap breaks its lines by its
+children's heights; a child that fills across takes its line's thickness;
+if its height depends on its width (a text, a row wrap), lines depend on
+heights depend on widths depend on lines. Alternating passes then reach
+different fixed points from different starts (an incremental solve and one
+from scratch disagreed). CSS defines its way out: lines break by
+hypothetical sizes (an item's size before stretching), then items stretch.
+In this construct that is **another family of members per node**
+(hypothetical, or min- and max-content, lengths) that the final lengths
+read, so the dependency is acyclic by construction. Virtual by default,
+they cost nothing stored; they make a node's members a small set of
+families, not one per axis. The prototype keeps column wraps' children
+from filling across until it has them.
+
+**Still to try, the next hardest:** grid tracks sized by their items (CSS
+`auto`): a track's size is a fold over the items in that column, a
+**strided** edge shape (every `n`-th child), with spans crossing tracks;
+and hypothetical sizes, above.
+
+**The oracle's limits** (counted in the test, not hidden): `LayoutTree`
+places some offsets through float math (0.6% of nodes one unit, 1/65536
+px, off); measures text in a column wrap unwrapped (its known "column
+wrap text" defect; no text in column wraps); and reports cycles on 199 of
+about 31,000 solves, not compared.
+
 ## 7. Open questions
 
 - Chunk size for packed values: bigger chunks amortize the per-chunk header,
