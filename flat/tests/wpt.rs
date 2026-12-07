@@ -356,6 +356,9 @@ fn main() {
     // and on the cases it supports, LayoutTree's passes.
     let mut table: BTreeMap<String, [usize; 4]> = BTreeMap::new();
     let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
+    // What keeps the prototype from the cases LayoutTree passes.
+    let mut blocking: BTreeMap<String, usize> = BTreeMap::new();
+    let (mut target, mut reached) = (0, 0);
     let (mut only_ours, mut only_theirs) = (Vec::new(), Vec::new());
     for (id, ours, theirs) in &cases {
         let group = id.split('/').take(2).collect::<Vec<_>>().join("/");
@@ -366,8 +369,14 @@ fn main() {
             Outcome::Unsupported(reason) => {
                 row[2] += 1;
                 let key = if reason.starts_with("translation") { "translation".to_string() } else { reason.split(['(', ' ']).take(2).collect::<Vec<_>>().join(" ") };
-                *reasons.entry(key).or_default() += 1;
+                *reasons.entry(key.clone()).or_default() += 1;
+                if matches!(theirs, Some(Outcome::Pass)) { *blocking.entry(key).or_default() += 1; }
             }
+        }
+        if matches!(theirs, Some(Outcome::Pass)) {
+            target += 1;
+            reached += usize::from(matches!(ours, Outcome::Pass));
+            if matches!(ours, Outcome::Fail(_)) { *blocking.entry("fails".into()).or_default() += 1; }
         }
         if !matches!(ours, Outcome::Unsupported(_)) {
             let theirs_pass = matches!(theirs, Some(Outcome::Pass));
@@ -387,13 +396,17 @@ fn main() {
     }
     println!("{:<24} {:>6} {:>6} {:>12} {:>22}", "all", total[0], total[1], total[2], total[3]);
     println!("passes only craft_flat: {}; only LayoutTree: {}", only_ours.len(), only_theirs.len());
+    println!("of the {target} cases LayoutTree passes, craft_flat passes {reached}");
+    let mut block: Vec<_> = blocking.into_iter().collect();
+    block.sort_by(|a, b| b.1.cmp(&a.1));
+    println!("blocking them: {}", block.iter().take(30).map(|(r, n)| format!("{r} ({n})")).collect::<Vec<_>>().join(", "));
     let mut top: Vec<_> = reasons.into_iter().collect();
     top.sort_by(|a, b| b.1.cmp(&a.1));
     println!("unsupported by: {}", top.iter().take(20).map(|(r, n)| format!("{r} ({n})")).collect::<Vec<_>>().join(", "));
     for (id, ours, theirs) in &cases {
         match ours {
             Outcome::Fail(why) if flag("--verbose") => println!("FAIL {id}: {why}{}", if matches!(theirs, Some(Outcome::Pass)) { " [LayoutTree passes]" } else { "" }),
-            Outcome::Unsupported(why) if flag("--unsupported") => println!("UNSUPPORTED {id}: {why}"),
+            Outcome::Unsupported(why) if flag("--unsupported") && (!flag("--target") || matches!(theirs, Some(Outcome::Pass))) => println!("UNSUPPORTED {id}: {why}"),
             _ => {}
         }
     }
