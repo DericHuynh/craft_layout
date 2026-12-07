@@ -42,6 +42,14 @@ enum Term {
     ProjGet(u32),
     /// The collected chain's entries.
     ProjIter,
+    /// Key `k` of the map over the map.
+    Map2Get(u32),
+    /// The map over the map, whole.
+    Map2Iter,
+    /// Key `k` of the map over the collected chain.
+    PMapGet(u32),
+    /// Member `k` of the map over the family.
+    FMap(u32),
     /// Key `HIGH + cell % 4` of the collection.
     GetAt(usize),
     /// Whether `which` (cell 0 modulo `CHOICES`) is key `k`.
@@ -60,7 +68,15 @@ struct Program { inputs: Vec<u64>, rules: Vec<Vec<Term>>, effects: Vec<usize>, o
 
 fn term(rng: &mut StdRng, cells: usize, depth: u32) -> Term {
     match rng.random_range(0..if depth > 0 { 10 } else { 9 }) {
-        8 => match rng.random_range(0..3) { 0 => Term::GetAt(rng.random_range(0..cells)), 1 => Term::Is(rng.random_range(0..CHOICES + 2)), _ => Term::IsAt(rng.random_range(0..cells)) },
+        8 => match rng.random_range(0..7) {
+            0 => Term::GetAt(rng.random_range(0..cells)),
+            1 => Term::Is(rng.random_range(0..CHOICES + 2)),
+            2 => Term::IsAt(rng.random_range(0..cells)),
+            3 => Term::Map2Get(rng.random_range(0..KEYS)),
+            4 => Term::Map2Iter,
+            5 => Term::PMapGet(rng.random_range(0..KEYS)),
+            _ => Term::FMap(rng.random_range(0..KEYS)),
+        },
         7 => match rng.random_range(0..5) { 0 => Term::MapGet(rng.random_range(0..KEYS)), 1 => Term::MapIter, 2 => Term::MapDepend, 3 => Term::ProjGet(rng.random_range(0..KEYS)), _ => Term::ProjIter },
         0 | 1 => Term::Cell(rng.random_range(0..cells)),
         2 => Term::Member(rng.random_range(0..KEYS)),
@@ -118,7 +134,7 @@ struct St {
 enum H { I(Input<u64>), D(Derived<u64>) }
 
 #[derive(Clone)]
-struct World { st: Arc<Mutex<St>>, cells: Vec<H>, fam: Family<u32, u64>, col: Keyed<u32, u64>, map: Map<u32, u64>, proj: Projection<u32, u64>, which: Which<u64> }
+struct World { st: Arc<Mutex<St>>, cells: Vec<H>, fam: Family<u32, u64>, col: Keyed<u32, u64>, map: Map<u32, u64>, proj: Projection<u32, u64>, which: Which<u64>, map2: Map<u32, u64>, pmap: craft_planes::ProjectedMap<u32, u64>, fmap: Family<u32, u64> }
 
 fn read<M: Mode>(cx: &Cx<M>, h: H) -> u64 { match h { H::I(h) => cx[h], H::D(h) => cx[h] } }
 
@@ -139,6 +155,10 @@ fn eval<M: Mode>(cx: &Cx<M>, w: &World, t: &Term) -> u64 {
         Term::MapDepend => { cx.depend_on(w.map); 0 }
         Term::ProjGet(k) => cx.get(w.proj, k).copied().unwrap_or(5),
         Term::ProjIter => cx.iter(w.proj).map(|(k, v)| *k as u64 + *v).sum::<u64>() % 7,
+        Term::Map2Get(k) => cx.map_get(w.map2, k).copied().unwrap_or(5),
+        Term::Map2Iter => cx.map_iter(w.map2).map(|(_, v)| *v).sum::<u64>() % 7,
+        Term::PMapGet(k) => cx.map_get(w.pmap, k).copied().unwrap_or(5),
+        Term::FMap(k) => *cx.at(w.fmap, k),
         Term::GetAt(c) => { let k = HIGH + (read(cx, w.cells[*c]) % 4) as u32; cx.get(w.col, &k).copied().unwrap_or(5) }
         Term::Is(k) => w.which.is(cx, k) as u64,
         Term::IsAt(c) => { let k = read(cx, w.cells[*c]) % CHOICES; w.which.is(cx, &k) as u64 }
@@ -168,6 +188,29 @@ fn snap<M: Mode>(cx: &Cx<M>, w: &World, t: &Term, prev: Option<&[u64]>) -> Vec<u
             let present = match prev { Some(p) => p[0] == 1, None => cx.get(w.col, k).is_some() };
             vec![present as u64, st.key_ver.get(k).copied().unwrap_or(0)]
         }
+        // As the map's: present, the member's value; missing, the whole.
+        Term::Map2Get(k) => {
+            let present = match prev { Some(p) => p[0] == 1, None => cx.map_get(w.map2, k).is_some() };
+            match (present, cx.map_get(w.map2, k)) {
+                (true, Some(v)) => vec![1, *v],
+                _ => vec![0, w.st.lock().unwrap().col_ver],
+            }
+        }
+        Term::Map2Iter => {
+            let mut v = vec![w.st.lock().unwrap().col_ver];
+            v.extend(cx.map_iter(w.map2).flat_map(|(k, v)| [*k as u64, *v]));
+            v
+        }
+        // Present: the member's value; missing: the collected entries (a
+        // whole read of the projection).
+        Term::PMapGet(k) => {
+            let present = match prev { Some(p) => p[0] == 1, None => cx.map_get(w.pmap, k).is_some() };
+            match (present, cx.map_get(w.pmap, k)) {
+                (true, Some(v)) => vec![1, *v],
+                _ => { let mut v = vec![0]; v.extend(cx.iter(w.proj).flat_map(|(k, v)| [*k as u64, *v])); v }
+            }
+        }
+        Term::FMap(k) => vec![*cx.at(w.fmap, k)],
         // The cell (its snapshot), then the key read last time (from the
         // cell then): its presence and version.
         Term::GetAt(c) => {
@@ -269,6 +312,10 @@ fn model(p: &Program, inputs: &[u64], col: &BTreeMap<u32, u64>) -> Vec<u64> {
                 Term::ProjGet(k) => col.get(k).and_then(|&v| proj(v, i0)).unwrap_or(5),
                 Term::ProjIter => col.iter().filter_map(|(&k, &v)| proj(v, i0).map(|p| k as u64 + p)).sum::<u64>() % 7,
                 Term::Get(k) => col.get(k).copied().unwrap_or(5),
+                Term::Map2Get(k) => col.get(k).map(|v| ((v + i0) % 3 + *k as u64) % 5).unwrap_or(5),
+                Term::Map2Iter => col.iter().map(|(k, v)| ((v + i0) % 3 + *k as u64) % 5).sum::<u64>() % 7,
+                Term::PMapGet(k) => col.get(k).and_then(|&v| proj(v, i0)).map(|p| p % 4).unwrap_or(5),
+                Term::FMap(k) => member(*k) + 1,
                 Term::GetAt(c) => col.get(&(HIGH + (cells[*c] % 4) as u32)).copied().unwrap_or(5),
                 Term::Is(k) => (cells[0] % CHOICES == *k) as u64,
                 Term::IsAt(c) => (cells[0] % CHOICES == cells[*c] % CHOICES) as u64,
@@ -309,7 +356,10 @@ macro_rules! run_model {
         let first = cx.derive(move |cx| cx[first].map(|(k, v)| k as u64 * 10 + v).unwrap_or(99));
         let proj_h = col.iter().filter_map(move |cx: &Cx<$m>, _: &u32, &v: &u64| proj(v, cx[i0])).collect(cx);
         let which = cx.which(move |cx| cx[i0] % CHOICES);
-        let mut w = World { st: st.clone(), cells: inputs.iter().map(|&h| H::I(h)).chain([H::D(sum), H::D(msum), H::D(even), H::D(first)]).collect(), fam, col, map, proj: proj_h, which };
+        let map2 = cx.map(map, |_, k: &u32, w: &u64| (w + *k as u64) % 5);
+        let pmap = cx.map(proj_h, |_, _: &u32, v: &u64| v % 4);
+        let fmap = cx.map(fam, |_, _: &u32, v: &u64| v + 1);
+        let mut w = World { st: st.clone(), cells: inputs.iter().map(|&h| H::I(h)).chain([H::D(sum), H::D(msum), H::D(even), H::D(first)]).collect(), fam, col, map, proj: proj_h, which, map2, pmap, fmap };
         let mut rules = Vec::new();
         for (r, ts) in p.rules.iter().enumerate() {
             let (w2, ts) = (w.clone(), ts.clone());

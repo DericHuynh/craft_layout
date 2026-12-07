@@ -1110,6 +1110,35 @@ handle!(
     /// `cx.map(collection, f)`: a value per entry of a collection, `f` of
     /// the entry's key and value (and the cells it reads), kept while read.
     Map<K, W>);
+handle!(
+    /// `cx.map(projection, f)`: a [`Map`] over a projection (its reads
+    /// bring the producer up to date first). A type of its own, so a plain
+    /// map's reads test nothing.
+    ProjectedMap<K, W>);
+
+/// A map handle: [`Map`] or [`ProjectedMap`].
+pub trait MapOf<B: Brand>: Copy {
+    type K;
+    type W;
+    /// Over a projection.
+    const PRODUCED: bool;
+    #[doc(hidden)]
+    fn fam_in<M: Mode>(self, cx: &Cx<M, B>) -> u32;
+}
+impl<B: Brand, H: Under<B>, K, W> MapOf<B> for Map<K, W, H> {
+    type K = K;
+    type W = W;
+    const PRODUCED: bool = false;
+    #[inline(always)]
+    fn fam_in<M: Mode>(self, cx: &Cx<M, B>) -> u32 { fam_of(self.of(cx)) }
+}
+impl<B: Brand, H: Under<B>, K, W> MapOf<B> for ProjectedMap<K, W, H> {
+    type K = K;
+    type W = W;
+    const PRODUCED: bool = true;
+    #[inline(always)]
+    fn fam_in<M: Mode>(self, cx: &Cx<M, B>) -> u32 { fam_of(self.of(cx)) }
+}
 
 impl<M: Mode, B: Brand> Cx<M, B> {
     #[allow(clippy::mut_from_ref)]
@@ -2267,11 +2296,18 @@ impl<K> Space for Keys<K> {
 /// Slots over a collection's (`cx.map`): slot `s` is entry `s`, its key
 /// and value the task's input. `fam`: the map's own family.
 #[repr(C)]
-struct Over<K, V> { src: u32, fam: u32, _kv: PhantomData<fn() -> (K, V)> }
-impl<K, V> Space for Over<K, V> {
+/// `P`: the collection is a projection's (a cell writes it): a member
+/// reads its producer first (an edge: checked through it), so it never
+/// runs over entries the producer has yet to write. A constant: a plain
+/// collection's maps test nothing.
+struct Over<K, V, const P: bool = false> { src: u32, fam: u32, _kv: PhantomData<fn() -> (K, V)> }
+impl<K, V, const P: bool> Space for Over<K, V, P> {
     const KEYED: bool = false;
     #[inline(always)]
-    fn present<M: Mode, B: Brand>(&self, cx: &Cx<M, B>, s: u32) -> bool { cx.gr().fams[self.src as usize].marks.get(PRESENT, s) }
+    fn present<M: Mode, B: Brand>(&self, cx: &Cx<M, B>, s: u32) -> bool {
+        if P { cx.fetch(project::producer(self.src)) }
+        cx.gr().fams[self.src as usize].marks.get(PRESENT, s)
+    }
 }
 
 /// How a family over key space `S` computes a slot's value.
@@ -2305,12 +2341,25 @@ impl<M: Mode, B: Brand, K, V, F: Fn(&Cx<M, B>, &K) -> V> Work<M, B, Keys<K>, V> 
 
 /// One closure, given the source entry's key and value.
 struct PerEntry<F>(F);
-impl<M: Mode, B: Brand, K, V, W, F: Fn(&Cx<M, B>, &K, &V) -> W> Work<M, B, Over<K, V>, W> for PerEntry<F> {
+impl<M: Mode, B: Brand, K, V, W, F: Fn(&Cx<M, B>, &K, &V) -> W, const P: bool> Work<M, B, Over<K, V, P>, W> for PerEntry<F> {
     #[inline(always)]
-    fn call(&self, cx: &Cx<M, B>, space: &Over<K, V>, s: u32, _: (usize, usize)) -> W {
+    fn call(&self, cx: &Cx<M, B>, space: &Over<K, V, P>, s: u32, _: (usize, usize)) -> W {
         let d = cx.keyed_ref::<K, V>(space.src);
         // SAFETY: entry `s` is present (`Over::present`, asked first).
         (self.0)(cx, &d.keys[s as usize], unsafe { d.vals[s as usize].assume_init_ref() })
+    }
+}
+
+/// A map over a map: member `s` reads the source map's member `s` (an
+/// ordinary edge, as any read) and gives `f` of its key and value.
+struct PerMapped<F, W0> { f: F, from: u32, _w: PhantomData<fn() -> W0> }
+impl<M: Mode, B: Brand, K, W0, W, F: Fn(&Cx<M, B>, &K, &W0) -> W, const P: bool> Work<M, B, Over<K, (), P>, W> for PerMapped<F, W0> {
+    #[inline(always)]
+    fn call(&self, cx: &Cx<M, B>, space: &Over<K, (), P>, s: u32, _: (usize, usize)) -> W {
+        let x = cx.map_member::<W0>(self.from, s);
+        cx.fetch(x);
+        let d = cx.keyed_ref::<K, ()>(space.src);
+        (self.f)(cx, &d.keys[s as usize], cx.derived_value::<W0>(x))
     }
 }
 
@@ -2328,7 +2377,7 @@ impl<S: Space, V, T> DerivedCol<S, V, T> {
 trait MapSpace { fn fam(&self) -> u32 { unreachable!() } }
 impl MapSpace for Slots {}
 impl<K> MapSpace for Keys<K> {}
-impl<K, V> MapSpace for Over<K, V> { fn fam(&self) -> u32 { self.fam } }
+impl<K, V, const P: bool> MapSpace for Over<K, V, P> { fn fam(&self) -> u32 { self.fam } }
 
 impl<M: Mode, B: Brand, S: Space + MapSpace, V: PartialEq, T: Work<M, B, S, V>> Ops<M, B> for DerivedCol<S, V, T> {
     fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
@@ -2714,7 +2763,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// A value per key, `f`'s for that key, made when a key is first read.
     /// `f` is shared by the members, which `settle` may run on several
     /// threads at once: `Sync` too in a shared context.
-    pub fn family<K: Ord + Clone + Shares<M> + Outlives<B>, V: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &K) -> V + Shares<M> + Outlives<B>>(&mut self, f: F) -> Family<K, V, B> {
+    pub fn family<K: Ord + Clone + Shares<M> + Outlives<B>, V: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &K) -> V + Shares<M> + Outlives<B>>(&mut self, f: F) -> Family<K, V, B> { self.family_in(f) }
+
+    /// `family`, its bounds checked by the caller.
+    pub(crate) fn family_in<K: Ord + Clone, V: PartialEq, F: Fn(&Cx<M, B>, &K) -> V>(&mut self, f: F) -> Family<K, V, B> {
         self.before_write();
         let col = Box::new(DerivedCol::<Keys<K>, V, PerKey<F>> { space: Keys::new(), vals: Chunks::new(), task: PerKey(f) });
         let fam = self.new_fam(Kind::Member, col);
@@ -3033,22 +3085,31 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 // ---------------------------------------------------------------- maps
 
 impl<M: Mode, B: Brand> Cx<M, B> {
-    /// A value per entry of collection `c`: `f` of its key and value and
-    /// the cells it reads (FAMILIES.md step C). Member `k` is computed when
-    /// read and kept: a write to entry `k` raises it alone (an edge per
-    /// entry, kept by the collection's writes: no reader lists), and it
-    /// runs again when a cell it read changes. Shared by the members, which
-    /// `settle` may run on several threads: `Sync` too in a shared context.
-    pub fn map<K: Ord + Clone + Shares<M> + Outlives<B>, V: Shares<M> + Outlives<B>, W: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &K, &V) -> W + Shares<M> + Outlives<B>, H: Under<B>>(&mut self, c: Keyed<K, V, H>, f: F) -> Map<K, W, B> {
+    /// A value per item of `source` (FAMILIES.md step C): `f` of its key
+    /// and value and the cells it reads.
+    /// - Over a collection (or a projection): a map. Member `k` is computed
+    ///   when read and kept: a write to entry `k` raises it alone (an edge
+    ///   per entry, kept by the collection's writes: no reader lists), and
+    ///   it runs again when a cell it read changes. Over a projection a
+    ///   member reads the producer first.
+    /// - Over a map: a map over the same collection, member `k` reading the
+    ///   source's member `k`.
+    /// - Over a family: a family, member `k` reading the source's.
+    ///
+    /// Shared by the members, which `settle` may run on several threads:
+    /// `Sync` too in a shared context.
+    pub fn map<S: MapSource<M, B>, W: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &S::K, &S::V) -> W + Shares<M> + Outlives<B>>(&mut self, source: S, f: F) -> S::Out<W> { source.map_in(self, f) }
+
+    /// A map over collection family `src` with task `task`.
+    fn map_over<K, V, W, T, const P: bool>(&mut self, src: u32, task: T) -> Id where DerivedCol<Over<K, V, P>, W, T>: Ops<M, B> {
         self.before_write();
-        let src = fam_of(c.of(self));
-        let col = Box::new(DerivedCol::<Over<K, V>, W, PerEntry<F>> { space: Over { src, fam: 0, _kv: PhantomData }, vals: Chunks::new(), task: PerEntry(f) });
+        let col = Box::new(DerivedCol::<Over<K, V, P>, W, T> { space: Over { src, fam: 0, _kv: PhantomData }, vals: Chunks::new(), task });
         let m = self.new_fam(Kind::Member, col);
         let g = self.g.get_mut();
-        // SAFETY: just made, a `DerivedCol<Over<K, V>, W, PerEntry<F>>`.
-        unsafe { (*(g.fams[m as usize].ops as *mut DerivedCol<Over<K, V>, W, PerEntry<F>>)).space.fam = m };
+        // SAFETY: just made, a `DerivedCol<Over<K, V, P>, W, T>`.
+        unsafe { (*(g.fams[m as usize].ops as *mut DerivedCol<Over<K, V, P>, W, T>)).space.fam = m };
         g.fams[src as usize].notify.push(id(m, WHOLE));
-        Map::at(id(m, WHOLE), g.root)
+        id(m, WHOLE)
     }
 
     /// Map `m`'s member for entry slot `s`, made if need be (with those
@@ -3066,7 +3127,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let fam = &mut self.g().fams[m as usize];
         // SAFETY: a map's column begins with its space then its values
         // (`repr(C)`); `Over`'s size does not depend on `K, V`.
-        let vals = unsafe { &(*(fam.ops as *const dyn Ops<M, B> as *const DerivedCol<Over<(), ()>, W, ()>)).vals };
+        let vals = unsafe { &(*(fam.ops as *const dyn Ops<M, B> as *const DerivedCol<Over<(), (), false>, W, ()>)).vals };
         while fam.readers.len() <= s as usize {
             let n = vals.push(MaybeUninit::uninit());
             fam.slot();
@@ -3076,15 +3137,17 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// Map `m`'s value for `key`, if the collection has the key (a rule
     /// reading a missing key reads the whole collection, as `get`).
-    pub fn map_get<'a, K: Ord + Clone + 'a, W: 'a, H: Under<B>>(&'a self, m: Map<K, W, H>, key: &K) -> Option<&'a W> {
-        let mf = fam_of(m.of(self));
+    pub fn map_get<'a, Mp: MapOf<B>>(&'a self, m: Mp, key: &Mp::K) -> Option<&'a Mp::W> where Mp::K: Ord + Clone + 'a, Mp::W: 'a {
+        let mf = m.fam_in(self);
         let src = self.map_src(mf);
-        let d = self.keyed_ref::<K, ()>(src);
+        // Over a projection: its producer first (the entries it writes).
+        if Mp::PRODUCED { self.fetch(project::producer(src)) }
+        let d = self.keyed_ref::<Mp::K, ()>(src);
         match d.index.get(key) {
             Some(s) if self.gr().fams[src as usize].marks.get(PRESENT, s) => {
-                let x = self.map_member::<W>(mf, s);
+                let x = self.map_member::<Mp::W>(mf, s);
                 self.fetch(x);
-                Some(self.derived_value(x))
+                Some(self.derived_value::<Mp::W>(x))
             }
             _ => { self.read_whole(src); None }
         }
@@ -3093,30 +3156,103 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Map `m`'s entries, `(key, value)`, in the collection's slot order:
     /// a group read (the rule runs again when an entry comes or goes, or a
     /// value read changes).
-    pub fn map_iter<'a, K: Ord + Clone + 'a, W: 'a, H: Under<B>>(&'a self, m: Map<K, W, H>) -> impl Iterator<Item = (&'a K, &'a W)> {
-        let mf = fam_of(m.of(self));
+    pub fn map_iter<'a, Mp: MapOf<B>>(&'a self, m: Mp) -> impl Iterator<Item = (&'a Mp::K, &'a Mp::W)> where Mp::K: Ord + Clone + 'a, Mp::W: 'a {
+        let mf = m.fam_in(self);
         let src = self.map_src(mf);
+        if Mp::PRODUCED { self.fetch(project::producer(src)) }
         self.read_whole(src);
-        let d = self.keyed_ref::<K, ()>(src);
+        let d = self.keyed_ref::<Mp::K, ()>(src);
         let n = d.keys.len() as u32;
-        if n > 0 { self.map_member::<W>(mf, n - 1); }
+        if n > 0 { self.map_member::<Mp::W>(mf, n - 1); }
         (0..n).filter(move |&s| self.gr().fams[src as usize].marks.get(PRESENT, s)).map(move |s| {
             let x = id(mf, s);
             self.fetch(x);
-            (&d.keys[s as usize], self.derived_value::<W>(x))
+            (&d.keys[s as usize], self.derived_value::<Mp::W>(x))
         })
     }
 
     /// The collection map family `m` is over.
     fn map_src(&self, m: u32) -> u32 {
         // SAFETY: a map's column begins with its `Over` (`repr(C)`), whose
-        // layout does not depend on `K, V`.
-        unsafe { (*(self.gr().fams[m as usize].ops as *const dyn Ops<M, B> as *const Over<(), ()>)).src }
+        // layout does not depend on `K, V, P`.
+        unsafe { (*(self.gr().fams[m as usize].ops as *const dyn Ops<M, B> as *const Over<(), (), false>)).src }
+    }
+}
+
+/// What `cx.map` maps: a collection or projection (a map), a map (a map
+/// over the same collection), a family (a family).
+pub trait MapSource<M: Mode, B: Brand>: Copy {
+    type K;
+    type V;
+    /// What the map is.
+    type Out<W>;
+    #[doc(hidden)]
+    fn map_in<W: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &Self::K, &Self::V) -> W + Shares<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, f: F) -> Self::Out<W>;
+}
+
+impl<M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + Shares<M> + Outlives<B>, V: Shares<M> + Outlives<B>> MapSource<M, B> for Keyed<K, V, H> {
+    type K = K;
+    type V = V;
+    type Out<W> = Map<K, W, B>;
+    fn map_in<W: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &K, &V) -> W + Shares<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, f: F) -> Map<K, W, B> {
+        let src = fam_of(self.of(cx));
+        let m = cx.map_over::<K, V, W, PerEntry<F>, false>(src, PerEntry(f));
+        Map::at(m, cx.g.get_mut().root)
+    }
+}
+
+impl<M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + Shares<M> + Outlives<B>, V: Shares<M> + Outlives<B>> MapSource<M, B> for Projection<K, V, H> {
+    type K = K;
+    type V = V;
+    type Out<W> = ProjectedMap<K, W, B>;
+    fn map_in<W: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &K, &V) -> W + Shares<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, f: F) -> ProjectedMap<K, W, B> {
+        let src = <Self as project::Collection<B>>::fam_in(self, cx);
+        let m = cx.map_over::<K, V, W, PerEntry<F>, true>(src, PerEntry(f));
+        ProjectedMap::at(m, cx.g.get_mut().root)
+    }
+}
+
+impl<M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + Shares<M> + Outlives<B>, W0: Shares<M> + Outlives<B>> MapSource<M, B> for Map<K, W0, H> {
+    type K = K;
+    type V = W0;
+    type Out<W> = Map<K, W, B>;
+    fn map_in<W: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &K, &W0) -> W + Shares<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, f: F) -> Map<K, W, B> {
+        let from = fam_of(self.of(cx));
+        let src = cx.map_src(from);
+        let m = cx.map_over::<K, (), W, _, false>(src, PerMapped { f, from, _w: PhantomData::<fn() -> W0> });
+        Map::at(m, cx.g.get_mut().root)
+    }
+}
+
+impl<M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + Shares<M> + Outlives<B>, W0: Shares<M> + Outlives<B>> MapSource<M, B> for ProjectedMap<K, W0, H> {
+    type K = K;
+    type V = W0;
+    type Out<W> = ProjectedMap<K, W, B>;
+    fn map_in<W: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &K, &W0) -> W + Shares<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, f: F) -> ProjectedMap<K, W, B> {
+        let from = fam_of(self.of(cx));
+        let src = cx.map_src(from);
+        let m = cx.map_over::<K, (), W, _, true>(src, PerMapped { f, from, _w: PhantomData::<fn() -> W0> });
+        ProjectedMap::at(m, cx.g.get_mut().root)
+    }
+}
+
+impl<M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + Shares<M> + Outlives<B>, V: PartialEq + Shares<M> + Outlives<B>> MapSource<M, B> for Family<K, V, H> {
+    type K = K;
+    type V = V;
+    type Out<W> = Family<K, W, B>;
+    fn map_in<W: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &K, &V) -> W + Shares<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, f: F) -> Family<K, W, B> {
+        let source = self;
+        // The handle captured is `Copy` data (ids): it shares and outlives
+        // as the key and value types do.
+        cx.family_in(move |cx: &Cx<M, B>, k: &K| f(cx, k, cx.at(source, k)))
     }
 }
 
 /// A map, as a group: as `map_iter` without the values.
 impl<B: Brand, H: Under<B>, K: Ord + Clone, W> Depend<B> for Map<K, W, H> {
+    fn depend_in<M: Mode>(self, cx: &Cx<M, B>) { cx.map_iter(self).for_each(drop) }
+}
+impl<B: Brand, H: Under<B>, K: Ord + Clone, W> Depend<B> for ProjectedMap<K, W, H> {
     fn depend_in<M: Mode>(self, cx: &Cx<M, B>) { cx.map_iter(self).for_each(drop) }
 }
 

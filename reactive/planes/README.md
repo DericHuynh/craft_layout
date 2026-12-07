@@ -17,7 +17,8 @@ effects delivered at a transaction's end or `flush`), checked against it.
   given the entry): monomorphized, each as fast as written apart.
 - **Maps.** `cx.map(collection, f)`: a value per entry, `f(cx, key,
   value)`, made when read and kept (`map_get`, `map_iter`,
-  `depend_on`). Member `k` is slot `k` of the collection: no key lookup of
+  `depend_on`). Also over a projection (a `ProjectedMap`), a map, or a
+  family (a family). Member `k` is slot `k` of the collection: no key lookup of
   its own, and no reader edge to its entry: the collection's writes, which
   loop over their sinks already, raise the member of the entry written.
   Against a family whose members `get` their entry: 2.26x fewer

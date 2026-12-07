@@ -57,7 +57,7 @@ within 0.03% of the two columns apart. A collection's storage
 (`KeyedData`: keys in a `Vec`) stays apart for now: an input family, no
 task; C gives it a derived family over its key space.
 
-**C. Families over families (the pointwise edge). Done for collections.**
+**C. Families over families (the pointwise edge). Done.**
 `cx.map(keyed, f)`: a derived family (`DerivedCol<Over<K, V>, W,
 PerEntry<F>>`) whose key space is its source's, member `s` computing from
 entry `s`. The edge is one entry, `id(map, WHOLE)`, on the collection's
@@ -66,8 +66,17 @@ member `s`, if made. Members are made at reads (a disposed map works on,
 empty); a member of an entry gone runs as a change without `f` (its
 readers see the entry missing). Group reads (`map_iter`, `depend_on`) read
 the collection's proxy and each member. Nothing on other paths: the
-`present` hook is a constant for the other spaces. A map over a family or
-another map is not built yet (their slots are not written, they run).
+`present` hook is a constant for the other spaces. One `cx.map(source, f)`
+for every source (`MapSource`):
+- a projection: a `ProjectedMap` (a handle type of its own: its reads
+  bring the producer up to date first, a constant, so a plain map's reads
+  test nothing; a test on the read path cost `map_get` 3 instructions,
+  0.45% on `mapwrite`). Its members read the producer first (`Over<K, V,
+  P>`, `P` a constant), an edge: a check walks through it;
+- a map: a map over the same collection, member `s` reading the source's
+  member `s` (an ordinary edge: a map's slots are not written, they run);
+- a family: a family, member `k` reading the source's member `k`.
+`tests/model.rs` reads each (100,000 seeds).
 
 **D. Chains as families.** `iter().map(f).sum()` becomes a fold over a
 family (C's map, or the collection), its delta the family's changed slots;

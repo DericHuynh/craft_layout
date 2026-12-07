@@ -467,6 +467,78 @@ fn a_map_runs_per_entry() {
     });
 }
 
+/// A map over a map: member `k` reads the source's member `k`, so a write
+/// to entry `k` runs both members `k` alone; entries that come and go
+/// come and go in both.
+#[test]
+fn a_map_over_a_map() {
+    let (runs, r) = counter();
+    craft_planes::root(|cx| {
+        let c = cx.keyed::<u32, u64>();
+        let scale = cx.input(10u64);
+        cx.insert(c, 1, 1);
+        cx.insert(c, 2, 2);
+        let a = cx.map(c, move |cx, _: &u32, v: &u64| v * cx[scale]);
+        let b = cx.map(a, move |_, k: &u32, w: &u64| { r.set(r.get() + 1); w + *k as u64 });
+        let total = cx.derive(move |cx| cx.map_iter(b).map(|(_, v)| *v).sum::<u64>());
+        assert_eq!(cx[total], 11 + 22);
+        assert_eq!(runs.get(), 2);
+        *cx.get_mut(c, &2).unwrap() = 3;
+        assert_eq!(cx.map_get(b, &2), Some(&32));
+        assert_eq!(cx[total], 11 + 32);
+        assert_eq!(runs.get(), 3, "member 2 alone");
+        cx[scale] = 100;
+        assert_eq!(cx[total], 101 + 302);
+        cx.insert(c, 3, 1);
+        cx.remove(c, &1);
+        assert_eq!(cx.map_get(b, &1), None);
+        assert_eq!(cx.map_get(b, &3), Some(&103));
+        assert_eq!(cx[total], 302 + 103);
+    });
+}
+
+/// A map over a projection: a member reads the producer first, so a rule
+/// reading it sees entries the producer writes (and removes) when the
+/// projection's own source changes.
+#[test]
+fn a_map_over_a_projection() {
+    craft_planes::root(|cx| {
+        let c = cx.keyed::<u32, u64>();
+        let floor = cx.input(2u64);
+        for k in 0..5 { cx.insert(c, k, k as u64); }
+        let big = c.iter().filter(move |cx: &craft_planes::Cx, _: &u32, v: &u64| *v >= cx[floor]).collect(cx);
+        let doubled = cx.map(big, |_, _: &u32, v: &u64| v * 2);
+        let one = cx.derive(move |cx| cx.map_get(doubled, &3).copied());
+        let all = cx.derive(move |cx| cx.map_iter(doubled).map(|(k, v)| (*k, *v)).collect::<Vec<_>>());
+        assert_eq!(cx[one], Some(6));
+        assert_eq!(cx[all], [(2, 4), (3, 6), (4, 8)]);
+        cx[floor] = 4;
+        assert_eq!(cx[one], None, "entry 3 left the projection");
+        assert_eq!(cx[all], [(4, 8)]);
+        *cx.get_mut(c, &3).unwrap() = 9;
+        assert_eq!(cx[one], Some(18));
+        assert_eq!(cx.map_get(doubled, &3), Some(&18), "read at the top");
+    });
+}
+
+/// A map over a family is a family: member `k` reads the source's `k`.
+#[test]
+fn a_map_over_a_family() {
+    let (runs, r) = counter();
+    craft_planes::root(|cx| {
+        let a = cx.input(1u64);
+        let f = cx.family(move |cx, k: &u32| cx[a] * *k as u64);
+        let g = cx.map(f, move |_, _: &u32, v: &u64| { r.set(r.get() + 1); v + 1 });
+        assert_eq!((*cx.at(g, &2), *cx.at(g, &3)), (3, 4));
+        cx[a] = 2;
+        assert_eq!(*cx.at(g, &2), 5);
+        assert_eq!(runs.get(), 3);
+        cx.set(a, 2);
+        assert_eq!(*cx.at(g, &3), 7);
+        assert_eq!(runs.get(), 4);
+    });
+}
+
 /// A rule reading one entry of a map runs again only when that member's
 /// value changes.
 #[test]
