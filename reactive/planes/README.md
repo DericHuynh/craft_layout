@@ -82,7 +82,7 @@ ends it: children first, then cleanups (newest first), then its cells.
     whole process (a handle outlives its context, so a later context of
     the same brand could be handed it): a second one panics when made.
   - a fresh brand (`craft_planes::fresh(|cx| …)`, handles
-    `Input<T, Fresh<'b, 'env>>`): each call has a lifetime `'b` of its own,
+    `Input<T, Fresh<'r, 's, 'p>>`): each call has a lifetime `'r` of its own,
     so the compiler tells contexts apart, handles are 8 bytes and nothing
     is checked, and contexts may be made without limit. A handle cannot
     leave the call nor be used with another context (`compile_fail` docs).
@@ -92,6 +92,15 @@ ends it: children first, then cleanups (newest first), then its cells.
     are keyed by their types with lifetimes erased (one context has one
     `'b`), columns stored with their lifetime bound erased (the context
     ends within the call). `fresh_shared` for threads (scoped).
+    Its scopes have brands of their own: `cx.scope(|cx| …)`'s build sees
+    `Fresh<'r, 'c, 's>`, `'c` the build's own lifetime within the parent's
+    `'s` (implied). A handle works in its scope and those within it
+    (`Under`: same `'r`, scope outliving the context's): a parent's in a
+    child or grandchild; a child's kept by its parent, or written into a
+    parent's cell, does not compile. So no handle of a fresh context is
+    used after its scope ends: the run-time dead check is for the other
+    brands. (`Dynamic` and named brands are `Persistent`: their scopes'
+    builds see the context's brand.)
   The Dioxus stores use `Dynamic`: hooks keep handles anywhere, so
   `'static`, and `'static` tells no contexts apart.
 - **Modes.** `Cx<Local>` (the default) may hold anything (`Rc`, UI
@@ -348,10 +357,8 @@ Speed, ns per op (best of five), craft_reactive's bench workloads:
 
 ## Not covered
 
-What craft_reactive has and this does not: lifetime-branded scopes (a
-scope's handles cannot leave it, checked by the compiler; here a stale
-handle is caught at run time, or reads its slot's next cell), keyed
-`remove`, `project`, `filter_map`,
+What craft_reactive has and this does not: keyed `remove`, `project`,
+`filter_map`,
 `collect`, sorting, models and field-precise aspects, writable derived
 cells, async (holds, resources), bindings, the audit, Verus models. A rule
 that reads a missing key or iterates a collection stays a reader of the

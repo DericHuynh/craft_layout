@@ -4,8 +4,8 @@ use craft_planes::{Cx, Derived, Fresh, Input, Local};
 
 #[test]
 fn handles_are_bare_ids_and_contexts_many() {
-    assert_eq!(std::mem::size_of::<Input<u64, Fresh<'static, 'static>>>(), 8);
-    assert_eq!(std::mem::size_of::<Derived<u64, Fresh<'static, 'static>>>(), 8);
+    assert_eq!(std::mem::size_of::<Input<u64, Fresh<'static, 'static, 'static>>>(), 8);
+    assert_eq!(std::mem::size_of::<Derived<u64, Fresh<'static, 'static, 'static>>>(), 8);
     for n in 0..100u64 {
         craft_planes::fresh(|cx| {
             let x = cx.input(n);
@@ -37,7 +37,7 @@ fn rules_borrow_from_outside() {
 #[test]
 #[should_panic(expected = "made by `fresh` alone")]
 fn a_fresh_context_is_made_by_fresh_alone() {
-    let _ = Cx::<Local, Fresh<'static, 'static>>::new();
+    let _ = Cx::<Local, Fresh<'static, 'static, 'static>>::new();
 }
 
 /// A shared fresh context settles on threads (scoped: its handles stay in).
@@ -52,4 +52,49 @@ fn a_shared_fresh_context_settles() {
         cx.__settle_with(4, 0);
         for (i, &d) in ds.iter().enumerate() { assert_eq!(cx[d], 2 * i as u64 * factor); }
     });
+}
+
+/// Scopes of a fresh context: a parent's handles in a child and a
+/// grandchild, disposal, and show/hide from an effect.
+#[test]
+fn fresh_scopes() {
+    let seen = std::cell::RefCell::new(Vec::new());
+    let seen = &seen;
+    craft_planes::fresh(|cx| {
+        let a = cx.input(1u64);
+        let (outer, ()) = cx.scope(|cx| {
+            let b = cx.input(10u64);
+            let ab = cx.derive(move |cx| cx[a] + cx[b]);
+            cx.scope(|cx| {
+                let c = cx.input(100u64);
+                let abc = cx.derive(move |cx| cx[ab] + cx[c]);
+                cx.effect(move |cx| cx[abc], move |_, v| seen.borrow_mut().push(v));
+            });
+        });
+        cx.flush();
+        cx.transaction(|cx| cx[a] = 2);
+        cx.dispose(outer);
+        cx.transaction(|cx| cx[a] = 3);
+        // Show and hide from an effect of a scope.
+        let shown = cx.input(true);
+        let (_, ()) = cx.scope(|cx| {
+            let this = cx.this().unwrap();
+            let child = std::cell::Cell::new(None);
+            cx.effect(move |cx| cx[shown], move |cx, on| {
+                if let Some(c) = child.take() { cx.dispose(c); }
+                if on {
+                    let (c, ()) = cx.scope_in(this, |cx| {
+                        let label = cx.derive(move |cx| cx[a] * 1000);
+                        cx.effect(move |cx| cx[label], move |_, v| seen.borrow_mut().push(v));
+                    });
+                    child.set(Some(c));
+                }
+            });
+        });
+        cx.flush();
+        cx.transaction(|cx| cx[shown] = false);
+        cx.transaction(|cx| cx[a] = 4);
+        cx.transaction(|cx| cx[shown] = true);
+    });
+    assert_eq!(*seen.borrow(), [111, 112, 3000, 4000]);
 }

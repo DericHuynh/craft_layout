@@ -74,6 +74,58 @@ pub struct Scope<B: Brand = Dynamic> { index: u32, generation: u32, stamp: B::St
 impl<B: Brand> Clone for Scope<B> { fn clone(&self) -> Self { *self } }
 impl<B: Brand> Copy for Scope<B> {}
 
+impl<M: Mode, B: Persistent> Cx<M, B> {
+    /// Runs `build` in a new scope (under the scope being built, if any),
+    /// which lives until [`dispose`](Cx::dispose). (A fresh context's
+    /// scopes have brands of their own: [`Fresh`].)
+    pub fn scope<R>(&mut self, build: impl FnOnce(&mut Self) -> R) -> (Scope<B>, R) {
+        let parent = self.g.get_mut().sc.building;
+        self.open(parent, build)
+    }
+
+    /// Runs `build` in a new scope under `parent`, ending with it: a scope
+    /// makes its children here from its effects (a branch shown, a row
+    /// added). Under a parent that has ended, the new scope is ended at once.
+    pub fn scope_in<R>(&mut self, parent: Scope<B>, build: impl FnOnce(&mut Self) -> R) -> (Scope<B>, R) {
+        let (live, p) = self.parent_of(parent);
+        let (child, out) = self.open(p, build);
+        if !live { self.dispose(child); }
+        (child, out)
+    }
+}
+
+impl<'r, 's, 'p, M: Mode> Cx<M, Fresh<'r, 's, 'p>> {
+    /// Runs `build` in a new scope (under the scope being built, if any),
+    /// which lives until [`dispose`](Cx::dispose). `build` sees the scope's
+    /// own brand, `Fresh<'r, 'c, 's>`: its handles cannot leave it (nor be
+    /// kept by its parent's cells), so none is used after the scope ends;
+    /// its parents' handles work in it ([`Under`]).
+    pub fn scope<R>(&mut self, build: impl for<'c> FnOnce(&mut Cx<M, Fresh<'r, 'c, 's>>) -> R) -> (Scope<Fresh<'r, 's, 'p>>, R) {
+        let parent = self.g.get_mut().sc.building;
+        self.open(parent, |cx| build(cx.child()))
+    }
+
+    /// [`scope`](Self::scope) under `parent`, ending with it (from an
+    /// effect: a branch shown, a row added). Under a parent that has ended,
+    /// the new scope is ended at once.
+    pub fn scope_in<R>(&mut self, parent: Scope<Fresh<'r, 's, 'p>>, build: impl for<'c> FnOnce(&mut Cx<M, Fresh<'r, 'c, 's>>) -> R) -> (Scope<Fresh<'r, 's, 'p>>, R) {
+        let (live, p) = self.parent_of(parent);
+        let (child, out) = self.open(p, |cx| build(cx.child()));
+        if !live { self.dispose(child); }
+        (child, out)
+    }
+
+    /// This context seen by a child scope's build.
+    fn child(&mut self) -> &mut Cx<M, Fresh<'r, 's, 's>> {
+        // SAFETY: the same type up to lifetimes (the child's scope lifetime
+        // taken as this one's): the same layout. What the build makes is
+        // the graph's, its lifetimes erased as any column's: the scope's
+        // cells are its own, freed when it ends, and no handle outside the
+        // scope names them (its brand).
+        unsafe { &mut *(self as *mut Self as *mut Cx<M, Fresh<'r, 's, 's>>) }
+    }
+}
+
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// Cell `x`, just made, belongs to the scope being built.
     #[inline(always)]
@@ -88,23 +140,6 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if sc.building != ROOT { sc.recs[sc.building as usize].fams.push(f); }
     }
 
-    /// Runs `build` in a new scope (under the scope being built, if any),
-    /// which lives until [`dispose`](Self::dispose).
-    pub fn scope<R>(&mut self, build: impl FnOnce(&mut Self) -> R) -> (Scope<B>, R) {
-        let parent = self.g.get_mut().sc.building;
-        self.open(parent, build)
-    }
-
-    /// Runs `build` in a new scope under `parent`, ending with it: a scope
-    /// makes its children here from its effects (a branch shown, a row
-    /// added). Under a parent that has ended, the new scope is ended at once.
-    pub fn scope_in<R>(&mut self, parent: Scope<B>, build: impl FnOnce(&mut Self) -> R) -> (Scope<B>, R) {
-        let live = self.live(parent);
-        let (child, out) = self.open(if live { parent.index } else { ROOT }, build);
-        if !live { self.dispose(child); }
-        (child, out)
-    }
-
     /// The scope being built (in a build closure), to make children under
     /// it later; `None` at the root.
     pub fn this(&self) -> Option<Scope<B>> {
@@ -117,6 +152,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.gr().sc.recs.get(s.index as usize).is_some_and(|r| r.live && r.generation == s.generation)
     }
 
+    /// The scope being built for a new scope's `build` (whose own view of
+    /// the context, a child brand's, `build` makes).
     fn open<R>(&mut self, parent: u32, build: impl FnOnce(&mut Self) -> R) -> (Scope<B>, R) {
         let sc = &mut self.g.get_mut().sc;
         let index = match sc.free.pop() {
@@ -307,6 +344,12 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         for c in cleanups.into_iter().rev() { c(self); }
         let sc = &mut self.g.get_mut().sc;
         if sc.flushing == 0 { self.bury(); }
+    }
+
+    /// Whether scope `parent` lives, and where a scope made under it goes.
+    fn parent_of(&self, parent: Scope<B>) -> (bool, u32) {
+        let live = self.live(parent);
+        (live, if live { parent.index } else { ROOT })
     }
 
     /// For tests: the slots made in all families, and those free.

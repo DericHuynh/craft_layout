@@ -645,11 +645,37 @@ fn disposed() -> ! { panic!("a cell read after its scope was disposed") }
 ///     assert_eq!(cx[len], 2);
 /// });
 /// ```
-/// `'env` is the caller's: what cells hold outlives it, and `'b` (each
-/// call's own) is within it (`&'b &'env ()` makes `'env: 'b` implied).
-pub struct Fresh<'b, 'env>(PhantomData<(fn(&'b ()) -> &'b (), &'b &'env ())>);
+/// `'r` is the context's own (each `fresh` call's): handles of one context
+/// are no other's. `'s` is the scope's: the root's is `'r`, a child scope's
+/// one of its build's own (`Cx::scope`), within its parent's `'p`
+/// (`&'s &'p ()` makes `'p: 's` implied; the root's parent is the caller's
+/// `'env`). A handle works in its own scope and those within it
+/// ([`Under`]): a parent's handle in a child, never a child's in its
+/// parent, where it would outlive its scope:
+///
+/// ```compile_fail
+/// craft_planes::fresh(|cx| {
+///     let mut kept = None;
+///     cx.scope(|cx| kept = Some(cx.input(1u64)));
+///     let _ = cx[kept.unwrap()];
+/// });
+/// ```
+///
+/// ```
+/// craft_planes::fresh(|cx| {
+///     let a = cx.input(1u64);
+///     let (s, sum) = cx.scope(|cx| {
+///         let b = cx.input(2u64);
+///         let d = cx.derive(move |cx| cx[a] + cx[b]);
+///         cx[d]
+///     });
+///     assert_eq!(sum, 3);
+///     cx.dispose(s);
+/// });
+/// ```
+pub struct Fresh<'r, 's, 'p>(PhantomData<(fn(&'r ()) -> &'r (), fn(&'s ()) -> &'s (), &'s &'p ())>);
 
-impl<'b, 'env> Brand for Fresh<'b, 'env> {
+impl<'r, 's, 'p> Brand for Fresh<'r, 's, 'p> {
     type Stamp = ();
     #[inline(always)]
     fn stamp(_: u64) {}
@@ -660,17 +686,31 @@ impl<'b, 'env> Brand for Fresh<'b, 'env> {
 
 /// What a cell of a context of brand `B` may hold, or a rule capture: what
 /// outlives the brand. `'static` for [`Dynamic`] and named brands (their
-/// handles go anywhere); `'b` for [`Fresh<'b, 'env>`](Fresh), so what
-/// outlives the caller's `'env`.
+/// handles go anywhere); the scope's `'s` for [`Fresh<'r, 's, 'p>`](Fresh),
+/// so what outlives the caller's `'env`.
 pub trait Outlives<B> {}
 impl<T: ?Sized + 'static> Outlives<Dynamic> for T {}
 impl<T: ?Sized + 'static, N: Named> Outlives<N> for T {}
-impl<'b, 'env, T: ?Sized + 'b> Outlives<Fresh<'b, 'env>> for T {}
+impl<'r, 's, 'p, T: ?Sized + 's> Outlives<Fresh<'r, 's, 'p>> for T {}
+
+/// A brand whose scopes are the context's brand (handles of a scope are
+/// told apart from others' at run time: [`Dynamic`] and named brands).
+/// A fresh brand's scopes have lifetimes of their own instead.
+pub trait Persistent: Brand {}
+impl Persistent for Dynamic {}
+impl<N: Named> Persistent for N {}
+
+/// Handles of brand `Self` work in a context of brand `B`: the same brand;
+/// for fresh ones, the same context, and a scope within the handle's.
+pub trait Under<B: Brand>: Brand<Stamp = B::Stamp> {}
+impl Under<Dynamic> for Dynamic {}
+impl<N: Named> Under<N> for N {}
+impl<'r, 's, 'p, 't, 'q> Under<Fresh<'r, 't, 'q>> for Fresh<'r, 's, 'p> where 's: 't {}
 
 /// Runs `f` with a new context of a fresh brand ([`Fresh`]); delivers the
 /// effects pending at its end.
-pub fn fresh<'env, R>(f: impl for<'b> FnOnce(&mut Cx<Local, Fresh<'b, 'env>>) -> R) -> R {
-    let mut cx = Cx::<Local, Fresh<'_, 'env>>::make();
+pub fn fresh<'env, R>(f: impl for<'r> FnOnce(&mut Cx<Local, Fresh<'r, 'r, 'env>>) -> R) -> R {
+    let mut cx = Cx::<Local, Fresh<'_, '_, 'env>>::make();
     let r = f(&mut cx);
     cx.flush();
     r
@@ -678,8 +718,8 @@ pub fn fresh<'env, R>(f: impl for<'b> FnOnce(&mut Cx<Local, Fresh<'b, 'env>>) ->
 
 /// [`fresh`] for a context that may move between threads (scoped ones: its
 /// handles cannot outlive the call).
-pub fn fresh_shared<'env, R>(f: impl for<'b> FnOnce(&mut Cx<Shared, Fresh<'b, 'env>>) -> R) -> R {
-    let mut cx = Cx::<Shared, Fresh<'_, 'env>>::make();
+pub fn fresh_shared<'env, R>(f: impl for<'r> FnOnce(&mut Cx<Shared, Fresh<'r, 'r, 'env>>) -> R) -> R {
+    let mut cx = Cx::<Shared, Fresh<'_, '_, 'env>>::make();
     let r = f(&mut cx);
     cx.flush();
     r
@@ -855,7 +895,7 @@ macro_rules! handle {
         impl<$($t,)* B: Brand> core::fmt::Debug for $name<$($t,)* B> {
             fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { write!(f, "{}({}:{})", stringify!($name), fam_of(self.id), slot_of(self.id)) }
         }
-        impl<$($t,)* B: Brand> Handle<B> for $name<$($t,)* B> {
+        impl<$($t,)* B: Brand, C: Brand> Handle<C> for $name<$($t,)* B> where B: Under<C> {
             #[inline(always)]
             fn raw(self) -> u64 { self.id }
         }
@@ -865,8 +905,8 @@ macro_rules! handle {
             /// The handle's slot, checked to be `cx`'s: by its number
             /// ([`Dynamic`]), or by its type alone (a named brand).
             #[inline(always)]
-            fn of<M: Mode>(self, cx: &Cx<M, B>) -> Id {
-                B::check(self.stamp, cx.root_id());
+            fn of<M: Mode, C: Brand>(self, cx: &Cx<M, C>) -> Id where B: Under<C> {
+                C::check(self.stamp, cx.root_id());
                 self.id
             }
         }
@@ -1412,10 +1452,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 }
 
-impl<M: Mode, B: Brand, T> Index<Input<T, B>> for Cx<M, B> {
+impl<M: Mode, B: Brand, H: Under<B>, T> Index<Input<T, H>> for Cx<M, B> {
     type Output = T;
     #[inline(always)]
-    fn index(&self, h: Input<T, B>) -> &T {
+    fn index(&self, h: Input<T, H>) -> &T {
         let x = h.of(self);
         self.record(x);
         unsafe { (&*self.input_vals::<T>(x)).get_unchecked(slot_of(x) as usize) }
@@ -1452,9 +1492,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 }
 
-impl<M: Mode, B: Brand, T> IndexMut<Input<T, B>> for Cx<M, B> {
+impl<M: Mode, B: Brand, H: Under<B>, T> IndexMut<Input<T, H>> for Cx<M, B> {
     #[inline(always)]
-    fn index_mut(&mut self, h: Input<T, B>) -> &mut T {
+    fn index_mut(&mut self, h: Input<T, H>) -> &mut T {
         h.of(self);
         self.before_write();
         self.changed(h.id);
@@ -1501,7 +1541,7 @@ pub trait Settable<B: Brand>: Handle<B> {
     fn set_in<M: Mode>(self, cx: &mut Cx<M, B>, v: Self::Value);
 }
 
-impl<B: Brand, T: PartialEq> Settable<B> for Input<T, B> {
+impl<B: Brand, H: Under<B>, T: PartialEq> Settable<B> for Input<T, H> {
     type Value = T;
     #[inline]
     fn set_in<M: Mode>(self, cx: &mut Cx<M, B>, v: T) {
@@ -1513,7 +1553,7 @@ impl<B: Brand, T: PartialEq> Settable<B> for Input<T, B> {
     }
 }
 
-impl<B: Brand, T: PartialEq> Settable<B> for State<T, B> {
+impl<B: Brand, H: Under<B>, T: PartialEq> Settable<B> for State<T, H> {
     type Value = T;
     #[inline]
     fn set_in<M: Mode>(self, cx: &mut Cx<M, B>, v: T) {
@@ -1524,10 +1564,10 @@ impl<B: Brand, T: PartialEq> Settable<B> for State<T, B> {
     }
 }
 
-impl<M: Mode, B: Brand, T: PartialEq> Index<State<T, B>> for Cx<M, B> {
+impl<M: Mode, B: Brand, H: Under<B>, T: PartialEq> Index<State<T, H>> for Cx<M, B> {
     type Output = T;
     #[inline(always)]
-    fn index(&self, h: State<T, B>) -> &T {
+    fn index(&self, h: State<T, H>) -> &T {
         h.of(self);
         self.record(h.id);
         let fam = &self.gr().fams[fam_of(h.id) as usize];
@@ -1592,10 +1632,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 }
 
-impl<M: Mode, B: Brand, T> Index<Derived<T, B>> for Cx<M, B> {
+impl<M: Mode, B: Brand, H: Under<B>, T> Index<Derived<T, H>> for Cx<M, B> {
     type Output = T;
     #[inline(always)]
-    fn index(&self, h: Derived<T, B>) -> &T {
+    fn index(&self, h: Derived<T, H>) -> &T {
         h.of(self);
         self.refresh(h.id);
         self.record(h.id);
@@ -1750,7 +1790,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// Family `h`'s value for `key`.
-    pub fn at<K: Ord + Clone, V: PartialEq>(&self, h: Family<K, V, B>, key: &K) -> &V {
+    pub fn at<K: Ord + Clone, V: PartialEq, H: Under<B>>(&self, h: Family<K, V, H>, key: &K) -> &V {
         let f = fam_of(h.of(self));
         #[cfg(feature = "std")]
         if self.gr().running == PAR {
@@ -1843,7 +1883,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// Inserts or replaces `key`'s value.
-    pub fn insert<K: Ord + Clone, V>(&mut self, c: Keyed<K, V, B>, key: K, v: V) {
+    pub fn insert<K: Ord + Clone, V, H: Under<B>>(&mut self, c: Keyed<K, V, H>, key: K, v: V) {
         self.before_write();
         let f = fam_of(c.of(self));
         let col = self.keyed_col::<K, V>(f);
@@ -1866,7 +1906,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// `key`'s value, if it has one (a rule reading a missing key reads the
     /// whole collection, so the key's arrival wakes it).
-    pub fn get<'a, K: Ord + Clone + 'a, V: 'a>(&'a self, c: Keyed<K, V, B>, key: &K) -> Option<&'a V> {
+    pub fn get<'a, K: Ord + Clone + 'a, V: 'a, H: Under<B>>(&'a self, c: Keyed<K, V, H>, key: &K) -> Option<&'a V> {
         let f = fam_of(c.of(self));
         let col = self.keyed_ref::<K, V>(f);
         match col.index.get(key) {
@@ -1889,7 +1929,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// `key`'s value to change in place.
-    pub fn get_mut<'a, K: Ord + Clone + 'a, V: 'a>(&'a mut self, c: Keyed<K, V, B>, key: &K) -> Option<&'a mut V> {
+    pub fn get_mut<'a, K: Ord + Clone + 'a, V: 'a, H: Under<B>>(&'a mut self, c: Keyed<K, V, H>, key: &K) -> Option<&'a mut V> {
         self.before_write();
         let f = fam_of(c.of(self));
         let col = self.keyed_col::<K, V>(f);
@@ -1903,7 +1943,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// The collection's entries in slot order.
-    pub fn iter<'a, K: Ord + Clone + 'a, V: 'a>(&'a self, c: Keyed<K, V, B>) -> impl Iterator<Item = (&'a K, &'a V)> {
+    pub fn iter<'a, K: Ord + Clone + 'a, V: 'a, H: Under<B>>(&'a self, c: Keyed<K, V, H>) -> impl Iterator<Item = (&'a K, &'a V)> {
         let f = fam_of(c.of(self));
         let running = self.gr().running;
         #[cfg(feature = "std")]
