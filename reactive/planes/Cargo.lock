@@ -60,6 +60,7 @@ dependencies = [
 name = "craft_planes"
 version = "0.1.0"
 dependencies = [
+ "craft_macros",
  "craft_reactive",
  "dioxus-core",
  "dioxus-signals",

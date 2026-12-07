@@ -302,7 +302,6 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// Runs `f` when the scope being built ends (at the root: never, the
     /// context's end drops it).
-    #[cfg(feature = "std")]
     pub(crate) fn cleanup_in_scope(&mut self, f: Cleanup<M, B>) {
         let sc = &mut self.g.get_mut().sc;
         if sc.building != ROOT { sc.recs[sc.building as usize].cleanups.push(f); }
@@ -339,6 +338,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         rec.children.clear();
         sc.free.push(i);
     }
+
+    /// `retire`, for a cell disposed by other means (a model's slots).
+    pub(crate) fn retire_cell(&mut self, x: Id) { self.retire(x) }
 
     /// Cuts cell `x` from the graph and marks it dead; its value and rule
     /// go at the next `bury`.

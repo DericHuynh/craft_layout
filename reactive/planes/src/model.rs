@@ -1,0 +1,539 @@
+//! Models: a struct whose fields are cells of their own
+//! (`#[derive(Model)]`, craft_reactive's). A rule reading one field does
+//! not run for a change of another.
+//!
+//! A model is its value, an input (the whole: `cx[app]`), and a slot per
+//! field in a family of its type's ("aspects": no values, a field's
+//! readers and marks), in pre-order: a nested model's (`#[model]`) fields
+//! follow its own slot. A read of a field records its slot; of the whole,
+//! the input. A write marks what it covers: the field's slot and the slots
+//! below it (a nested model's fields), the slots above it (the nested
+//! models it is in: their readers read them whole), and the whole input.
+//! So a field's change goes up a model, never sideways. Ordinary slots and
+//! edges: nothing on the other paths.
+
+use super::*;
+
+/// No nested model above.
+const NO_UP: u32 = u32::MAX;
+
+/// A handle of the whole model (no slot of its own: the input).
+const WHOLE_NODE: u32 = u32::MAX;
+
+/// A struct with `#[derive(Model)]`: its fields' handles.
+pub trait Model: Sized + 'static {
+    /// Its slots: a field each, a nested model's own after its field.
+    const NODES: u32;
+    /// The handles, over model `R` (the root value's type).
+    type Cells<R: 'static, B: Brand>: Copy;
+    /// Its fields borrowed mutably at once ([`Cx::fields`]).
+    type Mut<'a>;
+    #[doc(hidden)]
+    fn __cells<R: 'static, B: Brand>(whole: Field<R, Self, B>) -> Self::Cells<R, B>;
+    #[doc(hidden)]
+    fn __ups(parent: u32, next: &mut u32, ups: &mut Vec<u32>);
+    #[doc(hidden)]
+    fn __split<'a>(value: &'a mut Self, whole: Lend<'a>) -> Self::Mut<'a>;
+}
+
+/// A model's handles: its whole.
+pub trait ModelCells<B: Brand>: Copy {
+    type Root: 'static;
+    type Model: Model;
+    #[doc(hidden)]
+    fn __whole(self) -> Field<Self::Root, Self::Model, B>;
+}
+
+/// A field of model `R`'s value (or its whole, or a nested model's): read
+/// and written alone (`cx[f]`, `cx[f] = v`, `cx.set(f, v)`).
+pub struct Field<R, F, B: Brand = Dynamic> {
+    /// The root value: an input of `R`.
+    value: Id,
+    /// The aspects family; this field's slot (`WHOLE_NODE`: the whole);
+    /// the slots below it.
+    af: u32,
+    node: u32,
+    first: u32,
+    end: u32,
+    /// Its place in the root value.
+    offset: u32,
+    stamp: B::Stamp,
+    _t: PhantomData<fn() -> (R, F)>,
+}
+
+impl<R, F, B: Brand> Clone for Field<R, F, B> { fn clone(&self) -> Self { *self } }
+impl<R, F, B: Brand> Copy for Field<R, F, B> {}
+// A handle is an index: it may go to any thread.
+unsafe impl<R, F, B: Brand> Send for Field<R, F, B> {}
+unsafe impl<R, F, B: Brand> Sync for Field<R, F, B> {}
+
+impl<R, F, B: Brand> Field<R, F, B> {
+    /// A field of this (model) field: slot `node`, those below it
+    /// `first..end`, at `offset` in this one.
+    #[doc(hidden)]
+    pub fn __child<G>(self, node: u32, first: u32, end: u32, offset: usize) -> Field<R, G, B> {
+        Field { value: self.value, af: self.af, node, first, end, offset: self.offset + offset as u32, stamp: self.stamp, _t: PhantomData }
+    }
+    /// Whether two handles name the same field of the same value.
+    pub fn raw_eq(self, o: Self) -> bool { (self.value, self.af, self.node) == (o.value, o.af, o.node) }
+    /// Its first slot below (a model's first field).
+    #[doc(hidden)]
+    pub fn __first(self) -> u32 { self.first }
+    fn of<M: Mode, C: Brand>(self, cx: &Cx<M, C>) -> Id where B: Under<C> { C::check(self.stamp, cx.root_id()); self.value }
+}
+
+impl<R, F, B: Brand, C: Brand> Handle<C> for Field<R, F, B> where B: Under<C> {
+    fn raw(self) -> u64 { if self.node == WHOLE_NODE { self.value } else { id(self.af, self.node) } }
+}
+
+/// A model type's aspect slots: no values; each slot's nested model above;
+/// blocks freed; collection entries' blocks (by collection and slot).
+struct AspectCol { ups: UnsafeCell<Vec<u32>>, free: UnsafeCell<Vec<u32>>, entries: UnsafeCell<BTreeMap<(u32, u32), u32>>, hooks: UnsafeCell<BTreeMap<u32, u32>> }
+
+/// A field of a writable cell (`fields` of a `Writable`): no aspect slots,
+/// a write marks the cell.
+const NO_AF: u32 = u32::MAX;
+impl<M: Mode, B: Brand> Ops<M, B> for AspectCol {
+    fn vals(&self) -> *const () { core::ptr::null() }
+    /// A slot of an entry's model reads its hook: run, it passes the
+    /// change on.
+    fn run(&self, _: &Cx<M, B>, _: u32, _: (usize, usize), _: bool, _: bool) -> bool { true }
+}
+
+/// A collection's hook for its entries' models: a map's place on its
+/// `notify` list (slot `s` raised when entry `s` is written whole), read
+/// by the slots of entry `s`'s model. Runs as a change.
+struct HookCol;
+impl<M: Mode, B: Brand> Ops<M, B> for HookCol {
+    fn vals(&self) -> *const () { core::ptr::null() }
+    fn run(&self, _: &Cx<M, B>, _: u32, _: (usize, usize), _: bool, _: bool) -> bool { true }
+}
+
+/// The aspects of model type `T` (a type key).
+struct Aspects<T>(PhantomData<T>);
+
+impl<M: Mode, B: Brand> Cx<M, B> {
+    /// A model: `value` as an input, each field a handle of its own
+    /// (`#[derive(Model)]`).
+    pub fn model<T: Model + Shares<M> + Outlives<B>>(&mut self, value: T) -> T::Cells<T, B> {
+        let v = self.input_in(value);
+        let n = T::NODES;
+        let af = self.aspect_fam::<T>();
+        let base = self.aspect_block::<T>(af);
+        // Made in a scope: its slots go with it.
+        if n > 0 {
+            let end: Box<dyn FnOnce(&mut Self) + '_> = Box::new(move |cx: &mut Self| cx.end_model(af, base, n));
+            // SAFETY: numbers only; only the bound changes.
+            self.cleanup_in_scope(unsafe { core::mem::transmute::<Box<dyn FnOnce(&mut Self) + '_>, crate::scope::Cleanup<M, B>>(end) });
+        }
+        let whole = Field { value: v.id, af, node: WHOLE_NODE, first: base, end: base + n, offset: 0, stamp: B::stamp(self.root_id()), _t: PhantomData };
+        T::__cells(whole)
+    }
+
+    /// A block of `T::NODES` aspect slots in family `af` (one freed, or
+    /// new), each slot's nested model above set.
+    fn aspect_block<T: Model>(&self, af: u32) -> u32 {
+        let n = T::NODES;
+        let fam = &mut self.g().fams[af as usize];
+        // SAFETY: the family's column is an `AspectCol` (its key is `T`'s).
+        let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const AspectCol) };
+        let (ups, free) = unsafe { (&mut *col.ups.get(), &mut *col.free.get()) };
+        let base = match free.pop() {
+            Some(b) => { for s in b..b + n { fam.marks.revive(s); } b }
+            None => { let b = fam.readers.len() as u32; for _ in 0..n { fam.slot(); } ups.resize((b + n) as usize, NO_UP); b }
+        };
+        let mut rel = Vec::with_capacity(n as usize);
+        T::__ups(NO_UP, &mut 0, &mut rel);
+        for (i, u) in rel.into_iter().enumerate() { ups[base as usize + i] = if u == NO_UP { NO_UP } else { base + u }; }
+        base
+    }
+
+    /// Model type `T`'s aspect family, made if need be (from a rule too: a
+    /// family is pushed, no family's record is borrowed across a rule).
+    fn aspect_fam<T: Model>(&self) -> u32 {
+        let key = (Kind::Aspect as u8, type_key::<Aspects<T>>());
+        if let Some(&f) = self.gr().by_type.get(&key) { return f; }
+        #[cfg(feature = "std")]
+        if self.gr().running == PAR { par::conflict() }
+        let g = self.g();
+        g.fams.push(Fam::new(Kind::Aspect, erase(Box::new(AspectCol { ups: UnsafeCell::new(Vec::new()), free: UnsafeCell::new(Vec::new()), entries: UnsafeCell::new(BTreeMap::new()), hooks: UnsafeCell::new(BTreeMap::new()) }))));
+        let f = g.fams.len() as u32 - 1;
+        g.by_type.insert(key, f);
+        f
+    }
+
+    /// Entry `key` of collection `c`, whose values are a model, as that
+    /// model's cells: `cx[note.title]` reads that note's title and tracks
+    /// it alone; `cx[note.title] = ..` marks it alone (and the collection's
+    /// iteration, sums and maps, as a write to the entry). Made once per
+    /// entry (asked for again, a lookup), from a rule too. Reading it with
+    /// the key absent panics.
+    pub fn entry<K: Ord + Clone, V: Model, H: Under<B>>(&self, c: Keyed<K, V, H>, key: &K) -> V::Cells<V, B> {
+        let f = fam_of(c.of(self));
+        let col = self.keyed_col::<K, V>(f);
+        let s = match col.index.get(key) {
+            Some(s) => s,
+            None => {
+                #[cfg(feature = "std")]
+                if self.gr().running == PAR { par::conflict() }
+                let next = col.keys.len() as u32;
+                let (s, _) = col.index.get_or_insert(key.clone(), || next);
+                col.keys.push(key.clone());
+                col.vals.push(MaybeUninit::uninit());
+                self.g().fams[f as usize].slot();
+                s
+            }
+        };
+        let af = self.aspect_fam::<V>();
+        let fam = &self.gr().fams[af as usize];
+        // SAFETY: an `AspectCol`.
+        let entries = unsafe { &mut *(*(fam.ops as *const dyn Ops<M, B> as *const AspectCol)).entries.get() };
+        let base = match entries.get(&(f, s)) {
+            Some(&b) => b,
+            None => {
+                let b = self.aspect_block::<V>(af);
+                // SAFETY: an `AspectCol`.
+                let col = unsafe { &*(self.gr().fams[af as usize].ops as *const dyn Ops<M, B> as *const AspectCol) };
+                unsafe { (*col.entries.get()).insert((f, s), b) };
+                // The collection's writes to entry `s` reach its fields:
+                // through the hook's slot `s`, which they read.
+                let hf = self.entry_hook_fam(col, f);
+                let hfam = &mut self.g().fams[hf as usize];
+                while hfam.readers.len() <= s as usize { let n = hfam.slot(); let _ = n; }
+                for a in b..b + V::NODES {
+                    let g = self.g();
+                    let start = g.reads.len();
+                    g.reads.push(id(hf, s));
+                    self.reconcile(id(af, a), start);
+                }
+                b
+            }
+        };
+        let whole = Field { value: id(f, s), af, node: WHOLE_NODE, first: base, end: base + V::NODES, offset: 0, stamp: B::stamp(self.root_id()), _t: PhantomData };
+        V::__cells(whole)
+    }
+
+    /// Collection `f`'s hook for its entries' models (made if need be).
+    fn entry_hook_fam(&self, col: &AspectCol, f: u32) -> u32 {
+        // SAFETY: only the graph's thread touches the column.
+        let hooks = unsafe { &mut *col.hooks.get() };
+        if let Some(&hf) = hooks.get(&f) { return hf; }
+        let g = self.g();
+        g.fams.push(Fam::new(Kind::Aspect, erase(Box::new(HookCol))));
+        let hf = g.fams.len() as u32 - 1;
+        hooks.insert(f, hf);
+        g.fams[f as usize].notify.push(id(hf, WHOLE));
+        hf
+    }
+
+    /// A model's scope ended: its slots are cut and their block reused.
+    fn end_model(&mut self, af: u32, base: u32, n: u32) {
+        for s in base..base + n { self.retire_cell(id(af, s)); }
+        let fam = &self.g.get_mut().fams[af as usize];
+        // SAFETY: an `AspectCol`.
+        let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const AspectCol) };
+        unsafe { (*col.free.get()).push(base) };
+    }
+
+    /// Field `f` changed: what it covers is marked.
+    fn mark_field(&self, value: Id, af: u32, node: u32, first: u32, end: u32) {
+        let vf = fam_of(value);
+        if self.gr().fams[vf as usize].kind == Kind::Keyed {
+            // An entry: as a write to it (sums take its value before), its
+            // other fields left alone (the hook passes).
+            let d = self.keyed_ref::<(), u8>(vf);
+            let old = d.vals[slot_of(value) as usize].as_ptr() as *const ();
+            // The hook is taken off the collection's list meanwhile.
+            let hook = if af == NO_AF { None } else {
+                // SAFETY: an `AspectCol`.
+                let col = unsafe { &*(self.gr().fams[af as usize].ops as *const dyn Ops<M, B> as *const AspectCol) };
+                unsafe { (*col.hooks.get()).get(&vf).copied() }
+            };
+            let notify = &mut self.g().fams[vf as usize].notify;
+            let at = hook.and_then(|hf| notify.iter().position(|&x| x == id(hf, WHOLE)));
+            let taken = at.map(|i| notify.swap_remove(i));
+            self.note_whole(vf, slot_of(value), Some(old));
+            if let Some(x) = taken { self.g().fams[vf as usize].notify.push(x); }
+        }
+        self.changed(value);
+        if af == NO_AF { return; }
+        let fam = &self.gr().fams[af as usize];
+        // SAFETY: an `AspectCol`.
+        let ups = unsafe { &*(*(fam.ops as *const dyn Ops<M, B> as *const AspectCol)).ups.get() };
+        if node != WHOLE_NODE {
+            self.changed(id(af, node));
+            let mut u = ups[node as usize];
+            while u != NO_UP { self.changed(id(af, u)); u = ups[u as usize]; }
+        }
+        for s in first..end { self.changed(id(af, s)); }
+    }
+
+    /// Field `f`'s place.
+    fn field_ptr<R, F, H: Under<B>>(&self, f: Field<R, F, H>) -> *mut F {
+        let v = f.of(self);
+        let fam = &self.gr().fams[fam_of(v) as usize];
+        let root: *mut R = match fam.kind {
+            // SAFETY: the root value is an input of `R`, slot `slot_of(v)`.
+            Kind::Input => unsafe { (&mut *self.input_vals::<R>(v)).as_mut_ptr().add(slot_of(v) as usize) },
+            // A collection's entry (its key's type left out: the layout is
+            // the same).
+            Kind::Keyed => {
+                if !fam.marks.get(PRESENT, slot_of(v)) { panic!("an entry's model read with its key absent") }
+                self.keyed_col::<(), R>(fam_of(v)).vals[slot_of(v) as usize].as_mut_ptr()
+            }
+            // A writable cell's value (brought up to date by `fields`).
+            _ => self.derived_value::<R>(v) as *const R as *mut R,
+        };
+        // SAFETY: the field's place within the root value.
+        unsafe { (root as *mut u8).add(f.offset as usize) as *mut F }
+    }
+
+    /// A model's fields borrowed mutably at once, each marking what it
+    /// covers when first written (destructure it: `let AppMut { mut title,
+    /// count, .. } = cx.fields(app)`). Fields only read mark nothing.
+    pub fn fields<C: Lendable<B>>(&mut self, cells: C) -> <C::Model as Model>::Mut<'_> {
+        let (p, lend) = cells.__lend(self);
+        // SAFETY: `p` is the model's value, borrowed for as long as `self`.
+        C::Model::__split(unsafe { &mut *p }, lend)
+    }
+}
+
+/// What [`Cx::fields`] lends: a model's cells, or a writable cell of a
+/// model.
+pub trait Lendable<B: Brand>: Copy {
+    type Model: Model;
+    #[doc(hidden)]
+    fn __lend<M: Mode>(self, cx: &mut Cx<M, B>) -> (*mut Self::Model, Lend<'_>);
+}
+
+/// A model's cells lent (the derive's `Lendable` impl).
+#[doc(hidden)]
+pub fn __lend_cells<M: Mode, B: Brand, R, T>(whole: Field<R, T, B>, cx: &mut Cx<M, B>) -> (*mut T, Lend<'_>) where B: Under<B> {
+    let p = cx.field_ptr(whole);
+    (p, Lend { cx: cx as *const Cx<M, B> as *const (), mark: mark_erased::<M, B>, value: whole.value, af: whole.af, node: whole.node, first: whole.first, end: whole.end, _b: PhantomData })
+}
+
+impl<B: Brand, H: Under<B>, T: Model> Lendable<B> for Writable<T, H> {
+    type Model = T;
+    fn __lend<M: Mode>(self, cx: &mut Cx<M, B>) -> (*mut T, Lend<'_>) {
+        let x = self.of(cx);
+        // Up to date first: a write holds over what changed before it.
+        cx.outermost(|| cx.refresh(x));
+        let p = cx.derived_value::<T>(x) as *const T as *mut T;
+        (p, Lend { cx: cx as *const Cx<M, B> as *const (), mark: mark_erased::<M, B>, value: x, af: NO_AF, node: WHOLE_NODE, first: 0, end: 0, _b: PhantomData })
+    }
+}
+
+/// Marks through a context of mode `M`, brand `B` (erased).
+unsafe fn mark_erased<M: Mode, B: Brand>(cx: *const (), value: Id, af: u32, node: u32, first: u32, end: u32) {
+    // SAFETY: `Cx::fields` made it from a live `&mut Cx<M, B>`.
+    unsafe { (*(cx as *const Cx<M, B>)).mark_field(value, af, node, first, end) }
+}
+
+/// What a lent field marks when first written ([`Cx::fields`]).
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct Lend<'a> { cx: *const (), mark: unsafe fn(*const (), Id, u32, u32, u32, u32), value: Id, af: u32, node: u32, first: u32, end: u32, _b: PhantomData<&'a ()> }
+
+impl<'a> Lend<'a> {
+    /// The lend of this model's field at slot `node`, those below
+    /// `first..end`.
+    #[doc(hidden)]
+    pub fn __child(self, node: u32, first: u32, end: u32) -> Lend<'a> { Lend { node, first, end, ..self } }
+    #[doc(hidden)]
+    pub fn __first(self) -> u32 { self.first }
+}
+
+/// A field lent by [`Cx::fields`]: reads freely; the first write marks it.
+pub struct Mut<'a, T> { value: &'a mut T, lend: Lend<'a>, marked: bool }
+
+impl<'a, T> Mut<'a, T> {
+    #[doc(hidden)]
+    pub fn __new(value: &'a mut T, lend: Lend<'a>) -> Self { Mut { value, lend, marked: false } }
+}
+
+impl<T> core::ops::Deref for Mut<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T { self.value }
+}
+
+impl<T> core::ops::DerefMut for Mut<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        if !self.marked {
+            self.marked = true;
+            let l = self.lend;
+            // SAFETY: the context is borrowed by `fields` for `'a`; marking
+            // touches the graph, nothing a field covers.
+            unsafe { (l.mark)(l.cx, l.value, l.af, l.node, l.first, l.end) }
+        }
+        self.value
+    }
+}
+
+impl<M: Mode, B: Brand, H: Under<B>, R, F> Index<Field<R, F, H>> for Cx<M, B> {
+    type Output = F;
+    #[inline]
+    fn index(&self, f: Field<R, F, H>) -> &F {
+        let p = self.field_ptr(f);
+        // A field's slot may be raised by its entry's hook: up to date.
+        if f.node == WHOLE_NODE { self.record(f.value) } else { self.fetch(id(f.af, f.node)) }
+        // SAFETY: the field's place in a live input.
+        unsafe { &*p }
+    }
+}
+
+impl<M: Mode, B: Brand, H: Under<B>, R, F> IndexMut<Field<R, F, H>> for Cx<M, B> {
+    fn index_mut(&mut self, f: Field<R, F, H>) -> &mut F {
+        let p = self.field_ptr(f);
+        self.before_write();
+        self.mark_field(f.value, f.af, f.node, f.first, f.end);
+        self.after_write();
+        // SAFETY: as `index`, through `&mut self`.
+        unsafe { &mut *p }
+    }
+}
+
+impl<B: Brand, H: Under<B>, R, F: PartialEq> Settable<B> for Field<R, F, H> {
+    type Value = F;
+    fn set_in<M: Mode>(self, cx: &mut Cx<M, B>, v: F) {
+        let p = cx.field_ptr(self);
+        // SAFETY: the field's place.
+        if unsafe { &*p } == &v { return; }
+        cx[self] = v;
+    }
+}
+
+impl<B: Brand, H: Under<B>, R, F> Depend<B> for Field<R, F, H> {
+    fn depend_in<M: Mode>(self, cx: &Cx<M, B>) { if self.node == WHOLE_NODE { cx.record(self.value) } else { cx.fetch(id(self.af, self.node)) } }
+}
+
+/// The expansion of `#[derive(Model)]` (craft_macros) for craft_planes.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __model_impl {
+    ($vis:vis $name:ident : $cells:ident, $muts:ident { $($(#[$kind:ident])? $fvis:vis $field:ident : $ty:ty),* $(,)? }) => {
+        /// The model's fields' handles (`cx.model(value)`): each reads and
+        /// writes its field alone; `cx[cells]` the whole.
+        $vis struct $cells<R: 'static, B: $crate::Brand = $crate::Dynamic> {
+            $(
+                /// This field's handle.
+                $fvis $field: $crate::__model_cell_ty!([$($kind)?] R, B, $ty),
+            )*
+            #[doc(hidden)]
+            pub __whole: $crate::Field<R, $name, B>,
+        }
+        impl<R: 'static, B: $crate::Brand> ::core::clone::Clone for $cells<R, B> { fn clone(&self) -> Self { *self } }
+        impl<R: 'static, B: $crate::Brand> ::core::marker::Copy for $cells<R, B> {}
+
+        /// The model's fields borrowed mutably at once ([`Cx::fields`]).
+        $vis struct $muts<'a> {
+            $(
+                /// This field, lent.
+                $fvis $field: $crate::__model_mut_ty!([$($kind)?] 'a, $ty),
+            )*
+        }
+
+        impl $crate::Model for $name {
+            const NODES: u32 = 0 $(+ $crate::__model_nodes!([$($kind)?] $ty))*;
+            type Cells<R: 'static, B: $crate::Brand> = $cells<R, B>;
+            type Mut<'a> = $muts<'a>;
+            fn __cells<R: 'static, B: $crate::Brand>(whole: $crate::Field<R, $name, B>) -> $cells<R, B> {
+                let mut next = whole.__first();
+                let _ = &mut next;
+                $cells { $($field: $crate::__model_cell!([$($kind)?] whole, next, $name, $ty, $field),)* __whole: whole }
+            }
+            fn __ups(parent: u32, next: &mut u32, ups: &mut $crate::__Vec<u32>) {
+                let _ = (&parent, &next, &ups);
+                $({
+                    let me = *next;
+                    ups.push(parent);
+                    *next += 1;
+                    $crate::__model_ups!([$($kind)?] $ty, me, next, ups);
+                })*
+            }
+            fn __split<'a>(value: &'a mut Self, whole: $crate::Lend<'a>) -> $muts<'a> {
+                let mut next = whole.__first();
+                let _ = &mut next;
+                let $name { $($field),* } = value;
+                $muts { $($field: $crate::__model_mut!([$($kind)?] $field, whole, next, $ty),)* }
+            }
+        }
+
+        impl<R: 'static, B: $crate::Brand> $crate::Lendable<B> for $cells<R, B> where B: $crate::Under<B> {
+            type Model = $name;
+            fn __lend<M: $crate::Mode>(self, cx: &mut $crate::Cx<M, B>) -> (*mut $name, $crate::Lend<'_>) { $crate::__lend_cells(self.__whole, cx) }
+        }
+
+        impl<R: 'static, B: $crate::Brand> $crate::ModelCells<B> for $cells<R, B> {
+            type Root = R;
+            type Model = $name;
+            fn __whole(self) -> $crate::Field<R, $name, B> { self.__whole }
+        }
+
+        impl<M: $crate::Mode, B: $crate::Brand, R: 'static, H: $crate::Under<B>> ::core::ops::Index<$cells<R, H>> for $crate::Cx<M, B> {
+            type Output = $name;
+            fn index(&self, c: $cells<R, H>) -> &$name { &self[c.__whole] }
+        }
+        impl<M: $crate::Mode, B: $crate::Brand, R: 'static, H: $crate::Under<B>> ::core::ops::IndexMut<$cells<R, H>> for $crate::Cx<M, B> {
+            fn index_mut(&mut self, c: $cells<R, H>) -> &mut $name { &mut self[c.__whole] }
+        }
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __model_cell_ty {
+    ([] $r:ident, $b:ident, $ty:ty) => { $crate::Field<$r, $ty, $b> };
+    ([model] $r:ident, $b:ident, $ty:ty) => { <$ty as $crate::Model>::Cells<$r, $b> };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __model_mut_ty {
+    ([] $a:lifetime, $ty:ty) => { $crate::Mut<$a, $ty> };
+    ([model] $a:lifetime, $ty:ty) => { <$ty as $crate::Model>::Mut<$a> };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __model_nodes {
+    ([] $ty:ty) => { 1 };
+    ([model] $ty:ty) => { 1 + <$ty as $crate::Model>::NODES };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __model_cell {
+    ([] $whole:ident, $next:ident, $name:ident, $ty:ty, $field:ident) => {{
+        let n = $next;
+        $next += 1;
+        $whole.__child::<$ty>(n, n + 1, n + 1, ::core::mem::offset_of!($name, $field))
+    }};
+    ([model] $whole:ident, $next:ident, $name:ident, $ty:ty, $field:ident) => {{
+        let n = $next;
+        $next += 1 + <$ty as $crate::Model>::NODES;
+        <$ty as $crate::Model>::__cells($whole.__child::<$ty>(n, n + 1, n + 1 + <$ty as $crate::Model>::NODES, ::core::mem::offset_of!($name, $field)))
+    }};
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __model_ups {
+    ([] $ty:ty, $me:ident, $next:ident, $ups:ident) => {};
+    ([model] $ty:ty, $me:ident, $next:ident, $ups:ident) => { <$ty as $crate::Model>::__ups($me, $next, $ups) };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __model_mut {
+    ([] $field:ident, $whole:ident, $next:ident, $ty:ty) => {{
+        let n = $next;
+        $next += 1;
+        $crate::Mut::__new($field, $whole.__child(n, n + 1, n + 1))
+    }};
+    ([model] $field:ident, $whole:ident, $next:ident, $ty:ty) => {{
+        let n = $next;
+        $next += 1 + <$ty as $crate::Model>::NODES;
+        <$ty as $crate::Model>::__split($field, $whole.__child(n, n + 1, n + 1 + <$ty as $crate::Model>::NODES))
+    }};
+}

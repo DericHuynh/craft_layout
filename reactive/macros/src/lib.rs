@@ -3,7 +3,8 @@
 //! of it, so the item stays ordinary Rust: a struct, an enum, with doc
 //! comments, derives and go-to-definition as usual.
 //!
-//! - `#[derive(Model)]` (craft_reactive, re-exported by craft_ui): a
+//! - `#[derive(Model)]` (craft_reactive, re-exported by craft_ui; and
+//!   craft_planes, its own expansion): a
 //!   struct whose fields are cells of their own; `#[model]` on a field
 //!   whose type is a model too.
 //! - `#[open_enum]` (craft_ui): a public enum that can grow, with
@@ -44,9 +45,13 @@ fn depends_on(name: &str) -> bool {
     false
 }
 
-/// Where craft_reactive's expansions are: the crate itself when the package
-/// depends on it, else through craft_ui (an app that names only craft_ui).
+/// Where the model expansions are: craft_planes's for craft_planes (its
+/// own tests) and a package that depends on it alone; craft_reactive's
+/// when the package depends on it; else through craft_ui (an app that
+/// names only craft_ui).
 fn reactive_path() -> Tokens {
+    let planes = std::env::var("CARGO_PKG_NAME").is_ok_and(|p| p == "craft_planes");
+    if planes || (depends_on("craft_planes") && !depends_on("craft_reactive")) { return quote!(::craft_planes); }
     if depends_on("craft_reactive") { quote!(::craft_reactive) } else { quote!(::craft_ui::__reactive) }
 }
 

@@ -41,6 +41,12 @@ mod project;
 pub use project::{Collection, Draft};
 mod inspect;
 pub use inspect::{Trace, Mismatch, Census, Diagnostic, ROUND_LIMIT};
+mod model;
+pub use model::{Model, ModelCells, Lendable, Field, Mut, Lend, __lend_cells};
+/// `#[derive(Model)]`: a struct whose fields are cells of their own.
+pub use craft_macros::Model;
+#[doc(hidden)]
+pub use alloc::vec::Vec as __Vec;
 #[cfg(feature = "std")]
 mod tasks;
 #[cfg(feature = "std")]
@@ -409,7 +415,7 @@ impl<T: PartialEq> Packed<T> {
 // ---------------------------------------------------------------- families
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind { Input, State, Keyed, Derived, Effect, Member, #[cfg_attr(not(feature = "std"), allow(dead_code))] Async, Whole, Sum, Project }
+enum Kind { Input, State, Keyed, Derived, Effect, Member, #[cfg_attr(not(feature = "std"), allow(dead_code))] Async, Whole, Sum, Project, Aspect }
 
 /// What a family's typed column does, seen by the graph.
 trait Ops<M: Mode, B: Brand> {
@@ -581,6 +587,7 @@ struct Graph<M: Mode, B: Brand> {
     tasks: tasks::Tasks,
     /// What `take_diagnostics` hands out.
     diagnostics: Vec<inspect::Diagnostic>,
+
     /// Tasks, actions, optimistic undos (`actions.rs`).
     #[cfg(feature = "std")]
     acts: actions::Acts<M, B>,

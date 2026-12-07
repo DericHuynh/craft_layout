@@ -171,6 +171,25 @@ let user = cx.derive(move |cx| {
   rest against their formulas (20,000 seeds: 207,000 requests, 82,000
   cancelled).
 
+### Models (`src/model.rs`)
+
+`#[derive(Model)]` (craft_macros, the same derive as craft_reactive's: it
+names `craft_planes` for this package) makes a struct's fields cells of
+their own. A model is its value (an input: `cx[app]` reads the whole) and
+a slot per field in its type's family (no values: readers and marks), in
+pre-order, a nested model's fields after its own slot. A field's read
+records its slot; a write marks the field's slot, those below it, those
+above it (its nested models: their whole readers) and the whole input:
+a change goes up a model, never sideways. `cx.fields(m)` lends every
+field at once, each marking on its first write. `cx.entry(collection,
+key)` gives an entry's model cells: a field write is also a write to the
+entry (sums, iteration, its whole readers); the entry written whole
+(`insert`, `remove`, `get_mut`) reaches its fields' readers through a hook
+on the collection's `notify` list in a map's place (slot `s` raised, read
+by entry `s`'s field slots), which a field write takes off meanwhile. A
+first try added a branch to the collections' write loop and cost 0.2 to
+1.4% (codegen of the loop): the hook rides the maps' existing branch.
+
 ### Tasks, resources and actions (`src/actions.rs`)
 
 Built from async cells, with nothing on their paths:
@@ -553,7 +572,8 @@ paths that have them now.
 | `chain.par()` (a sink's sweep split across threads) | not yet |
 | `writable`, `derive_in_place`, `which`, `replace`, `take`, `is_observed` | yes (`tests/cells.rs`) |
 | `recursive_family` | yes (the rule is handed its family's handle) |
-| models: `model`, `fields`, `Field`, `lens`, `entry`, aspects | not yet |
+| models: `#[derive(Model)]`, `model`, nested `#[model]` fields, `fields` (a model's, an entry's, a writable cell's), `entry` | yes (`src/model.rs`, `tests/models.rs`) |
+| models: `lens`, `field_of` (a part of a place by closures) | not yet |
 | scopes: `scope`, `scope_in`, `on_cleanup`, `this`, dispose | yes |
 | scopes: handlers (`handler`, `call`, `has_handler`), `enter`, `is_live`, disposing one effect (`effect` and `on_change` return an `Effect`) | yes (`tests/handlers.rs`) |
 | scopes: `alloc` | not needed: closures own what they capture |
