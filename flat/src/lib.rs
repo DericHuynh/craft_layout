@@ -103,11 +103,15 @@ pub struct Stack {
     /// Between consecutive children.
     pub gap: Len,
     pub arrange: Arrange,
+    /// Whether its children wrap into lines no longer than its content
+    /// box, and the gap between lines. Lines are greedy, each as thick as
+    /// its thickest child.
+    pub wrap: Option<Len>,
 }
 
 impl Stack {
     /// A column, as craft_ui's `div`.
-    pub const DEFAULT: Stack = Stack { frame: Frame::DEFAULT, axis: 1, gap: 0, arrange: Arrange::Start };
+    pub const DEFAULT: Stack = Stack { frame: Frame::DEFAULT, axis: 1, gap: 0, arrange: Arrange::Start, wrap: None };
 }
 
 /// A leaf: a box with no children, sized by its frame or its content.
@@ -903,7 +907,7 @@ impl Tree {
         // its content box as children fill it (never negative) and as they
         // are placed in it (negative when padding exceeds its size), where
         // its next child goes along its axis, and the extra between them.
-        struct Open { slot: u32, origin: [Len; 2], room: [Len; 2], inner: [Len; 2], next: Len, between: Len, child: u32 }
+        struct Open { slot: u32, origin: [Len; 2], room: [Len; 2], inner: [Len; 2], next: Len, between: Len, child: u32, places: Vec<[Len; 2]>, placed: usize }
         let mut path: Vec<Open> = Vec::new();
         let mut at = 0u32;
         loop {
@@ -914,6 +918,12 @@ impl Tree {
             };
             let origin = match path.last_mut() {
                 None => [0, 0],
+                // In a wrap: where its line put it.
+                Some(open) if !open.places.is_empty() => {
+                    open.placed += 1;
+                    let offset = open.places[open.placed - 1];
+                    [open.origin[0] + offset[0], open.origin[1] + offset[1]]
+                }
                 Some(open) => {
                     let parent = self.stack(open.slot as usize).expect("an open node is a stack");
                     let (main, cross) = (parent.axis, 1 - parent.axis);
@@ -937,7 +947,11 @@ impl Tree {
                 // than the box, the room is negative.
                 let inner: [Len; 2] = core::array::from_fn(|axis| size[axis] - padding[axis][0] - padding[axis][1]);
                 let (lead, between) = self.arrangement(s, &stack, inner);
-                path.push(Open { slot: at, origin: [origin[0] + padding[0][0], origin[1] + padding[1][0]], room, inner, next: lead, between, child: self.first[s] });
+                let places = match stack.wrap {
+                    Some(line_gap) => self.wrap_places(s, &stack, line_gap, room),
+                    None => Vec::new(),
+                };
+                path.push(Open { slot: at, origin: [origin[0] + padding[0][0], origin[1] + padding[1][0]], room, inner, next: lead, between, child: self.first[s], places, placed: 0 });
             }
             // The next node in preorder: the next child of the innermost open
             // stack that has one left.
@@ -951,6 +965,58 @@ impl Tree {
                 path.pop();
             }
         }
+    }
+
+    /// Where wrap slot `s` places each child, from its content box's corner:
+    /// line by line, each child aligned across its line.
+    fn wrap_places(&self, s: usize, stack: &Stack, line_gap: Len, room: [Len; 2]) -> Vec<[Len; 2]> {
+        let (main, cross) = (stack.axis, 1 - stack.axis);
+        let sizes: Vec<(u32, [Len; 2])> = self.child_slots(s).map(|c| (c, self.size_at(c as usize))).collect();
+        let lines = self.lines(s, stack, room[main], &|c| sizes.iter().find(|e| e.0 == c).map_or([0; 2], |e| e.1));
+        let mut places = Vec::with_capacity(sizes.len());
+        let (mut at, mut line_start) = (0, 0);
+        for (count, thick) in lines {
+            let mut next = 0;
+            for &(c, size) in &sizes[at..at + count as usize] {
+                let slack = thick - size[cross];
+                let mut place = [0; 2];
+                place[main] = next;
+                place[cross] = line_start + match self.item_of(c).align {
+                    Align::Start => 0,
+                    Align::Center => nearest_even(slack, 2),
+                    Align::End => slack,
+                };
+                places.push(place);
+                next += size[main] + stack.gap;
+            }
+            at += count as usize;
+            line_start += thick + line_gap;
+        }
+        places
+    }
+
+    /// Wrap slot `s`'s children broken into lines no longer than `room`
+    /// along its axis, from their outer lengths (`outer(child)`, x and y):
+    /// each line's children (as a count) and its thickness.
+    fn lines(&self, s: usize, stack: &Stack, room: Len, outer: &dyn Fn(u32) -> [Len; 2]) -> Vec<(u32, Len)> {
+        let (main, cross) = (stack.axis, 1 - stack.axis);
+        let mut lines: Vec<(u32, Len)> = Vec::new();
+        let mut used = 0;
+        for c in self.child_slots(s) {
+            let o = outer(c);
+            match lines.last_mut() {
+                Some((count, thick)) if used + stack.gap + o[main] <= room => {
+                    *count += 1;
+                    *thick = (*thick).max(o[cross]);
+                    used += stack.gap + o[main];
+                }
+                _ => {
+                    lines.push((1, o[cross]));
+                    used = o[main];
+                }
+            }
+        }
+        lines
     }
 
     /// Where stack slot `s`'s first child goes along its axis, and the extra
@@ -1015,6 +1081,21 @@ impl engine::Graph for Tree {
                     let wrap = (other(s, 0) - padding[0] - padding[1]).max(0);
                     text.line * self.wrapped(i, Some(wrap)).1 as Len
                 }
+            }
+            // A wrap across its axis: its lines at its own length along it.
+            Decl::Stack(stack) if stack.wrap.is_some() && axis != stack.axis => {
+                let main = stack.axis;
+                let padding = stack.frame.padding[main];
+                let room = (other(s, main) - padding[0] - padding[1]).max(0);
+                let outer = |c: u32| -> [Len; 2] {
+                    let mut o = [0; 2];
+                    o[main] = self.contribution(c as usize, main, other(c, main));
+                    o[axis] = self.contribution(c as usize, axis, child(c));
+                    o
+                };
+                let lines = self.lines(i, &stack, room, &outer);
+                let thick: Len = lines.iter().map(|line| line.1).sum();
+                thick + stack.wrap.unwrap_or(0) * (lines.len() as Len - 1).max(0)
             }
             Decl::Stack(stack) => {
                 let (mut content, mut count) = (0 as Len, 0);
@@ -1094,6 +1175,6 @@ impl engine::Graph for Tree {
     }
 
     fn reads_across(&self, s: u32) -> bool {
-        self.kind[s as usize] == Kind::Text
+        self.kind[s as usize] == Kind::Text || self.stack(s as usize).is_some_and(|stack| stack.wrap.is_some())
     }
 }

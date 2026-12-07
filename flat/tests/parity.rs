@@ -36,7 +36,7 @@ fn params(spec: &Spec) -> LayoutParams {
             FlatArrange::SpaceBetween => Arrange::SpaceBetween,
         },
         spacing: lu(gap),
-        lines: None,
+        lines: match spec.decl { Decl::Stack(Stack { wrap: Some(line_gap), .. }) => Some(craft_layout::Lines::new(lu(line_gap))), _ => None },
     };
     let (pos, anchor) = match spec.item.align {
         Align::Start => (Pos::Start, Anchor::Start),
@@ -73,6 +73,27 @@ fn random_stack(rng: &mut StdRng) -> Stack {
         axis: rng.random_range(0..2),
         gap: if rng.random_range(0..2) == 0 { 0 } else { PX * rng.random_range(0..6) },
         arrange: match rng.random_range(0..6) { 0 => FlatArrange::Center, 1 => FlatArrange::End, 2 => FlatArrange::SpaceBetween, _ => FlatArrange::Start },
+        wrap: None,
+    }
+}
+
+/// A row that wraps, its lines `wrap` apart.
+fn random_wrap(rng: &mut StdRng) -> Stack {
+    Stack { axis: 0, arrange: FlatArrange::Start, wrap: Some(PX * rng.random_range(0..6)), ..random_stack(rng) }
+}
+
+/// What a wrap's child may declare: no filling (yet).
+fn in_wrap(frame: &mut Frame) {
+    for size in &mut frame.size {
+        if *size == Size::Fill { *size = Size::Fit; }
+    }
+}
+
+fn frame_of(spec: &mut Spec) -> &mut Frame {
+    match &mut spec.decl {
+        Decl::Stack(stack) => &mut stack.frame,
+        Decl::Leaf(leaf) => &mut leaf.frame,
+        Decl::Text(text) => &mut text.frame,
     }
 }
 
@@ -125,6 +146,8 @@ struct Pair {
     /// Nodes the solves laid out, and the nodes there were.
     visited: usize,
     total: usize,
+    /// Checks that saw a wrap break into more than one line.
+    multiline: usize,
 }
 
 impl Pair {
@@ -135,7 +158,11 @@ impl Pair {
         let mut tree: LayoutTree<Content> = LayoutTree::new();
         let t = tree.root();
         tree.update_node_params(&t, params(&root.into())).unwrap();
-        Pair { flat, tree, ids: HashMap::from([(r, t)]), nodes: vec![r], visited: 0, total: 0 }
+        Pair { flat, tree, ids: HashMap::from([(r, t)]), nodes: vec![r], visited: 0, total: 0, multiline: 0 }
+    }
+
+    fn is_wrap(&self, node: Node) -> bool {
+        matches!(self.flat.decl(node), Decl::Stack(Stack { wrap: Some(_), .. }))
     }
 
     fn stacks(&self) -> Vec<Node> {
@@ -153,20 +180,25 @@ impl Pair {
         let parent = stacks[rng.random_range(0..stacks.len())];
         let before = self.before(rng, parent);
         let item = random_item(rng);
+        let wrapped = self.is_wrap(parent);
         let (node, spec, content) = match rng.random_range(0..5) {
             0 => {
-                let text = random_text(rng);
+                let mut text = random_text(rng);
+                if wrapped { in_wrap(&mut text.frame); }
                 let words = random_words(rng);
                 let node = self.flat.add_text(parent, before, text, item, &words).unwrap();
                 (node, Spec { decl: Decl::Text(text), item }, Some(Content::Words { words, space: text.space, line: text.line }))
             }
             1 | 2 => {
-                let leaf = random_leaf(rng);
+                let mut leaf = random_leaf(rng);
+                if wrapped { in_wrap(&mut leaf.frame); }
                 let spec = Spec { decl: Decl::Leaf(leaf), item };
                 (self.flat.add(parent, before, spec).unwrap(), spec, leaf.content.map(Content::Fixed))
             }
             _ => {
-                let spec = Spec { decl: Decl::Stack(random_stack(rng)), item };
+                let mut stack = if rng.random_range(0..4) == 0 { random_wrap(rng) } else { random_stack(rng) };
+                if wrapped { in_wrap(&mut stack.frame); }
+                let spec = Spec { decl: Decl::Stack(stack), item };
                 (self.flat.add(parent, before, spec).unwrap(), spec, None)
             }
         };
@@ -198,6 +230,8 @@ impl Pair {
         let stacks = self.stacks();
         let parent = stacks[rng.random_range(0..stacks.len())];
         let before = self.before(rng, parent);
+        let mut spec = Spec { decl: self.flat.decl(node), item: self.flat.item(node) };
+        if self.is_wrap(parent) && frame_of(&mut spec).size.contains(&Size::Fill) { return; }
         if !self.flat.move_to(node, parent, before) { return; }
         let child = self.ids[&node].as_child().unwrap();
         match before {
@@ -210,9 +244,11 @@ impl Pair {
         let node = self.nodes[rng.random_range(0..self.nodes.len())];
         let id = self.ids[&node];
         let item = if node == self.flat.root() { Item::default() } else { random_item(rng) };
-        let spec = match self.flat.decl(node) {
-            Decl::Stack(_) => {
-                let mut stack = random_stack(rng);
+        let wrapped = self.flat.parent(node).is_some_and(|p| self.is_wrap(p));
+        let mut spec = match self.flat.decl(node) {
+            Decl::Stack(old) => {
+                // A wrap stays one, its children not filling.
+                let mut stack = if old.wrap.is_some() { random_wrap(rng) } else { random_stack(rng) };
                 if node == self.flat.root() { stack.frame.size = [Size::Fill, Size::Fill]; }
                 Spec { decl: Decl::Stack(stack), item }
             }
@@ -232,6 +268,7 @@ impl Pair {
                 Spec { decl: Decl::Text(random_text(rng)), item }
             }
         };
+        if wrapped { in_wrap(frame_of(&mut spec)); }
         assert!(self.flat.set(node, spec));
         if let Decl::Text(text) = spec.decl {
             let words = self.flat.words(node);
@@ -261,6 +298,13 @@ impl Pair {
         let mut rects = HashMap::new();
         self.flat.walk(|node, rect| { rects.insert(node, rect); });
         assert_eq!(rects.len(), self.nodes.len(), "{context}: the walk visits every node");
+        // Wraps whose children take more than one line.
+        for &node in &self.nodes {
+            if self.is_wrap(node) {
+                let tops: std::collections::BTreeSet<Len> = self.flat.children(node).map(|c| rects[&c][2]).collect();
+                if tops.len() > 1 { self.multiline += 1; }
+            }
+        }
         let mut off_by_one = 0;
         for &node in &self.nodes {
             let r = self.tree.layout(&self.ids[&node]).unwrap();
@@ -286,7 +330,7 @@ impl Pair {
 fn the_prototype_lays_out_as_layout_tree_through_edits() {
     let window = [PX * 640, PX * 480];
     let (mut checked, mut off) = (0, 0);
-    let (mut visited, mut total) = (0, 0);
+    let (mut visited, mut total, mut multiline) = (0, 0, 0);
     for seed in 0..1000u64 {
         let mut rng = StdRng::seed_from_u64(seed);
         let mut pair = Pair::new(&mut rng);
@@ -304,7 +348,9 @@ fn the_prototype_lays_out_as_layout_tree_through_edits() {
         }
         visited += pair.visited;
         total += pair.total;
+        multiline += pair.multiline;
     }
-    println!("solves laid out {visited} of {total} nodes ({:.0}%)", 100.0 * visited as f64 / total as f64);
+    println!("solves laid out {visited} of {total} nodes ({:.0}%); {multiline} wraps seen breaking into lines", 100.0 * visited as f64 / total as f64);
+    assert!(multiline > 1000, "wraps break into lines");
     println!("{checked} node checks; {off} one unit (1/65536 px) off");
 }
