@@ -148,6 +148,8 @@ pub enum Track {
     Px(Len),
     /// A share, by weight, of what the fixed tracks and gaps leave.
     Fr(u32),
+    /// As wide as its widest item (CSS `max-content`).
+    Content,
 }
 
 /// A grid: its children one per cell, in order, `columns` to a row. Its
@@ -167,26 +169,28 @@ impl Grid {
     pub const DEFAULT: Grid = Grid { frame: Frame::DEFAULT, columns: 2, gap: [0; 2], template: None };
 
     /// Its columns' widths in a content box `room` wide, when it has a
-    /// template.
-    fn column_widths(&self, room: Len) -> Option<Vec<Len>> {
+    /// template; `widest(column)`, the widest item there (a fold over every
+    /// `columns`-th child).
+    fn column_widths(&self, room: Len, widest: &dyn Fn(usize) -> Len) -> Option<Vec<Len>> {
         let template = self.template?;
         let tracks = &template[..self.columns.clamp(1, 4) as usize];
-        let fixed: Len = tracks.iter().map(|t| match t { Track::Px(px) => *px, Track::Fr(_) => 0 }).sum();
-        let weight: Len = tracks.iter().map(|t| match t { Track::Fr(w) => Len::from(*w), Track::Px(_) => 0 }).sum();
+        let fixed: Len = tracks.iter().enumerate().map(|(k, t)| match t { Track::Px(px) => *px, Track::Content => widest(k), Track::Fr(_) => 0 }).sum();
+        let weight: Len = tracks.iter().map(|t| match t { Track::Fr(w) => Len::from(*w), _ => 0 }).sum();
         let free = (room - fixed - self.gap[0] * (tracks.len() as Len - 1)).max(0);
         // The unit per weight rounded first, then multiplied, as
         // craft_layout's.
         let unit = if weight > 0 { nearest_even(free, weight) } else { 0 };
-        Some(tracks.iter().map(|t| match t {
+        Some(tracks.iter().enumerate().map(|(k, t)| match t {
             Track::Px(px) => *px,
+            Track::Content => widest(k),
             Track::Fr(w) => unit * Len::from(*w),
         }).collect())
     }
 
     /// The length along `axis` of the cell of item `k` of `items`, in
     /// `room`.
-    fn cell(&self, axis: Axis, room: Len, items: usize, k: usize) -> Len {
-        if axis == 0 && let Some(widths) = self.column_widths(room) {
+    fn cell(&self, axis: Axis, room: Len, items: usize, k: usize, widest: &dyn Fn(usize) -> Len) -> Len {
+        if axis == 0 && let Some(widths) = self.column_widths(room, widest) {
             return widths[k % widths.len()];
         }
         let tracks = self.tracks(axis, items);
@@ -194,13 +198,13 @@ impl Grid {
     }
 
     /// Where the cell of item `k` of `items` starts along `axis`, in `room`.
-    fn cell_start(&self, axis: Axis, room: Len, items: usize, k: usize) -> Len {
+    fn cell_start(&self, axis: Axis, room: Len, items: usize, k: usize, widest: &dyn Fn(usize) -> Len) -> Len {
         let columns = if self.template.is_some() { self.columns.clamp(1, 4) } else { self.columns.max(1) } as usize;
         let index = if axis == 0 { k % columns } else { k / columns };
-        if axis == 0 && let Some(widths) = self.column_widths(room) {
+        if axis == 0 && let Some(widths) = self.column_widths(room, widest) {
             return widths[..index].iter().map(|w| w + self.gap[0]).sum();
         }
-        index as Len * (self.cell(axis, room, items, k) + self.gap[axis])
+        index as Len * (self.cell(axis, room, items, k, widest) + self.gap[axis])
     }
 
     /// Its tracks along `axis` for `items` children.
@@ -1087,16 +1091,29 @@ impl Tree {
         }
     }
 
+    /// Grid `grid`'s widest item contribution per column, from `items`'
+    /// widths: the strided fold its content columns read.
+    fn column_widest(&self, grid: &Grid, items: &[u32], width: &dyn Fn(u32) -> Len) -> impl Fn(usize) -> Len + use<> {
+        let columns = grid.columns.clamp(1, 4) as usize;
+        let mut widest = alloc::vec![0 as Len; columns];
+        for (k, &c) in items.iter().enumerate() {
+            let w = self.contribution(c as usize, 0, width(c));
+            widest[k % columns] = widest[k % columns].max(w);
+        }
+        move |column: usize| widest.get(column).copied().unwrap_or(0)
+    }
+
     /// Where grid slot `s` places each item, from its content box's corner:
     /// its cell's corner, the item aligned in the cell on both axes.
     fn grid_places(&self, s: usize, grid: &Grid, room: [Len; 2]) -> Vec<[Len; 2]> {
         let items: Vec<u32> = self.child_slots(s).collect();
         let n = items.len();
+        let widest = self.column_widest(grid, &items, &|c| self.size_at(c as usize)[0]);
         items.iter().enumerate().map(|(k, &c)| {
             let size = self.size_at(c as usize);
             core::array::from_fn(|axis| {
-                let slack = grid.cell(axis, room[axis], n, k) - size[axis];
-                grid.cell_start(axis, room[axis], n, k) + match self.item_of(c).align {
+                let slack = grid.cell(axis, room[axis], n, k, &widest) - size[axis];
+                grid.cell_start(axis, room[axis], n, k, &widest) + match self.item_of(c).align {
                     Align::Start => 0,
                     Align::Center => nearest_even(slack, 2),
                     Align::End => slack,
@@ -1289,7 +1306,11 @@ impl engine::Graph for Tree {
                     // given, each flexible one its widest item per unit.
                     Some(template) => {
                         let tracks = &template[..grid.columns.clamp(1, 4) as usize];
-                        tracks.iter().map(|t| match t { Track::Px(px) => *px, Track::Fr(w) => widest * Len::from(*w) }).sum::<Len>() + grid.gap[0] * (tracks.len() as Len - 1)
+                        let column = self.column_widest(&grid, &items, child);
+                        // Flexible columns: per unit, the widest item in any
+                        // column not sized by its content, as craft_layout.
+                        let unit = tracks.iter().enumerate().filter(|(_, t)| !matches!(t, Track::Content)).map(|(k, _)| column(k)).max().unwrap_or(0);
+                        tracks.iter().enumerate().map(|(k, t)| match t { Track::Px(px) => *px, Track::Content => column(k), Track::Fr(w) => unit * Len::from(*w) }).sum::<Len>() + grid.gap[0] * (tracks.len() as Len - 1)
                     }
                     None => tracks * widest + grid.gap[axis] * (tracks - 1),
                 }
@@ -1341,12 +1362,14 @@ impl engine::Graph for Tree {
             let padding = grid.frame.padding[axis];
             let room = (own - padding[0] - padding[1]).max(0);
             let items: Vec<u32> = self.child_slots(i).collect();
+            let width = |c: u32| if axis == 0 { child(c) } else { other(c, 0) };
+            let widest = self.column_widest(&grid, &items, &width);
             for (k, &c) in items.iter().enumerate() {
                 let frame = self.frame(c as usize);
                 out(c, match frame.size[axis] {
                     Size::Px(px) => frame.bound(axis, px),
                     Size::Fit => child(c),
-                    Size::Fill => frame.bound(axis, grid.cell(axis, room, items.len(), k)),
+                    Size::Fill => frame.bound(axis, grid.cell(axis, room, items.len(), k, &widest)),
                 });
             }
             return;

@@ -426,13 +426,15 @@ checked against `LayoutTree` through random edits (`flat/tests/parity.rs`):
 | column wraps | **strata are per member, not per axis**: a column wrap's width reads its height, a row wrap's height its width. Passes alternate (x, y, x, ...) while members that read across see a change | exact; `LayoutTree` reports a cycle on some (it declares a column wrap's width and height as reading each other), not compared there |
 | children that fill in wraps | lines broken by what children ask for, not their final sizes; fill across = the line's thickness | exact |
 | grids, fixed count and fixed/`fr` templates | rules: cells by index, the `fr` unit rounded before weighting | exact |
+| grid columns sized by their items (`max-content`) | a strided fold (a column: every `n`-th child) inside the grid's own rule: a grid reads all its children, so no new edge shape | exact where the grid fills or is fixed across; a template that fits its content follows craft_layout rules not pinned here (each guess broke on the next case) |
+| hypothetical sizes | in a wrap, a child that fills across breaks lines and keeps its length along the line at its unstretched cross length: the engine run over its subtree as a tree of its own (the root a parameter), computed when asked | the wrap cycles are gone; exact where `LayoutTree` does not report a cycle |
 
 Every length is still kept only where computed and every edge computed
 from links: **21.9 B a node, unchanged by any of it** (features cost per
 declaration, interned), and an edit to a text in a list of 1,000 rows still
 lays out 4 nodes.
 
-**Where it stops: a genuine cycle.** A column wrap breaks its lines by its
+**Where it stopped, and how it was resolved: a genuine cycle.** A column wrap breaks its lines by its
 children's heights; a child that fills across takes its line's thickness;
 if its height depends on its width (a text, a row wrap), lines depend on
 heights depend on widths depend on lines. Alternating passes then reach
@@ -443,13 +445,21 @@ In this construct that is **another family of members per node**
 (hypothetical, or min- and max-content, lengths) that the final lengths
 read, so the dependency is acyclic by construction. Virtual by default,
 they cost nothing stored; they make a node's members a small set of
-families, not one per axis. The prototype keeps column wraps' children
-from filling across until it has them.
+families, not one per axis. Built 2026-12-06: a hypothetical length is the
+engine run over the child's subtree with its cross length given, so the
+construct needed no new mechanism, only the root of a propagation as a
+parameter. A first cut broke lines by hypothetical lengths but laid
+children out at their stretched width; alternating passes then oscillated
+(a stretched child's height fed a sibling's share, whose width set the
+line's thickness): fixing a stretched child's length along the line to its
+hypothetical one, as CSS does, removed it. The engine now reports a
+propagation that stops at its pass cap still changing, and the test
+requires none.
 
-**Still to try, the next hardest:** grid tracks sized by their items (CSS
-`auto`): a track's size is a fold over the items in that column, a
-**strided** edge shape (every `n`-th child), with spans crossing tracks;
-and hypothetical sizes, above.
+**Still to try:** items spanning several tracks, CSS `auto` tracks (sized by
+items, then stretched), rows sized by their items, and backfilled
+placement: what CSS grid's track sizing algorithm does beyond one strided
+fold.
 
 **The oracle's limits** (counted in the test, not hidden): `LayoutTree`
 places some offsets through float math (0.6% of nodes one unit, 1/65536

@@ -45,6 +45,7 @@ fn params(spec: &Spec) -> LayoutParams {
                 Some(template) => craft_layout::MainAxisCellSize::Tracks(craft_layout::GridTracks::new(&template[..grid.columns as usize].iter().map(|t| match t {
                     craft_flat::Track::Px(px) => craft_layout::Track::px(lu(*px)),
                     craft_flat::Track::Fr(w) => craft_layout::Track::fr(craft_layout::Factor::whole(*w as i32)),
+                    craft_flat::Track::Content => craft_layout::Track::max_content(),
                 }).collect::<Vec<_>>()).unwrap()),
                 None => craft_layout::MainAxisCellSize::Count(grid.columns),
             },
@@ -95,9 +96,18 @@ fn random_stack(rng: &mut StdRng) -> Stack {
 }
 
 fn random_grid(rng: &mut StdRng) -> Grid {
-    let track = |rng: &mut StdRng| if rng.random_range(0..2) == 0 { craft_flat::Track::Px(length(rng)) } else { craft_flat::Track::Fr(rng.random_range(1..4)) };
+    let track = |rng: &mut StdRng| match rng.random_range(0..3) {
+        0 => craft_flat::Track::Px(length(rng)),
+        1 => craft_flat::Track::Fr(rng.random_range(1..4)),
+        _ => craft_flat::Track::Content,
+    };
     let template = (rng.random_range(0..2) == 0).then(|| [track(rng), track(rng), track(rng), track(rng)]);
-    Grid { frame: random_frame(rng), columns: rng.random_range(1..5), gap: [PX * rng.random_range(0..6), PX * rng.random_range(0..6)], template }
+    let mut frame = random_frame(rng);
+    // A template's grid fills or is fixed across: how craft_layout sizes a
+    // template that fits its content (flexible and content columns at once)
+    // is its own, not pinned here.
+    if template.is_some() && frame.size[0] == Size::Fit { frame.size[0] = Size::Fill; }
+    Grid { frame, columns: rng.random_range(1..5), gap: [PX * rng.random_range(0..6), PX * rng.random_range(0..6)], template }
 }
 
 /// A row that wraps, its lines `wrap` apart.
