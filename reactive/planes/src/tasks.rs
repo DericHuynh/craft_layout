@@ -116,10 +116,27 @@ pub(crate) struct Tasks {
     /// Places that catch a stop (`try_read`, a flush's effects, polls):
     /// while any, a run passes a stop on; at the top level it panics.
     pub(crate) catching: u32,
+    /// Inside `poll_ready`: an answer that lands is the cell's latest (what
+    /// rules read), committed (what reads outside rules and effects see)
+    /// when its hold has nothing left in flight.
+    pub(crate) deferring: u32,
+    /// Async cells holding a landed answer not committed yet.
+    pub(crate) stashed: Vec<Id>,
+    /// Async cells asked again quietly (`reload` outside actions): not
+    /// pending, not held; their answer commits as it lands.
+    pub(crate) quiet: alloc::collections::BTreeSet<Id>,
+    /// Effects that drive resources (start their fetches): never held.
+    pub(crate) drivers: alloc::collections::BTreeSet<Id>,
+    /// Async cells loading (a future in flight).
+    pub(crate) loading: u32,
+    /// Rules that asked `is_pending` of a cell (reader, cell): such a read
+    /// does not hold its reader, and a change of the cell's loading runs it
+    /// again.
+    pub(crate) probes: Vec<(Id, Id)>,
 }
 
 impl Tasks {
-    pub(crate) fn new() -> Self { Tasks { wakes: Arc::new(Wakes::new()), waiting_effects: Vec::new(), waiting_cells: Vec::new(), waiting_rules: Vec::new(), catching: 0 } }
+    pub(crate) fn new() -> Self { Tasks { wakes: Arc::new(Wakes::new()), waiting_effects: Vec::new(), waiting_cells: Vec::new(), waiting_rules: Vec::new(), catching: 0, deferring: 0, stashed: Vec::new(), quiet: Default::default(), drivers: Default::default(), loading: 0, probes: Vec::new() } }
 }
 
 // ---------------------------------------------------------------- polling context
@@ -252,7 +269,7 @@ reads!(Async, Kind::Async, |col, s| (*(*(col as *const Chunks<MaybeUninit<T>>)).
 /// An async family: each slot's rule, its future in flight (never moved:
 /// the chunks do not move, so polled in place), its run number (to ignore
 /// stale wakers), and its last answer.
-pub(crate) struct AsyncCol<F, Fut, T> { fam: Cell<u32>, rules: Chunks<F>, futs: Chunks<Option<Fut>>, runs: Chunks<u32>, vals: Chunks<MaybeUninit<T>> }
+pub(crate) struct AsyncCol<F, Fut, T> { fam: Cell<u32>, rules: Chunks<F>, futs: Chunks<Option<Fut>>, runs: Chunks<u32>, vals: Chunks<MaybeUninit<T>>, stash: Chunks<Option<T>> }
 
 impl<F, Fut, T> AsyncCol<F, Fut, T> {
     /// Polls the future at `at` of slot `s` (`had`: it holds an answer);
@@ -285,6 +302,16 @@ impl<F, Fut, T> AsyncCol<F, Fut, T> {
             Ok(Poll::Ready(v)) => {
                 *slot = None;
                 cx.set_loading(x, false);
+                if cx.defers(x) {
+                    // Its hold decides when it shows: latest for now (rules
+                    // read it; its readers run again).
+                    unsafe { *self.stash.at_in(at) = Some(v) };
+                    if !had { cx.g().fams[self.fam.get() as usize].marks.clear(PRESENT, s); }
+                    cx.stashed_now(x);
+                    return true;
+                }
+                cx.g().tasks.quiet.remove(&x);
+                unsafe { *self.stash.at_in(at) = None };
                 cx.answered(x);
                 keep(unsafe { &mut *self.vals.at_in(at) }, v, had)
             }
@@ -305,6 +332,16 @@ impl<M: Mode, B: Brand, F: Fn(&Cx<M, B>) -> Fut, Fut: Future<Output = T>, T: Par
         }
         self.poll_at(cx, s, at, had)
     }
+    fn stashed(&self, s: u32) -> *const () {
+        match unsafe { &*self.stash.at(s) } { Some(v) => v as *const T as *const (), None => core::ptr::null() }
+    }
+    fn commit(&self, cx: &Cx<M, B>, s: u32) -> bool {
+        let Some(v) = (unsafe { &mut *self.stash.at(s) }).take() else { return false };
+        let marks = &mut cx.g().fams[self.fam.get() as usize].marks;
+        let had = marks.get(PRESENT, s);
+        marks.set(PRESENT, s);
+        keep(unsafe { &mut *self.vals.at(s) }, v, had)
+    }
     fn poll(&self, cx: &Cx<M, B>, s: u32, run: u32) -> Option<bool> {
         let at = locate(s);
         if unsafe { *self.runs.at_in(at) } != run || unsafe { (*self.futs.at_in(at)).is_none() } { return None; }
@@ -314,7 +351,7 @@ impl<M: Mode, B: Brand, F: Fn(&Cx<M, B>) -> Fut, Fut: Future<Output = T>, T: Par
     fn release(&mut self, present: &Plane, dead: &Plane) {
         for s in 0..self.vals.len.get() {
             if present.contains(s) { unsafe { (*self.vals.at(s)).assume_init_drop() } }
-            if !dead.contains(s) { unsafe { core::ptr::drop_in_place(self.rules.at(s)); core::ptr::drop_in_place(self.futs.at(s)) } }
+            if !dead.contains(s) { unsafe { core::ptr::drop_in_place(self.rules.at(s)); core::ptr::drop_in_place(self.futs.at(s)); core::ptr::drop_in_place(self.stash.at(s)) } }
         }
     }
     fn free(&self, s: u32, present: bool) {
@@ -324,6 +361,7 @@ impl<M: Mode, B: Brand, F: Fn(&Cx<M, B>) -> Fut, Fut: Future<Output = T>, T: Par
             if present { (*self.vals.at(s)).assume_init_drop() }
             core::ptr::drop_in_place(self.rules.at(s));
             core::ptr::drop_in_place(self.futs.at(s));
+            *self.stash.at(s) = None;
         }
     }
 }
@@ -344,17 +382,19 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// `derive_later`, its bounds checked by the caller.
     pub(crate) fn derive_later_in<Fut: Future<Output = T>, T: PartialEq, F: Fn(&Cx<M, B>) -> Fut>(&mut self, f: F) -> Async<T, B> {
         self.before_write();
-        let fam_id = self.fam_for(Kind::Async, type_key::<F>(), || Box::new(AsyncCol::<F, Fut, T> { fam: Cell::new(0), rules: Chunks::new(), futs: Chunks::new(), runs: Chunks::new(), vals: Chunks::new() }));
+        let fam_id = self.fam_for(Kind::Async, type_key::<F>(), || Box::new(AsyncCol::<F, Fut, T> { fam: Cell::new(0), rules: Chunks::new(), futs: Chunks::new(), runs: Chunks::new(), vals: Chunks::new(), stash: Chunks::new() }));
         let g = self.g.get_mut();
         g.has_async = true;
+        // Outside rules from now on reads look at holds (`OUTA`).
+        if g.running == NONE { g.running = OUTA; }
         let fam = &mut g.fams[fam_id as usize];
         // SAFETY: the family's column is `AsyncCol<F, Fut, T>` (its key is
         // `F`'s type, which determines `Fut` and `T`).
         let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const AsyncCol<F, Fut, T>) };
         col.fam.set(fam_id);
         let s = match fam.free.pop() {
-            Some(s) => { col.rules.put(s, f); col.futs.put(s, None); fam.marks.revive(s); s }
-            None => { let s = col.rules.push(f); col.futs.push(None); col.runs.push(0); col.vals.push(MaybeUninit::uninit()); fam.slot(); s }
+            Some(s) => { col.rules.put(s, f); col.futs.put(s, None); col.stash.put(s, None); fam.marks.revive(s); s }
+            None => { let s = col.rules.push(f); col.futs.push(None); col.runs.push(0); col.vals.push(MaybeUninit::uninit()); col.stash.push(None); fam.slot(); s }
         };
         fam.marks.set(DIRTY, s);
         self.own(id(fam_id, s));
@@ -363,8 +403,20 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// Marks async cell `x` loading or not.
     fn set_loading(&self, x: Id, on: bool) {
-        let marks = &mut self.g().fams[fam_of(x) as usize].marks;
+        let g = self.g();
+        let marks = &mut g.fams[fam_of(x) as usize].marks;
+        let was = marks.get(LOADING, slot_of(x));
         if on { marks.set(LOADING, slot_of(x)); } else { marks.clear(LOADING, slot_of(x)); }
+        if on && !was { g.tasks.loading += 1; } else if !on && was { g.tasks.loading -= 1; }
+        // Its verdict changed: rules that probe it run again.
+        if on != was && !g.tasks.probes.is_empty() {
+            let rs: Vec<Id> = g.tasks.probes.iter().filter(|p| p.1 == x).map(|p| p.0).collect();
+            for r in rs {
+                let g = self.g();
+                if Self::raise(g, fam_of(r), slot_of(r), true) && g.fams[fam_of(r) as usize].readers[slot_of(r) as usize] != NONE { g.work.push(r); }
+            }
+            self.propagate();
+        }
     }
 
     /// Async cell `x` answered: it holds a value; what waited looks again.
@@ -383,15 +435,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             if !fam.queued { fam.queued = true; g.pending.push(fam_of(e)); }
         }
         // Boundaries that showed a fallback run again.
-        if !g.tasks.waiting_rules.is_empty() {
-            let rules = core::mem::take(&mut g.tasks.waiting_rules);
-            for r in rules {
-                let g = self.g();
-                if g.fams[fam_of(r) as usize].marks.get(DEAD, slot_of(r)) { continue; }
-                if Self::raise(g, fam_of(r), slot_of(r), true) && g.fams[fam_of(r) as usize].readers[slot_of(r) as usize] != NONE { g.work.push(r); }
-            }
-            self.propagate();
-        }
+        self.wake_rules();
     }
 
     /// Reads async cell `x` (tracked): brought up to date (a run makes and
@@ -399,7 +443,16 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     pub(crate) fn read_async(&self, x: Id) {
         self.refresh(x);
         self.record(x);
-        if !self.gr().fams[fam_of(x) as usize].marks.get(PRESENT, slot_of(x)) { self.not_ready() }
+        if !self.gr().fams[fam_of(x) as usize].marks.get(PRESENT, slot_of(x)) && self.latest_ptr(x, true).is_null() { self.not_ready() }
+    }
+
+    /// Async cell `x`'s landed answer not committed yet, if any (`rules`:
+    /// only for a read in a rule: outside rules reads show the committed).
+    pub(crate) fn latest_ptr(&self, x: Id, rules: bool) -> *const () {
+        let g = self.gr();
+        if g.tasks.stashed.is_empty() || (rules && g.running >= OUTA) { return core::ptr::null(); }
+        // SAFETY: the column lives with the graph.
+        unsafe { (*g.fams[fam_of(x) as usize].ops).stashed(slot_of(x)) }
     }
 
     /// A read of a cell with no answer: in a rule (or under a catch), a stop;
@@ -407,7 +460,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     #[cold]
     pub(crate) fn not_ready(&self) -> ! {
         let g = self.gr();
-        if g.running == NONE && g.tasks.catching == 0 {
+        if outside(g.running) && g.tasks.catching == 0 {
             panic!("an async cell read before it answered (read it in a rule or an effect, or use `latest`, `is_pending`, `try_read`)")
         }
         resume_unwind(Box::new(NotReady))
@@ -429,7 +482,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // can answer.
         if p.is::<NotReady>() && self.gr().running <= crate::inspect::TRACE { self.record(x) }
         let g = self.gr();
-        if p.is::<NotReady>() && g.running == NONE && g.tasks.catching == 0 && g.sc.flushing == 0 {
+        if p.is::<NotReady>() && outside(g.running) && g.tasks.catching == 0 && g.sc.flushing == 0 {
             panic!("an async cell read before it answered (read it in a rule or an effect, or use `latest`, `is_pending`, `try_read`)")
         }
         resume_unwind(p)
@@ -475,6 +528,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let x = h.of(self);
         let _ = self.try_read(|cx| cx.refresh(x));
         self.record(x);
+        let p = self.latest_ptr(x, false);
+        // SAFETY: a stashed answer is a `T` (the cell's).
+        if !p.is_null() { return Some(unsafe { &*(p as *const T) }) }
         self.gr().fams[fam_of(x) as usize].marks.get(PRESENT, slot_of(x)).then(|| self.derived_value(x))
     }
 
@@ -490,22 +546,204 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// });
     /// ```
     pub fn is_pending<H: Handle<B>>(&self, h: H) -> bool {
-        let mut seen = alloc::collections::BTreeSet::new();
-        let mut stack = alloc::vec![h.raw()];
+        let x = h.raw();
+        // In a rule: a probe (it runs again when the verdict may change, and
+        // is not held by what it probes).
+        let r = self.gr().running;
+        if r < crate::inspect::TRACE {
+            self.record(x);
+            let p = &mut self.g().tasks.probes;
+            if !p.contains(&(r, x)) { p.push((r, x)); }
+        }
+        // An async cell with no answer at all (not even landed) is loading,
+        // which counts as waiting here.
+        // Waiting on a first load (an async cell with no answer, at any depth).
         let g = self.gr();
-        while let Some(x) = stack.pop() {
-            if !seen.insert(x) { continue; }
-            let fam = &g.fams[fam_of(x) as usize];
-            if fam.kind == Kind::Async {
-                let b = &fam.marks.blocks[(slot_of(x) >> 6) as usize];
-                let bit = 1u64 << (slot_of(x) & 63);
-                if b[LOADING] & bit != 0 || b[PRESENT] & bit == 0 { return true; }
+        let mut seen = alloc::collections::BTreeSet::new();
+        let mut stack = alloc::vec![x];
+        while let Some(y) = stack.pop() {
+            if !seen.insert(y) { continue; }
+            let fam = &g.fams[fam_of(y) as usize];
+            if fam.kind == Kind::Async && !fam.marks.get(PRESENT, slot_of(y)) && self.latest_ptr(y, false).is_null() && !g.tasks.quiet.contains(&y) { return true; }
+            if (slot_of(y) as usize) < fam.sources.len() {
+                for &src in Self::sources_of(g, y) { if !g.tasks.probes.contains(&(y, src)) { stack.push(src); } }
             }
-            if (slot_of(x) as usize) < fam.sources.len() { stack.extend_from_slice(Self::sources_of(g, x)); }
+        }
+        self.held(x)
+    }
+
+    /// Runs `f`, its reads not held (Solid's `latest` of a plain value): a
+    /// rule reading through it renders ahead of a hold (a selection
+    /// highlight before the selected item's data lands); it still runs
+    /// again when what it read changes.
+    pub fn unheld<R>(&self, f: impl FnOnce(&Self) -> R) -> R {
+        let r = self.gr().running;
+        let start = self.gr().reads.len();
+        let out = f(self);
+        if r < crate::inspect::TRACE {
+            let g = self.g();
+            let new: Vec<Id> = g.reads[start.max(g.running_from)..].to_vec();
+            for x in new { if !g.tasks.probes.contains(&(r, x)) { g.tasks.probes.push((r, x)); } }
+        }
+        out
+    }
+
+    /// Whether any hold is open: a non-quiet fetch in flight, or an answer
+    /// landed and not committed.
+    #[inline]
+    pub(crate) fn holds_open(&self) -> bool { let t = &self.gr().tasks; t.loading as usize > t.quiet.len() || !t.stashed.is_empty() }
+
+    /// The cells a hold covers: async cells in flight (not quiet) or with a
+    /// landed answer, and the inputs those read (their writes are held).
+    fn held_set(&self) -> alloc::collections::BTreeSet<Id> {
+        let g = self.gr();
+        // A first load (no answer yet) is loading, not a hold: boundaries
+        // show it, and what stops on it waits.
+        let answered = |x: Id| g.fams[fam_of(x) as usize].marks.get(PRESENT, slot_of(x));
+        let mut roots: Vec<Id> = g.tasks.stashed.iter().copied().filter(|&x| answered(x)).collect();
+        for (f, fam) in g.fams.0.iter().enumerate() {
+            if fam.kind != Kind::Async { continue; }
+            for (w, b) in fam.marks.blocks.iter().enumerate() {
+                let mut l = b[LOADING] & b[PRESENT];
+                while l != 0 { let x = id(f as u32, (w as u32) << 6 | l.trailing_zeros()); l &= l - 1; if !g.tasks.quiet.contains(&x) { roots.push(x); } }
+            }
+        }
+        let mut set = alloc::collections::BTreeSet::new();
+        let mut stack = roots.clone();
+        set.extend(roots);
+        while let Some(x) = stack.pop() {
+            let fam = &g.fams[fam_of(x) as usize];
+            if (slot_of(x) as usize) >= fam.sources.len() { continue; }
+            for &s in Self::sources_of(g, x) {
+                let k = g.fams[fam_of(s) as usize].kind;
+                if matches!(k, Kind::Input | Kind::State | Kind::Keyed) { set.insert(s); }
+                else if !set.contains(&s) { stack.push(s); }
+            }
+        }
+        set
+    }
+
+    /// Whether cell `x` waits on a hold: what it read (at any depth) is in
+    /// flight, landed and not committed, or an input whose write asked a
+    /// question still in flight.
+    pub(crate) fn held(&self, x: Id) -> bool {
+        if !self.holds_open() { return false; }
+        let held = self.held_set();
+        let g = self.gr();
+        let mut seen = alloc::collections::BTreeSet::new();
+        let mut stack = alloc::vec![x];
+        while let Some(y) = stack.pop() {
+            if !seen.insert(y) { continue; }
+            if held.contains(&y) { return true; }
+            let fam = &g.fams[fam_of(y) as usize];
+            if (slot_of(y) as usize) < fam.sources.len() {
+                for &src in Self::sources_of(g, y) { if !g.tasks.probes.contains(&(y, src)) { stack.push(src); } }
+            }
         }
         false
     }
 
+    /// An answer landing for async cell `x` waits for its hold (inside
+    /// `poll_ready`, and not a quiet ask).
+    pub(crate) fn defers(&self, x: Id) -> bool { let t = &self.gr().tasks; t.deferring > 0 && !t.quiet.contains(&x) }
+
+    pub(crate) fn stashed_now(&self, x: Id) {
+        let st = &mut self.g().tasks.stashed;
+        if !st.contains(&x) { st.push(x); }
+        // Rules that stopped for want of an answer look again (a question
+        // that depends on it asks now, joining its hold).
+        self.wake_rules();
+    }
+
+    /// Raises the rules that caught a stop (boundaries, resource drivers),
+    /// and pends again the effects that stopped.
+    fn wake_rules(&self) {
+        let g = self.g();
+        let waiting = core::mem::take(&mut g.tasks.waiting_effects);
+        for e in waiting {
+            let fam = &mut g.fams[fam_of(e) as usize];
+            if fam.marks.get(DEAD, slot_of(e)) { continue; }
+            fam.marks.set(PENDING, slot_of(e));
+            if !fam.queued { fam.queued = true; g.pending.push(fam_of(e)); }
+        }
+        if g.tasks.waiting_rules.is_empty() { return; }
+        let rules = core::mem::take(&mut g.tasks.waiting_rules);
+        for r in rules {
+            let g = self.g();
+            if g.fams[fam_of(r) as usize].marks.get(DEAD, slot_of(r)) { continue; }
+            if Self::raise(g, fam_of(r), slot_of(r), true) && g.fams[fam_of(r) as usize].readers[slot_of(r) as usize] != NONE { g.work.push(r); }
+        }
+        self.propagate();
+    }
+
+    /// What reads `x`, directly.
+    fn readers_list(&self, x: Id) -> Vec<Id> {
+        let g = self.gr();
+        let fam = &g.fams[fam_of(x) as usize];
+        if slot_of(x) as usize >= fam.readers.len() { return Vec::new(); }
+        let w = fam.readers[slot_of(x) as usize];
+        if w == NONE { return Vec::new(); }
+        if w & OVER == 0 { return alloc::vec![w]; }
+        let mut out = Vec::new();
+        for (rf, set) in &fam.readers_over[(w & !OVER) as usize] {
+            match set {
+                Set::Small(n, a) => out.extend(a[..*n as usize].iter().map(|&s| id(*rf, s))),
+                Set::Big(p) => for (wi, &bits) in p.words.iter().enumerate() { let mut b = bits; while b != 0 { out.push(id(*rf, (wi as u32) << 6 | b.trailing_zeros())); b &= b - 1; } },
+            }
+        }
+        out
+    }
+
+    /// Everything downstream of `x` (and `x`).
+    fn downstream(&self, x: Id) -> alloc::collections::BTreeSet<Id> {
+        let mut set = alloc::collections::BTreeSet::new();
+        let mut stack = alloc::vec![x];
+        while let Some(y) = stack.pop() { if set.insert(y) { stack.extend(self.readers_list(y)); } }
+        set
+    }
+
+    /// Commits the landed answers whose holds have nothing in flight: holds
+    /// read together (a cell downstream of both) merge and reveal as one.
+    pub(crate) fn commit_ready(&mut self) {
+        loop {
+            let stashed = self.gr().tasks.stashed.clone();
+            if stashed.is_empty() { return; }
+            // The cells of open holds, each with what is downstream of it.
+            let mut open: Vec<(Id, bool, alloc::collections::BTreeSet<Id>)> = stashed.iter().map(|&x| (x, false, self.downstream(x))).collect();
+            {
+                let g = self.gr();
+                for (f, fam) in g.fams.0.iter().enumerate() {
+                    if fam.kind != Kind::Async { continue; }
+                    for (w, b) in fam.marks.blocks.iter().enumerate() {
+                        let mut l = b[LOADING];
+                        while l != 0 { let x = id(f as u32, (w as u32) << 6 | l.trailing_zeros()); l &= l - 1; if !g.tasks.quiet.contains(&x) { open.push((x, true, alloc::collections::BTreeSet::new())); } }
+                    }
+                }
+            }
+            for i in 0..open.len() { if open[i].1 { let d = self.downstream(open[i].0); open[i].2 = d; } }
+            // Groups: cells whose downstreams meet; a group with a fetch in
+            // flight waits.
+            let n = open.len();
+            let mut group: Vec<usize> = (0..n).collect();
+            fn find(g: &mut [usize], i: usize) -> usize { if g[i] != i { let r = find(g, g[i]); g[i] = r; } g[i] }
+            for i in 0..n { for j in i + 1..n { if !open[i].2.is_disjoint(&open[j].2) { let (a, b) = (find(&mut group, i), find(&mut group, j)); group[a] = b; } } }
+            let mut busy = alloc::collections::BTreeSet::new();
+            for i in 0..n { if open[i].1 { let r = find(&mut group, i); busy.insert(r); } }
+            let mut done = false;
+            for i in 0..n {
+                if open[i].1 || busy.contains(&find(&mut group, i)) { continue; }
+                let x = open[i].0;
+                self.g.get_mut().tasks.stashed.retain(|&y| y != x);
+                let ops: *const dyn Ops<M, B> = self.g.get_mut().fams[fam_of(x) as usize].ops;
+                // SAFETY: the column lives with the graph.
+                let changed = unsafe { (*ops).commit(self, slot_of(x)) };
+                self.answered(x);
+                if changed { self.changed(x); }
+                done = true;
+            }
+            if !done { return; }
+        }
+    }
     /// Calls `notify` (from any thread) when a future is woken: to have the
     /// context's thread call [`poll_ready`](Self::poll_ready) (schedule a
     /// frame, a Dioxus update). Set once.
@@ -527,12 +765,18 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             if woken.is_empty() && waiting.is_empty() { break; }
             let woken = &woken;
             self.transaction(|cx| {
+                cx.g.get_mut().tasks.deferring += 1;
                 cx.g.get_mut().tasks.catching += 1;
                 for &(x, run) in woken { if cx.poll_one(x, Some(run)) { polled += 1; } }
                 for &x in &waiting { if cx.poll_one(x, None) { polled += 1; } }
                 cx.g.get_mut().tasks.catching -= 1;
+                cx.g.get_mut().tasks.deferring -= 1;
                 if !cx.g.get_mut().acts.landed.is_empty() { cx.landed() }
             });
+            // Holds with nothing in flight commit (and what waited on them
+            // delivers).
+            if !self.g.get_mut().tasks.stashed.is_empty() { self.transaction(|cx| cx.commit_ready()); }
+            if !self.g.get_mut().acts.landed.is_empty() { self.transaction(|cx| cx.landed()); }
             // A woken future that answered may have woken others (or made
             // cells that waited run): round again until none.
             if self.g.get_mut().tasks.wakes.with(|l| l.is_empty()) && self.g.get_mut().tasks.waiting_cells.is_empty() { break; }
@@ -607,6 +851,10 @@ impl<M: Mode, B: Brand, H: Under<B>, T> Index<Async<T, H>> for Cx<M, B> {
     fn index(&self, h: Async<T, H>) -> &T {
         let x = h.of(self);
         self.read_async(x);
+        // In a rule: the latest answer (landed, not yet committed).
+        let p = self.latest_ptr(x, true);
+        // SAFETY: a stashed answer is a `T` (the cell's).
+        if !p.is_null() { return unsafe { &*(p as *const T) } }
         self.derived_value(x)
     }
 }

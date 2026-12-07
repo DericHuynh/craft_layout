@@ -189,6 +189,13 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let (q, r) = (question.id, reload.id);
         let cell = self.derive_later_in(move |cx| { cx.read_counter(r); cx.fetch(q); fetch(cx.derived_value::<S>(q).clone()) });
         self.g.get_mut().acts.reloads.insert(reload.id, cell.id);
+        // It asks at the end of each tick its question changed in: an
+        // effect of its own starts the fetch (never held itself).
+        let c = cell.id;
+        let driver = self.effect_in(move |cx: &Cx<M, B>| { let _ = cx.attempt(|cx| cx.refresh(c)); cx.record(c); }, |_: &mut Cx<M, B>, ()| {});
+        self.g.get_mut().tasks.drivers.insert(driver.id);
+        // And now: its first question.
+        let _ = self.try_read(|cx| cx.refresh(c));
         Resource { cell, reload }
     }
 
@@ -200,7 +207,11 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self[r.reload] += 1;
         // The new fetch starts now (nothing may read the cell for a while:
         // an optimistic write over it).
-        if let Some(j) = self.join_action() { self.g.get_mut().acts.reload_waits.push((r.cell.id, j.index, j.generation)); }
+        match self.join_action() {
+            Some(j) => self.g.get_mut().acts.reload_waits.push((r.cell.id, j.index, j.generation)),
+            // Outside actions it is quiet: not pending, nothing held.
+            None => { self.g.get_mut().tasks.quiet.insert(r.cell.id); }
+        }
         let _ = self.try_read(|cx| cx.refresh(r.cell.id));
         // Answered at once: the action lets go now.
         if !self.g.get_mut().acts.landed.is_empty() { self.landed() }
@@ -233,6 +244,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 if (slot_of(x) as usize) < fam.sources.len() { stack.extend_from_slice(Self::sources_of(g, x)); }
             }
         }
+        // Quiet, outside actions (an error boundary's retry).
+        if self.g.get_mut().acts.current.is_none() { for &(_, c) in &found { self.g.get_mut().tasks.quiet.insert(c); } }
         self.transaction(|cx| for &(x, _) in &found { cx.bump(x) });
         // The fetches start now.
         for (_, c) in found { let _ = self.try_read(|cx| cx.refresh(c)); }

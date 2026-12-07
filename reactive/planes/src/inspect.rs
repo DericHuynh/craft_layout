@@ -5,7 +5,7 @@
 use super::*;
 
 /// A frame that records reads with no cell running: `trace`'s.
-pub(crate) const TRACE: Id = PAR - 1;
+pub(crate) const TRACE: Id = PAR - 2;
 
 /// What a computation read ([`Cx::trace`], [`Cx::dependencies`]): the
 /// cells, in the order first read (a long list sorted).
@@ -57,7 +57,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// dependencies a rule with `f`'s code would have. Inside a rule, its
     /// reads are the rule's, and the trace is empty.
     pub fn trace<T>(&self, f: impl FnOnce(&Self) -> T) -> (T, Trace) {
-        if self.gr().running != NONE { return (f(self), Trace::default()); }
+        if !outside(self.gr().running) { return (f(self), Trace::default()); }
+        let top = self.gr().running;
         let g = self.g();
         let start = g.reads.len();
         (g.running, g.running_from) = (TRACE, start);
@@ -67,7 +68,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         core::mem::forget(guard);
         let g = self.g();
         let ids = g.reads.drain(start..).collect();
-        (g.running, g.running_from) = (NONE, 0);
+        (g.running, g.running_from) = (top, 0);
         (out, Trace { ids })
     }
 

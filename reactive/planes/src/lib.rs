@@ -101,6 +101,14 @@ const OVER: u64 = 1 << 63;
 /// kept in the reading thread's own list, and one that would refresh or
 /// change the graph stops the rule (it runs again alone).
 const PAR: u64 = u64::MAX - 1;
+/// No rule runs, in a context with async cells: a read outside rules there
+/// looks whether a hold covers what it reads (in the branch `PAR` takes:
+/// no test of its own for other contexts).
+const OUTA: u64 = u64::MAX - 2;
+
+/// Whether `running` is no rule's (outside every rule).
+#[inline(always)]
+fn outside(running: u64) -> bool { running == NONE || running == OUTA }
 
 #[inline(always)]
 fn id(fam: u32, slot: u32) -> Id { (fam as u64) << 32 | slot as u64 }
@@ -445,6 +453,12 @@ trait Ops<M: Mode, B: Brand> {
     /// such future); whether its answer changed.
     #[cfg(feature = "std")]
     fn poll(&self, _cx: &Cx<M, B>, _s: u32, _run: u32) -> Option<bool> { None }
+    /// An async slot's landed answer not committed yet (null: none).
+    #[cfg(feature = "std")]
+    fn stashed(&self, _s: u32) -> *const () { core::ptr::null() }
+    /// Commits slot `s`'s landed answer: whether its value changed.
+    #[cfg(feature = "std")]
+    fn commit(&self, _cx: &Cx<M, B>, _s: u32) -> bool { false }
     /// Drops what the slots hold, when the context ends: values of the
     /// present ones, rules and keys of those not `dead` (a freed slot's are
     /// gone already).
@@ -1125,7 +1139,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     #[inline(always)]
     fn record(&self, target: Id) {
         // One compare in a rule: `PAR` and `NONE` are the two largest ids.
-        if self.gr().running >= PAR { return self.record_outside(target); }
+        if self.gr().running >= OUTA { return self.record_outside(target); }
         self.record_in(target)
     }
 
@@ -1424,16 +1438,50 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     #[inline(always)]
     fn fetch(&self, x: Id) {
         // One compare in a rule: `PAR` and `NONE` are the two largest ids.
-        if self.gr().running >= PAR { return self.fetch_outside(x); }
+        if self.gr().running >= OUTA { return self.fetch_outside(x); }
         self.refresh(x);
         self.record_in(x);
     }
 
     #[inline(always)]
     fn fetch_outside(&self, x: Id) {
+        // `PAR` (a thread of `settle`) or `OUTA` (outside rules, async
+        // cells about: a cell under an open hold shows its last value).
         #[cfg(feature = "std")]
-        if self.gr().running == PAR { self.refresh(x); return par::record(x); }
+        if self.gr().running != NONE { return self.fetch_other(x); }
         self.outermost(|| self.refresh(x))
+    }
+
+    /// `fetch_outside` on a thread of `settle`, or outside rules with async
+    /// cells about (a cell under an open hold shows its last value).
+    #[cfg(feature = "std")]
+    #[inline(never)]
+    fn fetch_other(&self, x: Id) {
+        if self.gr().running == PAR { self.refresh(x); return par::record(x); }
+        if self.held_outside(x) { return; }
+        self.outermost(|| self.refresh(x))
+    }
+
+    /// Whether a read outside rules of cell `x` shows its last value (a
+    /// hold is open over it, and it has one).
+    #[cfg(feature = "std")]
+    #[cold]
+    #[inline(never)]
+    fn held_outside(&self, x: Id) -> bool {
+        let fam = &self.gr().fams[fam_of(x) as usize];
+        let b = &fam.marks.blocks[(slot_of(x) >> 6) as usize];
+        let bit = 1u64 << (slot_of(x) & 63);
+        (b[DIRTY] | b[CHECK]) & bit != 0 && b[PRESENT] & bit != 0 && self.held(x)
+    }
+
+    /// What `running` is outside every rule: `OUTA` once async cells are
+    /// about.
+    #[inline]
+    fn top(g: &Graph<M, B>) -> u64 {
+        #[cfg(feature = "std")]
+        if g.has_async { return OUTA; }
+        let _ = g;
+        NONE
     }
 
     /// `f`, from outside any rule: a panic in a rule unwinds through a
@@ -1455,7 +1503,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     #[inline(never)]
     fn reset_frames(&self) {
         let g = self.g();
-        g.running = NONE;
+        g.running = Self::top(g);
         g.running_from = 0;
         g.reads.clear();
         g.checks.clear();
@@ -1620,6 +1668,11 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 // and has nothing to deliver.
                 #[cfg(feature = "std")]
                 if self.g.get_mut().has_async {
+                    // Held work under it (a new question in flight, an answer
+                    // not committed, a write that asked): it waits for the
+                    // hold, computed and applied when it commits (its last
+                    // reads join the holds meanwhile).
+                    if self.holds_open() && !self.g.get_mut().tasks.drivers.contains(&x) && self.held(x) { self.effect_waits(x); continue; }
                     // Its compute may stop (an async cell with no answer): it
                     // waits, looked at again when an answer lands.
                     if self.try_read(|cx| cx.refresh(x)).is_none() { self.effect_waits(x); continue; }
@@ -1803,7 +1856,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// on the read path.
     pub fn untrack<'a, R>(&'a self, f: impl FnOnce(&'a Self) -> R) -> R {
         let running = self.gr().running;
-        if running == NONE { return f(self); }
+        if outside(running) { return f(self); }
         #[cfg(feature = "std")]
         if running == PAR { return par::untrack(|| f(self)); }
         let g = self.g();
@@ -1837,7 +1890,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let g = self.gr();
         #[cfg(feature = "std")]
         if g.running == PAR { return par::track(|| f(self)); }
-        if g.running == NONE || g.untracking != g.running { return f(self); }
+        if outside(g.running) || g.untracking != g.running { return f(self); }
         let g = self.g();
         let outer = core::mem::replace(&mut g.untracking, NONE);
         struct Back<'c, M: Mode, B: Brand> { cx: &'c Cx<M, B>, outer: Id, start: usize }
@@ -1871,7 +1924,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Inside an untrack block, cut like any read. Outside a rule, nothing.
     #[inline]
     pub fn depend_on<H: Depend<B>>(&self, h: H) {
-        if self.gr().running == NONE { return; }
+        if outside(self.gr().running) { return; }
         h.depend_in(self)
     }
 
@@ -2493,7 +2546,10 @@ impl<M: Mode, B: Brand, C: Fn(&Cx<M, B>) -> T, A: FnMut(&mut Cx<M, B>, T), T: Pa
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// Runs `compute` (tracked) and hands its value to `apply` whenever it
     /// changes, when the outermost transaction ends.
-    pub fn effect<T: PartialEq + Clone + Shares<M> + Outlives<B>, C: Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>, A: FnMut(&mut Cx<M, B>, T) + Holds<M> + Outlives<B>>(&mut self, compute: C, apply: A) -> Effect<B> {
+    pub fn effect<T: PartialEq + Clone + Shares<M> + Outlives<B>, C: Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>, A: FnMut(&mut Cx<M, B>, T) + Holds<M> + Outlives<B>>(&mut self, compute: C, apply: A) -> Effect<B> { self.effect_in(compute, apply) }
+
+    /// `effect`, its bounds checked by the caller.
+    pub(crate) fn effect_in<T: PartialEq + Clone, C: Fn(&Cx<M, B>) -> T, A: FnMut(&mut Cx<M, B>, T)>(&mut self, compute: C, apply: A) -> Effect<B> {
         self.before_write();
         let fam_id = self.fam_for(Kind::Effect, type_key::<(C, A)>(), || {
             let col = Box::new(EffectCol::<C, A, T> { rules: Chunks::new(), vals: Chunks::new() });
@@ -2741,7 +2797,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// projection's write) wakes that rule alone. Outside a rule, nothing.
     #[cold]
     fn absent_key<K: Ord + Clone, V>(&self, f: u32, key: &K) {
-        if self.gr().running == NONE { return; }
+        if outside(self.gr().running) { return; }
         #[cfg(feature = "std")]
         if self.gr().running == PAR { par::conflict() }
         let col = self.keyed_col::<K, V>(f);

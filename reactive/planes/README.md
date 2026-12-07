@@ -579,7 +579,7 @@ paths that have them now.
 | scopes: `alloc` | not needed: closures own what they capture |
 | async: futures as cells, `is_pending`, `latest` | yes (`derive` of a future) |
 | async: `task`, `cancel`, `resource`, `reload`, `reset`, `loading`, `catch`, `action`, `cancel_action`, `join_action`, `leave_action`, `optimistic`, `set_optimistic` | yes (`src/actions.rs`, `tests/actions.rs`) |
-| async: merged holds (a transition: writes held with the fetches they started, revealed together) | not yet: a new question shows its old answer, pending, until it lands; nothing else is held |
+| async: holds (Solid 2.0's transitions): a new question pending at its committed answer, held writes, merged holds revealed together, held effects, `is_pending` probes, quiet `reload`/`reset`, `unheld` (craft_reactive's `latest` of a plain value) | yes (`tests/transitions.rs`, its `async_spec.rs` ported, the same deviations) |
 | `bindings`, `bindings_around`, `bind`, `unbind` | yes (`src/bindings.rs`, `tests/bindings.rs`): a family of effects whose creation numbers sort after every effect's, so in each round bindings deliver after the effects; a binding whose sources a later round writes delivers again in that round (craft_reactive: once, after all rounds) |
 | `trace`, `dependencies`, `__audit`, `__census`, `take_diagnostics` (a flush stops at `ROUND_LIMIT` rounds, the rest brought up to date and reported, not a panic) | yes (`src/inspect.rs`, `tests/inspect.rs`) |
 | `App` (events in, effects out) | yes (`src/app.rs`) |
@@ -593,7 +593,25 @@ Here and not there: `settle` on threads, `SharedCx`, `Writer`, brands,
 `map` over a collection, `on_change`, `track`, `depend_on`, the Dioxus
 bridge.
 
+### Holds (transitions)
+
+A resource asks at the end of each tick its question changed in (an
+effect of its own drives it). An answer that lands in `poll_ready` is the
+cell's latest (rules read it; its readers run again); it commits at the
+end of `poll_ready` with the other answers of its hold: async cells whose
+downstreams meet (one derivation reads both), none still in flight. A
+first load (no answer yet) is loading, not a hold. While a hold is open,
+an effect over held work (a new question in flight, an answer not
+committed, an input that asked) waits and applies once at commit, and a
+read outside rules of a cell under it shows its last value. That read is
+told apart without a test of its own: outside rules in a context with
+async cells, `running` is `OUTA` (not `NONE`), and the read takes the
+branch `settle`'s threads take (a `has_async` test there cost 0.7 to 1.1%
+on reads). `is_pending` in a rule is a probe (not held, run again when
+the verdict changes); `unheld(|cx| ..)` reads past a hold. Deviations, as
+craft_reactive's: writes show within their tick, a held input reads as
+written, a cell first read in a hold shows the transition.
+
 ## Not covered
 
-Delivery order is by creation (see Threads and Dioxus); merged holds
-across async cells (transitions) are not built.
+Delivery order is by creation (see Threads and Dioxus).

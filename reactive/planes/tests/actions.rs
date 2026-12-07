@@ -225,9 +225,10 @@ fn a_task_delivers_and_a_cancelled_one_does_not() {
 
 // ------------------------------------------------------------ resources and boundaries
 
-/// A resource fetches for its question; a new question fetches again (the
-/// older fetch dropped); the last answer stays while a new one is in
-/// flight; `reload` asks again.
+/// A resource asks for its question at the end of each tick it changed in
+/// (the older fetch dropped); the last answer stays, and what reads the
+/// written input outside rules holds, while a new one is in flight;
+/// `reload` asks again, quietly.
 #[test]
 fn a_resource_follows_its_question() {
     let server = Server::default();
@@ -239,16 +240,17 @@ fn a_resource_follows_its_question() {
         assert_eq!(cx[view], "loading");
         server.answer(cx, 1, "ada");
         assert_eq!(cx[view], "user ada");
-        cx[id] = 2;
+        cx.transaction(|cx| cx[id] = 2);
         assert_eq!(cx[view], "user ada", "the last answer while the new one is in flight");
         assert!(cx.is_pending(user));
-        cx[id] = 3;
+        cx.transaction(|cx| cx[id] = 3);
         assert_eq!(cx[view], "user ada");
         assert_eq!(server.dropped.get(), 2, "the first answered, the second dropped for the third");
         server.answer(cx, 3, "grace");
         assert_eq!(cx[view], "user grace");
+        assert!(!cx.is_pending(user));
         cx.reload(user);
-        let _ = cx[view];
+        assert!(!cx.is_pending(user), "a reload is quiet");
         server.answer(cx, 4, "grace again");
         assert_eq!(cx[view], "user grace again");
         assert_eq!(server.started.get(), 4);
