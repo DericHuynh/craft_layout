@@ -32,9 +32,14 @@ extern crate alloc;
 extern crate std;
 
 #[cfg(feature = "std")]
+mod par;
+#[cfg(feature = "std")]
 mod shared;
 #[cfg(feature = "std")]
 pub use shared::{SharedCx, Writer};
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub use par::__parallel_runs;
 
 #[cfg(feature = "dioxus")]
 pub mod dioxus;
@@ -59,6 +64,10 @@ type Id = u64;
 const NONE: u64 = u64::MAX;
 /// In a reader or source word: an index of an overflow list.
 const OVER: u64 = 1 << 63;
+/// `running` while rules run on several threads (`Cx::settle`): a read is
+/// kept in the reading thread's own list, and one that would refresh or
+/// change the graph stops the rule (it runs again alone).
+const PAR: u64 = u64::MAX - 1;
 
 #[inline(always)]
 fn id(fam: u32, slot: u32) -> Id { (fam as u64) << 32 | slot as u64 }
@@ -606,7 +615,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     #[inline(always)]
-    fn root_id(&self) -> u64 { self.g().root }
+    fn root_id(&self) -> u64 { self.gr().root }
 }
 
 impl<M: Mode, B: Brand> Default for Cx<M, B> {
@@ -708,6 +717,15 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         unsafe { &mut *self.g.get() }
     }
 
+    /// The graph, to read: what the read paths use, so threads running
+    /// rules at once (`settle`) only ever share it.
+    #[inline(always)]
+    fn gr(&self) -> &Graph<M, B> {
+        // SAFETY: as `g`; while threads share the context nothing writes
+        // the graph.
+        unsafe { &*self.g.get() }
+    }
+
     /// The family of `kind` for type key `t`, made by `make` if new.
     fn fam_for(&mut self, kind: Kind, t: TypeId, make: impl FnOnce() -> Box<dyn Ops<M, B>>) -> u32 {
         let g = self.g.get_mut();
@@ -729,11 +747,19 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Records that the running rule read `target`.
     #[inline(always)]
     fn record(&self, target: Id) {
+        // One compare in a rule: `PAR` and `NONE` are the two largest ids.
+        if self.gr().running >= PAR { return self.record_outside(target); }
         let g = self.g();
-        if g.running == NONE { return; }
         let srcs = &g.reads[g.running_from..];
         if srcs.len() <= SMALL && srcs.contains(&target) { return; }
         g.reads.push(target);
+    }
+
+    /// `record` outside a rule (nothing), or on a thread of `settle`.
+    #[inline(always)]
+    fn record_outside(&self, _target: Id) {
+        #[cfg(feature = "std")]
+        if self.gr().running == PAR { par::record(_target) }
     }
 
     fn sources_of(g: &Graph<M, B>, x: Id) -> &[Id] { Self::sources_in(&g.fams, x) }
@@ -973,7 +999,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Brings derived slot `x` up to date.
     #[inline]
     fn refresh(&self, x: Id) {
-        let g = self.g();
+        let g = self.gr();
         let (f, s) = (fam_of(x), slot_of(x));
         let fam = &g.fams[f as usize];
         if fam.marks.get(DIRTY, s) { return self.run(x); }
@@ -988,6 +1014,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// only fresh values.
     #[inline(never)]
     fn check(&self, x: Id) {
+        #[cfg(feature = "std")]
+        if self.gr().running == PAR { par::wait_for(x) }
         let base = self.g().checks.len();
         self.g().checks.push((x, 0));
         while self.g().checks.len() > base {
@@ -1017,6 +1045,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     fn run(&self, x: Id) {
         let (f, s) = (fam_of(x), slot_of(x));
         let g = self.g();
+        #[cfg(feature = "std")]
+        if g.running == PAR { par::wait_for(x) }
         let fam = &mut g.fams[f as usize];
         let (b, bit) = fam.marks.block(s);
         if b[COMPUTING] & bit != 0 { panic!("cycle: a rule reads its own value"); }
@@ -1144,7 +1174,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     #[inline(always)]
     fn input_vals<T>(&self, x: Id) -> *mut Vec<T> {
-        let fam = &self.g().fams[fam_of(x) as usize];
+        let fam = &self.gr().fams[fam_of(x) as usize];
         unsafe { (*(fam.vals as *const UnsafeCell<Vec<T>>)).get() }
     }
 }
@@ -1173,6 +1203,12 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// run the rule again. Outside a rule, the same as `cx[h]`.
     #[inline]
     pub fn untracked<H: Handle<B>, T>(&self, h: H) -> &T where Self: Index<H, Output = T> {
+        #[cfg(feature = "std")]
+        if self.gr().running == PAR {
+            let v: *const T = par::untracked(|| &self[h] as *const T);
+            // SAFETY: as below.
+            return unsafe { &*v };
+        }
         let g = self.g();
         let running = core::mem::replace(&mut g.running, NONE);
         let v: *const T = &self[h];
@@ -1252,7 +1288,7 @@ impl<M: Mode, B: Brand, T: PartialEq> Index<State<T, B>> for Cx<M, B> {
     fn index(&self, h: State<T, B>) -> &T {
         h.of(self);
         self.record(h.id);
-        let fam = &self.g().fams[fam_of(h.id) as usize];
+        let fam = &self.gr().fams[fam_of(h.id) as usize];
         unsafe { (*(*(fam.vals as *const UnsafeCell<Packed<T>>)).get()).get(slot_of(h.id)) }
     }
 }
@@ -1301,7 +1337,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     #[inline(always)]
     fn derived_value<T>(&self, x: Id) -> &T {
-        let fam = &self.g().fams[fam_of(x) as usize];
+        let fam = &self.gr().fams[fam_of(x) as usize];
         unsafe { (*(*(fam.vals as *const Chunks<MaybeUninit<T>>)).at(slot_of(x))).assume_init_ref() }
     }
 }
@@ -1448,6 +1484,16 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Family `h`'s value for `key`.
     pub fn at<K: Ord + Clone + 'static, V: PartialEq + 'static>(&self, h: Family<K, V, B>, key: &K) -> &V {
         let f = fam_of(h.of(self));
+        #[cfg(feature = "std")]
+        if self.gr().running == PAR {
+            // Threads share the graph: a member there already, or stop.
+            let col = self.gr().fams[f as usize].ops as *const dyn Ops<M, B> as *const Members<K, V>;
+            let Some(&s) = (unsafe { &*(*col).index.get() }).get(key) else { par::conflict() };
+            let x = id(f, s);
+            self.refresh(x);
+            self.record(x);
+            return self.derived_value(x);
+        }
         let s = {
             let fam = &mut self.g().fams[f as usize];
             // SAFETY: a family's column begins with its `Members<K, V>`
@@ -1501,6 +1547,11 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         unsafe { &mut *(self.g().fams[f as usize].vals as *mut KeyedData<K, V>) }
     }
 
+    /// The same, to read.
+    fn keyed_ref<'a, K, V>(&self, f: u32) -> &'a KeyedData<K, V> {
+        unsafe { &*(self.gr().fams[f as usize].vals as *const KeyedData<K, V>) }
+    }
+
     /// The sinks folding family `f`: entry `s` is about to change from `old`.
     fn note_whole(&self, f: u32, s: u32, old: Option<*const ()>) {
         let g = self.g();
@@ -1546,13 +1597,15 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// whole collection, so the key's arrival wakes it).
     pub fn get<K: Ord + Clone + 'static, V: 'static>(&self, c: Keyed<K, V, B>, key: &K) -> Option<&V> {
         let f = fam_of(c.of(self));
-        let col = self.keyed_col::<K, V>(f);
+        let col = self.keyed_ref::<K, V>(f);
         match col.index.get(key) {
-            Some(&s) if self.g().fams[f as usize].marks.get(PRESENT, s) => {
+            Some(&s) if self.gr().fams[f as usize].marks.get(PRESENT, s) => {
                 self.record(id(f, s));
                 Some(unsafe { col.vals[s as usize].assume_init_ref() })
             }
             _ => {
+                #[cfg(feature = "std")]
+                if self.gr().running == PAR { par::whole(f); return None; }
                 if self.g().running != NONE {
                     let reader = self.g().running;
                     let whole = &mut self.g().fams[f as usize].whole;
@@ -1579,14 +1632,16 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// The collection's entries in slot order.
     pub fn iter<K: Ord + Clone + 'static, V: 'static>(&self, c: Keyed<K, V, B>) -> impl Iterator<Item = (&K, &V)> {
-        let f = fam_of(c.id);
-        if self.g().running != NONE {
-            let reader = self.g().running;
+        let f = fam_of(c.of(self));
+        let running = self.gr().running;
+        #[cfg(feature = "std")]
+        if running == PAR { par::whole(f); }
+        if running < PAR {
             let whole = &mut self.g().fams[f as usize].whole;
-            if !whole.contains(&(reader, false)) { whole.push((reader, false)); }
+            if !whole.contains(&(running, false)) { whole.push((running, false)); }
         }
-        let col = self.keyed_col::<K, V>(f);
-        let present = self.g().fams[f as usize].marks.plane(PRESENT);
+        let col = self.keyed_ref::<K, V>(f);
+        let present = self.gr().fams[f as usize].marks.plane(PRESENT);
         col.keys.iter().zip(col.vals.iter()).enumerate().filter(move |(s, _)| present.contains(*s as u32)).map(|(_, (k, v))| (k, unsafe { v.assume_init_ref() }))
     }
 }

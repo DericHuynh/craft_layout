@@ -1,0 +1,142 @@
+//! `settle` on several threads against reads on one: twin contexts get the
+//! same random graph and writes; one settles (forced parallel, 4 threads),
+//! the other is read lazily; every value and effect delivery is compared.
+
+use craft_planes::{Cx, Derived, Family, Input, Keyed, Shared};
+use rand::{Rng, SeedableRng, rngs::StdRng};
+use std::sync::{Arc, Mutex};
+
+#[derive(Clone, Copy)]
+enum Src { I(Input<u64>), D(Derived<u64>), M(Family<u64, u64>, u64), K(Keyed<u64, u64>, u64) }
+
+fn read(cx: &Cx<Shared>, s: Src) -> u64 {
+    match s {
+        Src::I(h) => cx[h],
+        Src::D(h) => cx[h],
+        Src::M(f, k) => *cx.at(f, &k),
+        Src::K(c, k) => cx.get(c, &k).copied().unwrap_or(7),
+    }
+}
+
+/// One rule type for all derived cells: one big family. `deps[0]` picks
+/// which of the others are read (dynamic dependencies); `untracked` reads
+/// its last one untracked.
+fn rule(deps: Vec<Src>, untracked: bool, m: u64) -> impl Fn(&Cx<Shared>) -> u64 + Send + 'static {
+    move |cx| {
+        let sel = read(cx, deps[0]);
+        let mut acc = sel;
+        let (from, to) = if sel % 2 == 0 { (1, deps.len()) } else { (1, deps.len().min(2)) };
+        for &d in &deps[from..to] { acc = acc.wrapping_mul(31).wrapping_add(read(cx, d)); }
+        if untracked && let Some(&Src::I(h)) = deps.last() { acc = acc.wrapping_add(*cx.untracked(h)); }
+        acc % m
+    }
+}
+
+struct Twin { cx: Cx<Shared>, inputs: Vec<Input<u64>>, derived: Vec<Derived<u64>>, fam: Family<u64, u64>, keyed: Keyed<u64, u64>, log: Arc<Mutex<Vec<(usize, u64)>>> }
+
+fn build(seed: u64, n_in: usize, n_der: usize, n_eff: usize) -> Twin {
+    let mut r = StdRng::seed_from_u64(seed);
+    let mut cx = Cx::<Shared>::new();
+    let inputs: Vec<_> = (0..n_in).map(|i| cx.input(i as u64)).collect();
+    let first = inputs[0];
+    let fam = cx.family(move |cx, k: &u64| cx[first] % 5 + k);
+    let keyed = cx.keyed::<u64, u64>();
+    for k in 0..8 { cx.insert(keyed, k * 2, k); }
+    let mut derived: Vec<Derived<u64>> = Vec::new();
+    for _ in 0..n_der {
+        let n = r.random_range(1..5);
+        let deps: Vec<Src> = (0..n).map(|_| match r.random_range(0..10) {
+            0..4 => Src::I(inputs[r.random_range(0..n_in)]),
+            4..8 if !derived.is_empty() => Src::D(derived[r.random_range(derived.len().saturating_sub(64)..derived.len())]),
+            8 => Src::M(fam, r.random_range(0..12)),
+            _ => Src::K(keyed, r.random_range(0..20)),
+        }).collect();
+        let untracked = r.random_range(0..8) == 0;
+        let m = [3, 50, 1 << 30][r.random_range(0..3)];
+        derived.push(cx.derive(rule(deps, untracked, m)));
+    }
+    let log = Arc::new(Mutex::new(Vec::new()));
+    for e in 0..n_eff {
+        let d = derived[r.random_range(0..derived.len())];
+        let l = log.clone();
+        cx.effect(move |cx| cx[d], move |_, v| l.lock().unwrap().push((e, v)));
+    }
+    Twin { cx, inputs, derived, fam, keyed, log }
+}
+
+fn differential(seed: u64, n_in: usize, n_der: usize, steps: usize) {
+    let (mut a, mut b) = (build(seed, n_in, n_der, 20), build(seed, n_in, n_der, 20));
+    let _ = (a.fam, b.fam);
+    let mut r = StdRng::seed_from_u64(seed ^ 0x9e37);
+    for step in 0..steps {
+        // Writes, the same to both.
+        for _ in 0..r.random_range(1..6) {
+            let i = r.random_range(0..n_in);
+            let v = r.random_range(0..40);
+            a.cx[a.inputs[i]] = v;
+            b.cx[b.inputs[i]] = v;
+        }
+        if r.random_range(0..4) == 0 {
+            let (k, v) = (r.random_range(0..20), r.random_range(0..9));
+            a.cx.insert(a.keyed, k, v);
+            b.cx.insert(b.keyed, k, v);
+        }
+        a.cx.__settle_with(4, 0);
+        a.cx.flush();
+        b.cx.flush();
+        assert_eq!(*a.log.lock().unwrap(), *b.log.lock().unwrap(), "seed {seed} step {step}: effect deliveries");
+        // Every step reads everything: a rule reading untracked takes the
+        // value at its run, so the lazy twin must run when the other does.
+        {
+            for (i, (&x, &y)) in a.derived.iter().zip(&b.derived).enumerate() {
+                assert_eq!(a.cx[x], b.cx[y], "seed {seed} step {step}: cell {i}");
+            }
+        }
+    }
+}
+
+#[test]
+fn settle_matches_lazy_reads() {
+    let seeds: u64 = std::env::var("SEEDS").map_or(200, |s| s.parse().unwrap());
+    for seed in 0..seeds { differential(seed, 12, 400, 12); }
+    let (ran, stopped, waited) = craft_planes::__parallel_runs();
+    println!("rules run on threads: {ran}, stopped to run alone: {stopped}, to wait for a later level: {waited}");
+    assert!(ran > 0 && stopped > 0 && waited > 0);
+}
+
+#[test]
+fn settle_matches_lazy_reads_large() {
+    for seed in 0..4 { differential(1000 + seed, 64, 20_000, 8); }
+}
+
+/// A level of 10,000 cells over one input, on 8 threads: each claimed
+/// block computed once, readers told.
+#[test]
+fn a_wide_level() {
+    let mut cx = Cx::<Shared>::new();
+    let x = cx.input(1u64);
+    let cells: Vec<_> = (0..10_000u64).map(|i| cx.derive(move |cx| cx[x] * i)).collect();
+    let total = { let c = cells.clone(); cx.derive(move |cx| c.iter().map(|&d| cx[d]).sum::<u64>()) };
+    cx.settle_on(8);
+    assert_eq!(cx[total], (0..10_000u64).sum::<u64>());
+    cx[x] = 3;
+    cx.settle_on(8);
+    assert_eq!(cx[total], 3 * (0..10_000u64).sum::<u64>());
+    for (i, &d) in cells.iter().enumerate() { assert_eq!(cx[d], 3 * i as u64); }
+}
+
+/// A rule panicking on a thread: the panic reaches `settle`'s caller, and
+/// the cells that ran are committed (a later read is right).
+#[test]
+fn a_panic_in_a_rule_reaches_the_caller() {
+    let mut cx = Cx::<Shared>::new();
+    let x = cx.input(1u64);
+    let cells: Vec<_> = (0..1000u64).map(|i| cx.derive(move |cx| { let v = cx[x]; assert!(!(v == 2 && i == 500), "boom"); v + i })).collect();
+    cx.settle_on(4);
+    cx[x] = 2;
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cx.__settle_with(4, 0)));
+    assert!(r.is_err());
+    cx[x] = 4;
+    cx.settle_on(4);
+    for (i, &d) in cells.iter().enumerate() { assert_eq!(cx[d], 4 + i as u64); }
+}

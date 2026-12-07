@@ -74,6 +74,42 @@ effects delivered at a transaction's end or `flush`), checked against it.
   write on any thread wakes its readers. `tests/dioxus.rs` checks both on
   a `VirtualDom`.
 
+## Settling on several threads
+
+`Cx::<Shared>::settle()` (`std` feature) brings every derived cell up to
+date, level by level, each level's rules on a thread pool (rayon-core):
+
+- **Memory.** A block of marks (64 slots) is one aligned cache line;
+  value chunks start on a line, and from slot 64 on at a multiple of 64
+  slots. Threads claim whole blocks (64 slots, 64 bytes of values or
+  more), so no two threads write one line.
+- **What threads write.** Only the claimed slots' values. Marks, sources
+  and readers stay as they are; each thread keeps its rules' reads (and
+  whole-collection reads) in its own list, and the level is committed
+  after, on one thread, as a run on one thread would have.
+- **Stops.** A rule that would refresh a cell (one of the same level, or
+  one it never read: a first run has no sources yet) stops, keeps what it
+  read and that cell as its sources, and stays dirty: a later level runs it
+  once they are fresh. One that would make a family member runs again
+  alone after the commit. On the random graphs of `tests/parallel.rs`:
+  5.25M runs on threads, 0.56M of them stopped to wait (mostly first runs),
+  0.12M stopped to run alone.
+- **Cost on one thread.** The read paths check for a parallel run with
+  the `std` feature only: about 10 instructions per write + read (+3.5%
+  instructions, within noise on the clock).
+
+`examples/parallel.rs`, ns per cell (settle, then read all; 16 threads):
+
+| | reads | 1 | 2 | 4 | 8 | 16 |
+|---|---:|---:|---:|---:|---:|---:|
+| 100,000 cells, a 1 ns rule | 16.1 | 19.4 | 19.4 | 16.3 | 14.2 | 14.0 |
+| 100,000 cells, a 16 ns rule | 38.7 | 42.2 | 32.5 | 22.0 | 17.6 | 16.0 |
+| 10,000 cells, a 286 ns rule | 307.3 | 311.9 | 167.7 | 92.8 | 55.8 | 37.2 |
+| 1,000 cells, a 3 µs rule | 2955 | 2966 | 1562 | 805 | 423 | 356 |
+
+Cheap rules are bound by the single-threaded gather (each dirty slot's
+sources looked at, every level) and commit, about 14 ns per cell.
+
 ## Writing the value a cell already has
 
 `cx[h] = v` hands out `&mut T` before the value is written: every write
@@ -103,6 +139,13 @@ remains the comparing write.
   The crate docs' `compile_fail` examples: a `Cx<Shared>` rejects an `Rc`,
   in a rule and inside an effect.
 - `tests/dioxus.rs` (`--features dioxus`): the bridge, above.
+- `tests/parallel.rs`: twin contexts, the same random graph and writes
+  (dynamic dependencies, untracked reads, members, missing keys, same-level
+  reads); one settles on 4 threads, the other is read on one: every value
+  and effect delivery equal. A rule panicking on a thread reaches the
+  caller.
+- `tests/effects.rs`: effects writing cells other effects read, untracked
+  reads.
 - `tests/memory.rs`, `examples/compare.rs`: the numbers below.
 
 ## Results (x86-64, release)

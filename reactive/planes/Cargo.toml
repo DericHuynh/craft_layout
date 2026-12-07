@@ -12,10 +12,12 @@ publish = false
 # The Dioxus bridge (`dioxus` feature): components rerun when a cell they
 # read changes.
 dioxus-core = { version = "0.7.10", optional = true }
+# `settle`'s threads: a pool kept between levels.
+rayon-core = { version = "1.13", optional = true }
 
 [features]
 # `SharedCx`: a context behind a lock, `Send + Sync`.
-std = []
+std = ["dep:rayon-core"]
 dioxus = ["std", "dep:dioxus-core"]
 
 [dev-dependencies]
@@ -32,4 +34,8 @@ required-features = ["dioxus"]
 
 [[test]]
 name = "threads"
+required-features = ["std"]
+
+[[test]]
+name = "parallel"
 required-features = ["std"]
