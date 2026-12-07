@@ -321,6 +321,69 @@ set the target for the engines' migration (§5).
   the rest of the layout grammar (wraps, grids, ratios, min/max,
   anchors), each keeping state only where its equations need it.
 
+## 6d. Layout as a reactive graph whose topology is the graph
+
+The prototype's incremental solve (`flat/`, `Tree::solve_edits`) is a
+reactive graph written by hand, with no edge stored. craft_layout's
+scheduler is the same graph with its edges and vertices stored, which is
+most of its 234 B a node. The user, 2026-12-06: "I can't help but feel
+some of the issues are related to a reactive graph."
+
+| The prototype | The reactive construct |
+| --- | --- |
+| a node's length along an axis | a member of the kind's family |
+| a kept length | a materialized member |
+| a derived length (fill across, fixed, empty fit) | a virtual member: computed when read, never stored |
+| the slots edits mark | stale marks on the edited members |
+| up: a node's content length from its children's | a fold edge, children → parent |
+| down: a child's length from its parent's room | a broadcast edge, parent → children |
+| positions: a child's offset from its siblings' lengths | a scan edge, a prefix over siblings (a sum tree when long, `FRAMEWORK.md` §5.3) |
+| comparing a new kept length with the kept one | early cutoff |
+| the "room changed" bit carried down | a change bit on an edge: the cutoff of a virtual member, which has no old value to compare |
+| widths before heights | strata: a text's height reads its width |
+| a child kept, then derived, when its parent's axis changes | a dependency change: the declaration decides the edges and whether a member is kept |
+
+Each issue the prototype met is an invariant a reactive engine keeps once
+for every rule:
+
+- **Cutoff without an old value.** A virtual member cannot be compared
+  with its earlier value (there is none); it changed when an input did.
+  The engine carries a changed bit per member per solve (a plane, cleared
+  after), raised by a write or by a changed input along an edge; a
+  materialized member compares and stops it.
+- **Edges decided by declarations.** Which edges a member has and whether
+  it is kept are functions of its kind and declaration (a fill along its
+  parent's axis reads its siblings and is kept; across, it reads the
+  parent's room and is virtual). An edit to a declaration re-derives both:
+  the edges are never stored, so nothing is rewired, but a member that
+  becomes kept is written.
+- **Strata.** Members of one axis are solved before the other's readers
+  run.
+
+**Shaped edges cost nothing.** The fold, broadcast and scan edges of a tree
+are computed from its links (parent, first child, next sibling) and its
+kinds: `FAMILIES.md` §3.2's shapes plus three structural ones. A member's
+readers are its parent (fold), its children (broadcast) and its later
+siblings (scan); its sources the reverse. Propagation walks links, as the
+prototype does; the stale, dirty and changed marks are family planes.
+
+**What craft_reactive needs to host layout:**
+
+1. Structural edge shapes over a tree's link columns (fold, broadcast,
+   scan), with no stored edges: readers and sources computed.
+2. Virtual members: a rule decides, per member, materialized or computed
+   on read; a changed plane is their cutoff.
+3. Strata between families of one tree (widths, then heights).
+4. Kinds as families with rules per kind (stack, leaf, text), each
+   member's equations its kind's.
+
+The prototype stays the reference: 21.9 B a node, an edit to a text in a
+list of 1,000 rows lays out 4 nodes, exact parity with `LayoutTree` within
+one unit, and every incremental solve equal to a solve from scratch. The
+next step is to restate its solve in those terms (change planes, shaped
+edges, virtual and kept members) as a stand-alone model, then build the
+same in craft_reactive.
+
 ## 7. Open questions
 
 - Chunk size for packed values: bigger chunks amortize the per-chunk header,

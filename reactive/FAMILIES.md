@@ -102,6 +102,14 @@ shapes, each a block of the relation `R`:
 | broadcast subset | some entries read one cell (`cx[selected] == key` per entry) | a bitset over the reader's slots, words of 64 | `dirty[w] |= subset[w]` per nonzero word: 64 entries an instruction, vectorized |
 | general | anything else (an entry reads another entry by key) | per-entry source lists, as today | as today |
 
+A tree adds three structural shapes, whose edges are computed from its
+link columns (parent, first child, next sibling) and never stored or
+recorded: **fold** (a parent reads its children: content sizes), 
+**broadcast down** (children read their parent: room) and **scan** (a child
+reads the siblings before it: positions, a sum tree when long). With
+virtual members (computed on read, never stored) cut off by a changed
+plane, they host layout (`STORAGE.md` §6d).
+
 A run records reads as today (the `Run` cursor over the previous trace);
 what changes is where a read lands: a read of the same family's source at
 the same key is the pointwise edge (no record), a read of a singleton
