@@ -505,6 +505,30 @@ pub struct Tree {
     scratch: Option<alloc::boxed::Box<engine::Scratch>>,
 }
 
+/// A box that fits `others` and the `fractions` of itself (each child's
+/// fraction and frame, whose bounds clamp it), as craft_layout solves it:
+/// from an estimate of nothing, each fraction its bounds change at the
+/// estimate counts as that bound and the rest are free; the next estimate
+/// is the fixed part over what the free fractions leave (the fixed part
+/// alone when they leave less than 1/1000); until it moves by at most one
+/// part in 65,536, or 64 steps.
+fn fit_fractions(others: Len, fractions: &[(Len, &Frame)], axis: Axis) -> Len {
+    let mut estimate: Len = 0;
+    for _ in 0..64 {
+        let (mut fixed, mut free) = (others, 0);
+        for &(f, frame) in fractions {
+            let wanted = Frame::of(f, estimate);
+            let allowed = frame.bound(axis, wanted);
+            if allowed == wanted { free += f } else { fixed += allowed }
+        }
+        let next = if free <= 65470 { nearest_even(fixed << 16, (1 << 16) - free) } else { fixed };
+        let settled = (next - estimate).abs() <= nearest_even(next.abs().max(1 << 16), 1 << 16);
+        estimate = next;
+        if settled { break; }
+    }
+    estimate
+}
+
 /// `a / b` for `b > 0`, rounded to the nearest, ties to even.
 fn nearest_even(a: Len, b: Len) -> Len {
     let (q, r) = (a.div_euclid(b), a.rem_euclid(b));
@@ -513,6 +537,14 @@ fn nearest_even(a: Len, b: Len) -> Len {
         core::cmp::Ordering::Greater => q + 1,
         core::cmp::Ordering::Equal => q + (q & 1),
     }
+}
+
+/// Where a box `size` long centered in `room` from `start` (in window
+/// coordinates) starts, from `start`: as craft_layout centers, the middle
+/// of the room and half the size each rounded half to even, so the result
+/// depends on where the room is.
+fn centered(start: Len, room: Len, size: Len) -> Len {
+    nearest_even(2 * start + room, 2) - nearest_even(size, 2) - start
 }
 
 impl Tree {
@@ -1256,7 +1288,7 @@ impl Tree {
                     let slack = open.inner[cross] - size[cross];
                     origin[cross] += match self.item_of(at).align {
                         Align::Start => 0,
-                        Align::Center => nearest_even(slack, 2),
+                        Align::Center => centered(origin[cross], open.inner[cross], size[cross]),
                         Align::End => slack,
                     };
                     origin
@@ -1267,7 +1299,7 @@ impl Tree {
                 let padding = grid.frame.padding;
                 let room = self.room(s, size);
                 let inner: [Len; 2] = core::array::from_fn(|axis| size[axis] - padding[axis][0] - padding[axis][1]);
-                let places = self.grid_places(s, &grid, room);
+                let places = self.grid_places(s, &grid, room, [origin[0] + padding[0][0], origin[1] + padding[1][0]]);
                 path.push(Open { slot: at, origin: [origin[0] + padding[0][0], origin[1] + padding[1][0]], room, inner, next: 0, between: 0, child: self.first_of(s), places, placed: 0 });
             } else if let Some(stack) = self.stack(s).filter(|_| self.shown(s).next().is_some()) {
                 let padding = stack.frame.padding;
@@ -1275,9 +1307,9 @@ impl Tree {
                 // Arranged in its content box unclamped: with padding larger
                 // than the box, the room is negative.
                 let inner: [Len; 2] = core::array::from_fn(|axis| size[axis] - padding[axis][0] - padding[axis][1]);
-                let (lead, between) = self.arrangement(s, &stack, inner);
+                let (lead, between) = self.arrangement(s, &stack, inner, origin[stack.axis] + padding[stack.axis][0]);
                 let places = match stack.wrap {
-                    Some(line_gap) => self.wrap_places(s, &stack, line_gap, room),
+                    Some(line_gap) => self.wrap_places(s, &stack, line_gap, room, [origin[0] + padding[0][0], origin[1] + padding[1][0]]),
                     None => Vec::new(),
                 };
                 path.push(Open { slot: at, origin: [origin[0] + padding[0][0], origin[1] + padding[1][0]], room, inner, next: lead, between, child: self.first_of(s), places, placed: 0 });
@@ -1313,18 +1345,20 @@ impl Tree {
 
     /// Where grid slot `s` places each item, from its content box's corner:
     /// its cell's corner, the item aligned in the cell on both axes.
-    fn grid_places(&self, s: usize, grid: &Grid, room: [Len; 2]) -> Vec<[Len; 2]> {
+    /// `corner` is the content box's corner in window coordinates.
+    fn grid_places(&self, s: usize, grid: &Grid, room: [Len; 2], corner: [Len; 2]) -> Vec<[Len; 2]> {
         let items: Vec<u32> = self.shown(s).collect();
         let n = items.len();
         let widest = self.column_widest(grid, &items, &|c| self.size_at(c as usize)[0]);
         items.iter().enumerate().map(|(k, &c)| {
             let size = self.size_at(c as usize);
             core::array::from_fn(|axis| {
-                let slack = grid.cell(axis, room[axis], n, k, &widest) - size[axis];
-                grid.cell_start(axis, room[axis], n, k, &widest) + match self.item_of(c).align {
+                let cell = grid.cell(axis, room[axis], n, k, &widest);
+                let start = grid.cell_start(axis, room[axis], n, k, &widest);
+                start + match self.item_of(c).align {
                     Align::Start => 0,
-                    Align::Center => nearest_even(slack, 2),
-                    Align::End => slack,
+                    Align::Center => centered(corner[axis] + start, cell, size[axis]),
+                    Align::End => cell - size[axis],
                 }
             })
         }).collect()
@@ -1332,7 +1366,8 @@ impl Tree {
 
     /// Where wrap slot `s` places each child, from its content box's corner:
     /// line by line, each child aligned across its line.
-    fn wrap_places(&self, s: usize, stack: &Stack, line_gap: Len, room: [Len; 2]) -> Vec<[Len; 2]> {
+    /// `corner` is the content box's corner in window coordinates.
+    fn wrap_places(&self, s: usize, stack: &Stack, line_gap: Len, room: [Len; 2], corner: [Len; 2]) -> Vec<[Len; 2]> {
         let (main, cross) = (stack.axis, 1 - stack.axis);
         let sizes: Vec<(u32, [Len; 2])> = self.shown(s).map(|c| (c, self.size_at(c as usize))).collect();
         // Broken as the solve broke them: by what each child asks for (a
@@ -1351,7 +1386,7 @@ impl Tree {
                 place[main] = next;
                 place[cross] = line_start + match self.item_of(c).align {
                     Align::Start => 0,
-                    Align::Center => nearest_even(slack, 2),
+                    Align::Center => centered(corner[cross] + line_start, thick, size[cross]),
                     Align::End => slack,
                 };
                 places.push(place);
@@ -1459,7 +1494,9 @@ impl Tree {
 
     /// Where stack slot `s`'s first child goes along its axis, and the extra
     /// between children, from the room its children leave.
-    fn arrangement(&self, s: usize, stack: &Stack, room: [Len; 2]) -> (Len, Len) {
+    /// `start`: where the content box starts along the axis, in window
+    /// coordinates (centering rounds there).
+    fn arrangement(&self, s: usize, stack: &Stack, room: [Len; 2], start: Len) -> (Len, Len) {
         if stack.arrange == Arrange::Start {
             return (0, 0);
         }
@@ -1473,7 +1510,7 @@ impl Tree {
         let free = room[main] - used;
         match stack.arrange {
             Arrange::Start => (0, 0),
-            Arrange::Center => (nearest_even(free, 2), 0),
+            Arrange::Center => (centered(start, room[main], used), 0),
             Arrange::End => (free, 0),
             // Overflowing, space between falls back to the start.
             Arrange::SpaceBetween if count > 1 && free > 0 => (0, nearest_even(free, count - 1)),
@@ -1566,37 +1603,22 @@ impl engine::Graph for Tree {
                     count += 1;
                 }
                 if axis == stack.axis && count > 1 { content += stack.gap * (count - 1); }
-                // Children that are a fraction of this content box (less its
-                // gaps), along the axis: the box is what the others take plus
-                // those fractions of itself, x = others + f x, so x = others
-                // / (1 - f), as craft_layout solves it. A fraction its bounds
-                // would change is that bound instead, and the rest solve again.
+                // Children that are a fraction of this content box less its
+                // gaps (in a wrap too), along the axis: the box is what the
+                // others take plus those fractions of itself, solved as
+                // craft_layout does, from an estimate of nothing: each
+                // fraction its bounds would change counts as that bound,
+                // the rest are free, and the box is the fixed part over
+                // what the free fractions leave; until it settles.
                 if axis == stack.axis {
-                    let mut open: Vec<(Len, &Frame)> = self.shown(i).filter_map(|c| {
+                    let fractions: Vec<(Len, &Frame)> = self.shown(i).filter_map(|c| {
                         let frame = self.frame(c as usize);
                         match frame.size[axis] { Size::Frac(f) => Some((f, frame)), _ => None }
                     }).collect();
-                    if !open.is_empty() {
-                        // In a wrap a fraction is of the whole box, gaps and
-                        // all; in a stack, of the box less its gaps.
-                        let gaps = if count > 1 && stack.wrap.is_none() { stack.gap * (count - 1) } else { 0 };
-                        // The others: everything but the fractions' minima.
-                        let mut fixed = content - gaps - open.iter().map(|(_, frame)| frame.bound(axis, 0)).sum::<Len>();
-                        let mut room = fixed;
-                        loop {
-                            let fractions: Len = open.iter().map(|(f, _)| f).sum();
-                            if fractions >= 1 << 16 { break; }
-                            room = nearest_even(fixed << 16, (1 << 16) - fractions);
-                            let before = open.len();
-                            open.retain(|(f, frame)| {
-                                let length = Frame::of(*f, room);
-                                let bounded = frame.bound(axis, length);
-                                if bounded != length { fixed += bounded; false } else { true }
-                            });
-                            if open.len() == before { break; }
-                            if open.is_empty() { room = fixed; break; }
-                        }
-                        content = gaps + room;
+                    if !fractions.is_empty() {
+                        let gaps = if count > 1 { stack.gap * (count - 1) } else { 0 };
+                        let others = content - gaps - fractions.iter().map(|(_, frame)| frame.bound(axis, 0)).sum::<Len>();
+                        content = gaps + fit_fractions(others, &fractions, axis);
                     }
                 }
                 content

@@ -40,7 +40,6 @@ fn live() -> isize { LIVE.load(Ordering::Relaxed) }
 
 /// One of the two engines, built and edited through the same calls.
 trait Engine {
-    fn name(&self) -> &'static str;
     fn add(&mut self, parent: usize, spec: Spec, words: Option<&[Len]>) -> usize;
     fn set_words(&mut self, node: usize, words: &[Len]);
     fn solve(&mut self, window: [Len; 2]);
@@ -55,7 +54,6 @@ impl Flat {
 }
 
 impl Engine for Flat {
-    fn name(&self) -> &'static str { "craft_flat" }
     fn add(&mut self, parent: usize, spec: Spec, words: Option<&[Len]>) -> usize {
         let p = self.nodes[parent];
         let node = match (spec.decl, words) {
@@ -86,7 +84,6 @@ impl Layout_ {
 }
 
 impl Engine for Layout_ {
-    fn name(&self) -> &'static str { "LayoutTree" }
     fn add(&mut self, parent: usize, spec: Spec, words: Option<&[Len]>) -> usize {
         let p = self.nodes[parent];
         let content = match (spec.decl, words) {

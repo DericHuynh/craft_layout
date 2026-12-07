@@ -2,7 +2,7 @@
 //! trees, and the same random edits to them, give the same rectangles.
 
 use craft_flat::{Align, Arrange as FlatArrange, Decl, Frame, Grid, Item, Leaf, Len, Node, PX, Size, Spec, Stack, Text, Tree};
-use craft_layout::{Anchor, Arrange, Axis, ChildrenLayout, Destination, LayoutParams, LayoutTree, Lu, NodeId, Pos, TextContent, Xy};
+use craft_layout::{Destination, LayoutTree, Lu, NodeId, Xy};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use std::collections::HashMap;
@@ -16,7 +16,6 @@ fn random_frame(rng: &mut StdRng) -> Frame {
     let size = |rng: &mut StdRng| match rng.random_range(0..7) {
         0 | 1 => Size::Px(length(rng)),
         2 | 3 => Size::Fill,
-        4 if std::env::var("PARITY_NO_FRAC").is_ok() => { rng.random_range(0..65536); Size::Fit }
         4 => Size::Frac(rng.random_range(0..65536)),
         _ => Size::Fit,
     };
@@ -227,9 +226,53 @@ impl Pair {
         self.tree.update_node_params(&id, params(&spec)).unwrap();
     }
 
-    /// Solves both and compares every node: within one unit (craft_layout
-    /// places some offsets through float math). How many nodes were one off.
-    fn check(&mut self, window: [Len; 2], context: &str) -> usize {
+    /// A new `LayoutTree` of the same tree, solved from scratch: each node's
+    /// rectangle.
+    fn fresh(&self, window: [Len; 2]) -> HashMap<Node, [Len; 4]> {
+        let mut tree: LayoutTree<Content> = LayoutTree::new();
+        let root = self.flat.root();
+        let r = tree.root();
+        tree.update_node_params(&r, params(&Spec { decl: self.flat.decl(root), item: self.flat.item(root) })).unwrap();
+        let mut ids = HashMap::from([(root, r)]);
+        let mut stack = vec![root];
+        while let Some(n) = stack.pop() {
+            for c in self.flat.children(n) {
+                let spec = Spec { decl: self.flat.decl(c), item: self.flat.item(c) };
+                let content = match spec.decl {
+                    Decl::Text(text) => Some(Content::Words { words: self.flat.words(c), space: text.space, line: text.line }),
+                    Decl::Leaf(Leaf { content: Some(size), .. }) => Some(Content::Fixed(size)),
+                    _ => None,
+                };
+                let id: NodeId = match content {
+                    Some(content) => tree.add_node_with_context(&ids[&n], params(&spec), content),
+                    None => tree.add_node(&ids[&n], params(&spec)),
+                }.unwrap().into();
+                ids.insert(c, id);
+                stack.push(c);
+            }
+        }
+        tree.solve_layout_with_measure(Xy::new(lu(window[0]), lu(window[1])), |_, content, wrap| {
+            content.map_or(Xy::new(Lu::ZERO, Lu::ZERO), |c| measure(c, wrap))
+        }).unwrap();
+        ids.iter().filter_map(|(&n, id)| tree.layout(id).ok().map(|r| (n, [r.x[0], r.x[1], r.y[0], r.y[1]].map(|v| v.units())))).collect()
+    }
+
+    /// The tree as nodes in preorder: each one's parent (an index), spec
+    /// and words.
+    fn snapshot(&self) -> Vec<(Option<usize>, Spec, Vec<Len>)> {
+        let mut out = Vec::new();
+        let mut stack = vec![(self.flat.root(), None)];
+        while let Some((n, parent)) = stack.pop() {
+            let at = out.len();
+            out.push((parent, Spec { decl: self.flat.decl(n), item: self.flat.item(n) }, self.flat.words(n)));
+            let children: Vec<Node> = self.flat.children(n).collect();
+            for &c in children.iter().rev() { stack.push((c, Some(at))); }
+        }
+        out
+    }
+
+    /// Solves both and compares every node: exactly, to the unit.
+    fn check(&mut self, window: [Len; 2], context: &str) {
         craft_flat::engine::NOT_CONVERGED.store(false, std::sync::atomic::Ordering::Relaxed);
         self.visited += self.flat.solve(window);
         let converged = !craft_flat::engine::NOT_CONVERGED.load(std::sync::atomic::Ordering::Relaxed);
@@ -282,15 +325,14 @@ impl Pair {
         // other, where this solves one from the other).
         if self.tree.warnings().iter().any(|w| matches!(w, craft_layout::LayoutWarning::Cycle { .. })) {
             self.cycles += 1;
-            return 0;
+            return;
         }
-        let mut off_by_one = 0;
         for &node in &shown {
             let r = self.tree.layout(&self.ids[&node]).unwrap();
             let theirs = [r.x[0], r.x[1], r.y[0], r.y[1]].map(|v| v.units());
             let ours = rects[&node];
             let off = (0..4).map(|e| (ours[e] - theirs[e]).abs()).max().unwrap();
-            if off > 1 {
+            if off > 0 {
                 let px = |r: [Len; 4]| r.map(|v| v as f64 / 65536.0);
                 let theirs_of = |n: Node| { let r = self.tree.layout(&self.ids[&n]).unwrap(); [r.x[0], r.x[1], r.y[0], r.y[1]].map(|v| v.units()) };
                 let mut below = Vec::new();
@@ -303,6 +345,9 @@ impl Pair {
                 }
                 eprintln!("subtree of the node:\n{}", below.join("\n"));
                 eprintln!("LayoutTree's warnings: {:?}", self.tree.warnings());
+                let fresh = self.fresh(window);
+                eprintln!("LayoutTree from scratch: {:?}", px(fresh[&node]));
+                eprintln!("{}", minimize(self.snapshot(), window));
                 if let Some(parent) = self.flat.parent(node) {
                     eprintln!("children: ours {} theirs {}", self.flat.children(parent).count(), self.tree.children(&self.ids[&parent]).unwrap().count());
                     for c in self.flat.children(parent) { eprintln!("   {:?} hidden {}", self.flat.kind(c), frame_of(&self.flat.decl(c)).hidden); }
@@ -312,10 +357,8 @@ impl Pair {
                 let children: Vec<String> = self.flat.children(node).map(|c| format!("  {:?} {:?}\n    ours {:?} theirs {:?}", self.flat.decl(c), self.flat.item(c), rects.get(&c).map(|&r| px(r)), self.tree.layout(&self.ids[&c]).ok().map(|_| px(theirs_of(c))))).collect();
                 panic!("{context}: ours {:?} theirs {:?}\n parent {:?}\n  ours {:?} theirs {:?}\n its children:\n{}", px(ours), px(theirs), self.flat.decl(node), rects.get(&node).map(|&r| px(r)), self.tree.layout(&self.ids[&node]).ok().map(|_| px(theirs_of(node))), children.join("\n"));
             }
-            off_by_one += usize::from(off == 1);
             assert_eq!(self.flat.size_of(node), [ours[1] - ours[0], ours[3] - ours[2]], "{context}: size_of");
         }
-        off_by_one
     }
 }
 
@@ -324,13 +367,13 @@ fn the_prototype_lays_out_as_layout_tree_through_edits() {
     let window = [PX * 640, PX * 480];
     // Every container's summary kept, so edits exercise them.
     craft_flat::WIDE.store(0, std::sync::atomic::Ordering::Relaxed);
-    let (mut checked, mut off) = (0, 0);
+    let mut checked = 0;
     let (mut visited, mut total, mut multiline, mut cycles, mut grid_rows) = (0, 0, 0, 0, 0);
     for seed in 0..1000u64 {
         let mut rng = StdRng::seed_from_u64(seed);
         let mut pair = Pair::new(&mut rng);
         for _ in 0..rng.random_range(1..60) { pair.add(&mut rng); }
-        off += pair.check(window, &format!("seed {seed}, built"));
+        pair.check(window, &format!("seed {seed}, built"));
         for step in 0..30 {
             let op = match rng.random_range(0..6) {
                 0 | 1 => { pair.add(&mut rng); "add" }
@@ -341,7 +384,7 @@ fn the_prototype_lays_out_as_layout_tree_through_edits() {
             // Every fifth step in a smaller window, with the edit: the
             // solve after it, and the one back, lay out a window change.
             let window = if step % 5 == 4 { [PX * 600, PX * 450] } else { window };
-            off += pair.check(window, &format!("seed {seed}, step {step} after {op} in {}x{}", window[0] / PX, window[1] / PX));
+            pair.check(window, &format!("seed {seed}, step {step} after {op} in {}x{}", window[0] / PX, window[1] / PX));
             checked += pair.nodes.len();
         }
         visited += pair.visited;
@@ -354,7 +397,81 @@ fn the_prototype_lays_out_as_layout_tree_through_edits() {
     println!("{cycles} checks not compared: LayoutTree found a cycle; {grid_rows} grids seen with several rows");
     assert!(grid_rows > 1000, "grids have several rows");
     assert!(multiline > 1000, "wraps break into lines");
-    println!("{checked} node checks; {off} one unit (1/65536 px) off");
+    println!("{checked} node checks, all exact");
+}
+
+/// Both engines from scratch on `nodes` (as [`Pair::snapshot`] gives them):
+/// the nodes (by index) whose rectangles differ by more than a unit, and
+/// whether LayoutTree saw a cycle.
+fn differ(nodes: &[(Option<usize>, Spec, Vec<Len>)], window: [Len; 2]) -> (Vec<usize>, bool) {
+    let (off, cycle, _) = differ_rects(nodes, window);
+    (off, cycle)
+}
+
+/// [`differ`], with both engines' rectangles by index (ours, theirs).
+fn differ_rects(nodes: &[(Option<usize>, Spec, Vec<Len>)], window: [Len; 2]) -> (Vec<usize>, bool, Vec<(Option<[Len; 4]>, Option<[Len; 4]>)>) {
+    let (mut flat, root) = Tree::new(nodes[0].1);
+    let mut tree: LayoutTree<Content> = LayoutTree::new();
+    let r = tree.root();
+    tree.update_node_params(&r, params(&nodes[0].1)).unwrap();
+    let mut handles = vec![(root, r)];
+    for (parent, spec, words) in &nodes[1..] {
+        let (p, q) = handles[parent.unwrap()];
+        let (node, content) = match spec.decl {
+            Decl::Text(text) => (flat.add_text(p, None, text, spec.item, words).unwrap(), Some(Content::Words { words: words.clone(), space: text.space, line: text.line })),
+            Decl::Leaf(Leaf { content: Some(size), .. }) => (flat.add(p, None, *spec).unwrap(), Some(Content::Fixed(size))),
+            _ => (flat.add(p, None, *spec).unwrap(), None),
+        };
+        let id: NodeId = match content { Some(c) => tree.add_node_with_context(&q, params(spec), c), None => tree.add_node(&q, params(spec)) }.unwrap().into();
+        handles.push((node, id));
+    }
+    flat.solve(window);
+    tree.solve_layout_with_measure(Xy::new(lu(window[0]), lu(window[1])), |_, content, wrap| content.map_or(Xy::new(Lu::ZERO, Lu::ZERO), |c| measure(c, wrap))).unwrap();
+    let cycle = tree.warnings().iter().any(|w| format!("{w:?}").contains("Cycle"));
+    let mut ours = HashMap::new();
+    flat.walk(|n, rect| { ours.insert(n, rect); });
+    let rects: Vec<(Option<[Len; 4]>, Option<[Len; 4]>)> = handles.iter().map(|(n, id)| {
+        (ours.get(n).copied(), tree.layout(id).ok().map(|b| [b.x[0], b.x[1], b.y[0], b.y[1]].map(|v| v.units())))
+    }).collect();
+    let off = rects.iter().enumerate().filter(|(_, (a, b))| match (a, b) {
+        (Some(a), Some(b)) => (0..4).any(|e| (a[e] - b[e]).abs() > 0),
+        _ => false,
+    }).map(|(k, _)| k).collect();
+    (off, cycle, rects)
+}
+
+/// `nodes` with subtrees removed while the engines still differ: the
+/// smallest failing tree found, printed with both engines' rectangles.
+fn minimize(mut nodes: Vec<(Option<usize>, Spec, Vec<Len>)>, window: [Len; 2]) -> String {
+    let fails = |nodes: &[(Option<usize>, Spec, Vec<Len>)]| { let (off, cycle) = differ(nodes, window); !off.is_empty() && !cycle };
+    if !fails(&nodes) { return "minimize: from scratch the engines agree".into(); }
+    let mut k = nodes.len() - 1;
+    while k >= 1 {
+        if k < nodes.len() {
+            // Without node k and its subtree (later nodes whose ancestry
+            // reaches k), indices remapped.
+            let mut gone = vec![false; nodes.len()];
+            for i in k..nodes.len() { gone[i] = i == k || nodes[i].0.is_some_and(|p| gone[p]); }
+            let mut map = vec![usize::MAX; nodes.len()];
+            let mut kept = Vec::new();
+            for (i, n) in nodes.iter().enumerate() {
+                if gone[i] { continue; }
+                map[i] = kept.len();
+                kept.push((n.0.map(|p| map[p]), n.1, n.2.clone()));
+            }
+            if fails(&kept) { nodes = kept; }
+        }
+        k -= 1;
+    }
+    let (off, _, rects) = differ_rects(&nodes, window);
+    let px = |r: Option<[Len; 4]>| r.map(|r| r.map(|v| v as f64 / 65536.0));
+    let mut out = format!("minimized to {} nodes (differing: {off:?}):\n", nodes.len());
+    for (i, (parent, spec, words)) in nodes.iter().enumerate() {
+        let depth = std::iter::successors(*parent, |&p| nodes[p].0).count();
+        out += &format!("{:indent$}#{i} {:?} {:?}{}\n", "", spec.decl, spec.item, if words.is_empty() { String::new() } else { format!(" words {:?}", words) }, indent = depth * 2);
+        out += &format!("{:indent$}   ours {:?} theirs {:?}\n", "", px(rects[i].0), px(rects[i].1), indent = depth * 2);
+    }
+    out
 }
 
 fn frame_of(decl: &Decl) -> Frame {

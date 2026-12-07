@@ -471,8 +471,8 @@ about 31,000 solves, not compared.
 
 The user, 2026-12-06: "This seems to be working. Let's try going until
 full parity." Every field of `LayoutParams`, in the order worked through
-(most used first). Status: **done** (matches `LayoutTree` within one unit in
-`flat/tests/parity.rs`), **partial**, or open.
+(most used first). Status: **done** (matches `LayoutTree` exactly, to the
+unit, in `flat/tests/parity.rs`), **partial**, or open.
 
 | # | Feature | Fields | Status |
 | --- | --- | --- | --- |
@@ -485,7 +485,7 @@ full parity." Every field of `LayoutParams`, in the order worked through
 | 7 | wraps (greedy lines, gap; fills inside) | `Sequence { lines: Some(Lines::new) }` | done |
 | 8 | grids: count, fixed/`fr`/content templates | `Grid { Count, Tracks }` | done (fit-content template grids open) |
 | 9 | hidden nodes | `node.disabled` | done |
-| 10 | size kinds: fraction, min-content, automatic, aspect ratio; bounds in any kind | `Size::{Frac, MinContent, Automatic, AspectRatio}` | |
+| 10 | size kinds: fraction, min-content, automatic, aspect ratio; bounds in any kind | `Size::{Frac, MinContent, Automatic, AspectRatio}` | partial: fractions done |
 | 11 | margins | `item.margin` | |
 | 12 | fill weights | `item.fill_weight` | |
 | 13 | remaining arrangements | `Arrange::{SpaceAround, SpaceEvenly}` | |
@@ -505,6 +505,26 @@ full parity." Every field of `LayoutParams`, in the order worked through
 | 27 | subgrids | `Subgrid`, `subgrid_rows` | |
 | 28 | lanes (masonry) | `Grid { lanes }` | |
 | 29 | geometry: turned, transforms, outlines, containment, contours, clearance | `node.turned`, `transform`, `outline`, `containment`, `contour_spacing`, `clearance` | |
+
+Rules found on the way (item 10 and the exactness):
+
+- A fraction is of its parent's content box; along a stack's axis, of the
+  box less the gaps between children; in a wrap's line, of the whole box.
+- A box that fits fractions of itself is solved as craft_layout's
+  `fit_stack` does: from an estimate of nothing, a fraction its bounds
+  change counts as the bound, the rest are free, and the box is the fixed
+  part over what the free fractions leave, until it settles (the fixed part
+  alone when they leave under 1/1000). Gaps are left out of the basis, in a
+  wrap too.
+- Centering (alignment and the center arrangement) rounds in window
+  coordinates: the middle of the room and half the size, each half to even.
+  Rounding the slack relative to the parent instead was the whole of the
+  one-unit drift once put down to float math; with it, parity is exact.
+
+The test harness minimizes a failing tree (removes subtrees while the
+engines still differ, from scratch) and prints it with both engines'
+rectangles; it also solves a fresh `LayoutTree` to tell a stale oracle from
+a real difference.
 
 ## 7. Open questions
 
