@@ -51,9 +51,24 @@ effects delivered at a transaction's end or `flush`), checked against it.
   Checked by `tests/chains.rs` (ported from craft_reactive's), the model
   test (a filtered count and a sorted `first`, both reading a cell) and
   the differential test (count, max, a sorted window, `any`, `last`
-  against craft_reactive's). Not yet: `collect` into a collection
-  (craft_reactive's key-order `collect`, and `project`), `sort_by` with a
-  comparator.
+  against craft_reactive's). `unordered()` is a bag: its `collect` a
+  `Vec`. `sort_by` with a comparator is not built.
+- **Projections** (`src/project.rs`): collections a cell writes.
+  `cx.project(|cx, out| …)` edits one through a `Draft` (`insert`,
+  `remove`, `reconcile`, `clear`); a chain's `collect` in key order keeps
+  one entry by entry (a write to an entry runs its stages alone). A
+  projection is two families made one after the other: its collection and
+  its producer (the next family's slot 0), so its handle finds the
+  producer with no lookup. Every read of it (`get`, `iter`, `len`, a
+  chain's sink, `depend_on`) brings the producer up to date first and
+  reads it; the producer is never a change, so a reader runs again only
+  when an entry it read changed. Its whole-read proxy reads the producer
+  (else a reader checked past the proxy before the producer ran would miss
+  the producer's writes: found by the model test). Writes compare: an
+  equal value changes nothing. Reads take a `Collection` (a collection's
+  or a projection's handle); `PRODUCED` is a constant, so a plain
+  collection's reads and sinks test nothing (sink columns are
+  monomorphized with or without a producer).
 - **Keys.** A family's members and a collection's entries find their
   slots by sorted blocks of at most 128 keys (`src/sorted.rs`), each
   block's last key in one contiguous list: a lookup halves down to 8 keys,
@@ -83,8 +98,10 @@ In a rule, every read is a dependency: a rule's body is a track block.
   a whole collection (any insert, removal or change, nothing walked), a
   family as a group (a member's value changes, or a member is made by
   another's read; members recomputing to the same values are no change).
-- A family or collection read whole (`depend_on`, `iter`, a missing key)
-  is a cell: its **proxy**, a slot of one `Whole` family, made on the
+- A key missing from a collection, read in a rule, takes a slot of its
+  own (no value) that the rule reads: its arrival wakes that rule alone (a
+  selection's rows: two run, not all).
+- A family or collection read whole (`depend_on`, `iter`) is a cell: its **proxy**, a slot of one `Whole` family, made on the
   first whole read. A family's proxy reads every member (one edge each,
   one more when a member is made); a collection's reads nothing and is
   raised by its writes. From there it is an ordinary dependency:
@@ -498,10 +515,11 @@ paths that have them now.
 | `keyed`, `insert`, `remove`, `get`, `get_mut`, `iter`, `len`, `keys` | yes (`len`, `keys`: whole reads, as `iter`) |
 | `family`, `at` | yes |
 | chains: `map`, `filter`, `filter_map`, `inspect`, `sort_by_key`, `unordered`, `skip`, `take`, `rev`; `sum`, `count`, `any`, `all`, `min`, `max`, `first`, `last`, `nth`, `position_of`, `collect` into a `Vec` | yes (`src/chain.rs`) |
-| `collect` by key into a collection, `project`, `changed_since` | not yet |
+| `collect` by key into a collection, `project`, `Draft` (`insert`, `remove`, `reconcile`, `clear`) | yes (`tests/projections.rs`) |
+| `changed_since`, `Draft::changed` | not yet |
 | `sort_by` (a comparator), `product`, `chain.par()` | not yet |
 | `writable`, `derive_in_place`, `which`, `replace`, `take`, `is_observed` | yes (`tests/cells.rs`) |
-| `Draft` (`reconcile`, bulk edits), `recursive_family` | not yet |
+| `recursive_family` | not yet |
 | models: `model`, `fields`, `Field`, `lens`, `entry`, aspects | not yet |
 | scopes: `scope`, `scope_in`, `on_cleanup`, `this`, dispose | yes |
 | scopes: handlers (`call`, `handler`), `enter`, `is_live`, `alloc`, disposing one effect | not yet |

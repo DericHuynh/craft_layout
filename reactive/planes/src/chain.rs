@@ -17,11 +17,16 @@ use alloc::collections::BTreeSet;
 
 /// `keyed.iter()` and the stages after it: a collection and what each
 /// entry goes through, composed (`M`: the context's mode, inferred).
-pub struct Chain<K, V, S, B: Brand = Dynamic, M = Local> { c: Keyed<K, V, B>, s: S, _m: PhantomData<fn() -> M> }
+/// `from`: the collection's producer (a projection's), or `NONE`.
+pub struct Chain<K, V, S, B: Brand = Dynamic, M = Local> { pub(crate) c: Keyed<K, V, B>, pub(crate) s: S, pub(crate) from: Id, _m: PhantomData<fn() -> M> }
 
 impl<K, V, B: Brand> Keyed<K, V, B> {
     /// A chain over the collection's entries, in key order.
-    pub fn iter<M>(self) -> Chain<K, V, Same, B, M> { Chain { c: self, s: Same, _m: PhantomData } }
+    pub fn iter<M>(self) -> Chain<K, V, Same, B, M> { Chain::over(self, NONE) }
+}
+
+impl<K, V, B: Brand, M> Chain<K, V, Same, B, M> {
+    pub(crate) fn over(c: Keyed<K, V, B>, from: Id) -> Self { Chain { c, s: Same, from, _m: PhantomData } }
 }
 
 /// What a chain does with an entry: its item, handed to `then` (by
@@ -197,11 +202,14 @@ impl<K: PartialEq, T, X> Pick<K, T, X> for Position<K> {
 /// A sink's column: the chain's source and stages, its fold, the value it
 /// shows, and the entries changed since it ran (each once, with its value
 /// before; `noted` marks them).
-struct FoldCol<K, V, S, A, C, O> { src: u32, stage: S, agg: A, acc: UnsafeCell<C>, out: Chunks<MaybeUninit<O>>, deltas: UnsafeCell<Vec<(u32, Option<V>)>>, noted: UnsafeCell<Plane>, _k: PhantomData<fn() -> K> }
+struct FoldCol<K, V, S, A, C, O, const FROM: bool> { src: u32, from: Id, stage: S, agg: A, acc: UnsafeCell<C>, out: Chunks<MaybeUninit<O>>, deltas: UnsafeCell<Vec<(u32, Option<V>)>>, noted: UnsafeCell<Plane>, _k: PhantomData<fn() -> K> }
 
-impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Out>> Ops<M, B> for FoldCol<K, V, S, A, A::Acc, A::Out> {
+impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Out>, const FROM: bool> Ops<M, B> for FoldCol<K, V, S, A, A::Acc, A::Out, FROM> {
     fn vals(&self) -> *const () { &self.out as *const _ as *const () }
     fn run(&self, cx: &Cx<M, B>, _: u32, _: (usize, usize), had: bool, full: bool) -> bool {
+        // Over a projection: its producer first (its writes are noted here).
+        // (A constant: a plain collection's sinks have no test.)
+        if FROM { produce(cx, self.from) }
         let col = cx.keyed_col::<K, V>(self.src);
         let deltas = unsafe { &mut *self.deltas.get() };
         let noted = unsafe { &mut *self.noted.get() };
@@ -251,17 +259,24 @@ impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Ou
     }
 }
 
+/// A sink over a projection brings its producer up to date: out of line,
+/// off a plain collection's path.
+#[cold]
+#[inline(never)]
+pub(crate) fn produce<M: Mode, B: Brand>(cx: &Cx<M, B>, p: Id) { cx.fetch(p) }
+
 impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where S: Stage<M, B, K, V> {
     /// Each item mapped by `f(cx, key, item)`.
-    pub fn map<W, F: Fn(&Cx<M, B>, &K, &S::Out) -> W>(self, f: F) -> Chain<K, V, MapS<S, F, W>, B, M> { Chain { c: self.c, s: MapS(self.s, f, PhantomData), _m: PhantomData } }
+    pub fn map<W, F: Fn(&Cx<M, B>, &K, &S::Out) -> W>(self, f: F) -> Chain<K, V, MapS<S, F, W>, B, M> { Chain { c: self.c, from: self.from, s: MapS(self.s, f, PhantomData), _m: PhantomData } }
     /// The items `keep` holds for.
-    pub fn filter<F: Fn(&Cx<M, B>, &K, &S::Out) -> bool>(self, keep: F) -> Chain<K, V, FilterS<S, F>, B, M> { Chain { c: self.c, s: FilterS(self.s, keep), _m: PhantomData } }
+    pub fn filter<F: Fn(&Cx<M, B>, &K, &S::Out) -> bool>(self, keep: F) -> Chain<K, V, FilterS<S, F>, B, M> { Chain { c: self.c, from: self.from, s: FilterS(self.s, keep), _m: PhantomData } }
     /// Each item mapped by `f`, those it gives `None` left out.
-    pub fn filter_map<W, F: Fn(&Cx<M, B>, &K, &S::Out) -> Option<W>>(self, f: F) -> Chain<K, V, FilterMapS<S, F, W>, B, M> { Chain { c: self.c, s: FilterMapS(self.s, f, PhantomData), _m: PhantomData } }
+    pub fn filter_map<W, F: Fn(&Cx<M, B>, &K, &S::Out) -> Option<W>>(self, f: F) -> Chain<K, V, FilterMapS<S, F, W>, B, M> { Chain { c: self.c, from: self.from, s: FilterMapS(self.s, f, PhantomData), _m: PhantomData } }
     /// `f` called on each item as it passes (when the sink folds it).
-    pub fn inspect<F: Fn(&Cx<M, B>, &K, &S::Out)>(self, f: F) -> Chain<K, V, InspectS<S, F>, B, M> { Chain { c: self.c, s: InspectS(self.s, f), _m: PhantomData } }
-    /// Any order will do (a bag): the keys' order is one.
-    pub fn unordered(self) -> Self { self }
+    pub fn inspect<F: Fn(&Cx<M, B>, &K, &S::Out)>(self, f: F) -> Chain<K, V, InspectS<S, F>, B, M> { Chain { c: self.c, from: self.from, s: InspectS(self.s, f), _m: PhantomData } }
+    /// Any order will do (a bag): its `collect` is a `Vec` (in the keys'
+    /// order, one of them).
+    pub fn unordered(self) -> Bag<K, V, S, B, M> { Bag(self) }
 
     /// The sink folding the items by `agg`: a cell.
     /// (The public sinks bound what the caller hands in: the stages, the
@@ -269,14 +284,19 @@ impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where 
     fn fold<A: Agg<M, B, K, S::Out>>(self, cx: &mut Cx<M, B>, agg: A) -> Derived<A::Out, B> {
         cx.before_write();
         let src = fam_of(self.c.id);
-        let col = Box::new(FoldCol::<K, V, S, A, A::Acc, A::Out> { src, stage: self.s, agg, acc: UnsafeCell::new(A::Acc::default()), out: Chunks::new(), deltas: UnsafeCell::new(Vec::new()), noted: UnsafeCell::new(Plane::default()), _k: PhantomData });
-        col.out.push(MaybeUninit::uninit());
+        let col = if self.from == NONE { Self::fold_col::<A, false>(src, self.from, self.s, agg) } else { Self::fold_col::<A, true>(src, self.from, self.s, agg) };
         let f = cx.new_fam(Kind::Sum, col);
         let g = cx.g.get_mut();
         g.fams[f as usize].slot();
         g.fams[f as usize].marks.set(DIRTY, 0);
         g.fams[src as usize].notify.push(id(f, 0));
         Derived::at(id(f, 0), cx.g.get_mut().root)
+    }
+
+    fn fold_col<'a, A: Agg<M, B, K, S::Out> + 'a, const FROM: bool>(src: u32, from: Id, stage: S, agg: A) -> Box<dyn Ops<M, B> + 'a> where S: 'a, K: 'a, V: 'a, A::Acc: 'a, A::Out: 'a {
+        let col = Box::new(FoldCol::<K, V, S, A, A::Acc, A::Out, FROM> { src, from, stage, agg, acc: UnsafeCell::new(A::Acc::default()), out: Chunks::new(), deltas: UnsafeCell::new(Vec::new()), noted: UnsafeCell::new(Plane::default()), _k: PhantomData });
+        col.out.push(MaybeUninit::uninit());
+        col
     }
 
     /// The sum of the items, kept by differences.
@@ -320,8 +340,6 @@ impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where 
     pub fn skip(self, n: usize) -> ByKey<K, V, S, B, M> { self.by_key().skip(n) }
     /// In the keys' order turned around.
     pub fn rev(self) -> ByKey<K, V, S, B, M> { self.by_key().rev() }
-    /// The items, in key order.
-    pub fn collect(self, cx: &mut Cx<M, B>) -> Derived<Vec<(K, S::Out)>, B> where S::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.by_key().collect_in(cx) }
     /// Where `key`'s item is in key order (if it passes the stages).
     pub fn position_of(self, cx: &mut Cx<M, B>, key: K) -> Derived<Option<usize>, B> where S: Holds<M> + Outlives<B>, S::Out: Clone, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.by_key().position_in(cx, key) }
 }
@@ -384,4 +402,23 @@ impl<K: Clone + PartialEq, T: Clone + PartialEq, X> Pick<K, T, X> for LastOf {
         } else { return w.items(acc).last().map(|(k, t)| (k.clone(), t.clone())) };
         e.map(|((_, k), t)| (k.clone(), t.clone()))
     }
+}
+
+/// `unordered()`: a chain in any order. Its sinks are the chain's; its
+/// `collect` a `Vec`.
+pub struct Bag<K, V, S, B: Brand = Dynamic, M = Local>(Chain<K, V, S, B, M>);
+
+impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Bag<K, V, S, B, M> where S: Stage<M, B, K, V> {
+    pub fn map<W, F: Fn(&Cx<M, B>, &K, &S::Out) -> W>(self, f: F) -> Bag<K, V, MapS<S, F, W>, B, M> { Bag(self.0.map(f)) }
+    pub fn filter<F: Fn(&Cx<M, B>, &K, &S::Out) -> bool>(self, keep: F) -> Bag<K, V, FilterS<S, F>, B, M> { Bag(self.0.filter(keep)) }
+    pub fn filter_map<W, F: Fn(&Cx<M, B>, &K, &S::Out) -> Option<W>>(self, f: F) -> Bag<K, V, FilterMapS<S, F, W>, B, M> { Bag(self.0.filter_map(f)) }
+    pub fn inspect<F: Fn(&Cx<M, B>, &K, &S::Out)>(self, f: F) -> Bag<K, V, InspectS<S, F>, B, M> { Bag(self.0.inspect(f)) }
+    /// The items, in some order.
+    pub fn collect(self, cx: &mut Cx<M, B>) -> Derived<Vec<(K, S::Out)>, B> where S::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.0.by_key().collect_in(cx) }
+    pub fn sum(self, cx: &mut Cx<M, B>) -> Derived<S::Out, B> where S::Out: Copy + Default + PartialEq + Add<Output = S::Out> + Sub<Output = S::Out> + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Outlives<B> { self.0.sum(cx) }
+    pub fn count(self, cx: &mut Cx<M, B>) -> Derived<usize, B> where S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Outlives<B> { self.0.count(cx) }
+    pub fn any<P: Fn(&Cx<M, B>, &K, &S::Out) -> bool + Holds<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, p: P) -> Derived<bool, B> where S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Outlives<B> { self.0.any(cx, p) }
+    pub fn all<P: Fn(&Cx<M, B>, &K, &S::Out) -> bool + Holds<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, p: P) -> Derived<bool, B> where S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Outlives<B> { self.0.all(cx, p) }
+    pub fn max(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, S::Out)>, B> where S::Out: Ord + Clone + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.0.max(cx) }
+    pub fn min(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, S::Out)>, B> where S::Out: Ord + Clone + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.0.min(cx) }
 }

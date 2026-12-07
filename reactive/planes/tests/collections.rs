@@ -99,8 +99,9 @@ fn collection_basics() {
     });
 }
 
-/// A rule reading a present key runs again when that entry changes or
-/// goes, not for other entries; once it is missing, any write runs it.
+/// A rule reading a key runs again when that entry changes, goes or comes,
+/// not for other entries: a missing key read in a rule keeps a slot (no
+/// value) the rule reads.
 #[test]
 fn a_key_read_present_then_missing() {
     let (runs, r) = counter();
@@ -120,13 +121,17 @@ fn a_key_read_present_then_missing() {
         assert_eq!(runs.get(), 3);
         cx.insert(c, 3, 30);
         assert_eq!(cx[d], None);
-        assert_eq!(runs.get(), 4, "missing: the whole collection is read");
+        assert_eq!(runs.get(), 3, "missing: its own slot, not the collection");
         cx.insert(c, 1, 12);
         assert_eq!(cx[d], Some(12));
-        assert_eq!(runs.get(), 5);
+        assert_eq!(runs.get(), 4);
         cx.insert(c, 4, 40);
         assert_eq!(cx[d], Some(12));
-        assert_eq!(runs.get(), 5, "present again: the entry alone");
+        assert_eq!(runs.get(), 4, "present again: the entry alone");
+        let e = cx.derive(move |cx| cx.get(c, &9).copied());
+        assert_eq!(cx[e], None);
+        cx.insert(c, 9, 90);
+        assert_eq!(cx[e], Some(90), "a key never there arrives");
     });
 }
 

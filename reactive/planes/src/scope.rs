@@ -327,7 +327,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             unsafe { (*fam.ops).clear(present) };
             // A sum's one slot, a family's members, a collection's entries:
             // made again as the emptied family is used.
-            if fam.kind == Kind::Sum { fam.slot(); fam.marks.set(DIRTY, 0); }
+            if matches!(fam.kind, Kind::Sum | Kind::Project) { fam.slot(); fam.marks.set(DIRTY, 0); }
         }
         g.sc.graveyard = cells;
         g.sc.graveyard.clear();

@@ -36,7 +36,9 @@ use sorted::Sorted;
 mod scope;
 pub use scope::Scope;
 mod chain;
-pub use chain::{Chain, Ordered, Stage, Agg, Pick};
+pub use chain::{Chain, Ordered, Bag, Stage, Agg, Pick};
+mod project;
+pub use project::{Collection, Draft};
 #[cfg(feature = "std")]
 mod tasks;
 #[cfg(feature = "std")]
@@ -401,7 +403,7 @@ impl<T: PartialEq> Packed<T> {
 // ---------------------------------------------------------------- families
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind { Input, State, Keyed, Derived, Effect, Member, #[cfg_attr(not(feature = "std"), allow(dead_code))] Async, Whole, Sum }
+enum Kind { Input, State, Keyed, Derived, Effect, Member, #[cfg_attr(not(feature = "std"), allow(dead_code))] Async, Whole, Sum, Project }
 
 /// What a family's typed column does, seen by the graph.
 trait Ops<M: Mode, B: Brand> {
@@ -491,6 +493,10 @@ struct Fam<M: Mode, B: Brand> {
     proxy: u32,
     /// Queued with the graph's effect families.
     queued: bool,
+    /// A projection's collection: the next family's slot 0 writes it, and
+    /// its proxy reads that producer (checked through it, the producer's
+    /// writes raise it before a reader walks past).
+    produced: bool,
     /// An effect family's slots' creation numbers: the flush delivers in
     /// creation order across families.
     made: Col<u64>,
@@ -510,7 +516,7 @@ impl<M: Mode, B: Brand> Fam<M, B> {
             kind, marks: Marks::default(),
             readers: Col::new(), readers_over: Vec::new(), sources: Col::new(), sources_over: Vec::new(), sources_free: Vec::new(),
             readers_free: Vec::new(), free: Vec::new(), reused: false,
-            notify: Vec::new(), proxy: NO_PROXY, queued: false, made: Col::new(), ops, vals,
+            notify: Vec::new(), proxy: NO_PROXY, queued: false, produced: false, made: Col::new(), ops, vals,
         }
     }
     fn slot(&mut self) {
@@ -1036,6 +1042,11 @@ handle!(
 handle!(
     /// A collection: keys to values, written through `&mut Cx`.
     Keyed<K, V>);
+handle!(
+    /// A collection a cell writes: `cx.project(rule)`, or a chain's
+    /// `collect` in key order. Read as a collection (`get`, `iter`, `len`,
+    /// chains), never written.
+    Projection<K, V>);
 handle!(
     /// `cx.map(collection, f)`: a value per entry of a collection, `f` of
     /// the entry's key and value (and the cells it reads), kept while read.
@@ -1876,6 +1887,11 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             let start = g.reads.len();
             g.reads.extend((0..members).map(|m| id(f, m)));
             self.reconcile(p, start);
+        } else if fam.produced {
+            // A projection's: its producer (its run reads its sources again).
+            let start = g.reads.len();
+            g.reads.push(project::producer(f));
+            self.reconcile(p, start);
         }
         p
     }
@@ -2350,14 +2366,15 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// The number of entries of collection `c` (a whole read: as `iter`).
-    pub fn len<K: Ord + Clone, V, H: Under<B>>(&self, c: Keyed<K, V, H>) -> usize {
-        let f = fam_of(c.of(self));
+    pub fn len<C: Collection<B>>(&self, c: C) -> usize {
+        let f = c.fam_in(self);
+        if C::PRODUCED { self.fetch(project::producer(f)); }
         self.read_whole(f);
         self.gr().fams[f as usize].marks.blocks.iter().map(|b| b[PRESENT].count_ones() as usize).sum()
     }
 
     /// The keys of collection `c`, in slot order (a whole read: as `iter`).
-    pub fn keys<'a, K: Ord + Clone + 'a, V: 'a, H: Under<B>>(&'a self, c: Keyed<K, V, H>) -> impl Iterator<Item = &'a K> { self.iter(c).map(|(k, _)| k) }
+    pub fn keys<'a, C: Collection<B>>(&'a self, c: C) -> impl Iterator<Item = &'a C::K> where C::K: Ord + Clone + 'a, C::V: 'a { self.iter(c).map(|(k, _)| k) }
 }
 
 impl<M: Mode, B: Brand, H: Under<B>, T> Index<Writable<T, H>> for Cx<M, B> {
@@ -2648,19 +2665,35 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// `key`'s value, if it has one (a rule reading a missing key reads the
     /// whole collection, so the key's arrival wakes it).
-    pub fn get<'a, K: Ord + Clone + 'a, V: 'a, H: Under<B>>(&'a self, c: Keyed<K, V, H>, key: &K) -> Option<&'a V> {
-        let f = fam_of(c.of(self));
-        let col = self.keyed_ref::<K, V>(f);
+    pub fn get<'a, C: Collection<B>>(&'a self, c: C, key: &C::K) -> Option<&'a C::V> where C::K: Ord + Clone + 'a, C::V: 'a {
+        let f = c.fam_in(self);
+        if C::PRODUCED { self.fetch(project::producer(f)); }
+        let col = self.keyed_ref::<C::K, C::V>(f);
         match col.index.get(key) {
             Some(s) if self.gr().fams[f as usize].marks.get(PRESENT, s) => {
                 self.record(id(f, s));
                 Some(unsafe { col.vals[s as usize].assume_init_ref() })
             }
-            _ => {
-                self.read_whole(f);
-                None
-            }
+            Some(s) => { self.record(id(f, s)); None }
+            None => { self.absent_key::<C::K, C::V>(f, key); None }
         }
+    }
+
+    /// A rule read `key`, missing from collection `f`: the key takes a slot
+    /// (no value), which the rule reads, so its arrival (an insert, a
+    /// projection's write) wakes that rule alone. Outside a rule, nothing.
+    #[cold]
+    fn absent_key<K: Ord + Clone, V>(&self, f: u32, key: &K) {
+        if self.gr().running == NONE { return; }
+        #[cfg(feature = "std")]
+        if self.gr().running == PAR { par::conflict() }
+        let col = self.keyed_col::<K, V>(f);
+        let next = col.keys.len() as u32;
+        let (s, _) = col.index.get_or_insert(key.clone(), || next);
+        col.keys.push(key.clone());
+        col.vals.push(MaybeUninit::uninit());
+        self.g().fams[f as usize].slot();
+        self.record(id(f, s));
     }
 
     /// `key`'s value to change in place.
@@ -2698,10 +2731,11 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// The collection's entries in slot order.
-    pub fn iter<'a, K: Ord + Clone + 'a, V: 'a, H: Under<B>>(&'a self, c: Keyed<K, V, H>) -> impl Iterator<Item = (&'a K, &'a V)> {
-        let f = fam_of(c.of(self));
+    pub fn iter<'a, C: Collection<B>>(&'a self, c: C) -> impl Iterator<Item = (&'a C::K, &'a C::V)> where C::K: Ord + Clone + 'a, C::V: 'a {
+        let f = c.fam_in(self);
+        if C::PRODUCED { self.fetch(project::producer(f)); }
         self.read_whole(f);
-        let col = self.keyed_ref::<K, V>(f);
+        let col = self.keyed_ref::<C::K, C::V>(f);
         let present = self.gr().fams[f as usize].marks.plane(PRESENT);
         col.keys.iter().zip(col.vals.iter()).enumerate().filter(move |(s, _)| present.contains(*s as u32)).map(|(_, (k, v))| (k, unsafe { v.assume_init_ref() }))
     }

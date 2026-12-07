@@ -7,7 +7,7 @@
 //! each read last time is what it reads now). Locally and with `settle`'s
 //! threads.
 
-use craft_planes::{Cx, Derived, Family, Input, Keyed, Local, Map, Mode, Shared};
+use craft_planes::{Cx, Derived, Family, Input, Keyed, Local, Map, Mode, Projection, Shared};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,6 +29,11 @@ enum Term {
     MapGet(u32),
     MapIter,
     MapDepend,
+    /// Key `k` of a collected chain over the collection (a filter reading
+    /// input 0).
+    ProjGet(u32),
+    /// The collected chain's entries.
+    ProjIter,
     /// If cell `0` is even the first term, else the second.
     Choose(usize, Box<Term>, Box<Term>),
 }
@@ -41,7 +46,7 @@ struct Program { inputs: Vec<u64>, rules: Vec<Vec<Term>>, effects: Vec<usize>, o
 
 fn term(rng: &mut StdRng, cells: usize, depth: u32) -> Term {
     match rng.random_range(0..if depth > 0 { 9 } else { 8 }) {
-        7 => match rng.random_range(0..3) { 0 => Term::MapGet(rng.random_range(0..KEYS)), 1 => Term::MapIter, _ => Term::MapDepend },
+        7 => match rng.random_range(0..5) { 0 => Term::MapGet(rng.random_range(0..KEYS)), 1 => Term::MapIter, 2 => Term::MapDepend, 3 => Term::ProjGet(rng.random_range(0..KEYS)), _ => Term::ProjIter },
         0 | 1 => Term::Cell(rng.random_range(0..cells)),
         2 => Term::Member(rng.random_range(0..KEYS)),
         3 => Term::FamDepend,
@@ -98,7 +103,7 @@ struct St {
 enum H { I(Input<u64>), D(Derived<u64>) }
 
 #[derive(Clone)]
-struct World { st: Arc<Mutex<St>>, cells: Vec<H>, fam: Family<u32, u64>, col: Keyed<u32, u64>, map: Map<u32, u64> }
+struct World { st: Arc<Mutex<St>>, cells: Vec<H>, fam: Family<u32, u64>, col: Keyed<u32, u64>, map: Map<u32, u64>, proj: Projection<u32, u64> }
 
 fn read<M: Mode>(cx: &Cx<M>, h: H) -> u64 { match h { H::I(h) => cx[h], H::D(h) => cx[h] } }
 
@@ -117,6 +122,8 @@ fn eval<M: Mode>(cx: &Cx<M>, w: &World, t: &Term) -> u64 {
         Term::MapGet(k) => cx.map_get(w.map, k).copied().unwrap_or(5),
         Term::MapIter => cx.map_iter(w.map).map(|(_, v)| *v).sum::<u64>() % 7,
         Term::MapDepend => { cx.depend_on(w.map); 0 }
+        Term::ProjGet(k) => cx.get(w.proj, k).copied().unwrap_or(5),
+        Term::ProjIter => cx.iter(w.proj).map(|(k, v)| *k as u64 + *v).sum::<u64>() % 7,
         Term::Choose(c, a, b) => if read(cx, w.cells[*c]) % 2 == 0 { eval(cx, w, a) } else { eval(cx, w, b) },
     }
 }
@@ -138,11 +145,16 @@ fn snap<M: Mode>(cx: &Cx<M>, w: &World, t: &Term, prev: Option<&[u64]>) -> Vec<u
         Term::Iter | Term::ColDepend => vec![w.st.lock().unwrap().col_ver],
         Term::Get(k) => {
             let st = w.st.lock().unwrap();
-            // Present when read: the entry; missing: the whole collection.
+            // The entry, present or missing (a missing key read in a rule
+            // keeps a slot of its own).
             let present = match prev { Some(p) => p[0] == 1, None => cx.get(w.col, k).is_some() };
-            if present { vec![1, st.key_ver[*k as usize]] } else { vec![0, st.col_ver] }
+            vec![present as u64, st.key_ver[*k as usize]]
         }
         Term::Untracked(_) => vec![],
+        // A collected entry: its item (written only when it differs).
+        Term::ProjGet(k) => match cx.get(w.proj, k) { Some(v) => vec![1, *v], None => vec![0] },
+        // The collected entries (a whole read: any write to them).
+        Term::ProjIter => cx.iter(w.proj).flat_map(|(k, v)| [*k as u64, *v]).collect(),
         // Present when read: the member's value (it reruns on a write to
         // the entry, and its readers only if the value moved); missing: the
         // whole collection.
@@ -215,6 +227,8 @@ fn model(p: &Program, inputs: &[u64], col: &BTreeMap<u32, u64>) -> Vec<u64> {
                 Term::MapGet(k) => col.get(k).map(|v| (v + i0) % 3).unwrap_or(5),
                 Term::MapIter => col.values().map(|v| (v + i0) % 3).sum::<u64>() % 7,
                 Term::MapDepend => 0,
+                Term::ProjGet(k) => col.get(k).and_then(|&v| proj(v, i0)).unwrap_or(5),
+                Term::ProjIter => col.iter().filter_map(|(&k, &v)| proj(v, i0).map(|p| k as u64 + p)).sum::<u64>() % 7,
                 Term::Get(k) => col.get(k).copied().unwrap_or(5),
                 Term::Choose(c, a, b) => if cells[*c] % 2 == 0 { ev(a, cells, member, col) } else { ev(b, cells, member, col) },
             }
@@ -224,6 +238,9 @@ fn model(p: &Program, inputs: &[u64], col: &BTreeMap<u32, u64>) -> Vec<u64> {
     }
     cells
 }
+
+/// The collected chain's item for an entry's value.
+fn proj(v: u64, i0: u64) -> Option<u64> { ((v + i0) % 3 != 0).then_some(v * 2 + i0 % 2) }
 
 /// The mapped sum's term for an entry.
 fn mapped(k: u32, v: u64, i0: u64) -> u64 { v * k as u64 + i0 }
@@ -248,7 +265,8 @@ macro_rules! run_model {
         let even = cx.derive(move |cx| cx[even] as u64);
         let first = col.iter().sort_by_key(move |cx: &Cx<$m>, _: &u32, v: &u64| (v + cx[i0]) % 4).filter(|_, k: &u32, _| k % 2 == 0).first(cx);
         let first = cx.derive(move |cx| cx[first].map(|(k, v)| k as u64 * 10 + v).unwrap_or(99));
-        let mut w = World { st: st.clone(), cells: inputs.iter().map(|&h| H::I(h)).chain([H::D(sum), H::D(msum), H::D(even), H::D(first)]).collect(), fam, col, map };
+        let proj_h = col.iter().filter_map(move |cx: &Cx<$m>, _: &u32, &v: &u64| proj(v, cx[i0])).collect(cx);
+        let mut w = World { st: st.clone(), cells: inputs.iter().map(|&h| H::I(h)).chain([H::D(sum), H::D(msum), H::D(even), H::D(first)]).collect(), fam, col, map, proj: proj_h };
         let mut rules = Vec::new();
         for (r, ts) in p.rules.iter().enumerate() {
             let (w2, ts) = (w.clone(), ts.clone());

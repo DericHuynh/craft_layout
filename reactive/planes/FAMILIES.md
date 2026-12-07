@@ -1,7 +1,7 @@
 # craft_planes on families (FAMILIES.md of craft_reactive, here)
 
 Status: plan (2026-12-07); steps A, B and C (over collections) done; D for
-sinks into cells. The construct is
+sinks into cells and collections. The construct is
 craft_reactive's `FAMILIES.md` (accepted 2026-12-05): the store is a
 function from keys to tasks ("Build systems à la carte"); a **family** is a
 key space with one task function (or none, for inputs), values in a
@@ -79,11 +79,12 @@ Done for sinks into cells (`src/chain.rs`): one fold column,
 `collect` of a window); stages composed per entry (`Stage::apply` hands
 the item by reference to the sink: no clone for an unmapped chain). Over
 the collection, delta by the noted entries (as the sum before it: 4.7%
-fewer instructions). Left: a fold over a map (deltas by the members that
-ran: a member's run would note the fold, in the map's task, off the
-other paths), and collections as outputs (`collect` by key, `project`):
-a collection whose producer is a cell, its reads fetching the producer
-first.
+fewer instructions). Collections as outputs too (`src/project.rs`): `project` and
+`collect` by key, a collection whose producer is the next family's cell,
+its reads fetching the producer first (a constant for plain collections).
+Left: a fold over a map (deltas by the members that ran: a member's run
+would note the fold, in the map's task, off the other paths); maps over
+projections.
 
 Not here: models with per-field changes (craft_reactive's aspects), holds
 across async cells.
