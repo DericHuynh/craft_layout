@@ -135,6 +135,35 @@ fn a_key_read_present_then_missing() {
     });
 }
 
+/// A missing key's slot goes when nothing reads it: a rule asking for a
+/// new missing key each run keeps two slots, not one per key, and a key
+/// that arrives in a reused slot is found, its readers woken.
+#[test]
+fn slots_of_missing_keys_nothing_reads_are_reused() {
+    craft_planes::root(|cx| {
+        let c = cx.keyed::<u32, u64>();
+        let at = cx.input(1000u32);
+        let d = cx.derive(move |cx| cx.get(c, &cx[at]).copied());
+        for k in 1000..1200 { cx[at] = k; assert_eq!(cx[d], None); }
+        assert!(cx.__census().inputs <= 4, "slots: {}", cx.__census().inputs);
+        // The key read now is still found (its slot kept).
+        cx.insert(c, 1199, 7);
+        assert_eq!(cx[d], Some(7));
+        // Keys inserted take freed slots; every one is found.
+        for k in 0..100u32 { cx.insert(c, k, k as u64); }
+        for k in 0..100u32 { assert_eq!(cx.get(c, &k), Some(&(k as u64))); }
+        for k in 1000..1199u32 { assert_eq!(cx.get(c, &k), None, "{k}"); }
+        assert_eq!(cx.iter(c).count(), 101);
+        // A rule reading a key that comes later is woken in its slot.
+        cx[at] = 50_000;
+        assert_eq!(cx[d], None);
+        cx[at] = 50_001;
+        assert_eq!(cx[d], None);
+        cx.insert(c, 50_001, 1);
+        assert_eq!(cx[d], Some(1));
+    });
+}
+
 /// Iterating runs again on any insert, write or removal.
 #[test]
 fn iterating_reads_every_write() {

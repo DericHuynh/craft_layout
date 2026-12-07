@@ -33,9 +33,6 @@ impl<E> App<E> {
     #[cfg(feature = "std")]
     pub fn poll(&mut self) -> usize { self.cx.poll_ready() }
 
-    /// Takes the diagnostics reported so far.
-    pub fn take_diagnostics(&mut self) -> Vec<Diagnostic> { self.cx.take_diagnostics() }
-
     /// The context, to read (a host showing state).
     pub fn cx(&self) -> &Cx { &self.cx }
 }

@@ -9,8 +9,9 @@
 //! with no branch, which the compiler vectorizes for plain keys (numbers,
 //! small tuples of them). An insert moves at most a block's keys; a full
 //! block splits in two, but a key past every other starts a new block
-//! (keys made in rising order fill their blocks). Nothing is removed (members and entries keep their
-//! slots).
+//! (keys made in rising order fill their blocks). Keys are removed only
+//! when their slots are reused (a collection's slot made by a missing
+//! key's read, which nothing reads any more).
 
 use alloc::vec::Vec;
 
@@ -97,6 +98,21 @@ impl<K: Ord + Clone> Sorted<K> {
         }
         (s, true)
     }
+
+    /// Takes `key` off; its slot, if it had one. An emptied block goes.
+    pub(crate) fn remove(&mut self, key: &K) -> Option<u32> {
+        let b = place(&self.fences, key);
+        let block = self.blocks.get_mut(b)?;
+        let i = place(&block.keys, key);
+        if i == block.keys.len() || block.keys[i] != *key { return None; }
+        block.keys.remove(i);
+        let s = block.slots.remove(i);
+        match block.keys.last() {
+            None => { self.blocks.remove(b); self.fences.remove(b); }
+            Some(last) => if i == block.keys.len() { self.fences[b] = last.clone(); },
+        }
+        Some(s)
+    }
 }
 
 #[cfg(test)]
@@ -125,5 +141,24 @@ mod tests {
             }
             for (k, &s) in &map { assert_eq!(ours.get(k), Some(s)); }
         }
+    }
+
+    /// Inserts and removes mixed, against a `BTreeMap`: blocks emptied and
+    /// last keys taken off keep the fences right.
+    #[test]
+    fn removes_as_a_btree_map() {
+        let mut seed = 0x2545f4914f6cdd1du64;
+        let mut next = move || { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; seed };
+        let (mut ours, mut map) = (Sorted::new(), BTreeMap::new());
+        for n in 0..40_000u32 {
+            let k = next() % 3_000;
+            if next() % 3 == 0 { assert_eq!(ours.remove(&k), map.remove(&k)); }
+            else { let (s, _) = ours.get_or_insert(k, || n); map.entry(k).or_insert(s); }
+            let q = next() % 3_500;
+            assert_eq!(ours.get(&q), map.get(&q).copied());
+        }
+        let keys: alloc::vec::Vec<u64> = map.keys().copied().collect();
+        for k in keys { assert_eq!(ours.remove(&k), map.remove(&k)); }
+        assert!(ours.get(&1).is_none() && ours.blocks.is_empty() && ours.fences.is_empty());
     }
 }

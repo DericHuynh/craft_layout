@@ -223,14 +223,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let col = self.keyed_col::<K, V>(f);
         let s = match &v {
             Some(_) => {
-                let next = col.keys.len() as u32;
-                let (s, made) = col.index.get_or_insert(key.clone(), || next);
-                if made {
-                    col.keys.push(key.clone());
-                    col.vals.push(MaybeUninit::uninit());
-                    self.g().fams[f as usize].slot();
-                }
-                s
+self.keyed_slot::<K, V>(f, key.clone()).0
             }
             None => col.index.get(key)?,
         };
@@ -242,7 +235,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if had { unsafe { col.vals[s as usize].assume_init_drop() } }
         match v {
             Some(v) => { col.vals[s as usize].write(v); self.g().fams[f as usize].marks.set(PRESENT, s); }
-            None => { self.g().fams[f as usize].marks.clear(PRESENT, s); }
+            // Gone: no missing key's slot (it held an entry).
+            None => { let m = &mut self.g().fams[f as usize].marks; m.clear(PRESENT, s); m.clear(GHOST, s); }
         }
         self.changed(id(f, s));
         Some(s)
@@ -280,10 +274,9 @@ impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where 
     }
 }
 
-/// One entry of a collection, as a place: `cx[&entry]` reads it (tracking
-/// that key alone, as [`Cx::get`]); `cx[&entry] = ..` writes it (as
-/// [`Cx::get_mut`]). Indexing an entry whose key is absent panics: an entry
-/// is for something that knows its key is there (a list row).
+/// One entry of a collection, as a place (a list row's): `get` reads it
+/// (tracking that key alone, as [`Cx::get`]), `get_mut` writes it (as
+/// [`Cx::get_mut`]); `None` while the key is absent.
 pub struct Entry<K, V, B: Brand = Dynamic> { c: Keyed<K, V, B>, key: K }
 
 impl<K: Clone, V, B: Brand> Clone for Entry<K, V, B> { fn clone(&self) -> Self { Entry { c: self.c, key: self.key.clone() } } }
@@ -295,16 +288,14 @@ impl<K, V, B: Brand> Entry<K, V, B> {
     pub fn key(&self) -> &K { &self.key }
 }
 
+impl<K: Ord + Clone, V, B: Brand> Entry<K, V, B> {
+    /// Its value, if the key is there.
+    pub fn get<'a, M: Mode, C: Brand>(&self, cx: &'a Cx<M, C>) -> Option<&'a V> where B: Under<C>, K: 'a, V: 'a { cx.get(self.c, &self.key) }
+    /// Its value to write (marking that key alone), if the key is there.
+    pub fn get_mut<'a, M: Mode, C: Brand>(&self, cx: &'a mut Cx<M, C>) -> Option<&'a mut V> where B: Under<C>, K: 'a, V: 'a { cx.get_mut(self.c, &self.key) }
+}
+
 impl<K, V, B: Brand> Keyed<K, V, B> {
     /// Entry `key`, as a place.
     pub fn entry(self, key: K) -> Entry<K, V, B> { Entry::new(self, key) }
-}
-
-impl<M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + 'static, V: 'static> Index<&Entry<K, V, H>> for Cx<M, B> {
-    type Output = V;
-    fn index(&self, e: &Entry<K, V, H>) -> &V { self.get(e.c, &e.key).expect("an entry's key is in its collection") }
-}
-
-impl<M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + 'static, V: 'static> IndexMut<&Entry<K, V, H>> for Cx<M, B> {
-    fn index_mut(&mut self, e: &Entry<K, V, H>) -> &mut V { self.get_mut(e.c, &e.key).expect("an entry's key is in its collection") }
 }

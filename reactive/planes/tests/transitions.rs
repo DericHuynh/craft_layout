@@ -506,17 +506,21 @@ fn deviation_writes_are_visible_within_their_tick() {
     });
 }
 
-/// Deviation (as craft_reactive's): a cell never evaluated before a hold
-/// has no last value to show: its first read shows the transition's.
+/// As Solid's: a cell never evaluated before a hold has no last value of
+/// its own: its first read during the hold shows the committed answers
+/// (the same state as everything else held), then the new ones at commit.
+/// (A first load of an async cell, no answer yet, is the boundary's
+/// fallback: `loading`.)
 #[test]
-fn deviation_a_cell_first_read_during_a_hold_shows_the_transition() {
+fn a_cell_first_read_during_a_hold_shows_the_committed_state() {
     let server = Server::default();
     root(|cx| {
         let x = cx.input(1u32);
         let (s, t) = (server.clone(), server.clone());
         let a = cx.resource(move |cx| cx[x], move |v| s.fetch(v));
         let b = cx.resource(move |cx| cx[x], move |v| t.fetch(100 + v));
-        let both = cx.derive(move |cx| (cx.latest(a.cell()).cloned(), cx.latest(b.cell()).cloned()));
+        let both = cx.derive(move |cx| format!("{} {}", cx[a], cx[b]));
+        let view = cx.loading(move |cx| cx[both].clone(), |_| "loading".into());
         // On screen together: their holds merge.
         cx.effect(move |cx| (cx[a].clone(), cx[b].clone()), |_, _| {});
         cx.flush();
@@ -524,8 +528,10 @@ fn deviation_a_cell_first_read_during_a_hold_shows_the_transition() {
         server.answer(cx, 101, "b1");
         cx.transaction(|cx| cx[x] = 2);
         server.answer(cx, 2, "a2");
-        assert_eq!(cx[both], (Some("a2".into()), Some("b1".into())), "Solid: (a1, b1)");
+        assert_eq!(cx[view], "a1 b1", "committed, not (a2, b1)");
         assert_eq!((shown(cx, a).as_deref(), shown(cx, b).as_deref()), (Some("a1"), Some("b1")), "the async values themselves are held");
+        server.answer(cx, 102, "b2");
+        assert_eq!(cx[view], "a2 b2");
     });
 }
 

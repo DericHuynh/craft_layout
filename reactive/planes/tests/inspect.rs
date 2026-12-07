@@ -26,6 +26,7 @@ fn a_trace_is_what_a_computation_read() {
 }
 
 #[test]
+#[cfg(feature = "audit")]
 fn an_audit_finds_a_rule_reading_what_is_not_tracked() {
     let hidden = Rc::new(Cell::new(1u32));
     root(|cx| {
@@ -39,6 +40,8 @@ fn an_audit_finds_a_rule_reading_what_is_not_tracked() {
         hidden.set(5);
         let m = cx.__audit();
         assert_eq!(m.len(), 1, "{m:?}");
+        assert_eq!(cx[leaky], 2, "reported, not repaired");
+        assert_eq!(cx.__audit(), m, "still there");
         assert!(!cx.is_observed(a) || cx.dependencies(fine).reads(a));
         let census = cx.__census();
         assert_eq!(census.inputs, 1);

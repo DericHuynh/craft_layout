@@ -270,8 +270,8 @@ fn an_entrys_field_is_tracked_alone() {
         let notes = cx.keyed::<u32, Note>();
         cx.insert(notes, 1, note("Groceries"));
         cx.insert(notes, 2, note("Ideas"));
-        let one = cx.entry(notes, &1);
-        let two = cx.entry(notes, &2);
+        let one = cx.cells_of(notes, &1);
+        let two = cx.cells_of(notes, &2);
         let title = cx.derive(move |cx| { title_runs.set(title_runs.get() + 1); cx[one.title].clone() });
         let whole = cx.derive(move |cx| { whole_runs.set(whole_runs.get() + 1); cx[one].body.len() });
         let size = cx.derive(move |cx| { size_runs.set(size_runs.get() + 1); cx[one.style.size] });
@@ -311,12 +311,12 @@ fn an_entry_asked_for_again_writes_its_field_alone() {
     root(|cx| {
         let notes = cx.keyed::<u32, Note>();
         cx.insert(notes, 1, note("Groceries"));
-        let one = cx.entry(notes, &1);
+        let one = cx.cells_of(notes, &1);
         let title = cx.derive(move |cx| { title_runs.set(title_runs.get() + 1); cx[one.title].clone() });
         let body = cx.derive(move |cx| { body_runs.set(body_runs.get() + 1); cx[one.body].len() });
         let _ = (cx[title].clone(), cx[body]);
         for _ in 0..3 {
-            let n = cx.entry(notes, &1);
+            let n = cx.cells_of(notes, &1);
             cx[n.body].push_str("ab");
         }
         assert_eq!((cx[title].clone(), cx[body]), ("Groceries".into(), 6));
@@ -329,11 +329,11 @@ fn an_entry_s_cells_are_made_once_and_asked_for_anywhere() {
     root(|cx| {
         let notes = cx.keyed::<u32, Note>();
         cx.insert(notes, 1, note("Groceries"));
-        let first = cx.entry(notes, &1);
-        let again = cx.entry(notes, &1);
+        let first = cx.cells_of(notes, &1);
+        let again = cx.cells_of(notes, &1);
         assert!(first.__whole.raw_eq(again.__whole), "the same cells each time");
         // In a rule, where the context only reads.
-        let title = cx.derive(move |cx| cx[cx.entry(notes, &1).title].clone());
+        let title = cx.derive(move |cx| cx[cx.cells_of(notes, &1).title].clone());
         assert_eq!(cx[title], "Groceries");
         cx[first.title] = "Errands".into();
         assert_eq!(cx[title], "Errands");
@@ -349,7 +349,7 @@ fn an_entrys_fields_are_written_in_turn() {
     root(|cx| {
         let sounds = cx.keyed::<u32, Sound>();
         cx.insert(sounds, 1, Sound { enabled: false, volume: 0.1, name: "x".into(), editor: Editor { wrap: false, size: 1, font: String::new() } });
-        let one = cx.entry(sounds, &1);
+        let one = cx.cells_of(sounds, &1);
         let reader = cx.derive(move |cx| { runs.set(runs.get() + 1); cx[one.volume] });
         assert_eq!((cx[reader], runs.get()), (0.1, 1));
         cx[one.enabled] = true;
@@ -369,7 +369,7 @@ fn an_entrys_fields_are_lent_together() {
         let sound = |volume: f32| Sound { enabled: false, volume, name: "x".into(), editor: Editor { wrap: false, size: 1, font: String::new() } };
         cx.insert(sounds, 1, sound(0.1));
         cx.insert(sounds, 2, sound(0.3));
-        let one = cx.entry(sounds, &1);
+        let one = cx.cells_of(sounds, &1);
         let volume = cx.derive(move |cx| { volume_runs.set(volume_runs.get() + 1); cx[one.volume] });
         let enabled = cx.derive(move |cx| { enabled_runs.set(enabled_runs.get() + 1); cx[one.enabled] });
         let loudest = cx.derive(move |cx| cx.iter(sounds).map(|(_, s)| (s.volume * 10.0) as u32).max());
@@ -402,26 +402,3 @@ fn a_writable_models_fields_are_lent_after_a_refresh() {
     });
 }
 
-/// `field_of`: an input holding a model, as model cells. A field's write
-/// reaches that field's readers and the input's own; a write to the input
-/// reaches every field's.
-#[test]
-fn field_of_an_input() {
-    let (title_runs, count_runs, whole_runs) = (&Cell::new(0), &Cell::new(0), &Cell::new(0));
-    root(|cx| {
-        let cell = cx.input(app());
-        let a = cx.field_of(cell);
-        let again = cx.field_of(cell);
-        assert!(a.title.raw_eq(again.title), "made once");
-        let title = cx.derive(move |cx| { title_runs.set(title_runs.get() + 1); cx[a.title].len() });
-        let count = cx.derive(move |cx| { count_runs.set(count_runs.get() + 1); cx[a.count] });
-        let whole = cx.derive(move |cx| { whole_runs.set(whole_runs.get() + 1); cx[cell].tags.len() });
-        let _ = (cx[title], cx[count], cx[whole]);
-        cx[a.count] += 1;
-        assert_eq!((cx[title], cx[count], cx[whole]), (5, 1, 0));
-        assert_eq!((title_runs.get(), count_runs.get(), whole_runs.get()), (1, 2, 2), "count: its reader and the input's, not the title's");
-        cx[cell].title.push('!');
-        assert_eq!((cx[title], cx[count]), (6, 1));
-        assert_eq!((title_runs.get(), count_runs.get()), (2, 3), "the input written: every field's readers");
-    });
-}

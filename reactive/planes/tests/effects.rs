@@ -35,12 +35,10 @@ fn an_effect_may_write_what_it_reads_until_it_settles() {
     });
 }
 
-/// Effects that keep writing what they read are a bug: a panic in debug
-/// builds.
+/// Effects that keep writing what they read are a bug: a panic.
 #[test]
-#[cfg(debug_assertions)]
 #[should_panic(expected = "effects keep writing what they read")]
-fn an_effect_that_never_settles_panics_in_debug() {
+fn an_effect_that_never_settles_panics() {
     craft_planes::root(|cx| {
         let x = cx.input(0u64);
         cx.effect(move |cx| cx[x], move |cx, v| cx[x] = v + 1);
@@ -48,22 +46,24 @@ fn an_effect_that_never_settles_panics_in_debug() {
     });
 }
 
-/// In release builds they stop at the round limit: the rest is dropped,
-/// reported, and the graph stays sound (a later write reaches the effect).
+/// The panic leaves the graph sound: caught, a later write reaches the
+/// effect again. A raised limit lets a chain that ends run through.
 #[test]
-#[cfg(not(debug_assertions))]
-fn an_effect_that_never_settles_stops_in_release() {
+fn the_round_limit_is_a_setting_and_its_panic_leaves_the_graph_sound() {
     craft_planes::root(|cx| {
         let x = cx.input(0u64);
         let runs = Rc::new(std::cell::Cell::new(0u32));
         let r = runs.clone();
-        cx.effect(move |cx| cx[x], move |cx, v| { r.set(r.get() + 1); cx[x] = v + 1 });
-        cx.flush();
-        assert_eq!(runs.get(), craft_planes::ROUND_LIMIT);
-        assert_eq!(cx.take_diagnostics(), [craft_planes::Diagnostic::RoundLimit { effects: 1 }]);
+        // Counts up to 100, one round each.
+        cx.effect(move |cx| cx[x], move |cx, v| { r.set(r.get() + 1); if v < 100 { cx[x] = v + 1 } });
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cx.flush()));
+        assert!(caught.is_err());
+        assert_eq!(runs.get(), craft_planes::DEFAULT_ROUND_LIMIT);
+        cx.set_round_limit(1000);
         cx[x] = 0;
         cx.flush();
-        assert_eq!(runs.get(), 2 * craft_planes::ROUND_LIMIT, "it runs again after a write");
+        assert_eq!(cx[x], 100);
+        assert_eq!(runs.get(), craft_planes::DEFAULT_ROUND_LIMIT + 101, "it runs again after the panic");
     });
 }
 

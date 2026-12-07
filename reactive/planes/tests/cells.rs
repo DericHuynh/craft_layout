@@ -153,6 +153,36 @@ fn which_runs_two_rows_per_choice() {
     });
 }
 
+/// `which` outside rules makes nothing; a row asking about a new key
+/// each run leaves members nothing reads, which are reused (a census
+/// stays small), and the rows' answers stay right.
+#[test]
+fn which_members_nothing_reads_are_reused() {
+    root(|cx| {
+        let chosen = cx.input(3u32);
+        let selected = cx.which(move |cx| cx[chosen]);
+        let before = cx.__census().derived.iter().map(|d| d.1).sum::<usize>();
+        for key in 0..1000u32 { assert_eq!(selected.is(cx, &key), key == 3); }
+        assert_eq!(cx.__census().derived.iter().map(|d| d.1).sum::<usize>(), before, "outside rules: no members");
+        let asked = cx.input(0u32);
+        let row = cx.derive(move |cx| selected.is(cx, &cx[asked]));
+        let fixed = cx.derive(move |cx| selected.is(cx, &3));
+        for key in 0..300u32 {
+            cx[asked] = key;
+            assert_eq!(cx[row], key == 3, "{key}");
+            assert!(cx[fixed]);
+        }
+        let members = cx.__census().derived.iter().map(|d| d.1).sum::<usize>() - before;
+        assert!(members <= 6, "members: {members}");
+        cx[chosen] = 7;
+        assert!(!cx[fixed]);
+        cx[asked] = 7;
+        assert!(cx[row]);
+        cx[chosen] = 3;
+        assert!(cx[fixed] && !cx[row]);
+    });
+}
+
 #[test]
 fn replace_take_and_observed() {
     root(|cx| {
@@ -212,7 +242,6 @@ fn an_app_handles_events() {
     assert_eq!(shown.get(), 6);
     app.send(1);
     assert_eq!(shown.get(), 8);
-    assert!(app.take_diagnostics().is_empty());
     assert_eq!(app.poll(), 0);
 }
 
@@ -245,12 +274,14 @@ fn an_entry_is_a_place() {
         assert_eq!(*one.key(), 1);
         let r = runs.clone();
         let e = one.clone();
-        let len = cx.derive(move |cx| { r.set(r.get() + 1); cx[&e].len() });
+        let len = cx.derive(move |cx| { r.set(r.get() + 1); e.get(cx).map_or(0, |s| s.len()) });
         assert_eq!(cx[len], 1);
-        cx[&one].push_str("bc");
+        one.get_mut(cx).unwrap().push_str("bc");
         assert_eq!(cx[len], 3);
-        cx[&c.entry(2)].push('!');
+        c.entry(2).get_mut(cx).unwrap().push('!');
         assert_eq!((cx[len], runs.get()), (3, 2), "another key: not run");
+        cx.remove(c, &1);
+        assert_eq!((one.get(cx), cx[len]), (None, 0), "absent: none");
     });
 }
 

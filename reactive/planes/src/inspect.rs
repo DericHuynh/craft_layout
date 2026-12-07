@@ -1,6 +1,6 @@
 //! Looking at a graph: what a computation reads (`trace`), what a cell
 //! read (`dependencies`), rules checked against their values (`__audit`),
-//! live cells by kind (`__census`), and diagnostics (`take_diagnostics`).
+//! live cells by kind (`__census`); a flush's round limit.
 
 use super::*;
 
@@ -38,18 +38,9 @@ pub struct Census {
     pub derived: Vec<(&'static str, usize)>,
 }
 
-/// Something the graph reports instead of failing.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Diagnostic {
-    /// Effects kept writing each other's sources for [`ROUND_LIMIT`]
-    /// rounds in one flush: the effects still pending were brought up to
-    /// date and not delivered.
-    RoundLimit { effects: usize },
-}
-
-/// Flush rounds before effects that keep writing what they read are
-/// dropped ([`Diagnostic::RoundLimit`]).
-pub const ROUND_LIMIT: u32 = 64;
+/// Flush rounds before effects that keep writing what they read are a
+/// bug (a panic), unless [`Cx::set_round_limit`] says otherwise.
+pub const DEFAULT_ROUND_LIMIT: u32 = 64;
 
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// Runs `f` and gives what it read: the cells, outside any rule (one it
@@ -83,9 +74,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Checks each clean derived cell against its rule run now (rule 1 of
     /// "Build systems à la carte": a clean value is its rule's). A mismatch
     /// is a rule that read something the graph did not track (a
-    /// thread-local, a clock) or that is not deterministic. A debugging aid:
-    /// it runs every clean rule once (untracked: nothing is recorded); a
-    /// mismatched cell takes its rule's value, and its readers follow.
+    /// thread-local, a clock) or that is not deterministic. A debugging aid
+    /// (the `audit` feature): it runs every clean rule once, untracked, and
+    /// changes nothing.
+    #[cfg(feature = "audit")]
     pub fn __audit(&self) -> Vec<Mismatch> {
         let mut out = Vec::new();
         let n = self.gr().fams.len();
@@ -97,15 +89,11 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             for s in 0..slots {
                 let marks = &self.gr().fams[f as usize].marks;
                 if !marks.get(PRESENT, s) || marks.get(DIRTY, s) || marks.get(CHECK, s) { continue; }
-                // Its rule run again (through the column's `run`, its one
-                // call site: a second would keep the rule from being inlined
-                // there), in a frame of its own that records nothing.
+                // Its rule run again in a frame of its own that records
+                // nothing, its value compared, not kept.
                 // SAFETY: the column lives with the graph.
-                let changed = self.trace(|cx| unsafe { (*ops).run(cx, s, locate(s), true, false) }).0;
-                if changed {
+                if self.trace(|cx| unsafe { (*ops).audit(cx, s, locate(s)) }).0 {
                     out.push(Mismatch { site: unsafe { (*ops).site() }, family: f, slot: s });
-                    // It holds its rule's value now: its readers follow.
-                    self.changed(id(f, s));
                 }
             }
         }
@@ -127,16 +115,21 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         c
     }
 
-    /// Takes the diagnostics reported so far.
-    pub fn take_diagnostics(&mut self) -> Vec<Diagnostic> { core::mem::take(&mut self.g.get_mut().diagnostics) }
+    /// How many rounds a flush may take: effects that keep writing what
+    /// they read past it are a bug, a panic ([`DEFAULT_ROUND_LIMIT`]
+    /// unless set). Raise it where effects legitimately chain many rounds
+    /// (an animation stepping through effects).
+    pub fn set_round_limit(&mut self, rounds: u32) { self.g.get_mut().round_limit = rounds.max(1); }
 
-    /// A flush reached [`ROUND_LIMIT`]: the effects still pending are
+    /// A flush reached its round limit: the effects still pending are
     /// brought up to date (a clean effect over a dirty cell would miss its
-    /// next change) and not delivered.
+    /// next change) and not delivered, then it panics (the graph sound for
+    /// whoever catches it).
     #[cold]
-    pub(crate) fn round_limit(&mut self) {
+    pub(crate) fn rounds_exceeded(&mut self) -> ! {
         let mut dropped = Vec::new();
         let g = self.g.get_mut();
+        let limit = g.round_limit;
         while let Some(f) = g.pending.pop() {
             let fam = &mut g.fams[f as usize];
             fam.queued = false;
@@ -149,6 +142,6 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             self.outermost(|| self.refresh(x));
             self.g.get_mut().fams[fam_of(x) as usize].marks.clear(DELIVER, slot_of(x));
         }
-        self.g.get_mut().diagnostics.push(Diagnostic::RoundLimit { effects: dropped.len() });
+        panic!("effects keep writing what they read: {} still pending after {limit} rounds (`set_round_limit` if they legitimately chain longer)", dropped.len())
     }
 }

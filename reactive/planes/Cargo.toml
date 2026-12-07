@@ -21,6 +21,9 @@ rayon-core = { version = "1.13", optional = true }
 # `SharedCx`: a context behind a lock, `Send + Sync`.
 std = ["dep:rayon-core"]
 dioxus = ["std", "dep:dioxus-core"]
+# `Cx::__audit`: each clean rule checked against its value (a second call
+# site for every rule, so not in other builds).
+audit = []
 
 [dev-dependencies]
 craft_reactive = { path = ".." }

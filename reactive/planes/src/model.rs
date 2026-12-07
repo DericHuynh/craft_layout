@@ -88,7 +88,7 @@ impl<R, F, B: Brand, C: Brand> Handle<C> for Field<R, F, B> where B: Under<C> {
 
 /// A model type's aspect slots: no values; each slot's nested model above;
 /// blocks freed; collection entries' blocks (by collection and slot).
-struct AspectCol { ups: UnsafeCell<Vec<u32>>, free: UnsafeCell<Vec<u32>>, entries: UnsafeCell<BTreeMap<(u32, u32), u32>>, hooks: UnsafeCell<BTreeMap<u32, u32>>, inputs: UnsafeCell<BTreeMap<Id, (u32, u32)>> }
+struct AspectCol { ups: UnsafeCell<Vec<u32>>, free: UnsafeCell<Vec<u32>>, entries: UnsafeCell<BTreeMap<(u32, u32), u32>>, hooks: UnsafeCell<BTreeMap<u32, u32>> }
 
 /// A field of a writable cell (`fields` of a `Writable`): no aspect slots,
 /// a write marks the cell.
@@ -156,7 +156,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         #[cfg(feature = "std")]
         if self.gr().running == PAR { par::conflict() }
         let g = self.g();
-        g.fams.push(Fam::new(Kind::Aspect, erase(Box::new(AspectCol { ups: UnsafeCell::new(Vec::new()), free: UnsafeCell::new(Vec::new()), entries: UnsafeCell::new(BTreeMap::new()), hooks: UnsafeCell::new(BTreeMap::new()), inputs: UnsafeCell::new(BTreeMap::new()) }))));
+        g.fams.push(Fam::new(Kind::Aspect, erase(Box::new(AspectCol { ups: UnsafeCell::new(Vec::new()), free: UnsafeCell::new(Vec::new()), entries: UnsafeCell::new(BTreeMap::new()), hooks: UnsafeCell::new(BTreeMap::new()) }))));
         let f = g.fams.len() as u32 - 1;
         g.by_type.insert(key, f);
         f
@@ -168,22 +168,18 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// iteration, sums and maps, as a write to the entry). Made once per
     /// entry (asked for again, a lookup), from a rule too. Reading it with
     /// the key absent panics.
-    pub fn entry<K: Ord + Clone, V: Model, H: Under<B>>(&self, c: Keyed<K, V, H>, key: &K) -> V::Cells<V, B> {
+    pub fn cells_of<K: Ord + Clone, V: Model, H: Under<B>>(&self, c: Keyed<K, V, H>, key: &K) -> V::Cells<V, B> {
         let f = fam_of(c.of(self));
-        let col = self.keyed_col::<K, V>(f);
-        let s = match col.index.get(key) {
+        let s = match self.keyed_ref::<K, V>(f).index.get(key) {
             Some(s) => s,
             None => {
                 #[cfg(feature = "std")]
                 if self.gr().running == PAR { par::conflict() }
-                let next = col.keys.len() as u32;
-                let (s, _) = col.index.get_or_insert(key.clone(), || next);
-                col.keys.push(key.clone());
-                col.vals.push(MaybeUninit::uninit());
-                self.g().fams[f as usize].slot();
-                s
+                self.keyed_slot::<K, V>(f, key.clone()).0
             }
         };
+        // Its cells hold the slot: never reused.
+        self.g().fams[f as usize].marks.clear(GHOST, s);
         let af = self.aspect_fam::<V>();
         let fam = &self.gr().fams[af as usize];
         // SAFETY: an `AspectCol`.
@@ -226,47 +222,6 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         hf
     }
 
-    /// Input `cell`, whose value is a model, as that model's cells (as if
-    /// made by [`model`](Self::model)): each field read and written alone.
-    /// A write to the input itself reaches every field's readers (the
-    /// fields' slots read it); a field's write reaches the input's other
-    /// readers, not the other fields'. Made once per input.
-    pub fn field_of<T: Model, H: Under<B>>(&mut self, cell: Input<T, H>) -> T::Cells<T, B> {
-        let v = cell.of(self);
-        let af = self.aspect_fam::<T>();
-        let fam = &self.gr().fams[af as usize];
-        // SAFETY: an `AspectCol`.
-        let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const AspectCol) };
-        let base = match unsafe { (*col.entries.get()).get(&(fam_of(v), slot_of(v))) } {
-            Some(&b) => b,
-            None => {
-                let b = self.aspect_block::<T>(af);
-                unsafe { (*col.entries.get()).insert((fam_of(v), slot_of(v)), b) };
-                for a in b..b + T::NODES {
-                    let g = self.g();
-                    let start = g.reads.len();
-                    g.reads.push(v);
-                    self.reconcile(id(af, a), start);
-                }
-                unsafe { (*col.inputs.get()).insert(v, (b, b + T::NODES)) };
-                b
-            }
-        };
-        let whole = Field { value: v, af, node: WHOLE_NODE, first: base, end: base + T::NODES, offset: 0, stamp: B::stamp(self.root_id()), _t: PhantomData };
-        T::__cells(whole)
-    }
-
-    /// Cell `x`'s readers marked, but for the slots `lo..hi` of family `af`
-    /// (a model's fields that read it whole: a field's write leaves them).
-    fn changed_but(&self, x: Id, af: u32, lo: u32, hi: u32) {
-        for r in self.readers_list(x) {
-            if fam_of(r) == af && (lo..hi).contains(&slot_of(r)) { continue; }
-            let g = self.g();
-            if Self::raise(g, fam_of(r), slot_of(r), true) && g.fams[fam_of(r) as usize].readers[slot_of(r) as usize] != NONE { g.work.push(r); }
-        }
-        self.propagate();
-    }
-
     /// A model's scope ended: its slots are cut and their block reused.
     fn end_model(&mut self, af: u32, base: u32, n: u32) {
         for s in base..base + n { self.retire_cell(id(af, s)); }
@@ -296,17 +251,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             self.note_whole(vf, slot_of(value), Some(old));
             if let Some(x) = taken { self.g().fams[vf as usize].notify.push(x); }
         }
-        // An input made a model by `field_of`: its fields' slots read it; a
-        // field's write leaves them.
-        let by_field = if af == NO_AF || node == WHOLE_NODE { None } else {
-            // SAFETY: an `AspectCol`.
-            let col = unsafe { &*(self.gr().fams[af as usize].ops as *const dyn Ops<M, B> as *const AspectCol) };
-            unsafe { (*col.inputs.get()).get(&value).copied() }
-        };
-        match by_field {
-            Some((lo, hi)) => self.changed_but(value, af, lo, hi),
-            None => self.changed(value),
-        }
+        self.changed(value);
         if af == NO_AF { return; }
         let fam = &self.gr().fams[af as usize];
         // SAFETY: an `AspectCol`.

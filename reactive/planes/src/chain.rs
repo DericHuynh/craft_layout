@@ -16,6 +16,7 @@ use super::*;
 use alloc::collections::BTreeSet;
 use core::cmp::Ordering;
 use core::ops::Mul;
+use crate::sort_by::SortedBy;
 
 /// `keyed.iter()` and the stages after it: a collection and what each
 /// entry goes through, composed (`M`: the context's mode, inferred).
@@ -83,8 +84,12 @@ impl<M: Mode, B: Brand, K, V, S: Stage<M, B, K, V>, F: Fn(&Cx<M, B>, &K, &S::Out
 /// one added before (the same entry, slot `s`, and item), and the value it
 /// shows.
 pub trait Agg<M: Mode, B: Brand, K, T> {
-    type Acc: Default;
+    type Acc;
     type Out: PartialEq;
+    /// The fold of no items (made once, when the sink is).
+    fn fresh(&mut self) -> Self::Acc;
+    /// Back to the fold of no items.
+    fn reset(&self, acc: &mut Self::Acc);
     fn add(&self, cx: &Cx<M, B>, acc: &mut Self::Acc, s: u32, k: &K, t: &T);
     fn sub(&self, cx: &Cx<M, B>, acc: &mut Self::Acc, s: u32, k: &K, t: &T);
     fn out(&self, acc: &Self::Acc) -> Self::Out;
@@ -94,6 +99,8 @@ pub trait Agg<M: Mode, B: Brand, K, T> {
 pub struct SumA;
 impl<M: Mode, B: Brand, K, T: Copy + Default + PartialEq + Add<Output = T> + Sub<Output = T>> Agg<M, B, K, T> for SumA {
     type Acc = T;
+    fn fresh(&mut self) -> Self::Acc { Default::default() }
+    fn reset(&self, acc: &mut Self::Acc) { *acc = Default::default() }
     type Out = T;
     #[inline(always)]
     fn add(&self, _: &Cx<M, B>, acc: &mut T, _: u32, _: &K, t: &T) { *acc = *acc + *t }
@@ -108,6 +115,8 @@ impl<M: Mode, B: Brand, K, T: Copy + Default + PartialEq + Add<Output = T> + Sub
 pub struct CountA<P, Sh>(P, PhantomData<fn() -> Sh>);
 impl<M: Mode, B: Brand, K, T, P: Fn(&Cx<M, B>, &K, &T) -> bool, Sh: Show> Agg<M, B, K, T> for CountA<P, Sh> {
     type Acc = usize;
+    fn fresh(&mut self) -> usize { 0 }
+    fn reset(&self, acc: &mut usize) { *acc = 0 }
     type Out = Sh::Out;
     #[inline(always)]
     fn add(&self, cx: &Cx<M, B>, acc: &mut usize, _: u32, k: &K, t: &T) { *acc += ((self.0)(cx, k, t) != Sh::ALL) as usize }
@@ -134,6 +143,8 @@ impl Show for AsAll { type Out = bool; const ALL: bool = true; fn show(n: usize)
 pub struct ExtremeA<const MAX: bool>;
 impl<M: Mode, B: Brand, K: Ord + Clone, T: Ord + Clone, const MAX: bool> Agg<M, B, K, T> for ExtremeA<MAX> {
     type Acc = BTreeSet<(T, K)>;
+    fn fresh(&mut self) -> Self::Acc { Default::default() }
+    fn reset(&self, acc: &mut Self::Acc) { *acc = Default::default() }
     type Out = Option<(K, T)>;
     fn add(&self, _: &Cx<M, B>, acc: &mut Self::Acc, _: u32, k: &K, t: &T) { acc.insert((t.clone(), k.clone())); }
     fn sub(&self, _: &Cx<M, B>, acc: &mut Self::Acc, _: u32, k: &K, t: &T) { acc.remove(&(t.clone(), k.clone())); }
@@ -143,61 +154,69 @@ impl<M: Mode, B: Brand, K: Ord + Clone, T: Ord + Clone, const MAX: bool> Agg<M, 
     }
 }
 
-/// An order's sort key for an item.
+/// An order: what an ordered sink keeps its items in, sorted.
 pub trait SortKey<M: Mode, B: Brand, K, I> {
-    type X: Ord;
-    fn key(&self, cx: &Cx<M, B>, k: &K, i: &I) -> Self::X;
+    /// The items (each with its key and what the stages after the sort
+    /// gave), in order.
+    type Map<T>: Seq<K, T>;
+    /// Empty (made once, when the sink is).
+    fn map<T>(&mut self) -> Self::Map<T>;
+    fn insert<T>(&self, cx: &Cx<M, B>, map: &mut Self::Map<T>, k: &K, i: &I, t: T);
+    fn remove<T>(&self, cx: &Cx<M, B>, map: &mut Self::Map<T>, k: &K, i: &I);
+    fn clear<T>(map: &mut Self::Map<T>);
 }
+
+/// The map of an order by a sort key per item (ties by key).
+type KeyMap<X, K, T> = BTreeMap<(X, K), T>;
 
 /// `sort_by_key(f)`: `f`'s key.
 pub struct KeyFn<F, X>(F, PhantomData<fn() -> X>);
-impl<M: Mode, B: Brand, K, I, X: Ord, F: Fn(&Cx<M, B>, &K, &I) -> X> SortKey<M, B, K, I> for KeyFn<F, X> {
-    type X = X;
+impl<M: Mode, B: Brand, K: Ord + Clone, I, X: Ord, F: Fn(&Cx<M, B>, &K, &I) -> X> SortKey<M, B, K, I> for KeyFn<F, X> {
+    type Map<T> = KeyMap<X, K, T>;
+    fn map<T>(&mut self) -> Self::Map<T> { BTreeMap::new() }
     #[inline(always)]
-    fn key(&self, cx: &Cx<M, B>, k: &K, i: &I) -> X { (self.0)(cx, k, i) }
+    fn insert<T>(&self, cx: &Cx<M, B>, map: &mut Self::Map<T>, k: &K, i: &I, t: T) { map.insert(((self.0)(cx, k, i), k.clone()), t); }
+    #[inline(always)]
+    fn remove<T>(&self, cx: &Cx<M, B>, map: &mut Self::Map<T>, k: &K, i: &I) { map.remove(&((self.0)(cx, k, i), k.clone())); }
+    fn clear<T>(map: &mut Self::Map<T>) { map.clear() }
 }
 
 /// The keys' order: no sort key (ties by key are the order).
 pub struct KeyOrder;
-impl<M: Mode, B: Brand, K, I> SortKey<M, B, K, I> for KeyOrder {
-    type X = ();
+impl<M: Mode, B: Brand, K: Ord + Clone, I> SortKey<M, B, K, I> for KeyOrder {
+    type Map<T> = KeyMap<(), K, T>;
+    fn map<T>(&mut self) -> Self::Map<T> { BTreeMap::new() }
     #[inline(always)]
-    fn key(&self, _: &Cx<M, B>, _: &K, _: &I) {}
+    fn insert<T>(&self, _: &Cx<M, B>, map: &mut Self::Map<T>, k: &K, _: &I, t: T) { map.insert(((), k.clone()), t); }
+    #[inline(always)]
+    fn remove<T>(&self, _: &Cx<M, B>, map: &mut Self::Map<T>, k: &K, _: &I) { map.remove(&((), k.clone())); }
+    fn clear<T>(map: &mut Self::Map<T>) { map.clear() }
 }
 
-/// `sort_by(compare)`: the item as its key, compared by `compare`.
-pub struct CmpFn<C>(C);
-impl<M: Mode, B: Brand, K, I: Clone, C: Fn(&I, &I) -> Ordering> SortKey<M, B, K, I> for CmpFn<C> {
-    type X = ByCmp<I, C>;
-    fn key(&self, _: &Cx<M, B>, _: &K, i: &I) -> ByCmp<I, C> { ByCmp(i.clone(), &self.0) }
+/// `sort_by(compare)`: the items compared by `compare`, ties by key. The
+/// comparator moves into the sink's map when the sink is made.
+pub struct CmpFn<C>(Option<C>);
+impl<M: Mode, B: Brand, K: Ord + Clone, I: Clone, C: Fn(&I, &I) -> Ordering> SortKey<M, B, K, I> for CmpFn<C> {
+    type Map<T> = SortedBy<I, K, C, T>;
+    fn map<T>(&mut self) -> Self::Map<T> { SortedBy::new(self.0.take().expect("a sink's map is made once")) }
+    fn insert<T>(&self, _: &Cx<M, B>, map: &mut Self::Map<T>, k: &K, i: &I, t: T) { map.insert(i.clone(), k.clone(), t) }
+    fn remove<T>(&self, _: &Cx<M, B>, map: &mut Self::Map<T>, k: &K, i: &I) { map.remove(i.clone(), k.clone()); }
+    fn clear<T>(map: &mut Self::Map<T>) { map.clear() }
 }
 
-/// An item ordered by a comparator: the sink's own (it lives in the
-/// sink's column, as long as the keys that point to it).
-pub struct ByCmp<I, C>(I, *const C);
-// SAFETY: the comparator moves with the column that holds these keys; it
-// is called on one thread at a time.
-unsafe impl<I: Send, C: Send> Send for ByCmp<I, C> {}
-impl<I, C: Fn(&I, &I) -> Ordering> Ord for ByCmp<I, C> {
-    fn cmp(&self, o: &Self) -> Ordering { unsafe { (*self.1)(&self.0, &o.0) } }
-}
-impl<I, C: Fn(&I, &I) -> Ordering> PartialOrd for ByCmp<I, C> { fn partial_cmp(&self, o: &Self) -> Option<Ordering> { Some(self.cmp(o)) } }
-impl<I, C: Fn(&I, &I) -> Ordering> PartialEq for ByCmp<I, C> { fn eq(&self, o: &Self) -> bool { self.cmp(o) == Ordering::Equal } }
-impl<I, C: Fn(&I, &I) -> Ordering> Eq for ByCmp<I, C> {}
-
-/// The items in an order: by the sort key `f` gives (ties by key), then
-/// through the stages after the sort, `t`; then a pick of them.
+/// The items in an order: sorted by `f` (ties by key), then through the
+/// stages after the sort, `t`; then a pick of them.
 pub struct OrderA<F, T, P> { f: F, t: T, pick: P }
 impl<M: Mode, B: Brand, K: Ord + Clone, I, F: SortKey<M, B, K, I>, T: Stage<M, B, K, I>, P: Pick<K, T::Out>> Agg<M, B, K, I> for OrderA<F, T, P> where T::Out: Clone {
-    type Acc = BTreeMap<(F::X, K), T::Out>;
+    type Acc = F::Map<T::Out>;
     type Out = P::Out;
+    fn fresh(&mut self) -> Self::Acc { self.f.map() }
+    fn reset(&self, acc: &mut Self::Acc) { F::clear(acc) }
     fn add(&self, cx: &Cx<M, B>, acc: &mut Self::Acc, _: u32, k: &K, i: &I) {
-        let x = self.f.key(cx, k, i);
-        self.t.apply(cx, k, i, |t| acc.insert((x, k.clone()), t.clone()));
+        self.t.apply(cx, k, i, |t| self.f.insert(cx, acc, k, i, t.clone()));
     }
     fn sub(&self, cx: &Cx<M, B>, acc: &mut Self::Acc, _: u32, k: &K, i: &I) {
-        let x = self.f.key(cx, k, i);
-        self.t.apply(cx, k, i, |_| acc.remove(&(x, k.clone())));
+        self.t.apply(cx, k, i, |_| self.f.remove(cx, acc, k, i));
     }
     fn out(&self, acc: &Self::Acc) -> P::Out { self.pick.pick(acc) }
 }
@@ -210,6 +229,10 @@ pub trait Seq<K, T> {
 impl<X, K, T> Seq<K, T> for BTreeMap<(X, K), T> {
     fn len(&self) -> usize { BTreeMap::len(self) }
     fn items<'a>(&'a self) -> impl DoubleEndedIterator<Item = (&'a K, &'a T)> where K: 'a, T: 'a { self.iter().map(|((_, k), t)| (k, t)) }
+}
+impl<I, K: Ord, C: Fn(&I, &I) -> Ordering, T> Seq<K, T> for SortedBy<I, K, C, T> {
+    fn len(&self) -> usize { SortedBy::len(self) }
+    fn items<'a>(&'a self) -> impl DoubleEndedIterator<Item = (&'a K, &'a T)> where K: 'a, T: 'a { SortedBy::items(self) }
 }
 
 /// What an ordered sink shows of the window.
@@ -287,6 +310,8 @@ impl<T: Clone> Tree<T> {
 
 impl<M: Mode, B: Brand, K, T: Clone + PartialEq, F: Fn(&T, &T) -> T> Agg<M, B, K, T> for FoldA<F, T> {
     type Acc = Tree<T>;
+    fn fresh(&mut self) -> Self::Acc { Default::default() }
+    fn reset(&self, acc: &mut Self::Acc) { *acc = Default::default() }
     type Out = T;
     fn add(&self, _: &Cx<M, B>, acc: &mut Tree<T>, s: u32, _: &K, t: &T) { acc.set(s as usize, Some(t.clone()), &self.op) }
     fn sub(&self, _: &Cx<M, B>, acc: &mut Tree<T>, s: u32, _: &K, _: &T) { acc.set(s as usize, None, &self.op) }
@@ -295,6 +320,8 @@ impl<M: Mode, B: Brand, K, T: Clone + PartialEq, F: Fn(&T, &T) -> T> Agg<M, B, K
 
 impl<M: Mode, B: Brand, K, T: Clone + PartialEq, F: Fn(&T, &T) -> T> Agg<M, B, K, T> for ReduceA<F> {
     type Acc = Tree<T>;
+    fn fresh(&mut self) -> Self::Acc { Default::default() }
+    fn reset(&self, acc: &mut Self::Acc) { *acc = Default::default() }
     type Out = Option<T>;
     fn add(&self, _: &Cx<M, B>, acc: &mut Tree<T>, s: u32, _: &K, t: &T) { acc.set(s as usize, Some(t.clone()), &self.0) }
     fn sub(&self, _: &Cx<M, B>, acc: &mut Tree<T>, s: u32, _: &K, _: &T) { acc.set(s as usize, None, &self.0) }
@@ -327,7 +354,7 @@ impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Ou
             }
         } else {
             deltas.clear();
-            *acc = A::Acc::default();
+            self.agg.reset(acc);
             let present = cx.g().fams[self.src as usize].marks.plane(PRESENT);
             for (s, v) in col.vals.iter().enumerate() {
                 if present.contains(s as u32) { let key = &col.keys[s]; self.stage.apply(cx, key, unsafe { v.assume_init_ref() }, |t| self.agg.add(cx, acc, s as u32, key, t)); }
@@ -349,7 +376,7 @@ impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Ou
         <Self as Ops<M, B>>::release(self, present, &Plane::default());
         self.deltas.get_mut().clear();
         *self.noted.get_mut() = Plane::default();
-        *self.acc.get_mut() = A::Acc::default();
+        self.agg.reset(self.acc.get_mut());
     }
     fn note(&self, s: u32, old: Option<*const ()>) {
         // An entry changed again since the sink ran: its first value before
@@ -395,8 +422,8 @@ impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where 
         Derived::at(id(f, 0), cx.g.get_mut().root)
     }
 
-    fn fold_col<'a, A: Agg<M, B, K, S::Out> + 'a, const FROM: bool>(src: u32, from: Id, stage: S, agg: A) -> Box<dyn Ops<M, B> + 'a> where S: 'a, K: 'a, V: 'a, A::Acc: 'a, A::Out: 'a {
-        let col = Box::new(FoldCol::<K, V, S, A, A::Acc, A::Out, FROM> { src, from, stage, agg, acc: UnsafeCell::new(A::Acc::default()), out: Chunks::new(), deltas: UnsafeCell::new(Vec::new()), noted: UnsafeCell::new(Plane::default()), _k: PhantomData });
+    fn fold_col<'a, A: Agg<M, B, K, S::Out> + 'a, const FROM: bool>(src: u32, from: Id, stage: S, mut agg: A) -> Box<dyn Ops<M, B> + 'a> where S: 'a, K: 'a, V: 'a, A::Acc: 'a, A::Out: 'a {
+        let col = Box::new(FoldCol::<K, V, S, A, A::Acc, A::Out, FROM> { src, from, stage, acc: UnsafeCell::new(agg.fresh()), agg, out: Chunks::new(), deltas: UnsafeCell::new(Vec::new()), noted: UnsafeCell::new(Plane::default()), _k: PhantomData });
         col.out.push(MaybeUninit::uninit());
         col
     }
@@ -446,7 +473,7 @@ impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where 
     pub fn sort_by_key<X: Ord, F: Fn(&Cx<M, B>, &K, &S::Out) -> X>(self, f: F) -> Ordered<K, V, S, KeyFn<F, X>, Same, B, M> { Ordered { chain: self, f: KeyFn(f, PhantomData), t: Same, w: Window { skip: 0, rev: false, take: usize::MAX } } }
 
     /// The items ordered by `compare`, ties by key.
-    pub fn sort_by<C: Fn(&S::Out, &S::Out) -> Ordering>(self, compare: C) -> Ordered<K, V, S, CmpFn<C>, Same, B, M> where S::Out: Clone { Ordered { chain: self, f: CmpFn(compare), t: Same, w: Window { skip: 0, rev: false, take: usize::MAX } } }
+    pub fn sort_by<C: Fn(&S::Out, &S::Out) -> Ordering>(self, compare: C) -> Ordered<K, V, S, CmpFn<C>, Same, B, M> where S::Out: Clone { Ordered { chain: self, f: CmpFn(Some(compare)), t: Same, w: Window { skip: 0, rev: false, take: usize::MAX } } }
 
     /// In the keys' order (see [`Ordered`]).
     fn by_key(self) -> ByKey<K, V, S, B, M> { Ordered { chain: self, f: KeyOrder, t: Same, w: Window { skip: 0, rev: false, take: usize::MAX } } }
@@ -495,15 +522,15 @@ impl<K: Ord + Clone, V: Clone, S, F, T, B: Brand, M: Mode> Ordered<K, V, S, F, T
     }
 
     /// The first item.
-    pub fn first(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, T::Out)>, B> where T::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, F: Holds<M> + Outlives<B>, T: Holds<M> + Outlives<B>, F::X: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.nth_in(cx, 0) }
+    pub fn first(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, T::Out)>, B> where T::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, F: Holds<M> + Outlives<B>, T: Holds<M> + Outlives<B>, F::Map<T::Out>: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.nth_in(cx, 0) }
     /// The last item.
-    pub fn last(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, T::Out)>, B> where T::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, F: Holds<M> + Outlives<B>, T: Holds<M> + Outlives<B>, F::X: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.last_in(cx) }
+    pub fn last(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, T::Out)>, B> where T::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, F: Holds<M> + Outlives<B>, T: Holds<M> + Outlives<B>, F::Map<T::Out>: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.last_in(cx) }
     /// The `i`th item.
-    pub fn nth(self, cx: &mut Cx<M, B>, i: usize) -> Derived<Option<(K, T::Out)>, B> where T::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, F: Holds<M> + Outlives<B>, T: Holds<M> + Outlives<B>, F::X: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.nth_in(cx, i) }
+    pub fn nth(self, cx: &mut Cx<M, B>, i: usize) -> Derived<Option<(K, T::Out)>, B> where T::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, F: Holds<M> + Outlives<B>, T: Holds<M> + Outlives<B>, F::Map<T::Out>: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.nth_in(cx, i) }
     /// The window's items, in order.
-    pub fn collect(self, cx: &mut Cx<M, B>) -> Derived<Vec<(K, T::Out)>, B> where T::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, F: Holds<M> + Outlives<B>, T: Holds<M> + Outlives<B>, F::X: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.collect_in(cx) }
+    pub fn collect(self, cx: &mut Cx<M, B>) -> Derived<Vec<(K, T::Out)>, B> where T::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, F: Holds<M> + Outlives<B>, T: Holds<M> + Outlives<B>, F::Map<T::Out>: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.collect_in(cx) }
     /// Where `key`'s item is in the window.
-    pub fn position_of(self, cx: &mut Cx<M, B>, key: K) -> Derived<Option<usize>, B> where T::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, F: Holds<M> + Outlives<B>, T: Holds<M> + Outlives<B>, F::X: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.position_in(cx, key) }
+    pub fn position_of(self, cx: &mut Cx<M, B>, key: K) -> Derived<Option<usize>, B> where T::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, F: Holds<M> + Outlives<B>, T: Holds<M> + Outlives<B>, F::Map<T::Out>: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.position_in(cx, key) }
 
     // The same, bounds checked by the caller.
     fn nth_in(self, cx: &mut Cx<M, B>, i: usize) -> Derived<Option<(K, T::Out)>, B> where T::Out: Clone + PartialEq { let w = self.w; self.pick(cx, Nth(w, i)) }

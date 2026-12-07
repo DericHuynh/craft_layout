@@ -57,13 +57,51 @@ fn an_action_holds_its_optimistic_write_until_its_reload_lands() {
         assert_eq!(cx[shown].as_deref(), Some("grace"), "shown at once");
         server.answer(cx, 2, "saved");
         assert_eq!(cx[shown].as_deref(), Some("grace"), "held while the reload is in flight");
-        assert!(cx.is_pending(name), "the reloaded resource is pending");
+        assert!(!cx.is_pending(name), "a reload is quiet: pending only by `affects`");
         server.answer(cx, 3, "grace from the server");
         assert_eq!(cx[shown].as_deref(), Some("grace from the server"));
         assert!(!cx.is_pending(name));
     });
     let seen: Vec<Option<String>> = seen.borrow().clone();
     assert_eq!(seen, [Some("ada".into()), Some("grace".into()), Some("grace from the server".into())], "never back to the old value");
+}
+
+/// `affects`: what an action declares it changes is pending, with what
+/// reads it, until the action ends (Solid 2.0's `affects` + `refresh`); a
+/// probe runs again as the verdict flips. Outside an action it panics.
+#[test]
+fn affects_marks_pending_until_the_action_ends() {
+    let server = Server::default();
+    let probes = Rc::new(Cell::new(0u32));
+    root(|cx| {
+        let s = server.clone();
+        let name = cx.resource(|_| (), move |()| s.next());
+        let label = cx.derive(move |cx| format!("{}!", cx[name]));
+        let p = probes.clone();
+        let saving = cx.derive(move |cx| { p.set(p.get() + 1); cx.is_pending(label) });
+        server.answer(cx, 1, "ada");
+        assert!(!cx[saving]);
+        let s = server.clone();
+        cx.action(|cx| { cx.affects(name); s.next() }, move |cx, _| cx.reload(name));
+        assert!(cx.is_pending(name), "declared: pending");
+        assert!(cx.is_pending(label), "what reads it");
+        assert!(cx[saving], "a probe");
+        server.answer(cx, 2, "saved");
+        assert!(cx[saving], "still: the reload it started is in flight");
+        server.answer(cx, 3, "grace");
+        assert!(!cx.is_pending(name) && !cx[saving], "the action ended");
+        assert_eq!(cx[label], "grace!");
+        assert!(probes.get() >= 3, "the probe ran as the verdict flipped");
+    });
+}
+
+#[test]
+#[should_panic(expected = "`affects` outside an action")]
+fn affects_outside_an_action_panics() {
+    root(|cx| {
+        let x = cx.input(1u32);
+        cx.affects(x);
+    });
 }
 
 /// With nothing reloaded, the action ends when its future does: its write

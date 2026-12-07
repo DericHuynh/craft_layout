@@ -181,7 +181,7 @@ pre-order, a nested model's fields after its own slot. A field's read
 records its slot; a write marks the field's slot, those below it, those
 above it (its nested models: their whole readers) and the whole input:
 a change goes up a model, never sideways. `cx.fields(m)` lends every
-field at once, each marking on its first write. `cx.entry(collection,
+field at once, each marking on its first write. `cx.cells_of(collection,
 key)` gives an entry's model cells: a field write is also a write to the
 entry (sums, iteration, its whole readers); the entry written whole
 (`insert`, `remove`, `get_mut`) reaches its fields' readers through a hook
@@ -199,7 +199,11 @@ Built from async cells, with nothing on their paths:
   runs in a transaction of its own. `cancel(task)` drops it.
 - `cx.resource(source, fetch)`: an async cell fetching for `source`'s
   question and reading a reload counter. `reload` bumps the counter and
-  starts the fetch at once; `reset(h)` reloads every resource `h` read.
+  starts the fetch at once, quietly (Solid 2.0's `refresh`): nothing is
+  pending; outside actions nothing is held, inside one the answer is held
+  until it lands. `reset(h)` reloads every resource `h` read.
+- `cx.affects(h)` in an action: `h`, and what reads it, is pending until
+  the action ends (Solid 2.0's `affects`; outside an action it panics).
 - `cx.loading(content, fallback)`: a rule that catches a stop and keeps
   what it read; it waits like an effect (raised when an answer lands:
   what stopped stays dirty, so the answer does not reach it through its
@@ -566,30 +570,33 @@ paths that have them now.
 | chains: `map`, `filter`, `filter_map`, `inspect`, `sort_by_key`, `unordered`, `skip`, `take`, `rev`; `sum`, `count`, `any`, `all`, `min`, `max`, `first`, `last`, `nth`, `position_of`, `collect` into a `Vec` | yes (`src/chain.rs`) |
 | `collect` by key into a collection, `project`, `Draft` (`insert`, `remove`, `reconcile`, `clear`) | yes (`tests/projections.rs`) |
 | `changed_since`, `Draft::changed` | yes (`src/log.rs`, `tests/deltas.rs`): a change log made at the first ask (from a rule too), a sink on the collection's write list; a projection commits what it saw when its run returns |
-| `sort_by` (a comparator), `fold`, `reduce`, `product` | yes (folds: a segment tree over the entries, O(log n) a change) |
+| `sort_by` (a comparator), `fold`, `reduce`, `product` | yes (`sort_by`: a B-tree sorted by a comparator it owns, `src/sort_by.rs`, its one `unsafe` read checked under Miri; folds: a segment tree over the entries, O(log n) a change) |
 | `chain.par()` | left out: entries run on one thread, so only the final additions could move to threads (after copying every item): no gain |
-| `writable`, `derive_in_place`, `which`, `replace`, `take`, `is_observed` | yes (`tests/cells.rs`) |
+| `writable`, `derive_in_place`, `which`, `replace`, `take`, `is_observed` | yes (`tests/cells.rs`): `which` asked outside rules reads the source (no member made); its members nothing reads are reused, as Solid's `createSelector` drops a key's entry with its last listener |
 | `recursive_family` | yes (the rule is handed its family's handle) |
-| models: `#[derive(Model)]`, `model`, nested `#[model]` fields, `fields` (a model's, an entry's, a writable cell's), `entry` | yes (`src/model.rs`, `tests/models.rs`) |
-| `lens` (a part of a place by closures) | yes: over any handle `cx` indexes (`Lens`); `field_of` is what a model's `Field` handles are |
+| models: `#[derive(Model)]`, `model`, nested `#[model]` fields, `fields` (a model's, an entry's, a writable cell's), `entry` (here `cells_of`: `entry` is a collection's place) | yes (`src/model.rs`, `tests/models.rs`) |
+| `lens` (a part of a place by closures) | yes: over any handle `cx` indexes (`Lens`); a model's `Field` handles are its fields' lenses |
 | scopes: `scope`, `scope_in`, `on_cleanup`, `this`, dispose | yes |
 | scopes: handlers (`handler`, `call`, `has_handler`), `enter`, `is_live`, disposing one effect (`effect` and `on_change` return an `Effect`) | yes (`tests/handlers.rs`) |
 | scopes: `alloc` | yes, in fresh contexts (their scopes have lifetimes: the reference is the scope's; dropped when it ends) |
 | async: futures as cells, `is_pending`, `latest` | yes (`derive` of a future) |
-| async: `task`, `cancel`, `resource`, `reload`, `reset`, `loading`, `catch`, `action`, `cancel_action`, `join_action`, `leave_action`, `optimistic`, `set_optimistic` (only in an action: outside one it panics, nothing would end the write) | yes (`src/actions.rs`, `tests/actions.rs`) |
-| async: holds (Solid 2.0's transitions): a new question pending at its committed answer, held writes, merged holds revealed together, held effects, `is_pending` probes, quiet `reload`/`reset`, `unheld` (craft_reactive's `latest` of a plain value) | yes (`tests/transitions.rs`, its `async_spec.rs` ported, the same deviations) |
+| async: `task`, `cancel`, `resource`, `reload`, `reset`, `loading`, `catch`, `action`, `cancel_action`, `join_action`, `leave_action`, `optimistic`, `set_optimistic` (only in an action: outside one it panics, nothing would end the write), and Solid 2.0's `affects` (what is pending is declared; `reload` is always quiet) | yes (`src/actions.rs`, `tests/actions.rs`) |
+| async: holds (Solid 2.0's transitions): a new question pending at its committed answer, held writes, merged holds revealed together, held effects, `is_pending` probes, quiet `reload`/`reset`, `affects`, `unheld` (craft_reactive's `latest` of a plain value) | yes (`tests/transitions.rs`, its `async_spec.rs` ported; deviations below) |
 | `bindings`, `bindings_around`, `bind`, `bind_boxed`, `unbind` | yes (`src/bindings.rs`, `tests/bindings.rs`): bindings deliver once per flush, after the effects have settled (a binding about to deliver while effects are pending goes back to pending: in its own `apply`, nothing on the effects' path) |
-| `trace`, `dependencies`, `__audit`, `__census`, `take_diagnostics` (a flush reaching `ROUND_LIMIT` rounds is a bug: a panic in debug builds; in release the rest is brought up to date, dropped and reported) | yes (`src/inspect.rs`, `tests/inspect.rs`) |
+| `trace`, `dependencies`, `__audit` (the `audit` feature), `__census` | yes (`src/inspect.rs`, `tests/inspect.rs`) |
+| `ROUND_LIMIT`, `take_diagnostics` | here a flush past its round limit (`DEFAULT_ROUND_LIMIT`, `cx.set_round_limit(n)` for effects that chain many rounds, an animation's) is a bug: it panics in every build, the graph left sound (as Solid's loops throw); nothing is left to report, so no diagnostics |
 | `App` (events in, effects out) | yes (`src/app.rs`) |
 | Verus models | yes (`verus/`, `verus/check.sh`): the pull (no clean reader of a marked source, kept by writes, check walks and runs; a walk never cleans what it passed), sinks by differences, the value chunks (`locate` as written: every slot a place; a block of 64 in one chunk, on a line), holds (answers read together reveal together) |
 
-(`__audit` runs a rule through its column's `run`, its one call site: a
-second call site, the rule called directly, kept the closures from being
-inlined into `run` and cost 3 to 5% on every workload.)
+(`__audit` is behind the `audit` feature: it calls each rule a second
+time, outside `run`, and compares without keeping. A second call site
+keeps the closures from being inlined into `run` (3 to 5% on every
+workload), so other builds do not have it. It reports and changes
+nothing.)
 
-Also: `Keyed::entry(key)` (`Entry`, an entry as a place: `cx[&entry]`),
-`field_of(input)` (an input holding a model, as its cells). Left out as
-duplicates or meaningless here: `dispose_scope` (`dispose` takes a
+Also: `Keyed::entry(key)` (`Entry`, an entry as a place: `get`,
+`get_mut`, `None` while the key is absent). Left out as duplicates or
+meaningless here: `field_of` (a second way to make a model: `cx.model`), `dispose_scope` (`dispose` takes a
 scope), `Cx::end` (dropping the context), `poll_delivered` (`poll_ready`),
 `__node_count`, `__slot_readers`, `__subsets` (craft_reactive's node
 counts; `__census` counts cells).
@@ -601,7 +608,7 @@ stage and order types `Filter`, `FilterMap`, `Inspect`, `SortBy`,
 `SortWith`, `SortedBy`, `Take`, `Positioned`, `Unordered`, `Rank`,
 `KeyRank`, `CmpRank`, …: `FilterS`, `MapS`, `Ordered`, `KeyFn`, `CmpFn`,
 `Bag`, `Window`; `Place`, `PlaceMut`, `Read`, `Write`: `Index` and
-`IndexMut`; `Input::field`, `FieldOf`, `FieldAt`, `Part`, `Marker`: `field_of`,
+`IndexMut`; `Input::field`, `FieldOf`, `FieldAt`, `Part`, `Marker`: `model`'s
 `Field`, `Lend`), or is its own machinery with no user-facing feature of
 its own (`Aspects`, `ALL`: aspect bitsets, here a slot per field; the
 pipeline layer `Pipeline`, `Sink`, `View`, `Listener`, `Ties`, `BySlot`,
@@ -627,9 +634,13 @@ told apart without a test of its own: outside rules in a context with
 async cells, `running` is `OUTA` (not `NONE`), and the read takes the
 branch `settle`'s threads take (a `has_async` test there cost 0.7 to 1.1%
 on reads). `is_pending` in a rule is a probe (not held, run again when
-the verdict changes); `unheld(|cx| ..)` reads past a hold. Deviations, as
-craft_reactive's: writes show within their tick, a held input reads as
-written, a cell first read in a hold shows the transition.
+the verdict may change: any change of what it probes, as Solid's); a
+cell never computed is computed for it. `unheld(|cx| ..)` reads past a
+hold. A cell first computed while a hold is open reads the committed
+answers (it has no last value of its own; as Solid's memos first read
+in a transition), and an async cell with no answer yet is a boundary's
+fallback. Deviations, as craft_reactive's: writes show within their
+tick, a held input reads as written.
 
 ## Not covered
 

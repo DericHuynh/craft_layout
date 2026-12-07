@@ -36,11 +36,12 @@ use sorted::Sorted;
 mod scope;
 pub use scope::{Scope, Dispose, Effect, Handler};
 mod chain;
+mod sort_by;
 pub use chain::{Chain, Ordered, Bag, Stage, Agg, Pick};
 mod project;
 pub use project::{Collection, Draft, Entry};
 mod inspect;
-pub use inspect::{Trace, Mismatch, Census, Diagnostic, ROUND_LIMIT};
+pub use inspect::{Trace, Mismatch, Census, DEFAULT_ROUND_LIMIT};
 mod bindings;
 pub use bindings::{Bindings, Binding};
 mod app;
@@ -181,6 +182,11 @@ const PENDING: usize = 4;
 const DELIVER: usize = 5;
 /// A sink to fold again whole (a cell its map reads changed).
 const GENERAL: usize = 6;
+/// A collection's slot made by a missing key's read: free to reuse while
+/// not present (an insert leaves the mark, a removal takes it off: a slot
+/// that held an entry is never reused, sinks may still owe it a
+/// difference). A plane sinks and effects use, never a collection.
+const GHOST: usize = GENERAL;
 /// A slot whose cell was disposed (its scope ended): free, to be reused. A
 /// dead slot is also marked dirty and check at once (never so otherwise):
 /// a read's test for fresh is dirty or check, unchanged, and what marks
@@ -439,6 +445,11 @@ trait Ops<M: Mode, B: Brand> {
     /// run finds it from the block's). `had`: it holds a value; `full`: a
     /// sink folds everything again.
     fn run(&self, _cx: &Cx<M, B>, _s: u32, _at: (usize, usize), _had: bool, _full: bool) -> bool { unreachable!() }
+    /// Whether slot `s`'s rule, run now, gives other than the value kept
+    /// (`__audit`): nothing stored. A rule's second call site, so only in
+    /// `audit` builds (it keeps the rule from being inlined into `run`).
+    #[cfg(feature = "audit")]
+    fn audit(&self, _cx: &Cx<M, B>, _s: u32, _at: (usize, usize)) -> bool { false }
     /// Delivers effect slot `s`'s value.
     fn apply(&self, _cx: &mut Cx<M, B>, _s: u32) {}
     /// A sink: entry `slot` of its source is about to change (`old`: a
@@ -516,6 +527,9 @@ struct Fam<M: Mode, B: Brand> {
     /// An effect family whose slots were reused: their creation order is
     /// no longer theirs.
     reused: bool,
+    /// A family whose members nothing reads are freed, to reuse (`which`'s:
+    /// one per key asked, as Solid's `createSelector`).
+    transient: bool,
     /// What a change to the family as a whole reaches: sinks folding it
     /// (`iter().map(f).sum()`, told each entry's value before it changes)
     /// and its proxy. One list, so a write tests once.
@@ -551,7 +565,7 @@ impl<M: Mode, B: Brand> Fam<M, B> {
         Fam {
             kind, marks: Marks::default(),
             readers: Col::new(), readers_over: Vec::new(), sources: Col::new(), sources_over: Vec::new(), sources_free: Vec::new(),
-            readers_free: Vec::new(), free: Vec::new(), reused: false,
+            readers_free: Vec::new(), free: Vec::new(), reused: false, transient: false,
             notify: Vec::new(), proxy: NO_PROXY, queued: false, produced: false, made: Col::new(), ops, vals,
         }
     }
@@ -607,8 +621,8 @@ struct Graph<M: Mode, B: Brand> {
     /// a stop).
     #[cfg(feature = "std")]
     tasks: tasks::Tasks,
-    /// What `take_diagnostics` hands out.
-    diagnostics: Vec<inspect::Diagnostic>,
+    /// Rounds a flush may take ([`Cx::set_round_limit`]).
+    round_limit: u32,
     /// Collections' change logs (`changed_since`), by collection family.
     logs: BTreeMap<u32, u32>,
 
@@ -954,7 +968,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// A new context, its brand not claimed (`fresh`'s, `new`'s).
     fn make() -> Self {
         let root = ROOTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        let mut cx = Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 1, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, diagnostics: Vec::new(), logs: BTreeMap::new(), #[cfg(feature = "std")] tasks: tasks::Tasks::new(), #[cfg(feature = "std")] acts: actions::Acts::new(), #[cfg(feature = "std")] has_async: false }) };
+        let mut cx = Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 1, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, logs: BTreeMap::new(), #[cfg(feature = "std")] tasks: tasks::Tasks::new(), #[cfg(feature = "std")] acts: actions::Acts::new(), #[cfg(feature = "std")] has_async: false }) };
         let w = cx.new_fam(Kind::Whole, Box::new(WholeCol { slots: core::cell::Cell::new(0) }));
         cx.g.get_mut().whole = w;
         cx
@@ -1210,6 +1224,15 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 }
             }
         }
+        // A missing key's slot, or a transient member, nothing reads now:
+        // free, to reuse.
+        let s = slot_of(target);
+        if ((fam.kind == Kind::Keyed && fam.marks.get(GHOST, s) && !fam.marks.get(PRESENT, s)) || fam.transient) && Self::unread(fam, s) { fam.free.push(s); }
+    }
+
+    /// Whether nothing reads slot `s`.
+    fn unread(fam: &Fam<M, B>, s: u32) -> bool {
+        match fam.readers[s as usize] { NONE => true, w if w & OVER == 0 => false, w => fam.readers_over[(w & !OVER) as usize].is_empty() }
     }
 
     /// Replaces `reader`'s sources with the reads on the stack from
@@ -1487,6 +1510,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// What reads `x`, directly.
+    #[cfg(feature = "std")]
     pub(crate) fn readers_list(&self, x: Id) -> Vec<Id> {
         let g = self.gr();
         let fam = &g.fams[fam_of(x) as usize];
@@ -1610,9 +1634,15 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // SAFETY: a family's column lives as long as the graph.
         #[cfg(feature = "std")]
         let changed = if g.has_async {
+            // A first run while a hold is open: it reads committed answers
+            // (no last value of its own to show while held).
+            let first = !had && matches!(kind, Kind::Derived | Kind::Member) && self.holds_open();
+            if first { self.g().tasks.first_runs += 1; }
             // A rule may stop (an async cell with no answer): its frame
             // comes down, it stays dirty, and the stop goes on.
-            match std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| unsafe { (*ops).run(self, s, locate(s), had, full) })) {
+            let r = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| unsafe { (*ops).run(self, s, locate(s), had, full) }));
+            if first { self.g().tasks.first_runs -= 1; }
+            match r {
                 Ok(changed) => changed,
                 Err(p) => self.unwound(x, outer, start, had, p),
             }
@@ -1646,14 +1676,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // flush ends (its scopes are buried by a later one).
         let guard = FlushGuard(self as *const Self);
         for rounds in 0.. {
-            if rounds == ROUND_LIMIT {
-                // A bug in the program (effects that keep writing what they
-                // read): a panic in debug builds; in release, the rest is
-                // brought up to date, dropped and reported.
-                debug_assert!(false, "effects keep writing what they read ({ROUND_LIMIT} rounds)");
-                self.round_limit();
-                break;
-            }
+            // A bug in the program (effects that keep writing what they
+            // read): a panic, the graph left sound.
+            if rounds == self.g.get_mut().round_limit { self.rounds_exceeded() }
             if !self.deliver_round() { break; }
         }
         core::mem::forget(guard);
@@ -2317,6 +2342,13 @@ impl<M: Mode, B: Brand, S: Space + MapSpace, V: PartialEq, T: Work<M, B, S, V>> 
         // when `had`.
         keep(unsafe { &mut *self.vals.at_in(at) }, v, had)
     }
+    #[cfg(feature = "audit")]
+    fn audit(&self, cx: &Cx<M, B>, s: u32, at: (usize, usize)) -> bool {
+        if !self.space.present(cx, s) { return false }
+        let v = self.task.call(cx, &self.space, s, at);
+        // SAFETY: a clean present slot holds its value.
+        unsafe { (*self.vals.at_in(at)).assume_init_ref() != &v }
+    }
     fn release(&mut self, present: &Plane, dead: &Plane) {
         // A keyed slot holds its key until the family goes; a slot's rule
         // goes when it is freed (`dead`).
@@ -2434,7 +2466,11 @@ impl<K: Ord + Clone + PartialEq, B: Brand> Which<K, B> {
     /// Whether `key` is the one chosen: a rule asking runs again only when
     /// the answer for `key` changes (a new choice runs the rules of the
     /// key it left and the key it took).
-    pub fn is<M: Mode, C: Brand>(self, cx: &Cx<M, C>, key: &K) -> bool where B: Under<C> { *cx.at(self.is, key) }
+    /// Outside rules, the source read: no member made.
+    pub fn is<M: Mode, C: Brand>(self, cx: &Cx<M, C>, key: &K) -> bool where B: Under<C> {
+        if outside(cx.gr().running) { return cx[self.source] == *key; }
+        *cx.at(self.is, key)
+    }
     /// The key chosen (a read of the source cell).
     pub fn get<M: Mode, C: Brand>(self, cx: &Cx<M, C>) -> &K where B: Under<C> { &cx[self.source] }
 }
@@ -2482,6 +2518,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.before_write();
         let col = Box::new(DerivedCol::<Keys<K>, bool, PerKey<_>> { space: Keys::new(), vals: Chunks::new(), task: PerKey(move |cx: &Cx<M, B>, k: &K| { cx.fetch(source.id); cx.derived_value::<K>(source.id) == k }) });
         let fam = self.new_fam(Kind::Member, col);
+        self.g.get_mut().fams[fam as usize].transient = true;
         Which { source, is: Family::at(id(fam, WHOLE), root) }
     }
 
@@ -2719,10 +2756,18 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             match index.get(key) {
                 Some(s) => (s, false),
                 None => {
-                    let s = unsafe { (*col).space.keys.push(key.clone()) };
-                    unsafe { (*col).vals.push(MaybeUninit::uninit()) };
-                    index.get_or_insert(key.clone(), || s);
-                    fam.slot();
+                    let s = if fam.transient && !fam.free.is_empty() { self.reuse_member::<K, V>(f, key) } else { None };
+                    let fam = &mut self.g().fams[f as usize];
+                    let s = match s {
+                        Some(s) => s,
+                        None => {
+                            let s = unsafe { (*col).space.keys.push(key.clone()) };
+                            unsafe { (*col).vals.push(MaybeUninit::uninit()) };
+                            index.get_or_insert(key.clone(), || s);
+                            fam.slot();
+                            s
+                        }
+                    };
                     fam.marks.set(DIRTY, s);
                     (s, fam.proxy != NO_PROXY)
                 }
@@ -2732,6 +2777,43 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if made { self.refresh(x); self.member_made(f, x); }
         self.fetch(x);
         self.derived_value(x)
+    }
+}
+
+impl<M: Mode, B: Brand> Cx<M, B> {
+    /// A freed member of transient family `f` nothing reads, made blank:
+    /// cut from its sources, its value and key dropped (the key taken off
+    /// the index). Those read again since are passed over.
+    /// Taken for `key` (its key and index entry set).
+    #[cold]
+    #[inline(never)]
+    fn reuse_member<K: Ord + Clone, V>(&self, f: u32, key: &K) -> Option<u32> {
+        let g = self.g();
+        loop {
+            let s = g.fams[f as usize].free.pop()?;
+            let fam = &g.fams[f as usize];
+            if fam.marks.get(DEAD, s) || !Self::unread(fam, s) { continue; }
+            let x = id(f, s);
+            let mut k = 0;
+            while let Some(&src) = Self::sources_in(&g.fams, x).get(k) { Self::unsubscribe(&mut g.fams, src, x); k += 1; }
+            let fam = &mut g.fams[f as usize];
+            let w = &mut fam.sources[s as usize];
+            if *w != NONE && *w & OVER != 0 { let i = (*w & !OVER) as usize; fam.sources_over[i].clear(); fam.sources_free.push(i as u32); }
+            *w = NONE;
+            // SAFETY: a family's column is `Members<K, V>` (`repr(C)`).
+            let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const Members<K, V>) };
+            unsafe {
+                if fam.marks.get(PRESENT, s) { (*col.vals.at(s)).assume_init_drop() }
+                let index = &mut *col.space.index.get();
+                index.remove(&*col.space.keys.at(s));
+                core::ptr::drop_in_place(col.space.keys.at(s));
+                col.space.keys.put(s, key.clone());
+                index.get_or_insert(key.clone(), || s);
+            }
+            let (b, bit) = fam.marks.block(s);
+            for p in b.iter_mut() { *p &= !bit; }
+            return Some(s);
+        }
     }
 }
 
@@ -2821,8 +2903,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.after_write();
     }
 
-    /// `key`'s value, if it has one (a rule reading a missing key reads the
-    /// whole collection, so the key's arrival wakes it).
+    /// `key`'s value, if it has one (a rule reading a missing key reads a
+    /// slot made for it, so the key's arrival wakes that rule alone; the
+    /// slot is reused once nothing reads it).
     pub fn get<'a, C: Collection<B>>(&'a self, c: C, key: &C::K) -> Option<&'a C::V> where C::K: Ord + Clone + 'a, C::V: 'a {
         let f = c.fam_in(self);
         if C::PRODUCED { self.fetch(project::producer(f)); }
@@ -2839,19 +2922,62 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// A rule read `key`, missing from collection `f`: the key takes a slot
     /// (no value), which the rule reads, so its arrival (an insert, a
-    /// projection's write) wakes that rule alone. Outside a rule, nothing.
+    /// projection's write) wakes that rule alone. Once nothing reads it
+    /// the slot is freed, to reuse (as Solid's `createSelector` drops a
+    /// key with its last listener). Outside a rule, nothing.
     #[cold]
     fn absent_key<K: Ord + Clone, V>(&self, f: u32, key: &K) {
         if outside(self.gr().running) { return; }
         #[cfg(feature = "std")]
         if self.gr().running == PAR { par::conflict() }
+        let s = if self.gr().fams[f as usize].free.is_empty() { self.keyed_slot::<K, V>(f, key.clone()).0 } else { self.keyed_reuse::<K, V>(f, key.clone()).0 };
+        self.g().fams[f as usize].marks.set(GHOST, s);
+        self.record(id(f, s));
+    }
+
+    /// `key`'s slot in collection `f`, made if it has none; whether made.
+    /// (Freed slots are reused by missing keys' reads, `absent_key`: an
+    /// insert tests nothing more.)
+    #[inline(always)]
+    pub(crate) fn keyed_slot<K: Ord + Clone, V>(&self, f: u32, key: K) -> (u32, bool) {
         let col = self.keyed_col::<K, V>(f);
         let next = col.keys.len() as u32;
-        let (s, _) = col.index.get_or_insert(key.clone(), || next);
-        col.keys.push(key.clone());
-        col.vals.push(MaybeUninit::uninit());
-        self.g().fams[f as usize].slot();
-        self.record(id(f, s));
+        let (s, made) = col.index.get_or_insert(key.clone(), || next);
+        if made {
+            col.keys.push(key);
+            col.vals.push(MaybeUninit::uninit());
+            self.g().fams[f as usize].slot();
+        }
+        (s, made)
+    }
+
+    /// The same, with freed slots to reuse (those read again since, or
+    /// taken by an insert, are passed over).
+    #[cold]
+    fn keyed_reuse<K: Ord + Clone, V>(&self, f: u32, key: K) -> (u32, bool) {
+        let col = self.keyed_col::<K, V>(f);
+        if let Some(s) = col.index.get(&key) { return (s, false); }
+        let fam = &mut self.g().fams[f as usize];
+        let s = loop {
+            match fam.free.pop() {
+                Some(s) if fam.marks.get(GHOST, s) && !fam.marks.get(PRESENT, s) && Self::unread(fam, s) => {
+                    col.index.remove(&col.keys[s as usize]);
+                    col.keys[s as usize] = key.clone();
+                    fam.marks.clear(GHOST, s);
+                    break s;
+                }
+                Some(_) => {}
+                None => {
+                    let s = col.keys.len() as u32;
+                    col.keys.push(key.clone());
+                    col.vals.push(MaybeUninit::uninit());
+                    fam.slot();
+                    break s;
+                }
+            }
+        };
+        col.index.get_or_insert(key, || s);
+        (s, true)
     }
 
     /// `key`'s value to change in place.
@@ -2880,7 +3006,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // The sinks see the value it had, then it goes.
         let old = col.vals[s as usize].as_ptr() as *const ();
         self.note_whole(f, s, Some(old));
+        // Gone, and no missing key's slot (it held an entry).
         self.g.get_mut().fams[f as usize].marks.clear(PRESENT, s);
+        self.g.get_mut().fams[f as usize].marks.clear(GHOST, s);
         // SAFETY: the entry was present (now marked gone): read out once.
         let v = unsafe { col.vals[s as usize].assume_init_read() };
         self.changed(id(f, s));

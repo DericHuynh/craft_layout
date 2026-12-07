@@ -28,7 +28,8 @@ type Undo<M, B> = Box<dyn FnOnce(&mut Cx<M, B>)>;
 
 /// An action's record: what to undo when it ends, and what keeps it open
 /// (its future, and work that joined it).
-struct ActRec<M: Mode, B: Brand> { generation: u32, live: bool, open: u32, undos: Vec<Undo<M, B>>, task: Option<(u32, u32)> }
+/// `affects`: the cells it declared it changes (pending until it ends).
+struct ActRec<M: Mode, B: Brand> { generation: u32, live: bool, open: u32, undos: Vec<Undo<M, B>>, task: Option<(u32, u32)>, affects: Vec<Id> }
 
 /// The graph's tasks and actions.
 pub(crate) struct Acts<M: Mode, B: Brand> {
@@ -49,6 +50,8 @@ pub(crate) struct Acts<M: Mode, B: Brand> {
 }
 
 impl<M: Mode, B: Brand> Acts<M, B> {
+    /// Whether a live action declared what it changes.
+    pub(crate) fn acts_declared(&self) -> bool { self.acts.iter().any(|r| r.live && !r.affects.is_empty()) }
     /// Whether an action waits on an answer.
     pub(crate) fn waits_on_answers(&self) -> bool { !self.reload_waits.is_empty() }
     pub(crate) fn new() -> Self { Acts { jobs: Vec::new(), jobs_free: Vec::new(), acts: Vec::new(), acts_free: Vec::new(), current: None, reloads: Default::default(), reload_waits: Vec::new(), landed: Vec::new() } }
@@ -196,16 +199,21 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// Asks a resource's question again (its last answer stays while the
-    /// new one is in flight).
-    /// Inside an action, the action stays open until the answer lands: its
-    /// optimistic writes show until then, and go as the answer shows.
+    /// new one is in flight), quietly: nothing is pending
+    /// ([`affects`](Self::affects) says what is). Outside actions nothing
+    /// is held: the answer shows as it lands. Inside an action the answer
+    /// is held (what reads it shows the last one, effects wait) and the
+    /// action stays open until it lands: its optimistic writes go as the
+    /// answer shows.
     pub fn reload<T, H: Under<B>>(&mut self, r: Resource<T, H>) {
         self[r.reload] += 1;
         // The new fetch starts now (nothing may read the cell for a while:
         // an optimistic write over it).
         match self.join_action() {
-            Some(j) => self.g.get_mut().acts.reload_waits.push((r.cell.id, j.index, j.generation)),
-            // Outside actions it is quiet: not pending, nothing held.
+            Some(j) => {
+                self.g.get_mut().acts.reload_waits.push((r.cell.id, j.index, j.generation));
+                self.g.get_mut().tasks.silent.insert(r.cell.id);
+            }
             None => { self.g.get_mut().tasks.quiet.insert(r.cell.id); }
         }
         let _ = self.try_read(|cx| cx.refresh(r.cell.id));
@@ -240,8 +248,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 if (slot_of(x) as usize) < fam.sources.len() { stack.extend_from_slice(Self::sources_of(g, x)); }
             }
         }
-        // Quiet, outside actions (an error boundary's retry).
-        if self.g.get_mut().acts.current.is_none() { for &(_, c) in &found { self.g.get_mut().tasks.quiet.insert(c); } }
+        // Quiet: outside actions not held (an error boundary's retry);
+        // inside one held, not pending (as `reload`).
+        let inside = self.g.get_mut().acts.current.is_some();
+        for &(_, c) in &found { let t = &mut self.g.get_mut().tasks; if inside { t.silent.insert(c); } else { t.quiet.insert(c); } }
         self.transaction(|cx| for &(x, _) in &found { cx.bump(x) });
         // The fetches start now.
         for (_, c) in found { let _ = self.try_read(|cx| cx.refresh(c)); }
@@ -333,7 +343,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let a = &mut self.g.get_mut().acts;
         let index = match a.acts_free.pop() {
             Some(i) => { let r = &mut a.acts[i as usize]; r.live = true; r.open = 1; i }
-            None => { a.acts.push(ActRec { generation: 0, live: true, open: 1, undos: Vec::new(), task: None }); a.acts.len() as u32 - 1 }
+            None => { a.acts.push(ActRec { generation: 0, live: true, open: 1, undos: Vec::new(), task: None, affects: Vec::new() }); a.acts.len() as u32 - 1 }
         };
         let generation = a.acts[index as usize].generation;
         let outer = a.current.replace(index);
@@ -396,7 +406,29 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         rec.generation = rec.generation.wrapping_add(1);
         rec.task = None;
         let undos = core::mem::take(&mut rec.undos);
+        let declared = !rec.affects.is_empty();
+        rec.affects.clear();
         a.acts_free.push(index);
-        self.transaction(|cx| for u in undos { u(cx) });
+        // Its writes undone, and what it declared no longer pending, in one
+        // transaction.
+        self.transaction(|cx| {
+            for u in undos { u(cx) }
+            if declared { cx.wake_probes() }
+        });
+    }
+
+    /// The cells live actions declared they change (`affects`).
+    pub(crate) fn affected(&self) -> Vec<Id> { self.gr().acts.acts.iter().filter(|r| r.live).flat_map(|r| r.affects.iter().copied()).collect() }
+
+    /// Declares that the running action changes what cell `h` shows: `h`,
+    /// and what reads it, is pending ([`is_pending`](Self::is_pending))
+    /// until the action ends (Solid 2.0's `affects`; a `reload` alone is
+    /// quiet). Outside an action it panics: nothing would end it.
+    pub fn affects<H: Handle<B>>(&mut self, h: H) {
+        let x = h.raw();
+        let a = &mut self.g.get_mut().acts;
+        let Some(i) = a.current else { panic!("`affects` outside an action: nothing would end it") };
+        a.acts[i as usize].affects.push(x);
+        self.transaction(|cx| cx.wake_probes());
     }
 }
