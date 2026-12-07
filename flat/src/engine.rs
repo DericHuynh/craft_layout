@@ -41,7 +41,8 @@ pub trait Graph {
     fn fold(&self, s: u32, axis: Axis, other: &dyn Fn(u32, Axis) -> Len, child: &dyn Fn(u32) -> Len) -> Len;
     /// The broadcast: `s`'s children's members along `axis`, from `s`'s and
     /// its children's contributions (`child`).
-    fn broadcast(&self, s: u32, axis: Axis, own: Len, child: &dyn Fn(u32) -> Len, out: &mut dyn FnMut(u32, Len));
+    /// `other` reads members along the other axis (a wrap's lines).
+    fn broadcast(&self, s: u32, axis: Axis, own: Len, other: &dyn Fn(u32, Axis) -> Len, child: &dyn Fn(u32) -> Len, out: &mut dyn FnMut(u32, Len));
     /// The root's member along `axis`, given its content length.
     fn root(&self, axis: Axis, content: Len) -> Len;
     /// Whether `s`'s member along `axis` reads its member along the other
@@ -131,7 +132,11 @@ fn pass(graph: &impl Graph, axis: Axis, seeds: &[u32], edited: &BTreeSet<u32>, a
         let mut givens: Vec<(u32, Len)> = Vec::new();
         {
             let child = |c: u32| fit.get(&c).copied().unwrap_or_else(|| new.get(&c).copied().unwrap_or_else(|| graph.current(c, axis)));
-            graph.broadcast(s, axis, own, &child, &mut |c, given| givens.push((c, given)));
+            let read = |c: u32, a: Axis| {
+                let map = if a == axis { &*new } else { across };
+                map.get(&c).copied().unwrap_or_else(|| graph.current(c, a))
+            };
+            graph.broadcast(s, axis, own, &read, &child, &mut |c, given| givens.push((c, given)));
         }
         for (c, given) in givens {
             // Changed: a kept member against what was kept (cutoff); a

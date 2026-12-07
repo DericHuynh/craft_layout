@@ -721,6 +721,12 @@ impl Tree {
         (widest, lines)
     }
 
+    /// Whether slot `s`'s parent is a wrap.
+    fn in_wrap(&self, s: usize) -> bool {
+        let parent = self.parent[s];
+        parent != NONE && self.stack(parent as usize).is_some_and(|stack| stack.wrap.is_some())
+    }
+
     /// The main axis of slot `s`'s parent, if it has one.
     fn parent_axis(&self, s: usize) -> Option<Axis> {
         let parent = self.parent[s];
@@ -734,7 +740,8 @@ impl Tree {
     fn derived(&self, s: usize, axis: Axis) -> bool {
         match self.frame(s).size[axis] {
             Size::Px(_) => true,
-            Size::Fill => s == 0 || self.parent_axis(s) != Some(axis),
+            // Across a wrap, a child that fills follows its line: kept.
+            Size::Fill => s == 0 || (self.parent_axis(s) != Some(axis) && !self.in_wrap(s)),
             Size::Fit => self.first[s] == NONE && !matches!(self.decl_of(s), Decl::Leaf(Leaf { content: Some(_), .. }) | Decl::Text(_)),
         }
     }
@@ -979,7 +986,12 @@ impl Tree {
     fn wrap_places(&self, s: usize, stack: &Stack, line_gap: Len, room: [Len; 2]) -> Vec<[Len; 2]> {
         let (main, cross) = (stack.axis, 1 - stack.axis);
         let sizes: Vec<(u32, [Len; 2])> = self.child_slots(s).map(|c| (c, self.size_at(c as usize))).collect();
-        let lines = self.lines(s, stack, room[main], &|c| sizes.iter().find(|e| e.0 == c).map_or([0; 2], |e| e.1));
+        // Broken as the solve broke them: by what each child asks for (a
+        // child that fills asks only its minimum), not its final size.
+        let lines = self.lines(s, stack, room[main], &|c| {
+            let size = sizes.iter().find(|e| e.0 == c).map_or([0; 2], |e| e.1);
+            core::array::from_fn(|a| self.contribution(c as usize, a, size[a]))
+        });
         let mut places = Vec::with_capacity(sizes.len());
         let (mut at, mut line_start) = (0, 0);
         for (count, thick) in lines {
@@ -1000,6 +1012,42 @@ impl Tree {
             line_start += thick + line_gap;
         }
         places
+    }
+
+    /// Along `axis`, what `children` (in a line `gap` apart, in `room`) that
+    /// fill get: they share the room the others leave; one whose share its
+    /// bounds would change is frozen at its bound, and the rest share again.
+    fn shares(&self, children: &[u32], axis: Axis, room: Len, gap: Len, child: &dyn Fn(u32) -> Len) -> BTreeMap<u32, Len> {
+        let mut shares = BTreeMap::new();
+        let mut taken = 0;
+        let mut open: Vec<u32> = Vec::new();
+        for &c in children {
+            match self.frame(c as usize).size[axis] {
+                Size::Fill => open.push(c),
+                _ => taken += self.contribution(c as usize, axis, child(c)),
+            }
+        }
+        if children.len() > 1 { taken += gap * (children.len() as Len - 1); }
+        let mut free = room - taken;
+        while !open.is_empty() {
+            let share = nearest_even(free.max(0), open.len() as Len);
+            // As CSS flexbox resolves flexible lengths: with the bounds'
+            // violations summed, only the maxima are frozen when they
+            // outweigh, only the minima when those do, all at a tie.
+            let violations: Vec<(u32, Len)> = open.iter().map(|&c| (c, self.frame(c as usize).bound(axis, share))).filter(|&(_, v)| v != share).collect();
+            let total: Len = violations.iter().map(|&(_, v)| v - share).sum();
+            let frozen: Vec<(u32, Len)> = violations.into_iter().filter(|&(_, v)| total == 0 || (total > 0) == (v > share)).collect();
+            if frozen.is_empty() {
+                for &c in &open { shares.insert(c, share); }
+                break;
+            }
+            for (c, v) in frozen {
+                shares.insert(c, v);
+                free -= v;
+                open.retain(|&o| o != c);
+            }
+        }
+        shares
     }
 
     /// Wrap slot `s`'s children broken into lines no longer than `room`
@@ -1119,56 +1167,49 @@ impl engine::Graph for Tree {
         self.frame(i).bound(axis, content + padding[0] + padding[1])
     }
 
-    fn broadcast(&self, s: u32, axis: Axis, own: Len, child: &dyn Fn(u32) -> Len, out: &mut dyn FnMut(u32, Len)) {
+    fn broadcast(&self, s: u32, axis: Axis, own: Len, other: &dyn Fn(u32, Axis) -> Len, child: &dyn Fn(u32) -> Len, out: &mut dyn FnMut(u32, Len)) {
         let i = s as usize;
         let Some(stack) = self.stack(i) else { return };
         let padding = stack.frame.padding[axis];
         let room = (own - padding[0] - padding[1]).max(0);
-        // Along the axis, the children that fill share the room the others
-        // leave; one whose share its bounds would change is frozen at its
-        // bound, and the rest share again.
-        let mut shares: BTreeMap<u32, Len> = BTreeMap::new();
-        if axis == stack.axis {
-            let (mut taken, mut count) = (0, 0);
-            let mut open: Vec<u32> = Vec::new();
-            for c in self.child_slots(i) {
-                match self.frame(c as usize).size[axis] {
-                    Size::Fill => open.push(c),
-                    _ => taken += self.contribution(c as usize, axis, child(c)),
-                }
-                count += 1;
-            }
-            if count > 1 { taken += stack.gap * (count - 1); }
-            let mut free = room - taken;
-            loop {
-                if open.is_empty() { break; }
-                let share = nearest_even(free.max(0), open.len() as Len);
-                // As CSS flexbox resolves flexible lengths: with the bounds'
-                // violations summed, only the maxima are frozen when they
-                // outweigh, only the minima when those do, all at a tie.
-                let violations: Vec<(u32, Len)> = open.iter().map(|&c| (c, self.frame(c as usize).bound(axis, share))).filter(|&(_, v)| v != share).collect();
-                let total: Len = violations.iter().map(|&(_, v)| v - share).sum();
-                let frozen: Vec<(u32, Len)> = violations.into_iter().filter(|&(_, v)| total == 0 || (total > 0) == (v > share)).collect();
-                if frozen.is_empty() {
-                    for &c in &open { shares.insert(c, share); }
-                    break;
-                }
-                for (c, v) in frozen {
-                    shares.insert(c, v);
-                    free -= v;
-                    open.retain(|&o| o != c);
-                }
-            }
-        }
-        for c in self.child_slots(i) {
+        let main = stack.axis;
+        let given = |c: u32, share: Option<Len>, across: Len| {
             let frame = self.frame(c as usize);
-            let given = match frame.size[axis] {
+            match frame.size[axis] {
                 Size::Px(px) => frame.bound(axis, px),
                 Size::Fit => child(c),
-                Size::Fill if axis == stack.axis => shares[&c],
-                Size::Fill => frame.bound(axis, room),
+                Size::Fill if axis == main => share.unwrap_or(0),
+                Size::Fill => frame.bound(axis, across),
+            }
+        };
+        if stack.wrap.is_some() {
+            // Line by line: along the axis, a line's children that fill
+            // share what its others leave; across, they take its thickness.
+            let outer = |c: u32| -> [Len; 2] {
+                let mut o = [0; 2];
+                for a in 0..2 {
+                    o[a] = self.contribution(c as usize, a, if a == axis { child(c) } else { other(c, a) });
+                }
+                o
             };
-            out(c, given);
+            let main_room = if axis == main { room } else { (other(s, main) - stack.frame.padding[main][0] - stack.frame.padding[main][1]).max(0) };
+            let lines = self.lines(i, &stack, main_room, &outer);
+            let children: Vec<u32> = self.child_slots(i).collect();
+            let mut at = 0;
+            for (count, thick) in lines {
+                let line = &children[at..at + count as usize];
+                at += count as usize;
+                let shares = if axis == main { self.shares(line, axis, room, stack.gap, child) } else { BTreeMap::new() };
+                for &c in line {
+                    out(c, given(c, shares.get(&c).copied(), thick));
+                }
+            }
+            return;
+        }
+        let children: Vec<u32> = self.child_slots(i).collect();
+        let shares = if axis == main { self.shares(&children, axis, room, stack.gap, child) } else { BTreeMap::new() };
+        for c in children {
+            out(c, given(c, shares.get(&c).copied(), room));
         }
     }
 

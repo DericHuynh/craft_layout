@@ -82,12 +82,8 @@ fn random_wrap(rng: &mut StdRng) -> Stack {
     Stack { axis: rng.random_range(0..2), arrange: FlatArrange::Start, wrap: Some(PX * rng.random_range(0..6)), ..random_stack(rng) }
 }
 
-/// What a wrap's child may declare: no filling (yet).
-fn in_wrap(frame: &mut Frame) {
-    for size in &mut frame.size {
-        if *size == Size::Fill { *size = Size::Fit; }
-    }
-}
+/// What a wrap's child may declare: anything.
+fn in_wrap(_: &mut Frame) {}
 
 fn frame_of(spec: &mut Spec) -> &mut Frame {
     match &mut spec.decl {
