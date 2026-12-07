@@ -38,7 +38,7 @@ pub use scope::Scope;
 #[cfg(feature = "std")]
 mod tasks;
 #[cfg(feature = "std")]
-pub use tasks::NotReady;
+pub use tasks::{NotReady, track, untrack};
 #[cfg(feature = "std")]
 mod par;
 #[cfg(feature = "std")]
@@ -525,6 +525,13 @@ struct Graph<M: Mode, B: Brand> {
     reads: Vec<Id>,
     /// A rule's sources before its run, while they are compared.
     scratch: Vec<Id>,
+    /// The rule (its id: unique among the runs under way, a rule running
+    /// twice being a cycle) whose reads an untrack block is cutting (`NONE`:
+    /// none; not where its reads start, which a nested run may share), and
+    /// the reads of track blocks inside it, put back after its cut
+    /// (`Cx::untrack`, `Cx::track`).
+    untracking: Id,
+    kept: Vec<Id>,
     /// The slots being checked, each with the next of its sources to look
     /// at: the pull is a loop, not a recursion.
     checks: Vec<(Id, u32)>,
@@ -885,7 +892,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// A new context, its brand not claimed (`fresh`'s, `new`'s).
     fn make() -> Self {
         let root = ROOTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), scratch: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 0, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), #[cfg(feature = "std")] tasks: tasks::Tasks::new(), #[cfg(feature = "std")] has_async: false }) }
+        Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 0, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), #[cfg(feature = "std")] tasks: tasks::Tasks::new(), #[cfg(feature = "std")] has_async: false }) }
     }
 
     #[inline(always)]
@@ -1553,25 +1560,145 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     #[inline]
     pub fn set<H: Settable<B>>(&mut self, h: H, v: H::Value) { h.set_in(self, v) }
 
-    /// Reads cell `h` without the running rule depending on it (a derived
-    /// cell is brought up to date all the same): a change to it will not
-    /// run the rule again. Outside a rule, the same as `cx[h]`.
-    #[inline]
-    pub fn untracked<H: Handle<B>, T>(&self, h: H) -> &T where Self: Index<H, Output = T> {
+    /// Runs `f` with its reads untracked: the running rule does not depend
+    /// on what `f` reads (cells are brought up to date all the same), so a
+    /// change to it does not run the rule again. A rule's body is a track
+    /// block: [`track`](Self::track) inside `f` tracks again, at any depth.
+    /// Any read works inside (cells, keys, collections, helpers), and what
+    /// `f` returns may borrow (`cx.untrack(|cx| &cx[h])`). A read of an
+    /// async cell with no answer still stops the rule. Outside a rule, `f`.
+    ///
+    /// The reads are cut when `f` ends, unwinding too: nothing is checked
+    /// on the read path.
+    pub fn untrack<'a, R>(&'a self, f: impl FnOnce(&'a Self) -> R) -> R {
+        let running = self.gr().running;
+        if running == NONE { return f(self); }
         #[cfg(feature = "std")]
-        if self.gr().running == PAR {
-            let v: *const T = par::untracked(|| &self[h] as *const T);
-            // SAFETY: as below.
-            return unsafe { &*v };
-        }
+        if running == PAR { return par::untrack(|| f(self)); }
         let g = self.g();
-        let running = core::mem::replace(&mut g.running, NONE);
-        let v: *const T = &self[h];
-        self.g().running = running;
-        // SAFETY: `v` points into a column of the context, alive while `self`
-        // is borrowed; only `running` was touched meanwhile.
-        unsafe { &*v }
+        let frame = g.running;
+        let outer = core::mem::replace(&mut g.untracking, frame);
+        struct Back<'c, M: Mode, B: Brand> { cx: &'c Cx<M, B>, outer: Id, frame: Id, len: usize, kept: usize }
+        impl<M: Mode, B: Brand> Drop for Back<'_, M, B> {
+            fn drop(&mut self) {
+                let g = self.cx.g();
+                g.untracking = self.outer;
+                g.reads.truncate(self.len);
+                // The outermost untrack block of the frame: its track
+                // blocks' reads come back.
+                if self.outer != self.frame {
+                    while g.kept.len() > self.kept {
+                        let x = g.kept.pop().unwrap();
+                        let srcs = &g.reads[g.running_from..];
+                        if !(srcs.len() <= SMALL && srcs.contains(&x)) { g.reads.push(x); }
+                    }
+                }
+            }
+        }
+        let _back = Back { cx: self, outer, frame, len: g.reads.len(), kept: g.kept.len() };
+        f(self)
     }
+
+    /// Runs `f` with its reads tracked: what a rule's body is, so this
+    /// matters only inside an [`untrack`](Self::untrack) block, where it
+    /// makes `f`'s reads dependencies again. Outside a rule, `f`.
+    pub fn track<'a, R>(&'a self, f: impl FnOnce(&'a Self) -> R) -> R {
+        let g = self.gr();
+        #[cfg(feature = "std")]
+        if g.running == PAR { return par::track(|| f(self)); }
+        if g.running == NONE || g.untracking != g.running { return f(self); }
+        let g = self.g();
+        let outer = core::mem::replace(&mut g.untracking, NONE);
+        struct Back<'c, M: Mode, B: Brand> { cx: &'c Cx<M, B>, outer: Id, start: usize }
+        impl<M: Mode, B: Brand> Drop for Back<'_, M, B> {
+            fn drop(&mut self) {
+                let g = self.cx.g();
+                g.untracking = self.outer;
+                // Kept: the enclosing untrack block cuts them, then puts
+                // them back.
+                for i in self.start..g.reads.len() { let x = g.reads[i]; g.kept.push(x); }
+            }
+        }
+        let _back = Back { cx: self, outer, start: g.reads.len() };
+        f(self)
+    }
+
+    /// Whether the running rule's reads are untracked here (whole-collection
+    /// reads are not registered then).
+    #[inline]
+    fn untracking(&self) -> bool { let g = self.gr(); g.untracking == g.running }
+
+    /// Cell `h`'s value, read tracked: `cx[h]` by name (what every read in a
+    /// rule is, outside an untrack block).
+    #[inline]
+    pub fn tracked<H, T>(&self, h: H) -> &T where Self: Index<H, Output = T> { self.track(|cx| &cx[h]) }
+
+    /// Cell `h`'s value, read untracked: `untrack(|cx| &cx[h])`.
+    #[inline]
+    pub fn untracked<H, T>(&self, h: H) -> &T where Self: Index<H, Output = T> { self.untrack(|cx| &cx[h]) }
+
+    /// The running rule depends on `h` without reading it: when `h` changes,
+    /// the rule runs again. A trigger (a reload counter), an async cell (no
+    /// stop if it has not answered: the rule runs now, and again when it
+    /// does), a whole collection (any insert, removal or change; no walk).
+    /// Inside an untrack block, cut like any read. Outside a rule, nothing.
+    #[inline]
+    pub fn depend_on<H: Depend<B>>(&self, h: H) {
+        if self.gr().running == NONE { return; }
+        h.depend_in(self)
+    }
+
+    /// The running rule reads the whole of collection family `f` (a missing
+    /// key, `iter`, `depend_on`): any change to it runs the rule again.
+    fn read_whole(&self, f: u32) {
+        let running = self.gr().running;
+        #[cfg(feature = "std")]
+        if running == PAR { return par::whole(f); }
+        if running == NONE || self.untracking() { return; }
+        self.g().sc.whole_readers.insert(running);
+        let whole = &mut self.g().fams[f as usize].whole;
+        if !whole.contains(&(running, false)) { whole.push((running, false)); }
+    }
+}
+
+/// What [`Cx::depend_on`] takes: a cell or a collection's handle (not a
+/// family's: its handle names its first member, so a dependency on the whole
+/// family could not be told apart; depend on the members read).
+pub trait Depend<B: Brand>: Copy {
+    #[doc(hidden)]
+    fn depend_in<M: Mode>(self, cx: &Cx<M, B>);
+}
+
+impl<B: Brand, H: Under<B>, T> Depend<B> for Input<T, H> {
+    fn depend_in<M: Mode>(self, cx: &Cx<M, B>) { cx.record(self.of(cx)) }
+}
+
+impl<B: Brand, H: Under<B>, T> Depend<B> for State<T, H> {
+    fn depend_in<M: Mode>(self, cx: &Cx<M, B>) { cx.record(self.of(cx)) }
+}
+
+impl<B: Brand, H: Under<B>, T> Depend<B> for Derived<T, H> {
+    fn depend_in<M: Mode>(self, cx: &Cx<M, B>) {
+        // Up to date first: a dependency on a dirty cell would miss its next
+        // change (marking goes from clean to dirty).
+        let x = self.of(cx);
+        cx.refresh(x);
+        cx.record(x)
+    }
+}
+
+#[cfg(feature = "std")]
+impl<B: Brand, H: Under<B>, T> Depend<B> for Async<T, H> {
+    fn depend_in<M: Mode>(self, cx: &Cx<M, B>) {
+        // Its future started if need be; no stop if it has no answer.
+        let x = self.of(cx);
+        let _ = cx.try_read(|cx| cx.refresh(x));
+        cx.record(x)
+    }
+}
+
+impl<B: Brand, H: Under<B>, K, V> Depend<B> for Keyed<K, V, H> {
+    fn depend_in<M: Mode>(self, cx: &Cx<M, B>) { cx.read_whole(fam_of(self.of(cx))) }
 }
 
 impl<M: Mode, B: Brand, H: Under<B>, T> IndexMut<Input<T, H>> for Cx<M, B> {
@@ -2010,14 +2137,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 Some(unsafe { col.vals[s as usize].assume_init_ref() })
             }
             _ => {
-                #[cfg(feature = "std")]
-                if self.gr().running == PAR { par::whole(f); return None; }
-                if self.g().running != NONE {
-                    let reader = self.g().running;
-                    self.g().sc.whole_readers.insert(reader);
-                    let whole = &mut self.g().fams[f as usize].whole;
-                    if !whole.contains(&(reader, false)) { whole.push((reader, false)); }
-                }
+                self.read_whole(f);
                 None
             }
         }
@@ -2060,14 +2180,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// The collection's entries in slot order.
     pub fn iter<'a, K: Ord + Clone + 'a, V: 'a, H: Under<B>>(&'a self, c: Keyed<K, V, H>) -> impl Iterator<Item = (&'a K, &'a V)> {
         let f = fam_of(c.of(self));
-        let running = self.gr().running;
-        #[cfg(feature = "std")]
-        if running == PAR { par::whole(f); }
-        if running < PAR {
-            self.g().sc.whole_readers.insert(running);
-            let whole = &mut self.g().fams[f as usize].whole;
-            if !whole.contains(&(running, false)) { whole.push((running, false)); }
-        }
+        self.read_whole(f);
         let col = self.keyed_ref::<K, V>(f);
         let present = self.gr().fams[f as usize].marks.plane(PRESENT);
         col.keys.iter().zip(col.vals.iter()).enumerate().filter(move |(s, _)| present.contains(*s as u32)).map(|(_, (k, v))| (k, unsafe { v.assume_init_ref() }))

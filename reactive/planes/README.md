@@ -39,6 +39,33 @@ effects delivered at a transaction's end or `flush`), checked against it.
 - **The pull is iterative**: a check walks an explicit stack, runs go
   upward, each reading only fresh values.
 
+## Tracking: `track`, `untrack`, `depend_on`
+
+In a rule, every read is a dependency: a rule's body is a track block.
+
+| | value | no value |
+|---|---|---|
+| a block | `cx.untrack(\|cx\| …)`, `cx.track(\|cx\| …)` | |
+| one handle | `cx.untracked(h)`, `cx.tracked(h)` (`&T`) | `cx.depend_on(h)` |
+| in a future | `untrack(\|\| …)`, `track(\|\| …)`, `h.get()` | `h.depend_on()` |
+
+- An untrack block's reads are no dependencies (cells are still brought up
+  to date); a track block inside it makes them dependencies again, at any
+  depth. Any read works inside, and a block may return a reference.
+- `depend_on(h)` depends on `h` without reading it: a trigger, an async
+  cell (no stop if unanswered: the rule runs now and again on the answer),
+  a whole collection (any insert, removal or change, nothing walked). A
+  family's handle is not accepted (it names its first member).
+- Mechanism: an untrack block notes where the rule's reads end and cuts
+  them back when it ends (a guard, so a panic or a stop cuts too); a track
+  block inside saves its reads aside, put back after the cut. The block
+  names its rule by the running cell's id, not by where its reads start (a
+  nested run, a cell the block refreshes, may start there too:
+  `a_cell_refreshed_in_an_untrack_block_tracks_its_own_reads` fails with
+  that). Nothing is checked on the read path; the running rule is never
+  cleared, so a stop is still a stop. Instruction counts unchanged.
+- Tests: `tests/tracking.rs` (15).
+
 ## Async cells
 
 `derive` of a rule returning a future makes an async cell (`src/tasks.rs`,

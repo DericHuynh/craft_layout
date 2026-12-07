@@ -20,14 +20,14 @@ fn read(cx: &Cx<Shared>, s: Src) -> u64 {
 
 /// One rule type for all derived cells: one big family. `deps[0]` picks
 /// which of the others are read (dynamic dependencies); `untracked` reads
-/// its last one untracked.
+/// its last one untracked (`cx.untrack`).
 fn rule(deps: Vec<Src>, untracked: bool, m: u64) -> impl Fn(&Cx<Shared>) -> u64 + Send + 'static {
     move |cx| {
         let sel = read(cx, deps[0]);
         let mut acc = sel;
         let (from, to) = if sel % 2 == 0 { (1, deps.len()) } else { (1, deps.len().min(2)) };
         for &d in &deps[from..to] { acc = acc.wrapping_mul(31).wrapping_add(read(cx, d)); }
-        if untracked && let Some(&Src::I(h)) = deps.last() { acc = acc.wrapping_add(*cx.untracked(h)); }
+        if untracked && let Some(&Src::I(h)) = deps.last() { acc = acc.wrapping_add(cx.untrack(|cx| cx[h])); }
         acc % m
     }
 }

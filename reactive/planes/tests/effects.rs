@@ -53,7 +53,7 @@ fn an_untracked_read_is_no_dependency() {
         let (a, b) = (cx.input(1u64), cx.input(10u64));
         let doubled_b = cx.derive(move |cx| cx[b] * 2);
         let r = runs.clone();
-        let d = cx.derive(move |cx| { r.set(r.get() + 1); cx[a] + *cx.untracked(doubled_b) });
+        let d = cx.derive(move |cx| { r.set(r.get() + 1); cx[a] + cx.untrack(|cx| cx[doubled_b]) });
         assert_eq!(cx[d], 21);
         cx[b] = 20;
         assert_eq!(cx[d], 21, "b is not a dependency");

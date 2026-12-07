@@ -127,6 +127,29 @@ pub(crate) trait AnyCx {
     /// to date and read (tracked): its family's column (`Fam::vals`), for
     /// the handle (which knows the type) to find the value in.
     fn read(&self, x: Id, kind: Kind, value: TypeId) -> *const ();
+    /// `Cx::depend_on` of cell `x` (checked as `read`).
+    fn depend(&self, x: Id, kind: Kind, value: TypeId);
+    /// `Cx::untrack` / `Cx::track` around `f`, for the free functions.
+    fn untrack_in(&self, f: &mut dyn FnMut());
+    fn track_in(&self, f: &mut dyn FnMut());
+}
+
+/// [`Cx::untrack`] in a future: what `f` reads is not a source of the cell
+/// polling it. Elsewhere, `f`.
+pub fn untrack<R>(f: impl FnOnce() -> R) -> R {
+    if POLLING.get().is_none() { return f(); }
+    let (mut f, mut r) = (Some(f), None);
+    current().untrack_in(&mut || r = Some((f.take().unwrap())()));
+    r.unwrap()
+}
+
+/// [`Cx::track`] in a future: inside an [`untrack`] block, what `f` reads
+/// is a source again. Elsewhere, `f`.
+pub fn track<R>(f: impl FnOnce() -> R) -> R {
+    if POLLING.get().is_none() { return f(); }
+    let (mut f, mut r) = (Some(f), None);
+    current().track_in(&mut || r = Some((f.take().unwrap())()));
+    r.unwrap()
 }
 
 std::thread_local! {
@@ -158,6 +181,20 @@ fn current() -> &'static dyn AnyCx {
 
 impl<M: Mode, B: Brand> AnyCx for Cx<M, B> {
     fn root(&self) -> u64 { self.root_id() }
+    fn untrack_in(&self, f: &mut dyn FnMut()) { self.untrack(|_| f()) }
+    fn depend(&self, x: Id, kind: Kind, value: TypeId) {
+        let (f, s) = (fam_of(x), slot_of(x));
+        // SAFETY: a family's column lives with the graph.
+        let ok = self.gr().fams.0.get(f as usize).is_some_and(|fam| fam.kind == kind && unsafe { (*fam.ops).value() } == value && (s as usize) < fam.readers.len());
+        if !ok { panic!("a handle read in a future of another context") }
+        match kind {
+            Kind::Derived => self.refresh(x),
+            Kind::Async => { let _ = self.try_read(|cx| cx.refresh(x)); }
+            _ => {}
+        }
+        self.record(x)
+    }
+    fn track_in(&self, f: &mut dyn FnMut()) { self.track(|_| f()) }
     fn read(&self, x: Id, kind: Kind, value: TypeId) -> *const () {
         let (f, s) = (fam_of(x), slot_of(x));
         let g = self.gr();
@@ -180,6 +217,13 @@ macro_rules! reads {
             /// A clone of the cell's value, read by a future while its
             /// context polls it (tracked). Elsewhere it panics.
             pub fn get(self) -> T where T: Clone { self.with(T::clone) }
+            /// A dependency on the cell, not read (`Cx::depend_on`), by a
+            /// future while its context polls it. Elsewhere it panics.
+            pub fn depend_on(self) {
+                let cx = current();
+                B::check(self.stamp, cx.root());
+                cx.depend(self.id, $kind, type_key::<T>())
+            }
             /// `f` of the cell's value, read by a future while its context
             /// polls it (tracked): a look, no clone, nothing kept.
             pub fn with<R>(self, f: impl FnOnce(&T) -> R) -> R {

@@ -63,3 +63,7 @@ required-features = ["std"]
 [[test]]
 name = "async"
 required-features = ["std"]
+
+[[test]]
+name = "tracking"
+required-features = ["std"]

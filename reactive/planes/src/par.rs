@@ -33,10 +33,13 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 /// and the cell it stopped at.
 /// No destructor (`ManuallyDrop`): an access is an address, with no check
 /// that the thread's value is alive (a pool's threads keep theirs).
-struct Tls { reads: ManuallyDrop<Vec<Id>>, start: usize, untracked: bool, current: Id, waits: Id, whole: ManuallyDrop<Vec<(Id, u32)>> }
+/// `untracking`: the slot (`current`) an untrack block is cutting the reads
+/// of (`NONE`: none); `kept`: reads of track blocks inside it, put
+/// back after its cut (as `Graph`'s, for the thread).
+struct Tls { reads: ManuallyDrop<Vec<Id>>, start: usize, untracking: Id, kept: ManuallyDrop<Vec<Id>>, current: Id, waits: Id, whole: ManuallyDrop<Vec<(Id, u32)>> }
 
 std::thread_local! {
-    static TLS: UnsafeCell<Tls> = const { UnsafeCell::new(Tls { reads: ManuallyDrop::new(Vec::new()), start: 0, untracked: false, current: NONE, waits: NONE, whole: ManuallyDrop::new(Vec::new()) }) };
+    static TLS: UnsafeCell<Tls> = const { UnsafeCell::new(Tls { reads: ManuallyDrop::new(Vec::new()), start: 0, untracking: NONE, kept: ManuallyDrop::new(Vec::new()), current: NONE, waits: NONE, whole: ManuallyDrop::new(Vec::new()) }) };
 }
 
 /// The thread's state. No reference to it is held across a call into a
@@ -62,7 +65,7 @@ pub(crate) fn wait_for(x: Id) -> ! {
 #[cold]
 pub(crate) fn whole(f: u32) {
     let t = unsafe { &mut *tls() };
-    if t.untracked { return; }
+    if t.untracking == t.current { return; }
     t.whole.push((t.current, f));
 }
 
@@ -70,18 +73,54 @@ pub(crate) fn whole(f: u32) {
 #[inline]
 pub(crate) fn record(target: Id) {
     let t = unsafe { &mut *tls() };
-    if t.untracked { return; }
     let srcs = &t.reads[t.start..];
     if srcs.len() <= SMALL && srcs.contains(&target) { return; }
     t.reads.push(target);
 }
 
-/// Runs `f` reading untracked.
-pub(crate) fn untracked<R>(f: impl FnOnce() -> R) -> R {
-    let was = core::mem::replace(unsafe { &mut (*tls()).untracked }, true);
-    let r = f();
-    unsafe { (*tls()).untracked = was };
-    r
+/// `Cx::untrack` on a thread of `settle`: the rule's reads in `f` are cut
+/// when it ends (unwinding too); those of track blocks in it come back.
+pub(crate) fn untrack<R>(f: impl FnOnce() -> R) -> R {
+    let t = unsafe { &mut *tls() };
+    let (frame, len, kept) = (t.current, t.reads.len(), t.kept.len());
+    let outer = core::mem::replace(&mut t.untracking, frame);
+    struct Back { outer: Id, frame: Id, len: usize, kept: usize }
+    impl Drop for Back {
+        fn drop(&mut self) {
+            let t = unsafe { &mut *tls() };
+            t.untracking = self.outer;
+            t.reads.truncate(self.len);
+            // The outermost untrack block of the frame: its track blocks'
+            // reads come back.
+            if self.outer != self.frame {
+                while t.kept.len() > self.kept {
+                    let x = t.kept.pop().unwrap();
+                    if !t.reads[t.start..].contains(&x) { t.reads.push(x); }
+                }
+            }
+        }
+    }
+    let _back = Back { outer, frame, len, kept };
+    f()
+}
+
+/// `Cx::track` on a thread of `settle`: inside an untrack block of the
+/// rule, `f`'s reads are kept (outside one, it is `f`).
+pub(crate) fn track<R>(f: impl FnOnce() -> R) -> R {
+    let t = unsafe { &mut *tls() };
+    if t.untracking != t.current { return f(); }
+    let start = t.reads.len();
+    let outer = core::mem::replace(&mut t.untracking, NONE);
+    struct Back { outer: Id, start: usize }
+    impl Drop for Back {
+        fn drop(&mut self) {
+            let t = unsafe { &mut *tls() };
+            t.untracking = self.outer;
+            for i in self.start..t.reads.len() { let x = t.reads[i]; t.kept.push(x); }
+        }
+    }
+    let _back = Back { outer, start };
+    f()
 }
 
 /// Rules run on threads, of those stopped to run alone, and stopped to
@@ -427,7 +466,7 @@ pub(crate) fn run_block<M: Mode, B: Brand>(cx: &Cx<M, B>, w: Work, r: &mut Run, 
         let start = {
             let t = unsafe { &mut *tls() };
             t.start = t.reads.len();
-            t.untracked = false;
+            t.untracking = NONE;
             t.current = x;
             t.waits = NONE;
             t.start
