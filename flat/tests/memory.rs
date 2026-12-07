@@ -3,7 +3,7 @@
 //! On wasm32, from `flat/`:
 //! `CARGO_TARGET_WASM32_WASIP1_RUNNER="node ../tools/wasi-run.mjs" cargo test --release --target wasm32-wasip1 --test memory -- --nocapture`
 
-use craft_flat::{Builder, Frame, Leaf, PX, Size, Spec, Stack};
+use craft_flat::{Builder, Frame, Item, Leaf, PX, Size, Spec, Stack, Text};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicIsize, Ordering};
 
@@ -34,7 +34,14 @@ fn mounted(n: usize, item: fn(usize) -> Spec) -> isize {
     let before = LIVE.load(Ordering::Relaxed);
     let mut builder = Builder::new(Stack { frame: Frame { size: [Size::Fill, Size::Fill], ..Frame::DEFAULT }, ..Stack::DEFAULT });
     for i in 0..n {
-        builder.leaf(item(i));
+        match item(i) {
+            // A text: eight words of varying widths.
+            Spec { decl: craft_flat::Decl::Text(text), item } => {
+                let words: Vec<i64> = (0..8).map(|w| PX * (12 + ((i + w) % 9) as i64)).collect();
+                builder.text(text, item, &words);
+            }
+            spec => { builder.leaf(spec); }
+        }
     }
     let mut tree = builder.finish();
     tree.solve([PX * 800, PX * 600]);
@@ -54,5 +61,6 @@ fn per_node(name: &str, item: fn(usize) -> Spec) {
 fn node_costs() {
     per_node("empty div", |_| Stack::DEFAULT.into());
     per_node("styled div (40 x 20 px)", |_| Stack { frame: Frame { size: [Size::Px(PX * 40), Size::Px(PX * 20)], ..Frame::DEFAULT }, ..Stack::DEFAULT }.into());
+    per_node("text wrapping (8 words)", |_| Spec { decl: craft_flat::Decl::Text(Text::DEFAULT), item: Item::default() });
     per_node("text (fixed content, varying)", |i| Leaf { frame: Frame { size: [Size::Fit, Size::Fit], ..Frame::DEFAULT }, content: Some([PX * (10 + (i % 7) as i64), PX * 14]) }.into());
 }

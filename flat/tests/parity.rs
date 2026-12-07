@@ -1,7 +1,7 @@
 //! The prototype against `craft_layout`'s `LayoutTree`: the same random
 //! trees give the same rectangles, bit for bit.
 
-use craft_flat::{Align, Arrange as FlatArrange, Builder, Decl, Frame, Item, Leaf, Len, PX, Size, Spec, Stack, Tree};
+use craft_flat::{Align, Arrange as FlatArrange, Builder, Decl, Frame, Item, Leaf, Len, PX, Size, Spec, Stack, Text, Tree};
 use craft_layout::{Anchor, Arrange, Axis, ChildrenLayout, LayoutParams, LayoutTree, Lu, NodeId, Pos, TextContent, Xy};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
@@ -16,9 +16,10 @@ fn params(spec: &Spec) -> LayoutParams {
         Size::Fill => craft_layout::Size::Fill,
         Size::Fit => craft_layout::Size::FitContent,
     };
-    let (frame, axis, gap, arrange, content) = match spec.decl {
-        Decl::Stack(stack) => (stack.frame, stack.axis, stack.gap, stack.arrange, None),
-        Decl::Leaf(leaf) => (leaf.frame, 1, 0, FlatArrange::Start, leaf.content),
+    let (frame, axis, gap, arrange, text) = match spec.decl {
+        Decl::Stack(stack) => (stack.frame, stack.axis, stack.gap, stack.arrange, TextContent::None),
+        Decl::Leaf(leaf) => (leaf.frame, 1, 0, FlatArrange::Start, if leaf.content.is_some() { TextContent::Fixed } else { TextContent::None }),
+        Decl::Text(text) => (text.frame, 1, 0, FlatArrange::Start, TextContent::Wrapping),
     };
     p.rules.size = Xy::new(size(frame.size[0]), size(frame.size[1]));
     p.rules.padding = Xy::new(frame.padding[0].map(lu), frame.padding[1].map(lu));
@@ -40,9 +41,7 @@ fn params(spec: &Spec) -> LayoutParams {
     };
     p.item.position = Xy::new_symm(pos);
     p.item.anchor = Xy::new_symm(anchor);
-    if content.is_some() {
-        p.measure.text = TextContent::Fixed;
-    }
+    p.measure.text = text;
     p
 }
 
@@ -73,13 +72,40 @@ fn random_spec(rng: &mut StdRng, leaf: bool) -> Spec {
     Spec { decl, item }
 }
 
+/// What `LayoutTree` measures: fixed content, or words that wrap.
+enum Content {
+    Fixed([Len; 2]),
+    Words { words: Vec<Len>, space: Len, line: Len },
+}
+
+/// Words broken greedily at `wrap`, directly (not by the staircase): the
+/// widest line and the height.
+fn measure(content: &Content, wrap: Option<Lu>) -> Xy<Lu> {
+    match content {
+        Content::Fixed(size) => Xy::new(lu(size[0]), lu(size[1])),
+        Content::Words { words, space, line } => {
+            let wrap = wrap.map_or(Len::MAX, |w| w.units());
+            let (mut lines, mut widest, mut width) = (0, 0, None::<Len>);
+            for &word in words {
+                width = Some(match width {
+                    Some(w) if w + space + word <= wrap => w + space + word,
+                    Some(w) => { widest = widest.max(w); lines += 1; word }
+                    None => word,
+                });
+            }
+            if let Some(w) = width { widest = widest.max(w); lines += 1; }
+            Xy::new(lu(widest), lu(line * lines))
+        }
+    }
+}
+
 /// A random tree, built into both.
-fn build(rng: &mut StdRng, nodes: usize) -> (Tree, LayoutTree<[Len; 2]>, Vec<NodeId>) {
+fn build(rng: &mut StdRng, nodes: usize) -> (Tree, LayoutTree<Content>, Vec<NodeId>) {
     let mut root = random_spec(rng, false);
     if let Decl::Stack(stack) = &mut root.decl { stack.frame.size = [Size::Fill, Size::Fill]; }
     root.item = Item::default();
     let mut flat = Builder::new(root);
-    let mut tree: LayoutTree<[Len; 2]> = LayoutTree::new();
+    let mut tree: LayoutTree<Content> = LayoutTree::new();
     let r = tree.root();
     tree.update_node_params(&r, params(&root)).unwrap();
     let mut ids = vec![r];
@@ -90,12 +116,24 @@ fn build(rng: &mut StdRng, nodes: usize) -> (Tree, LayoutTree<[Len; 2]>, Vec<Nod
             open.pop();
             flat.close();
         }
+        let parent = *open.last().unwrap();
+        if rng.random_range(0..5) == 0 {
+            // A text that wraps.
+            let mut spec = random_spec(rng, true);
+            let frame = match spec.decl { Decl::Leaf(leaf) => leaf.frame, _ => Frame::DEFAULT };
+            let text = Text { frame, line: PX * rng.random_range(8..20), space: PX * rng.random_range(0..6) };
+            spec.decl = Decl::Text(text);
+            let words: Vec<Len> = (0..rng.random_range(1..12)).map(|_| PX * rng.random_range(1..60) + rng.random_range(0..4) * (PX / 4)).collect();
+            flat.text(text, spec.item, &words);
+            let id: NodeId = tree.add_node_with_context(&parent, params(&spec), Content::Words { words, space: text.space, line: text.line }).unwrap().into();
+            ids.push(id);
+            continue;
+        }
         let leaf = rng.random_range(0..3) == 0;
         let spec = random_spec(rng, leaf);
         flat.open(spec);
-        let parent = *open.last().unwrap();
         let id: NodeId = match spec.decl {
-            Decl::Leaf(Leaf { content: Some(content), .. }) => tree.add_node_with_context(&parent, params(&spec), content),
+            Decl::Leaf(Leaf { content: Some(content), .. }) => tree.add_node_with_context(&parent, params(&spec), Content::Fixed(content)),
             _ => tree.add_node(&parent, params(&spec)),
         }.unwrap().into();
         ids.push(id);
@@ -114,9 +152,8 @@ fn the_prototype_lays_out_as_layout_tree() {
         let nodes = rng.random_range(2..200);
         let (mut flat, mut tree, ids) = build(&mut rng, nodes);
         flat.solve(window);
-        tree.solve_layout_with_measure(Xy::new(lu(window[0]), lu(window[1])), |_, content, _| {
-            let c = content.copied().unwrap_or([0, 0]);
-            Xy::new(lu(c[0]), lu(c[1]))
+        tree.solve_layout_with_measure(Xy::new(lu(window[0]), lu(window[1])), |_, content, wrap| {
+            content.map_or(Xy::new(Lu::ZERO, Lu::ZERO), |c| measure(c, wrap))
         }).unwrap();
         let mut rects = vec![[0; 4]; flat.len()];
         flat.walk(|i, rect| rects[i] = rect);
@@ -140,5 +177,5 @@ fn the_prototype_lays_out_as_layout_tree() {
         kept.0 += flat.kept();
         kept.1 += flat.len();
     }
-    println!("sizes kept for {} of {} nodes; {units_off} nodes one unit (1/65536 px) off", kept.0, kept.1);
+    println!("lengths kept: {} for {} nodes; {units_off} nodes one unit (1/65536 px) off", kept.0, kept.1);
 }

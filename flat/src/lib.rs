@@ -110,11 +110,27 @@ impl Leaf {
     pub const DEFAULT: Leaf = Leaf { frame: Frame::DEFAULT, content: None };
 }
 
+/// A text that wraps: words broken greedily into lines no wider than its
+/// content box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Text {
+    pub frame: Frame,
+    /// The height of a line.
+    pub line: Len,
+    /// The width of a space between words.
+    pub space: Len,
+}
+
+impl Text {
+    pub const DEFAULT: Text = Text { frame: Frame::DEFAULT, line: 14 * PX, space: 4 * PX };
+}
+
 /// A node's declaration, by kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decl {
     Stack(Stack),
     Leaf(Leaf),
+    Text(Text),
 }
 
 /// What a child declares about its place in its parent.
@@ -141,6 +157,63 @@ impl From<Stack> for Spec {
 
 impl From<Leaf> for Spec {
     fn from(leaf: Leaf) -> Self { Decl::Leaf(leaf).into() }
+}
+
+impl From<Text> for Spec {
+    fn from(text: Text) -> Self { Decl::Text(text).into() }
+}
+
+/// One step of a text's staircase: from wrap width `from` on, until the
+/// next step, the text breaks into `lines` lines, the widest `widest`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub from: Len,
+    pub lines: u32,
+    pub widest: Len,
+}
+
+/// The lines of `words` broken greedily at `wrap`: each line takes words
+/// while they fit, a word too wide alone on its own. Their count and the
+/// widest; and the least wrap width at which some line would take one more
+/// word (`Len::MAX` when it is one line).
+pub fn break_lines(words: &[Len], space: Len, wrap: Len) -> (u32, Len, Len) {
+    let (mut lines, mut widest, mut next) = (0u32, 0, Len::MAX);
+    let mut width: Option<Len> = None;
+    for &word in words {
+        match width {
+            Some(w) if w + space + word <= wrap => width = Some(w + space + word),
+            Some(w) => {
+                widest = widest.max(w);
+                next = next.min(w + space + word);
+                lines += 1;
+                width = Some(word);
+            }
+            None => width = Some(word),
+        }
+    }
+    if let Some(w) = width {
+        widest = widest.max(w);
+        lines += 1;
+    }
+    (lines, widest, next)
+}
+
+/// The staircase of `words`: every way greedy breaking breaks them, from
+/// wrap width 0 to one line, each with the least width at which it holds.
+/// The measurement of the text as a function of its wrap width, kept once
+/// (`STORAGE.md` §6b): no width needs remembering.
+pub fn staircase(words: &[Len], space: Len) -> Vec<Step> {
+    let mut steps = Vec::new();
+    let mut wrap = 0;
+    loop {
+        let (lines, widest, next) = break_lines(words, space, wrap);
+        if steps.last().is_none_or(|last: &Step| last.lines != lines || last.widest != widest) {
+            steps.push(Step { from: wrap, lines, widest });
+        }
+        if next == Len::MAX { break; }
+        wrap = next;
+    }
+    steps
 }
 
 /// Interned values of one type; id 0 is the default.
@@ -220,6 +293,7 @@ impl Plane {
 pub enum Kind {
     Stack = 0,
     Leaf = 1,
+    Text = 2,
 }
 
 /// A tree in preorder.
@@ -234,14 +308,21 @@ pub struct Tree {
     decl: Vec<u32>,
     stacks: Table<Stack>,
     leaves: Table<Leaf>,
+    text_table: Table<Text>,
+    /// Which nodes are texts; each text's first word, in preorder, and the
+    /// words' widths (units of 1/65536 px): its content, from which its
+    /// lines are broken when a solve asks, nothing derived kept.
+    texts: Plane,
+    text_words: Vec<u32>,
+    words: Vec<u32>,
     /// Which nodes declare an [`Item`]; their ids, packed in preorder.
     placed: Plane,
     items: Vec<u32>,
     item_table: Table<Item>,
-    /// Which nodes keep a solved size.
-    kept: Plane,
-    /// The kept sizes, in preorder.
-    sizes: Vec<[Len; 2]>,
+    /// Along each axis, which nodes keep a solved length, and the lengths,
+    /// in preorder.
+    kept: [Plane; 2],
+    sizes: [Vec<Len>; 2],
     /// The window of the last solve.
     window: [Len; 2],
 }
@@ -258,9 +339,10 @@ impl Builder {
     pub fn new(root: impl Into<Spec>) -> Self {
         let tree = Tree {
             size: Vec::new(), parent: Vec::new(), kind: Vec::new(), decl: Vec::new(),
-            stacks: Table::new(Stack::DEFAULT), leaves: Table::new(Leaf::DEFAULT),
+            stacks: Table::new(Stack::DEFAULT), leaves: Table::new(Leaf::DEFAULT), text_table: Table::new(Text::DEFAULT),
+            texts: Plane::default(), text_words: Vec::new(), words: Vec::new(),
             placed: Plane::default(), items: Vec::new(), item_table: Table::new(Item::default()),
-            kept: Plane::default(), sizes: Vec::new(), window: [0; 2],
+            kept: [Plane::default(), Plane::default()], sizes: [Vec::new(), Vec::new()], window: [0; 2],
         };
         let mut builder = Builder { tree, open: Vec::new() };
         builder.push(root.into(), 0);
@@ -274,7 +356,9 @@ impl Builder {
         let (kind, decl) = match spec.decl {
             Decl::Stack(stack) => (Kind::Stack, tree.stacks.intern(stack)),
             Decl::Leaf(leaf) => (Kind::Leaf, tree.leaves.intern(leaf)),
+            Decl::Text(text) => (Kind::Text, tree.text_table.intern(text)),
         };
+        tree.texts.push(index as usize, kind == Kind::Text);
         tree.size.push(1);
         tree.parent.push(parent);
         tree.kind.push(kind);
@@ -300,6 +384,16 @@ impl Builder {
         self.tree.size[index] = (self.tree.size.len() - index) as u32;
     }
 
+    /// A text of `words` (their widths): a leaf with its staircase.
+    pub fn text(&mut self, text: Text, item: Item, words: &[Len]) -> u32 {
+        let index = self.open(Spec { decl: Decl::Text(text), item });
+        self.close();
+        let tree = &mut self.tree;
+        tree.text_words.push(tree.words.len() as u32);
+        tree.words.extend(words.iter().map(|&w| u32::try_from(w).expect("a word narrower than 65,536 px")));
+        index
+    }
+
     /// A leaf: [`open`](Self::open) then [`close`](Self::close).
     pub fn leaf(&mut self, spec: impl Into<Spec>) -> u32 {
         let index = self.open(spec);
@@ -314,6 +408,10 @@ impl Builder {
         }
         let tree = &mut self.tree;
         tree.placed.seal();
+        tree.texts.seal();
+        tree.text_words.push(tree.words.len() as u32);
+        tree.text_words.shrink_to_fit();
+        tree.words.shrink_to_fit();
         for column in [&mut tree.size, &mut tree.parent, &mut tree.decl, &mut tree.items] {
             column.shrink_to_fit();
         }
@@ -353,7 +451,42 @@ impl Tree {
         match self.kind[i] {
             Kind::Stack => Decl::Stack(self.stacks.list[self.decl[i] as usize]),
             Kind::Leaf => Decl::Leaf(self.leaves.list[self.decl[i] as usize]),
+            Kind::Text => Decl::Text(self.text_table.list[self.decl[i] as usize]),
         }
+    }
+
+    /// Text `i`'s words: their widths.
+    pub fn words(&self, i: usize) -> Vec<Len> {
+        if !self.texts.get(i) { return Vec::new(); }
+        let at = self.texts.rank(i);
+        self.words[self.text_words[at] as usize..self.text_words[at + 1] as usize].iter().map(|&w| Len::from(w)).collect()
+    }
+
+    /// Text `i`'s staircase ([`staircase`]): how it breaks at every width.
+    pub fn steps(&self, i: usize) -> Vec<Step> {
+        match self.decl(i) {
+            Decl::Text(text) => staircase(&self.words(i), text.space),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Text `i` wrapped at `wrap` (`None`: one line): its widest line and
+    /// its line count, broken from its words.
+    fn wrapped(&self, i: usize, wrap: Option<Len>) -> (Len, u32) {
+        let Decl::Text(text) = self.decl(i) else { return (0, 0) };
+        let at = self.texts.rank(i);
+        let words = &self.words[self.text_words[at] as usize..self.text_words[at + 1] as usize];
+        let (mut lines, mut widest, mut width) = (0u32, 0, None::<Len>);
+        for &word in words {
+            let word = Len::from(word);
+            width = Some(match width {
+                Some(w) if wrap.is_none_or(|wrap| w + text.space + word <= wrap) => w + text.space + word,
+                Some(w) => { widest = widest.max(w); lines += 1; word }
+                None => word,
+            });
+        }
+        if let Some(w) = width { widest = widest.max(w); lines += 1; }
+        (widest, lines)
     }
 
     /// `i`'s frame: its size and padding.
@@ -361,6 +494,7 @@ impl Tree {
         match self.kind[i] {
             Kind::Stack => &self.stacks.list[self.decl[i] as usize].frame,
             Kind::Leaf => &self.leaves.list[self.decl[i] as usize].frame,
+            Kind::Text => &self.text_table.list[self.decl[i] as usize].frame,
         }
     }
 
@@ -396,9 +530,9 @@ impl Tree {
         [self.stacks.list.len(), self.leaves.list.len(), self.item_table.list.len()]
     }
 
-    /// The number of nodes whose size is kept.
+    /// The number of lengths kept, both axes.
     pub fn kept(&self) -> usize {
-        self.sizes.len()
+        self.sizes[0].len() + self.sizes[1].len()
     }
 
     /// The main axis of `i`'s parent, if it has one.
@@ -406,28 +540,26 @@ impl Tree {
         self.parent(i).and_then(|parent| self.stack(parent)).map(|stack| stack.axis)
     }
 
-    /// Whether `i`'s size follows from its declaration and its parent's
-    /// size alone, so it is not kept: a fixed length, filling across its
-    /// parent's axis, or fitting nothing.
-    fn derived(&self, i: usize) -> bool {
-        let frame = self.frame(i);
-        let empty = self.size[i] == 1 && !matches!(self.decl(i), Decl::Leaf(Leaf { content: Some(_), .. }));
-        (0..2).all(|axis| match frame.size[axis] {
+    /// Whether `i`'s length along `axis` follows from its declaration and
+    /// its parent's size alone, so it is not kept: a fixed length, filling
+    /// across its parent's axis, or fitting nothing.
+    fn derived(&self, i: usize, axis: Axis) -> bool {
+        match self.frame(i).size[axis] {
             Size::Px(_) => true,
             Size::Fill => i == 0 || self.parent_axis(i) != Some(axis),
-            Size::Fit => empty,
-        })
+            Size::Fit => self.size[i] == 1 && !matches!(self.decl(i), Decl::Leaf(Leaf { content: Some(_), .. }) | Decl::Text(_)),
+        }
     }
 
-    /// `i`'s size where it is [`derived`](Self::derived), from its parent's
-    /// content box.
-    fn derived_size(&self, i: usize, room: [Len; 2]) -> [Len; 2] {
+    /// `i`'s length along `axis` where it is [`derived`](Self::derived),
+    /// from its parent's content box.
+    fn derived_length(&self, i: usize, axis: Axis, room: Len) -> Len {
         let frame = self.frame(i);
-        core::array::from_fn(|axis| match frame.size[axis] {
+        match frame.size[axis] {
             Size::Px(length) => length,
-            Size::Fill => room[axis],
+            Size::Fill => room,
             Size::Fit => frame.padding[axis][0] + frame.padding[axis][1],
-        })
+        }
     }
 
     /// `size` less `i`'s padding: its content box.
@@ -448,67 +580,79 @@ impl Tree {
     }
 
     /// Lays the tree out in `window`: keeps the sizes that are computed.
+    /// Widths first, then heights: a text's height follows its width.
     pub fn solve(&mut self, window: [Len; 2]) {
         let n = self.len();
         self.window = window;
-        // Content sizes, bottom up: transient, freed after the solve.
+        // Content sizes bottom up and final sizes top down, by axis:
+        // transient, freed after the solve.
         let mut fit = alloc::vec![[0 as Len; 2]; n];
-        for i in (0..n).rev() {
-            let content = match self.decl(i) {
-                Decl::Leaf(leaf) => leaf.content.unwrap_or([0; 2]),
-                Decl::Stack(stack) => {
-                    let (mut content, mut count) = ([0 as Len; 2], 0);
-                    for child in self.children(i) {
-                        let outer = self.contribution(child, &fit);
-                        content[stack.axis] += outer[stack.axis];
-                        content[1 - stack.axis] = content[1 - stack.axis].max(outer[1 - stack.axis]);
-                        count += 1;
-                    }
-                    if count > 1 { content[stack.axis] += stack.gap * (count - 1); }
-                    content
-                }
-            };
-            let padding = self.frame(i).padding;
-            fit[i] = core::array::from_fn(|axis| content[axis] + padding[axis][0] + padding[axis][1]);
-        }
-        // Final sizes, top down.
         let mut size = alloc::vec![[0 as Len; 2]; n];
-        let root = self.frame(0);
-        size[0] = core::array::from_fn(|axis| match root.size[axis] {
-            Size::Px(length) => length,
-            Size::Fill => window[axis],
-            Size::Fit => fit[0][axis],
-        });
-        for i in 0..n {
-            let Some(&stack) = self.stack(i) else { continue };
-            let room = self.room(i, size[i]);
-            let main = stack.axis;
-            let (taken, fills) = self.main_use(i, &stack, &fit);
-            let free = (room[main] - taken).max(0);
-            let share = if fills > 0 { nearest_even(free, fills) } else { 0 };
-            for child in self.children(i) {
-                let frame = self.frame(child);
-                size[child] = core::array::from_fn(|axis| match frame.size[axis] {
-                    Size::Px(length) => length,
-                    Size::Fit => fit[child][axis],
-                    Size::Fill if axis == main => share,
-                    Size::Fill => room[axis],
-                });
+        for axis in 0..2 {
+            for i in (0..n).rev() {
+                let content = match self.decl(i) {
+                    Decl::Leaf(leaf) => leaf.content.map_or(0, |content| content[axis]),
+                    Decl::Text(text) => {
+                        if axis == 0 {
+                            // Unwrapped: one line.
+                            self.wrapped(i, None).0
+                        } else {
+                            let padding = text.frame.padding[0];
+                            let wrap = (size[i][0] - padding[0] - padding[1]).max(0);
+                            text.line * self.wrapped(i, Some(wrap)).1 as Len
+                        }
+                    }
+                    Decl::Stack(stack) => {
+                        let (mut content, mut count) = (0 as Len, 0);
+                        for child in self.children(i) {
+                            let outer = self.contribution(child, &fit)[axis];
+                            content = if axis == stack.axis { content + outer } else { content.max(outer) };
+                            count += 1;
+                        }
+                        if axis == stack.axis && count > 1 { content += stack.gap * (count - 1); }
+                        content
+                    }
+                };
+                let padding = self.frame(i).padding[axis];
+                fit[i][axis] = content + padding[0] + padding[1];
+            }
+            size[0][axis] = match self.frame(0).size[axis] {
+                Size::Px(length) => length,
+                Size::Fill => window[axis],
+                Size::Fit => fit[0][axis],
+            };
+            for i in 0..n {
+                let Some(&stack) = self.stack(i) else { continue };
+                let room = self.room(i, size[i])[axis];
+                let share = if axis == stack.axis {
+                    let (taken, fills) = self.main_use(i, &stack, &fit);
+                    if fills > 0 { nearest_even((room - taken).max(0), fills) } else { 0 }
+                } else { 0 };
+                for child in self.children(i) {
+                    size[child][axis] = match self.frame(child).size[axis] {
+                        Size::Px(length) => length,
+                        Size::Fit => fit[child][axis],
+                        Size::Fill if axis == stack.axis => share,
+                        Size::Fill => room,
+                    };
+                }
             }
         }
-        // Kept where not derived.
-        let mut kept = Plane::with_len(n);
-        let mut sizes = Vec::new();
-        for (i, s) in size.iter().enumerate() {
-            if !self.derived(i) {
-                kept.set(i);
-                sizes.push(*s);
+        // Kept where not derived, axis by axis.
+        for axis in 0..2 {
+            let mut kept = Plane::with_len(n);
+            let mut lengths = Vec::new();
+            for (i, s) in size.iter().enumerate() {
+                if !self.derived(i, axis) {
+                    kept.set(i);
+                    lengths.push(s[axis]);
+                }
             }
+            kept.seal();
+            lengths.shrink_to_fit();
+            self.kept[axis] = kept;
+            self.sizes[axis] = lengths;
         }
-        kept.seal();
-        sizes.shrink_to_fit();
-        self.kept = kept;
-        self.sizes = sizes;
     }
 
     /// Along stack `i`'s axis: the length its children that do not fill
@@ -528,14 +672,17 @@ impl Tree {
 
     /// `i`'s solved size, kept or derived from its parent's.
     pub fn size_of(&self, i: usize) -> [Len; 2] {
-        if self.kept.get(i) {
-            return self.sizes[self.kept.rank(i)];
-        }
-        let room = match self.parent(i) {
-            None => self.window,
-            Some(parent) => self.room(parent, self.size_of(parent)),
-        };
-        self.derived_size(i, room)
+        let mut room = None;
+        core::array::from_fn(|axis| {
+            if self.kept[axis].get(i) {
+                return self.sizes[axis][self.kept[axis].rank(i)];
+            }
+            let room = *room.get_or_insert_with(|| match self.parent(i) {
+                None => self.window,
+                Some(parent) => self.room(parent, self.size_of(parent)),
+            });
+            self.derived_length(i, axis, room[axis])
+        })
     }
 
     /// Every node's rectangle, `[x0, x1, y0, y1]` in window coordinates,
@@ -547,7 +694,7 @@ impl Tree {
         // goes along its axis, and the extra between children.
         struct Open { node: usize, origin: [Len; 2], room: [Len; 2], inner: [Len; 2], next: Len, between: Len }
         let mut stack: Vec<Open> = Vec::new();
-        let mut cursor = usize::from(self.kept.get(0));
+        let mut cursor = [usize::from(self.kept[0].get(0)), usize::from(self.kept[1].get(0))];
         let root = self.size_of(0);
         for i in 0..self.len() {
             while stack.last().is_some_and(|open| i >= open.node + self.size[open.node] as usize) {
@@ -555,11 +702,16 @@ impl Tree {
             }
             let size = if i == 0 {
                 root
-            } else if self.kept.get(i) {
-                cursor += 1;
-                self.sizes[cursor - 1]
             } else {
-                self.derived_size(i, stack.last().map_or(self.window, |open| open.room))
+                let room = stack.last().map_or(self.window, |open| open.room);
+                core::array::from_fn(|axis| {
+                    if self.kept[axis].get(i) {
+                        cursor[axis] += 1;
+                        self.sizes[axis][cursor[axis] - 1]
+                    } else {
+                        self.derived_length(i, axis, room[axis])
+                    }
+                })
             };
             let origin = match stack.last_mut() {
                 None => [0, 0],
