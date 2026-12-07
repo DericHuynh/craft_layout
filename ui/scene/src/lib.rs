@@ -48,7 +48,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::marker::PhantomData;
 
-use craft_layout::{Destination, LayoutParams, LayoutTree, Lu, NodeId, Xy, XyRect};
+use craft_layout::{Destination, LayoutParams, LayoutTree, Lu, NodeId, PixelScale, Xy, XyRect};
 use craft_planes::{Brand, Draft, Dynamic, Input, Keyed, Local, Projection};
 
 /// The local context of brand `B` a scene lives in: craft_planes'
@@ -87,6 +87,9 @@ pub trait Grammar: 'static {
     /// The size of its content, wrapped at `wrap` if given, in its resolved
     /// style.
     fn measure(&self, content: &Self::Content, resolved: &Self::Inherited, wrap: Option<Lu>) -> Xy<Lu>;
+    /// The width of its content's longest unbreakable run (what
+    /// `Size::MinContent` reads); by default, its width wrapped at zero.
+    fn min_width(&self, content: &Self::Content, resolved: &Self::Inherited) -> Lu { self.measure(content, resolved, Some(Lu::ZERO)).x }
 }
 
 /// An element's inputs.
@@ -114,6 +117,9 @@ pub struct Scene<G: Grammar, B: Brand = Dynamic> {
     pub root_value: Input<G::Inherited, B>,
     /// The window's size.
     pub window: Input<Xy<Lu>, B>,
+    /// The device pixels per logical pixel rectangles snap to (`None`:
+    /// no snapping); a change lays everything out again.
+    pub scale: Input<Option<PixelScale>, B>,
     /// Each element's resolved (inherited) style.
     pub resolved: Projection<El, G::Inherited, B>,
     /// Each element's rectangle (absolute, logical pixels), as of the
@@ -151,6 +157,7 @@ struct LayoutState {
     ids: BTreeMap<El, NodeId>,
     last: LayoutRun,
     runs: usize,
+    scale: Option<PixelScale>,
 }
 
 /// A look at the layout rule's state, for tests and diagnostics.
@@ -167,9 +174,10 @@ impl SceneStats {
     pub fn svg(&self) -> alloc::string::String { self.0.borrow().tree.to_svg() }
 }
 
-fn new_tree() -> LayoutTree<El> {
+fn new_tree(scale: Option<PixelScale>) -> LayoutTree<El> {
     let mut tree = LayoutTree::new();
     tree.track_moved(true);
+    tree.set_pixel_scale(scale);
     tree
 }
 
@@ -195,9 +203,10 @@ macro_rules! scene_for {
                 cx.insert(children, ROOT, Vec::new());
                 let root_input = cx.input(root_value);
                 let window = cx.input(window);
+                let scale = cx.input(None::<PixelScale>);
                 let next = cx.input(1u32);
 
-                let state = Rc::new(RefCell::new(LayoutState { tree: new_tree(), ids: BTreeMap::new(), last: LayoutRun::default(), runs: 0 }));
+                let state = Rc::new(RefCell::new(LayoutState { tree: new_tree(None), ids: BTreeMap::new(), last: LayoutRun::default(), runs: 0, scale: None }));
                 let visited = Rc::new(core::cell::Cell::new(0));
                 let resolved = {
                     let g = grammar.clone();
@@ -212,10 +221,10 @@ macro_rules! scene_for {
                     let g = grammar.clone();
                     let state = state.clone();
                     cx.project(move |cx: &Cx, out: &mut Draft<'_, El, XyRect, Local, B>| {
-                        layout(cx, out, &*g, nodes, children, resolved, window, &mut state.borrow_mut())
+                        layout(cx, out, &*g, nodes, children, resolved, window, scale, &mut state.borrow_mut())
                     })
                 };
-                (Scene { nodes, children, root_value: root_input, window, resolved, bounds, next, _g: PhantomData }, SceneStats(state, visited))
+                (Scene { nodes, children, root_value: root_input, window, scale, resolved, bounds, next, _g: PhantomData }, SceneStats(state, visited))
             }
 
             /// The root element.
@@ -383,9 +392,12 @@ macro_rules! scene_for {
         #[allow(clippy::too_many_arguments)]
         fn layout<G: Grammar>(
             cx: &Cx, out: &mut Draft<'_, El, XyRect, Local, B>, g: &G, nodes: Keyed<El, Node<G>, B>, children: Keyed<El, Vec<El>, B>, resolved: Projection<El, G::Inherited, B>,
-            window: Input<Xy<Lu>, B>, st: &mut LayoutState,
+            window: Input<Xy<Lu>, B>, scale: Input<Option<PixelScale>, B>, st: &mut LayoutState,
         ) {
             let window = cx[window];
+            let scale = cx[scale];
+            let rescaled = st.scale != scale;
+            st.scale = scale;
             let changed_nodes = out.changed(cx, nodes);
             let changed_styles = out.changed(cx, resolved);
             let changed_lists = out.changed(cx, children);
@@ -396,10 +408,10 @@ macro_rules! scene_for {
                     let node = cx.get(nodes, &el)?;
                     Some(g.params(&node.style, node.content.as_ref(), cx.get(resolved, &el)?))
                 };
-                let first = changed_nodes.is_none() || changed_styles.is_none() || changed_lists.is_none() || st.ids.is_empty();
+                let first = rescaled || changed_nodes.is_none() || changed_styles.is_none() || changed_lists.is_none() || st.ids.is_empty();
                 if first {
                     // From scratch: a fresh tree, built down from the root.
-                    st.tree = new_tree();
+                    st.tree = new_tree(scale);
                     st.ids.clear();
                     let root = st.tree.root();
                     st.ids.insert(ROOT, root);
@@ -456,12 +468,17 @@ macro_rules! scene_for {
                         }
                     }
                 }
-                let _ = st.tree.solve_layout_with_measure(window, |_, el, wrap| {
+                let _ = st.tree.solve_layout_with_text_measures(window, |_, el, wrap| {
                     let measured = el.and_then(|el| {
                         let node = cx.get(nodes, el)?;
                         Some(g.measure(node.content.as_ref()?, cx.get(resolved, el)?, wrap))
                     });
                     measured.unwrap_or(Xy::new(Lu::ZERO, Lu::ZERO))
+                }, |_, el| {
+                    el.and_then(|el| {
+                        let node = cx.get(nodes, el)?;
+                        Some(g.min_width(node.content.as_ref()?, cx.get(resolved, el)?))
+                    }).unwrap_or(Lu::ZERO)
                 });
                 let root = st.tree.root();
                 for id in st.tree.take_moved() {

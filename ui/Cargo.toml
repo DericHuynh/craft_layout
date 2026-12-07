@@ -38,6 +38,9 @@ craft_layout = { path = "..", default-features = false }
 # The reactive engine (`../reactive`, `REACTIVE.md`): cells, rules,
 # effects and child scopes.
 craft_planes = { path = "../reactive/planes" }
+# The element tree, styles and layout as keys of the reactive graph
+# (`scene/README.md`): mirrored and checked while the move is under way.
+craft_scene = { path = "scene" }
 # `#[open_enum]`, `#[messages]`, `#[name(..)]`.
 craft_macros = { path = "../reactive/macros" }
 slotmap = { version = "1.0", default-features = false }

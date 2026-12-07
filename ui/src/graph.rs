@@ -20,6 +20,7 @@ use craft_layout::{Anchor, Axis, Pos, Size, Xy};
 
 mod compositor;
 mod elements;
+pub(crate) mod scene;
 pub(crate) use elements::{ElView, Elements};
 mod frame;
 mod focus;
@@ -977,6 +978,8 @@ pub(crate) struct Graph {
     pub(crate) a11y: A11y,
     /// Developer tools: where elements were built, and the work counted for `Harness::work`.
     pub(crate) tools: Tools,
+    /// The pixel grid rectangles snap to (`set_pixel_scale`).
+    pub(crate) pixel_scale: Option<craft_layout::PixelScale>,
 }
 
 impl crate::routing::Key for El {
@@ -1383,6 +1386,7 @@ pub(crate) fn install(width: f32, height: f32) {
         overlays: Overlays::default(),
         a11y: A11y::default(),
         tools: Tools::default(),
+        pixel_scale: None,
         background: Rgba::WHITE,
         scrolled: Vec::new(),
         sticky: Vec::new(),
@@ -1577,6 +1581,12 @@ impl Graph {
         self.repaint_rules(parent);
         Some(el)
     }
+
+    /// The element tree's store, for the mirror (`scene`).
+    pub(crate) fn elements_mut(&mut self) -> &mut Elements { &mut self.tree }
+
+    /// The element tree's store, for the mirror (`scene`).
+    pub(crate) fn elements(&self) -> &Elements { &self.tree }
 
     /// Lay every element out again under `defaults`.
     pub(crate) fn set_layout_defaults(&mut self, defaults: crate::style::LayoutDefaults) {
@@ -2743,7 +2753,8 @@ impl Graph {
     /// pixel (`None` for unsnapped), as a canvas at `devicePixelRatio` wants
     /// for crisp edges.
     pub(crate) fn set_pixel_scale(&mut self, scale: Option<f32>) {
-        self.tree.set_pixel_scale(scale.and_then(|scale| craft_layout::PixelScale::new(crate::math::factor(scale))));
+        self.pixel_scale = scale.and_then(|scale| craft_layout::PixelScale::new(crate::math::factor(scale)));
+        self.tree.set_pixel_scale(self.pixel_scale);
         self.scale = scale.filter(|scale| scale.is_finite() && *scale > 0.0).unwrap_or(1.0);
         self.layout_dirty = true;
         self.invalidate_all();

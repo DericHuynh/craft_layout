@@ -25,7 +25,7 @@ crate::local::window_local! {
 
 /// Runs `f` with the root, if there is one and it is not already running;
 /// then the handler calls queued while it ran.
-pub(super) fn with_root<R>(f: impl FnOnce(&mut Ctx<'static>) -> R) -> Option<R> {
+pub(crate) fn with_root<R>(f: impl FnOnce(&mut Ctx<'static>) -> R) -> Option<R> {
     let mut root = ROOT.with(|root| root.borrow_mut().take())?;
     BUSY.with(|b| b.set(true));
     let out = f(&mut root);
@@ -297,6 +297,7 @@ pub(crate) fn drop_root() {
     QUEUED.with(|q| q.borrow_mut().clear());
     super::bind::uninstall();
     super::layout::uninstall();
+    crate::graph::scene::uninstall();
     drop(root);
 }
 

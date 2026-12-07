@@ -71,12 +71,16 @@ pub(crate) struct Elements {
     layout: LayoutData<El>,
     /// The elements whose rectangle changed since `take_moved`.
     moved: Vec<El>,
+    /// While the tree is mirrored into the reactive graph (`graph::scene`):
+    /// the elements whose links, parameters or content changed since
+    /// `take_touched`, possibly repeated.
+    touched: Option<Vec<El>>,
 }
 
 impl Elements {
     /// A tree of one element, the root, with `params` and `node`.
     pub(crate) fn new(params: LayoutParams, node: Node) -> Self {
-        let mut tree = Elements { slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), params: ParamsTable::new(), free: Vec::new(), layout: LayoutData::new(), moved: Vec::new() };
+        let mut tree = Elements { slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), params: ParamsTable::new(), free: Vec::new(), layout: LayoutData::new(), moved: Vec::new(), touched: None };
         let id = tree.params.intern(&params);
         tree.slots.push(Slot { generation: 0, parent: NONE, first: NONE, last: NONE, next: NONE, prev: NONE, params: Some(id), hidden: params.node.disabled, published: false, ticket: 0 });
         tree.nodes.push(Some(node));
@@ -181,6 +185,8 @@ impl Elements {
         self.attach(el, parent, before.filter(|&b| self.parent(b) == Some(parent)));
         // Attached under a live parent: it cannot fail.
         let _ = self.register_child_attached(el);
+        self.touch(el);
+        self.touch(parent);
         Some(el)
     }
 
@@ -201,6 +207,9 @@ impl Elements {
             return true;
         }
         self.register_child_moving(el, parent);
+        if let Some(old) = self.parent(el) { self.touch(old); }
+        self.touch(el);
+        self.touch(parent);
         self.detach(el);
         self.attach(el, parent, before);
         let hidden = self.slot(parent).is_some_and(|slot| slot.hidden);
@@ -213,6 +222,8 @@ impl Elements {
     /// is the root.
     pub(crate) fn remove(&mut self, el: El) -> bool {
         let Some(parent) = self.parent(el) else { return false };
+        self.touch(el);
+        self.touch(parent);
         self.register_child_removing(el);
         self.detach(el);
         self.register_children_change(parent);
@@ -246,6 +257,7 @@ impl Elements {
             self.set_hidden(el, above);
         }
         self.register_node_change(el, &old);
+        self.touch(el);
         true
     }
 
@@ -254,6 +266,7 @@ impl Elements {
     pub(crate) fn content_changed(&mut self, el: El) {
         if self.contains(el) {
             self.register_content_change(el);
+            self.touch(el);
         }
     }
 
@@ -273,6 +286,22 @@ impl Elements {
     /// call, possibly repeated.
     pub(crate) fn take_moved(&mut self) -> Vec<El> {
         core::mem::take(&mut self.moved)
+    }
+
+    /// Starts (or stops) recording edits for a mirror (`take_touched`).
+    pub(crate) fn record_touches(&mut self, on: bool) {
+        self.touched = on.then(Vec::new);
+    }
+
+    /// The elements edited since the last call (`record_touches`).
+    pub(crate) fn take_touched(&mut self) -> Vec<El> {
+        self.touched.as_mut().map(core::mem::take).unwrap_or_default()
+    }
+
+    /// Notes an edit to `el` for the mirror, if one is recording.
+    #[inline]
+    fn touch(&mut self, el: El) {
+        if let Some(t) = &mut self.touched { t.push(el); }
     }
 
     /// Links detached `el` under `parent`, before `before` or last.

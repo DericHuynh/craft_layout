@@ -6,8 +6,7 @@ description = "craft_ui's element store on craft_planes: style and layout as one
 license = "MIT"
 publish = false
 
-# Its own workspace, beside craft_ui's.
-[workspace]
+# A member of craft_ui's workspace (craft_ui depends on it).
 
 [features]
 # craft_planes' `__oracle`: the Verus models' invariants checked on the
