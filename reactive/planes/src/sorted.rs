@@ -50,6 +50,9 @@ struct Block<K> { keys: Vec<K>, slots: Vec<u32> }
 pub(crate) struct Sorted<K> { blocks: Vec<Block<K>>, fences: Vec<K> }
 
 impl<K> Sorted<K> {
+    /// Every key with its slot, in order (the oracle's).
+    #[cfg(feature = "oracle")]
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (&K, u32)> { self.blocks.iter().flat_map(|b| b.keys.iter().zip(b.slots.iter().copied())) }
     pub(crate) const fn new() -> Self { Sorted { blocks: Vec::new(), fences: Vec::new() } }
 }
 

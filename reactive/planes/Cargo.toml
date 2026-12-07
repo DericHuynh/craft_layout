@@ -24,6 +24,9 @@ dioxus = ["std", "dep:dioxus-core"]
 # `Cx::__audit`: each clean rule checked against its value (a second call
 # site for every rule, so not in other builds).
 audit = []
+# `Cx::__oracle`: the Verus models' invariants checked on the real graph
+# (for the random tests: `cargo test --features oracle`).
+oracle = ["std", "audit"]
 
 [dev-dependencies]
 craft_reactive = { path = ".." }

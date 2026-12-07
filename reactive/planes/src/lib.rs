@@ -450,6 +450,10 @@ trait Ops<M: Mode, B: Brand> {
     /// A sink: entry `slot` of its source is about to change (`old`: a
     /// pointer to its value before, if it had one).
     fn note(&self, _slot: u32, _old: Option<*const ()>) {}
+    /// The oracle: a collection's key index against its keys (one-to-one:
+    /// each key's slot holds that key, every slot's key is indexed).
+    #[cfg(feature = "oracle")]
+    fn oracle_index(&self) -> Result<(), alloc::string::String> { Ok(()) }
     /// The cells' value type (its id with lifetimes erased): what a read in
     /// a future checks a handle against (asked only there, so kept here, not
     /// in the family's record, which every access indexes).
@@ -2881,11 +2885,41 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 /// ()>` (`Vec`'s layout does not depend on its element).
 #[repr(C)]
 struct KeyedData<K, V> { index: Sorted<K>, keys: Vec<K>, vals: Vec<MaybeUninit<V>> }
+/// What the oracle needs of a collection's keys: `Ord` (every key type
+/// a collection has), nothing in other builds.
+#[cfg(feature = "oracle")]
+pub(crate) trait KeyOracle: Sized { fn check<V>(d: &KeyedData<Self, V>) -> Result<(), alloc::string::String>; }
+#[cfg(feature = "oracle")]
+impl<K: Ord + Clone> KeyOracle for K {
+    fn check<V>(d: &KeyedData<K, V>) -> Result<(), alloc::string::String> {
+        let mut n = 0;
+        for (k, s) in d.index.entries() {
+            n += 1;
+            if d.keys.get(s as usize) != Some(k) { return Err(alloc::format!("index: a key's slot {s} holds another key")); }
+        }
+        for (s, k) in d.keys.iter().enumerate() {
+            if d.index.get(k) != Some(s as u32) { return Err(alloc::format!("index: slot {s}'s key not indexed to it")); }
+        }
+        if n > d.keys.len() { return Err(alloc::format!("index: {n} keys for {} slots", d.keys.len())); }
+        Ok(())
+    }
+}
+#[cfg(not(feature = "oracle"))]
+pub(crate) trait KeyOracle {}
+#[cfg(not(feature = "oracle"))]
+impl<K> KeyOracle for K {}
+
 /// A collection's column, changed in place through `&Cx` (by `UnsafeCell`).
 struct KeyedCol<K, V>(UnsafeCell<KeyedData<K, V>>);
 
-impl<M: Mode, B: Brand, K, V> Ops<M, B> for KeyedCol<K, V> {
+impl<M: Mode, B: Brand, K: KeyOracle, V> Ops<M, B> for KeyedCol<K, V> {
     fn vals(&self) -> *const () { self.0.get() as *const () }
+    #[cfg(feature = "oracle")]
+    fn oracle_index(&self) -> Result<(), alloc::string::String> {
+        // SAFETY: the oracle runs with no rule running.
+        let d = unsafe { &*self.0.get() };
+        K::check(d)
+    }
     fn release(&mut self, present: &Plane, _: &Plane) {
         for (s, v) in self.0.get_mut().vals.iter_mut().enumerate() { if present.contains(s as u32) { unsafe { v.assume_init_drop() } } }
     }

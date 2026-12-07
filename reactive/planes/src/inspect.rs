@@ -100,6 +100,47 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         out
     }
 
+    /// The Verus models' invariants, checked on this graph (the `oracle`
+    /// feature, for the random tests): what each finds wrong. With no rule
+    /// running:
+    /// - no clean cell reads a source that is not clean (`pull.rs`'s `inv`;
+    ///   a disposed source is passed over: reading it panics);
+    /// - readers and sources agree (`edges.rs`);
+    /// - each collection's key index is one-to-one with its slots' keys;
+    /// - every clean derived cell is its rule run again (`__audit`: the
+    ///   from-scratch value, `consistency.rs`).
+    #[cfg(feature = "oracle")]
+    pub fn __oracle(&self) -> Vec<alloc::string::String> {
+        let mut bad = Vec::new();
+        let g = self.gr();
+        let dead = |x: Id| { let m = &g.fams[fam_of(x) as usize].marks; m.get(DEAD, slot_of(x)) };
+        let clean = |x: Id| { let m = &g.fams[fam_of(x) as usize].marks; !m.get(DIRTY, slot_of(x)) && !m.get(CHECK, slot_of(x)) };
+        let unmarked = |f: u32| matches!(g.fams[f as usize].kind, Kind::Input | Kind::State | Kind::Keyed);
+        for f in 0..g.fams.len() as u32 {
+            let fam = &g.fams[f as usize];
+            if fam.kind == Kind::Keyed {
+                // SAFETY: the column lives with the graph.
+                if let Err(e) = unsafe { (*fam.ops).oracle_index() } { bad.push(alloc::format!("family {f}: {e}")); }
+            }
+            for s in 0..fam.readers.len() as u32 {
+                let x = id(f, s);
+                if dead(x) || s as usize >= fam.sources.len() { continue; }
+                for &src in Self::sources_of(g, x) {
+                    if dead(src) { continue; }
+                    if !self.readers_list(src).contains(&x) { bad.push(alloc::format!("{x:#x} reads {src:#x}, not among its readers")); }
+                    if clean(x) && !unmarked(fam_of(src)) && !clean(src) { bad.push(alloc::format!("{x:#x} clean over {src:#x}, not clean")); }
+                }
+                for r in self.readers_list(x) {
+                    if dead(r) { continue; }
+                    let rf = &g.fams[fam_of(r) as usize];
+                    if slot_of(r) as usize >= rf.sources.len() || !Self::sources_of(g, r).contains(&x) { bad.push(alloc::format!("{r:#x} among {x:#x}'s readers, not reading it")); }
+                }
+            }
+        }
+        for m in self.__audit() { bad.push(alloc::format!("{} (family {}, slot {}): clean, not its rule's value", m.site, m.family, m.slot)); }
+        bad
+    }
+
     /// Live cells by kind.
     pub fn __census(&self) -> Census {
         let mut c = Census::default();

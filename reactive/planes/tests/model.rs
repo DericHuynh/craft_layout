@@ -137,6 +137,8 @@ struct St {
     snaps: Vec<Option<Vec<Vec<u64>>>>,
     runs: Vec<u32>,
     bad: Vec<String>,
+    /// The oracle's audit runs rules again: they compute only.
+    auditing: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -290,6 +292,7 @@ fn snaps<M: Mode>(cx: &Cx<M>, w: &World, ts: &[Term], prev: Option<&Vec<Vec<u64>
 
 /// A rule's body: checks its run had a cause, evaluates, snapshots.
 fn rule<M: Mode>(cx: &Cx<M>, w: &World, r: usize, ts: &[Term]) -> u64 {
+    if w.st.lock().unwrap().auditing { return ts.iter().fold(0, |acc, t| combine(acc, eval(cx, w, t))); }
     let prev = w.st.lock().unwrap().snaps[r].clone();
     if let Some(prev) = &prev {
         let now = snaps(cx, w, ts, Some(prev));
@@ -433,6 +436,14 @@ macro_rules! run_model {
             }
             let bad = std::mem::take(&mut st.lock().unwrap().bad);
             assert!(bad.is_empty(), "seed {} step {step}: {bad:?}\n{p:?}", $seed);
+            // The models' invariants on the real graph (`oracle`).
+            #[cfg(feature = "oracle")]
+            {
+                st.lock().unwrap().auditing = true;
+                let found = cx.__oracle();
+                st.lock().unwrap().auditing = false;
+                assert!(found.is_empty(), "seed {} step {step}: oracle: {found:?}\n{p:?}", $seed);
+            }
         };
         check(cx, &vals, &coll, 0, &mut rng);
         let apply = |cx: &mut Cx<$m>, op: &Op, vals: &mut Vec<u64>, coll: &mut BTreeMap<u32, u64>| {

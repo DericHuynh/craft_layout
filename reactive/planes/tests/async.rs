@@ -561,6 +561,12 @@ fn random(seed: u64) -> (u64, u64) {
             let pending = match cells[k] { H::Sync(h) => cx.is_pending(h), H::Async(h) => cx.is_pending(h) };
             assert!(!pending, "seed {seed}: c{k} pending at rest (an action's `affects` outlived it)");
         }
+        // The models' invariants on the real graph (`oracle`), at rest.
+        #[cfg(feature = "oracle")]
+        {
+            let found = cx.__oracle();
+            assert!(found.is_empty(), "seed {seed}: oracle: {found:?}");
+        }
         if debug { for k in 0..n_cells { eprintln!("c{k} = {:?} model {}", match cells[k] { H::Sync(h) => cx[h], H::Async(h) => cx[h] }, eval(&models, &ins, k)); } }
         for k in 0..n_cells {
             let got = match cells[k] { H::Sync(h) => cx[h], H::Async(h) => cx[h] };

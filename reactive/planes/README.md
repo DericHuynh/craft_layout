@@ -658,6 +658,17 @@ Differences from Solid, by design (as craft_reactive's):
   path. To draw an input held, read it through a derived cell
   (`cx.derive(move |cx| cx[user])`).
 
+## Oracles
+
+`cargo test --features oracle` checks the Verus models' invariants on the
+real graph (`Cx::__oracle`): no clean cell over a source not clean,
+readers and sources agree, each collection's key index one-to-one with
+its slots' keys, and every clean derived cell its rule's value run again
+(`__audit`). `tests/model.rs` calls it at every step (100,000 seeds, and
+25,000 with `settle`'s threads: all pass), `tests/async.rs` at rest
+(20,000 seeds). A fault planted in `unsubscribe` (a stale reader) fails
+at seed 0. Other builds have none of it.
+
 ## Not covered
 
 Delivery order is by creation (see Threads and Dioxus).
