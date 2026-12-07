@@ -91,9 +91,27 @@ the collection, delta by the noted entries (as the sum before it: 4.7%
 fewer instructions). Collections as outputs too (`src/project.rs`): `project` and
 `collect` by key, a collection whose producer is the next family's cell,
 its reads fetching the producer first (a constant for plain collections).
-Left: a fold over a map (deltas by the members that ran: a member's run
-would note the fold, in the map's task, off the other paths); maps over
-projections.
+Folds over a map (`src/map_fold.rs`): `map.iter()` and the sinks `sum`,
+`count`, `min`, `max`, `fold`, `reduce`, `product` over the members'
+values. The fold reads every member and the collection whole, keeps a copy
+of each member's value as folded, and on a run brings every member up to
+date and applies the differences of those that changed. So `f` reruns only
+for the members a change reaches and the aggregate does only their work;
+what remains is a pass of cheap checks over the members (a reader of n
+members is checked member by member). Measured (`mapfold` against
+`mapsum`, a rule summing `map_iter`: 10,000 entries, one of 100 weights
+changing): 192.5M against 198.1M instructions; the gain is in the
+aggregate, so it grows with its cost (trees: `min`, `max`, `fold`,
+`reduce`). O(changed) without the pass needs the fold told which member
+changed, and both places tried cost elsewhere: a hook in a member's run
+(maps 1.3 to 2%), a call where readers are marked (0.7% on every
+workload). Maps over projections: step C.
+
+Two bugs found on the way, both fixed: on `settle`'s threads a member of
+an entry gone cleared its own mark from the thread, then the block marked
+it present again (now a conflict: it runs on the graph's thread); and a
+member of an entry gone kept its value, so the entry coming back with an
+equal value was no change (now it drops its value).
 
 Not here: models with per-field changes (craft_reactive's aspects), holds
 across async cells.

@@ -539,6 +539,62 @@ fn a_map_over_a_family() {
     });
 }
 
+/// A fold over a map (FAMILIES.md step D): kept by differences of the
+/// members whose values changed. A cell one member reads changes: that
+/// member runs, the others do not, and the sum moves by its difference.
+#[test]
+fn a_fold_over_a_map_by_differences() {
+    let (runs, r) = counter();
+    craft_planes::root(|cx| {
+        let c = cx.keyed::<u32, u64>();
+        let weights: Vec<_> = (0..4).map(|i| cx.input(i as u64 + 1)).collect();
+        for k in 0..4u32 { cx.insert(c, k, 10); }
+        let w = weights.clone();
+        let m = cx.map(c, move |cx, k: &u32, v: &u64| { r.set(r.get() + 1); v * cx[w[*k as usize % 4]] });
+        let total = m.iter().sum(cx);
+        let most = m.iter().max(cx);
+        let n = m.iter().count(cx);
+        assert_eq!((cx[total], cx[most], cx[n]), (100, Some((3, 40)), 4));
+        assert_eq!(runs.get(), 4);
+        cx[weights[1]] = 7;
+        assert_eq!(cx[total], 100 - 20 + 70);
+        assert_eq!(runs.get(), 5, "the member reading weight 1 alone");
+        assert_eq!(cx[most], Some((1, 70)));
+        // Entries come and go.
+        // Key 9 reads weight 1 (9 % 4): 1 * 7.
+        cx.insert(c, 9, 1);
+        assert_eq!((cx[total], cx[n]), (157, 5));
+        cx.remove(c, &1);
+        assert_eq!((cx[total], cx[most], cx[n]), (87, Some((3, 40)), 4));
+        *cx.get_mut(c, &0).unwrap() = 50;
+        assert_eq!((cx[total], cx[most]), (127, Some((0, 50))));
+        cx.insert(c, 1, 1);
+        assert_eq!(cx[total], 134);
+        let folded = m.iter().fold(cx, 0, |a, b| a + b);
+        assert_eq!(cx[folded], 134);
+    });
+}
+
+/// A fold over a map over a projection: the producer's writes reach it.
+#[test]
+fn a_fold_over_a_projected_map() {
+    craft_planes::root(|cx| {
+        let c = cx.keyed::<u32, u64>();
+        let floor = cx.input(2u64);
+        for k in 0..5 { cx.insert(c, k, k as u64); }
+        let big = c.iter().filter(move |cx: &craft_planes::Cx, _: &u32, v: &u64| *v >= cx[floor]).collect(cx);
+        let doubled = cx.map(big, |_, _: &u32, v: &u64| v * 2);
+        let total = doubled.iter().sum(cx);
+        assert_eq!(cx[total], 4 + 6 + 8);
+        cx[floor] = 4;
+        assert_eq!(cx[total], 8);
+        cx[floor] = 0;
+        assert_eq!(cx[total], 2 * (1 + 2 + 3 + 4));
+        cx.insert(c, 7, 7);
+        assert_eq!(cx[total], 2 * (1 + 2 + 3 + 4 + 7));
+    });
+}
+
 /// A rule reading one entry of a map runs again only when that member's
 /// value changes.
 #[test]

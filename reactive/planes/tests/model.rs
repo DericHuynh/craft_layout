@@ -50,6 +50,12 @@ enum Term {
     PMapGet(u32),
     /// Member `k` of the map over the family.
     FMap(u32),
+    /// The sum of the map's members (a fold over the map).
+    MapSum,
+    /// The largest member of the map over the map (`k * 10 + v`, or 99).
+    Map2Max,
+    /// The sum of the map over the collected chain's members.
+    PMapSum,
     /// Key `HIGH + cell % 4` of the collection.
     GetAt(usize),
     /// Whether `which` (cell 0 modulo `CHOICES`) is key `k`.
@@ -68,14 +74,17 @@ struct Program { inputs: Vec<u64>, rules: Vec<Vec<Term>>, effects: Vec<usize>, o
 
 fn term(rng: &mut StdRng, cells: usize, depth: u32) -> Term {
     match rng.random_range(0..if depth > 0 { 10 } else { 9 }) {
-        8 => match rng.random_range(0..7) {
+        8 => match rng.random_range(0..10) {
             0 => Term::GetAt(rng.random_range(0..cells)),
             1 => Term::Is(rng.random_range(0..CHOICES + 2)),
             2 => Term::IsAt(rng.random_range(0..cells)),
             3 => Term::Map2Get(rng.random_range(0..KEYS)),
             4 => Term::Map2Iter,
             5 => Term::PMapGet(rng.random_range(0..KEYS)),
-            _ => Term::FMap(rng.random_range(0..KEYS)),
+            6 => Term::FMap(rng.random_range(0..KEYS)),
+            7 => Term::MapSum,
+            8 => Term::Map2Max,
+            _ => Term::PMapSum,
         },
         7 => match rng.random_range(0..5) { 0 => Term::MapGet(rng.random_range(0..KEYS)), 1 => Term::MapIter, 2 => Term::MapDepend, 3 => Term::ProjGet(rng.random_range(0..KEYS)), _ => Term::ProjIter },
         0 | 1 => Term::Cell(rng.random_range(0..cells)),
@@ -134,7 +143,7 @@ struct St {
 enum H { I(Input<u64>), D(Derived<u64>) }
 
 #[derive(Clone)]
-struct World { st: Arc<Mutex<St>>, cells: Vec<H>, fam: Family<u32, u64>, col: Keyed<u32, u64>, map: Map<u32, u64>, proj: Projection<u32, u64>, which: Which<u64>, map2: Map<u32, u64>, pmap: craft_planes::ProjectedMap<u32, u64>, fmap: Family<u32, u64> }
+struct World { st: Arc<Mutex<St>>, cells: Vec<H>, fam: Family<u32, u64>, col: Keyed<u32, u64>, map: Map<u32, u64>, proj: Projection<u32, u64>, which: Which<u64>, map2: Map<u32, u64>, pmap: craft_planes::ProjectedMap<u32, u64>, fmap: Family<u32, u64>, folds: [Derived<u64>; 3] }
 
 fn read<M: Mode>(cx: &Cx<M>, h: H) -> u64 { match h { H::I(h) => cx[h], H::D(h) => cx[h] } }
 
@@ -159,6 +168,9 @@ fn eval<M: Mode>(cx: &Cx<M>, w: &World, t: &Term) -> u64 {
         Term::Map2Iter => cx.map_iter(w.map2).map(|(_, v)| *v).sum::<u64>() % 7,
         Term::PMapGet(k) => cx.map_get(w.pmap, k).copied().unwrap_or(5),
         Term::FMap(k) => *cx.at(w.fmap, k),
+        Term::MapSum => cx[w.folds[0]],
+        Term::Map2Max => cx[w.folds[1]],
+        Term::PMapSum => cx[w.folds[2]],
         Term::GetAt(c) => { let k = HIGH + (read(cx, w.cells[*c]) % 4) as u32; cx.get(w.col, &k).copied().unwrap_or(5) }
         Term::Is(k) => w.which.is(cx, k) as u64,
         Term::IsAt(c) => { let k = read(cx, w.cells[*c]) % CHOICES; w.which.is(cx, &k) as u64 }
@@ -211,6 +223,9 @@ fn snap<M: Mode>(cx: &Cx<M>, w: &World, t: &Term, prev: Option<&[u64]>) -> Vec<u
             }
         }
         Term::FMap(k) => vec![*cx.at(w.fmap, k)],
+        Term::MapSum => vec![cx[w.folds[0]]],
+        Term::Map2Max => vec![cx[w.folds[1]]],
+        Term::PMapSum => vec![cx[w.folds[2]]],
         // The cell (its snapshot), then the key read last time (from the
         // cell then): its presence and version.
         Term::GetAt(c) => {
@@ -316,6 +331,9 @@ fn model(p: &Program, inputs: &[u64], col: &BTreeMap<u32, u64>) -> Vec<u64> {
                 Term::Map2Iter => col.iter().map(|(k, v)| ((v + i0) % 3 + *k as u64) % 5).sum::<u64>() % 7,
                 Term::PMapGet(k) => col.get(k).and_then(|&v| proj(v, i0)).map(|p| p % 4).unwrap_or(5),
                 Term::FMap(k) => member(*k) + 1,
+                Term::MapSum => col.values().map(|v| (v + i0) % 3).sum(),
+                Term::Map2Max => col.iter().map(|(k, v)| (((v + i0) % 3 + *k as u64) % 5, *k)).max().map(|(v, k)| k as u64 * 10 + v).unwrap_or(99),
+                Term::PMapSum => col.values().filter_map(|&v| proj(v, i0)).map(|p| p % 4).sum(),
                 Term::GetAt(c) => col.get(&(HIGH + (cells[*c] % 4) as u32)).copied().unwrap_or(5),
                 Term::Is(k) => (cells[0] % CHOICES == *k) as u64,
                 Term::IsAt(c) => (cells[0] % CHOICES == cells[*c] % CHOICES) as u64,
@@ -359,7 +377,12 @@ macro_rules! run_model {
         let map2 = cx.map(map, |_, k: &u32, w: &u64| (w + *k as u64) % 5);
         let pmap = cx.map(proj_h, |_, _: &u32, v: &u64| v % 4);
         let fmap = cx.map(fam, |_, _: &u32, v: &u64| v + 1);
-        let mut w = World { st: st.clone(), cells: inputs.iter().map(|&h| H::I(h)).chain([H::D(sum), H::D(msum), H::D(even), H::D(first)]).collect(), fam, col, map, proj: proj_h, which, map2, pmap, fmap };
+        let f0 = map.iter().sum(cx);
+        let f1 = map2.iter().max(cx);
+        let f1 = cx.derive(move |cx| cx[f1].map(|(k, v)| k as u64 * 10 + v).unwrap_or(99));
+        let f2 = pmap.iter().sum(cx);
+        let folds = [f0, f1, f2];
+        let mut w = World { st: st.clone(), cells: inputs.iter().map(|&h| H::I(h)).chain([H::D(sum), H::D(msum), H::D(even), H::D(first)]).collect(), fam, col, map, proj: proj_h, which, map2, pmap, fmap, folds };
         let mut rules = Vec::new();
         for (r, ts) in p.rules.iter().enumerate() {
             let (w2, ts) = (w.clone(), ts.clone());
@@ -387,6 +410,15 @@ macro_rules! run_model {
             let base = vals.len() + 4;
             assert_eq!((read(&*cx, w.cells[vals.len()]), read(&*cx, w.cells[vals.len() + 1])), (want[vals.len()], want[vals.len() + 1]), "seed {} step {step}: sums\n{p:?}", $seed);
             assert_eq!((read(&*cx, w.cells[vals.len() + 2]), read(&*cx, w.cells[vals.len() + 3])), (want[vals.len() + 2], want[vals.len() + 3]), "seed {} step {step}: count, first\n{p:?}", $seed);
+            // The folds over maps, read directly (every other seed: the
+            // others read them only through rules, lazily).
+            let i0 = vals[0];
+            let want_folds = [
+                coll.values().map(|v| (v + i0) % 3).sum::<u64>(),
+                coll.iter().map(|(k, v)| (((v + i0) % 3 + *k as u64) % 5, *k)).max().map(|(v, k)| k as u64 * 10 + v).unwrap_or(99),
+                coll.values().filter_map(|&v| proj(v, i0)).map(|p| p % 4).sum::<u64>(),
+            ];
+            if $seed % 2 == 1 { assert_eq!(w.folds.map(|f| cx[f]), want_folds, "seed {} step {step}: folds over maps\n{p:?}", $seed); }
             cx.flush();
             for (e, &c) in p.effects.iter().enumerate() {
                 let d = delivered.lock().unwrap()[e].clone();
@@ -457,5 +489,6 @@ fn one_seed() {
     let seed: u64 = std::env::var("SEED").unwrap().parse().unwrap();
     let p = program(seed);
     eprintln!("{p:#?}");
-    craft_planes::root(|cx| run_model!(cx, Local, &p, seed, |_: &mut Cx<Local>| {}));
+    if std::env::var("SETTLED").is_ok() { craft_planes::root_shared(|cx| run_model!(cx, Shared, &p, seed, |cx: &mut Cx<Shared>| cx.__settle_with(3, 0))); }
+    else { craft_planes::root(|cx| run_model!(cx, Local, &p, seed, |_: &mut Cx<Local>| {})); }
 }

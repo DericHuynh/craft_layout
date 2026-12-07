@@ -113,6 +113,7 @@ impl<M: Mode, B: Brand, K, T: Copy + Default + PartialEq + Add<Output = T> + Sub
 /// `count`, `any` and `all`: the items `p` holds for (for `all`: fails
 /// for) counted, shown by `Sh`.
 pub struct CountA<P, Sh>(P, PhantomData<fn() -> Sh>);
+impl<P, Sh> CountA<P, Sh> { pub(crate) fn new(p: P) -> Self { CountA(p, PhantomData) } }
 impl<M: Mode, B: Brand, K, T, P: Fn(&Cx<M, B>, &K, &T) -> bool, Sh: Show> Agg<M, B, K, T> for CountA<P, Sh> {
     type Acc = usize;
     fn fresh(&mut self) -> usize { 0 }
@@ -280,8 +281,9 @@ impl<K: PartialEq, T> Pick<K, T> for Position<K> {
 /// segment tree over the source's slots (O(log n) a change; `op` needs no
 /// inverse). Shown from the identity (`fold`) or as an `Option` (`reduce`).
 pub struct FoldA<F, T> { op: F, identity: T }
+impl<F, T> FoldA<F, T> { pub(crate) fn new(op: F, identity: T) -> Self { FoldA { op, identity } } }
 /// `reduce`: as `fold`, `None` for no items.
-pub struct ReduceA<F>(F);
+pub struct ReduceA<F>(pub(crate) F);
 
 /// A segment tree: leaf `s` the item of slot `s` (none: absent), each
 /// node its children combined.

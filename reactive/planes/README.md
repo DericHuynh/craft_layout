@@ -18,7 +18,9 @@ effects delivered at a transaction's end or `flush`), checked against it.
 - **Maps.** `cx.map(collection, f)`: a value per entry, `f(cx, key,
   value)`, made when read and kept (`map_get`, `map_iter`,
   `depend_on`). Also over a projection (a `ProjectedMap`), a map, or a
-  family (a family). Member `k` is slot `k` of the collection: no key lookup of
+  family (a family). `map.iter()` folds the members (`sum`, `count`,
+  `min`, `max`, `fold`, `reduce`, `product`) by differences
+  (`src/map_fold.rs`). A member of an entry gone has no value. Member `k` is slot `k` of the collection: no key lookup of
   its own, and no reader edge to its entry: the collection's writes, which
   loop over their sinks already, raise the member of the entry written.
   Against a family whose members `get` their entry: 2.26x fewer

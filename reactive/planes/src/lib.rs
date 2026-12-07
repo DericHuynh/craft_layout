@@ -36,6 +36,8 @@ use sorted::Sorted;
 mod scope;
 pub use scope::{Scope, Dispose, Effect, Handler};
 mod chain;
+mod map_fold;
+pub use map_fold::MapChain;
 mod sort_by;
 pub use chain::{Chain, Ordered, Bag, Stage, Agg, Pick};
 mod project;
@@ -2295,11 +2297,11 @@ impl<K> Space for Keys<K> {
 
 /// Slots over a collection's (`cx.map`): slot `s` is entry `s`, its key
 /// and value the task's input. `fam`: the map's own family.
-#[repr(C)]
 /// `P`: the collection is a projection's (a cell writes it): a member
 /// reads its producer first (an edge: checked through it), so it never
 /// runs over entries the producer has yet to write. A constant: a plain
 /// collection's maps test nothing.
+#[repr(C)]
 struct Over<K, V, const P: bool = false> { src: u32, fam: u32, _kv: PhantomData<fn() -> (K, V)> }
 impl<K, V, const P: bool> Space for Over<K, V, P> {
     const KEYED: bool = false;
@@ -2364,11 +2366,20 @@ impl<M: Mode, B: Brand, K, W0, W, F: Fn(&Cx<M, B>, &K, &W0) -> W, const P: bool>
 }
 
 impl<S: Space, V, T> DerivedCol<S, V, T> {
+    /// A map's member of an entry gone: no value (its old one dropped), a
+    /// change if it had one. So an entry that comes back is a change again
+    /// (a fold over the map sees it), whatever its value.
     #[cold]
-    fn absent<M: Mode, B: Brand>(cx: &Cx<M, B>, space: &S, s: u32, had: bool) -> bool where S: MapSpace {
-        // `run` marked it present: it is not, unless it had a value.
-        if !had { cx.g().fams[space.fam() as usize].marks.clear(PRESENT, s); }
-        true
+    fn absent<M: Mode, B: Brand>(&self, cx: &Cx<M, B>, s: u32, at: (usize, usize), had: bool) -> bool where S: MapSpace {
+        // On `settle`'s threads, the slots run are marked present after the
+        // block (a thread touches no marks): this one runs on the graph's.
+        #[cfg(feature = "std")]
+        if cx.gr().running == PAR { par::conflict() }
+        // `run` marked it present.
+        cx.g().fams[self.space.fam() as usize].marks.clear(PRESENT, s);
+        // SAFETY: it held a value when `had`.
+        if had { unsafe { (*self.vals.at_in(at)).assume_init_drop() } }
+        had
     }
 }
 
@@ -2387,7 +2398,7 @@ impl<M: Mode, B: Brand, S: Space + MapSpace, V: PartialEq, T: Work<M, B, S, V>> 
     fn run(&self, cx: &Cx<M, B>, s: u32, at: (usize, usize), had: bool, _: bool) -> bool {
         // A map's member of an entry gone: a change (its readers see the
         // entry missing), its value as it was (none if it had none).
-        if !self.space.present(cx, s) { return Self::absent(cx, &self.space, s, had) }
+        if !self.space.present(cx, s) { return self.absent(cx, s, at, had) }
         let v = self.task.call(cx, &self.space, s, at);
         // SAFETY: slot `s` was pushed (at `at`); its value is initialized
         // when `had`.
