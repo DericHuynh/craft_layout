@@ -40,7 +40,6 @@ mod chunk_place;
 #[cfg(kani)]
 mod kani_checks;
 mod fold_tree;
-#[cfg(feature = "std")]
 mod hold_groups;
 mod map_fold;
 pub use map_fold::MapChain;
@@ -61,13 +60,11 @@ pub use model::{Model, ModelCells, Lendable, Field, Mut, Lend, __lend_cells};
 pub use craft_macros::Model;
 #[doc(hidden)]
 pub use alloc::vec::Vec as __Vec;
-#[cfg(feature = "std")]
 mod tasks;
+pub use tasks::NotReady;
 #[cfg(feature = "std")]
-pub use tasks::{NotReady, track, untrack};
-#[cfg(feature = "std")]
+pub use tasks::{track, untrack};
 mod actions;
-#[cfg(feature = "std")]
 pub use actions::{Task, Action, Joined, Resource, Optimistic};
 #[cfg(feature = "std")]
 mod par;
@@ -239,7 +236,6 @@ impl Marks {
     }
 
     /// Slot `s` dirty (not check: dirty and check at once is dead).
-    #[cfg(feature = "std")]
     #[inline(always)]
     fn dirty(&mut self, s: u32) {
         let (b, bit) = self.block(s);
@@ -463,13 +459,10 @@ trait Ops<M: Mode, B: Brand> {
     fn value(&self) -> TypeId { TypeId::of::<()>() }
     /// An async family: polls slot `s`'s future of run `run` (`None`: no
     /// such future); whether its answer changed.
-    #[cfg(feature = "std")]
     fn poll(&self, _cx: &Cx<M, B>, _s: u32, _run: u32) -> Option<bool> { None }
     /// An async slot's landed answer not committed yet (null: none).
-    #[cfg(feature = "std")]
     fn stashed(&self, _s: u32) -> *const () { core::ptr::null() }
     /// Commits slot `s`'s landed answer: whether its value changed.
-    #[cfg(feature = "std")]
     fn commit(&self, _cx: &Cx<M, B>, _s: u32) -> bool { false }
     /// Drops what the slots hold, when the context ends: values of the
     /// present ones, rules and keys of those not `dead` (a freed slot's are
@@ -620,7 +613,6 @@ struct Graph<M: Mode, B: Brand> {
     whole: u32,
     /// Async cells (`tasks.rs`); whether there are any (a run then catches
     /// a stop).
-    #[cfg(feature = "std")]
     tasks: tasks::Tasks,
     /// Rounds a flush may take ([`Cx::set_round_limit`]).
     round_limit: u32,
@@ -629,7 +621,6 @@ struct Graph<M: Mode, B: Brand> {
 
 
     /// Tasks, actions, optimistic undos (`actions.rs`).
-    #[cfg(feature = "std")]
     acts: actions::Acts<M, B>,
     #[cfg(feature = "std")]
     has_async: bool,
@@ -828,6 +819,21 @@ pub fn fresh<'env, R>(f: impl for<'r> FnOnce(&mut Cx<Local, Fresh<'r, 'r, 'env>>
     r
 }
 
+/// A context of a fresh brand that lives as long as its owner wants (a UI's
+/// root, kept in a thread-local across events): [`fresh`]'s, its
+/// lifetimes `'static`. Its scopes are still fresh (`Cx::scope` gives each
+/// build a lifetime of its own, so a scope's handles cannot outlive it),
+/// but the root's brand is the same type for every such context.
+///
+/// # Safety
+///
+/// Handles of one such root are never used with another (two roots alive
+/// at once, a window's and another's: each keeps its handles to itself).
+/// The brand, which would tell them apart for a `fresh` call, does not:
+/// another root's handle would index this root's families.
+#[inline]
+pub unsafe fn __fresh_root() -> Cx<Local, Fresh<'static, 'static, 'static>> { Cx::<Local, Fresh<'static, 'static, 'static>>::make() }
+
 /// [`fresh`] for a context that may move between threads (scoped ones: its
 /// handles cannot outlive the call).
 pub fn fresh_shared<'env, R>(f: impl for<'r> FnOnce(&mut Cx<Shared, Fresh<'r, 'r, 'env>>) -> R) -> R {
@@ -969,7 +975,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// A new context, its brand not claimed (`fresh`'s, `new`'s).
     fn make() -> Self {
         let root = ROOTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        let mut cx = Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 1, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, logs: BTreeMap::new(), #[cfg(feature = "std")] tasks: tasks::Tasks::new(), #[cfg(feature = "std")] acts: actions::Acts::new(), #[cfg(feature = "std")] has_async: false }) };
+        let mut cx = Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 1, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, logs: BTreeMap::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), #[cfg(feature = "std")] has_async: false }) };
         let w = cx.new_fam(Kind::Whole, Box::new(WholeCol { slots: core::cell::Cell::new(0) }));
         cx.g.get_mut().whole = w;
         cx
@@ -1047,6 +1053,8 @@ macro_rules! handle {
         }
         impl<$($t,)* B: Brand> $name<$($t,)* B> {
             #[inline(always)]
+            // `Async::at` makes async cells only, which need `std`.
+            #[cfg_attr(not(feature = "std"), allow(dead_code))]
             fn at(id: Id, root: u64) -> Self { $name { id, stamp: B::stamp(root), _t: PhantomData } }
             /// The handle's slot, checked to be `cx`'s: by its number
             /// ([`Dynamic`]), or by its type alone (a named brand).
@@ -1071,7 +1079,6 @@ cell_handle!(Input);
 cell_handle!(State);
 cell_handle!(Derived);
 cell_handle!(Writable);
-#[cfg(feature = "std")]
 cell_handle!(Async);
 
 /// A family's or a collection's slot in its handle: no slot's (its family
@@ -1087,7 +1094,6 @@ handle!(
 handle!(
     /// A cached value computed from other cells.
     Derived<T>);
-#[cfg(feature = "std")]
 handle!(
     /// An async cell: `derive` of a rule returning a future (`tasks.rs`).
     /// Its value is its last answer.
@@ -1542,7 +1548,6 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// What reads `x`, directly.
-    #[cfg(feature = "std")]
     pub(crate) fn readers_list(&self, x: Id) -> Vec<Id> {
         let g = self.gr();
         let fam = &g.fams[fam_of(x) as usize];

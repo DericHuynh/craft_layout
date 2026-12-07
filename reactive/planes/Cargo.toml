@@ -53,6 +53,10 @@ name = "parallel"
 required-features = ["std"]
 
 [[example]]
+name = "parallel"
+required-features = ["std"]
+
+[[example]]
 name = "dioxus_compare"
 required-features = ["dioxus"]
 

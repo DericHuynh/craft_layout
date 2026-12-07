@@ -13,7 +13,7 @@ use super::*;
 use crate::tasks::SlotWaker;
 use core::future::Future;
 use core::task::{Context, Poll};
-use std::sync::Arc;
+use alloc::sync::Arc;
 
 /// The family number of tasks' wake ids (no family has it).
 pub(crate) const TASKS: u32 = u32::MAX - 2;
@@ -162,7 +162,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if rec.generation != generation { return false; }
         // Taken out while it runs (its `done` may start tasks, or cancel it).
         let Some(mut job) = rec.poll.take() else { return false };
-        let waker = std::task::Waker::from(Arc::new(SlotWaker { wakes: self.g.get_mut().tasks.wakes.clone(), x: id(TASKS, i), run: generation }));
+        let waker = core::task::Waker::from(Arc::new(SlotWaker { wakes: self.g.get_mut().tasks.wakes.clone(), x: id(TASKS, i), run: generation }));
         let mut ctx = Context::from_waker(&waker);
         let finished = self.transaction(|cx| job(cx, &mut ctx));
         let a = &mut self.g.get_mut().acts;
@@ -181,7 +181,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// question (a different value of `source`) fetches again, the newer
     /// fetch cancelling the older; the last answer stays readable while a
     /// new one is in flight ([`is_pending`](Self::is_pending)).
-    /// [`reload`](Self::reload) asks the same question again.
+    /// [`reload`](Self::reload) asks the same question again. (`std`: an
+    /// async cell.)
+    #[cfg(feature = "std")]
     pub fn resource<S: PartialEq + Clone + Shares<M> + Outlives<B>, T: PartialEq + Shares<M> + Outlives<B>, Fut: Future<Output = T> + Holds<M> + Outlives<B>>(&mut self, source: impl Fn(&Cx<M, B>) -> S + Holds<M> + Outlives<B>, fetch: impl Fn(S) -> Fut + Holds<M> + Outlives<B>) -> Resource<T, B> {
         let question = self.derive_in(source);
         let reload = self.input_in(0u64);

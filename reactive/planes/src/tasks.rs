@@ -45,12 +45,47 @@
 
 use crate::*;
 use alloc::sync::Arc;
-use core::future::Future;
-use core::pin::Pin;
 use core::sync::atomic::{AtomicBool, Ordering};
-use core::task::{Context, Poll, Waker};
-use std::cell::Cell;
+#[cfg(feature = "std")]
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+
+// ---------------------------------------------------------------- stops
+
+// A rule stops by unwinding (`NotReady`), which needs `std`. Without it
+// there are no async cells (nothing to stop on): what catches a stop just
+// runs, and its error is uninhabited.
+
+/// What a run that unwound threw.
+#[cfg(feature = "std")]
+pub(crate) type Caught = Box<dyn core::any::Any + Send>;
+/// What a run that unwound threw: without `std`, nothing unwinds.
+#[cfg(not(feature = "std"))]
+pub(crate) enum Caught {}
+
+/// Runs `f`, catching an unwind.
+#[inline(always)]
+fn catch<R>(f: impl FnOnce() -> R) -> Result<R, Caught> {
+    #[cfg(feature = "std")]
+    { catch_unwind(AssertUnwindSafe(f)) }
+    #[cfg(not(feature = "std"))]
+    { Ok(f()) }
+}
+
+/// Unwinds on with what was caught.
+fn rethrow(p: Caught) -> ! {
+    #[cfg(feature = "std")]
+    { resume_unwind(p) }
+    #[cfg(not(feature = "std"))]
+    match p {}
+}
+
+/// Whether what was caught is a stop ([`NotReady`]).
+fn stopped(p: &Caught) -> bool {
+    #[cfg(feature = "std")]
+    { p.is::<NotReady>() }
+    #[cfg(not(feature = "std"))]
+    match *p {}
+}
 
 /// The payload a rule stops with when it reads an async cell that has not
 /// answered yet: caught by its run (which stays dirty), the effect that
@@ -68,8 +103,9 @@ pub(crate) const LOADING: usize = GENERAL;
 pub(crate) struct Wakes {
     lock: AtomicBool,
     list: core::cell::UnsafeCell<Vec<(Id, u32)>>,
-    /// The host's: called on every wake (to schedule a `poll_ready`).
-    notify: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
+    /// The host's: called on every wake (to schedule a `poll_ready`); set
+    /// and read while `lock` is held.
+    notify: core::cell::UnsafeCell<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 // SAFETY: `list` is touched only while `lock` is held.
@@ -77,19 +113,19 @@ unsafe impl Sync for Wakes {}
 unsafe impl Send for Wakes {}
 
 impl Wakes {
-    fn new() -> Self { Wakes { lock: AtomicBool::new(false), list: core::cell::UnsafeCell::new(Vec::new()), notify: std::sync::OnceLock::new() } }
-    fn with<R>(&self, f: impl FnOnce(&mut Vec<(Id, u32)>) -> R) -> R {
+    fn new() -> Self { Wakes { lock: AtomicBool::new(false), list: core::cell::UnsafeCell::new(Vec::new()), notify: core::cell::UnsafeCell::new(None) } }
+    fn with<R>(&self, f: impl FnOnce(&mut Vec<(Id, u32)>, &mut Option<Arc<dyn Fn() + Send + Sync>>) -> R) -> R {
         while self.lock.compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() { core::hint::spin_loop(); }
         // SAFETY: the lock is held.
-        let r = f(unsafe { &mut *self.list.get() });
+        let r = f(unsafe { &mut *self.list.get() }, unsafe { &mut *self.notify.get() });
         self.lock.store(false, Ordering::Release);
         r
     }
     fn push(&self, x: Id, run: u32) {
-        self.with(|l| l.push((x, run)));
-        if let Some(n) = self.notify.get() { n() }
+        // Called outside the lock (it may wake again).
+        if let Some(n) = self.with(|l, n| { l.push((x, run)); n.clone() }) { n() }
     }
-    fn take(&self, into: &mut Vec<(Id, u32)>) { self.with(|l| into.append(l)) }
+    fn take(&self, into: &mut Vec<(Id, u32)>) { self.with(|l, _| into.append(l)) }
 }
 
 /// One future's waker: queues its cell and run.
@@ -134,6 +170,7 @@ pub(crate) struct Tasks {
     /// Solid's memos first read in a transition).
     pub(crate) first_runs: u32,
     /// Effects that drive resources (start their fetches): never held.
+    #[cfg_attr(not(feature = "std"), allow(dead_code))]
     pub(crate) drivers: alloc::collections::BTreeSet<Id>,
     /// Async cells loading (a future in flight).
     pub(crate) loading: u32,
@@ -144,6 +181,7 @@ pub(crate) struct Tasks {
 }
 
 impl Tasks {
+    #[cfg(feature = "std")]
     /// Cell `x` is disposed (its slot will be reused): off every list, and
     /// no longer loading (`was_loading`: it was). A held answer of its is
     /// never committed (its slot may hold another cell by then).
@@ -160,6 +198,15 @@ impl Tasks {
     }
     pub(crate) fn new() -> Self { Tasks { wakes: Arc::new(Wakes::new()), waiting_effects: Vec::new(), waiting_cells: Vec::new(), waiting_rules: Vec::new(), catching: 0, deferring: 0, stashed: Vec::new(), quiet: Default::default(), silent: Default::default(), first_runs: 0, drivers: Default::default(), loading: 0, probes: Vec::new() } }
 }
+
+// Async cells and reads in futures (they stop by unwinding): `std` only.
+#[cfg(feature = "std")]
+mod cells {
+use super::*;
+use core::cell::Cell;
+use core::future::Future;
+use core::pin::Pin;
+use core::task::{Context, Poll, Waker};
 
 // ---------------------------------------------------------------- polling context
 
@@ -423,7 +470,14 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.own(id(fam_id, s));
         Async::at(id(fam_id, s), self.g.get_mut().root)
     }
+}
 
+} // mod cells
+#[cfg(feature = "std")]
+pub use cells::{track, untrack};
+
+impl<M: Mode, B: Brand> Cx<M, B> {
+    #[cfg(feature = "std")]
     /// Marks async cell `x` loading or not.
     fn set_loading(&self, x: Id, on: bool) {
         let g = self.g();
@@ -486,12 +540,17 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if outside(g.running) && g.tasks.catching == 0 {
             panic!("an async cell read before it answered (read it in a rule or an effect, or use `latest`, `is_pending`, `try_read`)")
         }
-        resume_unwind(Box::new(NotReady))
+        #[cfg(feature = "std")]
+        resume_unwind(Box::new(NotReady));
+        // Without `std` there is no async cell to read.
+        #[cfg(not(feature = "std"))]
+        unreachable!()
     }
 
     /// A run of `x` stopped (unwinding): its frame is taken down, its reads
     /// so far kept (so what it waits for reaches it), and it stays dirty.
     /// At the top level, a stop becomes a panic with a message.
+    #[cfg(feature = "std")]
     #[cold]
     pub(crate) fn unwound(&self, x: Id, outer: (Id, usize), start: usize, had: bool, p: Box<dyn core::any::Any + Send>) -> ! {
         let g = self.g();
@@ -515,13 +574,13 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     pub fn try_read<R>(&self, f: impl FnOnce(&Self) -> R) -> Option<R> {
         let (checks, reads) = (self.gr().checks.len(), self.gr().reads.len());
         self.g().tasks.catching += 1;
-        let r = catch_unwind(AssertUnwindSafe(|| f(self)));
+        let r = catch(|| f(self));
         let g = self.g();
         g.tasks.catching -= 1;
         match r {
             Ok(v) => Some(v),
-            Err(p) if p.is::<NotReady>() => { g.checks.truncate(checks); g.reads.truncate(reads); None }
-            Err(p) => resume_unwind(p),
+            Err(p) if stopped(&p) => { g.checks.truncate(checks); g.reads.truncate(reads); None }
+            Err(p) => rethrow(p),
         }
     }
 
@@ -531,17 +590,17 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     pub(crate) fn attempt<R>(&self, f: impl FnOnce(&Self) -> R) -> Option<R> {
         let checks = self.gr().checks.len();
         self.g().tasks.catching += 1;
-        let r = catch_unwind(AssertUnwindSafe(|| f(self)));
+        let r = catch(|| f(self));
         let g = self.g();
         g.tasks.catching -= 1;
         match r {
             Ok(v) => Some(v),
-            Err(p) if p.is::<NotReady>() => {
+            Err(p) if stopped(&p) => {
                 g.checks.truncate(checks);
                 if g.running < crate::inspect::TRACE && !g.tasks.waiting_rules.contains(&g.running) { let r = g.running; g.tasks.waiting_rules.push(r); }
                 None
             }
-            Err(p) => resume_unwind(p),
+            Err(p) => rethrow(p),
         }
     }
 
@@ -666,6 +725,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         set
     }
 
+    #[cfg(feature = "std")]
     /// Whether cell `x` waits on a hold: what it read (at any depth) is in
     /// flight, landed and not committed, or an input whose write asked a
     /// question still in flight.
@@ -690,10 +750,12 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         false
     }
 
+    #[cfg(feature = "std")]
     /// An answer landing for async cell `x` waits for its hold (inside
     /// `poll_ready`, and not a quiet ask).
     pub(crate) fn defers(&self, x: Id) -> bool { let t = &self.gr().tasks; t.deferring > 0 && !t.quiet.contains(&x) }
 
+    #[cfg(feature = "std")]
     pub(crate) fn stashed_now(&self, x: Id) {
         let st = &mut self.g().tasks.stashed;
         if !st.contains(&x) { st.push(x); }
@@ -780,7 +842,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// context's thread call [`poll_ready`](Self::poll_ready) (schedule a
     /// frame, a Dioxus update). Set once.
     pub fn on_wake(&mut self, notify: impl Fn() + Send + Sync + 'static) {
-        if self.g.get_mut().tasks.wakes.notify.set(Box::new(notify)).is_err() { panic!("a context's `on_wake` is set once"); }
+        let set = self.g.get_mut().tasks.wakes.with(|_, n| n.is_none() && { *n = Some(Arc::new(notify)); true });
+        if !set { panic!("a context's `on_wake` is set once"); }
     }
 
     /// Polls the futures woken since, then delivers the effects (one
@@ -811,7 +874,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             if !self.g.get_mut().acts.landed.is_empty() { self.transaction(|cx| cx.landed()); }
             // A woken future that answered may have woken others (or made
             // cells that waited run): round again until none.
-            if self.g.get_mut().tasks.wakes.with(|l| l.is_empty()) && self.g.get_mut().tasks.waiting_cells.is_empty() { break; }
+            if self.g.get_mut().tasks.wakes.with(|l, _| l.is_empty()) && self.g.get_mut().tasks.waiting_cells.is_empty() { break; }
         }
         polled
     }
@@ -845,7 +908,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let ops: *const dyn Ops<M, B> = g.fams[f as usize].ops;
         let checks = g.checks.len();
         // SAFETY: the column lives with the graph.
-        let r = catch_unwind(AssertUnwindSafe(|| unsafe { (*ops).poll(self, s, run.unwrap()) }));
+        let r = catch(|| unsafe { (*ops).poll(self, s, run.unwrap()) });
         let g = self.g.get_mut();
         (g.running, g.running_from) = outer;
         g.checks.truncate(checks);
@@ -856,7 +919,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 if changed { self.changed(x); }
                 true
             }
-            Err(p) if p.is::<NotReady>() => {
+            Err(p) if stopped(&p) => {
                 // Its future read a cell with no answer: dropped; the cell
                 // runs again when an answer lands.
                 let g = self.g.get_mut();
@@ -864,10 +927,11 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 g.tasks.waiting_cells.push(x);
                 true
             }
-            Err(p) => resume_unwind(p),
+            Err(p) => rethrow(p),
         }
     }
 
+    #[cfg(feature = "std")]
     /// The flush met effect `x` whose compute stopped: it waits.
     pub(crate) fn effect_waits(&self, x: Id) {
         let w = &mut self.g().tasks.waiting_effects;
