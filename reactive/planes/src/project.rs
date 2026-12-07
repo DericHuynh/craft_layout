@@ -71,7 +71,7 @@ impl<K, V, B: Brand> Keyed<K, V, B> {
 /// The edits a projection's rule makes to its collection. A write of a
 /// value equal to the one there changes nothing: a reader of a key runs
 /// again only when that key's value changes.
-pub struct Draft<'a, K, V, M: Mode = Local, B: Brand = Dynamic> { cx: &'a Cx<M, B>, f: u32, seen: Option<&'a UnsafeCell<Vec<(u32, u64, u64)>>>, _kv: PhantomData<fn() -> (K, V)> }
+pub struct Draft<'a, K, V, M: Mode = Local, B: Brand = Dynamic> { cx: &'a Cx<M, B>, f: u32, seen: Option<&'a UnsafeCell<Vec<(u32, u64, u64)>>>, _kv: PhantomData<fn((K, V)) -> (K, V)> }
 
 impl<'a, K: Ord + Clone, V: PartialEq, M: Mode, B: Brand> Draft<'a, K, V, M, B> {
     /// Sets `key`'s value.

@@ -58,7 +58,8 @@ pub struct Field<R, F, B: Brand = Dynamic> {
     /// Its place in the root value.
     offset: u32,
     stamp: B::Stamp,
-    _t: PhantomData<fn() -> (R, F)>,
+    /// Invariant in its types (as a cell handle).
+    _t: PhantomData<fn((R, F)) -> (R, F)>,
 }
 
 impl<R, F, B: Brand> Clone for Field<R, F, B> { fn clone(&self) -> Self { *self } }
