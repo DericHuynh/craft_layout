@@ -569,7 +569,7 @@ paths that have them now.
 | `collect` by key into a collection, `project`, `Draft` (`insert`, `remove`, `reconcile`, `clear`) | yes (`tests/projections.rs`) |
 | `changed_since`, `Draft::changed` | yes (`src/log.rs`, `tests/deltas.rs`): a change log made at the first ask (from a rule too), a sink on the collection's write list; a projection commits what it saw when its run returns |
 | `sort_by` (a comparator), `fold`, `reduce`, `product` | yes (folds: a segment tree over the entries, O(log n) a change) |
-| `chain.par()` (a sink's sweep split across threads) | not yet |
+| `chain.par()` (`sum`, `count`, `any`, `all`) | yes (`std`): entries run on this thread, a sweep's items combined in halves on rayon's threads |
 | `writable`, `derive_in_place`, `which`, `replace`, `take`, `is_observed` | yes (`tests/cells.rs`) |
 | `recursive_family` | yes (the rule is handed its family's handle) |
 | models: `#[derive(Model)]`, `model`, nested `#[model]` fields, `fields` (a model's, an entry's, a writable cell's), `entry` | yes (`src/model.rs`, `tests/models.rs`) |

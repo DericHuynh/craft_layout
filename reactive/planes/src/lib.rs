@@ -37,6 +37,8 @@ mod scope;
 pub use scope::{Scope, Dispose, Effect, Handler};
 mod chain;
 pub use chain::{Chain, Ordered, Bag, Stage, Agg, Pick};
+#[cfg(feature = "std")]
+pub use chain::Par;
 mod project;
 pub use project::{Collection, Draft};
 mod inspect;
