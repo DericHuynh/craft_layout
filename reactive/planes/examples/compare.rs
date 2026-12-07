@@ -103,6 +103,23 @@ fn main() {
         let one = cx.derive(move |cx| cx.get(rows, &500).copied());
         black_box(cx[total]);
     } => { for i in 0..1_000_000u64 { *cx.get_mut(rows, &((i % 1000) as u32)).unwrap() += 1; black_box((cx[total], cx[one])); } });
+    // Writing the value a cell already has: craft_reactive's write and
+    // ours by `cx[a] = v` count it as a change (the reader reruns, its
+    // cutoff stops there); ours by `set` compares and marks nothing.
+    both!("same-value write + read through one derive", 1_000_000, |cx| {
+        let a = cx.input(7u64);
+        let d = cx.derive(move |cx| cx[a] + 1);
+    } => { for _ in 0..1_000_000 { cx[a] = 7; black_box(cx[d]); } });
+    {
+        let ours = |same: bool| craft_planes::root(|cx| {
+            let a = cx.input(7u64);
+            let d = cx.derive(move |cx| cx[a] + 1);
+            let mut n = 7;
+            time(1_000_000, || for _ in 0..1_000_000 { if !same { n += 1; } cx.set(a, n); black_box(cx[d]); })
+        });
+        println!("{:<62} {:>9} {:>9.1}", "  ours by `set`, the same value", "", ours(true));
+        println!("{:<62} {:>9} {:>9.1}", "  ours by `set`, a new value each time", "", ours(false));
+    }
     both!("making 100,000 inputs and derives (/pair)", 100_000, |cx| {
     } => { for i in 0..100_000u64 { let x = cx.input(i); let d = cx.derive(move |cx| cx[x] + 1); black_box(d); } });
 }

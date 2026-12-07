@@ -23,7 +23,7 @@ fn a_shared_context_moves_between_threads() {
     assert_eq!(cx[handles.1], 10);
     // Handles are plain ids: they go to threads too.
     let (h, _) = handles;
-    std::thread::spawn(move || drop(h)).join().unwrap();
+    std::thread::spawn(move || { let _ = h; }).join().unwrap();
 }
 
 #[test]
@@ -35,4 +35,36 @@ fn a_handle_of_another_context_is_caught() {
     let x = a.input(1u64);
     let _ = b.input(1u64);
     let _ = b[x];
+}
+
+/// What may go to threads, and be shared between them.
+#[test]
+fn shared_contexts_are_send_and_sync() {
+    fn send_sync<T: Send + Sync>() {}
+    fn send<T: Send>() {}
+    send_sync::<craft_planes::SharedCx>();
+    send::<Cx<Shared>>();
+    send_sync::<craft_planes::Input<u64>>();
+    send_sync::<craft_planes::Derived<String>>();
+}
+
+#[test]
+fn threads_write_one_shared_context() {
+    let cx = craft_planes::SharedCx::new();
+    let (x, total) = cx.write(|cx| {
+        let x = cx.input(0u64);
+        let total = cx.derive(move |cx| cx[x]);
+        (x, total)
+    });
+    let delivered = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let d = delivered.clone();
+    cx.write(|cx| cx.effect(move |cx| cx[total], move |_, _| { d.fetch_add(1, std::sync::atomic::Ordering::Relaxed); }));
+    let workers: Vec<_> = (0..4).map(|_| {
+        let cx = cx.clone();
+        std::thread::spawn(move || for _ in 0..1000 { cx.write(|cx| cx[x] += 1); })
+    }).collect();
+    for w in workers { w.join().unwrap(); }
+    assert_eq!(cx.read(|cx| cx[total]), 4000);
+    // One delivery at creation, one per write (each changed the value).
+    assert_eq!(delivered.load(std::sync::atomic::Ordering::Relaxed), 4001);
 }

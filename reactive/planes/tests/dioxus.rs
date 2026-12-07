@@ -77,3 +77,41 @@ fn a_reactive_context_is_woken_by_what_it_read() {
         assert_eq!(woken(&na), 2);
     });
 }
+
+#[test]
+fn a_sync_store_written_on_another_thread_wakes_its_reader() {
+    use craft_planes::dioxus::SyncStore;
+    let dom = VirtualDom::new(|| VNode::empty());
+    dom.in_scope(ScopeId::ROOT, || {
+        let store = SyncStore::new();
+        let (a, doubled) = store.write(|cx| { let a = cx.input(1u64); (a, cx.derive(move |cx| cx[a] * 2)) });
+        let woken = Arc::new(AtomicU32::new(0));
+        let w = woken.clone();
+        let rc = ReactiveContext::new_with_callback(move || { w.fetch_add(1, Ordering::Relaxed); }, ScopeId::ROOT, std::panic::Location::caller());
+        assert_eq!(rc.run_in(|| store.get(doubled)), 2);
+        let writer = store.clone();
+        std::thread::spawn(move || writer.write(|cx| cx[a] = 5)).join().unwrap();
+        assert_eq!(woken.load(Ordering::Relaxed), 1);
+        assert_eq!(store.get(doubled), 10);
+    });
+}
+
+#[test]
+fn writing_the_same_value_by_set_wakes_nothing() {
+    let dom = VirtualDom::new(|| VNode::empty());
+    dom.in_scope(ScopeId::ROOT, || {
+        let store = Store::new();
+        let a = store.write(|cx| cx.input(1u64));
+        let woken = Arc::new(AtomicU32::new(0));
+        let w = woken.clone();
+        let rc = ReactiveContext::new_with_callback(move || { w.fetch_add(1, Ordering::Relaxed); }, ScopeId::ROOT, std::panic::Location::caller());
+        rc.run_in(|| store.get(a));
+        store.write(|cx| cx.set(a, 1));
+        assert_eq!(woken.load(Ordering::Relaxed), 0, "the same value");
+        store.write(|cx| cx.set(a, 2));
+        assert_eq!(woken.load(Ordering::Relaxed), 1);
+        // `cx[a] = v` hands out the value before it is written: a change.
+        store.write(|cx| cx[a] = 2);
+        assert_eq!(woken.load(Ordering::Relaxed), 2);
+    });
+}

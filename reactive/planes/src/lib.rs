@@ -28,8 +28,13 @@
 
 #![no_std]
 extern crate alloc;
-#[cfg(feature = "dioxus")]
+#[cfg(feature = "std")]
 extern crate std;
+
+#[cfg(feature = "std")]
+mod shared;
+#[cfg(feature = "std")]
+pub use shared::SharedCx;
 
 #[cfg(feature = "dioxus")]
 pub mod dioxus;
@@ -315,6 +320,9 @@ struct Fam<M: Mode> {
     whole: Vec<(Id, bool)>,
     /// Queued with the graph's effect families.
     queued: bool,
+    /// An effect family's slots' creation numbers: the flush delivers in
+    /// creation order across families.
+    made: Col<u64>,
     /// Its typed column, owned (`Box::into_raw`; freed with the graph): a
     /// raw pointer, so pointers into it stay valid as the tables move.
     ops: *mut dyn Ops<M>,
@@ -330,7 +338,7 @@ impl<M: Mode> Fam<M> {
         Fam {
             kind, marks: Marks::default(),
             readers: Col::new(), readers_over: Vec::new(), sources: Col::new(), sources_over: Vec::new(), sources_free: Vec::new(),
-            whole: Vec::new(), queued: false, ops, vals,
+            whole: Vec::new(), queued: false, made: Col::new(), ops, vals,
         }
     }
     fn slot(&mut self) {
@@ -362,6 +370,10 @@ struct Graph<M: Mode> {
     depth: u32,
     /// This context's number (`ROOTS`).
     root: u32,
+    /// The next effect's creation number.
+    made: u64,
+    /// A flush round's pending effects, by creation number.
+    round: Vec<(u64, Id)>,
 }
 
 // ---------------------------------------------------------------- modes
@@ -423,7 +435,7 @@ impl<M: Mode> Cx<M> {
     /// A new, empty context, owned (`root` scopes one to a closure).
     pub fn new() -> Self {
         let root = ROOTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), frames: Vec::new(), reads: Vec::new(), scratch: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root }) }
+        Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), frames: Vec::new(), reads: Vec::new(), scratch: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 0, round: Vec::new() }) }
     }
 
     #[cfg(debug_assertions)]
@@ -864,24 +876,40 @@ impl<M: Mode> Cx<M> {
 
     /// Delivers the effects whose values changed.
     pub fn flush(&mut self) {
-        let mut rounds = 0;
-        while let Some(f) = self.g.get_mut().pending.pop() {
-            rounds += 1;
-            assert!(rounds < 1_000_000, "effects keep writing what they read");
-            self.g.get_mut().fams[f as usize].queued = false;
-            let blocks = self.g.get_mut().fams[f as usize].marks.blocks.len();
-            for w in 0..blocks {
-                let mut b = core::mem::take(&mut self.g.get_mut().fams[f as usize].marks.blocks[w][PENDING]);
-                while b != 0 {
-                    let s = (w as u32) << 6 | b.trailing_zeros();
-                    b &= b - 1;
-                    self.refresh(id(f, s));
-                    if self.g.get_mut().fams[f as usize].marks.clear(DELIVER, s) {
-                        let ops: *const dyn Ops<M> = self.g.get_mut().fams[f as usize].ops;
-                        unsafe { (*ops).apply(self, s) };
+        // Round by round: the effects pending now, in creation order; those
+        // an effect's apply makes pending go to the next round.
+        for rounds in 0.. {
+            assert!(rounds < 100_000, "effects keep writing what they read");
+            let g = self.g.get_mut();
+            if g.pending.is_empty() { break; }
+            let mut round = core::mem::take(&mut g.round);
+            round.clear();
+            let families = g.pending.len();
+            while let Some(f) = g.pending.pop() {
+                let fam = &mut g.fams[f as usize];
+                fam.queued = false;
+                for w in 0..fam.marks.blocks.len() {
+                    let mut b = core::mem::take(&mut fam.marks.blocks[w][PENDING]);
+                    while b != 0 {
+                        let s = (w as u32) << 6 | b.trailing_zeros();
+                        b &= b - 1;
+                        round.push((fam.made[s as usize], id(f, s)));
                     }
                 }
             }
+            // Each family's slots come in creation order already: one family
+            // needs nothing, several a stable sort that merges the runs.
+            if families > 1 { round.sort_by_key(|e| e.0); }
+            for &(_, x) in &round {
+                let (f, s) = (fam_of(x), slot_of(x));
+                self.refresh(x);
+                if self.g.get_mut().fams[f as usize].marks.clear(DELIVER, s) {
+                    let ops: *const dyn Ops<M> = self.g.get_mut().fams[f as usize].ops;
+                    unsafe { (*ops).apply(self, s) };
+                }
+            }
+            // Kept for the next round while small; a large one's memory goes.
+            if round.capacity() <= 1024 { self.g.get_mut().round = round; }
         }
     }
 
@@ -943,6 +971,16 @@ impl<M: Mode, T> Index<Input<T>> for Cx<M> {
     }
 }
 
+impl<M: Mode> Cx<M> {
+    /// Writes cell `h` (an input or a state cell): a change only if `v`
+    /// differs from its value (an equal value marks nothing, and wakes
+    /// nothing). `cx[h] = v` and in-place edits through `cx[h]` always
+    /// count as a change: the value is handed out before it is written, so
+    /// nothing is compared.
+    #[inline]
+    pub fn set<H: Settable>(&mut self, h: H, v: H::Value) { h.set_in(self, v) }
+}
+
 impl<M: Mode, T> IndexMut<Input<T>> for Cx<M> {
     #[inline(always)]
     fn index_mut(&mut self, h: Input<T>) -> &mut T {
@@ -974,13 +1012,35 @@ impl<M: Mode> Cx<M> {
         State::at(id(f, s), self.g.get_mut().root)
     }
 
-    /// Sets a state cell; a change marks its readers.
-    pub fn set<T: PartialEq + 'static>(&mut self, h: State<T>, v: T) {
-        h.of(self);
-        self.before_write();
-        let fam = &self.g.get_mut().fams[fam_of(h.id) as usize];
+}
+
+/// A cell [`Cx::set`] writes, comparing first.
+pub trait Settable: Handle {
+    type Value: PartialEq;
+    #[doc(hidden)]
+    fn set_in<M: Mode>(self, cx: &mut Cx<M>, v: Self::Value);
+}
+
+impl<T: PartialEq> Settable for Input<T> {
+    type Value = T;
+    #[inline]
+    fn set_in<M: Mode>(self, cx: &mut Cx<M>, v: T) {
+        let x = self.of(cx);
+        let slot = unsafe { (&mut *cx.input_vals::<T>(x)).get_unchecked_mut(slot_of(x) as usize) };
+        if *slot == v { return; }
+        *slot = v;
+        cx.changed(x);
+    }
+}
+
+impl<T: PartialEq + 'static> Settable for State<T> {
+    type Value = T;
+    #[inline]
+    fn set_in<M: Mode>(self, cx: &mut Cx<M>, v: T) {
+        let x = self.of(cx);
+        let fam = &cx.g.get_mut().fams[fam_of(x) as usize];
         let packed = unsafe { &mut *(*(fam.vals as *const UnsafeCell<Packed<T>>)).get() };
-        if packed.set(slot_of(h.id), v) { self.changed(h.id); self.after_write(); }
+        if packed.set(slot_of(x), v) { cx.changed(x); }
     }
 }
 
@@ -1098,6 +1158,8 @@ impl<M: Mode> Cx<M> {
         let s = col.rules.push((compute, apply));
         col.vals.push(MaybeUninit::uninit());
         fam.slot();
+        fam.made.push(g.made);
+        g.made += 1;
         fam.marks.set(DIRTY, s);
         fam.marks.set(PENDING, s);
         if !fam.queued { fam.queued = true; g.pending.push(fam_id); }
@@ -1140,6 +1202,8 @@ impl<M: Mode> Cx<M> {
         let col = unsafe { &*(fam.ops as *const dyn Ops<M> as *const WatchCol<F>) };
         let s = col.rules.push((target, f));
         fam.slot();
+        fam.made.push(g.made);
+        g.made += 1;
         fam.marks.set(DIRTY, s);
         fam.marks.set(PENDING, s);
         if !fam.queued { fam.queued = true; g.pending.push(fam_id); }

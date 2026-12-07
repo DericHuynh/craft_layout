@@ -38,9 +38,18 @@ effects delivered at a transaction's end or `flush`), checked against it.
   creating methods require `Holds<Shared>`; rules and effects receive a
   `Cx<Shared>`, so nothing they make escapes the bound) and is itself
   `Send`: a whole context moves to another thread. Neither is `Sync`: a
-  read may refresh. Handles are plain ids (`Copy`, `'static`, `Send`,
+  read may refresh.
+- **`SharedCx`** (`std` feature): a `Cx<Shared>` behind a lock,
+  `Clone + Send + Sync`: any thread `write`s (edits, then flush on that
+  thread) or `read`s. Handles are plain ids (`Copy`, `'static`, `Send`,
   `Sync`) and carry their context's number in debug builds, so one used
   with another context panics instead of reading another's slots.
+- **Effects run in creation order**, across families: each effect (and
+  watcher) has a creation number; a flush round gathers the pending ones
+  and delivers them in that order (one family needs no sort; several, a
+  stable sort merging their runs). Effects an apply makes pending go to
+  the next round. The differential test compares the delivery order with
+  craft_reactive's, with effects of two closure types made interleaved.
 - **`on_change(h, f)`.** An output that calls `f` when cell `h`'s value
   changes, by the cell's own equality cutoff, without cloning it.
 - **Dioxus (`dioxus` feature).** `Store` (an owned `Cx` behind `Rc`),
@@ -50,7 +59,31 @@ effects delivered at a transaction's end or `flush`), checked against it.
   gets one watcher holding Dioxus' subscriber list; a changed cell marks
   its subscribers dirty. A component reruns only when a cell it read
   changed: a derived value recomputed to the same result reruns nothing.
-  `tests/dioxus.rs` checks it on a `VirtualDom`.
+  `SyncStore` (over `SharedCx`) is the counterpart of `SyncSignal`: a
+  write on any thread wakes its readers. `tests/dioxus.rs` checks both on
+  a `VirtualDom`.
+
+## Writing the value a cell already has
+
+`cx[h] = v` hands out `&mut T` before the value is written, so nothing can
+be compared: it always counts as a change (craft_reactive's rule too).
+`cx.set(h, v)` (inputs and state cells, `T: PartialEq`) compares first: an
+equal value marks nothing and wakes nothing.
+
+What a same-value write by `cx[h] = v` costs: the cell's direct readers run
+again (rules recomputing to the same result stop it there by their own
+cutoff, and effects compare their result, so neither propagates further
+nor delivers), and watchers placed on the input itself fire: a Dioxus
+component reading the input directly reruns. Measured (same value, one
+reader): `cx[h] = v` 17.7 ns, craft_reactive 21.7 ns, `cx.set` 2.3 ns;
+with a new value each time `cx.set` costs what `cx[h] = v` does (18.2 ns):
+the comparison is free beside the propagation.
+
+So `set` is the write to use for values (it is also what keeps a Dioxus
+component from rerunning on an unchanged value); `cx[h]` stays for
+in-place edits (pushing to a `Vec`), where comparing would need a copy of
+the old value. Making `cx[h] = v` compare would cost that copy on every
+write and is not done.
 
 Next (not built): writes from other threads through a `Send + Sync`
 writer queue drained by the owning thread at a transaction boundary, and

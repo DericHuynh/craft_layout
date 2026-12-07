@@ -61,7 +61,7 @@ fn program(seed: u64) -> Program {
 
 /// Everything observed after each step.
 #[derive(Debug, PartialEq, Clone)]
-struct Seen { cells: Vec<u64>, sum: u64, reads: Vec<Option<u64>>, family: Vec<u64>, effects: Vec<(u64, u64)> }
+struct Seen { cells: Vec<u64>, sum: u64, reads: Vec<Option<u64>>, family: Vec<u64>, effects: Vec<(u64, u64)>, order: Vec<usize> }
 
 fn value(rule: &Rule, read: &dyn Fn(usize) -> u64) -> u64 {
     let base = if read(rule.sel) % 2 == 0 { read(rule.a) } else { read(rule.b) };
@@ -73,6 +73,7 @@ fn run_craft(p: &Program) -> Vec<Seen> {
     #[derive(Clone, Copy)]
     enum H<'s> { I(&'s Input<'s, u64>), D(&'s Derived<'s, u64>) }
     let log = Rc::new(RefCell::new(vec![(0u64, 0u64); p.effects.len()]));
+    let order = Rc::new(RefCell::new(Vec::<usize>::new()));
     root(|cx| {
         let mut cells: Vec<H> = p.inputs.iter().map(|&v| H::I(cx.input(v))).collect();
         for rule in &p.rules {
@@ -83,8 +84,14 @@ fn run_craft(p: &Program) -> Vec<Seen> {
         }
         for (k, &c) in p.effects.iter().enumerate() {
             let h = cells[c];
-            let log = log.clone();
-            cx.effect(move |cx| match h { H::I(h) => cx[h], H::D(h) => cx[h] }, move |_, v| { let mut l = log.borrow_mut(); l[k].0 += 1; l[k].1 = v; });
+            let (log, order) = (log.clone(), order.clone());
+            // Two closure types, alternating: two families made interleaved,
+            // delivered in creation order all the same.
+            if k % 2 == 0 {
+                cx.effect(move |cx| match h { H::I(h) => cx[h], H::D(h) => cx[h] }, move |_, v| { let mut l = log.borrow_mut(); l[k].0 += 1; l[k].1 = v; order.borrow_mut().push(k); });
+            } else {
+                cx.effect(move |cx| match h { H::I(h) => cx[h] + 0, H::D(h) => cx[h] + 0 }, move |_, v| { let mut l = log.borrow_mut(); l[k].0 += 1; l[k].1 = v; order.borrow_mut().push(k); });
+            }
         }
         let factor = match cells[0] { H::I(h) => h, _ => unreachable!() };
         let items = cx.keyed::<u32, u64>();
@@ -102,6 +109,7 @@ fn run_craft(p: &Program) -> Vec<Seen> {
                 reads: reads.iter().map(|&r| $cx[r]).collect(),
                 family: p.family_keys.iter().map(|k| *$cx.at(family, k)).collect(),
                 effects: log.borrow().clone(),
+                order: core::mem::take(&mut *order.borrow_mut()),
             }
         }}}
         let mut seen = vec![observe!(cx, &cells)];
@@ -125,6 +133,7 @@ fn run_planes(p: &Program) -> Vec<Seen> {
     #[derive(Clone, Copy)]
     enum H { I(Input<u64>), D(Derived<u64>) }
     let log = Rc::new(RefCell::new(vec![(0u64, 0u64); p.effects.len()]));
+    let order = Rc::new(RefCell::new(Vec::<usize>::new()));
     root(|cx| {
         let mut cells: Vec<H> = p.inputs.iter().map(|&v| H::I(cx.input(v))).collect();
         for rule in &p.rules {
@@ -135,8 +144,14 @@ fn run_planes(p: &Program) -> Vec<Seen> {
         }
         for (k, &c) in p.effects.iter().enumerate() {
             let h = cells[c];
-            let log = log.clone();
-            cx.effect(move |cx| match h { H::I(h) => cx[h], H::D(h) => cx[h] }, move |_, v| { let mut l = log.borrow_mut(); l[k].0 += 1; l[k].1 = v; });
+            let (log, order) = (log.clone(), order.clone());
+            // Two closure types, alternating: two families made interleaved,
+            // delivered in creation order all the same.
+            if k % 2 == 0 {
+                cx.effect(move |cx| match h { H::I(h) => cx[h], H::D(h) => cx[h] }, move |_, v| { let mut l = log.borrow_mut(); l[k].0 += 1; l[k].1 = v; order.borrow_mut().push(k); });
+            } else {
+                cx.effect(move |cx| match h { H::I(h) => cx[h] + 0, H::D(h) => cx[h] + 0 }, move |_, v| { let mut l = log.borrow_mut(); l[k].0 += 1; l[k].1 = v; order.borrow_mut().push(k); });
+            }
         }
         let factor = match cells[0] { H::I(h) => h, _ => unreachable!() };
         let items = cx.keyed::<u32, u64>();
@@ -154,6 +169,7 @@ fn run_planes(p: &Program) -> Vec<Seen> {
                 reads: reads.iter().map(|&r| $cx[r]).collect(),
                 family: p.family_keys.iter().map(|k| *$cx.at(family, k)).collect(),
                 effects: log.borrow().clone(),
+                order: core::mem::take(&mut *order.borrow_mut()),
             }
         }}}
         let mut seen = vec![observe!(cx, &cells)];
