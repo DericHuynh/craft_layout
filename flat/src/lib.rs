@@ -141,12 +141,39 @@ impl Text {
     pub const DEFAULT: Text = Text { frame: Frame::DEFAULT, line: 14 * PX, space: 4 * PX };
 }
 
+/// A grid: its children one per cell, in order, `columns` to a row; the
+/// tracks along each axis share its content box equally.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Grid {
+    pub frame: Frame,
+    pub columns: u32,
+    /// Between columns and between rows.
+    pub gap: [Len; 2],
+}
+
+impl Grid {
+    pub const DEFAULT: Grid = Grid { frame: Frame::DEFAULT, columns: 2, gap: [0; 2] };
+
+    /// Its cells' length along `axis`, in `room`, for `items` children.
+    fn cell(&self, axis: Axis, room: Len, items: usize) -> Len {
+        let tracks = self.tracks(axis, items);
+        nearest_even((room - self.gap[axis] * (tracks - 1)).max(0), tracks)
+    }
+
+    /// Its tracks along `axis` for `items` children.
+    fn tracks(&self, axis: Axis, items: usize) -> Len {
+        let columns = self.columns.max(1) as usize;
+        (if axis == 0 { columns } else { items.div_ceil(columns).max(1) }) as Len
+    }
+}
+
 /// A node's declaration, by kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decl {
     Stack(Stack),
     Leaf(Leaf),
     Text(Text),
+    Grid(Grid),
 }
 
 /// What a child declares about its place in its parent.
@@ -177,6 +204,10 @@ impl From<Leaf> for Spec {
 
 impl From<Text> for Spec {
     fn from(text: Text) -> Self { Decl::Text(text).into() }
+}
+
+impl From<Grid> for Spec {
+    fn from(grid: Grid) -> Self { Decl::Grid(grid).into() }
 }
 
 /// One step of a text's staircase: from wrap width `from` on, until the
@@ -305,6 +336,7 @@ pub enum Kind {
     Stack = 0,
     Leaf = 1,
     Text = 2,
+    Grid = 4,
     /// A free slot.
     Free = 3,
 }
@@ -351,6 +383,7 @@ pub struct Tree {
     stacks: Table<Stack>,
     leaves: Table<Leaf>,
     text_table: Table<Text>,
+    grids: Table<Grid>,
     /// Text nodes' records, by payload; freed ones listed.
     texts: Vec<TextNode>,
     free_texts: Vec<u32>,
@@ -388,7 +421,7 @@ impl Tree {
     pub fn new(root: impl Into<Spec>) -> (Tree, Node) {
         let mut tree = Tree {
             parent: Vec::new(), first: Vec::new(), next: Vec::new(), kind: Vec::new(), payload: Vec::new(), generation: Vec::new(), free: Vec::new(),
-            stacks: Table::new(Stack::DEFAULT), leaves: Table::new(Leaf::DEFAULT), text_table: Table::new(Text::DEFAULT),
+            stacks: Table::new(Stack::DEFAULT), leaves: Table::new(Leaf::DEFAULT), text_table: Table::new(Text::DEFAULT), grids: Table::new(Grid::DEFAULT),
             texts: Vec::new(), free_texts: Vec::new(), words: Vec::new(),
             items: Vec::new(), item_table: Table::new(Item::default()),
             kept: [Plane::default(), Plane::default()], sizes: [Vec::new(), Vec::new()], window: [0; 2],
@@ -417,6 +450,7 @@ impl Tree {
         let (kind, payload) = match spec.decl {
             Decl::Stack(stack) => (Kind::Stack, self.stacks.intern(stack)),
             Decl::Leaf(leaf) => (Kind::Leaf, self.leaves.intern(leaf)),
+            Decl::Grid(grid) => (Kind::Grid, self.grids.intern(grid)),
             Decl::Text(text) => {
                 let record = TextNode { decl: self.text_table.intern(text), words: self.words.len() as u32, count: words.len() as u32 };
                 self.words.extend(words.iter().map(|&w| u32::try_from(w).expect("a word narrower than 65,536 px")));
@@ -510,7 +544,7 @@ impl Tree {
     }
 
     fn add_with(&mut self, parent: Node, before: Option<Node>, spec: Spec, words: &[Len]) -> Option<Node> {
-        if !self.contains(parent) || self.kind[parent.slot()] != Kind::Stack || !self.is_child(before, parent) {
+        if !self.contains(parent) || !self.container(parent.slot()) || !self.is_child(before, parent) {
             return None;
         }
         let node = self.make(spec, words);
@@ -547,7 +581,7 @@ impl Tree {
     /// last. `false` when any is not in the tree, `node` is the root,
     /// `parent` is not a stack, or `parent` is in `node`'s subtree.
     pub fn move_to(&mut self, node: Node, parent: Node, before: Option<Node>) -> bool {
-        if !self.contains(node) || node.slot == 0 || !self.contains(parent) || self.kind[parent.slot()] != Kind::Stack || before == Some(node) || !self.is_child(before, parent) {
+        if !self.contains(node) || node.slot == 0 || !self.contains(parent) || !self.container(parent.slot()) || before == Some(node) || !self.is_child(before, parent) {
             return false;
         }
         let mut at = parent.slot;
@@ -573,6 +607,7 @@ impl Tree {
         match (self.kind[s], spec.decl) {
             (Kind::Stack, Decl::Stack(stack)) => self.payload[s] = self.stacks.intern(stack),
             (Kind::Leaf, Decl::Leaf(leaf)) => self.payload[s] = self.leaves.intern(leaf),
+            (Kind::Grid, Decl::Grid(grid)) => self.payload[s] = self.grids.intern(grid),
             (Kind::Text, Decl::Text(text)) => { let decl = self.text_table.intern(text); self.texts[self.payload[s] as usize].decl = decl; }
             _ => return false,
         }
@@ -626,6 +661,7 @@ impl Tree {
         match self.kind[s] {
             Kind::Stack | Kind::Free => Decl::Stack(self.stacks.list[self.payload[s] as usize]),
             Kind::Leaf => Decl::Leaf(self.leaves.list[self.payload[s] as usize]),
+            Kind::Grid => Decl::Grid(self.grids.list[self.payload[s] as usize]),
             Kind::Text => Decl::Text(self.text_table.list[self.texts[self.payload[s] as usize].decl as usize]),
         }
     }
@@ -677,7 +713,20 @@ impl Tree {
             Decl::Stack(stack) => stack.frame,
             Decl::Leaf(leaf) => leaf.frame,
             Decl::Text(text) => text.frame,
+            Decl::Grid(grid) => grid.frame,
         }
+    }
+
+    fn grid(&self, s: usize) -> Option<Grid> {
+        match self.decl_of(s) {
+            Decl::Grid(grid) => Some(grid),
+            _ => None,
+        }
+    }
+
+    /// Whether slot `s` takes children: a stack or a grid.
+    fn container(&self, s: usize) -> bool {
+        matches!(self.kind[s], Kind::Stack | Kind::Grid)
     }
 
     fn stack(&self, s: usize) -> Option<Stack> {
@@ -740,9 +789,12 @@ impl Tree {
     fn derived(&self, s: usize, axis: Axis) -> bool {
         match self.frame(s).size[axis] {
             Size::Px(_) => true,
-            // Across a wrap, a child that fills follows its line: kept.
-            Size::Fill => s == 0 || (self.parent_axis(s) != Some(axis) && !self.in_wrap(s)),
-            Size::Fit => self.first[s] == NONE && !matches!(self.decl_of(s), Decl::Leaf(Leaf { content: Some(_), .. }) | Decl::Text(_)),
+            // Across a wrap, a child that fills follows its line, and in a
+            // grid its cell: kept.
+            Size::Fill => s == 0 || (self.parent_axis(s) != Some(axis) && !self.in_wrap(s) && self.parent[s] != NONE && self.kind[self.parent[s] as usize] != Kind::Grid),
+            // Fitting nothing: a box with no children or content is its
+            // padding (a grid, its gaps too: computed).
+            Size::Fit => self.first[s] == NONE && !matches!(self.decl_of(s), Decl::Leaf(Leaf { content: Some(_), .. }) | Decl::Text(_) | Decl::Grid(_)),
         }
     }
 
@@ -954,7 +1006,13 @@ impl Tree {
                 }
             };
             visit(Node { slot: at, generation: self.generation[s] }, [origin[0], origin[0] + size[0], origin[1], origin[1] + size[1]]);
-            if let Some(stack) = self.stack(s).filter(|_| self.first[s] != NONE) {
+            if let Some(grid) = self.grid(s).filter(|_| self.first[s] != NONE) {
+                let padding = grid.frame.padding;
+                let room = self.room(s, size);
+                let inner: [Len; 2] = core::array::from_fn(|axis| size[axis] - padding[axis][0] - padding[axis][1]);
+                let places = self.grid_places(s, &grid, room);
+                path.push(Open { slot: at, origin: [origin[0] + padding[0][0], origin[1] + padding[1][0]], room, inner, next: 0, between: 0, child: self.first[s], places, placed: 0 });
+            } else if let Some(stack) = self.stack(s).filter(|_| self.first[s] != NONE) {
                 let padding = stack.frame.padding;
                 let room = self.room(s, size);
                 // Arranged in its content box unclamped: with padding larger
@@ -979,6 +1037,26 @@ impl Tree {
                 path.pop();
             }
         }
+    }
+
+    /// Where grid slot `s` places each item, from its content box's corner:
+    /// its cell's corner, the item aligned in the cell on both axes.
+    fn grid_places(&self, s: usize, grid: &Grid, room: [Len; 2]) -> Vec<[Len; 2]> {
+        let items: Vec<u32> = self.child_slots(s).collect();
+        let cell = [grid.cell(0, room[0], items.len()), grid.cell(1, room[1], items.len())];
+        let columns = grid.columns.max(1) as usize;
+        items.iter().enumerate().map(|(k, &c)| {
+            let size = self.size_at(c as usize);
+            let at = [(k % columns) as Len, (k / columns) as Len];
+            core::array::from_fn(|axis| {
+                let slack = cell[axis] - size[axis];
+                at[axis] * (cell[axis] + grid.gap[axis]) + match self.item_of(c).align {
+                    Align::Start => 0,
+                    Align::Center => nearest_even(slack, 2),
+                    Align::End => slack,
+                }
+            })
+        }).collect()
     }
 
     /// Where wrap slot `s` places each child, from its content box's corner:
@@ -1128,6 +1206,14 @@ impl engine::Graph for Tree {
         let i = s as usize;
         let content = match self.decl_of(i) {
             Decl::Leaf(leaf) => leaf.content.map_or(0, |content| content[axis]),
+            // A grid that fits its content: its tracks as wide as its widest
+            // item, with the gaps.
+            Decl::Grid(grid) => {
+                let items: Vec<u32> = self.child_slots(i).collect();
+                let widest = items.iter().map(|&c| self.contribution(c as usize, axis, child(c))).max().unwrap_or(0);
+                let tracks = grid.tracks(axis, items.len());
+                tracks * widest + grid.gap[axis] * (tracks - 1)
+            }
             Decl::Text(text) => {
                 if axis == 0 {
                     self.wrapped(i, None).0
@@ -1169,6 +1255,23 @@ impl engine::Graph for Tree {
 
     fn broadcast(&self, s: u32, axis: Axis, own: Len, other: &dyn Fn(u32, Axis) -> Len, child: &dyn Fn(u32) -> Len, out: &mut dyn FnMut(u32, Len)) {
         let i = s as usize;
+        if let Some(grid) = self.grid(i) {
+            // Each item in its cell: an equal share of the room the gaps
+            // leave.
+            let padding = grid.frame.padding[axis];
+            let room = (own - padding[0] - padding[1]).max(0);
+            let items: Vec<u32> = self.child_slots(i).collect();
+            let cell = grid.cell(axis, room, items.len());
+            for c in items {
+                let frame = self.frame(c as usize);
+                out(c, match frame.size[axis] {
+                    Size::Px(px) => frame.bound(axis, px),
+                    Size::Fit => child(c),
+                    Size::Fill => frame.bound(axis, cell),
+                });
+            }
+            return;
+        }
         let Some(stack) = self.stack(i) else { return };
         let padding = stack.frame.padding[axis];
         let room = (own - padding[0] - padding[1]).max(0);
@@ -1227,7 +1330,7 @@ impl engine::Graph for Tree {
         match self.decl_of(s as usize) {
             Decl::Text(_) => axis == 1,
             Decl::Stack(stack) => stack.wrap.is_some() && axis != stack.axis,
-            Decl::Leaf(_) => false,
+            Decl::Leaf(_) | Decl::Grid(_) => false,
         }
     }
 

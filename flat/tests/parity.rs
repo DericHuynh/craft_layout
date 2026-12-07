@@ -1,7 +1,7 @@
 //! The prototype against `craft_layout`'s `LayoutTree`: the same random
 //! trees, and the same random edits to them, give the same rectangles.
 
-use craft_flat::{Align, Arrange as FlatArrange, Decl, Frame, Item, Leaf, Len, Node, PX, Size, Spec, Stack, Text, Tree};
+use craft_flat::{Align, Arrange as FlatArrange, Decl, Frame, Grid, Item, Leaf, Len, Node, PX, Size, Spec, Stack, Text, Tree};
 use craft_layout::{Anchor, Arrange, Axis, ChildrenLayout, Destination, LayoutParams, LayoutTree, Lu, NodeId, Pos, TextContent, Xy};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
@@ -21,6 +21,7 @@ fn params(spec: &Spec) -> LayoutParams {
         Decl::Stack(stack) => (stack.frame, stack.axis, stack.gap, stack.arrange, TextContent::None),
         Decl::Leaf(leaf) => (leaf.frame, 1, 0, FlatArrange::Start, if leaf.content.is_some() { TextContent::Fixed } else { TextContent::None }),
         Decl::Text(text) => (text.frame, 1, 0, FlatArrange::Start, TextContent::Wrapping),
+        Decl::Grid(grid) => (grid.frame, 0, 0, FlatArrange::Start, TextContent::None),
     };
     p.rules.size = Xy::new(size(frame.size[0]), size(frame.size[1]));
     p.rules.padding = Xy::new(frame.padding[0].map(lu), frame.padding[1].map(lu));
@@ -38,6 +39,16 @@ fn params(spec: &Spec) -> LayoutParams {
         spacing: lu(gap),
         lines: match spec.decl { Decl::Stack(Stack { wrap: Some(line_gap), .. }) => Some(craft_layout::Lines::new(lu(line_gap))), _ => None },
     };
+    if let Decl::Grid(grid) = spec.decl {
+        p.layout.arrangement = ChildrenLayout::Grid {
+            columns: craft_layout::MainAxisCellSize::Count(grid.columns),
+            spacing_x: lu(grid.gap[0]),
+            spacing_y: lu(grid.gap[1]),
+            main_axis: Axis::X,
+            backfill: false,
+            lanes: false,
+        };
+    }
     let (pos, anchor) = match spec.item.align {
         Align::Start => (Pos::Start, Anchor::Start),
         Align::Center => (Pos::Center, Anchor::Center),
@@ -77,6 +88,10 @@ fn random_stack(rng: &mut StdRng) -> Stack {
     }
 }
 
+fn random_grid(rng: &mut StdRng) -> Grid {
+    Grid { frame: random_frame(rng), columns: rng.random_range(1..5), gap: [PX * rng.random_range(0..6), PX * rng.random_range(0..6)] }
+}
+
 /// A row that wraps, its lines `wrap` apart.
 fn random_wrap(rng: &mut StdRng) -> Stack {
     Stack { axis: rng.random_range(0..2), arrange: FlatArrange::Start, wrap: Some(PX * rng.random_range(0..6)), ..random_stack(rng) }
@@ -90,6 +105,7 @@ fn frame_of(spec: &mut Spec) -> &mut Frame {
         Decl::Stack(stack) => &mut stack.frame,
         Decl::Leaf(leaf) => &mut leaf.frame,
         Decl::Text(text) => &mut text.frame,
+        Decl::Grid(grid) => &mut grid.frame,
     }
 }
 
@@ -146,6 +162,8 @@ struct Pair {
     multiline: usize,
     /// Checks skipped where LayoutTree found a cycle.
     cycles: usize,
+    /// Checks that saw a grid of more than one row.
+    grid_rows: usize,
 }
 
 impl Pair {
@@ -156,7 +174,7 @@ impl Pair {
         let mut tree: LayoutTree<Content> = LayoutTree::new();
         let t = tree.root();
         tree.update_node_params(&t, params(&root.into())).unwrap();
-        Pair { flat, tree, ids: HashMap::from([(r, t)]), nodes: vec![r], visited: 0, total: 0, multiline: 0, cycles: 0 }
+        Pair { flat, tree, ids: HashMap::from([(r, t)]), nodes: vec![r], visited: 0, total: 0, multiline: 0, cycles: 0, grid_rows: 0 }
     }
 
     fn is_wrap(&self, node: Node) -> bool {
@@ -164,7 +182,7 @@ impl Pair {
     }
 
     fn stacks(&self) -> Vec<Node> {
-        self.nodes.iter().copied().filter(|&n| self.flat.kind(n) == craft_flat::Kind::Stack).collect()
+        self.nodes.iter().copied().filter(|&n| matches!(self.flat.kind(n), craft_flat::Kind::Stack | craft_flat::Kind::Grid)).collect()
     }
 
     /// A random child of `parent` to insert before, or `None` for last.
@@ -198,9 +216,13 @@ impl Pair {
                 (self.flat.add(parent, before, spec).unwrap(), spec, leaf.content.map(Content::Fixed))
             }
             _ => {
-                let mut stack = if rng.random_range(0..4) == 0 { random_wrap(rng) } else { random_stack(rng) };
-                if wrapped { in_wrap(&mut stack.frame); }
-                let spec = Spec { decl: Decl::Stack(stack), item };
+                let decl = match rng.random_range(0..6) {
+                    0 => Decl::Stack(random_wrap(rng)),
+                    1 => Decl::Grid(random_grid(rng)),
+                    _ => Decl::Stack(random_stack(rng)),
+                };
+                let mut spec = Spec { decl, item };
+                if wrapped { in_wrap(frame_of(&mut spec)); }
                 (self.flat.add(parent, before, spec).unwrap(), spec, None)
             }
         };
@@ -262,6 +284,7 @@ impl Pair {
                 leaf.content = old.content;
                 Spec { decl: Decl::Leaf(leaf), item }
             }
+            Decl::Grid(_) => Spec { decl: Decl::Grid(random_grid(rng)), item },
             Decl::Text(text) => {
                 if rng.random_range(0..2) == 0 {
                     let words = random_words(rng);
@@ -306,6 +329,12 @@ impl Pair {
         let mut rects = HashMap::new();
         self.flat.walk(|node, rect| { rects.insert(node, rect); });
         assert_eq!(rects.len(), self.nodes.len(), "{context}: the walk visits every node");
+        // Grids whose items take more than one row.
+        for &node in &self.nodes {
+            if let Decl::Grid(grid) = self.flat.decl(node) {
+                if self.flat.children(node).count() > grid.columns as usize { self.grid_rows += 1; }
+            }
+        }
         // Wraps whose children take more than one line.
         for &node in &self.nodes {
             if self.is_wrap(node) {
@@ -356,7 +385,7 @@ impl Pair {
 fn the_prototype_lays_out_as_layout_tree_through_edits() {
     let window = [PX * 640, PX * 480];
     let (mut checked, mut off) = (0, 0);
-    let (mut visited, mut total, mut multiline, mut cycles) = (0, 0, 0, 0);
+    let (mut visited, mut total, mut multiline, mut cycles, mut grid_rows) = (0, 0, 0, 0, 0);
     for seed in 0..1000u64 {
         let mut rng = StdRng::seed_from_u64(seed);
         let mut pair = Pair::new(&mut rng);
@@ -376,9 +405,11 @@ fn the_prototype_lays_out_as_layout_tree_through_edits() {
         total += pair.total;
         multiline += pair.multiline;
         cycles += pair.cycles;
+        grid_rows += pair.grid_rows;
     }
     println!("solves laid out {visited} of {total} nodes ({:.0}%); {multiline} wraps seen breaking into lines", 100.0 * visited as f64 / total as f64);
-    println!("{cycles} checks not compared: LayoutTree found a cycle");
+    println!("{cycles} checks not compared: LayoutTree found a cycle; {grid_rows} grids seen with several rows");
+    assert!(grid_rows > 1000, "grids have several rows");
     assert!(multiline > 1000, "wraps break into lines");
     println!("{checked} node checks; {off} one unit (1/65536 px) off");
 }
