@@ -930,8 +930,16 @@ impl<M: Mode, B: Brand> Drop for Cx<M, B> {
     }
 }
 
-/// What every handle is: an index of a slot, for what reads any cell
-/// (`on_change`, the Dioxus bridge).
+/// A cell's handle: an index of a slot, for what reads any cell
+/// (`on_change`, `is_pending`, the Dioxus bridge). Cells only: a family's
+/// or a collection's handle names no slot.
+///
+/// ```compile_fail
+/// craft_planes::root(|cx| {
+///     let c = cx.keyed::<u32, u64>();
+///     cx.on_change(c, |_| ());
+/// });
+/// ```
 pub trait Handle<B: Brand>: Copy {
     #[doc(hidden)]
     fn raw(self) -> u64;
@@ -957,10 +965,6 @@ macro_rules! handle {
         impl<$($t,)* B: Brand> core::fmt::Debug for $name<$($t,)* B> {
             fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { write!(f, "{}({}:{})", stringify!($name), fam_of(self.id), slot_of(self.id)) }
         }
-        impl<$($t,)* B: Brand, C: Brand> Handle<C> for $name<$($t,)* B> where B: Under<C> {
-            #[inline(always)]
-            fn raw(self) -> u64 { self.id }
-        }
         impl<$($t,)* B: Brand> $name<$($t,)* B> {
             #[inline(always)]
             fn at(id: Id, root: u64) -> Self { $name { id, stamp: B::stamp(root), _t: PhantomData } }
@@ -974,6 +978,25 @@ macro_rules! handle {
         }
     };
 }
+/// The cells' handles are [`Handle`]s.
+macro_rules! cell_handle {
+    ($name:ident) => {
+        impl<T, B: Brand, C: Brand> Handle<C> for $name<T, B> where B: Under<C> {
+            #[inline(always)]
+            fn raw(self) -> u64 { self.id }
+        }
+    };
+}
+cell_handle!(Input);
+cell_handle!(State);
+cell_handle!(Derived);
+#[cfg(feature = "std")]
+cell_handle!(Async);
+
+/// A family's or a collection's slot in its handle: no slot's (its family
+/// is what its handle names).
+const WHOLE: u32 = u32::MAX;
+
 handle!(
     /// A cell written through `&mut Cx`.
     Input<T>);
@@ -1661,9 +1684,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 }
 
-/// What [`Cx::depend_on`] takes: a cell or a collection's handle (not a
-/// family's: its handle names its first member, so a dependency on the whole
-/// family could not be told apart; depend on the members read).
+/// What [`Cx::depend_on`] takes: a cell's, a collection's or a family's
+/// handle.
 pub trait Depend<B: Brand>: Copy {
     #[doc(hidden)]
     fn depend_in<M: Mode>(self, cx: &Cx<M, B>);
@@ -1699,6 +1721,24 @@ impl<B: Brand, H: Under<B>, T> Depend<B> for Async<T, H> {
 
 impl<B: Brand, H: Under<B>, K, V> Depend<B> for Keyed<K, V, H> {
     fn depend_in<M: Mode>(self, cx: &Cx<M, B>) { cx.read_whole(fam_of(self.of(cx))) }
+}
+
+/// A family: every member made so far, each brought up to date (a member
+/// is computed when read, so its change is seen only once it is; a
+/// dependency on a dirty one would miss its next change). As reading them
+/// all, and the rule runs again when one's value changes. Members made
+/// later are not included (a member is made by a read, not by a change: a
+/// rule reading a new key would otherwise run itself again).
+impl<B: Brand, H: Under<B>, K, V> Depend<B> for Family<K, V, H> {
+    fn depend_in<M: Mode>(self, cx: &Cx<M, B>) {
+        let f = fam_of(self.of(cx));
+        let members = cx.gr().fams[f as usize].readers.len() as u32;
+        for s in 0..members {
+            let x = id(f, s);
+            cx.refresh(x);
+            cx.record(x);
+        }
+    }
 }
 
 impl<M: Mode, B: Brand, H: Under<B>, T> IndexMut<Input<T, H>> for Cx<M, B> {
@@ -2008,7 +2048,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.before_write();
         let col = Box::new(FamilyCol::<K, V, F> { m: Members { index: UnsafeCell::new(Sorted::new()), keys: Chunks::new(), vals: Chunks::new() }, f });
         let fam = self.new_fam(Kind::Member, col);
-        Family::at(id(fam, 0), self.g.get_mut().root)
+        Family::at(id(fam, WHOLE), self.g.get_mut().root)
     }
 
     /// Family `h`'s value for `key`.
@@ -2074,7 +2114,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     pub fn keyed<K: Ord + Clone + Shares<M> + Outlives<B>, V: Shares<M> + Outlives<B>>(&mut self) -> Keyed<K, V, B> {
         let col = Box::new(KeyedCol::<K, V>(UnsafeCell::new(KeyedData { index: Sorted::new(), keys: Vec::new(), vals: Vec::new() })));
         let fam = self.new_fam(Kind::Keyed, col);
-        Keyed::at(id(fam, 0), self.g.get_mut().root)
+        Keyed::at(id(fam, WHOLE), self.g.get_mut().root)
     }
 
     /// Family `f`'s collection: boxed, so it stays put while the graph's

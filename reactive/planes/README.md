@@ -54,8 +54,14 @@ In a rule, every read is a dependency: a rule's body is a track block.
   depth. Any read works inside, and a block may return a reference.
 - `depend_on(h)` depends on `h` without reading it: a trigger, an async
   cell (no stop if unanswered: the rule runs now and again on the answer),
-  a whole collection (any insert, removal or change, nothing walked). A
-  family's handle is not accepted (it names its first member).
+  a whole collection (any insert, removal or change, nothing walked), a
+  family (every member made so far, brought up to date: as reading them
+  all; members made later are not included, a member being made by a
+  read).
+- `Handle` (what `on_change`, `is_pending` and the Dioxus stores take) is
+  for cells only: a family's or a collection's handle names no slot (its
+  slot is `u32::MAX`, `WHOLE`), so `cx.on_change(keyed, …)` does not
+  compile (it used to watch entry 0, the handle's slot).
 - Mechanism: an untrack block notes where the rule's reads end and cuts
   them back when it ends (a guard, so a panic or a stop cuts too); a track
   block inside saves its reads aside, put back after the cut. The block

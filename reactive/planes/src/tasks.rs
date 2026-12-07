@@ -436,7 +436,16 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// Whether cell `h` waits on a future: an async cell loading or with no
-    /// answer, or a cell whose sources (last read) do, at any depth.
+    /// answer, or a cell whose sources (last read) do, at any depth. A cell's
+    /// handle only:
+    ///
+    /// ```compile_fail
+    /// craft_planes::root(|cx| {
+    ///     let x = cx.input(1u64);
+    ///     let f = cx.family(move |cx, &k: &u64| cx[x] + k);
+    ///     let _ = cx.is_pending(f);
+    /// });
+    /// ```
     pub fn is_pending<H: Handle<B>>(&self, h: H) -> bool {
         let mut seen = alloc::collections::BTreeSet::new();
         let mut stack = alloc::vec![h.raw()];

@@ -284,3 +284,32 @@ fn depend_on_in_a_future() {
         assert_eq!(runs.get(), 2);
     });
 }
+
+/// `depend_on` a family: the rule runs again when a member made so far
+/// changes its value (seen as members are brought up to date); not when a
+/// member recomputes to the same value, nor for unrelated cells. A member
+/// made later is not among them.
+#[test]
+fn depend_on_a_family() {
+    let (runs, r) = counter();
+    craft_planes::root(|cx| {
+        let (scale, other) = (cx.input(1u64), cx.input(0u64));
+        let fam = cx.family(move |cx, &k: &u64| (cx[scale] * k) / 10);
+        let _ = (*cx.at(fam, &10), *cx.at(fam, &20));
+        let d = cx.derive(move |cx| { r.set(r.get() + 1); cx.depend_on(fam); cx[other] * 0 });
+        let _ = cx[d];
+        assert_eq!(runs.get(), 1);
+        cx[scale] = 2;
+        let _ = cx[d];
+        assert_eq!(runs.get(), 2, "members 10 and 20 changed");
+        cx[scale] = 3;
+        cx[scale] = 2;
+        let _ = cx[d];
+        assert_eq!(runs.get(), 2, "the same values: no run");
+        // A member made later is not depended on.
+        let _ = cx.at(fam, &30);
+        cx[scale] = 2;
+        let _ = cx[d];
+        assert_eq!(runs.get(), 2);
+    });
+}
