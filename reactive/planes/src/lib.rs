@@ -27,6 +27,10 @@
 //! outermost transaction ends (or at `flush`).
 
 #![no_std]
+// To tell `Copy + PartialEq` inputs apart when written through `cx[h]`
+// (`WriteCut`): their writes are compared when pulled.
+#![feature(specialization)]
+#![allow(incomplete_features)]
 extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
@@ -115,6 +119,9 @@ const PENDING: usize = 4;
 const DELIVER: usize = 5;
 /// A sink to fold again whole (a cell its map reads changed).
 const GENERAL: usize = 6;
+/// An input written through `cx[h]` whose old value is kept: changed or
+/// not is decided at the next pull (`settle`).
+const MAYBE: usize = 7;
 
 impl Marks {
     /// Makes room for slot `s` (every slot of the family is made so).
@@ -360,6 +367,9 @@ struct Graph<M: Mode> {
     frames: Vec<Frame>,
     /// The running rules' reads, each rule's after its frame's `start`.
     reads: Vec<Id>,
+    /// Inputs written through `cx[h]` with their old values kept, to decide
+    /// at the next pull (`settle`), each with its type's comparison.
+    written: Vec<(Id, fn(&Graph<M>, Id) -> bool)>,
     /// A rule's sources before its run, while they are compared.
     scratch: Vec<Id>,
     /// The slots being checked, each with the next of its sources to look
@@ -435,7 +445,7 @@ impl<M: Mode> Cx<M> {
     /// A new, empty context, owned (`root` scopes one to a closure).
     pub fn new() -> Self {
         let root = ROOTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), frames: Vec::new(), reads: Vec::new(), scratch: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 0, round: Vec::new() }) }
+        Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), frames: Vec::new(), reads: Vec::new(), written: Vec::new(), scratch: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 0, round: Vec::new() }) }
     }
 
     #[cfg(debug_assertions)]
@@ -729,6 +739,49 @@ impl<M: Mode> Cx<M> {
         if !self.g().work.is_empty() { self.propagate(); }
     }
 
+    /// Input `x` (a `Copy + PartialEq` value) is about to be written through
+    /// `cx[h]`. With no readers, nothing to do. Else its value now is kept
+    /// (the first since it was last decided: what its readers saw), it is
+    /// marked `MAYBE` and listed; nothing is marked yet. Rules run only in a
+    /// pull, which settles the list first (`settle`): no reader runs while
+    /// an input is undecided.
+    #[inline(always)]
+    fn maybe_changed<T: Copy + PartialEq + 'static>(&mut self, x: Id) {
+        let g = self.g.get_mut();
+        let (f, s) = (fam_of(x), slot_of(x));
+        let fam = &mut g.fams[f as usize];
+        if fam.readers[s as usize] == NONE { return; }
+        if fam.marks.set(MAYBE, s) {
+            // SAFETY: the family is `T`'s inputs (`x` is an `Input<T>`).
+            let col = unsafe { &*(fam.ops as *const dyn Ops<M> as *const InputCol<T>) };
+            let vals = unsafe { &*col.vals.get() };
+            let kept = unsafe { &mut *col.kept.get() };
+            if kept.len() < vals.len() { kept.resize_with(vals.len(), MaybeUninit::uninit); }
+            kept[s as usize] = MaybeUninit::new(vals[s as usize]);
+            g.written.push((x, differs::<M, T>));
+        }
+    }
+
+    /// Decides the inputs written through `cx[h]` since the last pull: each
+    /// that changed marks its readers, as a write would have.
+    #[inline(always)]
+    fn settle(&self) {
+        if !self.g().written.is_empty() { self.settle_written(); }
+    }
+
+    #[inline(never)]
+    fn settle_written(&self) {
+        let written = core::mem::take(&mut self.g().written);
+        for &(x, differs) in &written {
+            self.g().fams[fam_of(x) as usize].marks.clear(MAYBE, slot_of(x));
+            if differs(self.g(), x) { self.changed(x); }
+        }
+        let mut written = written;
+        written.clear();
+        let g = self.g();
+        if g.written.is_empty() { g.written = written; }
+    }
+
     /// Raises to dirty every slot of family `rf` in the plane at entry `k`
     /// of `src`'s reader list `list_at`: a word at a time.
     fn raise_words(g: &mut Graph<M>, src: u32, list_at: usize, k: usize, rf: u32) {
@@ -800,8 +853,7 @@ impl<M: Mode> Cx<M> {
         let (f, s) = (fam_of(x), slot_of(x));
         let fam = &g.fams[f as usize];
         if fam.marks.get(DIRTY, s) { return self.run(x); }
-        if !fam.marks.get(CHECK, s) { return; }
-        self.check(x);
+        if fam.marks.get(CHECK, s) { self.check(x); }
     }
 
     /// Settles check slot `x`: its sources looked at in turn, deepest
@@ -876,6 +928,7 @@ impl<M: Mode> Cx<M> {
 
     /// Delivers the effects whose values changed.
     pub fn flush(&mut self) {
+        self.settle();
         // Round by round: the effects pending now, in creation order; those
         // an effect's apply makes pending go to the next round.
         for rounds in 0.. {
@@ -935,15 +988,52 @@ impl<M: Mode> Cx<M> {
 
 // ---------------------------------------------------------------- inputs
 
-struct InputCol<T> { vals: UnsafeCell<Vec<T>> }
-impl<M: Mode, T> Ops<M> for InputCol<T> { fn vals(&self) -> *const () { &self.vals as *const _ as *const () } }
+struct InputCol<T> {
+    vals: UnsafeCell<Vec<T>>,
+    /// The values the slots marked `MAYBE` had before their writes (only
+    /// `Copy` values: kept by a copy of their bits), by slot (made with the
+    /// family's first such write; a slot's is valid while it is `MAYBE`).
+    kept: UnsafeCell<Vec<MaybeUninit<T>>>,
+}
+
+impl<M: Mode, T> Ops<M> for InputCol<T> {
+    fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
+}
+
+/// Whether input `x` (a `T`, marked `MAYBE` with its old value kept)
+/// differs from that value.
+fn differs<M: Mode, T: Copy + PartialEq + 'static>(g: &Graph<M>, x: Id) -> bool {
+    let fam = &g.fams[fam_of(x) as usize];
+    // SAFETY: `x` is an `Input<T>`: its family's column is `InputCol<T>`,
+    // and its slot's kept value was written when it was marked.
+    let col = unsafe { &*(fam.ops as *const dyn Ops<M> as *const InputCol<T>) };
+    let s = slot_of(x) as usize;
+    unsafe { (&*col.kept.get()).get_unchecked(s).assume_init_ref() != (&*col.vals.get()).get_unchecked(s) }
+}
+
+/// What a write through `cx[h]` does before it hands the value out: for
+/// most types it is a change; for `Copy + PartialEq` ones the old value is
+/// kept (copied, not cloned) and compared when something pulls.
+trait WriteCut: Sized {
+    fn before_write<M: Mode>(cx: &mut Cx<M>, x: Id);
+}
+
+impl<T> WriteCut for T {
+    #[inline(always)]
+    default fn before_write<M: Mode>(cx: &mut Cx<M>, x: Id) { cx.changed(x); }
+}
+
+impl<T: Copy + PartialEq + 'static> WriteCut for T {
+    #[inline(always)]
+    fn before_write<M: Mode>(cx: &mut Cx<M>, x: Id) { cx.maybe_changed::<T>(x); }
+}
 
 impl<M: Mode> Cx<M> {
     /// A new input cell.
     pub fn input<T: Holds<M> + 'static>(&mut self, v: T) -> Input<T> {
         self.before_write();
         let f = self.fam_for(Kind::Input, TypeId::of::<T>(), || {
-            let col = Box::new(InputCol::<T> { vals: UnsafeCell::new(Vec::new()) });
+            let col = Box::new(InputCol::<T> { vals: UnsafeCell::new(Vec::new()), kept: UnsafeCell::new(Vec::new()) });
             col
         });
         let fam = &mut self.g.get_mut().fams[f as usize];
@@ -986,7 +1076,7 @@ impl<M: Mode, T> IndexMut<Input<T>> for Cx<M> {
     fn index_mut(&mut self, h: Input<T>) -> &mut T {
         h.of(self);
         self.before_write();
-        self.changed(h.id);
+        T::before_write(self, h.id);
         self.after_write();
         unsafe { (&mut *self.input_vals::<T>(h.id)).get_unchecked_mut(slot_of(h.id) as usize) }
     }
@@ -1109,6 +1199,7 @@ impl<M: Mode, T> Index<Derived<T>> for Cx<M> {
     #[inline(always)]
     fn index(&self, h: Derived<T>) -> &T {
         h.of(self);
+        self.settle();
         self.refresh(h.id);
         self.record(h.id);
         self.derived_value(h.id)
@@ -1265,6 +1356,7 @@ impl<M: Mode> Cx<M> {
             }
         };
         let x = id(f, s);
+        self.settle();
         self.refresh(x);
         self.record(x);
         self.derived_value(x)

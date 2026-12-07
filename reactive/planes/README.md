@@ -65,31 +65,48 @@ effects delivered at a transaction's end or `flush`), checked against it.
 
 ## Writing the value a cell already has
 
-`cx[h] = v` hands out `&mut T` before the value is written, so nothing can
-be compared: it always counts as a change (craft_reactive's rule too).
-`cx.set(h, v)` (inputs and state cells, `T: PartialEq`) compares first: an
-equal value marks nothing and wakes nothing.
+`cx[h] = v` is the standard write, and it hands out `&mut T` before the
+value is written: the old value is gone by the time the new one exists, so
+it cannot be compared there. It can be compared later, if the old value is
+kept somewhere — without a clone:
 
-What a same-value write by `cx[h] = v` costs: the cell's direct readers run
-again (rules recomputing to the same result stop it there by their own
-cutoff, and effects compare their result, so neither propagates further
-nor delivers), and watchers placed on the input itself fire: a Dioxus
-component reading the input directly reruns. Measured (same value, one
-reader): `cx[h] = v` 17.7 ns, craft_reactive 21.7 ns, `cx.set` 2.3 ns;
-with a new value each time `cx.set` costs what `cx[h] = v` does (18.2 ns):
-the comparison is free beside the propagation.
+- **`Copy + PartialEq` values** (numbers, flags, enums, small plain
+  structs): `cx[h]` keeps the old value by a copy of its bits (a `Copy`
+  type owns nothing, so that is the whole value), marks the input `MAYBE`
+  and lists it; it marks no reader. The next pull (a derived read, a
+  family read, a flush) settles the list first: each listed input whose
+  value differs from the one kept marks its readers as a write would; one
+  back at its old value marks nothing. Rules run only inside a pull, so no
+  reader runs while an input is undecided, and every reader saw the value
+  kept. An input with no readers keeps nothing. Writes there and back
+  before a pull (`cx[a] += 1; cx[a] -= 1;`) are no change.
+- **Other values** (`String`, `Vec`, anything owning memory): every write
+  through `cx[h]` is a change, as in craft_reactive. Keeping the old value
+  would need a clone (a copy of its bits would share its heap, and an
+  in-place edit like `push` changes the heap, not the bits); comparing raw
+  bytes reads padding (undefined behaviour) and misses in-place edits; a
+  hash cannot prove two values equal. `cx.set(h, v)` compares the new value
+  with the one there, for any `PartialEq` value.
 
-So `set` is the write to use for values (it is also what keeps a Dioxus
-component from rerunning on an unchanged value); `cx[h]` stays for
-in-place edits (pushing to a `Vec`), where comparing would need a copy of
-the old value. Making `cx[h] = v` compare would cost that copy on every
-write and is not done.
+The choice is per type, made by specialization (`#![feature(specialization)]`
+on the nightly craft_reactive already uses): `cx[h] = v` needs no other
+form.
 
-Next (not built): writes from other threads through a `Send + Sync`
-writer queue drained by the owning thread at a transaction boundary, and
-parallel refresh of a family's dirty slots (`split_at_mut` over its marks
-and columns, workers reading a frozen view and logging their reads, a
-sequential commit).
+Measured, one input with one derived reader (ns per write and read):
+
+| | craft_reactive | before | now |
+|---|---:|---:|---:|
+| the same value, `cx[h] = v` | 20.5 | 17.7 | 8.8 |
+| a new value, `cx[h] = v` | 21.3 | 18.0 | 24.7 |
+| the same value, `cx.set` | | 2.3 | 2.3 |
+
+A new value pays the copy, the list and the comparison (about 6 ns); a
+same value saves the reader's run and everything after it (an effect's or
+a Dioxus component's wake included). Two dead ends on the way: comparing
+when a reader is checked (marking readers check at the write) cost more
+than rerunning a cheap rule, and settled inputs must be decided before any
+rule reads them, or a new reader could depend on a value the kept one
+does not match (the differential test found it).
 
 ## Checks
 
