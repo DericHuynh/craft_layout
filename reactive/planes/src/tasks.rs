@@ -133,10 +133,12 @@ pub(crate) struct Tasks {
     /// does not hold its reader, and a change of the cell's loading runs it
     /// again.
     pub(crate) probes: Vec<(Id, Id)>,
+    /// Results delivered (answers landed, tasks finished): `poll_delivered`.
+    pub(crate) delivered: usize,
 }
 
 impl Tasks {
-    pub(crate) fn new() -> Self { Tasks { wakes: Arc::new(Wakes::new()), waiting_effects: Vec::new(), waiting_cells: Vec::new(), waiting_rules: Vec::new(), catching: 0, deferring: 0, stashed: Vec::new(), quiet: Default::default(), drivers: Default::default(), loading: 0, probes: Vec::new() } }
+    pub(crate) fn new() -> Self { Tasks { wakes: Arc::new(Wakes::new()), waiting_effects: Vec::new(), waiting_cells: Vec::new(), waiting_rules: Vec::new(), catching: 0, deferring: 0, stashed: Vec::new(), quiet: Default::default(), drivers: Default::default(), loading: 0, probes: Vec::new(), delivered: 0 } }
 }
 
 // ---------------------------------------------------------------- polling context
@@ -301,6 +303,7 @@ impl<F, Fut, T> AsyncCol<F, Fut, T> {
             }
             Ok(Poll::Ready(v)) => {
                 *slot = None;
+                cx.g().tasks.delivered += 1;
                 cx.set_loading(x, false);
                 if cx.defers(x) {
                     // Its hold decides when it shows: latest for now (rules
@@ -676,24 +679,6 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.propagate();
     }
 
-    /// What reads `x`, directly.
-    fn readers_list(&self, x: Id) -> Vec<Id> {
-        let g = self.gr();
-        let fam = &g.fams[fam_of(x) as usize];
-        if slot_of(x) as usize >= fam.readers.len() { return Vec::new(); }
-        let w = fam.readers[slot_of(x) as usize];
-        if w == NONE { return Vec::new(); }
-        if w & OVER == 0 { return alloc::vec![w]; }
-        let mut out = Vec::new();
-        for (rf, set) in &fam.readers_over[(w & !OVER) as usize] {
-            match set {
-                Set::Small(n, a) => out.extend(a[..*n as usize].iter().map(|&s| id(*rf, s))),
-                Set::Big(p) => for (wi, &bits) in p.words.iter().enumerate() { let mut b = bits; while b != 0 { out.push(id(*rf, (wi as u32) << 6 | b.trailing_zeros())); b &= b - 1; } },
-            }
-        }
-        out
-    }
-
     /// Everything downstream of `x` (and `x`).
     fn downstream(&self, x: Id) -> alloc::collections::BTreeSet<Id> {
         let mut set = alloc::collections::BTreeSet::new();
@@ -755,6 +740,15 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// transaction); how many futures were polled. A cell whose sources
     /// changed while its future was in flight runs again (a new future)
     /// instead.
+    /// [`poll_ready`](Self::poll_ready), giving how many results it
+    /// delivered (answers that landed, tasks that finished): a host loop
+    /// repeats while work lands (a delivery may start more).
+    pub fn poll_delivered(&mut self) -> usize {
+        self.g.get_mut().tasks.delivered = 0;
+        self.poll_ready();
+        self.g.get_mut().tasks.delivered
+    }
+
     pub fn poll_ready(&mut self) -> usize {
         let mut woken = Vec::new();
         let mut polled = 0;

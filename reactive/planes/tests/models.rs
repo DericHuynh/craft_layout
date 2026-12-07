@@ -401,3 +401,27 @@ fn a_writable_models_fields_are_lent_after_a_refresh() {
         assert_eq!(cx[editor].size, 6);
     });
 }
+
+/// `field_of`: an input holding a model, as model cells. A field's write
+/// reaches that field's readers and the input's own; a write to the input
+/// reaches every field's.
+#[test]
+fn field_of_an_input() {
+    let (title_runs, count_runs, whole_runs) = (&Cell::new(0), &Cell::new(0), &Cell::new(0));
+    root(|cx| {
+        let cell = cx.input(app());
+        let a = cx.field_of(cell);
+        let again = cx.field_of(cell);
+        assert!(a.title.raw_eq(again.title), "made once");
+        let title = cx.derive(move |cx| { title_runs.set(title_runs.get() + 1); cx[a.title].len() });
+        let count = cx.derive(move |cx| { count_runs.set(count_runs.get() + 1); cx[a.count] });
+        let whole = cx.derive(move |cx| { whole_runs.set(whole_runs.get() + 1); cx[cell].tags.len() });
+        let _ = (cx[title], cx[count], cx[whole]);
+        cx[a.count] += 1;
+        assert_eq!((cx[title], cx[count], cx[whole]), (5, 1, 0));
+        assert_eq!((title_runs.get(), count_runs.get(), whole_runs.get()), (1, 2, 2), "count: its reader and the input's, not the title's");
+        cx[cell].title.push('!');
+        assert_eq!((cx[title], cx[count]), (6, 1));
+        assert_eq!((title_runs.get(), count_runs.get()), (2, 3), "the input written: every field's readers");
+    });
+}

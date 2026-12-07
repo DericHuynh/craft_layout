@@ -292,9 +292,12 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// scope does nothing.
     pub fn dispose<D: Dispose<B>>(&mut self, d: D) { d.dispose_in(self) }
 
-    fn dispose_scope(&mut self, scope: Scope<B>) {
+    /// [`dispose`](Self::dispose) of a scope (craft_reactive's name).
+    pub fn dispose_scope(&mut self, scope: Scope<B>) { self.dispose_scope_in(scope) }
+
+    fn dispose_scope_in(&mut self, scope: Scope<B>) {
         if !self.live(scope) { return; }
-        self.end(scope.index);
+        self.end_scope(scope.index);
         let sc = &mut self.g.get_mut().sc;
         let parent = sc.recs[scope.index as usize].parent;
         if parent != ROOT { sc.recs[parent as usize].children.retain(|&c| c != scope.index); }
@@ -331,9 +334,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// Ends scope `i` and its children (not taken off its parent's list).
-    fn end(&mut self, i: u32) {
+    fn end_scope(&mut self, i: u32) {
         let children = core::mem::take(&mut self.g.get_mut().sc.recs[i as usize].children);
-        for &c in children.iter().rev() { self.end(c); }
+        for &c in children.iter().rev() { self.end_scope(c); }
         let sc = &mut self.g.get_mut().sc;
         let rec = &mut sc.recs[i as usize];
         rec.live = false;
@@ -483,7 +486,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             let sc = &self.g.get_mut().sc;
             (0..sc.recs.len() as u32).filter(|&i| sc.recs[i as usize].live && sc.recs[i as usize].parent == ROOT).collect()
         };
-        for i in roots.into_iter().rev() { self.end(i); }
+        for i in roots.into_iter().rev() { self.end_scope(i); }
         let cleanups = core::mem::take(&mut self.g.get_mut().sc.root_cleanups);
         for c in cleanups.into_iter().rev() { c(self); }
         let sc = &mut self.g.get_mut().sc;
@@ -511,7 +514,7 @@ pub trait Dispose<B: Brand> {
 }
 
 impl<B: Brand> Dispose<B> for Scope<B> {
-    fn dispose_in<M: Mode>(self, cx: &mut Cx<M, B>) { cx.dispose_scope(self) }
+    fn dispose_in<M: Mode>(self, cx: &mut Cx<M, B>) { cx.dispose_scope_in(self) }
 }
 
 impl<B: Brand> Dispose<B> for Effect<B> {

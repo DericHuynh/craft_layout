@@ -232,3 +232,44 @@ fn a_lens_is_a_part_of_a_place() {
         assert_eq!(cx[first], "abc");
     });
 }
+
+/// An entry as a place: read and written by `cx[&entry]`, tracking its key.
+#[test]
+fn an_entry_is_a_place() {
+    let runs = Rc::new(Cell::new(0));
+    root(|cx| {
+        let c = cx.keyed::<u32, String>();
+        cx.insert(c, 1, "a".into());
+        cx.insert(c, 2, "b".into());
+        let one = c.entry(1);
+        assert_eq!(*one.key(), 1);
+        let r = runs.clone();
+        let e = one.clone();
+        let len = cx.derive(move |cx| { r.set(r.get() + 1); cx[&e].len() });
+        assert_eq!(cx[len], 1);
+        cx[&one].push_str("bc");
+        assert_eq!(cx[len], 3);
+        cx[&c.entry(2)].push('!');
+        assert_eq!((cx[len], runs.get()), (3, 2), "another key: not run");
+    });
+}
+
+/// `bind_boxed`, `end`, the debug counters, `poll_delivered`.
+#[test]
+fn small_parity_pieces() {
+    let mut cx = craft_planes::Cx::new();
+    let x = cx.input(1u64);
+    let seen = Rc::new(Cell::new(0u64));
+    let family = cx.bindings(|_, t: &mut Rc<Cell<u64>>, v: &u64| t.set(*v));
+    cx.bind_boxed(family, seen.clone(), Box::new(move |cx: &craft_planes::Cx| cx[x] * 7));
+    assert_eq!(seen.get(), 7);
+    let d = cx.derive(move |cx| cx[x] + 1);
+    assert_eq!(cx[d], 2);
+    assert!(cx.__node_count() >= 3 && cx.__slot_readers() >= 1);
+    let _ = cx.__subsets();
+    let t = cx.task(std::future::ready(5u64), move |cx, v| cx[x] = v);
+    let _ = t;
+    assert_eq!(cx[x], 5);
+    assert_eq!(cx.poll_delivered(), 0, "nothing woken");
+    cx.end();
+}

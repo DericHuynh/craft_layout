@@ -173,6 +173,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if rec.generation == generation {
             if finished { rec.generation = rec.generation.wrapping_add(1); a.jobs_free.push(i); } else { rec.poll = Some(job); }
         }
+        if finished { self.g.get_mut().tasks.delivered += 1; }
+        {
+        }
         true
     }
 

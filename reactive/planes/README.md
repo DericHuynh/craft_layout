@@ -580,7 +580,7 @@ paths that have them now.
 | async: futures as cells, `is_pending`, `latest` | yes (`derive` of a future) |
 | async: `task`, `cancel`, `resource`, `reload`, `reset`, `loading`, `catch`, `action`, `cancel_action`, `join_action`, `leave_action`, `optimistic`, `set_optimistic` | yes (`src/actions.rs`, `tests/actions.rs`) |
 | async: holds (Solid 2.0's transitions): a new question pending at its committed answer, held writes, merged holds revealed together, held effects, `is_pending` probes, quiet `reload`/`reset`, `unheld` (craft_reactive's `latest` of a plain value) | yes (`tests/transitions.rs`, its `async_spec.rs` ported, the same deviations) |
-| `bindings`, `bindings_around`, `bind`, `unbind` | yes (`src/bindings.rs`, `tests/bindings.rs`): a family of effects whose creation numbers sort after every effect's, so in each round bindings deliver after the effects; a binding whose sources a later round writes delivers again in that round (craft_reactive: once, after all rounds) |
+| `bindings`, `bindings_around`, `bind`, `bind_boxed`, `unbind` | yes (`src/bindings.rs`, `tests/bindings.rs`): bindings deliver once per flush, after the effects have settled (a binding about to deliver while effects are pending goes back to pending: in its own `apply`, nothing on the effects' path) |
 | `trace`, `dependencies`, `__audit`, `__census`, `take_diagnostics` (a flush stops at `ROUND_LIMIT` rounds, the rest brought up to date and reported, not a panic) | yes (`src/inspect.rs`, `tests/inspect.rs`) |
 | `App` (events in, effects out) | yes (`src/app.rs`) |
 | Verus models | yes (`verus/`, `verus/check.sh`): the pull (no clean reader of a marked source, kept by writes, check walks and runs; a walk never cleans what it passed), sinks by differences, the value chunks (`locate` as written: every slot a place; a block of 64 in one chunk, on a line), holds (answers read together reveal together) |
@@ -588,6 +588,24 @@ paths that have them now.
 (`__audit` runs a rule through its column's `run`, its one call site: a
 second call site, the rule called directly, kept the closures from being
 inlined into `run` and cost 3 to 5% on every workload.)
+
+Also: `Keyed::entry(key)` (`Entry`, an entry as a place: `cx[&entry]`),
+`field_of(input)` (an input holding a model, as its cells), `poll_delivered`,
+`Cx::end`, `dispose_scope`, `__node_count`, `__slot_readers`, `__subsets`.
+
+Checked against craft_reactive's public API (every `pub fn`, type, trait
+and const in its `src/`, by name): what has no namesake here is named
+otherwise (`Child`/`Scoped`/`HandlerId`: `Scope`, `Handler`; the chain's
+stage and order types `Filter`, `FilterMap`, `Inspect`, `SortBy`,
+`SortWith`, `SortedBy`, `Take`, `Positioned`, `Unordered`, `Rank`,
+`KeyRank`, `CmpRank`, …: `FilterS`, `MapS`, `Ordered`, `KeyFn`, `CmpFn`,
+`Bag`, `Window`; `Place`, `PlaceMut`, `Read`, `Write`: `Index` and
+`IndexMut`; `Input::field`, `FieldOf`, `FieldAt`, `Part`, `Marker`: `field_of`,
+`Field`, `Lend`), or is its own machinery with no user-facing feature of
+its own (`Aspects`, `ALL`: aspect bitsets, here a slot per field; the
+pipeline layer `Pipeline`, `Sink`, `View`, `Listener`, `Ties`, `BySlot`,
+`Threads`, `__chunked`; `Build`, `Collects`, `Summable`, `Multipliable`:
+bounds), or comes from its doc examples (`Editor`, `Pair`, `Settings`).
 
 Here and not there: `settle` on threads, `SharedCx`, `Writer`, brands,
 `map` over a collection, `on_change`, `track`, `depend_on`, the Dioxus

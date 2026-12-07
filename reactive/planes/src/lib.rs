@@ -40,7 +40,7 @@ pub use chain::{Chain, Ordered, Bag, Stage, Agg, Pick};
 #[cfg(feature = "std")]
 pub use chain::Par;
 mod project;
-pub use project::{Collection, Draft};
+pub use project::{Collection, Draft, Entry};
 mod inspect;
 pub use inspect::{Trace, Mismatch, Census, Diagnostic, ROUND_LIMIT};
 mod bindings;
@@ -101,6 +101,8 @@ const OVER: u64 = 1 << 63;
 /// kept in the reading thread's own list, and one that would refresh or
 /// change the graph stops the rule (it runs again alone).
 const PAR: u64 = u64::MAX - 1;
+/// Creation numbers of bindings: after every effect's.
+pub(crate) const LATE: u64 = 1 << 63;
 /// No rule runs, in a context with async cells: a read outside rules there
 /// looks whether a hold covers what it reads (in the branch `PAR` takes:
 /// no test of its own for other contexts).
@@ -532,6 +534,7 @@ struct Fam<M: Mode, B: Brand> {
     /// its proxy reads that producer (checked through it, the producer's
     /// writes raise it before a reader walks past).
     produced: bool,
+
     /// An effect family's slots' creation numbers: the flush delivers in
     /// creation order across families.
     made: Col<u64>,
@@ -610,6 +613,7 @@ struct Graph<M: Mode, B: Brand> {
     diagnostics: Vec<inspect::Diagnostic>,
     /// Collections' change logs (`changed_since`), by collection family.
     logs: BTreeMap<u32, u32>,
+
 
     /// Tasks, actions, optimistic undos (`actions.rs`).
     #[cfg(feature = "std")]
@@ -1484,6 +1488,40 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         NONE
     }
 
+    /// What reads `x`, directly.
+    pub(crate) fn readers_list(&self, x: Id) -> Vec<Id> {
+        let g = self.gr();
+        let fam = &g.fams[fam_of(x) as usize];
+        if slot_of(x) as usize >= fam.readers.len() { return Vec::new(); }
+        let w = fam.readers[slot_of(x) as usize];
+        if w == NONE { return Vec::new(); }
+        if w & OVER == 0 { return alloc::vec![w]; }
+        let mut out = Vec::new();
+        for (rf, set) in &fam.readers_over[(w & !OVER) as usize] {
+            match set {
+                Set::Small(n, a) => out.extend(a[..*n as usize].iter().map(|&s| id(*rf, s))),
+                Set::Big(p) => for (wi, &bits) in p.words.iter().enumerate() { let mut b = bits; while b != 0 { out.push(id(*rf, (wi as u32) << 6 | b.trailing_zeros())); b &= b - 1; } },
+            }
+        }
+        out
+    }
+
+    /// Ends the context: what is pending delivered, then its scopes, effects
+    /// and cleanups (as when it is dropped).
+    pub fn end(mut self) { self.flush(); }
+
+    /// Live cells (inputs, derived cells, effects), all kinds counted.
+    #[doc(hidden)]
+    pub fn __node_count(&self) -> usize { let c = self.__census(); c.inputs + c.effects + c.derived.iter().map(|d| d.1).sum::<usize>() }
+
+    /// Slots something reads.
+    #[doc(hidden)]
+    pub fn __slot_readers(&self) -> usize { self.gr().fams.0.iter().map(|f| f.readers.0.iter().filter(|&&w| w != NONE).count()).sum() }
+
+    /// Broadcast subsets: a family's slots reading one cell, behind one edge.
+    #[doc(hidden)]
+    pub fn __subsets(&self) -> usize { self.gr().fams.0.iter().map(|f| f.readers_over.iter().flatten().filter(|e| matches!(e.1, Set::Big(_))).count()).sum() }
+
     /// `f`, from outside any rule: a panic in a rule unwinds through a
     /// guard that resets the graph's frames (`reset_frames`). Nothing on
     /// the path that returns: the guard is forgotten.
@@ -1641,6 +1679,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             if g.pending.is_empty() { return false; }
             let mut round = core::mem::take(&mut g.round);
             round.clear();
+            // Bindings wait while effects are pending (delivered once the
+            // effects have settled): their families stay queued.
             let mut families = g.pending.len();
             while let Some(f) = g.pending.pop() {
                 let fam = &mut g.fams[f as usize];
@@ -1690,6 +1730,22 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             if round.capacity() <= 1024 { self.g.get_mut().round = round; }
         }
         true
+    }
+
+    /// Whether effects (not bindings) are pending: a binding about to
+    /// deliver waits for them.
+    pub(crate) fn effects_pending(&self) -> bool {
+        let g = self.gr();
+        g.pending.iter().any(|&f| g.fams[f as usize].made.0.first().is_some_and(|&m| m < LATE))
+    }
+
+    /// Slot `x` (an effect's) delivers in a later round: pending again.
+    pub(crate) fn repend(&mut self, x: Id) {
+        let g = self.g.get_mut();
+        let fam = &mut g.fams[fam_of(x) as usize];
+        fam.marks.set(PENDING, slot_of(x));
+        fam.marks.set(DELIVER, slot_of(x));
+        if !fam.queued { fam.queued = true; g.pending.push(fam_of(x)); }
     }
 
     /// Writes deliver nothing by themselves: effects wait for `flush` or a

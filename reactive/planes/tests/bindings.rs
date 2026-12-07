@@ -141,3 +141,25 @@ fn bindings_deliver_after_the_effects() {
         assert_eq!(delivered.get(), 3);
     });
 }
+
+/// Bindings deliver once per flush, after every round of effects: an
+/// effect chain writing what a binding reads over several rounds gives the
+/// binding one delivery, the settled value.
+#[test]
+fn bindings_deliver_once_after_all_rounds() {
+    root(|cx| {
+        let a = cx.input(0u64);
+        let b = cx.input(0u64);
+        let c = cx.input(0u64);
+        let d = cx.input(0u64);
+        cx.effect(move |cx| cx[a], move |cx, v| cx[b] = v + 1);
+        cx.effect(move |cx| cx[b], move |cx, v| cx[c] = v + 1);
+        cx.effect(move |cx| cx[c], move |cx, v| cx[d] = v + 1);
+        let log: Log = Rc::default();
+        let family = cx.bindings(deliver);
+        family.bind(cx, Target { id: 0, log: log.clone() }, move |cx| cx[b] * 100 + cx[d]);
+        assert_eq!(log.borrow()[&0], [103]);
+        cx.transaction(|cx| cx[a] = 10);
+        assert_eq!(log.borrow()[&0], [103, 1113], "one delivery: the settled value");
+    });
+}

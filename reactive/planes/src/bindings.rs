@@ -6,11 +6,11 @@
 //!
 //! A binding is an effect of its family's (its slot queued, run and
 //! delivered by the flush's rounds) whose creation number sorts after every
-//! effect's: in a round, bindings deliver after the effects, so an effect
-//! that ends a binding's scope does so before the binding runs again, and
-//! an effect does not see what bindings deliver in its round. (craft_reactive
-//! delivers bindings once after all rounds; here a binding whose sources a
-//! later round's effects write delivers in that round again.)
+//! effect's, and a round with effects pending leaves its bindings pending:
+//! bindings deliver once, after the effects have settled (as
+//! craft_reactive's projection phase), so an effect that ends a binding's
+//! scope does so before the binding runs again, and no effect sees what
+//! bindings deliver in its flush.
 
 use super::*;
 
@@ -20,6 +20,7 @@ type Compute<M, B, T> = Box<dyn Fn(&Cx<M, B>) -> T>;
 /// A binding family's column: each slot's compute and target, its value;
 /// the family's delivery and what runs around a compute.
 struct BindCol<M: Mode, B: Brand, T, D> {
+    fam: core::cell::Cell<u32>,
     deliver: fn(&mut Cx<M, B>, &mut D, &T),
     around: fn(&D, &mut dyn FnMut()),
     rules: Chunks<(Compute<M, B, T>, D)>,
@@ -37,6 +38,9 @@ impl<M: Mode, B: Brand, T: PartialEq, D> Ops<M, B> for BindCol<M, B, T, D> {
         keep(unsafe { &mut *self.vals.at_in(at) }, v, had)
     }
     fn apply(&self, cx: &mut Cx<M, B>, s: u32) {
+        // Effects pending (an effect of this round wrote what they read):
+        // bindings deliver once they have settled.
+        if cx.effects_pending() { return cx.repend(id(self.fam.get(), s)); }
         // SAFETY: a delivered slot holds its value; only the flush applies.
         let (rule, v) = unsafe { (&mut *self.rules.at(s), (*self.vals.at(s)).assume_init_ref()) };
         (self.deliver)(cx, &mut rule.1, v);
@@ -63,8 +67,6 @@ impl<T, D, B: Brand> Copy for Bindings<T, D, B> {}
 /// A binding: an effect of its family's (`unbind` it, or `cx.dispose`).
 pub type Binding<B = Dynamic> = Effect<B>;
 
-/// Creation numbers of bindings: after every effect's.
-const LATE: u64 = 1 << 63;
 
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// A family of bindings delivering `T` to targets `D` through
@@ -78,8 +80,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// contexts a binding was built under, kept in its target).
     pub fn bindings_around<T: PartialEq + Shares<M> + Outlives<B>, D: Holds<M> + Outlives<B>>(&mut self, deliver: fn(&mut Cx<M, B>, &mut D, &T), around: fn(&D, &mut dyn FnMut())) -> Bindings<T, D, B> {
         self.before_write();
-        let col: Box<dyn Ops<M, B> + '_> = Box::new(BindCol::<M, B, T, D> { deliver, around, rules: Chunks::new(), vals: Chunks::new() });
+        let col: Box<dyn Ops<M, B> + '_> = Box::new(BindCol::<M, B, T, D> { fam: core::cell::Cell::new(0), deliver, around, rules: Chunks::new(), vals: Chunks::new() });
         let fam = self.new_fam(Kind::Effect, col);
+        // SAFETY: just made, a `BindCol<M, B, T, D>`.
+        unsafe { (*(self.g.get_mut().fams[fam as usize].ops as *const BindCol<M, B, T, D>)).fam.set(fam) };
         Bindings { fam, stamp: B::stamp(self.root_id()), _t: PhantomData }
     }
 
@@ -87,12 +91,18 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// delivered when this transaction ends (now, outside one), later ones
     /// when they change. It goes with the scope being built.
     pub fn bind<T: PartialEq + 'static, D: 'static>(&mut self, family: Bindings<T, D, B>, target: D, compute: impl Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>) -> Binding<B> {
+        let compute: Box<dyn Fn(&Cx<M, B>) -> T + '_> = Box::new(compute);
+        // SAFETY: it outlives the brand (`Outlives<B>`); only the bound
+        // changes.
+        let compute: Compute<M, B, T> = unsafe { core::mem::transmute::<Box<dyn Fn(&Cx<M, B>) -> T + '_>, Compute<M, B, T>>(compute) };
+        self.bind_boxed(family, target, compute)
+    }
+
+    /// [`bind`](Self::bind) with a compute already boxed (a builder's):
+    /// kept as it is, not boxed again.
+    pub fn bind_boxed<T: PartialEq + 'static, D: 'static>(&mut self, family: Bindings<T, D, B>, target: D, compute: Box<dyn Fn(&Cx<M, B>) -> T>) -> Binding<B> {
         B::check(family.stamp, self.root_id());
         self.transaction(|cx| {
-            let compute: Box<dyn Fn(&Cx<M, B>) -> T + '_> = Box::new(compute);
-            // SAFETY: it outlives the brand (`Outlives<B>`); only the bound
-            // changes.
-            let compute: Compute<M, B, T> = unsafe { core::mem::transmute::<Box<dyn Fn(&Cx<M, B>) -> T + '_>, Compute<M, B, T>>(compute) };
             let f = family.fam;
             let g = cx.g.get_mut();
             let made = LATE | g.made;

@@ -279,3 +279,32 @@ impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where 
         p
     }
 }
+
+/// One entry of a collection, as a place: `cx[&entry]` reads it (tracking
+/// that key alone, as [`Cx::get`]); `cx[&entry] = ..` writes it (as
+/// [`Cx::get_mut`]). Indexing an entry whose key is absent panics: an entry
+/// is for something that knows its key is there (a list row).
+pub struct Entry<K, V, B: Brand = Dynamic> { c: Keyed<K, V, B>, key: K }
+
+impl<K: Clone, V, B: Brand> Clone for Entry<K, V, B> { fn clone(&self) -> Self { Entry { c: self.c, key: self.key.clone() } } }
+
+impl<K, V, B: Brand> Entry<K, V, B> {
+    /// The entry `key` of `c`.
+    pub fn new(c: Keyed<K, V, B>, key: K) -> Self { Entry { c, key } }
+    /// Its key.
+    pub fn key(&self) -> &K { &self.key }
+}
+
+impl<K, V, B: Brand> Keyed<K, V, B> {
+    /// Entry `key`, as a place.
+    pub fn entry(self, key: K) -> Entry<K, V, B> { Entry::new(self, key) }
+}
+
+impl<M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + 'static, V: 'static> Index<&Entry<K, V, H>> for Cx<M, B> {
+    type Output = V;
+    fn index(&self, e: &Entry<K, V, H>) -> &V { self.get(e.c, &e.key).expect("an entry's key is in its collection") }
+}
+
+impl<M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + 'static, V: 'static> IndexMut<&Entry<K, V, H>> for Cx<M, B> {
+    fn index_mut(&mut self, e: &Entry<K, V, H>) -> &mut V { self.get_mut(e.c, &e.key).expect("an entry's key is in its collection") }
+}
