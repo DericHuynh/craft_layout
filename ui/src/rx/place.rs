@@ -34,13 +34,13 @@ impl<'b> At<'b> {
     }
     /// In the overlay layer next to the element in `to` (a
     /// [`Ui::node_ref`](super::Ui::node_ref)), on `placement`'s side.
-    pub fn anchored(to: Input<'b, Option<crate::view::ElementRef>>, placement: crate::graph::Placement) -> At<'b> {
-        At(Place::Anchored(to, placement, 0.0))
+    pub fn anchored<'a: 'b>(to: Input<'a, Option<crate::view::ElementRef>>, placement: crate::graph::Placement) -> At<'b> {
+        At(Place::Anchored(to.within(), placement, 0.0))
     }
     /// In the overlay layer at a point that follows the cell (a context
     /// menu's), on `placement`'s side of it.
-    pub fn at_point(point: Input<'b, (f32, f32)>, placement: crate::graph::Placement) -> At<'b> {
-        At(Place::Point(point, placement))
+    pub fn at_point<'a: 'b>(point: Input<'a, (f32, f32)>, placement: crate::graph::Placement) -> At<'b> {
+        At(Place::Point(point.within(), placement))
     }
     /// In the overlay layer at the window's center (a dialog).
     pub fn window_center() -> At<'b> { At(Place::WindowCenter) }

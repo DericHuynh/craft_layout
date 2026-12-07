@@ -254,7 +254,7 @@ self.keyed_slot::<K, V>(f, key.clone()).0
     }
 }
 
-impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where S: Stage<M, B, K, V> {
+impl<K: Ord + Clone, V, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where S: Stage<M, B, K, V> {
     /// The items as a collection, by key (each entry's item; an entry the
     /// stages leave out, absent), kept entry by entry: a write to an entry
     /// runs its stages alone, and a reader of a key runs again only when
@@ -298,4 +298,27 @@ impl<K: Ord + Clone, V, B: Brand> Entry<K, V, B> {
 impl<K, V, B: Brand> Keyed<K, V, B> {
     /// Entry `key`, as a place.
     pub fn entry(self, key: K) -> Entry<K, V, B> { Entry::new(self, key) }
+}
+
+/// `cx[&entry]`: the entry's value (tracking that key alone). Panics if
+/// the key is absent: a row reads its own entry, which is there while the
+/// row is.
+impl<'e, M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + 'static, V: 'static> Index<&'e Entry<K, V, H>> for Cx<M, B> {
+    type Output = V;
+    #[track_caller]
+    fn index(&self, e: &'e Entry<K, V, H>) -> &V { self.get(e.c, &e.key).expect("an entry read while its key is absent") }
+}
+
+/// `cx[&entry] = v`: writes the entry (marking that key alone).
+impl<'e, M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + 'static, V: 'static> IndexMut<&'e Entry<K, V, H>> for Cx<M, B> {
+    #[track_caller]
+    fn index_mut(&mut self, e: &'e Entry<K, V, H>) -> &mut V { self.get_mut(e.c, &e.key).expect("an entry written while its key is absent") }
+}
+
+impl<K, V, B: Brand> Entry<K, V, B> {
+    /// Its collection.
+    pub fn collection(&self) -> Keyed<K, V, B> { self.c }
+    /// The same entry, as a handle of a scope within its collection's
+    /// (`within`, for fresh brands).
+    pub fn restamped<C: Brand<Stamp = B::Stamp>>(self) -> Entry<K, V, C> { Entry { c: Keyed { id: self.c.id, stamp: self.c.stamp, _t: PhantomData }, key: self.key } }
 }

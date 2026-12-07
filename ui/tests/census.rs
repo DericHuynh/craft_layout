@@ -7,7 +7,7 @@
 use craft_ui::prelude::*;
 use craft_ui::rx::components::{Button, Checkbox, Switch};
 use craft_ui::rx::EntryRow;
-use craft_reactive::Model;
+use craft_ui::rx::Model;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { Row(u32), Bump(u32), Done(u32), Field(u32) }
@@ -20,7 +20,7 @@ fn report(name: &str) {
     let census = craft_ui::rx::__census().expect("an app is mounted");
     let derived: usize = census.derived.iter().map(|g| g.1).sum();
     let in_groups = |at_least: usize| census.derived.iter().filter(|g| g.1 >= at_least).map(|g| g.1).sum::<usize>();
-    println!("== {name}: {} inputs (cells and read entries), {} outputs, {derived} derived in {} groups", census.inputs, census.outputs, census.derived.len());
+    println!("== {name}: {} inputs (cells and read entries), {} effects, {derived} derived in {} groups", census.inputs, census.effects, census.derived.len());
     println!("   derived in groups of 16 or more: {} ({:.0}%), of 64 or more: {} ({:.0}%)", in_groups(16), 100.0 * in_groups(16) as f64 / derived.max(1) as f64, in_groups(64), 100.0 * in_groups(64) as f64 / derived.max(1) as f64);
     for (site, n) in census.derived.iter().take(12) {
         // The rule's type, shortened to the code that wrote it.

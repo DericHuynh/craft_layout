@@ -147,7 +147,7 @@ fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(i
             update.set(now);
             let done: Vec<(K, u32)> = rows.borrow().iter().filter(|(_, row)| row.leaving && row.landed).map(|(k, _)| k.clone()).collect();
             for key in done {
-                if let Some(row) = rows.borrow_mut().remove(&key) { cx.dispose_scope(row.child); }
+                if let Some(row) = rows.borrow_mut().remove(&key) { cx.dispose(unsafe { erase::<_, Child<'b>>(row.child) }); }
             }
             // Whether rows must move: an existing row out of its old order,
             // or after a new one (new rows mount last, before the anchor).
@@ -176,9 +176,9 @@ fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(i
                             row.leaving = true;
                             row.open
                         };
-                        if let Some(open) = open { cx.call(open, &false); }
+                        if let Some(open) = open { cx.call(local(open), &false); }
                     }
-                    None => if let Some(row) = rows.borrow_mut().remove(&key) { cx.dispose_scope(row.child); },
+                    None => if let Some(row) = rows.borrow_mut().remove(&key) { cx.dispose(unsafe { erase::<_, Child<'b>>(row.child) }); },
                 }
             }
             for (at, (key, value)) in items.iter().enumerate() {
@@ -195,14 +195,14 @@ fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(i
                 });
                 match existing {
                     Some((set, place, was_at, changed, open)) => {
-                        if let Some(open) = open { cx.call(open, &true); }
+                        if let Some(open) = open { cx.call(local(open), &true); }
                         standing.push(was_at);
                         if new_seen || was_at < last_at { moved = true; }
                         last_at = was_at;
                         // Only a row whose item changed hears of it, and
                         // only one whose place changed, of that.
-                        if changed { cx.call(set, value); }
-                        if was_at != at { cx.call(place, &at); }
+                        if changed { cx.call(local(set), value); }
+                        if was_at != at { cx.call(local(place), &at); }
                     }
                     None => {
                         new_seen = true;
@@ -212,15 +212,15 @@ fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(i
                         // elements will be what comes between it and the
                         // anchor.
                         let before = graph::with(|g| g.prev_sibling(anchor)).flatten();
-                        let (child, (set, place, open)) = cx.scope_in(this, |scoped| {
-                            let item = scoped.input(value.clone());
-                            let index = scoped.input(at);
-                            let set = scoped.handler(move |cx, v: &V| if cx[item] != *v { cx[item] = v.clone() });
-                            let place = scoped.handler(move |cx, at: &usize| cx.set(index, *at));
-                            let shown = leave.map(|_| scoped.input(true));
-                            let open = shown.map(|shown| scoped.handler(move |cx, on: &bool| if cx[shown] != *on { cx[shown] = *on }));
+                        let (child, (set, place, open)) = scope_raw(cx, this, |scoped| {
                             // SAFETY: as in `Sub::deref`.
                             let sub = unsafe { &mut *(scoped as *mut _ as *mut Sub<'_, 'b>) };
+                            let item = sub.input(value.clone());
+                            let index = sub.input(at);
+                            let set = sub.handler(move |cx, v: &V| if cx[item] != *v { cx[item] = v.clone() });
+                            let place = sub.handler(move |cx, at: &usize| cx.set(index, *at));
+                            let shown = leave.map(|_| sub.input(true));
+                            let open = shown.map(|shown| sub.handler(move |cx, on: &bool| if cx[shown] != *on { cx[shown] = *on }));
                             // Rows that come after the first build ease in.
                             let presence = match (leave, shown) {
                                 (Some(motion), Some(shown)) => {
@@ -240,8 +240,12 @@ fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(i
                                 let view = row(Row { cx: &mut *sub, item, index, presence });
                                 with_insert(Some((parent, anchor)), || mount_view(sub, view, parent));
                             })));
-                            (set, place, open)
+                            // SAFETY: the row's handlers are kept with its scope
+                            // (`RowState`) and called only while it stands.
+                            unsafe { (erase::<_, crate::rx::HandlerId<V>>(set), erase::<_, crate::rx::HandlerId<usize>>(place), open.map(|o| erase::<_, crate::rx::HandlerId<bool>>(o))) }
                         });
+                        // SAFETY: the row's scope is disposed with the region.
+                        let child: Child<'static> = unsafe { erase(child) };
                         // The row's top elements: the run it mounted just
                         // before the anchor, walked back from it (as long as
                         // the row, not the list).
@@ -287,15 +291,15 @@ fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(i
 #[derive(Clone, Copy)]
 pub struct Presence<'b>(Option<(Derived<'b, bool>, Derived<'b, f32>)>);
 
-impl Presence<'_> {
+impl<'b> Presence<'b> {
     /// Always in: a row of a region that does not animate its rows.
-    pub(crate) const IN: Presence<'static> = Presence(None);
+    pub(crate) const IN: Presence<'b> = Presence(None);
     /// 0 when out, 1 when in; eases between them over the motion token's
     /// duration.
-    pub fn progress(&self, cx: &Ctx<'_>) -> f32 { self.0.map_or(1.0, |(_, progress)| cx[progress]) }
+    pub fn progress<'c>(&self, cx: &Ctx<'c>) -> f32 where 'b: 'c { self.0.map_or(1.0, |(_, progress)| cx[progress]) }
     /// Whether it is on its way out: still shown, but to be inert (no
     /// pointer, focus or reading).
-    pub fn leaving(&self, cx: &Ctx<'_>) -> bool { self.0.is_some_and(|(open, _)| !cx[open]) }
+    pub fn leaving<'c>(&self, cx: &Ctx<'c>) -> bool where 'b: 'c { self.0.is_some_and(|(open, _)| !cx[open]) }
 }
 
 /// What [`show`] branches on: a `bool` (no payload), an `Option<T>` (the

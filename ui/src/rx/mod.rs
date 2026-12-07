@@ -75,6 +75,8 @@ pub(crate) mod words;
 mod on;
 mod place;
 pub use place::At;
+mod bound;
+pub use bound::{Outer, Place, PlaceMut};
 pub use on::{AppEvent, Click, Dismiss, Drag, Dropped, Submit, Focus, FocusWithin, Hover, KeyDown, Listen, MouseDown, MouseMove, MouseUp, On, Typed, Wheel, listen};
 pub use words::{ItemText, Span, Text, span};
 mod actions;
@@ -136,6 +138,14 @@ pub type Ctx<'b> = Cx<Local, Brand<'b>>;
 pub type Input<'b, T> = craft_planes::Input<T, Brand<'b>>;
 pub type Derived<'b, T> = craft_planes::Derived<T, Brand<'b>>;
 pub type Keyed<'b, K, V> = craft_planes::Keyed<K, V, Brand<'b>>;
+/// A collection a rule writes (`project`, a chain's `collect`).
+pub type Projection<'b, K, V> = craft_planes::Projection<K, V, Brand<'b>>;
+/// A cell's family by key.
+pub type Family<'b, K, V> = craft_planes::Family<K, V, Brand<'b>>;
+/// A derived cell that may be written.
+pub type Writable<'b, T> = craft_planes::Writable<T, Brand<'b>>;
+/// A chain over a collection's entries.
+pub type Chain<'b, K, V, S = craft_planes::Same> = craft_planes::Chain<K, V, S, Brand<'b>, Local>;
 pub type Optimistic<'b, T> = craft_planes::Optimistic<T, Brand<'b>>;
 /// Which key is chosen, read per key ([`Ui::which`]).
 pub type Which<'b, K> = craft_planes::Which<K, Brand<'b>>;
@@ -146,6 +156,27 @@ pub type Child<'b> = craft_planes::Child<Brand<'b>>;
 /// A handler's id: kept by the element graph and called from the root
 /// (stale once its scope ends: then it does nothing).
 pub type HandlerId<E> = craft_planes::Handler<E, Brand<'static>>;
+
+/// A handle of scope `'b` as the root's, to keep where no lifetime can
+/// follow it (a window-local list, a context value).
+///
+/// # Safety
+///
+/// It is read only while its scope lives: the keeper drops it in the
+/// scope's cleanup, or reads it only from below the scope.
+pub(crate) unsafe fn erase<H: Copy, S: Copy>(h: H) -> S {
+    const { assert!(core::mem::size_of::<H>() == core::mem::size_of::<S>()) };
+    // SAFETY: `H` and `S` are one handle type, its brand's lifetimes
+    // apart (a brand is a marker; the handle is an id).
+    unsafe { core::mem::transmute_copy(&h) }
+}
+
+/// A handler kept past its scope's brand (`HandlerId`), called again from
+/// a context of scope `'b`.
+pub(crate) fn local<'b, E>(h: HandlerId<E>) -> craft_planes::Handler<E, Brand<'b>> {
+    // SAFETY: a handler is an id; a stale one does nothing when called.
+    unsafe { erase(h) }
+}
 
 /// A handle of an enclosing scope, taken as one of scope `'b` (`within`):
 /// what reading it in `'b` allows already, as a type.
@@ -206,10 +237,49 @@ fn ui_ref<'a, 'b>(cx: &'a Ctx<'b>) -> &'a Ui<'b> {
     unsafe { &*(cx as *const Ctx<'b> as *const Ui<'b>) }
 }
 
+/// A context as one under an enclosing scope `'b` ([`Sub`]): what a
+/// callback a component of `'b` keeps (`dyn for<'x> Fn(&mut Sub<'x, 'b>)`,
+/// [`callback`]) runs with, so it reads `'b`'s handles in it.
+pub trait Nested<'c> {
+    fn nested<'b>(&mut self) -> &mut Sub<'c, 'b> where 'b: 'c;
+}
+impl<'c> Nested<'c> for Ctx<'c> {
+    fn nested<'b>(&mut self) -> &mut Sub<'c, 'b> where 'b: 'c {
+        // SAFETY: `Sub` is `repr(transparent)` over the context, and a
+        // brand's last lifetime only bounds its scope's (`'b: 'c`).
+        unsafe { &mut *(self as *mut Self as *mut Sub<'c, 'b>) }
+    }
+}
+
+/// A context of scope `'c` read as one of an enclosing scope `'b`'s: for
+/// a rule `'b` keeps (`dyn Fn(&Ctx<'b>) -> T`) run from inside it.
+pub fn outer<'a, 'b: 'c, 'c>(cx: &'a Ctx<'c>) -> &'a Ctx<'b> {
+    // SAFETY: shared, the context only reads; `'b`'s handles hold in `'c`.
+    unsafe { &*(cx as *const Ctx<'c> as *const Ctx<'b>) }
+}
+
+/// A callback of scope `'o`'s, run from any scope inside it (`Ui::under`):
+/// gives the closure its signature.
+/// A kept [`callback`] of scope `'o`'s.
+pub type Callback<'a, 'o> = &'a dyn for<'x> Fn(&mut Sub<'x, 'o>);
+/// A kept [`callback_with`] of scope `'o`'s.
+pub type CallbackWith<'a, 'o, A> = &'a dyn for<'x> Fn(&mut Sub<'x, 'o>, A);
+pub fn callback<'o, F: for<'x> Fn(&mut Sub<'x, 'o>)>(f: F) -> F { f }
+/// As [`callback`], with an argument.
+pub fn callback_with<'o, A, F: for<'x> Fn(&mut Sub<'x, 'o>, A)>(f: F) -> F { f }
+
 /// A child scope's build (`Cx::scope`, `scope_in`) as its `Ui`.
 fn sub<'a, 'c, 'b>(cx: &'a mut Cx<Local, Fresh<'static, 'c, 'b>>) -> &'a mut Ui<'c> { ui(cx.flat()) }
 
 impl<'b> Ui<'b> {
+    /// `f` as a read of this scope's: gives a closure that reads cells
+    /// (`|cx| cx[a] + cx[b]`) this scope's context type, for a rule kept
+    /// in a local and used by several of the scope's elements.
+    #[inline(always)]
+    pub fn reader<T, F: Fn(&Ctx<'b>) -> T>(&self, f: F) -> F { f }
+    /// [`reader`](Self::reader), for a read that takes arguments.
+    #[inline(always)]
+    pub fn reader_with<A, T, F: Fn(&Ctx<'b>, A) -> T>(&self, f: F) -> F { f }
     /// A value computed from cells.
     #[track_caller]
     pub fn derive<T: PartialEq + 'b>(&mut self, f: impl Fn(&Ctx<'b>) -> T + 'b) -> Derived<'b, T> { self.0.derive(rule(f)) }
@@ -256,7 +326,7 @@ impl<'b> Ui<'b> {
     }
     /// A handler this component owns, called by its id with an event; the
     /// id does nothing once the component has gone.
-    pub fn handler<E: 'static>(&mut self, f: impl Fn(&mut Ui<'b>, &E) + 'b) -> HandlerId<E> {
+    pub fn handler<'t, 'q, E: 'static>(&mut self, f: impl Fn(&mut Ui<'b>, &E) + 'b) -> craft_planes::Handler<E, Fresh<'static, 't, 'q>> {
         let contexts = captured();
         self.0.handler(move |cx, e| with_contexts(contexts.clone(), || f(ui(cx), e))).unscoped()
     }
@@ -276,7 +346,7 @@ impl<'b> Ui<'b> {
             cx[pending] = true;
             if let Some(old) = running.take() { cx.dispose(old); }
             let future = fetch(k);
-            let (child, ()) = scope_under(cx, this, move |cx| {
+            let (child, ()) = scope_raw(cx, this, move |cx| {
                 cx.task(future, move |cx, v| {
                     cx[value] = Some(v);
                     cx[pending] = false;
@@ -411,10 +481,21 @@ impl<'b> Ui<'b> {
 /// Runs `f` in `scope` again, from one of its handlers or effects, so what
 /// it starts is the scope's (`None`: the root's). Nothing if the scope has
 /// gone.
-pub fn enter<'b, R>(cx: &mut Ctx<'b>, scope: Option<Scope<'b>>, f: impl FnOnce(&mut Ui<'b>) -> R) -> Option<R> {
+pub fn enter<'b, 'c, R>(cx: &mut Ctx<'c>, scope: Option<Scope<'b>>, f: impl FnOnce(&mut Ui<'b>) -> R) -> Option<R> where 'b: 'c {
     match scope {
-        Some(s) => cx.enter(s, |cx| f(ui(cx))),
-        None => Some(f(ui(cx))),
+        Some(s) => cx.enter_outer(s, |cx| f(ui(cx))),
+        // The root's: what `f` makes lives as long as the window.
+        // SAFETY: the root outlives every scope: its cells hold in `'b`.
+        None => Some(cx.at_root(|root| f(ui(unsafe { &mut *(root as *mut Cx<Local, Fresh<'static, 'static, 'static>> as *mut Ctx<'b>) })))),
+    }
+}
+
+/// A child scope under `parent` (`None`: under the root), its build given
+/// the engine's context (`Sub`'s).
+fn scope_raw<'b, R>(cx: &mut Ctx<'b>, parent: Option<Scope<'b>>, build: impl for<'c> FnOnce(&mut Cx<Local, Fresh<'static, 'c, 'b>>) -> R) -> (Child<'b>, R) {
+    match parent {
+        Some(p) => cx.scope_in(p, build),
+        None => cx.scope(build),
     }
 }
 

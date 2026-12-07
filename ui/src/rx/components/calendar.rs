@@ -17,6 +17,7 @@
 //! starts again there), and a pick after a whole range starts a new one.
 
 use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Ui, View, div};
+use crate::rx::Nested;
 use crate::a11y::{Role, State};
 use crate::intl::{Date, DatePart};
 #[allow(unused_imports)]
@@ -155,7 +156,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -
     let first_weekday = crate::intl::first_weekday();
     let in_years = move |d: Date| d.year() >= years.0 && d.year() <= years.1;
     let this = cx.this();
-    let pick = move |cx: &mut Ctx<'b>, day: Date| {
+    let pick = crate::rx::callback_with(move |cx, day: Date| {
         if off(day) || !in_years(day) { return; }
         cx[cursor] = day;
         if day.first_of_month() != cx[month] { cx[month] = day.first_of_month(); }
@@ -164,7 +165,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -
             let now = cx[value].clone();
             crate::rx::enter(cx, this, move |cx| f(cx, &now));
         }
-    };
+    });
     let colors = crate::theme::colors();
     let shown_weeks = cx.derive(move |cx| weeks(cx[month], first_weekday));
     // Focus follows the cursor in the grid, once it has focus.
@@ -220,11 +221,11 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -
         let week = w.cx[w.item];
         let mut row = crate::rx::row().role(Role::Row);
         for d in 0..7 {
-            let at = move |cx: &Ctx<'b>| cx[shown_weeks].get(week).map(|w| w[d]);
-            let outside = move |cx: &Ctx<'b>| at(cx).is_none_or(|x| x.first_of_month() != cx[month]);
-            let usable = move |cx: &Ctx<'b>| at(cx).is_some_and(|x| !off(x) && in_years(x));
-            let picked = move |cx: &Ctx<'b>| at(cx).is_some_and(|x| cx[value].picked(x));
-            let between = move |cx: &Ctx<'b>| at(cx).is_some_and(|x| cx[value].between(x));
+            let at = w.cx.reader(move |cx| cx[shown_weeks].get(week).map(|w| w[d]));
+            let outside = w.cx.reader(move |cx| at(cx).is_none_or(|x| x.first_of_month() != cx[month]));
+            let usable = w.cx.reader(move |cx| at(cx).is_some_and(|x| !off(x) && in_years(x)));
+            let picked = w.cx.reader(move |cx| at(cx).is_some_and(|x| cx[value].picked(x)));
+            let between = w.cx.reader(move |cx| at(cx).is_some_and(|x| cx[value].between(x)));
             let me = w.cx.node_ref();
             // The cursor's cell takes focus while the grid has it.
             w.cx.effect(move |cx| cx[grid_focused] && at(cx) == Some(cx[cursor]), move |cx, mine| if mine && let Some(el) = cx[me] { el.focus(); });
@@ -242,7 +243,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -
                     else { s }
                 })
                 .when(State::Hover, move |s| s.bg(colors.accent))
-                .on(crate::rx::Click, move |cx, _| if let Some(x) = at(cx) { pick(cx, x) })
+                .on(crate::rx::Click, move |cx, _| if let Some(x) = at(cx) { pick(cx.nested(), x) })
                 .child(crate::rx::text(move |cx| crate::rx::Text::data(at(cx).map(|x| alloc::format!("{}", x.day())).unwrap_or_default())));
             row = row.item(div().flex_row().justify_center().child(cell), |it| it.flex_1());
         }
@@ -263,7 +264,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -
                 Key::PageDown => at.add_months(if event.modifiers.shift { 12 } else { 1 }),
                 Key::Home => at.add_days(-(((at.weekday() + 7 - first_weekday) % 7) as i32)),
                 Key::End => at.add_days(6 - ((at.weekday() + 7 - first_weekday) % 7) as i32),
-                Key::Enter | Key::Space => { pick(cx, at); event.stop_propagation(); return; }
+                Key::Enter | Key::Space => { pick(cx.nested(), at); event.stop_propagation(); return; }
                 _ => return,
             };
             if !in_years(to) { return; }
@@ -365,7 +366,7 @@ impl<'b, V: DateValue> From<DatePicker<'b, V>> for View<'b> {
                 .label_with(move |cx| match cx[value].written() { Some(w) => crate::rx::Text::from(crate::strings::KitMessage::Formatted(w)), None => shown.clone() });
             *super::Control::id_slot(&mut trigger) = id;
             super::Popover::new().open(open).trigger(trigger).content(move |_| {
-                let mut calendar = Calendar::new(value).years(years.0, years.1).on_select(move |cx, _| cx[open] = false);
+                let mut calendar = Calendar::new(crate::rx::Outer(value)).years(years.0, years.1).on_select(move |cx, _| cx[open] = false);
                 if let Some(m) = month { calendar = calendar.month(m); }
                 if let Some(f) = off { calendar = calendar.disabled_dates(f); }
                 calendar.into()

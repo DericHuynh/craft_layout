@@ -558,7 +558,7 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
         })
         .item(if V::MANY {
             // Several: a tag for each, or the placeholder.
-            let tags = crate::rx::for_each(move |cx| cx[chosen].chosen()).row(move |row| super::Tag::new(name(row.cx, &row.cx[row.item])).with_size(super::Size::Small).into());
+            let tags = crate::rx::for_each(move |cx| cx[chosen].chosen()).row(move |row| super::Tag::new(name(crate::rx::outer(row.cx), &row.cx[row.item])).with_size(super::Size::Small).into());
             crate::rx::row().gap_1().flex_wrap().min_w_0()
                 .child(tags)
                 .child(crate::rx::show(move |cx| cx[chosen].chosen().is_empty()).then(move |_| div().look(&placeholder_look).child(shown_placeholder.clone().element()).into()))
@@ -580,27 +580,27 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
         // The items as the list opened; the query narrows which show.
         let all = cx[items].clone();
         let all: &[T] = cx.alloc(all);
-        let query: super::Bound<'_, String> = match bound_query { Some(q) => q, None => cx.input(String::new()) };
+        let query: super::Bound<'_, String> = match bound_query { Some(q) => &*cx.alloc(crate::rx::Outer(q)), None => { let c = cx.input(String::new()); &*cx.alloc(c) } };
         let refs: Vec<_> = all.iter().map(|_| cx.node_ref()).collect();
         let refs: &[_] = cx.alloc(refs);
-        let matches = move |cx: &Ctx<'b>| -> Vec<usize> {
+        let matches = cx.reader(move |cx| -> Vec<usize> {
             let q = cx[query].to_lowercase();
-            (0..all.len()).filter(|&i| q.is_empty() || name(cx, &all[i]).to_lowercase().contains(&q)).collect()
-        };
+            (0..all.len()).filter(|&i| q.is_empty() || name(crate::rx::outer(cx), &all[i]).to_lowercase().contains(&q)).collect()
+        });
         // One item replaces the choice and closes the list; several add or
         // remove it and keep the list open.
-        let choose = move |cx: &mut Ui<'_>, item: T| {
+        let choose = crate::rx::callback_with(move |cx, item: T| {
             if !V::MANY { cx[open] = false; }
             crate::rx::enter(cx, this, move |cx| cx[value].pick(item));
-        };
+        });
         // The next option shown and enabled from `from` in `step`'s
         // direction, wrapping.
-        let next = move |cx: &Ctx<'b>, from: Option<usize>, step: isize| -> Option<usize> {
+        let next = cx.reader_with(move |cx, (from, step): (Option<usize>, isize)| -> Option<usize> {
             let count = all.len() as isize;
             if count == 0 { return None; }
             let start = from.map_or(if step > 0 { -1 } else { count }, |at| at as isize);
             (1..=count).map(|i| (start + step * i).rem_euclid(count) as usize).find(|&i| usable(&all[i]) && cx[refs[i]].is_some())
-        };
+        });
         let width = cx[anchor].map_or(180.0, |el| el.bounds().width);
         let mut list = div().part(crate::name::Part::List).role(Role::Listbox).focus_scope().look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Listbox)).p_1().gap_1()
             .min_w(crate::style::px(width))
@@ -610,15 +610,15 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
                 let current = refs.iter().position(|r| cx[*r].is_some_and(|el| el.is_focused()));
                 // Enter in the search field takes the first match.
                 if searchable && current.is_none() && event.key == crate::events::Key::Enter {
-                    if let Some(&first) = matches(cx).iter().find(|&&i| usable(&all[i])) { choose(cx, all[first].clone()); }
+                    if let Some(&first) = matches(crate::rx::outer(cx)).iter().find(|&&i| usable(&all[i])) { choose(cx.nested(), all[first].clone()); }
                     event.stop_propagation();
                     return;
                 }
                 let target = match event.kit_action() {
-                    Some(crate::keymap::KitAction::Down) => next(cx, current, 1),
-                    Some(crate::keymap::KitAction::Up) => next(cx, current, -1),
-                    Some(crate::keymap::KitAction::First) if !searchable => next(cx, None, 1),
-                    Some(crate::keymap::KitAction::Last) if !searchable => next(cx, None, -1),
+                    Some(crate::keymap::KitAction::Down) => next(cx, (current, 1)),
+                    Some(crate::keymap::KitAction::Up) => next(cx, (current, -1)),
+                    Some(crate::keymap::KitAction::First) if !searchable => next(cx, (None, 1)),
+                    Some(crate::keymap::KitAction::Last) if !searchable => next(cx, (None, -1)),
                     Some(crate::keymap::KitAction::FocusNext | crate::keymap::KitAction::FocusPrevious) => { cx[open] = false; event.stop_propagation(); return; }
                     _ => return,
                 };
@@ -628,20 +628,20 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
         if searchable {
             list = list.child(crate::rx::text_input::TextInput::new(query).placeholder(crate::strings::KitMessage::Search));
         }
-        let options = crate::rx::keyed(move |cx| matches(cx).into_iter().map(|i| (i, i)), move |row| {
+        let options = crate::rx::keyed(move |cx| matches(crate::rx::outer(cx)).into_iter().map(|i| (i, i)), move |row| {
             let at = row.cx[row.item];
             let item = &all[at];
-            let is_chosen = move |cx: &Ctx<'b>| cx[chosen].has(&all[at]);
-            let mut option = crate::rx::row().items_center().role(Role::Option).node_ref(refs[at]).state(State::Selected, is_chosen);
+            let is_chosen = row.cx.reader(move |cx| cx[chosen].has(&all[at]));
+            let mut option = crate::rx::row().items_center().role(Role::Option).node_ref(refs[at].within()).state(State::Selected, is_chosen);
             option.style.refine(&option_look.base);
             if usable(item) {
                 option = option.focusable().tab_stop(|_| false).cursor_pointer().look(&option_look.interactions())
-                    .on(crate::rx::Click, move |cx, _| choose(cx, all[at].clone()));
+                    .on(crate::rx::Click, move |cx, _| choose(cx.nested(), all[at].clone()));
             } else {
                 option = option.state(State::Disabled, |_| true);
                 option.style.refine(&option_look.disabled);
             }
-            option.item(div().text_no_wrap().child(crate::rx::text(move |cx| name(cx, &all[at]))), |it| it.flex_1())
+            option.item(div().text_no_wrap().child(crate::rx::text(move |cx| name(crate::rx::outer(cx), &all[at]))), |it| it.flex_1())
                 .child(div().size_4().child(crate::rx::show(is_chosen).then(|_| crate::rx::icon(crate::components::IconName::Check).into())))
                 .into()
         });

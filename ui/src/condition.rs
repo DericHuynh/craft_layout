@@ -551,7 +551,7 @@ impl<'b> When<'b> for bool {
 pub struct Rule<F>(F);
 
 /// A condition over cells ([`Rule`]).
-pub fn rule<F: Fn(&crate::rx::Ctx<'_>) -> bool>(f: F) -> Rule<F> { Rule(f) }
+pub fn rule<'b, F: Fn(&crate::rx::Ctx<'b>) -> bool>(f: F) -> Rule<F> { Rule(f) }
 
 impl<'b, F: Fn(&crate::rx::Ctx<'b>) -> bool + 'b> When<'b> for Rule<F> {
     fn apply(self, element: crate::rx::Element<'b>, style: crate::style::StyleRefinement) -> crate::rx::Element<'b> {

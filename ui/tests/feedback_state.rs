@@ -123,11 +123,11 @@ fn row20_a_row_edited_into_another_sort_position_keeps_its_identity() {
     let names = Rc::new(RefCell::new(Vec::new()));
     let mirror = names.clone();
     let mut app = Harness::rx(400.0, 400.0, move |cx| {
-        let records: Vec<&Input<'static, String>> = ["Bea", "Cy", "Dee"].iter().map(|n| cx.input(String::from(*n))).collect();
-        let records: &[&Input<'static, String>] = cx.alloc(records);
+        let records: Vec<_> = ["Bea", "Cy", "Dee"].iter().map(|n| cx.input(String::from(*n))).collect();
+        let records: &[_] = cx.alloc(records);
         cx.effect(move |cx| records.iter().map(|r| cx[*r].clone()).collect::<Vec<_>>(), move |_, now| *mirror.borrow_mut() = now);
         // Sorted by name: the order follows the edits.
-        let order = move |cx: &Ctx<'b>| { let mut ids: Vec<u32> = (0..3).collect(); ids.sort_by(|a, b| cx[records[*a as usize]].cmp(&cx[records[*b as usize]])); ids };
+        let order = cx.reader(move |cx| { let mut ids: Vec<u32> = (0..3).collect(); ids.sort_by(|a, b| cx[records[*a as usize]].cmp(&cx[records[*b as usize]])); ids });
         column().child(for_each(order).key(|id: &u32| *id).row(move |row| {
             let id = row.cx[row.item];
             let opened = row.cx.input(0u32);
@@ -160,8 +160,8 @@ fn row21_one_badge_change_costs_one_row() {
     let counts: HostCell<Vec<u32>> = HostCell::new(vec![0; 100]);
     let c = counts.clone();
     let mut app = Harness::rx(400.0, 3000.0, move |cx| {
-        let cells: Vec<&Input<'static, u32>> = (0..100).map(|_| cx.input(0u32)).collect();
-        let cells: &[&Input<'static, u32>] = cx.alloc(cells);
+        let cells: Vec<_> = (0..100).map(|_| cx.input(0u32)).collect();
+        let cells: &[_] = cx.alloc(cells);
         let c = c.clone();
         cx.effect(move |cx| c.get(cx), move |cx, now| for (i, n) in now.iter().enumerate() { if cx[cells[i]] != *n { cx[cells[i]] = *n; } });
         column().children((0..100u32).map(|i| {

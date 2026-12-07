@@ -101,8 +101,8 @@ fn row39_editing_a_repeated_row_then_reordering_keeps_the_edit_with_its_record()
     let names = Rc::new(RefCell::new(Vec::new()));
     let (o, mirror) = (order.clone(), names.clone());
     let mut app = Harness::rx(400.0, 400.0, move |cx| {
-        let records: Vec<&Input<'static, String>> = (0..4).map(|i| cx.input(format!("Item {i}"))).collect();
-        let records: &[&Input<'static, String>] = cx.alloc(records);
+        let records: Vec<_> = (0..4).map(|i| cx.input(format!("Item {i}"))).collect();
+        let records: &[_] = cx.alloc(records);
         cx.effect(move |cx| records.iter().map(|r| cx[*r].clone()).collect::<Vec<_>>(), move |_, now| *mirror.borrow_mut() = now);
         column().id(Ids::List).child(for_each(move |cx| o.get(cx)).key(|id: &u32| *id).row(move |row| {
             let id = row.cx[row.item];

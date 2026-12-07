@@ -114,7 +114,7 @@ impl<'b> From<TimeField<'b>> for View<'b> {
             if cycle == HourCycle::H12 { parts.push(Part::Period); }
             let parts: &'b [Part] = cx.alloc(parts);
             let refs: Vec<_> = parts.iter().map(|_| cx.node_ref()).collect();
-            let refs: &'b [&'b crate::rx::Input<'static, Option<crate::view::ElementRef>>] = cx.alloc(refs);
+            let refs: &'b [crate::rx::Input<'b, Option<crate::view::ElementRef>>] = cx.alloc(refs);
             // The digit typed into the focused part so far, waiting for a
             // second.
             let held = cx.input(None::<u8>);

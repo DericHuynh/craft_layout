@@ -446,7 +446,7 @@ fn at(mut style: crate::style::StyleRefinement, x: f32, y: f32) -> crate::style:
 
 /// Where the caret before `byte` of the text in `text_ref` is drawn.
 /// The byte of the text under a point (`text_ref` is the box holding it).
-fn byte_at(cx: &Ctx<'_>, text_ref: &Input<'static, Option<crate::view::ElementRef>>, (x, y): (f32, f32)) -> Option<usize> {
+fn byte_at<'b: 'c, 'c>(cx: &Ctx<'c>, text_ref: Input<'b, Option<crate::view::ElementRef>>, (x, y): (f32, f32)) -> Option<usize> {
     let el = cx[text_ref]?;
     crate::graph::with(|graph| {
         let text = graph.first_text_child(el.0)?;
@@ -454,7 +454,7 @@ fn byte_at(cx: &Ctx<'_>, text_ref: &Input<'static, Option<crate::view::ElementRe
     }).flatten()
 }
 
-fn caret_at(cx: &Ctx<'_>, places: &crate::rx::Derived<'static, Option<alloc::rc::Rc<super::CaretPlaces>>>, text_bounds: &crate::rx::Derived<'static, Bounds>, byte: usize) -> Option<Bounds> {
+fn caret_at<'b: 'c, 'c>(cx: &Ctx<'c>, places: crate::rx::Derived<'b, Option<alloc::rc::Rc<super::CaretPlaces>>>, text_bounds: crate::rx::Derived<'b, Bounds>, byte: usize) -> Option<Bounds> {
     let (x, y, height) = cx[places].as_ref()?.at(byte)?;
     let origin = cx[text_bounds];
     Some(Bounds::new(origin.x + x, origin.y + y, 1.0, height))
@@ -466,6 +466,7 @@ pub fn selectable_text<'b>(content: impl Into<crate::rx::Text>) -> View<'b> {
     let content = content.into();
     super::view(move |cx| {
         let value = cx.input(content.to_string());
+        let value = cx.alloc(value);
         field(cx, value, Options { read_only: true, ..Options::default() })
     })
 }

@@ -26,7 +26,7 @@ fn units(pixels: f32) -> i64 {
 /// Row `index`'s top in pixels in a list's content, from its
 /// [`KeyedVirtualList::tops`]: `cx[list.offset] = (0.0, top(cx, tops, 600))`
 /// scrolls to it (sheet row 35).
-pub fn top(cx: &Ctx<'_>, tops: &craft_reactive::Derived<'static, Vec<i64>>, index: usize) -> f32 {
+pub fn top<'b, 'c>(cx: &Ctx<'c>, tops: Derived<'b, Vec<i64>>, index: usize) -> f32 where 'b: 'c {
     let t = &cx[tops];
     t[index.min(t.len() - 1)] as f32 / UNIT as f32
 }
@@ -168,7 +168,7 @@ pub struct KeyedVirtualList<'b, K: 'static> {
     pub offset: Input<'b, (f32, f32)>,
     tops: Derived<'b, Vec<i64>>,
     keys: Derived<'b, Vec<K>>,
-    viewport: &'b crate::rx::Derived<'static, crate::paint::Bounds>,
+    viewport: crate::rx::Derived<'b, crate::paint::Bounds>,
     anchor_end: &'b core::cell::Cell<bool>,
     want: Input<'b, Option<K>>,
 }
@@ -213,7 +213,7 @@ pub struct ListHandle<'b, K: 'static> {
     offset: Input<'b, (f32, f32)>,
     tops: Derived<'b, Vec<i64>>,
     keys: Derived<'b, Vec<K>>,
-    viewport: &'b crate::rx::Derived<'static, crate::paint::Bounds>,
+    viewport: crate::rx::Derived<'b, crate::paint::Bounds>,
     want: Input<'b, Option<K>>,
 }
 

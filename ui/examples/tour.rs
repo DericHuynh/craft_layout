@@ -29,7 +29,7 @@ use craft_ui::prelude::*;
 use craft_ui::rx::components::*;
 use craft_ui::rx::NamedAction;
 use craft_ui::a11y::Role;
-use craft_reactive::Model;
+use craft_ui::rx::Model;
 
 // --- Words ------------------------------------------------------------------------
 
@@ -289,7 +289,7 @@ impl<'b> Workspace<'b> {
 
     /// One transaction: readers see the new task, the cleared draft and
     /// the closed dialog together.
-    fn create(self, cx: &mut Ctx<'b>) {
+    fn create<'c>(self, cx: &mut Ctx<'c>) where 'b: 'c {
         if cx[self.draft].trim().is_empty() { return; }
         cx.transaction(|cx| {
             let id = cx[self.next];
@@ -301,10 +301,9 @@ impl<'b> Workspace<'b> {
         });
     }
 
-    fn finish(self, cx: &mut Ctx<'b>, id: u32) {
+    fn finish<'c>(self, cx: &mut Ctx<'c>, id: u32) where 'b: 'c {
         // An entry's field handle: one field written, its readers alone run.
-        let task = cx.entry(self.tasks, id);
-        cx[task.done] = true;
+        cx[&self.tasks.entry(id)].done = true;
     }
 
     fn header(self) -> impl IntoView<'b> {
@@ -369,7 +368,9 @@ impl<'b> Workspace<'b> {
     fn list(self) -> impl IntoView<'b> {
         column().gap_1().child(for_each_in(self.open).row(move |entry| {
             let id = *entry.item.key();
-            let t = entry.cx.entry(self.tasks, id);
+            // The task's entry: its readers run when it changes.
+            let t = &*entry.cx.alloc(self.tasks.within().entry(id));
+            let done = &*entry.cx.alloc(lens(t, |t: &Task| &t.done, |t: &mut Task| &mut t.done));
             row()
                 // Each row is a group: hovering it styles its own children.
                 .id(Ids::Row(id)).group(Card::Task).px_2().rounded_md()
@@ -378,11 +379,11 @@ impl<'b> Workspace<'b> {
                 .when(State::group(Card::Task, State::Hover), |s| s.bg(ColorToken::Accent))
                 .when(env::Pref(Density::Compact), |s| s.py_0())
                 .children((
-                    text_of(move |cx| &cx[t.title]),
+                    text_of(move |cx| &cx[t].title),
                     spacer(),
-                    text(move |cx| M::Assigned { who: cx[t.owner.name].clone(), role: cx[t.owner.role].clone() }).text_xs(),
+                    text(move |cx| M::Assigned { who: cx[t].owner.name.clone(), role: cx[t].owner.role.clone() }).text_xs(),
                     // A model's field binds as it is.
-                    Checkbox::new(t.done).label(M::Done),
+                    Checkbox::new(done).label(M::Done),
                 ))
                 .into()
         }))
@@ -525,7 +526,7 @@ fn mechanics<'b>(cx: &mut Ui<'b>, w: Workspace<'b>) -> View<'b> {
     // A which: rows ask "is it me?", and a new choice runs two rows.
     let current = cx.which(move |cx| cx[w.section]);
     // A lens: a cell's field as a binding of its own.
-    let first = cx.entry(w.tasks, 1);
+    let first = &*cx.alloc(w.tasks.entry(1));
     let title = cx.alloc(lens(first, |t: &Task| &t.title, |t: &mut Task| &mut t.title));
     column().gap_1().on(listen::<Picked>(), move |cx, e| cx[heard] = Some(e.0)).children((
         // Pointer, wheel and focus events.

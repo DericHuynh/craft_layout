@@ -9,7 +9,7 @@ use super::*;
 // The root
 
 crate::local::window_local! {
-    pub(super) static ROOT: RefCell<Option<Box<Ctx<'_>>>> = RefCell::new(None);
+    pub(super) static ROOT: RefCell<Option<Box<Ctx<'static>>>> = RefCell::new(None);
 }
 
 // Whether the root is running, and the handler calls made meanwhile (a
@@ -20,12 +20,12 @@ crate::local::ui_local! {
 }
 
 crate::local::window_local! {
-    pub(super) static QUEUED: RefCell<Vec<Box<dyn FnOnce(&mut Ctx<'_>)>>> = RefCell::new(Vec::new());
+    pub(super) static QUEUED: RefCell<Vec<Box<dyn FnOnce(&mut Ctx<'static>)>>> = RefCell::new(Vec::new());
 }
 
 /// Runs `f` with the root, if there is one and it is not already running;
 /// then the handler calls queued while it ran.
-pub(super) fn with_root<R>(f: impl FnOnce(&mut Ctx<'_>) -> R) -> Option<R> {
+pub(super) fn with_root<R>(f: impl FnOnce(&mut Ctx<'static>) -> R) -> Option<R> {
     let mut root = ROOT.with(|root| root.borrow_mut().take())?;
     BUSY.with(|b| b.set(true));
     let out = f(&mut root);
@@ -104,21 +104,18 @@ pub(crate) fn poll() -> bool {
     let started = DUE.with(|due| due.replace(false));
     let woken = WOKEN.with(|w| w.borrow().0.swap(false, core::sync::atomic::Ordering::AcqRel));
     if !started && !woken { return false; }
-    let waker = core::task::Waker::from(WOKEN.with(|w| w.borrow().clone()));
-    let mut context = core::task::Context::from_waker(&waker);
-    with_root(|cx| cx.poll_delivered(&mut context) > 0).unwrap_or(false)
+    with_root(|cx| cx.poll_ready() > 0).unwrap_or(false)
 }
 
 // The root's animation clock: a cell of the root, written each settle pass.
 crate::local::window_local! {
-    pub(super) static CLOCK: core::cell::Cell<Option<NonNull<Input<'static, f64>>>> = core::cell::Cell::new(None);
+    pub(super) static CLOCK: core::cell::Cell<Option<Input<'static, f64>>> = core::cell::Cell::new(None);
 }
 
 pub(super) fn clock<'b>() -> Input<'b, f64> {
-    let clock = CLOCK.with(|c| c.get()).expect("the root is running");
-    // SAFETY: made with the root, which outlives every scope and so every
-    // `'b` that asks; never freed before the root.
-    unsafe { clock.as_ref() }
+    // Made with the root, which outlives every scope and so every `'b`
+    // that asks; never freed before the root.
+    CLOCK.with(|c| c.get()).expect("the root is running").within()
 }
 
 /// The animation clock in milliseconds, tracked: a rule or paint reading
@@ -207,9 +204,8 @@ pub(crate) fn tick() {
     for action in actions { crate::events::run_actions(&[action]); }
     let Some(clock) = CLOCK.with(|c| c.get()) else { return };
     let now = crate::app::animation_time();
-    // SAFETY: as in `clock`.
     // In a transaction: effects that read the clock deliver at its end.
-    with_root(|cx| cx.transaction(|cx| cx.set(unsafe { clock.as_ref() }, now)));
+    with_root(|cx| cx.transaction(|cx| cx.set(clock, now)));
 }
 
 /// Mounts `app` inside the element `at` (an id the old API gave it).
@@ -251,14 +247,14 @@ pub(crate) fn window_surface(cx: &mut Ui<'_>) {
 /// Ends an app [`mount_window`] mounted (the harness, when dropped).
 pub(crate) fn unmount(app: Child<'static>) {
     // Its cleanups remove its elements and tracked outputs.
-    with_root(|cx| cx.dispose_scope(app));
+    with_root(|cx| cx.dispose(app));
 }
 
 pub(super) fn mount_under(parent: El, app: impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b>) -> Option<Child<'static>> {
     ensure_root();
     let child = with_root(|cx| {
         cx.scope(|scoped| {
-            let cx = ui(scoped);
+            let cx = sub(scoped);
             let view = app(cx);
             mount_view(cx, view, parent);
         }).0
@@ -273,9 +269,13 @@ pub(super) fn ensure_root() {
     if ROOT.with(|root| root.borrow().is_none()) && !BUSY.with(|b| b.get()) {
         // SAFETY: the runtime never hands out a handle of the root itself,
         // only of scopes, and keeps one root per thread.
-        let mut root = Box::new(unsafe { Ctx::new_unbranded() });
-        let clock: &Input<'static, f64> = root.input(crate::app::animation_time());
-        CLOCK.with(|c| c.set(Some(NonNull::from(clock))));
+        // SAFETY: one root per window, and a window's handles stay in it
+        // (`window_local!` swaps the root with the window).
+        let mut root = Box::new(unsafe { craft_planes::__fresh_root() });
+        let woken = WOKEN.with(|w| w.borrow().clone());
+        root.on_wake(move || alloc::task::Wake::wake_by_ref(&woken));
+        let clock: Input<'static, f64> = root.input(crate::app::animation_time());
+        CLOCK.with(|c| c.set(Some(clock)));
         super::env::install(&mut root);
         super::bind::install(&mut root);
         super::layout::install(&mut root);
@@ -297,7 +297,12 @@ pub(crate) fn drop_root() {
 /// ([`craft_reactive::Cx::__audit`]): each read something the graph does
 /// not track, or is not deterministic.
 #[doc(hidden)]
-pub fn __audit() -> Vec<craft_planes::Mismatch> { with_root(|cx| cx.__audit()).unwrap_or_default() }
+pub fn __audit() -> Vec<craft_planes::Mismatch> {
+    #[cfg(feature = "audit")]
+    { with_root(|cx| cx.__audit()).unwrap_or_default() }
+    #[cfg(not(feature = "audit"))]
+    { Vec::new() }
+}
 
 /// The app graph's census ([`craft_reactive::Cx::__census`]): which code
 /// made its derived cells, for measuring (`tests/census.rs`).

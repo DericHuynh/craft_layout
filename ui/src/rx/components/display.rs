@@ -195,9 +195,9 @@ impl Styled for Progress<'_> {
 impl<'b> Progress<'b> {
     /// A bar at `value` percent, 0 to 100 (`None`: indeterminate). For a
     /// share from 0 to 1 use [`fraction`](Self::fraction).
-    pub fn new(value: impl Fn(&Ctx) -> Option<f32> + 'b) -> Self { Progress { value: Box::new(value), label: None, style: StyleRefinement::default() } }
+    pub fn new(value: impl Fn(&Ctx<'b>) -> Option<f32> + 'b) -> Self { Progress { value: Box::new(value), label: None, style: StyleRefinement::default() } }
     /// A bar at `share` of the way, 0 to 1 (`None`: indeterminate).
-    pub fn fraction(share: impl Fn(&Ctx) -> Option<f32> + 'b) -> Self { Progress::new(move |cx| share(cx).map(|f| f * 100.0)) }
+    pub fn fraction(share: impl Fn(&Ctx<'b>) -> Option<f32> + 'b) -> Self { Progress::new(move |cx| share(cx).map(|f| f * 100.0)) }
 }
 
 fn share(value: f32) -> f32 { if value.is_nan() { 0.0 } else { value.clamp(0.0, 100.0) / 100.0 } }

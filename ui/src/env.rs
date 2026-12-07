@@ -85,7 +85,7 @@ pub trait EnvKey: Sized + 'static {
             let cell = cx.derive(rule);
             // SAFETY: the cell is this scope's; everything that reads it below
             // is built in this scope's children, which go before it.
-            let cell: NonNull<craft_reactive::Derived<'static, Self::Value>> = NonNull::from(cell);
+            let cell: crate::rx::Derived<'static, Self::Value> = unsafe { crate::rx::erase(cell) };
             crate::rx::provide_with(Provided::<Self>::Cell(cell), children)
         })
     }
@@ -159,7 +159,7 @@ pub fn refine_from<'b, K: EnvKey, V: crate::rx::IntoView<'b>>(_key: K, base: Inh
 /// A provided value, found by its key's type.
 enum Provided<K: EnvKey> {
     Value(K::Value),
-    Cell(NonNull<craft_reactive::Derived<'static, K::Value>>),
+    Cell(crate::rx::Derived<'static, K::Value>),
 }
 
 fn provided<K: EnvKey>(cx: &Ctx<'_>) -> Option<K::Value> {
@@ -167,7 +167,7 @@ fn provided<K: EnvKey>(cx: &Ctx<'_>) -> Option<K::Value> {
     Some(match &*p {
         Provided::Value(v) => v.clone(),
         // SAFETY: see `provide_rule`.
-        Provided::Cell(cell) => cx[unsafe { cell.as_ref() }].clone(),
+        Provided::Cell(cell) => cx[cell.within()].clone(),
     })
 }
 

@@ -17,7 +17,6 @@ use super::{Ctx, Text, Ui};
 use crate::keymap::Action;
 use crate::name::NameId;
 use core::cell::RefCell;
-use core::ptr::NonNull;
 
 /// An action that names itself: a button, a command or a menu item made
 /// from it ([`Button::of`](super::components::Button::of),
@@ -28,7 +27,7 @@ pub trait NamedAction: Action {
 
 crate::local::window_local! {
     /// The rules actions are available by, each from a scope that lives.
-    static AVAILABLE: RefCell<Vec<(NameId, NonNull<craft_reactive::Derived<'static, bool>>)>> = RefCell::new(Vec::new());
+    static AVAILABLE: RefCell<Vec<(NameId, super::Derived<'static, bool>)>> = RefCell::new(Vec::new());
 }
 
 impl<'b> Ui<'b> {
@@ -38,7 +37,7 @@ impl<'b> Ui<'b> {
     /// Several rules for one action must all hold.
     pub fn enable(&mut self, action: impl Action, rule: impl Fn(&Ctx<'b>) -> bool + 'b) {
         let name = crate::name::intern(&action);
-        let cell: NonNull<craft_reactive::Derived<'static, bool>> = NonNull::from(self.derive(rule));
+        let cell: super::Derived<'static, bool> = unsafe { super::erase(self.derive(rule)) };
         AVAILABLE.with(|a| a.borrow_mut().push((name, cell)));
         crate::rx::env::changed(crate::rx::env::Env::App);
         // Out of the list as the scope ends, before its cell is freed.
@@ -55,7 +54,7 @@ pub(crate) fn enabled(cx: &Ctx<'_>, name: NameId) -> bool {
     crate::rx::env::track(cx, crate::rx::env::Env::App);
     let cells: Vec<_> = AVAILABLE.with(|a| a.borrow().iter().filter(|(n, _)| *n == name).map(|(_, c)| *c).collect());
     // SAFETY: a cell is in the list only while its scope lives (`enable`).
-    cells.iter().all(|cell| cx[unsafe { cell.as_ref() }])
+    cells.iter().all(|cell| cx[cell.within()])
 }
 
 /// [`enabled`], from outside a rule (a key press).

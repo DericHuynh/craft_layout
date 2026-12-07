@@ -116,7 +116,7 @@ pub enum Binding<'b, T: 'static> {
     /// Its own cell, starting at this value.
     Own(T),
     /// A place the app owns: an input, a model's field, an entry, a lens.
-    Place(Bound<'b, T>),
+    Place(alloc::boxed::Box<dyn crate::rx::PlaceMut<'b, Value = T> + 'b>),
     /// Read through `get`, written through `set`: the app decides what a
     /// change does (keeps it, refuses it, writes something else).
     Split(Rule<'b, T>, Box<dyn Fn(&mut Ui<'b>, T) + 'b>),
@@ -136,9 +136,9 @@ pub trait IntoBinding<'b, T: 'static> {
     fn into_binding(self) -> Binding<'b, T>;
 }
 
-impl<'b, T: 'static, H: Bind<'b, T> + ?Sized> IntoBinding<'b, T> for &'b H {
+impl<'b, T: 'static, P: crate::rx::PlaceMut<'b, Value = T> + 'b> IntoBinding<'b, T> for P {
     #[inline]
-    fn into_binding(self) -> Binding<'b, T> { Binding::Place(self.bound()) }
+    fn into_binding(self) -> Binding<'b, T> { Binding::Place(alloc::boxed::Box::new(self)) }
 }
 
 impl<'b, T: 'static> IntoBinding<'b, T> for Binding<'b, T> {
@@ -154,8 +154,8 @@ impl<'b> Ui<'b> {
     /// what the getter says.
     pub(crate) fn place<T: PartialEq + Clone + 'static>(&mut self, model: Binding<'b, T>) -> Bound<'b, T> {
         match model {
-            Binding::Own(start) => self.input(start),
-            Binding::Place(place) => place,
+            Binding::Own(start) => { let cell = self.input(start); self.alloc(cell) }
+            Binding::Place(place) => &**self.alloc(place),
             Binding::Split(get, set) => {
                 let get: &'b dyn Fn(&Ctx<'b>) -> T = self.alloc(get);
                 let set: &'b dyn Fn(&mut Ui<'b>, T) = self.alloc(set);
@@ -168,7 +168,7 @@ impl<'b> Ui<'b> {
                     let now = get(cx);
                     if cx[cell] != now { cx[cell] = now; }
                 });
-                cell
+                self.alloc(cell)
             }
         }
     }
@@ -179,7 +179,8 @@ impl<'b> Ui<'b> {
 /// The component reads and writes it as its own, so the app reads it (in
 /// a rule, an effect), writes it (to open a menu, move a caret), or keeps
 /// it in its model. `Copy`; any number of closures capture it.
-pub type Bound<'b, T> = &'b dyn craft_reactive::PlaceMut<'static, Value = T>;
+pub(crate) use crate::rx::Nested;
+pub type Bound<'b, T> = &'b dyn crate::rx::PlaceMut<'b, Value = T>;
 
 /// What a component's state can be bound to: any writable place of `T`
 /// (an `Input`, a lens, an entry), or a [`Bound`] already erased.
@@ -188,12 +189,12 @@ pub trait Bind<'b, T: 'static> {
     fn bound(&'b self) -> Bound<'b, T>;
 }
 
-impl<'b, T: 'static, H: craft_reactive::PlaceMut<'static, Value = T> + 'b> Bind<'b, T> for H {
+impl<'b, T: 'static, H: crate::rx::PlaceMut<'b, Value = T> + 'b> Bind<'b, T> for H {
     #[inline]
     fn bound(&'b self) -> Bound<'b, T> { self }
 }
 
-impl<'b, T: 'static> Bind<'b, T> for dyn craft_reactive::PlaceMut<'static, Value = T> + 'b {
+impl<'b, T: 'static> Bind<'b, T> for dyn crate::rx::PlaceMut<'b, Value = T> + 'b {
     #[inline]
     fn bound(&'b self) -> Bound<'b, T> { self }
 }
@@ -202,7 +203,7 @@ impl<'b> Ui<'b> {
     /// `given`, or a cell of this scope starting at `start`: a component's
     /// state, the app's when it bound it, else the component's own.
     pub(crate) fn bound_or<T: PartialEq + Clone + 'static>(&mut self, given: Option<Binding<'b, T>>, start: T) -> Bound<'b, T> {
-        match given { Some(model) => self.place(model), None => self.input(start) }
+        match given { Some(model) => self.place(model), None => { let cell = self.input(start); self.alloc(cell) } }
     }
 }
 

@@ -3648,11 +3648,14 @@ mod chart {
 
     const MONTHS: [(&str, f32); 4] = [("Jan", 12.0), ("Feb", 30.5), ("Mar", 22.0), ("Apr", 40.0)];
 
-    fn chart(make: fn() -> Chart<'static, (&'static str, f32)>) -> Harness {
-        Harness::rx(500.0, 400.0, move |_| column().child(div().w(px(400.0)).h(px(240.0)).child(make().label(Text::fixed("Sales")).id(Ids::Area))).into())
+    /// A chart for scope `'b`, made from its context.
+    type Make = for<'a, 'b> fn(&'a mut Ui<'b>) -> Chart<'b, (&'static str, f32)>;
+
+    fn chart(make: Make) -> Harness {
+        Harness::rx(500.0, 400.0, move |cx| column().child(div().w(px(400.0)).h(px(240.0)).child(make(cx).label(Text::fixed("Sales")).id(Ids::Area))).into())
     }
 
-    fn bars() -> Chart<'static, (&'static str, f32)> { Chart::bar(|_| MONTHS.to_vec(), |_, r: &(&str, f32)| Text::data(r.0), |r| r.1) }
+    fn bars<'b>(_: &mut Ui<'b>) -> Chart<'b, (&'static str, f32)> { Chart::bar(|_| MONTHS.to_vec(), |_, r: &(&str, f32)| Text::data(r.0), |r| r.1) }
 
     /// A chart over a selection of a collection: its bars are the entries
     /// the selection keeps, following writes.
@@ -3728,7 +3731,7 @@ mod chart {
     /// legend: a donut's hole is not a slice.
     #[test]
     fn a_donut_has_a_legend_and_a_hole() {
-        let mut app = chart(|| Chart::pie(|_| MONTHS.to_vec(), |_, r: &(&str, f32)| Text::data(r.0), |r| r.1).inner_radius(0.6));
+        let mut app = chart(|_| Chart::pie(|_| MONTHS.to_vec(), |_, r: &(&str, f32)| Text::data(r.0), |r| r.1).inner_radius(0.6));
         assert!(["Jan", "Feb", "Mar", "Apr"].iter().all(|m| app.exists(*m)), "a legend entry per slice");
         let b = app.bounds(Ids::Area);
         let pie = app.accessibility().into_iter().find(|n| n.role == Role::Image).unwrap().bounds;
@@ -3745,8 +3748,8 @@ mod chart {
 
     #[test]
     fn a_line_and_an_area_show_the_row_under_the_pointer() {
-        for make in [(|| Chart::line(|_| MONTHS.to_vec(), |_, r: &(&str, f32)| Text::data(r.0), |r| r.1)) as fn() -> Chart<'static, (&'static str, f32)>,
-                     || Chart::area(|_| MONTHS.to_vec(), |_, r: &(&str, f32)| Text::data(r.0), |r| r.1)] {
+        for make in [(|_| Chart::line(|_| MONTHS.to_vec(), |_, r: &(&str, f32)| Text::data(r.0), |r| r.1)) as Make,
+                     |_| Chart::area(|_| MONTHS.to_vec(), |_, r: &(&str, f32)| Text::data(r.0), |r| r.1)] {
             let mut app = chart(make);
             let b = app.bounds(Ids::Area);
             app.hover(Target::Point(b.x + 44.0 + 87.0 * 2.5, b.y + 100.0));

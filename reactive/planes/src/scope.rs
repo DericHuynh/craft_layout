@@ -176,6 +176,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
 /// A handler's id ([`Cx::handler`]): `Copy`, stale once its scope ends.
 pub struct Handler<E, B: Brand = Dynamic> { index: u32, generation: u32, stamp: B::Stamp, _e: PhantomData<fn(&E)> }
+impl<E, B: Brand> PartialEq for Handler<E, B> { fn eq(&self, other: &Self) -> bool { (self.index, self.generation) == (other.index, other.generation) } }
+impl<E, B: Brand> Eq for Handler<E, B> {}
 impl<'r, 's, 'p, E> Handler<E, Fresh<'r, 's, 'p>> {
     /// This handler's id in a scope within its own (as [`Input::within`]).
     pub fn within<'t, 'q>(self) -> Handler<E, Fresh<'r, 't, 'q>> where 's: 't { self.unscoped() }
@@ -240,6 +242,31 @@ impl<'r, 's, 'p, M: Mode> Cx<M, Fresh<'r, 's, 'p>> {
     pub fn flat_ref(&self) -> &Cx<M, Fresh<'r, 's, 's>> {
         // SAFETY: as `child`: the same type up to lifetimes.
         unsafe { &*(self as *const Self as *const Cx<M, Fresh<'r, 's, 's>>) }
+    }
+
+    /// Runs `f` inside `scope`, one of the scopes this context's scope is
+    /// within (`'t: 's`), typed by its brand ([`enter`](Self::enter) from
+    /// a handler of an inner scope): what `f` makes is that scope's and
+    /// holds only what outlives it. `None` if the scope has ended.
+    pub fn enter_outer<'t, 'q, R>(&mut self, scope: Scope<Fresh<'r, 't, 'q>>, f: impl FnOnce(&mut Cx<M, Fresh<'r, 't, 'q>>) -> R) -> Option<R> where 't: 's {
+        // SAFETY: the same type up to lifetimes; the outer brand only lets
+        // `f` keep what outlives the outer scope, whose handles hold here.
+        let outer = unsafe { &mut *(self as *mut Self as *mut Cx<M, Fresh<'r, 't, 'q>>) };
+        outer.enter(scope, f)
+    }
+
+    /// Runs `f` at the context's root, whatever scope is being built: what
+    /// it makes lives as long as the context (a window's view of a store
+    /// shared across windows), typed by the root's brand, so it may be kept
+    /// anywhere in the context and holds only what outlives it (`'r`).
+    pub fn at_root<R>(&mut self, f: impl FnOnce(&mut Cx<M, Fresh<'r, 'r, 'r>>) -> R) -> R {
+        let outer = core::mem::replace(&mut self.g.get_mut().sc.building, ROOT);
+        // SAFETY: the same type up to lifetimes; the root's scope lifetime is
+        // the context's own, which every scope's lies within.
+        let root = unsafe { &mut *(self as *mut Self as *mut Cx<M, Fresh<'r, 'r, 'r>>) };
+        let out = f(root);
+        self.g.get_mut().sc.building = outer;
+        out
     }
 
     /// This context seen by a child scope's build.

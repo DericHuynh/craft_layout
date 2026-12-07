@@ -29,8 +29,8 @@ fn an_editable_ledger() {
     let amounts = Rc::new(RefCell::new(Vec::new()));
     let a = amounts.clone();
     let mut app = Harness::rx(500.0, 400.0, move |cx| {
-        let rows: Vec<&Input<'static, Option<f64>>> = (0..100_000u32).map(|i| cx.input(Some((i as f64) - 50_000.0))).collect();
-        let rows: &[&Input<'static, Option<f64>>] = cx.alloc(rows);
+        let rows: Vec<_> = (0..100_000u32).map(|i| cx.input(Some((i as f64) - 50_000.0))).collect();
+        let rows: &[_] = cx.alloc(rows);
         let r = r.clone();
         cx.effect(move |cx| r.get(cx), move |cx, update| if let Some((i, v)) = update { cx[rows[i as usize]] = Some(v); });
         let a = a.clone();

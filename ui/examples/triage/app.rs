@@ -321,6 +321,38 @@ pub struct Person { pub name: String, pub duty: Duty }
 #[derive(Clone, PartialEq, Debug, Model)]
 pub struct Issue { pub title: String, pub prio: Prio, pub stage: Stage, pub points: u32, pub done: bool, pub due: Option<craft_ui::intl::Date>, pub impact: usize, #[model] pub assignee: Person }
 
+/// An issue entry's fields, each a place of its own (a lens on the entry):
+/// bound to by the detail's inputs. A write marks the entry.
+type IssueEntry<'b> = craft_ui::__reactive::Entry<u32, Issue, craft_ui::rx::Brand<'b>>;
+type IssueField<'a, 'b, T> = craft_ui::rx::Lens<&'a IssueEntry<'b>, fn(&Issue) -> &T, fn(&mut Issue) -> &mut T>;
+
+#[derive(Clone, Copy)]
+struct IssuePlaces<'a, 'b> {
+    title: IssueField<'a, 'b, String>,
+    prio: IssueField<'a, 'b, Prio>,
+    stage: IssueField<'a, 'b, Stage>,
+    points: IssueField<'a, 'b, u32>,
+    done: IssueField<'a, 'b, bool>,
+    due: IssueField<'a, 'b, Option<craft_ui::intl::Date>>,
+    impact: IssueField<'a, 'b, usize>,
+    assignee_name: IssueField<'a, 'b, String>,
+    assignee_duty: IssueField<'a, 'b, Duty>,
+}
+
+macro_rules! field {
+    ($e:expr, $($f:ident).+) => {
+        craft_ui::rx::lens($e, (|i: &Issue| &i.$($f).+) as fn(&Issue) -> &_, (|i: &mut Issue| &mut i.$($f).+) as fn(&mut Issue) -> &mut _)
+    };
+}
+
+fn cells<'a, 'b>(e: &'a IssueEntry<'b>) -> IssuePlaces<'a, 'b> {
+    IssuePlaces {
+        title: field!(e, title), prio: field!(e, prio), stage: field!(e, stage), points: field!(e, points),
+        done: field!(e, done), due: field!(e, due), impact: field!(e, impact),
+        assignee_name: field!(e, assignee.name), assignee_duty: field!(e, assignee.duty),
+    }
+}
+
 fn issue(title: &str, prio: Prio, stage: Stage, points: u32, who: u32) -> Issue {
     let assignee = Person { name: PEOPLE[who as usize].into(), duty: if who == 0 { Duty::Owner } else { Duty::Reviewer } };
     Issue { title: title.into(), prio, done: stage == Stage::Shipped, stage, points, due: None, impact: 3, assignee }
@@ -403,7 +435,7 @@ impl<'b> Tracker<'b> {
 
     /// One transaction: readers see the new issue, the cleared draft and
     /// the closed dialog together, once.
-    fn create(self, cx: &mut Ctx<'b>) {
+    fn create<'c>(self, cx: &mut Ctx<'c>) where 'b: 'c {
         if cx[self.draft].trim().is_empty() { return; }
         cx.transaction(|cx| {
             let id = cx[self.next];
@@ -419,21 +451,19 @@ impl<'b> Tracker<'b> {
     }
 
     /// An entry's field handle: one field written, its readers alone run.
-    fn close(self, cx: &mut Ctx<'b>, id: u32) {
-        let issue = cx.entry(self.issues, id);
-        cx[issue.done] = true;
+    fn close<'c>(self, cx: &mut Ctx<'c>, id: u32) where 'b: 'c {
+        cx[&self.issues.entry(id)].done = true;
     }
 
     /// Two fields of one issue held mutably at once: the compiler checks
     /// they are different fields, and only these two fields' readers run.
-    fn mark_reviewed(self, cx: &mut Ctx<'b>, id: u32) {
-        let issue = cx.entry(self.issues, id);
-        let IssueMut { mut stage, mut points, .. } = cx.fields(issue);
-        *stage = Stage::Review;
-        *points = (*points).max(1);
+    fn mark_reviewed<'c>(self, cx: &mut Ctx<'c>, id: u32) where 'b: 'c {
+        let issue = &mut cx[&self.issues.entry(id)];
+        issue.stage = Stage::Review;
+        issue.points = issue.points.max(1);
     }
 
-    fn delete(self, cx: &mut Ctx<'b>) {
+    fn delete<'c>(self, cx: &mut Ctx<'c>) where 'b: 'c {
         if let Some(id) = cx[self.selected] {
             cx.remove(self.issues, &id);
             cx[self.log].push(format!("deleted #{id}"));
@@ -633,9 +663,9 @@ fn issues_page<'b>(cx: &mut Ui<'b>, t: Tracker<'b>, server: Server, online: Host
 
 /// One issue: its fields, its comments from the server, its menu.
 fn detail<'c, 'b>(cx: &mut Sub<'c, 'b>, t: Tracker<'b>, id: u32, server: Server) -> View<'c> {
-    let issue = cx.entry(t.issues, id);
+    let issue = cells(cx.alloc(t.issues.within().entry(id)));
     // The title as a binding of its own, through a lens on the entry.
-    let title = cx.alloc(lens(issue, |i: &Issue| &i.title, |i: &mut Issue| &mut i.title));
+    let title = cx.alloc(issue.title);
     let tab = cx.input(0u8);
     let draft = cx.input(String::new());
     let estimate_text = cx.input(String::from("3"));
@@ -682,7 +712,7 @@ fn detail<'c, 'b>(cx: &mut Sub<'c, 'b>, t: Tracker<'b>, id: u32, server: Server)
                 DescriptionList::new().columns(2)
                     .item(M::Assignee, row().gap_1().children((
                         Avatar::new().name(Text::data(PEOPLE[0])),
-                        HoverCard::new(text(move |cx| Text::data(cx[issue.assignee.name].clone())), move |_| text(move |cx| M::Assigned { who: cx[issue.assignee.name].clone(), duty: cx[issue.assignee.duty].clone() }).into()),
+                        HoverCard::new(text(move |cx| Text::data(cx[issue.assignee_name].clone())), move |_| text(move |cx| M::Assigned { who: cx[issue.assignee_name].clone(), duty: cx[issue.assignee_duty].clone() }).into()),
                     )), 1)
                     .item(M::Priority, text(move |cx| cx[issue.prio].clone()), 1)
                     .item(M::Due, DatePicker::new(issue.due), 2),
@@ -725,12 +755,12 @@ fn board_page<'b>(cx: &mut Ui<'b>, t: Tracker<'b>) -> View<'b> {
         let col = column_of(&stage);
         column().id(Ids::Column(col)).w(px(180.0)).gap_1().p_2().rounded_lg().bg(ColorToken::Muted)
             // A card dropped here moves to this stage.
-            .on(Dropped, { let stage = stage.clone(); move |cx, drop| if let craft_ui::events::DragData::Text(id) = &drop.data { if let Ok(id) = id.parse::<u32>() { let card = cx.entry(t.issues, id); cx[card.stage] = stage.clone(); } } })
+            .on(Dropped, { let stage = stage.clone(); move |cx, drop| if let craft_ui::events::DragData::Text(id) = &drop.data { if let Ok(id) = id.parse::<u32>() { cx[&t.issues.entry(id)].stage = stage.clone(); } } })
             .children((
                 row().children((label(stage.clone()).font_semibold(), spacer(), text(move |cx| Text::data(cx[n].to_string())))),
                 for_each_in(cards).row(move |entry| {
                     let id = *entry.item.key();
-                    let card = entry.cx.entry(t.issues, id);
+                    let card = cells(entry.cx.alloc(t.issues.within().entry(id)));
                     ContextMenu::new().menu(move |m| m.check_item(M::Watch, move |cx| cx[card.done], move |cx| cx[card.done] = !cx[card.done]))
                         .child(column().id(Ids::Card(id)).group(Lift::Card).p_2().rounded_md().bg(ColorToken::Background)
                             .focusable()

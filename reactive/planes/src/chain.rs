@@ -374,7 +374,7 @@ impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Ou
 #[inline(never)]
 pub(crate) fn produce<M: Mode, B: Brand>(cx: &Cx<M, B>, p: Id) { cx.fetch(p) }
 
-impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where S: Stage<M, B, K, V> {
+impl<K: Ord + Clone, V, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where S: Stage<M, B, K, V> {
     /// Each item mapped by `f(cx, key, item)`.
     pub fn map<W, F: Fn(&Cx<M, B>, &K, &S::Out) -> W>(self, f: F) -> Chain<K, V, MapS<S, F, W>, B, M> { Chain { c: self.c, from: self.from, s: MapS(self.s, f, PhantomData), _m: PhantomData } }
     /// The items `keep` holds for.
@@ -383,6 +383,9 @@ impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where 
     pub fn filter_map<W, F: Fn(&Cx<M, B>, &K, &S::Out) -> Option<W>>(self, f: F) -> Chain<K, V, FilterMapS<S, F, W>, B, M> { Chain { c: self.c, from: self.from, s: FilterMapS(self.s, f, PhantomData), _m: PhantomData } }
     /// `f` called on each item as it passes (when the sink folds it).
     pub fn inspect<F: Fn(&Cx<M, B>, &K, &S::Out)>(self, f: F) -> Chain<K, V, InspectS<S, F>, B, M> { Chain { c: self.c, from: self.from, s: InspectS(self.s, f), _m: PhantomData } }
+}
+
+impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where S: Stage<M, B, K, V> {
     /// Any order will do (a bag): its `collect` is a `Vec` (in the keys'
     /// order, one of them).
     pub fn unordered(self) -> Bag<K, V, S, B, M> { Bag(self) }

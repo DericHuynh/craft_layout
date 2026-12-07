@@ -63,6 +63,12 @@ impl<M: Mode, B: Brand, T: PartialEq, D> Ops<M, B> for BindCol<M, B, T, D> {
 pub struct Bindings<T, D, B: Brand = Dynamic> { fam: u32, stamp: B::Stamp, _t: PhantomData<fn((T, D)) -> (T, D)> }
 impl<T, D, B: Brand> Clone for Bindings<T, D, B> { fn clone(&self) -> Self { *self } }
 impl<T, D, B: Brand> Copy for Bindings<T, D, B> {}
+impl<'r, 's, 'p, T, D> Bindings<T, D, Fresh<'r, 's, 'p>> {
+    /// This family as one of a scope within its own (as [`Input::within`]):
+    /// a family the root made, bound to from any scope.
+    #[inline(always)]
+    pub fn within<'t, 'q>(self) -> Bindings<T, D, Fresh<'r, 't, 'q>> where 's: 't { Bindings { fam: self.fam, stamp: (), _t: PhantomData } }
+}
 
 /// A binding: an effect of its family's (`unbind` it, or `cx.dispose`).
 pub type Binding<B = Dynamic> = Effect<B>;
@@ -95,12 +101,19 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // SAFETY: it outlives the brand (`Outlives<B>`); only the bound
         // changes.
         let compute: Compute<M, B, T> = unsafe { core::mem::transmute::<Box<dyn Fn(&Cx<M, B>) -> T + '_>, Compute<M, B, T>>(compute) };
-        self.bind_boxed(family, target, compute)
+        self.bind_compute(family, target, compute)
     }
 
     /// [`bind`](Self::bind) with a compute already boxed (a builder's):
     /// kept as it is, not boxed again.
-    pub fn bind_boxed<T: PartialEq + 'static, D: 'static>(&mut self, family: Bindings<T, D, B>, target: D, compute: Box<dyn Fn(&Cx<M, B>) -> T>) -> Binding<B> {
+    pub fn bind_boxed<'a, T: PartialEq + 'static, D: 'static>(&mut self, family: Bindings<T, D, B>, target: D, compute: Box<dyn Fn(&Cx<M, B>) -> T + 'a>) -> Binding<B> where Box<dyn Fn(&Cx<M, B>) -> T + 'a>: Outlives<B> {
+        // SAFETY: it outlives the brand (`Outlives<B>`), and the binding
+        // ends with the scope being built; only the bound changes.
+        let compute: Compute<M, B, T> = unsafe { core::mem::transmute::<Box<dyn Fn(&Cx<M, B>) -> T + 'a>, Compute<M, B, T>>(compute) };
+        self.bind_compute(family, target, compute)
+    }
+
+    fn bind_compute<T: PartialEq + 'static, D: 'static>(&mut self, family: Bindings<T, D, B>, target: D, compute: Compute<M, B, T>) -> Binding<B> {
         B::check(family.stamp, self.root_id());
         self.transaction(|cx| {
             let f = family.fam;

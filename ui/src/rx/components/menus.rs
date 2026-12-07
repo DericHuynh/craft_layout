@@ -134,8 +134,8 @@ impl<'b> From<DropdownMenu<'b>> for View<'b> {
             });
             if let Some(trigger) = trigger { root = root.child(trigger); }
             root = root.child(crate::rx::show(move |cx| cx[open]).presence(crate::motion::Motion::Fast).then(move |crate::rx::Row { cx, presence: shown, .. }| {
-                let close: &dyn Fn(&mut Ui<'_>) = cx.alloc(move |cx: &mut Ui<'_>| cx[open] = false);
-                crate::rx::portal(menu_panel(cx, menu, this, MenuAnchor::Element(anchor), open, dismissed_by, close, shown, None, None))
+                let close: crate::rx::Callback<'_, '_> = cx.alloc(crate::rx::callback(move |cx| cx[open] = false));
+                crate::rx::portal(menu_panel(cx, menu, this, MenuAnchor::Element(anchor.within()), open, dismissed_by.within(), close, shown, None, None))
             }));
             root.id = id;
             root
@@ -147,17 +147,17 @@ impl<'b> From<DropdownMenu<'b>> for View<'b> {
 /// scope that owns the menu, `'b`); everything the panel itself holds
 /// lives as long as it does (`'c`), so a submenu's panel is built the same
 /// way, one level down.
-fn menu_panel<'c, 'p, 'b: 'c>(
+fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
     cx: &mut crate::rx::Sub<'c, 'p>,
     menu: &'b PopupMenu<'b>,
     this: Option<crate::rx::Scope<'b>>,
     anchor: MenuAnchor<'c>,
-    open: super::Bound<'c, bool>,
+    open: super::Bound<'o, bool>,
     dismissed_by: Input<'c, Option<u64>>,
-    close: &'c dyn Fn(&mut Ui<'_>),
+    close: &'c dyn for<'x> Fn(&mut crate::rx::Sub<'x, 'o>),
     shown: crate::rx::Presence<'c>,
     parent: Option<Parent<'c>>,
-    sideways: Option<&'c dyn Fn(&mut Ui<'_>, isize)>,
+    sideways: Option<&'c dyn for<'x> Fn(&mut crate::rx::Sub<'x, 'o>, isize)>,
 ) -> View<'c> {
     use crate::looks::ListPart;
     let look = |part| kit::<crate::looks::List>(&part);
@@ -179,7 +179,7 @@ fn menu_panel<'c, 'p, 'b: 'c>(
         let start = from.map_or(if step > 0 { -1 } else { count }, |at| at as isize);
         (1..=count).map(|i| (start + step * i).rem_euclid(count) as usize).find(|&i| enabled[i])
     };
-    let focus = move |cx: &Ctx<'b>, i: usize| if let Some(el) = cx[refs[i]] { el.focus(); };
+    let focus = move |cx: &Ctx<'c>, i: usize| if let Some(el) = cx[refs[i]] { el.focus(); };
     // Opened from the keyboard, a submenu's first item takes focus.
     if let Some(Parent { by_key, .. }) = parent && let Some(first) = next(None, 1) {
         let r = refs[first];
@@ -197,7 +197,7 @@ fn menu_panel<'c, 'p, 'b: 'c>(
                 Some(crate::keymap::KitAction::Up) => next(current, -1),
                 Some(crate::keymap::KitAction::First) => next(None, 1),
                 Some(crate::keymap::KitAction::Last) => next(None, -1),
-                Some(crate::keymap::KitAction::FocusNext | crate::keymap::KitAction::FocusPrevious) => { close(cx); event.stop_propagation(); return; }
+                Some(crate::keymap::KitAction::FocusNext | crate::keymap::KitAction::FocusPrevious) => { close(cx.nested()); event.stop_propagation(); return; }
                 // Left leaves a submenu for the item that opened it.
                 Some(crate::keymap::KitAction::Left) if let Some(Parent { item, .. }) = parent => {
                     cx[open] = false;
@@ -206,8 +206,8 @@ fn menu_panel<'c, 'p, 'b: 'c>(
                     return;
                 }
                 // In a menu bar's menu, Left and Right open the next menu.
-                Some(crate::keymap::KitAction::Left) if let Some(f) = sideways => { f(cx, -1); event.stop_propagation(); return; }
-                Some(crate::keymap::KitAction::Right) if let Some(f) = sideways => { f(cx, 1); event.stop_propagation(); return; }
+                Some(crate::keymap::KitAction::Left) if let Some(f) = sideways => { f(cx.nested(), -1); event.stop_propagation(); return; }
+                Some(crate::keymap::KitAction::Right) if let Some(f) = sideways => { f(cx.nested(), 1); event.stop_propagation(); return; }
                 _ => return,
             };
             if let Some(t) = target { focus(cx, t); }
@@ -232,8 +232,8 @@ fn menu_panel<'c, 'p, 'b: 'c>(
                 let mut row = crate::rx::row().items_center().role(Role::MenuItem).node_ref(refs[at]);
                 row.style.refine(&row_look.base);
                 if let Some(checked) = checked {
-                    row = row.state(State::Checked, move |cx| checked(cx))
-                        .item(div().size_4().child(crate::rx::show(move |cx| checked(cx)).then(|_| crate::rx::icon(crate::components::IconName::Check).into())), |it| it.flex_shrink_0());
+                    row = row.state(State::Checked, move |cx| checked(crate::rx::outer(cx)))
+                        .item(div().size_4().child(crate::rx::show(move |cx| checked(crate::rx::outer(cx))).then(|_| crate::rx::icon(crate::components::IconName::Check).into())), |it| it.flex_shrink_0());
                 }
                 if *disabled {
                     row = row.state(State::Disabled, |_| true);
@@ -246,7 +246,7 @@ fn menu_panel<'c, 'p, 'b: 'c>(
                         })
                         .on(crate::rx::Click, move |cx, _| {
                             if let Some((name, _)) = action && !crate::rx::enabled(cx, *name) { return; }
-                            close(cx);
+                            close(cx.nested());
                             if let Some(f) = on_click { crate::rx::enter(cx, this, |cx| f(cx)); }
                             if let Some((name, _)) = action { crate::rx::queue_action(*name); }
                         });
@@ -281,7 +281,7 @@ fn menu_panel<'c, 'p, 'b: 'c>(
                     .expanded(move |cx| cx[sub_open])
                     .on(crate::rx::Hover, move |cx, &over| if over {
                         if let Some(el) = cx[item] { el.focus(); }
-                        for open in others.borrow().iter() { if !core::ptr::eq(*open, sub_open) && cx[*open] { cx[*open] = false; } }
+                        for open in others.borrow().iter() { if *open != sub_open && cx[*open] { cx[*open] = false; } }
                         cx[by_key] = false;
                         cx[sub_open] = true;
                     })
@@ -298,8 +298,10 @@ fn menu_panel<'c, 'p, 'b: 'c>(
                     .item(div().size_4().child(crate::rx::icon(crate::components::IconName::ChevronRight)), |it| it.flex_shrink_0().ml_4());
                 row = row.child(crate::rx::show(move |cx| cx[sub_open]).presence(crate::motion::Motion::Fast).then(move |crate::rx::Row { cx, presence: shown, .. }| {
                     // Choosing inside closes this submenu and every menu above.
-                    let close_all: &dyn Fn(&mut Ui<'_>) = cx.alloc(move |cx: &mut Ui<'_>| { cx[sub_open] = false; close(cx); });
-                    crate::rx::portal(menu_panel(cx, sub, this, MenuAnchor::Beside(item), sub_open, sub_dismissed, close_all, shown, Some(Parent { item, by_key }), None))
+                    let close_all: crate::rx::Callback<'_, '_> = cx.alloc(crate::rx::callback(move |cx| { cx[sub_open] = false; close(cx.nested()); }));
+                    let sub_open: Input<'_, bool> = sub_open.within();
+                    let sub_place: super::Bound<'_, bool> = cx.alloc(sub_open);
+                    crate::rx::portal(menu_panel(cx, sub, this, MenuAnchor::Beside(item.within()), sub_place, sub_dismissed.within(), close_all, shown, Some(Parent { item: item.within(), by_key: by_key.within() }), None))
                 }));
                 panel = panel.child(row);
             }
@@ -390,8 +392,8 @@ impl<'b> From<ContextMenu<'b>> for View<'b> {
                 });
             for child in children { root = root.child(child); }
             root = root.child(crate::rx::show(move |cx| cx[open]).presence(crate::motion::Motion::Fast).then(move |crate::rx::Row { cx, presence: shown, .. }| {
-                let close: &dyn Fn(&mut Ui<'_>) = cx.alloc(move |cx: &mut Ui<'_>| cx[open] = false);
-                crate::rx::portal(menu_panel(cx, menu, this, MenuAnchor::Point(point), open, dismissed_by, close, shown, None, None))
+                let close: crate::rx::Callback<'_, '_> = cx.alloc(crate::rx::callback(move |cx| cx[open] = false));
+                crate::rx::portal(menu_panel(cx, menu, this, MenuAnchor::Point(point.within()), open, dismissed_by.within(), close, shown, None, None))
             }));
             root.style.refine(&style);
             root.id = id;
@@ -454,11 +456,13 @@ impl<'b> From<MenuBar<'b>> for View<'b> {
                     })
                     .child(title.element())
                     .child(crate::rx::show(move |cx| cx[shown]).presence(crate::motion::Motion::Fast).then(move |crate::rx::Row { cx, presence, .. }| {
-                        let close: &dyn Fn(&mut Ui<'_>) = cx.alloc(move |cx: &mut Ui<'_>| cx[open] = None);
-                        let sideways: &dyn Fn(&mut Ui<'_>, isize) = cx.alloc(move |cx: &mut Ui<'_>, step: isize| {
+                        let close: crate::rx::Callback<'_, '_> = cx.alloc(crate::rx::callback(move |cx| cx[open] = None));
+                        let sideways: crate::rx::CallbackWith<'_, '_, isize> = cx.alloc(crate::rx::callback_with(move |cx, step: isize| {
                             cx[open] = Some((i as isize + step).rem_euclid(count as isize) as usize);
-                        });
-                        crate::rx::portal(menu_panel(cx, menu, this, MenuAnchor::Element(anchor), shown, dismissed_by, close, presence, None, Some(sideways)))
+                        }));
+                        let shown: Input<'_, bool> = shown.within();
+                        let place: super::Bound<'_, bool> = cx.alloc(shown);
+                        crate::rx::portal(menu_panel(cx, menu, this, MenuAnchor::Element(anchor.within()), place, dismissed_by.within(), close, presence, None, Some(sideways)))
                     }));
                 root = root.child(trigger);
             }

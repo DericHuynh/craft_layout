@@ -39,12 +39,12 @@ crate::local::window_local! {
 }
 
 crate::local::window_local! {
-    static VERSIONS: core::cell::Cell<[Option<NonNull<Input<'static, u64>>>; COUNT]> = core::cell::Cell::new([None; COUNT]);
+    static VERSIONS: core::cell::Cell<[Option<Input<'static, u64>>; COUNT]> = core::cell::Cell::new([None; COUNT]);
 }
 
 /// The versions, made with the root.
-pub(super) fn install(root: &mut Ctx<'_>) {
-    let versions = core::array::from_fn(|_| Some(NonNull::from(root.input(0u64))));
+pub(super) fn install(root: &mut Ctx<'static>) {
+    let versions = core::array::from_fn(|_| Some(root.input(0u64)));
     VERSIONS.with(|v| v.set(versions));
     SEEN.with(|s| s.set(CHANGES.with(|c| c.get())));
 }
@@ -60,9 +60,8 @@ pub(crate) fn changed(env: Env) {
 /// (effects skip equal results).
 pub(crate) fn track(cx: &Ctx<'_>, env: Env) -> u64 {
     match VERSIONS.with(|v| v.get())[env as usize] {
-        // SAFETY: a cell of the root, which outlives every rule and is never
-        // freed before it.
-        Some(version) => cx[unsafe { version.as_ref() }],
+        // A cell of the root, which outlives every rule.
+        Some(version) => cx[version.within()],
         None => 0,
     }
 }
@@ -77,9 +76,7 @@ pub(super) fn apply() {
     with_root(|cx| cx.transaction(|cx| {
         for (i, version) in versions.iter().enumerate() {
             if due[i] && let Some(version) = version {
-                // SAFETY: as in `track`.
-                let v = unsafe { version.as_ref() };
-                cx[v] += 1;
+                cx[*version] += 1;
             }
         }
     }));

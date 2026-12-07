@@ -156,7 +156,7 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                 let close = on_close_request.as_ref().is_none_or(|f| f(cx, reason));
                 if close { cx[open] = false; }
             });
-            let close = move |cx: &mut Ctx<'b>, reason: CloseReason| { crate::rx::enter(cx, this, move |cx| request(cx, reason)); };
+            let close = crate::rx::callback_with(move |cx, reason: CloseReason| { crate::rx::enter(cx, this, move |cx| request(cx, reason)); });
             // The default action, in the dialog's own scope as a close is.
             let submit: Option<&'b dyn Fn(&mut Ui<'b>)> = match on_submit { Some(f) => Some(&**cx.alloc(f)), None => None };
             use crate::components::DialogEntrance;
@@ -191,7 +191,7 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                     let close = div().part(crate::name::Part::Close).role(Role::Button).aria_label(crate::strings::KitMessage::Close).focusable().cursor_pointer()
                         .look(&kit::<crate::looks::Button>(&crate::looks::ButtonOptions { variant: ButtonVariant::Ghost, outline: false, size: Size::Medium, compact: true, icon_only: true }))
                         .child(crate::rx::icon(crate::components::IconName::Close))
-                        .on(crate::rx::Click, move |cx, _| close(cx, CloseReason::CloseButton));
+                        .on(crate::rx::Click, move |cx, _| close(cx.nested(), CloseReason::CloseButton));
                     panel = panel.child(close.place(crate::rx::At::overlay(|at| at.top(crate::style::px(12.0)).right(crate::style::px(12.0)))));
                 }
                 panel.style.refine(style);
@@ -214,11 +214,11 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                     let s = if x != 0.0 { s.translate_x(x) } else { s };
                     if y != 0.0 { s.translate_y(y) } else { s }
                 });
-                let backdrop = div().bg(crate::style::rgb(0x000000).with_alpha(128.0 / 255.0)).style_with(move |cx, s| s.opacity(shown.progress(cx))).on(crate::rx::Click, move |cx, _| if backdrop_closes { close(cx, CloseReason::Backdrop) });
+                let backdrop = div().bg(crate::style::rgb(0x000000).with_alpha(128.0 / 255.0)).style_with(move |cx, s| s.opacity(shown.progress(cx))).on(crate::rx::Click, move |cx, _| if backdrop_closes { close(cx.nested(), CloseReason::Backdrop) });
                 let layer = div().modal().size_full()
                     // Leaving: no input, focus or reading.
                     .inert(move |cx| shown.leaving(cx))
-                    .on(crate::rx::Dismiss, move |cx, _| if keyboard { close(cx, CloseReason::Escape) })
+                    .on(crate::rx::Dismiss, move |cx, _| if keyboard { close(cx.nested(), CloseReason::Escape) })
                     .child(backdrop.place(crate::rx::At::overlay(|at| at.inset_0())))
                     .child(panel.place(crate::rx::At::overlay(move |at| match sheet {
                         None => match top {
@@ -261,7 +261,7 @@ impl<'b> Toasts<'b> {
         cx.alloc(Toasts { list, next, paused, leaving, limit: 5 })
     }
     /// Show `notification`, replacing one with the same id. Its key.
-    pub fn push(&self, cx: &mut Ctx<'b>, notification: crate::components::Notification) -> u64 {
+    pub fn push<'c>(&self, cx: &mut Ctx<'c>, notification: crate::components::Notification) -> u64 where 'b: 'c {
         if let Some(id) = notification.id
             && let Some(at) = cx[self.list].iter().position(|(_, n)| n.id == Some(id))
         {
@@ -275,10 +275,10 @@ impl<'b> Toasts<'b> {
         key
     }
     /// Closes the toast `key`: it fades out, then goes.
-    pub fn dismiss(&self, cx: &mut Ctx<'b>, key: u64) {
+    pub fn dismiss<'c>(&self, cx: &mut Ctx<'c>, key: u64) where 'b: 'c {
         if cx[self.list].iter().any(|(k, _)| *k == key) && !cx[self.leaving].contains(&key) { cx[self.leaving].push(key); }
     }
-    pub fn clear(&self, cx: &mut Ctx<'b>) {
+    pub fn clear<'c>(&self, cx: &mut Ctx<'c>) where 'b: 'c {
         let keys: Vec<u64> = cx[self.list].iter().map(|(k, _)| *k).collect();
         for key in keys { self.dismiss(cx, key); }
     }
@@ -474,7 +474,7 @@ fn alert_dialog<'b>(cx: &mut Ui<'b>, a: AlertDialog<'b>) -> View<'b> {
     {
         let AlertDialog { mut dialog, open, ok, cancel, danger, on_ok, on_cancel } = a;
         let open = cx.place(open);
-        dialog.open = super::Binding::Place(open);
+        dialog.open = super::Binding::Place(alloc::boxed::Box::new(open));
         let this: Rc<core::cell::Cell<Option<Option<crate::rx::Scope<'b>>>>> = Rc::new(core::cell::Cell::new(None));
         let scope = this.clone();
         // Escape cancels, as the Cancel button does.

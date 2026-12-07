@@ -44,7 +44,7 @@ mod hold_groups;
 mod map_fold;
 pub use map_fold::MapChain;
 mod sort_by;
-pub use chain::{Chain, Ordered, Bag, Stage, Agg, Pick};
+pub use chain::{Chain, Ordered, Bag, Stage, Agg, Pick, Same};
 mod project;
 pub use project::{Collection, Draft, Entry};
 mod inspect;

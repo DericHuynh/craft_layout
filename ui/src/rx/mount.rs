@@ -305,7 +305,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             if let Some((cell, bytes)) = caret_places {
                 // SAFETY: the query lives in this scope, which removes the
                 // output before it ends (`layout::track`).
-                let bytes: Derived<'static, Vec<usize>> = unsafe { &*(bytes as *const Derived<'static, Vec<usize>>) };
+                let bytes: Derived<'static, Vec<usize>> = unsafe { super::erase(bytes) };
                 super::layout::track(cx, super::layout::key_of(cell), el, super::layout::Track::Places(bytes));
             }
             if let Some((cell, in_content)) = bounds {

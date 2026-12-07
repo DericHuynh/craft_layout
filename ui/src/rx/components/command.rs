@@ -108,7 +108,7 @@ impl<'b> From<CommandPalette<'b>> for View<'b> {
                         .disabled_items(move |cx, &i| commands[i].disabled || matches!(commands[i].run, Run::Action(name) if !crate::rx::enabled(cx, name)))
                         .keywords(move |_, &i| commands[i].keywords.clone())
                         .hint(move |&i| commands[i].shortcut.map(|keys| Text::data(keys.symbols())))
-                        .checked(move |cx, &i| commands[i].checked.as_ref().is_some_and(|f| f(cx)))
+                        .checked(move |cx, &i| commands[i].checked.as_ref().is_some_and(|f| f(crate::rx::outer(cx))))
                         .on_confirm(move |cx, &i| {
                             cx[open] = false;
                             match &commands[i].run {

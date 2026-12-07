@@ -69,7 +69,7 @@ pub struct ScrollArea<'b> {
     content: View<'b>,
     axes: (bool, bool),
     show: ScrollbarShow,
-    offset: Option<&'b crate::rx::Input<'static, (f32, f32)>>,
+    offset: Option<crate::rx::Input<'b, (f32, f32)>>,
     id: Option<crate::name::NameId>,
 }
 
@@ -84,7 +84,7 @@ impl<'b> ScrollArea<'b> {
     pub fn show(mut self, show: ScrollbarShow) -> Self { self.show = show; self }
     /// Its offset, kept where the app says: the app reads it and sets it to
     /// scroll.
-    pub fn offset(mut self, cell: &'b crate::rx::Input<'static, (f32, f32)>) -> Self { self.offset = Some(cell); self }
+    pub fn offset(mut self, cell: crate::rx::Input<'b, (f32, f32)>) -> Self { self.offset = Some(cell); self }
 }
 
 impl<'b> From<ScrollArea<'b>> for View<'b> {
@@ -121,7 +121,7 @@ impl<'b> From<ScrollArea<'b>> for View<'b> {
 }
 
 /// One scrollbar: its track along the area's end edge, and its thumb.
-fn bar<'b>(vertical: bool, offset: &'b crate::rx::Input<'static, (f32, f32)>, range: &'b crate::rx::Derived<'static, (f32, f32)>, bounds: &'b crate::rx::Derived<'static, crate::paint::Bounds>, visible: impl Fn(&Ctx<'b>) -> bool + Copy + 'b) -> View<'b> {
+fn bar<'b>(vertical: bool, offset: crate::rx::Input<'b, (f32, f32)>, range: crate::rx::Derived<'b, (f32, f32)>, bounds: crate::rx::Derived<'b, crate::paint::Bounds>, visible: impl Fn(&Ctx<'b>) -> bool + Copy + 'b) -> View<'b> {
     crate::rx::view(move |cx| {
         let colors = crate::theme::colors();
         let pick = move |pair: (f32, f32)| if vertical { pair.1 } else { pair.0 };

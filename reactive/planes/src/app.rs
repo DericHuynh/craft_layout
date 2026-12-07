@@ -51,6 +51,12 @@ pub struct Lens<H, G, P> { place: H, get: G, get_mut: P }
 impl<H: Copy, G: Copy, P: Copy> Clone for Lens<H, G, P> { fn clone(&self) -> Self { *self } }
 impl<H: Copy, G: Copy, P: Copy> Copy for Lens<H, G, P> {}
 
+impl<H, G, P> Lens<H, G, P> {
+    /// Its place, its getter and its mutable getter: for a layer that reads
+    /// places its own way (a place behind a trait object).
+    pub fn parts(&self) -> (&H, &G, &P) { (&self.place, &self.get, &self.get_mut) }
+}
+
 /// The part of `place` that `get` and `get_mut` reach: `lens(entry, |t|
 /// &t.title, |t| &mut t.title)` reads and writes a title, and what binds
 /// to a place binds to it.

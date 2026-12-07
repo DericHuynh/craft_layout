@@ -35,7 +35,7 @@ pub(crate) fn next_sort(now: Option<SortOrder>) -> Option<SortOrder> {
 /// A text cell: given the collection and a row's key, its words (read in
 /// a rule, following what the column reads of that entry).
 type CellText<'b, K, V> = Box<dyn Fn(&Ctx<'b>, Keyed<'b, K, V>, &K) -> Text + 'b>;
-type CellView<'b, K, V> = Box<dyn for<'c> Fn(&mut crate::rx::Sub<'c, 'b>, &'b Entry<'b, K, V>) -> View<'c> + 'b>;
+type CellView<'b, K, V> = Box<dyn for<'c> Fn(&mut crate::rx::Sub<'c, 'b>, &'c Entry<'b, K, V>) -> View<'c> + 'b>;
 /// How two rows compare (by key: a field column compares its field).
 type Sorter<'b, K, V> = Box<dyn Fn(&Ctx<'b>, Keyed<'b, K, V>, &K, &K) -> core::cmp::Ordering + 'b>;
 
@@ -71,7 +71,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Columns<'b, K, V> {
     /// A column named `name` whose cells are views of each row (a badge,
     /// a button), built once from its entry: `cx[entry]` reads the row's
     /// value, following it.
-    pub fn view(self, name: impl Into<Text>, view: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>, &'b Entry<'b, K, V>) -> View<'c> + 'b) -> Column<'b, K, V> {
+    pub fn view(self, name: impl Into<Text>, view: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>, &'c Entry<'b, K, V>) -> View<'c> + 'b) -> Column<'b, K, V> {
         Self::column(name.into(), None, Some(Box::new(view)), None)
     }
 }
@@ -80,14 +80,14 @@ impl<'b, K: Ord + Clone + 'static, V: craft_planes::Model + 'static> Columns<'b,
     /// A column named `name` showing one field of a model row
     /// (`|issue| issue.title`, any [`ItemText`](crate::rx::ItemText)): a
     /// cell follows that field alone, and `sortable()` sorts by it.
-    pub fn field<T: crate::rx::ItemText + Ord + 'static, H: craft_reactive::Place<'static, Value = T> + ?Sized + 'b>(self, name: impl Into<Text>, field: impl Fn(&'b V::Cells<'b, Entry<'b, K, V>>) -> &'b H + 'b) -> Column<'b, K, V> {
+    pub fn field<T: crate::rx::ItemText + Ord + 'static>(self, name: impl Into<Text>, field: impl Fn(V::Cells<V, crate::rx::Brand<'b>>) -> craft_planes::Field<V, T, crate::rx::Brand<'b>> + 'b) -> Column<'b, K, V> {
         // Shared by the cell and the sort.
         let field = alloc::rc::Rc::new(field);
         let sort_field = field.clone();
         Self::column(name.into(),
-            Some(Box::new(move |cx, rows, key| cx[field(cx.entry(rows, key.clone()))].item_text())),
+            Some(Box::new(move |cx, rows, key| cx[field(cx.cells_of(rows, key))].item_text())),
             None,
-            Some(Box::new(move |cx, rows, a, b| cx[sort_field(cx.entry(rows, a.clone()))].cmp(&cx[sort_field(cx.entry(rows, b.clone()))]))))
+            Some(Box::new(move |cx, rows, a, b| cx[sort_field(cx.cells_of(rows, a))].cmp(&cx[sort_field(cx.cells_of(rows, b))]))))
     }
 }
 
@@ -174,7 +174,8 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
             });
             let colors = crate::theme::colors();
             // A cell of column `i`: its width and its alignment.
-            fn cell_box<'c>(i: usize, widths: &'c crate::rx::Input<'static, Vec<f32>>, aligns: &'c [Align]) -> crate::rx::Element<'c> {
+            fn cell_box<'a: 'c, 'c>(i: usize, widths: crate::rx::Input<'a, Vec<f32>>, aligns: &'c [Align]) -> crate::rx::Element<'c> {
+                let widths: crate::rx::Input<'c, Vec<f32>> = widths.within();
                 div().flex_row().items_center().px_3().min_w_0().overflow_hidden()
                     .style_with(move |cx, s| {
                         let s = s.w(crate::style::px(cx[widths][i]));
@@ -200,7 +201,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
                         .on(crate::rx::Click, move |cx, _| { let now = way(cx); cx[sort] = next_sort(now).map(|w| (i, w)); })
                         .on(crate::rx::KeyDown, move |cx, event| if matches!(event.key, crate::events::Key::Enter | crate::events::Key::Space) { let now = way(cx); cx[sort] = next_sort(now).map(|w| (i, w)); event.stop_propagation(); })
                         .child(div().size_4().child(crate::rx::show(move |cx| way(cx).is_some()).then(move |_| {
-                            div().child(crate::rx::show(move |cx| way(cx) == Some(SortOrder::Ascending))
+                            div().child(crate::rx::show(move |cx| way(crate::rx::outer(cx)) == Some(SortOrder::Ascending))
                                 .then(|_| crate::rx::icon(crate::components::IconName::ChevronUp).into())
                                 .otherwise(|_| crate::rx::icon(crate::components::IconName::ChevronDown).into())).into()
                         })));
@@ -224,8 +225,8 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
             // The rows, keyed: each built once, moved by a sort.
             let body = crate::rx::for_each(move |cx| cx[order].clone()).key(|k: &K| k.clone()).row(move |row| {
                 let k = row.cx[row.item].clone();
-                let entry: &'b Entry<'b, K, V> = collection.entry(k.clone());
-                let is_selected = { let k = k.clone(); move |cx: &Ctx<'b>| cx[selected].as_ref() == Some(&k) };
+                let entry = &*row.cx.alloc(collection.entry(k.clone()));
+                let is_selected = { let k = k.clone(); row.cx.reader(move |cx| cx[selected].as_ref() == Some(&k)) };
                 let mut line = crate::rx::row().role(Role::Row).h_10().border_b_1().border_color(crate::style::Sides::ALL, colors.border).cursor_pointer()
                     .state(State::Selected, is_selected.clone())
                     .when(State::Hover, move |s| s.bg(colors.list_hover))
@@ -236,7 +237,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
                     if let Some(f) = &texts[i] {
                         // Following this row's entry alone.
                         let k = k.clone();
-                        cell = cell.child(div().min_w_0().text_no_wrap().overflow_hidden().text_ellipsis().child(crate::rx::text(move |cx| f(cx, collection, &k))));
+                        cell = cell.child(div().min_w_0().text_no_wrap().overflow_hidden().text_ellipsis().child(crate::rx::text(move |cx| f(crate::rx::outer(cx), collection, &k))));
                     } else if let Some(f) = &views[i] {
                         cell = cell.child(f(row.cx, entry));
                     }

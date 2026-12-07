@@ -11,7 +11,7 @@ use craft_ui::a11y::Role;
 use craft_ui::prelude::Key;
 use craft_ui::prelude::*;
 use craft_ui::rx::{self, components::Button};
-use craft_reactive::Model;
+use craft_ui::rx::Model;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Ids { Root, New, Count, Lock, Locked }
@@ -39,10 +39,10 @@ fn panel<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let count = cx.input(0);
     let locked = cx.input(false);
     div()
-        .child(Button::new(Text::fixed("Save")).primary().id(Ids::New).disabled(|cx| cx[locked]).on_click(|cx| cx[count] += 1))
-        .child(div().id(Ids::Count).child(text(|cx| Text::data(format!("{}", cx[count])))))
-        .child(Button::new(Text::fixed("Lock")).id(Ids::Lock).on_click(|cx| cx[locked] = true))
-        .child(div().id(Ids::Locked).child(text(|cx| Text::data(format!("{}", cx[locked])))))
+        .child(Button::new(Text::fixed("Save")).primary().id(Ids::New).disabled(move |cx| cx[locked]).on_click(move |cx| cx[count] += 1))
+        .child(div().id(Ids::Count).child(text(move |cx| Text::data(format!("{}", cx[count])))))
+        .child(Button::new(Text::fixed("Lock")).id(Ids::Lock).on_click(move |cx| cx[locked] = true))
+        .child(div().id(Ids::Locked).child(text(move |cx| Text::data(format!("{}", cx[locked])))))
         .into()
 }
 
@@ -100,9 +100,9 @@ fn a_checkbox_toggles_its_field_is_announced_and_matches_the_old_one() {
         let locked = cx.input(false);
         div().items_start()
             .child(Checkbox::new(prefs.email).label(Text::fixed("Email me")).id(Boxes::Email))
-            .child(Checkbox::new(prefs.sms).label(Text::fixed("Text me")).id(Boxes::Sms).disabled(|cx| cx[locked]))
-            .child(Button::new(Text::fixed("Lock")).id(Boxes::Lock).on_click(|cx| cx[locked] = true))
-            .child(div().id(Boxes::State).child(text(|cx| Text::data(format!("{:?}", cx[prefs])))))
+            .child(Checkbox::new(prefs.sms).label(Text::fixed("Text me")).id(Boxes::Sms).disabled(move |cx| cx[locked]))
+            .child(Button::new(Text::fixed("Lock")).id(Boxes::Lock).on_click(move |cx| cx[locked] = true))
+            .child(div().id(Boxes::State).child(text(move |cx| Text::data(format!("{:?}", cx[prefs])))))
             
     })).into());
     let n = app.bounds(Boxes::Email);
@@ -162,10 +162,10 @@ fn a_badge_follows_its_count_and_matches_the_old_one() {
     let mut app = Harness::rx(400.0, 300.0, |_| column().id(Badges::Root).items_start().p(px(20.0)).child(rx::view(|cx| {
         let n = cx.input(3usize);
         div().items_start()
-            .child(div().id(Badges::New).child(Badge::new().count(|cx| cx[n]).child(div().w(px(32.0)).h(px(32.0)))))
-            .child(Button::new(Text::fixed("+")).id(Badges::Add).on_click(|cx| cx[n] += 1))
-            .child(Button::new(Text::fixed("many")).id(Badges::Many).on_click(|cx| cx[n] = 500))
-            .child(Button::new(Text::fixed("clear")).id(Badges::Clear).on_click(|cx| cx[n] = 0))
+            .child(div().id(Badges::New).child(Badge::new().count(move |cx| cx[n]).child(div().w(px(32.0)).h(px(32.0)))))
+            .child(Button::new(Text::fixed("+")).id(Badges::Add).on_click(move |cx| cx[n] += 1))
+            .child(Button::new(Text::fixed("many")).id(Badges::Many).on_click(move |cx| cx[n] = 500))
+            .child(Button::new(Text::fixed("clear")).id(Badges::Clear).on_click(move |cx| cx[n] = 0))
             
     })).into());
     let n = app.bounds(Badges::New);

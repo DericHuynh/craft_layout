@@ -28,7 +28,7 @@
 #[allow(unused_imports)]
 use super::*;
 use crate::paint::Bounds;
-use craft_reactive::{Draft, Projection};
+use craft_planes::{Draft, Handle};
 
 /// What an output asks of the layout.
 #[derive(Clone)]
@@ -78,7 +78,7 @@ struct Layout {
     /// The outputs asked for, by key: the element and what it asks.
     tracked: Keyed<'static, u32, (El, Track)>,
     /// Each output's value, and the frame it last changed in.
-    outputs: &'static Projection<'static, u32, (Out, u64)>,
+    outputs: Projection<'static, u32, (Out, u64)>,
 }
 
 crate::local::window_local! {
@@ -87,7 +87,7 @@ crate::local::window_local! {
     static NEXT: core::cell::Cell<u32> = core::cell::Cell::new(1);
     /// The keys of output cells made before their element (`Ui::bounds_cell`),
     /// by the cell's address, until it is mounted.
-    static KEYS: RefCell<alloc::collections::BTreeMap<usize, u32>> = RefCell::new(alloc::collections::BTreeMap::new());
+    static KEYS: RefCell<alloc::collections::BTreeMap<u64, u32>> = RefCell::new(alloc::collections::BTreeMap::new());
     /// `outputs`' change count `sync_layout` last saw.
     static SINCE: core::cell::Cell<u64> = core::cell::Cell::new(0);
     /// Scroll offsets the frame writes back: the element, the cell's
@@ -97,7 +97,7 @@ crate::local::window_local! {
 }
 
 /// Makes the layout family with the root.
-pub(super) fn install(root: &mut Ctx<'_>) {
+pub(super) fn install(root: &mut Ctx<'static>) {
     let tree: Input<'static, u64> = root.input(0);
     let frame: Input<'static, u64> = root.input(1);
     let tracked: Keyed<'static, u32, (El, Track)> = root.keyed();
@@ -117,7 +117,7 @@ fn layout() -> Layout { LAYOUT.with(|l| l.get()).expect("the root is running") }
 /// The layout family's rule: every output asked for, as the layout says
 /// now; an output that changed already this frame keeps its value until
 /// the next.
-fn lay_out(cx: &Ctx<'_>, out: &mut Draft<'_, u32, (Out, u64)>, tree: &Input<'static, u64>, frame: &Input<'static, u64>, tracked: &Keyed<'static, u32, (El, Track)>) {
+fn lay_out(cx: &Ctx<'static>, out: &mut Draft<'_, u32, (Out, u64), Local, Brand<'static>>, tree: Input<'static, u64>, frame: Input<'static, u64>, tracked: Keyed<'static, u32, (El, Track)>) {
     let _ = cx[tree];
     let frame = cx[frame];
     let asked: Vec<(u32, El, Track, Option<Vec<usize>>)> = cx.iter(tracked).map(|(&key, (el, track))| {
@@ -198,7 +198,7 @@ fn output_cell<'b, T: PartialEq + 'b>(cx: &mut Ui<'b>, key: u32, pick: fn(&Out) 
 pub(super) fn bounds_cell<'b>(cx: &mut Ui<'b>) -> Derived<'b, Bounds> {
     let key = new_key();
     let cell = output_cell(cx, key, |out| match out { Out::Bounds(b) => Some(*b), _ => None }, Bounds::default());
-    remember(cx, cell as *const Derived<'static, Bounds> as usize, key);
+    remember(cx, id_of(cell), key);
     cell
 }
 
@@ -207,7 +207,7 @@ pub(super) fn bounds_cell<'b>(cx: &mut Ui<'b>) -> Derived<'b, Bounds> {
 pub(super) fn range_cell<'b>(cx: &mut Ui<'b>) -> Derived<'b, (f32, f32)> {
     let key = new_key();
     let cell = output_cell(cx, key, |out| match out { Out::Range(r) => Some(*r), _ => None }, (0.0, 0.0));
-    remember(cx, cell as *const Derived<'static, (f32, f32)> as usize, key);
+    remember(cx, id_of(cell), key);
     cell
 }
 
@@ -216,18 +216,21 @@ pub(super) fn range_cell<'b>(cx: &mut Ui<'b>) -> Derived<'b, (f32, f32)> {
 pub(super) fn places_cell<'b>(cx: &mut Ui<'b>) -> Derived<'b, Option<Rc<CaretPlaces>>> {
     let key = new_key();
     let cell = output_cell(cx, key, |out| match out { Out::Places(p) => Some(Some(p.clone())), _ => None }, None);
-    remember(cx, cell as *const Derived<'static, Option<Rc<CaretPlaces>>> as usize, key);
+    remember(cx, id_of(cell), key);
     cell
 }
 
-fn remember(cx: &mut Ui<'_>, at: usize, key: u32) {
+/// An output cell's identity (its slot), as `KEYS` knows it.
+fn id_of<'b, T>(cell: Derived<'b, T>) -> u64 { <Derived<'b, T> as Handle<Brand<'b>>>::raw(cell) }
+
+fn remember(cx: &mut Ui<'_>, at: u64, key: u32) {
     KEYS.with(|k| k.borrow_mut().insert(at, key));
     cx.on_cleanup(move |_| KEYS.with(|k| { k.borrow_mut().remove(&at); }));
 }
 
 /// The key of output cell `cell` (made by one of the `_cell` functions).
-pub(super) fn key_of<T>(cell: &Derived<'static, T>) -> u32 {
-    KEYS.with(|k| k.borrow().get(&(cell as *const Derived<'static, T> as usize)).copied()).expect("an output cell made by `Ui::bounds_cell` or its kin")
+pub(super) fn key_of<T>(cell: Derived<'_, T>) -> u32 {
+    KEYS.with(|k| k.borrow().get(&id_of(cell)).copied()).expect("an output cell made by `Ui::bounds_cell` or its kin")
 }
 
 /// Asks the layout for `track` of `el` as output `key`, until `cx`'s scope

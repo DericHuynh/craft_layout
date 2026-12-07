@@ -373,9 +373,9 @@ impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
                 let item = row.item;
                 crate::rx::row().items_center().gap_2().look(&surface).px_2().py_1().text_xs().text_no_wrap().pointer_events_none()
                     .child(div().size_2().rounded_full().style_with(move |cx, s| { let (i, t) = &cx[item]; s.bg(color_of(*i, t)) }))
-                    .child(crate::rx::text(move |cx| label(cx, &cx[item].1)))
+                    .child(crate::rx::text(move |cx| label(crate::rx::outer(cx), &cx[item].1)))
                     .child(div().font_semibold().child(crate::rx::text(move |cx| Text::data(number(value(&cx[item].1))))))
-                    .place(crate::rx::At::overlay_with(move |cx, at| { let (x, y) = tip_at(cx); at.left(crate::style::px(x + 8.0)).top(crate::style::px(y)) }))
+                    .place(crate::rx::At::overlay_with(move |cx, at| { let (x, y) = tip_at(crate::rx::outer(cx)); at.left(crate::style::px(x + 8.0)).top(crate::style::px(y)) }))
                     .into()
             });
             let summary = move |cx: &Ctx<'b>| {
@@ -392,7 +392,7 @@ impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
                     let item = row.item;
                     crate::rx::row().items_center().gap_1p5().text_xs()
                         .child(div().size_2().rounded_full().style_with(move |cx, s| { let (i, t) = &cx[item]; s.bg(color_of(*i, t)) }))
-                        .child(crate::rx::text(move |cx| label(cx, &cx[item].1))).into()
+                        .child(crate::rx::text(move |cx| label(crate::rx::outer(cx), &cx[item].1))).into()
                 });
                 root = root.child(crate::rx::row().flex_wrap().justify_center().gap_3().child(legend));
             }
@@ -557,7 +557,7 @@ impl<'b, N: Clone + PartialEq + 'static> From<Sankey<'b, N>> for View<'b> {
             let canvas = div().size_full().bounds(frame)
                 .on(crate::rx::MouseMove, move |cx, event| {
                     let (x, y) = (event.local.0 - inset, event.local.1 - 4.0);
-                    let (nodes, _) = layout(cx);
+                    let (nodes, _) = layout(crate::rx::outer(cx));
                     let at = nodes.iter().position(|n| x >= n.x - 2.0 && x <= n.x + NODE_WIDTH + 2.0 && y >= n.y && y <= n.y + n.height);
                     if cx[hovered] != at { cx[hovered] = at; }
                 })
@@ -592,11 +592,11 @@ impl<'b, N: Clone + PartialEq + 'static> From<Sankey<'b, N>> for View<'b> {
             let tip = crate::rx::show(move |cx| cx[hovered].and_then(|i| cx[graph].0.get(i).cloned().map(|n| (i, n)))).then(move |row| {
                 let item = row.item;
                 crate::rx::row().items_center().gap_2().look(&surface).px_2().py_1().text_xs().text_no_wrap().pointer_events_none()
-                    .child(crate::rx::text(move |cx| label(cx, &cx[item].1)))
-                    .child(div().font_semibold().child(crate::rx::text(move |cx| { let i = cx[item].0; Text::data(number(layout(cx).0.get(i).map_or(0.0, |n| n.value))) })))
+                    .child(crate::rx::text(move |cx| label(crate::rx::outer(cx), &cx[item].1)))
+                    .child(div().font_semibold().child(crate::rx::text(move |cx| { let i = cx[item].0; Text::data(number(layout(crate::rx::outer(cx)).0.get(i).map_or(0.0, |n| n.value))) })))
                     .place(crate::rx::At::overlay_with(move |cx, at| {
                         let i = cx[item].0;
-                        let (nodes, _) = layout(cx);
+                        let (nodes, _) = layout(crate::rx::outer(cx));
                         let n = nodes.get(i).copied().unwrap_or(SankeyNode { column: 0, x: 0.0, y: 0.0, height: 0.0, value: 0.0 });
                         at.left(crate::style::px(n.x + inset + NODE_WIDTH + 6.0)).top(crate::style::px(n.y))
                     }))

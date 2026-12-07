@@ -22,7 +22,7 @@ use craft_ui::keymap::{self, Action};
 use craft_ui::rx::NamedAction;
 use craft_ui::prelude::*;
 use craft_ui::rx::components::{Button, Chart, Command, CommandPalette, Dialog, Select, Table, TextInput};
-use craft_reactive::Model;
+use craft_ui::rx::Model;
 
 // --- Words: every visible text is a message ----------------------------------
 
@@ -151,7 +151,7 @@ impl<'b> Tracker<'b> {
     /// Called from the button and from the dialog's Enter alike. A handler
     /// is one transaction: readers see the issue, the cleared draft and the
     /// closed dialog together.
-    fn create(self, cx: &mut Ctx<'b>) {
+    fn create<'c>(self, cx: &mut Ctx<'c>) where 'b: 'c {
         if cx[self.draft].trim().is_empty() { return; }
         let id = cx[self.next];
         cx[self.next] += 1;
@@ -162,13 +162,14 @@ impl<'b> Tracker<'b> {
         cx[self.adding] = false;
     }
 
-    fn close(self, cx: &mut Ctx<'b>, id: u32) {
+    fn close<'c>(self, cx: &mut Ctx<'c>, id: u32) where 'b: 'c {
         // An entry's cells: one field written, its readers alone run.
-        let issue = cx.entry(self.issues, id);
-        cx[issue.open] = false;
+        // An entry: the readers of this issue alone run.
+        let issue = self.issues.entry(id);
+        cx[&issue].open = false;
     }
 
-    fn close_all(self, cx: &mut Ctx<'b>) {
+    fn close_all<'c>(self, cx: &mut Ctx<'c>) where 'b: 'c {
         let ids: Vec<u32> = cx.iter(self.issues).map(|(&id, _)| id).collect();
         for id in ids { self.close(cx, id); }
     }
@@ -208,9 +209,9 @@ impl<'b> Tracker<'b> {
     /// A row per open issue, each reading its own entry's title alone.
     fn list(self) -> impl IntoView<'b> {
         column().gap_1().child(for_each_in(self.shown).row(move |row| {
-            let issue = row.cx.entry(self.issues, *row.item.key());
+            let issue = row.cx.alloc(self.issues.within().entry(*row.item.key()));
             // The user's words, read by reference: no copy at the call.
-            text_of(move |cx| &cx[issue.title])
+            text_of(move |cx| &cx[issue].title)
                 .px_2().rounded_md().when(State::Hover, |s| s.bg(ColorToken::Accent)).into()
         }))
     }

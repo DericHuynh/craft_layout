@@ -9,6 +9,7 @@
 
 use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Labeled, Ui, View, div};
 use crate::a11y::{Role, State};
+use crate::rx::Nested;
 use crate::style::{Hsla, Rgba};
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
@@ -65,11 +66,11 @@ impl<'b> From<ColorPicker<'b>> for View<'b> {
             // A color hovered in the palette, shown without being picked.
             let preview = cx.input(None::<Rgba>);
             let shown = move |cx: &Ctx<'b>| cx[preview].or(cx[value]);
-            let set = move |cx: &mut Ctx<'b>, color: Rgba| {
+            let set = crate::rx::callback_with(move |cx, color: Rgba| {
                 if cx[value] == Some(color) { return; }
                 cx[value] = Some(color);
                 if let Some(f) = on_change { crate::rx::enter(cx, this, move |cx| f(cx, color)); }
-            };
+            });
             let name = name.unwrap_or_else(|| crate::rx::Text::from(crate::strings::KitMessage::PickColor));
             let swatch = div().size_8().rounded_md().border_1().border_color(crate::style::Sides::ALL, crate::theme::colors().border)
                 .role(Role::Button).aria_label(name.clone()).focusable().cursor_pointer()
@@ -92,7 +93,7 @@ impl<'b> From<ColorPicker<'b>> for View<'b> {
                 cx.effect(move |cx| (cx[h], cx[s], cx[l], cx[a]), move |cx, now| {
                     if now == opened { return; }
                     let (h, s, l, a) = now;
-                    set(cx, Rgba::from(Hsla { h, s: s / 100.0, l: l / 100.0, a: a / 100.0 }));
+                    set(cx.nested(), Rgba::from(Hsla { h, s: s / 100.0, l: l / 100.0, a: a / 100.0 }));
                 });
                 let code = cx[value].map(hex_code).unwrap_or_default();
                 let hex = cx.input(code);
@@ -105,7 +106,7 @@ impl<'b> From<ColorPicker<'b>> for View<'b> {
                             .state(State::Selected, move |cx| cx[value] == Some(color))
                             .when(State::Hover, move |s| s.border_color(crate::style::Sides::ALL, colors.ring))
                             .on(crate::rx::Hover, move |cx, &on| cx[preview] = if on { Some(color) } else { None })
-                            .on(crate::rx::Click, move |cx, _| { cx[preview] = None; set(cx, color); cx[open] = false; }));
+                            .on(crate::rx::Click, move |cx, _| { cx[preview] = None; set(cx.nested(), color); cx[open] = false; }));
                     }
                     grid = grid.child(line);
                 }
@@ -114,7 +115,7 @@ impl<'b> From<ColorPicker<'b>> for View<'b> {
                     .child(super::Slider::new(cell).range(0.0, max).step(1.0).label(name));
                 let field = div().on(crate::rx::KeyDown, move |cx, event| {
                     if event.key != crate::events::Key::Enter { return; }
-                    if let Some(color) = Rgba::parse_hex(cx[hex].trim()) { set(cx, color); cx[open] = false; }
+                    if let Some(color) = Rgba::parse_hex(cx[hex].trim()) { set(cx.nested(), color); cx[open] = false; }
                     event.stop_propagation();
                 }).child(crate::rx::text_input::TextInput::new(hex).label(crate::strings::KitMessage::HexCode));
                 crate::rx::portal(crate::rx::column().gap_3().p_3().w(crate::style::px(240.0)).role(Role::Dialog).aria_label(name.clone())

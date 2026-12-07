@@ -260,22 +260,22 @@ pub struct Resource<'b, T: 'static> {
     pub(crate) joined: &'b core::cell::Cell<Option<craft_planes::Joined>>,
 }
 
-impl<T: 'static> Resource<'_, T> {
+impl<'b, T: 'static> Resource<'b, T> {
     /// Fetches again with the same key. Inside an action ([`Ui::action`])
     /// the action waits for the answer: its optimistic writes stay until
     /// the new value shows.
-    pub fn reload(&self, cx: &mut Ctx<'_>) {
+    pub fn reload<'c>(&self, cx: &mut Ctx<'c>) where 'b: 'c {
         if let Some(joined) = cx.join_action() && let Some(older) = self.joined.replace(Some(joined)) { cx.leave_action(older); }
         cx[self.reloads] += 1;
     }
     /// The value, once a fetch has landed and none is in flight (tracked):
     /// `None` while loading. With a `Result` value, `Some(Err(..))` is the
     /// failed state.
-    pub fn loaded<'a>(&self, cx: &'a Ctx<'_>) -> Option<&'a T> {
+    pub fn loaded<'a, 'c>(&self, cx: &'a Ctx<'c>) -> Option<&'a T> where 'b: 'c {
         if cx[self.pending] { None } else { cx[self.value].as_ref() }
     }
     /// Whether a fetch is in flight (tracked).
-    pub fn loading(&self, cx: &Ctx<'_>) -> bool { cx[self.pending] }
+    pub fn loading<'c>(&self, cx: &Ctx<'c>) -> bool where 'b: 'c { cx[self.pending] }
 }
 
 /// Runs the engine handler `id` with `event` (a stale one does nothing).
@@ -287,7 +287,7 @@ pub(super) fn call<E: Clone + 'static>(id: crate::rx::HandlerId<E>, event: &E) {
     // it once the root is done, not never.
     if BUSY.with(|b| b.get()) {
         let event = event.clone();
-        QUEUED.with(|q| q.borrow_mut().push(Box::new(move |cx: &mut Ctx<'_>| { cx.call(id, &event); })));
+        QUEUED.with(|q| q.borrow_mut().push(Box::new(move |cx: &mut Ctx<'static>| { cx.call(id, &event); })));
         return;
     }
     with_root(|cx| cx.call(id, event));
@@ -550,8 +550,8 @@ impl<'b> Element<'b> {
     /// a write of the item's offset.
     /// Tells `cell` how far its content can scroll on each axis (its
     /// content beyond its own size, as laid out): a scrollbar's extent.
-    pub fn scroll_range(mut self, cell: Derived<'b, (f32, f32)>) -> Self { self.scrolling_part().scroll_range = Some(cell); self }
-    pub fn scroll_offset(mut self, cell: Input<'b, (f32, f32)>) -> Self { self.scrolling_part().scroll_offset = Some(cell); if self.scrolling_part().scroll.is_none() { self.scrolling_part().scroll = Some((false, true)); } self }
+    pub fn scroll_range<'a: 'b>(mut self, cell: Derived<'a, (f32, f32)>) -> Self { self.scrolling_part().scroll_range = Some(cell.within()); self }
+    pub fn scroll_offset<'a: 'b>(mut self, cell: Input<'a, (f32, f32)>) -> Self { self.scrolling_part().scroll_offset = Some(cell.within()); if self.scrolling_part().scroll.is_none() { self.scrolling_part().scroll = Some((false, true)); } self }
     /// A modal: focus enters it, Tab stays inside, and focus goes back to
     /// what opened it when it goes.
     pub fn modal(mut self) -> Self { self.overlay_part().modal = Some(true); self }
@@ -560,11 +560,11 @@ impl<'b> Element<'b> {
     pub fn focus_scope(mut self) -> Self { self.overlay_part().modal = Some(false); self }
     /// Writes its laid-out bounds to `cell` after each layout that moves it
     /// ([`Ui::bounds_cell`]).
-    pub fn bounds(mut self, cell: Derived<'b, crate::paint::Bounds>) -> Self { self.bounds = Some((cell, false)); self }
+    pub fn bounds<'a: 'b>(mut self, cell: Derived<'a, crate::paint::Bounds>) -> Self { self.bounds = Some((cell.within(), false)); self }
     /// Its bounds in the content of the scroll container it is in, as a
     /// cell: where it is in what scrolls, which scrolling does not change
     /// (a list's anchoring rule reads it).
-    pub fn bounds_in_content(mut self, cell: Derived<'b, crate::paint::Bounds>) -> Self { self.bounds = Some((cell, true)); self }
+    pub fn bounds_in_content<'a: 'b>(mut self, cell: Derived<'a, crate::paint::Bounds>) -> Self { self.bounds = Some((cell.within(), true)); self }
     /// Where the bytes `bytes` of its laid-out text (its first text child's)
     /// are, relative to it, as a cell the frame writes after each layout
     /// that moved them or when the bytes asked about change: a caret, a
@@ -574,7 +574,7 @@ impl<'b> Element<'b> {
     /// written.
     pub fn caret_places(mut self, cell: Derived<'b, Option<alloc::rc::Rc<super::CaretPlaces>>>, bytes: Derived<'b, Vec<usize>>) -> Self { self.drawing_part().caret_places = Some((cell, bytes)); self }
     /// Fills `slot` with this element while it is mounted ([`Ui::node_ref`]).
-    pub fn node_ref(mut self, slot: Input<'b, Option<crate::view::ElementRef>>) -> Self { self.node_ref = Some(slot); self }
+    pub fn node_ref<'a: 'b>(mut self, slot: Input<'a, Option<crate::view::ElementRef>>) -> Self { self.node_ref = Some(slot.within()); self }
     /// Whether Tab stops at it, following `f` (a group's one stop).
     pub fn tab_stop(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.tab_stop = Some(Box::new(f)); self }
     /// Its role for assistive technology (`Role::Button`, …).

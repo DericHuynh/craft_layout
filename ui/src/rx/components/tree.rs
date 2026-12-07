@@ -8,6 +8,7 @@
 //! Which folders are open is a set of keys, the tree's own or kept where
 //! the app says ([`Tree::expanded`]).
 
+use crate::rx::Nested;
 use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Ui, View, div, kit};
 use crate::a11y::{Role, State};
 use crate::looks::ListPart;
@@ -140,9 +141,9 @@ impl<'b, K: Ord + Clone + 'static> From<Tree<'b, K>> for View<'b> {
                 let Some(path) = path else { return };
                 if path.iter().any(|k| !cx[open].contains(k)) { cx[open].extend(path); }
             });
-            let toggle = move |cx: &mut Ctx<'b>, key: &K| {
-                if !cx[open].remove(key) { cx[open].insert(key.clone()); }
-            };
+            let toggle = crate::rx::callback_with(move |cx, key: K| {
+                if !cx[open].remove(&key) { cx[open].insert(key); }
+            });
             let look = |part| kit::<crate::looks::List>(&part);
             let option_look: &'b crate::recipe::Look = cx.alloc(look(ListPart::Option));
             let mut root = crate::rx::column().role(Role::Tree).focusable()
@@ -161,20 +162,20 @@ impl<'b, K: Ord + Clone + 'static> From<Tree<'b, K>> for View<'b> {
                         Key::Right => {
                             let Some(a) = at else { return };
                             let row = &rows[a];
-                            if row.folder && !row.expanded { toggle(cx, &row.key); None }
+                            if row.folder && !row.expanded { toggle(cx.nested(), row.key.clone()); None }
                             else if row.folder { rows.get(a + 1).filter(|e| e.depth > row.depth && !e.disabled).map(|_| a + 1) }
                             else { None }
                         }
                         Key::Left => {
                             let Some(a) = at else { return };
                             let row = &rows[a];
-                            if row.folder && row.expanded { toggle(cx, &row.key); None }
+                            if row.folder && row.expanded { toggle(cx.nested(), row.key.clone()); None }
                             else { row.parent.as_ref().and_then(|p| rows.iter().position(|e| e.key == *p)) }
                         }
                         Key::Enter => {
                             let Some(a) = at else { return };
                             let row = &rows[a];
-                            if row.folder { toggle(cx, &row.key); }
+                            if row.folder { toggle(cx.nested(), row.key.clone()); }
                             else if let Some(f) = confirm { f(cx, &row.key); }
                             None
                         }
@@ -186,7 +187,7 @@ impl<'b, K: Ord + Clone + 'static> From<Tree<'b, K>> for View<'b> {
             if let Some(name) = name { root = root.aria_label(name); }
             let rows = crate::rx::for_each(move |cx| cx[shown].clone()).key(|e: &Entry<K>| e.key.clone()).row(move |row| {
                 let entry = row.item;
-                let is_selected = move |cx: &Ctx<'b>| cx[selected].as_ref() == Some(&cx[entry].key);
+                let is_selected = row.cx.reader(move |cx| cx[selected].as_ref() == Some(&cx[entry].key));
                 let mut item = crate::rx::row().items_center().role(Role::TreeItem)
                     .state(State::Selected, is_selected)
                     .state(State::Expanded, move |cx| cx[entry].expanded)
@@ -204,7 +205,7 @@ impl<'b, K: Ord + Clone + 'static> From<Tree<'b, K>> for View<'b> {
                         let e = cx[entry].clone();
                         if e.disabled { return; }
                         cx[selected] = Some(e.key.clone());
-                        if e.folder { toggle(cx, &e.key); }
+                        if e.folder { toggle(cx.nested(), e.key.clone()); }
                     });
                 item.style.refine(&option_look.base);
                 // A folder's chevron points down while it is open.

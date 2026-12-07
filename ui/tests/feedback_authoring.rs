@@ -4,6 +4,7 @@
 //! `developer_feedback.rs`; `FEEDBACK.md` lists every row.
 #![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
+use craft_ui::rx::Nested;
 use craft_ui::render::PaintOp;
 use craft_ui::rx::components::{Button, Checkbox};
 use craft_ui::prelude::*;
@@ -315,16 +316,16 @@ fn row16_a_complete_editable_dialog_from_the_kit() {
         let name = cx.input(String::from("Ada"));
         let public = cx.input(false);
         let s = s.clone();
-        let save = move |cx: &mut Ui<'_>| { *s.borrow_mut() = Some((cx[name].clone(), cx[public])); cx[open] = false; };
-        let save: &dyn Fn(&mut Ui<'_>) = cx.alloc(save);
+        // Kept by this scope, run from the dialog's (inside it).
+        let save: craft_ui::rx::Callback<'_, '_> = cx.alloc(craft_ui::rx::callback(move |cx| { *s.borrow_mut() = Some((cx[name].clone(), cx[public])); cx[open] = false; }));
         column()
             .child(Button::new(Text::fixed("Edit profile")).id(Ids::Open).on_click(move |cx| cx[open] = true))
             .child(Dialog::new(open).title(Text::fixed("Edit profile"))
                 .content(move |_| column().gap_3()
-                    .child(Field::new(Text::fixed("Display name"), TextInput::new(name).on_submit(move |cx| save(cx))).id(Ids::Title))
+                    .child(Field::new(Text::fixed("Display name"), TextInput::new(name).on_submit(move |cx| save(cx.nested()))).id(Ids::Title))
                     .child(Checkbox::new(public).label(Text::fixed("Show on my public page")))
                     .into())
-                .footer(move |_| row().gap_2().child(Button::new(Text::fixed("Cancel")).on_click(move |cx| cx[open] = false)).child(Button::new(Text::fixed("Save")).primary().on_click(move |cx| save(cx))).into()))
+                .footer(move |_| row().gap_2().child(Button::new(Text::fixed("Cancel")).on_click(move |cx| cx[open] = false)).child(Button::new(Text::fixed("Save")).primary().on_click(move |cx| save(cx.nested()))).into()))
             .into()
     });
     app.click(Ids::Open);

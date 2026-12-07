@@ -141,10 +141,10 @@ impl<'b> Ui<'b> {
     pub fn shared<K: Ord + Clone + 'static, V: Clone + PartialEq + 'static>(&mut self, store: &Shared<K, V>) -> Keyed<'b, K, V> {
         let id = store.0.id;
         if let Some(view) = VIEWS.with(|v| v.borrow().iter().find(|(i, _, _)| *i == id).map(|(_, _, any)| any.clone())) {
-            return view.downcast_ref::<View<K, V>>().expect("a store's view has its type").keyed;
+            return view.downcast_ref::<View<K, V>>().expect("a store's view has its type").keyed.within();
         }
         // Made in the window's root: it lives as long as the window.
-        let root = self.root();
+        let keyed = self.0.at_root(|root| {
         let keyed: Keyed<'static, K, V> = root.keyed();
         for (key, value) in store.0.data.borrow().iter() { root.insert(keyed, key.clone(), value.clone()); }
         let view = Rc::new(View { store: store.0.clone(), keyed, seen: Cell::new(store.0.seq.get()) });
@@ -190,5 +190,7 @@ impl<'b> Ui<'b> {
         );
         VIEWS.with(|v| v.borrow_mut().push((id, view.clone() as Rc<dyn Mirror>, view as Rc<dyn core::any::Any>)));
         keyed
+        });
+        keyed.within()
     }
 }

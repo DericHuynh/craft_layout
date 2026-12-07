@@ -4,9 +4,9 @@
 
 #[allow(unused_imports)]
 use super::*;
-use craft_reactive::Bindings;
+use craft_planes::Bindings;
 
-type Family<T, D> = &'static Bindings<'static, 'static, T, At<D>>;
+type Family<T, D> = Bindings<T, At<D>, Brand<'static>>;
 
 /// A binding's target, and the contexts it was built under: its family
 /// enters them around its compute (`around`), so a compute is the
@@ -51,7 +51,7 @@ crate::local::window_local! {
 }
 
 /// Makes the families with the root.
-pub(super) fn install(root: &mut Ctx<'_>) {
+pub(super) fn install(root: &mut Ctx<'static>) {
     let families = Families {
         text: root.bindings_around(deliver_text, around),
         label: root.bindings_around(|_, at, text: &super::Text| {
@@ -76,7 +76,7 @@ pub(super) fn uninstall() { FAMILIES.with(|f| f.set(None)); }
 pub(super) fn families() -> Families { FAMILIES.with(|f| f.get()).expect("the root is running") }
 
 /// A built text: its words, its runs' colors, its message key.
-fn deliver_text(_: &mut Ctx<'_>, at: &mut At<TextTarget>, (text, _): &(super::Text, u64)) {
+fn deliver_text(_: &mut Ctx<'static>, at: &mut At<TextTarget>, (text, _): &(super::Text, u64)) {
     let target = &mut at.to;
     let el = target.el;
     graph::set(el, graph::Attr::Text(ElementText::Owned(text.shown())));
@@ -101,6 +101,6 @@ impl<'b> Ui<'b> {
     /// run under the contexts it was built in.
     pub(super) fn bind<T: PartialEq + 'static, D: 'static>(&mut self, family: Family<T, D>, target: D, compute: Box<dyn Fn(&Ctx<'b>) -> T + 'b>) {
         // The builder's box, as it is: the family enters the contexts.
-        self.0.bind_boxed(family, At { to: target, contexts: super::context::captured() }, compute);
+        self.0.bind_boxed(family.within(), At { to: target, contexts: super::context::captured() }, compute);
     }
 }

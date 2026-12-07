@@ -209,14 +209,14 @@ impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
                 }));
                 let items = crate::rx::for_each(move |cx| cx[shown].get(index).map(|s| s.items.clone()).unwrap_or_default()).pairs().row(move |row| {
                     let item = row.item;
-                    let off = move |cx: &Ctx<'b>| disabled(cx, &cx[item]);
+                    let off = row.cx.reader(move |cx| disabled(crate::rx::outer(cx), &cx[item]));
                     let mut option = crate::rx::row().items_center().role(Role::Option)
                         .state(State::Selected, move |cx| cx[selected].as_ref() == Some(&cx[item]))
                         .state(State::Disabled, off)
                         .look(&option_look.interactions())
                         .on(crate::rx::Click, move |cx, _| {
                             let chosen = cx[item].clone();
-                            if disabled(cx, &chosen) { return; }
+                            if disabled(crate::rx::outer(cx), &chosen) { return; }
                             cx[selected] = Some(chosen.clone());
                             if let Some(f) = confirm { crate::rx::enter(cx, this, move |cx| f(cx, &chosen)); }
                         });
@@ -228,15 +228,15 @@ impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
                         s
                     });
                     if let Some(checked) = checked {
-                        let on = move |cx: &Ctx<'b>| checked(cx, &cx[item]);
+                        let on = row.cx.reader(move |cx| checked(crate::rx::outer(cx), &cx[item]));
                         option = option.state(State::Checked, on)
                             .item(div().size_4().child(crate::rx::show(on).then(|_| crate::rx::icon(crate::components::IconName::Check).into())), |it| it.flex_shrink_0());
                     }
-                    option = option.item(div().text_no_wrap().child(crate::rx::text(move |cx| label(cx, &cx[item]))), |it| it.flex_1());
+                    option = option.item(div().text_no_wrap().child(crate::rx::text(move |cx| label(crate::rx::outer(cx), &cx[item]))), |it| it.flex_1());
                     if let Some(hint) = hint {
                         // Named by its label alone, not the hint after it.
                         let now = row.cx.untracked(item).clone();
-                        option = option.aria_label(label(row.cx, &now));
+                        option = option.aria_label(label(crate::rx::outer(row.cx), &now));
                         let kbd = kit::<crate::looks::Kbd>(&());
                         option = option.child(crate::rx::show(move |cx| hint(&cx[item]).is_some()).then(move |_| {
                             crate::rx::row().items_center().look(&kbd).text_no_wrap().child(crate::rx::text(move |cx| hint(&cx[item]).unwrap_or_default())).into()

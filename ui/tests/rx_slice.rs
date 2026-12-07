@@ -14,8 +14,8 @@ impl Names<kind::Id> for Ids {}
 fn counter<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let count = cx.input(0);
     div()
-        .child(div().id(Ids::Count).child(text(|cx| Text::data(format!("{}", cx[count])))))
-        .child(rx::button().child(Text::fixed("+")).id(Ids::Plus).on(Click, |cx, _| cx[count] += 1))
+        .child(div().id(Ids::Count).child(text(move |cx| Text::data(format!("{}", cx[count])))))
+        .child(rx::button().child(Text::fixed("+")).id(Ids::Plus).on(Click, move |cx, _| cx[count] += 1))
         .into()
 }
 
@@ -30,8 +30,8 @@ fn a_counter_counts() {
 fn branchy<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let open = cx.input(true);
     div()
-        .child(rx::button().child(Text::fixed("toggle")).id(Ids::Toggle).on(Click, |cx, _| cx[open] = !cx[open]))
-        .child(show(|cx| cx[open]).then(|Row { cx, .. }| {
+        .child(rx::button().child(Text::fixed("toggle")).id(Ids::Toggle).on(Click, move |cx, _| cx[open] = !cx[open]))
+        .child(show(move |cx| cx[open]).then(|Row { cx, .. }| {
             // The branch's own state: fresh each time it shows.
             let n = cx.input(0);
             div().id(Ids::Branch)
@@ -56,7 +56,7 @@ fn a_branch_keeps_its_state_while_shown_and_loses_it_when_hidden() {
 fn list<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let items = cx.input(vec![1u32, 2, 3]);
     div().id(Ids::List)
-        .child(for_each(|cx| cx[items].clone()).key(|id| *id).row(move |Row { cx, item, .. }| {
+        .child(for_each(move |cx| cx[items].clone()).key(|id| *id).row(move |Row { cx, item, .. }| {
             let id = cx[item];
             div().id(Ids::Row(id))
                 .child(label(Text::data(&format!("item {id}"))))
@@ -87,14 +87,14 @@ fn more<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let keys = cx.input(String::new());
     let hovered = cx.input(false);
     div()
-        .child(div().id(More::Bar).h(px(10.0)).style_with(|cx, s| s.w(px(if cx[wide] { 200.0 } else { 50.0 }))))
-        .child(rx::button().child(Text::fixed("grow")).id(More::Grow).on(Click, |cx, _| cx[wide] = true))
+        .child(div().id(More::Bar).h(px(10.0)).style_with(move |cx, s| s.w(px(if cx[wide] { 200.0 } else { 50.0 }))))
+        .child(rx::button().child(Text::fixed("grow")).id(More::Grow).on(Click, move |cx, _| cx[wide] = true))
         .child(div().id(More::Keys).w(px(100.0)).h(px(20.0)).focusable()
-            .on(KeyDown, |cx, e| if let Key::Char(c) = e.key { cx[keys].push(c) })
-            .on(Typed, |cx, t| cx[keys].push_str(t))
-            .child(div().id(More::Typed).child(text(|cx| Text::data(cx[keys].clone())))))
-        .child(div().id(More::Hover).w(px(40.0)).h(px(40.0)).on(Hover, |cx, &on| cx[hovered] = on)
-            .style_with(|cx, s| if cx[hovered] { s.w(px(60.0)) } else { s }))
+            .on(KeyDown, move |cx, e| if let Key::Char(c) = e.key { cx[keys].push(c) })
+            .on(Typed, move |cx, t| cx[keys].push_str(t))
+            .child(div().id(More::Typed).child(text(move |cx| Text::data(cx[keys].clone())))))
+        .child(div().id(More::Hover).w(px(40.0)).h(px(40.0)).on(Hover, move |cx, &on| cx[hovered] = on)
+            .style_with(move |cx, s| if cx[hovered] { s.w(px(60.0)) } else { s }))
         .into()
 }
 
@@ -126,8 +126,8 @@ fn routed<'b>(cx: &mut Ui<'b>) -> View<'b> {
     let screen = cx.input(Screen::List);
     let loaded = cx.input(String::new());
     div()
-        .child(rx::button().child(Text::fixed("open 7")).id(Route::Open(7)).on(Click, |cx, _| cx[screen] = Screen::Item(7)))
-        .child(show(|cx| match cx[screen] { Screen::Item(id) => Some(id), Screen::List => None }).then(move |Row { cx: _, item: id, .. }| {
+        .child(rx::button().child(Text::fixed("open 7")).id(Route::Open(7)).on(Click, move |cx, _| cx[screen] = Screen::Item(7)))
+        .child(show(move |cx| match cx[screen] { Screen::Item(id) => Some(id), Screen::List => None }).then(move |Row { cx: _, item: id, .. }| {
             div().id(Route::Detail)
                 .child(text(move |cx| Text::data(format!("item {}", cx[id]))))
                 .child(rx::button().child(Text::fixed("back")).id(Route::Back).on(Click, move |cx, _| cx[screen] = Screen::List))
@@ -137,7 +137,7 @@ fn routed<'b>(cx: &mut Ui<'b>) -> View<'b> {
                 }))
                 .into()
         }))
-        .child(div().id(Route::Loaded).child(text(|cx| Text::data(cx[loaded].clone()))))
+        .child(div().id(Route::Loaded).child(text(move |cx| Text::data(cx[loaded].clone()))))
         .into()
 }
 
@@ -185,10 +185,10 @@ impl Names<kind::Id> for Anim {}
 fn a_transition_eases_and_lands_exactly() {
     let mut app = Harness::rx(400.0, 100.0, |_| craft_ui::rx::column().id(Anim::Root).child(craft_ui::rx::view(|cx| {
         let open = cx.input(false);
-        let width = cx.animated(|cx| if cx[open] { 200.0 } else { 0.0 }, 300.0);
+        let width = cx.animated(move |cx| if cx[open] { 200.0 } else { 0.0 }, 300.0);
         div()
-            .child(div().id(Anim::Bar).h(px(16.0)).style_with(|cx, s| s.w(px(cx[width]))))
-            .child(rx::button().child(Text::fixed("open")).id(Anim::Open).on(Click, |cx, _| cx[open] = true))
+            .child(div().id(Anim::Bar).h(px(16.0)).style_with(move |cx, s| s.w(px(cx[width]))))
+            .child(rx::button().child(Text::fixed("open")).id(Anim::Open).on(Click, move |cx, _| cx[open] = true))
             
     })).into());
     assert_eq!(app.bounds(Anim::Bar).width, 0.0);
