@@ -24,6 +24,9 @@ fn params(spec: &Spec) -> LayoutParams {
     };
     p.rules.size = Xy::new(size(frame.size[0]), size(frame.size[1]));
     p.rules.padding = Xy::new(frame.padding[0].map(lu), frame.padding[1].map(lu));
+    let bound = |b: Option<Len>| b.map(|v| craft_layout::Size::Pixels(lu(v)));
+    p.rules.min = Xy::new(bound(frame.min[0]), bound(frame.min[1]));
+    p.rules.max = Xy::new(bound(frame.max[0]), bound(frame.max[1]));
     p.layout.arrangement = ChildrenLayout::Sequence {
         axis: if axis == 0 { Axis::X } else { Axis::Y },
         arrange: match arrange {
@@ -55,7 +58,8 @@ fn random_frame(rng: &mut StdRng) -> Frame {
         _ => Size::Fit,
     };
     let pad = |rng: &mut StdRng| if rng.random_range(0..3) == 0 { PX * rng.random_range(0..8) } else { 0 };
-    Frame { size: [size(rng), size(rng)], padding: [[pad(rng), pad(rng)], [pad(rng), pad(rng)]] }
+    let bound = |rng: &mut StdRng| (rng.random_range(0..5) == 0).then(|| length(rng));
+    Frame { size: [size(rng), size(rng)], padding: [[pad(rng), pad(rng)], [pad(rng), pad(rng)]], min: [bound(rng), bound(rng)], max: [bound(rng), bound(rng)] }
 }
 
 fn random_item(rng: &mut StdRng) -> Item {
@@ -263,7 +267,14 @@ impl Pair {
             let theirs = [r.x[0], r.x[1], r.y[0], r.y[1]].map(|v| v.units());
             let ours = rects[&node];
             let off = (0..4).map(|e| (ours[e] - theirs[e]).abs()).max().unwrap();
-            assert!(off <= 1, "{context}: {:?}\n ours {ours:?}\n theirs {theirs:?}", self.flat.decl(node));
+            if off > 1 {
+                let px = |r: [Len; 4]| r.map(|v| v as f64 / 65536.0);
+                let theirs_of = |n: Node| { let r = self.tree.layout(&self.ids[&n]).unwrap(); [r.x[0], r.x[1], r.y[0], r.y[1]].map(|v| v.units()) };
+                let parent = self.flat.parent(node).unwrap_or(node);
+                let node = parent;
+                let children: Vec<String> = self.flat.children(node).map(|c| format!("  {:?} {:?}\n    ours {:?} theirs {:?}", self.flat.decl(c), self.flat.item(c), px(rects[&c]), px(theirs_of(c)))).collect();
+                panic!("{context}: ours {:?} theirs {:?}\n parent {:?}\n  ours {:?} theirs {:?}\n its children:\n{}", px(ours), px(theirs), self.flat.decl(node), px(rects[&node]), px(theirs_of(node)), children.join("\n"));
+            }
             off_by_one += usize::from(off == 1);
             assert_eq!(self.flat.size_of(node), [ours[1] - ours[0], ours[3] - ours[2]], "{context}: size_of");
         }
