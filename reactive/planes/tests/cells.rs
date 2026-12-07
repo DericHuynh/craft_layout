@@ -193,3 +193,42 @@ fn len_and_keys() {
         assert_eq!(runs.get(), 4);
     });
 }
+
+/// An app: setup builds the graph and its handler; each event a
+/// transaction, effects delivered at its end.
+#[test]
+fn an_app_handles_events() {
+    let shown = Rc::new(Cell::new(0u32));
+    let s = shown.clone();
+    let mut app = craft_planes::App::new(move |cx| {
+        let count = cx.input(0u32);
+        let doubled = cx.derive(move |cx| cx[count] * 2);
+        let s = s.clone();
+        cx.effect(move |cx| cx[doubled], move |_, v| s.set(v));
+        Box::new(move |cx, by: u32| cx[count] += by)
+    });
+    assert_eq!(shown.get(), 0);
+    app.send(3);
+    assert_eq!(shown.get(), 6);
+    app.send(1);
+    assert_eq!(shown.get(), 8);
+    assert!(app.take_diagnostics().is_empty());
+    assert_eq!(app.poll(), 0);
+}
+
+/// A lens reads and writes a part of a place; a reader of the lens
+/// tracks the whole place.
+#[test]
+fn a_lens_is_a_part_of_a_place() {
+    root(|cx| {
+        let pair = cx.input((String::from("a"), 1u32));
+        let first = craft_planes::lens(pair, |p: &(String, u32)| &p.0, |p: &mut (String, u32)| &mut p.0);
+        let len = cx.derive(move |cx| cx[first].len());
+        assert_eq!(cx[len], 1);
+        cx[first].push_str("bc");
+        assert_eq!(cx[len], 3);
+        assert_eq!(cx[pair].0, "abc");
+        cx[pair].1 = 2;
+        assert_eq!(cx[first], "abc");
+    });
+}

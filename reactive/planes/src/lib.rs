@@ -43,6 +43,8 @@ mod inspect;
 pub use inspect::{Trace, Mismatch, Census, Diagnostic, ROUND_LIMIT};
 mod bindings;
 pub use bindings::{Bindings, Binding};
+mod app;
+pub use app::{App, Lens, lens};
 mod model;
 pub use model::{Model, ModelCells, Lendable, Field, Mut, Lend, __lend_cells};
 /// `#[derive(Model)]`: a struct whose fields are cells of their own.

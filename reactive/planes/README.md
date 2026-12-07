@@ -573,7 +573,7 @@ paths that have them now.
 | `writable`, `derive_in_place`, `which`, `replace`, `take`, `is_observed` | yes (`tests/cells.rs`) |
 | `recursive_family` | yes (the rule is handed its family's handle) |
 | models: `#[derive(Model)]`, `model`, nested `#[model]` fields, `fields` (a model's, an entry's, a writable cell's), `entry` | yes (`src/model.rs`, `tests/models.rs`) |
-| models: `lens`, `field_of` (a part of a place by closures) | not yet |
+| `lens` (a part of a place by closures) | yes: over any handle `cx` indexes (`Lens`); `field_of` is what a model's `Field` handles are |
 | scopes: `scope`, `scope_in`, `on_cleanup`, `this`, dispose | yes |
 | scopes: handlers (`handler`, `call`, `has_handler`), `enter`, `is_live`, disposing one effect (`effect` and `on_change` return an `Effect`) | yes (`tests/handlers.rs`) |
 | scopes: `alloc` | not needed: closures own what they capture |
@@ -582,7 +582,7 @@ paths that have them now.
 | async: merged holds (a transition: writes held with the fetches they started, revealed together) | not yet: a new question shows its old answer, pending, until it lands; nothing else is held |
 | `bindings`, `bindings_around`, `bind`, `unbind` | yes (`src/bindings.rs`, `tests/bindings.rs`): a family of effects whose creation numbers sort after every effect's, so in each round bindings deliver after the effects; a binding whose sources a later round writes delivers again in that round (craft_reactive: once, after all rounds) |
 | `trace`, `dependencies`, `__audit`, `__census`, `take_diagnostics` (a flush stops at `ROUND_LIMIT` rounds, the rest brought up to date and reported, not a panic) | yes (`src/inspect.rs`, `tests/inspect.rs`) |
-| `App` (events in, effects out) | not yet |
+| `App` (events in, effects out) | yes (`src/app.rs`) |
 | Verus models | not yet |
 
 (`__audit` runs a rule through its column's `run`, its one call site: a
