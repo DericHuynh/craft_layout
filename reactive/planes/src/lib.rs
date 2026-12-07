@@ -1004,6 +1004,7 @@ macro_rules! cell_handle {
 cell_handle!(Input);
 cell_handle!(State);
 cell_handle!(Derived);
+cell_handle!(Writable);
 #[cfg(feature = "std")]
 cell_handle!(Async);
 
@@ -1025,6 +1026,10 @@ handle!(
     /// An async cell: `derive` of a rule returning a future (`tasks.rs`).
     /// Its value is its last answer.
     Async<T>);
+handle!(
+    /// A derived cell written locally too (`cx.writable`): a write holds
+    /// until a cell its rule read changes.
+    Writable<T>);
 handle!(
     /// A family of derived values, one per key.
     Family<K, V>);
@@ -2234,6 +2239,168 @@ impl<M: Mode, B: Brand, H: Under<B>, T> Index<Derived<T, H>> for Cx<M, B> {
         h.of(self);
         self.fetch(h.id);
         self.derived_value(h.id)
+    }
+}
+
+// ---------------------------------------------------------------- in place, writable, which
+
+/// `derive_in_place`'s column: values, and each slot's closure and first
+/// value.
+struct InPlace<F, V> { vals: Chunks<MaybeUninit<V>>, task: Chunks<(F, V)> }
+
+impl<M: Mode, B: Brand, V: Clone, F: Fn(&Cx<M, B>, &mut V) -> bool> Ops<M, B> for InPlace<F, V> {
+    fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
+    #[cfg(feature = "std")]
+    fn value(&self) -> TypeId { type_key::<V>() }
+    #[inline]
+    fn run(&self, cx: &Cx<M, B>, _: u32, at: (usize, usize), had: bool, _: bool) -> bool {
+        // SAFETY: slot `s` was pushed (at `at`) with its rule and first
+        // value; its value is initialized when `had`.
+        let (f, init) = unsafe { &*self.task.at_in(at) };
+        let slot = unsafe { &mut *self.vals.at_in(at) };
+        // The first run (or one after a panic left it without a value)
+        // starts from the first value.
+        if !had { slot.write(init.clone()); }
+        f(cx, unsafe { slot.assume_init_mut() }) || !had
+    }
+    fn release(&mut self, present: &Plane, dead: &Plane) {
+        for s in 0..self.vals.len.get() {
+            if present.contains(s) { unsafe { (*self.vals.at(s)).assume_init_drop() } }
+            if !dead.contains(s) { unsafe { core::ptr::drop_in_place(self.task.at(s)) } }
+        }
+    }
+    fn free(&self, s: u32, present: bool) {
+        if present { unsafe { (*self.vals.at(s)).assume_init_drop() } }
+        unsafe { core::ptr::drop_in_place(self.task.at(s)) }
+    }
+}
+
+/// `which`: the key a cell chooses, and per key whether it is the one.
+pub struct Which<K, B: Brand = Dynamic> { source: Derived<K, B>, is: Family<K, bool, B> }
+impl<K, B: Brand> Clone for Which<K, B> { fn clone(&self) -> Self { *self } }
+impl<K, B: Brand> Copy for Which<K, B> {}
+
+impl<K: Ord + Clone + PartialEq, B: Brand> Which<K, B> {
+    /// Whether `key` is the one chosen: a rule asking runs again only when
+    /// the answer for `key` changes (a new choice runs the rules of the
+    /// key it left and the key it took).
+    pub fn is<M: Mode, C: Brand>(self, cx: &Cx<M, C>, key: &K) -> bool where B: Under<C> { *cx.at(self.is, key) }
+    /// The key chosen (a read of the source cell).
+    pub fn get<M: Mode, C: Brand>(self, cx: &Cx<M, C>) -> &K where B: Under<C> { &cx[self.source] }
+}
+
+impl<M: Mode, B: Brand> Cx<M, B> {
+    /// A derived cell whose rule edits its value in place, starting from
+    /// `init`, and returns whether it changed: a reader runs again only
+    /// then. For a value worth keeping between runs (a buffer rewritten, a
+    /// list updated where it differs) instead of built anew and compared.
+    pub fn derive_in_place<T: Clone + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &mut T) -> bool + Holds<M> + Outlives<B>>(&mut self, init: T, f: F) -> Derived<T, B> {
+        self.before_write();
+        let fam_id = self.fam_for(Kind::Derived, type_key::<InPlace<F, T>>(), || {
+            let col = Box::new(InPlace::<F, T> { vals: Chunks::new(), task: Chunks::new() });
+            col
+        });
+        let fam = &mut self.g.get_mut().fams[fam_id as usize];
+        // SAFETY: the family's column is `InPlace<F, T>` (its key is that
+        // type).
+        let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const InPlace<F, T>) };
+        let s = match fam.free.pop() {
+            Some(s) => { col.task.put(s, (f, init)); fam.marks.revive(s); s }
+            None => { let s = col.task.push((f, init)); col.vals.push(MaybeUninit::uninit()); fam.slot(); s }
+        };
+        fam.marks.set(DIRTY, s);
+        self.own(id(fam_id, s));
+        Derived::at(id(fam_id, s), self.g.get_mut().root)
+    }
+
+    /// A derived cell that may also be written (`cx[w] = v`, `cx.set`): the
+    /// write holds until a cell `f` read changes, which computes it again.
+    /// A draft of a source (an edited name, reset when the source changes).
+    pub fn writable<T: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>>(&mut self, f: F) -> Writable<T, B> {
+        let d = self.derive_now(f);
+        Writable::at(d.id, self.g.get_mut().root)
+    }
+
+    /// The key `source` chooses, asked per key ([`Which::is`]): a list's
+    /// rows ask whether they are the selected one, and a new choice runs
+    /// two rows, not all.
+    pub fn which<K: Ord + Clone + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>) -> K + Holds<M> + Outlives<B>>(&mut self, source: F) -> Which<K, B> {
+        let source = self.derive_now(source);
+        let root = self.g.get_mut().root;
+        // The same as `family`, unbounded: a handle is `Send`, `Sync`, and
+        // as long-lived as the brand.
+        self.before_write();
+        let col = Box::new(DerivedCol::<Keys<K>, bool, PerKey<_>> { space: Keys::new(), vals: Chunks::new(), task: PerKey(move |cx: &Cx<M, B>, k: &K| { cx.fetch(source.id); cx.derived_value::<K>(source.id) == k }) });
+        let fam = self.new_fam(Kind::Member, col);
+        Which { source, is: Family::at(id(fam, WHOLE), root) }
+    }
+
+    /// Writes `v` to input `h` and returns the value it had.
+    pub fn replace<T, H: Under<B>>(&mut self, h: Input<T, H>, v: T) -> T { core::mem::replace(&mut self[h], v) }
+
+    /// Writes `T::default()` to input `h` and returns the value it had.
+    pub fn take<T: Default, H: Under<B>>(&mut self, h: Input<T, H>) -> T { core::mem::take(&mut self[h]) }
+
+    /// Whether anything reads cell `h` now: a rule, a derived cell, an
+    /// effect or a watcher. A host asks it of an animation clock: no
+    /// reader, no frame to schedule.
+    pub fn is_observed<H: Handle<B>>(&self, h: H) -> bool {
+        let x = h.raw();
+        self.gr().fams[fam_of(x) as usize].readers[slot_of(x) as usize] != NONE
+    }
+
+    /// The number of entries of collection `c` (a whole read: as `iter`).
+    pub fn len<K: Ord + Clone, V, H: Under<B>>(&self, c: Keyed<K, V, H>) -> usize {
+        let f = fam_of(c.of(self));
+        self.read_whole(f);
+        self.gr().fams[f as usize].marks.blocks.iter().map(|b| b[PRESENT].count_ones() as usize).sum()
+    }
+
+    /// The keys of collection `c`, in slot order (a whole read: as `iter`).
+    pub fn keys<'a, K: Ord + Clone + 'a, V: 'a, H: Under<B>>(&'a self, c: Keyed<K, V, H>) -> impl Iterator<Item = &'a K> { self.iter(c).map(|(k, _)| k) }
+}
+
+impl<M: Mode, B: Brand, H: Under<B>, T> Index<Writable<T, H>> for Cx<M, B> {
+    type Output = T;
+    #[inline(always)]
+    fn index(&self, h: Writable<T, H>) -> &T {
+        h.of(self);
+        self.fetch(h.id);
+        self.derived_value(h.id)
+    }
+}
+
+impl<M: Mode, B: Brand, H: Under<B>, T> IndexMut<Writable<T, H>> for Cx<M, B> {
+    /// The value to write: brought up to date first (a source changed
+    /// before would compute it again after, over the write); its readers
+    /// run again.
+    fn index_mut(&mut self, h: Writable<T, H>) -> &mut T {
+        let x = h.of(self);
+        self.before_write();
+        self.outermost(|| self.refresh(x));
+        self.changed(x);
+        self.after_write();
+        let fam = &self.gr().fams[fam_of(x) as usize];
+        // SAFETY: refreshed: the slot holds a value.
+        unsafe { (*(*(fam.vals as *const Chunks<MaybeUninit<T>>)).at(slot_of(x))).assume_init_mut() }
+    }
+}
+
+impl<B: Brand, H: Under<B>, T: PartialEq> Settable<B> for Writable<T, H> {
+    type Value = T;
+    fn set_in<M: Mode>(self, cx: &mut Cx<M, B>, v: T) {
+        let x = self.of(cx);
+        cx.outermost(|| cx.refresh(x));
+        if *cx.derived_value::<T>(x) == v { return; }
+        cx[self] = v;
+    }
+}
+
+impl<B: Brand, H: Under<B>, T> Depend<B> for Writable<T, H> {
+    fn depend_in<M: Mode>(self, cx: &Cx<M, B>) {
+        let x = self.of(cx);
+        cx.refresh(x);
+        cx.record(x)
     }
 }
 

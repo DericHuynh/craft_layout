@@ -487,9 +487,35 @@ Speed, ns per op (best of five), craft_reactive's bench workloads:
 | row mutation + fold + key reader | 58.5 | 44.5 | 1.3x |
 | making an input and a derive (/pair) | 74.1 | 20.4 | 3.6x |
 
+## Parity with craft_reactive
+
+Goal (2026-12-07): every feature of craft_reactive, at no cost to the
+paths that have them now.
+
+| craft_reactive | here |
+|---|---|
+| `input`, `derive`, `effect`, `transaction`, `flush`, `set`, `untracked` | yes |
+| `keyed`, `insert`, `remove`, `get`, `get_mut`, `iter`, `len`, `keys` | yes (`len`, `keys`: whole reads, as `iter`) |
+| `family`, `at` | yes |
+| chains: `map`, `filter`, `filter_map`, `inspect`, `sort_by_key`, `unordered`, `skip`, `take`, `rev`; `sum`, `count`, `any`, `all`, `min`, `max`, `first`, `last`, `nth`, `position_of`, `collect` into a `Vec` | yes (`src/chain.rs`) |
+| `collect` by key into a collection, `project`, `changed_since` | not yet |
+| `sort_by` (a comparator), `product`, `chain.par()` | not yet |
+| `writable`, `derive_in_place`, `which`, `replace`, `take`, `is_observed` | yes (`tests/cells.rs`) |
+| `Draft` (`reconcile`, bulk edits), `recursive_family` | not yet |
+| models: `model`, `fields`, `Field`, `lens`, `entry`, aspects | not yet |
+| scopes: `scope`, `scope_in`, `on_cleanup`, `this`, dispose | yes |
+| scopes: handlers (`call`, `handler`), `enter`, `is_live`, `alloc`, disposing one effect | not yet |
+| async: futures as cells, `is_pending`, `latest` | yes (`derive` of a future) |
+| async: `resource`, `reload`, `action`, `optimistic`, `loading`, `catch`, `reset`, transitions | not yet |
+| `bindings` | not yet |
+| `App`, diagnostics, `trace`, `dependencies`, `__audit`, census | not yet |
+| Verus models | not yet |
+
+Here and not there: `settle` on threads, `SharedCx`, `Writer`, brands,
+`map` over a collection, `on_change`, `track`, `depend_on`, the Dioxus
+bridge.
+
 ## Not covered
 
-What craft_reactive has and this does not: `project`, `filter_map`,
-`collect`, sorting, models and field-precise aspects, writable derived
-cells, merged holds across async cells (transitions), bindings, the
-audit, Verus models. Delivery order is by family and slot, not creation.
+Delivery order is by creation (see Threads and Dioxus); merged holds
+across async cells (transitions) are not built.
