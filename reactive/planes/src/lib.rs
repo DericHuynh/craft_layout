@@ -1038,7 +1038,10 @@ macro_rules! handle {
             id: Id,
             /// Its context's number ([`Dynamic`]), or nothing (a named brand).
             stamp: B::Stamp,
-            _t: PhantomData<fn() -> ($($t,)* B)>,
+            /// Invariant in the value types (a handle shortened to a value
+            /// type of a shorter lifetime could store a value its original
+            /// reads after that value is gone); covariant in the brand.
+            _t: PhantomData<(fn(($($t,)*)) -> ($($t,)*), fn() -> B)>,
         }
         impl<$($t,)* B: Brand> Clone for $name<$($t,)* B> { fn clone(&self) -> Self { *self } }
         impl<$($t,)* B: Brand> Copy for $name<$($t,)* B> {}
@@ -1087,6 +1090,22 @@ const WHOLE: u32 = u32::MAX;
 
 handle!(
     /// A cell written through `&mut Cx`.
+    ///
+    /// Its value type is fixed (invariant): a handle cannot be taken as
+    /// one of a shorter-lived value type, so no write stores a value that
+    /// is gone when the original handle reads it:
+    ///
+    /// ```compile_fail
+    /// craft_planes::root(|cx| {
+    ///     let h: craft_planes::Input<&'static str> = cx.input("static");
+    ///     {
+    ///         let local = String::from("local");
+    ///         let short: craft_planes::Input<&str> = h;
+    ///         cx.set(short, local.as_str());
+    ///     }
+    ///     let _ = cx[h];
+    /// });
+    /// ```
     Input<T>);
 handle!(
     /// A cell with a default, stored only when it differs (`cx.state`).
