@@ -141,28 +141,71 @@ impl Text {
     pub const DEFAULT: Text = Text { frame: Frame::DEFAULT, line: 14 * PX, space: 4 * PX };
 }
 
-/// A grid: its children one per cell, in order, `columns` to a row; the
-/// tracks along each axis share its content box equally.
+/// A column of a grid's template.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Track {
+    /// A fixed width.
+    Px(Len),
+    /// A share, by weight, of what the fixed tracks and gaps leave.
+    Fr(u32),
+}
+
+/// A grid: its children one per cell, in order, `columns` to a row. Its
+/// columns follow its template when it has one, else share its content box
+/// equally; its rows share it equally.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Grid {
     pub frame: Frame,
     pub columns: u32,
     /// Between columns and between rows.
     pub gap: [Len; 2],
+    /// Its columns, the first `columns` of them.
+    pub template: Option<[Track; 4]>,
 }
 
 impl Grid {
-    pub const DEFAULT: Grid = Grid { frame: Frame::DEFAULT, columns: 2, gap: [0; 2] };
+    pub const DEFAULT: Grid = Grid { frame: Frame::DEFAULT, columns: 2, gap: [0; 2], template: None };
 
-    /// Its cells' length along `axis`, in `room`, for `items` children.
-    fn cell(&self, axis: Axis, room: Len, items: usize) -> Len {
+    /// Its columns' widths in a content box `room` wide, when it has a
+    /// template.
+    fn column_widths(&self, room: Len) -> Option<Vec<Len>> {
+        let template = self.template?;
+        let tracks = &template[..self.columns.clamp(1, 4) as usize];
+        let fixed: Len = tracks.iter().map(|t| match t { Track::Px(px) => *px, Track::Fr(_) => 0 }).sum();
+        let weight: Len = tracks.iter().map(|t| match t { Track::Fr(w) => Len::from(*w), Track::Px(_) => 0 }).sum();
+        let free = (room - fixed - self.gap[0] * (tracks.len() as Len - 1)).max(0);
+        // The unit per weight rounded first, then multiplied, as
+        // craft_layout's.
+        let unit = if weight > 0 { nearest_even(free, weight) } else { 0 };
+        Some(tracks.iter().map(|t| match t {
+            Track::Px(px) => *px,
+            Track::Fr(w) => unit * Len::from(*w),
+        }).collect())
+    }
+
+    /// The length along `axis` of the cell of item `k` of `items`, in
+    /// `room`.
+    fn cell(&self, axis: Axis, room: Len, items: usize, k: usize) -> Len {
+        if axis == 0 && let Some(widths) = self.column_widths(room) {
+            return widths[k % widths.len()];
+        }
         let tracks = self.tracks(axis, items);
         nearest_even((room - self.gap[axis] * (tracks - 1)).max(0), tracks)
     }
 
+    /// Where the cell of item `k` of `items` starts along `axis`, in `room`.
+    fn cell_start(&self, axis: Axis, room: Len, items: usize, k: usize) -> Len {
+        let columns = if self.template.is_some() { self.columns.clamp(1, 4) } else { self.columns.max(1) } as usize;
+        let index = if axis == 0 { k % columns } else { k / columns };
+        if axis == 0 && let Some(widths) = self.column_widths(room) {
+            return widths[..index].iter().map(|w| w + self.gap[0]).sum();
+        }
+        index as Len * (self.cell(axis, room, items, k) + self.gap[axis])
+    }
+
     /// Its tracks along `axis` for `items` children.
     fn tracks(&self, axis: Axis, items: usize) -> Len {
-        let columns = self.columns.max(1) as usize;
+        let columns = if self.template.is_some() { self.columns.clamp(1, 4) } else { self.columns.max(1) } as usize;
         (if axis == 0 { columns } else { items.div_ceil(columns).max(1) }) as Len
     }
 }
@@ -1043,14 +1086,12 @@ impl Tree {
     /// its cell's corner, the item aligned in the cell on both axes.
     fn grid_places(&self, s: usize, grid: &Grid, room: [Len; 2]) -> Vec<[Len; 2]> {
         let items: Vec<u32> = self.child_slots(s).collect();
-        let cell = [grid.cell(0, room[0], items.len()), grid.cell(1, room[1], items.len())];
-        let columns = grid.columns.max(1) as usize;
+        let n = items.len();
         items.iter().enumerate().map(|(k, &c)| {
             let size = self.size_at(c as usize);
-            let at = [(k % columns) as Len, (k / columns) as Len];
             core::array::from_fn(|axis| {
-                let slack = cell[axis] - size[axis];
-                at[axis] * (cell[axis] + grid.gap[axis]) + match self.item_of(c).align {
+                let slack = grid.cell(axis, room[axis], n, k) - size[axis];
+                grid.cell_start(axis, room[axis], n, k) + match self.item_of(c).align {
                     Align::Start => 0,
                     Align::Center => nearest_even(slack, 2),
                     Align::End => slack,
@@ -1212,7 +1253,15 @@ impl engine::Graph for Tree {
                 let items: Vec<u32> = self.child_slots(i).collect();
                 let widest = items.iter().map(|&c| self.contribution(c as usize, axis, child(c))).max().unwrap_or(0);
                 let tracks = grid.tracks(axis, items.len());
-                tracks * widest + grid.gap[axis] * (tracks - 1)
+                match grid.template.filter(|_| axis == 0) {
+                    // A template that fits its content: fixed tracks as
+                    // given, each flexible one its widest item per unit.
+                    Some(template) => {
+                        let tracks = &template[..grid.columns.clamp(1, 4) as usize];
+                        tracks.iter().map(|t| match t { Track::Px(px) => *px, Track::Fr(w) => widest * Len::from(*w) }).sum::<Len>() + grid.gap[0] * (tracks.len() as Len - 1)
+                    }
+                    None => tracks * widest + grid.gap[axis] * (tracks - 1),
+                }
             }
             Decl::Text(text) => {
                 if axis == 0 {
@@ -1261,13 +1310,12 @@ impl engine::Graph for Tree {
             let padding = grid.frame.padding[axis];
             let room = (own - padding[0] - padding[1]).max(0);
             let items: Vec<u32> = self.child_slots(i).collect();
-            let cell = grid.cell(axis, room, items.len());
-            for c in items {
+            for (k, &c) in items.iter().enumerate() {
                 let frame = self.frame(c as usize);
                 out(c, match frame.size[axis] {
                     Size::Px(px) => frame.bound(axis, px),
                     Size::Fit => child(c),
-                    Size::Fill => frame.bound(axis, cell),
+                    Size::Fill => frame.bound(axis, grid.cell(axis, room, items.len(), k)),
                 });
             }
             return;

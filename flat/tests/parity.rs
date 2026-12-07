@@ -41,7 +41,13 @@ fn params(spec: &Spec) -> LayoutParams {
     };
     if let Decl::Grid(grid) = spec.decl {
         p.layout.arrangement = ChildrenLayout::Grid {
-            columns: craft_layout::MainAxisCellSize::Count(grid.columns),
+            columns: match grid.template {
+                Some(template) => craft_layout::MainAxisCellSize::Tracks(craft_layout::GridTracks::new(&template[..grid.columns as usize].iter().map(|t| match t {
+                    craft_flat::Track::Px(px) => craft_layout::Track::px(lu(*px)),
+                    craft_flat::Track::Fr(w) => craft_layout::Track::fr(craft_layout::Factor::whole(*w as i32)),
+                }).collect::<Vec<_>>()).unwrap()),
+                None => craft_layout::MainAxisCellSize::Count(grid.columns),
+            },
             spacing_x: lu(grid.gap[0]),
             spacing_y: lu(grid.gap[1]),
             main_axis: Axis::X,
@@ -89,7 +95,9 @@ fn random_stack(rng: &mut StdRng) -> Stack {
 }
 
 fn random_grid(rng: &mut StdRng) -> Grid {
-    Grid { frame: random_frame(rng), columns: rng.random_range(1..5), gap: [PX * rng.random_range(0..6), PX * rng.random_range(0..6)] }
+    let track = |rng: &mut StdRng| if rng.random_range(0..2) == 0 { craft_flat::Track::Px(length(rng)) } else { craft_flat::Track::Fr(rng.random_range(1..4)) };
+    let template = (rng.random_range(0..2) == 0).then(|| [track(rng), track(rng), track(rng), track(rng)]);
+    Grid { frame: random_frame(rng), columns: rng.random_range(1..5), gap: [PX * rng.random_range(0..6), PX * rng.random_range(0..6)], template }
 }
 
 /// A row that wraps, its lines `wrap` apart.
@@ -97,8 +105,14 @@ fn random_wrap(rng: &mut StdRng) -> Stack {
     Stack { axis: rng.random_range(0..2), arrange: FlatArrange::Start, wrap: Some(PX * rng.random_range(0..6)), ..random_stack(rng) }
 }
 
-/// What a wrap's child may declare: anything.
-fn in_wrap(_: &mut Frame) {}
+/// What a wrap's child may declare: anything but filling across a column
+/// wrap. There its lines (broken by its children's heights) and the child's
+/// width (its line's thickness) and height (at that width) form a cycle,
+/// which CSS breaks by breaking lines at hypothetical sizes; not modeled
+/// yet (`STORAGE.md` §6e).
+fn in_wrap(frame: &mut Frame, column: bool) {
+    if column && frame.size[0] == Size::Fill { frame.size[0] = Size::Fit; }
+}
 
 fn frame_of(spec: &mut Spec) -> &mut Frame {
     match &mut spec.decl {
@@ -204,14 +218,14 @@ impl Pair {
         let (node, spec, content) = match rng.random_range(if column_wrap { 1 } else { 0 }..5) {
             0 => {
                 let mut text = random_text(rng);
-                if wrapped { in_wrap(&mut text.frame); }
+                if wrapped { in_wrap(&mut text.frame, column_wrap); }
                 let words = random_words(rng);
                 let node = self.flat.add_text(parent, before, text, item, &words).unwrap();
                 (node, Spec { decl: Decl::Text(text), item }, Some(Content::Words { words, space: text.space, line: text.line }))
             }
             1 | 2 => {
                 let mut leaf = random_leaf(rng);
-                if wrapped { in_wrap(&mut leaf.frame); }
+                if wrapped { in_wrap(&mut leaf.frame, column_wrap); }
                 let spec = Spec { decl: Decl::Leaf(leaf), item };
                 (self.flat.add(parent, before, spec).unwrap(), spec, leaf.content.map(Content::Fixed))
             }
@@ -222,7 +236,7 @@ impl Pair {
                     _ => Decl::Stack(random_stack(rng)),
                 };
                 let mut spec = Spec { decl, item };
-                if wrapped { in_wrap(frame_of(&mut spec)); }
+                if wrapped { in_wrap(frame_of(&mut spec), column_wrap); }
                 (self.flat.add(parent, before, spec).unwrap(), spec, None)
             }
         };
@@ -255,7 +269,8 @@ impl Pair {
         let parent = stacks[rng.random_range(0..stacks.len())];
         let before = self.before(rng, parent);
         let mut spec = Spec { decl: self.flat.decl(node), item: self.flat.item(node) };
-        if self.is_wrap(parent) && frame_of(&mut spec).size.contains(&Size::Fill) { return; }
+        let column = matches!(self.flat.decl(parent), Decl::Stack(Stack { axis: 1, wrap: Some(_), .. }));
+        if column && frame_of(&mut spec).size[0] == Size::Fill { return; }
         let has_text = std::iter::successors(Some(vec![node]), |level: &Vec<Node>| { let next: Vec<Node> = level.iter().flat_map(|&n| self.flat.children(n)).collect(); (!next.is_empty()).then_some(next) }).flatten().any(|n| self.flat.kind(n) == craft_flat::Kind::Text);
         if has_text && matches!(self.flat.decl(parent), Decl::Stack(Stack { axis: 1, wrap: Some(_), .. })) { return; }
         if !self.flat.move_to(node, parent, before) { return; }
@@ -295,7 +310,10 @@ impl Pair {
                 Spec { decl: Decl::Text(random_text(rng)), item }
             }
         };
-        if wrapped { in_wrap(frame_of(&mut spec)); }
+        if wrapped {
+            let column = self.flat.parent(node).is_some_and(|p| matches!(self.flat.decl(p), Decl::Stack(Stack { axis: 1, .. })));
+            in_wrap(frame_of(&mut spec), column);
+        }
         assert!(self.flat.set(node, spec));
         if let Decl::Text(text) = spec.decl {
             let words = self.flat.words(node);
