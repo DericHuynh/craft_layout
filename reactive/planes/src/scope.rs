@@ -195,6 +195,22 @@ impl<'r, 's, 'p, M: Mode> Cx<M, Fresh<'r, 's, 'p>> {
         (child, out)
     }
 
+    /// A value owned by the scope being built (at the root: by the
+    /// context), handed out for the scope's lifetime: a closure or object
+    /// its closures share. It is dropped when the scope ends (after its
+    /// cleanups; its cells, which may hold the reference, run no more).
+    pub fn alloc<X: Holds<M> + 's>(&mut self, value: X) -> &'s X {
+        let p = alloc::boxed::Box::into_raw(alloc::boxed::Box::new(value));
+        let free: alloc::boxed::Box<dyn FnOnce(&mut Self) + '_> = alloc::boxed::Box::new(move |_: &mut Self| drop(unsafe { alloc::boxed::Box::from_raw(p) }));
+        // SAFETY: the value outlives the scope (`'s`); only the bound changes.
+        let free: Cleanup<M, Fresh<'r, 's, 'p>> = unsafe { core::mem::transmute::<alloc::boxed::Box<dyn FnOnce(&mut Self) + '_>, Cleanup<M, Fresh<'r, 's, 'p>>>(free) };
+        let sc = &mut self.g.get_mut().sc;
+        if sc.building == ROOT { sc.root_cleanups.push(free) } else { sc.recs[sc.building as usize].cleanups.push(free) }
+        // SAFETY: freed only when the scope ends; the scope's brand keeps
+        // the reference within it.
+        unsafe { &*p }
+    }
+
     /// This context seen by a child scope's build.
     fn child(&mut self) -> &mut Cx<M, Fresh<'r, 's, 's>> {
         // SAFETY: the same type up to lifetimes (the child's scope lifetime

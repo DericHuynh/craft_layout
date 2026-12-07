@@ -576,7 +576,7 @@ paths that have them now.
 | `lens` (a part of a place by closures) | yes: over any handle `cx` indexes (`Lens`); `field_of` is what a model's `Field` handles are |
 | scopes: `scope`, `scope_in`, `on_cleanup`, `this`, dispose | yes |
 | scopes: handlers (`handler`, `call`, `has_handler`), `enter`, `is_live`, disposing one effect (`effect` and `on_change` return an `Effect`) | yes (`tests/handlers.rs`) |
-| scopes: `alloc` | not needed: closures own what they capture |
+| scopes: `alloc` | yes, in fresh contexts (their scopes have lifetimes: the reference is the scope's; dropped when it ends) |
 | async: futures as cells, `is_pending`, `latest` | yes (`derive` of a future) |
 | async: `task`, `cancel`, `resource`, `reload`, `reset`, `loading`, `catch`, `action`, `cancel_action`, `join_action`, `leave_action`, `optimistic`, `set_optimistic` | yes (`src/actions.rs`, `tests/actions.rs`) |
 | async: holds (Solid 2.0's transitions): a new question pending at its committed answer, held writes, merged holds revealed together, held effects, `is_pending` probes, quiet `reload`/`reset`, `unheld` (craft_reactive's `latest` of a plain value) | yes (`tests/transitions.rs`, its `async_spec.rs` ported, the same deviations) |
