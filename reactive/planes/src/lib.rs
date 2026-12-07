@@ -2039,31 +2039,110 @@ impl<M: Mode, B: Brand, H: Under<B>, T: PartialEq> Index<State<T, H>> for Cx<M, 
 
 // ---------------------------------------------------------------- derived
 
-struct DerivedCol<F, T> { rules: Chunks<F>, vals: Chunks<MaybeUninit<T>> }
+/// A derived family's column (FAMILIES.md step B): its key space `S`
+/// (what a slot is besides its value), its values, its task `T` (how a
+/// slot's value is computed). `derive`: `Slots` and `PerSlot` (each slot
+/// its closure); `family`: `Keys` and `PerKey` (one closure given the
+/// key). Monomorphized: each pair compiles to what it was apart. `repr(C)`,
+/// space and values first: `at` reads a family's whatever its task
+/// (`Members`).
+#[repr(C)]
+struct DerivedCol<S, V, T> { space: S, vals: Chunks<MaybeUninit<V>>, task: T }
 
-impl<M: Mode, B: Brand, F: Fn(&Cx<M, B>) -> T, T: PartialEq> Ops<M, B> for DerivedCol<F, T> {
+/// A family's column seen from `at`: its keys and values (the task left
+/// out: the prefix of any `DerivedCol<Keys<K>, V, _>`).
+type Members<K, V> = DerivedCol<Keys<K>, V, ()>;
+
+/// A key space.
+trait Space {
+    /// Its slots are made by keys, and go only with the family: emptied
+    /// when it is.
+    const KEYED: bool;
+    /// Drops slot `s`'s key (the family goes).
+    fn drop_slot(&self, _s: u32) {}
+    /// Empties it (the family disposed whole).
+    fn empty(&mut self) {}
+}
+
+/// Slots made one at a time (`derive`), nothing but their place.
+struct Slots;
+impl Space for Slots { const KEYED: bool = false; }
+
+/// Slots made by keys: a sorted index and the keys in slot order.
+#[repr(C)]
+struct Keys<K> { index: UnsafeCell<Sorted<K>>, keys: Chunks<K> }
+impl<K> Keys<K> {
+    fn new() -> Self { Keys { index: UnsafeCell::new(Sorted::new()), keys: Chunks::new() } }
+}
+impl<K> Space for Keys<K> {
+    const KEYED: bool = true;
+    fn drop_slot(&self, s: u32) { unsafe { core::ptr::drop_in_place(self.keys.at(s)) } }
+    fn empty(&mut self) {
+        self.keys.empty();
+        *self.index.get_mut() = Sorted::new();
+    }
+}
+
+/// How a family over key space `S` computes a slot's value.
+trait Task<M: Mode, B: Brand, S, V> {
+    /// Slot `at`'s value.
+    fn call(&self, cx: &Cx<M, B>, space: &S, at: (usize, usize)) -> V;
+    /// Drops slot `s`'s part of the task (it is freed, or the family goes).
+    fn drop_slot(&self, _s: u32) {}
+}
+
+/// Each slot its own closure.
+struct PerSlot<F>(Chunks<F>);
+impl<M: Mode, B: Brand, V, F: Fn(&Cx<M, B>) -> V> Task<M, B, Slots, V> for PerSlot<F> {
+    #[inline(always)]
+    fn call(&self, cx: &Cx<M, B>, _: &Slots, at: (usize, usize)) -> V {
+        // SAFETY: the slot was pushed (at `at`).
+        unsafe { (*self.0.at_in(at))(cx) }
+    }
+    fn drop_slot(&self, s: u32) { unsafe { core::ptr::drop_in_place(self.0.at(s)) } }
+}
+
+/// One closure, given the slot's key.
+struct PerKey<F>(F);
+impl<M: Mode, B: Brand, K, V, F: Fn(&Cx<M, B>, &K) -> V> Task<M, B, Keys<K>, V> for PerKey<F> {
+    #[inline(always)]
+    fn call(&self, cx: &Cx<M, B>, space: &Keys<K>, at: (usize, usize)) -> V {
+        // SAFETY: the slot was pushed with its key (at `at`).
+        (self.0)(cx, unsafe { &*space.keys.at_in(at) })
+    }
+}
+
+impl<M: Mode, B: Brand, S: Space, V: PartialEq, T: Task<M, B, S, V>> Ops<M, B> for DerivedCol<S, V, T> {
     fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
     #[cfg(feature = "std")]
-    fn value(&self) -> TypeId { type_key::<T>() }
+    fn value(&self) -> TypeId { type_key::<V>() }
     #[inline]
     fn run(&self, cx: &Cx<M, B>, _: u32, at: (usize, usize), had: bool, _: bool) -> bool {
+        let v = self.task.call(cx, &self.space, at);
         // SAFETY: slot `s` was pushed (at `at`); its value is initialized
         // when `had`.
-        let v = unsafe { (*self.rules.at_in(at))(cx) };
         keep(unsafe { &mut *self.vals.at_in(at) }, v, had)
     }
     fn release(&mut self, present: &Plane, dead: &Plane) {
+        // A keyed slot holds its key until the family goes; a slot's rule
+        // goes when it is freed (`dead`).
         for s in 0..self.vals.len.get() {
             if present.contains(s) { unsafe { (*self.vals.at(s)).assume_init_drop() } }
-            if !dead.contains(s) { unsafe { core::ptr::drop_in_place(self.rules.at(s)) } }
+            self.space.drop_slot(s);
+            if !dead.contains(s) { self.task.drop_slot(s) }
         }
     }
     fn free(&self, s: u32, present: bool) {
         // SAFETY: slot `s` holds its rule (and its value when `present`);
         // nothing runs it now.
-        unsafe {
-            if present { (*self.vals.at(s)).assume_init_drop() }
-            core::ptr::drop_in_place(self.rules.at(s));
+        if present { unsafe { (*self.vals.at(s)).assume_init_drop() } }
+        self.task.drop_slot(s);
+    }
+    fn clear(&mut self, present: &Plane) {
+        <Self as Ops<M, B>>::release(self, present, &Plane::default());
+        if S::KEYED {
+            self.space.empty();
+            self.vals.empty();
         }
     }
 }
@@ -2082,16 +2161,16 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     fn derive_now<T: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>>(&mut self, f: F) -> Derived<T, B> {
         self.before_write();
         let fam_id = self.fam_for(Kind::Derived, type_key::<F>(), || {
-            let col = Box::new(DerivedCol::<F, T> { rules: Chunks::new(), vals: Chunks::new() });
+            let col = Box::new(DerivedCol::<Slots, T, PerSlot<F>> { space: Slots, vals: Chunks::new(), task: PerSlot(Chunks::new()) });
             col
         });
         let fam = &mut self.g.get_mut().fams[fam_id as usize];
-        // SAFETY: the family's column is `DerivedCol<F, T>` (its key is `F`'s
-        // type, which determines `T`).
-        let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const DerivedCol<F, T>) };
+        // SAFETY: the family's column is `DerivedCol<Slots, T, PerSlot<F>>`
+        // (its key is `F`'s type, which determines `T`).
+        let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const DerivedCol<Slots, T, PerSlot<F>>) };
         let s = match fam.free.pop() {
-            Some(s) => { col.rules.put(s, f); fam.marks.revive(s); s }
-            None => { let s = col.rules.push(f); col.vals.push(MaybeUninit::uninit()); fam.slot(); s }
+            Some(s) => { col.task.0.put(s, f); fam.marks.revive(s); s }
+            None => { let s = col.task.0.push(f); col.vals.push(MaybeUninit::uninit()); fam.slot(); s }
         };
         fam.marks.set(DIRTY, s);
         self.own(id(fam_id, s));
@@ -2222,41 +2301,13 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 }
 
-/// A family's members, apart from its rule's type: what `at` reads.
-struct Members<K, V> { index: UnsafeCell<Sorted<K>>, keys: Chunks<K>, vals: Chunks<MaybeUninit<V>> }
-
-#[repr(C)]
-struct FamilyCol<K, V, F> { m: Members<K, V>, f: F }
-
-impl<M: Mode, B: Brand, K, V: PartialEq, F: Fn(&Cx<M, B>, &K) -> V> Ops<M, B> for FamilyCol<K, V, F> {
-    fn vals(&self) -> *const () { &self.m.vals as *const _ as *const () }
-    #[inline]
-    fn run(&self, cx: &Cx<M, B>, _: u32, at: (usize, usize), had: bool, _: bool) -> bool {
-        let v = (self.f)(cx, unsafe { &*self.m.keys.at_in(at) });
-        keep(unsafe { &mut *self.m.vals.at_in(at) }, v, had)
-    }
-    fn release(&mut self, present: &Plane, _: &Plane) {
-        // Members go only with the family: every slot holds its key.
-        for s in 0..self.m.vals.len.get() {
-            if present.contains(s) { unsafe { (*self.m.vals.at(s)).assume_init_drop() } }
-            unsafe { core::ptr::drop_in_place(self.m.keys.at(s)) }
-        }
-    }
-    fn clear(&mut self, present: &Plane) {
-        <Self as Ops<M, B>>::release(self, present, &Plane::default());
-        self.m.keys.empty();
-        self.m.vals.empty();
-        *self.m.index.get_mut() = Sorted::new();
-    }
-}
-
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// A value per key, `f`'s for that key, made when a key is first read.
     /// `f` is shared by the members, which `settle` may run on several
     /// threads at once: `Sync` too in a shared context.
     pub fn family<K: Ord + Clone + Shares<M> + Outlives<B>, V: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &K) -> V + Shares<M> + Outlives<B>>(&mut self, f: F) -> Family<K, V, B> {
         self.before_write();
-        let col = Box::new(FamilyCol::<K, V, F> { m: Members { index: UnsafeCell::new(Sorted::new()), keys: Chunks::new(), vals: Chunks::new() }, f });
+        let col = Box::new(DerivedCol::<Keys<K>, V, PerKey<F>> { space: Keys::new(), vals: Chunks::new(), task: PerKey(f) });
         let fam = self.new_fam(Kind::Member, col);
         Family::at(id(fam, WHOLE), self.g.get_mut().root)
     }
@@ -2268,7 +2319,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if self.gr().running == PAR {
             // Threads share the graph: a member there already, or stop.
             let col = self.gr().fams[f as usize].ops as *const dyn Ops<M, B> as *const Members<K, V>;
-            let Some(s) = (unsafe { &*(*col).index.get() }).get(key) else { par::conflict() };
+            let Some(s) = (unsafe { &*(*col).space.index.get() }).get(key) else { par::conflict() };
             let x = id(f, s);
             self.refresh(x);
             self.record(x);
@@ -2276,14 +2327,14 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         }
         let (s, made) = {
             let fam = &mut self.g().fams[f as usize];
-            // SAFETY: a family's column begins with its `Members<K, V>`
-            // (`repr(C)`), whatever its rule's type.
+            // SAFETY: a family's column begins with its keys and values
+            // (`repr(C)`), whatever its task's type: `Members<K, V>`.
             let col = fam.ops as *const dyn Ops<M, B> as *const Members<K, V>;
-            let index = unsafe { &mut *(*col).index.get() };
+            let index = unsafe { &mut *(*col).space.index.get() };
             match index.get(key) {
                 Some(s) => (s, false),
                 None => {
-                    let s = unsafe { (*col).keys.push(key.clone()) };
+                    let s = unsafe { (*col).space.keys.push(key.clone()) };
                     unsafe { (*col).vals.push(MaybeUninit::uninit()) };
                     index.get_or_insert(key.clone(), || s);
                     fam.slot();

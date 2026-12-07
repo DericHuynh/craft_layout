@@ -1,6 +1,6 @@
 # craft_planes on families (FAMILIES.md of craft_reactive, here)
 
-Status: plan (2026-12-07); step A done. The construct is
+Status: plan (2026-12-07); steps A and B done. The construct is
 craft_reactive's `FAMILIES.md` (accepted 2026-12-05): the store is a
 function from keys to tasks ("Build systems à la carte"); a **family** is a
 key space with one task function (or none, for inputs), values in a
@@ -45,11 +45,16 @@ source `id(f, WHOLE)` with watchers raised from the raise path, a check
 that refreshed the family) cost 1–8% instructions; the proxy costs within
 0.1% on every profile workload.
 
-**B. One derived family type.** `DerivedCol`, `FamilyCol` and members'
-storage, and `KeyedData`'s keys, become one column generic over its key
-space (`Slots` or `Keys<K>`: sorted index + keys in chunks) and its task
-(`PerSlot<F>`: each slot's closure; `Shared<F>`: one closure given the
-key). Monomorphized: the same code per family as today.
+**B. One derived family type. Done.** `DerivedCol<S, V, T>`: a key space
+`S` (`Slots`: nothing but the place; `Keys<K>`: a sorted index and the
+keys in chunks), values, a task `T` (`PerSlot<F>`: each slot's closure;
+`PerKey<F>`: one closure given the key). `derive` is `Slots` × `PerSlot`,
+`family` is `Keys` × `PerKey`; `release`, `free` and `clear` are written
+once. `repr(C)` with space and values first, so `at` reads any family as
+`Members<K, V>` (the task left out). Monomorphized: instruction counts
+within 0.03% of the two columns apart. A collection's storage
+(`KeyedData`: keys in a `Vec`) stays apart for now: an input family, no
+task; C gives it a derived family over its key space.
 
 **C. Families over families (the pointwise edge).** `cx.map(keyed, f)`:
 a derived family whose key space is its source's, member `k` computing
