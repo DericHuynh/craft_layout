@@ -129,6 +129,12 @@ fn ordered_sinks_match_a_sort_from_scratch() {
             let odd_bag = items.iter().filter(|_: &Cx, _, &v: &u32| v % 2 == 1).unordered().collect(cx);
             let any_max = items.iter().unordered().max(cx);
             let any_min = items.iter().map(|_: &Cx, _, &v: &u32| v / 3).unordered().min(cx);
+            // A comparator (descending), stages after it; folds by a tree.
+            let by_cmp = items.iter().sort_by(|a: &u32, b: &u32| b.cmp(a)).filter(|_, &k, _| k % 4 != 1).take(4).collect(cx);
+            let cmp_last = items.iter().sort_by(|a: &u32, b: &u32| (a % 3).cmp(&(b % 3))).last(cx);
+            let product = items.iter().map(|_: &Cx, _, &v: &u32| (v % 4 + 1) as u64).product(cx);
+            let folded = items.iter().fold(cx, 0u32, |a, b| *a.max(b));
+            let reduced = items.iter().map(move |cx: &Cx, &k: &u32, &v: &u32| (v + cx[shift]) * 100 + k).reduce(cx, |a, b| *a.min(b));
             let mut model = BTreeMap::new();
             for _ in 0..if cfg!(miri) { 40 } else { 800 } {
                 let k = rng.below(30) as u32;
@@ -165,6 +171,15 @@ fn ordered_sinks_match_a_sort_from_scratch() {
                     assert_eq!(as_set(&cx[odd_bag]), model.iter().filter(|(_, v)| **v % 2 == 1).map(|(&k, &v)| (k, v)).collect(), "seed {seed}");
                     assert_eq!(cx[any_max].map(|(k, v)| (model[&k], v)), model.values().max().map(|&v| (v, v)), "seed {seed}");
                     assert_eq!(cx[any_min].map(|(k, v)| (model[&k] / 3, v)), model.values().map(|v| v / 3).min().map(|v| (v, v)), "seed {seed}");
+                    let mut desc: Vec<(std::cmp::Reverse<u32>, u32, u32)> = model.iter().map(|(&k, &v)| (std::cmp::Reverse(v), k, v)).collect();
+                    desc.sort();
+                    assert_eq!(cx[by_cmp], desc.iter().filter(|e| e.1 % 4 != 1).take(4).map(|e| (e.1, e.2)).collect::<Vec<_>>(), "seed {seed}");
+                    let mut by3: Vec<(u32, u32, u32)> = model.iter().map(|(&k, &v)| (v % 3, k, v)).collect();
+                    by3.sort();
+                    assert_eq!(cx[cmp_last], by3.last().map(kv), "seed {seed}");
+                    assert_eq!(cx[product], model.values().map(|&v| (v % 4 + 1) as u64).product::<u64>(), "seed {seed}");
+                    assert_eq!(cx[folded], model.values().copied().max().unwrap_or(0), "seed {seed}");
+                    assert_eq!(cx[reduced], model.iter().map(|(&k, &v)| (v + s) * 100 + k).min(), "seed {seed}");
                     let kept = order.iter().find(|&&(_, k, _)| k % 3 != 0).map(|&(_, k, v)| (k, v * 2));
                     assert_eq!(cx[doubled_first], kept, "seed {seed}");
                 }

@@ -52,7 +52,10 @@ effects delivered at a transaction's end or `flush`), checked against it.
   test (a filtered count and a sorted `first`, both reading a cell) and
   the differential test (count, max, a sorted window, `any`, `last`
   against craft_reactive's). `unordered()` is a bag: its `collect` a
-  `Vec`. `sort_by` with a comparator is not built.
+  `Vec`. `sort_by(compare)` orders by a comparator (its keys compare
+  through the sink's own comparator: one `Ordered` type for every sort);
+  `fold`, `reduce` and `product` keep a segment tree over the entries'
+  slots, O(log n) a change, no inverse needed.
 - **Projections** (`src/project.rs`): collections a cell writes.
   `cx.project(|cx, out| …)` edits one through a `Draft` (`insert`,
   `remove`, `reconcile`, `clear`); a chain's `collect` in key order keeps
@@ -517,7 +520,8 @@ paths that have them now.
 | chains: `map`, `filter`, `filter_map`, `inspect`, `sort_by_key`, `unordered`, `skip`, `take`, `rev`; `sum`, `count`, `any`, `all`, `min`, `max`, `first`, `last`, `nth`, `position_of`, `collect` into a `Vec` | yes (`src/chain.rs`) |
 | `collect` by key into a collection, `project`, `Draft` (`insert`, `remove`, `reconcile`, `clear`) | yes (`tests/projections.rs`) |
 | `changed_since`, `Draft::changed` | not yet |
-| `sort_by` (a comparator), `product`, `chain.par()` | not yet |
+| `sort_by` (a comparator), `fold`, `reduce`, `product` | yes (folds: a segment tree over the entries, O(log n) a change) |
+| `chain.par()` (a sink's sweep split across threads) | not yet |
 | `writable`, `derive_in_place`, `which`, `replace`, `take`, `is_observed` | yes (`tests/cells.rs`) |
 | `recursive_family` | yes (the rule is handed its family's handle) |
 | models: `model`, `fields`, `Field`, `lens`, `entry`, aspects | not yet |
