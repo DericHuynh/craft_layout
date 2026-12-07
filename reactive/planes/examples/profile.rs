@@ -34,6 +34,9 @@ fn main() {
         "same" => { let a = cx.input(7u64); let d = cx.derive(move |cx| cx[a] + 1); for _ in 0..200_000 { cx[a] = 7; black_box(cx[d]); } }
         "setnew" => { let a = cx.input(0u64); let d = cx.derive(move |cx| cx[a] + 1); for i in 0..200_000 { cx.set(a, i + 1); black_box(cx[d]); } }
         "insert" => { let rows = cx.keyed::<u32, u64>(); for k in 0..200_000 { cx.insert(rows, k, 0); } }
+        "shared" => { let a = cx.input(0u64); let ds: Vec<_> = (0..10_000u64).map(|i| cx.derive(move |cx| cx[a] ^ i)).collect(); for r in 0..20 { cx[a] = r; for &d in &ds { black_box(cx[d]); } } }
+        "effects" => { let a = cx.input(0u64); for i in 0..10_000u64 { cx.effect(move |cx| cx[a] ^ i, |_, v| { black_box(v); }); } cx.flush(); for r in 0..20 { cx.transaction(|cx| cx[a] = r + 1); } }
+        "members" => { let a = cx.input(1u64); let m = cx.family(move |cx, &k: &u32| cx[a] * k as u64); let all = cx.derive(move |cx| (0..10_000u32).map(|k| *cx.at(m, &k)).sum::<u64>()); for r in 0..20 { cx[a] = r + 2; black_box(cx[all]); } }
         _ => panic!("PROFILE"),
     });
 }

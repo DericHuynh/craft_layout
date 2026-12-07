@@ -1,0 +1,126 @@
+//! A key's slot, by sorted blocks: what families and collections find
+//! their keys' slots by, in place of a `BTreeMap`.
+//!
+//! Blocks of at most `BLOCK` keys, sorted, every key of one before every key
+//! of the next, each with its keys' slots apart; each block's last key in
+//! one contiguous list (`fences`). A lookup finds its block among the fences
+//! and its place in the block the same way: halving down to a window of
+//! `WINDOW` keys, then counting the keys before it, a compare and add a key
+//! with no branch, which the compiler vectorizes for plain keys (numbers,
+//! small tuples of them). An insert moves at most a block's keys; a full
+//! block splits in two, but a key past every other starts a new block
+//! (keys made in rising order fill their blocks). Nothing is removed (members and entries keep their
+//! slots).
+
+use alloc::vec::Vec;
+
+/// Keys a block, at most.
+const BLOCK: usize = 128;
+/// Halving stops at this many keys; then they are counted.
+const WINDOW: usize = 8;
+
+/// How many of `sorted` come before `key`: its place.
+#[inline]
+fn place<K: Ord>(sorted: &[K], key: &K) -> usize {
+    let (mut lo, mut n) = (0, sorted.len());
+    // Everything before `lo` is before `key`, everything from `lo + n` on is
+    // not: the place is in `lo..=lo + n`.
+    while n > WINDOW {
+        let half = n / 2;
+        // SAFETY: `lo + half < lo + n <= len`.
+        if unsafe { sorted.get_unchecked(lo + half) } < key { lo += half; }
+        n -= half;
+    }
+    if sorted.len() >= WINDOW {
+        // A window of exactly `WINDOW` keys around `lo..lo + n`, moved back
+        // to fit: keys before `lo` are before `key` (counted as such) and
+        // keys from `lo + n` on are not. A fixed count: unrolled, vectorized.
+        let start = lo.min(sorted.len() - WINDOW);
+        // SAFETY: `start + WINDOW <= len`.
+        let window: &[K; WINDOW] = unsafe { &*(sorted.as_ptr().add(start) as *const [K; WINDOW]) };
+        return start + window.iter().map(|k| (k < key) as usize).sum::<usize>();
+    }
+    // SAFETY: `lo + n <= len`.
+    lo + unsafe { sorted.get_unchecked(lo..lo + n) }.iter().map(|k| (k < key) as usize).sum::<usize>()
+}
+
+struct Block<K> { keys: Vec<K>, slots: Vec<u32> }
+
+pub(crate) struct Sorted<K> { blocks: Vec<Block<K>>, fences: Vec<K> }
+
+impl<K: Ord + Clone> Sorted<K> {
+    pub(crate) const fn new() -> Self { Sorted { blocks: Vec::new(), fences: Vec::new() } }
+
+    /// `key`'s slot.
+    #[inline]
+    pub(crate) fn get(&self, key: &K) -> Option<u32> {
+        let b = place(&self.fences, key);
+        let block = self.blocks.get(b)?;
+        let i = place(&block.keys, key);
+        // SAFETY: `key` is at most the block's last key: `i < len`.
+        (unsafe { block.keys.get_unchecked(i) } == key).then(|| block.slots[i])
+    }
+
+    /// `key`'s slot, made by `make` if it has none; whether it was made.
+    pub(crate) fn get_or_insert(&mut self, key: K, make: impl FnOnce() -> u32) -> (u32, bool) {
+        if self.blocks.is_empty() {
+            let s = make();
+            self.fences.push(key.clone());
+            self.blocks.push(Block { keys: alloc::vec![key], slots: alloc::vec![s] });
+            return (s, true);
+        }
+        // Past every key: the last block.
+        let b = place(&self.fences, &key).min(self.blocks.len() - 1);
+        let last = b + 1 == self.blocks.len();
+        let block = &mut self.blocks[b];
+        let i = place(&block.keys, &key);
+        if i < block.keys.len() && block.keys[i] == key { return (block.slots[i], false); }
+        let s = make();
+        // Past every key, the last block full: a new block (keys made in
+        // rising order fill their blocks, not leave them half empty).
+        if i == block.keys.len() && last && block.keys.len() == BLOCK {
+            self.fences.push(key.clone());
+            self.blocks.push(Block { keys: alloc::vec![key], slots: alloc::vec![s] });
+            return (s, true);
+        }
+        if i == block.keys.len() { self.fences[b] = key.clone(); }
+        block.keys.insert(i, key);
+        block.slots.insert(i, s);
+        if block.keys.len() > BLOCK {
+            let upper = Block { keys: block.keys.split_off(BLOCK / 2), slots: block.slots.split_off(BLOCK / 2) };
+            self.fences[b] = block.keys.last().expect("half stays").clone();
+            self.fences.insert(b + 1, upper.keys.last().expect("half moves").clone());
+            self.blocks.insert(b + 1, upper);
+        }
+        (s, true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::collections::BTreeMap;
+
+    /// Against a `BTreeMap`: random, rising and falling keys, lookups of
+    /// keys there and not.
+    #[test]
+    fn as_a_btree_map() {
+        let mut seed = 0x9e3779b97f4a7c15u64;
+        let mut next = move || { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; seed };
+        for case in 0..3 {
+            let (mut ours, mut map) = (Sorted::new(), BTreeMap::new());
+            for n in 0..20_000u64 {
+                let k = match case { 0 => next() % 50_000, 1 => n, _ => 1_000_000 - n };
+                let fresh = map.len() as u32;
+                let (s, made) = ours.get_or_insert(k, || fresh);
+                match map.get(&k) {
+                    Some(&t) => assert_eq!((s, made), (t, false)),
+                    None => { assert_eq!((s, made), (fresh, true)); map.insert(k, s); }
+                }
+                let q = next() % 60_000;
+                assert_eq!(ours.get(&q), map.get(&q).copied());
+            }
+            for (k, &s) in &map { assert_eq!(ours.get(k), Some(s)); }
+        }
+    }
+}

@@ -31,6 +31,8 @@ extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
 
+mod sorted;
+use sorted::Sorted;
 #[cfg(feature = "std")]
 mod par;
 #[cfg(feature = "std")]
@@ -292,9 +294,12 @@ impl<E> Chunks<E> {
         s
     }
     #[inline(always)]
-    fn at(&self, s: u32) -> *mut E {
-        let (c, o) = Self::locate(s);
-        // SAFETY: slot `s` was pushed.
+    fn at(&self, s: u32) -> *mut E { self.at_in(Self::locate(s)) }
+    /// The slot at `locate`'s place: for columns of one family's slots,
+    /// located once.
+    #[inline(always)]
+    fn at_in(&self, (c, o): (usize, usize)) -> *mut E {
+        // SAFETY: the slot was pushed.
         unsafe { (*(*self.chunks.get()).as_ptr().add(c)).add(o) as *mut E }
     }
 }
@@ -824,6 +829,13 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // The common cases: the same one source, or none, as before.
         if n == 1 && w == g.reads[start] { g.reads.truncate(start); return; }
         if n == 0 && w == NONE { return; }
+        // Several, the same as before in the same order (small lists are
+        // kept in read order, large ones sorted: cells read in the order
+        // made): one compare, no copy, no sort.
+        if n > 1 && w & OVER != 0 && w != NONE {
+            let fam = &g.fams[fam_of(reader) as usize];
+            if fam.sources_over[(w & !OVER) as usize][..] == g.reads[start..] { g.reads.truncate(start); return; }
+        }
         self.reconcile_slow(reader, start, w);
     }
 
@@ -1001,11 +1013,13 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Brings derived slot `x` up to date.
     #[inline]
     fn refresh(&self, x: Id) {
-        let g = self.gr();
         let (f, s) = (fam_of(x), slot_of(x));
-        let fam = &g.fams[f as usize];
-        if fam.marks.get(DIRTY, s) { return self.run(x); }
-        if fam.marks.get(CHECK, s) { self.check(x); }
+        let fam = &self.gr().fams[f as usize];
+        // SAFETY: `s` is a slot of the family.
+        let b = unsafe { fam.marks.blocks.get_unchecked((s >> 6) as usize) };
+        // Fresh, the common case: one load, one test.
+        if (b[DIRTY] | b[CHECK]) >> (s & 63) & 1 == 0 { return; }
+        if b[DIRTY] >> (s & 63) & 1 != 0 { self.run(x) } else { self.check(x) }
     }
 
     /// Settles check slot `x`: its sources looked at in turn, deepest
@@ -1057,14 +1071,17 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         b[CHECK] &= !bit;
         b[COMPUTING] |= bit;
         let had = b[PRESENT] & bit != 0;
-        let full = b[GENERAL] & bit != 0;
-        b[GENERAL] &= !bit;
+        let kind = fam.kind;
         let ops: *const dyn Ops<M, B> = fam.ops;
-        let keep = fam.kind == Kind::Sum && had && !full;
         let start = g.reads.len();
-        // A sink applying differences reads only the changed entries' cells:
-        // what it read before stays read.
-        if keep { let old = Self::sources_of(g, x).to_vec(); g.reads.extend_from_slice(&old); }
+        let full = if kind == Kind::Sum {
+            let full = b[GENERAL] & bit != 0;
+            b[GENERAL] &= !bit;
+            // A sink applying differences reads only the changed entries'
+            // cells: what it read before stays read.
+            if had && !full { let old = Self::sources_of(g, x).to_vec(); g.reads.extend_from_slice(&old); }
+            full
+        } else { false };
         let outer = (core::mem::replace(&mut g.running, x), core::mem::replace(&mut g.running_from, start));
         // SAFETY: a family's column lives as long as the graph.
         let changed = unsafe { (*ops).run(self, s, had, full) };
@@ -1076,7 +1093,6 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         b[DIRTY] &= !bit;
         b[CHECK] &= !bit;
         b[PRESENT] |= bit;
-        let kind = fam.kind;
         self.reconcile(x, start);
         if changed {
             if kind == Kind::Effect { self.g().fams[f as usize].marks.set(DELIVER, s); } else { self.changed(x); }
@@ -1130,7 +1146,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                     unsafe { (*ops).apply(self, s) };
                 }
             }
-            // Kept for the next round while small; a large one's memory goes.
+            // Kept for the next round while small; a large one's memory goes
+            // (kept, it costs 16 to 32 bytes an effect).
             if round.capacity() <= 1024 { self.g.get_mut().round = round; }
         }
         true
@@ -1313,8 +1330,9 @@ impl<M: Mode, B: Brand, F: Fn(&Cx<M, B>) -> T, T: PartialEq> Ops<M, B> for Deriv
     #[inline]
     fn run(&self, cx: &Cx<M, B>, s: u32, had: bool, _: bool) -> bool {
         // SAFETY: slot `s` was pushed; its value is initialized when `had`.
-        let v = unsafe { (*self.rules.at(s))(cx) };
-        let slot = unsafe { &mut *self.vals.at(s) };
+        let at = locate(s);
+        let v = unsafe { (*self.rules.at_in(at))(cx) };
+        let slot = unsafe { &mut *self.vals.at_in(at) };
         if had {
             let old = unsafe { slot.assume_init_mut() };
             if *old == v { return false; }
@@ -1372,8 +1390,9 @@ impl<M: Mode, B: Brand, C: Fn(&Cx<M, B>) -> T, A: FnMut(&mut Cx<M, B>, T), T: Pa
     fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
     #[inline]
     fn run(&self, cx: &Cx<M, B>, s: u32, had: bool, _: bool) -> bool {
-        let v = unsafe { ((*self.rules.at(s)).0)(cx) };
-        let slot = unsafe { &mut *self.vals.at(s) };
+        let at = locate(s);
+        let v = unsafe { ((*self.rules.at_in(at)).0)(cx) };
+        let slot = unsafe { &mut *self.vals.at_in(at) };
         if had {
             let old = unsafe { slot.assume_init_mut() };
             if *old == v { return false; }
@@ -1460,7 +1479,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 }
 
 /// A family's members, apart from its rule's type: what `at` reads.
-struct Members<K, V> { index: UnsafeCell<BTreeMap<K, u32>>, keys: Chunks<K>, vals: Chunks<MaybeUninit<V>> }
+struct Members<K, V> { index: UnsafeCell<Sorted<K>>, keys: Chunks<K>, vals: Chunks<MaybeUninit<V>> }
 
 #[repr(C)]
 struct FamilyCol<K, V, F> { m: Members<K, V>, f: F }
@@ -1469,8 +1488,9 @@ impl<M: Mode, B: Brand, K, V: PartialEq, F: Fn(&Cx<M, B>, &K) -> V> Ops<M, B> fo
     fn vals(&self) -> *const () { &self.m.vals as *const _ as *const () }
     #[inline]
     fn run(&self, cx: &Cx<M, B>, s: u32, had: bool, _: bool) -> bool {
-        let v = (self.f)(cx, unsafe { &*self.m.keys.at(s) });
-        let slot = unsafe { &mut *self.m.vals.at(s) };
+        let at = locate(s);
+        let v = (self.f)(cx, unsafe { &*self.m.keys.at_in(at) });
+        let slot = unsafe { &mut *self.m.vals.at_in(at) };
         if had {
             let old = unsafe { slot.assume_init_mut() };
             if *old == v { return false; }
@@ -1489,7 +1509,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// threads at once: `Sync` too in a shared context.
     pub fn family<K: Ord + Clone + Shares<M> + 'static, V: PartialEq + Shares<M> + 'static, F: Fn(&Cx<M, B>, &K) -> V + Shares<M> + 'static>(&mut self, f: F) -> Family<K, V, B> {
         self.before_write();
-        let col = Box::new(FamilyCol::<K, V, F> { m: Members { index: UnsafeCell::new(BTreeMap::new()), keys: Chunks::new(), vals: Chunks::new() }, f });
+        let col = Box::new(FamilyCol::<K, V, F> { m: Members { index: UnsafeCell::new(Sorted::new()), keys: Chunks::new(), vals: Chunks::new() }, f });
         let fam = self.new_fam(Kind::Member, col);
         Family::at(id(fam, 0), self.g.get_mut().root)
     }
@@ -1501,7 +1521,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if self.gr().running == PAR {
             // Threads share the graph: a member there already, or stop.
             let col = self.gr().fams[f as usize].ops as *const dyn Ops<M, B> as *const Members<K, V>;
-            let Some(&s) = (unsafe { &*(*col).index.get() }).get(key) else { par::conflict() };
+            let Some(s) = (unsafe { &*(*col).index.get() }).get(key) else { par::conflict() };
             let x = id(f, s);
             self.refresh(x);
             self.record(x);
@@ -1514,11 +1534,11 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             let col = fam.ops as *const dyn Ops<M, B> as *const Members<K, V>;
             let index = unsafe { &mut *(*col).index.get() };
             match index.get(key) {
-                Some(&s) => s,
+                Some(s) => s,
                 None => {
                     let s = unsafe { (*col).keys.push(key.clone()) };
                     unsafe { (*col).vals.push(MaybeUninit::uninit()) };
-                    index.insert(key.clone(), s);
+                    index.get_or_insert(key.clone(), || s);
                     fam.slot();
                     fam.marks.set(DIRTY, s);
                     s
@@ -1534,7 +1554,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
 // ---------------------------------------------------------------- keyed
 
-struct KeyedData<K, V> { index: BTreeMap<K, u32>, keys: Vec<K>, vals: Vec<MaybeUninit<V>> }
+struct KeyedData<K, V> { index: Sorted<K>, keys: Vec<K>, vals: Vec<MaybeUninit<V>> }
 /// A collection's column, changed in place through `&Cx` (by `UnsafeCell`).
 struct KeyedCol<K, V>(UnsafeCell<KeyedData<K, V>>);
 
@@ -1548,7 +1568,7 @@ impl<M: Mode, B: Brand, K, V> Ops<M, B> for KeyedCol<K, V> {
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// A new collection.
     pub fn keyed<K: Ord + Clone + Shares<M> + 'static, V: Shares<M> + 'static>(&mut self) -> Keyed<K, V, B> {
-        let col = Box::new(KeyedCol::<K, V>(UnsafeCell::new(KeyedData { index: BTreeMap::new(), keys: Vec::new(), vals: Vec::new() })));
+        let col = Box::new(KeyedCol::<K, V>(UnsafeCell::new(KeyedData { index: Sorted::new(), keys: Vec::new(), vals: Vec::new() })));
         let fam = self.new_fam(Kind::Keyed, col);
         Keyed::at(id(fam, 0), self.g.get_mut().root)
     }
@@ -1586,16 +1606,12 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let f = fam_of(c.of(self));
         let col = self.keyed_col::<K, V>(f);
         let next = col.keys.len() as u32;
-        let s = match col.index.entry(key) {
-            alloc::collections::btree_map::Entry::Occupied(e) => *e.get(),
-            alloc::collections::btree_map::Entry::Vacant(e) => {
-                col.keys.push(e.key().clone());
-                col.vals.push(MaybeUninit::uninit());
-                e.insert(next);
-                self.g.get_mut().fams[f as usize].slot();
-                next
-            }
-        };
+        let (s, made) = col.index.get_or_insert(key.clone(), || next);
+        if made {
+            col.keys.push(key);
+            col.vals.push(MaybeUninit::uninit());
+            self.g.get_mut().fams[f as usize].slot();
+        }
         let had = self.g.get_mut().fams[f as usize].marks.get(PRESENT, s);
         let old = had.then(|| col.vals[s as usize].as_ptr() as *const ());
         self.note_whole(f, s, old);
@@ -1612,7 +1628,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let f = fam_of(c.of(self));
         let col = self.keyed_ref::<K, V>(f);
         match col.index.get(key) {
-            Some(&s) if self.gr().fams[f as usize].marks.get(PRESENT, s) => {
+            Some(s) if self.gr().fams[f as usize].marks.get(PRESENT, s) => {
                 self.record(id(f, s));
                 Some(unsafe { col.vals[s as usize].assume_init_ref() })
             }
@@ -1634,7 +1650,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.before_write();
         let f = fam_of(c.of(self));
         let col = self.keyed_col::<K, V>(f);
-        let &s = col.index.get(key)?;
+        let s = col.index.get(key)?;
         if !self.g.get_mut().fams[f as usize].marks.get(PRESENT, s) { return None; }
         let old = col.vals[s as usize].as_ptr() as *const ();
         self.note_whole(f, s, Some(old));

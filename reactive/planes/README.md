@@ -28,6 +28,14 @@ effects delivered at a transaction's end or `flush`), checked against it.
   stored), the sink applies each changed entry's difference once (the first
   value before, the current one), and folds again only when a cell its map
   reads changed.
+- **Keys.** A family's members and a collection's entries find their
+  slots by sorted blocks of at most 128 keys (`src/sorted.rs`), each
+  block's last key in one contiguous list: a lookup halves down to 8 keys,
+  then counts the keys before it over exactly 8 (unrolled, a vector compare
+  for numbers); keys made in rising order fill their blocks. Against the
+  `BTreeMap` it replaced: keyed insertion 55.5 -> 36.1 ns, a family member
+  read 47.9 -> 41.2, a row lookup the same (45.3, 45.0); an entry 61.6 ->
+  50.8 bytes, 0.17 -> 0.02 allocations.
 - **The pull is iterative**: a check walks an explicit stack, runs go
   upward, each reading only fresh values.
 
@@ -237,14 +245,17 @@ Memory, live heap bytes per thing:
 | | craft_reactive | craft_planes | |
 |---|---:|---:|---:|
 | input u64 | 54.1 | 34.0 | 1.6x |
-| derive over one input (with it) | 179.5 | 99.9 | 1.8x |
-| effect over one input (with it) | 544.0, 3 allocations | 99.9, 0 | 5.4x |
+| derive over one input (with it) | 179.5 | 115.9 | 1.5x |
+| effect over one input (with it) | 544.0, 3 allocations | 131.9, 0 | 4.1x |
 | bool flag at its default | 54.1 | 19.0 | 2.8x |
-| keyed entry, unread | 67.6 | 61.6 | 1.1x |
-| keyed entry read by key in a derive | 247.1 | 159.5 | 1.5x |
-| keyed entry under map + sum | 142.2 | 61.6 | 2.3x |
-| the same, the map reading a cell | 199.8 | 61.6 | 3.2x |
-| family member (read) | 194.8 | 77.9 | 2.5x |
+| keyed entry, unread | 67.6 | 50.8 | 1.3x |
+| keyed entry read by key in a derive | 247.1 | 164.7 | 1.5x |
+| keyed entry under map + sum | 142.2 | 50.8 | 2.8x |
+| the same, the map reading a cell | 199.8 | 50.8 | 3.9x |
+| family member (read) | 194.8 | 67.0 | 2.9x |
+
+(Handles of the default brand are 16 bytes: a rule capturing one is 8
+bytes larger than with a named brand.)
 
 Speed, ns per op (best of five), craft_reactive's bench workloads:
 
