@@ -10,3 +10,11 @@ publish = false
 [dev-dependencies]
 craft_layout = { path = "..", default-features = false }
 rand = "0.9"
+# web-platform-tests through the conformance translation (tests/wpt.rs).
+roxmltree = "0.21"
+craft_css = { path = "../css" }
+
+[[test]]
+name = "wpt"
+path = "tests/wpt.rs"
+harness = false

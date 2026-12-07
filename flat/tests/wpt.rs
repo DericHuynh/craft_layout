@@ -1,0 +1,400 @@
+//! The prototype against web-platform-tests' layout cases: the expected
+//! boxes the test authors wrote (`check-layout-th.js`), not another
+//! engine's. Each case goes through the conformance runner's CSS
+//! translation (`tests/conformance/translate.rs`, `craft_css`'s block flow)
+//! into `LayoutParams`; each node's parameters become a `craft_flat`
+//! declaration where they map back exactly (the round trip through the
+//! parity test's `params`), else the case is unsupported, by the first
+//! field that did not. `LayoutTree` is solved on the same case, for
+//! comparison. Cases: `tests/wpt/fetch.sh` and `tests/wpt/extract.mjs`
+//! (`target/wpt-cases`); then, from `flat/`:
+//!
+//! ```sh
+//! cargo test --release --test wpt                       # scoreboard
+//! cargo test --release --test wpt -- --filter flexbox   # restrict by path
+//! cargo test --release --test wpt -- --verbose          # every failure
+//! cargo test --release --test wpt -- --unsupported      # every unsupported case's reason
+//! ```
+
+#[path = "../../tests/conformance/ahem.rs"]
+mod ahem;
+#[path = "../../tests/conformance/css.rs"]
+mod css;
+#[path = "../../tests/conformance/grid_lines.rs"]
+mod grid_lines;
+#[path = "../../tests/conformance/translate.rs"]
+mod translate;
+mod common;
+
+use craft_flat::{Align, Arrange, Decl, Frame, Grid, Item, Len, Node, Size, Spec, Stack, Text, Track};
+use craft_layout::{ChildrenLayout, LayoutParams, Lu, MainAxisCellSize, NodeId, PixelScale, Pos, TextContent, Xy};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use translate::{Built, Parent};
+
+/// check-layout-th.js's tolerance: a value within a pixel passes.
+const TOLERANCE: f64 = 1.0;
+/// Stands in for an unbounded max-content viewport.
+const UNBOUNDED: Lu = Lu::px(1_000_000);
+
+#[derive(Clone)]
+enum Outcome {
+    Pass,
+    Fail(String),
+    Unsupported(String),
+}
+
+/// The first field where `a` and `b` differ, as `part.field`.
+fn first_difference(a: &LayoutParams, b: &LayoutParams) -> String {
+    let parts = [
+        ("rules", format!("{:?}", a.rules), format!("{:?}", b.rules)),
+        ("measure", format!("{:?}", a.measure), format!("{:?}", b.measure)),
+        ("layout", format!("{:?}", a.layout), format!("{:?}", b.layout)),
+        ("item", format!("{:?}", a.item), format!("{:?}", b.item)),
+        ("node", format!("{:?}", a.node), format!("{:?}", b.node)),
+    ];
+    for (name, x, y) in parts {
+        if x == y { continue; }
+        let at = x.bytes().zip(y.bytes()).position(|(p, q)| p != q).unwrap_or(x.len().min(y.len()));
+        let before = &x[..at];
+        let field = before.rfind(": ").map(|colon| {
+            let head = &before[..colon];
+            let start = head.rfind(|c: char| !(c.is_alphanumeric() || c == '_')).map_or(0, |k| k + 1);
+            head[start..].to_string()
+        }).unwrap_or_default();
+        return format!("{name}.{field}");
+    }
+    "same".into()
+}
+
+/// `params` (and a text's Ahem runs) as a `craft_flat` declaration and a
+/// text's words, where the round trip through [`common::params`] gives
+/// `params` back exactly. A free layout (the default) of no children, or of
+/// the viewport's one, is a column: it places them alike.
+/// The viewport's one child is placed free at its corner: in its flow,
+/// alike.
+fn spec_of(params: &LayoutParams, text: Option<&ahem::AhemText>, children: usize, root: bool, under_root: bool) -> Result<(Spec, Vec<Len>), String> {
+    let mut normalized = *params;
+    if under_root {
+        normalized.item.free_placement = LayoutParams::DEFAULT.item.free_placement;
+        normalized.item.free_margins = LayoutParams::DEFAULT.item.free_margins;
+    }
+    if matches!(params.layout.arrangement, ChildrenLayout::Free) && (children == 0 || (root && children == 1)) {
+        normalized.layout.arrangement = common::params(&Stack::DEFAULT.into()).layout.arrangement;
+    }
+    let params = &normalized;
+    let size = |s: craft_layout::Size| -> Result<Size, String> {
+        Ok(match s {
+            craft_layout::Size::Pixels(v) => Size::Px(v.units()),
+            craft_layout::Size::Frac(f) => Size::Frac(f.units()),
+            craft_layout::Size::Fill => Size::Fill,
+            craft_layout::Size::FitContent => Size::Fit,
+            craft_layout::Size::AspectRatio(r) => Size::Aspect(r.units()),
+            other => return Err(format!("size {other:?}")),
+        })
+    };
+    let bound = |b: Option<craft_layout::Size>| -> Result<Option<Len>, String> {
+        match b {
+            None => Ok(None),
+            Some(craft_layout::Size::Pixels(v)) => Ok(Some(v.units())),
+            Some(other) => Err(format!("bound {other:?}")),
+        }
+    };
+    let rules = &params.rules;
+    let frame = Frame {
+        size: [size(rules.size.x)?, size(rules.size.y)?],
+        padding: [rules.padding.x.map(|v| v.units()), rules.padding.y.map(|v| v.units())],
+        min: [bound(rules.min.x)?, bound(rules.min.y)?],
+        max: [bound(rules.max.x)?, bound(rules.max.y)?],
+        hidden: params.node.disabled,
+    };
+    let align = match params.item.position.x {
+        Pos::Start => Align::Start,
+        Pos::Center => Align::Center,
+        Pos::End => Align::End,
+        other => return Err(format!("position {other:?}")),
+    };
+    let item = Item { align };
+    let mut words = Vec::new();
+    let decl = match (&params.layout.arrangement, params.measure.text) {
+        (_, TextContent::Wrapping) => {
+            let Some(text) = text else { return Err("text without content".into()) };
+            // Words a space glyph apart: runs joined without one (broken
+            // at zero-width spaces) have no counterpart.
+            if text.runs.iter().skip(1).any(|&(_, spaced)| !spaced) { return Err("text runs without spaces".into()); }
+            words = text.runs.iter().map(|&(count, _)| count as Len * text.glyph.units()).collect();
+            Decl::Text(Text { frame, line: text.line.units(), space: text.glyph.units() })
+        }
+        (ChildrenLayout::Sequence { axis, arrange, spacing, lines }, _) => Decl::Stack(Stack {
+            frame,
+            axis: if *axis == craft_layout::Axis::X { 0 } else { 1 },
+            gap: spacing.units(),
+            arrange: match arrange {
+                craft_layout::Arrange::Start => Arrange::Start,
+                craft_layout::Arrange::Center => Arrange::Center,
+                craft_layout::Arrange::End => Arrange::End,
+                craft_layout::Arrange::SpaceBetween => Arrange::SpaceBetween,
+                other => return Err(format!("arrange {other:?}")),
+            },
+            wrap: lines.map(|lines| lines.gap.units()),
+        }),
+        (ChildrenLayout::Grid { columns, spacing_x, spacing_y, .. }, _) => {
+            let (count, template) = match columns {
+                MainAxisCellSize::Count(n) => (*n, None),
+                MainAxisCellSize::Tracks(tracks) => {
+                    let tracks = tracks.tracks();
+                    if tracks.is_empty() || tracks.len() > 4 { return Err(format!("{} columns in a template", tracks.len())); }
+                    let mut template = [Track::Px(0); 4];
+                    for (k, track) in tracks.iter().enumerate() {
+                        template[k] = if *track == craft_layout::Track::max_content() { Track::Content } else {
+                            match (track.min, track.max) {
+                                (craft_layout::TrackMin::Px(a), craft_layout::TrackMax::Px(b)) if a == b => Track::Px(a.units()),
+                                (_, craft_layout::TrackMax::Fr(f)) if f.units() % 65536 == 0 && f.units() > 0 => Track::Fr((f.units() / 65536) as u32),
+                                _ => return Err(format!("track {track:?}")),
+                            }
+                        };
+                    }
+                    (tracks.len() as u32, Some(template))
+                }
+                other => return Err(format!("grid columns {other:?}")),
+            };
+            Decl::Grid(Grid { frame, columns: count, gap: [spacing_x.units(), spacing_y.units()], template })
+        }
+        (other, _) => return Err(format!("arrangement {}", format!("{other:?}").split([' ', '{', '(']).next().unwrap_or(""))),
+    };
+    let spec = Spec { decl, item };
+    let back = common::params(&spec);
+    if back != *params { return Err(first_difference(params, &back)); }
+    Ok((spec, words))
+}
+
+/// `tree` as a `craft_flat` tree: each node of `tree` and its `craft_flat`
+/// node, by preorder.
+fn flat_of(tree: &translate::Tree) -> Result<(craft_flat::Tree, Vec<(NodeId, Node)>), String> {
+    let root = tree.root();
+    let (spec, _) = spec_of(tree.params(&root).unwrap(), None, tree.children(&root).unwrap().count(), true, false)?;
+    let Decl::Stack(stack) = spec.decl else { return Err("root not a stack".into()) };
+    let (mut flat, r) = craft_flat::Tree::new(stack);
+    let mut pairs = vec![(root, r)];
+    let mut at = 0;
+    while at < pairs.len() {
+        let (id, node) = pairs[at];
+        at += 1;
+        for child in tree.children(&id).unwrap() {
+            let child: NodeId = child.into();
+            let (spec, words) = spec_of(tree.params(&child).unwrap(), tree.context(&child).ok().flatten(), tree.children(&child).unwrap().count(), false, id == root)?;
+            let added = match spec.decl {
+                Decl::Text(text) => flat.add_text(node, None, text, spec.item, &words),
+                _ => flat.add(node, None, spec),
+            };
+            let Some(added) = added else { return Err("children under a leaf or text".into()) };
+            pairs.push((child, added));
+        }
+    }
+    Ok((flat, pairs))
+}
+
+fn measure(_: NodeId, text: Option<&mut ahem::AhemText>, wrap: Option<Lu>) -> Xy<Lu> {
+    let Some(text) = text else { return Xy::new(Lu::ZERO, Lu::ZERO) };
+    let (width, height) = text.wrap(wrap.unwrap_or(Lu::INFINITY));
+    Xy::new(width, height)
+}
+
+/// The built nodes and their XML elements in preorder.
+fn preorder<'a, 'i>(built: &'a Built, xml: roxmltree::Node<'a, 'i>, out: &mut Vec<(&'a Built, roxmltree::Node<'a, 'i>)>) {
+    out.push((built, xml));
+    for (child, element) in built.children.iter().zip(xml.children().filter(|n| n.is_element())) {
+        preorder(child, element, out);
+    }
+}
+
+fn px_attribute(node: roxmltree::Node, name: &str) -> f64 {
+    node.attribute(name).and_then(|v| v.strip_suffix("px")).and_then(|v| v.parse().ok()).unwrap_or(0.0)
+}
+
+fn number(raw: Option<&str>) -> Option<f64> {
+    raw.and_then(|v| v.trim().parse().ok())
+}
+
+/// The case's checks against the boxes `rect` gives (x, y, width, height
+/// by node index, positions from the case root's border box).
+fn judge(checks: &[roxmltree::Node], nodes: &[(&Built, roxmltree::Node)], rect: &dyn Fn(usize) -> Option<[f64; 4]>) -> Outcome {
+    let mut failures = Vec::new();
+    let mut checked = 0;
+    for check in checks {
+        let (Some(index), Some(attribute)) = (number(check.attribute("node")).map(|n| n as usize), check.attribute("attribute")) else { continue };
+        let Some(expected) = number(check.attribute("expected")) else { continue };
+        let Some(r) = rect(index) else {
+            failures.push(format!("node {index} has no box"));
+            continue;
+        };
+        let xml = nodes[index].1;
+        let got = match attribute {
+            "width" | "bounding-client-rect-width" => r[2],
+            "height" | "bounding-client-rect-height" => r[3],
+            "client-width" => r[2] - px_attribute(xml, "border-left") - px_attribute(xml, "border-right"),
+            "client-height" => r[3] - px_attribute(xml, "border-top") - px_attribute(xml, "border-bottom"),
+            "offset-x" | "offset-y" => {
+                let x = attribute == "offset-x";
+                let own = if x { r[0] } else { r[1] };
+                match (number(check.attribute("parent")), number(check.attribute("anchor"))) {
+                    (Some(parent), _) => {
+                        let Some(p) = rect(parent as usize) else { continue };
+                        let border = px_attribute(nodes[parent as usize].1, if x { "border-left" } else { "border-top" });
+                        own - if x { p[0] } else { p[1] } - border
+                    }
+                    (None, Some(anchor)) => own + anchor,
+                    _ => continue,
+                }
+            }
+            _ => continue,
+        };
+        checked += 1;
+        if (got - expected).abs() >= TOLERANCE {
+            failures.push(format!("node {index} {attribute}: expected {expected}, got {got}"));
+        }
+    }
+    if !failures.is_empty() { Outcome::Fail(failures.join("; ")) }
+    else if checked == 0 { Outcome::Unsupported("no check compared".into()) }
+    else { Outcome::Pass }
+}
+
+/// The case for the prototype, and for `LayoutTree` (`None` where the
+/// translation itself fails).
+fn run_case(case: roxmltree::Node) -> (Outcome, Option<Outcome>) {
+    if let Some(reason) = case.attribute("unsupported") {
+        return (Outcome::Unsupported(format!("translation: {reason}")), None);
+    }
+    let checks: Vec<_> = case.children().filter(|n| n.has_tag_name("check")).collect();
+    let Some(wrapper) = case.children().find(|n| n.has_tag_name("input")).and_then(|i| i.first_element_child()) else {
+        return (Outcome::Fail("no input".into()), None);
+    };
+    let mut tree = translate::Tree::new();
+    let root = tree.root();
+    let mut flow = craft_css::BlockFlow::new();
+    let built = match translate::build(&mut tree, &mut flow, &root, wrapper, Parent::Viewport { definite: Xy::new(false, false) }) {
+        Ok(built) => built,
+        Err(reason) => return (Outcome::Unsupported(format!("translation: {reason}")), None),
+    };
+    if let Err(error) = flow.lower(&mut tree) {
+        return (Outcome::Unsupported(format!("translation: block flow {error}")), None);
+    }
+    let mut nodes = Vec::new();
+    preorder(&built, wrapper, &mut nodes);
+    let nodes = &nodes[1..];
+    // The prototype, from the parameters as translated.
+    let flat = flat_of(&tree);
+    // LayoutTree, as the conformance runner solves it.
+    tree.set_pixel_scale(Some(PixelScale::ONE));
+    let theirs = match tree.solve_layout_with_measure(Xy::new(UNBOUNDED, UNBOUNDED), measure) {
+        Err(error) => Outcome::Fail(format!("solve: {error:?}")),
+        Ok(_) => {
+            let origin = tree.layout(&nodes[0].0.node).map(|r| [r.x[0], r.y[0]]).unwrap_or([Lu::ZERO; 2]);
+            judge(&checks, nodes, &|index| {
+                let r = tree.layout(&nodes.get(index)?.0.node).ok()?;
+                Some([(r.x[0] - origin[0]).to_px(), (r.y[0] - origin[1]).to_px(), (r.x[1] - r.x[0]).to_px(), (r.y[1] - r.y[0]).to_px()])
+            })
+        }
+    };
+    let ours = match flat {
+        Err(reason) => Outcome::Unsupported(reason),
+        Ok((mut flat, pairs)) => {
+            flat.solve([UNBOUNDED.units(); 2]);
+            let mut rects = std::collections::HashMap::new();
+            flat.walk(|node, rect| { rects.insert(node, rect); });
+            let of = |id: NodeId| pairs.iter().find(|(i, _)| *i == id).and_then(|(_, n)| rects.get(n).copied());
+            match of(nodes[0].0.node) {
+                None => Outcome::Fail("the case root has no box".into()),
+                Some(origin) => {
+                    let px = |v: Len| v as f64 / 65536.0;
+                    judge(&checks, nodes, &|index| {
+                        let r = of(nodes.get(index)?.0.node)?;
+                        Some([px(r[0] - origin[0]), px(r[2] - origin[2]), px(r[1] - r[0]), px(r[3] - r[2])])
+                    })
+                }
+            }
+        }
+    };
+    (ours, Some(theirs))
+}
+
+fn files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() { files(&path, out) } else if path.extension().is_some_and(|e| e == "xml") { out.push(path) }
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let flag = |name: &str| args.iter().any(|a| a == name);
+    let filter = args.iter().position(|a| a == "--filter").and_then(|at| args.get(at + 1)).cloned().unwrap_or_default();
+    let dir = std::env::var_os("CRAFT_WPT_CASES").map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/wpt-cases"));
+    let mut paths = Vec::new();
+    files(&dir, &mut paths);
+    if paths.is_empty() {
+        println!("no cases in {}: run tests/wpt/fetch.sh and tests/wpt/extract.mjs; skipping", dir.display());
+        return;
+    }
+    paths.sort();
+    let mut cases: Vec<(String, Outcome, Option<Outcome>)> = Vec::new();
+    for path in &paths {
+        let raw = std::fs::read_to_string(path).unwrap();
+        let Ok(document) = roxmltree::Document::parse(&raw) else { continue };
+        let test = document.root_element().attribute("path").unwrap_or_default().to_string();
+        if !test.contains(&filter) { continue; }
+        for case in document.root_element().children().filter(|n| n.has_tag_name("case")) {
+            let id = format!("{test} {} {}", case.attribute("selector").unwrap_or(""), case.attribute("ordinal").unwrap_or(""));
+            let (ours, theirs) = std::panic::catch_unwind(|| run_case(case))
+                .unwrap_or_else(|_| (Outcome::Fail("panicked".into()), None));
+            cases.push((id, ours, theirs));
+        }
+    }
+    // By directory under css/: the prototype's pass, fail and unsupported;
+    // and on the cases it supports, LayoutTree's passes.
+    let mut table: BTreeMap<String, [usize; 4]> = BTreeMap::new();
+    let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
+    let (mut only_ours, mut only_theirs) = (Vec::new(), Vec::new());
+    for (id, ours, theirs) in &cases {
+        let group = id.split('/').take(2).collect::<Vec<_>>().join("/");
+        let row = table.entry(group).or_default();
+        match ours {
+            Outcome::Pass => row[0] += 1,
+            Outcome::Fail(_) => row[1] += 1,
+            Outcome::Unsupported(reason) => {
+                row[2] += 1;
+                let key = if reason.starts_with("translation") { "translation".to_string() } else { reason.split(['(', ' ']).take(2).collect::<Vec<_>>().join(" ") };
+                *reasons.entry(key).or_default() += 1;
+            }
+        }
+        if !matches!(ours, Outcome::Unsupported(_)) {
+            let theirs_pass = matches!(theirs, Some(Outcome::Pass));
+            row[3] += usize::from(theirs_pass);
+            match (matches!(ours, Outcome::Pass), theirs_pass) {
+                (true, false) => only_ours.push(id.clone()),
+                (false, true) => only_theirs.push(id.clone()),
+                _ => {}
+            }
+        }
+    }
+    println!("{:<24} {:>6} {:>6} {:>12} {:>22}", "craft_flat", "pass", "fail", "unsupported", "LayoutTree passes (of supported)");
+    let mut total = [0; 4];
+    for (group, row) in &table {
+        println!("{group:<24} {:>6} {:>6} {:>12} {:>22}", row[0], row[1], row[2], row[3]);
+        for i in 0..4 { total[i] += row[i]; }
+    }
+    println!("{:<24} {:>6} {:>6} {:>12} {:>22}", "all", total[0], total[1], total[2], total[3]);
+    println!("passes only craft_flat: {}; only LayoutTree: {}", only_ours.len(), only_theirs.len());
+    let mut top: Vec<_> = reasons.into_iter().collect();
+    top.sort_by(|a, b| b.1.cmp(&a.1));
+    println!("unsupported by: {}", top.iter().take(20).map(|(r, n)| format!("{r} ({n})")).collect::<Vec<_>>().join(", "));
+    for (id, ours, theirs) in &cases {
+        match ours {
+            Outcome::Fail(why) if flag("--verbose") => println!("FAIL {id}: {why}{}", if matches!(theirs, Some(Outcome::Pass)) { " [LayoutTree passes]" } else { "" }),
+            Outcome::Unsupported(why) if flag("--unsupported") => println!("UNSUPPORTED {id}: {why}"),
+            _ => {}
+        }
+    }
+}

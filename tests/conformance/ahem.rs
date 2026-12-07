@@ -11,11 +11,11 @@ const GLYPH: Lu = Lu::px(10);
 pub struct AhemText {
     /// Each unbreakable run: its glyph count, and whether a space glyph
     /// separates it from the run before when the two share a line.
-    runs: Vec<(usize, bool)>,
+    pub(crate) runs: Vec<(usize, bool)>,
     /// A glyph's side (the font size).
-    glyph: Lu,
+    pub(crate) glyph: Lu,
     /// A line's height.
-    line: Lu,
+    pub(crate) line: Lu,
 }
 
 impl AhemText {

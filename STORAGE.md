@@ -521,6 +521,16 @@ Rules found on the way (item 10 and the exactness):
   Rounding the slack relative to the parent instead was the whole of the
   one-unit drift once put down to float math; with it, parity is exact.
 
+From 2026-12-06 the prototype is also scored against web-platform-tests
+(`flat/tests/wpt.rs`): the conformance runner's CSS translation gives
+`LayoutParams`, each node maps to a `craft_flat` declaration only where
+the round trip through the parity mapping gives them back exactly, and the
+boxes are checked against the test authors' expectations. Unsupported
+cases are counted by the first field that does not map, which orders the
+remaining work by what real tests use (first run: 6 pass, 1 fail; most
+blocked by the translation itself, then `Fill` bounds, stretch, align,
+templates with other tracks, per-axis alignment, grid rows).
+
 The test harness minimizes a failing tree (removes subtrees while the
 engines still differ, from scratch) and prints it with both engines'
 rectangles; it also solves a fresh `LayoutTree` to tell a stale oracle from

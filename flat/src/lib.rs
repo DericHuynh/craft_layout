@@ -51,6 +51,17 @@ pub enum Size {
     /// along its axis and the largest across it, a leaf's content. Children
     /// that fill count as nothing.
     Fit,
+    /// Its length along the other axis times a ratio, width over height in
+    /// units of 1/65536: a width that is the height times it, a height that
+    /// is the width over it. Counts toward its parent as a length that fits
+    /// its content does. Not on both axes.
+    Aspect(Len),
+}
+
+/// A length along `axis` from the length along the other, `across`, by
+/// `ratio` (width over height): as craft_layout's, rounded half to even.
+fn aspect(axis: Axis, across: Len, ratio: Len) -> Len {
+    if axis == 0 { nearest_even(across * ratio, 1 << 16) } else if ratio > 0 { nearest_even(across << 16, ratio) } else { 0 }
 }
 
 /// Where a stack puts its children along its axis when they leave room.
@@ -1010,6 +1021,7 @@ impl Tree {
             // Fitting nothing: a box with no children or content is its
             // padding (a grid, its gaps too: computed).
             Size::Fit => self.shown(s).next().is_none() && !matches!(self.decl_of(s), Decl::Leaf(Leaf { content: Some(_), .. }) | Decl::Text(_) | Decl::Grid(_)),
+            Size::Aspect(_) => false,
         }
     }
 
@@ -1021,7 +1033,7 @@ impl Tree {
             Size::Px(length) => length,
             Size::Frac(f) => Frame::of(f, room),
             Size::Fill => room,
-            Size::Fit => frame.padding[axis][0] + frame.padding[axis][1],
+            Size::Fit | Size::Aspect(_) => frame.padding[axis][0] + frame.padding[axis][1],
         })
     }
 
@@ -1129,7 +1141,7 @@ impl Tree {
         let frame = self.frame(c);
         match frame.size[axis] {
             Size::Px(px) => frame.bound(axis, px),
-            Size::Fit => length(),
+            Size::Fit | Size::Aspect(_) => length(),
             // A child that fills, or is a fraction, takes what room there is:
             // it asks only for its minimum.
             Size::Fill | Size::Frac(_) => frame.bound(axis, 0),
@@ -1549,6 +1561,10 @@ impl engine::Graph for Tree {
 
     fn fold(&self, s: u32, axis: Axis, other: &dyn Fn(u32, Axis) -> Len, child: &dyn Fn(u32) -> Len) -> Len {
         let i = s as usize;
+        // From a ratio: the other axis's length, not the content.
+        if let Size::Aspect(ratio) = self.frame(i).size[axis] {
+            return self.frame(i).bound(axis, aspect(axis, other(s, 1 - axis), ratio));
+        }
         let content = match self.decl_of(i) {
             Decl::Leaf(leaf) => leaf.content.map_or(0, |content| content[axis]),
             // A grid that fits its content: its tracks as wide as its widest
@@ -1644,7 +1660,7 @@ impl engine::Graph for Tree {
                     Size::Px(px) => frame.bound(axis, px),
                     // A fraction of its cell.
                     Size::Frac(f) => frame.bound(axis, Frame::of(f, grid.cell(axis, room, items.len(), k, &widest))),
-                    Size::Fit => child(c),
+                    Size::Fit | Size::Aspect(_) => child(c),
                     Size::Fill => frame.bound(axis, grid.cell(axis, room, items.len(), k, &widest)),
                 });
             }
@@ -1663,7 +1679,7 @@ impl engine::Graph for Tree {
                 Size::Frac(f) if axis == main => frame.bound(axis, Frame::of(f, room - gaps)),
                 // Across: of the room, or in a wrap of its line.
                 Size::Frac(f) => frame.bound(axis, Frame::of(f, across)),
-                Size::Fit => child(c),
+                Size::Fit | Size::Aspect(_) => child(c),
                 Size::Fill if axis == main => share.unwrap_or(0),
                 Size::Fill => frame.bound(axis, across),
             }
@@ -1718,12 +1734,14 @@ impl engine::Graph for Tree {
             Size::Px(px) => frame.bound(axis, px),
             Size::Frac(f) => frame.bound(axis, Frame::of(f, self.window[axis])),
             Size::Fill => frame.bound(axis, self.window[axis]),
-            Size::Fit => content,
+            Size::Fit | Size::Aspect(_) => content,
         }
     }
 
     fn reads_across(&self, s: u32, axis: Axis) -> bool {
-        // A text's height reads its width; a wrap's thickness, its length.
+        // A length from a ratio reads the other; a text's height its width;
+        // a wrap's thickness, its length.
+        if matches!(self.frame(s as usize).size[axis], Size::Aspect(_)) { return true; }
         match self.decl_of(s as usize) {
             Decl::Text(_) => axis == 1,
             Decl::Stack(stack) => stack.wrap.is_some() && axis != stack.axis,
@@ -1738,7 +1756,7 @@ impl engine::Graph for Tree {
     }
 
     fn sized_by_content(&self, s: u32, axis: Axis) -> bool {
-        self.frame(s as usize).size[axis] == Size::Fit
+        matches!(self.frame(s as usize).size[axis], Size::Fit | Size::Aspect(_))
     }
 
     /// Only its words changed: its parent reads nothing of it but its fold.
@@ -1759,6 +1777,8 @@ impl engine::Graph for Tree {
     /// bounds clamped it (what it fit is lost), nor where a child changed
     /// its declaration or place.
     fn fold_changed(&self, s: u32, axis: Axis, was: Len, changes: &[(u32, Len, Len)]) -> Option<Len> {
+        // A length from a ratio is no fold of its children.
+        if matches!(self.frame(s as usize).size[axis], Size::Aspect(_)) { return None; }
         if let Some(grid) = self.even_grid(s as usize, axis, changes) {
             // Equal tracks, each the largest item's: the largest again.
             let frame = &grid.frame;
@@ -1804,7 +1824,7 @@ impl engine::Graph for Tree {
                 out(c, match frame.size[axis] {
                     Size::Px(px) => frame.bound(axis, px),
                     Size::Frac(f) => frame.bound(axis, Frame::of(f, cell)),
-                    Size::Fit => new,
+                    Size::Fit | Size::Aspect(_) => new,
                     Size::Fill => frame.bound(axis, cell),
                 });
             }
@@ -1826,7 +1846,7 @@ impl engine::Graph for Tree {
                 Size::Px(px) => frame.bound(axis, px),
                 Size::Frac(f) if axis == main => frame.bound(axis, Frame::of(f, room - stack.gap * (summary.count as Len - 1).max(0))),
                 Size::Frac(f) => frame.bound(axis, Frame::of(f, room)),
-                Size::Fit => new,
+                Size::Fit | Size::Aspect(_) => new,
                 Size::Fill if axis == main => return false,
                 Size::Fill => frame.bound(axis, room),
             }));
