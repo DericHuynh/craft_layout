@@ -580,7 +580,7 @@ paths that have them now.
 | async: futures as cells, `is_pending`, `latest` | yes (`derive` of a future) |
 | async: `task`, `cancel`, `resource`, `reload`, `reset`, `loading`, `catch`, `action`, `cancel_action`, `join_action`, `leave_action`, `optimistic`, `set_optimistic` | yes (`src/actions.rs`, `tests/actions.rs`) |
 | async: merged holds (a transition: writes held with the fetches they started, revealed together) | not yet: a new question shows its old answer, pending, until it lands; nothing else is held |
-| `bindings` | not yet |
+| `bindings`, `bindings_around`, `bind`, `unbind` | yes (`src/bindings.rs`, `tests/bindings.rs`): a family of effects whose creation numbers sort after every effect's, so in each round bindings deliver after the effects; a binding whose sources a later round writes delivers again in that round (craft_reactive: once, after all rounds) |
 | `trace`, `dependencies`, `__audit`, `__census`, `take_diagnostics` (a flush stops at `ROUND_LIMIT` rounds, the rest brought up to date and reported, not a panic) | yes (`src/inspect.rs`, `tests/inspect.rs`) |
 | `App` (events in, effects out) | not yet |
 | Verus models | not yet |
