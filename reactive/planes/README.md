@@ -116,6 +116,55 @@ Gathering per slot (each slot's sources looked at on one thread) and
 committing per slot were the cost of cheap rules: 100,000 cells of a 1 ns
 rule took 14.0 ns per cell on 16 threads before, 5.8 now.
 
+## Against Dioxus' signals
+
+`examples/dioxus_compare.rs` and `examples/dioxus_memory.rs` (`--features
+dioxus`): dioxus-signals 0.7.10 in a `VirtualDom`'s app scope, run as an
+app runs them: a write, then the scheduler's queued tasks
+(`process_events`: memos recompute, effects run), then the reads. Effects
+are made as `use_effect` makes them (a reactive context and a task).
+
+| ns per op | dioxus | craft_reactive | craft_planes | |
+|---|---:|---:|---:|---:|
+| scalar write + read through one memo | 415.4 | 21.7 | 20.3 | 20x |
+| the same, scheduler run once per 1,000 writes | 319.8 | 22.0 | 20.3 | 16x |
+| 1,000 memos over one signal: write, read all (/memo) | 661.9 | 20.2 | 15.1 | 44x |
+| 10,000 memos over one signal (/memo) | 2602.0 | 21.4 | 15.9 | 164x |
+| deep chain of 1,000: write + read end (/node) | 492.4 | 23.9 | 25.5 | 19x |
+| 10,000 effects over one signal: write + run (/effect) | 2530.0 | 55.6 | 18.0 | 141x |
+| diamond through an effect (/transaction) | 1562.6 | 136.7 | 149.0 | 10x |
+| same value written + read through one memo | 383.0 | 21.4 | 18.2 | 21x |
+| making a signal and a memo over it (/pair) | 1231.5 | 69.5 | 24.5 | 50x |
+
+| live heap per thing | dioxus | craft_reactive | craft_planes | |
+|---|---:|---:|---:|---:|
+| signal / input u64 | 144.0 B, 2 allocations | 54.1 B, 0 | 34.0 B, 0 | 4.2x |
+| memo over one signal (with it, read) | 1217.9 B, 20 | 179.5 B, 0 | 115.9 B, 0 | 10.5x |
+| effect over one signal (with it, run) | 793.9 B, 11 | 544.0 B, 3 | 131.9 B, 0 | 6.0x |
+| memos over one shared signal (/memo) | 879.8 B, 13 | 135.2 B, 0 | 98.2 B, 0 | 9.0x |
+
+How they differ:
+
+- **Push to the next link, then pull.** A Dioxus write marks the memos
+  that read the signal dirty (each memo's reactive context sends a
+  message to its task); a memo that reads a memo hears of it only when
+  the first recomputes. Read straight after a write, the end of a chain of
+  two memos is stale (11 for 21; printed by the example) until the
+  scheduler has run the tasks. Ours mark the whole downstream (dirty, then
+  check) at the write, and a read pulls: always fresh, no scheduler.
+- **A memo is many objects:** a signal (a generational box), its update
+  state, a reactive context with a set of subscriptions, a task and a
+  channel: 13 to 20 allocations. Every recompute clears its subscriptions
+  and subscribes again (a `HashSet` behind a `Mutex` on each signal). Cost
+  per memo grows with their number (662 ns per memo at 1,000, 2,602 at
+  10,000), likely cache: the objects are scattered.
+- **Ours:** a slot in its type's family, marks a bit per slot, edges a
+  word, reads deduplicated in place; nothing allocated per cell.
+- **Threads.** Dioxus: `SyncSignal` (a signal behind a lock), one
+  scheduler on the UI thread. Ours: `Cx<Shared>` moves between threads,
+  `SharedCx` and `Writer` write from any, `settle` computes on several,
+  and the Dioxus bridge (`Store`, `SyncStore`) gives components our cells.
+
 ## Writing the value a cell already has
 
 `cx[h] = v` hands out `&mut T` before the value is written: every write
