@@ -427,7 +427,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // A stop: the frame that pulled `x` (if a rule) depends on it, so a
         // boundary that catches the stop (`loading`) runs again when `x`
         // can answer.
-        if p.is::<NotReady>() && self.gr().running < PAR { self.record(x) }
+        if p.is::<NotReady>() && self.gr().running <= crate::inspect::TRACE { self.record(x) }
         let g = self.gr();
         if p.is::<NotReady>() && g.running == NONE && g.tasks.catching == 0 && g.sc.flushing == 0 {
             panic!("an async cell read before it answered (read it in a rule or an effect, or use `latest`, `is_pending`, `try_read`)")
@@ -462,7 +462,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             Ok(v) => Some(v),
             Err(p) if p.is::<NotReady>() => {
                 g.checks.truncate(checks);
-                if g.running < PAR && !g.tasks.waiting_rules.contains(&g.running) { let r = g.running; g.tasks.waiting_rules.push(r); }
+                if g.running < crate::inspect::TRACE && !g.tasks.waiting_rules.contains(&g.running) { let r = g.running; g.tasks.waiting_rules.push(r); }
                 None
             }
             Err(p) => resume_unwind(p),

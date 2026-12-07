@@ -95,3 +95,7 @@ required-features = ["std"]
 [[test]]
 name = "actions"
 required-features = ["std"]
+
+[[test]]
+name = "inspect"
+required-features = ["std"]

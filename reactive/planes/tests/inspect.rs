@@ -1,0 +1,47 @@
+//! `trace`, `dependencies`, `__audit`, `__census`.
+
+use craft_planes::root;
+use std::cell::Cell;
+use std::rc::Rc;
+
+#[test]
+fn a_trace_is_what_a_computation_read() {
+    root(|cx| {
+        let (a, b, c) = (cx.input(1u32), cx.input(2u32), cx.input(3u32));
+        let d = cx.derive(move |cx| cx[a] + cx[b]);
+        let (v, t) = cx.trace(|cx| cx[d] * cx[c]);
+        assert_eq!(v, 9);
+        assert!(t.reads(d) && t.reads(c));
+        assert!(!t.reads(a), "only what it read itself");
+        assert_eq!(t.len(), 2);
+        assert!(!cx.is_observed(d), "a trace subscribes to nothing");
+        let deps = cx.dependencies(d);
+        assert!(deps.reads(a) && deps.reads(b) && !deps.reads(c));
+        assert!(cx.dependencies(a).is_empty());
+        // Inside a rule: the rule's reads, an empty trace.
+        let inner = cx.derive(move |cx| cx.trace(|cx| cx[c]).1.len());
+        assert_eq!(cx[inner], 0);
+        assert!(cx.dependencies(inner).reads(c));
+    });
+}
+
+#[test]
+fn an_audit_finds_a_rule_reading_what_is_not_tracked() {
+    let hidden = Rc::new(Cell::new(1u32));
+    root(|cx| {
+        let a = cx.input(1u32);
+        let h = hidden.clone();
+        let fine = cx.derive(move |cx| cx[a] * 2);
+        let leaky = cx.derive(move |cx| cx[a] + h.get());
+        let members = cx.family(move |cx, &k: &u32| cx[a] + k);
+        assert_eq!((cx[fine], cx[leaky], *cx.at(members, &3)), (2, 2, 4));
+        assert!(cx.__audit().is_empty());
+        hidden.set(5);
+        let m = cx.__audit();
+        assert_eq!(m.len(), 1, "{m:?}");
+        assert!(!cx.is_observed(a) || cx.dependencies(fine).reads(a));
+        let census = cx.__census();
+        assert_eq!(census.inputs, 1);
+        assert_eq!(census.derived.iter().map(|d| d.1).sum::<usize>(), 3);
+    });
+}

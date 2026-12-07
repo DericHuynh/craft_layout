@@ -561,8 +561,13 @@ paths that have them now.
 | async: `task`, `cancel`, `resource`, `reload`, `reset`, `loading`, `catch`, `action`, `cancel_action`, `join_action`, `leave_action`, `optimistic`, `set_optimistic` | yes (`src/actions.rs`, `tests/actions.rs`) |
 | async: merged holds (a transition: writes held with the fetches they started, revealed together) | not yet: a new question shows its old answer, pending, until it lands; nothing else is held |
 | `bindings` | not yet |
-| `App`, diagnostics, `trace`, `dependencies`, `__audit`, census | not yet |
+| `trace`, `dependencies`, `__audit`, `__census`, `take_diagnostics` (a flush stops at `ROUND_LIMIT` rounds, the rest brought up to date and reported, not a panic) | yes (`src/inspect.rs`, `tests/inspect.rs`) |
+| `App` (events in, effects out) | not yet |
 | Verus models | not yet |
+
+(`__audit` runs a rule through its column's `run`, its one call site: a
+second call site, the rule called directly, kept the closures from being
+inlined into `run` and cost 3 to 5% on every workload.)
 
 Here and not there: `settle` on threads, `SharedCx`, `Writer`, brands,
 `map` over a collection, `on_change`, `track`, `depend_on`, the Dioxus

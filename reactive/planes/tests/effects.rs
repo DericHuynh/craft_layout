@@ -35,13 +35,23 @@ fn an_effect_may_write_what_it_reads_until_it_settles() {
     });
 }
 
+/// Effects that keep writing what they read stop at the round limit: the
+/// rest is dropped, reported, and the graph stays sound (a later write
+/// reaches the effect again).
 #[test]
-#[should_panic(expected = "effects keep writing what they read")]
 fn an_effect_that_never_settles_stops() {
     craft_planes::root(|cx| {
         let x = cx.input(0u64);
-        cx.effect(move |cx| cx[x], move |cx, v| cx[x] = v + 1);
+        let runs = Rc::new(std::cell::Cell::new(0u32));
+        let r = runs.clone();
+        cx.effect(move |cx| cx[x], move |cx, v| { r.set(r.get() + 1); cx[x] = v + 1 });
         cx.flush();
+        assert_eq!(runs.get(), craft_planes::ROUND_LIMIT);
+        assert_eq!(cx.take_diagnostics(), [craft_planes::Diagnostic::RoundLimit { effects: 1 }]);
+        assert!(cx.take_diagnostics().is_empty());
+        cx[x] = 0;
+        cx.flush();
+        assert_eq!(runs.get(), 2 * craft_planes::ROUND_LIMIT, "it runs again after a write");
     });
 }
 
