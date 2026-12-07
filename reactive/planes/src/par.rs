@@ -129,11 +129,7 @@ pub fn __parallel_runs() -> (usize, usize, usize) { (RAN.load(Ordering::Relaxed)
 /// Fewer slots than this to settle: settled by reads on this thread.
 const LEAST: usize = 256;
 
-/// A level's work: a derived family's block, and its slots dirty or check;
-/// `at`, the block's place among all blocks of derived families (which
-/// thread owns it).
-#[derive(Clone, Copy)]
-pub(crate) struct Work { pub(crate) fam: u32, pub(crate) block: u32, at: u32, bits: u64 }
+pub(crate) use crate::level_cuts::Work;
 
 /// Threads for `settle`, made once and handed in. Thread `i` owns the `i`th
 /// of as many equal runs of a context's blocks (by place, not by level):
@@ -336,10 +332,11 @@ impl<B: Brand> Cx<Shared, B> {
         let cx = Shares(self as *const Self);
         let threads = pool.map_or(1, |p| p.threads);
         // Thread `i`'s run: the level's blocks placed in the `i`th part.
-        let cuts: Vec<usize> = (0..=threads).map(|i| {
-            let edge = (blocks as u64 * i as u64 / threads as u64) as u32;
-            level.partition_point(|w| w.at < edge)
-        }).collect();
+        // Verified as shipped (`level_cuts`): rising, from 0 to the level's
+        // length, each the first block of its part (`level` lists blocks
+        // by rising place, each below `blocks`).
+        debug_assert!(level.windows(2).all(|w| w[0].at <= w[1].at) && level.iter().all(|w| w.at < blocks));
+        let cuts: Vec<usize> = crate::level_cuts::cuts(level, blocks, threads);
         let cursors: Vec<Cursor> = cuts[..threads].iter().map(|&c| Cursor(AtomicUsize::new(c))).collect();
         // Each thread's result, in thread order: the level's, recombined.
         let done = match pool {

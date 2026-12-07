@@ -12,6 +12,10 @@
 //! run's start plus the number of claims on `r` before it (what an atomic
 //! `fetch_add` gives).
 //!
+//! The cuts themselves (rising, from 0 to the level's length, each its
+//! part's first block) are verified as shipped: `src/level_cuts.rs`,
+//! through `shipped.rs`. They are this model's premise (`wf_claims`).
+//!
 //! Proved: no block is claimed twice (two threads never write one block's
 //! values: the unsynchronized writes, and the block's line, are one
 //! thread's); every valid claim is in its run; once every cursor has

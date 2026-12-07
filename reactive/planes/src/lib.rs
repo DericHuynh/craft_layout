@@ -67,6 +67,8 @@ pub use tasks::{track, untrack};
 mod actions;
 pub use actions::{Task, Action, Joined, Resource, Optimistic};
 #[cfg(feature = "std")]
+mod level_cuts;
+#[cfg(feature = "std")]
 mod par;
 #[cfg(feature = "std")]
 mod shared;
