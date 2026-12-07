@@ -4,19 +4,21 @@
 //! - **Topology:** nodes in preorder, each with its subtree size and its
 //!   parent. The first child of `i` is `i + 1`, its next sibling
 //!   `i + size(i)`, its subtree the interval `[i, i + size(i))`.
-//! - **Declarations:** each node names a [`Patch`] by id, interned: nodes
-//!   built alike share one, and id 0 is the default (a column that fills
-//!   its parent's width and fits its content's height, as craft_ui's `div`).
+//! - **Typed nodes:** each node is of a [`Kind`], a layout combinator with
+//!   its own equations (a stack folds its children along an axis; a leaf
+//!   has its own size or content). A node names its declaration by an id
+//!   interned per kind: nodes built alike share one, and id 0 of each kind
+//!   is its default.
+//! - **Attached properties:** what a child declares about its place in its
+//!   parent (its alignment across a stack) means something only to the
+//!   parent's kind. Children that declare nothing pay nothing: a presence
+//!   bit, and an interned id for those that do.
 //! - **Solved sizes:** kept only for nodes whose size is computed (a fill
-//!   share, a content size); every other size follows from the node's patch
-//!   and its parent's size, and every position from its siblings' sizes, so
-//!   neither is stored. A presence bit per node says which sizes are kept;
-//!   they are packed in preorder.
+//!   share, a content size); every other size follows from the node's
+//!   declaration and its parent's size, and every position from its
+//!   siblings' sizes, so neither is stored.
 //!
-//! The solver covers stacks (a main axis, start arrangement, a gap) of
-//! boxes sized in pixels, filling their parent or fitting their content,
-//! with padding, and leaves of fixed content. Lengths are in units of
-//! 1/65536 px, as `craft_layout`'s `Lu`.
+//! Lengths are in units of 1/65536 px, as `craft_layout`'s `Lu`.
 #![no_std]
 extern crate alloc;
 
@@ -40,54 +42,127 @@ pub enum Size {
     /// Along its parent's main axis, an equal share of the room its
     /// siblings leave; across it, the parent's content box.
     Fill,
-    /// Its content's size: its children laid end to end along its own
-    /// axis, the largest across it, or its fixed content; plus padding.
-    /// Children that fill count as nothing.
+    /// Its content's size plus padding: a stack's children laid end to end
+    /// along its axis and the largest across it, a leaf's content. Children
+    /// that fill count as nothing.
     Fit,
 }
 
-/// A node's declarations: everything about it that is not its place in
-/// the tree.
+/// Where a stack puts its children along its axis when they leave room.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Patch {
-    /// The axis its children are laid along.
-    pub axis: Axis,
-    /// Between consecutive children.
-    pub gap: Len,
+pub enum Arrange {
+    Start,
+    Center,
+    End,
+    /// The room divided equally between the children, none at the edges.
+    SpaceBetween,
+}
+
+/// Where a child sits across its stack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum Align {
+    #[default]
+    Start,
+    Center,
+    End,
+}
+
+/// What every kind declares: its size and padding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Frame {
     /// Its size along x and y.
     pub size: [Size; 2],
     /// Its padding, `[x, y]` each `[start, end]`.
     pub padding: [[Len; 2]; 2],
-    /// Fixed content of a leaf (as a text's measured size).
+}
+
+impl Frame {
+    /// Fills its parent's width and fits its content's height, as
+    /// craft_ui's `div`.
+    pub const DEFAULT: Frame = Frame { size: [Size::Fill, Size::Fit], padding: [[0; 2]; 2] };
+}
+
+/// A stack: its children laid along an axis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Stack {
+    pub frame: Frame,
+    /// The axis its children are laid along.
+    pub axis: Axis,
+    /// Between consecutive children.
+    pub gap: Len,
+    pub arrange: Arrange,
+}
+
+impl Stack {
+    /// A column, as craft_ui's `div`.
+    pub const DEFAULT: Stack = Stack { frame: Frame::DEFAULT, axis: 1, gap: 0, arrange: Arrange::Start };
+}
+
+/// A leaf: a box with no children, sized by its frame or its content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Leaf {
+    pub frame: Frame,
+    /// Fixed content (as a text that does not wrap): its size.
     pub content: Option<[Len; 2]>,
 }
 
-impl Patch {
-    /// The default: a column filling its parent's width and fitting its
-    /// content's height.
-    pub const DEFAULT: Patch = Patch { axis: 1, gap: 0, size: [Size::Fill, Size::Fit], padding: [[0; 2]; 2], content: None };
+impl Leaf {
+    pub const DEFAULT: Leaf = Leaf { frame: Frame::DEFAULT, content: None };
 }
 
-/// Interned patches; id 0 is [`Patch::DEFAULT`].
-struct Patches {
-    list: Vec<Patch>,
-    ids: BTreeMap<Patch, u32>,
+/// A node's declaration, by kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decl {
+    Stack(Stack),
+    Leaf(Leaf),
 }
 
-impl Patches {
-    fn new() -> Self {
+/// What a child declares about its place in its parent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct Item {
+    /// Across a stack.
+    pub align: Align,
+}
+
+/// A node to build: its declaration and its place in its parent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Spec {
+    pub decl: Decl,
+    pub item: Item,
+}
+
+impl From<Decl> for Spec {
+    fn from(decl: Decl) -> Self { Spec { decl, item: Item::default() } }
+}
+
+impl From<Stack> for Spec {
+    fn from(stack: Stack) -> Self { Decl::Stack(stack).into() }
+}
+
+impl From<Leaf> for Spec {
+    fn from(leaf: Leaf) -> Self { Decl::Leaf(leaf).into() }
+}
+
+/// Interned values of one type; id 0 is the default.
+struct Table<T> {
+    list: Vec<T>,
+    ids: BTreeMap<T, u32>,
+}
+
+impl<T: Ord + Copy> Table<T> {
+    fn new(default: T) -> Self {
         let mut ids = BTreeMap::new();
-        ids.insert(Patch::DEFAULT, 0);
-        Patches { list: alloc::vec![Patch::DEFAULT], ids }
+        ids.insert(default, 0);
+        Table { list: alloc::vec![default], ids }
     }
 
-    fn intern(&mut self, patch: Patch) -> u32 {
-        if let Some(&id) = self.ids.get(&patch) {
+    fn intern(&mut self, value: T) -> u32 {
+        if let Some(&id) = self.ids.get(&value) {
             return id;
         }
         let id = self.list.len() as u32;
-        self.list.push(patch);
-        self.ids.insert(patch, id);
+        self.list.push(value);
+        self.ids.insert(value, id);
         id
     }
 }
@@ -106,6 +181,11 @@ impl Plane {
         Plane { words: alloc::vec![0; n.div_ceil(64)], before: Vec::new() }
     }
 
+    fn push(&mut self, n: usize, bit: bool) {
+        if n % 64 == 0 { self.words.push(0); }
+        if bit { self.words[n / 64] |= 1 << (n % 64); }
+    }
+
     fn set(&mut self, i: usize) {
         self.words[i / 64] |= 1 << (i % 64);
     }
@@ -116,12 +196,14 @@ impl Plane {
 
     /// Counts the bits before each word, after the bits are set.
     fn seal(&mut self) {
-        self.before = Vec::with_capacity(self.words.len());
+        self.before.clear();
+        self.before.reserve_exact(self.words.len());
         let mut total = 0;
         for word in &self.words {
             self.before.push(total);
             total += word.count_ones();
         }
+        self.words.shrink_to_fit();
     }
 
     /// The set bits before `i`.
@@ -132,14 +214,12 @@ impl Plane {
     }
 }
 
-/// `a / b` for `a ≥ 0, b > 0`, rounded to the nearest, ties to even.
-fn nearest_even(a: Len, b: Len) -> Len {
-    let (q, r) = (a / b, a % b);
-    match (2 * r).cmp(&b) {
-        core::cmp::Ordering::Less => q,
-        core::cmp::Ordering::Greater => q + 1,
-        core::cmp::Ordering::Equal => q + (q & 1),
-    }
+/// A node's kind, a byte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Kind {
+    Stack = 0,
+    Leaf = 1,
 }
 
 /// A tree in preorder.
@@ -148,9 +228,16 @@ pub struct Tree {
     size: Vec<u32>,
     /// Each node's parent; the root's is itself.
     parent: Vec<u32>,
-    /// Each node's patch id.
-    patch: Vec<u32>,
-    patches: Patches,
+    /// Each node's kind.
+    kind: Vec<Kind>,
+    /// Each node's declaration id, in its kind's table.
+    decl: Vec<u32>,
+    stacks: Table<Stack>,
+    leaves: Table<Leaf>,
+    /// Which nodes declare an [`Item`]; their ids, packed in preorder.
+    placed: Plane,
+    items: Vec<u32>,
+    item_table: Table<Item>,
     /// Which nodes keep a solved size.
     kept: Plane,
     /// The kept sizes, in preorder.
@@ -167,23 +254,42 @@ pub struct Builder {
 }
 
 impl Builder {
-    /// A tree whose root has `root`.
-    pub fn new(root: Patch) -> Self {
-        let mut patches = Patches::new();
-        let id = patches.intern(root);
-        let tree = Tree { size: alloc::vec![1], parent: alloc::vec![0], patch: alloc::vec![id], patches, kept: Plane::default(), sizes: Vec::new(), window: [0; 2] };
-        Builder { tree, open: alloc::vec![0] }
+    /// A tree whose root is `root`.
+    pub fn new(root: impl Into<Spec>) -> Self {
+        let tree = Tree {
+            size: Vec::new(), parent: Vec::new(), kind: Vec::new(), decl: Vec::new(),
+            stacks: Table::new(Stack::DEFAULT), leaves: Table::new(Leaf::DEFAULT),
+            placed: Plane::default(), items: Vec::new(), item_table: Table::new(Item::default()),
+            kept: Plane::default(), sizes: Vec::new(), window: [0; 2],
+        };
+        let mut builder = Builder { tree, open: Vec::new() };
+        builder.push(root.into(), 0);
+        builder.open.push(0);
+        builder
+    }
+
+    fn push(&mut self, spec: Spec, parent: u32) -> u32 {
+        let tree = &mut self.tree;
+        let index = tree.size.len() as u32;
+        let (kind, decl) = match spec.decl {
+            Decl::Stack(stack) => (Kind::Stack, tree.stacks.intern(stack)),
+            Decl::Leaf(leaf) => (Kind::Leaf, tree.leaves.intern(leaf)),
+        };
+        tree.size.push(1);
+        tree.parent.push(parent);
+        tree.kind.push(kind);
+        tree.decl.push(decl);
+        let declared = spec.item != Item::default();
+        tree.placed.push(index as usize, declared);
+        if declared { tree.items.push(tree.item_table.intern(spec.item)); }
+        index
     }
 
     /// Opens a child of the innermost open node: the next node in preorder.
     /// Its index.
-    pub fn open(&mut self, patch: Patch) -> u32 {
-        let id = self.tree.patches.intern(patch);
-        let index = self.tree.size.len() as u32;
+    pub fn open(&mut self, spec: impl Into<Spec>) -> u32 {
         let parent = *self.open.last().expect("the root is open");
-        self.tree.size.push(1);
-        self.tree.parent.push(parent);
-        self.tree.patch.push(id);
+        let index = self.push(spec.into(), parent);
         self.open.push(index);
         index
     }
@@ -191,24 +297,38 @@ impl Builder {
     /// Closes the innermost open node: its subtree is complete.
     pub fn close(&mut self) {
         let index = self.open.pop().expect("a node is open") as usize;
-        let end = self.tree.size.len();
-        self.tree.size[index] = (end - index) as u32;
+        self.tree.size[index] = (self.tree.size.len() - index) as u32;
     }
 
     /// A leaf: [`open`](Self::open) then [`close`](Self::close).
-    pub fn leaf(&mut self, patch: Patch) -> u32 {
-        let index = self.open(patch);
+    pub fn leaf(&mut self, spec: impl Into<Spec>) -> u32 {
+        let index = self.open(spec);
         self.close();
         index
     }
 
     /// The tree, every node closed.
     pub fn finish(mut self) -> Tree {
-        while self.open.len() > 1 {
+        while !self.open.is_empty() {
             self.close();
         }
-        self.tree.size[0] = self.tree.size.len() as u32;
+        let tree = &mut self.tree;
+        tree.placed.seal();
+        for column in [&mut tree.size, &mut tree.parent, &mut tree.decl, &mut tree.items] {
+            column.shrink_to_fit();
+        }
+        tree.kind.shrink_to_fit();
         self.tree
+    }
+}
+
+/// `a / b` for `b > 0`, rounded to the nearest, ties to even.
+fn nearest_even(a: Len, b: Len) -> Len {
+    let (q, r) = (a.div_euclid(b), a.rem_euclid(b));
+    match (2 * r).cmp(&b) {
+        core::cmp::Ordering::Less => q,
+        core::cmp::Ordering::Greater => q + 1,
+        core::cmp::Ordering::Equal => q + (q & 1),
     }
 }
 
@@ -223,9 +343,35 @@ impl Tree {
         self.size.len() <= 1
     }
 
-    /// `i`'s patch.
-    pub fn patch(&self, i: usize) -> &Patch {
-        &self.patches.list[self.patch[i] as usize]
+    /// `i`'s kind.
+    pub fn kind(&self, i: usize) -> Kind {
+        self.kind[i]
+    }
+
+    /// `i`'s declaration.
+    pub fn decl(&self, i: usize) -> Decl {
+        match self.kind[i] {
+            Kind::Stack => Decl::Stack(self.stacks.list[self.decl[i] as usize]),
+            Kind::Leaf => Decl::Leaf(self.leaves.list[self.decl[i] as usize]),
+        }
+    }
+
+    /// `i`'s frame: its size and padding.
+    pub fn frame(&self, i: usize) -> &Frame {
+        match self.kind[i] {
+            Kind::Stack => &self.stacks.list[self.decl[i] as usize].frame,
+            Kind::Leaf => &self.leaves.list[self.decl[i] as usize].frame,
+        }
+    }
+
+    /// `i`'s place in its parent.
+    pub fn item(&self, i: usize) -> Item {
+        if self.placed.get(i) { self.item_table.list[self.items[self.placed.rank(i)] as usize] } else { Item::default() }
+    }
+
+    /// The stack `i` is, if it is one.
+    fn stack(&self, i: usize) -> Option<&Stack> {
+        (self.kind[i] == Kind::Stack).then(|| &self.stacks.list[self.decl[i] as usize])
     }
 
     /// `i`'s children, in order.
@@ -245,9 +391,9 @@ impl Tree {
         (i != 0).then(|| self.parent[i] as usize)
     }
 
-    /// The number of distinct patches.
-    pub fn patch_count(&self) -> usize {
-        self.patches.list.len()
+    /// The number of distinct declarations (stacks, leaves) and items.
+    pub fn table_sizes(&self) -> [usize; 3] {
+        [self.stacks.list.len(), self.leaves.list.len(), self.item_table.list.len()]
     }
 
     /// The number of nodes whose size is kept.
@@ -255,28 +401,49 @@ impl Tree {
         self.sizes.len()
     }
 
-    /// Whether `i`'s size follows from its patch and its parent's size
-    /// alone, so it is not kept: a fixed length, filling across its
-    /// parent's axis, or fitting nothing (a box with no children or
-    /// content is its padding).
+    /// The main axis of `i`'s parent, if it has one.
+    fn parent_axis(&self, i: usize) -> Option<Axis> {
+        self.parent(i).and_then(|parent| self.stack(parent)).map(|stack| stack.axis)
+    }
+
+    /// Whether `i`'s size follows from its declaration and its parent's
+    /// size alone, so it is not kept: a fixed length, filling across its
+    /// parent's axis, or fitting nothing.
     fn derived(&self, i: usize) -> bool {
-        let p = self.patch(i);
-        let parent_axis = self.parent(i).map(|parent| self.patch(parent).axis);
-        (0..2).all(|axis| match p.size[axis] {
+        let frame = self.frame(i);
+        let empty = self.size[i] == 1 && !matches!(self.decl(i), Decl::Leaf(Leaf { content: Some(_), .. }));
+        (0..2).all(|axis| match frame.size[axis] {
             Size::Px(_) => true,
-            Size::Fill => i == 0 || parent_axis != Some(axis),
-            Size::Fit => self.size[i] == 1 && p.content.is_none(),
+            Size::Fill => i == 0 || self.parent_axis(i) != Some(axis),
+            Size::Fit => empty,
         })
     }
 
-    /// `i`'s size from its patch and its parent's content box, where it
-    /// is [`derived`](Self::derived).
+    /// `i`'s size where it is [`derived`](Self::derived), from its parent's
+    /// content box.
     fn derived_size(&self, i: usize, room: [Len; 2]) -> [Len; 2] {
-        let p = self.patch(i);
-        core::array::from_fn(|axis| match p.size[axis] {
+        let frame = self.frame(i);
+        core::array::from_fn(|axis| match frame.size[axis] {
             Size::Px(length) => length,
             Size::Fill => room[axis],
-            Size::Fit => p.padding[axis][0] + p.padding[axis][1],
+            Size::Fit => frame.padding[axis][0] + frame.padding[axis][1],
+        })
+    }
+
+    /// `size` less `i`'s padding: its content box.
+    fn room(&self, i: usize, size: [Len; 2]) -> [Len; 2] {
+        let padding = self.frame(i).padding;
+        core::array::from_fn(|axis| (size[axis] - padding[axis][0] - padding[axis][1]).max(0))
+    }
+
+    /// What a child gives its parent's content size: its fixed or content
+    /// size, nothing where it fills.
+    fn contribution(&self, child: usize, fit: &[[Len; 2]]) -> [Len; 2] {
+        let frame = self.frame(child);
+        core::array::from_fn(|axis| match frame.size[axis] {
+            Size::Px(length) => length,
+            Size::Fit => fit[child][axis],
+            Size::Fill => 0,
         })
     }
 
@@ -287,58 +454,41 @@ impl Tree {
         // Content sizes, bottom up: transient, freed after the solve.
         let mut fit = alloc::vec![[0 as Len; 2]; n];
         for i in (0..n).rev() {
-            let p = *self.patch(i);
-            let mut content = p.content.unwrap_or([0; 2]);
-            if p.content.is_none() {
-                let mut count = 0;
-                for child in self.children(i) {
-                    let c = self.patch(child);
-                    // A child that fills takes the room its parent has: it
-                    // gives the parent's content size nothing.
-                    let outer: [Len; 2] = core::array::from_fn(|axis| match c.size[axis] {
-                        Size::Px(length) => length,
-                        Size::Fit => fit[child][axis],
-                        Size::Fill => 0,
-                    });
-                    content[p.axis] += outer[p.axis];
-                    content[1 - p.axis] = content[1 - p.axis].max(outer[1 - p.axis]);
-                    count += 1;
+            let content = match self.decl(i) {
+                Decl::Leaf(leaf) => leaf.content.unwrap_or([0; 2]),
+                Decl::Stack(stack) => {
+                    let (mut content, mut count) = ([0 as Len; 2], 0);
+                    for child in self.children(i) {
+                        let outer = self.contribution(child, &fit);
+                        content[stack.axis] += outer[stack.axis];
+                        content[1 - stack.axis] = content[1 - stack.axis].max(outer[1 - stack.axis]);
+                        count += 1;
+                    }
+                    if count > 1 { content[stack.axis] += stack.gap * (count - 1); }
+                    content
                 }
-                if count > 1 { content[p.axis] += p.gap * (count - 1); }
-            }
-            fit[i] = core::array::from_fn(|axis| content[axis] + p.padding[axis][0] + p.padding[axis][1]);
+            };
+            let padding = self.frame(i).padding;
+            fit[i] = core::array::from_fn(|axis| content[axis] + padding[axis][0] + padding[axis][1]);
         }
-        // Final sizes, top down; kept where not derived.
-        let mut kept = Plane::with_len(n);
-        let mut sizes = Vec::new();
+        // Final sizes, top down.
         let mut size = alloc::vec![[0 as Len; 2]; n];
-        size[0] = core::array::from_fn(|axis| match self.patch(0).size[axis] {
+        let root = self.frame(0);
+        size[0] = core::array::from_fn(|axis| match root.size[axis] {
             Size::Px(length) => length,
             Size::Fill => window[axis],
             Size::Fit => fit[0][axis],
         });
         for i in 0..n {
-            let p = *self.patch(i);
-            let room: [Len; 2] = core::array::from_fn(|axis| (size[i][axis] - p.padding[axis][0] - p.padding[axis][1]).max(0));
-            let main = p.axis;
-            // The main-axis room the children that do not fill leave.
-            let (mut taken, mut fills, mut count) = (0, 0, 0);
-            for child in self.children(i) {
-                match self.patch(child).size[main] {
-                    Size::Px(length) => taken += length,
-                    Size::Fit => taken += fit[child][main],
-                    Size::Fill => fills += 1,
-                }
-                count += 1;
-            }
-            if count > 1 { taken += p.gap * (count - 1); }
-            // Each share rounded to the nearest unit, ties to even, as
-            // craft_layout's.
+            let Some(&stack) = self.stack(i) else { continue };
+            let room = self.room(i, size[i]);
+            let main = stack.axis;
+            let (taken, fills) = self.main_use(i, &stack, &fit);
             let free = (room[main] - taken).max(0);
             let share = if fills > 0 { nearest_even(free, fills) } else { 0 };
             for child in self.children(i) {
-                let c = self.patch(child);
-                size[child] = core::array::from_fn(|axis| match c.size[axis] {
+                let frame = self.frame(child);
+                size[child] = core::array::from_fn(|axis| match frame.size[axis] {
                     Size::Px(length) => length,
                     Size::Fit => fit[child][axis],
                     Size::Fill if axis == main => share,
@@ -346,6 +496,9 @@ impl Tree {
                 });
             }
         }
+        // Kept where not derived.
+        let mut kept = Plane::with_len(n);
+        let mut sizes = Vec::new();
         for (i, s) in size.iter().enumerate() {
             if !self.derived(i) {
                 kept.set(i);
@@ -353,8 +506,24 @@ impl Tree {
             }
         }
         kept.seal();
+        sizes.shrink_to_fit();
         self.kept = kept;
         self.sizes = sizes;
+    }
+
+    /// Along stack `i`'s axis: the length its children that do not fill
+    /// take, gaps included, and how many fill.
+    fn main_use(&self, i: usize, stack: &Stack, fit: &[[Len; 2]]) -> (Len, Len) {
+        let (mut taken, mut fills, mut count) = (0, 0, 0);
+        for child in self.children(i) {
+            match self.frame(child).size[stack.axis] {
+                Size::Fill => fills += 1,
+                _ => taken += self.contribution(child, fit)[stack.axis],
+            }
+            count += 1;
+        }
+        if count > 1 { taken += stack.gap * (count - 1); }
+        (taken, fills)
     }
 
     /// `i`'s solved size, kept or derived from its parent's.
@@ -364,11 +533,7 @@ impl Tree {
         }
         let room = match self.parent(i) {
             None => self.window,
-            Some(parent) => {
-                let s = self.size_of(parent);
-                let p = self.patch(parent);
-                core::array::from_fn(|axis| (s[axis] - p.padding[axis][0] - p.padding[axis][1]).max(0))
-            }
+            Some(parent) => self.room(parent, self.size_of(parent)),
         };
         self.derived_size(i, room)
     }
@@ -376,45 +541,77 @@ impl Tree {
     /// Every node's rectangle, `[x0, x1, y0, y1]` in window coordinates,
     /// in preorder: positions from the sizes, by one walk.
     pub fn walk(&self, mut visit: impl FnMut(usize, [Len; 4])) {
-        // Each open node's content origin and the next child's offset.
-        let mut stack: Vec<(usize, [Len; 2], Len)> = Vec::new();
-        let mut cursor = 0;
-        let root_size = self.size_of(0);
-        if self.kept.get(0) { cursor = 1; }
-        let mut sizes: Vec<[Len; 2]> = Vec::new();
+        // Each open stack: its index, its content origin, its content box
+        // as children fill it (never negative) and as they are placed in it
+        // (negative when padding exceeds its size), where its next child
+        // goes along its axis, and the extra between children.
+        struct Open { node: usize, origin: [Len; 2], room: [Len; 2], inner: [Len; 2], next: Len, between: Len }
+        let mut stack: Vec<Open> = Vec::new();
+        let mut cursor = usize::from(self.kept.get(0));
+        let root = self.size_of(0);
         for i in 0..self.len() {
-            while let Some(&(open, _, _)) = stack.last() {
-                if i < open + self.size[open] as usize { break; }
+            while stack.last().is_some_and(|open| i >= open.node + self.size[open.node] as usize) {
                 stack.pop();
-                sizes.pop();
             }
             let size = if i == 0 {
-                root_size
+                root
             } else if self.kept.get(i) {
-                let s = self.sizes[cursor];
                 cursor += 1;
-                s
+                self.sizes[cursor - 1]
             } else {
-                let parent = stack.last().map_or(0, |entry| entry.0);
-                let p = self.patch(parent);
-                let s = sizes.last().copied().unwrap_or(root_size);
-                let room = core::array::from_fn(|axis| (s[axis] - p.padding[axis][0] - p.padding[axis][1]).max(0));
-                self.derived_size(i, room)
+                self.derived_size(i, stack.last().map_or(self.window, |open| open.room))
             };
             let origin = match stack.last_mut() {
                 None => [0, 0],
-                Some((parent, content, next)) => {
-                    let p = self.patch(*parent);
-                    let mut at = *content;
-                    at[p.axis] += *next;
-                    *next += size[p.axis] + p.gap;
+                Some(open) => {
+                    let parent = self.stack(open.node).expect("an open node is a stack");
+                    let (main, cross) = (parent.axis, 1 - parent.axis);
+                    let mut at = open.origin;
+                    at[main] += open.next;
+                    open.next += size[main] + parent.gap + open.between;
+                    let slack = open.inner[cross] - size[cross];
+                    at[cross] += match self.item(i).align {
+                        Align::Start => 0,
+                        Align::Center => nearest_even(slack, 2),
+                        Align::End => slack,
+                    };
                     at
                 }
             };
             visit(i, [origin[0], origin[0] + size[0], origin[1], origin[1] + size[1]]);
-            let p = self.patch(i);
-            stack.push((i, [origin[0] + p.padding[0][0], origin[1] + p.padding[1][0]], 0));
-            sizes.push(size);
+            if let Some(&decl) = self.stack(i) {
+                let padding = decl.frame.padding;
+                let room = self.room(i, size);
+                // Arranged in its content box unclamped: with padding larger
+                // than the box, the room is negative.
+                let inner: [Len; 2] = core::array::from_fn(|axis| size[axis] - padding[axis][0] - padding[axis][1]);
+                let (lead, between) = self.arrangement(i, &decl, inner);
+                stack.push(Open { node: i, origin: [origin[0] + padding[0][0], origin[1] + padding[1][0]], room, inner, next: lead, between });
+            }
+        }
+    }
+
+    /// Where stack `i`'s first child goes along its axis, and the extra
+    /// between children, from the room its children leave.
+    fn arrangement(&self, i: usize, stack: &Stack, room: [Len; 2]) -> (Len, Len) {
+        if stack.arrange == Arrange::Start {
+            return (0, 0);
+        }
+        let main = stack.axis;
+        let (mut used, mut count) = (0, 0);
+        for child in self.children(i) {
+            used += self.size_of(child)[main];
+            count += 1;
+        }
+        if count > 1 { used += stack.gap * (count - 1); }
+        let free = room[main] - used;
+        match stack.arrange {
+            Arrange::Start => (0, 0),
+            Arrange::Center => (nearest_even(free, 2), 0),
+            Arrange::End => (free, 0),
+            // Overflowing, space between falls back to the start.
+            Arrange::SpaceBetween if count > 1 && free > 0 => (0, nearest_even(free, count - 1)),
+            Arrange::SpaceBetween => (0, 0),
         }
     }
 }

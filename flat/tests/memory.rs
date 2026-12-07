@@ -3,7 +3,7 @@
 //! On wasm32, from `flat/`:
 //! `CARGO_TARGET_WASM32_WASIP1_RUNNER="node ../tools/wasi-run.mjs" cargo test --release --target wasm32-wasip1 --test memory -- --nocapture`
 
-use craft_flat::{Builder, PX, Patch, Size};
+use craft_flat::{Builder, Frame, Leaf, PX, Size, Spec, Stack};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicIsize, Ordering};
 
@@ -30,9 +30,9 @@ unsafe impl GlobalAlloc for Counting {
 static ALLOCATOR: Counting = Counting;
 
 /// Live bytes of a column of `n` nodes made by `item`, laid out.
-fn mounted(n: usize, item: fn(usize) -> Patch) -> isize {
+fn mounted(n: usize, item: fn(usize) -> Spec) -> isize {
     let before = LIVE.load(Ordering::Relaxed);
-    let mut builder = Builder::new(Patch { size: [Size::Fill, Size::Fill], ..Patch::DEFAULT });
+    let mut builder = Builder::new(Stack { frame: Frame { size: [Size::Fill, Size::Fill], ..Frame::DEFAULT }, ..Stack::DEFAULT });
     for i in 0..n {
         builder.leaf(item(i));
     }
@@ -45,14 +45,14 @@ fn mounted(n: usize, item: fn(usize) -> Patch) -> isize {
     live
 }
 
-fn per_node(name: &str, item: fn(usize) -> Patch) {
+fn per_node(name: &str, item: fn(usize) -> Spec) {
     let (a, b) = (mounted(2000, item), mounted(4000, item));
     println!("{name}: {:.1} bytes per node", (b - a) as f64 / 2000.0);
 }
 
 #[test]
 fn node_costs() {
-    per_node("empty div", |_| Patch::DEFAULT);
-    per_node("styled div (40 x 20 px)", |_| Patch { size: [Size::Px(PX * 40), Size::Px(PX * 20)], ..Patch::DEFAULT });
-    per_node("text (fixed content, varying)", |i| Patch { size: [Size::Fit, Size::Fit], content: Some([PX * (10 + (i % 7) as i64), PX * 14]), ..Patch::DEFAULT });
+    per_node("empty div", |_| Stack::DEFAULT.into());
+    per_node("styled div (40 x 20 px)", |_| Stack { frame: Frame { size: [Size::Px(PX * 40), Size::Px(PX * 20)], ..Frame::DEFAULT }, ..Stack::DEFAULT }.into());
+    per_node("text (fixed content, varying)", |i| Leaf { frame: Frame { size: [Size::Fit, Size::Fit], ..Frame::DEFAULT }, content: Some([PX * (10 + (i % 7) as i64), PX * 14]) }.into());
 }
