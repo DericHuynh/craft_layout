@@ -136,3 +136,39 @@ fn a_parent_handle_is_typed_within_a_child() {
         assert_eq!(v, 8);
     });
 }
+
+/// A handler's id kept beyond its scope (`unscoped`): called while the
+/// scope lives it runs; after, it does nothing.
+#[test]
+fn an_unscoped_handler_is_stale_after_its_scope() {
+    craft_planes::fresh(|cx| {
+        let n = cx.input(0u64);
+        let (s, h) = cx.scope(|cx| cx.handler(move |cx, e: &u64| cx[n] += *e).unscoped());
+        assert!(cx.call(h, &2));
+        assert_eq!(cx[n], 2);
+        cx.dispose(s);
+        assert!(!cx.call(h, &5));
+        assert_eq!(cx[n], 2);
+    });
+}
+
+/// A fresh context's effect applied while a child scope builds (its
+/// transaction ends there): what the apply makes is the context's, so its
+/// handle, typed by the effect's scope, outlives the child.
+#[test]
+fn an_effect_applied_in_a_child_build_makes_cells_of_the_context() {
+    use std::cell::Cell;
+    craft_planes::fresh(|cx| {
+        let x = cx.input(1u64);
+        let made = cx.alloc(Cell::new(None));
+        cx.effect(move |cx| cx[x], move |cx, v| if v == 2 { made.set(Some(cx.input(v * 10))) });
+        cx.flush();
+        let (child, ()) = cx.scope(|cx| cx.transaction(|cx| cx.set(x, 2)));
+        cx.dispose(child);
+        cx.flush();
+        // A slot freed with the child would be reused by the next input.
+        let _other = cx.input(99u64);
+        let h = made.get().expect("the apply ran");
+        assert_eq!(cx[h], 20);
+    });
+}

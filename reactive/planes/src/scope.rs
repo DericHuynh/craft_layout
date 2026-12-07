@@ -23,7 +23,7 @@
 use super::*;
 
 /// No scope: the root.
-const ROOT: u32 = u32::MAX;
+pub(crate) const ROOT: u32 = u32::MAX;
 
 /// A cleanup ([`Cx::on_cleanup`]).
 pub(crate) type Cleanup<M, B> = Box<dyn FnOnce(&mut Cx<M, B>)>;
@@ -45,7 +45,7 @@ pub(crate) struct Scopes<M: Mode, B: Brand> {
     recs: Vec<Rec<M, B>>,
     free: Vec<u32>,
     /// The scope being built (`ROOT`: none).
-    building: u32,
+    pub(crate) building: u32,
     /// The root's cleanups: run when the context ends.
     root_cleanups: Vec<Cleanup<M, B>>,
     /// Flushes running: while any, nothing is dropped.
@@ -98,6 +98,11 @@ impl<M: Mode, B: Persistent> Cx<M, B> {
         (child, out)
     }
 
+}
+
+// For every brand: a scope's id is of its scope's brand (never widened), so
+// what `f` makes inside it is typed by that scope's lifetime.
+impl<M: Mode, B: Brand> Cx<M, B> {
     /// Runs `f` inside `scope` again (from one of its handlers or effects),
     /// so that what `f` makes is the scope's: a fetch a refresh button
     /// starts goes when its screen closes. `None`, without running `f`, if
@@ -173,7 +178,13 @@ impl<M: Mode, B: Persistent> Cx<M, B> {
 pub struct Handler<E, B: Brand = Dynamic> { index: u32, generation: u32, stamp: B::Stamp, _e: PhantomData<fn(&E)> }
 impl<'r, 's, 'p, E> Handler<E, Fresh<'r, 's, 'p>> {
     /// This handler's id in a scope within its own (as [`Input::within`]).
-    pub fn within<'t, 'q>(self) -> Handler<E, Fresh<'r, 't, 'q>> where 's: 't { Handler { index: self.index, generation: self.generation, stamp: (), _e: PhantomData } }
+    pub fn within<'t, 'q>(self) -> Handler<E, Fresh<'r, 't, 'q>> where 's: 't { self.unscoped() }
+    /// This handler's id, typed for any scope of the same context: an id
+    /// is checked when called (a stale one does nothing, its closure gone
+    /// with its scope), so it may be kept beyond its scope's lifetime (a
+    /// UI's element graph keeps every element's, called from the root).
+    #[inline(always)]
+    pub fn unscoped<'t, 'q>(self) -> Handler<E, Fresh<'r, 't, 'q>> { Handler { index: self.index, generation: self.generation, stamp: (), _e: PhantomData } }
 }
 impl<E, B: Brand> Clone for Handler<E, B> { fn clone(&self) -> Self { *self } }
 impl<E, B: Brand> Copy for Handler<E, B> {}
@@ -184,19 +195,20 @@ impl<'r, 's, 'p, M: Mode> Cx<M, Fresh<'r, 's, 'p>> {
     /// own brand, `Fresh<'r, 'c, 's>`: its handles cannot leave it (nor be
     /// kept by its parent's cells), so none is used after the scope ends;
     /// its parents' handles work in it ([`Under`]).
-    pub fn scope<R>(&mut self, build: impl for<'c> FnOnce(&mut Cx<M, Fresh<'r, 'c, 's>>) -> R) -> (Scope<Fresh<'r, 's, 'p>>, R) {
+    pub fn scope<R>(&mut self, build: impl for<'c> FnOnce(&mut Cx<M, Fresh<'r, 'c, 's>>) -> R) -> (Child<Fresh<'r, 's, 'p>>, R) {
         let parent = self.g.get_mut().sc.building;
-        self.open(parent, |cx| build(cx.child()))
+        let (child, out) = self.open(parent, |cx| build(cx.child()));
+        (Child(child), out)
     }
 
     /// [`scope`](Self::scope) under `parent`, ending with it (from an
     /// effect: a branch shown, a row added). Under a parent that has ended,
     /// the new scope is ended at once.
-    pub fn scope_in<R>(&mut self, parent: Scope<Fresh<'r, 's, 'p>>, build: impl for<'c> FnOnce(&mut Cx<M, Fresh<'r, 'c, 's>>) -> R) -> (Scope<Fresh<'r, 's, 'p>>, R) {
-        let (live, p) = self.parent_of(parent);
+    pub fn scope_in<R>(&mut self, parent: impl Parent<Fresh<'r, 's, 'p>>, build: impl for<'c> FnOnce(&mut Cx<M, Fresh<'r, 'c, 's>>) -> R) -> (Child<Fresh<'r, 's, 'p>>, R) {
+        let (live, p) = self.parent_of(parent.scope());
         let (child, out) = self.open(p, |cx| build(cx.child()));
         if !live { self.dispose(child); }
-        (child, out)
+        (Child(child), out)
     }
 
     /// A value owned by the scope being built (at the root: by the
@@ -533,6 +545,34 @@ pub trait Dispose<B: Brand> {
     #[doc(hidden)]
     fn dispose_in<M: Mode>(self, cx: &mut Cx<M, B>);
 }
+
+/// A child scope of a fresh context, as [`Cx::scope`] and
+/// [`Cx::scope_in`] return it: to end it, or to make scopes under it. Not
+/// to [`enter`](Cx::enter): it is typed by its parent's brand, which would
+/// brand what is made inside it by a lifetime longer than its own. (Inside
+/// its build, [`Cx::this`] gives its own, of its own brand.)
+///
+/// ```compile_fail
+/// craft_planes::fresh(|cx| {
+///     let (child, ()) = cx.scope(|_| {});
+///     let _ = cx.enter(child, |cx| cx.input(1u64));
+/// });
+/// ```
+pub struct Child<B: Brand = Dynamic>(Scope<B>);
+impl<B: Brand> Clone for Child<B> { fn clone(&self) -> Self { *self } }
+impl<B: Brand> Copy for Child<B> {}
+
+impl<B: Brand> Dispose<B> for Child<B> {
+    fn dispose_in<M: Mode>(self, cx: &mut Cx<M, B>) { cx.dispose_scope_in(self.0) }
+}
+
+/// What a scope can be made under ([`Cx::scope_in`]): a scope, or a child.
+pub trait Parent<B: Brand>: Copy {
+    #[doc(hidden)]
+    fn scope(self) -> Scope<B>;
+}
+impl<B: Brand> Parent<B> for Scope<B> { fn scope(self) -> Scope<B> { self } }
+impl<B: Brand> Parent<B> for Child<B> { fn scope(self) -> Scope<B> { self.0 } }
 
 impl<B: Brand> Dispose<B> for Scope<B> {
     fn dispose_in<M: Mode>(self, cx: &mut Cx<M, B>) { cx.dispose_scope_in(self) }

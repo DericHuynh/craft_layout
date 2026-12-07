@@ -34,7 +34,7 @@ extern crate std;
 mod sorted;
 use sorted::Sorted;
 mod scope;
-pub use scope::{Scope, Dispose, Effect, Handler};
+pub use scope::{Scope, Child, Parent, Dispose, Effect, Handler};
 mod chain;
 mod chunk_place;
 #[cfg(kani)]
@@ -698,6 +698,10 @@ pub trait Brand {
     fn check(stamp: Self::Stamp, root: u64);
     #[doc(hidden)]
     fn claim();
+    /// Its scopes have lifetimes of their own ([`Fresh`]): what a flush's
+    /// effects make is the context's (`flush`).
+    #[doc(hidden)]
+    const SCOPED: bool = false;
 }
 
 /// The default brand: handles carry their context's number, checked.
@@ -785,6 +789,7 @@ impl<'r, 's, 'p> Brand for Fresh<'r, 's, 'p> {
     #[inline(always)]
     fn check(_: (), _: u64) {}
     fn claim() { panic!("a fresh brand's context is made by `fresh` alone") }
+    const SCOPED: bool = true;
 }
 
 /// What a cell of a context of brand `B` may hold, or a rule capture: what
@@ -1748,6 +1753,11 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // an effect's apply makes pending go to the next round.
         // Guarded: a panic in an effect leaves no frame behind, and the
         // flush ends (its scopes are buried by a later one).
+        // A fresh context: what an effect's apply makes belongs to the
+        // context, not to the scope whose handler or build is running (the
+        // apply's handles are typed by its own scope, which may outlive
+        // that one). A UI enters the effect's scope itself (`Cx::enter`).
+        let outer = if B::SCOPED { core::mem::replace(&mut self.g.get_mut().sc.building, scope::ROOT) } else { 0 };
         let guard = FlushGuard(self as *const Self);
         for rounds in 0.. {
             // A bug in the program (effects that keep writing what they
@@ -1756,6 +1766,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             if !self.deliver_round() { break; }
         }
         core::mem::forget(guard);
+        if B::SCOPED { self.g.get_mut().sc.building = outer; }
         self.flushed();
     }
 
