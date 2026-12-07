@@ -118,6 +118,9 @@ struct Pair {
     tree: LayoutTree<Content>,
     ids: HashMap<Node, NodeId>,
     nodes: Vec<Node>,
+    /// Nodes the solves laid out, and the nodes there were.
+    visited: usize,
+    total: usize,
 }
 
 impl Pair {
@@ -128,7 +131,7 @@ impl Pair {
         let mut tree: LayoutTree<Content> = LayoutTree::new();
         let t = tree.root();
         tree.update_node_params(&t, params(&root.into())).unwrap();
-        Pair { flat, tree, ids: HashMap::from([(r, t)]), nodes: vec![r] }
+        Pair { flat, tree, ids: HashMap::from([(r, t)]), nodes: vec![r], visited: 0, total: 0 }
     }
 
     fn stacks(&self) -> Vec<Node> {
@@ -236,7 +239,18 @@ impl Pair {
     /// Solves both and compares every node: within one unit (craft_layout
     /// places some offsets through float math). How many nodes were one off.
     fn check(&mut self, window: [Len; 2], context: &str) -> usize {
-        self.flat.solve(window);
+        self.visited += self.flat.solve(window);
+        self.total += self.nodes.len();
+        // The incremental solve as a solve from scratch gives it.
+        let incremental: Vec<[Len; 2]> = self.nodes.iter().map(|&n| self.flat.size_of(n)).collect();
+        self.flat.solve_from_scratch(window);
+        for (k, &node) in self.nodes.iter().enumerate() {
+            let fresh = self.flat.size_of(node);
+            if fresh != incremental[k] {
+                let path: Vec<String> = std::iter::successors(Some(node), |&n| self.flat.parent(n)).map(|n| format!("{:?}", self.flat.decl(n))).collect();
+                panic!("{context}: incremental {:?} from scratch {fresh:?}\n path (node first):\n  {}", incremental[k], path.join("\n  "));
+            }
+        }
         self.tree.solve_layout_with_measure(Xy::new(lu(window[0]), lu(window[1])), |_, content, wrap| {
             content.map_or(Xy::new(Lu::ZERO, Lu::ZERO), |c| measure(c, wrap))
         }).unwrap();
@@ -261,21 +275,25 @@ impl Pair {
 fn the_prototype_lays_out_as_layout_tree_through_edits() {
     let window = [PX * 640, PX * 480];
     let (mut checked, mut off) = (0, 0);
+    let (mut visited, mut total) = (0, 0);
     for seed in 0..1000u64 {
         let mut rng = StdRng::seed_from_u64(seed);
         let mut pair = Pair::new(&mut rng);
         for _ in 0..rng.random_range(1..60) { pair.add(&mut rng); }
         off += pair.check(window, &format!("seed {seed}, built"));
         for step in 0..30 {
-            match rng.random_range(0..6) {
-                0 | 1 => pair.add(&mut rng),
-                2 => pair.remove(&mut rng),
-                3 => pair.move_one(&mut rng),
-                _ => pair.set(&mut rng),
-            }
-            off += pair.check(window, &format!("seed {seed}, step {step}"));
+            let op = match rng.random_range(0..6) {
+                0 | 1 => { pair.add(&mut rng); "add" }
+                2 => { pair.remove(&mut rng); "remove" }
+                3 => { pair.move_one(&mut rng); "move" }
+                _ => { pair.set(&mut rng); "set" }
+            };
+            off += pair.check(window, &format!("seed {seed}, step {step} after {op}"));
             checked += pair.nodes.len();
         }
+        visited += pair.visited;
+        total += pair.total;
     }
+    println!("solves laid out {visited} of {total} nodes ({:.0}%)", 100.0 * visited as f64 / total as f64);
     println!("{checked} node checks; {off} one unit (1/65536 px) off");
 }

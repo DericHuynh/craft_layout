@@ -350,6 +350,11 @@ pub struct Tree {
     sizes: [Vec<Len>; 2],
     /// The window of the last solve.
     window: [Len; 2],
+    /// Whether a solve has published the kept lengths.
+    solved: bool,
+    /// Slots edited since the last solve: each changed what its parent
+    /// lays out.
+    dirty: Vec<u32>,
 }
 
 /// `a / b` for `b > 0`, rounded to the nearest, ties to even.
@@ -371,6 +376,7 @@ impl Tree {
             texts: Vec::new(), free_texts: Vec::new(), words: Vec::new(),
             items: Vec::new(), item_table: Table::new(Item::default()),
             kept: [Plane::default(), Plane::default()], sizes: [Vec::new(), Vec::new()], window: [0; 2],
+            solved: false, dirty: Vec::new(),
         };
         let root = tree.make(root.into(), &[]);
         (tree, root)
@@ -493,6 +499,7 @@ impl Tree {
         }
         let node = self.make(spec, words);
         self.attach(node.slot, parent.slot, before.map(|b| b.slot));
+        self.dirty.push(node.slot);
         Some(node)
     }
 
@@ -502,6 +509,7 @@ impl Tree {
         if !self.contains(node) || node.slot == 0 {
             return false;
         }
+        self.dirty.push(self.parent[node.slot()]);
         self.detach(node.slot);
         let mut stack = alloc::vec![node.slot];
         while let Some(slot) = stack.pop() {
@@ -531,8 +539,10 @@ impl Tree {
             if at == node.slot { return false; }
             at = self.parent[at as usize];
         }
+        self.dirty.push(self.parent[node.slot()]);
         self.detach(node.slot);
         self.attach(node.slot, parent.slot, before.map(|b| b.slot));
+        self.dirty.push(node.slot);
         true
     }
 
@@ -551,6 +561,7 @@ impl Tree {
             _ => return false,
         }
         self.set_item(node.slot, spec.item);
+        self.dirty.push(node.slot);
         true
     }
 
@@ -570,6 +581,7 @@ impl Tree {
         for (k, &w) in words.iter().enumerate() {
             self.words[at + k] = u32::try_from(w).expect("a word narrower than 65,536 px");
         }
+        self.dirty.push(node.slot);
         true
     }
 
@@ -722,10 +734,10 @@ impl Tree {
         core::array::from_fn(|axis| (size[axis] - padding[axis][0] - padding[axis][1]).max(0))
     }
 
-    /// The tree's live slots in preorder.
-    fn preorder(&self) -> Vec<u32> {
-        let mut order = Vec::with_capacity(self.kind.len() - self.free.len());
-        let mut stack = alloc::vec![0u32];
+    /// `root`'s subtree's slots in preorder.
+    fn preorder(&self, root: u32) -> Vec<u32> {
+        let mut order = Vec::new();
+        let mut stack = alloc::vec![root];
         while let Some(slot) = stack.pop() {
             order.push(slot);
             let at = stack.len();
@@ -736,13 +748,251 @@ impl Tree {
     }
 
     /// Lays the tree out in `window`: keeps the lengths that are computed.
-    /// Widths first, then heights: a text's height follows its width.
-    pub fn solve(&mut self, window: [Len; 2]) {
+    /// After edits in the same window, only what they can change is laid
+    /// out again ([`solve_edits`](Self::solve_edits)). The number of nodes
+    /// whose lengths were laid out.
+    pub fn solve(&mut self, window: [Len; 2]) -> usize {
+        if !self.solved || window != self.window {
+            return self.solve_all(window);
+        }
+        self.solve_edits()
+    }
+
+    /// Lays out what the edits since the last solve can change, axis by
+    /// axis (widths first: a text's height follows its width):
+    ///
+    /// - up: the content sizes of the edited nodes and their ancestors,
+    ///   each from its children's (an unaffected child gives its kept
+    ///   length: the lengths kept are the state);
+    /// - down: from the root, each affected node, or one whose length its
+    ///   parent changed, places its children; an unaffected child whose
+    ///   length did not change is not visited, nor its subtree.
+    fn solve_edits(&mut self) -> usize {
+        let n = self.kind.len();
+        let mut dirty = core::mem::take(&mut self.dirty);
+        dirty.retain(|&slot| self.kind[slot as usize] != Kind::Free && (slot == 0 || self.parent[slot as usize] != NONE));
+        dirty.sort_unstable();
+        dirty.dedup();
+        let edited = |slot: u32| dirty.binary_search(&slot).is_ok();
+        // The new lengths, by axis.
+        let mut new: [BTreeMap<u32, Len>; 2] = [BTreeMap::new(), BTreeMap::new()];
+        for axis in 0..2 {
+            // The affected nodes: the edited ones and their ancestors (along
+            // y, also the texts whose width changed, and theirs).
+            let mut affected = alloc::collections::BTreeSet::new();
+            let mut seeds = dirty.clone();
+            if axis == 1 {
+                seeds.extend(new[0].keys().copied().filter(|&s| self.kind[s as usize] == Kind::Text));
+            }
+            let mut up: Vec<(u32, u32)> = Vec::new();
+            for seed in seeds {
+                let mut at = seed;
+                while at != NONE && affected.insert(at) {
+                    let mut depth = 0;
+                    let mut p = self.parent[at as usize];
+                    while p != NONE { depth += 1; p = self.parent[p as usize]; }
+                    up.push((depth, at));
+                    at = self.parent[at as usize];
+                }
+            }
+            // Up: deepest first.
+            up.sort_unstable_by(|a, b| b.cmp(a));
+            let mut fit: BTreeMap<u32, Len> = BTreeMap::new();
+            for &(_, slot) in &up {
+                let length = self.content_length(slot as usize, axis, &fit, &new);
+                fit.insert(slot, length);
+            }
+            // Down, from the root.
+            let length = |tree: &Tree, s: usize, new: &[BTreeMap<u32, Len>; 2], axis: Axis| new[axis].get(&(s as u32)).copied().unwrap_or_else(|| tree.size_at(s)[axis]);
+            let root = match self.frame(0).size[axis] {
+                Size::Px(px) => px,
+                Size::Fill => self.window[axis],
+                Size::Fit => fit.get(&0).copied().unwrap_or_else(|| self.size_at(0)[axis]),
+            };
+            new[axis].insert(0, root);
+            // Each queued node, and whether its room changed: its length
+            // changed, or its own declaration was edited (its padding).
+            let mut queue = alloc::vec![(0u32, edited(0))];
+            while let Some((slot, room_changed)) = queue.pop() {
+                let s = slot as usize;
+                let Some(stack) = self.stack(s) else { continue };
+                let padding = stack.frame.padding[axis];
+                let room = (new[axis][&slot] - padding[0] - padding[1]).max(0);
+                let contribution = |tree: &Tree, c: usize| match tree.frame(c).size[axis] {
+                    Size::Px(px) => px,
+                    Size::Fit => fit.get(&(c as u32)).copied().unwrap_or_else(|| length(tree, c, &new, axis)),
+                    Size::Fill => 0,
+                };
+                let share = if axis == stack.axis {
+                    let (mut taken, mut fills, mut count) = (0, 0, 0);
+                    for child in self.child_slots(s) {
+                        match self.frame(child as usize).size[axis] {
+                            Size::Fill => fills += 1,
+                            _ => taken += contribution(self, child as usize),
+                        }
+                        count += 1;
+                    }
+                    if count > 1 { taken += stack.gap * (count - 1); }
+                    if fills > 0 { nearest_even((room - taken).max(0), fills) } else { 0 }
+                } else { 0 };
+                let givens: Vec<(u32, Len)> = self.child_slots(s).map(|child| {
+                    let c = child as usize;
+                    let given = match self.frame(c).size[axis] {
+                        Size::Px(px) => px,
+                        Size::Fit => contribution(self, c),
+                        Size::Fill if axis == stack.axis => share,
+                        Size::Fill => room,
+                    };
+                    (child, given)
+                }).collect();
+                for (child, given) in givens {
+                    let c = child as usize;
+                    // Its length changed: a kept one compared with what was
+                    // kept; a derived one (not kept, so with no earlier value)
+                    // when what it follows changed: this node's room, or its
+                    // own declaration. Or it became kept, or stopped being
+                    // (its parent's axis changed).
+                    let kept = self.kept[axis].get(c);
+                    let status = kept != !self.derived(c, axis);
+                    let changed = status || edited(child) || if kept {
+                        given != self.sizes[axis][self.kept[axis].rank(c)]
+                    } else {
+                        room_changed && self.frame(c).size[axis] == Size::Fill
+                    };
+                    if affected.contains(&child) || changed {
+                        new[axis].insert(child, given);
+                        queue.push((child, changed || edited(child)));
+                    }
+                }
+            }
+        }
+        // Keep the new lengths.
+        let touched: Vec<u32> = new[0].keys().chain(new[1].keys()).copied().collect::<alloc::collections::BTreeSet<u32>>().into_iter().collect();
+        let visited = touched.len();
+        let mut size = alloc::vec![[0 as Len; 2]; n];
+        for &slot in &touched {
+            let s = slot as usize;
+            let old = self.size_at(s);
+            size[s] = core::array::from_fn(|axis| new[axis].get(&slot).copied().unwrap_or(old[axis]));
+        }
+        self.keep(&touched, &size);
+        visited
+    }
+
+    /// Slot `s`'s length along `axis` from its content: its children's
+    /// (new where `fit` or `new` has them, else as kept), a leaf's content,
+    /// a text's lines at its width; plus padding.
+    fn content_length(&self, s: usize, axis: Axis, fit: &BTreeMap<u32, Len>, new: &[BTreeMap<u32, Len>; 2]) -> Len {
+        let current = |slot: usize, axis: Axis| new[axis].get(&(slot as u32)).copied().unwrap_or_else(|| self.size_at(slot)[axis]);
+        let content = match self.decl_of(s) {
+            Decl::Leaf(leaf) => leaf.content.map_or(0, |content| content[axis]),
+            Decl::Text(text) => {
+                if axis == 0 {
+                    self.wrapped(s, None).0
+                } else {
+                    let padding = text.frame.padding[0];
+                    let width = current(s, 0);
+                    let wrap = (width - padding[0] - padding[1]).max(0);
+                    text.line * self.wrapped(s, Some(wrap)).1 as Len
+                }
+            }
+            Decl::Stack(stack) => {
+                let (mut content, mut count) = (0 as Len, 0);
+                for child in self.child_slots(s) {
+                    let c = child as usize;
+                    let outer = match self.frame(c).size[axis] {
+                        Size::Px(px) => px,
+                        Size::Fit => fit.get(&child).copied().unwrap_or_else(|| current(c, axis)),
+                        Size::Fill => 0,
+                    };
+                    content = if axis == stack.axis { content + outer } else { content.max(outer) };
+                    count += 1;
+                }
+                if axis == stack.axis && count > 1 { content += stack.gap * (count - 1); }
+                content
+            }
+        };
+        let padding = self.frame(s).padding[axis];
+        content + padding[0] + padding[1]
+    }
+
+    /// Keeps the lengths of the subtree `order` laid out as `size`: in place
+    /// where the same lengths stay kept; else the columns are rebuilt, a copy
+    /// of the others' kept lengths (none laid out again).
+    fn keep(&mut self, order: &[u32], size: &[[Len; 2]]) {
+        let n = self.kind.len();
+        for axis in 0..2 {
+            let kept = |tree: &Tree, s: usize| tree.kind[s] != Kind::Free && !tree.derived(s, axis);
+            let same = order.iter().all(|&slot| self.kept[axis].get(slot as usize) == kept(self, slot as usize))
+                && self.kept[axis].words.len() >= n.div_ceil(64);
+            if same {
+                for &slot in order {
+                    if self.kept[axis].get(slot as usize) {
+                        let at = self.kept[axis].rank(slot as usize);
+                        self.sizes[axis][at] = size[slot as usize][axis];
+                    }
+                }
+                continue;
+            }
+            let mut inside = Plane::with_len(n);
+            for &slot in order { inside.set(slot as usize); }
+            let mut plane = Plane::with_len(n);
+            let mut lengths = Vec::new();
+            for s in 0..n {
+                if inside.get(s) {
+                    if kept(self, s) { plane.set(s); lengths.push(size[s][axis]); }
+                } else if self.kind[s] != Kind::Free && self.kept[axis].get(s) && kept(self, s) {
+                    plane.set(s);
+                    lengths.push(self.sizes[axis][self.kept[axis].rank(s)]);
+                }
+            }
+            plane.seal();
+            lengths.shrink_to_fit();
+            self.kept[axis] = plane;
+            self.sizes[axis] = lengths;
+        }
+    }
+
+    /// Lays the whole tree out in `window`, as if nothing were known: for
+    /// checking incremental solves.
+    #[doc(hidden)]
+    pub fn solve_from_scratch(&mut self, window: [Len; 2]) -> usize {
+        self.solve_all(window)
+    }
+
+    /// Lays the whole tree out in `window`.
+    fn solve_all(&mut self, window: [Len; 2]) -> usize {
         let n = self.kind.len();
         self.window = window;
-        let order = self.preorder();
-        // Content sizes bottom up and final sizes top down, by axis, by
-        // slot: transient, freed after the solve.
+        self.dirty.clear();
+        let order = self.preorder(0);
+        let size = self.lay_out(&order, 0, [None, None]);
+        // Kept where not derived, axis by axis, packed by slot.
+        for axis in 0..2 {
+            let mut kept = Plane::with_len(n);
+            let mut lengths = Vec::new();
+            for (s, length) in size.iter().enumerate() {
+                if self.kind[s] != Kind::Free && !self.derived(s, axis) {
+                    kept.set(s);
+                    lengths.push(length[axis]);
+                }
+            }
+            kept.seal();
+            lengths.shrink_to_fit();
+            self.kept[axis] = kept;
+            self.sizes[axis] = lengths;
+        }
+        self.solved = true;
+        order.len()
+    }
+
+    /// The sizes of the subtree `order` (in preorder, from `root`), given
+    /// `root`'s length along each axis, or by its rule (its content's size,
+    /// a fixed length, the window's). Widths first,
+    /// then heights: a text's height follows its width. By slot; the scratch
+    /// is freed after the solve.
+    fn lay_out(&self, order: &[u32], root: u32, root_size: [Option<Len>; 2]) -> Vec<[Len; 2]> {
+        let n = self.kind.len();
         let mut fit = alloc::vec![[0 as Len; 2]; n];
         let mut size = alloc::vec![[0 as Len; 2]; n];
         let contribution = |tree: &Tree, child: usize, fit: &[[Len; 2]], axis: Axis| match tree.frame(child).size[axis] {
@@ -778,12 +1028,16 @@ impl Tree {
                 let padding = self.frame(s).padding[axis];
                 fit[s][axis] = content + padding[0] + padding[1];
             }
-            size[0][axis] = match self.frame(0).size[axis] {
-                Size::Px(length) => length,
-                Size::Fill => window[axis],
-                Size::Fit => fit[0][axis],
+            let r = root as usize;
+            size[r][axis] = match root_size[axis] {
+                Some(given) => given,
+                None => match self.frame(r).size[axis] {
+                    Size::Px(length) => length,
+                    Size::Fill => self.window[axis],
+                    Size::Fit => fit[r][axis],
+                },
             };
-            for &slot in &order {
+            for &slot in order {
                 let s = slot as usize;
                 let Some(stack) = self.stack(s) else { continue };
                 let room = self.room(s, size[s])[axis];
@@ -810,21 +1064,7 @@ impl Tree {
                 }
             }
         }
-        // Kept where not derived, axis by axis, packed by slot.
-        for axis in 0..2 {
-            let mut kept = Plane::with_len(n);
-            let mut lengths = Vec::new();
-            for (s, length) in size.iter().enumerate() {
-                if self.kind[s] != Kind::Free && !self.derived(s, axis) {
-                    kept.set(s);
-                    lengths.push(length[axis]);
-                }
-            }
-            kept.seal();
-            lengths.shrink_to_fit();
-            self.kept[axis] = kept;
-            self.sizes[axis] = lengths;
-        }
+        size
     }
 
     /// `node`'s solved size, kept or derived from its parent's.
