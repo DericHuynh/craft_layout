@@ -50,7 +50,7 @@ impl Grammar for Toy {
 fn window() -> Xy<Lu> { Xy::new(Lu::px(800), Lu::px(600)) }
 
 fn new_scene(cx: &mut Cx) -> (Scene<Toy>, craft_scene::SceneStats) {
-    Scene::new(cx, Toy, Style { pad: 4, gap: 2, ..Style::default() }, BASE, window())
+    <Scene<Toy>>::new(cx, Toy, Style { pad: 4, gap: 2, ..Style::default() }, BASE, window())
 }
 
 fn text(s: &str) -> Option<String> { Some(s.to_string()) }
@@ -169,7 +169,7 @@ fn structure_edits_follow() {
 #[test]
 fn the_window_size_is_an_input() {
     root(|cx| {
-        let (scene, _) = Scene::new(cx, Toy, Style { fill: true, ..Style::default() }, BASE, window());
+        let (scene, _) = <Scene<Toy>>::new(cx, Toy, Style { fill: true, ..Style::default() }, BASE, window());
         let fixed = scene.add(cx, ROOT, Style { width: Some(100), ..Style::default() }, None);
         let w = cx.derive(move |cx| scene.bounds_of(cx, ROOT).map(px));
         let fixed_runs = Rc::new(Cell::new(0));
@@ -251,7 +251,7 @@ fn edit(cx: &mut Cx, scene: Scene<Toy>, els: &mut Vec<El>, rng: &mut impl Rng) {
 /// inputs, element by element.
 fn check(cx: &mut Cx, scene: Scene<Toy>, seed: u64, step: usize) {
     let order = scene.preorder(cx);
-    let (fresh, _) = Scene::new(cx, Toy, cx.get(scene.nodes, &ROOT).unwrap().style.clone(), cx[scene.root_value].clone(), cx[scene.window]);
+    let (fresh, _) = <Scene<Toy>>::new(cx, Toy, cx.get(scene.nodes, &ROOT).unwrap().style.clone(), cx[scene.root_value].clone(), cx[scene.window]);
     let mut map = BTreeMap::from([(ROOT, ROOT)]);
     for &el in &order[1..] {
         let node = cx.get(scene.nodes, &el).unwrap().clone();
