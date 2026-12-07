@@ -37,6 +37,13 @@ fn main() {
         "shared" => { let a = cx.input(0u64); let ds: Vec<_> = (0..10_000u64).map(|i| cx.derive(move |cx| cx[a] ^ i)).collect(); for r in 0..20 { cx[a] = r; for &d in &ds { black_box(cx[d]); } } }
         "effects" => { let a = cx.input(0u64); for i in 0..10_000u64 { cx.effect(move |cx| cx[a] ^ i, |_, v| { black_box(v); }); } cx.flush(); for r in 0..20 { cx.transaction(|cx| cx[a] = r + 1); } }
         "members" => { let a = cx.input(1u64); let m = cx.family(move |cx, &k: &u32| cx[a] * k as u64); let all = cx.derive(move |cx| (0..10_000u32).map(|k| *cx.at(m, &k)).sum::<u64>()); for r in 0..20 { cx[a] = r + 2; black_box(cx[all]); } }
+        // A value per entry: a map (step C) against a family reading its
+        // entry (`get`, an edge per member). A cell change reruns all;
+        // single-entry writes rerun one.
+        "map" => { let c = cx.keyed::<u32, u64>(); for k in 0..10_000 { cx.insert(c, k, k as u64); } let a = cx.input(1u64); let m = cx.map(c, move |cx, _: &u32, v: &u64| v * cx[a]); let all = cx.derive(move |cx| cx.map_iter(m).map(|(_, v)| *v).sum::<u64>()); for r in 0..20 { cx[a] = r + 2; black_box(cx[all]); } }
+        "mapfam" => { let c = cx.keyed::<u32, u64>(); for k in 0..10_000 { cx.insert(c, k, k as u64); } let a = cx.input(1u64); let m = cx.family(move |cx, k: &u32| cx.get(c, k).copied().unwrap_or(0) * cx[a]); let all = cx.derive(move |cx| (0..10_000u32).map(|k| *cx.at(m, &k)).sum::<u64>()); for r in 0..20 { cx[a] = r + 2; black_box(cx[all]); } }
+        "mapwrite" => { let c = cx.keyed::<u32, u64>(); for k in 0..1000 { cx.insert(c, k, k as u64); } let m = cx.map(c, |_, _: &u32, v: &u64| v * 2); for k in 0..1000 { black_box(cx.map_get(m, &k)); } for i in 0..200_000u32 { let k = i % 1000; *cx.get_mut(c, &k).unwrap() = i as u64; black_box(cx.map_get(m, &k)); } }
+        "mapwritefam" => { let c = cx.keyed::<u32, u64>(); for k in 0..1000 { cx.insert(c, k, k as u64); } let m = cx.family(move |cx, k: &u32| cx.get(c, k).copied().unwrap_or(0) * 2); for k in 0..1000 { black_box(cx.at(m, &k)); } for i in 0..200_000u32 { let k = i % 1000; *cx.get_mut(c, &k).unwrap() = i as u64; black_box(cx.at(m, &k)); } }
         _ => panic!("PROFILE"),
     });
 }

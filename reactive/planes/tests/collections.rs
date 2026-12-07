@@ -383,3 +383,119 @@ fn an_effect_panics_in_flush() {
     });
     assert_eq!(*seen.borrow(), vec![0, 2]);
 }
+
+// ------------------------------------------------------------ maps
+
+/// A map's member is computed when read, once, and again only when its
+/// entry is written or a cell it read changes; one entry's write runs
+/// that member alone.
+#[test]
+fn a_map_runs_per_entry() {
+    let (runs, r) = counter();
+    craft_planes::root(|cx| {
+        let c = cx.keyed::<u32, u64>();
+        cx.insert(c, 1, 10);
+        cx.insert(c, 2, 20);
+        let m = cx.map(c, move |_, k: &u32, v: &u64| { r.set(r.get() + 1); v + *k as u64 });
+        assert_eq!(runs.get(), 0);
+        assert_eq!(cx.map_get(m, &1), Some(&11));
+        assert_eq!(cx.map_get(m, &2), Some(&22));
+        assert_eq!(cx.map_get(m, &1), Some(&11));
+        assert_eq!(runs.get(), 2);
+        *cx.get_mut(c, &2).unwrap() = 30;
+        assert_eq!(cx.map_get(m, &1), Some(&11));
+        assert_eq!(runs.get(), 2, "entry 1 untouched");
+        assert_eq!(cx.map_get(m, &2), Some(&32));
+        assert_eq!(runs.get(), 3);
+        assert_eq!(cx.map_get(m, &3), None);
+    });
+}
+
+/// A rule reading one entry of a map runs again only when that member's
+/// value changes.
+#[test]
+fn a_rule_reading_one_member() {
+    let (runs, r) = counter();
+    craft_planes::root(|cx| {
+        let c = cx.keyed::<u32, u64>();
+        cx.insert(c, 1, 4);
+        cx.insert(c, 2, 5);
+        let m = cx.map(c, |_, _: &u32, v: &u64| v / 2);
+        let d = cx.derive(move |cx| { r.set(r.get() + 1); cx.map_get(m, &1).copied() });
+        assert_eq!(cx[d], Some(2));
+        cx.insert(c, 2, 50);
+        cx.insert(c, 3, 1);
+        assert_eq!(cx[d], Some(2));
+        assert_eq!(runs.get(), 1, "other entries");
+        cx.insert(c, 1, 5);
+        assert_eq!(cx[d], Some(2));
+        assert_eq!(runs.get(), 1, "5 / 2 == 4 / 2");
+        cx.insert(c, 1, 6);
+        assert_eq!(cx[d], Some(3));
+        assert_eq!(runs.get(), 2);
+        cx.remove(c, &1);
+        assert_eq!(cx[d], None);
+        cx.insert(c, 1, 8);
+        assert_eq!(cx[d], Some(4));
+    });
+}
+
+/// A map's members read cells: a cell's change reruns them, iteration sees
+/// entries come and go.
+#[test]
+fn a_map_reading_a_cell_iterated() {
+    craft_planes::root(|cx| {
+        let c = cx.keyed::<&'static str, u64>();
+        let scale = cx.input(1u64);
+        let m = cx.map(c, move |cx, _: &&str, v: &u64| v * cx[scale]);
+        let total = cx.derive(move |cx| cx.map_iter(m).map(|(_, v)| *v).sum::<u64>());
+        assert_eq!(cx[total], 0);
+        cx.insert(c, "a", 1);
+        cx.insert(c, "b", 2);
+        assert_eq!(cx[total], 3);
+        cx[scale] = 10;
+        assert_eq!(cx[total], 30);
+        cx.remove(c, &"a");
+        assert_eq!(cx[total], 20);
+        assert_eq!(cx.map_iter(m).map(|(k, v)| (*k, *v)).collect::<Vec<_>>(), vec![("b", 20)]);
+        cx.insert(c, "a", 3);
+        // Slot order: "a" takes its slot back (first inserted).
+        assert_eq!(cx.map_iter(m).map(|(k, v)| (*k, *v)).collect::<Vec<_>>(), vec![("a", 30), ("b", 20)]);
+    });
+}
+
+/// `depend_on` a map: entries coming, going, or a member's value moving
+/// rerun the rule; a member recomputing to the same value does not.
+#[test]
+fn depend_on_a_map() {
+    let (runs, r) = counter();
+    craft_planes::root(|cx| {
+        let c = cx.keyed::<u32, u64>();
+        let m = cx.map(c, |_, _: &u32, v: &u64| v % 2);
+        let d = cx.derive(move |cx| { r.set(r.get() + 1); cx.depend_on(m); 0u8 });
+        let _ = cx[d];
+        cx.insert(c, 1, 1);
+        let _ = cx[d];
+        assert_eq!(runs.get(), 2, "an entry came");
+        cx.remove(c, &1);
+        let _ = cx[d];
+        assert_eq!(runs.get(), 3, "it went");
+    });
+}
+
+/// Maps settle on `settle`'s threads.
+#[test]
+fn maps_settle() {
+    craft_planes::root_shared(|cx| {
+        let c = cx.keyed::<u32, u64>();
+        for k in 0..300 { cx.insert(c, k, k as u64); }
+        let scale = cx.input(1u64);
+        let m = cx.map(c, move |cx: &craft_planes::Cx<craft_planes::Shared>, _: &u32, v: &u64| v * cx[scale]);
+        let cells: Vec<_> = (0..300u32).map(|k| cx.derive(move |cx| cx.map_get(m, &k).copied())).collect();
+        cx.__settle_with(4, 0);
+        for (k, &d) in cells.iter().enumerate() { assert_eq!(cx[d], Some(k as u64)); }
+        cx[scale] = 3;
+        cx.__settle_with(4, 0);
+        for (k, &d) in cells.iter().enumerate() { assert_eq!(cx[d], Some(3 * k as u64)); }
+    });
+}

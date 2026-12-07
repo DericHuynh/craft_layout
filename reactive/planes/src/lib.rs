@@ -1029,6 +1029,10 @@ handle!(
 handle!(
     /// A collection: keys to values, written through `&mut Cx`.
     Keyed<K, V>);
+handle!(
+    /// `cx.map(collection, f)`: a value per entry of a collection, `f` of
+    /// the entry's key and value (and the cells it reads), kept while read.
+    Map<K, W>);
 
 impl<M: Mode, B: Brand> Cx<M, B> {
     #[allow(clippy::mut_from_ref)]
@@ -1939,12 +1943,6 @@ impl<B: Brand, H: Under<B>, K, V> Depend<B> for Keyed<K, V, H> {
     fn depend_in<M: Mode>(self, cx: &Cx<M, B>) { cx.read_whole(fam_of(self.of(cx))) }
 }
 
-/// A family: every member made so far, each brought up to date (a member
-/// is computed when read, so its change is seen only once it is; a
-/// dependency on a dirty one would miss its next change). As reading them
-/// all, and the rule runs again when one's value changes. Members made
-/// later are not included (a member is made by a read, not by a change: a
-/// rule reading a new key would otherwise run itself again).
 /// A family, as a group: the rule runs again when a member's value changes
 /// or a member is made (by another's read: one made in the rule's own run
 /// finds it dirty already).
@@ -2062,6 +2060,9 @@ trait Space {
     fn drop_slot(&self, _s: u32) {}
     /// Empties it (the family disposed whole).
     fn empty(&mut self) {}
+    /// Slot `s` has something to compute from (a map's entry is there).
+    #[inline(always)]
+    fn present<M: Mode, B: Brand>(&self, _cx: &Cx<M, B>, _s: u32) -> bool { true }
 }
 
 /// Slots made one at a time (`derive`), nothing but their place.
@@ -2083,10 +2084,20 @@ impl<K> Space for Keys<K> {
     }
 }
 
+/// Slots over a collection's (`cx.map`): slot `s` is entry `s`, its key
+/// and value the task's input. `fam`: the map's own family.
+#[repr(C)]
+struct Over<K, V> { src: u32, fam: u32, _kv: PhantomData<fn() -> (K, V)> }
+impl<K, V> Space for Over<K, V> {
+    const KEYED: bool = false;
+    #[inline(always)]
+    fn present<M: Mode, B: Brand>(&self, cx: &Cx<M, B>, s: u32) -> bool { cx.gr().fams[self.src as usize].marks.get(PRESENT, s) }
+}
+
 /// How a family over key space `S` computes a slot's value.
 trait Task<M: Mode, B: Brand, S, V> {
-    /// Slot `at`'s value.
-    fn call(&self, cx: &Cx<M, B>, space: &S, at: (usize, usize)) -> V;
+    /// Slot `s`'s value (at `at`).
+    fn call(&self, cx: &Cx<M, B>, space: &S, s: u32, at: (usize, usize)) -> V;
     /// Drops slot `s`'s part of the task (it is freed, or the family goes).
     fn drop_slot(&self, _s: u32) {}
 }
@@ -2095,7 +2106,7 @@ trait Task<M: Mode, B: Brand, S, V> {
 struct PerSlot<F>(Chunks<F>);
 impl<M: Mode, B: Brand, V, F: Fn(&Cx<M, B>) -> V> Task<M, B, Slots, V> for PerSlot<F> {
     #[inline(always)]
-    fn call(&self, cx: &Cx<M, B>, _: &Slots, at: (usize, usize)) -> V {
+    fn call(&self, cx: &Cx<M, B>, _: &Slots, _: u32, at: (usize, usize)) -> V {
         // SAFETY: the slot was pushed (at `at`).
         unsafe { (*self.0.at_in(at))(cx) }
     }
@@ -2106,19 +2117,49 @@ impl<M: Mode, B: Brand, V, F: Fn(&Cx<M, B>) -> V> Task<M, B, Slots, V> for PerSl
 struct PerKey<F>(F);
 impl<M: Mode, B: Brand, K, V, F: Fn(&Cx<M, B>, &K) -> V> Task<M, B, Keys<K>, V> for PerKey<F> {
     #[inline(always)]
-    fn call(&self, cx: &Cx<M, B>, space: &Keys<K>, at: (usize, usize)) -> V {
+    fn call(&self, cx: &Cx<M, B>, space: &Keys<K>, _: u32, at: (usize, usize)) -> V {
         // SAFETY: the slot was pushed with its key (at `at`).
         (self.0)(cx, unsafe { &*space.keys.at_in(at) })
     }
 }
 
-impl<M: Mode, B: Brand, S: Space, V: PartialEq, T: Task<M, B, S, V>> Ops<M, B> for DerivedCol<S, V, T> {
+/// One closure, given the source entry's key and value.
+struct PerEntry<F>(F);
+impl<M: Mode, B: Brand, K, V, W, F: Fn(&Cx<M, B>, &K, &V) -> W> Task<M, B, Over<K, V>, W> for PerEntry<F> {
+    #[inline(always)]
+    fn call(&self, cx: &Cx<M, B>, space: &Over<K, V>, s: u32, _: (usize, usize)) -> W {
+        let d = cx.keyed_ref::<K, V>(space.src);
+        // SAFETY: entry `s` is present (`Over::present`, asked first).
+        (self.0)(cx, &d.keys[s as usize], unsafe { d.vals[s as usize].assume_init_ref() })
+    }
+}
+
+impl<S: Space, V, T> DerivedCol<S, V, T> {
+    #[cold]
+    fn absent<M: Mode, B: Brand>(cx: &Cx<M, B>, space: &S, s: u32, had: bool) -> bool where S: MapSpace {
+        // `run` marked it present: it is not, unless it had a value.
+        if !had { cx.g().fams[space.fam() as usize].marks.clear(PRESENT, s); }
+        true
+    }
+}
+
+/// The family a key space's slots are in, for one whose slots may have
+/// nothing to compute from (a map's; the others never ask).
+trait MapSpace { fn fam(&self) -> u32 { unreachable!() } }
+impl MapSpace for Slots {}
+impl<K> MapSpace for Keys<K> {}
+impl<K, V> MapSpace for Over<K, V> { fn fam(&self) -> u32 { self.fam } }
+
+impl<M: Mode, B: Brand, S: Space + MapSpace, V: PartialEq, T: Task<M, B, S, V>> Ops<M, B> for DerivedCol<S, V, T> {
     fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
     #[cfg(feature = "std")]
     fn value(&self) -> TypeId { type_key::<V>() }
     #[inline]
-    fn run(&self, cx: &Cx<M, B>, _: u32, at: (usize, usize), had: bool, _: bool) -> bool {
-        let v = self.task.call(cx, &self.space, at);
+    fn run(&self, cx: &Cx<M, B>, s: u32, at: (usize, usize), had: bool, _: bool) -> bool {
+        // A map's member of an entry gone: a change (its readers see the
+        // entry missing), its value as it was (none if it had none).
+        if !self.space.present(cx, s) { return Self::absent(cx, &self.space, s, had) }
+        let v = self.task.call(cx, &self.space, s, at);
         // SAFETY: slot `s` was pushed (at `at`); its value is initialized
         // when `had`.
         keep(unsafe { &mut *self.vals.at_in(at) }, v, had)
@@ -2352,6 +2393,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
 // ---------------------------------------------------------------- keyed
 
+/// `repr(C)`: maps read a collection's keys and presence as `KeyedData<K,
+/// ()>` (`Vec`'s layout does not depend on its element).
+#[repr(C)]
 struct KeyedData<K, V> { index: Sorted<K>, keys: Vec<K>, vals: Vec<MaybeUninit<V>> }
 /// A collection's column, changed in place through `&Cx` (by `UnsafeCell`).
 struct KeyedCol<K, V>(UnsafeCell<KeyedData<K, V>>);
@@ -2395,9 +2439,14 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let g = self.g();
         let n = g.fams[f as usize].notify.len();
         for k in 0..n {
-            let x = g.fams[f as usize].notify[k];
+            let mut x = g.fams[f as usize].notify[k];
+            // A map: its member of entry `s`, if made.
+            if slot_of(x) == WHOLE {
+                if s as usize >= g.fams[fam_of(x) as usize].readers.len() { continue; }
+                x = id(fam_of(x), s);
+            }
             // A sum notes the entry's value before; the proxy is raised.
-            if g.fams[fam_of(x) as usize].kind == Kind::Sum {
+            else if g.fams[fam_of(x) as usize].kind == Kind::Sum {
                 let ops: *const dyn Ops<M, B> = g.fams[fam_of(x) as usize].ops;
                 unsafe { (*ops).note(s, old) };
             }
@@ -2487,6 +2536,96 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let present = self.gr().fams[f as usize].marks.plane(PRESENT);
         col.keys.iter().zip(col.vals.iter()).enumerate().filter(move |(s, _)| present.contains(*s as u32)).map(|(_, (k, v))| (k, unsafe { v.assume_init_ref() }))
     }
+}
+
+// ---------------------------------------------------------------- maps
+
+impl<M: Mode, B: Brand> Cx<M, B> {
+    /// A value per entry of collection `c`: `f` of its key and value and
+    /// the cells it reads (FAMILIES.md step C). Member `k` is computed when
+    /// read and kept: a write to entry `k` raises it alone (an edge per
+    /// entry, kept by the collection's writes: no reader lists), and it
+    /// runs again when a cell it read changes. Shared by the members, which
+    /// `settle` may run on several threads: `Sync` too in a shared context.
+    pub fn map<K: Ord + Clone + Shares<M> + Outlives<B>, V: Shares<M> + Outlives<B>, W: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &K, &V) -> W + Shares<M> + Outlives<B>, H: Under<B>>(&mut self, c: Keyed<K, V, H>, f: F) -> Map<K, W, B> {
+        self.before_write();
+        let src = fam_of(c.of(self));
+        let col = Box::new(DerivedCol::<Over<K, V>, W, PerEntry<F>> { space: Over { src, fam: 0, _kv: PhantomData }, vals: Chunks::new(), task: PerEntry(f) });
+        let m = self.new_fam(Kind::Member, col);
+        let g = self.g.get_mut();
+        // SAFETY: just made, a `DerivedCol<Over<K, V>, W, PerEntry<F>>`.
+        unsafe { (*(g.fams[m as usize].ops as *mut DerivedCol<Over<K, V>, W, PerEntry<F>>)).space.fam = m };
+        g.fams[src as usize].notify.push(id(m, WHOLE));
+        Map::at(id(m, WHOLE), g.root)
+    }
+
+    /// Map `m`'s member for entry slot `s`, made if need be (with those
+    /// before it: a map's slots are its source's).
+    #[inline]
+    fn map_member<W>(&self, m: u32, s: u32) -> Id {
+        if s as usize >= self.gr().fams[m as usize].readers.len() { self.map_grow::<W>(m, s) }
+        id(m, s)
+    }
+
+    #[cold]
+    fn map_grow<W>(&self, m: u32, s: u32) {
+        #[cfg(feature = "std")]
+        if self.gr().running == PAR { par::conflict() }
+        let fam = &mut self.g().fams[m as usize];
+        // SAFETY: a map's column begins with its space then its values
+        // (`repr(C)`); `Over`'s size does not depend on `K, V`.
+        let vals = unsafe { &(*(fam.ops as *const dyn Ops<M, B> as *const DerivedCol<Over<(), ()>, W, ()>)).vals };
+        while fam.readers.len() <= s as usize {
+            let n = vals.push(MaybeUninit::uninit());
+            fam.slot();
+            fam.marks.set(DIRTY, n);
+        }
+    }
+
+    /// Map `m`'s value for `key`, if the collection has the key (a rule
+    /// reading a missing key reads the whole collection, as `get`).
+    pub fn map_get<'a, K: Ord + Clone + 'a, W: 'a, H: Under<B>>(&'a self, m: Map<K, W, H>, key: &K) -> Option<&'a W> {
+        let mf = fam_of(m.of(self));
+        let src = self.map_src(mf);
+        let d = self.keyed_ref::<K, ()>(src);
+        match d.index.get(key) {
+            Some(s) if self.gr().fams[src as usize].marks.get(PRESENT, s) => {
+                let x = self.map_member::<W>(mf, s);
+                self.fetch(x);
+                Some(self.derived_value(x))
+            }
+            _ => { self.read_whole(src); None }
+        }
+    }
+
+    /// Map `m`'s entries, `(key, value)`, in the collection's slot order:
+    /// a group read (the rule runs again when an entry comes or goes, or a
+    /// value read changes).
+    pub fn map_iter<'a, K: Ord + Clone + 'a, W: 'a, H: Under<B>>(&'a self, m: Map<K, W, H>) -> impl Iterator<Item = (&'a K, &'a W)> {
+        let mf = fam_of(m.of(self));
+        let src = self.map_src(mf);
+        self.read_whole(src);
+        let d = self.keyed_ref::<K, ()>(src);
+        let n = d.keys.len() as u32;
+        if n > 0 { self.map_member::<W>(mf, n - 1); }
+        (0..n).filter(move |&s| self.gr().fams[src as usize].marks.get(PRESENT, s)).map(move |s| {
+            let x = id(mf, s);
+            self.fetch(x);
+            (&d.keys[s as usize], self.derived_value::<W>(x))
+        })
+    }
+
+    /// The collection map family `m` is over.
+    fn map_src(&self, m: u32) -> u32 {
+        // SAFETY: a map's column begins with its `Over` (`repr(C)`), whose
+        // layout does not depend on `K, V`.
+        unsafe { (*(self.gr().fams[m as usize].ops as *const dyn Ops<M, B> as *const Over<(), ()>)).src }
+    }
+}
+
+/// A map, as a group: as `map_iter` without the values.
+impl<B: Brand, H: Under<B>, K: Ord + Clone, W> Depend<B> for Map<K, W, H> {
+    fn depend_in<M: Mode>(self, cx: &Cx<M, B>) { cx.map_iter(self).for_each(drop) }
 }
 
 // ---------------------------------------------------------------- sums

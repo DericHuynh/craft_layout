@@ -7,7 +7,7 @@
 //! each read last time is what it reads now). Locally and with `settle`'s
 //! threads.
 
-use craft_planes::{Cx, Derived, Family, Input, Keyed, Local, Mode, Shared};
+use craft_planes::{Cx, Derived, Family, Input, Keyed, Local, Map, Mode, Shared};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,6 +25,10 @@ enum Term {
     ColDepend,
     /// Read untracked: no dependency, not in the value.
     Untracked(usize),
+    /// The map over the collection: one entry, all of them, as a group.
+    MapGet(u32),
+    MapIter,
+    MapDepend,
     /// If cell `0` is even the first term, else the second.
     Choose(usize, Box<Term>, Box<Term>),
 }
@@ -36,7 +40,8 @@ enum Op { Set(usize, u64), Assign(usize, u64), Insert(u32, u64), Update(u32, u64
 struct Program { inputs: Vec<u64>, rules: Vec<Vec<Term>>, effects: Vec<usize>, ops: Vec<Op> }
 
 fn term(rng: &mut StdRng, cells: usize, depth: u32) -> Term {
-    match rng.random_range(0..if depth > 0 { 8 } else { 7 }) {
+    match rng.random_range(0..if depth > 0 { 9 } else { 8 }) {
+        7 => match rng.random_range(0..3) { 0 => Term::MapGet(rng.random_range(0..KEYS)), 1 => Term::MapIter, _ => Term::MapDepend },
         0 | 1 => Term::Cell(rng.random_range(0..cells)),
         2 => Term::Member(rng.random_range(0..KEYS)),
         3 => Term::FamDepend,
@@ -92,7 +97,7 @@ struct St {
 enum H { I(Input<u64>), D(Derived<u64>) }
 
 #[derive(Clone)]
-struct World { st: Arc<Mutex<St>>, cells: Vec<H>, fam: Family<u32, u64>, col: Keyed<u32, u64> }
+struct World { st: Arc<Mutex<St>>, cells: Vec<H>, fam: Family<u32, u64>, col: Keyed<u32, u64>, map: Map<u32, u64> }
 
 fn read<M: Mode>(cx: &Cx<M>, h: H) -> u64 { match h { H::I(h) => cx[h], H::D(h) => cx[h] } }
 
@@ -108,6 +113,9 @@ fn eval<M: Mode>(cx: &Cx<M>, w: &World, t: &Term) -> u64 {
         Term::Get(k) => cx.get(w.col, k).copied().unwrap_or(5),
         Term::ColDepend => { cx.depend_on(w.col); 0 }
         Term::Untracked(i) => { let _ = cx.untrack(|cx| read(cx, w.cells[*i])); 0 }
+        Term::MapGet(k) => cx.map_get(w.map, k).copied().unwrap_or(5),
+        Term::MapIter => cx.map_iter(w.map).map(|(_, v)| *v).sum::<u64>() % 7,
+        Term::MapDepend => { cx.depend_on(w.map); 0 }
         Term::Choose(c, a, b) => if read(cx, w.cells[*c]) % 2 == 0 { eval(cx, w, a) } else { eval(cx, w, b) },
     }
 }
@@ -134,6 +142,22 @@ fn snap<M: Mode>(cx: &Cx<M>, w: &World, t: &Term, prev: Option<&[u64]>) -> Vec<u
             if present { vec![1, st.key_ver[*k as usize]] } else { vec![0, st.col_ver] }
         }
         Term::Untracked(_) => vec![],
+        // Present when read: the member's value (it reruns on a write to
+        // the entry, and its readers only if the value moved); missing: the
+        // whole collection.
+        Term::MapGet(k) => {
+            let present = match prev { Some(p) => p[0] == 1, None => cx.map_get(w.map, k).is_some() };
+            match (present, cx.map_get(w.map, k)) {
+                (true, Some(v)) => vec![1, *v],
+                _ => vec![0, w.st.lock().unwrap().col_ver],
+            }
+        }
+        // The collection read whole (any write), and each member's value.
+        Term::MapIter | Term::MapDepend => {
+            let mut v = vec![w.st.lock().unwrap().col_ver];
+            v.extend(cx.map_iter(w.map).flat_map(|(k, v)| [*k as u64, *v]));
+            v
+        }
         // The selector now, then the branch taken last time.
         // The branch taken last time, the selector as a cell read, then
         // that branch.
@@ -177,11 +201,15 @@ fn model(p: &Program, inputs: &[u64], col: &BTreeMap<u32, u64>) -> Vec<u64> {
     cells.push(col.iter().map(|(k, v)| mapped(*k, *v, inputs[0])).sum());
     for ts in &p.rules {
         fn ev(t: &Term, cells: &[u64], member: &dyn Fn(u32) -> u64, col: &BTreeMap<u32, u64>) -> u64 {
+            let i0 = cells[0];
             match t {
                 Term::Cell(i) => cells[*i],
                 Term::Member(k) => member(*k),
                 Term::FamDepend | Term::ColDepend | Term::Untracked(_) => 0,
                 Term::Iter => col.values().sum::<u64>() % 7,
+                Term::MapGet(k) => col.get(k).map(|v| (v + i0) % 3).unwrap_or(5),
+                Term::MapIter => col.values().map(|v| (v + i0) % 3).sum::<u64>() % 7,
+                Term::MapDepend => 0,
                 Term::Get(k) => col.get(k).copied().unwrap_or(5),
                 Term::Choose(c, a, b) => if cells[*c] % 2 == 0 { ev(a, cells, member, col) } else { ev(b, cells, member, col) },
             }
@@ -210,7 +238,8 @@ macro_rules! run_model {
         let sum = col.iter().sum(cx);
         let i0 = inputs[0];
         let msum = col.iter().map(move |cx: &Cx<$m>, k: &u32, v: &u64| mapped(*k, *v, cx[i0])).sum(cx);
-        let mut w = World { st: st.clone(), cells: inputs.iter().map(|&h| H::I(h)).chain([H::D(sum), H::D(msum)]).collect(), fam, col };
+        let map = cx.map(col, move |cx: &Cx<$m>, _: &u32, v: &u64| (v + cx[i0]) % 3);
+        let mut w = World { st: st.clone(), cells: inputs.iter().map(|&h| H::I(h)).chain([H::D(sum), H::D(msum)]).collect(), fam, col, map };
         let mut rules = Vec::new();
         for (r, ts) in p.rules.iter().enumerate() {
             let (w2, ts) = (w.clone(), ts.clone());

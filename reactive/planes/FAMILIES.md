@@ -1,6 +1,6 @@
 # craft_planes on families (FAMILIES.md of craft_reactive, here)
 
-Status: plan (2026-12-07); steps A and B done. The construct is
+Status: plan (2026-12-07); steps A, B and C (over collections) done. The construct is
 craft_reactive's `FAMILIES.md` (accepted 2026-12-05): the store is a
 function from keys to tasks ("Build systems à la carte"); a **family** is a
 key space with one task function (or none, for inputs), values in a
@@ -56,12 +56,17 @@ within 0.03% of the two columns apart. A collection's storage
 (`KeyedData`: keys in a `Vec`) stays apart for now: an input family, no
 task; C gives it a derived family over its key space.
 
-**C. Families over families (the pointwise edge).** `cx.map(keyed, f)`:
-a derived family whose key space is its source's, member `k` computing
-from source entry `k`. The edge is one flag on the family pair: a write to
-source slot `s` raises member `s` (a bit), an insert or removal adds or
-drops the member. Per-item values over a collection, with group semantics
-from A.
+**C. Families over families (the pointwise edge). Done for collections.**
+`cx.map(keyed, f)`: a derived family (`DerivedCol<Over<K, V>, W,
+PerEntry<F>>`) whose key space is its source's, member `s` computing from
+entry `s`. The edge is one entry, `id(map, WHOLE)`, on the collection's
+`notify` list (with its sums and proxy): a write to entry `s` raises
+member `s`, if made. Members are made at reads (a disposed map works on,
+empty); a member of an entry gone runs as a change without `f` (its
+readers see the entry missing). Group reads (`map_iter`, `depend_on`) read
+the collection's proxy and each member. Nothing on other paths: the
+`present` hook is a constant for the other spaces. A map over a family or
+another map is not built yet (their slots are not written, they run).
 
 **D. Chains as families.** `iter().map(f).sum()` becomes a fold over a
 family (C's map, or the collection), its delta the family's changed slots;

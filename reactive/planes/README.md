@@ -11,7 +11,19 @@ effects delivered at a transaction's end or `flush`), checked against it.
   per `T`; all `cx.derive(f)` of one closure type, one family whose column
   holds each instance's closure (its captures) and value; effects alike. A
   `family` and a `keyed` collection are a family each. No node, no rule
-  part, no boxed closure per cell.
+  part, no boxed closure per cell. Derived families share one column type
+  (FAMILIES.md step B): a key space (`Slots`, `Keys<K>`, a collection's
+  slots) × a task (each slot's closure, one closure given the key, one
+  given the entry): monomorphized, each as fast as written apart.
+- **Maps.** `cx.map(collection, f)`: a value per entry, `f(cx, key,
+  value)`, made when read and kept (`map_get`, `map_iter`,
+  `depend_on`). Member `k` is slot `k` of the collection: no key lookup of
+  its own, and no reader edge to its entry: the collection's writes, which
+  loop over their sinks already, raise the member of the entry written.
+  Against a family whose members `get` their entry: 2.26x fewer
+  instructions when every member reruns (a cell they read changed, 10,000
+  entries), 1.29x for single-entry writes (`examples/profile.rs`, `map`,
+  `mapwrite`).
 - **Marks are planes**, interleaved per block of 64 slots (`[u64; 8]`):
   dirty, check, computing, present, pending, deliver, general. A slot's
   marks share a cache line.
