@@ -447,6 +447,9 @@ pub struct Tree {
     /// Slots edited since the last solve: each changed what its parent
     /// lays out.
     dirty: Vec<u32>,
+    /// The last incremental solve's passes, for diagnosis.
+    #[doc(hidden)]
+    pub last_passes: Vec<(Axis, Vec<(u32, Len)>)>,
 }
 
 /// `a / b` for `b > 0`, rounded to the nearest, ties to even.
@@ -468,7 +471,7 @@ impl Tree {
             texts: Vec::new(), free_texts: Vec::new(), words: Vec::new(),
             items: Vec::new(), item_table: Table::new(Item::default()),
             kept: [Plane::default(), Plane::default()], sizes: [Vec::new(), Vec::new()], window: [0; 2],
-            solved: false, dirty: Vec::new(),
+            solved: false, dirty: Vec::new(), last_passes: Vec::new(),
         };
         let root = tree.make(root.into(), &[]);
         (tree, root)
@@ -891,7 +894,9 @@ impl Tree {
         dirty.retain(|&slot| self.kind[slot as usize] != Kind::Free && (slot == 0 || self.parent[slot as usize] != NONE));
         dirty.sort_unstable();
         dirty.dedup();
-        let new = engine::propagate(&*self, &dirty).lengths;
+        let propagated = engine::propagate(&*self, &dirty);
+        self.last_passes = propagated.passes;
+        let new = propagated.lengths;
         // Keep the new lengths.
         let touched: Vec<u32> = new[0].keys().chain(new[1].keys()).copied().collect::<alloc::collections::BTreeSet<u32>>().into_iter().collect();
         let mut size = alloc::vec![[0 as Len; 2]; n];
@@ -1109,7 +1114,7 @@ impl Tree {
         // child that fills asks only its minimum), not its final size.
         let lines = self.lines(s, stack, room[main], &|c| {
             let size = sizes.iter().find(|e| e.0 == c).map_or([0; 2], |e| e.1);
-            core::array::from_fn(|a| self.contribution(c as usize, a, size[a]))
+            core::array::from_fn(|a| if a == main { self.asks(stack, c, a, size[a]) } else { self.contribution(c as usize, a, size[a]) })
         });
         let mut places = Vec::with_capacity(sizes.len());
         let (mut at, mut line_start) = (0, 0);
@@ -1136,14 +1141,14 @@ impl Tree {
     /// Along `axis`, what `children` (in a line `gap` apart, in `room`) that
     /// fill get: they share the room the others leave; one whose share its
     /// bounds would change is frozen at its bound, and the rest share again.
-    fn shares(&self, children: &[u32], axis: Axis, room: Len, gap: Len, child: &dyn Fn(u32) -> Len) -> BTreeMap<u32, Len> {
+    fn shares(&self, children: &[u32], axis: Axis, room: Len, gap: Len, asks: &dyn Fn(u32) -> Len) -> BTreeMap<u32, Len> {
         let mut shares = BTreeMap::new();
         let mut taken = 0;
         let mut open: Vec<u32> = Vec::new();
         for &c in children {
             match self.frame(c as usize).size[axis] {
                 Size::Fill => open.push(c),
-                _ => taken += self.contribution(c as usize, axis, child(c)),
+                _ => taken += asks(c),
             }
         }
         if children.len() > 1 { taken += gap * (children.len() as Len - 1); }
@@ -1167,6 +1172,32 @@ impl Tree {
             }
         }
         shares
+    }
+
+    /// What child `c` of a wrap asks for along `axis` when lines break: its
+    /// contribution, except a child that fills across and fits its content
+    /// along the wrap: its length at its unstretched width (what it asks for
+    /// across) — its hypothetical size, as CSS breaks lines. Stretched to its
+    /// line, its length then changes without moving it to another line: no
+    /// cycle between lines, widths and heights.
+    fn asks(&self, stack: &Stack, c: u32, axis: Axis, length: Len) -> Len {
+        let frame = self.frame(c as usize);
+        let cross = 1 - stack.axis;
+        if axis == stack.axis && frame.size[cross] == Size::Fill && frame.size[axis] == Size::Fit {
+            return self.hypothetical(c, axis, cross, frame.bound(cross, 0));
+        }
+        self.contribution(c as usize, axis, length)
+    }
+
+    /// `c`'s length along `axis` when its length along `across` is `given`:
+    /// its subtree laid out by the engine as a tree of its own. Computed when
+    /// asked, kept nowhere.
+    fn hypothetical(&self, c: u32, axis: Axis, across: Axis, given: Len) -> Len {
+        let mut lengths = [None; 2];
+        lengths[across] = Some(given);
+        let sub = Sub { tree: self, root: c, given: lengths };
+        let order = self.preorder(c);
+        engine::propagate(&sub, &order).lengths[axis].get(&c).copied().unwrap_or(0)
     }
 
     /// Wrap slot `s`'s children broken into lines no longer than `room`
@@ -1279,7 +1310,7 @@ impl engine::Graph for Tree {
                 let room = (other(s, main) - padding[0] - padding[1]).max(0);
                 let outer = |c: u32| -> [Len; 2] {
                     let mut o = [0; 2];
-                    o[main] = self.contribution(c as usize, main, other(c, main));
+                    o[main] = self.asks(&stack, c, main, other(c, main));
                     o[axis] = self.contribution(c as usize, axis, child(c));
                     o
                 };
@@ -1290,7 +1321,7 @@ impl engine::Graph for Tree {
             Decl::Stack(stack) => {
                 let (mut content, mut count) = (0 as Len, 0);
                 for c in self.child_slots(i) {
-                    let outer = self.contribution(c as usize, axis, child(c));
+                    let outer = if stack.wrap.is_some() { self.asks(&stack, c, axis, child(c)) } else { self.contribution(c as usize, axis, child(c)) };
                     content = if axis == stack.axis { content + outer } else { content.max(outer) };
                     count += 1;
                 }
@@ -1339,7 +1370,8 @@ impl engine::Graph for Tree {
             let outer = |c: u32| -> [Len; 2] {
                 let mut o = [0; 2];
                 for a in 0..2 {
-                    o[a] = self.contribution(c as usize, a, if a == axis { child(c) } else { other(c, a) });
+                    let length = if a == axis { child(c) } else { other(c, a) };
+                    o[a] = if a == main { self.asks(&stack, c, a, length) } else { self.contribution(c as usize, a, length) };
                 }
                 o
             };
@@ -1350,15 +1382,21 @@ impl engine::Graph for Tree {
             for (count, thick) in lines {
                 let line = &children[at..at + count as usize];
                 at += count as usize;
-                let shares = if axis == main { self.shares(line, axis, room, stack.gap, child) } else { BTreeMap::new() };
+                // Along the line, what each child asks for is its final
+                // length: a child that fills across keeps its hypothetical
+                // length when stretched (its content overflows), as CSS.
+                let asks = |c: u32| self.asks(&stack, c, axis, child(c));
+                let shares = if axis == main { self.shares(line, axis, room, stack.gap, &asks) } else { BTreeMap::new() };
                 for &c in line {
-                    out(c, given(c, shares.get(&c).copied(), thick));
+                    let length = if axis == main && self.frame(c as usize).size[axis] != Size::Fill { asks(c) } else { given(c, shares.get(&c).copied(), thick) };
+                    out(c, length);
                 }
             }
             return;
         }
         let children: Vec<u32> = self.child_slots(i).collect();
-        let shares = if axis == main { self.shares(&children, axis, room, stack.gap, child) } else { BTreeMap::new() };
+        let asks = |c: u32| self.contribution(c as usize, axis, child(c));
+        let shares = if axis == main { self.shares(&children, axis, room, stack.gap, &asks) } else { BTreeMap::new() };
         for c in children {
             out(c, given(c, shares.get(&c).copied(), room));
         }
@@ -1387,4 +1425,41 @@ impl engine::Graph for Tree {
         // its lines.
         self.stack(s as usize).is_some_and(|stack| stack.wrap.is_some() && axis != stack.axis)
     }
+}
+
+/// A node's subtree as a tree of its own, its root given a length along an
+/// axis: what the engine lays out for a hypothetical size.
+struct Sub<'a> {
+    tree: &'a Tree,
+    root: u32,
+    given: [Option<Len>; 2],
+}
+
+impl engine::Graph for Sub<'_> {
+    fn top(&self) -> u32 { self.root }
+    fn parent(&self, s: u32) -> Option<u32> {
+        if s == self.root { None } else { engine::Graph::parent(self.tree, s) }
+    }
+    // Every member computed afresh: none kept, none earlier.
+    fn kept(&self, _: u32, _: Axis) -> bool { true }
+    fn previous(&self, _: u32, _: Axis) -> Option<Len> { None }
+    fn current(&self, s: u32, axis: Axis) -> Len { engine::Graph::current(self.tree, s, axis) }
+    fn follows(&self, s: u32, axis: Axis) -> bool { engine::Graph::follows(self.tree, s, axis) }
+    fn fold(&self, s: u32, axis: Axis, other: &dyn Fn(u32, Axis) -> Len, child: &dyn Fn(u32) -> Len) -> Len {
+        engine::Graph::fold(self.tree, s, axis, other, child)
+    }
+    fn broadcast(&self, s: u32, axis: Axis, own: Len, other: &dyn Fn(u32, Axis) -> Len, child: &dyn Fn(u32) -> Len, out: &mut dyn FnMut(u32, Len)) {
+        engine::Graph::broadcast(self.tree, s, axis, own, other, child, out)
+    }
+    fn root(&self, axis: Axis, content: Len) -> Len {
+        let frame = self.tree.frame(self.root as usize);
+        match (self.given[axis], frame.size[axis]) {
+            (Some(given), _) => given,
+            (None, Size::Px(px)) => frame.bound(axis, px),
+            // Along the wrap it fits its content.
+            (None, _) => content,
+        }
+    }
+    fn reads_across(&self, s: u32, axis: Axis) -> bool { engine::Graph::reads_across(self.tree, s, axis) }
+    fn reads_children_across(&self, s: u32, axis: Axis) -> bool { engine::Graph::reads_children_across(self.tree, s, axis) }
 }

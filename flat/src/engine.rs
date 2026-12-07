@@ -23,6 +23,8 @@ use crate::{Axis, Len};
 /// A tree as the engine reads it: its links, which members are kept, and
 /// its rules.
 pub trait Graph {
+    /// The root slot: where the broadcast starts.
+    fn top(&self) -> u32 { 0 }
     /// Slot `s`'s parent; `None` for the root.
     fn parent(&self, s: u32) -> Option<u32>;
     /// Whether `s`'s member along `axis` is kept (materialized) after the
@@ -57,11 +59,18 @@ pub trait Graph {
 /// What a propagation computed: the members it laid out, by axis.
 pub struct Propagated {
     pub lengths: [BTreeMap<u32, Len>; 2],
+    /// Each pass: its axis and the members it changed, for diagnosis.
+    pub passes: Vec<(Axis, Vec<(u32, Len)>)>,
 }
 
 /// Most passes a propagation makes: more means members that read across
 /// axes in a cycle, whose lengths are then as the last pass left them.
 const MAX_PASSES: usize = 8;
+
+/// Set when a propagation stopped at `MAX_PASSES` with members still
+/// changing: for tests.
+#[doc(hidden)]
+pub static NOT_CONVERGED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 /// Propagates the edits to `stale` (the slots whose declarations, content
 /// or children changed) through `graph`: a pass along x, one along y, then
@@ -72,6 +81,7 @@ pub fn propagate(graph: &impl Graph, stale: &[u32]) -> Propagated {
     let mut lengths: [BTreeMap<u32, Len>; 2] = [BTreeMap::new(), BTreeMap::new()];
     let mut pending: [Vec<u32>; 2] = [edited.iter().copied().collect(), edited.iter().copied().collect()];
     let mut axis = 0;
+    let mut passes = Vec::new();
     for _ in 0..MAX_PASSES {
         if pending[0].is_empty() && pending[1].is_empty() { break; }
         let seeds = core::mem::take(&mut pending[axis]);
@@ -81,6 +91,7 @@ pub fn propagate(graph: &impl Graph, stale: &[u32]) -> Propagated {
             pass(graph, axis, &seeds, &edited, &lengths[1 - axis], &mut new);
             // Members that read this axis across, where it changed: the
             // member's own, or its parent's.
+            passes.push((axis, new.iter().filter(|&(s, v)| before.get(s) != Some(v)).map(|(&s, &v)| (s, v)).collect()));
             for (&s, v) in &new {
                 if before.get(&s) == Some(v) { continue; }
                 if graph.reads_across(s, 1 - axis) { pending[1 - axis].push(s); }
@@ -92,7 +103,10 @@ pub fn propagate(graph: &impl Graph, stale: &[u32]) -> Propagated {
         }
         axis = 1 - axis;
     }
-    Propagated { lengths }
+    if !(pending[0].is_empty() && pending[1].is_empty()) {
+        NOT_CONVERGED.store(true, core::sync::atomic::Ordering::Relaxed);
+    }
+    Propagated { lengths, passes }
 }
 
 /// One pass along `axis`, from `seeds`: up the fold edges, then down the
@@ -124,9 +138,10 @@ fn pass(graph: &impl Graph, axis: Axis, seeds: &[u32], edited: &BTreeSet<u32>, a
     }
     // Down the broadcast edges, from the root, with each node's "room
     // changed" bit.
-    let root_content = fit.get(&0).copied().unwrap_or_else(|| new.get(&0).copied().unwrap_or_else(|| graph.current(0, axis)));
-    new.insert(0, graph.root(axis, root_content));
-    let mut queue = alloc::vec![(0u32, edited.contains(&0))];
+    let top = graph.top();
+    let root_content = fit.get(&top).copied().unwrap_or_else(|| new.get(&top).copied().unwrap_or_else(|| graph.current(top, axis)));
+    new.insert(top, graph.root(axis, root_content));
+    let mut queue = alloc::vec![(top, edited.contains(&top))];
     while let Some((s, room_changed)) = queue.pop() {
         let own = new[&s];
         let mut givens: Vec<(u32, Len)> = Vec::new();

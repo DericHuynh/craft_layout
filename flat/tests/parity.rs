@@ -105,23 +105,6 @@ fn random_wrap(rng: &mut StdRng) -> Stack {
     Stack { axis: rng.random_range(0..2), arrange: FlatArrange::Start, wrap: Some(PX * rng.random_range(0..6)), ..random_stack(rng) }
 }
 
-/// What a wrap's child may declare: anything but filling across a column
-/// wrap. There its lines (broken by its children's heights) and the child's
-/// width (its line's thickness) and height (at that width) form a cycle,
-/// which CSS breaks by breaking lines at hypothetical sizes; not modeled
-/// yet (`STORAGE.md` §6e).
-fn in_wrap(frame: &mut Frame, column: bool) {
-    if column && frame.size[0] == Size::Fill { frame.size[0] = Size::Fit; }
-}
-
-fn frame_of(spec: &mut Spec) -> &mut Frame {
-    match &mut spec.decl {
-        Decl::Stack(stack) => &mut stack.frame,
-        Decl::Leaf(leaf) => &mut leaf.frame,
-        Decl::Text(text) => &mut text.frame,
-        Decl::Grid(grid) => &mut grid.frame,
-    }
-}
 
 fn random_leaf(rng: &mut StdRng) -> Leaf {
     if rng.random_range(0..4) == 0 { return Leaf::DEFAULT; }
@@ -217,15 +200,13 @@ impl Pair {
         let column_wrap = wrapped && matches!(self.flat.decl(parent), Decl::Stack(Stack { axis: 1, .. }));
         let (node, spec, content) = match rng.random_range(if column_wrap { 1 } else { 0 }..5) {
             0 => {
-                let mut text = random_text(rng);
-                if wrapped { in_wrap(&mut text.frame, column_wrap); }
+                let text = random_text(rng);
                 let words = random_words(rng);
                 let node = self.flat.add_text(parent, before, text, item, &words).unwrap();
                 (node, Spec { decl: Decl::Text(text), item }, Some(Content::Words { words, space: text.space, line: text.line }))
             }
             1 | 2 => {
-                let mut leaf = random_leaf(rng);
-                if wrapped { in_wrap(&mut leaf.frame, column_wrap); }
+                let leaf = random_leaf(rng);
                 let spec = Spec { decl: Decl::Leaf(leaf), item };
                 (self.flat.add(parent, before, spec).unwrap(), spec, leaf.content.map(Content::Fixed))
             }
@@ -235,8 +216,7 @@ impl Pair {
                     1 => Decl::Grid(random_grid(rng)),
                     _ => Decl::Stack(random_stack(rng)),
                 };
-                let mut spec = Spec { decl, item };
-                if wrapped { in_wrap(frame_of(&mut spec), column_wrap); }
+                let spec = Spec { decl, item };
                 (self.flat.add(parent, before, spec).unwrap(), spec, None)
             }
         };
@@ -268,9 +248,6 @@ impl Pair {
         let stacks = self.stacks();
         let parent = stacks[rng.random_range(0..stacks.len())];
         let before = self.before(rng, parent);
-        let mut spec = Spec { decl: self.flat.decl(node), item: self.flat.item(node) };
-        let column = matches!(self.flat.decl(parent), Decl::Stack(Stack { axis: 1, wrap: Some(_), .. }));
-        if column && frame_of(&mut spec).size[0] == Size::Fill { return; }
         let has_text = std::iter::successors(Some(vec![node]), |level: &Vec<Node>| { let next: Vec<Node> = level.iter().flat_map(|&n| self.flat.children(n)).collect(); (!next.is_empty()).then_some(next) }).flatten().any(|n| self.flat.kind(n) == craft_flat::Kind::Text);
         if has_text && matches!(self.flat.decl(parent), Decl::Stack(Stack { axis: 1, wrap: Some(_), .. })) { return; }
         if !self.flat.move_to(node, parent, before) { return; }
@@ -285,10 +262,9 @@ impl Pair {
         let node = self.nodes[rng.random_range(0..self.nodes.len())];
         let id = self.ids[&node];
         let item = if node == self.flat.root() { Item::default() } else { random_item(rng) };
-        let wrapped = self.flat.parent(node).is_some_and(|p| self.is_wrap(p));
-        let mut spec = match self.flat.decl(node) {
+        let spec = match self.flat.decl(node) {
             Decl::Stack(old) => {
-                // A wrap stays one, its children not filling.
+                // A wrap stays one.
                 let mut stack = if old.wrap.is_some() { Stack { axis: old.axis, ..random_wrap(rng) } } else { random_stack(rng) };
                 if node == self.flat.root() { stack.frame.size = [Size::Fill, Size::Fill]; }
                 Spec { decl: Decl::Stack(stack), item }
@@ -310,10 +286,6 @@ impl Pair {
                 Spec { decl: Decl::Text(random_text(rng)), item }
             }
         };
-        if wrapped {
-            let column = self.flat.parent(node).is_some_and(|p| matches!(self.flat.decl(p), Decl::Stack(Stack { axis: 1, .. })));
-            in_wrap(frame_of(&mut spec), column);
-        }
         assert!(self.flat.set(node, spec));
         if let Decl::Text(text) = spec.decl {
             let words = self.flat.words(node);
@@ -325,7 +297,15 @@ impl Pair {
     /// Solves both and compares every node: within one unit (craft_layout
     /// places some offsets through float math). How many nodes were one off.
     fn check(&mut self, window: [Len; 2], context: &str) -> usize {
+        craft_flat::engine::NOT_CONVERGED.store(false, std::sync::atomic::Ordering::Relaxed);
         self.visited += self.flat.solve(window);
+        let converged = !craft_flat::engine::NOT_CONVERGED.load(std::sync::atomic::Ordering::Relaxed);
+        if !converged {
+            for (axis, changed) in &self.flat.last_passes {
+                eprintln!("pass {axis}: {:?}", changed.iter().map(|&(s, v)| (s, v as f64 / 65536.0)).collect::<Vec<_>>());
+            }
+            panic!("{context}: the solve did not converge");
+        }
         self.total += self.nodes.len();
         // The incremental solve as a solve from scratch gives it.
         let incremental: Vec<[Len; 2]> = self.nodes.iter().map(|&n| self.flat.size_of(n)).collect();
@@ -338,7 +318,7 @@ impl Pair {
                 for c in self.flat.children(node) {
                     eprintln!("  child {:?} {:?}: incremental {:?} from scratch {:?}", c, self.flat.decl(c), incremental[index[&c]], self.flat.size_of(c));
                 }
-                panic!("{context}: incremental {:?} from scratch {fresh:?}\n path (node first):\n  {}", incremental[k], path.join("\n  "));
+                panic!("{context}{}: incremental {:?} from scratch {fresh:?}\n path (node first):\n  {}", if converged { "" } else { " (the incremental solve did not converge)" }, incremental[k], path.join("\n  "));
             }
         }
         self.tree.solve_layout_with_measure(Xy::new(lu(window[0]), lu(window[1])), |_, content, wrap| {
