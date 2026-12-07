@@ -25,15 +25,18 @@ use crate::*;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use std::boxed::Box;
+use core::mem::ManuallyDrop;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
 /// A thread's state while it runs rules: its reads, rule after rule (the
 /// current one's from `start`), whole-collection reads, the running slot
 /// and the cell it stopped at.
-struct Tls { reads: Vec<Id>, start: usize, untracked: bool, current: Id, waits: Id, whole: Vec<(Id, u32)> }
+/// No destructor (`ManuallyDrop`): an access is an address, with no check
+/// that the thread's value is alive (a pool's threads keep theirs).
+struct Tls { reads: ManuallyDrop<Vec<Id>>, start: usize, untracked: bool, current: Id, waits: Id, whole: ManuallyDrop<Vec<(Id, u32)>> }
 
 std::thread_local! {
-    static TLS: UnsafeCell<Tls> = const { UnsafeCell::new(Tls { reads: Vec::new(), start: 0, untracked: false, current: NONE, waits: NONE, whole: Vec::new() }) };
+    static TLS: UnsafeCell<Tls> = const { UnsafeCell::new(Tls { reads: ManuallyDrop::new(Vec::new()), start: 0, untracked: false, current: NONE, waits: NONE, whole: ManuallyDrop::new(Vec::new()) }) };
 }
 
 /// The thread's state. No reference to it is held across a call into a
@@ -99,7 +102,7 @@ const LEAST: usize = 256;
 /// `at`, the block's place among all blocks of derived families (which
 /// thread owns it).
 #[derive(Clone, Copy)]
-struct Work { fam: u32, block: u32, at: u32, bits: u64 }
+pub(crate) struct Work { pub(crate) fam: u32, pub(crate) block: u32, at: u32, bits: u64 }
 
 /// Threads for `settle`, made once and handed in. Thread `i` owns the `i`th
 /// of as many equal runs of a context's blocks (by place, not by level):
@@ -137,6 +140,41 @@ struct Cursor(AtomicUsize);
 /// clear), of which run (`ran`: they hold a value), of which changed with
 /// readers to tell (`tell`; of an effect family, changed: to deliver).
 struct Block { fam: u32, block: u32, done: u64, ran: u64, tell: u64 }
+
+/// A claimed block's run: the slots left (`todo`), and those settled,
+/// run, and changed with readers to tell (`Block`); kept across a stop.
+pub(crate) struct Run {
+    todo: u64, done: u64, ran: u64, changed: u64, dirty: u64, present: u64,
+    /// Slots whose one source is in a family always fresh (inputs, state,
+    /// collections): ready, and the same sources if they read just it.
+    fresh: u64,
+    /// The block's sources words (`fresh`'s), when it is whole.
+    srcs: *const [u64; 64],
+}
+
+/// The bits of `words` for which `f(hi, lo)` holds, `f` of a word's halves:
+/// 32-bit compares, which every x86-64 has in vectors (64-bit ones need
+/// SSE4.1), eight words at a time into a byte, no branch.
+#[inline(always)]
+fn mask(words: &[u64; 64], f: impl Fn(u32, u32) -> bool) -> u64 {
+    let mut m = 0u64;
+    for (k, eight) in words.chunks_exact(8).enumerate() {
+        let mut b = 0u8;
+        for (j, &w) in eight.iter().enumerate() { b |= (f((w >> 32) as u32, w as u32) as u8) << j; }
+        m |= (b as u64) << (k * 8);
+    }
+    m
+}
+
+/// A whole block's 64 words of a per-slot column, if the block is whole.
+#[inline(always)]
+fn words(col: &Col<u64>, block: u32) -> Option<&[u64; 64]> {
+    let base = (block as usize) << 6;
+    col.0.get(base..base + 64).map(|w| w.try_into().expect("64 words"))
+}
+
+/// The slots of a claimed block to commit one by one.
+pub(crate) type Odd = Vec<(Id, u8, u32)>;
 
 /// A slot to commit one by one: its outcome and where its reads end.
 const NEW_SOURCES: u8 = 0;
@@ -333,9 +371,9 @@ impl<B: Brand> Cx<Shared, B> {
 /// sources are fresh; `Some(false)` one is a derived cell or a member not
 /// fresh (it waits for a later level); `None` one is a sum not fresh (it
 /// runs alone, refreshing it).
-#[inline]
-fn ready<B: Brand>(g: &Graph<Shared, B>, x: Id) -> Option<bool> {
-    for &src in Cx::<Shared, B>::sources_of(g, x) {
+#[inline(always)]
+fn ready<M: Mode, B: Brand>(g: &Graph<M, B>, x: Id) -> Option<bool> {
+    for &src in Cx::<M, B>::sources_of(g, x) {
         let sf = &g.fams[fam_of(src) as usize];
         if matches!(sf.kind, Kind::Input | Kind::State | Kind::Keyed) { continue; }
         let b = &sf.marks.blocks[(slot_of(src) >> 6) as usize];
@@ -344,6 +382,56 @@ fn ready<B: Brand>(g: &Graph<Shared, B>, x: Id) -> Option<bool> {
         }
     }
     Some(true)
+}
+
+/// Runs the slots left in `r.todo` of block `w`, `step(s, had)` running
+/// slot `s`'s rule and keeping its value (whether it changed): the
+/// column's loop, its step inlined. A stop unwinds out of it; `r` keeps
+/// what was done, and the slot that stopped is the lowest left.
+#[inline(always)]
+pub(crate) fn run_block<M: Mode, B: Brand>(cx: &Cx<M, B>, w: Work, r: &mut Run, odd: &mut Odd, mut step: impl FnMut(u32, bool) -> bool) {
+    let g = cx.gr();
+    while r.todo != 0 {
+        let bit = r.todo & r.todo.wrapping_neg();
+        let s = w.block << 6 | bit.trailing_zeros();
+        let x = id(w.fam, s);
+        if r.fresh & bit == 0 {
+            match ready(g, x) {
+                Some(true) => {}
+                Some(false) => { r.todo &= !bit; continue; }
+                None => { odd.push((x, STOPPED, unsafe { (*tls()).reads.len() } as u32)); r.todo &= !bit; continue; }
+            }
+        }
+        if r.dirty & bit == 0 {
+            // Marked check, its sources fresh: none changed.
+            r.done |= bit;
+            r.todo &= !bit;
+            continue;
+        }
+        let start = {
+            let t = unsafe { &mut *tls() };
+            t.start = t.reads.len();
+            t.untracked = false;
+            t.current = x;
+            t.waits = NONE;
+            t.start
+        };
+        let changed = step(s, r.present & bit != 0);
+        let t = unsafe { &mut *tls() };
+        // SAFETY: `fresh` is set only with the block's words.
+        let same = if r.fresh & bit != 0 {
+            t.reads.len() == start + 1 && t.reads[start] == unsafe { (*r.srcs)[(s & 63) as usize] }
+        } else {
+            let (new, old) = (&t.reads[start..], Cx::<M, B>::sources_of(g, x));
+            // Most read one cell, or a few: no call to `memcmp`.
+            new.len() == old.len() && new.iter().zip(old).all(|(a, b)| a == b)
+        };
+        if same { t.reads.truncate(start); } else { odd.push((x, NEW_SOURCES, t.reads.len() as u32)); }
+        r.done |= bit;
+        r.ran |= bit;
+        r.changed |= (changed as u64) << (s & 63);
+        r.todo &= !bit;
+    }
 }
 
 /// Thread `me`'s share of a level: its own run's blocks, then the others',
@@ -372,62 +460,45 @@ fn work<B: Brand>(cx: &Shares<B>, level: &[Work], cuts: &[usize], cursors: &[Cur
         let w = &level[i];
         let fam = &g.fams[w.fam as usize];
         let ops: *const dyn Ops<Shared, B> = fam.ops;
-        let effect = fam.kind == Kind::Effect;
         let mark = &fam.marks.blocks[w.block as usize];
-        let (dirty, present) = (mark[DIRTY], mark[PRESENT]);
-        let mut todo = w.bits;
-        let (mut done, mut ran, mut tell) = (0u64, 0u64, 0u64);
-        while todo != 0 {
+        // A whole block's masks, a vector pass each over its 64 words: the
+        // slots reading one cell always fresh; the slots with readers.
+        let (fresh, srcs) = match words(&fam.sources, w.block) {
+            Some(srcs) => {
+                // The family of the block's first one-source slot, if always
+                // fresh: the slots reading one cell of it (an id's upper half
+                // is its family; a list's or none's has the top bit).
+                let first = srcs.iter().find(|&&x| x & OVER == 0).copied();
+                let fresh = match first {
+                    Some(x) if matches!(g.fams[fam_of(x) as usize].kind, Kind::Input | Kind::State | Kind::Keyed) => { let f = (x >> 32) as u32; mask(srcs, |hi, _| hi == f) },
+                    _ => 0,
+                };
+                (fresh, srcs as *const [u64; 64])
+            }
+            None => (0, core::ptr::null()),
+        };
+        let readers = if fam.kind == Kind::Effect { !0 } else {
+            match words(&fam.readers, w.block) {
+                Some(rs) => mask(rs, |hi, lo| hi & lo != u32::MAX),
+                None => (0..64u32).fold(0, |m, o| m | (fam.readers.0.get(((w.block << 6) + o) as usize).is_some_and(|&y| y != NONE) as u64) << o),
+            }
+        };
+        let mut r = Run { todo: w.bits, done: 0, ran: 0, changed: 0, dirty: mark[DIRTY], present: mark[PRESENT], fresh, srcs };
+        while r.todo != 0 {
             // One catch for the block: a stop resumes after its slot.
-            let r = catch_unwind(AssertUnwindSafe(|| {
-                while todo != 0 {
-                    let bit = todo & todo.wrapping_neg();
-                    let s = w.block << 6 | bit.trailing_zeros();
-                    let x = id(w.fam, s);
-                    match ready(g, x) {
-                        Some(true) => {}
-                        Some(false) => { todo &= !bit; continue; }
-                        None => { odd.push((x, STOPPED, unsafe { (*tls()).reads.len() } as u32)); todo &= !bit; continue; }
-                    }
-                    if dirty & bit == 0 {
-                        // Marked check, its sources fresh: none changed.
-                        done |= bit;
-                        todo &= !bit;
-                        continue;
-                    }
-                    let start = {
-                        let t = unsafe { &mut *tls() };
-                        t.start = t.reads.len();
-                        t.untracked = false;
-                        t.current = x;
-                        t.waits = NONE;
-                        t.start
-                    };
-                    // SAFETY: slot `s` is this thread's (its block was
-                    // claimed), a derived slot whose rule writes only its
-                    // own value.
-                    let changed = unsafe { (*ops).run(cx, s, present & bit != 0, false) };
-                    let t = unsafe { &mut *tls() };
-                    let (new, old) = (&t.reads[start..], Cx::<Shared, B>::sources_of(g, x));
-                    // Most read one cell, or a few: no call to `memcmp`.
-                    if new.len() == old.len() && new.iter().zip(old).all(|(a, b)| a == b) { t.reads.truncate(start); }
-                    else { odd.push((x, NEW_SOURCES, t.reads.len() as u32)); }
-                    done |= bit;
-                    ran |= bit;
-                    if changed && (effect || fam.readers[s as usize] != NONE) { tell |= bit; }
-                    todo &= !bit;
-                }
-            }));
-            if let Err(p) = r {
+            // SAFETY: the block is this thread's (claimed); its slots' rules
+            // write only their own values.
+            let caught = catch_unwind(AssertUnwindSafe(|| unsafe { (*ops).run_block(cx, *w, &mut r, &mut odd) }));
+            if let Err(p) = caught {
                 // The slot that stopped: the lowest left.
-                let bit = todo & todo.wrapping_neg();
-                todo &= !bit;
+                let bit = r.todo & r.todo.wrapping_neg();
+                r.todo &= !bit;
                 let x = id(w.fam, w.block << 6 | bit.trailing_zeros());
                 let t = unsafe { &mut *tls() };
                 if !p.is::<Conflict>() {
                     t.reads.truncate(t.start);
                     panic = Some(p);
-                    blocks.push(Block { fam: w.fam, block: w.block, done, ran, tell });
+                    blocks.push(Block { fam: w.fam, block: w.block, done: r.done, ran: r.ran, tell: r.changed & readers });
                     break 'claim;
                 }
                 if t.waits == NONE {
@@ -440,8 +511,9 @@ fn work<B: Brand>(cx: &Shares<B>, level: &[Work], cuts: &[usize], cursors: &[Cur
                 }
             }
         }
+        let (done, ran, tell) = (r.done, r.ran, r.changed & readers);
         if done != 0 { blocks.push(Block { fam: w.fam, block: w.block, done, ran, tell }); }
     }
     let t = unsafe { &mut *tls() };
-    Done { blocks, odd, reads: core::mem::take(&mut t.reads), whole: core::mem::take(&mut t.whole), panic }
+    Done { blocks, odd, reads: core::mem::take(&mut *t.reads), whole: core::mem::take(&mut *t.whole), panic }
 }

@@ -119,6 +119,18 @@ family member up to date in levels, each level's rules on a thread pool
   per edit, as the mutex; four sending: 54 (mutex 86); eight: 65 (132).
   Miri passes the writer tests; on `settle`, Miri's stacked borrows stop in
   crossbeam-epoch (rayon's deque) before reaching this crate.
+- **Block runs.** A column runs a claimed block in one call: one indirect
+  call for 64 slots, each slot's place in the chunks found from the
+  block's (from block 1 on, a block is in one chunk of every column), the
+  rule called only from the column's `run` (a closure with one caller is
+  inlined into it; a second call site cost the lazy path 4%). Before the
+  rules, two masks a block from its 64 contiguous words, compared as
+  32-bit halves (vector compares every x86-64 has): the slots reading one
+  cell always fresh (no walk of their sources; the same sources if they
+  read just it) and the slots with readers. The thread's state has no
+  destructor (no check that it is alive, an access). One thread: 322M ->
+  270M instructions for 100,000 cells settled 11 times; 14.2 -> 12.4 ns a
+  cell, effects 17.0 -> 14.4; the lazy paths unchanged.
 - **Levels.** A level is every derived slot marked dirty or check,
   gathered a word at a time. Nothing shared is written while threads run
   but the claimed slots' values, so a thread sees which sources are not
@@ -142,10 +154,10 @@ family member up to date in levels, each level's rules on a thread pool
 
 | | reads | 1 | 2 | 4 | 8 | 16 |
 |---|---:|---:|---:|---:|---:|---:|
-| 100,000 cells, a 1 ns rule | 15.0 | 15.0 | 9.5 | 6.4 | 5.4 | 5.4 |
-| 100,000 cells, a 15 ns rule | 40.2 | 34.7 | 19.9 | 11.5 | 8.4 | 7.5 |
-| 10,000 cells, a 285 ns rule | 304.6 | 297.4 | 156.8 | 82.5 | 46.3 | 30.7 |
-| 1,000 cells, a 3 µs rule | 2936 | 2918 | 1530 | 783 | 440 | 250 to 440 |
+| 100,000 cells, a 1 ns rule | 14.6 | 12.4 | 8.0 | 5.6 | 4.7 | 4.6 |
+| 100,000 cells, a 15 ns rule | 35.9 | 32.7 | 18.4 | 10.8 | 7.3 | 6.4 |
+| 10,000 cells, a 300 ns rule | 302.6 | 291.5 | 152.8 | 78.9 | 43.6 | 28.7 |
+| 1,000 cells, a 3 µs rule | 2866 | 2897 | 1524 | 770 | 403 | 235 to 440 |
 
 Gathering per slot (each slot's sources looked at on one thread) and
 committing per slot were the cost of cheap rules: 100,000 cells of a 1 ns

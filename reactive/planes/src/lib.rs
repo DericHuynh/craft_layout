@@ -358,8 +358,10 @@ enum Kind { Input, State, Keyed, Derived, Effect, Member, Sum }
 /// What a family's typed column does, seen by the graph.
 trait Ops<M: Mode, B: Brand> {
     /// Runs slot `s`'s rule and keeps its result: whether it changed.
-    /// `had`: it holds a value; `full`: a sink folds everything again.
-    fn run(&self, _cx: &Cx<M, B>, _s: u32, _had: bool, _full: bool) -> bool { unreachable!() }
+    /// `at`: the slot's place in its columns' chunks (`locate(s)`; a block
+    /// run finds it from the block's). `had`: it holds a value; `full`: a
+    /// sink folds everything again.
+    fn run(&self, _cx: &Cx<M, B>, _s: u32, _at: (usize, usize), _had: bool, _full: bool) -> bool { unreachable!() }
     /// Delivers effect slot `s`'s value.
     fn apply(&self, _cx: &mut Cx<M, B>, _s: u32) {}
     /// A sink: entry `slot` of its source is about to change (`old`: a
@@ -369,6 +371,29 @@ trait Ops<M: Mode, B: Brand> {
     fn release(&mut self, _present: &Plane) {}
     /// Where its values are, for the reads by type (`Fam::vals`).
     fn vals(&self) -> *const ();
+    /// `settle`: runs the slots left of a claimed block (`par::run_block`).
+    /// From block 1 on, a block's 64 slots are in one chunk of each column:
+    /// their places are the block's first, plus the slot within the block.
+    /// (The rule is called only by `run`: a closure with one caller is
+    /// inlined into it, whatever its size.)
+    #[cfg(feature = "std")]
+    fn run_block(&self, cx: &Cx<M, B>, w: par::Work, r: &mut par::Run, odd: &mut par::Odd) {
+        if w.block == 0 { return par::run_block(cx, w, r, odd, |s, had| self.run(cx, s, locate(s), had, false)); }
+        let (c, o) = locate(w.block << 6);
+        par::run_block(cx, w, r, odd, |s, had| self.run(cx, s, (c, o + (s & 63) as usize), had, false))
+    }
+}
+
+/// Keeps `v` in `slot` (holding a value when `had`): whether it changed.
+#[inline(always)]
+fn keep<T: PartialEq>(slot: &mut MaybeUninit<T>, v: T, had: bool) -> bool {
+    if had {
+        // SAFETY: a slot that had a value holds it.
+        let old = unsafe { slot.assume_init_mut() };
+        if *old == v { return false; }
+        *old = v;
+    } else { slot.write(v); }
+    true
 }
 
 struct Fam<M: Mode, B: Brand> {
@@ -1084,7 +1109,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         } else { false };
         let outer = (core::mem::replace(&mut g.running, x), core::mem::replace(&mut g.running_from, start));
         // SAFETY: a family's column lives as long as the graph.
-        let changed = unsafe { (*ops).run(self, s, had, full) };
+        let changed = unsafe { (*ops).run(self, s, locate(s), had, full) };
         let g = self.g();
         (g.running, g.running_from) = outer;
         let fam = &mut g.fams[f as usize];
@@ -1328,17 +1353,11 @@ struct DerivedCol<F, T> { rules: Chunks<F>, vals: Chunks<MaybeUninit<T>> }
 impl<M: Mode, B: Brand, F: Fn(&Cx<M, B>) -> T, T: PartialEq> Ops<M, B> for DerivedCol<F, T> {
     fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
     #[inline]
-    fn run(&self, cx: &Cx<M, B>, s: u32, had: bool, _: bool) -> bool {
-        // SAFETY: slot `s` was pushed; its value is initialized when `had`.
-        let at = locate(s);
+    fn run(&self, cx: &Cx<M, B>, _: u32, at: (usize, usize), had: bool, _: bool) -> bool {
+        // SAFETY: slot `s` was pushed (at `at`); its value is initialized
+        // when `had`.
         let v = unsafe { (*self.rules.at_in(at))(cx) };
-        let slot = unsafe { &mut *self.vals.at_in(at) };
-        if had {
-            let old = unsafe { slot.assume_init_mut() };
-            if *old == v { return false; }
-            *old = v;
-        } else { slot.write(v); }
-        true
+        keep(unsafe { &mut *self.vals.at_in(at) }, v, had)
     }
     fn release(&mut self, present: &Plane) {
         for s in 0..self.vals.len.get() { if present.contains(s) { unsafe { (*self.vals.at(s)).assume_init_drop() } } }
@@ -1389,16 +1408,9 @@ struct EffectCol<C, A, T> { rules: Chunks<(C, A)>, vals: Chunks<MaybeUninit<T>> 
 impl<M: Mode, B: Brand, C: Fn(&Cx<M, B>) -> T, A: FnMut(&mut Cx<M, B>, T), T: PartialEq + Clone> Ops<M, B> for EffectCol<C, A, T> {
     fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
     #[inline]
-    fn run(&self, cx: &Cx<M, B>, s: u32, had: bool, _: bool) -> bool {
-        let at = locate(s);
+    fn run(&self, cx: &Cx<M, B>, _: u32, at: (usize, usize), had: bool, _: bool) -> bool {
         let v = unsafe { ((*self.rules.at_in(at)).0)(cx) };
-        let slot = unsafe { &mut *self.vals.at_in(at) };
-        if had {
-            let old = unsafe { slot.assume_init_mut() };
-            if *old == v { return false; }
-            *old = v;
-        } else { slot.write(v); }
-        true
+        keep(unsafe { &mut *self.vals.at_in(at) }, v, had)
     }
     fn apply(&self, cx: &mut Cx<M, B>, s: u32) {
         // SAFETY: a delivered slot holds its value; neither moves, and only
@@ -1445,10 +1457,10 @@ struct WatchCol<F> { rules: Chunks<(Id, F)> }
 impl<M: Mode, B: Brand, F: FnMut(&mut Cx<M, B>)> Ops<M, B> for WatchCol<F> {
     fn vals(&self) -> *const () { core::ptr::null() }
     #[inline]
-    fn run(&self, cx: &Cx<M, B>, s: u32, had: bool, _: bool) -> bool {
+    fn run(&self, cx: &Cx<M, B>, _: u32, at: (usize, usize), had: bool, _: bool) -> bool {
         // Read (and so brought up to date) the cell: its changes reach the
         // watcher only while it is fresh. The first run delivers nothing.
-        let target = unsafe { (*self.rules.at(s)).0 };
+        let target = unsafe { (*self.rules.at_in(at)).0 };
         cx.refresh(target);
         cx.record(target);
         had
@@ -1487,16 +1499,9 @@ struct FamilyCol<K, V, F> { m: Members<K, V>, f: F }
 impl<M: Mode, B: Brand, K, V: PartialEq, F: Fn(&Cx<M, B>, &K) -> V> Ops<M, B> for FamilyCol<K, V, F> {
     fn vals(&self) -> *const () { &self.m.vals as *const _ as *const () }
     #[inline]
-    fn run(&self, cx: &Cx<M, B>, s: u32, had: bool, _: bool) -> bool {
-        let at = locate(s);
+    fn run(&self, cx: &Cx<M, B>, _: u32, at: (usize, usize), had: bool, _: bool) -> bool {
         let v = (self.f)(cx, unsafe { &*self.m.keys.at_in(at) });
-        let slot = unsafe { &mut *self.m.vals.at_in(at) };
-        if had {
-            let old = unsafe { slot.assume_init_mut() };
-            if *old == v { return false; }
-            *old = v;
-        } else { slot.write(v); }
-        true
+        keep(unsafe { &mut *self.m.vals.at_in(at) }, v, had)
     }
     fn release(&mut self, present: &Plane) {
         for s in 0..self.m.vals.len.get() { if present.contains(s) { unsafe { (*self.m.vals.at(s)).assume_init_drop() } } }
@@ -1701,7 +1706,7 @@ struct SumCol<K, V, F, S> { src: u32, f: F, total: Chunks<MaybeUninit<S>>, delta
 
 impl<M: Mode, B: Brand, K: 'static, V: Clone + 'static, F: Fn(&Cx<M, B>, &K, &V) -> S, S: Copy + Default + PartialEq + Add<Output = S> + Sub<Output = S>> Ops<M, B> for SumCol<K, V, F, S> {
     fn vals(&self) -> *const () { &self.total as *const _ as *const () }
-    fn run(&self, cx: &Cx<M, B>, _: u32, had: bool, full: bool) -> bool {
+    fn run(&self, cx: &Cx<M, B>, _: u32, _: (usize, usize), had: bool, full: bool) -> bool {
         let col = cx.keyed_col::<K, V>(self.src);
         let deltas = unsafe { &mut *self.deltas.get() };
         let noted = unsafe { &mut *self.noted.get() };
