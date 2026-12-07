@@ -38,6 +38,8 @@ mod shared;
 #[cfg(feature = "std")]
 pub use shared::{SharedCx, Writer};
 #[cfg(feature = "std")]
+pub use par::Pool;
+#[cfg(feature = "std")]
 #[doc(hidden)]
 pub use par::__parallel_runs;
 

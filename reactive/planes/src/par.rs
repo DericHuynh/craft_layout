@@ -95,9 +95,44 @@ pub fn __parallel_runs() -> (usize, usize, usize) { (RAN.load(Ordering::Relaxed)
 /// Fewer slots than this to settle: settled by reads on this thread.
 const LEAST: usize = 256;
 
-/// A level's work: a derived family's block, and its slots dirty or check.
+/// A level's work: a derived family's block, and its slots dirty or check;
+/// `at`, the block's place among all blocks of derived families (which
+/// thread owns it).
 #[derive(Clone, Copy)]
-struct Work { fam: u32, block: u32, bits: u64 }
+struct Work { fam: u32, block: u32, at: u32, bits: u64 }
+
+/// Threads for `settle`, made once and handed in. Thread `i` owns the `i`th
+/// of as many equal runs of a context's blocks (by place, not by level):
+/// the same blocks go to the same thread settle after settle, their
+/// columns warm in its core's cache. A thread done with its run takes
+/// blocks from the others' (each run's cursor on its own cache line).
+pub struct Pool { pool: rayon_core::ThreadPool, threads: usize }
+
+impl Pool {
+    /// A pool of `threads` threads.
+    pub fn new(threads: usize) -> Pool {
+        let threads = threads.max(1);
+        let pool = rayon_core::ThreadPoolBuilder::new().num_threads(threads).thread_name(|i| std::format!("settle-{i}")).build().expect("settle's threads");
+        Pool { pool, threads }
+    }
+
+    /// How many threads.
+    pub fn threads(&self) -> usize { self.threads }
+
+    /// A pool of `threads` threads for the process, made at first use.
+    fn shared(threads: usize) -> &'static Pool {
+        static POOLS: std::sync::Mutex<Vec<&'static Pool>> = std::sync::Mutex::new(Vec::new());
+        let mut pools = POOLS.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(p) = pools.iter().find(|p| p.threads == threads) { return p; }
+        let p: &'static Pool = Box::leak(Box::new(Pool::new(threads)));
+        pools.push(p);
+        p
+    }
+}
+
+/// A run's cursor, alone on its cache line.
+#[repr(align(64))]
+struct Cursor(AtomicUsize);
 
 /// A block done: slots settled (`done`: their dirty and check marks to
 /// clear), of which run (`ran`: they hold a value), of which changed with
@@ -133,18 +168,24 @@ impl<B: Brand> Cx<Shared, B> {
         self.settle_on(threads);
     }
 
-    /// `settle` on `threads` threads (this one among them).
-    pub fn settle_on(&mut self, threads: usize) { self.settle_with(threads, LEAST) }
+    /// `settle` on `threads` threads: a pool of that many for the process
+    /// (one: this thread).
+    pub fn settle_on(&mut self, threads: usize) { self.settle_with(Self::pool_of(threads), LEAST) }
+
+    /// `settle` on `pool`'s threads.
+    pub fn settle_in(&mut self, pool: &Pool) { self.settle_with(Some(pool), LEAST) }
 
     /// `settle_on`, levels of `least` slots or more on threads: for tests.
     #[doc(hidden)]
-    pub fn __settle_with(&mut self, threads: usize, least: usize) { self.settle_with(threads, least) }
+    pub fn __settle_with(&mut self, threads: usize, least: usize) { self.settle_with(Self::pool_of(threads), least) }
 
-    fn settle_with(&mut self, threads: usize, least: usize) {
+    fn pool_of(threads: usize) -> Option<&'static Pool> { (threads > 1).then(|| Pool::shared(threads)) }
+
+    fn settle_with(&mut self, pool: Option<&Pool>, least: usize) {
         let mut level = Vec::new();
         loop {
             level.clear();
-            let n = self.level(&mut level);
+            let (n, blocks) = self.level(&mut level);
             if n == 0 { break; }
             if n < least {
                 // Few: reads settle them, each pulling what it needs.
@@ -158,7 +199,7 @@ impl<B: Brand> Cx<Shared, B> {
                 }
                 break;
             }
-            if !self.run_level(&level, threads) {
+            if !self.run_level(&level, blocks, pool) {
                 // Nothing moved (slots waiting on each other: a cycle a
                 // read will report): left to reads.
                 break;
@@ -167,9 +208,9 @@ impl<B: Brand> Cx<Shared, B> {
     }
 
     /// Gathers every derived slot and member marked dirty or check, a word
-    /// at a time.
-    fn level(&self, level: &mut Vec<Work>) -> usize {
-        let mut n = 0;
+    /// at a time: how many, and how many blocks there are in all.
+    fn level(&self, level: &mut Vec<Work>) -> (usize, u32) {
+        let (mut n, mut at) = (0, 0u32);
         let g = self.gr();
         for f in 0..g.fams.len() as u32 {
             let fam = &g.fams[f as usize];
@@ -178,32 +219,30 @@ impl<B: Brand> Cx<Shared, B> {
                 let bits = b[DIRTY] | b[CHECK];
                 if bits != 0 {
                     n += bits.count_ones() as usize;
-                    level.push(Work { fam: f, block: w as u32, bits });
+                    level.push(Work { fam: f, block: w as u32, at: at + w as u32, bits });
                 }
             }
+            at += fam.marks.blocks.len() as u32;
         }
-        n
+        (n, at)
     }
 
-    /// Runs a level on `threads` threads (on this one alone for one), then
-    /// commits it; whether anything was settled.
-    fn run_level(&mut self, level: &[Work], threads: usize) -> bool {
+    /// Runs a level on `pool`'s threads (on this one without), then commits
+    /// it; whether anything was settled.
+    fn run_level(&mut self, level: &[Work], blocks: u32, pool: Option<&Pool>) -> bool {
         let outer = core::mem::replace(&mut self.g.get_mut().running, PAR);
-        let next = AtomicUsize::new(0);
         let cx = Shares(self as *const Self);
-        let threads = threads.min(level.len()).max(1);
-        let done = if threads == 1 {
-            alloc::vec![work(&cx, level, &next)]
-        } else {
-            // The pool's threads, kept between levels; this thread waits.
-            let done = std::sync::Mutex::new(Vec::with_capacity(threads));
-            rayon_core::scope(|scope| {
-                let (cx, next, done) = (&cx, &next, &done);
-                for _ in 1..threads { scope.spawn(move |_| { let d = work(cx, level, next); done.lock().unwrap_or_else(|p| p.into_inner()).push(d); }); }
-                let d = work(cx, level, next);
-                done.lock().unwrap_or_else(|p| p.into_inner()).push(d);
-            });
-            done.into_inner().unwrap_or_else(|p| p.into_inner())
+        let threads = pool.map_or(1, |p| p.threads);
+        // Thread `i`'s run: the level's blocks placed in the `i`th part.
+        let cuts: Vec<usize> = (0..=threads).map(|i| {
+            let edge = (blocks as u64 * i as u64 / threads as u64) as u32;
+            level.partition_point(|w| w.at < edge)
+        }).collect();
+        let cursors: Vec<Cursor> = cuts[..threads].iter().map(|&c| Cursor(AtomicUsize::new(c))).collect();
+        // Each thread's result, in thread order: the level's, recombined.
+        let done = match pool {
+            None => alloc::vec![work(&cx, level, &cuts, &cursors, 0)],
+            Some(p) => p.pool.broadcast(|t| work(&cx, level, &cuts, &cursors, t.index())),
         };
         self.g.get_mut().running = outer;
         self.commit(done)
@@ -283,8 +322,9 @@ fn ready<B: Brand>(g: &Graph<Shared, B>, x: Id) -> Option<bool> {
     Some(true)
 }
 
-/// A thread's share of a level: blocks claimed one at a time.
-fn work<B: Brand>(cx: &Shares<B>, level: &[Work], next: &AtomicUsize) -> Done {
+/// Thread `me`'s share of a level: its own run's blocks, then the others',
+/// claimed one at a time.
+fn work<B: Brand>(cx: &Shares<B>, level: &[Work], cuts: &[usize], cursors: &[Cursor], me: usize) -> Done {
     // SAFETY: the context outlives the threads (`scope`), see `Shares`.
     let cx = unsafe { &*cx.0 };
     let g = cx.gr();
@@ -295,9 +335,17 @@ fn work<B: Brand>(cx: &Shares<B>, level: &[Work], next: &AtomicUsize) -> Done {
     }
     let (mut blocks, mut odd) = (Vec::new(), Vec::new());
     let mut panic = None;
-    'claim: loop {
-        let i = next.fetch_add(1, Ordering::Relaxed);
-        let Some(w) = level.get(i) else { break };
+    let runs = cursors.len();
+    let mut run = me;
+    let mut left = runs;
+    'claim: while left > 0 {
+        let i = cursors[run].0.fetch_add(1, Ordering::Relaxed);
+        if i >= cuts[run + 1] {
+            run = (run + 1) % runs;
+            left -= 1;
+            continue;
+        }
+        let w = &level[i];
         let fam = &g.fams[w.fam as usize];
         let ops: *const dyn Ops<Shared, B> = fam.ops;
         let mark = &fam.marks.blocks[w.block as usize];

@@ -84,6 +84,16 @@ family member up to date in levels, each level's rules on a thread pool
   value chunks start on a line, and from slot 64 on at a multiple of 64
   slots. Threads claim whole blocks (64 slots, 64 bytes of values or
   more), so no two threads write one line.
+- **A pool handed in.** `Pool::new(n)` and `cx.settle_in(&pool)`
+  (`settle()`, `settle_on(n)`: a pool for the process, made at first use).
+  Thread `i` of the pool owns the `i`th of equal runs of the context's
+  blocks, by place: the same blocks go to the same thread settle after
+  settle, warm in its core's cache. The level is cut at those runs and
+  each thread's results come back in thread order (rayon's `broadcast`):
+  the commit walks them as one array, no lock. A thread done with its run
+  takes blocks from the others' (a cursor per run, each on its own line).
+  Against one shared counter: 100,000 cells of a 1 ns rule 5.8 -> 5.4 ns
+  per cell on 16 threads, 7.2 -> 6.4 on 4; 10,000 cells 10.5 -> 7.1 on 8.
 - **Levels.** A level is every derived slot marked dirty or check,
   gathered a word at a time. Nothing shared is written while threads run
   but the claimed slots' values, so a thread sees which sources are not
@@ -107,10 +117,10 @@ family member up to date in levels, each level's rules on a thread pool
 
 | | reads | 1 | 2 | 4 | 8 | 16 |
 |---|---:|---:|---:|---:|---:|---:|
-| 100,000 cells, a 1 ns rule | 14.8 | 14.6 | 10.5 | 7.2 | 5.9 | 5.8 |
-| 100,000 cells, a 15 ns rule | 38.7 | 40.4 | 21.9 | 13.3 | 8.5 | 7.0 |
-| 10,000 cells, a 288 ns rule | 302.4 | 295.3 | 156.1 | 82.8 | 46.4 | 30.7 |
-| 1,000 cells, a 3 µs rule | 2900 | 2921 | 1594 | 774 | 409 | 247 |
+| 100,000 cells, a 1 ns rule | 15.0 | 15.0 | 9.5 | 6.4 | 5.4 | 5.4 |
+| 100,000 cells, a 15 ns rule | 40.2 | 34.7 | 19.9 | 11.5 | 8.4 | 7.5 |
+| 10,000 cells, a 285 ns rule | 304.6 | 297.4 | 156.8 | 82.5 | 46.3 | 30.7 |
+| 1,000 cells, a 3 µs rule | 2936 | 2918 | 1530 | 783 | 440 | 250 to 440 |
 
 Gathering per slot (each slot's sources looked at on one thread) and
 committing per slot were the cost of cheap rules: 100,000 cells of a 1 ns
