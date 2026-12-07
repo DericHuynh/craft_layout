@@ -304,7 +304,7 @@ pub trait Lendable<B: Brand>: Copy {
 
 /// A model's cells lent (the derive's `Lendable` impl).
 #[doc(hidden)]
-pub fn __lend_cells<M: Mode, B: Brand, R, T>(whole: Field<R, T, B>, cx: &mut Cx<M, B>) -> (*mut T, Lend<'_>) where B: Under<B> {
+pub fn __lend_cells<M: Mode, B: Brand, H: Under<B>, R, T>(whole: Field<R, T, H>, cx: &mut Cx<M, B>) -> (*mut T, Lend<'_>) {
     let p = cx.field_ptr(whole);
     (p, Lend { cx: cx as *const Cx<M, B> as *const (), mark: mark_erased::<M, B>, value: whole.value, af: whole.af, node: whole.node, first: whole.first, end: whole.end, _b: PhantomData })
 }

@@ -37,6 +37,8 @@ mod scope;
 pub use scope::{Scope, Dispose, Effect, Handler};
 mod chain;
 mod chunk_place;
+#[cfg(kani)]
+mod kani_checks;
 mod fold_tree;
 #[cfg(feature = "std")]
 mod hold_groups;

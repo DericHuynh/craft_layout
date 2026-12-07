@@ -123,3 +123,6 @@ required-features = ["std"]
 [[test]]
 name = "transitions"
 required-features = ["std"]
+[lints.rust]
+# `cargo kani` sets `kani` (`src/kani.rs`); Verus `verus_keep_ghost`.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(verus_keep_ghost)'] }

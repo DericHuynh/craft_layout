@@ -16,9 +16,17 @@
 use alloc::vec::Vec;
 
 /// Keys a block, at most.
+#[cfg(not(kani))]
 const BLOCK: usize = 128;
+/// Under Kani, small: bounded runs reach splits and emptied blocks.
+#[cfg(kani)]
+const BLOCK: usize = 4;
 /// Halving stops at this many keys; then they are counted.
+#[cfg(not(kani))]
 const WINDOW: usize = 8;
+/// Under Kani, small: bounded runs reach the window.
+#[cfg(kani)]
+const WINDOW: usize = 2;
 
 /// How many of `sorted` come before `key`: its place.
 #[inline]
