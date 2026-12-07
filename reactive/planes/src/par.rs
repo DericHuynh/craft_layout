@@ -230,12 +230,14 @@ impl<B: Brand> Cx<Shared, B> {
     fn pool_of(threads: usize) -> Option<&'static Pool> { (threads > 1).then(|| Pool::shared(threads)) }
 
     fn flush_with(&mut self, pool: Option<&Pool>, least: usize) {
+        self.g.get_mut().sc.flushing += 1;
         self.receive();
         for rounds in 0.. {
             assert!(rounds < 100_000, "effects keep writing what they read");
             self.settle_with(pool, least, true);
             if !self.deliver_round() { break; }
         }
+        self.flushed();
     }
 
     fn settle_with(&mut self, pool: Option<&Pool>, least: usize, effects: bool) {
@@ -274,7 +276,8 @@ impl<B: Brand> Cx<Shared, B> {
             let fam = &g.fams[f as usize];
             if !(matches!(fam.kind, Kind::Derived | Kind::Member) || effects && fam.kind == Kind::Effect) { continue; }
             for (w, b) in fam.marks.blocks.iter().enumerate() {
-                let bits = b[DIRTY] | b[CHECK];
+                // Dirty or check, not both (dead).
+                let bits = (b[DIRTY] | b[CHECK]) & !(b[DIRTY] & b[CHECK]);
                 if bits != 0 {
                     n += bits.count_ones() as usize;
                     level.push(Work { fam: f, block: w as u32, at: at + w as u32, bits });
@@ -338,6 +341,7 @@ impl<B: Brand> Cx<Shared, B> {
                 moved = true;
             }
             for &(reader, f) in &d.whole {
+                self.g.get_mut().sc.whole_readers.insert(reader);
                 let whole = &mut self.g.get_mut().fams[f as usize].whole;
                 if !whole.contains(&(reader, false)) { whole.push((reader, false)); }
             }
@@ -378,6 +382,9 @@ fn ready<M: Mode, B: Brand>(g: &Graph<M, B>, x: Id) -> Option<bool> {
         if matches!(sf.kind, Kind::Input | Kind::State | Kind::Keyed) { continue; }
         let b = &sf.marks.blocks[(slot_of(src) >> 6) as usize];
         if (b[DIRTY] | b[CHECK]) >> (slot_of(src) & 63) & 1 != 0 {
+            // A disposed source (dirty and check): run alone (it reads it
+            // no more, or panics).
+            if (b[DIRTY] & b[CHECK]) >> (slot_of(src) & 63) & 1 != 0 { return None; }
             return if matches!(sf.kind, Kind::Derived | Kind::Member) { Some(false) } else { None };
         }
     }

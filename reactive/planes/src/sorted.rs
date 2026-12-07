@@ -48,8 +48,11 @@ struct Block<K> { keys: Vec<K>, slots: Vec<u32> }
 
 pub(crate) struct Sorted<K> { blocks: Vec<Block<K>>, fences: Vec<K> }
 
-impl<K: Ord + Clone> Sorted<K> {
+impl<K> Sorted<K> {
     pub(crate) const fn new() -> Self { Sorted { blocks: Vec::new(), fences: Vec::new() } }
+}
+
+impl<K: Ord + Clone> Sorted<K> {
 
     /// `key`'s slot.
     #[inline]

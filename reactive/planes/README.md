@@ -39,6 +39,36 @@ effects delivered at a transaction's end or `flush`), checked against it.
 - **The pull is iterative**: a check walks an explicit stack, runs go
   upward, each reading only fresh values.
 
+## Scopes and disposal
+
+`cx.scope(|cx| …)` runs a build; every cell, effect, watcher, family and
+collection made in it belongs to the scope, and so do scopes made in it.
+`cx.scope_in(parent, …)` makes a child later (an effect showing a branch;
+`cx.this()` is the scope being built), `cx.on_cleanup(f)` runs `f` when the
+scope ends (at the root: when the context ends), and `cx.dispose(scope)`
+ends it: children first, then cleanups (newest first), then its cells.
+
+- A disposed cell is cut from its sources, its marks cleared, and marked
+  dead; its value and rule are dropped, and its slot goes on its family's
+  free list: the next cell of the family (one type, one closure type)
+  takes it. Churn reuses slots: 10,000 scopes made and disposed in turn
+  leave a handful of slots (`tests/scopes.rs`).
+- Nothing is dropped while a flush runs: an effect's apply may dispose its
+  own scope and go on; its closures go when the flush ends.
+- A family, a collection or a sum is emptied whole; it works on, empty.
+- Handles are plain ids and may outlive their cell: reading a disposed
+  derived cell panics; once its slot is reused, the handle reads the new
+  cell, of the same type (a bug in the program, never undefined
+  behaviour). An input keeps its value until its slot is reused.
+- Cost to code that never disposes: a dead cell is marked dirty and check
+  at once (never so otherwise), so a read's test for fresh is unchanged and
+  writes skip dead slots as they skip dirty ones; the dead test sits in
+  the slow path (+1 to 2% instructions, the clock within noise).
+- Checks: effects stopped and cleanups ordered, show/hide from an effect, an
+  effect disposing its own scope, churn (slots and values), and random scope
+  trees (made nested or later under a scope, disposed at random) against
+  each live cell's formula computed directly (20,000 seeds).
+
 ## Threads and Dioxus
 
 - **Brands: a handle works only with its own context.** A handle is a
@@ -291,8 +321,10 @@ Speed, ns per op (best of five), craft_reactive's bench workloads:
 
 ## Not covered
 
-What craft_reactive has and this does not: scopes and disposal (members,
-cells and effects live as long as the root), `project`, `filter_map`,
+What craft_reactive has and this does not: lifetime-branded scopes (a
+scope's handles cannot leave it, checked by the compiler; here a stale
+handle is caught at run time, or reads its slot's next cell), keyed
+`remove`, `project`, `filter_map`,
 `collect`, sorting, models and field-precise aspects, writable derived
 cells, async (holds, resources), bindings, the audit, Verus models. A rule
 that reads a missing key or iterates a collection stays a reader of the

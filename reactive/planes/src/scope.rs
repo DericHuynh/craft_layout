@@ -1,0 +1,315 @@
+//! Scopes: what a component makes lives as long as the component.
+//!
+//! [`Cx::scope`] runs a build closure; every cell, effect, watcher, family
+//! and collection made while it runs belongs to the scope (and so do
+//! scopes made in it, its children). [`Cx::dispose`] ends a scope: its
+//! children first, then its cleanups (newest first), then its cells:
+//!
+//! - a cell is cut from its sources (writes to them no longer reach it), its
+//!   marks cleared and marked dead; its value and rule are dropped, and its
+//!   slot goes to its family's free list, to be reused by the next cell of
+//!   the family (one type, one closure type: the same types);
+//! - a family, a collection or a sum is emptied (its values and keys
+//!   dropped); it works on, empty, for a handle that outlives it.
+//!
+//! Nothing is dropped while a flush runs: an effect's apply may dispose its
+//! own scope and go on running; its closures go when the flush ends.
+//!
+//! A handle outlives its cell (handles are plain ids): reading a disposed
+//! derived cell panics; once the slot is reused, the handle reads the new
+//! cell, of the same type (a stale handle is a bug in the program, never
+//! undefined behaviour). An input keeps its value until its slot is reused.
+
+use super::*;
+use alloc::collections::BTreeSet;
+
+/// No scope: the root.
+const ROOT: u32 = u32::MAX;
+
+/// A cleanup ([`Cx::on_cleanup`]).
+type Cleanup<M, B> = Box<dyn FnOnce(&mut Cx<M, B>)>;
+
+/// A scope's record.
+struct Rec<M: Mode, B: Brand> {
+    parent: u32,
+    generation: u32,
+    live: bool,
+    children: Vec<u32>,
+    /// Its cells (slots of shared families) and its own families.
+    cells: Vec<Id>,
+    fams: Vec<u32>,
+    cleanups: Vec<Cleanup<M, B>>,
+}
+
+/// The graph's scopes.
+pub(crate) struct Scopes<M: Mode, B: Brand> {
+    recs: Vec<Rec<M, B>>,
+    free: Vec<u32>,
+    /// The scope being built (`ROOT`: none).
+    building: u32,
+    /// The root's cleanups: run when the context ends.
+    root_cleanups: Vec<Cleanup<M, B>>,
+    /// Flushes running: while any, nothing is dropped.
+    pub(crate) flushing: u32,
+    /// Disposed cells (with whether they held a value) and families (with
+    /// their present slots), dropped when no flush runs.
+    graveyard: Vec<(Id, bool)>,
+    graveyard_fams: Vec<(u32, Plane)>,
+    /// Rules that read a whole collection (a missing key, `iter`): a
+    /// disposed one is taken off the collections' lists.
+    pub(crate) whole_readers: BTreeSet<Id>,
+}
+
+impl<M: Mode, B: Brand> Scopes<M, B> {
+    pub(crate) fn new() -> Self {
+        Scopes { recs: Vec::new(), free: Vec::new(), building: ROOT, root_cleanups: Vec::new(), flushing: 0, graveyard: Vec::new(), graveyard_fams: Vec::new(), whole_readers: BTreeSet::new() }
+    }
+}
+
+/// A scope: to end it ([`Cx::dispose`]), or to make scopes under it later,
+/// from its effects ([`Cx::scope_in`]). A stale one (its scope ended) does
+/// nothing.
+pub struct Scope<B: Brand = Dynamic> { index: u32, generation: u32, stamp: B::Stamp }
+
+impl<B: Brand> Clone for Scope<B> { fn clone(&self) -> Self { *self } }
+impl<B: Brand> Copy for Scope<B> {}
+
+impl<M: Mode, B: Brand> Cx<M, B> {
+    /// Cell `x`, just made, belongs to the scope being built.
+    #[inline(always)]
+    pub(crate) fn own(&mut self, x: Id) {
+        let sc = &mut self.g.get_mut().sc;
+        if sc.building != ROOT { sc.recs[sc.building as usize].cells.push(x); }
+    }
+
+    /// Family `f`, just made, belongs to the scope being built.
+    pub(crate) fn own_fam(&mut self, f: u32) {
+        let sc = &mut self.g.get_mut().sc;
+        if sc.building != ROOT { sc.recs[sc.building as usize].fams.push(f); }
+    }
+
+    /// Runs `build` in a new scope (under the scope being built, if any),
+    /// which lives until [`dispose`](Self::dispose).
+    pub fn scope<R>(&mut self, build: impl FnOnce(&mut Self) -> R) -> (Scope<B>, R) {
+        let parent = self.g.get_mut().sc.building;
+        self.open(parent, build)
+    }
+
+    /// Runs `build` in a new scope under `parent`, ending with it: a scope
+    /// makes its children here from its effects (a branch shown, a row
+    /// added). Under a parent that has ended, the new scope is ended at once.
+    pub fn scope_in<R>(&mut self, parent: Scope<B>, build: impl FnOnce(&mut Self) -> R) -> (Scope<B>, R) {
+        let live = self.live(parent);
+        let (child, out) = self.open(if live { parent.index } else { ROOT }, build);
+        if !live { self.dispose(child); }
+        (child, out)
+    }
+
+    /// The scope being built (in a build closure), to make children under
+    /// it later; `None` at the root.
+    pub fn this(&self) -> Option<Scope<B>> {
+        let sc = &self.gr().sc;
+        (sc.building != ROOT).then(|| Scope { index: sc.building, generation: sc.recs[sc.building as usize].generation, stamp: B::stamp(self.root_id()) })
+    }
+
+    fn live(&self, s: Scope<B>) -> bool {
+        B::check(s.stamp, self.root_id());
+        self.gr().sc.recs.get(s.index as usize).is_some_and(|r| r.live && r.generation == s.generation)
+    }
+
+    fn open<R>(&mut self, parent: u32, build: impl FnOnce(&mut Self) -> R) -> (Scope<B>, R) {
+        let sc = &mut self.g.get_mut().sc;
+        let index = match sc.free.pop() {
+            Some(i) => {
+                let r = &mut sc.recs[i as usize];
+                r.parent = parent;
+                r.live = true;
+                i
+            }
+            None => {
+                sc.recs.push(Rec { parent, generation: 0, live: true, children: Vec::new(), cells: Vec::new(), fams: Vec::new(), cleanups: Vec::new() });
+                sc.recs.len() as u32 - 1
+            }
+        };
+        if parent != ROOT { sc.recs[parent as usize].children.push(index); }
+        let outer = core::mem::replace(&mut sc.building, index);
+        let scope = Scope { index, generation: sc.recs[index as usize].generation, stamp: B::stamp(self.root_id()) };
+        let out = build(self);
+        self.g.get_mut().sc.building = outer;
+        (scope, out)
+    }
+
+    /// Runs `cleanup` when the scope being built ends (at the root: when
+    /// the context ends): what the scope started, a task to cancel, a
+    /// listener to remove.
+    pub fn on_cleanup(&mut self, cleanup: impl FnOnce(&mut Self) + Holds<M> + 'static) {
+        let sc = &mut self.g.get_mut().sc;
+        let cleanup: Cleanup<M, B> = Box::new(cleanup);
+        if sc.building == ROOT { sc.root_cleanups.push(cleanup) } else { sc.recs[sc.building as usize].cleanups.push(cleanup) }
+    }
+
+    /// Ends a scope: its children first, then its cleanups (newest first),
+    /// then its cells, families and collections (module docs). A stale
+    /// scope does nothing.
+    pub fn dispose(&mut self, scope: Scope<B>) {
+        if !self.live(scope) { return; }
+        self.end(scope.index);
+        let sc = &mut self.g.get_mut().sc;
+        let parent = sc.recs[scope.index as usize].parent;
+        if parent != ROOT { sc.recs[parent as usize].children.retain(|&c| c != scope.index); }
+        if sc.flushing == 0 { self.bury(); }
+    }
+
+    /// Ends scope `i` and its children (not taken off its parent's list).
+    fn end(&mut self, i: u32) {
+        let children = core::mem::take(&mut self.g.get_mut().sc.recs[i as usize].children);
+        for &c in children.iter().rev() { self.end(c); }
+        let sc = &mut self.g.get_mut().sc;
+        let rec = &mut sc.recs[i as usize];
+        rec.live = false;
+        rec.generation = rec.generation.wrapping_add(1);
+        let cleanups = core::mem::take(&mut rec.cleanups);
+        if !cleanups.is_empty() { self.transaction(|cx| for c in cleanups.into_iter().rev() { c(cx) }); }
+        let sc = &mut self.g.get_mut().sc;
+        let rec = &mut sc.recs[i as usize];
+        let (mut cells, mut fams) = (core::mem::take(&mut rec.cells), core::mem::take(&mut rec.fams));
+        for &x in &cells { self.retire(x); }
+        for &f in &fams { self.retire_family(f); }
+        // The lists' memory stays with the record, for its next scope.
+        cells.clear();
+        fams.clear();
+        let sc = &mut self.g.get_mut().sc;
+        let rec = &mut sc.recs[i as usize];
+        (rec.cells, rec.fams, rec.children) = (cells, fams, children);
+        rec.children.clear();
+        sc.free.push(i);
+    }
+
+    /// Cuts cell `x` from the graph and marks it dead; its value and rule
+    /// go at the next `bury`.
+    fn retire(&mut self, x: Id) {
+        let g = self.g.get_mut();
+        let (f, s) = (fam_of(x), slot_of(x));
+        // Its sources no longer reach it (inputs and state have none).
+        let mut k = 0;
+        while (s as usize) < g.fams[f as usize].sources.len() && let Some(&src) = Self::sources_in(&g.fams, x).get(k) {
+            Self::unsubscribe(&mut g.fams, src, x);
+            k += 1;
+        }
+        let fam = &mut g.fams[f as usize];
+        if let Some(w) = fam.sources.0.get_mut(s as usize) {
+            if *w != NONE && *w & OVER != 0 {
+                let i = (*w & !OVER) as usize;
+                fam.sources_over[i].clear();
+                fam.sources_free.push(i as u32);
+            }
+            *w = NONE;
+        }
+        // Its readers (they keep it among their sources: they drop it when
+        // they run again, or panic if they read it).
+        let w = &mut fam.readers[s as usize];
+        if *w != NONE && *w & OVER != 0 {
+            let i = (*w & !OVER) as usize;
+            fam.readers_over[i].clear();
+            fam.readers_free.push(i as u32);
+        }
+        *w = NONE;
+        let (b, bit) = fam.marks.block(s);
+        let present = b[PRESENT] & bit != 0;
+        for p in b.iter_mut() { *p &= !bit; }
+        b[DEAD] |= bit;
+        // Read through a handle, a dead cell is dirty and check at once. An
+        // effect or watcher (never read) looks fresh, with nothing to
+        // deliver: a flush round that listed it passes over it.
+        if fam.kind != Kind::Effect {
+            b[DIRTY] |= bit;
+            b[CHECK] |= bit;
+        }
+        if g.sc.whole_readers.remove(&x) {
+            for fam in g.fams.0.iter_mut() { fam.whole.retain(|e| e.0 != x); }
+        }
+        g.sc.graveyard.push((x, present));
+    }
+
+    /// Cuts family `f` (a `family`, a `keyed`, a sum) from the graph; it is
+    /// emptied at the next `bury`.
+    fn retire_family(&mut self, f: u32) {
+        let g = self.g.get_mut();
+        let slots = g.fams[f as usize].readers.len() as u32;
+        if g.fams[f as usize].kind != Kind::Keyed {
+            for s in 0..slots {
+                let x = id(f, s);
+                let mut k = 0;
+                while let Some(&src) = Self::sources_in(&g.fams, x).get(k) {
+                    Self::unsubscribe(&mut g.fams, src, x);
+                    k += 1;
+                }
+            }
+        }
+        // Sinks folding a collection, rules reading a whole one: off the lists.
+        for fam in g.fams.0.iter_mut() { fam.whole.retain(|e| fam_of(e.0) != f); }
+        let fam = &mut g.fams[f as usize];
+        let present = fam.marks.plane(PRESENT);
+        fam.marks.blocks.clear();
+        fam.readers.0.clear();
+        fam.readers_over.clear();
+        fam.readers_free.clear();
+        fam.sources.0.clear();
+        fam.sources_over.clear();
+        fam.sources_free.clear();
+        fam.whole.clear();
+        g.sc.graveyard_fams.push((f, present));
+    }
+
+    /// Drops what disposed cells and families held, once no flush runs (no
+    /// closure of theirs is on the stack); their slots are free to reuse.
+    fn bury(&mut self) {
+        let g = self.g.get_mut();
+        let cells = core::mem::take(&mut g.sc.graveyard);
+        for &(x, present) in &cells {
+            let fam = &mut g.fams[fam_of(x) as usize];
+            // SAFETY: the column lives with the graph; the slot is dead.
+            unsafe { (*fam.ops).free(slot_of(x), present) };
+            fam.free.push(slot_of(x));
+        }
+        let fams = core::mem::take(&mut g.sc.graveyard_fams);
+        for (f, present) in &fams {
+            let fam = &mut g.fams[*f as usize];
+            // SAFETY: as above; the family is cut from the graph.
+            unsafe { (*fam.ops).clear(present) };
+            // A sum's one slot, a family's members, a collection's entries:
+            // made again as the emptied family is used.
+            if fam.kind == Kind::Sum { fam.slot(); fam.marks.set(DIRTY, 0); }
+        }
+        g.sc.graveyard = cells;
+        g.sc.graveyard.clear();
+    }
+
+    /// A flush ended: once the outermost has, what was disposed goes.
+    pub(crate) fn flushed(&mut self) {
+        let sc = &mut self.g.get_mut().sc;
+        sc.flushing -= 1;
+        if sc.flushing == 0 && !(sc.graveyard.is_empty() && sc.graveyard_fams.is_empty()) { self.bury(); }
+    }
+
+    /// The context ends: the root's cleanups run (newest first). Scopes not
+    /// disposed run theirs too.
+    pub(crate) fn end_root(&mut self) {
+        let roots: Vec<u32> = {
+            let sc = &self.g.get_mut().sc;
+            (0..sc.recs.len() as u32).filter(|&i| sc.recs[i as usize].live && sc.recs[i as usize].parent == ROOT).collect()
+        };
+        for i in roots.into_iter().rev() { self.end(i); }
+        let cleanups = core::mem::take(&mut self.g.get_mut().sc.root_cleanups);
+        for c in cleanups.into_iter().rev() { c(self); }
+        let sc = &mut self.g.get_mut().sc;
+        if sc.flushing == 0 { self.bury(); }
+    }
+
+    /// For tests: the slots made in all families, and those free.
+    #[doc(hidden)]
+    pub fn __slots(&self) -> (usize, usize) {
+        let g = self.gr();
+        (g.fams.0.iter().map(|f| f.readers.len()).sum(), g.fams.0.iter().map(|f| f.free.len()).sum())
+    }
+}
