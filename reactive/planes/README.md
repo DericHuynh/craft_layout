@@ -81,7 +81,19 @@ ends it: children first, then cleanups (newest first), then its cells.
     are 8 bytes and nothing is checked. A brand names one context in the
     whole process (a handle outlives its context, so a later context of
     the same brand could be handed it): a second one panics when made.
-  The Dioxus stores use `Dynamic`.
+  - a fresh brand (`craft_planes::fresh(|cx| …)`, handles
+    `Input<T, Fresh<'b, 'env>>`): each call has a lifetime `'b` of its own,
+    so the compiler tells contexts apart, handles are 8 bytes and nothing
+    is checked, and contexts may be made without limit. A handle cannot
+    leave the call nor be used with another context (`compile_fail` docs).
+    What cells hold, and rules capture, need only outlive the caller's
+    `'env` (not `'static`): a rule may borrow from around the call. Bounds
+    say this as `Outlives<B>` (`'static` for the other brands). Families
+    are keyed by their types with lifetimes erased (one context has one
+    `'b`), columns stored with their lifetime bound erased (the context
+    ends within the call). `fresh_shared` for threads (scoped).
+  The Dioxus stores use `Dynamic`: hooks keep handles anywhere, so
+  `'static`, and `'static` tells no contexts apart.
 - **Modes.** `Cx<Local>` (the default) may hold anything (`Rc`, UI
   handles). `Cx<Shared>` holds only `Send` values, rules and effects (its
   creating methods require `Holds<Shared>`; rules and effects receive a

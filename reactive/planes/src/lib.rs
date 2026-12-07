@@ -586,7 +586,7 @@ unsafe impl<B: Brand> Send for Cx<Shared, B> {}
 /// ([`brand!`]): the type system tells contexts apart, so handles carry
 /// nothing and nothing is checked; for that to hold, a brand names one
 /// context in the whole process (made twice, the second panics).
-pub trait Brand: 'static {
+pub trait Brand {
     #[doc(hidden)]
     type Stamp: Copy + 'static;
     #[doc(hidden)]
@@ -618,6 +618,93 @@ fn wrong_context() -> ! { panic!("a handle used with a context other than its ow
 #[cold]
 #[inline(never)]
 fn disposed() -> ! { panic!("a cell read after its scope was disposed") }
+
+/// A fresh brand: the context [`fresh`] makes, told apart by a lifetime of
+/// its own (`'b`, which no other context has: each call gives a new one).
+/// Handles carry nothing and nothing is checked, and as many contexts may
+/// be made as wanted. What its cells hold need only outlive `'b`: a rule
+/// may borrow from around the `fresh` call. Its handles cannot leave the
+/// closure, nor be used with another context:
+///
+/// ```compile_fail
+/// let x = craft_planes::fresh(|cx| cx.input(1u64));
+/// ```
+///
+/// ```compile_fail
+/// craft_planes::fresh(|a| craft_planes::fresh(|b| { let x = a.input(1u64); let _ = b[x]; }));
+/// ```
+///
+/// A rule borrowing from outside:
+///
+/// ```
+/// let words = vec!["a", "bb", "ccc"];
+/// craft_planes::fresh(|cx| {
+///     let i = cx.input(1usize);
+///     let words = &words;
+///     let len = cx.derive(move |cx| words[cx[i]].len());
+///     assert_eq!(cx[len], 2);
+/// });
+/// ```
+/// `'env` is the caller's: what cells hold outlives it, and `'b` (each
+/// call's own) is within it (`&'b &'env ()` makes `'env: 'b` implied).
+pub struct Fresh<'b, 'env>(PhantomData<(fn(&'b ()) -> &'b (), &'b &'env ())>);
+
+impl<'b, 'env> Brand for Fresh<'b, 'env> {
+    type Stamp = ();
+    #[inline(always)]
+    fn stamp(_: u64) {}
+    #[inline(always)]
+    fn check(_: (), _: u64) {}
+    fn claim() { panic!("a fresh brand's context is made by `fresh` alone") }
+}
+
+/// What a cell of a context of brand `B` may hold, or a rule capture: what
+/// outlives the brand. `'static` for [`Dynamic`] and named brands (their
+/// handles go anywhere); `'b` for [`Fresh<'b, 'env>`](Fresh), so what
+/// outlives the caller's `'env`.
+pub trait Outlives<B> {}
+impl<T: ?Sized + 'static> Outlives<Dynamic> for T {}
+impl<T: ?Sized + 'static, N: Named> Outlives<N> for T {}
+impl<'b, 'env, T: ?Sized + 'b> Outlives<Fresh<'b, 'env>> for T {}
+
+/// Runs `f` with a new context of a fresh brand ([`Fresh`]); delivers the
+/// effects pending at its end.
+pub fn fresh<'env, R>(f: impl for<'b> FnOnce(&mut Cx<Local, Fresh<'b, 'env>>) -> R) -> R {
+    let mut cx = Cx::<Local, Fresh<'_, 'env>>::make();
+    let r = f(&mut cx);
+    cx.flush();
+    r
+}
+
+/// [`fresh`] for a context that may move between threads (scoped ones: its
+/// handles cannot outlive the call).
+pub fn fresh_shared<'env, R>(f: impl for<'b> FnOnce(&mut Cx<Shared, Fresh<'b, 'env>>) -> R) -> R {
+    let mut cx = Cx::<Shared, Fresh<'_, 'env>>::make();
+    let r = f(&mut cx);
+    cx.flush();
+    r
+}
+
+/// A type's id with its lifetimes taken as `'static`: a family's key. In
+/// one context every handle's lifetime is the context's, so types told
+/// apart by lifetimes alone are one (the technique of dtolnay's `typeid`).
+fn type_key<T: ?Sized>() -> TypeId {
+    trait NonStatic { fn key(&self) -> TypeId where Self: 'static; }
+    impl<T: ?Sized> NonStatic for PhantomData<T> { fn key(&self) -> TypeId where Self: 'static { TypeId::of::<T>() } }
+    let p = PhantomData::<T>;
+    // SAFETY: only the lifetime bound of the object changes; `key` reads no
+    // data (a `PhantomData`), and gives `T`'s id as if `'static`.
+    let o = unsafe { core::mem::transmute::<&dyn NonStatic, &(dyn NonStatic + 'static)>(&p) };
+    o.key()
+}
+
+/// A column made for a context of brand `B`, its lifetime bound erased: it
+/// lives in the graph, which cannot outlive what the column holds
+/// (`Outlives<B>`; a fresh context ends within its `fresh` call).
+fn erase<'a, M: Mode, B: Brand>(ops: Box<dyn Ops<M, B> + 'a>) -> Box<dyn Ops<M, B>> {
+    // SAFETY: the same object with a longer bound; see above.
+    unsafe { core::mem::transmute::<Box<dyn Ops<M, B> + 'a>, Box<dyn Ops<M, B>>>(ops) }
+}
 
 /// A named brand, declared with [`brand!`]: its context is told apart by
 /// its type alone.
@@ -697,6 +784,11 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// named brand, the only one there will be of it.
     pub fn new() -> Self {
         B::claim();
+        Self::make()
+    }
+
+    /// A new context, its brand not claimed (`fresh`'s, `new`'s).
+    fn make() -> Self {
         let root = ROOTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), scratch: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 0, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new() }) }
     }
@@ -815,20 +907,20 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// The family of `kind` for type key `t`, made by `make` if new.
-    fn fam_for(&mut self, kind: Kind, t: TypeId, make: impl FnOnce() -> Box<dyn Ops<M, B>>) -> u32 {
+    fn fam_for<'a>(&mut self, kind: Kind, t: TypeId, make: impl FnOnce() -> Box<dyn Ops<M, B> + 'a>) -> u32 {
         let g = self.g.get_mut();
         if let Some(&f) = g.by_type.get(&(kind as u8, t)) { return f; }
         let f = g.fams.len() as u32;
-        g.fams.push(Fam::new(kind, make()));
+        g.fams.push(Fam::new(kind, erase(make())));
         g.by_type.insert((kind as u8, t), f);
         f
     }
 
     /// A family of its own (a `family`, a `keyed`, a sum), owned by the
     /// scope being built.
-    fn new_fam(&mut self, kind: Kind, ops: Box<dyn Ops<M, B>>) -> u32 {
+    fn new_fam<'a>(&mut self, kind: Kind, ops: Box<dyn Ops<M, B> + 'a>) -> u32 {
         let g = self.g.get_mut();
-        g.fams.push(Fam::new(kind, ops));
+        g.fams.push(Fam::new(kind, erase(ops)));
         let f = g.fams.len() as u32 - 1;
         self.own_fam(f);
         f
@@ -1294,9 +1386,9 @@ impl<M: Mode, B: Brand, T> Ops<M, B> for InputCol<T> {
 
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// A new input cell.
-    pub fn input<T: Shares<M> + 'static>(&mut self, v: T) -> Input<T, B> {
+    pub fn input<T: Shares<M> + Outlives<B>>(&mut self, v: T) -> Input<T, B> {
         self.before_write();
-        let f = self.fam_for(Kind::Input, TypeId::of::<T>(), || {
+        let f = self.fam_for(Kind::Input, type_key::<T>(), || {
             let col = Box::new(InputCol::<T> { vals: UnsafeCell::new(Vec::new()) });
             col
         });
@@ -1384,9 +1476,9 @@ impl<M: Mode, B: Brand, T> Ops<M, B> for StateCol<T> {
 
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// A new cell at `T`'s default, stored only once it differs.
-    pub fn state<T: Default + PartialEq + Shares<M> + 'static>(&mut self) -> State<T, B> {
+    pub fn state<T: Default + PartialEq + Shares<M> + Outlives<B>>(&mut self) -> State<T, B> {
         self.before_write();
-        let f = self.fam_for(Kind::State, TypeId::of::<T>(), || {
+        let f = self.fam_for(Kind::State, type_key::<T>(), || {
             let col = Box::new(StateCol::<T> { packed: UnsafeCell::new(Packed { default: T::default(), blocks: Vec::new(), len: 0 }) });
             col
         });
@@ -1421,7 +1513,7 @@ impl<B: Brand, T: PartialEq> Settable<B> for Input<T, B> {
     }
 }
 
-impl<B: Brand, T: PartialEq + 'static> Settable<B> for State<T, B> {
+impl<B: Brand, T: PartialEq> Settable<B> for State<T, B> {
     type Value = T;
     #[inline]
     fn set_in<M: Mode>(self, cx: &mut Cx<M, B>, v: T) {
@@ -1474,9 +1566,9 @@ impl<M: Mode, B: Brand, F: Fn(&Cx<M, B>) -> T, T: PartialEq> Ops<M, B> for Deriv
 
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// A value computed by `f` from the cells it reads, when read.
-    pub fn derive<T: PartialEq + Shares<M> + 'static, F: Fn(&Cx<M, B>) -> T + Holds<M> + 'static>(&mut self, f: F) -> Derived<T, B> {
+    pub fn derive<T: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>>(&mut self, f: F) -> Derived<T, B> {
         self.before_write();
-        let fam_id = self.fam_for(Kind::Derived, TypeId::of::<F>(), || {
+        let fam_id = self.fam_for(Kind::Derived, type_key::<F>(), || {
             let col = Box::new(DerivedCol::<F, T> { rules: Chunks::new(), vals: Chunks::new() });
             col
         });
@@ -1547,9 +1639,9 @@ impl<M: Mode, B: Brand, C: Fn(&Cx<M, B>) -> T, A: FnMut(&mut Cx<M, B>, T), T: Pa
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// Runs `compute` (tracked) and hands its value to `apply` whenever it
     /// changes, when the outermost transaction ends.
-    pub fn effect<T: PartialEq + Clone + Shares<M> + 'static, C: Fn(&Cx<M, B>) -> T + Holds<M> + 'static, A: FnMut(&mut Cx<M, B>, T) + Holds<M> + 'static>(&mut self, compute: C, apply: A) {
+    pub fn effect<T: PartialEq + Clone + Shares<M> + Outlives<B>, C: Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>, A: FnMut(&mut Cx<M, B>, T) + Holds<M> + Outlives<B>>(&mut self, compute: C, apply: A) {
         self.before_write();
-        let fam_id = self.fam_for(Kind::Effect, TypeId::of::<(C, A)>(), || {
+        let fam_id = self.fam_for(Kind::Effect, type_key::<(C, A)>(), || {
             let col = Box::new(EffectCol::<C, A, T> { rules: Chunks::new(), vals: Chunks::new() });
             col
         });
@@ -1600,9 +1692,9 @@ impl<M: Mode, B: Brand, F: FnMut(&mut Cx<M, B>)> Ops<M, B> for WatchCol<F> {
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// Calls `f` whenever cell `h`'s value changes (compared, as an
     /// effect's), when the outermost transaction ends or at `flush`.
-    pub fn on_change<H: Handle<B>, F: FnMut(&mut Cx<M, B>) + Holds<M> + 'static>(&mut self, h: H, f: F) {
+    pub fn on_change<H: Handle<B>, F: FnMut(&mut Cx<M, B>) + Holds<M> + Outlives<B>>(&mut self, h: H, f: F) {
         let target = h.raw();
-        let fam_id = self.fam_for(Kind::Effect, TypeId::of::<WatchCol<F>>(), || Box::new(WatchCol::<F> { rules: Chunks::new() }));
+        let fam_id = self.fam_for(Kind::Effect, type_key::<WatchCol<F>>(), || Box::new(WatchCol::<F> { rules: Chunks::new() }));
         let g = self.g.get_mut();
         let fam = &mut g.fams[fam_id as usize];
         let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const WatchCol<F>) };
@@ -1650,7 +1742,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// A value per key, `f`'s for that key, made when a key is first read.
     /// `f` is shared by the members, which `settle` may run on several
     /// threads at once: `Sync` too in a shared context.
-    pub fn family<K: Ord + Clone + Shares<M> + 'static, V: PartialEq + Shares<M> + 'static, F: Fn(&Cx<M, B>, &K) -> V + Shares<M> + 'static>(&mut self, f: F) -> Family<K, V, B> {
+    pub fn family<K: Ord + Clone + Shares<M> + Outlives<B>, V: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &K) -> V + Shares<M> + Outlives<B>>(&mut self, f: F) -> Family<K, V, B> {
         self.before_write();
         let col = Box::new(FamilyCol::<K, V, F> { m: Members { index: UnsafeCell::new(Sorted::new()), keys: Chunks::new(), vals: Chunks::new() }, f });
         let fam = self.new_fam(Kind::Member, col);
@@ -1658,7 +1750,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// Family `h`'s value for `key`.
-    pub fn at<K: Ord + Clone + 'static, V: PartialEq + 'static>(&self, h: Family<K, V, B>, key: &K) -> &V {
+    pub fn at<K: Ord + Clone, V: PartialEq>(&self, h: Family<K, V, B>, key: &K) -> &V {
         let f = fam_of(h.of(self));
         #[cfg(feature = "std")]
         if self.gr().running == PAR {
@@ -1717,7 +1809,7 @@ impl<M: Mode, B: Brand, K, V> Ops<M, B> for KeyedCol<K, V> {
 
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// A new collection.
-    pub fn keyed<K: Ord + Clone + Shares<M> + 'static, V: Shares<M> + 'static>(&mut self) -> Keyed<K, V, B> {
+    pub fn keyed<K: Ord + Clone + Shares<M> + Outlives<B>, V: Shares<M> + Outlives<B>>(&mut self) -> Keyed<K, V, B> {
         let col = Box::new(KeyedCol::<K, V>(UnsafeCell::new(KeyedData { index: Sorted::new(), keys: Vec::new(), vals: Vec::new() })));
         let fam = self.new_fam(Kind::Keyed, col);
         Keyed::at(id(fam, 0), self.g.get_mut().root)
@@ -1726,12 +1818,12 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Family `f`'s collection: boxed, so it stays put while the graph's
     /// tables change.
     #[allow(clippy::mut_from_ref)]
-    fn keyed_col<'a, K, V>(&self, f: u32) -> &'a mut KeyedData<K, V> {
+    fn keyed_col<'a, K: 'a, V: 'a>(&self, f: u32) -> &'a mut KeyedData<K, V> {
         unsafe { &mut *(self.g().fams[f as usize].vals as *mut KeyedData<K, V>) }
     }
 
     /// The same, to read.
-    fn keyed_ref<'a, K, V>(&self, f: u32) -> &'a KeyedData<K, V> {
+    fn keyed_ref<'a, K: 'a, V: 'a>(&self, f: u32) -> &'a KeyedData<K, V> {
         unsafe { &*(self.gr().fams[f as usize].vals as *const KeyedData<K, V>) }
     }
 
@@ -1751,7 +1843,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// Inserts or replaces `key`'s value.
-    pub fn insert<K: Ord + Clone + 'static, V: 'static>(&mut self, c: Keyed<K, V, B>, key: K, v: V) {
+    pub fn insert<K: Ord + Clone, V>(&mut self, c: Keyed<K, V, B>, key: K, v: V) {
         self.before_write();
         let f = fam_of(c.of(self));
         let col = self.keyed_col::<K, V>(f);
@@ -1774,7 +1866,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// `key`'s value, if it has one (a rule reading a missing key reads the
     /// whole collection, so the key's arrival wakes it).
-    pub fn get<K: Ord + Clone + 'static, V: 'static>(&self, c: Keyed<K, V, B>, key: &K) -> Option<&V> {
+    pub fn get<'a, K: Ord + Clone + 'a, V: 'a>(&'a self, c: Keyed<K, V, B>, key: &K) -> Option<&'a V> {
         let f = fam_of(c.of(self));
         let col = self.keyed_ref::<K, V>(f);
         match col.index.get(key) {
@@ -1797,7 +1889,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// `key`'s value to change in place.
-    pub fn get_mut<K: Ord + Clone + 'static, V: 'static>(&mut self, c: Keyed<K, V, B>, key: &K) -> Option<&mut V> {
+    pub fn get_mut<'a, K: Ord + Clone + 'a, V: 'a>(&'a mut self, c: Keyed<K, V, B>, key: &K) -> Option<&'a mut V> {
         self.before_write();
         let f = fam_of(c.of(self));
         let col = self.keyed_col::<K, V>(f);
@@ -1811,7 +1903,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// The collection's entries in slot order.
-    pub fn iter<K: Ord + Clone + 'static, V: 'static>(&self, c: Keyed<K, V, B>) -> impl Iterator<Item = (&K, &V)> {
+    pub fn iter<'a, K: Ord + Clone + 'a, V: 'a>(&'a self, c: Keyed<K, V, B>) -> impl Iterator<Item = (&'a K, &'a V)> {
         let f = fam_of(c.of(self));
         let running = self.gr().running;
         #[cfg(feature = "std")]
@@ -1838,10 +1930,10 @@ impl<K, V, B: Brand> Keyed<K, V, B> {
     pub fn iter(self) -> Chain<K, V, B> { Chain { c: self } }
 }
 
-impl<K: Ord + Clone + 'static, V: Clone + 'static, B: Brand> Chain<K, V, B> {
+impl<K: Ord + Clone, V: Clone, B: Brand> Chain<K, V, B> {
     /// Each entry mapped by `f(cx, key, value)`: virtual, never stored.
     pub fn map<M: Mode, W, F: Fn(&Cx<M, B>, &K, &V) -> W>(self, f: F) -> Mapped<K, V, F, B> { Mapped { c: self.c, f } }
-    pub fn sum<M: Mode>(self, cx: &mut Cx<M, B>) -> Derived<V, B> where V: Copy + Default + PartialEq + Add<Output = V> + Sub<Output = V> + Shares<M>, fn(&Cx<M, B>, &K, &V) -> V: Holds<M> {
+    pub fn sum<M: Mode>(self, cx: &mut Cx<M, B>) -> Derived<V, B> where V: Copy + Default + PartialEq + Add<Output = V> + Sub<Output = V> + Shares<M> + Outlives<B>, fn(&Cx<M, B>, &K, &V) -> V: Holds<M> + Outlives<B> {
         let same: fn(&Cx<M, B>, &K, &V) -> V = |_, _, v| *v;
         self.map(same).sum(cx)
     }
@@ -1851,7 +1943,7 @@ impl<K: Ord + Clone + 'static, V: Clone + 'static, B: Brand> Chain<K, V, B> {
 /// once with its value before (`noted` marks them).
 struct SumCol<K, V, F, S> { src: u32, f: F, total: Chunks<MaybeUninit<S>>, deltas: UnsafeCell<Vec<(u32, Option<V>)>>, noted: UnsafeCell<Plane>, _k: PhantomData<fn() -> K> }
 
-impl<M: Mode, B: Brand, K: 'static, V: Clone + 'static, F: Fn(&Cx<M, B>, &K, &V) -> S, S: Copy + Default + PartialEq + Add<Output = S> + Sub<Output = S>> Ops<M, B> for SumCol<K, V, F, S> {
+impl<M: Mode, B: Brand, K, V: Clone, F: Fn(&Cx<M, B>, &K, &V) -> S, S: Copy + Default + PartialEq + Add<Output = S> + Sub<Output = S>> Ops<M, B> for SumCol<K, V, F, S> {
     fn vals(&self) -> *const () { &self.total as *const _ as *const () }
     fn run(&self, cx: &Cx<M, B>, _: u32, _: (usize, usize), had: bool, full: bool) -> bool {
         let col = cx.keyed_col::<K, V>(self.src);
@@ -1898,9 +1990,9 @@ impl<M: Mode, B: Brand, K: 'static, V: Clone + 'static, F: Fn(&Cx<M, B>, &K, &V)
     }
 }
 
-impl<K: Ord + Clone + 'static, V: Clone + 'static, F, B: Brand> Mapped<K, V, F, B> {
+impl<K: Ord + Clone, V: Clone, F, B: Brand> Mapped<K, V, F, B> {
     /// The sum of the mapped entries, kept by differences.
-    pub fn sum<M: Mode, S: Copy + Default + PartialEq + Add<Output = S> + Sub<Output = S> + Shares<M> + 'static>(self, cx: &mut Cx<M, B>) -> Derived<S, B> where F: Fn(&Cx<M, B>, &K, &V) -> S + Holds<M> + 'static, V: Shares<M> {
+    pub fn sum<M: Mode, S: Copy + Default + PartialEq + Add<Output = S> + Sub<Output = S> + Shares<M> + Outlives<B>>(self, cx: &mut Cx<M, B>) -> Derived<S, B> where F: Fn(&Cx<M, B>, &K, &V) -> S + Holds<M> + Outlives<B>, V: Shares<M> {
         cx.before_write();
         let src = fam_of(self.c.id);
         let col = Box::new(SumCol::<K, V, F, S> { src, f: self.f, total: Chunks::new(), deltas: UnsafeCell::new(Vec::new()), noted: UnsafeCell::new(Plane::default()), _k: PhantomData });

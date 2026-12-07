@@ -142,9 +142,12 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Runs `cleanup` when the scope being built ends (at the root: when
     /// the context ends): what the scope started, a task to cancel, a
     /// listener to remove.
-    pub fn on_cleanup(&mut self, cleanup: impl FnOnce(&mut Self) + Holds<M> + 'static) {
+    pub fn on_cleanup<'a>(&mut self, cleanup: impl FnOnce(&mut Self) + Holds<M> + Outlives<B> + 'a) {
         let sc = &mut self.g.get_mut().sc;
-        let cleanup: Cleanup<M, B> = Box::new(cleanup);
+        let cleanup: Box<dyn FnOnce(&mut Self) + 'a> = Box::new(cleanup);
+        // SAFETY: it outlives the brand (`Outlives<B>`), so the graph that
+        // keeps it; only the bound changes.
+        let cleanup: Cleanup<M, B> = unsafe { core::mem::transmute::<Box<dyn FnOnce(&mut Self) + 'a>, Cleanup<M, B>>(cleanup) };
         if sc.building == ROOT { sc.root_cleanups.push(cleanup) } else { sc.recs[sc.building as usize].cleanups.push(cleanup) }
     }
 

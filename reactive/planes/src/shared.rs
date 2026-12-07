@@ -134,7 +134,7 @@ impl<M: Mode, B: Brand> Writer<M, B> {
     }
 
     /// Queues writing `v` to input `h`.
-    pub fn write<T: Send + 'static>(&self, h: crate::Input<T, B>, v: T) {
+    pub fn write<T: Send + 'static>(&self, h: crate::Input<T, B>, v: T) where B: 'static {
         self.send(move |cx| cx[h] = v);
     }
 }

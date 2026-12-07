@@ -55,3 +55,7 @@ required-features = ["dioxus"]
 [[example]]
 name = "dioxus_churn"
 required-features = ["dioxus"]
+
+[[test]]
+name = "fresh"
+required-features = ["std"]

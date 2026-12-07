@@ -1,0 +1,55 @@
+//! Fresh brands: a lifetime of their own per context.
+
+use craft_planes::{Cx, Derived, Fresh, Input, Local};
+
+#[test]
+fn handles_are_bare_ids_and_contexts_many() {
+    assert_eq!(std::mem::size_of::<Input<u64, Fresh<'static, 'static>>>(), 8);
+    assert_eq!(std::mem::size_of::<Derived<u64, Fresh<'static, 'static>>>(), 8);
+    for n in 0..100u64 {
+        craft_planes::fresh(|cx| {
+            let x = cx.input(n);
+            let d = cx.derive(move |cx| cx[x] * 2);
+            cx[x] += 1;
+            assert_eq!(cx[d], 2 * (n + 1));
+        });
+    }
+}
+
+/// Rules, effects and cleanups may borrow what outlives the `fresh` call.
+#[test]
+fn rules_borrow_from_outside() {
+    let table = vec![10u64, 20, 30];
+    let log = std::cell::RefCell::new(Vec::new());
+    let (table, seen) = (&table, &log);
+    craft_planes::fresh(|cx| {
+        let i = cx.input(0usize);
+        let v = cx.derive(move |cx| table[cx[i]]);
+        cx.effect(move |cx| cx[v], move |_, v| seen.borrow_mut().push(v));
+        cx.flush();
+        cx.transaction(|cx| cx[i] = 2);
+        let (s, ()) = cx.scope(|cx| cx.on_cleanup(move |_| seen.borrow_mut().push(0)));
+        cx.dispose(s);
+    });
+    assert_eq!(*log.borrow(), [10, 30, 0]);
+}
+
+#[test]
+#[should_panic(expected = "made by `fresh` alone")]
+fn a_fresh_context_is_made_by_fresh_alone() {
+    let _ = Cx::<Local, Fresh<'static, 'static>>::new();
+}
+
+/// A shared fresh context settles on threads (scoped: its handles stay in).
+#[test]
+fn a_shared_fresh_context_settles() {
+    let factor = &3u64;
+    craft_planes::fresh_shared(|cx| {
+        let x = cx.input(1u64);
+        let ds: Vec<_> = (0..2_000u64).map(|i| cx.derive(move |cx| cx[x] * i * factor)).collect();
+        cx.__settle_with(4, 0);
+        cx[x] = 2;
+        cx.__settle_with(4, 0);
+        for (i, &d) in ds.iter().enumerate() { assert_eq!(cx[d], 2 * i as u64 * factor); }
+    });
+}
