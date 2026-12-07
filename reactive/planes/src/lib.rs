@@ -1043,6 +1043,24 @@ macro_rules! handle {
             /// reads after that value is gone); covariant in the brand.
             _t: PhantomData<(fn(($($t,)*)) -> ($($t,)*), fn() -> B)>,
         }
+        impl<'r, 's, 'p, $($t,)*> $name<$($t,)* Fresh<'r, 's, 'p>> {
+            /// This handle as one of a scope within its own (`'t` inside
+            /// `'s`): what reading it there allows already ([`Under`]),
+            /// as a type, to pass to code of that scope. Never the other
+            /// way: a handle cannot outlive its scope.
+            ///
+            /// ```compile_fail
+            /// craft_planes::fresh(|cx| {
+            ///     let x = cx.input(1u64);
+            ///     cx.scope(|cx| {
+            ///         let y = cx.input(2u64);
+            ///         let _wider: craft_planes::Input<u64, _> = if true { x } else { y.within() };
+            ///     });
+            /// });
+            /// ```
+            #[inline(always)]
+            pub fn within<'t, 'q>(self) -> $name<$($t,)* Fresh<'r, 't, 'q>> where 's: 't { $name { id: self.id, stamp: (), _t: PhantomData } }
+        }
         impl<$($t,)* B: Brand> Clone for $name<$($t,)* B> { fn clone(&self) -> Self { *self } }
         impl<$($t,)* B: Brand> Copy for $name<$($t,)* B> {}
         // A handle is an index: it may go to any thread (its context

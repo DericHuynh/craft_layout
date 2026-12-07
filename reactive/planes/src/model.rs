@@ -62,6 +62,10 @@ pub struct Field<R, F, B: Brand = Dynamic> {
     _t: PhantomData<fn((R, F)) -> (R, F)>,
 }
 
+impl<'r, 's, 'p, R, F> Field<R, F, Fresh<'r, 's, 'p>> {
+    /// This handle in a scope within its own (as [`Input::within`]).
+    pub fn within<'t, 'q>(self) -> Field<R, F, Fresh<'r, 't, 'q>> where 's: 't { Field { value: self.value, af: self.af, node: self.node, first: self.first, end: self.end, offset: self.offset, stamp: (), _t: PhantomData } }
+}
 impl<R, F, B: Brand> Clone for Field<R, F, B> { fn clone(&self) -> Self { *self } }
 impl<R, F, B: Brand> Copy for Field<R, F, B> {}
 // A handle is an index: it may go to any thread.

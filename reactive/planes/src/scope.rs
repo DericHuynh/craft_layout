@@ -171,6 +171,10 @@ impl<M: Mode, B: Persistent> Cx<M, B> {
 
 /// A handler's id ([`Cx::handler`]): `Copy`, stale once its scope ends.
 pub struct Handler<E, B: Brand = Dynamic> { index: u32, generation: u32, stamp: B::Stamp, _e: PhantomData<fn(&E)> }
+impl<'r, 's, 'p, E> Handler<E, Fresh<'r, 's, 'p>> {
+    /// This handler's id in a scope within its own (as [`Input::within`]).
+    pub fn within<'t, 'q>(self) -> Handler<E, Fresh<'r, 't, 'q>> where 's: 't { Handler { index: self.index, generation: self.generation, stamp: (), _e: PhantomData } }
+}
 impl<E, B: Brand> Clone for Handler<E, B> { fn clone(&self) -> Self { *self } }
 impl<E, B: Brand> Copy for Handler<E, B> {}
 
@@ -209,6 +213,21 @@ impl<'r, 's, 'p, M: Mode> Cx<M, Fresh<'r, 's, 'p>> {
         // SAFETY: freed only when the scope ends; the scope's brand keeps
         // the reference within it.
         unsafe { &*p }
+    }
+
+    /// This context with its parent's lifetime taken as its own scope's
+    /// (`Fresh<'r, 's, 's>`): one lifetime to name a scope's context by (a
+    /// UI's `Ui<'b>`). What it makes and allows is the same: the parent's
+    /// lifetime only bounds the scope's (`'p: 's`), and nothing it makes
+    /// names it.
+    #[inline(always)]
+    pub fn flat(&mut self) -> &mut Cx<M, Fresh<'r, 's, 's>> { self.child() }
+
+    /// [`flat`](Self::flat), shared.
+    #[inline(always)]
+    pub fn flat_ref(&self) -> &Cx<M, Fresh<'r, 's, 's>> {
+        // SAFETY: as `child`: the same type up to lifetimes.
+        unsafe { &*(self as *const Self as *const Cx<M, Fresh<'r, 's, 's>>) }
     }
 
     /// This context seen by a child scope's build.

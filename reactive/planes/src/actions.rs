@@ -75,6 +75,11 @@ pub struct Resource<T, B: Brand = Dynamic> { cell: Async<T, B>, reload: Input<u6
 impl<T, B: Brand> Clone for Resource<T, B> { fn clone(&self) -> Self { *self } }
 impl<T, B: Brand> Copy for Resource<T, B> {}
 
+impl<'r, 's, 'p, T> Resource<T, Fresh<'r, 's, 'p>> {
+    /// This handle in a scope within its own (as [`Input::within`]).
+    pub fn within<'t, 'q>(self) -> Resource<T, Fresh<'r, 't, 'q>> where 's: 't { Resource { cell: self.cell.within(), reload: self.reload.within() } }
+}
+
 impl<T, B: Brand> Resource<T, B> {
     /// Its async cell (for `latest`, `is_pending`, `depend_on`).
     pub fn cell(self) -> Async<T, B> { self.cell }
@@ -93,6 +98,10 @@ impl<M: Mode, B: Brand, H: Under<B>, T> Index<Resource<T, H>> for Cx<M, B> {
 /// (an overlay of writes, each by its owner: an action, or a
 /// transaction).
 pub struct Optimistic<T, B: Brand = Dynamic> { cell: Derived<T, B>, overlay: Input<Vec<(u64, T)>, B> }
+impl<'r, 's, 'p, T> Optimistic<T, Fresh<'r, 's, 'p>> {
+    /// This handle in a scope within its own (as [`Input::within`]).
+    pub fn within<'t, 'q>(self) -> Optimistic<T, Fresh<'r, 't, 'q>> where 's: 't { Optimistic { cell: self.cell.within(), overlay: self.overlay.within() } }
+}
 impl<T, B: Brand> Clone for Optimistic<T, B> { fn clone(&self) -> Self { *self } }
 impl<T, B: Brand> Copy for Optimistic<T, B> {}
 

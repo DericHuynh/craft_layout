@@ -123,3 +123,16 @@ fn alloc_lives_with_its_scope() {
     });
     assert_eq!(dropped.get(), 2, "the root's with the context");
 }
+
+/// A parent's handle typed as a child scope's (`within`), for code of that
+/// scope that names its own brand.
+#[test]
+fn a_parent_handle_is_typed_within_a_child() {
+    use craft_planes::{Cx, Fresh, Input, Local};
+    fn double<'r, 'c, 'p>(cx: &Cx<Local, Fresh<'r, 'c, 'p>>, h: Input<u64, Fresh<'r, 'c, 'p>>) -> u64 { cx[h] * 2 }
+    craft_planes::fresh(|cx| {
+        let x = cx.input(4u64);
+        let (_, v) = cx.scope(|cx| double(cx, x.within()));
+        assert_eq!(v, 8);
+    });
+}
