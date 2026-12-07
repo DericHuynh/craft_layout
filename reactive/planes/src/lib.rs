@@ -1075,6 +1075,12 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     fn record(&self, target: Id) {
         // One compare in a rule: `PAR` and `NONE` are the two largest ids.
         if self.gr().running >= PAR { return self.record_outside(target); }
+        self.record_in(target)
+    }
+
+    /// `record` in a rule.
+    #[inline(always)]
+    fn record_in(&self, target: Id) {
         let g = self.g();
         let srcs = &g.reads[g.running_from..];
         if srcs.len() <= SMALL && srcs.contains(&target) { return; }
@@ -1358,6 +1364,66 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     fn check(&self, x: Id) {
         #[cfg(feature = "std")]
         if self.gr().running == PAR { par::wait_for(x) }
+        self.check_in(x)
+    }
+
+    /// Refreshes cell `x` and records the read: the read path. Outside a
+    /// rule (the same compare `record` makes) it is guarded: a panic in a
+    /// rule it runs resets the graph's frames.
+    #[inline(always)]
+    fn fetch(&self, x: Id) {
+        // One compare in a rule: `PAR` and `NONE` are the two largest ids.
+        if self.gr().running >= PAR { return self.fetch_outside(x); }
+        self.refresh(x);
+        self.record_in(x);
+    }
+
+    #[inline(always)]
+    fn fetch_outside(&self, x: Id) {
+        #[cfg(feature = "std")]
+        if self.gr().running == PAR { self.refresh(x); return par::record(x); }
+        self.outermost(|| self.refresh(x))
+    }
+
+    /// `f`, from outside any rule: a panic in a rule unwinds through a
+    /// guard that resets the graph's frames (`reset_frames`). Nothing on
+    /// the path that returns: the guard is forgotten.
+    #[inline(always)]
+    fn outermost(&self, f: impl FnOnce()) {
+        let guard = FrameGuard(self as *const Self);
+        f();
+        core::mem::forget(guard);
+    }
+
+    /// After a panic in a rule, caught outside every rule: no frame runs.
+    /// Each slot left computing is dirty and holds no value (it runs again,
+    /// afresh; a value it had is leaked, not dropped: it may be half
+    /// moved). The async path (`unwound`) has brought its frames down
+    /// already: nothing is left computing then.
+    #[cold]
+    #[inline(never)]
+    fn reset_frames(&self) {
+        let g = self.g();
+        g.running = NONE;
+        g.running_from = 0;
+        g.reads.clear();
+        g.checks.clear();
+        g.untracking = NONE;
+        g.kept.clear();
+        for fam in g.fams.0.iter_mut() {
+            for b in fam.marks.blocks.iter_mut() {
+                let c = b[COMPUTING];
+                if c == 0 { continue; }
+                b[COMPUTING] = 0;
+                b[PRESENT] &= !c;
+                b[CHECK] &= !c;
+                b[DIRTY] |= c;
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn check_in(&self, x: Id) {
         let base = self.g().checks.len();
         self.g().checks.push((x, 0));
         while self.g().checks.len() > base {
@@ -1457,10 +1523,14 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.receive();
         // Round by round: the effects pending now, in creation order; those
         // an effect's apply makes pending go to the next round.
+        // Guarded: a panic in an effect leaves no frame behind, and the
+        // flush ends (its scopes are buried by a later one).
+        let guard = FlushGuard(self as *const Self);
         for rounds in 0.. {
             assert!(rounds < 100_000, "effects keep writing what they read");
             if !self.deliver_round() { break; }
         }
+        core::mem::forget(guard);
         self.flushed();
     }
 
@@ -1490,6 +1560,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             // Each family's slots come in creation order already: one family
             // needs nothing, several a stable sort that merges the runs.
             if families > 1 { round.sort_by_key(|e| e.0); }
+            // A panic in an effect: the round is pending again (those
+            // delivered are fresh: nothing to deliver).
+            let guard = Repend(self as *const Self, &round as *const Vec<(u64, Id)>);
             for &(_, x) in &round {
                 let (f, s) = (fam_of(x), slot_of(x));
                 // One disposed by an apply before it, this round, looks fresh
@@ -1507,6 +1580,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                     unsafe { (*ops).apply(self, s) };
                 }
             }
+            core::mem::forget(guard);
             // Kept for the next round while small; a large one's memory goes
             // (kept, it costs 16 to 32 bytes an effect).
             if round.capacity() <= 1024 { self.g.get_mut().round = round; }
@@ -1535,6 +1609,44 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 }
 
 // ---------------------------------------------------------------- whole
+
+/// Dropped only while unwinding (forgotten otherwise): resets the frames of
+/// the graph it points to (`Cx::reset_frames`).
+struct FrameGuard<M: Mode, B: Brand>(*const Cx<M, B>);
+
+impl<M: Mode, B: Brand> Drop for FrameGuard<M, B> {
+    // SAFETY: made from a live `&Cx`, dropped within its borrow.
+    fn drop(&mut self) { unsafe { (*self.0).reset_frames() } }
+}
+
+/// `flush`'s: the frames reset, and the flush ends.
+struct FlushGuard<M: Mode, B: Brand>(*const Cx<M, B>);
+
+impl<M: Mode, B: Brand> Drop for FlushGuard<M, B> {
+    fn drop(&mut self) {
+        // SAFETY: made from a live `&mut Cx`, dropped within its borrow.
+        let cx = unsafe { &*self.0 };
+        cx.reset_frames();
+        cx.g().sc.flushing -= 1;
+    }
+}
+
+/// A round of effects: on a panic, pending again (their families queued).
+struct Repend<M: Mode, B: Brand>(*const Cx<M, B>, *const Vec<(u64, Id)>);
+
+impl<M: Mode, B: Brand> Drop for Repend<M, B> {
+    fn drop(&mut self) {
+        // SAFETY: the context and the round outlive the guard (made before
+        // it in `deliver_round`).
+        let (cx, round) = unsafe { (&*self.0, &*self.1) };
+        let g = cx.g();
+        for &(_, x) in round {
+            let fam = &mut g.fams[fam_of(x) as usize];
+            fam.marks.set(PENDING, slot_of(x));
+            if !fam.queued { fam.queued = true; g.pending.push(fam_of(x)); }
+        }
+    }
+}
 
 /// `Fam::proxy` of a family not read whole. (A slot of the `Whole`
 /// family, not an id: it fits the record's padding.)
@@ -1718,8 +1830,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     fn read_whole(&self, f: u32) {
         let p = self.proxy_of(f);
         let p = if p == NONE { self.make_proxy(f) } else { p };
-        self.refresh(p);
-        self.record(p);
+        self.fetch(p);
     }
 
     /// Family `f`'s proxy, or `NONE`.
@@ -1758,8 +1869,14 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         p
     }
 
-    /// Member `m` of family `f` was made: its proxy (if any) reads it too,
-    /// and runs again (the membership changed).
+    /// Member `m` of family `f` was made (and computed): its proxy reads it
+    /// too, and runs now (the membership changed), so its readers are raised
+    /// to dirty: one being checked (past the proxy, a source that was
+    /// clean) runs again. A rule that read the proxy in its running frame
+    /// (it, or a rule it reads, made the member) is not raised: it is
+    /// subscribed when its run ends, or cleared then. The member is its own
+    /// doing (a family is read whole only by `depend_on`, which has no
+    /// value to be stale).
     #[cold]
     fn member_made(&self, f: u32, m: Id) {
         let g = self.g();
@@ -1770,6 +1887,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         g.reads.push(m);
         self.reconcile(p, start);
         self.family_changed(f);
+        self.refresh(p);
     }
 
     /// Family `f`'s membership changed: its proxy (if any) is raised.
@@ -1992,8 +2110,7 @@ impl<M: Mode, B: Brand, H: Under<B>, T> Index<Derived<T, H>> for Cx<M, B> {
     #[inline(always)]
     fn index(&self, h: Derived<T, H>) -> &T {
         h.of(self);
-        self.refresh(h.id);
-        self.record(h.id);
+        self.fetch(h.id);
         self.derived_value(h.id)
     }
 }
@@ -2157,28 +2274,27 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             self.record(x);
             return self.derived_value(x);
         }
-        let s = {
+        let (s, made) = {
             let fam = &mut self.g().fams[f as usize];
             // SAFETY: a family's column begins with its `Members<K, V>`
             // (`repr(C)`), whatever its rule's type.
             let col = fam.ops as *const dyn Ops<M, B> as *const Members<K, V>;
             let index = unsafe { &mut *(*col).index.get() };
             match index.get(key) {
-                Some(s) => s,
+                Some(s) => (s, false),
                 None => {
                     let s = unsafe { (*col).keys.push(key.clone()) };
                     unsafe { (*col).vals.push(MaybeUninit::uninit()) };
                     index.get_or_insert(key.clone(), || s);
                     fam.slot();
                     fam.marks.set(DIRTY, s);
-                    if fam.proxy != NO_PROXY { self.member_made(f, id(f, s)); }
-                    s
+                    (s, fam.proxy != NO_PROXY)
                 }
             }
         };
         let x = id(f, s);
-        self.refresh(x);
-        self.record(x);
+        if made { self.refresh(x); self.member_made(f, x); }
+        self.fetch(x);
         self.derived_value(x)
     }
 }

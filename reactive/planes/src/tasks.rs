@@ -203,7 +203,7 @@ impl<M: Mode, B: Brand> AnyCx for Cx<M, B> {
         if !ok { panic!("a handle read in a future of another context") }
         match kind {
             Kind::Input | Kind::State => self.record(x),
-            Kind::Derived => { self.refresh(x); self.record(x); }
+            Kind::Derived => self.fetch(x),
             Kind::Async => self.read_async(x),
             _ => unreachable!(),
         }

@@ -400,6 +400,26 @@ remains the comparing write.
   caller.
 - `tests/effects.rs`: effects writing cells other effects read, untracked
   reads.
+- `tests/model.rs`: random graphs (inputs, rules over cells, members, a
+  family `depend_on`, a collection iterated, keys present or missing,
+  `depend_on`, untracked reads, branches; a sum, a mapped sum reading an
+  input; effects; transactions) against a model, checking runs as well as
+  values: every rule's value is the model's, every run has a cause
+  (something it read last time differs now), none is missed (after reads,
+  what each read last time is what it reads now), effects deliver the
+  settled value and never the same twice. Locally and settled on 3
+  threads; 100,000 seeds. Seeded mutants (a member made not raising the
+  proxy, a write not raising it, a proxy run not refreshing members) each
+  fail it. It found: a group reader rerunning for members it made itself
+  through a rule it read, and a member made during a check not rerunning
+  a group reader already checked past the proxy.
+- `tests/collections.rs`: families, collections, sums, state cells,
+  `on_change`, transactions, and panics: a rule that panics (caught
+  outside every rule) leaves the graph sound, the slot runs again (no
+  false "cycle"), unrelated reads are outside any frame; an effect that
+  panics in `flush` is delivered by the next flush. (Reads outside a rule
+  carry a guard, on the compare `record` made anyway: a panic resets the
+  frames; slots left computing are dirty again, a value they had leaked.)
 - `tests/memory.rs`, `examples/compare.rs`: the numbers below.
 
 ## Results (x86-64, release)

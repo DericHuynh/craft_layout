@@ -67,3 +67,11 @@ required-features = ["std"]
 [[test]]
 name = "tracking"
 required-features = ["std"]
+
+[[test]]
+name = "model"
+required-features = ["std"]
+
+[[test]]
+name = "collections"
+required-features = ["std"]
