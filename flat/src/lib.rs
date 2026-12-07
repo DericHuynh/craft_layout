@@ -500,9 +500,9 @@ pub struct Tree {
     /// children), so a solve after an edit need not read every one: made
     /// when first asked, then kept exact by every edit.
     wide: core::cell::RefCell<BTreeMap<u32, Summary>>,
-    /// The last incremental solve's passes, for diagnosis.
-    #[doc(hidden)]
-    pub last_passes: Vec<(Axis, Vec<(u32, Len)>)>,
+    /// The engine's tables, kept from one incremental solve to the next (an
+    /// edit's are small; a full solve's are dropped).
+    scratch: Option<alloc::boxed::Box<engine::Scratch>>,
 }
 
 /// `a / b` for `b > 0`, rounded to the nearest, ties to even.
@@ -524,7 +524,7 @@ impl Tree {
             texts: Vec::new(), free_texts: Vec::new(), words: Vec::new(),
             items: Vec::new(), item_table: Table::new(Item::default()),
             kept: [Plane::default(), Plane::default()], sizes: [Vec::new(), Vec::new()], window: [0; 2],
-            solved: false, dirty: Vec::new(), reframed: Vec::new(), wide: Default::default(), last_passes: Vec::new(),
+            solved: false, dirty: Vec::new(), reframed: Vec::new(), wide: Default::default(), scratch: Default::default(),
         };
         let root = tree.make(root.into(), &[]);
         (tree, root)
@@ -1032,20 +1032,44 @@ impl Tree {
     /// ([`engine::propagate`]) over this tree's links and its kinds' rules.
     fn solve_edits(&mut self) -> usize {
         let mut dirty = core::mem::take(&mut self.dirty);
-        self.dirty = Vec::new();
         dirty.retain(|&slot| self.kind[slot as usize] != Kind::Free && (slot == 0 || self.parent[slot as usize] != NONE));
         dirty.sort_unstable();
         dirty.dedup();
         self.reframed.sort_unstable();
         self.reframed.dedup();
-        let propagated = engine::propagate(&*self, &dirty);
-        self.reframed = Vec::new();
-        self.last_passes = propagated.passes;
-        let new = propagated.lengths;
-        // Keep the new lengths: each touched slot's, the other axis's as it
-        // stood where only one was laid out.
-        let touched: Vec<u32> = new[0].keys().chain(new[1].keys().filter(|&slot| !new[0].contains(slot))).collect();
-        let sized: Vec<(u32, [Len; 2])> = touched.iter().map(|&slot| {
+        let mut scratch = self.scratch.take().unwrap_or_default();
+        engine::propagate_in(&*self, &dirty, &mut scratch);
+        self.reframed.clear();
+        dirty.clear();
+        self.dirty = dirty;
+        let laid_out = self.keep_lengths(&scratch.lengths);
+        // An edit's tables are kept for the next; a large solve's dropped.
+        if scratch.capacity() <= 1 << 12 { self.scratch = Some(scratch); }
+        laid_out
+    }
+
+    /// Keeps the lengths a propagation laid out (`new`, by axis); the
+    /// number of slots laid out.
+    fn keep_lengths(&mut self, new: &[engine::Members; 2]) -> usize {
+        let touched = || new[0].keys().chain(new[1].keys().filter(|&slot| !new[0].contains(slot)));
+        // The same lengths kept: written in place, each axis's own.
+        let n = self.kind.len();
+        let same = (0..2).all(|axis| self.kept[axis].words.len() >= n.div_ceil(64)
+            && touched().all(|slot| self.kept[axis].get(slot as usize) == self.keeps(slot as usize, axis)));
+        if same {
+            for axis in 0..2 {
+                for (slot, length) in new[axis].iter() {
+                    if self.kept[axis].get(slot as usize) {
+                        let at = self.kept[axis].rank(slot as usize);
+                        self.sizes[axis][at] = length;
+                    }
+                }
+            }
+            return touched().count();
+        }
+        // Else each touched slot's, the other axis's as it stood where only
+        // one was laid out, and the columns rebuilt.
+        let sized: Vec<(u32, [Len; 2])> = touched().map(|slot| {
             let old = self.size_at(slot as usize);
             (slot, core::array::from_fn(|axis| new[axis].get(slot).unwrap_or(old[axis])))
         }).collect();
@@ -1053,13 +1077,27 @@ impl Tree {
         sized.len()
     }
 
+    /// The last incremental solve's passes, for diagnosis: each one's axis
+    /// and the members it changed.
+    #[doc(hidden)]
+    pub fn last_passes(&self) -> Vec<(Axis, Vec<(u32, Len)>)> {
+        self.scratch.as_ref().map_or(Vec::new(), |scratch| scratch.passes())
+    }
+
     /// A child's contribution to its stack's content along `axis`: its fixed
     /// length, its length where it fits its content, nothing where it fills.
     fn contribution(&self, c: usize, axis: Axis, length: Len) -> Len {
+        self.contribution_with(c, axis, || length)
+    }
+
+    /// [`contribution`](Self::contribution), the length read only where it
+    /// counts: a child that fits its content.
+    #[inline]
+    fn contribution_with(&self, c: usize, axis: Axis, length: impl FnOnce() -> Len) -> Len {
         let frame = self.frame(c);
         match frame.size[axis] {
             Size::Px(px) => frame.bound(axis, px),
-            Size::Fit => length,
+            Size::Fit => length(),
             // A child that fills, or is a fraction, takes what room there is:
             // it asks only for its minimum.
             Size::Fill | Size::Frac(_) => frame.bound(axis, 0),
@@ -1116,17 +1154,25 @@ impl Tree {
         self.window = window;
         self.dirty = Vec::new();
         self.reframed = Vec::new();
+        self.scratch = None;
         // Every member stale, none kept: the engine computes them all.
         let order = self.preorder(0);
         self.kept = [Plane::default(), Plane::default()];
         self.sizes = [Vec::new(), Vec::new()];
         let new = engine::propagate(&*self, &order).lengths;
+        // Shown: in the preorder, under no hidden node (parents come first).
+        let mut shown = Plane::with_len(n);
+        for &slot in &order {
+            let s = slot as usize;
+            let parent_shown = s == 0 || shown.get(self.parent[s] as usize);
+            if parent_shown && !self.frame(s).hidden { shown.set(s); }
+        }
         // Kept where not derived, axis by axis, packed by slot.
         for axis in 0..2 {
             let mut kept = Plane::with_len(n);
             let mut lengths = Vec::new();
             for s in 0..n {
-                if self.keeps(s, axis) {
+                if shown.get(s) && !self.derived(s, axis) {
                     kept.set(s);
                     lengths.push(new[axis].get(s as u32).unwrap());
                 }
@@ -1259,7 +1305,7 @@ impl Tree {
         let columns = grid.columns.clamp(1, 4) as usize;
         let mut widest = alloc::vec![0 as Len; columns];
         for (k, &c) in items.iter().enumerate() {
-            let w = self.contribution(c as usize, 0, width(c));
+            let w = self.contribution_with(c as usize, 0, || width(c));
             widest[k % columns] = widest[k % columns].max(w);
         }
         move |column: usize| widest.get(column).copied().unwrap_or(0)
@@ -1293,7 +1339,7 @@ impl Tree {
         // child that fills asks only its minimum), not its final size.
         let lines = self.lines(s, stack, room[main], &|c| {
             let size = sizes.iter().find(|e| e.0 == c).map_or([0; 2], |e| e.1);
-            core::array::from_fn(|a| if a == main { self.asks(stack, c, a, size[a], Some(room[main])) } else { self.contribution(c as usize, a, size[a]) })
+            core::array::from_fn(|a| if a == main { self.asks(stack, c, a, || size[a], Some(room[main])) } else { self.contribution(c as usize, a, size[a]) })
         });
         let mut places = Vec::with_capacity(sizes.len());
         let (mut at, mut line_start) = (0, 0);
@@ -1364,7 +1410,7 @@ impl Tree {
     /// line, its length then changes without moving it to another line: no
     /// cycle between lines, widths and heights.
     /// A fraction along the wrap asks for its part of the wrap's `room`.
-    fn asks(&self, stack: &Stack, c: u32, axis: Axis, length: Len, room: Option<Len>) -> Len {
+    fn asks(&self, stack: &Stack, c: u32, axis: Axis, length: impl FnOnce() -> Len, room: Option<Len>) -> Len {
         let frame = self.frame(c as usize);
         let cross = 1 - stack.axis;
         if axis == stack.axis && let (Size::Frac(f), Some(room)) = (frame.size[axis], room) {
@@ -1373,7 +1419,7 @@ impl Tree {
         if axis == stack.axis && frame.size[cross] == Size::Fill && frame.size[axis] == Size::Fit {
             return self.hypothetical(c, axis, cross, frame.bound(cross, 0));
         }
-        self.contribution(c as usize, axis, length)
+        self.contribution_with(c as usize, axis, length)
     }
 
     /// `c`'s length along `axis` when its length along `across` is `given`:
@@ -1472,7 +1518,7 @@ impl engine::Graph for Tree {
             // item, with the gaps.
             Decl::Grid(grid) => {
                 let items: Vec<u32> = self.shown(i).collect();
-                let widest = items.iter().map(|&c| self.contribution(c as usize, axis, child(c))).max().unwrap_or(0);
+                let widest = items.iter().map(|&c| self.contribution_with(c as usize, axis, || child(c))).max().unwrap_or(0);
                 let tracks = grid.tracks(axis, items.len());
                 match grid.template.filter(|_| axis == 0) {
                     // A template that fits its content: fixed tracks as
@@ -1504,8 +1550,8 @@ impl engine::Graph for Tree {
                 let room = (other(s, main) - padding[0] - padding[1]).max(0);
                 let outer = |c: u32| -> [Len; 2] {
                     let mut o = [0; 2];
-                    o[main] = self.asks(&stack, c, main, other(c, main), Some(room));
-                    o[axis] = self.contribution(c as usize, axis, child(c));
+                    o[main] = self.asks(&stack, c, main, || other(c, main), Some(room));
+                    o[axis] = self.contribution_with(c as usize, axis, || child(c));
                     o
                 };
                 let lines = self.lines(i, &stack, room, &outer);
@@ -1515,7 +1561,7 @@ impl engine::Graph for Tree {
             Decl::Stack(stack) => {
                 let (mut content, mut count) = (0 as Len, 0);
                 for c in self.shown(i) {
-                    let outer = if stack.wrap.is_some() { self.asks(&stack, c, axis, child(c), None) } else { self.contribution(c as usize, axis, child(c)) };
+                    let outer = if stack.wrap.is_some() { self.asks(&stack, c, axis, || child(c), None) } else { self.contribution_with(c as usize, axis, || child(c)) };
                     content = if axis == stack.axis { content + outer } else { content.max(outer) };
                     count += 1;
                 }
@@ -1607,8 +1653,8 @@ impl engine::Graph for Tree {
             let outer = |c: u32| -> [Len; 2] {
                 let mut o = [0; 2];
                 for a in 0..2 {
-                    let length = if a == axis { child(c) } else { other(c, a) };
-                    o[a] = if a == main { self.asks(&stack, c, a, length, Some(main_room)) } else { self.contribution(c as usize, a, length) };
+                    let length = || if a == axis { child(c) } else { other(c, a) };
+                    o[a] = if a == main { self.asks(stack, c, a, length, Some(main_room)) } else { self.contribution_with(c as usize, a, length) };
                 }
                 o
             };
@@ -1621,7 +1667,7 @@ impl engine::Graph for Tree {
                 // Along the line, what each child asks for is its final
                 // length: a child that fills across keeps its hypothetical
                 // length when stretched (its content overflows), as CSS.
-                let asks = |c: u32| self.asks(&stack, c, axis, child(c), Some(room));
+                let asks = |c: u32| self.asks(&stack, c, axis, || child(c), Some(room));
                 let shares = if axis == main { self.shares(line, axis, room, stack.gap, room, &asks) } else { engine::Members::new() };
                 for &c in line {
                     let length = match self.frame(c as usize).size[axis] {
@@ -1637,7 +1683,7 @@ impl engine::Graph for Tree {
             return;
         }
         let children: Vec<u32> = self.shown(i).collect();
-        let asks = |c: u32| self.contribution(c as usize, axis, child(c));
+        let asks = |c: u32| self.contribution_with(c as usize, axis, || child(c));
         let shares = if axis == main { self.shares(&children, axis, room, stack.gap, room - gaps, &asks) } else { engine::Members::new() };
         for c in children {
             out(c, given(c, shares.get(c), room));
@@ -1671,6 +1717,17 @@ impl engine::Graph for Tree {
 
     fn sized_by_content(&self, s: u32, axis: Axis) -> bool {
         self.frame(s as usize).size[axis] == Size::Fit
+    }
+
+    /// Only its words changed: its parent reads nothing of it but its fold.
+    fn reshaped(&self, s: u32) -> bool {
+        self.is_reframed(s)
+    }
+
+    /// A wrap breaks lines at its children's hypothetical sizes, which move
+    /// with their subtrees though their folds stand.
+    fn reads_folds(&self, s: u32) -> bool {
+        self.stack(s as usize).is_some_and(|stack| stack.wrap.is_some())
     }
 
     /// A stack that does not wrap: along its axis, the content was the sum of

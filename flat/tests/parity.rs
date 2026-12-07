@@ -234,7 +234,7 @@ impl Pair {
         self.visited += self.flat.solve(window);
         let converged = !craft_flat::engine::NOT_CONVERGED.load(std::sync::atomic::Ordering::Relaxed);
         if !converged {
-            for (axis, changed) in &self.flat.last_passes {
+            for (axis, changed) in &self.flat.last_passes() {
                 eprintln!("pass {axis}: {:?}", changed.iter().map(|&(s, v)| (s, v as f64 / 65536.0)).collect::<Vec<_>>());
             }
             panic!("{context}: the solve did not converge");

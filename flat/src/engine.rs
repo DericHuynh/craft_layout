@@ -20,14 +20,14 @@ use alloc::vec::Vec;
 use crate::{Axis, Len};
 
 /// Slots to lengths, for what a propagation touches: open addressing in a
-/// power-of-two table (a slot's place is the top bits of a multiplicative
-/// hash, probed linearly), so a read or write takes constant time and the
-/// table grows with what is touched, not with the tree.
+/// power-of-two table (a slot's place is its low bits, probed linearly), so a read or write takes constant time and the
+/// table grows with what is touched, not with the tree. Cleared in time
+/// proportional to what it held, so a solve's tables are reused.
 #[derive(Clone, Default)]
 pub struct Members {
     keys: Vec<u32>,
     values: Vec<Len>,
-    /// The slots in the order they were first written: iteration.
+    /// The places written, in the order first written: iteration, clearing.
     order: Vec<u32>,
 }
 
@@ -46,10 +46,30 @@ impl Members {
 
     pub fn is_empty(&self) -> bool { self.order.is_empty() }
 
+    /// Its table's size.
+    pub fn capacity(&self) -> usize { self.keys.len() }
+
+    /// Makes room for `n` slots without growing (emptied).
+    pub fn reserve(&mut self, n: usize) {
+        if self.keys.len() < n * 2 { *self = Members::with_capacity(n); } else { self.clear(); }
+    }
+
+    /// Empties it, keeping its table.
+    pub fn clear(&mut self) {
+        if self.order.len() * 4 >= self.keys.len() {
+            self.keys.fill(EMPTY);
+        } else {
+            for &at in &self.order { self.keys[at as usize] = EMPTY; }
+        }
+        self.order.clear();
+    }
+
+    /// Slots are small dense integers: a slot's place is its low bits, so
+    /// a table as large as the tree is an array indexed by slot (walked in
+    /// order, no collisions), and a small one probes from there.
     #[inline]
     fn place(&self, s: u32) -> usize {
-        let bits = self.keys.len().trailing_zeros();
-        (s.wrapping_mul(0x9E37_79B1) as u64 >> (32 - bits)) as usize
+        s as usize & (self.keys.len() - 1)
     }
 
     #[inline]
@@ -74,6 +94,7 @@ impl Members {
     pub fn contains(&self, s: u32) -> bool { self.find(s).is_some() }
 
     /// Writes `s`'s length; its earlier one, if it had one.
+    #[inline]
     pub fn insert(&mut self, s: u32, value: Len) -> Option<Len> {
         if (self.order.len() + 1) * 2 > self.keys.len() { self.grow(); }
         let mask = self.keys.len() - 1;
@@ -84,7 +105,7 @@ impl Members {
             if key == EMPTY {
                 self.keys[at] = s;
                 self.values[at] = value;
-                self.order.push(s);
+                self.order.push(at as u32);
                 return None;
             }
             at = (at + 1) & mask;
@@ -94,14 +115,16 @@ impl Members {
     fn grow(&mut self) {
         let capacity = (self.keys.len() * 2).max(16);
         let old = core::mem::replace(self, Members { keys: alloc::vec![EMPTY; capacity], values: alloc::vec![0; capacity], order: Vec::with_capacity(capacity / 2) });
-        for &s in &old.order {
-            let value = old.values[old.find(s).unwrap()];
-            self.insert(s, value);
+        for &at in &old.order {
+            self.insert(old.keys[at as usize], old.values[at as usize]);
         }
     }
 
     /// The slots, in the order first written.
-    pub fn keys(&self) -> impl Iterator<Item = u32> + '_ { self.order.iter().copied() }
+    pub fn keys(&self) -> impl Iterator<Item = u32> + '_ { self.order.iter().map(|&at| self.keys[at as usize]) }
+
+    /// The slots and their lengths, in the order first written.
+    pub fn iter(&self) -> impl Iterator<Item = (u32, Len)> + '_ { self.order.iter().map(|&at| (self.keys[at as usize], self.values[at as usize])) }
 }
 
 /// A tree as the engine reads it: its links, which members are kept, and
@@ -138,6 +161,13 @@ pub trait Graph {
     /// the other axis (a row wrap's height, where its children's widths
     /// break its lines).
     fn reads_children_across(&self, s: u32, axis: Axis) -> bool;
+    /// Whether edited slot `s` changed what its parent reads of it beyond
+    /// its fold (its declaration, its place): its parent is folded again.
+    fn reshaped(&self, s: u32) -> bool { let _ = s; true }
+    /// Whether `s` reads more of its children than their folds (a wrap
+    /// breaking lines at their hypothetical sizes): folded again whenever a
+    /// child is.
+    fn reads_folds(&self, s: u32) -> bool { let _ = s; true }
     /// Whether `s`'s member along `axis` is its fold (it fits its content):
     /// otherwise nothing reads the fold, and it is not computed.
     fn sized_by_content(&self, s: u32, axis: Axis) -> bool { let _ = (s, axis); true }
@@ -158,6 +188,50 @@ pub trait Graph {
     }
 }
 
+/// What a propagation computed, and the tables it computed it in, kept
+/// for the next: the members it laid out (`lengths`, by axis) and each
+/// pass's changes (for diagnosis).
+#[derive(Default)]
+pub struct Scratch {
+    pub lengths: [Members; 2],
+    /// Each pass: its axis and where its changes end in `changed`.
+    passes: Vec<(Axis, usize)>,
+    changed: Vec<(u32, Len)>,
+    edited: Members,
+    seeds: Members,
+    pending: [Vec<u32>; 2],
+    depth: Members,
+    path: Vec<u32>,
+    found: Vec<u32>,
+    start: Vec<usize>,
+    up: Vec<u32>,
+    first_kid: Members,
+    next_kid: Members,
+    fit: Members,
+    folded: Members,
+    raised: Members,
+    tops: Vec<u32>,
+    done: Members,
+    queue: Vec<(u32, bool, Option<Len>)>,
+    givens: Vec<(u32, Len)>,
+    changes: Vec<(u32, Len, Len)>,
+}
+
+impl Scratch {
+    /// The passes of the last propagation: each one's axis and the members
+    /// it changed.
+    pub fn passes(&self) -> Vec<(Axis, Vec<(u32, Len)>)> {
+        let mut at = 0;
+        self.passes.iter().map(|&(axis, end)| { let pass = (axis, self.changed[at..end].to_vec()); at = end; pass }).collect()
+    }
+
+    /// The largest table it holds.
+    pub fn capacity(&self) -> usize {
+        [&self.lengths[0], &self.lengths[1], &self.edited, &self.seeds, &self.depth, &self.first_kid, &self.next_kid, &self.fit, &self.folded, &self.raised, &self.done]
+            .iter().map(|m| m.capacity()).max().unwrap_or(0)
+    }
+}
+
 /// What a propagation computed: the members it laid out, by axis.
 pub struct Propagated {
     pub lengths: [Members; 2],
@@ -174,54 +248,79 @@ const MAX_PASSES: usize = 8;
 #[doc(hidden)]
 pub static NOT_CONVERGED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
+/// [`propagate_in`] in tables of its own.
+pub fn propagate(graph: &impl Graph, stale: &[u32]) -> Propagated {
+    let mut scratch = Scratch::default();
+    propagate_in(graph, stale, &mut scratch);
+    let passes = scratch.passes();
+    Propagated { lengths: core::mem::take(&mut scratch.lengths), passes }
+}
+
 /// Propagates the edits to `stale` (the slots whose declarations, content
 /// or children changed) through `graph`: a pass along x, one along y, then
 /// passes alternating while members that read the other axis see it change
 /// (a column wrap's width follows its height, a text's height its width).
-pub fn propagate(graph: &impl Graph, stale: &[u32]) -> Propagated {
-    let mut edited = Members::with_capacity(stale.len());
-    for &s in stale { edited.insert(s, 0); }
-    let mut lengths: [Members; 2] = [Members::with_capacity(stale.len()), Members::with_capacity(stale.len())];
-    let mut pending: [Vec<u32>; 2] = [stale.to_vec(), stale.to_vec()];
+/// The members laid out are left in `scratch.lengths`.
+pub fn propagate_in(graph: &impl Graph, stale: &[u32], scratch: &mut Scratch) {
+    let [x, y] = &mut scratch.lengths;
+    for m in [x, y, &mut scratch.edited] { m.clear(); }
+    scratch.passes.clear();
+    scratch.changed.clear();
+    for &s in stale { scratch.edited.insert(s, 0); }
+    for axis in 0..2 { scratch.pending[axis].clear(); scratch.pending[axis].extend_from_slice(stale); }
     let mut axis = 0;
-    let mut passes = Vec::new();
     for _ in 0..MAX_PASSES {
-        if pending[0].is_empty() && pending[1].is_empty() { break; }
-        let seeds = core::mem::take(&mut pending[axis]);
-        if !seeds.is_empty() {
-            let [x, y] = &mut lengths;
-            let (new, across) = if axis == 0 { (x, &*y) } else { (y, &*x) };
-            let changed = pass(graph, axis, &seeds, &edited, across, new);
+        if scratch.pending[0].is_empty() && scratch.pending[1].is_empty() { break; }
+        if !scratch.pending[axis].is_empty() {
+            let from = scratch.changed.len();
+            pass(graph, axis, scratch);
             // Members that read this axis across, where it changed: the
             // member's own, or its parent's.
-            for &(s, _) in &changed {
-                if graph.reads_across(s, 1 - axis) { pending[1 - axis].push(s); }
+            for k in from..scratch.changed.len() {
+                let s = scratch.changed[k].0;
+                if graph.reads_across(s, 1 - axis) { scratch.pending[1 - axis].push(s); }
                 if let Some(parent) = graph.parent(s).filter(|&p| graph.reads_children_across(p, 1 - axis)) {
-                    pending[1 - axis].push(parent);
+                    scratch.pending[1 - axis].push(parent);
                 }
             }
-            passes.push((axis, changed));
+            scratch.passes.push((axis, scratch.changed.len()));
         }
         axis = 1 - axis;
     }
-    if !(pending[0].is_empty() && pending[1].is_empty()) {
+    if !(scratch.pending[0].is_empty() && scratch.pending[1].is_empty()) {
         NOT_CONVERGED.store(true, core::sync::atomic::Ordering::Relaxed);
     }
-    Propagated { lengths, passes }
 }
 
-/// One pass along `axis`, from `seeds`: up the fold edges, then down the
-/// broadcast edges, into `new`; `across` the other axis's new lengths. The
-/// members whose lengths it changed.
-fn pass(graph: &impl Graph, axis: Axis, seeds: &[u32], edited: &Members, across: &Members, new: &mut Members) -> Vec<(u32, Len)> {
-    // Up the fold edges: the seeds and their ancestors, deepest first, each
-    // from its children (new where computed, else current). A depth is the
-    // parent's plus one, memoized: a seed walks up only to the first slot
-    // already found.
-    let mut depth = Members::with_capacity(seeds.len());
-    let mut path: Vec<u32> = Vec::new();
-    let mut found: Vec<u32> = Vec::new();
-    for &seed in seeds {
+/// `s`'s affected children with their lengths before this pass and now
+/// (their folds where they have one), into `out`.
+fn changes_of(graph: &impl Graph, axis: Axis, s: u32, first_kid: &Members, next_kid: &Members, new: &Members, fit: &Members, out: &mut Vec<(u32, Len, Len)>) {
+    out.clear();
+    let mut kid = first_kid.get(s);
+    while let Some(c) = kid {
+        let c = c as u32;
+        let old = new.get(c).unwrap_or_else(|| graph.current(c, axis));
+        out.push((c, old, fit.get(c).unwrap_or(old)));
+        kid = next_kid.get(c);
+    }
+}
+
+/// One pass along `axis`, from the pending seeds: up the fold edges while
+/// folds change, then down the broadcast edges from the highest folded,
+/// into `scratch.lengths[axis]` (the other axis's read across); the
+/// members it changed appended to `scratch.changed`.
+fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
+    let Scratch { lengths, changed, edited, seeds: seed_set, pending, depth, path, found, start, up, first_kid, next_kid, fit, folded, raised, tops, done, queue, givens, changes, .. } = scratch;
+    let [x, y] = lengths;
+    let (new, across) = if axis == 0 { (x, &*y) } else { (y, &*x) };
+    let seeds = &mut pending[axis];
+    for m in [&mut *seed_set, &mut *depth] { m.reserve(seeds.len()); }
+    for m in [&mut *first_kid, &mut *next_kid, &mut *raised] { m.clear(); }
+    found.clear();
+    for &seed in seeds.iter() { seed_set.insert(seed, 0); }
+    // The seeds and their ancestors, with depths: a depth is the parent's
+    // plus one, memoized, so a seed walks up only to the first slot found.
+    for &seed in seeds.iter() {
         let mut at = Some(seed);
         let mut base = -1;
         while let Some(s) = at {
@@ -233,103 +332,131 @@ fn pass(graph: &impl Graph, axis: Axis, seeds: &[u32], edited: &Members, across:
             base += 1;
             depth.insert(s, base);
             found.push(s);
+            // Linked under its parent: what changed under it (not under an
+            // edited seed, folded and given lengths from every child).
+            if let Some(p) = graph.parent(s).filter(|&p| depth.contains(p) && !(seed_set.contains(p) && edited.contains(p))) {
+                if let Some(first) = first_kid.insert(p, s as Len) { next_kid.insert(s, first); }
+            }
         }
+    }
+    seeds.clear();
+    for m in [&mut *fit, &mut *folded, &mut *done] { m.reserve(found.len()); }
+    if new.capacity() < found.len() * 2 {
+        let mut grown = Members::with_capacity(new.len() + found.len());
+        for (s, v) in new.iter() { grown.insert(s, v); }
+        *new = grown;
     }
     // Deepest first: a counting sort by depth.
     let deepest = found.iter().map(|&s| depth.get(s).unwrap()).max().unwrap_or(0) as usize;
-    let mut start = alloc::vec![0usize; deepest + 2];
-    for &s in &found { start[deepest - depth.get(s).unwrap() as usize + 1] += 1; }
+    start.clear();
+    start.resize(deepest + 2, 0);
+    for &s in found.iter() { start[deepest - depth.get(s).unwrap() as usize + 1] += 1; }
     for d in 1..start.len() { start[d] += start[d - 1]; }
-    let mut up = alloc::vec![0u32; found.len()];
-    for &s in &found {
+    up.clear();
+    up.resize(found.len(), 0);
+    for &s in found.iter() {
         let d = deepest - depth.get(s).unwrap() as usize;
         up[start[d]] = s;
         start[d] += 1;
     }
-    // Each affected slot's affected children: what changed under it.
-    let mut kids_at = Members::new();
-    let mut kids: Vec<Vec<u32>> = Vec::new();
-    for &s in &found {
-        if let Some(p) = graph.parent(s).filter(|&p| depth.contains(p)) {
-            let at = match kids_at.get(p) {
-                Some(at) => at as usize,
-                None => { kids_at.insert(p, kids.len() as Len); kids.push(Vec::new()); kids.len() - 1 }
-            };
-            kids[at].push(s);
-        }
-    }
-    // A child's length before this pass, and now: its fold where it has one.
+    // Up the fold edges: a slot is folded again when it is a seed or a
+    // child of it raised (its fold moved, or it changed what its parent
+    // reads of it); it raises its parent likewise. Where nothing raises,
+    // the walk stops: the folds above stand.
     let before = |new: &Members, c: u32| new.get(c).unwrap_or_else(|| graph.current(c, axis));
-    let changes = |new: &Members, fit: &Members, s: u32| -> Vec<(u32, Len, Len)> {
-        kids_at.get(s).map_or(Vec::new(), |at| kids[at as usize].iter().map(|&c| {
-            let old = before(new, c);
-            (c, old, fit.get(c).unwrap_or(old))
-        }).collect())
-    };
-    let mut fit = Members::with_capacity(up.len());
-    for &s in &up {
-        if !graph.sized_by_content(s, axis) { continue; }
-        let again = if edited.contains(s) { None } else {
-            graph.fold_changed(s, axis, before(new, s), &changes(new, &fit, s))
-        };
-        let content = again.unwrap_or_else(|| {
-            let read = |c: u32, a: Axis| {
-                let map = if a == axis { &*new } else { across };
-                map.get(c).unwrap_or_else(|| graph.current(c, a))
-            };
-            let child = |c: u32| fit.get(c).unwrap_or_else(|| read(c, axis));
-            graph.fold(s, axis, &read, &child)
-        });
-        fit.insert(s, content);
-    }
-    // Down the broadcast edges, from the root, with each node's "room
-    // changed" bit.
-    let mut changed = Vec::new();
-    let top = graph.top();
-    let root_content = fit.get(top).unwrap_or_else(|| new.get(top).unwrap_or_else(|| graph.current(top, axis)));
-    let root = graph.root(axis, root_content);
-    let top_before = before(new, top);
-    if new.insert(top, root) != Some(root) { changed.push((top, root)); }
-    // Each with its "room changed" bit and its member before this pass.
-    let mut queue = alloc::vec![(top, edited.contains(top), top_before)];
-    let mut givens: Vec<(u32, Len)> = Vec::new();
-    while let Some((s, room_changed, was)) = queue.pop() {
-        let own = new.get(s).unwrap();
-        givens.clear();
-        // Only the children that changed, where the graph can tell. Its member
-        // stood when it did not change since the last solve (the bit: a
-        // virtual member's earlier value cannot be read back) nor since the
-        // last pass.
-        let partial = !edited.contains(s)
-            && graph.broadcast_changed(s, axis, own, !room_changed && own == was, &changes(new, &fit, s), &mut |c, given| givens.push((c, given)));
-        if !partial {
-            givens.clear();
-            let child = |c: u32| fit.get(c).unwrap_or_else(|| new.get(c).unwrap_or_else(|| graph.current(c, axis)));
-            let read = |c: u32, a: Axis| {
-                let map = if a == axis { &*new } else { across };
-                map.get(c).unwrap_or_else(|| graph.current(c, a))
-            };
-            graph.broadcast(s, axis, own, &read, &child, &mut |c, given| givens.push((c, given)));
+    for &s in up.iter() {
+        let mut kid = first_kid.get(s);
+        let mut raised_under = false;
+        while let Some(c) = kid {
+            if raised.contains(c as u32) { raised_under = true; break; }
+            kid = next_kid.get(c as u32);
         }
-        for &(c, given) in &givens {
-            // Changed: a kept member against what was kept (cutoff); a
-            // virtual one when what it follows changed; or one that became
-            // kept or stopped being.
-            let was = graph.previous(c, axis);
-            let kept = graph.kept(c, axis);
-            let is_edited = edited.contains(c);
-            let differs = is_edited || kept != was.is_some() || match was {
-                Some(old) => given != old,
-                None => room_changed && graph.follows(c, axis),
+        if !seed_set.contains(s) && !raised_under { continue; }
+        folded.insert(s, 0);
+        let mut moved = false;
+        if graph.sized_by_content(s, axis) {
+            let again = if edited.contains(s) { None } else {
+                changes_of(graph, axis, s, first_kid, next_kid, new, fit, changes);
+                graph.fold_changed(s, axis, before(new, s), changes)
             };
-            let earlier = new.get(c);
-            if depth.contains(c) || differs || earlier.is_some_and(|v| v != given) {
-                let was = earlier.unwrap_or_else(|| graph.current(c, axis));
-                new.insert(c, given);
-                if earlier != Some(given) { changed.push((c, given)); }
-                queue.push((c, differs, was));
+            let content = again.unwrap_or_else(|| {
+                let read = |c: u32, a: Axis| {
+                    let map = if a == axis { &*new } else { across };
+                    map.get(c).unwrap_or_else(|| graph.current(c, a))
+                };
+                let child = |c: u32| fit.get(c).unwrap_or_else(|| read(c, axis));
+                graph.fold(s, axis, &read, &child)
+            });
+            fit.insert(s, content);
+            // Read only where it decides: a seed parent is folded anyway.
+            moved = graph.parent(s).is_some_and(|p| !seed_set.contains(p)) && content != before(new, s);
+        }
+        if moved || (edited.contains(s) && graph.reshaped(s)) || graph.parent(s).is_some_and(|p| graph.reads_folds(p)) {
+            raised.insert(s, 0);
+        }
+    }
+    // The tops: folded slots whose parents were not (or the root). Their
+    // members stand, their parents' inputs being as they were, except the
+    // root's, which its fold and the window give.
+    tops.clear();
+    for &s in up.iter().rev() {
+        if folded.contains(s) && graph.parent(s).is_none_or(|p| !folded.contains(p)) { tops.push(s); }
+    }
+    let top = graph.top();
+    for &t in tops.iter() {
+        if done.contains(t) { continue; }
+        let earlier = new.get(t);
+        if t == top {
+            let root = graph.root(axis, fit.get(top).unwrap_or_else(|| before(new, top)));
+            if new.insert(top, root) != Some(root) { changed.push((top, root)); }
+        } else if earlier.is_none() {
+            new.insert(t, graph.current(t, axis));
+        }
+        // Down the broadcast edges, each with its "room changed" bit and its
+        // member before this pass.
+        queue.clear();
+        queue.push((t, edited.contains(t), earlier));
+        // Each with its member before this pass where it was in this one
+        // (else read when asked: as it stood).
+        while let Some((s, room_changed, earlier)) = queue.pop() {
+            done.insert(s, 0);
+            let own = new.get(s).unwrap();
+            givens.clear();
+            // Only the children that changed, where the graph can tell. Its
+            // member stood when it did not change since the last solve (the
+            // bit: a virtual member's earlier value cannot be read back) nor
+            // since the last pass.
+            let partial = !edited.contains(s) && {
+                changes_of(graph, axis, s, first_kid, next_kid, new, fit, changes);
+                let stood = !room_changed && own == earlier.unwrap_or_else(|| graph.current(s, axis));
+                graph.broadcast_changed(s, axis, own, stood, changes, &mut |c, given| givens.push((c, given)))
+            };
+            if !partial {
+                givens.clear();
+                let child = |c: u32| fit.get(c).unwrap_or_else(|| new.get(c).unwrap_or_else(|| graph.current(c, axis)));
+                let read = |c: u32, a: Axis| {
+                    let map = if a == axis { &*new } else { across };
+                    map.get(c).unwrap_or_else(|| graph.current(c, a))
+                };
+                graph.broadcast(s, axis, own, &read, &child, &mut |c, given| givens.push((c, given)));
+            }
+            for &(c, given) in givens.iter() {
+                // Changed: a kept member against what was kept (cutoff); a
+                // virtual one when what it follows changed; or one that
+                // became kept or stopped being.
+                let previous = graph.previous(c, axis);
+                let kept = graph.kept(c, axis);
+                let differs = edited.contains(c) || kept != previous.is_some() || match previous {
+                    Some(old) => given != old,
+                    None => room_changed && graph.follows(c, axis),
+                };
+                let earlier = new.get(c);
+                if folded.contains(c) || differs || earlier.is_some_and(|v| v != given) {
+                    new.insert(c, given);
+                    if earlier != Some(given) { changed.push((c, given)); }
+                    queue.push((c, differs, earlier));
+                }
             }
         }
     }
-    changed
 }

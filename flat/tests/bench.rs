@@ -156,8 +156,19 @@ const ROOT: Stack = Stack { frame: Frame { size: [Size::Fill, Size::Fill], ..Fra
 const WINDOW: [Len; 2] = [900 * PX, 700 * PX];
 
 /// The median of `runs` timings of `f`, given the run's index.
+/// Each sample times 64 calls (an even count, so alternating edits end
+/// where they started) where one call is under 50 µs: the timer's own cost
+/// then does not count.
 fn median(runs: usize, mut f: impl FnMut(usize)) -> Duration {
-    let mut times: Vec<Duration> = (0..runs).map(|k| { let t = Instant::now(); f(k); t.elapsed() }).collect();
+    let t = Instant::now();
+    f(0);
+    f(1);
+    let batch = if t.elapsed() < Duration::from_micros(100) { 64 } else { 1 };
+    let mut times: Vec<Duration> = (0..runs).map(|_| {
+        let t = Instant::now();
+        for k in 0..batch.max(2) { f(k); }
+        t.elapsed() / batch.max(2) as u32
+    }).collect();
     times.sort();
     times[runs / 2]
 }
@@ -244,10 +255,21 @@ fn profile_edit() {
     engine.solve(WINDOW);
     let text = scene.texts[5_000];
     let words: Vec<Len> = (0..6).map(|w| PX * (20 + w)).collect();
-    for k in 0..300 {
+    for k in 0..30000 {
         let mut w = words.clone();
         w[0] += (k % 2) as Len * PX;
         engine.set_words(text, &w);
+        engine.solve(WINDOW);
+    }
+}
+
+/// For a profiler: first solves of a grid of 3,000 cards.
+#[test]
+#[ignore]
+fn profile_first() {
+    for _ in 0..5 {
+        let mut engine = Flat::new(ROOT);
+        cards(&mut engine, 3_000);
         engine.solve(WINDOW);
     }
 }
