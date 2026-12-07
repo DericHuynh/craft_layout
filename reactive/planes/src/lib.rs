@@ -1942,6 +1942,26 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         Some(unsafe { col.vals[s as usize].assume_init_mut() })
     }
 
+    /// Removes `key`'s entry; its value, if it had one. Sums take off its
+    /// value, and rules that read the key run again (and see it missing).
+    /// The key keeps its slot: inserted again, it takes it back.
+    pub fn remove<K: Ord + Clone, V, H: Under<B>>(&mut self, c: Keyed<K, V, H>, key: &K) -> Option<V> {
+        self.before_write();
+        let f = fam_of(c.of(self));
+        let col = self.keyed_col::<K, V>(f);
+        let s = col.index.get(key)?;
+        if !self.g.get_mut().fams[f as usize].marks.get(PRESENT, s) { return None; }
+        // The sinks see the value it had, then it goes.
+        let old = col.vals[s as usize].as_ptr() as *const ();
+        self.note_whole(f, s, Some(old));
+        self.g.get_mut().fams[f as usize].marks.clear(PRESENT, s);
+        // SAFETY: the entry was present (now marked gone): read out once.
+        let v = unsafe { col.vals[s as usize].assume_init_read() };
+        self.changed(id(f, s));
+        self.after_write();
+        Some(v)
+    }
+
     /// The collection's entries in slot order.
     pub fn iter<'a, K: Ord + Clone + 'a, V: 'a, H: Under<B>>(&'a self, c: Keyed<K, V, H>) -> impl Iterator<Item = (&'a K, &'a V)> {
         let f = fam_of(c.of(self));

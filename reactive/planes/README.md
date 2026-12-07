@@ -357,8 +357,7 @@ Speed, ns per op (best of five), craft_reactive's bench workloads:
 
 ## Not covered
 
-What craft_reactive has and this does not: keyed `remove`, `project`,
-`filter_map`,
+What craft_reactive has and this does not: `project`, `filter_map`,
 `collect`, sorting, models and field-precise aspects, writable derived
 cells, async (holds, resources), bindings, the audit, Verus models. A rule
 that reads a missing key or iterates a collection stays a reader of the

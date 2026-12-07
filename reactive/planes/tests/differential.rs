@@ -19,6 +19,7 @@ enum Op {
     Write(usize, u64),
     Insert(u32, u64),
     Bump(u32),
+    Remove(u32),
     Begin,
     End,
 }
@@ -51,6 +52,7 @@ fn program(seed: u64) -> Program {
         0..=4 => Op::Write(rng.random_range(0..inputs.len()), rng.random_range(0..6)),
         5 => Op::Insert(rng.random_range(0..12), rng.random_range(0..9)),
         6 => Op::Bump(rng.random_range(0..12)),
+        9 => Op::Remove(rng.random_range(0..12)),
         7 if depth == 0 => { depth += 1; Op::Begin }
         8 if depth > 0 => { depth -= 1; Op::End }
         _ => Op::Write(0, rng.random_range(0..6)),
@@ -119,6 +121,7 @@ fn run_craft(p: &Program) -> Vec<Seen> {
                 Op::Write(i, v) => { if let H::I(h) = cells[i] { cx[h] = v; } }
                 Op::Insert(k, v) => { cx.insert(items, k, v); }
                 Op::Bump(k) => { if let Some(v) = cx.get_mut(items, &k) { *v += 1; } }
+                Op::Remove(k) => { cx.remove(items, &k); }
                 Op::Begin => { depth += 1; }
                 Op::End => { depth -= 1; }
             }
@@ -179,6 +182,7 @@ fn run_planes(p: &Program) -> Vec<Seen> {
                 Op::Write(i, v) => { if let H::I(h) = cells[i] { cx[h] = v; } }
                 Op::Insert(k, v) => { cx.insert(items, k, v); }
                 Op::Bump(k) => { if let Some(v) = cx.get_mut(items, &k) { *v += 1; } }
+                Op::Remove(k) => { cx.remove(items, &k); }
                 Op::Begin => { depth += 1; }
                 Op::End => { depth -= 1; }
             }
@@ -214,7 +218,7 @@ fn show() {
     println!("obs 0: craft {:?}\n       ours  {:?}", a[0].effects, b[0].effects);
     let mut depth = 0;
     for op in &p.ops {
-        let name = match op { Op::Write(i, v) => format!("write {i}={v}"), Op::Insert(k, v) => format!("insert {k}={v}"), Op::Bump(k) => format!("bump {k}"), Op::Begin => "begin".into(), Op::End => "end".into() };
+        let name = match op { Op::Write(i, v) => format!("write {i}={v}"), Op::Insert(k, v) => format!("insert {k}={v}"), Op::Bump(k) => format!("bump {k}"), Op::Remove(k) => format!("remove {k}"), Op::Begin => "begin".into(), Op::End => "end".into() };
         match op { Op::Begin => depth += 1, Op::End => depth -= 1, _ => {} }
         if depth == 0 { at += 1; println!("{name}\nobs {at}: craft {:?} {:?} sum {}\n        ours  {:?} {:?} sum {}", a[at].cells, a[at].effects, a[at].sum, b[at].cells, b[at].effects, b[at].sum); } else { println!("{name}"); }
     }
