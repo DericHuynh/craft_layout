@@ -15,6 +15,7 @@ pub fn params(spec: &Spec) -> LayoutParams {
         Size::Frac(f) => craft_layout::Size::Frac(craft_layout::Factor::from_units(f)),
         Size::Fill => craft_layout::Size::Fill,
         Size::Fit => craft_layout::Size::FitContent,
+        Size::Aspect(r) => craft_layout::Size::AspectRatio(craft_layout::Factor::from_units(r)),
     };
     let (frame, axis, gap, arrange, text) = match spec.decl {
         Decl::Stack(stack) => (stack.frame, stack.axis, stack.gap, stack.arrange, TextContent::None),
