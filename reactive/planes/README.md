@@ -31,12 +31,44 @@ effects delivered at a transaction's end or `flush`), checked against it.
 - **The pull is iterative**: a check walks an explicit stack, runs go
   upward, each reading only fresh values.
 
+## Threads and Dioxus
+
+- **Modes.** `Cx<Local>` (the default) may hold anything (`Rc`, UI
+  handles). `Cx<Shared>` holds only `Send` values, rules and effects (its
+  creating methods require `Holds<Shared>`; rules and effects receive a
+  `Cx<Shared>`, so nothing they make escapes the bound) and is itself
+  `Send`: a whole context moves to another thread. Neither is `Sync`: a
+  read may refresh. Handles are plain ids (`Copy`, `'static`, `Send`,
+  `Sync`) and carry their context's number in debug builds, so one used
+  with another context panics instead of reading another's slots.
+- **`on_change(h, f)`.** An output that calls `f` when cell `h`'s value
+  changes, by the cell's own equality cutoff, without cloning it.
+- **Dioxus (`dioxus` feature).** `Store` (an owned `Cx` behind `Rc`),
+  `use_store()`, `store.get(h)` / `store.read(h, f)` (subscribing the
+  running component or memo, through `ReactiveContext::current()`), and
+  `store.write(|cx| …)` (edits, then flush). Each cell a component reads
+  gets one watcher holding Dioxus' subscriber list; a changed cell marks
+  its subscribers dirty. A component reruns only when a cell it read
+  changed: a derived value recomputed to the same result reruns nothing.
+  `tests/dioxus.rs` checks it on a `VirtualDom`.
+
+Next (not built): writes from other threads through a `Send + Sync`
+writer queue drained by the owning thread at a transaction boundary, and
+parallel refresh of a family's dirty slots (`split_at_mut` over its marks
+and columns, workers reading a frozen view and logging their reads, a
+sequential commit).
+
 ## Checks
 
 - `tests/differential.rs`: random graphs (inputs, derived cells with
   dynamic dependencies, effects, a collection with a mapped sum and key
   reads, a family) and random writes, on both engines: every value and
   every effect's deliveries equal. 100,000 seeds (`SEEDS=`). Under Miri, the two aliasing errors it found are fixed (raw chunk and column pointers); a clean full Miri run is not confirmed yet (slow: it interprets both engines).
+- `tests/threads.rs`: a `Cx<Shared>` with rules and an effect moves to
+  another thread and keeps working; a handle of another context panics.
+  The crate docs' `compile_fail` examples: a `Cx<Shared>` rejects an `Rc`,
+  in a rule and inside an effect.
+- `tests/dioxus.rs` (`--features dioxus`): the bridge, above.
 - `tests/memory.rs`, `examples/compare.rs`: the numbers below.
 
 ## Results (x86-64, release)
