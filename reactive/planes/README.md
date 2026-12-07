@@ -94,6 +94,23 @@ family member up to date in levels, each level's rules on a thread pool
   takes blocks from the others' (a cursor per run, each on its own line).
   Against one shared counter: 100,000 cells of a 1 ns rule 5.8 -> 5.4 ns
   per cell on 16 threads, 7.2 -> 6.4 on 4; 10,000 cells 10.5 -> 7.1 on 8.
+- **Effects: `flush_in(&pool)`.** Each round settles the derived cells and
+  the pending effects' computes on the pool (a compute is pure, as a rule;
+  the commit sets the deliver marks a block at a time), then delivers on
+  this thread, in creation order. Nothing is written between, so the
+  deliveries are `flush`'s. (`settle` leaves effects: a write before the
+  flush would compare with the settled value, not the delivered one.)
+  100,000 effects of a 1 ns compute: 18.3 ns per effect by `flush`, 7.7 on
+  16 threads; 10,000 of a 300 ns compute: 316 -> 31.7.
+- **No locks.** The pools for `settle_on(n)` are found by their size
+  (a `OnceLock` each). `Writer`'s inbox is a lock-free stack: a send
+  pushes a node (one allocation, the edit in place after a header with
+  its run function) by compare and swap; `receive` swaps the whole stack
+  out and turns it around into the order sent (no node is popped alone:
+  no ABA). An edit that panics drops the rest unrun. One thread: 32 ns
+  per edit, as the mutex; four sending: 54 (mutex 86); eight: 65 (132).
+  Miri passes the writer tests; on `settle`, Miri's stacked borrows stop in
+  crossbeam-epoch (rayon's deque) before reaching this crate.
 - **Levels.** A level is every derived slot marked dirty or check,
   gathered a word at a time. Nothing shared is written while threads run
   but the claimed slots' values, so a thread sees which sources are not

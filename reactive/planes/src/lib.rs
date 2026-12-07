@@ -1094,8 +1094,16 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // an effect's apply makes pending go to the next round.
         for rounds in 0.. {
             assert!(rounds < 100_000, "effects keep writing what they read");
+            if !self.deliver_round() { break; }
+        }
+    }
+
+    /// Delivers the effects pending now, in creation order; whether there
+    /// were any.
+    fn deliver_round(&mut self) -> bool {
+        {
             let g = self.g.get_mut();
-            if g.pending.is_empty() { break; }
+            if g.pending.is_empty() { return false; }
             let mut round = core::mem::take(&mut g.round);
             round.clear();
             let families = g.pending.len();
@@ -1125,6 +1133,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             // Kept for the next round while small; a large one's memory goes.
             if round.capacity() <= 1024 { self.g.get_mut().round = round; }
         }
+        true
     }
 
     /// Writes deliver nothing by themselves: effects wait for `flush` or a

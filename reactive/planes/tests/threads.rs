@@ -120,3 +120,42 @@ fn other_threads_write_a_local_context_through_a_writer() {
         assert_eq!(seen.get(), 7);
     });
 }
+
+/// Each sending thread's edits arrive in the order it sent them.
+#[test]
+fn a_writer_keeps_each_threads_order() {
+    craft_planes::root(|cx| {
+        let log = cx.input(Vec::<(u32, u32)>::new());
+        let writer = cx.writer();
+        let threads: Vec<_> = (0..4u32).map(|t| {
+            let writer = writer.clone();
+            std::thread::spawn(move || for i in 0..2000u32 { writer.send(move |cx| cx[log].push((t, i))); })
+        }).collect();
+        for t in threads { t.join().unwrap(); }
+        assert_eq!(cx.receive(), 8000);
+        let mut next = [0u32; 4];
+        for &(t, i) in &cx[log] { assert_eq!(i, next[t as usize], "thread {t}"); next[t as usize] += 1; }
+        assert_eq!(next, [2000; 4]);
+    });
+}
+
+/// An edit that panics: the edits after it are dropped unrun (nothing
+/// leaks), and the inbox works on.
+#[test]
+fn a_panicking_edit_drops_the_rest() {
+    let held = std::sync::Arc::new(());
+    craft_planes::root(|cx| {
+        let x = cx.input(0u64);
+        let writer = cx.writer();
+        writer.send(move |cx| cx[x] = 1);
+        writer.send(|_| panic!("an edit"));
+        for _ in 0..3 { let h = held.clone(); writer.send(move |cx| { let _h = &h; cx[x] = 9; }); }
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cx.receive()));
+        assert!(r.is_err());
+        assert_eq!(std::sync::Arc::strong_count(&held), 1, "the rest were dropped");
+        assert_eq!(cx[x], 1);
+        writer.write(x, 5);
+        cx.receive();
+        assert_eq!(cx[x], 5);
+    });
+}

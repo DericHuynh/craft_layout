@@ -41,14 +41,79 @@ use crate::{Brand, Mode};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-/// An edit sent from another thread.
-type Edit<M, B> = Box<dyn FnOnce(&mut Cx<M, B>) + Send>;
-
-/// A context's edits from other threads, and how to wake its thread.
+/// A context's edits from other threads, and how to wake its thread. The
+/// edits are a lock-free stack: a send pushes one (a compare and swap of
+/// the head), `receive` takes them all at once (a swap) and turns them
+/// around, into the order sent. Nothing is ever popped one at a time, so a
+/// node never comes back to the head (no ABA).
 pub(crate) struct Inbox<M: Mode, B: Brand> {
-    edits: Mutex<Vec<Edit<M, B>>>,
-    wake: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+    edits: core::sync::atomic::AtomicPtr<Head<M, B>>,
+    /// Set once (`on_sent`).
+    wake: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
+
+/// A sent edit: one allocation, the edit in place after its header (the
+/// one sent before it, and how to run or drop the edit).
+struct Head<M: Mode, B: Brand> {
+    next: *mut Head<M, B>,
+    /// Runs the edit on `Some(cx)`, or drops it on `None`; frees the node.
+    take: unsafe fn(*mut Head<M, B>, Option<&mut Cx<M, B>>),
+}
+
+#[repr(C)]
+struct Node<M: Mode, B: Brand, F> { head: Head<M, B>, edit: F }
+
+/// Runs (or drops) node `p`'s edit and frees it.
+unsafe fn take<M: Mode, B: Brand, F: FnOnce(&mut Cx<M, B>)>(p: *mut Head<M, B>, cx: Option<&mut Cx<M, B>>) {
+    // SAFETY: `p` is a `Node<M, B, F>` made by `Box::into_raw` (`repr(C)`:
+    // its header first), taken once.
+    let node = unsafe { Box::from_raw(p as *mut Node<M, B, F>) };
+    if let Some(cx) = cx { (node.edit)(cx); }
+}
+
+impl<M: Mode, B: Brand> Inbox<M, B> {
+    fn new() -> Self { Inbox { edits: core::sync::atomic::AtomicPtr::new(core::ptr::null_mut()), wake: std::sync::OnceLock::new() } }
+
+    fn push<F: FnOnce(&mut Cx<M, B>) + Send + 'static>(&self, edit: F) {
+        use core::sync::atomic::Ordering::{Relaxed, Release};
+        let node = Box::into_raw(Box::new(Node { head: Head { next: core::ptr::null_mut(), take: take::<M, B, F> }, edit })) as *mut Head<M, B>;
+        let mut head = self.edits.load(Relaxed);
+        loop {
+            // SAFETY: `node` is this thread's until the swap publishes it.
+            unsafe { (*node).next = head };
+            match self.edits.compare_exchange_weak(head, node, Release, Relaxed) {
+                Ok(_) => return,
+                Err(now) => head = now,
+            }
+        }
+    }
+
+    /// Every edit sent so far, in the order sent (the stack's newest first,
+    /// turned around).
+    fn take(&self) -> Vec<*mut Head<M, B>> {
+        let mut p = self.edits.swap(core::ptr::null_mut(), core::sync::atomic::Ordering::Acquire);
+        let mut nodes = Vec::new();
+        while !p.is_null() {
+            nodes.push(p);
+            // SAFETY: the swap made the list this thread's.
+            p = unsafe { (*p).next };
+        }
+        nodes.reverse();
+        nodes
+    }
+}
+
+impl<M: Mode, B: Brand> Drop for Inbox<M, B> {
+    fn drop(&mut self) {
+        // SAFETY: each taken once, dropped unrun.
+        for p in self.take() { unsafe { ((*p).take)(p, None) } }
+    }
+}
+
+// SAFETY: the stack holds `Send` edits, reached only through the atomic
+// head (pushed by any thread, taken whole by one).
+unsafe impl<M: Mode, B: Brand> Send for Inbox<M, B> {}
+unsafe impl<M: Mode, B: Brand> Sync for Inbox<M, B> {}
 
 /// Sends edits to a context from any thread (`Clone + Send + Sync`): they
 /// are queued, and applied on the context's own thread, in the order sent,
@@ -64,8 +129,8 @@ impl<M: Mode, B: Brand> Clone for Writer<M, B> {
 impl<M: Mode, B: Brand> Writer<M, B> {
     /// Queues `edit` and wakes the context's thread.
     pub fn send(&self, edit: impl FnOnce(&mut Cx<M, B>) + Send + 'static) {
-        self.0.edits.lock().unwrap_or_else(|p| p.into_inner()).push(Box::new(edit));
-        if let Some(wake) = &*self.0.wake.lock().unwrap_or_else(|p| p.into_inner()) { wake(); }
+        self.0.push(edit);
+        if let Some(wake) = self.0.wake.get() { wake(); }
     }
 
     /// Queues writing `v` to input `h`.
@@ -83,23 +148,36 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// Calls `wake` (from the sending thread) whenever an edit is sent: to
     /// have this context's thread flush (schedule a frame, a Dioxus update).
+    /// Set once: senders read it without a lock.
     pub fn on_sent(&mut self, wake: impl Fn() + Send + Sync + 'static) {
-        *self.inbox().wake.lock().unwrap_or_else(|p| p.into_inner()) = Some(Box::new(wake));
+        if self.inbox().wake.set(Box::new(wake)).is_err() { panic!("a context's `on_sent` is set once"); }
     }
 
     fn inbox(&mut self) -> Arc<Inbox<M, B>> {
-        self.g.get_mut().inbox.get_or_insert_with(|| Arc::new(Inbox { edits: Mutex::new(Vec::new()), wake: Mutex::new(None) })).clone()
+        self.g.get_mut().inbox.get_or_insert_with(|| Arc::new(Inbox::new())).clone()
     }
 
     /// Applies the edits other threads sent, in the order sent, in one
     /// transaction (the flush runs the effects they reach); how many.
     pub fn receive(&mut self) -> usize {
         let Some(inbox) = self.g.get_mut().inbox.clone() else { return 0 };
-        let edits = core::mem::take(&mut *inbox.edits.lock().unwrap_or_else(|p| p.into_inner()));
+        let edits = inbox.take();
         let n = edits.len();
         if n == 0 { return 0; }
         self.g.get_mut().depth += 1;
-        for edit in edits { edit(self); }
+        // The edits not run yet, dropped unrun if one panics.
+        struct Rest<M: Mode, B: Brand>(Vec<*mut Head<M, B>>, usize);
+        impl<M: Mode, B: Brand> Drop for Rest<M, B> {
+            // SAFETY: each taken once.
+            fn drop(&mut self) { for &p in &self.0[self.1..] { unsafe { ((*p).take)(p, None) } } }
+        }
+        let mut rest = Rest(edits, 0);
+        while rest.1 < rest.0.len() {
+            let p = rest.0[rest.1];
+            rest.1 += 1;
+            // SAFETY: taken once, run once.
+            unsafe { ((*p).take)(p, Some(self)) }
+        }
         self.g.get_mut().depth -= 1;
         if self.g.get_mut().depth == 0 { self.flush(); }
         n

@@ -119,14 +119,13 @@ impl Pool {
     /// How many threads.
     pub fn threads(&self) -> usize { self.threads }
 
-    /// A pool of `threads` threads for the process, made at first use.
+    /// A pool of `threads` threads for the process, made at first use: one
+    /// per size, found by the size (no lock once made).
     fn shared(threads: usize) -> &'static Pool {
-        static POOLS: std::sync::Mutex<Vec<&'static Pool>> = std::sync::Mutex::new(Vec::new());
-        let mut pools = POOLS.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(p) = pools.iter().find(|p| p.threads == threads) { return p; }
-        let p: &'static Pool = Box::leak(Box::new(Pool::new(threads)));
-        pools.push(p);
-        p
+        const SIZES: usize = 256;
+        static POOLS: [std::sync::OnceLock<Pool>; SIZES] = [const { std::sync::OnceLock::new() }; SIZES];
+        let threads = threads.clamp(1, SIZES - 1);
+        POOLS[threads].get_or_init(|| Pool::new(threads))
     }
 }
 
@@ -136,7 +135,7 @@ struct Cursor(AtomicUsize);
 
 /// A block done: slots settled (`done`: their dirty and check marks to
 /// clear), of which run (`ran`: they hold a value), of which changed with
-/// readers to tell (`tell`).
+/// readers to tell (`tell`; of an effect family, changed: to deliver).
 struct Block { fam: u32, block: u32, done: u64, ran: u64, tell: u64 }
 
 /// A slot to commit one by one: its outcome and where its reads end.
@@ -170,22 +169,42 @@ impl<B: Brand> Cx<Shared, B> {
 
     /// `settle` on `threads` threads: a pool of that many for the process
     /// (one: this thread).
-    pub fn settle_on(&mut self, threads: usize) { self.settle_with(Self::pool_of(threads), LEAST) }
+    pub fn settle_on(&mut self, threads: usize) { self.settle_with(Self::pool_of(threads), LEAST, false) }
 
     /// `settle` on `pool`'s threads.
-    pub fn settle_in(&mut self, pool: &Pool) { self.settle_with(Some(pool), LEAST) }
+    pub fn settle_in(&mut self, pool: &Pool) { self.settle_with(Some(pool), LEAST, false) }
+
+    /// `flush` with the effects' computes on `pool`'s threads: each round
+    /// settles the derived cells and the pending effects there (an effect's
+    /// compute is pure, as a rule), then delivers on this thread, in
+    /// creation order, as `flush` does. Nothing is written between the
+    /// computes and the deliveries: the same deliveries as `flush`.
+    pub fn flush_in(&mut self, pool: &Pool) { self.flush_with(Some(pool), LEAST) }
 
     /// `settle_on`, levels of `least` slots or more on threads: for tests.
     #[doc(hidden)]
-    pub fn __settle_with(&mut self, threads: usize, least: usize) { self.settle_with(Self::pool_of(threads), least) }
+    pub fn __settle_with(&mut self, threads: usize, least: usize) { self.settle_with(Self::pool_of(threads), least, false) }
+
+    /// `flush_in`, levels of `least` slots or more on threads: for tests.
+    #[doc(hidden)]
+    pub fn __flush_with(&mut self, threads: usize, least: usize) { self.flush_with(Self::pool_of(threads), least) }
 
     fn pool_of(threads: usize) -> Option<&'static Pool> { (threads > 1).then(|| Pool::shared(threads)) }
 
-    fn settle_with(&mut self, pool: Option<&Pool>, least: usize) {
+    fn flush_with(&mut self, pool: Option<&Pool>, least: usize) {
+        self.receive();
+        for rounds in 0.. {
+            assert!(rounds < 100_000, "effects keep writing what they read");
+            self.settle_with(pool, least, true);
+            if !self.deliver_round() { break; }
+        }
+    }
+
+    fn settle_with(&mut self, pool: Option<&Pool>, least: usize, effects: bool) {
         let mut level = Vec::new();
         loop {
             level.clear();
-            let (n, blocks) = self.level(&mut level);
+            let (n, blocks) = self.level(&mut level, effects);
             if n == 0 { break; }
             if n < least {
                 // Few: reads settle them, each pulling what it needs.
@@ -207,14 +226,15 @@ impl<B: Brand> Cx<Shared, B> {
         }
     }
 
-    /// Gathers every derived slot and member marked dirty or check, a word
-    /// at a time: how many, and how many blocks there are in all.
-    fn level(&self, level: &mut Vec<Work>) -> (usize, u32) {
+    /// Gathers every derived slot and member (and with `effects`, effect)
+    /// marked dirty or check, a word at a time: how many, and how many
+    /// blocks there are in all.
+    fn level(&self, level: &mut Vec<Work>, effects: bool) -> (usize, u32) {
         let (mut n, mut at) = (0, 0u32);
         let g = self.gr();
         for f in 0..g.fams.len() as u32 {
             let fam = &g.fams[f as usize];
-            if !matches!(fam.kind, Kind::Derived | Kind::Member) { continue; }
+            if !(matches!(fam.kind, Kind::Derived | Kind::Member) || effects && fam.kind == Kind::Effect) { continue; }
             for (w, b) in fam.marks.blocks.iter().enumerate() {
                 let bits = b[DIRTY] | b[CHECK];
                 if bits != 0 {
@@ -283,8 +303,12 @@ impl<B: Brand> Cx<Shared, B> {
                 let whole = &mut self.g.get_mut().fams[f as usize].whole;
                 if !whole.contains(&(reader, false)) { whole.push((reader, false)); }
             }
-            // The readers of what changed.
+            // The readers of what changed; effects that changed, to deliver.
             for b in &d.blocks {
+                if self.gr().fams[b.fam as usize].kind == Kind::Effect {
+                    self.g.get_mut().fams[b.fam as usize].marks.blocks[b.block as usize][DELIVER] |= b.tell;
+                    continue;
+                }
                 let mut t = b.tell;
                 while t != 0 {
                     let s = b.block << 6 | t.trailing_zeros();
@@ -348,6 +372,7 @@ fn work<B: Brand>(cx: &Shares<B>, level: &[Work], cuts: &[usize], cursors: &[Cur
         let w = &level[i];
         let fam = &g.fams[w.fam as usize];
         let ops: *const dyn Ops<Shared, B> = fam.ops;
+        let effect = fam.kind == Kind::Effect;
         let mark = &fam.marks.blocks[w.block as usize];
         let (dirty, present) = (mark[DIRTY], mark[PRESENT]);
         let mut todo = w.bits;
@@ -389,7 +414,7 @@ fn work<B: Brand>(cx: &Shares<B>, level: &[Work], cuts: &[usize], cursors: &[Cur
                     else { odd.push((x, NEW_SOURCES, t.reads.len() as u32)); }
                     done |= bit;
                     ran |= bit;
-                    if changed && fam.readers[s as usize] != NONE { tell |= bit; }
+                    if changed && (effect || fam.readers[s as usize] != NONE) { tell |= bit; }
                     todo &= !bit;
                 }
             }));

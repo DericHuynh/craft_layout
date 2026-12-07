@@ -56,10 +56,17 @@ fn build(seed: u64, n_in: usize, n_der: usize, n_eff: usize) -> Twin {
         derived.push(cx.derive(rule(deps, untracked, m)));
     }
     let log = Arc::new(Mutex::new(Vec::new()));
+    // Effects that write `echo` (read by the logging effects only): their
+    // deliveries make a second round.
+    let echo = cx.input(0u64);
     for e in 0..n_eff {
         let d = derived[r.random_range(0..derived.len())];
         let l = log.clone();
-        cx.effect(move |cx| cx[d], move |_, v| l.lock().unwrap().push((e, v)));
+        if e % 4 == 0 {
+            cx.effect(move |cx| cx[d], move |cx, v| { l.lock().unwrap().push((e, v)); cx[echo] = v % 5; });
+        } else {
+            cx.effect(move |cx| (cx[d], cx[echo]), move |_, (v, w)| l.lock().unwrap().push((e, v * 10 + w)));
+        }
     }
     Twin { cx, inputs, derived, fam, keyed, log }
 }
@@ -81,8 +88,8 @@ fn differential(seed: u64, n_in: usize, n_der: usize, steps: usize) {
             a.cx.insert(a.keyed, k, v);
             b.cx.insert(b.keyed, k, v);
         }
-        a.cx.__settle_with(4, 0);
-        a.cx.flush();
+        // Settle then flush, or the effects computed on the threads too.
+        if step % 2 == 0 { a.cx.__settle_with(4, 0); a.cx.flush(); } else { a.cx.__flush_with(4, 0); }
         b.cx.flush();
         assert_eq!(*a.log.lock().unwrap(), *b.log.lock().unwrap(), "seed {seed} step {step}: effect deliveries");
         // Every step reads everything: a rule reading untracked takes the
