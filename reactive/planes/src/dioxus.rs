@@ -11,7 +11,7 @@
 //! Dioxus' subscriber list; a write flushes, and a changed cell's watcher
 //! marks its subscribers dirty. Cells no component reads pay nothing.
 
-use crate::{Cx, Handle, Local, Mode, Shared, SharedCx};
+use crate::{Cx, Dynamic, Handle, Local, Mode, Shared, SharedCx};
 use alloc::collections::BTreeMap;
 use alloc::rc::Rc;
 use core::cell::RefCell;
@@ -29,7 +29,7 @@ trait Backend: Clone + 'static {
     /// A watcher of cell `h` marking `notify`'s contexts dirty when it
     /// changes. Its first run (in the flush) reads the cell, so its changes
     /// reach it from then on.
-    fn add_watcher<H: Handle>(&self, h: H, notify: Subscribers);
+    fn add_watcher<H: Handle<Dynamic>>(&self, h: H, notify: Subscribers);
 }
 
 /// Marks every context in `notify` dirty.
@@ -60,7 +60,7 @@ impl Backend for LocalBackend {
     fn read<R>(&self, f: impl FnOnce(&Cx<Local>) -> R) -> R { f(&self.0.0.borrow()) }
     fn watched(&self, key: u64) -> Option<Subscribers> { self.0.1.borrow().get(&key).cloned() }
     fn watch(&self, key: u64, subscribers: Subscribers) { self.0.1.borrow_mut().insert(key, subscribers); }
-    fn add_watcher<H: Handle>(&self, h: H, notify: Subscribers) { self.write(|cx| cx.on_change(h, move |_| wake(&notify))); }
+    fn add_watcher<H: Handle<Dynamic>>(&self, h: H, notify: Subscribers) { self.write(|cx| cx.on_change(h, move |_| wake(&notify))); }
 }
 
 #[doc(hidden)]
@@ -73,7 +73,7 @@ impl Backend for SyncBackend {
     fn read<R>(&self, f: impl FnOnce(&Cx<Shared>) -> R) -> R { self.0.read(f) }
     fn watched(&self, key: u64) -> Option<Subscribers> { self.1.lock().unwrap().get(&key).cloned() }
     fn watch(&self, key: u64, subscribers: Subscribers) { self.1.lock().unwrap().insert(key, subscribers); }
-    fn add_watcher<H: Handle>(&self, h: H, notify: Subscribers) { self.write(|cx| cx.on_change(h, move |_| wake(&notify))); }
+    fn add_watcher<H: Handle<Dynamic>>(&self, h: H, notify: Subscribers) { self.write(|cx| cx.on_change(h, move |_| wake(&notify))); }
 }
 
 impl Store {
@@ -99,7 +99,7 @@ impl<B: Backend> StoreOf<B> {
     pub fn write<R>(&self, f: impl FnOnce(&mut Cx<B::M>) -> R) -> R { self.0.write(f) }
 
     /// Subscribes the running component or memo, if any, to cell `h`.
-    fn subscribe<H: Handle>(&self, h: H) {
+    fn subscribe<H: Handle<Dynamic>>(&self, h: H) {
         let Some(rc) = ReactiveContext::current() else { return };
         let key = h.raw();
         let subscribers = match self.0.watched(key) {
@@ -115,13 +115,13 @@ impl<B: Backend> StoreOf<B> {
     }
 
     /// Reads cell `h` with `f`, subscribing the running component.
-    pub fn read<H: Handle, T, R>(&self, h: H, f: impl FnOnce(&T) -> R) -> R where Cx<B::M>: Index<H, Output = T> {
+    pub fn read<H: Handle<Dynamic>, T, R>(&self, h: H, f: impl FnOnce(&T) -> R) -> R where Cx<B::M>: Index<H, Output = T> {
         self.subscribe(h);
         self.0.read(|cx| f(&cx[h]))
     }
 
     /// Cell `h`'s value, subscribing the running component.
-    pub fn get<H: Handle, T: Clone>(&self, h: H) -> T where Cx<B::M>: Index<H, Output = T> {
+    pub fn get<H: Handle<Dynamic>, T: Clone>(&self, h: H) -> T where Cx<B::M>: Index<H, Output = T> {
         self.read(h, T::clone)
     }
 }

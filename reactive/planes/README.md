@@ -33,6 +33,17 @@ effects delivered at a transaction's end or `flush`), checked against it.
 
 ## Threads and Dioxus
 
+- **Brands: a handle works only with its own context.** A handle is a
+  family number and a slot; used with another context it would read that
+  context's slot, of another type maybe (undefined behaviour). `Cx<M, B>`:
+  - `Dynamic` (the default): a handle also carries its context's number,
+    checked on every access, release builds too. Handles are 16 bytes.
+  - a named brand (`brand!(pub App);`, `Cx::<Local, App>::new()`, handles
+    `Input<T, App>`): a handle of another brand does not compile, handles
+    are 8 bytes and nothing is checked. A brand names one context in the
+    whole process (a handle outlives its context, so a later context of
+    the same brand could be handed it): a second one panics when made.
+  The Dioxus stores use `Dynamic`.
 - **Modes.** `Cx<Local>` (the default) may hold anything (`Rc`, UI
   handles). `Cx<Shared>` holds only `Send` values, rules and effects (its
   creating methods require `Holds<Shared>`; rules and effects receive a
@@ -85,7 +96,10 @@ remains the comparing write.
   reads, a family) and random writes, on both engines: every value and
   every effect's deliveries equal. 100,000 seeds (`SEEDS=`). Under Miri, the two aliasing errors it found are fixed (raw chunk and column pointers); a clean full Miri run is not confirmed yet (slow: it interprets both engines).
 - `tests/threads.rs`: a `Cx<Shared>` with rules and an effect moves to
-  another thread and keeps working; a handle of another context panics.
+  another thread and keeps working; a handle of another context panics
+  (release builds too); a named brand's handles are 8 bytes and a second
+  context of the brand panics. The crate docs' `compile_fail` examples: a
+  handle of one brand used with a context of another.
   The crate docs' `compile_fail` examples: a `Cx<Shared>` rejects an `Rc`,
   in a rule and inside an effect.
 - `tests/dioxus.rs` (`--features dioxus`): the bridge, above.

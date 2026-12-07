@@ -27,7 +27,6 @@ fn a_shared_context_moves_between_threads() {
 }
 
 #[test]
-#[cfg(debug_assertions)]
 #[should_panic(expected = "a handle used with a context other than its own")]
 fn a_handle_of_another_context_is_caught() {
     let mut a = Cx::<craft_planes::Local>::new();
@@ -67,4 +66,27 @@ fn threads_write_one_shared_context() {
     assert_eq!(cx.read(|cx| cx[total]), 4000);
     // One delivery at creation, one per write (each changed the value).
     assert_eq!(delivered.load(std::sync::atomic::Ordering::Relaxed), 4001);
+}
+
+craft_planes::brand!(Once);
+craft_planes::brand!(Twice);
+
+/// A named brand: handles are bare ids, and its context is the only one.
+#[test]
+fn a_named_brand_costs_nothing_and_names_one_context() {
+    use craft_planes::{Input, Local};
+    assert_eq!(std::mem::size_of::<Input<u64, Once>>(), 8);
+    assert_eq!(std::mem::size_of::<Input<u64>>(), 16);
+    let mut cx = Cx::<Local, Once>::new();
+    let x: Input<u64, Once> = cx.input(3);
+    let d = cx.derive(move |cx| cx[x] * 2);
+    cx[x] = 4;
+    assert_eq!(cx[d], 8);
+}
+
+#[test]
+#[should_panic(expected = "names one context")]
+fn a_named_brand_cannot_name_a_second_context() {
+    let _first = Cx::<craft_planes::Local, Twice>::new();
+    let _second = Cx::<craft_planes::Local, Twice>::new();
 }
