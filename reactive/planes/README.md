@@ -171,6 +171,35 @@ let user = cx.derive(move |cx| {
   rest against their formulas (20,000 seeds: 207,000 requests, 82,000
   cancelled).
 
+### Tasks, resources and actions (`src/actions.rs`)
+
+Built from async cells, with nothing on their paths:
+
+- `cx.task(future, done)`: the future is polled at once, then when woken
+  (`poll_ready`, its wake id outside every family); `done(cx, output)`
+  runs in a transaction of its own. `cancel(task)` drops it.
+- `cx.resource(source, fetch)`: an async cell fetching for `source`'s
+  question and reading a reload counter. `reload` bumps the counter and
+  starts the fetch at once; `reset(h)` reloads every resource `h` read.
+- `cx.loading(content, fallback)`: a rule that catches a stop and keeps
+  what it read; it waits like an effect (raised when an answer lands:
+  what stopped stays dirty, so the answer does not reach it through its
+  sources). A cell that stops is read by the frame that pulled it.
+  `cx.catch(content, fallback)`: a rule over a `Result`.
+- `cx.action(start, done)`: `start`'s optimistic writes show until the
+  action ends: its future has finished, work that joined it has left
+  (`join_action`, `leave_action`), and resources reloaded in it have
+  answered (then they reveal in the same transaction as the undo: never
+  back to the old value). `cancel_action`; an action made in a scope is
+  cancelled with it.
+- `cx.optimistic(source)`: the newest write of an overlay (each by its
+  owner: an action, or a transaction), else `source`; an action's end
+  takes off its own writes only. A write outside actions ends with its
+  transaction: an internal effect, creation number 0 (first in the
+  round), undoes it. (A test at the start of `flush` cost effects 1%:
+  the delivery loop compiled worse. Through the effect machinery it costs
+  nothing.)
+
 ## Scopes and disposal
 
 `cx.scope(|cx| …)` runs a build; every cell, effect, watcher, family and
@@ -529,7 +558,8 @@ paths that have them now.
 | scopes: handlers (`handler`, `call`, `has_handler`), `enter`, `is_live`, disposing one effect (`effect` and `on_change` return an `Effect`) | yes (`tests/handlers.rs`) |
 | scopes: `alloc` | not needed: closures own what they capture |
 | async: futures as cells, `is_pending`, `latest` | yes (`derive` of a future) |
-| async: `resource`, `reload`, `action`, `optimistic`, `loading`, `catch`, `reset`, transitions | not yet |
+| async: `task`, `cancel`, `resource`, `reload`, `reset`, `loading`, `catch`, `action`, `cancel_action`, `join_action`, `leave_action`, `optimistic`, `set_optimistic` | yes (`src/actions.rs`, `tests/actions.rs`) |
+| async: merged holds (a transition: writes held with the fetches they started, revealed together) | not yet: a new question shows its old answer, pending, until it lands; nothing else is held |
 | `bindings` | not yet |
 | `App`, diagnostics, `trace`, `dependencies`, `__audit`, census | not yet |
 | Verus models | not yet |

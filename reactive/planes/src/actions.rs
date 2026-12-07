@@ -1,0 +1,433 @@
+//! Async work beyond cells (`std` feature), craft_reactive's: tasks (a
+//! future and what to do with its output), resources (an async cell asking
+//! a question, reloaded on demand), boundaries (`loading`, `catch`), and
+//! actions with optimistic writes undone when the action ends.
+//!
+//! Built from what is there: a task's future is woken through the async
+//! cells' wake queue (an id outside every family) and polled by
+//! `poll_ready`; a resource is an async cell reading a reload counter; an
+//! optimistic cell is a writable cell reading an undo counter (an undo
+//! makes it compute from its source again). Nothing on the cells' paths.
+
+use super::*;
+use crate::tasks::SlotWaker;
+use core::future::Future;
+use core::task::{Context, Poll};
+use std::sync::Arc;
+
+/// The family number of tasks' wake ids (no family has it).
+pub(crate) const TASKS: u32 = u32::MAX - 2;
+
+/// A task's poll: whether it finished (its output delivered).
+type Job<M, B> = Box<dyn FnMut(&mut Cx<M, B>, &mut Context<'_>) -> bool>;
+
+struct JobRec<M: Mode, B: Brand> { generation: u32, poll: Option<Job<M, B>> }
+
+/// An optimistic write's undo: its entry taken off its cell's overlay.
+type Undo<M, B> = Box<dyn FnOnce(&mut Cx<M, B>)>;
+
+/// An action's record: what to undo when it ends, and what keeps it open
+/// (its future, and work that joined it).
+struct ActRec<M: Mode, B: Brand> { generation: u32, live: bool, open: u32, undos: Vec<Undo<M, B>>, task: Option<(u32, u32)> }
+
+/// The graph's tasks and actions.
+pub(crate) struct Acts<M: Mode, B: Brand> {
+    jobs: Vec<JobRec<M, B>>,
+    jobs_free: Vec<u32>,
+    acts: Vec<ActRec<M, B>>,
+    acts_free: Vec<u32>,
+    /// The action whose `start` or `done` runs.
+    current: Option<u32>,
+    /// Optimistic writes made outside actions: undone at the next flush
+    /// (the transaction's end).
+    pub(crate) txn_undos: Vec<Undo<M, B>>,
+    /// The internal effect that runs them, first in a flush's round
+    /// (creation number 0): made at the first such write.
+    undo_fam: Option<u32>,
+    /// Resources' reload counters (what `reset` looks for), each with its
+    /// resource's cell.
+    reloads: BTreeMap<Id, Id>,
+    /// Resources reloaded in an action: their async cell, and the action
+    /// (index, generation) they keep open until it answers.
+    reload_waits: Vec<(Id, u32, u32)>,
+    /// Async cells that answered while some action waited on one.
+    pub(crate) landed: Vec<Id>,
+}
+
+impl<M: Mode, B: Brand> Acts<M, B> {
+    /// Whether an action waits on an answer.
+    pub(crate) fn waits_on_answers(&self) -> bool { !self.reload_waits.is_empty() }
+    pub(crate) fn new() -> Self { Acts { jobs: Vec::new(), jobs_free: Vec::new(), acts: Vec::new(), acts_free: Vec::new(), current: None, txn_undos: Vec::new(), undo_fam: None, reloads: Default::default(), reload_waits: Vec::new(), landed: Vec::new() } }
+}
+
+/// A task ([`Cx::task`]): to cancel it. A stale one does nothing.
+pub struct Task<B: Brand = Dynamic> { index: u32, generation: u32, stamp: B::Stamp }
+impl<B: Brand> Clone for Task<B> { fn clone(&self) -> Self { *self } }
+impl<B: Brand> Copy for Task<B> {}
+
+/// An action ([`Cx::action`]): to cancel it.
+pub struct Action<B: Brand = Dynamic> { index: u32, generation: u32, stamp: B::Stamp }
+impl<B: Brand> Clone for Action<B> { fn clone(&self) -> Self { *self } }
+impl<B: Brand> Copy for Action<B> {}
+
+/// Work that joined an action ([`Cx::join_action`]).
+pub struct Joined { index: u32, generation: u32 }
+
+/// A resource: an async cell answering a question, and its reload counter.
+pub struct Resource<T, B: Brand = Dynamic> { cell: Async<T, B>, reload: Input<u64, B> }
+impl<T, B: Brand> Clone for Resource<T, B> { fn clone(&self) -> Self { *self } }
+impl<T, B: Brand> Copy for Resource<T, B> {}
+
+impl<T, B: Brand> Resource<T, B> {
+    /// Its async cell (for `latest`, `is_pending`, `depend_on`).
+    pub fn cell(self) -> Async<T, B> { self.cell }
+}
+
+impl<T, B: Brand, C: Brand> Handle<C> for Resource<T, B> where B: Under<C> {
+    fn raw(self) -> u64 { self.cell.id }
+}
+
+impl<M: Mode, B: Brand, H: Under<B>, T> Index<Resource<T, H>> for Cx<M, B> {
+    type Output = T;
+    fn index(&self, r: Resource<T, H>) -> &T { &self[r.cell] }
+}
+
+/// An optimistic cell: its source, or the newest optimistic write over it
+/// (an overlay of writes, each by its owner: an action, or a
+/// transaction).
+pub struct Optimistic<T, B: Brand = Dynamic> { cell: Derived<T, B>, overlay: Input<Vec<(u64, T)>, B> }
+impl<T, B: Brand> Clone for Optimistic<T, B> { fn clone(&self) -> Self { *self } }
+impl<T, B: Brand> Copy for Optimistic<T, B> {}
+
+impl<M: Mode, B: Brand, H: Under<B>, T> Index<Optimistic<T, H>> for Cx<M, B> {
+    type Output = T;
+    fn index(&self, o: Optimistic<T, H>) -> &T { &self[o.cell] }
+}
+
+impl<T, B: Brand, C: Brand> Handle<C> for Optimistic<T, B> where B: Under<C> {
+    fn raw(self) -> u64 { self.cell.id }
+}
+
+impl<M: Mode, B: Brand> Cx<M, B> {
+    // ------------------------------------------------------------ tasks
+
+    /// Runs `future` (polled at once, then when woken, by
+    /// [`poll_ready`](Self::poll_ready)) and delivers its output as
+    /// `done(cx, output)`, in a transaction of its own. Streams, timers
+    /// and fetches are compositions: a task whose `done` writes an input
+    /// and starts the next task.
+    pub fn task<T, Fut: Future<Output = T> + Holds<M> + Outlives<B>>(&mut self, future: Fut, done: impl FnOnce(&mut Self, T) + Holds<M> + Outlives<B>) -> Task<B> { self.task_in(future, done) }
+
+    /// `task`, its bounds checked by the caller.
+    fn task_in<T, Fut: Future<Output = T>>(&mut self, future: Fut, done: impl FnOnce(&mut Self, T)) -> Task<B> {
+        let mut fut = Box::pin(future);
+        let mut done = Some(done);
+        let job: Box<dyn FnMut(&mut Self, &mut Context<'_>) -> bool + '_> = Box::new(move |cx, ctx| match fut.as_mut().poll(ctx) {
+            Poll::Ready(v) => { if let Some(d) = done.take() { d(cx, v) } true }
+            Poll::Pending => false,
+        });
+        // SAFETY: it outlives the brand (`Outlives<B>`); only the bound changes.
+        let job: Job<M, B> = unsafe { core::mem::transmute::<Box<dyn FnMut(&mut Self, &mut Context<'_>) -> bool + '_>, Job<M, B>>(job) };
+        let a = &mut self.g.get_mut().acts;
+        let index = match a.jobs_free.pop() {
+            Some(i) => { a.jobs[i as usize].poll = Some(job); i }
+            None => { a.jobs.push(JobRec { generation: 0, poll: Some(job) }); a.jobs.len() as u32 - 1 }
+        };
+        let generation = a.jobs[index as usize].generation;
+        let t = Task { index, generation, stamp: B::stamp(self.root_id()) };
+        self.poll_job(index, generation);
+        t
+    }
+
+    /// Stops a task: its future is dropped (cancelling it), `done` does not
+    /// run. A finished task is left alone, as is whatever reuses its slot.
+    pub fn cancel(&mut self, task: Task<B>) {
+        B::check(task.stamp, self.root_id());
+        self.drop_job(task.index, task.generation);
+    }
+
+    fn drop_job(&mut self, i: u32, generation: u32) -> bool {
+        let a = &mut self.g.get_mut().acts;
+        let Some(rec) = a.jobs.get_mut(i as usize) else { return false };
+        if rec.generation != generation { return false; }
+        rec.generation = rec.generation.wrapping_add(1);
+        let job = rec.poll.take();
+        a.jobs_free.push(i);
+        drop(job);
+        true
+    }
+
+    /// Polls task `i` of `generation` (a stale wake does nothing): in a
+    /// transaction; finished, its slot goes.
+    pub(crate) fn poll_job(&mut self, i: u32, generation: u32) -> bool {
+        let a = &mut self.g.get_mut().acts;
+        let Some(rec) = a.jobs.get_mut(i as usize) else { return false };
+        if rec.generation != generation { return false; }
+        // Taken out while it runs (its `done` may start tasks, or cancel it).
+        let Some(mut job) = rec.poll.take() else { return false };
+        let waker = std::task::Waker::from(Arc::new(SlotWaker { wakes: self.g.get_mut().tasks.wakes.clone(), x: id(TASKS, i), run: generation }));
+        let mut ctx = Context::from_waker(&waker);
+        let finished = self.transaction(|cx| job(cx, &mut ctx));
+        let a = &mut self.g.get_mut().acts;
+        let rec = &mut a.jobs[i as usize];
+        if rec.generation == generation {
+            if finished { rec.generation = rec.generation.wrapping_add(1); a.jobs_free.push(i); } else { rec.poll = Some(job); }
+        }
+        true
+    }
+
+    // ------------------------------------------------------------ resources
+
+    /// An async value fetched for the question `source` asks: a new
+    /// question (a different value of `source`) fetches again, the newer
+    /// fetch cancelling the older; the last answer stays readable while a
+    /// new one is in flight ([`is_pending`](Self::is_pending)).
+    /// [`reload`](Self::reload) asks the same question again.
+    pub fn resource<S: PartialEq + Clone + Shares<M> + Outlives<B>, T: PartialEq + Shares<M> + Outlives<B>, Fut: Future<Output = T> + Holds<M> + Outlives<B>>(&mut self, source: impl Fn(&Cx<M, B>) -> S + Holds<M> + Outlives<B>, fetch: impl Fn(S) -> Fut + Holds<M> + Outlives<B>) -> Resource<T, B> {
+        let question = self.derive_in(source);
+        let reload = self.input_in(0u64);
+        let (q, r) = (question.id, reload.id);
+        let cell = self.derive_later_in(move |cx| { cx.read_counter(r); cx.fetch(q); fetch(cx.derived_value::<S>(q).clone()) });
+        self.g.get_mut().acts.reloads.insert(reload.id, cell.id);
+        Resource { cell, reload }
+    }
+
+    /// Asks a resource's question again (its last answer stays while the
+    /// new one is in flight).
+    /// Inside an action, the action stays open until the answer lands: its
+    /// optimistic writes show until then, and go as the answer shows.
+    pub fn reload<T, H: Under<B>>(&mut self, r: Resource<T, H>) {
+        self[r.reload] += 1;
+        // The new fetch starts now (nothing may read the cell for a while:
+        // an optimistic write over it).
+        if let Some(j) = self.join_action() { self.g.get_mut().acts.reload_waits.push((r.cell.id, j.index, j.generation)); }
+        let _ = self.try_read(|cx| cx.refresh(r.cell.id));
+        // Answered at once: the action lets go now.
+        if !self.g.get_mut().acts.landed.is_empty() { self.landed() }
+    }
+
+    /// Async cells answered: the actions that waited on them leave.
+    #[cold]
+    pub(crate) fn landed(&mut self) {
+        let landed = core::mem::take(&mut self.g.get_mut().acts.landed);
+        for x in landed {
+            let a = &mut self.g.get_mut().acts;
+            let mut done = Vec::new();
+            a.reload_waits.retain(|&(c, i, g)| if c == x { done.push((i, g)); false } else { true });
+            for (i, g) in done { self.leave(i, g) }
+        }
+    }
+
+    /// Reloads every resource cell `h` read, directly or through other
+    /// cells: an error boundary's retry.
+    pub fn reset<H: Handle<B>>(&mut self, h: H) {
+        let mut seen = alloc::collections::BTreeSet::new();
+        let mut stack = alloc::vec![h.raw()];
+        let mut found = Vec::new();
+        {
+            let g = self.gr();
+            while let Some(x) = stack.pop() {
+                if !seen.insert(x) { continue; }
+                if let Some(&c) = g.acts.reloads.get(&x) { found.push((x, c)); continue; }
+                let fam = &g.fams[fam_of(x) as usize];
+                if (slot_of(x) as usize) < fam.sources.len() { stack.extend_from_slice(Self::sources_of(g, x)); }
+            }
+        }
+        self.transaction(|cx| for &(x, _) in &found { cx.bump(x) });
+        // The fetches start now.
+        for (_, c) in found { let _ = self.try_read(|cx| cx.refresh(c)); }
+    }
+
+    /// The running rule reads input counter `x` (no brand check: the
+    /// handle was made here).
+    fn read_counter(&self, x: Id) { self.record(x) }
+
+    /// Input counter `x` (a `u64`) plus one: its readers run again.
+    fn bump(&mut self, x: Id) {
+        let v = unsafe { (&mut *self.input_vals::<u64>(x)).get_unchecked_mut(slot_of(x) as usize) };
+        *v = v.wrapping_add(1);
+        self.changed(x);
+    }
+
+    // ------------------------------------------------------------ boundaries
+
+    /// `content`'s value, or `fallback(error)` when it is an error (a rule
+    /// passes one up with `?`). [`reset`](Self::reset) on the boundary
+    /// reloads the resources it read, to try again.
+    pub fn catch<T: PartialEq + Shares<M> + Outlives<B>, E>(&mut self, content: impl Fn(&Cx<M, B>) -> Result<T, E> + Holds<M> + Outlives<B>, fallback: impl Fn(&Cx<M, B>, &E) -> T + Holds<M> + Outlives<B>) -> Derived<T, B> {
+        self.derive_in(move |cx| match content(cx) { Ok(v) => v, Err(e) => fallback(cx, &e) })
+    }
+
+    /// A loading boundary: while `content` reads an async value with no
+    /// answer yet, the cell shows `fallback` (and is not loading itself, so
+    /// effects reading it apply); the answer's arrival shows the content.
+    /// (Async cells keep their last answer while a new one is in flight:
+    /// once shown, content stays, pending, unless it reads a cell that never
+    /// answered.)
+    pub fn loading<T: PartialEq + Shares<M> + Outlives<B>>(&mut self, content: impl Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>, fallback: impl Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>) -> Derived<T, B> {
+        self.derive_in(move |cx| match cx.attempt(&content) { Some(v) => v, None => fallback(cx) })
+    }
+
+    // ------------------------------------------------------------ actions
+
+    /// A cell showing `source`, which a write ([`set_optimistic`]) may
+    /// override until the action it was made in ends (outside actions,
+    /// until its transaction ends): a list showing an item the user just
+    /// added before the server has it. Writes of several actions stack: the
+    /// newest shows, and an action's end takes off its own.
+    ///
+    /// [`set_optimistic`]: Self::set_optimistic
+    pub fn optimistic<T: PartialEq + Clone + Shares<M> + Outlives<B>>(&mut self, source: impl Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>) -> Optimistic<T, B> {
+        let overlay = self.input_in(Vec::<(u64, T)>::new());
+        let o = overlay.id;
+        let cell = self.derive_in(move |cx| {
+            cx.read_counter(o);
+            // SAFETY: `o` is this cell's overlay, an input of `Vec<(u64, T)>`.
+            let ov = unsafe { (&*cx.input_vals::<Vec<(u64, T)>>(o)).get_unchecked(slot_of(o) as usize) };
+            match ov.last() { Some((_, v)) => v.clone(), None => source(cx) }
+        });
+        Optimistic { cell, overlay }
+    }
+
+    /// Shows `value` in `cell` until the running action ends, or, outside
+    /// actions, until this transaction ends.
+    pub fn set_optimistic<T: PartialEq + 'static, H: Under<B>>(&mut self, cell: Optimistic<T, H>, value: T) {
+        let o = cell.overlay.of(self);
+        let a = &self.g.get_mut().acts;
+        let owner = match a.current { Some(i) => 1 + ((i as u64) << 32 | a.acts[i as usize].generation as u64), None => 0 };
+        let ov = unsafe { (&mut *self.input_vals::<Vec<(u64, T)>>(o)).get_unchecked_mut(slot_of(o) as usize) };
+        ov.retain(|e| e.0 != owner);
+        ov.push((owner, value));
+        self.changed(o);
+        let undo: Box<dyn FnOnce(&mut Self) + '_> = Box::new(move |cx: &mut Self| {
+            let ov = unsafe { (&mut *cx.input_vals::<Vec<(u64, T)>>(o)).get_unchecked_mut(slot_of(o) as usize) };
+            let n = ov.len();
+            ov.retain(|e| e.0 != owner);
+            if ov.len() != n { cx.changed(o); }
+        });
+        // SAFETY: `T: 'static`; only the bound changes (the brand's).
+        let undo: Undo<M, B> = unsafe { core::mem::transmute::<Box<dyn FnOnce(&mut Self) + '_>, Undo<M, B>>(undo) };
+        let a = &mut self.g.get_mut().acts;
+        match a.current {
+            Some(i) => a.acts[i as usize].undos.push(undo),
+            None => { a.txn_undos.push(undo); self.undo_at_flush(); }
+        }
+    }
+
+
+    /// The next flush undoes the optimistic writes made outside actions:
+    /// its internal effect (slot 0 of its family, creation number 0, so
+    /// first in the round, before effects that read what it undoes) is
+    /// pending, with something to deliver. Nothing on `flush`'s path.
+    fn undo_at_flush(&mut self) {
+        let f = match self.g.get_mut().acts.undo_fam {
+            Some(f) => f,
+            None => {
+                // The context's (no scope's, whichever is being built).
+                let g = self.g.get_mut();
+                g.fams.push(Fam::new(Kind::Effect, Box::new(UndoCol)));
+                let f = g.fams.len() as u32 - 1;
+                let fam = &mut g.fams[f as usize];
+                fam.slot();
+                fam.made.push(0);
+                self.g.get_mut().acts.undo_fam = Some(f);
+                f
+            }
+        };
+        let g = self.g.get_mut();
+        let fam = &mut g.fams[f as usize];
+        fam.marks.set(PENDING, 0);
+        fam.marks.set(DELIVER, 0);
+        if !fam.queued { fam.queued = true; g.pending.push(f); }
+    }
+
+    /// Runs `start` as an action: optimistic writes in it ([`optimistic`])
+    /// show until it ends. Its future runs as a task; when it finishes,
+    /// `done` gets its output, and once work that joined it has left
+    /// ([`join_action`]), the action ends: its optimistic writes are undone
+    /// in the same transaction (the cells show their sources, which `done`
+    /// may have written: never back to the old value in between).
+    ///
+    /// [`optimistic`]: Self::optimistic
+    /// [`join_action`]: Self::join_action
+    pub fn action<T, Fut: Future<Output = T> + Holds<M> + Outlives<B>>(&mut self, start: impl FnOnce(&mut Self) -> Fut, done: impl FnOnce(&mut Self, T) + Holds<M> + Outlives<B>) -> Action<B> {
+        let a = &mut self.g.get_mut().acts;
+        let index = match a.acts_free.pop() {
+            Some(i) => { let r = &mut a.acts[i as usize]; r.live = true; r.open = 1; i }
+            None => { a.acts.push(ActRec { generation: 0, live: true, open: 1, undos: Vec::new(), task: None }); a.acts.len() as u32 - 1 }
+        };
+        let generation = a.acts[index as usize].generation;
+        let outer = a.current.replace(index);
+        let fut = self.transaction(start);
+        self.g.get_mut().acts.current = outer;
+        let t = self.task_in(fut, move |cx, v| {
+            let outer = cx.g.get_mut().acts.current.replace(index);
+            done(cx, v);
+            cx.g.get_mut().acts.current = outer;
+            cx.leave(index, generation);
+        });
+        let a = &mut self.g.get_mut().acts;
+        let rec = &mut a.acts[index as usize];
+        if rec.generation == generation && rec.live { rec.task = Some((t.index, t.generation)); }
+        let action = Action { index, generation, stamp: B::stamp(self.root_id()) };
+        // Made in a scope: cancelled with it.
+        let stop: Box<dyn FnOnce(&mut Self) + '_> = Box::new(move |cx: &mut Self| cx.cancel_action(action));
+        // SAFETY: it holds only an action's numbers; only the bound changes.
+        self.cleanup_in_scope(unsafe { core::mem::transmute::<Box<dyn FnOnce(&mut Self) + '_>, crate::scope::Cleanup<M, B>>(stop) });
+        action
+    }
+
+    /// Keeps the running action open while other async work it started
+    /// runs (a fetch a host library starts): leave with
+    /// [`leave_action`](Self::leave_action). Outside actions, `None`.
+    pub fn join_action(&mut self) -> Option<Joined> {
+        let a = &mut self.g.get_mut().acts;
+        let index = a.current?;
+        let rec = &mut a.acts[index as usize];
+        rec.open += 1;
+        Some(Joined { index, generation: rec.generation })
+    }
+
+    /// Work that joined an action is over.
+    pub fn leave_action(&mut self, joined: Joined) { self.leave(joined.index, joined.generation) }
+
+    /// Stops an action: its future is dropped and `done` does not run; its
+    /// optimistic writes are undone. An action that ended is left alone.
+    pub fn cancel_action(&mut self, action: Action<B>) {
+        B::check(action.stamp, self.root_id());
+        let a = &mut self.g.get_mut().acts;
+        let Some(rec) = a.acts.get_mut(action.index as usize) else { return };
+        if rec.generation != action.generation || !rec.live { return; }
+        if let Some((i, g)) = rec.task.take() { self.drop_job(i, g); }
+        self.end_action(action.index);
+    }
+
+    fn leave(&mut self, index: u32, generation: u32) {
+        let a = &mut self.g.get_mut().acts;
+        let rec = &mut a.acts[index as usize];
+        if rec.generation != generation || !rec.live { return; }
+        rec.open -= 1;
+        if rec.open == 0 { self.end_action(index); }
+    }
+
+    fn end_action(&mut self, index: u32) {
+        let a = &mut self.g.get_mut().acts;
+        let rec = &mut a.acts[index as usize];
+        rec.live = false;
+        rec.generation = rec.generation.wrapping_add(1);
+        rec.task = None;
+        let undos = core::mem::take(&mut rec.undos);
+        a.acts_free.push(index);
+        self.transaction(|cx| for u in undos { u(cx) });
+    }
+}
+
+/// The internal effect undoing optimistic writes made outside actions.
+struct UndoCol;
+impl<M: Mode, B: Brand> Ops<M, B> for UndoCol {
+    fn vals(&self) -> *const () { core::ptr::null() }
+    fn apply(&self, cx: &mut Cx<M, B>, _: u32) {
+        let undos = core::mem::take(&mut cx.g.get_mut().acts.txn_undos);
+        for u in undos { u(cx) }
+    }
+}

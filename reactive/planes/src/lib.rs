@@ -44,6 +44,10 @@ mod tasks;
 #[cfg(feature = "std")]
 pub use tasks::{NotReady, track, untrack};
 #[cfg(feature = "std")]
+mod actions;
+#[cfg(feature = "std")]
+pub use actions::{Task, Action, Joined, Resource, Optimistic};
+#[cfg(feature = "std")]
 mod par;
 #[cfg(feature = "std")]
 mod shared;
@@ -571,6 +575,9 @@ struct Graph<M: Mode, B: Brand> {
     /// a stop).
     #[cfg(feature = "std")]
     tasks: tasks::Tasks,
+    /// Tasks, actions, optimistic undos (`actions.rs`).
+    #[cfg(feature = "std")]
+    acts: actions::Acts<M, B>,
     #[cfg(feature = "std")]
     has_async: bool,
 }
@@ -909,7 +916,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// A new context, its brand not claimed (`fresh`'s, `new`'s).
     fn make() -> Self {
         let root = ROOTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        let mut cx = Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 0, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, #[cfg(feature = "std")] tasks: tasks::Tasks::new(), #[cfg(feature = "std")] has_async: false }) };
+        let mut cx = Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 1, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, #[cfg(feature = "std")] tasks: tasks::Tasks::new(), #[cfg(feature = "std")] acts: actions::Acts::new(), #[cfg(feature = "std")] has_async: false }) };
         let w = cx.new_fam(Kind::Whole, Box::new(WholeCol { slots: core::cell::Cell::new(0) }));
         cx.g.get_mut().whole = w;
         cx
@@ -1714,7 +1721,10 @@ impl<M: Mode, B: Brand, T> Ops<M, B> for InputCol<T> {
 
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// A new input cell.
-    pub fn input<T: Shares<M> + Outlives<B>>(&mut self, v: T) -> Input<T, B> {
+    pub fn input<T: Shares<M> + Outlives<B>>(&mut self, v: T) -> Input<T, B> { self.input_in(v) }
+
+    /// `input`, its bounds checked by the caller.
+    pub(crate) fn input_in<T>(&mut self, v: T) -> Input<T, B> {
         self.before_write();
         let f = self.fam_for(Kind::Input, type_key::<T>(), || {
             let col = Box::new(InputCol::<T> { vals: UnsafeCell::new(Vec::new()) });
@@ -2118,7 +2128,7 @@ impl<K, V> Space for Over<K, V> {
 }
 
 /// How a family over key space `S` computes a slot's value.
-trait Task<M: Mode, B: Brand, S, V> {
+trait Work<M: Mode, B: Brand, S, V> {
     /// Slot `s`'s value (at `at`).
     fn call(&self, cx: &Cx<M, B>, space: &S, s: u32, at: (usize, usize)) -> V;
     /// Drops slot `s`'s part of the task (it is freed, or the family goes).
@@ -2127,7 +2137,7 @@ trait Task<M: Mode, B: Brand, S, V> {
 
 /// Each slot its own closure.
 struct PerSlot<F>(Chunks<F>);
-impl<M: Mode, B: Brand, V, F: Fn(&Cx<M, B>) -> V> Task<M, B, Slots, V> for PerSlot<F> {
+impl<M: Mode, B: Brand, V, F: Fn(&Cx<M, B>) -> V> Work<M, B, Slots, V> for PerSlot<F> {
     #[inline(always)]
     fn call(&self, cx: &Cx<M, B>, _: &Slots, _: u32, at: (usize, usize)) -> V {
         // SAFETY: the slot was pushed (at `at`).
@@ -2138,7 +2148,7 @@ impl<M: Mode, B: Brand, V, F: Fn(&Cx<M, B>) -> V> Task<M, B, Slots, V> for PerSl
 
 /// One closure, given the slot's key.
 struct PerKey<F>(F);
-impl<M: Mode, B: Brand, K, V, F: Fn(&Cx<M, B>, &K) -> V> Task<M, B, Keys<K>, V> for PerKey<F> {
+impl<M: Mode, B: Brand, K, V, F: Fn(&Cx<M, B>, &K) -> V> Work<M, B, Keys<K>, V> for PerKey<F> {
     #[inline(always)]
     fn call(&self, cx: &Cx<M, B>, space: &Keys<K>, _: u32, at: (usize, usize)) -> V {
         // SAFETY: the slot was pushed with its key (at `at`).
@@ -2148,7 +2158,7 @@ impl<M: Mode, B: Brand, K, V, F: Fn(&Cx<M, B>, &K) -> V> Task<M, B, Keys<K>, V> 
 
 /// One closure, given the source entry's key and value.
 struct PerEntry<F>(F);
-impl<M: Mode, B: Brand, K, V, W, F: Fn(&Cx<M, B>, &K, &V) -> W> Task<M, B, Over<K, V>, W> for PerEntry<F> {
+impl<M: Mode, B: Brand, K, V, W, F: Fn(&Cx<M, B>, &K, &V) -> W> Work<M, B, Over<K, V>, W> for PerEntry<F> {
     #[inline(always)]
     fn call(&self, cx: &Cx<M, B>, space: &Over<K, V>, s: u32, _: (usize, usize)) -> W {
         let d = cx.keyed_ref::<K, V>(space.src);
@@ -2173,7 +2183,7 @@ impl MapSpace for Slots {}
 impl<K> MapSpace for Keys<K> {}
 impl<K, V> MapSpace for Over<K, V> { fn fam(&self) -> u32 { self.fam } }
 
-impl<M: Mode, B: Brand, S: Space + MapSpace, V: PartialEq, T: Task<M, B, S, V>> Ops<M, B> for DerivedCol<S, V, T> {
+impl<M: Mode, B: Brand, S: Space + MapSpace, V: PartialEq, T: Work<M, B, S, V>> Ops<M, B> for DerivedCol<S, V, T> {
     fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
     #[cfg(feature = "std")]
     fn value(&self) -> TypeId { type_key::<V>() }
@@ -2222,7 +2232,11 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// A derived cell (`derive` of a rule returning a value).
-    fn derive_now<T: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>>(&mut self, f: F) -> Derived<T, B> {
+    fn derive_now<T: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>>(&mut self, f: F) -> Derived<T, B> { self.derive_in(f) }
+
+    /// `derive` of a rule returning a value, its bounds checked by the
+    /// caller.
+    pub(crate) fn derive_in<T: PartialEq, F: Fn(&Cx<M, B>) -> T>(&mut self, f: F) -> Derived<T, B> {
         self.before_write();
         let fam_id = self.fam_for(Kind::Derived, type_key::<F>(), || {
             let col = Box::new(DerivedCol::<Slots, T, PerSlot<F>> { space: Slots, vals: Chunks::new(), task: PerSlot(Chunks::new()) });
@@ -2333,7 +2347,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// write holds until a cell `f` read changes, which computes it again.
     /// A draft of a source (an edited name, reset when the source changes).
     pub fn writable<T: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>>(&mut self, f: F) -> Writable<T, B> {
-        let d = self.derive_now(f);
+        let d = self.derive_in(f);
         Writable::at(d.id, self.g.get_mut().root)
     }
 

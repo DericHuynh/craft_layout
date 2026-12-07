@@ -93,7 +93,7 @@ impl Wakes {
 }
 
 /// One future's waker: queues its cell and run.
-struct SlotWaker { wakes: Arc<Wakes>, x: Id, run: u32 }
+pub(crate) struct SlotWaker { pub(crate) wakes: Arc<Wakes>, pub(crate) x: Id, pub(crate) run: u32 }
 
 impl alloc::task::Wake for SlotWaker {
     fn wake(self: Arc<Self>) { self.wakes.push(self.x, self.run) }
@@ -109,13 +109,17 @@ pub(crate) struct Tasks {
     /// Async cells whose future stopped likewise (it read a cell with no
     /// answer): run again when an answer lands.
     waiting_cells: Vec<Id>,
+    /// Rules that caught a stop and showed something else (`loading`):
+    /// raised when an answer lands (what they wait on stays dirty, so its
+    /// answer does not reach them through their sources).
+    waiting_rules: Vec<Id>,
     /// Places that catch a stop (`try_read`, a flush's effects, polls):
     /// while any, a run passes a stop on; at the top level it panics.
     pub(crate) catching: u32,
 }
 
 impl Tasks {
-    pub(crate) fn new() -> Self { Tasks { wakes: Arc::new(Wakes::new()), waiting_effects: Vec::new(), waiting_cells: Vec::new(), catching: 0 } }
+    pub(crate) fn new() -> Self { Tasks { wakes: Arc::new(Wakes::new()), waiting_effects: Vec::new(), waiting_cells: Vec::new(), waiting_rules: Vec::new(), catching: 0 } }
 }
 
 // ---------------------------------------------------------------- polling context
@@ -269,18 +273,18 @@ impl<F, Fut, T> AsyncCol<F, Fut, T> {
         match polled {
             Err(p) => {
                 *slot = None;
-                cx.loading(x, false);
+                cx.set_loading(x, false);
                 resume_unwind(p)
             }
             Ok(Poll::Pending) => {
-                cx.loading(x, true);
+                cx.set_loading(x, true);
                 // No answer yet: no value (the run marked it present).
                 if !had { cx.g().fams[self.fam.get() as usize].marks.clear(PRESENT, s); }
                 false
             }
             Ok(Poll::Ready(v)) => {
                 *slot = None;
-                cx.loading(x, false);
+                cx.set_loading(x, false);
                 cx.answered(x);
                 keep(unsafe { &mut *self.vals.at_in(at) }, v, had)
             }
@@ -335,7 +339,10 @@ impl<Fut: Future> Value<Later> for Fut where Fut::Output: PartialEq {
 
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// An async cell (`derive` of a rule returning a future).
-    fn derive_later<Fut: Future<Output = T> + Holds<M> + Outlives<B>, T: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>) -> Fut + Holds<M> + Outlives<B>>(&mut self, f: F) -> Async<T, B> {
+    fn derive_later<Fut: Future<Output = T> + Holds<M> + Outlives<B>, T: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>) -> Fut + Holds<M> + Outlives<B>>(&mut self, f: F) -> Async<T, B> { self.derive_later_in(f) }
+
+    /// `derive_later`, its bounds checked by the caller.
+    pub(crate) fn derive_later_in<Fut: Future<Output = T>, T: PartialEq, F: Fn(&Cx<M, B>) -> Fut>(&mut self, f: F) -> Async<T, B> {
         self.before_write();
         let fam_id = self.fam_for(Kind::Async, type_key::<F>(), || Box::new(AsyncCol::<F, Fut, T> { fam: Cell::new(0), rules: Chunks::new(), futs: Chunks::new(), runs: Chunks::new(), vals: Chunks::new() }));
         let g = self.g.get_mut();
@@ -355,7 +362,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// Marks async cell `x` loading or not.
-    fn loading(&self, x: Id, on: bool) {
+    fn set_loading(&self, x: Id, on: bool) {
         let marks = &mut self.g().fams[fam_of(x) as usize].marks;
         if on { marks.set(LOADING, slot_of(x)); } else { marks.clear(LOADING, slot_of(x)); }
     }
@@ -364,6 +371,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     fn answered(&self, x: Id) {
         let g = self.g();
         g.fams[fam_of(x) as usize].marks.set(PRESENT, slot_of(x));
+        // An action waits on it (a reload in it): let go after the poll.
+        if g.acts.waits_on_answers() { g.acts.landed.push(x); }
         // Effects that waited are looked at in the flush; cells that waited
         // run again in `poll_ready`.
         let waiting = core::mem::take(&mut g.tasks.waiting_effects);
@@ -372,6 +381,16 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             if fam.marks.get(DEAD, slot_of(e)) { continue; }
             fam.marks.set(PENDING, slot_of(e));
             if !fam.queued { fam.queued = true; g.pending.push(fam_of(e)); }
+        }
+        // Boundaries that showed a fallback run again.
+        if !g.tasks.waiting_rules.is_empty() {
+            let rules = core::mem::take(&mut g.tasks.waiting_rules);
+            for r in rules {
+                let g = self.g();
+                if g.fams[fam_of(r) as usize].marks.get(DEAD, slot_of(r)) { continue; }
+                if Self::raise(g, fam_of(r), slot_of(r), true) && g.fams[fam_of(r) as usize].readers[slot_of(r) as usize] != NONE { g.work.push(r); }
+            }
+            self.propagate();
         }
     }
 
@@ -405,6 +424,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         marks.clear(COMPUTING, slot_of(x));
         if !had { marks.clear(PRESENT, slot_of(x)); }
         self.reconcile(x, start);
+        // A stop: the frame that pulled `x` (if a rule) depends on it, so a
+        // boundary that catches the stop (`loading`) runs again when `x`
+        // can answer.
+        if p.is::<NotReady>() && self.gr().running < PAR { self.record(x) }
         let g = self.gr();
         if p.is::<NotReady>() && g.running == NONE && g.tasks.catching == 0 && g.sc.flushing == 0 {
             panic!("an async cell read before it answered (read it in a rule or an effect, or use `latest`, `is_pending`, `try_read`)")
@@ -422,6 +445,26 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         match r {
             Ok(v) => Some(v),
             Err(p) if p.is::<NotReady>() => { g.checks.truncate(checks); g.reads.truncate(reads); None }
+            Err(p) => resume_unwind(p),
+        }
+    }
+
+    /// Runs `f`, a stop caught, keeping what it read (a running rule then
+    /// depends on the cell with no answer, and runs again when it lands):
+    /// `None` if it stopped.
+    pub(crate) fn attempt<R>(&self, f: impl FnOnce(&Self) -> R) -> Option<R> {
+        let checks = self.gr().checks.len();
+        self.g().tasks.catching += 1;
+        let r = catch_unwind(AssertUnwindSafe(|| f(self)));
+        let g = self.g();
+        g.tasks.catching -= 1;
+        match r {
+            Ok(v) => Some(v),
+            Err(p) if p.is::<NotReady>() => {
+                g.checks.truncate(checks);
+                if g.running < PAR && !g.tasks.waiting_rules.contains(&g.running) { let r = g.running; g.tasks.waiting_rules.push(r); }
+                None
+            }
             Err(p) => resume_unwind(p),
         }
     }
@@ -488,6 +531,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 for &(x, run) in woken { if cx.poll_one(x, Some(run)) { polled += 1; } }
                 for &x in &waiting { if cx.poll_one(x, None) { polled += 1; } }
                 cx.g.get_mut().tasks.catching -= 1;
+                if !cx.g.get_mut().acts.landed.is_empty() { cx.landed() }
             });
             // A woken future that answered may have woken others (or made
             // cells that waited run): round again until none.
@@ -499,6 +543,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Polls async cell `x`'s future of run `run` (`None`: runs the cell
     /// again, it waited); whether anything was done.
     fn poll_one(&mut self, x: Id, run: Option<u32>) -> bool {
+        // A task's wake.
+        if fam_of(x) == crate::actions::TASKS { return run.is_some_and(|r| self.poll_job(slot_of(x), r)); }
         let (f, s) = (fam_of(x), slot_of(x));
         let g = self.g.get_mut();
         let Some(fam) = g.fams.0.get(f as usize) else { return false };

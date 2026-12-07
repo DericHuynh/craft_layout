@@ -26,7 +26,7 @@ use super::*;
 const ROOT: u32 = u32::MAX;
 
 /// A cleanup ([`Cx::on_cleanup`]).
-type Cleanup<M, B> = Box<dyn FnOnce(&mut Cx<M, B>)>;
+pub(crate) type Cleanup<M, B> = Box<dyn FnOnce(&mut Cx<M, B>)>;
 
 /// A scope's record.
 struct Rec<M: Mode, B: Brand> {
@@ -298,6 +298,14 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if e.scope != ROOT && let Some(rec) = sc.recs.get_mut(e.scope as usize) && rec.live && rec.generation == e.generation { rec.cells.retain(|&x| x != e.id); }
         self.retire(e.id);
         if self.g.get_mut().sc.flushing == 0 { self.bury(); }
+    }
+
+    /// Runs `f` when the scope being built ends (at the root: never, the
+    /// context's end drops it).
+    #[cfg(feature = "std")]
+    pub(crate) fn cleanup_in_scope(&mut self, f: Cleanup<M, B>) {
+        let sc = &mut self.g.get_mut().sc;
+        if sc.building != ROOT { sc.recs[sc.building as usize].cleanups.push(f); }
     }
 
     /// The scope being built, for a handle made now: its index and
