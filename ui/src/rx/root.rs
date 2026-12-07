@@ -94,6 +94,10 @@ crate::local::window_local! {
 }
 
 /// Whether the root's tasks are due (`app::settle` keeps going).
+/// Whether a flush stopped at its round limit since last asked (an effect
+/// that keeps writing what it reads): the settle ends its frame there.
+pub(crate) fn take_deferred() -> bool { with_root(|cx| cx.take_deferred()).unwrap_or(false) }
+
 pub(crate) fn due() -> bool { DUE.with(|due| due.get()) || WOKEN.with(|w| w.borrow().0.load(core::sync::atomic::Ordering::Acquire)) }
 
 fn fresh_woken() -> alloc::sync::Arc<Due> { alloc::sync::Arc::new(Due(core::sync::atomic::AtomicBool::new(false))) }
@@ -274,6 +278,9 @@ pub(super) fn ensure_root() {
         let mut root = Box::new(unsafe { craft_planes::__fresh_root() });
         let woken = WOKEN.with(|w| w.borrow().clone());
         root.on_wake(move || alloc::task::Wake::wake_by_ref(&woken));
+        // A self-feeding effect runs a bounded number of rounds a settle,
+        // the rest waiting for the next: it cannot hang a frame.
+        root.defer_past_round_limit(true);
         let clock: Input<'static, f64> = root.input(crate::app::animation_time());
         CLOCK.with(|c| c.set(Some(clock)));
         super::env::install(&mut root);

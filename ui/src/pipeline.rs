@@ -36,6 +36,9 @@ pub fn settle() {
         let ran = reactive();
         layout();
         let ran = ran | outputs();
+        // Effects that keep writing what they read: the rest waits for the
+        // next frame (each frame runs them a bounded number of times).
+        if crate::rx::take_deferred() { return; }
         if !ran && !crate::rx::due() && graph::installed() && !graph::with(|graph| graph.needs_layout()).unwrap_or(false) {
             // Settled: components that asked are told once (`Ui::on_settled`),
             // and what they do is settled in turn.

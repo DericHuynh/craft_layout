@@ -618,6 +618,11 @@ struct Graph<M: Mode, B: Brand> {
     tasks: tasks::Tasks,
     /// Rounds a flush may take ([`Cx::set_round_limit`]).
     round_limit: u32,
+    /// Past the limit, what is pending waits for the next flush instead
+    /// of panicking ([`Cx::defer_past_round_limit`]).
+    round_defer: bool,
+    /// A flush stopped at the limit since `take_deferred` last looked.
+    deferred: bool,
     /// Collections' change logs (`changed_since`), by collection family.
     logs: BTreeMap<u32, u32>,
 
@@ -982,7 +987,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// A new context, its brand not claimed (`fresh`'s, `new`'s).
     fn make() -> Self {
         let root = ROOTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        let mut cx = Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 1, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, logs: BTreeMap::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), #[cfg(feature = "std")] has_async: false }) };
+        let mut cx = Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 1, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, logs: BTreeMap::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), #[cfg(feature = "std")] has_async: false }) };
         let w = cx.new_fam(Kind::Whole, Box::new(WholeCol { slots: core::cell::Cell::new(0) }));
         cx.g.get_mut().whole = w;
         cx
@@ -1265,7 +1270,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     fn subscribe(fams: &mut Col<Fam<M, B>>, target: Id, reader: Id) {
         let fam = &mut fams[fam_of(target) as usize];
-        let w = &mut fam.readers[slot_of(target) as usize];
+        // A retired family's readers went with it.
+        let Some(w) = fam.readers.0.get_mut(slot_of(target) as usize) else { return };
         match *w {
             NONE => *w = reader,
             x if x & OVER == 0 => {
@@ -1292,7 +1298,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     fn unsubscribe(fams: &mut Col<Fam<M, B>>, target: Id, reader: Id) {
         let fam = &mut fams[fam_of(target) as usize];
-        let w = &mut fam.readers[slot_of(target) as usize];
+        // A retired family's readers went with it.
+        let Some(w) = fam.readers.0.get_mut(slot_of(target) as usize) else { return };
         match *w {
             NONE => {}
             x if x & OVER == 0 => if x == reader { *w = NONE },
@@ -1764,7 +1771,22 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         for rounds in 0.. {
             // A bug in the program (effects that keep writing what they
             // read): a panic, the graph left sound.
-            if rounds == self.g.get_mut().round_limit { self.rounds_exceeded() }
+            if rounds == self.g.get_mut().round_limit {
+                if self.g.get_mut().round_defer {
+                    // The effects wait for the next flush; the bindings
+                    // deliver now, so what they show keeps up.
+                    let g = self.g.get_mut();
+                    let pending = core::mem::take(&mut g.pending);
+                    let (effects, bindings): (Vec<u32>, Vec<u32>) = pending.into_iter().partition(|&f| g.fams[f as usize].made.0.first().is_some_and(|&m| m < LATE));
+                    g.pending = bindings;
+                    self.deliver_round();
+                    let g = self.g.get_mut();
+                    g.pending.extend(effects);
+                    g.deferred = true;
+                    break
+                }
+                self.rounds_exceeded()
+            }
             if !self.deliver_round() { break; }
         }
         core::mem::forget(guard);
@@ -1863,8 +1885,12 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.before_write();
         self.g.get_mut().depth += 1;
         let r = f(self);
-        self.g.get_mut().depth -= 1;
-        if self.g.get_mut().depth == 0 { self.flush(); }
+        let g = self.g.get_mut();
+        g.depth -= 1;
+        // Inside a flush (an effect's apply), the flush's next round
+        // delivers what this made pending: no nested flush, so mounting
+        // inside an effect cannot recurse.
+        if g.depth == 0 && g.sc.flushing == 0 { self.flush(); }
         r
     }
 }

@@ -398,7 +398,16 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         rec.live = false;
         rec.generation = rec.generation.wrapping_add(1);
         let cleanups = core::mem::take(&mut rec.cleanups);
-        if !cleanups.is_empty() { self.transaction(|cx| for c in cleanups.into_iter().rev() { c(cx) }); }
+        // The cleanups run as a transaction whose effects are delivered
+        // once the scope's cells are retired: none of its own rules or
+        // effects runs after its cleanups (which free what it allocated).
+        let ran = !cleanups.is_empty();
+        if ran {
+            self.before_write();
+            self.g.get_mut().depth += 1;
+            for c in cleanups.into_iter().rev() { c(self) }
+            self.g.get_mut().depth -= 1;
+        }
         let sc = &mut self.g.get_mut().sc;
         let rec = &mut sc.recs[i as usize];
         let (mut cells, mut fams) = (core::mem::take(&mut rec.cells), core::mem::take(&mut rec.fams));
@@ -412,6 +421,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         (rec.cells, rec.fams, rec.children) = (cells, fams, children);
         rec.children.clear();
         sc.free.push(i);
+        if ran && self.g.get_mut().depth == 0 && self.g.get_mut().sc.flushing == 0 { self.flush(); }
     }
 
     /// `retire`, for a cell disposed by other means (a model's slots).

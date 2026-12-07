@@ -118,7 +118,7 @@ pub struct Element<'b> {
     pub(crate) focusable: bool,
     pub(crate) tab_stop: Option<Box<dyn Fn(&Ctx<'b>) -> bool + 'b>>,
     /// The cell its laid-out bounds go to.
-    pub(crate) bounds: Option<(Derived<'b, crate::paint::Bounds>, bool)>,
+    pub(crate) bounds: Option<Box<(Derived<'b, crate::paint::Bounds>, bool)>>,
     /// The slot that holds it while it is mounted.
     pub(crate) node_ref: Option<Input<'b, Option<crate::view::ElementRef>>>,
     /// The recipe's look it was given, and its style right after (only
@@ -560,11 +560,11 @@ impl<'b> Element<'b> {
     pub fn focus_scope(mut self) -> Self { self.overlay_part().modal = Some(false); self }
     /// Writes its laid-out bounds to `cell` after each layout that moves it
     /// ([`Ui::bounds_cell`]).
-    pub fn bounds<'a: 'b>(mut self, cell: Derived<'a, crate::paint::Bounds>) -> Self { self.bounds = Some((cell.within(), false)); self }
+    pub fn bounds<'a: 'b>(mut self, cell: Derived<'a, crate::paint::Bounds>) -> Self { self.bounds = Some(Box::new((cell.within(), false))); self }
     /// Its bounds in the content of the scroll container it is in, as a
     /// cell: where it is in what scrolls, which scrolling does not change
     /// (a list's anchoring rule reads it).
-    pub fn bounds_in_content<'a: 'b>(mut self, cell: Derived<'a, crate::paint::Bounds>) -> Self { self.bounds = Some((cell.within(), true)); self }
+    pub fn bounds_in_content<'a: 'b>(mut self, cell: Derived<'a, crate::paint::Bounds>) -> Self { self.bounds = Some(Box::new((cell.within(), true))); self }
     /// Where the bytes `bytes` of its laid-out text (its first text child's)
     /// are, relative to it, as a cell the frame writes after each layout
     /// that moved them or when the bytes asked about change: a caret, a

@@ -162,6 +162,16 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// (an animation stepping through effects).
     pub fn set_round_limit(&mut self, rounds: u32) { self.g.get_mut().round_limit = rounds.max(1); }
 
+    /// Past the round limit, the effects still pending wait for the next
+    /// flush instead of panicking: a host that flushes once a frame (a UI)
+    /// keeps a self-feeding effect from hanging it, each frame running it
+    /// a bounded number of times.
+    pub fn defer_past_round_limit(&mut self, defer: bool) { self.g.get_mut().round_defer = defer; }
+
+    /// Whether a flush stopped at the round limit (effects left for the
+    /// next) since this was last asked: the host's frame should end there.
+    pub fn take_deferred(&mut self) -> bool { core::mem::take(&mut self.g.get_mut().deferred) }
+
     /// A flush reached its round limit: the effects still pending are
     /// brought up to date (a clean effect over a dirty cell would miss its
     /// next change) and not delivered, then it panics (the graph sound for

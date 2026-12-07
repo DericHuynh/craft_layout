@@ -67,6 +67,56 @@ fn the_round_limit_is_a_setting_and_its_panic_leaves_the_graph_sound() {
     });
 }
 
+/// Deferred past the limit (a host that flushes once a frame): no panic;
+/// the effect waits for the next flush, bindings deliver now, and the host
+/// is told once.
+#[test]
+fn past_a_deferring_limit_effects_wait_for_the_next_flush() {
+    craft_planes::root(|cx| {
+        cx.defer_past_round_limit(true);
+        let x = cx.input(0u64);
+        let runs = Rc::new(std::cell::Cell::new(0u32));
+        let r = runs.clone();
+        cx.effect(move |cx| cx[x], move |cx, v| { r.set(r.get() + 1); cx[x] = v + 1 });
+        let shown = Rc::new(std::cell::Cell::new(0u64));
+        let family = cx.bindings(|_: &mut craft_planes::Cx, target: &mut Rc<std::cell::Cell<u64>>, v: &u64| target.set(*v));
+        // Binding flushes too (a transaction): one deferral already.
+        cx.bind(family, shown.clone(), move |cx| cx[x]);
+        assert!(cx.take_deferred());
+        runs.set(0);
+        cx.flush();
+        let first = runs.get();
+        assert!(first > 0 && first <= craft_planes::DEFAULT_ROUND_LIMIT, "{first}");
+        assert!(cx.take_deferred(), "the host is told");
+        assert!(!cx.take_deferred(), "once");
+        assert!(shown.get() > 0, "the binding delivered meanwhile");
+        cx.flush();
+        assert!(runs.get() > first, "the next flush goes on");
+    });
+}
+
+/// An effect whose apply opens a transaction (making a binding, ending a
+/// scope) does not flush inside the flush: what it made pending is the
+/// next round's, so nothing recurses.
+#[test]
+fn a_transaction_inside_an_apply_does_not_nest_a_flush() {
+    craft_planes::root(|cx| {
+        let x = cx.input(0u64);
+        let depth = Rc::new(std::cell::Cell::new(0u32));
+        let deepest = Rc::new(std::cell::Cell::new(0u32));
+        let (d, m) = (depth.clone(), deepest.clone());
+        cx.effect(move |cx| cx[x], move |cx, v| {
+            d.set(d.get() + 1);
+            m.set(m.get().max(d.get()));
+            if v < 20 { cx.transaction(|cx| cx[x] = v + 1); }
+            d.set(d.get() - 1);
+        });
+        cx.flush();
+        assert_eq!(cx[x], 20);
+        assert_eq!(deepest.get(), 1, "each run is its own round");
+    });
+}
+
 /// A rule reading a cell untracked does not run again when it changes.
 #[test]
 fn an_untracked_read_is_no_dependency() {

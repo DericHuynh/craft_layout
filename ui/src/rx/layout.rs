@@ -125,8 +125,10 @@ fn lay_out(cx: &Ctx<'static>, out: &mut Draft<'_, u32, (Out, u64), Local, Brand<
         (key, *el, track.clone(), bytes)
     }).collect();
     let now: Vec<(u32, Out)> = super::context::layout_stratum(|| {
-        // Pulled: a read before the frame's layout phase lays out first.
-        graph::with(|g| if g.needs_layout() { g.solve() });
+        // What the last layout said: the frame's layout phase solves, and
+        // the tree's revision (`sync_layout`) brings it in. Solving here,
+        // inside a rule reading its own bounds, would lay out styles not
+        // applied yet.
         asked.iter().map(|(key, el, track, bytes)| (*key, measure(*el, track, bytes.as_deref().unwrap_or(&[])))).collect()
     });
     for (key, value) in now {

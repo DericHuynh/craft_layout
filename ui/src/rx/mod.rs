@@ -347,12 +347,14 @@ impl<'b> Ui<'b> {
             if let Some(old) = running.take() { cx.dispose(old); }
             let future = fetch(k);
             let (child, ()) = scope_raw(cx, this, move |cx| {
-                cx.task(future, move |cx, v| {
+                let task = cx.task(future, move |cx, v| {
                     cx[value] = Some(v);
                     cx[pending] = false;
                     // An action that reloaded it may end now.
                     if let Some(j) = joined.take() { cx.leave_action(j); }
                 });
+                // A newer key (or the component going) cancels this fetch.
+                cx.on_cleanup(move |cx| cx.cancel(task));
             });
             running.set(Some(child));
         });
@@ -411,7 +413,10 @@ impl<'b> Ui<'b> {
     pub fn task<T: 'static>(&mut self, future: impl core::future::Future<Output = T> + 'b, done: impl FnOnce(&mut Ui<'b>, T) + 'b) {
         let this = self.0.this();
         let contexts = captured();
-        self.0.task(future, move |cx, value| { with_contexts(contexts, || { enter(cx, this, |cx| done(cx, value)); }); });
+        let task = self.0.task(future, move |cx, value| { with_contexts(contexts, || { enter(cx, this, |cx| done(cx, value)); }); });
+        // Its scope gone, its future is dropped: an answer for something
+        // no longer shown never lands (a finished task is left alone).
+        if this.is_some() { self.0.on_cleanup(move |cx| cx.cancel(task)); }
         // Polled first on the next settle pass.
         DUE.with(|due| due.set(true));
     }

@@ -147,7 +147,7 @@ fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(i
             update.set(now);
             let done: Vec<(K, u32)> = rows.borrow().iter().filter(|(_, row)| row.leaving && row.landed).map(|(k, _)| k.clone()).collect();
             for key in done {
-                if let Some(row) = rows.borrow_mut().remove(&key) { cx.dispose(unsafe { erase::<_, Child<'b>>(row.child) }); }
+                if let Some(row) = { let r = rows.borrow_mut().remove(&key); r } { cx.dispose(unsafe { erase::<_, Child<'b>>(row.child) }); }
             }
             // Whether rows must move: an existing row out of its old order,
             // or after a new one (new rows mount last, before the anchor).
@@ -178,7 +178,7 @@ fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(i
                         };
                         if let Some(open) = open { cx.call(local(open), &false); }
                     }
-                    None => if let Some(row) = rows.borrow_mut().remove(&key) { cx.dispose(unsafe { erase::<_, Child<'b>>(row.child) }); },
+                    None => if let Some(row) = { let r = rows.borrow_mut().remove(&key); r } { cx.dispose(unsafe { erase::<_, Child<'b>>(row.child) }); },
                 }
             }
             for (at, (key, value)) in items.iter().enumerate() {
