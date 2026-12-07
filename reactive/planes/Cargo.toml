@@ -75,3 +75,7 @@ required-features = ["std"]
 [[test]]
 name = "collections"
 required-features = ["std"]
+
+[[test]]
+name = "chains"
+required-features = ["std"]

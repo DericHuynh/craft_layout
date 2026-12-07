@@ -1,0 +1,387 @@
+//! Chains over a collection (FAMILIES.md step D): `keyed.iter()`, stages
+//! composed into one call per entry (`map`, `filter`, `filter_map`,
+//! `inspect`: virtual, nothing stored), and a sink folding the stages'
+//! items by differences: `sum`, `count`, `any`, `all`, `min`, `max`, and
+//! in an order (the keys', or `sort_by_key`'s) `first`, `last`, `nth`,
+//! `position_of`, `collect`, a window of it (`skip`, `take`, `rev`).
+//!
+//! A sink is one cell (a slot of its own family) on its collection's
+//! `notify` list: a write notes the entry's value before, once until the
+//! sink runs, and the sink takes off what the stages gave for it and adds
+//! what they give now. The cells the stages read are the sink's: one
+//! changing folds everything again (an entry's item before cannot be told
+//! from the cells' values before).
+
+use super::*;
+use alloc::collections::BTreeSet;
+
+/// `keyed.iter()` and the stages after it: a collection and what each
+/// entry goes through, composed (`M`: the context's mode, inferred).
+pub struct Chain<K, V, S, B: Brand = Dynamic, M = Local> { c: Keyed<K, V, B>, s: S, _m: PhantomData<fn() -> M> }
+
+impl<K, V, B: Brand> Keyed<K, V, B> {
+    /// A chain over the collection's entries, in key order.
+    pub fn iter<M>(self) -> Chain<K, V, Same, B, M> { Chain { c: self, s: Same, _m: PhantomData } }
+}
+
+/// What a chain does with an entry: its item, handed to `then` (by
+/// reference: the entry itself when nothing changed it), or nothing (left
+/// out).
+pub trait Stage<M: Mode, B: Brand, K, V> {
+    type Out;
+    fn apply<R>(&self, cx: &Cx<M, B>, k: &K, v: &V, then: impl FnOnce(&Self::Out) -> R) -> Option<R>;
+}
+
+/// The entry as it is.
+pub struct Same;
+impl<M: Mode, B: Brand, K, V> Stage<M, B, K, V> for Same {
+    type Out = V;
+    #[inline(always)]
+    fn apply<R>(&self, _: &Cx<M, B>, _: &K, v: &V, then: impl FnOnce(&V) -> R) -> Option<R> { Some(then(v)) }
+}
+
+/// `map(f)`.
+pub struct MapS<S, F, W>(S, F, PhantomData<fn() -> W>);
+impl<M: Mode, B: Brand, K, V, S: Stage<M, B, K, V>, F: Fn(&Cx<M, B>, &K, &S::Out) -> W, W> Stage<M, B, K, V> for MapS<S, F, W> {
+    type Out = W;
+    #[inline(always)]
+    fn apply<R>(&self, cx: &Cx<M, B>, k: &K, v: &V, then: impl FnOnce(&W) -> R) -> Option<R> { self.0.apply(cx, k, v, |o| then(&(self.1)(cx, k, o))) }
+}
+
+/// `filter(keep)`.
+pub struct FilterS<S, F>(S, F);
+impl<M: Mode, B: Brand, K, V, S: Stage<M, B, K, V>, F: Fn(&Cx<M, B>, &K, &S::Out) -> bool> Stage<M, B, K, V> for FilterS<S, F> {
+    type Out = S::Out;
+    #[inline(always)]
+    fn apply<R>(&self, cx: &Cx<M, B>, k: &K, v: &V, then: impl FnOnce(&S::Out) -> R) -> Option<R> { self.0.apply(cx, k, v, |o| (self.1)(cx, k, o).then(|| then(o))).flatten() }
+}
+
+/// `filter_map(f)`.
+pub struct FilterMapS<S, F, W>(S, F, PhantomData<fn() -> W>);
+impl<M: Mode, B: Brand, K, V, S: Stage<M, B, K, V>, F: Fn(&Cx<M, B>, &K, &S::Out) -> Option<W>, W> Stage<M, B, K, V> for FilterMapS<S, F, W> {
+    type Out = W;
+    #[inline(always)]
+    fn apply<R>(&self, cx: &Cx<M, B>, k: &K, v: &V, then: impl FnOnce(&W) -> R) -> Option<R> { self.0.apply(cx, k, v, |o| (self.1)(cx, k, o).map(|w| then(&w))).flatten() }
+}
+
+/// `inspect(f)`.
+pub struct InspectS<S, F>(S, F);
+impl<M: Mode, B: Brand, K, V, S: Stage<M, B, K, V>, F: Fn(&Cx<M, B>, &K, &S::Out)> Stage<M, B, K, V> for InspectS<S, F> {
+    type Out = S::Out;
+    #[inline(always)]
+    fn apply<R>(&self, cx: &Cx<M, B>, k: &K, v: &V, then: impl FnOnce(&S::Out) -> R) -> Option<R> { self.0.apply(cx, k, v, |o| { (self.1)(cx, k, o); then(o) }) }
+}
+
+/// What a sink keeps of the items, by differences: `add` an item, `sub`
+/// one added before (the same key and item), and the value it shows.
+pub trait Agg<M: Mode, B: Brand, K, T> {
+    type Acc: Default;
+    type Out: PartialEq;
+    fn add(&self, cx: &Cx<M, B>, acc: &mut Self::Acc, k: &K, t: &T);
+    fn sub(&self, cx: &Cx<M, B>, acc: &mut Self::Acc, k: &K, t: &T);
+    fn out(&self, acc: &Self::Acc) -> Self::Out;
+}
+
+/// `sum`.
+pub struct SumA;
+impl<M: Mode, B: Brand, K, T: Copy + Default + PartialEq + Add<Output = T> + Sub<Output = T>> Agg<M, B, K, T> for SumA {
+    type Acc = T;
+    type Out = T;
+    #[inline(always)]
+    fn add(&self, _: &Cx<M, B>, acc: &mut T, _: &K, t: &T) { *acc = *acc + *t }
+    #[inline(always)]
+    fn sub(&self, _: &Cx<M, B>, acc: &mut T, _: &K, t: &T) { *acc = *acc - *t }
+    #[inline(always)]
+    fn out(&self, acc: &T) -> T { *acc }
+}
+
+/// `count`, `any` and `all`: the items `p` holds for (for `all`: fails
+/// for) counted, shown by `Sh`.
+pub struct CountA<P, Sh>(P, PhantomData<fn() -> Sh>);
+impl<M: Mode, B: Brand, K, T, P: Fn(&Cx<M, B>, &K, &T) -> bool, Sh: Show> Agg<M, B, K, T> for CountA<P, Sh> {
+    type Acc = usize;
+    type Out = Sh::Out;
+    #[inline(always)]
+    fn add(&self, cx: &Cx<M, B>, acc: &mut usize, k: &K, t: &T) { *acc += ((self.0)(cx, k, t) != Sh::ALL) as usize }
+    #[inline(always)]
+    fn sub(&self, cx: &Cx<M, B>, acc: &mut usize, k: &K, t: &T) { *acc -= ((self.0)(cx, k, t) != Sh::ALL) as usize }
+    #[inline(always)]
+    fn out(&self, acc: &usize) -> Sh::Out { Sh::show(*acc) }
+}
+
+/// How a count is shown.
+pub trait Show { type Out: PartialEq; const ALL: bool; fn show(n: usize) -> Self::Out; }
+/// As a number.
+pub struct AsCount;
+impl Show for AsCount { type Out = usize; const ALL: bool = false; fn show(n: usize) -> usize { n } }
+/// Some item passes.
+pub struct AsAny;
+impl Show for AsAny { type Out = bool; const ALL: bool = false; fn show(n: usize) -> bool { n > 0 } }
+/// No item fails.
+pub struct AsAll;
+impl Show for AsAll { type Out = bool; const ALL: bool = true; fn show(n: usize) -> bool { n == 0 } }
+
+/// The extremes: the items in order, with their keys (a tie goes to the
+/// first key for `min`, the last for `max`, as `Iterator`'s).
+pub struct ExtremeA<const MAX: bool>;
+impl<M: Mode, B: Brand, K: Ord + Clone, T: Ord + Clone, const MAX: bool> Agg<M, B, K, T> for ExtremeA<MAX> {
+    type Acc = BTreeSet<(T, K)>;
+    type Out = Option<(K, T)>;
+    fn add(&self, _: &Cx<M, B>, acc: &mut Self::Acc, k: &K, t: &T) { acc.insert((t.clone(), k.clone())); }
+    fn sub(&self, _: &Cx<M, B>, acc: &mut Self::Acc, k: &K, t: &T) { acc.remove(&(t.clone(), k.clone())); }
+    fn out(&self, acc: &Self::Acc) -> Self::Out {
+        let e = if MAX { acc.last() } else { acc.first() };
+        e.map(|(t, k)| (k.clone(), t.clone()))
+    }
+}
+
+/// The items in an order: by the sort key `f` gives (ties by key; `()`
+/// for the keys' order), then through the stages after the sort, `t`;
+/// then a pick of them.
+pub struct OrderA<F, T, P> { f: F, t: T, pick: P }
+impl<M: Mode, B: Brand, K: Ord + Clone, I, X: Ord, F: Fn(&Cx<M, B>, &K, &I) -> X, T: Stage<M, B, K, I>, P: Pick<K, T::Out, X>> Agg<M, B, K, I> for OrderA<F, T, P> where T::Out: Clone {
+    type Acc = BTreeMap<(X, K), T::Out>;
+    type Out = P::Out;
+    fn add(&self, cx: &Cx<M, B>, acc: &mut Self::Acc, k: &K, i: &I) {
+        let x = (self.f)(cx, k, i);
+        self.t.apply(cx, k, i, |t| acc.insert((x, k.clone()), t.clone()));
+    }
+    fn sub(&self, cx: &Cx<M, B>, acc: &mut Self::Acc, k: &K, i: &I) {
+        let x = (self.f)(cx, k, i);
+        self.t.apply(cx, k, i, |_| acc.remove(&(x, k.clone())));
+    }
+    fn out(&self, acc: &Self::Acc) -> P::Out { self.pick.pick(acc) }
+}
+
+/// What an ordered sink shows of the window.
+pub trait Pick<K, T, X> {
+    type Out: PartialEq;
+    fn pick(&self, acc: &BTreeMap<(X, K), T>) -> Self::Out;
+}
+
+/// A window of an order: `skip` from its start, `rev` turned around, at
+/// most `take`.
+#[derive(Clone, Copy)]
+pub struct Window { skip: usize, rev: bool, take: usize }
+
+impl Window {
+    fn items<'a, K, T, X>(&self, acc: &'a BTreeMap<(X, K), T>) -> impl Iterator<Item = (&'a K, &'a T)> + 'a {
+        let (skip, rev, take) = (self.skip, self.rev, self.take);
+        let fwd = (!rev).then(|| acc.iter()).into_iter().flatten();
+        let back = rev.then(|| acc.iter().rev()).into_iter().flatten();
+        fwd.chain(back).skip(skip).take(take).map(|((_, k), t)| (k, t))
+    }
+}
+
+/// `nth(i)` (`first` is `nth(0)`, `last` the first turned around).
+pub struct Nth(Window, usize);
+impl<K: Clone + PartialEq, T: Clone + PartialEq, X> Pick<K, T, X> for Nth {
+    type Out = Option<(K, T)>;
+    fn pick(&self, acc: &BTreeMap<(X, K), T>) -> Self::Out { self.0.items(acc).nth(self.1).map(|(k, t)| (k.clone(), t.clone())) }
+}
+
+/// `collect`: the window's items.
+pub struct All(Window);
+impl<K: Clone + PartialEq, T: Clone + PartialEq, X> Pick<K, T, X> for All {
+    type Out = Vec<(K, T)>;
+    fn pick(&self, acc: &BTreeMap<(X, K), T>) -> Self::Out { self.0.items(acc).map(|(k, t)| (k.clone(), t.clone())).collect() }
+}
+
+/// `position_of(key)`: where the key's item is in the window.
+pub struct Position<K>(Window, K);
+impl<K: PartialEq, T, X> Pick<K, T, X> for Position<K> {
+    type Out = Option<usize>;
+    fn pick(&self, acc: &BTreeMap<(X, K), T>) -> Self::Out { self.0.items(acc).position(|(k, _)| *k == self.1) }
+}
+
+/// A sink's column: the chain's source and stages, its fold, the value it
+/// shows, and the entries changed since it ran (each once, with its value
+/// before; `noted` marks them).
+struct FoldCol<K, V, S, A, C, O> { src: u32, stage: S, agg: A, acc: UnsafeCell<C>, out: Chunks<MaybeUninit<O>>, deltas: UnsafeCell<Vec<(u32, Option<V>)>>, noted: UnsafeCell<Plane>, _k: PhantomData<fn() -> K> }
+
+impl<M: Mode, B: Brand, K, V: Clone, S: Stage<M, B, K, V>, A: Agg<M, B, K, S::Out>> Ops<M, B> for FoldCol<K, V, S, A, A::Acc, A::Out> {
+    fn vals(&self) -> *const () { &self.out as *const _ as *const () }
+    fn run(&self, cx: &Cx<M, B>, _: u32, _: (usize, usize), had: bool, full: bool) -> bool {
+        let col = cx.keyed_col::<K, V>(self.src);
+        let deltas = unsafe { &mut *self.deltas.get() };
+        let noted = unsafe { &mut *self.noted.get() };
+        let acc = unsafe { &mut *self.acc.get() };
+        for &(s, _) in deltas.iter() { noted.remove(s); }
+        if had && !full {
+            // Each changed entry's difference: what the stages gave before
+            // (the cells they read unchanged), and now.
+            for (s, before) in deltas.drain(..) {
+                let key = &col.keys[s as usize];
+                if let Some(before) = before { self.stage.apply(cx, key, &before, |t| self.agg.sub(cx, acc, key, t)); }
+                if cx.g().fams[self.src as usize].marks.get(PRESENT, s) { self.stage.apply(cx, key, unsafe { col.vals[s as usize].assume_init_ref() }, |t| self.agg.add(cx, acc, key, t)); }
+            }
+        } else {
+            deltas.clear();
+            *acc = A::Acc::default();
+            let present = cx.g().fams[self.src as usize].marks.plane(PRESENT);
+            for (s, v) in col.vals.iter().enumerate() {
+                if present.contains(s as u32) { let key = &col.keys[s]; self.stage.apply(cx, key, unsafe { v.assume_init_ref() }, |t| self.agg.add(cx, acc, key, t)); }
+            }
+        }
+        let out = self.agg.out(acc);
+        let slot = unsafe { &mut *self.out.at(0) };
+        if had {
+            let old = unsafe { slot.assume_init_mut() };
+            if *old == out { return false; }
+            *old = out;
+        } else { slot.write(out); }
+        true
+    }
+    fn release(&mut self, present: &Plane, _: &Plane) {
+        if present.contains(0) { unsafe { (*self.out.at(0)).assume_init_drop() } }
+    }
+    fn clear(&mut self, present: &Plane) {
+        <Self as Ops<M, B>>::release(self, present, &Plane::default());
+        self.deltas.get_mut().clear();
+        *self.noted.get_mut() = Plane::default();
+        *self.acc.get_mut() = A::Acc::default();
+    }
+    fn note(&self, s: u32, old: Option<*const ()>) {
+        // An entry changed again since the sink ran: its first value before
+        // is the one the fold holds.
+        if !unsafe { &mut *self.noted.get() }.insert(s) { return; }
+        // SAFETY: `old` points to the entry's value, a `V`, before it changes.
+        let old = old.map(|p| unsafe { (*(p as *const V)).clone() });
+        unsafe { (*self.deltas.get()).push((s, old)) };
+    }
+}
+
+impl<K: Ord + Clone, V: Clone, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where S: Stage<M, B, K, V> {
+    /// Each item mapped by `f(cx, key, item)`.
+    pub fn map<W, F: Fn(&Cx<M, B>, &K, &S::Out) -> W>(self, f: F) -> Chain<K, V, MapS<S, F, W>, B, M> { Chain { c: self.c, s: MapS(self.s, f, PhantomData), _m: PhantomData } }
+    /// The items `keep` holds for.
+    pub fn filter<F: Fn(&Cx<M, B>, &K, &S::Out) -> bool>(self, keep: F) -> Chain<K, V, FilterS<S, F>, B, M> { Chain { c: self.c, s: FilterS(self.s, keep), _m: PhantomData } }
+    /// Each item mapped by `f`, those it gives `None` left out.
+    pub fn filter_map<W, F: Fn(&Cx<M, B>, &K, &S::Out) -> Option<W>>(self, f: F) -> Chain<K, V, FilterMapS<S, F, W>, B, M> { Chain { c: self.c, s: FilterMapS(self.s, f, PhantomData), _m: PhantomData } }
+    /// `f` called on each item as it passes (when the sink folds it).
+    pub fn inspect<F: Fn(&Cx<M, B>, &K, &S::Out)>(self, f: F) -> Chain<K, V, InspectS<S, F>, B, M> { Chain { c: self.c, s: InspectS(self.s, f), _m: PhantomData } }
+    /// Any order will do (a bag): the keys' order is one.
+    pub fn unordered(self) -> Self { self }
+
+    /// The sink folding the items by `agg`: a cell.
+    /// (The public sinks bound what the caller hands in: the stages, the
+    /// items, the closures. The column holds only those.)
+    fn fold<A: Agg<M, B, K, S::Out>>(self, cx: &mut Cx<M, B>, agg: A) -> Derived<A::Out, B> {
+        cx.before_write();
+        let src = fam_of(self.c.id);
+        let col = Box::new(FoldCol::<K, V, S, A, A::Acc, A::Out> { src, stage: self.s, agg, acc: UnsafeCell::new(A::Acc::default()), out: Chunks::new(), deltas: UnsafeCell::new(Vec::new()), noted: UnsafeCell::new(Plane::default()), _k: PhantomData });
+        col.out.push(MaybeUninit::uninit());
+        let f = cx.new_fam(Kind::Sum, col);
+        let g = cx.g.get_mut();
+        g.fams[f as usize].slot();
+        g.fams[f as usize].marks.set(DIRTY, 0);
+        g.fams[src as usize].notify.push(id(f, 0));
+        Derived::at(id(f, 0), cx.g.get_mut().root)
+    }
+
+    /// The sum of the items, kept by differences.
+    pub fn sum(self, cx: &mut Cx<M, B>) -> Derived<S::Out, B> where S::Out: Copy + Default + PartialEq + Add<Output = S::Out> + Sub<Output = S::Out> + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Outlives<B> { self.fold(cx, SumA) }
+
+    /// How many items there are.
+    pub fn count(self, cx: &mut Cx<M, B>) -> Derived<usize, B> where S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Outlives<B> {
+        self.fold(cx, CountA::<_, AsCount>(|_: &Cx<M, B>, _: &K, _: &S::Out| true, PhantomData))
+    }
+
+    /// Whether `p` holds for some item.
+    pub fn any<P: Fn(&Cx<M, B>, &K, &S::Out) -> bool + Holds<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, p: P) -> Derived<bool, B> where S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Outlives<B> {
+        self.fold(cx, CountA::<_, AsAny>(p, PhantomData))
+    }
+
+    /// Whether `p` holds for every item.
+    pub fn all<P: Fn(&Cx<M, B>, &K, &S::Out) -> bool + Holds<M> + Outlives<B>>(self, cx: &mut Cx<M, B>, p: P) -> Derived<bool, B> where S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Outlives<B> {
+        self.fold(cx, CountA::<_, AsAll>(p, PhantomData))
+    }
+
+    /// The largest item and its key (of equal ones, the last key's).
+    pub fn max(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, S::Out)>, B> where S::Out: Ord + Clone + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.fold(cx, ExtremeA::<true>) }
+
+    /// The smallest item and its key (of equal ones, the first key's).
+    pub fn min(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, S::Out)>, B> where S::Out: Ord + Clone + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.fold(cx, ExtremeA::<false>) }
+
+    /// The items ordered by `f(cx, key, item)`, ties by key.
+    pub fn sort_by_key<X: Ord, F: Fn(&Cx<M, B>, &K, &S::Out) -> X>(self, f: F) -> Ordered<K, V, S, F, Same, B, M> { Ordered { chain: self, f, t: Same, w: Window { skip: 0, rev: false, take: usize::MAX } } }
+
+    /// In the keys' order (see [`Ordered`]).
+    fn by_key(self) -> ByKey<K, V, S, B, M> { Ordered { chain: self, f: |_, _, _| (), t: Same, w: Window { skip: 0, rev: false, take: usize::MAX } } }
+    /// The item of the lowest key.
+    pub fn first(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, S::Out)>, B> where S::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.by_key().nth_in(cx, 0) }
+    /// The item of the highest key.
+    pub fn last(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, S::Out)>, B> where S::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.by_key().last_in(cx) }
+    /// The `i`th item in key order.
+    pub fn nth(self, cx: &mut Cx<M, B>, i: usize) -> Derived<Option<(K, S::Out)>, B> where S::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.by_key().nth_in(cx, i) }
+    /// The first `n` items in key order.
+    pub fn take(self, n: usize) -> ByKey<K, V, S, B, M> { self.by_key().take(n) }
+    /// The items after the first `n`, in key order.
+    pub fn skip(self, n: usize) -> ByKey<K, V, S, B, M> { self.by_key().skip(n) }
+    /// In the keys' order turned around.
+    pub fn rev(self) -> ByKey<K, V, S, B, M> { self.by_key().rev() }
+    /// The items, in key order.
+    pub fn collect(self, cx: &mut Cx<M, B>) -> Derived<Vec<(K, S::Out)>, B> where S::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.by_key().collect_in(cx) }
+    /// Where `key`'s item is in key order (if it passes the stages).
+    pub fn position_of(self, cx: &mut Cx<M, B>, key: K) -> Derived<Option<usize>, B> where S: Holds<M> + Outlives<B>, S::Out: Clone, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.by_key().position_in(cx, key) }
+}
+
+/// A chain in key order.
+pub type ByKey<K, V, S, B, M> = Ordered<K, V, S, fn(&Cx<M, B>, &K, &<S as Stage<M, B, K, V>>::Out), Same, B, M>;
+
+/// A chain in an order (by `f`'s key, the stages `t` after it), and a
+/// window of it.
+pub struct Ordered<K, V, S, F, T, B: Brand = Dynamic, M = Local> { chain: Chain<K, V, S, B, M>, f: F, t: T, w: Window }
+
+impl<K: Ord + Clone, V: Clone, S, F, T, B: Brand, M: Mode, X: Ord> Ordered<K, V, S, F, T, B, M> where S: Stage<M, B, K, V>, F: Fn(&Cx<M, B>, &K, &S::Out) -> X, T: Stage<M, B, K, S::Out> {
+    /// The items after the first `n`.
+    pub fn skip(mut self, n: usize) -> Self { self.w.skip = self.w.skip.saturating_add(n); self.w.take = self.w.take.saturating_sub(n); self }
+    /// At most the first `n` items.
+    pub fn take(mut self, n: usize) -> Self { self.w.take = self.w.take.min(n); self }
+    /// The order turned around.
+    pub fn rev(mut self) -> Self { self.w.rev = !self.w.rev; self }
+
+    /// Each item mapped by `g(cx, key, item)`, in the same order.
+    pub fn map<W, G: Fn(&Cx<M, B>, &K, &T::Out) -> W>(self, g: G) -> Ordered<K, V, S, F, MapS<T, G, W>, B, M> { Ordered { chain: self.chain, f: self.f, t: MapS(self.t, g, PhantomData), w: self.w } }
+    /// The items `keep` holds for, in the same order.
+    pub fn filter<G: Fn(&Cx<M, B>, &K, &T::Out) -> bool>(self, keep: G) -> Ordered<K, V, S, F, FilterS<T, G>, B, M> { Ordered { chain: self.chain, f: self.f, t: FilterS(self.t, keep), w: self.w } }
+    /// Each item mapped by `g`, those it gives `None` left out.
+    pub fn filter_map<W, G: Fn(&Cx<M, B>, &K, &T::Out) -> Option<W>>(self, g: G) -> Ordered<K, V, S, F, FilterMapS<T, G, W>, B, M> { Ordered { chain: self.chain, f: self.f, t: FilterMapS(self.t, g, PhantomData), w: self.w } }
+    /// `g` called on each item as it passes.
+    pub fn inspect<G: Fn(&Cx<M, B>, &K, &T::Out)>(self, g: G) -> Ordered<K, V, S, F, InspectS<T, G>, B, M> { Ordered { chain: self.chain, f: self.f, t: InspectS(self.t, g), w: self.w } }
+
+    fn pick<P: Pick<K, T::Out, X>>(self, cx: &mut Cx<M, B>, pick: P) -> Derived<P::Out, B> where T::Out: Clone {
+        self.chain.fold(cx, OrderA { f: self.f, t: self.t, pick })
+    }
+
+    /// The first item.
+    pub fn first(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, T::Out)>, B> where T::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, F: Holds<M> + Outlives<B>, T: Holds<M> + Outlives<B>, X: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.nth_in(cx, 0) }
+    /// The last item.
+    pub fn last(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, T::Out)>, B> where T::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, F: Holds<M> + Outlives<B>, T: Holds<M> + Outlives<B>, X: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.last_in(cx) }
+    /// The `i`th item.
+    pub fn nth(self, cx: &mut Cx<M, B>, i: usize) -> Derived<Option<(K, T::Out)>, B> where T::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, F: Holds<M> + Outlives<B>, T: Holds<M> + Outlives<B>, X: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.nth_in(cx, i) }
+    /// The window's items, in order.
+    pub fn collect(self, cx: &mut Cx<M, B>) -> Derived<Vec<(K, T::Out)>, B> where T::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, F: Holds<M> + Outlives<B>, T: Holds<M> + Outlives<B>, X: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.collect_in(cx) }
+    /// Where `key`'s item is in the window.
+    pub fn position_of(self, cx: &mut Cx<M, B>, key: K) -> Derived<Option<usize>, B> where T::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, F: Holds<M> + Outlives<B>, T: Holds<M> + Outlives<B>, X: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> { self.position_in(cx, key) }
+
+    // The same, bounds checked by the caller.
+    fn nth_in(self, cx: &mut Cx<M, B>, i: usize) -> Derived<Option<(K, T::Out)>, B> where T::Out: Clone + PartialEq { let w = self.w; self.pick(cx, Nth(w, i)) }
+    fn last_in(self, cx: &mut Cx<M, B>) -> Derived<Option<(K, T::Out)>, B> where T::Out: Clone + PartialEq { let w = self.w; self.pick(cx, LastOf(w)) }
+    fn collect_in(self, cx: &mut Cx<M, B>) -> Derived<Vec<(K, T::Out)>, B> where T::Out: Clone + PartialEq { let w = self.w; self.pick(cx, All(w)) }
+    fn position_in(self, cx: &mut Cx<M, B>, key: K) -> Derived<Option<usize>, B> where T::Out: Clone { let w = self.w; self.pick(cx, Position(w, key)) }
+}
+
+/// `last` of a window cut by `take`: its last item.
+pub struct LastOf(Window);
+impl<K: Clone + PartialEq, T: Clone + PartialEq, X> Pick<K, T, X> for LastOf {
+    type Out = Option<(K, T)>;
+    fn pick(&self, acc: &BTreeMap<(X, K), T>) -> Self::Out {
+        // An uncut window ends where the order does (one step from it).
+        let w = self.0;
+        let e = if w.take == usize::MAX {
+            if acc.len() <= w.skip { None } else if w.rev { acc.iter().next() } else { acc.iter().next_back() }
+        } else { return w.items(acc).last().map(|(k, t)| (k.clone(), t.clone())) };
+        e.map(|((_, k), t)| (k.clone(), t.clone()))
+    }
+}

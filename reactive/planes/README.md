@@ -36,10 +36,24 @@ effects delivered at a transaction's end or `flush`), checked against it.
   others are borrowed); inputs in a `Vec` (written only through
   `&mut Cx`); `state` cells packed by rank in blocks of 64, a cell at its
   default costing its bit.
-- **Chains.** `iter().map(f).sum()` is one sink: the map is virtual (never
-  stored), the sink applies each changed entry's difference once (the first
-  value before, the current one), and folds again only when a cell its map
-  reads changed.
+- **Chains** (`src/chain.rs`). `keyed.iter()`, then stages (`map`,
+  `filter`, `filter_map`, `inspect`) composed into one call per entry,
+  never stored; then a sink, one cell: `sum`, `count`, `any`, `all`,
+  `min`, `max`, and in the keys' order or `sort_by_key`'s (stages may
+  follow the sort) `first`, `last`, `nth`, `position_of`, `collect`, a
+  window of it (`skip`, `take`, `rev`). Every sink is one column type
+  folding by differences (an `Agg`: add an item, take one off, show): a
+  write notes the entry's first value before, and the sink takes off what
+  the stages gave for it and adds what they give now. Ordered sinks keep a
+  `BTreeMap` by (sort key, key). A cell the stages read folds everything
+  again. Monomorphized: `sum` 4.7% fewer instructions than the sum it
+  replaced, a mapped sum the same; every other workload unchanged.
+  Checked by `tests/chains.rs` (ported from craft_reactive's), the model
+  test (a filtered count and a sorted `first`, both reading a cell) and
+  the differential test (count, max, a sorted window, `any`, `last`
+  against craft_reactive's). Not yet: `collect` into a collection
+  (craft_reactive's key-order `collect`, and `project`), `sort_by` with a
+  comparator.
 - **Keys.** A family's members and a collection's entries find their
   slots by sorted blocks of at most 128 keys (`src/sorted.rs`), each
   block's last key in one contiguous list: a lookup halves down to 8 keys,

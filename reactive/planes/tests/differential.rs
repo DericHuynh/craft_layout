@@ -63,7 +63,7 @@ fn program(seed: u64) -> Program {
 
 /// Everything observed after each step.
 #[derive(Debug, PartialEq, Clone)]
-struct Seen { cells: Vec<u64>, sum: u64, reads: Vec<Option<u64>>, family: Vec<u64>, effects: Vec<(u64, u64)>, order: Vec<usize> }
+struct Seen { cells: Vec<u64>, sum: u64, sinks: (usize, Option<(u32, u64)>, Vec<(u32, u64)>, bool, Option<(u32, u64)>), reads: Vec<Option<u64>>, family: Vec<u64>, effects: Vec<(u64, u64)>, order: Vec<usize> }
 
 fn value(rule: &Rule, read: &dyn Fn(usize) -> u64) -> u64 {
     let base = if read(rule.sel) % 2 == 0 { read(rule.a) } else { read(rule.b) };
@@ -99,6 +99,11 @@ fn run_craft(p: &Program) -> Vec<Seen> {
         let items = cx.keyed::<u32, u64>();
         for &(k, v) in &p.keys { cx.insert(items, k, v); }
         let sum = items.iter().map(move |cx, &k, &v| v * cx[factor] + k as u64).sum(cx);
+        let even = items.iter().filter(move |cx, _, &v| (v + cx[factor]) % 2 == 0).count(cx);
+        let max = items.iter().map(move |cx, _, &v| v % (cx[factor] + 2)).max(cx);
+        let low = items.iter().sort_by_key(move |cx, &k, &v| (v + cx[factor]) % 5 + k as u64 % 2).take(3).collect(cx);
+        let any = items.iter().any(cx, move |cx, _, &v| v == cx[factor]);
+        let last = items.iter().filter(|_, &k, _| k % 3 != 0).last(cx);
         let reads: Vec<_> = p.reads.iter().map(|&k| cx.derive(move |cx| cx.get(items, &k).copied())).collect();
         let shared = match cells[1] { H::I(h) => h, _ => unreachable!() };
         let family = cx.family(move |cx, &k: &u32| cx[shared] * 10 + k as u64);
@@ -108,6 +113,7 @@ fn run_craft(p: &Program) -> Vec<Seen> {
             Seen {
                 cells: $cells.iter().map(|h| match *h { H::I(h) => $cx[h], H::D(h) => $cx[h] }).collect(),
                 sum: $cx[sum],
+                sinks: ($cx[even], $cx[max], $cx[low].clone(), $cx[any], $cx[last]),
                 reads: reads.iter().map(|&r| $cx[r]).collect(),
                 family: p.family_keys.iter().map(|k| *$cx.at(family, k)).collect(),
                 effects: log.borrow().clone(),
@@ -160,6 +166,11 @@ fn run_planes(p: &Program) -> Vec<Seen> {
         let items = cx.keyed::<u32, u64>();
         for &(k, v) in &p.keys { cx.insert(items, k, v); }
         let sum = items.iter().map(move |cx, &k, &v| v * cx[factor] + k as u64).sum(cx);
+        let even = items.iter().filter(move |cx, _, &v| (v + cx[factor]) % 2 == 0).count(cx);
+        let max = items.iter().map(move |cx, _, &v| v % (cx[factor] + 2)).max(cx);
+        let low = items.iter().sort_by_key(move |cx, &k, &v| (v + cx[factor]) % 5 + k as u64 % 2).take(3).collect(cx);
+        let any = items.iter().any(cx, move |cx, _, &v| v == cx[factor]);
+        let last = items.iter().filter(|_, &k, _| k % 3 != 0).last(cx);
         let reads: Vec<_> = p.reads.iter().map(|&k| cx.derive(move |cx| cx.get(items, &k).copied())).collect();
         let shared = match cells[1] { H::I(h) => h, _ => unreachable!() };
         let family = cx.family(move |cx, &k: &u32| cx[shared] * 10 + k as u64);
@@ -169,6 +180,7 @@ fn run_planes(p: &Program) -> Vec<Seen> {
             Seen {
                 cells: $cells.iter().map(|h| match *h { H::I(h) => $cx[h], H::D(h) => $cx[h] }).collect(),
                 sum: $cx[sum],
+                sinks: ($cx[even], $cx[max], $cx[low].clone(), $cx[any], $cx[last]),
                 reads: reads.iter().map(|&r| $cx[r]).collect(),
                 family: p.family_keys.iter().map(|k| *$cx.at(family, k)).collect(),
                 effects: log.borrow().clone(),

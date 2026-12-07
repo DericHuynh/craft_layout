@@ -1,6 +1,7 @@
 # craft_planes on families (FAMILIES.md of craft_reactive, here)
 
-Status: plan (2026-12-07); steps A, B and C (over collections) done. The construct is
+Status: plan (2026-12-07); steps A, B and C (over collections) done; D for
+sinks into cells. The construct is
 craft_reactive's `FAMILIES.md` (accepted 2026-12-05): the store is a
 function from keys to tasks ("Build systems à la carte"); a **family** is a
 key space with one task function (or none, for inputs), values in a
@@ -71,6 +72,18 @@ another map is not built yet (their slots are not written, they run).
 **D. Chains as families.** `iter().map(f).sum()` becomes a fold over a
 family (C's map, or the collection), its delta the family's changed slots;
 `collect`, sorting and `project` follow as families.
+
+Done for sinks into cells (`src/chain.rs`): one fold column,
+`FoldCol<K, V, Stage, Agg>`, for `sum`, `count`, `any`, `all`, `min`,
+`max` and the ordered picks (`first`, `last`, `nth`, `position_of`,
+`collect` of a window); stages composed per entry (`Stage::apply` hands
+the item by reference to the sink: no clone for an unmapped chain). Over
+the collection, delta by the noted entries (as the sum before it: 4.7%
+fewer instructions). Left: a fold over a map (deltas by the members that
+ran: a member's run would note the fold, in the map's task, off the
+other paths), and collections as outputs (`collect` by key, `project`):
+a collection whose producer is a cell, its reads fetching the producer
+first.
 
 Not here: models with per-field changes (craft_reactive's aspects), holds
 across async cells.

@@ -35,6 +35,8 @@ mod sorted;
 use sorted::Sorted;
 mod scope;
 pub use scope::Scope;
+mod chain;
+pub use chain::{Chain, Ordered, Stage, Agg, Pick};
 #[cfg(feature = "std")]
 mod tasks;
 #[cfg(feature = "std")]
@@ -2626,93 +2628,6 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 /// A map, as a group: as `map_iter` without the values.
 impl<B: Brand, H: Under<B>, K: Ord + Clone, W> Depend<B> for Map<K, W, H> {
     fn depend_in<M: Mode>(self, cx: &Cx<M, B>) { cx.map_iter(self).for_each(drop) }
-}
-
-// ---------------------------------------------------------------- sums
-
-/// `keyed.iter()`: a chain over a collection's entries.
-pub struct Chain<K, V, B: Brand = Dynamic> { c: Keyed<K, V, B> }
-/// `chain.map(f)`: virtual, never stored.
-pub struct Mapped<K, V, F, B: Brand = Dynamic> { c: Keyed<K, V, B>, f: F }
-
-impl<K, V, B: Brand> Keyed<K, V, B> {
-    pub fn iter(self) -> Chain<K, V, B> { Chain { c: self } }
-}
-
-impl<K: Ord + Clone, V: Clone, B: Brand> Chain<K, V, B> {
-    /// Each entry mapped by `f(cx, key, value)`: virtual, never stored.
-    pub fn map<M: Mode, W, F: Fn(&Cx<M, B>, &K, &V) -> W>(self, f: F) -> Mapped<K, V, F, B> { Mapped { c: self.c, f } }
-    pub fn sum<M: Mode>(self, cx: &mut Cx<M, B>) -> Derived<V, B> where V: Copy + Default + PartialEq + Add<Output = V> + Sub<Output = V> + Shares<M> + Outlives<B>, fn(&Cx<M, B>, &K, &V) -> V: Holds<M> + Outlives<B> {
-        let same: fn(&Cx<M, B>, &K, &V) -> V = |_, _, v| *v;
-        self.map(same).sum(cx)
-    }
-}
-
-/// A sum kept by differences: the entries changed since it last ran, each
-/// once with its value before (`noted` marks them).
-struct SumCol<K, V, F, S> { src: u32, f: F, total: Chunks<MaybeUninit<S>>, deltas: UnsafeCell<Vec<(u32, Option<V>)>>, noted: UnsafeCell<Plane>, _k: PhantomData<fn() -> K> }
-
-impl<M: Mode, B: Brand, K, V: Clone, F: Fn(&Cx<M, B>, &K, &V) -> S, S: Copy + Default + PartialEq + Add<Output = S> + Sub<Output = S>> Ops<M, B> for SumCol<K, V, F, S> {
-    fn vals(&self) -> *const () { &self.total as *const _ as *const () }
-    fn run(&self, cx: &Cx<M, B>, _: u32, _: (usize, usize), had: bool, full: bool) -> bool {
-        let col = cx.keyed_col::<K, V>(self.src);
-        let deltas = unsafe { &mut *self.deltas.get() };
-        let noted = unsafe { &mut *self.noted.get() };
-        for &(s, _) in deltas.iter() { noted.remove(s); }
-        let slot = unsafe { &mut *self.total.at(0) };
-        let old = if had { Some(unsafe { *slot.assume_init_ref() }) } else { None };
-        let total = match old {
-            Some(mut total) if !full => {
-                // Each changed entry's difference: what the map gave before
-                // (the cells it reads unchanged), and now.
-                for (s, before) in deltas.drain(..) {
-                    let key = &col.keys[s as usize];
-                    if let Some(before) = before { total = total - (self.f)(cx, key, &before); }
-                    if cx.g().fams[self.src as usize].marks.get(PRESENT, s) { total = total + (self.f)(cx, key, unsafe { col.vals[s as usize].assume_init_ref() }); }
-                }
-                total
-            }
-            _ => {
-                deltas.clear();
-                let present = cx.g().fams[self.src as usize].marks.plane(PRESENT);
-                let mut total = S::default();
-                for (s, v) in col.vals.iter().enumerate() {
-                    if present.contains(s as u32) { total = total + (self.f)(cx, &col.keys[s], unsafe { v.assume_init_ref() }); }
-                }
-                total
-            }
-        };
-        slot.write(total);
-        old != Some(total)
-    }
-    fn clear(&mut self, _: &Plane) {
-        self.deltas.get_mut().clear();
-        *self.noted.get_mut() = Plane::default();
-    }
-    fn note(&self, s: u32, old: Option<*const ()>) {
-        // An entry changed again since the sum ran: its first value before
-        // is the one the total holds.
-        if !unsafe { &mut *self.noted.get() }.insert(s) { return; }
-        // SAFETY: `old` points to the entry's value, a `V`, before it changes.
-        let old = old.map(|p| unsafe { (*(p as *const V)).clone() });
-        unsafe { (*self.deltas.get()).push((s, old)) };
-    }
-}
-
-impl<K: Ord + Clone, V: Clone, F, B: Brand> Mapped<K, V, F, B> {
-    /// The sum of the mapped entries, kept by differences.
-    pub fn sum<M: Mode, S: Copy + Default + PartialEq + Add<Output = S> + Sub<Output = S> + Shares<M> + Outlives<B>>(self, cx: &mut Cx<M, B>) -> Derived<S, B> where F: Fn(&Cx<M, B>, &K, &V) -> S + Holds<M> + Outlives<B>, V: Shares<M> {
-        cx.before_write();
-        let src = fam_of(self.c.id);
-        let col = Box::new(SumCol::<K, V, F, S> { src, f: self.f, total: Chunks::new(), deltas: UnsafeCell::new(Vec::new()), noted: UnsafeCell::new(Plane::default()), _k: PhantomData });
-        col.total.push(MaybeUninit::uninit());
-        let f = cx.new_fam(Kind::Sum, col);
-        let g = cx.g.get_mut();
-        g.fams[f as usize].slot();
-        g.fams[f as usize].marks.set(DIRTY, 0);
-        g.fams[src as usize].notify.push(id(f, 0));
-        Derived::at(id(f, 0), cx.g.get_mut().root)
-    }
 }
 
 /// For tests: bytes of a graph's own tables (not the columns).

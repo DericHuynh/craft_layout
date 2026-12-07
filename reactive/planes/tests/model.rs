@@ -55,8 +55,9 @@ fn term(rng: &mut StdRng, cells: usize, depth: u32) -> Term {
 fn program(seed: u64) -> Program {
     let mut rng = StdRng::seed_from_u64(seed);
     let inputs: Vec<u64> = (0..rng.random_range(1..5)).map(|_| rng.random_range(0..4)).collect();
-    // Inputs, the collection's sum, its mapped sum, then the rules.
-    let mut cells = inputs.len() + 2;
+    // Inputs, the collection's sum, its mapped sum, a filtered count, a
+    // sorted first, then the rules.
+    let mut cells = inputs.len() + 4;
     let rules = (0..rng.random_range(1..10)).map(|_| {
         let ts = (0..rng.random_range(1..4)).map(|_| term(&mut rng, cells, 1)).collect();
         cells += 1;
@@ -199,6 +200,10 @@ fn model(p: &Program, inputs: &[u64], col: &BTreeMap<u32, u64>) -> Vec<u64> {
     let mut cells: Vec<u64> = inputs.to_vec();
     cells.push(col.values().sum());
     cells.push(col.iter().map(|(k, v)| mapped(*k, *v, inputs[0])).sum());
+    cells.push(col.values().filter(|&&v| (v + inputs[0]) % 2 == 0).count() as u64);
+    let mut order: Vec<(u64, u32, u64)> = col.iter().filter(|(k, _)| *k % 2 == 0).map(|(&k, &v)| ((v + inputs[0]) % 4, k, v)).collect();
+    order.sort();
+    cells.push(order.first().map(|&(_, k, v)| k as u64 * 10 + v).unwrap_or(99));
     for ts in &p.rules {
         fn ev(t: &Term, cells: &[u64], member: &dyn Fn(u32) -> u64, col: &BTreeMap<u32, u64>) -> u64 {
             let i0 = cells[0];
@@ -239,7 +244,11 @@ macro_rules! run_model {
         let i0 = inputs[0];
         let msum = col.iter().map(move |cx: &Cx<$m>, k: &u32, v: &u64| mapped(*k, *v, cx[i0])).sum(cx);
         let map = cx.map(col, move |cx: &Cx<$m>, _: &u32, v: &u64| (v + cx[i0]) % 3);
-        let mut w = World { st: st.clone(), cells: inputs.iter().map(|&h| H::I(h)).chain([H::D(sum), H::D(msum)]).collect(), fam, col, map };
+        let even = col.iter().filter(move |cx: &Cx<$m>, _: &u32, v: &u64| (v + cx[i0]) % 2 == 0).count(cx);
+        let even = cx.derive(move |cx| cx[even] as u64);
+        let first = col.iter().sort_by_key(move |cx: &Cx<$m>, _: &u32, v: &u64| (v + cx[i0]) % 4).filter(|_, k: &u32, _| k % 2 == 0).first(cx);
+        let first = cx.derive(move |cx| cx[first].map(|(k, v)| k as u64 * 10 + v).unwrap_or(99));
+        let mut w = World { st: st.clone(), cells: inputs.iter().map(|&h| H::I(h)).chain([H::D(sum), H::D(msum), H::D(even), H::D(first)]).collect(), fam, col, map };
         let mut rules = Vec::new();
         for (r, ts) in p.rules.iter().enumerate() {
             let (w2, ts) = (w.clone(), ts.clone());
@@ -264,8 +273,9 @@ macro_rules! run_model {
             for &r in &order { let _ = cx[rules[r]]; }
             for r in 0..rules.len() { let _ = cx[rules[r]]; }
             let want = model(p, vals, coll);
-            let base = vals.len() + 2;
+            let base = vals.len() + 4;
             assert_eq!((read(&*cx, w.cells[vals.len()]), read(&*cx, w.cells[vals.len() + 1])), (want[vals.len()], want[vals.len() + 1]), "seed {} step {step}: sums\n{p:?}", $seed);
+            assert_eq!((read(&*cx, w.cells[vals.len() + 2]), read(&*cx, w.cells[vals.len() + 3])), (want[vals.len() + 2], want[vals.len() + 3]), "seed {} step {step}: count, first\n{p:?}", $seed);
             cx.flush();
             for (e, &c) in p.effects.iter().enumerate() {
                 let d = delivered.lock().unwrap()[e].clone();
