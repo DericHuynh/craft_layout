@@ -16,7 +16,7 @@ Verus-model invariants on the graph after every step of the random test.
 |---|---|
 | element properties in the layout node's context, set by `graph::set` | `Scene::nodes`, `Scene::children`: keyed collections in the `Cx` |
 | `rules_cache`, `text_cache`: hash maps filled on demand, `attribute::edited`, `forget_below` | `Scene::resolved`: a projection; its rule walks down from the elements changed since its last run (`Draft::changed`), going below an element only when its value changed |
-| `graph.solve()` in the pipeline's layout phase | `Scene::bounds`: a projection whose rule owns the `LayoutTree`, applies the changed elements, styles and child lists, solves incrementally, publishes moved rectangles |
+| `graph.solve()` in the pipeline's layout phase | `Scene::bounds`: a projection whose rule keeps the scene as a craft_layout `TreeAdapter` (`src/adapter.rs`: links, parameters, tickets, last rectangles by element), applies the changed elements, styles and child lists with the adapter's `register_*` calls, solves with `solve_layout_incremental` (craft_ui's own path), publishes moved rectangles |
 | `sync_bounds` copies rectangles into cells, then another pass | `scene.bounds_of(cx, el)` in any rule: pulls layout if it is out of date; the rule reruns only when that rectangle changes |
 | text measured with the style the frame resolved | `Grammar::measure` gets the element's resolved style: a font change remeasures exactly the text whose resolved style changed |
 
@@ -34,6 +34,21 @@ Verus-model invariants on the graph after every step of the random test.
   style and rectangle equals a fresh scene built from the same inputs, and
   no entry outlives its element. This is rule 1 for projections, which
   `Cx::__audit` does not yet cover (it audits derived cells and members).
+
+## Into craft_ui: where it stands
+
+- **The scene is a `TreeAdapter`.** The layout rule no longer copies the
+  scene into a `LayoutTree`: it keeps what the solver walks by element and
+  reports each edit it applies (`register_child_attached`, `_moving`/
+  `_moved`, `_removing` + `register_children_change`, `register_node_change`,
+  `register_content_change`), the incremental solve craft_ui's `Elements`
+  runs today, driven by the graph's change log.
+- **Mirrored and checked (`ui/src/graph/scene.rs`).** craft_ui's element
+  store records the elements each edit touches; once a layout pass, the
+  mirror applies them to a scene in the root context (a parameter-level
+  `Grammar`: the store's resolved `LayoutParams`, text measured by the
+  element's `Node`). With `CRAFT_SCENE=1` every rectangle the scene lays
+  out is asserted equal to the store's, across the UI suite.
 
 ## Into craft_ui: the plan
 

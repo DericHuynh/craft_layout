@@ -11,7 +11,8 @@
 //! store's solve measures it.
 //!
 //! While the graph's own solve still paints, the mirror is an oracle:
-//! `CRAFT_SCENE=1` turns it on, and each pass checks that every rectangle
+//! `CRAFT_SCENE=1` turns it on (`CRAFT_SCENE_DEBUG=1` also prints what
+//! each pass compared), and each pass checks that every rectangle
 //! the scene laid out equals the store's (a mismatch panics, naming the
 //! element). With the whole UI suite equal, the store's solve goes and the
 //! scene's projection is the layout.
@@ -210,7 +211,7 @@ pub(crate) fn sync() {
         let pairs: Vec<(El, craft_scene::El)> = MAP.with(|m| m.borrow().iter().map(|(a, b)| (*a, *b)).collect());
         pairs.into_iter().map(|(el, s)| (el, scene.bounds_of(cx, s))).collect::<Vec<_>>()
     });
-    let Some(checked) = checked else { if ::std::env::var("CRAFT_SCENE_DEBUG").is_ok() { ::std::eprintln!("scene: no root"); } return };
+    let Some(checked) = checked else { return };
     super::with(|g| {
         let total = checked.len();
         let mut compared = 0;
@@ -220,6 +221,7 @@ pub(crate) fn sync() {
             let same = scene_rect.is_some_and(|s| same(&s, &rect));
             assert!(same, "the scene laid out {el:?} at {scene_rect:?}, the store at {rect:?}");
         }
+        // `CRAFT_SCENE_DEBUG=1`: how much each pass checked.
         if ::std::env::var("CRAFT_SCENE_DEBUG").is_ok() { ::std::eprintln!("scene: compared {compared} of {total}"); }
     });
 }

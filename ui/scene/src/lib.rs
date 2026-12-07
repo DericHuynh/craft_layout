@@ -20,10 +20,12 @@
 //!   of `attribute::edited`, with the engine's change log in place of the
 //!   hand-kept cache and `forget_below`. A reader of one element's style
 //!   runs again only when that element's resolved value changes.
-//! - **Layout** ([`Scene::bounds`]) is a projection too: its rule owns the
-//!   [`LayoutTree`] as its state (as a projection owns its `Draft`), applies
-//!   the elements, styles and child lists changed since its last run, solves
-//!   incrementally, and publishes the rectangles that moved. Reading
+//! - **Layout** ([`Scene::bounds`]) is a projection too: its rule keeps the
+//!   scene as a craft_layout `TreeAdapter` (`adapter.rs`) as its state (as
+//!   a projection owns its `Draft`), applies the elements, styles and child
+//!   lists changed since its last run with the adapter's `register_*` calls,
+//!   solves incrementally (`solve_layout_incremental`, craft_ui's own path),
+//!   and publishes the rectangles that moved. Reading
 //!   `bounds_of(el)` in any rule brings layout up to date first, on demand;
 //!   that rule runs again only when that element's rectangle changes. No
 //!   `solve` phase, no `sync_bounds`, no write-back cell.
@@ -48,7 +50,10 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::marker::PhantomData;
 
-use craft_layout::{Destination, LayoutParams, LayoutTree, Lu, NodeId, PixelScale, Xy, XyRect};
+use craft_layout::{LayoutParams, Lu, PixelScale, TreeAdapter, Xy, XyRect};
+
+mod adapter;
+use adapter::SceneTree;
 use craft_planes::{Brand, Draft, Dynamic, Input, Keyed, Local, Projection};
 
 /// The local context of brand `B` a scene lives in: craft_planes'
@@ -60,7 +65,7 @@ pub type StaticRoot = craft_planes::Fresh<'static, 'static, 'static>;
 
 /// An element: a key of every element collection and projection.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct El(u32);
+pub struct El(pub(crate) u32);
 
 impl El {
     /// The element's number (unique in its scene, never reused).
@@ -153,8 +158,9 @@ pub struct LayoutRun {
 
 /// The layout rule's state: the tree it owns, and each element's node.
 struct LayoutState {
-    tree: LayoutTree<El>,
-    ids: BTreeMap<El, NodeId>,
+    tree: SceneTree,
+    /// The tree is to be built from scratch on the next run.
+    fresh: bool,
     last: LayoutRun,
     runs: usize,
     scale: Option<PixelScale>,
@@ -171,15 +177,9 @@ impl SceneStats {
     /// How many elements the style rule's last run computed.
     pub fn styles_computed(&self) -> usize { self.1.get() }
     /// The layout tree as SVG, as of the last run.
-    pub fn svg(&self) -> alloc::string::String { self.0.borrow().tree.to_svg() }
+    pub fn svg(&self) -> alloc::string::String { self.0.borrow_mut().tree.svg() }
 }
 
-fn new_tree(scale: Option<PixelScale>) -> LayoutTree<El> {
-    let mut tree = LayoutTree::new();
-    tree.track_moved(true);
-    tree.set_pixel_scale(scale);
-    tree
-}
 
 
 /// The scene's operations for one brand (craft_planes' bounds on what a
@@ -206,7 +206,7 @@ macro_rules! scene_for {
                 let scale = cx.input(None::<PixelScale>);
                 let next = cx.input(1u32);
 
-                let state = Rc::new(RefCell::new(LayoutState { tree: new_tree(None), ids: BTreeMap::new(), last: LayoutRun::default(), runs: 0, scale: None }));
+                let state = Rc::new(RefCell::new(LayoutState { tree: SceneTree::new(LayoutParams::DEFAULT, None), fresh: true, last: LayoutRun::default(), runs: 0, scale: None }));
                 let visited = Rc::new(core::cell::Cell::new(0));
                 let resolved = {
                     let g = grammar.clone();
@@ -384,11 +384,9 @@ macro_rules! scene_for {
             })
         }
 
-        /// Whether `id` names a node still in `tree`.
-        fn live(tree: &LayoutTree<El>, id: &NodeId) -> bool { tree.parent(id).is_ok() }
-
-        /// The layout rule: the edits since its last run applied to the tree it
-        /// owns, an incremental solve, and the rectangles that moved published.
+        /// The layout rule: the edits since its last run applied to the tree
+        /// it keeps (reported to the solver as they are applied), an
+        /// incremental solve, and the rectangles that moved published.
         #[allow(clippy::too_many_arguments)]
         fn layout<G: Grammar>(
             cx: &Cx, out: &mut Draft<'_, El, XyRect, Local, B>, g: &G, nodes: Keyed<El, Node<G>, B>, children: Keyed<El, Vec<El>, B>, resolved: Projection<El, G::Inherited, B>,
@@ -408,113 +406,94 @@ macro_rules! scene_for {
                     let node = cx.get(nodes, &el)?;
                     Some(g.params(&node.style, node.content.as_ref(), cx.get(resolved, &el)?))
                 };
-                let first = rescaled || changed_nodes.is_none() || changed_styles.is_none() || changed_lists.is_none() || st.ids.is_empty();
+                let first = rescaled || st.fresh || changed_nodes.is_none() || changed_styles.is_none() || changed_lists.is_none();
+                // Elements whose shown state may have changed (a `disabled`
+                // edit): their subtrees' entries are looked at again.
+                let mut rehide: Vec<El> = Vec::new();
                 if first {
                     // From scratch: a fresh tree, built down from the root.
-                    st.tree = new_tree(scale);
-                    st.ids.clear();
-                    let root = st.tree.root();
-                    st.ids.insert(ROOT, root);
-                    if let Some(p) = params_of(ROOT) { let _ = st.tree.update_node_params(&root, p); }
-                    for &c in cx.get(children, &ROOT).into_iter().flatten() { build(cx, g, nodes, children, resolved, st, c, root, &mut run); }
+                    st.tree = SceneTree::new(params_of(ROOT).unwrap_or(LayoutParams::DEFAULT), scale);
+                    st.fresh = false;
+                    out.reconcile(core::iter::empty());
+                    for (i, &c) in cx.get(children, &ROOT).into_iter().flatten().enumerate() { build(cx, g, nodes, children, resolved, st, c, ROOT, i, &mut run); }
                 } else {
                     let (changed_nodes, changed_styles, changed_lists) = (changed_nodes.unwrap(), changed_styles.unwrap(), changed_lists.unwrap());
                     // Removals first: a removed element's subtree goes with it.
                     for el in &changed_nodes {
-                        if cx.get(nodes, el).is_some() { continue; }
-                        if let Some(id) = st.ids.remove(el) && let Some(child) = id.as_child() { let _ = st.tree.remove(&child); }
-                        out.remove(el);
+                        if cx.get(nodes, el).is_some() || !st.tree.live(*el) { continue; }
+                        for gone in st.tree.remove(*el) { out.remove(&gone); }
                     }
-                    // Then every present element whose inputs or style changed, from
-                    // the top down (a new parent before its new children).
-                    let mut touched = BTreeSet::new();
-                    for el in changed_nodes.iter().chain(&changed_styles) {
-                        if let Some(d) = depth(cx, nodes, *el) { touched.insert((d, *el)); }
-                    }
-                    let mut reorder: BTreeSet<El> = changed_lists.iter().copied().filter(|p| cx.get(children, p).is_some()).collect();
-                    for (_, el) in touched {
-                        let Some(node) = cx.get(nodes, &el) else { continue };
-                        let Some(params) = params_of(el) else { continue };
-                        if el == ROOT {
-                            let root = st.tree.root();
-                            let _ = st.tree.update_node_params(&root, params);
-                            run.updated += 1;
-                            continue;
-                        }
-                        let Some(parent) = node.parent else { continue };
-                        let Some(&parent_id) = st.ids.get(&parent).filter(|id| live(&st.tree, id)) else { continue };
-                        match st.ids.get(&el).copied().filter(|id| live(&st.tree, id)) {
-                            // New, or lost with a removed ancestor it was moved out of.
-                            None => build(cx, g, nodes, children, resolved, st, el, parent_id, &mut run),
-                            Some(id) => {
-                                let _ = st.tree.update_node_params(&id, params);
-                                if node.content.is_some() { let _ = st.tree.mark_content_changed(&id); }
-                                if st.tree.parent(&id).ok().flatten() != Some(parent_id) {
-                                    let _ = st.tree.move_node(&id.as_child().unwrap(), Destination::LastChildOf(&parent_id));
-                                }
-                                run.updated += 1;
+                    // Child lists, from the top down: new elements attach
+                    // (with their subtrees), moved ones go to their place.
+                    let mut lists: Vec<(u32, El)> = changed_lists.iter().filter(|p| cx.get(children, p).is_some()).filter_map(|p| Some((depth(cx, nodes, *p)?, *p))).collect();
+                    lists.sort_unstable();
+                    for (_, p) in lists {
+                        if !st.tree.live(p) { continue; }
+                        let mut reordered = false;
+                        for (i, &c) in cx.get(children, &p).into_iter().flatten().enumerate() {
+                            if st.tree.live(c) {
+                                if st.tree.parent_of(c) != Some(p) || st.tree.children_of(p).get(i) != Some(&c) { st.tree.place(c, p, i); reordered = true; }
+                            } else {
+                                build(cx, g, nodes, children, resolved, st, c, p, i, &mut run);
                             }
                         }
-                        reorder.insert(parent);
+                        if reordered { run.reordered += 1; }
                     }
-                    // Children in their listed order.
-                    for p in reorder {
-                        let Some(&pid) = st.ids.get(&p).filter(|id| live(&st.tree, id)) else { continue };
-                        let want: Vec<NodeId> = cx.get(children, &p).into_iter().flatten().filter_map(|c| st.ids.get(c).copied()).collect();
-                        let have: Vec<NodeId> = st.tree.children(&pid).map(|it| it.map(|c| *c).collect()).unwrap_or_default();
-                        if want != have {
-                            for id in &want { let _ = st.tree.move_node(&id.as_child().unwrap(), Destination::LastChildOf(&pid)); }
-                            run.reordered += 1;
-                        }
+                    // Parameters and content of what is left.
+                    let mut touched = BTreeSet::new();
+                    for el in changed_nodes.iter().chain(&changed_styles) {
+                        if st.tree.live(*el) { touched.insert(*el); }
+                    }
+                    for el in touched {
+                        let Some(params) = params_of(el) else { continue };
+                        let before = st.tree.node_layout_params(el).node.disabled;
+                        st.tree.set_params(el, params);
+                        if before != params.node.disabled { rehide.push(el); }
+                        if cx.get(nodes, &el).is_some_and(|n| n.content.is_some()) { st.tree.content_changed(el); }
+                        run.updated += 1;
                     }
                 }
-                let _ = st.tree.solve_layout_with_text_measures(window, |_, el, wrap| {
-                    let measured = el.and_then(|el| {
-                        let node = cx.get(nodes, el)?;
-                        Some(g.measure(node.content.as_ref()?, cx.get(resolved, el)?, wrap))
-                    });
+                st.tree.solve(window, &mut |el, wrap| {
+                    let measured = cx.get(nodes, &el).and_then(|node| Some(g.measure(node.content.as_ref()?, cx.get(resolved, &el)?, wrap)));
                     measured.unwrap_or(Xy::new(Lu::ZERO, Lu::ZERO))
-                }, |_, el| {
-                    el.and_then(|el| {
-                        let node = cx.get(nodes, el)?;
-                        Some(g.min_width(node.content.as_ref()?, cx.get(resolved, el)?))
-                    }).unwrap_or(Lu::ZERO)
+                }, &mut |el| {
+                    cx.get(nodes, &el).and_then(|node| Some(g.min_width(node.content.as_ref()?, cx.get(resolved, &el)?))).unwrap_or(Lu::ZERO)
                 });
-                let root = st.tree.root();
-                for id in st.tree.take_moved() {
-                    let el = if id == root { ROOT } else { match st.tree.context(&id) { Ok(Some(el)) => *el, _ => continue } };
-                    if let Ok(rect) = st.tree.layout(&id) { out.insert(el, rect); run.published += 1; }
+                let publish = |tree: &SceneTree, el: El, out: &mut Draft<'_, El, XyRect, Local, B>, run: &mut LayoutRun| match tree.rect(el) {
+                    Some(rect) => if out.get(&el) != Some(&rect) { out.insert(el, rect); run.published += 1; },
+                    None => out.remove(&el),
+                };
+                for el in st.tree.take_moved() { publish(&st.tree, el, out, &mut run); }
+                for top in rehide {
+                    let mut stack = alloc::vec![top];
+                    while let Some(el) = stack.pop() {
+                        publish(&st.tree, el, out, &mut run);
+                        stack.extend(st.tree.children_of(el));
+                    }
                 }
             });
             st.last = run;
         }
 
-        /// Adds `el` and its subtree under `parent_id`, in the listed order.
+        /// Adds `el` and its subtree as child `index` of `parent`, in the
+        /// listed order.
         #[allow(clippy::too_many_arguments)]
         fn build<G: Grammar>(
-            cx: &Cx, g: &G, nodes: Keyed<El, Node<G>, B>, children: Keyed<El, Vec<El>, B>, resolved: Projection<El, G::Inherited, B>, st: &mut LayoutState, el: El, parent_id: NodeId,
+            cx: &Cx, g: &G, nodes: Keyed<El, Node<G>, B>, children: Keyed<El, Vec<El>, B>, resolved: Projection<El, G::Inherited, B>, st: &mut LayoutState, el: El, parent: El, index: usize,
             run: &mut LayoutRun,
         ) {
-            let mut stack = alloc::vec![(el, parent_id)];
-            while let Some((el, parent_id)) = stack.pop() {
+            let mut stack = alloc::vec![(el, parent, index)];
+            while let Some((el, parent, index)) = stack.pop() {
                 let (Some(node), Some(value)) = (cx.get(nodes, &el), cx.get(resolved, &el)) else { continue };
                 let params = g.params(&node.style, node.content.as_ref(), value);
-                // An earlier node of it may stand (moved out of a removed subtree
-                // and back); a live one is reused.
-                let id = match st.ids.get(&el).copied().filter(|id| live(&st.tree, id)) {
-                    Some(id) => {
-                        let _ = st.tree.update_node_params(&id, params);
-                        let _ = st.tree.move_node(&id.as_child().unwrap(), Destination::LastChildOf(&parent_id));
-                        id
-                    }
-                    None => match st.tree.add_node_with_context(&parent_id, params, el) {
-                        Ok(child) => *child,
-                        Err(_) => continue,
-                    },
-                };
-                st.ids.insert(el, id);
+                if st.tree.live(el) {
+                    st.tree.set_params(el, params);
+                    st.tree.place(el, parent, index);
+                } else {
+                    st.tree.attach(el, parent, index, params);
+                }
                 run.added += 1;
-                for &c in cx.get(children, &el).into_iter().flatten().rev() { stack.push((c, id)); }
+                if let Some(kids) = cx.get(children, &el) { for (i, &c) in kids.iter().enumerate().rev() { stack.push((c, el, i)); } }
             }
         }
 

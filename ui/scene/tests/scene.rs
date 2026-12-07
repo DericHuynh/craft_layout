@@ -296,11 +296,12 @@ fn one_edit_in_a_long_list_stays_local() {
         assert_eq!(stats.styles_computed(), 1);
         assert_eq!((stats.last_run().added, stats.last_run().updated), (0, 1));
 
-        // An insertion at the front: one node added, the list reordered.
+        // An insertion at the front: one node attached in its place (the
+        // solver is told of it; nothing is reordered).
         let runs = stats.layout_runs();
         let new = scene.insert(cx, list, 0, Style::default(), text("new"));
         assert_eq!(scene.bounds_of(cx, new).map(|r| px(r)[1]), Some(4));
         assert_eq!(stats.layout_runs(), runs + 1);
-        assert_eq!((stats.last_run().added, stats.last_run().reordered), (1, 1));
+        assert_eq!((stats.last_run().added, stats.last_run().reordered), (1, 0));
     });
 }
