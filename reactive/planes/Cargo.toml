@@ -1,0 +1,19 @@
+[package]
+name = "craft_planes"
+version = "0.1.0"
+edition = "2024"
+description = "Prototype: craft_reactive's model on families, bit planes and typed columns (no node per cell)"
+publish = false
+
+# Its own workspace, beside craft_reactive's.
+[workspace]
+
+[dependencies]
+
+[dev-dependencies]
+craft_reactive = { path = ".." }
+rand = "0.9"
+
+[profile.release]
+debug = 1
+codegen-units = 1
