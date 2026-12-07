@@ -1230,7 +1230,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if ((fam.kind == Kind::Keyed && fam.marks.get(GHOST, s) && !fam.marks.get(PRESENT, s)) || fam.transient) && Self::unread(fam, s) { fam.free.push(s); }
     }
 
-    /// Whether nothing reads slot `s`.
+    /// Whether nothing reads slot `s` (subscribed: a read in a run not
+    /// reconciled yet is on the graph's `reads`, which a reuse looks at
+    /// too).
     fn unread(fam: &Fam<M, B>, s: u32) -> bool {
         match fam.readers[s as usize] { NONE => true, w if w & OVER == 0 => false, w => fam.readers_over[(w & !OVER) as usize].is_empty() }
     }
@@ -2792,7 +2794,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         loop {
             let s = g.fams[f as usize].free.pop()?;
             let fam = &g.fams[f as usize];
-            if fam.marks.get(DEAD, s) || !Self::unread(fam, s) { continue; }
+            if fam.marks.get(DEAD, s) || !Self::unread(fam, s) || g.reads.contains(&id(f, s)) { continue; }
             let x = id(f, s);
             let mut k = 0;
             while let Some(&src) = Self::sources_in(&g.fams, x).get(k) { Self::unsubscribe(&mut g.fams, src, x); k += 1; }
@@ -2957,10 +2959,11 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     fn keyed_reuse<K: Ord + Clone, V>(&self, f: u32, key: K) -> (u32, bool) {
         let col = self.keyed_col::<K, V>(f);
         if let Some(s) = col.index.get(&key) { return (s, false); }
-        let fam = &mut self.g().fams[f as usize];
+        let Graph { fams, reads, .. } = self.g();
+        let fam = &mut fams[f as usize];
         let s = loop {
             match fam.free.pop() {
-                Some(s) if fam.marks.get(GHOST, s) && !fam.marks.get(PRESENT, s) && Self::unread(fam, s) => {
+                Some(s) if fam.marks.get(GHOST, s) && !fam.marks.get(PRESENT, s) && Self::unread(fam, s) && !reads.contains(&id(f, s)) => {
                     col.index.remove(&col.keys[s as usize]);
                     col.keys[s as usize] = key.clone();
                     fam.marks.clear(GHOST, s);

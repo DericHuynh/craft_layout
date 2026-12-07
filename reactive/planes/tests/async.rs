@@ -518,7 +518,7 @@ fn random(seed: u64) -> (u64, u64) {
         }
         cx.flush();
         for step in 0..40 {
-            match r.random_range(0..10) {
+            match r.random_range(0..11) {
                 0..4 => {
                     let i = r.random_range(0..n_in);
                     let v = r.random_range(0..20);
@@ -532,6 +532,16 @@ fn random(seed: u64) -> (u64, u64) {
                     let k = r.random_range(0..n_cells);
                     let got = cx.try_read(|cx| match cells[k] { H::Sync(h) => cx[h], H::Async(h) => cx[h] });
                     if debug { eprintln!("pull c{k}: {got:?} (model {})", eval(&models, &ins, k)); }
+                }
+                // An action declaring it changes a cell (Solid's `affects`):
+                // that cell is pending until the action's work lands.
+                10 => {
+                    let k = r.random_range(0..n_cells);
+                    let s = server.clone();
+                    cx.action(|cx| { match cells[k] { H::Sync(h) => cx.affects(h), H::Async(h) => cx.affects(h) }; s.wait() }, |_, ()| {});
+                    let pending = match cells[k] { H::Sync(h) => cx.is_pending(h), H::Async(h) => cx.is_pending(h) };
+                    assert!(pending, "seed {seed}: c{k} declared, not pending");
+                    if debug { eprintln!("action affects c{k}"); }
                 }
                 _ => { let n = cx.poll_ready(); if debug { eprintln!("poll {n}"); } }
             }
@@ -547,6 +557,10 @@ fn random(seed: u64) -> (u64, u64) {
             cx.poll_ready();
         }
         assert_eq!(server.in_flight(), 0, "seed {seed}: futures left in flight");
+        for k in 0..n_cells {
+            let pending = match cells[k] { H::Sync(h) => cx.is_pending(h), H::Async(h) => cx.is_pending(h) };
+            assert!(!pending, "seed {seed}: c{k} pending at rest (an action's `affects` outlived it)");
+        }
         if debug { for k in 0..n_cells { eprintln!("c{k} = {:?} model {}", match cells[k] { H::Sync(h) => cx[h], H::Async(h) => cx[h] }, eval(&models, &ins, k)); } }
         for k in 0..n_cells {
             let got = match cells[k] { H::Sync(h) => cx[h], H::Async(h) => cx[h] };

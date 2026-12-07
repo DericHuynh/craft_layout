@@ -1,19 +1,27 @@
 //! Random graphs against a model, checking runs as well as values: rules
 //! read inputs, other rules, family members, a family as a group
 //! (`depend_on`), a collection (iterated, a key present or missing,
-//! `depend_on`) and untracked cells. After every write each rule's value
+//! `depend_on`), untracked cells, keys computed from a cell (missing
+//! keys' slots freed when nothing reads them, and reused), and `which`
+//! asked of fixed and computed keys (its members reused likewise). After
+//! every write each rule's value
 //! is the model's; every run of a rule has a cause (something it read last
 //! time differs now); and none is missed (after the rules are read, what
 //! each read last time is what it reads now). Locally and with `settle`'s
 //! threads.
 
-use craft_planes::{Cx, Derived, Family, Input, Keyed, Local, Map, Mode, Projection, Shared};
+use craft_planes::{Cx, Derived, Family, Input, Keyed, Local, Map, Mode, Projection, Shared, Which};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 const KEYS: u32 = 6;
+/// Keys read through a cell's value: `HIGH + value % 4`, mostly missing
+/// (inserted now and then).
+const HIGH: u32 = 10;
+/// `which`'s source: cell 0's value modulo this.
+const CHOICES: u64 = 4;
 
 #[derive(Clone, Debug)]
 enum Term {
@@ -34,6 +42,12 @@ enum Term {
     ProjGet(u32),
     /// The collected chain's entries.
     ProjIter,
+    /// Key `HIGH + cell % 4` of the collection.
+    GetAt(usize),
+    /// Whether `which` (cell 0 modulo `CHOICES`) is key `k`.
+    Is(u64),
+    /// The same, of the key `cell % CHOICES`.
+    IsAt(usize),
     /// If cell `0` is even the first term, else the second.
     Choose(usize, Box<Term>, Box<Term>),
 }
@@ -45,7 +59,8 @@ enum Op { Set(usize, u64), Assign(usize, u64), Insert(u32, u64), Update(u32, u64
 struct Program { inputs: Vec<u64>, rules: Vec<Vec<Term>>, effects: Vec<usize>, ops: Vec<Op> }
 
 fn term(rng: &mut StdRng, cells: usize, depth: u32) -> Term {
-    match rng.random_range(0..if depth > 0 { 9 } else { 8 }) {
+    match rng.random_range(0..if depth > 0 { 10 } else { 9 }) {
+        8 => match rng.random_range(0..3) { 0 => Term::GetAt(rng.random_range(0..cells)), 1 => Term::Is(rng.random_range(0..CHOICES + 2)), _ => Term::IsAt(rng.random_range(0..cells)) },
         7 => match rng.random_range(0..5) { 0 => Term::MapGet(rng.random_range(0..KEYS)), 1 => Term::MapIter, 2 => Term::MapDepend, 3 => Term::ProjGet(rng.random_range(0..KEYS)), _ => Term::ProjIter },
         0 | 1 => Term::Cell(rng.random_range(0..cells)),
         2 => Term::Member(rng.random_range(0..KEYS)),
@@ -76,9 +91,9 @@ fn program(seed: u64) -> Program {
     let op = |rng: &mut StdRng, reads: bool| match rng.random_range(0..if reads { 8 } else { 7 }) {
         0 | 1 => Op::Set(rng.random_range(0..n), rng.random_range(0..4)),
         2 => Op::Assign(rng.random_range(0..n), rng.random_range(0..4)),
-        3 | 4 => Op::Insert(rng.random_range(0..KEYS), rng.random_range(0..4)),
+        3 | 4 => Op::Insert(if rng.random_range(0..4) == 0 { HIGH + rng.random_range(0..4) } else { rng.random_range(0..KEYS) }, rng.random_range(0..4)),
         5 => Op::Update(rng.random_range(0..KEYS), rng.random_range(0..4)),
-        6 => Op::Remove(rng.random_range(0..KEYS)),
+        6 => Op::Remove(if rng.random_range(0..3) == 0 { HIGH + rng.random_range(0..4) } else { rng.random_range(0..KEYS) }),
         _ => Op::Member(rng.random_range(0..KEYS)),
     };
     let ops = (0..rng.random_range(1..30)).map(|_| if rng.random_range(0..6) == 0 { Op::Txn((0..rng.random_range(2..5)).map(|_| op(&mut rng, false)).collect()) } else { op(&mut rng, true) }).collect();
@@ -92,7 +107,7 @@ fn program(seed: u64) -> Program {
 struct St {
     input_ver: Vec<u64>,
     col_ver: u64,
-    key_ver: [u64; KEYS as usize],
+    key_ver: BTreeMap<u32, u64>,
     made: BTreeSet<u32>,
     snaps: Vec<Option<Vec<Vec<u64>>>>,
     runs: Vec<u32>,
@@ -103,7 +118,7 @@ struct St {
 enum H { I(Input<u64>), D(Derived<u64>) }
 
 #[derive(Clone)]
-struct World { st: Arc<Mutex<St>>, cells: Vec<H>, fam: Family<u32, u64>, col: Keyed<u32, u64>, map: Map<u32, u64>, proj: Projection<u32, u64> }
+struct World { st: Arc<Mutex<St>>, cells: Vec<H>, fam: Family<u32, u64>, col: Keyed<u32, u64>, map: Map<u32, u64>, proj: Projection<u32, u64>, which: Which<u64> }
 
 fn read<M: Mode>(cx: &Cx<M>, h: H) -> u64 { match h { H::I(h) => cx[h], H::D(h) => cx[h] } }
 
@@ -124,6 +139,9 @@ fn eval<M: Mode>(cx: &Cx<M>, w: &World, t: &Term) -> u64 {
         Term::MapDepend => { cx.depend_on(w.map); 0 }
         Term::ProjGet(k) => cx.get(w.proj, k).copied().unwrap_or(5),
         Term::ProjIter => cx.iter(w.proj).map(|(k, v)| *k as u64 + *v).sum::<u64>() % 7,
+        Term::GetAt(c) => { let k = HIGH + (read(cx, w.cells[*c]) % 4) as u32; cx.get(w.col, &k).copied().unwrap_or(5) }
+        Term::Is(k) => w.which.is(cx, k) as u64,
+        Term::IsAt(c) => { let k = read(cx, w.cells[*c]) % CHOICES; w.which.is(cx, &k) as u64 }
         Term::Choose(c, a, b) => if read(cx, w.cells[*c]) % 2 == 0 { eval(cx, w, a) } else { eval(cx, w, b) },
     }
 }
@@ -148,7 +166,28 @@ fn snap<M: Mode>(cx: &Cx<M>, w: &World, t: &Term, prev: Option<&[u64]>) -> Vec<u
             // The entry, present or missing (a missing key read in a rule
             // keeps a slot of its own).
             let present = match prev { Some(p) => p[0] == 1, None => cx.get(w.col, k).is_some() };
-            vec![present as u64, st.key_ver[*k as usize]]
+            vec![present as u64, st.key_ver.get(k).copied().unwrap_or(0)]
+        }
+        // The cell (its snapshot), then the key read last time (from the
+        // cell then): its presence and version.
+        Term::GetAt(c) => {
+            let cell = snap(cx, w, &Term::Cell(*c), None);
+            let (k, present) = match prev {
+                Some(p) => (p[cell.len()] as u32, p[cell.len() + 1] == 1),
+                None => { let k = HIGH + (read(cx, w.cells[*c]) % 4) as u32; (k, cx.get(w.col, &k).is_some()) }
+            };
+            let mut v = cell;
+            v.extend([k as u64, present as u64, w.st.lock().unwrap().key_ver.get(&k).copied().unwrap_or(0)]);
+            v
+        }
+        // The answer for the key (it reruns only when that answer moves).
+        Term::Is(k) => vec![(read(cx, w.cells[0]) % CHOICES == *k) as u64],
+        Term::IsAt(c) => {
+            let cell = snap(cx, w, &Term::Cell(*c), None);
+            let k = match prev { Some(p) => p[cell.len()], None => read(cx, w.cells[*c]) % CHOICES };
+            let mut v = cell;
+            v.extend([k, (read(cx, w.cells[0]) % CHOICES == k) as u64]);
+            v
         }
         Term::Untracked(_) => vec![],
         // A collected entry: its item (written only when it differs).
@@ -230,6 +269,9 @@ fn model(p: &Program, inputs: &[u64], col: &BTreeMap<u32, u64>) -> Vec<u64> {
                 Term::ProjGet(k) => col.get(k).and_then(|&v| proj(v, i0)).unwrap_or(5),
                 Term::ProjIter => col.iter().filter_map(|(&k, &v)| proj(v, i0).map(|p| k as u64 + p)).sum::<u64>() % 7,
                 Term::Get(k) => col.get(k).copied().unwrap_or(5),
+                Term::GetAt(c) => col.get(&(HIGH + (cells[*c] % 4) as u32)).copied().unwrap_or(5),
+                Term::Is(k) => (cells[0] % CHOICES == *k) as u64,
+                Term::IsAt(c) => (cells[0] % CHOICES == cells[*c] % CHOICES) as u64,
                 Term::Choose(c, a, b) => if cells[*c] % 2 == 0 { ev(a, cells, member, col) } else { ev(b, cells, member, col) },
             }
         }
@@ -266,7 +308,8 @@ macro_rules! run_model {
         let first = col.iter().sort_by_key(move |cx: &Cx<$m>, _: &u32, v: &u64| (v + cx[i0]) % 4).filter(|_, k: &u32, _| k % 2 == 0).first(cx);
         let first = cx.derive(move |cx| cx[first].map(|(k, v)| k as u64 * 10 + v).unwrap_or(99));
         let proj_h = col.iter().filter_map(move |cx: &Cx<$m>, _: &u32, &v: &u64| proj(v, cx[i0])).collect(cx);
-        let mut w = World { st: st.clone(), cells: inputs.iter().map(|&h| H::I(h)).chain([H::D(sum), H::D(msum), H::D(even), H::D(first)]).collect(), fam, col, map, proj: proj_h };
+        let which = cx.which(move |cx| cx[i0] % CHOICES);
+        let mut w = World { st: st.clone(), cells: inputs.iter().map(|&h| H::I(h)).chain([H::D(sum), H::D(msum), H::D(even), H::D(first)]).collect(), fam, col, map, proj: proj_h, which };
         let mut rules = Vec::new();
         for (r, ts) in p.rules.iter().enumerate() {
             let (w2, ts) = (w.clone(), ts.clone());
@@ -314,14 +357,14 @@ macro_rules! run_model {
             match *op {
                 Op::Set(i, v) => { if vals[i] != v { st.lock().unwrap().input_ver[i] += 1; } vals[i] = v; cx.set(inputs[i], v); }
                 Op::Assign(i, v) => { st.lock().unwrap().input_ver[i] += 1; vals[i] = v; cx[inputs[i]] = v; }
-                Op::Insert(k, v) => { { let mut s = st.lock().unwrap(); s.col_ver += 1; s.key_ver[k as usize] += 1; } coll.insert(k, v); cx.insert(col, k, v); }
+                Op::Insert(k, v) => { { let mut s = st.lock().unwrap(); s.col_ver += 1; *s.key_ver.entry(k).or_default() += 1; } coll.insert(k, v); cx.insert(col, k, v); }
                 Op::Update(k, v) => if coll.contains_key(&k) {
-                    { let mut s = st.lock().unwrap(); s.col_ver += 1; s.key_ver[k as usize] += 1; }
+                    { let mut s = st.lock().unwrap(); s.col_ver += 1; *s.key_ver.entry(k).or_default() += 1; }
                     coll.insert(k, v);
                     *cx.get_mut(col, &k).unwrap() = v;
                 } else { assert!(cx.get_mut(col, &k).is_none()); },
                 Op::Remove(k) => {
-                    if coll.remove(&k).is_some() { let mut s = st.lock().unwrap(); s.col_ver += 1; s.key_ver[k as usize] += 1; }
+                    if coll.remove(&k).is_some() { let mut s = st.lock().unwrap(); s.col_ver += 1; *s.key_ver.entry(k).or_default() += 1; }
                     let _ = cx.remove(col, &k);
                 }
                 Op::Member(k) => { let _ = *cx.at(fam, &k); }

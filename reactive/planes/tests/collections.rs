@@ -135,6 +135,28 @@ fn a_key_read_present_then_missing() {
     });
 }
 
+/// A freed slot read again in a run is not reused by a later missing key
+/// of the same run (the read is not subscribed until the run ends): the
+/// first key keeps its slot, and its insert wakes the rule. (Found by
+/// `tests/model.rs`, seed 8404.)
+#[test]
+fn a_freed_slot_read_again_in_a_run_is_kept() {
+    craft_planes::root(|cx| {
+        let c = cx.keyed::<u32, u64>();
+        let (at, other) = (cx.input(11u32), cx.input(20u32));
+        let d = cx.derive(move |cx| (cx.get(c, &cx[at]).copied(), cx.get(c, &cx[other]).copied()));
+        assert_eq!(cx[d], (None, None));
+        // Key 11's slot freed (now 12 is read).
+        cx[at] = 12;
+        assert_eq!(cx[d], (None, None));
+        // 11 read again, then a key never read (21) in the same run.
+        cx.transaction(|cx| { cx[at] = 11; cx[other] = 21; });
+        assert_eq!(cx[d], (None, None));
+        cx.insert(c, 11, 7);
+        assert_eq!(cx[d], (Some(7), None), "key 11 kept its slot");
+    });
+}
+
 /// A missing key's slot goes when nothing reads it: a rule asking for a
 /// new missing key each run keeps two slots, not one per key, and a key
 /// that arrives in a reused slot is found, its readers woken.
