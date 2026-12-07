@@ -146,17 +146,14 @@ fn a_cancelled_action_is_undone() {
     });
 }
 
-/// Outside actions, an optimistic write lasts until its transaction ends.
+/// Outside actions an optimistic write is an error: nothing would end it.
 #[test]
-fn a_write_outside_an_action_ends_with_its_transaction() {
+#[should_panic(expected = "`set_optimistic` outside an action")]
+fn a_write_outside_an_action_panics() {
     root(|cx| {
         let saved = cx.input(1);
         let shown = cx.optimistic(move |cx| cx[saved]);
-        cx.transaction(|cx| {
-            cx.set_optimistic(shown, 9);
-            assert_eq!(cx[shown], 9, "visible within the transaction");
-        });
-        assert_eq!(cx[shown], 1);
+        cx.set_optimistic(shown, 9);
     });
 }
 

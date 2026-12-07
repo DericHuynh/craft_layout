@@ -254,7 +254,7 @@ fn an_entry_is_a_place() {
     });
 }
 
-/// `bind_boxed`, `end`, the debug counters, `poll_delivered`.
+/// `bind_boxed`, and a task ready at once.
 #[test]
 fn small_parity_pieces() {
     let mut cx = craft_planes::Cx::new();
@@ -265,11 +265,8 @@ fn small_parity_pieces() {
     assert_eq!(seen.get(), 7);
     let d = cx.derive(move |cx| cx[x] + 1);
     assert_eq!(cx[d], 2);
-    assert!(cx.__node_count() >= 3 && cx.__slot_readers() >= 1);
-    let _ = cx.__subsets();
     let t = cx.task(std::future::ready(5u64), move |cx, v| cx[x] = v);
     let _ = t;
     assert_eq!(cx[x], 5);
-    assert_eq!(cx.poll_delivered(), 0, "nothing woken");
-    cx.end();
+    assert_eq!(cx.poll_ready(), 0, "nothing woken");
 }

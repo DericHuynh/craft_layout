@@ -37,8 +37,6 @@ mod scope;
 pub use scope::{Scope, Dispose, Effect, Handler};
 mod chain;
 pub use chain::{Chain, Ordered, Bag, Stage, Agg, Pick};
-#[cfg(feature = "std")]
-pub use chain::Par;
 mod project;
 pub use project::{Collection, Draft, Entry};
 mod inspect;
@@ -1506,22 +1504,6 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         out
     }
 
-    /// Ends the context: what is pending delivered, then its scopes, effects
-    /// and cleanups (as when it is dropped).
-    pub fn end(mut self) { self.flush(); }
-
-    /// Live cells (inputs, derived cells, effects), all kinds counted.
-    #[doc(hidden)]
-    pub fn __node_count(&self) -> usize { let c = self.__census(); c.inputs + c.effects + c.derived.iter().map(|d| d.1).sum::<usize>() }
-
-    /// Slots something reads.
-    #[doc(hidden)]
-    pub fn __slot_readers(&self) -> usize { self.gr().fams.0.iter().map(|f| f.readers.0.iter().filter(|&&w| w != NONE).count()).sum() }
-
-    /// Broadcast subsets: a family's slots reading one cell, behind one edge.
-    #[doc(hidden)]
-    pub fn __subsets(&self) -> usize { self.gr().fams.0.iter().map(|f| f.readers_over.iter().flatten().filter(|e| matches!(e.1, Set::Big(_))).count()).sum() }
-
     /// `f`, from outside any rule: a panic in a rule unwinds through a
     /// guard that resets the graph's frames (`reset_frames`). Nothing on
     /// the path that returns: the guard is forgotten.
@@ -1664,7 +1646,14 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // flush ends (its scopes are buried by a later one).
         let guard = FlushGuard(self as *const Self);
         for rounds in 0.. {
-            if rounds == ROUND_LIMIT { self.round_limit(); break; }
+            if rounds == ROUND_LIMIT {
+                // A bug in the program (effects that keep writing what they
+                // read): a panic in debug builds; in release, the rest is
+                // brought up to date, dropped and reported.
+                debug_assert!(false, "effects keep writing what they read ({ROUND_LIMIT} rounds)");
+                self.round_limit();
+                break;
+            }
             if !self.deliver_round() { break; }
         }
         core::mem::forget(guard);

@@ -247,34 +247,3 @@ fn chains_in_a_shared_context() {
     let cx = std::thread::spawn(move || { let mut cx = cx; cx[a] = 1; assert_eq!(cx[s], 4950); cx }).join().unwrap();
     assert_eq!(cx[s], 4950);
 }
-
-/// `par()` sinks equal the sequential ones: sweeps of 20,000 entries
-/// (combined across threads), then single writes and a cell the stages
-/// read.
-#[test]
-fn par_sinks_match_sequential_ones() {
-    root(|cx| {
-        let items = cx.keyed::<u32, u64>();
-        for k in 0..20_000 { cx.insert(items, k, k as u64 % 97); }
-        let f = cx.input(1u64);
-        let par_sum = items.iter().map(move |cx: &Cx, _, &v: &u64| v * cx[f]).par().sum(cx);
-        let seq_sum = items.iter().map(move |cx: &Cx, _, &v: &u64| v * cx[f]).sum(cx);
-        let par_count = items.iter().filter(|_: &Cx, _, &v: &u64| v % 2 == 0).par().count(cx);
-        let par_any = items.iter().par().any(cx, move |cx, _, &v| v == 50 * cx[f]);
-        let par_all = items.iter().par().all(cx, |_, _, &v| v < 97);
-        let mut rng = Rng(7);
-        for step in 0..300 {
-            match rng.below(4) {
-                0 => cx[f] = 1 + rng.below(3),
-                1 => { cx.remove(items, &(rng.below(20_000) as u32)); }
-                _ => cx.insert(items, rng.below(20_000) as u32, rng.below(97)),
-            }
-            let fv = cx[f];
-            let model: Vec<u64> = cx.iter(items).map(|(_, &v)| v).collect();
-            assert_eq!(cx[par_sum], cx[seq_sum], "step {step}");
-            assert_eq!(cx[par_count], model.iter().filter(|v| *v % 2 == 0).count(), "step {step}");
-            assert_eq!(cx[par_any], model.iter().any(|&v| v == 50 * fv), "step {step}");
-            assert_eq!(cx[par_all], true, "step {step}");
-        }
-    });
-}

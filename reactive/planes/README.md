@@ -212,12 +212,10 @@ Built from async cells, with nothing on their paths:
   back to the old value). `cancel_action`; an action made in a scope is
   cancelled with it.
 - `cx.optimistic(source)`: the newest write of an overlay (each by its
-  owner: an action, or a transaction), else `source`; an action's end
-  takes off its own writes only. A write outside actions ends with its
-  transaction: an internal effect, creation number 0 (first in the
-  round), undoes it. (A test at the start of `flush` cost effects 1%:
-  the delivery loop compiled worse. Through the effect machinery it costs
-  nothing.)
+  action), else `source`; an action's end takes off its own writes only.
+  `set_optimistic` outside an action panics: nothing would end the write
+  (craft_reactive undoes it when its transaction ends, so no effect ever
+  sees it).
 
 ## Scopes and disposal
 
@@ -569,7 +567,7 @@ paths that have them now.
 | `collect` by key into a collection, `project`, `Draft` (`insert`, `remove`, `reconcile`, `clear`) | yes (`tests/projections.rs`) |
 | `changed_since`, `Draft::changed` | yes (`src/log.rs`, `tests/deltas.rs`): a change log made at the first ask (from a rule too), a sink on the collection's write list; a projection commits what it saw when its run returns |
 | `sort_by` (a comparator), `fold`, `reduce`, `product` | yes (folds: a segment tree over the entries, O(log n) a change) |
-| `chain.par()` (`sum`, `count`, `any`, `all`) | yes (`std`): entries run on this thread, a sweep's items combined in halves on rayon's threads |
+| `chain.par()` | left out: entries run on one thread, so only the final additions could move to threads (after copying every item): no gain |
 | `writable`, `derive_in_place`, `which`, `replace`, `take`, `is_observed` | yes (`tests/cells.rs`) |
 | `recursive_family` | yes (the rule is handed its family's handle) |
 | models: `#[derive(Model)]`, `model`, nested `#[model]` fields, `fields` (a model's, an entry's, a writable cell's), `entry` | yes (`src/model.rs`, `tests/models.rs`) |
@@ -578,10 +576,10 @@ paths that have them now.
 | scopes: handlers (`handler`, `call`, `has_handler`), `enter`, `is_live`, disposing one effect (`effect` and `on_change` return an `Effect`) | yes (`tests/handlers.rs`) |
 | scopes: `alloc` | yes, in fresh contexts (their scopes have lifetimes: the reference is the scope's; dropped when it ends) |
 | async: futures as cells, `is_pending`, `latest` | yes (`derive` of a future) |
-| async: `task`, `cancel`, `resource`, `reload`, `reset`, `loading`, `catch`, `action`, `cancel_action`, `join_action`, `leave_action`, `optimistic`, `set_optimistic` | yes (`src/actions.rs`, `tests/actions.rs`) |
+| async: `task`, `cancel`, `resource`, `reload`, `reset`, `loading`, `catch`, `action`, `cancel_action`, `join_action`, `leave_action`, `optimistic`, `set_optimistic` (only in an action: outside one it panics, nothing would end the write) | yes (`src/actions.rs`, `tests/actions.rs`) |
 | async: holds (Solid 2.0's transitions): a new question pending at its committed answer, held writes, merged holds revealed together, held effects, `is_pending` probes, quiet `reload`/`reset`, `unheld` (craft_reactive's `latest` of a plain value) | yes (`tests/transitions.rs`, its `async_spec.rs` ported, the same deviations) |
 | `bindings`, `bindings_around`, `bind`, `bind_boxed`, `unbind` | yes (`src/bindings.rs`, `tests/bindings.rs`): bindings deliver once per flush, after the effects have settled (a binding about to deliver while effects are pending goes back to pending: in its own `apply`, nothing on the effects' path) |
-| `trace`, `dependencies`, `__audit`, `__census`, `take_diagnostics` (a flush stops at `ROUND_LIMIT` rounds, the rest brought up to date and reported, not a panic) | yes (`src/inspect.rs`, `tests/inspect.rs`) |
+| `trace`, `dependencies`, `__audit`, `__census`, `take_diagnostics` (a flush reaching `ROUND_LIMIT` rounds is a bug: a panic in debug builds; in release the rest is brought up to date, dropped and reported) | yes (`src/inspect.rs`, `tests/inspect.rs`) |
 | `App` (events in, effects out) | yes (`src/app.rs`) |
 | Verus models | yes (`verus/`, `verus/check.sh`): the pull (no clean reader of a marked source, kept by writes, check walks and runs; a walk never cleans what it passed), sinks by differences, the value chunks (`locate` as written: every slot a place; a block of 64 in one chunk, on a line), holds (answers read together reveal together) |
 
@@ -590,8 +588,11 @@ second call site, the rule called directly, kept the closures from being
 inlined into `run` and cost 3 to 5% on every workload.)
 
 Also: `Keyed::entry(key)` (`Entry`, an entry as a place: `cx[&entry]`),
-`field_of(input)` (an input holding a model, as its cells), `poll_delivered`,
-`Cx::end`, `dispose_scope`, `__node_count`, `__slot_readers`, `__subsets`.
+`field_of(input)` (an input holding a model, as its cells). Left out as
+duplicates or meaningless here: `dispose_scope` (`dispose` takes a
+scope), `Cx::end` (dropping the context), `poll_delivered` (`poll_ready`),
+`__node_count`, `__slot_readers`, `__subsets` (craft_reactive's node
+counts; `__census` counts cells).
 
 Checked against craft_reactive's public API (every `pub fn`, type, trait
 and const in its `src/`, by name): what has no namesake here is named

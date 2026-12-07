@@ -292,8 +292,6 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// scope does nothing.
     pub fn dispose<D: Dispose<B>>(&mut self, d: D) { d.dispose_in(self) }
 
-    /// [`dispose`](Self::dispose) of a scope (craft_reactive's name).
-    pub fn dispose_scope(&mut self, scope: Scope<B>) { self.dispose_scope_in(scope) }
 
     fn dispose_scope_in(&mut self, scope: Scope<B>) {
         if !self.live(scope) { return; }

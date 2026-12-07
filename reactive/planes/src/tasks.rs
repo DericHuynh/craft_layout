@@ -133,12 +133,10 @@ pub(crate) struct Tasks {
     /// does not hold its reader, and a change of the cell's loading runs it
     /// again.
     pub(crate) probes: Vec<(Id, Id)>,
-    /// Results delivered (answers landed, tasks finished): `poll_delivered`.
-    pub(crate) delivered: usize,
 }
 
 impl Tasks {
-    pub(crate) fn new() -> Self { Tasks { wakes: Arc::new(Wakes::new()), waiting_effects: Vec::new(), waiting_cells: Vec::new(), waiting_rules: Vec::new(), catching: 0, deferring: 0, stashed: Vec::new(), quiet: Default::default(), drivers: Default::default(), loading: 0, probes: Vec::new(), delivered: 0 } }
+    pub(crate) fn new() -> Self { Tasks { wakes: Arc::new(Wakes::new()), waiting_effects: Vec::new(), waiting_cells: Vec::new(), waiting_rules: Vec::new(), catching: 0, deferring: 0, stashed: Vec::new(), quiet: Default::default(), drivers: Default::default(), loading: 0, probes: Vec::new() } }
 }
 
 // ---------------------------------------------------------------- polling context
@@ -303,7 +301,6 @@ impl<F, Fut, T> AsyncCol<F, Fut, T> {
             }
             Ok(Poll::Ready(v)) => {
                 *slot = None;
-                cx.g().tasks.delivered += 1;
                 cx.set_loading(x, false);
                 if cx.defers(x) {
                     // Its hold decides when it shows: latest for now (rules
@@ -740,15 +737,6 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// transaction); how many futures were polled. A cell whose sources
     /// changed while its future was in flight runs again (a new future)
     /// instead.
-    /// [`poll_ready`](Self::poll_ready), giving how many results it
-    /// delivered (answers that landed, tasks that finished): a host loop
-    /// repeats while work lands (a delivery may start more).
-    pub fn poll_delivered(&mut self) -> usize {
-        self.g.get_mut().tasks.delivered = 0;
-        self.poll_ready();
-        self.g.get_mut().tasks.delivered
-    }
-
     pub fn poll_ready(&mut self) -> usize {
         let mut woken = Vec::new();
         let mut polled = 0;

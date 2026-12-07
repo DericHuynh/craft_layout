@@ -38,12 +38,6 @@ pub(crate) struct Acts<M: Mode, B: Brand> {
     acts_free: Vec<u32>,
     /// The action whose `start` or `done` runs.
     current: Option<u32>,
-    /// Optimistic writes made outside actions: undone at the next flush
-    /// (the transaction's end).
-    pub(crate) txn_undos: Vec<Undo<M, B>>,
-    /// The internal effect that runs them, first in a flush's round
-    /// (creation number 0): made at the first such write.
-    undo_fam: Option<u32>,
     /// Resources' reload counters (what `reset` looks for), each with its
     /// resource's cell.
     reloads: BTreeMap<Id, Id>,
@@ -57,7 +51,7 @@ pub(crate) struct Acts<M: Mode, B: Brand> {
 impl<M: Mode, B: Brand> Acts<M, B> {
     /// Whether an action waits on an answer.
     pub(crate) fn waits_on_answers(&self) -> bool { !self.reload_waits.is_empty() }
-    pub(crate) fn new() -> Self { Acts { jobs: Vec::new(), jobs_free: Vec::new(), acts: Vec::new(), acts_free: Vec::new(), current: None, txn_undos: Vec::new(), undo_fam: None, reloads: Default::default(), reload_waits: Vec::new(), landed: Vec::new() } }
+    pub(crate) fn new() -> Self { Acts { jobs: Vec::new(), jobs_free: Vec::new(), acts: Vec::new(), acts_free: Vec::new(), current: None, reloads: Default::default(), reload_waits: Vec::new(), landed: Vec::new() } }
 }
 
 /// A task ([`Cx::task`]): to cancel it. A stale one does nothing.
@@ -173,7 +167,6 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if rec.generation == generation {
             if finished { rec.generation = rec.generation.wrapping_add(1); a.jobs_free.push(i); } else { rec.poll = Some(job); }
         }
-        if finished { self.g.get_mut().tasks.delivered += 1; }
         {
         }
         true
@@ -286,10 +279,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     // ------------------------------------------------------------ actions
 
-    /// A cell showing `source`, which a write ([`set_optimistic`]) may
-    /// override until the action it was made in ends (outside actions,
-    /// until its transaction ends): a list showing an item the user just
-    /// added before the server has it. Writes of several actions stack: the
+    /// A cell showing `source`, which a write in an action
+    /// ([`set_optimistic`]) overrides until the action ends: a list
+    /// showing an item the user just added before the server has it. Writes of several actions stack: the
     /// newest shows, and an action's end takes off its own.
     ///
     /// [`set_optimistic`]: Self::set_optimistic
@@ -305,12 +297,13 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         Optimistic { cell, overlay }
     }
 
-    /// Shows `value` in `cell` until the running action ends, or, outside
-    /// actions, until this transaction ends.
+    /// Shows `value` in `cell` until the running action ends. Only inside
+    /// an action (its `start` or `done`): outside one nothing would end it.
     pub fn set_optimistic<T: PartialEq + 'static, H: Under<B>>(&mut self, cell: Optimistic<T, H>, value: T) {
         let o = cell.overlay.of(self);
         let a = &self.g.get_mut().acts;
-        let owner = match a.current { Some(i) => 1 + ((i as u64) << 32 | a.acts[i as usize].generation as u64), None => 0 };
+        let Some(i) = a.current else { panic!("`set_optimistic` outside an action: nothing would end it (write the source, or run it in `cx.action`)") };
+        let owner = 1 + ((i as u64) << 32 | a.acts[i as usize].generation as u64);
         let ov = unsafe { (&mut *self.input_vals::<Vec<(u64, T)>>(o)).get_unchecked_mut(slot_of(o) as usize) };
         ov.retain(|e| e.0 != owner);
         ov.push((owner, value));
@@ -323,39 +316,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         });
         // SAFETY: `T: 'static`; only the bound changes (the brand's).
         let undo: Undo<M, B> = unsafe { core::mem::transmute::<Box<dyn FnOnce(&mut Self) + '_>, Undo<M, B>>(undo) };
-        let a = &mut self.g.get_mut().acts;
-        match a.current {
-            Some(i) => a.acts[i as usize].undos.push(undo),
-            None => { a.txn_undos.push(undo); self.undo_at_flush(); }
-        }
+        self.g.get_mut().acts.acts[i as usize].undos.push(undo);
     }
 
-
-    /// The next flush undoes the optimistic writes made outside actions:
-    /// its internal effect (slot 0 of its family, creation number 0, so
-    /// first in the round, before effects that read what it undoes) is
-    /// pending, with something to deliver. Nothing on `flush`'s path.
-    fn undo_at_flush(&mut self) {
-        let f = match self.g.get_mut().acts.undo_fam {
-            Some(f) => f,
-            None => {
-                // The context's (no scope's, whichever is being built).
-                let g = self.g.get_mut();
-                g.fams.push(Fam::new(Kind::Effect, Box::new(UndoCol)));
-                let f = g.fams.len() as u32 - 1;
-                let fam = &mut g.fams[f as usize];
-                fam.slot();
-                fam.made.push(0);
-                self.g.get_mut().acts.undo_fam = Some(f);
-                f
-            }
-        };
-        let g = self.g.get_mut();
-        let fam = &mut g.fams[f as usize];
-        fam.marks.set(PENDING, 0);
-        fam.marks.set(DELIVER, 0);
-        if !fam.queued { fam.queued = true; g.pending.push(f); }
-    }
 
     /// Runs `start` as an action: optimistic writes in it ([`optimistic`])
     /// show until it ends. Its future runs as a task; when it finishes,
@@ -435,15 +398,5 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let undos = core::mem::take(&mut rec.undos);
         a.acts_free.push(index);
         self.transaction(|cx| for u in undos { u(cx) });
-    }
-}
-
-/// The internal effect undoing optimistic writes made outside actions.
-struct UndoCol;
-impl<M: Mode, B: Brand> Ops<M, B> for UndoCol {
-    fn vals(&self) -> *const () { core::ptr::null() }
-    fn apply(&self, cx: &mut Cx<M, B>, _: u32) {
-        let undos = core::mem::take(&mut cx.g.get_mut().acts.txn_undos);
-        for u in undos { u(cx) }
     }
 }
