@@ -64,6 +64,7 @@ fn params(spec: &Spec) -> LayoutParams {
     p.item.position = Xy::new_symm(pos);
     p.item.anchor = Xy::new_symm(anchor);
     p.measure.text = text;
+    p.node.disabled = frame.hidden;
     p
 }
 
@@ -77,7 +78,7 @@ fn random_frame(rng: &mut StdRng) -> Frame {
     };
     let pad = |rng: &mut StdRng| if rng.random_range(0..3) == 0 { PX * rng.random_range(0..8) } else { 0 };
     let bound = |rng: &mut StdRng| (rng.random_range(0..5) == 0).then(|| length(rng));
-    Frame { size: [size(rng), size(rng)], padding: [[pad(rng), pad(rng)], [pad(rng), pad(rng)]], min: [bound(rng), bound(rng)], max: [bound(rng), bound(rng)] }
+    Frame { size: [size(rng), size(rng)], padding: [[pad(rng), pad(rng)], [pad(rng), pad(rng)]], min: [bound(rng), bound(rng)], max: [bound(rng), bound(rng)], hidden: rng.random_range(0..12) == 0 }
 }
 
 fn random_item(rng: &mut StdRng) -> Item {
@@ -186,6 +187,11 @@ impl Pair {
 
     fn is_wrap(&self, node: Node) -> bool {
         matches!(self.flat.decl(node), Decl::Stack(Stack { wrap: Some(_), .. }))
+    }
+
+    /// The nodes shown: neither they nor an ancestor hidden.
+    fn shown(&self) -> Vec<Node> {
+        self.nodes.iter().copied().filter(|&n| std::iter::successors(Some(n), |&p| self.flat.parent(p)).all(|a| !frame_of(&self.flat.decl(a)).hidden)).collect()
     }
 
     fn stacks(&self) -> Vec<Node> {
@@ -318,14 +324,15 @@ impl Pair {
         }
         self.total += self.nodes.len();
         // The incremental solve as a solve from scratch gives it.
-        let incremental: Vec<[Len; 2]> = self.nodes.iter().map(|&n| self.flat.size_of(n)).collect();
-        let index: HashMap<Node, usize> = self.nodes.iter().enumerate().map(|(k, &n)| (n, k)).collect();
+        let live = self.shown();
+        let incremental: Vec<[Len; 2]> = live.iter().map(|&n| self.flat.size_of(n)).collect();
+        let index: HashMap<Node, usize> = live.iter().enumerate().map(|(k, &n)| (n, k)).collect();
         self.flat.solve_from_scratch(window);
-        for (k, &node) in self.nodes.iter().enumerate() {
+        for (k, &node) in live.iter().enumerate() {
             let fresh = self.flat.size_of(node);
             if fresh != incremental[k] {
                 let path: Vec<String> = std::iter::successors(Some(node), |&n| self.flat.parent(n)).map(|n| format!("{:?}", self.flat.decl(n))).collect();
-                for c in self.flat.children(node) {
+                for c in self.flat.children(node).filter(|c| index.contains_key(c)) {
                     eprintln!("  child {:?} {:?}: incremental {:?} from scratch {:?}", c, self.flat.decl(c), incremental[index[&c]], self.flat.size_of(c));
                 }
                 panic!("{context}{}: incremental {:?} from scratch {fresh:?}\n path (node first):\n  {}", if converged { "" } else { " (the incremental solve did not converge)" }, incremental[k], path.join("\n  "));
@@ -336,8 +343,10 @@ impl Pair {
         }).unwrap();
         let mut rects = HashMap::new();
         self.flat.walk(|node, rect| { rects.insert(node, rect); });
-        assert_eq!(rects.len(), self.nodes.len(), "{context}: the walk visits every node");
+        let shown = self.shown();
+        assert_eq!(rects.len(), shown.len(), "{context}: the walk visits every shown node");
         // Grids whose items take more than one row.
+        let _ = &shown;
         for &node in &self.nodes {
             if let Decl::Grid(grid) = self.flat.decl(node) {
                 if self.flat.children(node).count() > grid.columns as usize { self.grid_rows += 1; }
@@ -346,7 +355,7 @@ impl Pair {
         // Wraps whose children take more than one line.
         for &node in &self.nodes {
             if self.is_wrap(node) {
-                let tops: std::collections::BTreeSet<Len> = self.flat.children(node).map(|c| rects[&c][2]).collect();
+                let tops: std::collections::BTreeSet<Len> = self.flat.children(node).filter_map(|c| rects.get(&c)).map(|r| r[2]).collect();
                 if tops.len() > 1 { self.multiline += 1; }
             }
         }
@@ -359,7 +368,7 @@ impl Pair {
             return 0;
         }
         let mut off_by_one = 0;
-        for &node in &self.nodes {
+        for &node in &shown {
             let r = self.tree.layout(&self.ids[&node]).unwrap();
             let theirs = [r.x[0], r.x[1], r.y[0], r.y[1]].map(|v| v.units());
             let ours = rects[&node];
@@ -420,4 +429,13 @@ fn the_prototype_lays_out_as_layout_tree_through_edits() {
     assert!(grid_rows > 1000, "grids have several rows");
     assert!(multiline > 1000, "wraps break into lines");
     println!("{checked} node checks; {off} one unit (1/65536 px) off");
+}
+
+fn frame_of(decl: &Decl) -> Frame {
+    match decl {
+        Decl::Stack(stack) => stack.frame,
+        Decl::Leaf(leaf) => leaf.frame,
+        Decl::Text(text) => text.frame,
+        Decl::Grid(grid) => grid.frame,
+    }
 }

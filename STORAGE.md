@@ -467,6 +467,45 @@ px, off); measures text in a column wrap unwrapped (its known "column
 wrap text" defect; no text in column wraps); and reports cycles on 199 of
 about 31,000 solves, not compared.
 
+## 6f. Toward full parity with `LayoutTree`
+
+The user, 2026-12-06: "This seems to be working. Let's try going until
+full parity." Every field of `LayoutParams`, in the order worked through
+(most used first). Status: **done** (matches `LayoutTree` within one unit in
+`flat/tests/parity.rs`), **partial**, or open.
+
+| # | Feature | Fields | Status |
+| --- | --- | --- | --- |
+| 1 | stacks: axis, gap, arrangement (start, center, end, space between) | `arrangement: Sequence` | done |
+| 2 | sizes: pixels, fill, fit content | `rules.size` | done |
+| 3 | padding | `rules.padding` | done |
+| 4 | min and max in pixels | `rules.min`, `rules.max` | done |
+| 5 | alignment across a stack, in a cell (start, center, end) | `item.position`, `item.anchor` (matching) | done |
+| 6 | wrapping text, fixed content | `measure.text` | done |
+| 7 | wraps (greedy lines, gap; fills inside) | `Sequence { lines: Some(Lines::new) }` | done |
+| 8 | grids: count, fixed/`fr`/content templates | `Grid { Count, Tracks }` | done (fit-content template grids open) |
+| 9 | hidden nodes | `node.disabled` | done |
+| 10 | size kinds: fraction, min-content, automatic, aspect ratio; bounds in any kind | `Size::{Frac, MinContent, Automatic, AspectRatio}` | |
+| 11 | margins | `item.margin` | |
+| 12 | fill weights | `item.fill_weight` | |
+| 13 | remaining arrangements | `Arrange::{SpaceAround, SpaceEvenly}` | |
+| 14 | free layout: positions and anchors (pixels, fractions, from end) | `Free`, `Pos`, `Anchor` | |
+| 15 | relative offset | `item.offset` | |
+| 16 | free placement in a flow | `item.free_placement`, `free_margins`, `static_position` | |
+| 17 | flex basis, shrink, maximum base, fill unit | `rules.rule` (`SizeRule`) | |
+| 18 | line options: balance, last line, align, stretch | `Lines` | |
+| 19 | grid cell width, fit width, spans, starts, backfill | `MainAxisCellSize::{Width, FitWidth}`, `grid_span`, `grid_start`, `backfill` | |
+| 20 | grid rows template, implicit tracks, track alignment | `grid_rows`, `implicit_tracks`, `track_align` | |
+| 21 | track kinds: auto, minmax, min-content, fit-content | `Track` | |
+| 22 | auto margins, safe alignment | `item.auto_margins`, `item.safe`, `safe_arrange` | |
+| 23 | flipped origins | `origin_flipped` | |
+| 24 | images, custom content | `measure.image`, `measure.custom` | |
+| 25 | scrolling boxes | `rules.scrolls` | |
+| 26 | window overflow | `item.window_overflow` | |
+| 27 | subgrids | `Subgrid`, `subgrid_rows` | |
+| 28 | lanes (masonry) | `Grid { lanes }` | |
+| 29 | geometry: turned, transforms, outlines, containment, contours, clearance | `node.turned`, `transform`, `outline`, `containment`, `contour_spacing`, `clearance` | |
+
 ## 7. Open questions
 
 - Chunk size for packed values: bigger chunks amortize the per-chunk header,
