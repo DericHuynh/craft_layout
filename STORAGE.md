@@ -377,6 +377,35 @@ prototype does; the stale, dirty and changed marks are family planes.
 4. Kinds as families with rules per kind (stack, leaf, text), each
    member's equations its kind's.
 
+**The engine, stand-alone** (`flat/src/engine.rs`, 2026-12-06): the
+prototype's solve is now the engine plus its kinds' rules. `engine::Graph`
+is what a tree gives it (links, which members are kept, the previous kept
+value, fold, broadcast, the root's rule, which members read across axes);
+`engine::propagate` does the rest, and a full solve is a propagation with
+every member stale: one code path, the same results.
+
+**What craft_reactive has, against what this needs:**
+
+| Needed | craft_reactive today | Gap |
+| --- | --- | --- |
+| members without a node each | `Family` members are `Derived` cells: a node, a value and an edge list (24 B) each | a structural family: members are slots of columns, with no node or edge list |
+| edges computed from links | edges recorded per read (`Edges`), or the pointwise and subset shapes of §3.2 | fold, broadcast and scan shapes over a link column |
+| virtual members | every member's value is stored once computed | a materialized plane per family; virtual members computed on read |
+| a cutoff bit for virtual members | values compared (`PartialEq`) | a changed plane, raised along broadcast edges |
+| a family refreshed as a whole | `FAMILIES.md` §3.4 (family refresh) | `engine::propagate` as a structural family's refresh |
+| strata between families | one stratum per rule (`layout_stratum`) | a family's members along one axis before another's |
+| reads from ordinary cells | general edges | a cell reading a member: a subset edge on that family, as §3.2 |
+
+**Plan:** a structural family in craft_reactive whose refresh is the
+engine: its members are columns over a tree's slots (kind, payload, links,
+kept planes and packed values), its edges are the three shapes, its marks
+the existing planes. Ordinary cells (a UI's bounds, a caret's place) read
+members by key through a subset edge, so a member with readers outside
+layout wakes them when it changes, and only then. Proofs: the engine's
+cutoff (a member not recomputed has the value a full solve gives it, the
+invariant `tests/parity.rs` checks from scratch after every edit) lifts to
+the shapes, as the scheduler invariant lifts word by word (§3.3).
+
 The prototype stays the reference: 21.9 B a node, an edit to a text in a
 list of 1,000 rows lays out 4 nodes, exact parity with `LayoutTree` within
 one unit, and every incremental solve equal to a solve from scratch. The
