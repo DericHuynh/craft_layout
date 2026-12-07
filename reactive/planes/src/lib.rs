@@ -1474,7 +1474,9 @@ impl<M: Mode, B: Brand, K, V: PartialEq, F: Fn(&Cx<M, B>, &K) -> V> Ops<M, B> fo
 
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// A value per key, `f`'s for that key, made when a key is first read.
-    pub fn family<K: Ord + Clone + Shares<M> + 'static, V: PartialEq + Shares<M> + 'static, F: Fn(&Cx<M, B>, &K) -> V + Holds<M> + 'static>(&mut self, f: F) -> Family<K, V, B> {
+    /// `f` is shared by the members, which `settle` may run on several
+    /// threads at once: `Sync` too in a shared context.
+    pub fn family<K: Ord + Clone + Shares<M> + 'static, V: PartialEq + Shares<M> + 'static, F: Fn(&Cx<M, B>, &K) -> V + Shares<M> + 'static>(&mut self, f: F) -> Family<K, V, B> {
         self.before_write();
         let col = Box::new(FamilyCol::<K, V, F> { m: Members { index: UnsafeCell::new(BTreeMap::new()), keys: Chunks::new(), vals: Chunks::new() }, f });
         let fam = self.new_fam(Kind::Member, col);

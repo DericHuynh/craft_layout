@@ -2,6 +2,17 @@
 use std::hint::black_box;
 fn main() {
     let which = std::env::var("PROFILE").unwrap_or_default();
+    // `settle1`, `settle16`: 100,000 cheap cells, write + settle + read all.
+    #[cfg(feature = "std")]
+    if let Some(n) = which.strip_prefix("settle") {
+        let threads: usize = n.parse().unwrap();
+        let mut cx = craft_planes::Cx::<craft_planes::Shared>::new();
+        let x = cx.input(1u64);
+        let ds: Vec<_> = (0..100_000u64).map(|i| cx.derive(move |cx| cx[x] ^ i)).collect();
+        cx.settle_on(threads);
+        for r in 0..10 { cx[x] = r + 2; cx.settle_on(threads); for &d in &ds { black_box(cx[d]); } }
+        return;
+    }
     craft_planes::root(|cx| match which.as_str() {
         "scalar" => { let a = cx.input(0u64); let d = cx.derive(move |cx| cx[a] + 1); for i in 0..200_000 { cx[a] = i; black_box(cx[d]); } }
         "diamond" => {

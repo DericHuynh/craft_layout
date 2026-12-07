@@ -76,39 +76,45 @@ effects delivered at a transaction's end or `flush`), checked against it.
 
 ## Settling on several threads
 
-`Cx::<Shared>::settle()` (`std` feature) brings every derived cell up to
-date, level by level, each level's rules on a thread pool (rayon-core):
+`Cx::<Shared>::settle()` (`std` feature) brings every derived cell and
+family member up to date in levels, each level's rules on a thread pool
+(rayon-core):
 
 - **Memory.** A block of marks (64 slots) is one aligned cache line;
   value chunks start on a line, and from slot 64 on at a multiple of 64
   slots. Threads claim whole blocks (64 slots, 64 bytes of values or
   more), so no two threads write one line.
-- **What threads write.** Only the claimed slots' values. Marks, sources
-  and readers stay as they are; each thread keeps its rules' reads (and
-  whole-collection reads) in its own list, and the level is committed
-  after, on one thread, as a run on one thread would have.
-- **Stops.** A rule that would refresh a cell (one of the same level, or
-  one it never read: a first run has no sources yet) stops, keeps what it
-  read and that cell as its sources, and stays dirty: a later level runs it
-  once they are fresh. One that would make a family member runs again
-  alone after the commit. On the random graphs of `tests/parallel.rs`:
-  5.25M runs on threads, 0.56M of them stopped to wait (mostly first runs),
-  0.12M stopped to run alone.
+- **Levels.** A level is every derived slot marked dirty or check,
+  gathered a word at a time. Nothing shared is written while threads run
+  but the claimed slots' values, so a thread sees which sources are not
+  fresh (the slot waits for a later level, not run) and compares a rule's
+  reads with its sources (the same, as most are: nothing kept).
+- **Commit,** on one thread, a block at a time: three words of marks for
+  64 slots, then the readers of values that changed, the sources of slots
+  that read something else, whole-collection reads.
+- **Stops.** A rule that would refresh a cell (one it never read: a first
+  run has no sources yet) stops, keeps what it read and that cell as its
+  sources, and waits for a later level. One that would make a family
+  member, or whose source is a sum not fresh, runs alone after the commit.
+  On the random graphs of `tests/parallel.rs`: 5.60M runs on threads,
+  0.62M stopped to wait (mostly first runs), 0.13M ran alone.
 - **Cost on one thread.** The read paths check for a parallel run with
   the `std` feature only: about 10 instructions per write + read (+3.5%
   instructions, within noise on the clock).
 
-`examples/parallel.rs`, ns per cell (settle, then read all; 16 threads):
+`examples/parallel.rs`, ns per cell (settle, then read all on one thread;
+16 threads):
 
 | | reads | 1 | 2 | 4 | 8 | 16 |
 |---|---:|---:|---:|---:|---:|---:|
-| 100,000 cells, a 1 ns rule | 16.1 | 19.4 | 19.4 | 16.3 | 14.2 | 14.0 |
-| 100,000 cells, a 16 ns rule | 38.7 | 42.2 | 32.5 | 22.0 | 17.6 | 16.0 |
-| 10,000 cells, a 286 ns rule | 307.3 | 311.9 | 167.7 | 92.8 | 55.8 | 37.2 |
-| 1,000 cells, a 3 µs rule | 2955 | 2966 | 1562 | 805 | 423 | 356 |
+| 100,000 cells, a 1 ns rule | 14.8 | 14.6 | 10.5 | 7.2 | 5.9 | 5.8 |
+| 100,000 cells, a 15 ns rule | 38.7 | 40.4 | 21.9 | 13.3 | 8.5 | 7.0 |
+| 10,000 cells, a 288 ns rule | 302.4 | 295.3 | 156.1 | 82.8 | 46.4 | 30.7 |
+| 1,000 cells, a 3 µs rule | 2900 | 2921 | 1594 | 774 | 409 | 247 |
 
-Cheap rules are bound by the single-threaded gather (each dirty slot's
-sources looked at, every level) and commit, about 14 ns per cell.
+Gathering per slot (each slot's sources looked at on one thread) and
+committing per slot were the cost of cheap rules: 100,000 cells of a 1 ns
+rule took 14.0 ns per cell on 16 threads before, 5.8 now.
 
 ## Writing the value a cell already has
 
