@@ -45,6 +45,7 @@ mod bindings;
 pub use bindings::{Bindings, Binding};
 mod app;
 pub use app::{App, Lens, lens};
+mod log;
 mod model;
 pub use model::{Model, ModelCells, Lendable, Field, Mut, Lend, __lend_cells};
 /// `#[derive(Model)]`: a struct whose fields are cells of their own.
@@ -591,6 +592,8 @@ struct Graph<M: Mode, B: Brand> {
     tasks: tasks::Tasks,
     /// What `take_diagnostics` hands out.
     diagnostics: Vec<inspect::Diagnostic>,
+    /// Collections' change logs (`changed_since`), by collection family.
+    logs: BTreeMap<u32, u32>,
 
     /// Tasks, actions, optimistic undos (`actions.rs`).
     #[cfg(feature = "std")]
@@ -933,7 +936,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// A new context, its brand not claimed (`fresh`'s, `new`'s).
     fn make() -> Self {
         let root = ROOTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        let mut cx = Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 1, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, diagnostics: Vec::new(), #[cfg(feature = "std")] tasks: tasks::Tasks::new(), #[cfg(feature = "std")] acts: actions::Acts::new(), #[cfg(feature = "std")] has_async: false }) };
+        let mut cx = Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 1, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, diagnostics: Vec::new(), logs: BTreeMap::new(), #[cfg(feature = "std")] tasks: tasks::Tasks::new(), #[cfg(feature = "std")] acts: actions::Acts::new(), #[cfg(feature = "std")] has_async: false }) };
         let w = cx.new_fam(Kind::Whole, Box::new(WholeCol { slots: core::cell::Cell::new(0) }));
         cx.g.get_mut().whole = w;
         cx

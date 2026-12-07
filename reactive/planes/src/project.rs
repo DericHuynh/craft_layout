@@ -71,7 +71,7 @@ impl<K, V, B: Brand> Keyed<K, V, B> {
 /// The edits a projection's rule makes to its collection. A write of a
 /// value equal to the one there changes nothing: a reader of a key runs
 /// again only when that key's value changes.
-pub struct Draft<'a, K, V, M: Mode = Local, B: Brand = Dynamic> { cx: &'a Cx<M, B>, f: u32, _kv: PhantomData<fn() -> (K, V)> }
+pub struct Draft<'a, K, V, M: Mode = Local, B: Brand = Dynamic> { cx: &'a Cx<M, B>, f: u32, seen: Option<&'a UnsafeCell<Vec<(u32, u64, u64)>>>, _kv: PhantomData<fn() -> (K, V)> }
 
 impl<'a, K: Ord + Clone, V: PartialEq, M: Mode, B: Brand> Draft<'a, K, V, M, B> {
     /// Sets `key`'s value.
@@ -92,6 +92,22 @@ impl<'a, K: Ord + Clone, V: PartialEq, M: Mode, B: Brand> Draft<'a, K, V, M, B> 
     }
     /// Removes every entry.
     pub fn clear(&mut self) { self.reconcile(core::iter::empty()) }
+
+    /// The keys of `source` changed since this rule's last run read them
+    /// (a collection's change as a delta: a rule given it costs what
+    /// changed). `None` on its first run: read `source` whole then. A
+    /// removed key is listed too. Tracks every change of `source`, as
+    /// [`Cx::changed_since`]. A run that panics sees the same changes again.
+    pub fn changed<C: Collection<B>>(&mut self, cx: &Cx<M, B>, source: C) -> Option<Vec<C::K>> where C::K: Ord + Clone {
+        let seen = self.seen.expect("`changed` in a projection's rule");
+        let f = source.fam_in(cx);
+        // SAFETY: the rule's run owns its list.
+        let list = unsafe { &mut *seen.get() };
+        let i = match list.iter().position(|e| e.0 == f) { Some(i) => i, None => { list.push((f, 0, 0)); list.len() - 1 } };
+        let (keys, now) = cx.changed_since(source, list[i].1);
+        list[i].2 = now;
+        keys
+    }
     /// Makes the collection exactly `pairs`: each set (equal values left
     /// alone), every other key removed.
     pub fn reconcile(&mut self, pairs: impl IntoIterator<Item = (K, V)>) {
@@ -103,12 +119,17 @@ impl<'a, K: Ord + Clone, V: PartialEq, M: Mode, B: Brand> Draft<'a, K, V, M, B> 
 
 /// `project`'s producer: the rule (gone when the projection is disposed:
 /// it reads nothing then, its collection empty).
-struct ProjectCol<F> { out: u32, rule: Option<F>, unit: Chunks<MaybeUninit<()>> }
+struct ProjectCol<F> { out: u32, rule: Option<F>, unit: Chunks<MaybeUninit<()>>, seen: UnsafeCell<Vec<(u32, u64, u64)>> }
 
 impl<M: Mode, B: Brand, K: Ord + Clone, V: PartialEq, F: Fn(&Cx<M, B>, &mut Draft<'_, K, V, M, B>)> Ops<M, B> for (ProjectCol<F>, PhantomData<fn() -> (K, V)>) {
     fn vals(&self) -> *const () { &self.0.unit as *const _ as *const () }
     fn run(&self, cx: &Cx<M, B>, _: u32, _: (usize, usize), _: bool, _: bool) -> bool {
-        if let Some(rule) = &self.0.rule { rule(cx, &mut Draft { cx, f: self.0.out, _kv: PhantomData }); }
+        if let Some(rule) = &self.0.rule {
+            rule(cx, &mut Draft { cx, f: self.0.out, seen: Some(&self.0.seen), _kv: PhantomData });
+            // The run went through: what it saw is seen (a panic leaves it
+            // to the next run).
+            for e in unsafe { &mut *self.0.seen.get() }.iter_mut() { e.1 = e.2; }
+        }
         // Never a change: its readers read the entries.
         false
     }
@@ -171,7 +192,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// entries.
     pub fn project<K: Ord + Clone + Shares<M> + Outlives<B>, V: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &mut Draft<'_, K, V, M, B>) + Holds<M> + Outlives<B>>(&mut self, rule: F) -> Projection<K, V, B> {
         let o = self.new_output::<K, V>();
-        let col = Box::new((ProjectCol { out: o, rule: Some(rule), unit: Chunks::new() }, PhantomData::<fn() -> (K, V)>));
+        let col = Box::new((ProjectCol { out: o, rule: Some(rule), unit: Chunks::new(), seen: UnsafeCell::new(Vec::new()) }, PhantomData::<fn() -> (K, V)>));
         col.0.unit.push(MaybeUninit::uninit());
         self.new_producer(o, col)
     }

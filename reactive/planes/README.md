@@ -567,7 +567,7 @@ paths that have them now.
 | `family`, `at` | yes |
 | chains: `map`, `filter`, `filter_map`, `inspect`, `sort_by_key`, `unordered`, `skip`, `take`, `rev`; `sum`, `count`, `any`, `all`, `min`, `max`, `first`, `last`, `nth`, `position_of`, `collect` into a `Vec` | yes (`src/chain.rs`) |
 | `collect` by key into a collection, `project`, `Draft` (`insert`, `remove`, `reconcile`, `clear`) | yes (`tests/projections.rs`) |
-| `changed_since`, `Draft::changed` | not yet |
+| `changed_since`, `Draft::changed` | yes (`src/log.rs`, `tests/deltas.rs`): a change log made at the first ask (from a rule too), a sink on the collection's write list; a projection commits what it saw when its run returns |
 | `sort_by` (a comparator), `fold`, `reduce`, `product` | yes (folds: a segment tree over the entries, O(log n) a change) |
 | `chain.par()` (a sink's sweep split across threads) | not yet |
 | `writable`, `derive_in_place`, `which`, `replace`, `take`, `is_observed` | yes (`tests/cells.rs`) |
