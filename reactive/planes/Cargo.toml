@@ -51,3 +51,7 @@ required-features = ["dioxus"]
 [[example]]
 name = "dioxus_memory"
 required-features = ["dioxus"]
+
+[[example]]
+name = "dioxus_churn"
+required-features = ["dioxus"]

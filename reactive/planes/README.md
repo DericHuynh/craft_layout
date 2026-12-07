@@ -220,6 +220,21 @@ are made as `use_effect` makes them (a reactive context and a task).
 | effect over one signal (with it, run) | 793.9 B, 11 | 544.0 B, 3 | 131.9 B, 0 | 6.0x |
 | memos over one shared signal (/memo) | 879.8 B, 13 | 135.2 B, 0 | 98.2 B, 0 | 9.0x |
 
+Churn (`examples/dioxus_churn.rs`), ns per row, best of five:
+
+| | dioxus | craft_reactive | craft_planes | |
+|---|---:|---:|---:|---:|
+| mount + run + unmount: a signal, a memo, an effect | 3,610 to 3,920 | 886 to 896 | 153 to 157 | 23 to 25x |
+| dependency switch (memo + effect): write, run, read | 1,850 to 1,880 | 500 to 547 | 99 to 112 | 17 to 19x |
+
+Mount and unmount: a round mounts 1,000 rows, runs them, unmounts them.
+Dioxus' rows are child components (its memos are freed with their
+component's scope: `with_owner` frees signals but not a memo's reactive
+context or task), mounted and unmounted by rendering, their tasks run by
+`process_events`; the example checks they render, their effects run, and
+their hooks go. So its figure includes rendering. Ours: a row is a scope,
+disposed; its slots are reused by the next round's rows.
+
 How they differ:
 
 - **Push to the next link, then pull.** A Dioxus write marks the memos
