@@ -19,6 +19,9 @@ fn main() {
             for _ in 0..999 { let prev = last; last = cx.derive(move |cx| cx[prev] + 1); }
             for i in 0..200 { cx[head] = i; black_box(cx[last]); }
         }
+        "new" => { let a = cx.input(0u64); let d = cx.derive(move |cx| cx[a] + 1); for i in 0..200_000 { cx[a] = i + 1; black_box(cx[d]); } }
+        "same" => { let a = cx.input(7u64); let d = cx.derive(move |cx| cx[a] + 1); for _ in 0..200_000 { cx[a] = 7; black_box(cx[d]); } }
+        "setnew" => { let a = cx.input(0u64); let d = cx.derive(move |cx| cx[a] + 1); for i in 0..200_000 { cx.set(a, i + 1); black_box(cx[d]); } }
         "insert" => { let rows = cx.keyed::<u32, u64>(); for k in 0..200_000 { cx.insert(rows, k, 0); } }
         _ => panic!("PROFILE"),
     });

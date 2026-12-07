@@ -68,27 +68,3 @@ fn threads_write_one_shared_context() {
     // One delivery at creation, one per write (each changed the value).
     assert_eq!(delivered.load(std::sync::atomic::Ordering::Relaxed), 4001);
 }
-
-/// A rule reading an input written to the value it has does not run again;
-/// one written to another value does.
-#[test]
-fn a_copy_input_written_its_own_value_reruns_nothing() {
-    let runs = std::rc::Rc::new(std::cell::Cell::new(0));
-    craft_planes::root(|cx| {
-        let a = cx.input(5u32);
-        let r = runs.clone();
-        let d = cx.derive(move |cx| { r.set(r.get() + 1); cx[a] * 2 });
-        assert_eq!(cx[d], 10);
-        cx[a] = 5;
-        assert_eq!(cx[d], 10);
-        assert_eq!(runs.get(), 1, "the same value");
-        cx[a] = 6;
-        assert_eq!(cx[d], 12);
-        assert_eq!(runs.get(), 2);
-        // In place, there and back.
-        cx[a] += 1;
-        cx[a] -= 1;
-        assert_eq!(cx[d], 12);
-        assert_eq!(runs.get(), 2, "back where it was");
-    });
-}

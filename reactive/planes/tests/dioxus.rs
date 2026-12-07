@@ -71,10 +71,10 @@ fn a_reactive_context_is_woken_by_what_it_read() {
         assert_eq!((woken(&na), woken(&nb)), (1, 0));
         store.write(|cx| cx[b] = 20);
         assert_eq!((woken(&na), woken(&nb)), (1, 1));
-        // Written to the same value: a `u64`'s old value was kept and
-        // compared, so it wakes nothing.
+        // Written to the same value through `cx[a]`: a change (the value is
+        // handed out before it is written), so it wakes its reader.
         store.write(|cx| cx[a] = 10);
-        assert_eq!(woken(&na), 1);
+        assert_eq!(woken(&na), 2);
     });
 }
 
@@ -110,20 +110,14 @@ fn writing_the_same_value_wakes_nothing() {
         assert_eq!(woken.load(Ordering::Relaxed), 0, "the same value");
         store.write(|cx| cx.set(a, 2));
         assert_eq!(woken.load(Ordering::Relaxed), 1);
-        // `cx[a] = v` with the value it has: a `u64` is `Copy`, its old value
-        // was kept and compared when the watcher pulled: no change.
+        // `cx[a] = v` hands the value out before it is written: a change.
         store.write(|cx| cx[a] = 2);
-        assert_eq!(woken.load(Ordering::Relaxed), 1);
-        // There and back between two pulls: no change either.
-        store.write(|cx| { cx[a] = 3; cx[a] = 2; });
-        assert_eq!(woken.load(Ordering::Relaxed), 1);
-        store.write(|cx| cx[a] = 3);
         assert_eq!(woken.load(Ordering::Relaxed), 2);
     });
 }
 
 #[test]
-fn a_value_that_is_not_copy_counts_every_write() {
+fn set_compares_any_value() {
     let dom = VirtualDom::new(|| VNode::empty());
     dom.in_scope(ScopeId::ROOT, || {
         let store = Store::new();
@@ -132,10 +126,10 @@ fn a_value_that_is_not_copy_counts_every_write() {
         let w = woken.clone();
         let rc = ReactiveContext::new_with_callback(move || { w.fetch_add(1, Ordering::Relaxed); }, ScopeId::ROOT, std::panic::Location::caller());
         rc.run_in(|| store.get(s));
-        // Its old value could only be kept by a clone: the write is a change.
+        // Through `cx[s]`: a change.
         store.write(|cx| cx[s] = String::from("a"));
         assert_eq!(woken.load(Ordering::Relaxed), 1);
-        // `set` compares (the new value against the one there): no change.
+        // `set` compares the new value with the one there: no change.
         store.write(|cx| cx.set(s, String::from("a")));
         assert_eq!(woken.load(Ordering::Relaxed), 1);
     });

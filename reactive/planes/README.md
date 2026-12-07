@@ -65,48 +65,18 @@ effects delivered at a transaction's end or `flush`), checked against it.
 
 ## Writing the value a cell already has
 
-`cx[h] = v` is the standard write, and it hands out `&mut T` before the
-value is written: the old value is gone by the time the new one exists, so
-it cannot be compared there. It can be compared later, if the old value is
-kept somewhere — without a clone:
+`cx[h] = v` hands out `&mut T` before the value is written: every write
+through it is a change, as in craft_reactive (readers that recompute to
+the same result stop it there, and effects compare their results, so a
+same-value write reruns direct readers only). `cx.set(h, v)` (inputs and
+state cells, `T: PartialEq`) compares first: an equal value marks nothing.
 
-- **`Copy + PartialEq` values** (numbers, flags, enums, small plain
-  structs): `cx[h]` keeps the old value by a copy of its bits (a `Copy`
-  type owns nothing, so that is the whole value), marks the input `MAYBE`
-  and lists it; it marks no reader. The next pull (a derived read, a
-  family read, a flush) settles the list first: each listed input whose
-  value differs from the one kept marks its readers as a write would; one
-  back at its old value marks nothing. Rules run only inside a pull, so no
-  reader runs while an input is undecided, and every reader saw the value
-  kept. An input with no readers keeps nothing. Writes there and back
-  before a pull (`cx[a] += 1; cx[a] -= 1;`) are no change.
-- **Other values** (`String`, `Vec`, anything owning memory): every write
-  through `cx[h]` is a change, as in craft_reactive. Keeping the old value
-  would need a clone (a copy of its bits would share its heap, and an
-  in-place edit like `push` changes the heap, not the bits); comparing raw
-  bytes reads padding (undefined behaviour) and misses in-place edits; a
-  hash cannot prove two values equal. `cx.set(h, v)` compares the new value
-  with the one there, for any `PartialEq` value.
-
-The choice is per type, made by specialization (`#![feature(specialization)]`
-on the nightly craft_reactive already uses): `cx[h] = v` needs no other
-form.
-
-Measured, one input with one derived reader (ns per write and read):
-
-| | craft_reactive | before | now |
-|---|---:|---:|---:|
-| the same value, `cx[h] = v` | 20.5 | 17.7 | 8.8 |
-| a new value, `cx[h] = v` | 21.3 | 18.0 | 24.7 |
-| the same value, `cx.set` | | 2.3 | 2.3 |
-
-A new value pays the copy, the list and the comparison (about 6 ns); a
-same value saves the reader's run and everything after it (an effect's or
-a Dioxus component's wake included). Two dead ends on the way: comparing
-when a reader is checked (marking readers check at the write) cost more
-than rerunning a cheap rule, and settled inputs must be decided before any
-rule reads them, or a new reader could depend on a value the kept one
-does not match (the differential test found it).
+Comparing writes through `cx[h]` was built and measured (December 2026):
+`Copy + PartialEq` values kept their old value by a copy of their bits
+(chosen by specialization) and were decided at the next pull. A same value
+came to 4.5 ns against 15.7 ns now, a new value cost about 2 ns more. It
+was removed for simplicity (no specialization, no pending writes); `set`
+remains the comparing write.
 
 ## Checks
 
