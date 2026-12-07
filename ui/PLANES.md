@@ -75,3 +75,15 @@ with lenses), then the compiler's list.
 
 Then FAMILIES.md §3.10 (layout as a derived family: one owner for the
 reactive root and the element graph) has the engine it was written for.
+
+## Layout and style on craft_planes (`ui/scene`, 2026-12-07)
+
+FAMILIES.md §3.10's ownership change, built standalone while `rx` is
+ported: `craft_scene` keeps the element tree in craft_planes collections,
+the inherited style as a projection (the `attribute.rs` equation, cut off
+where values stop changing) and layout as a projection whose rule owns the
+`LayoutTree` and publishes moved rectangles. A rule reading
+`bounds_of(el)` pulls layout and reruns only when that rectangle changes.
+A random test checks every style and rectangle against a from-scratch
+build. `ui/scene/README.md` has the plan for moving `graph::Elements`, the
+caches, `Graph::solve` and `sync_bounds` onto it once `rx` builds.
