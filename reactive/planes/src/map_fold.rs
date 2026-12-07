@@ -49,14 +49,16 @@ impl<M: Mode, B: Brand, K: Ord + Clone, W: Clone + PartialEq, A: Agg<M, B, K, W,
         let n = d.keys.len() as u32;
         if n > 0 { cx.map_member::<W>(m, n - 1); }
         let seen = last.len() as u32;
-        // Every member up to date (one of an entry gone drops its value: the
-        // entry coming back is a change, whatever its value).
-        for s in 0..n { let x = id(m, s); if again || s >= seen { cx.fetch(x) } else { cx.refresh(x) } }
-        let present = |s: u32| cx.gr().fams[src as usize].marks.get(PRESENT, s) && cx.gr().fams[m as usize].marks.get(PRESENT, s);
         if !had { self.agg.reset(acc); last.clear(); }
         last.resize(n as usize, None);
+        // One pass: each member up to date (one of an entry gone drops its
+        // value: the entry coming back is a change, whatever its value),
+        // then compared with its copy.
         for s in 0..n {
-            let now = present(s).then(|| cx.derived_value::<W>(id(m, s)));
+            let x = id(m, s);
+            if again || s >= seen { cx.fetch(x) } else { cx.refresh(x) }
+            let present = cx.gr().fams[src as usize].marks.get(PRESENT, s) && cx.gr().fams[m as usize].marks.get(PRESENT, s);
+            let now = present.then(|| cx.derived_value::<W>(x));
             let before = &mut last[s as usize];
             if before.as_ref() == now { continue; }
             let key = &d.keys[s as usize];

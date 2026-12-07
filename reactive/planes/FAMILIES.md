@@ -100,12 +100,17 @@ for the members a change reaches and the aggregate does only their work;
 what remains is a pass of cheap checks over the members (a reader of n
 members is checked member by member). Measured (`mapfold` against
 `mapsum`, a rule summing `map_iter`: 10,000 entries, one of 100 weights
-changing): 192.5M against 198.1M instructions; the gain is in the
-aggregate, so it grows with its cost (trees: `min`, `max`, `fold`,
-`reduce`). O(changed) without the pass needs the fold told which member
-changed, and both places tried cost elsewhere: a hook in a member's run
-(maps 1.3 to 2%), a call where readers are marked (0.7% on every
-workload). Maps over projections: step C.
+changing): 190.5M against 143.8M instructions. For a cheap aggregate the
+rule wins: both bring every member up to date, and the fold also compares
+each with its copy (about 81 instructions a member against 61). The fold
+pays where the aggregate is costly (a `fold`/`reduce` with an expensive
+`op`, a large `min`/`max` tree rebuilt by the rule). An earlier figure
+here (198.1M for the rule) was from a `map_iter` whose per-member
+closure had stopped being inlined once it took any map handle (step C):
+6.6% on `map`; it is a named iterator with its own `fold` now.
+O(changed) without the pass needs the fold told which member changed, and
+both places tried cost elsewhere: a hook in a member's run (maps 1.3 to
+2%), a call where readers are marked (0.7% on every workload). Maps over projections: step C.
 
 Two bugs found on the way, both fixed: on `settle`'s threads a member of
 an entry gone cleared its own mark from the thread, then the block marked

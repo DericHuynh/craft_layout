@@ -567,3 +567,41 @@ fn d22_unheld_renders_ahead_of_the_hold() {
         assert_eq!(*seen.borrow(), ["highlight 1", "detail 1 one", "highlight 2", "detail 2 two"]);
     });
 }
+
+/// An async cell disposed while its answer is held (its hold waits on
+/// another cell in flight): when the hold commits, the dead cell is left
+/// alone, and a new cell in its slot starts with no value. (Found by the
+/// Verus model of the present marks: the commit marked the dead slot
+/// present with no answer, and a cell reusing it read uninitialized
+/// memory.)
+#[test]
+fn a_cell_disposed_while_held_is_not_committed() {
+    let server = Server::default();
+    root(|cx| {
+        let x = cx.input(1u32);
+        let t = server.clone();
+        let b = cx.derive(move |cx| { let v = cx[x]; let t = t.clone(); async move { t.fetch(100 + v).await } });
+        let (scope, _) = cx.scope(|cx| {
+            let s = server.clone();
+            let a = cx.derive(move |cx| { let v = cx[x]; let s = s.clone(); async move { s.fetch(v).await } });
+            // Read together: their holds merge.
+            cx.effect(move |cx| (cx[a].clone(), cx[b].clone()), |_, _| {});
+        });
+        cx.flush();
+        server.answer(cx, 1, "a1");
+        server.answer(cx, 101, "b1");
+        cx.transaction(|cx| cx[x] = 2);
+        cx.flush();
+        // `a`'s answer lands, held: `b` is in flight.
+        server.answer(cx, 2, "a2");
+        cx.dispose(scope);
+        cx.flush();
+        server.answer(cx, 102, "b2");
+        // A new async cell of the same type, in the freed slot.
+        let s = server.clone();
+        let c = cx.derive(move |cx| { let v = cx[x]; let s = s.clone(); async move { s.fetch(200 + v).await } });
+        assert_eq!(cx.latest(c), None, "no value yet");
+        server.answer(cx, 202, "c2");
+        assert_eq!(cx.latest(c).map(|s| s.as_str()), Some("c2"));
+    });
+}

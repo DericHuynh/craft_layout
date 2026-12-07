@@ -364,6 +364,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     fn retire(&mut self, x: Id) {
         let g = self.g.get_mut();
         let (f, s) = (fam_of(x), slot_of(x));
+        // An async cell: off the async lists (a held answer of its never
+        // commits into the slot's next cell).
+        #[cfg(feature = "std")]
+        if g.fams[f as usize].kind == Kind::Async { let loading = g.fams[f as usize].marks.get(crate::tasks::LOADING, s); g.tasks.forget(x, loading); }
         // Its sources no longer reach it (inputs and state have none).
         let mut k = 0;
         while (s as usize) < g.fams[f as usize].sources.len() && let Some(&src) = Self::sources_in(&g.fams, x).get(k) {

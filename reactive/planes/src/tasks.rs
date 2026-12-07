@@ -144,6 +144,20 @@ pub(crate) struct Tasks {
 }
 
 impl Tasks {
+    /// Cell `x` is disposed (its slot will be reused): off every list, and
+    /// no longer loading (`was_loading`: it was). A held answer of its is
+    /// never committed (its slot may hold another cell by then).
+    pub(crate) fn forget(&mut self, x: Id, was_loading: bool) {
+        if was_loading { self.loading -= 1; }
+        self.stashed.retain(|&y| y != x);
+        self.quiet.remove(&x);
+        self.silent.remove(&x);
+        self.drivers.remove(&x);
+        self.waiting_effects.retain(|&y| y != x);
+        self.waiting_cells.retain(|&y| y != x);
+        self.waiting_rules.retain(|&y| y != x);
+        self.probes.retain(|p| p.0 != x && p.1 != x);
+    }
     pub(crate) fn new() -> Self { Tasks { wakes: Arc::new(Wakes::new()), waiting_effects: Vec::new(), waiting_cells: Vec::new(), waiting_rules: Vec::new(), catching: 0, deferring: 0, stashed: Vec::new(), quiet: Default::default(), silent: Default::default(), first_runs: 0, drivers: Default::default(), loading: 0, probes: Vec::new() } }
 }
 
@@ -751,7 +765,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 self.g.get_mut().tasks.stashed.retain(|&y| y != x);
                 self.g.get_mut().tasks.silent.remove(&x);
                 let ops: *const dyn Ops<M, B> = self.g.get_mut().fams[fam_of(x) as usize].ops;
+                // An answer committed: the cell holds a value. (None held: a
+                // quiet answer kept it already.)
                 // SAFETY: the column lives with the graph.
+                if unsafe { (*ops).stashed(slot_of(x)) }.is_null() { continue; }
                 let changed = unsafe { (*ops).commit(self, slot_of(x)) };
                 self.answered(x);
                 if changed { self.changed(x); }

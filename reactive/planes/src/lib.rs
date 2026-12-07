@@ -3167,6 +3167,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Map `m`'s entries, `(key, value)`, in the collection's slot order:
     /// a group read (the rule runs again when an entry comes or goes, or a
     /// value read changes).
+    #[inline(always)]
     pub fn map_iter<'a, Mp: MapOf<B>>(&'a self, m: Mp) -> impl Iterator<Item = (&'a Mp::K, &'a Mp::W)> where Mp::K: Ord + Clone + 'a, Mp::W: 'a {
         let mf = m.fam_in(self);
         let src = self.map_src(mf);
@@ -3175,11 +3176,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let d = self.keyed_ref::<Mp::K, ()>(src);
         let n = d.keys.len() as u32;
         if n > 0 { self.map_member::<Mp::W>(mf, n - 1); }
-        (0..n).filter(move |&s| self.gr().fams[src as usize].marks.get(PRESENT, s)).map(move |s| {
-            let x = id(mf, s);
-            self.fetch(x);
-            (&d.keys[s as usize], self.derived_value::<Mp::W>(x))
-        })
+        MapIter { cx: self, mf, src, keys: &d.keys, slots: 0..n, _w: PhantomData }
     }
 
     /// The collection map family `m` is over.
@@ -3256,6 +3253,35 @@ impl<M: Mode, B: Brand, H: Under<B>, K: Ord + Clone + Shares<M> + Outlives<B>, V
         // The handle captured is `Copy` data (ids): it shares and outlives
         // as the key and value types do.
         cx.family_in(move |cx: &Cx<M, B>, k: &K| f(cx, k, cx.at(source, k)))
+    }
+}
+
+/// `map_iter`'s iterator: the present entries' keys and members, each
+/// member brought up to date and read. (A named type, its `next` inlined:
+/// as closures, they stopped being inlined into the caller's loop once
+/// `map_iter` took any map handle, 6.6% on `map`.)
+struct MapIter<'a, M: Mode, B: Brand, K, W> { cx: &'a Cx<M, B>, mf: u32, src: u32, keys: &'a Vec<K>, slots: core::ops::Range<u32>, _w: PhantomData<fn() -> W> }
+
+impl<'a, M: Mode, B: Brand, K, W: 'a> Iterator for MapIter<'a, M, B, K, W> {
+    type Item = (&'a K, &'a W);
+    #[inline(always)]
+    fn next(&mut self) -> Option<Self::Item> {
+        let (cx, src) = (self.cx, self.src);
+        let s = self.slots.find(|&s| cx.gr().fams[src as usize].marks.get(PRESENT, s))?;
+        let x = id(self.mf, s);
+        cx.fetch(x);
+        Some((&self.keys[s as usize], cx.derived_value::<W>(x)))
+    }
+    /// The whole pass in one loop (as `Filter`'s and `Map`'s `fold`).
+    #[inline(always)]
+    fn fold<Acc, G: FnMut(Acc, Self::Item) -> Acc>(self, init: Acc, mut g: G) -> Acc {
+        let (cx, src, mf, keys) = (self.cx, self.src, self.mf, self.keys);
+        self.slots.fold(init, move |acc, s| {
+            if !cx.gr().fams[src as usize].marks.get(PRESENT, s) { return acc; }
+            let x = id(mf, s);
+            cx.fetch(x);
+            g(acc, (&keys[s as usize], cx.derived_value::<W>(x)))
+        })
     }
 }
 
