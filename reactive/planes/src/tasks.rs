@@ -751,16 +751,15 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             }
             for i in 0..open.len() { if open[i].1 { let d = self.downstream(open[i].0); open[i].2 = d; } }
             // Groups: cells whose downstreams meet; a group with a fetch in
-            // flight waits.
+            // flight waits (`src/hold_groups.rs`, verified as shipped).
             let n = open.len();
-            let mut group: Vec<usize> = (0..n).collect();
-            fn find(g: &mut [usize], i: usize) -> usize { if g[i] != i { let r = find(g, g[i]); g[i] = r; } g[i] }
-            for i in 0..n { for j in i + 1..n { if !open[i].2.is_disjoint(&open[j].2) { let (a, b) = (find(&mut group, i), find(&mut group, j)); group[a] = b; } } }
-            let mut busy = alloc::collections::BTreeSet::new();
-            for i in 0..n { if open[i].1 { let r = find(&mut group, i); busy.insert(r); } }
+            let mut pairs = Vec::new();
+            for i in 0..n { for j in i + 1..n { if !open[i].2.is_disjoint(&open[j].2) { pairs.push((i, j)); } } }
+            let flight: Vec<bool> = open.iter().map(|o| o.1).collect();
+            let commits = crate::hold_groups::commits(n, &pairs, &flight);
             let mut done = false;
             for i in 0..n {
-                if open[i].1 || busy.contains(&find(&mut group, i)) { continue; }
+                if !commits[i] { continue; }
                 let x = open[i].0;
                 self.g.get_mut().tasks.stashed.retain(|&y| y != x);
                 self.g.get_mut().tasks.silent.remove(&x);

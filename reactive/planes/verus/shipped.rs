@@ -12,3 +12,5 @@ pub mod chunk_place;
 extern crate alloc;
 #[path = "../src/fold_tree.rs"]
 pub mod fold_tree;
+#[path = "../src/hold_groups.rs"]
+pub mod hold_groups;

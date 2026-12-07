@@ -9,4 +9,4 @@ for model in shipped pull folds holds present edges map_folds sorted progress co
     verus --edition 2024 --no-cheating --triggers-mode silent --crate-type lib "$here/$model.rs" 2>&1 | grep -E "^error|verification results" || true
     verus --edition 2024 --no-cheating --triggers-mode silent --crate-type lib "$here/$model.rs" >/dev/null 2>&1 || { echo "$model: failed"; exit 1; }
 done
-echo "verus: 17 models (shipped: locate, chunk_len): pull, folds, holds, present marks, edges and slot reuse, map folds, the sorted index, holds ending, from-scratch consistency, round limit and binding order, SortedBy, changing dependencies, settle, the Writer inbox, field marking, disposal"
+echo "verus: shipped (locate, chunk_len, the segment tree, hold grouping); models: pull, folds, holds, present marks, edges and slot reuse, map folds, the sorted index, holds ending, from-scratch consistency, round limit and binding order, SortedBy, changing dependencies, settle, the Writer inbox, field marking, disposal"

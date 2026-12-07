@@ -38,6 +38,8 @@ pub use scope::{Scope, Dispose, Effect, Handler};
 mod chain;
 mod chunk_place;
 mod fold_tree;
+#[cfg(feature = "std")]
+mod hold_groups;
 mod map_fold;
 pub use map_fold::MapChain;
 mod sort_by;
