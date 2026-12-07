@@ -21,7 +21,6 @@
 //! undefined behaviour). An input keeps its value until its slot is reused.
 
 use super::*;
-use alloc::collections::BTreeSet;
 
 /// No scope: the root.
 const ROOT: u32 = u32::MAX;
@@ -55,14 +54,12 @@ pub(crate) struct Scopes<M: Mode, B: Brand> {
     /// their present slots), dropped when no flush runs.
     graveyard: Vec<(Id, bool)>,
     graveyard_fams: Vec<(u32, Plane)>,
-    /// Rules that read a whole collection (a missing key, `iter`): a
-    /// disposed one is taken off the collections' lists.
-    pub(crate) whole_readers: BTreeSet<Id>,
+
 }
 
 impl<M: Mode, B: Brand> Scopes<M, B> {
     pub(crate) fn new() -> Self {
-        Scopes { recs: Vec::new(), free: Vec::new(), building: ROOT, root_cleanups: Vec::new(), flushing: 0, graveyard: Vec::new(), graveyard_fams: Vec::new(), whole_readers: BTreeSet::new() }
+        Scopes { recs: Vec::new(), free: Vec::new(), building: ROOT, root_cleanups: Vec::new(), flushing: 0, graveyard: Vec::new(), graveyard_fams: Vec::new() }
     }
 }
 
@@ -265,9 +262,6 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             b[DIRTY] |= bit;
             b[CHECK] |= bit;
         }
-        if g.sc.whole_readers.remove(&x) {
-            for fam in g.fams.0.iter_mut() { fam.whole.retain(|e| e.0 != x); }
-        }
         g.sc.graveyard.push((x, present));
     }
 
@@ -286,8 +280,21 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 }
             }
         }
-        // Sinks folding a collection, rules reading a whole one: off the lists.
-        for fam in g.fams.0.iter_mut() { fam.whole.retain(|e| fam_of(e.0) != f); }
+        // Sinks folding a collection: off its list.
+        for fam in g.fams.0.iter_mut() { fam.notify.retain(|&x| fam_of(x) != f); }
+        // Its proxy reads no member now (their slots go).
+        let p = g.fams[f as usize].proxy;
+        if p != crate::NO_PROXY {
+            let p = id(g.whole, p);
+            let pf = &mut g.fams[fam_of(p) as usize];
+            let w = &mut pf.sources[slot_of(p) as usize];
+            if *w != NONE && *w & OVER != 0 {
+                let i = (*w & !OVER) as usize;
+                pf.sources_over[i].clear();
+                pf.sources_free.push(i as u32);
+            }
+            *w = NONE;
+        }
         let fam = &mut g.fams[f as usize];
         let present = fam.marks.plane(PRESENT);
         fam.marks.blocks.clear();
@@ -297,8 +304,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         fam.sources.0.clear();
         fam.sources_over.clear();
         fam.sources_free.clear();
-        fam.whole.clear();
         g.sc.graveyard_fams.push((f, present));
+        // Emptied: its proxy's readers run again.
+        self.family_changed(f);
     }
 
     /// Drops what disposed cells and families held, once no flush runs (no

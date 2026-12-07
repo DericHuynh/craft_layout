@@ -36,10 +36,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 /// `untracking`: the slot (`current`) an untrack block is cutting the reads
 /// of (`NONE`: none); `kept`: reads of track blocks inside it, put
 /// back after its cut (as `Graph`'s, for the thread).
-struct Tls { reads: ManuallyDrop<Vec<Id>>, start: usize, untracking: Id, kept: ManuallyDrop<Vec<Id>>, current: Id, waits: Id, whole: ManuallyDrop<Vec<(Id, u32)>> }
+struct Tls { reads: ManuallyDrop<Vec<Id>>, start: usize, untracking: Id, kept: ManuallyDrop<Vec<Id>>, current: Id, waits: Id }
 
 std::thread_local! {
-    static TLS: UnsafeCell<Tls> = const { UnsafeCell::new(Tls { reads: ManuallyDrop::new(Vec::new()), start: 0, untracking: NONE, kept: ManuallyDrop::new(Vec::new()), current: NONE, waits: NONE, whole: ManuallyDrop::new(Vec::new()) }) };
+    static TLS: UnsafeCell<Tls> = const { UnsafeCell::new(Tls { reads: ManuallyDrop::new(Vec::new()), start: 0, untracking: NONE, kept: ManuallyDrop::new(Vec::new()), current: NONE, waits: NONE }) };
 }
 
 /// The thread's state. No reference to it is held across a call into a
@@ -59,14 +59,6 @@ pub(crate) fn conflict() -> ! { resume_unwind(Box::new(Conflict)) }
 pub(crate) fn wait_for(x: Id) -> ! {
     unsafe { (*tls()).waits = x };
     conflict()
-}
-
-/// The running rule read the whole of collection family `f` (a missing key).
-#[cold]
-pub(crate) fn whole(f: u32) {
-    let t = unsafe { &mut *tls() };
-    if t.untracking == t.current { return; }
-    t.whole.push((t.current, f));
 }
 
 /// The running rule read `target`.
@@ -223,7 +215,7 @@ const WAITS_FOR: u8 = 1;
 const STOPPED: u8 = 2;
 
 /// What a thread did.
-struct Done { blocks: Vec<Block>, odd: Vec<(Id, u8, u32)>, reads: Vec<Id>, whole: Vec<(Id, u32)>, panic: Option<Box<dyn core::any::Any + Send>> }
+struct Done { blocks: Vec<Block>, odd: Vec<(Id, u8, u32)>, reads: Vec<Id>, panic: Option<Box<dyn core::any::Any + Send>> }
 
 /// The context, to hand to threads: they only read the graph (`gr`), and
 /// write the values of the blocks they claim.
@@ -389,11 +381,6 @@ impl<B: Brand> Cx<Shared, B> {
                 if outcome == WAITS_FOR { waited += 1; }
                 moved = true;
             }
-            for &(reader, f) in &d.whole {
-                self.g.get_mut().sc.whole_readers.insert(reader);
-                let whole = &mut self.g.get_mut().fams[f as usize].whole;
-                if !whole.contains(&(reader, false)) { whole.push((reader, false)); }
-            }
             // The readers of what changed; effects that changed, to deliver.
             for b in &d.blocks {
                 if self.gr().fams[b.fam as usize].kind == Kind::Effect {
@@ -498,7 +485,6 @@ fn work<B: Brand>(cx: &Shares<B>, level: &[Work], cuts: &[usize], cursors: &[Cur
     {
         let t = unsafe { &mut *tls() };
         t.reads.clear();
-        t.whole.clear();
     }
     let (mut blocks, mut odd) = (Vec::new(), Vec::new());
     let mut panic = None;
@@ -572,5 +558,5 @@ fn work<B: Brand>(cx: &Shares<B>, level: &[Work], cuts: &[usize], cursors: &[Cur
         if done != 0 { blocks.push(Block { fam: w.fam, block: w.block, done, ran, tell }); }
     }
     let t = unsafe { &mut *tls() };
-    Done { blocks, odd, reads: core::mem::take(&mut *t.reads), whole: core::mem::take(&mut *t.whole), panic }
+    Done { blocks, odd, reads: core::mem::take(&mut *t.reads), panic }
 }

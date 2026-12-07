@@ -285,10 +285,10 @@ fn depend_on_in_a_future() {
     });
 }
 
-/// `depend_on` a family: the rule runs again when a member made so far
-/// changes its value (seen as members are brought up to date); not when a
-/// member recomputes to the same value, nor for unrelated cells. A member
-/// made later is not among them.
+/// `depend_on` a family, a group: the rule runs again when a member's
+/// value changes (seen as members are brought up to date), or when a
+/// member is made by another read; not when members recompute to the same
+/// values, nor for unrelated cells.
 #[test]
 fn depend_on_a_family() {
     let (runs, r) = counter();
@@ -306,10 +306,93 @@ fn depend_on_a_family() {
         cx[scale] = 2;
         let _ = cx[d];
         assert_eq!(runs.get(), 2, "the same values: no run");
-        // A member made later is not depended on.
         let _ = cx.at(fam, &30);
+        let _ = cx[d];
+        assert_eq!(runs.get(), 3, "a member made by another read");
         cx[scale] = 2;
         let _ = cx[d];
+        assert_eq!(runs.get(), 3, "the same values again");
+    });
+}
+
+/// A rule that depends on a family and makes members in its own run does
+/// not run itself again.
+#[test]
+fn members_made_in_a_watchers_own_run() {
+    let (runs, r) = counter();
+    craft_planes::root(|cx| {
+        let n = cx.input(3u64);
+        let fam = cx.family(move |_, &k: &u64| k * 2);
+        let d = cx.derive(move |cx| { r.set(r.get() + 1); cx.depend_on(fam); (0..cx[n]).map(|k| *cx.at(fam, &k)).sum::<u64>() });
+        assert_eq!(cx[d], 6);
+        assert_eq!(cx[d], 6);
+        assert_eq!(runs.get(), 1);
+        cx[n] = 4;
+        assert_eq!(cx[d], 12);
         assert_eq!(runs.get(), 2);
+    });
+}
+
+/// A collection read whole (`iter`) stops being a dependency when the rule
+/// no longer iterates it.
+#[test]
+fn a_whole_read_is_dropped_when_no_longer_made() {
+    let (runs, r) = counter();
+    craft_planes::root(|cx| {
+        let c = cx.keyed::<u32, u64>();
+        let on = cx.input(true);
+        let d = cx.derive(move |cx| { r.set(r.get() + 1); if cx[on] { cx.iter(c).count() } else { 0 } });
+        assert_eq!(cx[d], 0);
+        cx.insert(c, 1, 1);
+        assert_eq!(cx[d], 1);
+        cx[on] = false;
+        assert_eq!(cx[d], 0);
+        let before = runs.get();
+        cx.insert(c, 2, 2);
+        assert_eq!(cx[d], 0);
+        assert_eq!(runs.get(), before, "no longer a reader of the collection");
+    });
+}
+
+/// Rules on `settle`'s threads read families whole: the first read makes
+/// the proxy (the rule runs alone), later ones are ordinary reads.
+#[test]
+fn whole_reads_on_settles_threads() {
+    craft_planes::root_shared(|cx| {
+        let scale = cx.input(1u64);
+        let fam = cx.family(move |cx, &k: &u64| cx[scale] * k);
+        let c = cx.keyed::<u32, u64>();
+        cx.insert(c, 1, 10);
+        for k in 0..4 { let _ = cx.at(fam, &k); }
+        let cells: Vec<_> = (0..500u64).map(|i| cx.derive(move |cx| { cx.depend_on(fam); i + cx.iter(c).map(|(_, v)| *v).sum::<u64>() + cx[scale] * 0 })).collect();
+        cx.__settle_with(4, 0);
+        for (i, &d) in cells.iter().enumerate() { assert_eq!(cx[d], i as u64 + 10); }
+        cx.insert(c, 2, 5);
+        cx.__settle_with(4, 0);
+        for (i, &d) in cells.iter().enumerate() { assert_eq!(cx[d], i as u64 + 15); }
+        cx[scale] = 2;
+        cx.__settle_with(4, 0);
+        for (i, &d) in cells.iter().enumerate() { assert_eq!(cx[d], i as u64 + 15); }
+    });
+}
+
+/// A family read whole, disposed with its scope: its readers run again
+/// (it emptied), and stop reading it without a panic.
+#[test]
+fn a_family_read_whole_is_disposed() {
+    let (runs, r) = counter();
+    craft_planes::root(|cx| {
+        let (scale, on) = (cx.input(1u64), cx.input(true));
+        let (s, fam) = cx.scope(|cx| cx.family(move |cx, &k: &u64| cx[scale] * k));
+        let _ = (*cx.at(fam, &1), *cx.at(fam, &2));
+        let d = cx.derive(move |cx| { r.set(r.get() + 1); if cx[on] { cx.depend_on(fam); 1u8 } else { 0 } });
+        assert_eq!(cx[d], 1);
+        cx[on] = false;
+        cx.dispose(s);
+        assert_eq!(cx[d], 0);
+        let before = runs.get();
+        cx[scale] = 5;
+        assert_eq!(cx[d], 0);
+        assert_eq!(runs.get(), before);
     });
 }

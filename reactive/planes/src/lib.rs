@@ -399,7 +399,7 @@ impl<T: PartialEq> Packed<T> {
 // ---------------------------------------------------------------- families
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind { Input, State, Keyed, Derived, Effect, Member, Sum, #[cfg_attr(not(feature = "std"), allow(dead_code))] Async }
+enum Kind { Input, State, Keyed, Derived, Effect, Member, #[cfg_attr(not(feature = "std"), allow(dead_code))] Async, Whole, Sum }
 
 /// What a family's typed column does, seen by the graph.
 trait Ops<M: Mode, B: Brand> {
@@ -477,9 +477,16 @@ struct Fam<M: Mode, B: Brand> {
     /// An effect family whose slots were reused: their creation order is
     /// no longer theirs.
     reused: bool,
-    /// Readers of every slot: sinks (folding the family) and rules that
-    /// asked for a key that is not there.
-    whole: Vec<(Id, bool)>,
+    /// What a change to the family as a whole reaches: sinks folding it
+    /// (`iter().map(f).sum()`, told each entry's value before it changes)
+    /// and its proxy. One list, so a write tests once.
+    notify: Vec<Id>,
+    /// The family as a whole, a cell (a slot of the graph's `Whole`
+    /// family; `NONE` until first read whole): what `depend_on`, iterating
+    /// and a missing key read. A collection's proxy is raised by its
+    /// writes; a family's reads every member (an edge each), so a member's
+    /// change reaches it as any reader's.
+    proxy: u32,
     /// Queued with the graph's effect families.
     queued: bool,
     /// An effect family's slots' creation numbers: the flush delivers in
@@ -501,7 +508,7 @@ impl<M: Mode, B: Brand> Fam<M, B> {
             kind, marks: Marks::default(),
             readers: Col::new(), readers_over: Vec::new(), sources: Col::new(), sources_over: Vec::new(), sources_free: Vec::new(),
             readers_free: Vec::new(), free: Vec::new(), reused: false,
-            whole: Vec::new(), queued: false, made: Col::new(), ops, vals,
+            notify: Vec::new(), proxy: NO_PROXY, queued: false, made: Col::new(), ops, vals,
         }
     }
     fn slot(&mut self) {
@@ -550,6 +557,8 @@ struct Graph<M: Mode, B: Brand> {
     inbox: Option<alloc::sync::Arc<shared::Inbox<M, B>>>,
     /// Scopes (`scope.rs`).
     sc: scope::Scopes<M, B>,
+    /// The `Whole` family: proxies of the families read whole.
+    whole: u32,
     /// Async cells (`tasks.rs`); whether there are any (a run then catches
     /// a stop).
     #[cfg(feature = "std")]
@@ -892,7 +901,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// A new context, its brand not claimed (`fresh`'s, `new`'s).
     fn make() -> Self {
         let root = ROOTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 0, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), #[cfg(feature = "std")] tasks: tasks::Tasks::new(), #[cfg(feature = "std")] has_async: false }) }
+        let mut cx = Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 0, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, #[cfg(feature = "std")] tasks: tasks::Tasks::new(), #[cfg(feature = "std")] has_async: false }) };
+        let w = cx.new_fam(Kind::Whole, Box::new(WholeCol { slots: core::cell::Cell::new(0) }));
+        cx.g.get_mut().whole = w;
+        cx
     }
 
     #[inline(always)]
@@ -1522,6 +1534,36 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 }
 
+// ---------------------------------------------------------------- whole
+
+/// `Fam::proxy` of a family not read whole. (A slot of the `Whole`
+/// family, not an id: it fits the record's padding.)
+const NO_PROXY: u32 = u32::MAX;
+
+/// The proxies: a family read as a whole, each a cell. A proxy runs only
+/// when raised to dirty: a member's value changed, a member was made, an
+/// entry inserted, written or removed. So a run is a change; it brings the
+/// other members up to date, so their changes are in it.
+struct WholeCol { slots: core::cell::Cell<u32> }
+
+impl<M: Mode, B: Brand> Ops<M, B> for WholeCol {
+    fn vals(&self) -> *const () { core::ptr::null() }
+    fn run(&self, cx: &Cx<M, B>, s: u32, _: (usize, usize), _: bool, _: bool) -> bool {
+        // Its members read again, each brought up to date (raised to
+        // dirty by the first that changed, the rest may be raised still).
+        let p = id(cx.gr().whole, s);
+        let members = Cx::<M, B>::sources_of(cx.g(), p).to_vec();
+        for m in members {
+            // A member disposed (dirty and check): no longer read.
+            let marks = &cx.gr().fams[fam_of(m) as usize].marks;
+            if marks.get(DIRTY, slot_of(m)) && marks.get(CHECK, slot_of(m)) { continue; }
+            cx.refresh(m);
+            cx.record(m);
+        }
+        true
+    }
+}
+
 // ---------------------------------------------------------------- inputs
 
 struct InputCol<T> { vals: UnsafeCell<Vec<T>> }
@@ -1646,10 +1688,6 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         f(self)
     }
 
-    /// Whether the running rule's reads are untracked here (whole-collection
-    /// reads are not registered then).
-    #[inline]
-    fn untracking(&self) -> bool { let g = self.gr(); g.untracking == g.running }
 
     /// Cell `h`'s value, read tracked: `cx[h]` by name (what every read in a
     /// rule is, outside an untrack block).
@@ -1673,14 +1711,74 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// The running rule reads the whole of collection family `f` (a missing
     /// key, `iter`, `depend_on`): any change to it runs the rule again.
+    /// The running rule reads family `f` as a whole: its proxy, made if
+    /// need be, brought up to date and read (an ordinary cell from there:
+    /// reconciled, untracked, recorded on `settle`'s threads as any).
+    #[inline]
     fn read_whole(&self, f: u32) {
-        let running = self.gr().running;
+        let p = self.proxy_of(f);
+        let p = if p == NONE { self.make_proxy(f) } else { p };
+        self.refresh(p);
+        self.record(p);
+    }
+
+    /// Family `f`'s proxy, or `NONE`.
+    #[inline]
+    pub(crate) fn proxy_of(&self, f: u32) -> Id {
+        let g = self.gr();
+        let p = g.fams[f as usize].proxy;
+        if p == NO_PROXY { NONE } else { id(g.whole, p) }
+    }
+
+    /// Family `f`'s proxy, made: a slot of the `Whole` family, reading
+    /// every member of a family (a collection's proxy reads nothing: its
+    /// writes raise it).
+    #[cold]
+    fn make_proxy(&self, f: u32) -> Id {
         #[cfg(feature = "std")]
-        if running == PAR { return par::whole(f); }
-        if running == NONE || self.untracking() { return; }
-        self.g().sc.whole_readers.insert(running);
-        let whole = &mut self.g().fams[f as usize].whole;
-        if !whole.contains(&(running, false)) { whole.push((running, false)); }
+        if self.gr().running == PAR { par::conflict() }
+        let g = self.g();
+        let w = g.whole;
+        // SAFETY: the `Whole` family's column is a `WholeCol`.
+        let col = unsafe { &*(g.fams[w as usize].ops as *const dyn Ops<M, B> as *const WholeCol) };
+        let s = col.slots.get();
+        col.slots.set(s + 1);
+        g.fams[w as usize].slot();
+        g.fams[w as usize].marks.set(DIRTY, s);
+        let p = id(w, s);
+        let fam = &mut g.fams[f as usize];
+        fam.proxy = s;
+        fam.notify.push(p);
+        if fam.kind != Kind::Keyed {
+            let members = fam.readers.len() as u32;
+            let start = g.reads.len();
+            g.reads.extend((0..members).map(|m| id(f, m)));
+            self.reconcile(p, start);
+        }
+        p
+    }
+
+    /// Member `m` of family `f` was made: its proxy (if any) reads it too,
+    /// and runs again (the membership changed).
+    #[cold]
+    fn member_made(&self, f: u32, m: Id) {
+        let g = self.g();
+        let p = self.proxy_of(f);
+        let start = g.reads.len();
+        let old = Self::sources_of(g, p).to_vec();
+        g.reads.extend_from_slice(&old);
+        g.reads.push(m);
+        self.reconcile(p, start);
+        self.family_changed(f);
+    }
+
+    /// Family `f`'s membership changed: its proxy (if any) is raised.
+    pub(crate) fn family_changed(&self, f: u32) {
+        let p = self.proxy_of(f);
+        if p == NONE { return; }
+        let g = self.g();
+        if Self::raise(g, fam_of(p), slot_of(p), true) && g.fams[fam_of(p) as usize].readers[slot_of(p) as usize] != NONE { g.work.push(p); }
+        self.propagate();
     }
 }
 
@@ -1729,16 +1827,11 @@ impl<B: Brand, H: Under<B>, K, V> Depend<B> for Keyed<K, V, H> {
 /// all, and the rule runs again when one's value changes. Members made
 /// later are not included (a member is made by a read, not by a change: a
 /// rule reading a new key would otherwise run itself again).
+/// A family, as a group: the rule runs again when a member's value changes
+/// or a member is made (by another's read: one made in the rule's own run
+/// finds it dirty already).
 impl<B: Brand, H: Under<B>, K, V> Depend<B> for Family<K, V, H> {
-    fn depend_in<M: Mode>(self, cx: &Cx<M, B>) {
-        let f = fam_of(self.of(cx));
-        let members = cx.gr().fams[f as usize].readers.len() as u32;
-        for s in 0..members {
-            let x = id(f, s);
-            cx.refresh(x);
-            cx.record(x);
-        }
-    }
+    fn depend_in<M: Mode>(self, cx: &Cx<M, B>) { cx.read_whole(fam_of(self.of(cx))) }
 }
 
 impl<M: Mode, B: Brand, H: Under<B>, T> IndexMut<Input<T, H>> for Cx<M, B> {
@@ -2078,6 +2171,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                     index.get_or_insert(key.clone(), || s);
                     fam.slot();
                     fam.marks.set(DIRTY, s);
+                    if fam.proxy != NO_PROXY { self.member_made(f, id(f, s)); }
                     s
                 }
             }
@@ -2132,14 +2226,15 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// The sinks folding family `f`: entry `s` is about to change from `old`.
     fn note_whole(&self, f: u32, s: u32, old: Option<*const ()>) {
         let g = self.g();
-        let n = g.fams[f as usize].whole.len();
+        let n = g.fams[f as usize].notify.len();
         for k in 0..n {
-            let (reader, sink) = g.fams[f as usize].whole[k];
-            if sink {
-                let ops: *const dyn Ops<M, B> = g.fams[fam_of(reader) as usize].ops;
+            let x = g.fams[f as usize].notify[k];
+            // A sum notes the entry's value before; the proxy is raised.
+            if g.fams[fam_of(x) as usize].kind == Kind::Sum {
+                let ops: *const dyn Ops<M, B> = g.fams[fam_of(x) as usize].ops;
                 unsafe { (*ops).note(s, old) };
             }
-            if Self::raise(g, fam_of(reader), slot_of(reader), true) { g.work.push(reader); }
+            if Self::raise(g, fam_of(x), slot_of(x), true) && g.fams[fam_of(x) as usize].readers[slot_of(x) as usize] != NONE { g.work.push(x); }
         }
         self.propagate();
     }
@@ -2309,7 +2404,7 @@ impl<K: Ord + Clone, V: Clone, F, B: Brand> Mapped<K, V, F, B> {
         let g = cx.g.get_mut();
         g.fams[f as usize].slot();
         g.fams[f as usize].marks.set(DIRTY, 0);
-        g.fams[src as usize].whole.push((id(f, 0), true));
+        g.fams[src as usize].notify.push(id(f, 0));
         Derived::at(id(f, 0), cx.g.get_mut().root)
     }
 }

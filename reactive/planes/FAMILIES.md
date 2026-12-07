@@ -1,0 +1,66 @@
+# craft_planes on families (FAMILIES.md of craft_reactive, here)
+
+Status: plan (2026-12-07); step A done. The construct is
+craft_reactive's `FAMILIES.md` (accepted 2026-12-05): the store is a
+function from keys to tasks ("Build systems à la carte"); a **family** is a
+key space with one task function (or none, for inputs), values in a
+column, marks in bit planes, and edges in shapes. Every primitive is a
+family; a dependency may be on a member or on the family as a whole.
+
+Constraint (user, 2026-12-07): no performance lost; zero-cost abstractions
+(generics monomorphized, no new checks on the hot paths). Each step is
+measured (callgrind instruction counts on `examples/profile.rs`, the
+`compare` and `parallel` benches) before the next.
+
+## What craft_planes already has of it
+
+| craft_planes today | In the family model |
+|---|---|
+| `Fam`: marks (planes per 64 slots), readers/sources words, overflow lists, a typed column behind `dyn Ops` | the family record |
+| families by type: every `derive` of one closure type is one family, each slot its closure's captures | a derived family whose task is `slot -> rules[slot](cx)` |
+| `family(f)`: one closure, keys made by reads | a derived family whose task is `key -> f(cx, key)`, its key space open |
+| `keyed`: keys, values, presence | an input family over a key space |
+| a slot's readers past three: `(family, Set::Big(plane))`, raised a word at a time | the broadcast-subset edge (selectors: many members reading one cell) |
+| `whole`: rules that read a missing key or iterated, and sums; registered once, never removed | a family-level edge, kept by hand (step A: a proxy cell) |
+| `iter().map(f).sum()`: a sink noting entries' old values | a fold over a family (a chain as a family: step D) |
+
+## What is missing, as steps
+
+**A. The family as a source (group dependency). Done.** A rule may depend
+on a family as a whole: `depend_on(f)`, iterating it, reading a missing
+key. Semantics, one rule for every family: a whole reader runs again when
+the family's membership changes (an entry inserted or removed, a member
+made by another's read, a family emptied) or a member's value changes.
+
+As built: the family as a whole is a cell, its **proxy** (a slot of one
+`Whole` family per graph, `Fam::proxy` its slot, in the record's padding).
+A family's proxy reads every member, an ordinary edge each (one more when a
+member is made); a collection's reads nothing, and its writes raise it
+(the `notify` list it shares with sums). Its run records its members again,
+each brought up to date (whole demand, §3.4; a member disposed is dropped),
+and is a change: it runs only when raised to dirty. So a whole read is an
+ordinary read of a cell: reconciled, cut by `untrack`, recorded on
+`settle`'s threads, with nothing on the hot paths. A first attempt (the
+source `id(f, WHOLE)` with watchers raised from the raise path, a check
+that refreshed the family) cost 1–8% instructions; the proxy costs within
+0.1% on every profile workload.
+
+**B. One derived family type.** `DerivedCol`, `FamilyCol` and members'
+storage, and `KeyedData`'s keys, become one column generic over its key
+space (`Slots` or `Keys<K>`: sorted index + keys in chunks) and its task
+(`PerSlot<F>`: each slot's closure; `Shared<F>`: one closure given the
+key). Monomorphized: the same code per family as today.
+
+**C. Families over families (the pointwise edge).** `cx.map(keyed, f)`:
+a derived family whose key space is its source's, member `k` computing
+from source entry `k`. The edge is one flag on the family pair: a write to
+source slot `s` raises member `s` (a bit), an insert or removal adds or
+drops the member. Per-item values over a collection, with group semantics
+from A.
+
+**D. Chains as families.** `iter().map(f).sum()` becomes a fold over a
+family (C's map, or the collection), its delta the family's changed slots;
+`collect`, sorting and `project` follow as families.
+
+Not here: models with per-field changes (craft_reactive's aspects), holds
+across async cells.

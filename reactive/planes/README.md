@@ -55,9 +55,17 @@ In a rule, every read is a dependency: a rule's body is a track block.
 - `depend_on(h)` depends on `h` without reading it: a trigger, an async
   cell (no stop if unanswered: the rule runs now and again on the answer),
   a whole collection (any insert, removal or change, nothing walked), a
-  family (every member made so far, brought up to date: as reading them
-  all; members made later are not included, a member being made by a
-  read).
+  family as a group (a member's value changes, or a member is made by
+  another's read; members recomputing to the same values are no change).
+- A family or collection read whole (`depend_on`, `iter`, a missing key)
+  is a cell: its **proxy**, a slot of one `Whole` family, made on the
+  first whole read. A family's proxy reads every member (one edge each,
+  one more when a member is made); a collection's reads nothing and is
+  raised by its writes. From there it is an ordinary dependency:
+  reconciled (dropped when no longer read), cut by `untrack`, recorded on
+  `settle`'s threads; a proxy's run brings all members up to date and is
+  a change. No new test on the hot paths: instruction counts within 0.1%
+  of before on every profile workload.
 - `Handle` (what `on_change`, `is_pending` and the Dioxus stores take) is
   for cells only: a family's or a collection's handle names no slot (its
   slot is `u32::MAX`, `WHOLE`), so `cx.on_change(keyed, …)` does not
@@ -267,7 +275,7 @@ family member up to date in levels, each level's rules on a thread pool
   reads with its sources (the same, as most are: nothing kept).
 - **Commit,** on one thread, a block at a time: three words of marks for
   64 slots, then the readers of values that changed, the sources of slots
-  that read something else, whole-collection reads.
+  that read something else.
 - **Stops.** A rule that would refresh a cell (one it never read: a first
   run has no sources yet) stops, keeps what it read and that cell as its
   sources, and waits for a later level. One that would make a family
@@ -438,7 +446,4 @@ Speed, ns per op (best of five), craft_reactive's bench workloads:
 What craft_reactive has and this does not: `project`, `filter_map`,
 `collect`, sorting, models and field-precise aspects, writable derived
 cells, merged holds across async cells (transitions), bindings, the
-audit, Verus models. A rule
-that reads a missing key or iterates a collection stays a reader of the
-whole collection (more runs than needed, values still right). Delivery
-order is by family and slot, not creation.
+audit, Verus models. Delivery order is by family and slot, not creation.
