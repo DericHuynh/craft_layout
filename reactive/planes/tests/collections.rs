@@ -504,3 +504,114 @@ fn maps_settle() {
         for (k, &d) in cells.iter().enumerate() { assert_eq!(cx[d], Some(3 * k as u64)); }
     });
 }
+
+// ------------------------------------------------------------ recursive families
+
+/// An attribute over a tree: each node's depth is its parent's plus one.
+/// Moving a subtree updates only the depths below it.
+#[test]
+fn a_recursive_family_defines_attributes_over_a_tree() {
+    let (runs, r) = counter();
+    craft_planes::root(|cx| {
+        let parent = cx.keyed::<u32, Option<u32>>();
+        for (n, p) in [(1, None), (2, Some(1)), (3, Some(2)), (4, Some(2)), (5, Some(1))] { cx.insert(parent, n, p); }
+        let depth = cx.recursive_family(move |cx, depth, n: &u32| {
+            r.set(r.get() + 1);
+            match cx.get(parent, n).copied().flatten() { Some(p) => cx.at(depth, &p) + 1, None => 0 }
+        });
+        assert_eq!([3, 4, 5].map(|n| *cx.at(depth, &n)), [2, 2, 1]);
+        runs.set(0);
+        cx.insert(parent, 2, Some(5));
+        assert_eq!([3, 4, 5].map(|n| *cx.at(depth, &n)), [3, 3, 1]);
+        assert_eq!(runs.get(), 3, "node 2, then 3 and 4 below it");
+    });
+}
+
+#[test]
+#[should_panic(expected = "cycle")]
+fn a_recursive_family_that_reaches_itself_panics() {
+    craft_planes::root(|cx| {
+        let parent = cx.keyed::<u32, u32>();
+        cx.insert(parent, 1, 2);
+        cx.insert(parent, 2, 1);
+        let depth = cx.recursive_family(move |cx, depth, n: &u32| cx.at(depth, &cx.get(parent, n).copied().unwrap()) + 1);
+        let _ = cx.at(depth, &1);
+    });
+}
+
+/// A member whose first run panicked (a cycle) runs again once the cycle
+/// is gone.
+#[test]
+fn a_member_whose_creation_panicked_is_created_again() {
+    craft_planes::root(|cx| {
+        let links = cx.keyed::<u32, Option<u32>>();
+        cx.insert(links, 0, Some(1));
+        cx.insert(links, 1, Some(0));
+        let depth = cx.recursive_family(move |cx, this, &k: &u32| match cx.get(links, &k).copied().flatten() {
+            Some(j) => cx.at(this, &j) + 1,
+            None => 0u32,
+        });
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| *cx.at(depth, &0))).is_err(), "0 -> 1 -> 0 is a cycle");
+        cx.insert(links, 1, None);
+        assert_eq!(*cx.at(depth, &0), 1, "the cycle is gone");
+        assert_eq!(*cx.at(depth, &1), 0);
+    });
+}
+
+/// Random links (chains and cycles): each key's sum along its chain, or
+/// none for a cycle, against a walk.
+#[test]
+fn recursive_sums_along_random_links() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    let mut x = 0x2545f4914f6cdd1du64;
+    let mut below = move |n: u64| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; x % n };
+    for seed in 0..60 {
+        let n = 2 + below(8) as usize;
+        let base: Vec<i64> = (0..n).map(|_| below(20) as i64).collect();
+        let mut next: Vec<Option<usize>> = (0..n).map(|_| if below(10) < 6 { Some(below(n as u64) as usize) } else { None }).collect();
+        let reference = |next: &[Option<usize>], k: usize| -> Option<i64> {
+            let (mut seen, mut at, mut sum) = (vec![false; next.len()], k, 0);
+            loop {
+                if seen[at] { return None; }
+                seen[at] = true;
+                sum += base[at];
+                match next[at] { Some(j) => at = j, None => return Some(sum) }
+            }
+        };
+        craft_planes::root(|cx| {
+            let links = cx.keyed::<usize, Option<usize>>();
+            for (k, &l) in next.iter().enumerate() { cx.insert(links, k, l); }
+            let b = base.clone();
+            let sums = cx.recursive_family(move |cx, this, &k: &usize| -> Option<i64> {
+                match cx.get(links, &k).copied().flatten() { Some(j) => cx.at(this, &j).map(|s| s + b[k]), None => Some(b[k]) }
+            });
+            for _ in 0..60 {
+                if below(10) < 3 {
+                    let k = below(n as u64) as usize;
+                    let l = if below(10) < 6 { Some(below(n as u64) as usize) } else { None };
+                    cx.insert(links, k, l);
+                    next[k] = l;
+                } else {
+                    let k = below(n as u64) as usize;
+                    let got = catch_unwind(AssertUnwindSafe(|| *cx.at(sums, &k))).ok().flatten();
+                    assert_eq!(got, reference(&next, k), "seed {seed}: key {k}, links {next:?}");
+                }
+            }
+        });
+    }
+}
+
+/// A scope's recursive family goes with it.
+#[test]
+fn a_scoped_recursive_family_goes_with_its_scope() {
+    craft_planes::root(|cx| {
+        for round in 0..50u32 {
+            let (child, d) = cx.scope(|cx| {
+                let depth = cx.recursive_family(|cx, this, k: &u32| if *k == 0 { 0u32 } else { cx.at(this, &(k - 1)) + 1 });
+                *cx.at(depth, &(round % 7))
+            });
+            assert_eq!(d, round % 7);
+            cx.dispose(child);
+        }
+    });
+}

@@ -34,7 +34,7 @@ extern crate std;
 mod sorted;
 use sorted::Sorted;
 mod scope;
-pub use scope::Scope;
+pub use scope::{Scope, Dispose, Effect, Handler};
 mod chain;
 pub use chain::{Chain, Ordered, Bag, Stage, Agg, Pick};
 mod project;
@@ -2457,7 +2457,7 @@ impl<M: Mode, B: Brand, C: Fn(&Cx<M, B>) -> T, A: FnMut(&mut Cx<M, B>, T), T: Pa
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// Runs `compute` (tracked) and hands its value to `apply` whenever it
     /// changes, when the outermost transaction ends.
-    pub fn effect<T: PartialEq + Clone + Shares<M> + Outlives<B>, C: Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>, A: FnMut(&mut Cx<M, B>, T) + Holds<M> + Outlives<B>>(&mut self, compute: C, apply: A) {
+    pub fn effect<T: PartialEq + Clone + Shares<M> + Outlives<B>, C: Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>, A: FnMut(&mut Cx<M, B>, T) + Holds<M> + Outlives<B>>(&mut self, compute: C, apply: A) -> Effect<B> {
         self.before_write();
         let fam_id = self.fam_for(Kind::Effect, type_key::<(C, A)>(), || {
             let col = Box::new(EffectCol::<C, A, T> { rules: Chunks::new(), vals: Chunks::new() });
@@ -2470,11 +2470,14 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             Some(s) => { col.rules.put(s, (compute, apply)); fam.marks.revive(s); fam.made[s as usize] = g.made; fam.reused = true; s }
             None => { let s = col.rules.push((compute, apply)); col.vals.push(MaybeUninit::uninit()); fam.slot(); fam.made.push(g.made); s }
         };
+        let made = g.made;
         g.made += 1;
         fam.marks.set(DIRTY, s);
         fam.marks.set(PENDING, s);
         if !fam.queued { fam.queued = true; g.pending.push(fam_id); }
         self.own(id(fam_id, s));
+        let (scope, generation) = self.building();
+        Effect { id: id(fam_id, s), made, scope, generation, stamp: B::stamp(self.root_id()) }
     }
 }
 
@@ -2510,7 +2513,7 @@ impl<M: Mode, B: Brand, F: FnMut(&mut Cx<M, B>)> Ops<M, B> for WatchCol<F> {
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// Calls `f` whenever cell `h`'s value changes (compared, as an
     /// effect's), when the outermost transaction ends or at `flush`.
-    pub fn on_change<H: Handle<B>, F: FnMut(&mut Cx<M, B>) + Holds<M> + Outlives<B>>(&mut self, h: H, f: F) {
+    pub fn on_change<H: Handle<B>, F: FnMut(&mut Cx<M, B>) + Holds<M> + Outlives<B>>(&mut self, h: H, f: F) -> Effect<B> {
         let target = h.raw();
         let fam_id = self.fam_for(Kind::Effect, type_key::<WatchCol<F>>(), || Box::new(WatchCol::<F> { rules: Chunks::new() }));
         let g = self.g.get_mut();
@@ -2520,11 +2523,14 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             Some(s) => { col.rules.put(s, (target, f)); fam.marks.revive(s); fam.made[s as usize] = g.made; fam.reused = true; s }
             None => { let s = col.rules.push((target, f)); fam.slot(); fam.made.push(g.made); s }
         };
+        let made = g.made;
         g.made += 1;
         fam.marks.set(DIRTY, s);
         fam.marks.set(PENDING, s);
         if !fam.queued { fam.queued = true; g.pending.push(fam_id); }
         self.own(id(fam_id, s));
+        let (scope, generation) = self.building();
+        Effect { id: id(fam_id, s), made, scope, generation, stamp: B::stamp(self.root_id()) }
     }
 }
 
@@ -2537,6 +2543,21 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let col = Box::new(DerivedCol::<Keys<K>, V, PerKey<F>> { space: Keys::new(), vals: Chunks::new(), task: PerKey(f) });
         let fam = self.new_fam(Kind::Member, col);
         Family::at(id(fam, WHOLE), self.g.get_mut().root)
+    }
+
+    /// A family whose rule may read other keys of the same family (it is
+    /// handed its own handle), for attributes defined over a structure (a
+    /// node's depth from its parent's, a folder's size from its
+    /// children's). A key that reaches itself is a cycle and panics.
+    pub fn recursive_family<K: Ord + Clone + Shares<M> + Outlives<B>, V: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, Family<K, V, B>, &K) -> V + Shares<M> + Outlives<B>>(&mut self, rule: F) -> Family<K, V, B> {
+        self.before_write();
+        // The family's number is the next one: the rule captures its handle.
+        let g = self.g.get_mut();
+        let this = Family::<K, V, B>::at(id(g.fams.len() as u32, WHOLE), g.root);
+        let col = Box::new(DerivedCol::<Keys<K>, V, PerKey<_>> { space: Keys::new(), vals: Chunks::new(), task: PerKey(move |cx: &Cx<M, B>, k: &K| rule(cx, this, k)) });
+        let fam = self.new_fam(Kind::Member, col);
+        debug_assert_eq!(id(fam, WHOLE), this.id);
+        this
     }
 
     /// Family `h`'s value for `key`.

@@ -87,3 +87,7 @@ required-features = ["std"]
 [[test]]
 name = "projections"
 required-features = ["std"]
+
+[[test]]
+name = "handlers"
+required-features = ["std"]

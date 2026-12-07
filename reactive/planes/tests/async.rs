@@ -514,7 +514,7 @@ fn random(seed: u64) -> (u64, u64) {
             match cells[k] {
                 H::Sync(h) => cx.effect(move |cx| cx[h], move |_, v| d.lock().unwrap()[e] = Some(v)),
                 H::Async(h) => cx.effect(move |cx| cx[h], move |_, v| d.lock().unwrap()[e] = Some(v)),
-            }
+            };
         }
         cx.flush();
         for step in 0..40 {

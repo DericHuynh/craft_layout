@@ -519,10 +519,11 @@ paths that have them now.
 | `changed_since`, `Draft::changed` | not yet |
 | `sort_by` (a comparator), `product`, `chain.par()` | not yet |
 | `writable`, `derive_in_place`, `which`, `replace`, `take`, `is_observed` | yes (`tests/cells.rs`) |
-| `recursive_family` | not yet |
+| `recursive_family` | yes (the rule is handed its family's handle) |
 | models: `model`, `fields`, `Field`, `lens`, `entry`, aspects | not yet |
 | scopes: `scope`, `scope_in`, `on_cleanup`, `this`, dispose | yes |
-| scopes: handlers (`call`, `handler`), `enter`, `is_live`, `alloc`, disposing one effect | not yet |
+| scopes: handlers (`handler`, `call`, `has_handler`), `enter`, `is_live`, disposing one effect (`effect` and `on_change` return an `Effect`) | yes (`tests/handlers.rs`) |
+| scopes: `alloc` | not needed: closures own what they capture |
 | async: futures as cells, `is_pending`, `latest` | yes (`derive` of a future) |
 | async: `resource`, `reload`, `action`, `optimistic`, `loading`, `catch`, `reset`, transitions | not yet |
 | `bindings` | not yet |

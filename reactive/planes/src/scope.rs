@@ -54,12 +54,20 @@ pub(crate) struct Scopes<M: Mode, B: Brand> {
     /// their present slots), dropped when no flush runs.
     graveyard: Vec<(Id, bool)>,
     graveyard_fams: Vec<(u32, Plane)>,
-
+    /// Handlers ([`Cx::handler`]): each its scope, generation and closure
+    /// (taken out while it runs).
+    handlers: Vec<HandlerRec<M, B>>,
+    handlers_free: Vec<u32>,
 }
+
+/// A handler's closure, its event type erased (its id carries it).
+type HandlerFn<M, B> = Box<dyn Fn(&mut Cx<M, B>, *const ())>;
+
+struct HandlerRec<M: Mode, B: Brand> { scope: u32, generation: u32, f: Option<HandlerFn<M, B>> }
 
 impl<M: Mode, B: Brand> Scopes<M, B> {
     pub(crate) fn new() -> Self {
-        Scopes { recs: Vec::new(), free: Vec::new(), building: ROOT, root_cleanups: Vec::new(), flushing: 0, graveyard: Vec::new(), graveyard_fams: Vec::new() }
+        Scopes { recs: Vec::new(), free: Vec::new(), building: ROOT, root_cleanups: Vec::new(), flushing: 0, graveyard: Vec::new(), graveyard_fams: Vec::new(), handlers: Vec::new(), handlers_free: Vec::new() }
     }
 }
 
@@ -89,7 +97,82 @@ impl<M: Mode, B: Persistent> Cx<M, B> {
         if !live { self.dispose(child); }
         (child, out)
     }
+
+    /// Runs `f` inside `scope` again (from one of its handlers or effects),
+    /// so that what `f` makes is the scope's: a fetch a refresh button
+    /// starts goes when its screen closes. `None`, without running `f`, if
+    /// the scope has ended.
+    pub fn enter<R>(&mut self, scope: Scope<B>, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
+        if !self.live(scope) { return None; }
+        let outer = core::mem::replace(&mut self.g.get_mut().sc.building, scope.index);
+        let out = f(self);
+        self.g.get_mut().sc.building = outer;
+        Some(out)
+    }
+
+    /// A handler the scope being built owns: `f` runs, inside that scope
+    /// and a transaction, each time the host calls the returned id
+    /// ([`Cx::call`]) with an event. The id goes stale when the scope ends.
+    pub fn handler<E: 'static>(&mut self, f: impl Fn(&mut Self, &E) + Holds<M> + Outlives<B>) -> Handler<E, B> {
+        let f: Box<dyn Fn(&mut Self, *const ()) + '_> = Box::new(move |cx, e| f(cx, unsafe { &*(e as *const E) }));
+        // SAFETY: it outlives the brand (`Outlives<B>`); only the bound
+        // changes.
+        let f: HandlerFn<M, B> = unsafe { core::mem::transmute::<Box<dyn Fn(&mut Self, *const ()) + '_>, HandlerFn<M, B>>(f) };
+        let stamp = B::stamp(self.root_id());
+        let sc = &mut self.g.get_mut().sc;
+        let scope = sc.building;
+        let index = match sc.handlers_free.pop() {
+            Some(i) => { let h = &mut sc.handlers[i as usize]; h.scope = scope; h.f = Some(f); i }
+            None => { sc.handlers.push(HandlerRec { scope, generation: 0, f: Some(f) }); sc.handlers.len() as u32 - 1 }
+        };
+        let generation = sc.handlers[index as usize].generation;
+        // Freed with its scope.
+        if scope != ROOT {
+            let free: Cleanup<M, B> = Box::new(move |cx: &mut Self| cx.free_handler(index));
+            sc.recs[scope as usize].cleanups.push(free);
+        }
+        Handler { index, generation, stamp, _e: PhantomData }
+    }
+
+    /// Runs handler `h` with `event`, inside its scope and a transaction:
+    /// whether it ran. A stale id (its scope ended) does nothing, and so
+    /// does a handler already running further up the stack. Its scope may
+    /// end while it runs: the closure goes after.
+    pub fn call<E: 'static>(&mut self, h: Handler<E, B>, event: &E) -> bool {
+        B::check(h.stamp, self.root_id());
+        let sc = &mut self.g.get_mut().sc;
+        let Some(rec) = sc.handlers.get_mut(h.index as usize) else { return false };
+        if rec.generation != h.generation { return false; }
+        let Some(f) = rec.f.take() else { return false };
+        let scope = rec.scope;
+        let outer = core::mem::replace(&mut sc.building, scope);
+        self.transaction(|cx| f(cx, event as *const E as *const ()));
+        let sc = &mut self.g.get_mut().sc;
+        sc.building = outer;
+        // Back, unless it was freed meanwhile (then it goes now).
+        let rec = &mut sc.handlers[h.index as usize];
+        if rec.generation == h.generation { rec.f = Some(f); }
+        true
+    }
+
+    /// Whether handler `h` can still be called (its scope has not ended).
+    pub fn has_handler<E: 'static>(&self, h: Handler<E, B>) -> bool {
+        self.gr().sc.handlers.get(h.index as usize).is_some_and(|r| r.generation == h.generation)
+    }
+
+    fn free_handler(&mut self, i: u32) {
+        let sc = &mut self.g.get_mut().sc;
+        let rec = &mut sc.handlers[i as usize];
+        rec.generation = rec.generation.wrapping_add(1);
+        rec.f = None;
+        sc.handlers_free.push(i);
+    }
 }
+
+/// A handler's id ([`Cx::handler`]): `Copy`, stale once its scope ends.
+pub struct Handler<E, B: Brand = Dynamic> { index: u32, generation: u32, stamp: B::Stamp, _e: PhantomData<fn(&E)> }
+impl<E, B: Brand> Clone for Handler<E, B> { fn clone(&self) -> Self { *self } }
+impl<E, B: Brand> Copy for Handler<E, B> {}
 
 impl<'r, 's, 'p, M: Mode> Cx<M, Fresh<'r, 's, 'p>> {
     /// Runs `build` in a new scope (under the scope being built, if any),
@@ -144,6 +227,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         (sc.building != ROOT).then(|| Scope { index: sc.building, generation: sc.recs[sc.building as usize].generation, stamp: B::stamp(self.root_id()) })
     }
 
+    /// Whether `scope` has not ended.
+    pub fn is_live(&self, scope: Scope<B>) -> bool { self.live(scope) }
+
     fn live(&self, s: Scope<B>) -> bool {
         B::check(s.stamp, self.root_id());
         self.gr().sc.recs.get(s.index as usize).is_some_and(|r| r.live && r.generation == s.generation)
@@ -188,13 +274,37 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Ends a scope: its children first, then its cleanups (newest first),
     /// then its cells, families and collections (module docs). A stale
     /// scope does nothing.
-    pub fn dispose(&mut self, scope: Scope<B>) {
+    pub fn dispose<D: Dispose<B>>(&mut self, d: D) { d.dispose_in(self) }
+
+    fn dispose_scope(&mut self, scope: Scope<B>) {
         if !self.live(scope) { return; }
         self.end(scope.index);
         let sc = &mut self.g.get_mut().sc;
         let parent = sc.recs[scope.index as usize].parent;
         if parent != ROOT { sc.recs[parent as usize].children.retain(|&c| c != scope.index); }
         if sc.flushing == 0 { self.bury(); }
+    }
+
+    /// Stops effect `e`: it never runs again, and what it alone read may
+    /// go. A stale handle (the effect gone, its slot reused) does nothing.
+    fn dispose_effect(&mut self, e: Effect<B>) {
+        B::check(e.stamp, self.root_id());
+        let (f, s) = (fam_of(e.id), slot_of(e.id));
+        let g = self.g.get_mut();
+        let fam = &g.fams[f as usize];
+        if fam.marks.get(DEAD, s) || fam.made.0.get(s as usize) != Some(&e.made) { return; }
+        // Off its scope's list (a scope that ended has retired it already).
+        let sc = &mut g.sc;
+        if e.scope != ROOT && let Some(rec) = sc.recs.get_mut(e.scope as usize) && rec.live && rec.generation == e.generation { rec.cells.retain(|&x| x != e.id); }
+        self.retire(e.id);
+        if self.g.get_mut().sc.flushing == 0 { self.bury(); }
+    }
+
+    /// The scope being built, for a handle made now: its index and
+    /// generation.
+    pub(crate) fn building(&self) -> (u32, u32) {
+        let sc = &self.gr().sc;
+        if sc.building == ROOT { (ROOT, 0) } else { (sc.building, sc.recs[sc.building as usize].generation) }
     }
 
     /// Ends scope `i` and its children (not taken off its parent's list).
@@ -367,3 +477,23 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         (g.fams.0.iter().map(|f| f.readers.len()).sum(), g.fams.0.iter().map(|f| f.free.len()).sum())
     }
 }
+
+/// What [`Cx::dispose`] ends: a scope, or one effect.
+pub trait Dispose<B: Brand> {
+    #[doc(hidden)]
+    fn dispose_in<M: Mode>(self, cx: &mut Cx<M, B>);
+}
+
+impl<B: Brand> Dispose<B> for Scope<B> {
+    fn dispose_in<M: Mode>(self, cx: &mut Cx<M, B>) { cx.dispose_scope(self) }
+}
+
+impl<B: Brand> Dispose<B> for Effect<B> {
+    fn dispose_in<M: Mode>(self, cx: &mut Cx<M, B>) { cx.dispose_effect(self) }
+}
+
+/// An effect, to stop it alone ([`Cx::dispose`]): its slot, creation
+/// number (a reused slot has another) and scope.
+pub struct Effect<B: Brand = Dynamic> { pub(crate) id: Id, pub(crate) made: u64, pub(crate) scope: u32, pub(crate) generation: u32, pub(crate) stamp: B::Stamp }
+impl<B: Brand> Clone for Effect<B> { fn clone(&self) -> Self { *self } }
+impl<B: Brand> Copy for Effect<B> {}
