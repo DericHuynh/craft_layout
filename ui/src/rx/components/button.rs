@@ -6,6 +6,7 @@ use super::{Control, Disable};
 use super::*;
 #[allow(unused_imports)]
 use crate::rx::{IntoView, Sub};
+use crate::rx::{Input};
 
 /// A button: a label, a variant and a size, after the kit's `Button`.
 ///
@@ -44,7 +45,7 @@ pub struct Button<'b> {
     /// While it holds: a spinner in place of the icon, and not clickable.
     loading: Option<super::Prop<'b, bool>>,
     /// A label that follows cells.
-    label_with: Option<Box<dyn Fn(&Ctx) -> crate::rx::Text + 'b>>,
+    label_with: Option<Box<dyn Fn(&Ctx<'b>) -> crate::rx::Text + 'b>>,
     variant: ButtonVariant,
     outline: bool,
     size: Size,
@@ -56,7 +57,7 @@ pub struct Button<'b> {
     action: Option<crate::name::NameId>,
     /// A part of its component (`<id> / Part::..`).
     part: Option<crate::name::Part>,
-    node_ref: Option<&'b craft_reactive::Input<'static, Option<crate::view::ElementRef>>>,
+    node_ref: Option<Input<'b, Option<crate::view::ElementRef>>>,
     id: Option<crate::name::NameId>,
     /// Where it was built (`Button::new`'s caller), for the inspector.
     made_at: &'static core::panic::Location<'static>,
@@ -98,9 +99,9 @@ impl<'b> Button<'b> {
     pub fn icon(mut self, icon: impl crate::components::IconKey) -> Self { self.icon = Some(crate::components::Glyph::of(&icon)); self }
     /// While `f` holds, a spinner in place of its icon, and it does not
     /// click (an action in flight).
-    pub fn loading(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.loading = Some(super::Prop::Rule(Box::new(f))); self }
+    pub fn loading(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.loading = Some(super::Prop::Rule(Box::new(f))); self }
     /// A label that follows cells: `label_with(|cx| if cx[more] { M::Less } else { M::More })`.
-    pub fn label_with<T: Into<crate::rx::Text>>(mut self, f: impl Fn(&Ctx) -> T + 'b) -> Self { self.label_with = Some(Box::new(move |cx| f(cx).into())); self }
+    pub fn label_with<T: Into<crate::rx::Text>>(mut self, f: impl Fn(&Ctx<'b>) -> T + 'b) -> Self { self.label_with = Some(Box::new(move |cx| f(cx).into())); self }
     /// A chevron after the label: the button opens a menu.
     pub fn dropdown_caret(mut self) -> Self { self.caret = true; self }
     /// A tooltip, shown after the hover delay; an icon button's name.
@@ -108,14 +109,14 @@ impl<'b> Button<'b> {
     /// Named as a part of the component around it (`<id> / part`).
     pub fn part(mut self, part: crate::name::Part) -> Self { self.part = Some(part); self }
     /// Fills `slot` with a handle to the mounted button (to focus it).
-    pub fn node_ref(mut self, slot: &'b craft_reactive::Input<'static, Option<crate::view::ElementRef>>) -> Self { self.node_ref = Some(slot); self }
+    pub fn node_ref(mut self, slot: Input<'b, Option<crate::view::ElementRef>>) -> Self { self.node_ref = Some(slot); self }
     pub fn danger(self) -> Self { self.with_variant(ButtonVariant::Danger) }
     pub fn ghost(self) -> Self { self.with_variant(ButtonVariant::Ghost) }
     pub fn outline(mut self) -> Self { self.outline = true; self }
     pub fn compact(mut self) -> Self { self.compact = true; self }
     pub fn with_size(mut self, size: Size) -> Self { self.size = size; self }
     /// Selected while `f` holds (a toggle, the chosen option).
-    pub fn selected(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.selected = Some(super::Prop::Rule(Box::new(f))); self }
+    pub fn selected(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.selected = Some(super::Prop::Rule(Box::new(f))); self }
     pub fn on_click(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click = Some(Box::new(move |cx, _| f(cx))); self }
     /// On click, runs `action` (`keymap::Action`) as its shortcut would:
     /// the nearest handler for it from this button up (`.on(action, ..)`).
@@ -147,7 +148,7 @@ impl<'b> From<Button<'b>> for View<'b> {
             // The states, shared by the style, assistive technology and the
             // click. Loading counts as disabled.
             let (loading, disabled, selected) = (cx.flag(loading), cx.flag(disabled), cx.flag(selected));
-            let off = move |cx: &Ctx| disabled.holds(cx) || loading.holds(cx) || action.is_some_and(|name| !crate::rx::enabled(cx, name));
+            let off = move |cx: &Ctx<'b>| disabled.holds(cx) || loading.holds(cx) || action.is_some_and(|name| !crate::rx::enabled(cx, name));
             let mut root: Element<'b> = div()
                 .made_at(made_at)
                 .role(Role::Button)

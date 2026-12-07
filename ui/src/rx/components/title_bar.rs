@@ -70,7 +70,7 @@ impl<'b> From<TitleBar<'b>> for View<'b> {
             }
             root = root.item(middle, |it| it.flex_1());
             if controls == WindowControls::Drawn {
-                let maximized = move |cx: &super::Ctx| crate::env::get(cx, crate::env::Maximized);
+                let maximized = move |cx: &super::Ctx<'b>| crate::env::get(cx, crate::env::Maximized);
                 root = root
                     .child(control(WindowOp::Minimize, IconName::Minimize, crate::strings::KitMessage::Minimize))
                     .child(crate::rx::show(maximized)

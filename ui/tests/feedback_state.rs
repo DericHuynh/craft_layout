@@ -127,7 +127,7 @@ fn row20_a_row_edited_into_another_sort_position_keeps_its_identity() {
         let records: &[&Input<'static, String>] = cx.alloc(records);
         cx.effect(move |cx| records.iter().map(|r| cx[*r].clone()).collect::<Vec<_>>(), move |_, now| *mirror.borrow_mut() = now);
         // Sorted by name: the order follows the edits.
-        let order = move |cx: &Ctx| { let mut ids: Vec<u32> = (0..3).collect(); ids.sort_by(|a, b| cx[records[*a as usize]].cmp(&cx[records[*b as usize]])); ids };
+        let order = move |cx: &Ctx<'b>| { let mut ids: Vec<u32> = (0..3).collect(); ids.sort_by(|a, b| cx[records[*a as usize]].cmp(&cx[records[*b as usize]])); ids };
         column().child(for_each(order).key(|id: &u32| *id).row(move |row| {
             let id = row.cx[row.item];
             let opened = row.cx.input(0u32);

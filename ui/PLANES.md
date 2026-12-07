@@ -30,6 +30,36 @@ the Verus models and shipped proofs, the oracles. Branch `ui-planes`.
 | `cx.entry(c, &k)` (model cells), `Entry` indexing | `cx.cells_of(c, &k)`, `Entry::get`/`get_mut` |
 | `set_optimistic` outside an action | an error: in an action only |
 
+## Engine work it needed (done, `reactive/planes`)
+
+- Tasks, actions, optimistic writes and the boundaries build without
+  `std` (craft_ui's wasm build); async cells stay `std` (they stop a rule
+  by unwinding). `tests/tasks_core.rs` runs without `std`.
+- `__fresh_root` (the root, `'static`), `flat` (one lifetime per scope's
+  context), `within` (a parent's handle typed as a child's: handles are
+  invariant in their brand, since the stamp is the brand's associated
+  type), `Handler::unscoped` (the element graph keeps every handler's id
+  and calls it from the root; ids are checked when called).
+- `enter`, `handler` and `call` for every brand; a fresh context's
+  `scope`/`scope_in` return a `Child` (ends a scope, parents others, never
+  entered: it is typed by its parent's brand).
+- Two soundness holes found on the way and fixed: handles were covariant
+  in their value type (an `Input<&'static str>` taken as
+  `Input<&'short str>` stored a dangling reference); and a fresh context's
+  flush ran effects' applies inside whatever scope was building, so a
+  cell an apply made could die before its handle (a stale read of another
+  cell). The first is also fixed on `units-api`.
+
+## Status
+
+In progress: `Ctx` is now `Ctx<'b>` everywhere (rules get their scope's
+context; free functions take `Ctx<'_>`), reference handles are `Copy`
+handles, `Ui`/`Sub`/`enter`/`scope_under` are on the new engine. Next:
+`lists.rs` (`Chain`, `Projection`, `Entry` on planes' collections),
+`bind.rs` (`Bindings`), `layout.rs` (`Draft`, `Projection`),
+`components/mod.rs` (`Bound`: a dynamic place, on planes' `Index`/`IndexMut`
+with lenses), then the compiler's list.
+
 ## Steps
 
 1. craft_planes: `Cx::__fresh_root()` (the root, `'static`), and whatever

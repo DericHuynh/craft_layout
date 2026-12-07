@@ -129,7 +129,7 @@ pub struct Harness {
     width: f32,
     height: f32,
     /// The app, ended with the harness.
-    rx_app: Option<craft_reactive::Child<'static>>,
+    rx_app: Option<crate::rx::Child<'static>>,
 }
 
 impl Harness {

@@ -1,6 +1,6 @@
 //! What the graph keeps for an element that its app made: its text, and
 //! its handler tables, which the graph owns outright. A handler table's
-//! closures hold only engine handler ids (`craft_reactive::HandlerId`): a
+//! closures hold only engine handler ids (`crate::rx::HandlerId`): a
 //! stale one does nothing, so a table may outlive the scope that made it.
 
 #[allow(unused_imports)]

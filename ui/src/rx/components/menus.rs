@@ -6,9 +6,10 @@ use super::{Control, Disable};
 use super::*;
 #[allow(unused_imports)]
 use crate::rx::{IntoView, Sub};
+use crate::rx::{Input};
 
 enum Entry<'b> {
-    Item { label: crate::rx::Text, on_click: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>, disabled: bool, checked: Option<Box<dyn Fn(&Ctx) -> bool + 'b>>, action: Option<(crate::name::NameId, Option<crate::keymap::Shortcut>)>, extra: ItemExtra },
+    Item { label: crate::rx::Text, on_click: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>, disabled: bool, checked: Option<Box<dyn Fn(&Ctx<'b>) -> bool + 'b>>, action: Option<(crate::name::NameId, Option<crate::keymap::Shortcut>)>, extra: ItemExtra },
     /// An item that opens a menu beside it.
     Submenu { label: crate::rx::Text, menu: PopupMenu<'b> },
     Separator,
@@ -23,7 +24,7 @@ impl<'b> PopupMenu<'b> {
     /// An item that runs `f` and closes the menu.
     pub fn item(mut self, label: impl Into<crate::rx::Text>, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.entries.push(Entry::Item { label: label.into(), on_click: Some(Box::new(f)), disabled: false, checked: None, action: None, extra: ItemExtra::default() }); self }
     /// An item shown checked while `checked` holds.
-    pub fn check_item(mut self, label: impl Into<crate::rx::Text>, checked: impl Fn(&Ctx) -> bool + 'b, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.entries.push(Entry::Item { label: label.into(), on_click: Some(Box::new(f)), disabled: false, checked: Some(Box::new(checked)), action: None, extra: ItemExtra::default() }); self }
+    pub fn check_item(mut self, label: impl Into<crate::rx::Text>, checked: impl Fn(&Ctx<'b>) -> bool + 'b, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.entries.push(Entry::Item { label: label.into(), on_click: Some(Box::new(f)), disabled: false, checked: Some(Box::new(checked)), action: None, extra: ItemExtra::default() }); self }
     /// An item that opens `build`'s menu beside it: on hover, Right, Enter
     /// or Space; Left or Escape close it and return to the item. Choosing
     /// an item inside closes every menu. At the window's edge it opens on
@@ -149,10 +150,10 @@ impl<'b> From<DropdownMenu<'b>> for View<'b> {
 fn menu_panel<'c, 'p, 'b: 'c>(
     cx: &mut crate::rx::Sub<'c, 'p>,
     menu: &'b PopupMenu<'b>,
-    this: craft_reactive::Scope<'b>,
+    this: Option<crate::rx::Scope<'b>>,
     anchor: MenuAnchor<'c>,
     open: super::Bound<'c, bool>,
-    dismissed_by: &'c craft_reactive::Input<'static, Option<u64>>,
+    dismissed_by: Input<'c, Option<u64>>,
     close: &'c dyn Fn(&mut Ui<'_>),
     shown: crate::rx::Presence<'c>,
     parent: Option<Parent<'c>>,
@@ -178,14 +179,14 @@ fn menu_panel<'c, 'p, 'b: 'c>(
         let start = from.map_or(if step > 0 { -1 } else { count }, |at| at as isize);
         (1..=count).map(|i| (start + step * i).rem_euclid(count) as usize).find(|&i| enabled[i])
     };
-    let focus = move |cx: &Ctx, i: usize| if let Some(el) = cx[refs[i]] { el.focus(); };
+    let focus = move |cx: &Ctx<'b>, i: usize| if let Some(el) = cx[refs[i]] { el.focus(); };
     // Opened from the keyboard, a submenu's first item takes focus.
     if let Some(Parent { by_key, .. }) = parent && let Some(first) = next(None, 1) {
         let r = refs[first];
         cx.effect(move |cx| cx[by_key] && cx[r].is_some(), move |cx, go| if go { if let Some(el) = cx[r] { el.focus(); } });
     }
     // The submenus open here: hovering another item closes them.
-    let subs: &'c core::cell::RefCell<Vec<&'c craft_reactive::Input<'static, bool>>> = cx.alloc(core::cell::RefCell::new(Vec::new()));
+    let subs: &'c core::cell::RefCell<Vec<Input<'c, bool>>> = cx.alloc(core::cell::RefCell::new(Vec::new()));
     let mut panel = div().part(crate::name::Part::Content).role(Role::Menu).focus_scope().look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Menu)).p_1()
         .min_w(crate::style::px(menu.min_width))
         .on(crate::rx::Dismiss, move |cx, _| { cx[dismissed_by] = crate::events::current_press(); cx[open] = false; })
@@ -312,10 +313,10 @@ fn menu_panel<'c, 'p, 'b: 'c>(
 /// Where a menu opens: below an element, or at a point.
 #[derive(Clone, Copy)]
 enum MenuAnchor<'b> {
-    Element(&'b craft_reactive::Input<'static, Option<crate::view::ElementRef>>),
-    Point(&'b craft_reactive::Input<'static, (f32, f32)>),
+    Element(Input<'b, Option<crate::view::ElementRef>>),
+    Point(Input<'b, (f32, f32)>),
     /// Beside a menu's item: a submenu.
-    Beside(&'b craft_reactive::Input<'static, Option<crate::view::ElementRef>>),
+    Beside(Input<'b, Option<crate::view::ElementRef>>),
 }
 
 /// A submenu's way back to its parent: the item that opened it (Left
@@ -323,8 +324,8 @@ enum MenuAnchor<'b> {
 /// item takes focus).
 #[derive(Clone, Copy)]
 struct Parent<'b> {
-    item: &'b craft_reactive::Input<'static, Option<crate::view::ElementRef>>,
-    by_key: &'b craft_reactive::Input<'static, bool>,
+    item: Input<'b, Option<crate::view::ElementRef>>,
+    by_key: Input<'b, bool>,
 }
 
 /// An area whose menu opens where it is right-clicked, or from the

@@ -118,7 +118,7 @@ impl<'b> From<TimeField<'b>> for View<'b> {
             // The digit typed into the focused part so far, waiting for a
             // second.
             let held = cx.input(None::<u8>);
-            let focus = move |cx: &Ctx, i: usize| if let Some(el) = refs.get(i).and_then(|r| cx[*r]) { el.focus(); };
+            let focus = move |cx: &Ctx<'b>, i: usize| if let Some(el) = refs.get(i).and_then(|r| cx[*r]) { el.focus(); };
             let colors = crate::theme::colors();
             let look = super::kit::<crate::looks::TextInput>(&crate::looks::TextInputPart::Field);
             let mut root = crate::rx::row().items_center().gap_0p5().look(&look).role(Role::Group)
@@ -128,18 +128,18 @@ impl<'b> From<TimeField<'b>> for View<'b> {
                 .on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, _| if !disabled.holds(cx) { focus(cx, 0) });
             if let Some(name) = name { root = root.aria_label(name); }
             // What each part does with a character typed into it.
-            let mut typers: Vec<&'b dyn Fn(&mut Ctx, char) -> bool> = Vec::new();
+            let mut typers: Vec<&'b dyn Fn(&mut Ctx<'b>, char) -> bool> = Vec::new();
             for (i, &part) in parts.iter().enumerate() {
                 if i > 0 && part != Part::Period { root = root.child(div().text_color(colors.muted_foreground).child(crate::rx::label(crate::rx::Text::data(":")))); }
                 let range = part.range(cycle);
-                let current = move |cx: &Ctx| cx[value].map(|t| shown(t, part, cycle));
-                let set = move |cx: &mut Ctx, v: u8| {
+                let current = move |cx: &Ctx<'b>| cx[value].map(|t| shown(t, part, cycle));
+                let set = move |cx: &mut Ctx<'b>, v: u8| {
                     let base = cx[value].unwrap_or_default();
                     let next = with(base, part, v, cycle);
                     if cx[value] != Some(next) { cx[value] = Some(next); }
                 };
                 // A character typed into it: a digit, or A or P.
-                let typed_char = move |cx: &mut Ctx, c: char| -> bool {
+                let typed_char = move |cx: &mut Ctx<'b>, c: char| -> bool {
                     if part == Part::Period && matches!(c.to_ascii_lowercase(), 'a' | 'p') { set(cx, (c.to_ascii_lowercase() == 'p') as u8); return true; }
                     if !c.is_ascii_digit() || part == Part::Period { return false; }
                     let (v, full) = typed(cx[held], c as u8 - b'0', range);
@@ -147,7 +147,7 @@ impl<'b> From<TimeField<'b>> for View<'b> {
                     if full { cx[held] = None; if i + 1 < parts.len() { focus(cx, i + 1); } } else { cx[held] = Some(v); }
                     true
                 };
-                typers.push(cx.alloc(typed_char) as &'b dyn Fn(&mut Ctx, char) -> bool);
+                typers.push(cx.alloc(typed_char) as &'b dyn Fn(&mut Ctx<'b>, char) -> bool);
                 let name = match part {
                     Part::Hour => crate::strings::KitMessage::Hour,
                     Part::Minute => crate::strings::KitMessage::Minute,
@@ -195,7 +195,7 @@ impl<'b> From<TimeField<'b>> for View<'b> {
             }
             // Typed text goes a character at a time to the part with focus,
             // which may move on as it fills.
-            let typers: &'b [&'b dyn Fn(&mut Ctx, char) -> bool] = cx.alloc(typers);
+            let typers: &'b [&'b dyn Fn(&mut Ctx<'b>, char) -> bool] = cx.alloc(typers);
             root = root.on(crate::rx::Typed, move |cx, text| {
                 if disabled.holds(cx) { return; }
                 for c in text.chars() {

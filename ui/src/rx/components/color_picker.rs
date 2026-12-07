@@ -64,8 +64,8 @@ impl<'b> From<ColorPicker<'b>> for View<'b> {
             let this = cx.this();
             // A color hovered in the palette, shown without being picked.
             let preview = cx.input(None::<Rgba>);
-            let shown = move |cx: &Ctx| cx[preview].or(cx[value]);
-            let set = move |cx: &mut Ctx, color: Rgba| {
+            let shown = move |cx: &Ctx<'b>| cx[preview].or(cx[value]);
+            let set = move |cx: &mut Ctx<'b>, color: Rgba| {
                 if cx[value] == Some(color) { return; }
                 cx[value] = Some(color);
                 if let Some(f) = on_change { crate::rx::enter(cx, this, move |cx| f(cx, color)); }

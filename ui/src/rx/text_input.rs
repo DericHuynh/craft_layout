@@ -19,7 +19,7 @@ use crate::paint::Bounds;
 use crate::style::px;
 use alloc::boxed::Box;
 use core::cell::RefCell;
-use craft_reactive::Input;
+use crate::rx::{Input};
 
 /// A text field bound to a writable cell of `String`.
 pub struct TextInput<'b> {
@@ -31,7 +31,7 @@ pub struct TextInput<'b> {
 struct Options<'b> {
     /// Filled with a handle to the field (to focus it: `Field` does on a
     /// click on its label).
-    node_ref: Option<&'b Input<'static, Option<crate::view::ElementRef>>>,
+    node_ref: Option<Input<'b, Option<crate::view::ElementRef>>>,
     /// Enter in the field (a form's submit).
     submit: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
     /// Its hint, read after its name (else the placeholder's, when it has
@@ -61,7 +61,7 @@ impl<'b> TextInput<'b> {
     }
     pub fn placeholder(mut self, text: impl Into<crate::rx::Text>) -> Self { self.options.placeholder = text.into(); self }
     /// Fills `slot` with a handle to the field (to focus it).
-    pub fn node_ref(mut self, slot: &'b Input<'static, Option<crate::view::ElementRef>>) -> Self { self.options.node_ref = Some(slot); self }
+    pub fn node_ref(mut self, slot: Input<'b, Option<crate::view::ElementRef>>) -> Self { self.options.node_ref = Some(slot); self }
     /// Where the caret is (a byte offset into the text), kept where the app
     /// says: the app reads it (a status bar's "Col 12"), or writes it to
     /// move the caret. Without [`anchor`](Self::anchor) bound too, a write
@@ -106,7 +106,7 @@ struct Editor<'b> {
     value: crate::rx::components::Bound<'b, String>,
     caret: crate::rx::components::Bound<'b, usize>,
     anchor: crate::rx::components::Bound<'b, usize>,
-    preedit: &'b Input<'static, String>,
+    preedit: Input<'b, String>,
     history: &'b RefCell<History>,
     read_only: bool,
 }
@@ -117,24 +117,24 @@ impl<'b> Editor<'b> {
         while !text.is_char_boundary(at) { at -= 1; }
         at
     }
-    fn latest(&self, cx: &Ctx) -> (usize, usize) {
+    fn latest(&self, cx: &Ctx<'b>) -> (usize, usize) {
         let text = &cx[self.value];
         (Self::within(text, cx[self.anchor]), Self::within(text, cx[self.caret]))
     }
-    fn range(&self, cx: &Ctx) -> (usize, usize) {
+    fn range(&self, cx: &Ctx<'b>) -> (usize, usize) {
         let (a, c) = self.latest(cx);
         (a.min(c), a.max(c))
     }
-    fn selected(&self, cx: &Ctx) -> String {
+    fn selected(&self, cx: &Ctx<'b>) -> String {
         let (start, end) = self.range(cx);
         cx[self.value].get(start..end).unwrap_or("").to_string()
     }
-    fn set_caret(&self, cx: &mut Ctx, at: usize, extend: bool) {
+    fn set_caret(&self, cx: &mut Ctx<'b>, at: usize, extend: bool) {
         let at = at.min(cx[self.value].len());
         cx[self.caret] = at;
         if !extend { cx[self.anchor] = at; }
     }
-    fn record(&self, cx: &Ctx, run: Run) {
+    fn record(&self, cx: &Ctx<'b>, run: Run) {
         let (anchor, caret) = self.latest(cx);
         let mut history = self.history.borrow_mut();
         let continues = anchor == caret && run != Run::None && history.run == run;
@@ -144,7 +144,7 @@ impl<'b> Editor<'b> {
         }
         history.redo.clear();
     }
-    fn insert(&self, cx: &mut Ctx, typed: &str) {
+    fn insert(&self, cx: &mut Ctx<'b>, typed: &str) {
         if self.read_only { return; }
         let one = typed.chars().count() == 1;
         let (anchor, caret) = self.latest(cx);
@@ -159,12 +159,12 @@ impl<'b> Editor<'b> {
     }
     /// Text an input method was still composing becomes part of the
     /// value, at the caret.
-    fn commit_preedit(&self, cx: &mut Ctx) {
+    fn commit_preedit(&self, cx: &mut Ctx<'b>) {
         if cx[self.preedit].is_empty() { return; }
         let pending = core::mem::take(&mut cx[self.preedit]);
         self.insert(cx, &pending);
     }
-    fn delete(&self, cx: &mut Ctx, forward: bool) {
+    fn delete(&self, cx: &mut Ctx<'b>, forward: bool) {
         if self.read_only { return; }
         let (start, end) = self.range(cx);
         if start != end { self.insert(cx, ""); return; }
@@ -176,12 +176,12 @@ impl<'b> Editor<'b> {
         cx[self.anchor] = from;
         self.history.borrow_mut().run = Run::Deleting(from);
     }
-    fn select_all(&self, cx: &mut Ctx) {
+    fn select_all(&self, cx: &mut Ctx<'b>) {
         let len = cx[self.value].len();
         cx[self.anchor] = 0;
         cx[self.caret] = len;
     }
-    fn undo(&self, cx: &mut Ctx, redo: bool) {
+    fn undo(&self, cx: &mut Ctx<'b>, redo: bool) {
         if self.read_only { return; }
         let mut history = self.history.borrow_mut();
         let step = if redo { history.redo.pop() } else { history.undo.pop() };
@@ -218,7 +218,7 @@ enum OwnedOp { Copy, Cut, Paste(String), Compose(String), Caret }
 // it has focus, cleared when it loses it; stale (does nothing) once the
 // field has gone.
 crate::local::window_local! {
-    static ACTIVE: core::cell::Cell<Option<craft_reactive::HandlerId<HostReq>>> = core::cell::Cell::new(None);
+    static ACTIVE: core::cell::Cell<Option<crate::rx::HandlerId<HostReq>>> = core::cell::Cell::new(None);
 }
 
 /// Asks the focused field on the new API; `None` when there is none.
@@ -274,7 +274,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     });
     cx.on_cleanup(move |_| ACTIVE.with(|a| if a.get() == Some(erased) { a.set(None) }));
     // The value with the composition at the caret.
-    let shown = move |cx: &Ctx| {
+    let shown = move |cx: &Ctx<'b>| {
         let mut shown = cx[value].clone();
         if !cx[preedit].is_empty() {
             let at = ed.latest(cx).1;
@@ -285,15 +285,15 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     // Where a byte of the shown text is, relative to the field's content
     // box: a layout output (`places`), written after the layout that put
     // the text there, for the bytes `asked` names.
-    let place = move |cx: &Ctx, byte: usize| -> Option<(f32, f32, f32)> { cx[places].as_ref()?.at(byte) };
-    let caret_place = move |cx: &Ctx| place(cx, ed.latest(cx).1 + cx[preedit].len());
-    let selection = move |cx: &Ctx| {
+    let place = move |cx: &Ctx<'b>, byte: usize| -> Option<(f32, f32, f32)> { cx[places].as_ref()?.at(byte) };
+    let caret_place = move |cx: &Ctx<'b>| place(cx, ed.latest(cx).1 + cx[preedit].len());
+    let selection = move |cx: &Ctx<'b>| {
         let (a, c) = ed.latest(cx);
         if a == c || !cx[focused] { return None; }
         let (start, end) = (place(cx, a.min(c))?, place(cx, a.max(c))?);
         Some((start.0, start.1, end.0 - start.0, start.2))
     };
-    let empty = move |cx: &Ctx| cx[value].is_empty() && cx[preedit].is_empty();
+    let empty = move |cx: &Ctx<'b>| cx[value].is_empty() && cx[preedit].is_empty();
     // The field scrolls sideways to follow its caret, but only after an
     // edit or a caret move: a restyle (hover, a theme switch) that moves
     // nothing leaves a field the user scrolled where it is (sheet row 43).
@@ -446,7 +446,7 @@ fn at(mut style: crate::style::StyleRefinement, x: f32, y: f32) -> crate::style:
 
 /// Where the caret before `byte` of the text in `text_ref` is drawn.
 /// The byte of the text under a point (`text_ref` is the box holding it).
-fn byte_at(cx: &Ctx, text_ref: &Input<'static, Option<crate::view::ElementRef>>, (x, y): (f32, f32)) -> Option<usize> {
+fn byte_at(cx: &Ctx<'_>, text_ref: &Input<'static, Option<crate::view::ElementRef>>, (x, y): (f32, f32)) -> Option<usize> {
     let el = cx[text_ref]?;
     crate::graph::with(|graph| {
         let text = graph.first_text_child(el.0)?;
@@ -454,7 +454,7 @@ fn byte_at(cx: &Ctx, text_ref: &Input<'static, Option<crate::view::ElementRef>>,
     }).flatten()
 }
 
-fn caret_at(cx: &Ctx, places: &crate::rx::Derived<'static, Option<alloc::rc::Rc<super::CaretPlaces>>>, text_bounds: &crate::rx::Derived<'static, Bounds>, byte: usize) -> Option<Bounds> {
+fn caret_at(cx: &Ctx<'_>, places: &crate::rx::Derived<'static, Option<alloc::rc::Rc<super::CaretPlaces>>>, text_bounds: &crate::rx::Derived<'static, Bounds>, byte: usize) -> Option<Bounds> {
     let (x, y, height) = cx[places].as_ref()?.at(byte)?;
     let origin = cx[text_bounds];
     Some(Bounds::new(origin.x + x, origin.y + y, 1.0, height))

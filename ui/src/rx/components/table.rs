@@ -13,7 +13,6 @@
 
 use super::{Binding, Bound, Ctx, IntoBinding, IntoView, ScrollArea, Ui, View, div};
 use crate::rx::{Entry, Shown};
-use craft_reactive::Keyed;
 use crate::a11y::{Role, State};
 use crate::rx::Text;
 use crate::style::Align;
@@ -21,6 +20,7 @@ use crate::style::Align;
 use crate::alloc_prelude::*;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
+use crate::rx::{Keyed};
 
 /// Which way a column sorts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -34,10 +34,10 @@ pub(crate) fn next_sort(now: Option<SortOrder>) -> Option<SortOrder> {
 
 /// A text cell: given the collection and a row's key, its words (read in
 /// a rule, following what the column reads of that entry).
-type CellText<'b, K, V> = Box<dyn Fn(&Ctx, &'b Keyed<'static, K, V>, &K) -> Text + 'b>;
+type CellText<'b, K, V> = Box<dyn Fn(&Ctx<'b>, Keyed<'b, K, V>, &K) -> Text + 'b>;
 type CellView<'b, K, V> = Box<dyn for<'c> Fn(&mut crate::rx::Sub<'c, 'b>, &'b Entry<'b, K, V>) -> View<'c> + 'b>;
 /// How two rows compare (by key: a field column compares its field).
-type Sorter<'b, K, V> = Box<dyn Fn(&Ctx, &'b Keyed<'static, K, V>, &K, &K) -> core::cmp::Ordering + 'b>;
+type Sorter<'b, K, V> = Box<dyn Fn(&Ctx<'b>, Keyed<'b, K, V>, &K, &K) -> core::cmp::Ordering + 'b>;
 
 /// A column of a [`Table`] of `V`s keyed by `K`, made in
 /// [`Table::column`] from [`Columns`].
@@ -65,7 +65,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Columns<'b, K, V> {
     /// A column named `name` whose cells are `text` of each row's value
     /// (`|_, issue| Text::data(issue.title.clone())`): a cell follows its
     /// whole entry, and runs again for an edit of any of its fields.
-    pub fn text<L: Into<Text>>(self, name: impl Into<Text>, text: impl Fn(&Ctx, &V) -> L + 'b) -> Column<'b, K, V> {
+    pub fn text<L: Into<Text>>(self, name: impl Into<Text>, text: impl Fn(&Ctx<'b>, &V) -> L + 'b) -> Column<'b, K, V> {
         Self::column(name.into(), Some(Box::new(move |cx, rows, key| match cx.get(rows, key) { Some(v) => text(cx, v).into(), None => Text::default() })), None, None)
     }
     /// A column named `name` whose cells are views of each row (a badge,
@@ -76,7 +76,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Columns<'b, K, V> {
     }
 }
 
-impl<'b, K: Ord + Clone + 'static, V: craft_reactive::Model + 'static> Columns<'b, K, V> {
+impl<'b, K: Ord + Clone + 'static, V: craft_planes::Model + 'static> Columns<'b, K, V> {
     /// A column named `name` showing one field of a model row
     /// (`|issue| issue.title`, any [`ItemText`](crate::rx::ItemText)): a
     /// cell follows that field alone, and `sortable()` sorts by it.
@@ -112,9 +112,9 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Column<'b, K, V> {
 
 /// A table ([module docs](self)).
 pub struct Table<'b, K: 'static, V: 'static> {
-    collection: &'b Keyed<'static, K, V>,
+    collection: Keyed<'b, K, V>,
     /// The keys shown, in the source's order.
-    keys: Box<dyn Fn(&Ctx) -> Vec<K> + 'b>,
+    keys: Box<dyn Fn(&Ctx<'b>) -> Vec<K> + 'b>,
     columns: Vec<Column<'b, K, V>>,
     selected: Option<Binding<'b, Option<K>>>,
     sort: Option<Binding<'b, Option<(usize, SortOrder)>>>,
@@ -186,7 +186,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
             let mut header = crate::rx::row().role(Role::Row).h_10().border_b_1().border_color(crate::style::Sides::ALL, colors.border).bg(colors.muted.opacity(0.4));
             for (i, heading) in names.into_iter().enumerate() {
                 let sortable = sorters[i].is_some();
-                let way = move |cx: &Ctx| cx[sort].and_then(|(c, w)| (c == i).then_some(w));
+                let way = move |cx: &Ctx<'b>| cx[sort].and_then(|(c, w)| (c == i).then_some(w));
                 let mut cell = cell_box(i, widths, aligns).role(Role::ColumnHeader).aria_label(heading.clone()).text_sm().font_medium().text_color(colors.muted_foreground)
                     .child(div().min_w_0().text_no_wrap().overflow_hidden().text_ellipsis().child(heading.element()));
                 if sortable {
@@ -225,7 +225,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
             let body = crate::rx::for_each(move |cx| cx[order].clone()).key(|k: &K| k.clone()).row(move |row| {
                 let k = row.cx[row.item].clone();
                 let entry: &'b Entry<'b, K, V> = collection.entry(k.clone());
-                let is_selected = { let k = k.clone(); move |cx: &Ctx| cx[selected].as_ref() == Some(&k) };
+                let is_selected = { let k = k.clone(); move |cx: &Ctx<'b>| cx[selected].as_ref() == Some(&k) };
                 let mut line = crate::rx::row().role(Role::Row).h_10().border_b_1().border_color(crate::style::Sides::ALL, colors.border).cursor_pointer()
                     .state(State::Selected, is_selected.clone())
                     .when(State::Hover, move |s| s.bg(colors.list_hover))

@@ -13,12 +13,13 @@ use crate::recipe::{Kit, Look, Recipe};
 use crate::style::{StyleRefinement, Styled};
 use alloc::boxed::Box;
 use alloc::rc::Rc;
+use crate::rx::{Derived};
 
 /// A reactive prop a component keeps until it mounts. When the view reads
 /// it in more than one place, the component makes it a cell once
 /// (`cx.derive(rule)`): the handle is `Copy`, so every closure captures it
 /// without an `Rc` or a clone, and the rule runs once per change.
-pub(crate) type Rule<'b, T> = Box<dyn Fn(&Ctx) -> T + 'b>;
+pub(crate) type Rule<'b, T> = Box<dyn Fn(&Ctx<'b>) -> T + 'b>;
 
 /// An option as a component keeps it until it mounts: a value, or a rule
 /// that follows cells. Builders take rules (`.disabled(move |cx| cx[busy])`,
@@ -47,7 +48,7 @@ pub trait Disable<'b>: Sized {
     fn disabled_slot(&mut self) -> &mut Option<Prop<'b, bool>>;
     /// Disabled while `f` holds (`.disabled(move |cx| cx[saving])`;
     /// always: `.disabled(|_| true)`).
-    fn disabled(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { *self.disabled_slot() = Some(Prop::Rule(Box::new(f))); self }
+    fn disabled(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { *self.disabled_slot() = Some(Prop::Rule(Box::new(f))); self }
 }
 
 
@@ -73,7 +74,7 @@ pub trait Described: Sized {
 /// `Copy`, so any number of closures read it.
 pub(crate) enum Val<'b, T: 'static> {
     Const(&'b T),
-    Cell(&'b craft_reactive::Derived<'static, T>),
+    Cell(Derived<'b, T>),
 }
 
 impl<T: 'static> Clone for Val<'_, T> { fn clone(&self) -> Self { *self } }
@@ -82,7 +83,7 @@ impl<T: 'static> Copy for Val<'_, T> {}
 impl<'b, T: 'static> Val<'b, T> {
     /// Its value now (in a rule, tracked).
     #[inline]
-    pub(crate) fn get<'a>(self, cx: &'a Ctx) -> &'a T where 'b: 'a {
+    pub(crate) fn get<'a>(self, cx: &'a Ctx<'b>) -> &'a T where 'b: 'a {
         match self { Val::Const(v) => v, Val::Cell(cell) => &cx[cell] }
     }
 }
@@ -95,7 +96,7 @@ pub(crate) struct Flag<'b>(Option<Val<'b, bool>>);
 impl<'b> Flag<'b> {
     /// Whether it holds now.
     #[inline]
-    pub(crate) fn holds(self, cx: &Ctx) -> bool { self.0.is_some_and(|v| *v.get(cx)) }
+    pub(crate) fn holds(self, cx: &Ctx<'b>) -> bool { self.0.is_some_and(|v| *v.get(cx)) }
 }
 
 impl<'b> Ui<'b> {
@@ -126,7 +127,7 @@ impl<'b, T: 'static> Binding<'b, T> {
     pub fn own(value: T) -> Self { Binding::Own(value) }
     /// Read through `get`, written through `set`
     /// (`Binding::split(move |cx| cx[task].done, move |cx, v| cx[task].done = v)`).
-    pub fn split(get: impl Fn(&Ctx) -> T + 'b, set: impl Fn(&mut Ui<'b>, T) + 'b) -> Self { Binding::Split(Box::new(get), Box::new(set)) }
+    pub fn split(get: impl Fn(&Ctx<'b>) -> T + 'b, set: impl Fn(&mut Ui<'b>, T) + 'b) -> Self { Binding::Split(Box::new(get), Box::new(set)) }
 }
 
 /// What a value-taking component accepts: a writable place of `T` (an
@@ -156,7 +157,7 @@ impl<'b> Ui<'b> {
             Binding::Own(start) => self.input(start),
             Binding::Place(place) => place,
             Binding::Split(get, set) => {
-                let get: &'b dyn Fn(&Ctx) -> T = self.alloc(get);
+                let get: &'b dyn Fn(&Ctx<'b>) -> T = self.alloc(get);
                 let set: &'b dyn Fn(&mut Ui<'b>, T) = self.alloc(set);
                 let now = get(self);
                 let cell = self.input(now);

@@ -70,7 +70,7 @@ impl<'b> From<Carousel<'b>> for View<'b> {
             let on_change: Option<&'b dyn Fn(&mut Ui<'b>, usize)> = match on_change { Some(f) => Some(&**cx.alloc(f)), None => None };
             let this = cx.this();
             let frame = cx.bounds_cell();
-            let extent = move |cx: &Ctx| { let b = cx[frame]; if vertical { b.height } else { b.width } };
+            let extent = move |cx: &Ctx<'b>| { let b = cx[frame]; if vertical { b.height } else { b.width } };
             // The drag under way: how far along the axis, while the pointer
             // is down.
             let drag = cx.input(None::<f32>);
@@ -81,12 +81,12 @@ impl<'b> From<Carousel<'b>> for View<'b> {
             let offset = cx.animated_with(move |cx| -(cx[index].min(count.saturating_sub(1)) as f32) * extent(cx) + cx[drag].unwrap_or(0.0),
                 move || if dragging.get() || crate::motion::reduced_motion() { 0.0 } else { motion });
             // The user moved to `to`: set it and say so.
-            let go = move |cx: &mut Ctx, to: usize| {
+            let go = move |cx: &mut Ctx<'b>, to: usize| {
                 if cx[index] == to { return; }
                 cx[index] = to;
                 if let Some(f) = on_change { crate::rx::enter(cx, this, move |cx| f(cx, to)); }
             };
-            let step = move |cx: &mut Ctx, by: isize| if let Some(to) = stepped(cx[index], by, count, looping) { go(cx, to) };
+            let step = move |cx: &mut Ctx<'b>, by: isize| if let Some(to) = stepped(cx[index], by, count, looping) { go(cx, to) };
             let colors = crate::theme::colors();
             // The track fills the frame across its axis, so its slides do.
             let mut track = if vertical { crate::rx::column().w_full() } else { crate::rx::row().h_full() };
@@ -121,7 +121,7 @@ impl<'b> From<Carousel<'b>> for View<'b> {
                     (true, false) => (crate::components::IconName::ChevronUp, crate::strings::KitMessage::Previous),
                     (true, true) => (crate::components::IconName::ChevronDown, crate::strings::KitMessage::Next),
                 };
-                let usable = move |cx: &Ctx| stepped(cx[index], if forward { 1 } else { -1 }, count, looping).is_some();
+                let usable = move |cx: &Ctx<'b>| stepped(cx[index], if forward { 1 } else { -1 }, count, looping).is_some();
                 let button = div().size_8().rounded_full().flex_row().items_center().justify_center().bg(colors.background)
                     .border_1().border_color(crate::style::Sides::ALL, colors.border)
                     .role(Role::Button).aria_label(label).tab_stop(|_| false).focusable().cursor_pointer()

@@ -70,7 +70,7 @@ fn row33_sorting_a_large_table_while_a_cell_is_edited_keeps_the_row() {
         let table = cx.input((0..20_000u32).map(|i| (i, format!("{}", 100 + i))).collect::<Vec<_>>());
         cx.effect(move |cx| cx[table].iter().take(10).map(|r| r.1.clone()).collect::<Vec<_>>(), move |_, v| *mirror.borrow_mut() = v);
         let d = d.clone();
-        let order = move |cx: &Ctx| {
+        let order = move |cx: &Ctx<'b>| {
             let mut ids: Vec<(f64, u32)> = cx[table].iter().map(|(id, p)| (p.parse::<f64>().unwrap_or(0.0), *id)).collect();
             ids.sort_by(|a, b| a.partial_cmp(b).unwrap());
             if d.get(cx) { ids.reverse(); }

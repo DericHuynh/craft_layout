@@ -9,7 +9,7 @@ use super::*;
 // The root
 
 crate::local::window_local! {
-    pub(super) static ROOT: RefCell<Option<Box<Ctx>>> = RefCell::new(None);
+    pub(super) static ROOT: RefCell<Option<Box<Ctx<'_>>>> = RefCell::new(None);
 }
 
 // Whether the root is running, and the handler calls made meanwhile (a
@@ -20,12 +20,12 @@ crate::local::ui_local! {
 }
 
 crate::local::window_local! {
-    pub(super) static QUEUED: RefCell<Vec<Box<dyn FnOnce(&mut Ctx)>>> = RefCell::new(Vec::new());
+    pub(super) static QUEUED: RefCell<Vec<Box<dyn FnOnce(&mut Ctx<'_>)>>> = RefCell::new(Vec::new());
 }
 
 /// Runs `f` with the root, if there is one and it is not already running;
 /// then the handler calls queued while it ran.
-pub(super) fn with_root<R>(f: impl FnOnce(&mut Ctx) -> R) -> Option<R> {
+pub(super) fn with_root<R>(f: impl FnOnce(&mut Ctx<'_>) -> R) -> Option<R> {
     let mut root = ROOT.with(|root| root.borrow_mut().take())?;
     BUSY.with(|b| b.set(true));
     let out = f(&mut root);
@@ -42,7 +42,7 @@ pub(super) fn with_root<R>(f: impl FnOnce(&mut Ctx) -> R) -> Option<R> {
 // Handlers to call once, after the settle that mounted their component
 // (`Ui::on_settled`), in the order asked.
 crate::local::window_local! {
-    pub(super) static SETTLED: RefCell<Vec<craft_reactive::HandlerId<()>>> = RefCell::new(Vec::new());
+    pub(super) static SETTLED: RefCell<Vec<crate::rx::HandlerId<()>>> = RefCell::new(Vec::new());
 }
 
 /// Calls the `on_settled` handlers queued so far, now that a settle has
@@ -114,7 +114,7 @@ crate::local::window_local! {
     pub(super) static CLOCK: core::cell::Cell<Option<NonNull<Input<'static, f64>>>> = core::cell::Cell::new(None);
 }
 
-pub(super) fn clock<'b>() -> &'b Input<'static, f64> {
+pub(super) fn clock<'b>() -> Input<'b, f64> {
     let clock = CLOCK.with(|c| c.get()).expect("the root is running");
     // SAFETY: made with the root, which outlives every scope and so every
     // `'b` that asks; never freed before the root.
@@ -123,7 +123,7 @@ pub(super) fn clock<'b>() -> &'b Input<'static, f64> {
 
 /// The animation clock in milliseconds, tracked: a rule or paint reading
 /// it runs again each frame.
-pub fn time(cx: &Ctx) -> f64 { cx[clock()] }
+pub fn time(cx: &Ctx<'_>) -> f64 { cx[clock()] }
 
 /// Whether something animates: a rule reads the animation clock (an
 /// easing transition, a spinner, a canvas that reads `time`). Nothing
@@ -136,14 +136,14 @@ pub(crate) fn animating() -> bool {
 
 /// Whether preference `key` is on (`env::Pref`), tracked: a style or rule
 /// reading it follows the choice.
-pub fn pref(cx: &Ctx, key: impl crate::name::Names<crate::name::kind::Pref>) -> bool {
+pub fn pref(cx: &Ctx<'_>, key: impl crate::name::Names<crate::name::kind::Pref>) -> bool {
     super::env::track(cx, super::env::Env::Prefs);
     crate::condition::pref(key)
 }
 
 /// Whether the window's theme is dark, tracked: a rule reading it follows
 /// theme changes (`Switch::new(Binding::split(|cx| dark(cx), |_, on| env::set(env::Theme, if on { Theme::dark() } else { Theme::light() }.into())))`).
-pub fn dark(cx: &Ctx) -> bool {
+pub fn dark(cx: &Ctx<'_>) -> bool {
     super::env::track(cx, super::env::Env::Theme);
     crate::theme::theme().dark
 }
@@ -175,7 +175,7 @@ impl<T: Clone> HostCell<T> {
         self.set(value);
     }
     /// The value, tracked.
-    pub fn get(&self, cx: &Ctx) -> T {
+    pub fn get(&self, cx: &Ctx<'_>) -> T {
         super::env::track(cx, super::env::Env::Host);
         self.0.borrow().clone()
     }
@@ -297,9 +297,9 @@ pub(crate) fn drop_root() {
 /// ([`craft_reactive::Cx::__audit`]): each read something the graph does
 /// not track, or is not deterministic.
 #[doc(hidden)]
-pub fn __audit() -> Vec<craft_reactive::Mismatch> { with_root(|cx| cx.__audit()).unwrap_or_default() }
+pub fn __audit() -> Vec<craft_planes::Mismatch> { with_root(|cx| cx.__audit()).unwrap_or_default() }
 
 /// The app graph's census ([`craft_reactive::Cx::__census`]): which code
 /// made its derived cells, for measuring (`tests/census.rs`).
 #[doc(hidden)]
-pub fn __census() -> Option<craft_reactive::Census> { with_root(|cx| cx.__census()) }
+pub fn __census() -> Option<craft_planes::Census> { with_root(|cx| cx.__census()) }

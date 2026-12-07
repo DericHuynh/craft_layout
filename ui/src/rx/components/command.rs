@@ -27,7 +27,7 @@ pub struct Command<'b> {
     run: Run<'b>,
     keywords: Vec<Text>,
     disabled: bool,
-    checked: Option<Box<dyn Fn(&Ctx) -> bool + 'b>>,
+    checked: Option<Box<dyn Fn(&Ctx<'b>) -> bool + 'b>>,
     shortcut: Option<crate::keymap::Shortcut>,
 }
 
@@ -51,7 +51,7 @@ impl<'b> Command<'b> {
     /// Shown, but not run.
     pub fn disabled(mut self) -> Self { self.disabled = true; self }
     /// A check before it while `f` holds (a setting the command toggles).
-    pub fn checked(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.checked = Some(Box::new(f)); self }
+    pub fn checked(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.checked = Some(Box::new(f)); self }
     /// A shortcut shown at its end (an action's own is shown already).
     pub fn shortcut(mut self, shortcut: crate::keymap::Shortcut) -> Self { self.shortcut = Some(shortcut); self }
 }

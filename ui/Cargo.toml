@@ -16,10 +16,13 @@ default = ["std", "font-inter"]
 # (`WebApp::check_frames`) and run-time CPU detection in craft_layout.
 # Without it the crate is `no_std` + `alloc` for single-threaded targets
 # such as `wasm32-unknown-unknown`.
-std = ["craft_layout/std", "slotmap/std", "harfrust/std", "skrifa/std"]
+std = ["craft_layout/std", "slotmap/std", "harfrust/std", "skrifa/std", "craft_planes/std"]
 # Bundle Inter (variable weight, Latin subset, 122 KB) as the default font.
 # Without it, add fonts with `text::add_font` before rendering text.
 font-inter = []
+# `CRAFT_AUDIT`: each settled frame checks every rule against its
+# recomputation (craft_planes' `__audit`, a second call site per rule).
+audit = ["std", "craft_planes/audit"]
 # Smaller code for the web; see craft_layout's `compact`.
 compact = ["craft_layout/compact"]
 # Export an app to the browser with `export_app!`, through `wasm-bindgen`
@@ -34,7 +37,7 @@ tailwind = []
 craft_layout = { path = "..", default-features = false }
 # The reactive engine (`../reactive`, `REACTIVE.md`): cells, rules,
 # effects and child scopes.
-craft_reactive = { path = "../reactive" }
+craft_planes = { path = "../reactive/planes" }
 # `#[open_enum]`, `#[messages]`, `#[name(..)]`.
 craft_macros = { path = "../reactive/macros" }
 slotmap = { version = "1.0", default-features = false }

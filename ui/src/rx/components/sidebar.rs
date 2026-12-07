@@ -32,7 +32,7 @@ impl<'b> SidebarItem<'b> {
     }
     pub fn icon(mut self, icon: IconName) -> Self { self.icon = Some(icon); self }
     /// The active item (the page shown) while `f` holds.
-    pub fn active(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.active = Some(Prop::Rule(Box::new(f))); self }
+    pub fn active(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.active = Some(Prop::Rule(Box::new(f))); self }
     /// Runs `f` when clicked.
     pub fn on_click(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click = Some(Box::new(f)); self }
     /// Something at its end: a count, a badge.
@@ -81,7 +81,7 @@ impl<'b> Sidebar<'b> {
     pub fn footer(mut self, view: impl IntoView<'b>) -> Self { self.footer = Some(view.into_view()); self }
     pub fn group(mut self, group: SidebarGroup<'b>) -> Self { self.groups.push(group); self }
     /// Narrowed to its icons while `f` holds.
-    pub fn collapsed(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.collapsed = Some(Prop::Rule(Box::new(f))); self }
+    pub fn collapsed(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.collapsed = Some(Prop::Rule(Box::new(f))); self }
 }
 
 impl Default for Sidebar<'_> {
@@ -93,7 +93,7 @@ impl<'b> From<Sidebar<'b>> for View<'b> {
         crate::rx::view(move |cx| {
             let Sidebar { header, footer, groups, collapsed, name, id } = sidebar;
             let collapsed = cx.flag(collapsed);
-            let narrow = move |cx: &Ctx| collapsed.holds(cx);
+            let narrow = move |cx: &Ctx<'b>| collapsed.holds(cx);
             let colors = crate::theme::colors();
             let mut root = crate::rx::column().role(Role::Navigation).gap_4().p_2()
                 .bg(colors.sidebar).border_r_1().border_color(crate::style::Sides::ALL, colors.sidebar_border)
@@ -120,7 +120,7 @@ impl<'b> From<Sidebar<'b>> for View<'b> {
 }
 
 /// An item, and under it its own items while open.
-fn entry<'b>(cx: &mut Ui<'b>, item: SidebarItem<'b>, depth: usize, narrow: impl Fn(&Ctx) -> bool + Copy + 'b) -> Element<'b> {
+fn entry<'b>(cx: &mut Ui<'b>, item: SidebarItem<'b>, depth: usize, narrow: impl Fn(&Ctx<'b>) -> bool + Copy + 'b) -> Element<'b> {
     let SidebarItem { label, icon, active, disabled, on_click, suffix, children, open } = item;
     let colors = crate::theme::colors();
     let active = cx.flag(active);
@@ -144,7 +144,7 @@ fn entry<'b>(cx: &mut Ui<'b>, item: SidebarItem<'b>, depth: usize, narrow: impl 
             });
     }
     if let Some(icon) = icon { row = row.item(div().size_4().child(crate::rx::icon(icon)), |it| it.flex_shrink_0()); }
-    let hide_narrow = move |cx: &Ctx, s: crate::style::StyleRefinement| if narrow(cx) { s.hidden() } else { s };
+    let hide_narrow = move |cx: &Ctx<'b>, s: crate::style::StyleRefinement| if narrow(cx) { s.hidden() } else { s };
     row = row.item(div().min_w_0().text_no_wrap().overflow_hidden().text_ellipsis().style_with(hide_narrow).child(label.element()), |it| it.flex_1());
     if let Some(suffix) = suffix { row = row.child(div().style_with(hide_narrow).child(suffix)); }
     if has_children {

@@ -25,8 +25,8 @@ pub enum OpenRequest {
 pub(crate) struct CloseQuestion(pub(crate) Rc<Cell<bool>>);
 
 pub(crate) enum Hook {
-    Close(craft_reactive::HandlerId<CloseQuestion>),
-    Open(craft_reactive::HandlerId<OpenRequest>),
+    Close(crate::rx::HandlerId<CloseQuestion>),
+    Open(crate::rx::HandlerId<OpenRequest>),
 }
 
 crate::local::window_local! {

@@ -61,7 +61,7 @@ impl Page {
     fn is_open(&self) -> bool { self.app.text(Ids::State) == "true" }
 }
 
-fn page(dialog: impl for<'b> FnOnce(&'b Input<'static, bool>) -> View<'b> + 'static) -> Page {
+fn page(dialog: impl for<'b> FnOnce(Input<'b, bool>) -> View<'b> + 'static) -> Page {
     let open = HostCell::new((0u32, false));
     let beneath = Rc::new(Cell::new(0));
     let (host, count) = (open.clone(), beneath.clone());
@@ -77,7 +77,7 @@ fn page(dialog: impl for<'b> FnOnce(&'b Input<'static, bool>) -> View<'b> + 'sta
     Page { open, beneath, app }
 }
 
-fn dialog<'b>(open: &'b Input<'static, bool>, entrance: DialogEntrance) -> View<'b> {
+fn dialog<'b>(open: Input<'b, bool>, entrance: DialogEntrance) -> View<'b> {
     Dialog::new(open).id(Ids::Dialog).title(Text::fixed("Entrance")).entrance(entrance).content(|_| column().child(Text::fixed("body")).into()).into()
 }
 

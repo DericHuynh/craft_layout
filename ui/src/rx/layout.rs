@@ -42,7 +42,7 @@ pub(super) enum Track {
     /// Which of its style conditions hold, a bit each.
     Conditions(Rc<[crate::condition::Condition]>),
     /// Where the bytes a cell names are in its laid-out text.
-    Places(&'static Derived<'static, Vec<usize>>),
+    Places(Derived<'static, Vec<usize>>),
 }
 
 /// An output's value.
@@ -72,11 +72,11 @@ impl CaretPlaces {
 #[derive(Clone, Copy)]
 struct Layout {
     /// The tree's revision: written once a pass.
-    tree: &'static Input<'static, u64>,
+    tree: Input<'static, u64>,
     /// The frame (`app::settle` call).
-    frame: &'static Input<'static, u64>,
+    frame: Input<'static, u64>,
     /// The outputs asked for, by key: the element and what it asks.
-    tracked: &'static Keyed<'static, u32, (El, Track)>,
+    tracked: Keyed<'static, u32, (El, Track)>,
     /// Each output's value, and the frame it last changed in.
     outputs: &'static Projection<'static, u32, (Out, u64)>,
 }
@@ -92,15 +92,15 @@ crate::local::window_local! {
     static SINCE: core::cell::Cell<u64> = core::cell::Cell::new(0);
     /// Scroll offsets the frame writes back: the element, the cell's
     /// handler, the offset last written and the frame it was.
-    static SCROLLS: RefCell<Vec<(El, craft_reactive::HandlerId<(f32, f32)>, Option<(f32, f32)>, u64)>> = RefCell::new(Vec::new());
+    static SCROLLS: RefCell<Vec<(El, crate::rx::HandlerId<(f32, f32)>, Option<(f32, f32)>, u64)>> = RefCell::new(Vec::new());
     static FRAME: core::cell::Cell<u64> = core::cell::Cell::new(1);
 }
 
 /// Makes the layout family with the root.
-pub(super) fn install(root: &mut Ctx) {
-    let tree: &'static Input<'static, u64> = root.input(0);
-    let frame: &'static Input<'static, u64> = root.input(1);
-    let tracked: &'static Keyed<'static, u32, (El, Track)> = root.keyed();
+pub(super) fn install(root: &mut Ctx<'_>) {
+    let tree: Input<'static, u64> = root.input(0);
+    let frame: Input<'static, u64> = root.input(1);
+    let tracked: Keyed<'static, u32, (El, Track)> = root.keyed();
     let outputs = root.project(move |cx, out| lay_out(cx, out, tree, frame, tracked));
     LAYOUT.with(|l| l.set(Some(Layout { tree, frame, tracked, outputs })));
 }
@@ -117,7 +117,7 @@ fn layout() -> Layout { LAYOUT.with(|l| l.get()).expect("the root is running") }
 /// The layout family's rule: every output asked for, as the layout says
 /// now; an output that changed already this frame keeps its value until
 /// the next.
-fn lay_out(cx: &Ctx, out: &mut Draft<'_, u32, (Out, u64)>, tree: &Input<'static, u64>, frame: &Input<'static, u64>, tracked: &Keyed<'static, u32, (El, Track)>) {
+fn lay_out(cx: &Ctx<'_>, out: &mut Draft<'_, u32, (Out, u64)>, tree: &Input<'static, u64>, frame: &Input<'static, u64>, tracked: &Keyed<'static, u32, (El, Track)>) {
     let _ = cx[tree];
     let frame = cx[frame];
     let asked: Vec<(u32, El, Track, Option<Vec<usize>>)> = cx.iter(tracked).map(|(&key, (el, track))| {
@@ -189,13 +189,13 @@ fn new_key() -> u32 { NEXT.with(|n| { let k = n.get(); n.set(k + 1); k }) }
 
 /// A cell of output `key`, through `pick`, `fallback` before the layout
 /// says.
-fn output_cell<'b, T: PartialEq + 'b>(cx: &mut Ui<'b>, key: u32, pick: fn(&Out) -> Option<T>, fallback: T) -> &'b Derived<'static, T> where T: Clone {
+fn output_cell<'b, T: PartialEq + 'b>(cx: &mut Ui<'b>, key: u32, pick: fn(&Out) -> Option<T>, fallback: T) -> Derived<'b, T> where T: Clone {
     let outputs = layout().outputs;
     cx.derive(move |cx| cx.get(outputs, &key).and_then(|(out, _)| pick(out)).unwrap_or_else(|| fallback.clone()))
 }
 
 /// A bounds cell, its element given when it is mounted (`Element::bounds`).
-pub(super) fn bounds_cell<'b>(cx: &mut Ui<'b>) -> &'b Derived<'static, Bounds> {
+pub(super) fn bounds_cell<'b>(cx: &mut Ui<'b>) -> Derived<'b, Bounds> {
     let key = new_key();
     let cell = output_cell(cx, key, |out| match out { Out::Bounds(b) => Some(*b), _ => None }, Bounds::default());
     remember(cx, cell as *const Derived<'static, Bounds> as usize, key);
@@ -204,7 +204,7 @@ pub(super) fn bounds_cell<'b>(cx: &mut Ui<'b>) -> &'b Derived<'static, Bounds> {
 
 /// A scroll range cell, its element given when it is mounted
 /// (`Element::scroll_range`).
-pub(super) fn range_cell<'b>(cx: &mut Ui<'b>) -> &'b Derived<'static, (f32, f32)> {
+pub(super) fn range_cell<'b>(cx: &mut Ui<'b>) -> Derived<'b, (f32, f32)> {
     let key = new_key();
     let cell = output_cell(cx, key, |out| match out { Out::Range(r) => Some(*r), _ => None }, (0.0, 0.0));
     remember(cx, cell as *const Derived<'static, (f32, f32)> as usize, key);
@@ -213,7 +213,7 @@ pub(super) fn range_cell<'b>(cx: &mut Ui<'b>) -> &'b Derived<'static, (f32, f32)
 
 /// A caret places cell for the bytes `bytes` names, its element given when
 /// it is mounted (`Element::caret_places`).
-pub(super) fn places_cell<'b>(cx: &mut Ui<'b>) -> &'b Derived<'static, Option<Rc<CaretPlaces>>> {
+pub(super) fn places_cell<'b>(cx: &mut Ui<'b>) -> Derived<'b, Option<Rc<CaretPlaces>>> {
     let key = new_key();
     let cell = output_cell(cx, key, |out| match out { Out::Places(p) => Some(Some(p.clone())), _ => None }, None);
     remember(cx, cell as *const Derived<'static, Option<Rc<CaretPlaces>>> as usize, key);
@@ -240,7 +240,7 @@ pub(super) fn track<'b>(cx: &mut Ui<'b>, key: u32, el: El, track: Track) {
 
 /// A new output of `el` read through a cell made now (one no app code
 /// holds before the mount: a canvas's size, style conditions).
-pub(super) fn track_new<'b, T: PartialEq + Clone + 'b>(cx: &mut Ui<'b>, el: El, kind: Track, pick: fn(&Out) -> Option<T>, fallback: T) -> &'b Derived<'static, T> {
+pub(super) fn track_new<'b, T: PartialEq + Clone + 'b>(cx: &mut Ui<'b>, el: El, kind: Track, pick: fn(&Out) -> Option<T>, fallback: T) -> Derived<'b, T> {
     let key = new_key();
     track(cx, key, el, kind);
     output_cell(cx, key, pick, fallback)
@@ -253,7 +253,7 @@ pub(super) fn pick_conditions(out: &Out) -> Option<u64> { match out { Out::Condi
 
 /// Writes `el`'s scroll offset back to its cell after the layout clamps it
 /// or input moves it, until `cx`'s scope ends.
-pub(super) fn track_scroll<'b>(cx: &mut Ui<'b>, el: El, id: craft_reactive::HandlerId<(f32, f32)>) {
+pub(super) fn track_scroll<'b>(cx: &mut Ui<'b>, el: El, id: crate::rx::HandlerId<(f32, f32)>) {
     SCROLLS.with(|s| s.borrow_mut().push((el, id, None, 0)));
     cx.on_cleanup(move |_| SCROLLS.with(|s| s.borrow_mut().retain(|(e, ..)| *e != el)));
 }

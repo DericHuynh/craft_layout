@@ -403,7 +403,7 @@ impl<'b> Tracker<'b> {
 
     /// One transaction: readers see the new issue, the cleared draft and
     /// the closed dialog together, once.
-    fn create(self, cx: &mut Ctx) {
+    fn create(self, cx: &mut Ctx<'b>) {
         if cx[self.draft].trim().is_empty() { return; }
         cx.transaction(|cx| {
             let id = cx[self.next];
@@ -419,21 +419,21 @@ impl<'b> Tracker<'b> {
     }
 
     /// An entry's field handle: one field written, its readers alone run.
-    fn close(self, cx: &mut Ctx, id: u32) {
+    fn close(self, cx: &mut Ctx<'b>, id: u32) {
         let issue = cx.entry(self.issues, id);
         cx[issue.done] = true;
     }
 
     /// Two fields of one issue held mutably at once: the compiler checks
     /// they are different fields, and only these two fields' readers run.
-    fn mark_reviewed(self, cx: &mut Ctx, id: u32) {
+    fn mark_reviewed(self, cx: &mut Ctx<'b>, id: u32) {
         let issue = cx.entry(self.issues, id);
         let IssueMut { mut stage, mut points, .. } = cx.fields(issue);
         *stage = Stage::Review;
         *points = (*points).max(1);
     }
 
-    fn delete(self, cx: &mut Ctx) {
+    fn delete(self, cx: &mut Ctx<'b>) {
         if let Some(id) = cx[self.selected] {
             cx.remove(self.issues, &id);
             cx[self.log].push(format!("deleted #{id}"));
@@ -471,7 +471,7 @@ fn shell<'b>(cx: &mut Ui<'b>, t: Tracker<'b>, online: HostCell<bool>, labels: &S
     // A sync started from a menu, a key or the palette: work owned by the
     // shell's scope (`enter`), not by the palette that is closing.
     let this = cx.this();
-    let sync = move |cx: &mut Ctx| {
+    let sync = move |cx: &mut Ctx<'b>| {
         cx[t.syncing] = true;
         craft_ui::rx::enter(cx, this, move |cx| cx.task(sleep(30.0), move |cx, ()| { cx[t.syncing] = false; cx[t.log].push("synced".into()); }));
     };
@@ -811,9 +811,9 @@ fn insights_page<'b>(cx: &mut Ui<'b>, t: Tracker<'b>, labels: &Shared<u32, &'sta
     let pressed = cx.input(None::<f32>);
     let bounds = cx.bounds_cell();
     let sprint = cx.animated(move |cx| cx[done_count] as f32 / cx.len(t.issues).max(1) as f32, 300.0);
-    let by_prio = move |cx: &Ctx| Prio::ALL.iter().map(|p| (p.clone(), cx.iter(t.issues).filter(|(_, i)| !i.done && i.prio == *p).map(|(_, i)| i.points as f32).sum::<f32>())).collect::<Vec<_>>();
-    let burndown = move |cx: &Ctx| (0..5u32).map(|d| (d, (cx[points] as f32 - d as f32).max(0.0))).collect::<Vec<_>>();
-    let by_owner = move |cx: &Ctx| (0..2u32).map(|who| (PEOPLE[who as usize], *cx.at(load, &who) as f32)).collect::<Vec<_>>();
+    let by_prio = move |cx: &Ctx<'b>| Prio::ALL.iter().map(|p| (p.clone(), cx.iter(t.issues).filter(|(_, i)| !i.done && i.prio == *p).map(|(_, i)| i.points as f32).sum::<f32>())).collect::<Vec<_>>();
+    let burndown = move |cx: &Ctx<'b>| (0..5u32).map(|d| (d, (cx[points] as f32 - d as f32).max(0.0))).collect::<Vec<_>>();
+    let by_owner = move |cx: &Ctx<'b>| (0..2u32).map(|who| (PEOPLE[who as usize], *cx.at(load, &who) as f32)).collect::<Vec<_>>();
     column().p_4().gap_3().bounds(bounds).children((
         Header::new().title(M::Insights),
         // What the queries say, in one line a test can read.

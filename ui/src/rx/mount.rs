@@ -84,9 +84,9 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             // Several reactive styles: each its own rule, computing what it
             // changes, so a change runs only the rules that read it; the
             // element's style is their overlay, in order.
-            let reactive: Vec<Box<dyn Fn(&Ctx, StyleRefinement) -> StyleRefinement + 'b>> = if reactive.len() > 1 {
-                let parts: Vec<&'b craft_reactive::Derived<'static, StyleRefinement>> = reactive.into_iter().map(|f| cx.derive(move |cx| f(cx, StyleRefinement::default()))).collect();
-                alloc::vec![Box::new(move |cx: &Ctx, mut style: StyleRefinement| { for part in &parts { style.refine(&cx[*part]); } style })]
+            let reactive: Vec<Box<dyn Fn(&Ctx<'b>, StyleRefinement) -> StyleRefinement + 'b>> = if reactive.len() > 1 {
+                let parts: Vec<Derived<'b, StyleRefinement>> = reactive.into_iter().map(|f| cx.derive(move |cx| f(cx, StyleRefinement::default()))).collect();
+                alloc::vec![Box::new(move |cx: &Ctx<'b>, mut style: StyleRefinement| { for part in &parts { style.refine(&cx[*part]); } style })]
             } else {
                 reactive
             };
@@ -178,7 +178,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             let layer_names: Vec<String> = conditions.iter().map(|(c, _)| alloc::format!("when {}", c.describe())).collect();
             // Which conditions hold, a bit each: an output of the layout
             // family, from the graph's state.
-            let holding: Option<&'b Derived<'static, u64>> = if conditions.is_empty() { None } else {
+            let holding: Option<Derived<'b, u64>> = if conditions.is_empty() { None } else {
                 if conditions.iter().any(|(c, _)| c.terms().iter().any(|k| matches!(k, crate::condition::Kind::Has(_)))) { graph::with(|graph| graph.watch_has(el)); }
                 let tests: Rc<[crate::condition::Condition]> = conditions.iter().map(|(c, _)| c.clone()).collect();
                 Some(super::layout::track_new(cx, el, super::layout::Track::Conditions(tests), super::layout::pick_conditions, 0))
@@ -305,7 +305,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             if let Some((cell, bytes)) = caret_places {
                 // SAFETY: the query lives in this scope, which removes the
                 // output before it ends (`layout::track`).
-                let bytes: &'static Derived<'static, Vec<usize>> = unsafe { &*(bytes as *const Derived<'static, Vec<usize>>) };
+                let bytes: Derived<'static, Vec<usize>> = unsafe { &*(bytes as *const Derived<'static, Vec<usize>>) };
                 super::layout::track(cx, super::layout::key_of(cell), el, super::layout::Track::Places(bytes));
             }
             if let Some((cell, in_content)) = bounds {

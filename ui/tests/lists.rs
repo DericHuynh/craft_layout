@@ -21,7 +21,7 @@ fn task(id: u32, title: &str) -> Task { Task { id, title: title.into(), done: fa
 fn starting() -> Vec<Task> { vec![task(1, "Write"), task(2, "Test"), task(3, "Ship")] }
 
 /// A task row given how to read its title and how to mark it done.
-fn task_row<'c>(cx: &mut Ui<'c>, id: u32, title: impl Fn(&Ctx) -> String + 'c, done: impl Fn(&mut Ui<'c>) + 'c) -> View<'c> {
+fn task_row<'c>(cx: &mut Ui<'c>, id: u32, title: impl Fn(&Ctx<'b>) -> String + 'c, done: impl Fn(&mut Ui<'c>) + 'c) -> View<'c> {
     let clicks = cx.input(0u32);
     row()
         .id(Ids::Row(id))
@@ -235,7 +235,7 @@ fn queries_compose_filter_and_sort_either_way() {
         // Sorted twice: by name descending, then (primary) by size.
         let by_name = cx.sort_by(items, |_, i| core::cmp::Reverse(i.name));
         let by_size_then_name = cx.sort_by(by_name, |_, i| i.size);
-        let names = |cx: &Ctx, keys: Vec<u32>| keys.iter().map(|k| cx.get(items, k).unwrap().name).collect::<String>();
+        let names = |cx: &Ctx<'b>, keys: Vec<u32>| keys.iter().map(|k| cx.get(items, k).unwrap().name).collect::<String>();
         column()
             .child(Button::new(Text::fixed("More")).id(Ids::More).on_click(move |cx| { cx.insert(items, 2, Item { name: "b", size: 1, open: true }); cx.insert(items, 1, Item { name: "a", size: 0, open: true }); }))
             .children((
@@ -278,7 +278,7 @@ fn collection_operations_follow_their_entries() {
         let page = cx.input(0usize);
         let shown = cx.window(by_points, move |cx| cx[page] * 2, 2);
         let names = cx.join(issues, people, |i| i.who);
-        let titles = |cx: &Ctx, keys: Vec<u32>| keys.iter().map(|k| cx.get(issues, k).unwrap().title).collect::<String>();
+        let titles = |cx: &Ctx<'b>, keys: Vec<u32>| keys.iter().map(|k| cx.get(issues, k).unwrap().title).collect::<String>();
         column()
             .child(Button::new(Text::fixed("Edit")).id(Ids::More).on_click(move |cx| {
                 cx.insert(issues, 2, Issue { title: "b", status: 0, points: 1, who: 1 });

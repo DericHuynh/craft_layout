@@ -19,7 +19,6 @@
 use super::*;
 use alloc::collections::BTreeMap;
 use core::cell::Cell;
-use craft_reactive::Keyed;
 
 struct Store<K, V> {
     id: u64,
@@ -89,18 +88,18 @@ impl<K: Ord + Clone + 'static, V: Clone + PartialEq + 'static> Shared<K, V> {
 trait Mirror {
     /// Copy the store's changes since the last look into the view; whether
     /// any were copied.
-    fn pull(&self, cx: &mut Ctx) -> bool;
+    fn pull(&self, cx: &mut Ctx<'_>) -> bool;
 }
 
 struct View<K: 'static, V: 'static> {
     store: Rc<Store<K, V>>,
-    keyed: &'static Keyed<'static, K, V>,
+    keyed: Keyed<'static, K, V>,
     /// The store's change the view has caught up to.
     seen: Cell<u64>,
 }
 
 impl<K: Ord + Clone + 'static, V: Clone + PartialEq + 'static> Mirror for View<K, V> {
-    fn pull(&self, cx: &mut Ctx) -> bool {
+    fn pull(&self, cx: &mut Ctx<'_>) -> bool {
         let seen = self.seen.get();
         let now = self.store.seq.get();
         if seen == now { return false; }
@@ -139,14 +138,14 @@ impl<'b> Ui<'b> {
     /// This window's live view of `store`: a collection like `cx.keyed()`'s,
     /// kept in step with every other window ([`Shared`]). The same view on
     /// every call in a window.
-    pub fn shared<K: Ord + Clone + 'static, V: Clone + PartialEq + 'static>(&mut self, store: &Shared<K, V>) -> &'b Keyed<'static, K, V> {
+    pub fn shared<K: Ord + Clone + 'static, V: Clone + PartialEq + 'static>(&mut self, store: &Shared<K, V>) -> Keyed<'b, K, V> {
         let id = store.0.id;
         if let Some(view) = VIEWS.with(|v| v.borrow().iter().find(|(i, _, _)| *i == id).map(|(_, _, any)| any.clone())) {
             return view.downcast_ref::<View<K, V>>().expect("a store's view has its type").keyed;
         }
         // Made in the window's root: it lives as long as the window.
         let root = self.root();
-        let keyed: &'static Keyed<'static, K, V> = root.keyed();
+        let keyed: Keyed<'static, K, V> = root.keyed();
         for (key, value) in store.0.data.borrow().iter() { root.insert(keyed, key.clone(), value.clone()); }
         let view = Rc::new(View { store: store.0.clone(), keyed, seen: Cell::new(store.0.seq.get()) });
         // A write in this window goes to the store: the keys that changed in

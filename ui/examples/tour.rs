@@ -289,7 +289,7 @@ impl<'b> Workspace<'b> {
 
     /// One transaction: readers see the new task, the cleared draft and
     /// the closed dialog together.
-    fn create(self, cx: &mut Ctx) {
+    fn create(self, cx: &mut Ctx<'b>) {
         if cx[self.draft].trim().is_empty() { return; }
         cx.transaction(|cx| {
             let id = cx[self.next];
@@ -301,7 +301,7 @@ impl<'b> Workspace<'b> {
         });
     }
 
-    fn finish(self, cx: &mut Ctx, id: u32) {
+    fn finish(self, cx: &mut Ctx<'b>, id: u32) {
         // An entry's field handle: one field written, its readers alone run.
         let task = cx.entry(self.tasks, id);
         cx[task.done] = true;
@@ -351,8 +351,8 @@ impl<'b> Workspace<'b> {
     }
 
     fn charts(self) -> impl IntoView<'b> {
-        let counts = move |cx: &Ctx| Prio::ALL.iter().map(|p| (p.clone(), cx.iter(self.tasks).filter(|(_, t)| !t.done && t.prio == *p).map(|(_, t)| t.points as f32).sum::<f32>())).collect::<Vec<_>>();
-        let series = |_: &Ctx| vec![(1u32, 3.0f32), (2, 5.0), (3, 4.0)];
+        let counts = move |cx: &Ctx<'b>| Prio::ALL.iter().map(|p| (p.clone(), cx.iter(self.tasks).filter(|(_, t)| !t.done && t.prio == *p).map(|(_, t)| t.points as f32).sum::<f32>())).collect::<Vec<_>>();
+        let series = |_: &Ctx<'b>| vec![(1u32, 3.0f32), (2, 5.0), (3, 4.0)];
         row().h(px(160.0)).gap_2().children((
             div().w(px(160.0)).h_full().child(Chart::bar(counts, |_, (p, _): &(Prio, f32)| p.clone(), |&(_, n)| n).label(M::Points)),
             // A series of (label, value) pairs needs no closures.

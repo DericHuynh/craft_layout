@@ -44,7 +44,7 @@ pub(super) fn captured() -> Contexts {
 }
 
 /// `f`, run under the context it was made in.
-pub(super) fn rule<'f, T>(f: impl Fn(&Ctx) -> T + 'f) -> impl Fn(&Ctx) -> T + 'f {
+pub(super) fn rule<'f, T>(f: impl Fn(&Ctx<'_>) -> T + 'f) -> impl Fn(&Ctx<'_>) -> T + 'f {
     let contexts = captured();
     move |cx| {
         let _rule = RuleRunning::enter();

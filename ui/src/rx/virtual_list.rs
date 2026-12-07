@@ -15,7 +15,7 @@ use super::{Ctx, Element, Row, Ui, View, div, keyed};
 use crate::style::{Styled, px};
 use crate::virtual_window::{UNIT, anchored_offset, window};
 use alloc::vec::Vec;
-use craft_reactive::Input;
+use crate::rx::{Derived, Input};
 
 fn units(pixels: f32) -> i64 {
     let v = crate::math::round(pixels * UNIT as f32);
@@ -26,7 +26,7 @@ fn units(pixels: f32) -> i64 {
 /// Row `index`'s top in pixels in a list's content, from its
 /// [`KeyedVirtualList::tops`]: `cx[list.offset] = (0.0, top(cx, tops, 600))`
 /// scrolls to it (sheet row 35).
-pub fn top(cx: &Ctx, tops: &craft_reactive::Derived<'static, Vec<i64>>, index: usize) -> f32 {
+pub fn top(cx: &Ctx<'_>, tops: &craft_reactive::Derived<'static, Vec<i64>>, index: usize) -> f32 {
     let t = &cx[tops];
     t[index.min(t.len() - 1)] as f32 / UNIT as f32
 }
@@ -41,14 +41,14 @@ pub fn top(cx: &Ctx, tops: &craft_reactive::Derived<'static, Vec<i64>>, index: u
 /// key). Give it a height.
 pub(crate) fn virtual_list_by<'b, K: Ord + Clone + 'static>(
     cx: &mut Ui<'b>,
-    keys: impl Fn(&Ctx) -> Vec<K> + 'b,
+    keys: impl Fn(&Ctx<'b>) -> Vec<K> + 'b,
     estimate: f32,
     row: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, K>) -> View<'c> + 'b,
 ) -> KeyedVirtualList<'b, K> {
     use alloc::collections::BTreeMap;
     let offset = cx.input((0.0f32, 0.0f32));
     let viewport = cx.bounds_cell();
-    let heights: &'b Input<'static, BTreeMap<K, f32>> = cx.input(BTreeMap::new());
+    let heights: Input<'b, BTreeMap<K, f32>> = cx.input(BTreeMap::new());
     let keys = cx.derive(keys);
     let tops = cx.derive(move |cx| {
         let h = &cx[heights];
@@ -98,10 +98,10 @@ pub(crate) fn virtual_list_by<'b, K: Ord + Clone + 'static>(
     // cell being edited, a row a screen reader is on): out of flow, at its
     // place in the content, so it keeps its state, its focus and its
     // accessible identity (sheet rows 33, 47 and 48).
-    let pinned: &'b Input<'static, Option<K>> = cx.input(None);
+    let pinned: Input<'b, Option<K>> = cx.input(None);
     // A row asked to take focus (`ListHandle::focus`): it does when it
     // mounts, or at once if it is mounted.
-    let want: &'b Input<'static, Option<K>> = cx.input(None);
+    let want: Input<'b, Option<K>> = cx.input(None);
     let pinned_place = cx.derive(move |cx| {
         let key = cx[pinned].clone()?;
         let (a, b) = cx[shown];
@@ -165,12 +165,12 @@ pub(crate) fn virtual_list_by<'b, K: Ord + Clone + 'static>(
 pub struct KeyedVirtualList<'b, K: 'static> {
     container: Element<'b>,
     /// Its scroll offset: written as it scrolls; write it to scroll.
-    pub offset: &'b Input<'static, (f32, f32)>,
-    tops: &'b craft_reactive::Derived<'static, Vec<i64>>,
-    keys: &'b craft_reactive::Derived<'static, Vec<K>>,
+    pub offset: Input<'b, (f32, f32)>,
+    tops: Derived<'b, Vec<i64>>,
+    keys: Derived<'b, Vec<K>>,
     viewport: &'b crate::rx::Derived<'static, crate::paint::Bounds>,
     anchor_end: &'b core::cell::Cell<bool>,
-    want: &'b Input<'static, Option<K>>,
+    want: Input<'b, Option<K>>,
 }
 
 /// Where a scrolled-to row lands.
@@ -193,9 +193,9 @@ impl<'b, K: Ord + Clone + 'static> KeyedVirtualList<'b, K> {
     /// Row `index`'s top in the list's content, from measured heights and
     /// the estimate: `cx[list.offset] = (0.0, list.top_of(cx, 600))` scrolls
     /// to it (sheet row 35).
-    pub fn top_of(&self, cx: &Ctx, index: usize) -> f32 { top(cx, self.tops, index) }
+    pub fn top_of(&self, cx: &Ctx<'b>, index: usize) -> f32 { top(cx, self.tops, index) }
     /// The rows' tops, to read positions from handlers after the list is built.
-    pub fn tops(&self) -> &'b craft_reactive::Derived<'static, Vec<i64>> { self.tops }
+    pub fn tops(&self) -> Derived<'b, Vec<i64>> { self.tops }
     /// A handle to query and move the list from handlers after it is built.
     pub fn handle(&self) -> ListHandle<'b, K> { ListHandle { offset: self.offset, tops: self.tops, keys: self.keys, viewport: self.viewport, want: self.want } }
 }
@@ -210,11 +210,11 @@ impl<'b, K: 'static> From<KeyedVirtualList<'b, K>> for View<'b> {
 
 /// A keyed list's queries and moves, usable from any handler or rule.
 pub struct ListHandle<'b, K: 'static> {
-    offset: &'b Input<'static, (f32, f32)>,
-    tops: &'b craft_reactive::Derived<'static, Vec<i64>>,
-    keys: &'b craft_reactive::Derived<'static, Vec<K>>,
+    offset: Input<'b, (f32, f32)>,
+    tops: Derived<'b, Vec<i64>>,
+    keys: Derived<'b, Vec<K>>,
     viewport: &'b crate::rx::Derived<'static, crate::paint::Bounds>,
-    want: &'b Input<'static, Option<K>>,
+    want: Input<'b, Option<K>>,
 }
 
 impl<K> Clone for ListHandle<'_, K> {
@@ -225,24 +225,24 @@ impl<K> Copy for ListHandle<'_, K> {}
 impl<'b, K: Ord + Clone + 'static> ListHandle<'b, K> {
     /// The rows that show, wholly or in part: `start..end` in list order.
     /// Reactive: a rule reading it follows scrolling and new rows.
-    pub fn visible(&self, cx: &Ctx) -> core::ops::Range<usize> {
+    pub fn visible(&self, cx: &Ctx<'b>) -> core::ops::Range<usize> {
         let (a, b) = window(&cx[self.tops], units(cx[self.offset].1), units(cx[self.viewport].height), 0);
         a..b
     }
     /// The keys of the rows that show.
-    pub fn visible_keys(&self, cx: &Ctx) -> Vec<K> { cx[self.keys][self.visible(cx)].to_vec() }
+    pub fn visible_keys(&self, cx: &Ctx<'b>) -> Vec<K> { cx[self.keys][self.visible(cx)].to_vec() }
     /// Where `key`'s row is in the list order, if it is in the list.
-    pub fn index_of(&self, cx: &Ctx, key: &K) -> Option<usize> { cx[self.keys].iter().position(|k| k == key) }
+    pub fn index_of(&self, cx: &Ctx<'b>, key: &K) -> Option<usize> { cx[self.keys].iter().position(|k| k == key) }
     /// Whether the viewport is at the end of the list (a timeline following
     /// its newest message).
-    pub fn at_end(&self, cx: &Ctx) -> bool {
+    pub fn at_end(&self, cx: &Ctx<'b>) -> bool {
         let t = &cx[self.tops];
         units(cx[self.offset].1) + units(cx[self.viewport].height) >= t[t.len() - 1]
     }
     /// Scrolls so that `key`'s row shows, placed by `align`; whether it is
     /// in the list. Rows not yet measured take the estimate, and anchoring
     /// keeps the row in place as they are.
-    pub fn scroll_to(&self, cx: &mut Ctx, key: &K, align: Align) -> bool {
+    pub fn scroll_to(&self, cx: &mut Ctx<'b>, key: &K, align: Align) -> bool {
         let Some(i) = self.index_of(cx, key) else { return false };
         let t = &cx[self.tops];
         let (top, bottom, end) = (t[i], t[i + 1], t[t.len() - 1]);
@@ -259,13 +259,13 @@ impl<'b, K: Ord + Clone + 'static> ListHandle<'b, K> {
     /// Moves focus to `key`'s row (its first focusable element), scrolling
     /// it into view and mounting it if it was not: arrow keys through a
     /// virtual list (sheet rows 47 and 48). Whether it is in the list.
-    pub fn focus(&self, cx: &mut Ctx, key: &K) -> bool {
+    pub fn focus(&self, cx: &mut Ctx<'b>, key: &K) -> bool {
         if !self.scroll_to(cx, key, Align::Nearest) { return false; }
         cx[self.want] = Some(key.clone());
         true
     }
     /// Scrolls to the end: the newest row of a timeline.
-    pub fn scroll_to_end(&self, cx: &mut Ctx) {
+    pub fn scroll_to_end(&self, cx: &mut Ctx<'b>) {
         let t = &cx[self.tops];
         let next = (t[t.len() - 1] - units(cx[self.viewport].height)).max(0);
         if next != units(cx[self.offset].1) { cx[self.offset].1 = next as f32 / UNIT as f32; }

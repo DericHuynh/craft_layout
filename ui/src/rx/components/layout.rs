@@ -6,6 +6,7 @@ use super::{Control, Disable};
 use super::*;
 #[allow(unused_imports)]
 use crate::rx::{IntoView, Sub};
+use crate::rx::{Input};
 
 /// A header with slots: `start` (a back button), a centered `title` (the
 /// header's heading) and `end` (actions). The title stays centered in the
@@ -99,7 +100,7 @@ fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, 
     use crate::looks::{TabPart, TabsOptions};
     let TabBar { tabs, value, variant, prefix, suffix, id, style } = bar;
     let value = cx.place(value);
-    let get = move |cx: &Ctx| cx[value].clone();
+    let get = move |cx: &Ctx<'b>| cx[value].clone();
     let set = move |cx: &mut Ui<'b>, v: V| cx[value] = v;
     
     let look = |part| kit::<crate::looks::Tabs>(&TabsOptions { variant, part });
@@ -200,7 +201,7 @@ impl<'b> From<Collapsible<'b>> for View<'b> {
 pub struct Breadcrumb<'b> { steps: Vec<(Step<'b>, Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>)>, label: Option<crate::rx::Text>, style: StyleRefinement }
 
 /// A breadcrumb step's text, and its icon.
-struct Step<'b> { text: Option<crate::rx::Text>, text_with: Option<Box<dyn Fn(&Ctx) -> crate::rx::Text + 'b>>, icon: Option<crate::components::IconName> }
+struct Step<'b> { text: Option<crate::rx::Text>, text_with: Option<Box<dyn Fn(&Ctx<'b>) -> crate::rx::Text + 'b>>, icon: Option<crate::components::IconName> }
 
 impl Styled for Breadcrumb<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -215,7 +216,7 @@ impl<'b> Breadcrumb<'b> {
     /// The current page.
     pub fn current(mut self, text: impl Into<crate::rx::Text>) -> Self { self.steps.push((Step { text: Some(text.into()), text_with: None, icon: None }, None)); self }
     /// The current page, its text following cells.
-    pub fn current_with<T: Into<crate::rx::Text>>(mut self, f: impl Fn(&Ctx) -> T + 'b) -> Self { self.steps.push((Step { text: None, text_with: Some(Box::new(move |cx| f(cx).into())), icon: None }, None)); self }
+    pub fn current_with<T: Into<crate::rx::Text>>(mut self, f: impl Fn(&Ctx<'b>) -> T + 'b) -> Self { self.steps.push((Step { text: None, text_with: Some(Box::new(move |cx| f(cx).into())), icon: None }, None)); self }
 }
 
 impl Default for Breadcrumb<'_> {
@@ -286,7 +287,7 @@ impl<'b, V: Clone + PartialEq + 'static> From<Accordion<'b, V>> for View<'b> {
             use crate::looks::{AccordionOptions, AccordionPart};
             let Accordion { value, sections, multiple, bordered, style } = a;
             let value = cx.place(value);
-            let get = move |cx: &Ctx| cx[value].clone();
+            let get = move |cx: &Ctx<'b>| cx[value].clone();
             let set = move |cx: &mut Ui<'b>, v: Vec<V>| cx[value] = v;
             
             let (open, set) = (cx.derive(get), cx.alloc(set));
@@ -364,11 +365,11 @@ fn pagination<'b>(cx: &mut Ui<'b>, p: Pagination<'b>) -> View<'b> {
         let this = cx.this();
         // The page whose button takes focus once it mounts: an ellipsis
         // chosen from the keyboard is gone after its jump.
-        let focus_to: &'b craft_reactive::Input<'static, Option<usize>> = cx.input(None);
+        let focus_to: Input<'b, Option<usize>> = cx.input(None);
         use crate::strings::KitMessage;
         let Pagination { value, total_pages, visible_pages, label: name, compact, id, style } = p;
         let value = cx.place(value);
-        let get = move |cx: &Ctx| cx[value].clone();
+        let get = move |cx: &Ctx<'b>| cx[value].clone();
         let set = move |cx: &mut Ui<'b>, v: usize| cx[value] = v;
         
         let state = cx.derive(move |cx| PaginationState::new(get(cx), total_pages).visible_pages(visible_pages));

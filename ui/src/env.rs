@@ -68,10 +68,10 @@ pub trait EnvKey: Sized + 'static {
     fn set_window(&self, value: Self::Value) { set_window_value::<Self>(value) }
     /// Follows the window's value in a rule.
     #[doc(hidden)]
-    fn track(&self, cx: &Ctx) { crate::rx::env::track(cx, crate::rx::env::Env::App); }
+    fn track(&self, cx: &Ctx<'_>) { crate::rx::env::track(cx, crate::rx::env::Env::App); }
     /// This key's value in the subtree being built, when one was provided.
     #[doc(hidden)]
-    fn subtree(&self, cx: &Ctx) -> Option<Self::Value> { provided::<Self>(cx) }
+    fn subtree(&self, cx: &Ctx<'_>) -> Option<Self::Value> { provided::<Self>(cx) }
     /// `children`, built with `value`.
     #[doc(hidden)]
     fn provide_in<'b>(&self, value: Self::Value, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
@@ -79,7 +79,7 @@ pub trait EnvKey: Sized + 'static {
     }
     /// `children`, built with the value following `rule` ([`provide_rule`]).
     #[doc(hidden)]
-    fn provide_rule_in<'b>(&self, rule: impl Fn(&Ctx) -> Self::Value + 'b, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b>
+    fn provide_rule_in<'b>(&self, rule: impl Fn(&Ctx<'b>) -> Self::Value + 'b, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b>
     where Self::Value: PartialEq {
         crate::rx::view(move |cx| {
             let cell = cx.derive(rule);
@@ -94,7 +94,7 @@ pub trait EnvKey: Sized + 'static {
 
 /// The nearest value of `key`: provided above, else the window's, else the
 /// default. In a rule, the rule follows it.
-pub fn get<K: EnvKey>(cx: &Ctx, key: K) -> K::Value {
+pub fn get<K: EnvKey>(cx: &Ctx<'_>, key: K) -> K::Value {
     if let Some(v) = key.subtree(cx) { return v; }
     key.track(cx);
     key.window()
@@ -113,7 +113,7 @@ pub fn provide<'b, K: EnvKey, V: crate::rx::IntoView<'b>>(key: K, value: K::Valu
 
 /// `children`, built with `key`'s value following `rule`: readers below run
 /// again when it changes (a preview pane's density from a slider).
-pub fn provide_rule<'b, K: EnvKey, V: crate::rx::IntoView<'b>>(key: K, rule: impl Fn(&Ctx) -> K::Value + 'b, children: impl FnOnce(&mut Ui<'b>) -> V + 'b) -> View<'b>
+pub fn provide_rule<'b, K: EnvKey, V: crate::rx::IntoView<'b>>(key: K, rule: impl Fn(&Ctx<'b>) -> K::Value + 'b, children: impl FnOnce(&mut Ui<'b>) -> V + 'b) -> View<'b>
 where K::Value: PartialEq {
     let children = move |cx: &mut Ui<'b>| children(cx).into_view();
     const { assert!(K::SUBTREE, "this key is window-wide: set it with `env::set`, it cannot be provided to a subtree") };
@@ -162,7 +162,7 @@ enum Provided<K: EnvKey> {
     Cell(NonNull<craft_reactive::Derived<'static, K::Value>>),
 }
 
-fn provided<K: EnvKey>(cx: &Ctx) -> Option<K::Value> {
+fn provided<K: EnvKey>(cx: &Ctx<'_>) -> Option<K::Value> {
     let p = crate::rx::context::<Provided<K>>()?;
     Some(match &*p {
         Provided::Value(v) => v.clone(),
@@ -198,8 +198,8 @@ impl EnvKey for Theme {
     fn default() -> Self::Value { Rc::new(crate::theme::Theme::light()) }
     fn window(&self) -> Self::Value { crate::theme::theme() }
     fn set_window(&self, value: Self::Value) { crate::theme::set_theme((*value).clone()) }
-    fn track(&self, cx: &Ctx) { crate::rx::env::track(cx, crate::rx::env::Env::Theme); }
-    fn subtree(&self, cx: &Ctx) -> Option<Self::Value> {
+    fn track(&self, cx: &Ctx<'_>) { crate::rx::env::track(cx, crate::rx::env::Env::Theme); }
+    fn subtree(&self, cx: &Ctx<'_>) -> Option<Self::Value> {
         crate::rx::subtree_theme().map(|t| { crate::rx::env::track(cx, crate::rx::env::Env::Theme); t.now() })
     }
     fn provide_in<'b>(&self, value: Self::Value, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
@@ -221,7 +221,7 @@ pub struct Icons;
 impl EnvKey for Icons {
     type Value = crate::components::SharedIcons;
     fn default() -> Self::Value { Rc::new(crate::components::KitIcons) }
-    fn subtree(&self, _: &Ctx) -> Option<Self::Value> { crate::components::icon::installed_icons() }
+    fn subtree(&self, _: &Ctx<'_>) -> Option<Self::Value> { crate::components::icon::installed_icons() }
     fn provide_in<'b>(&self, value: Self::Value, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
         crate::rx::provide_icons(Some(Inherit::From(crate::inherit::Terminal::Root)), value, children)
     }
@@ -250,7 +250,7 @@ pub const fn messages<M>() -> Messages<M> { Messages::KEY }
 impl<M: crate::name::Message> EnvKey for Messages<M> {
     type Value = crate::strings::SharedStrings<M>;
     fn default() -> Self::Value { Rc::new(crate::strings::English) }
-    fn subtree(&self, _: &Ctx) -> Option<Self::Value> { crate::strings::installed_strings::<M>() }
+    fn subtree(&self, _: &Ctx<'_>) -> Option<Self::Value> { crate::strings::installed_strings::<M>() }
     fn provide_in<'b>(&self, value: Self::Value, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
         crate::rx::provide_strings(Some(Inherit::From(crate::inherit::Terminal::Root)), value, children)
     }
@@ -270,8 +270,8 @@ impl EnvKey for Locale {
     fn default() -> Self::Value { crate::strings::Locale::Translated }
     fn window(&self) -> Self::Value { crate::strings::locale() }
     fn set_window(&self, value: Self::Value) { crate::strings::set_locale(value) }
-    fn track(&self, cx: &Ctx) { crate::rx::env::track(cx, crate::rx::env::Env::Settings); }
-    fn subtree(&self, _: &Ctx) -> Option<Self::Value> { None }
+    fn track(&self, cx: &Ctx<'_>) { crate::rx::env::track(cx, crate::rx::env::Env::Settings); }
+    fn subtree(&self, _: &Ctx<'_>) -> Option<Self::Value> { None }
 }
 
 /// How components of kind `C` look (`env::Looks::<looks::Button>::KEY`,
@@ -293,7 +293,7 @@ pub const fn looks<C>() -> Looks<C> { Looks::KEY }
 impl<C: crate::recipe::Styleable> EnvKey for Looks<C> where crate::recipe::Kit: crate::recipe::Recipe<C> {
     type Value = crate::recipe::SharedRecipe<C>;
     fn default() -> Self::Value { Rc::new(crate::recipe::Kit) }
-    fn subtree(&self, _: &Ctx) -> Option<Self::Value> { crate::recipe::installed::<C>() }
+    fn subtree(&self, _: &Ctx<'_>) -> Option<Self::Value> { crate::recipe::installed::<C>() }
     fn provide_in<'b>(&self, value: Self::Value, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
         crate::rx::provide_recipe(Some(Inherit::From(crate::inherit::Terminal::Root)), value, children)
     }
@@ -313,8 +313,8 @@ impl EnvKey for Region {
     fn default() -> Self::Value { crate::intl::region() }
     fn window(&self) -> Self::Value { crate::intl::region() }
     fn set_window(&self, value: Self::Value) { crate::intl::set_region(value) }
-    fn track(&self, cx: &Ctx) { crate::rx::env::track(cx, crate::rx::env::Env::Region); }
-    fn subtree(&self, cx: &Ctx) -> Option<Self::Value> { self.track(cx); Some(crate::intl::region()) }
+    fn track(&self, cx: &Ctx<'_>) { crate::rx::env::track(cx, crate::rx::env::Env::Region); }
+    fn subtree(&self, cx: &Ctx<'_>) -> Option<Self::Value> { self.track(cx); Some(crate::intl::region()) }
     fn provide_in<'b>(&self, value: Self::Value, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
         crate::rx::provide_with(crate::intl::rx_region(value), children)
     }
@@ -328,8 +328,8 @@ impl EnvKey for Layout {
     fn default() -> Self::Value { crate::style::LayoutDefaults::CRAFT }
     fn window(&self) -> Self::Value { crate::style::layout_defaults() }
     fn set_window(&self, value: Self::Value) { crate::style::set_layout_defaults(value) }
-    fn track(&self, cx: &Ctx) { crate::rx::env::track(cx, crate::rx::env::Env::Settings); }
-    fn subtree(&self, _: &Ctx) -> Option<Self::Value> { None }
+    fn track(&self, cx: &Ctx<'_>) { crate::rx::env::track(cx, crate::rx::env::Env::Settings); }
+    fn subtree(&self, _: &Ctx<'_>) -> Option<Self::Value> { None }
     fn provide_in<'b>(&self, value: Self::Value, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
         crate::rx::provide_with(crate::style::ScopedLayout(crate::style::new_scope(value)), children)
     }
@@ -343,8 +343,8 @@ impl EnvKey for ReducedMotion {
     fn default() -> bool { false }
     fn window(&self) -> bool { crate::motion::reduced_motion() }
     fn set_window(&self, value: bool) { crate::motion::set_reduced_motion(value) }
-    fn track(&self, cx: &Ctx) { crate::rx::env::track(cx, crate::rx::env::Env::Prefs); }
-    fn subtree(&self, _: &Ctx) -> Option<bool> { None }
+    fn track(&self, cx: &Ctx<'_>) { crate::rx::env::track(cx, crate::rx::env::Env::Prefs); }
+    fn subtree(&self, _: &Ctx<'_>) -> Option<bool> { None }
 }
 
 /// Whether the window is maximized: the host says, and a title bar shows
@@ -361,8 +361,8 @@ impl EnvKey for Maximized {
     fn set_window(&self, value: bool) {
         if MAXIMIZED.with(|m| m.replace(value)) != value { crate::rx::env::changed(crate::rx::env::Env::Prefs); }
     }
-    fn track(&self, cx: &Ctx) { crate::rx::env::track(cx, crate::rx::env::Env::Prefs); }
-    fn subtree(&self, _: &Ctx) -> Option<bool> { None }
+    fn track(&self, cx: &Ctx<'_>) { crate::rx::env::track(cx, crate::rx::env::Env::Prefs); }
+    fn subtree(&self, _: &Ctx<'_>) -> Option<bool> { None }
 }
 
 /// A design system over a subtree, as one bundle of refinements
@@ -405,7 +405,7 @@ impl EnvKey for Platform {
     fn default() -> Self::Value { None }
     fn window(&self) -> Self::Value { crate::platform::host() }
     fn set_window(&self, value: Self::Value) { crate::platform::set_host(value) }
-    fn subtree(&self, _: &Ctx) -> Option<Self::Value> { None }
+    fn subtree(&self, _: &Ctx<'_>) -> Option<Self::Value> { None }
 }
 
 /// Whether the primary shortcut modifier (`mod-`) is Command rather than
@@ -420,7 +420,7 @@ impl EnvKey for PrimaryIsCommand {
     fn default() -> Option<bool> { None }
     fn window(&self) -> Option<bool> { crate::platform::primary_override() }
     fn set_window(&self, value: Option<bool>) { crate::platform::set_primary_override(value) }
-    fn subtree(&self, _: &Ctx) -> Option<Option<bool>> { None }
+    fn subtree(&self, _: &Ctx<'_>) -> Option<Option<bool>> { None }
 }
 
 /// Where fonts a stack names come from when none is loaded: the host's
@@ -434,7 +434,7 @@ impl EnvKey for FontSource {
     fn default() -> Self::Value { None }
     fn window(&self) -> Self::Value { crate::text::font_source() }
     fn set_window(&self, value: Self::Value) { crate::text::set_font_source(value) }
-    fn subtree(&self, _: &Ctx) -> Option<Self::Value> { None }
+    fn subtree(&self, _: &Ctx<'_>) -> Option<Self::Value> { None }
 }
 
 /// Where a font comes from for a character no loaded font has
@@ -447,7 +447,7 @@ impl EnvKey for FallbackSource {
     fn default() -> Self::Value { None }
     fn window(&self) -> Self::Value { crate::text::fallback_source() }
     fn set_window(&self, value: Self::Value) { crate::text::set_fallback_source(value) }
-    fn subtree(&self, _: &Ctx) -> Option<Self::Value> { None }
+    fn subtree(&self, _: &Ctx<'_>) -> Option<Self::Value> { None }
 }
 
 /// Whether preference `K` is on (`Pref(Density::Compact)`): the kit's
@@ -463,8 +463,8 @@ impl<K: crate::name::Names<crate::name::kind::Pref>> EnvKey for Pref<K> {
     fn default() -> bool { false }
     fn window(&self) -> bool { crate::condition::pref(self.0.clone()) }
     fn set_window(&self, value: bool) { crate::condition::set_pref(self.0.clone(), value) }
-    fn track(&self, cx: &Ctx) { crate::rx::env::track(cx, crate::rx::env::Env::Prefs); }
-    fn subtree(&self, cx: &Ctx) -> Option<bool> {
+    fn track(&self, cx: &Ctx<'_>) { crate::rx::env::track(cx, crate::rx::env::Env::Prefs); }
+    fn subtree(&self, cx: &Ctx<'_>) -> Option<bool> {
         let on = crate::condition::subtree_pref(&self.0)?;
         self.track(cx);
         Some(on)
@@ -477,7 +477,7 @@ impl<K: crate::name::Names<crate::name::kind::Pref>> EnvKey for Pref<K> {
             crate::rx::provide_with(slot.0, children)
         })
     }
-    fn provide_rule_in<'b>(&self, rule: impl Fn(&Ctx) -> bool + 'b, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
+    fn provide_rule_in<'b>(&self, rule: impl Fn(&Ctx<'b>) -> bool + 'b, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
         let key = self.0.clone();
         crate::rx::view(move |cx| {
             let (overrides, on) = pref_slot(cx, &key);

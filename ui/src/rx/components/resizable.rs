@@ -144,7 +144,7 @@ impl<'b> From<Resizable<'b>> for View<'b> {
             root = root.w_full().h_full().bounds(bounds);
             let count = panels.len();
             for (i, panel) in panels.into_iter().enumerate() {
-                let size = move |cx: &Ctx| cx[sizes].get(i).copied();
+                let size = move |cx: &Ctx<'b>| cx[sizes].get(i).copied();
                 let el = div().overflow_hidden()
                     .style_with(move |cx, s| match size(cx) {
                         Some(px) if vertical => s.h(crate::style::px(px)).w_full(),

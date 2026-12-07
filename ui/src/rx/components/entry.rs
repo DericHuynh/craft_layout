@@ -44,7 +44,7 @@ impl<'b> From<Rating<'b>> for View<'b> {
         let Rating { value, hovered, max, disabled, color, label, id, style } = r;
         crate::rx::view(move |cx| {
             let value = cx.place(value);
-            let get = move |cx: &Ctx| cx[value].clone();
+            let get = move |cx: &Ctx<'b>| cx[value].clone();
             let set = move |cx: &mut Ui<'b>, v: usize| cx[value] = v;
             use crate::keymap::KitAction;
             use crate::looks::RatingPart;
@@ -79,8 +79,8 @@ impl<'b> From<Rating<'b>> for View<'b> {
                 });
             if let Some(label) = label { root = root.aria_label(label.clone()); }
             for star in 1..=max {
-                let on = move |cx: &Ctx| cx[value] >= star || cx[hovered] >= star;
-                let chosen = move |cx: &Ctx| cx[value] >= star;
+                let on = move |cx: &Ctx<'b>| cx[value] >= star || cx[hovered] >= star;
+                let chosen = move |cx: &Ctx<'b>| cx[value] >= star;
                 let icon = |filled: bool| {
                     let icon = crate::rx::icon(crate::components::IconName::Star).look(&look(RatingPart::Star));
                     let icon = if filled { icon.filled() } else { icon };
@@ -143,7 +143,7 @@ impl<'b> From<Stepper<'b>> for View<'b> {
         crate::rx::view(move |cx| {
             use crate::looks::{StepPhase, StepperOptions, StepperPart};
             let value = cx.place(value);
-            let get = move |cx: &Ctx| cx[value].clone();
+            let get = move |cx: &Ctx<'b>| cx[value].clone();
             let set = move |cx: &mut Ui<'b>, v: usize| cx[value] = v;
             
             let current = cx.derive(get);
@@ -157,7 +157,7 @@ impl<'b> From<Stepper<'b>> for View<'b> {
             let row = if vertical { div().look(&kit::<crate::looks::Toolbar>(&true)) } else { crate::rx::row().items_start().gap_1() };
             let mut bar = roving(cx, row.role(Role::Toolbar), vertical, disabled);
             for (at, step) in steps.into_iter().enumerate() {
-                let phase = move |cx: &Ctx| { let now = cx[current]; if at < now { StepPhase::Done } else if at == now { StepPhase::Current } else { StepPhase::Next } };
+                let phase = move |cx: &Ctx<'b>| { let now = cx[current]; if at < now { StepPhase::Done } else if at == now { StepPhase::Current } else { StepPhase::Next } };
                 let off = step.disabled;
                 // Its look by phase: the phase's look over the one for steps to come.
                 let marker = div().look(&look(StepperPart::Marker, StepPhase::Next))
@@ -278,7 +278,7 @@ impl<'b> From<OtpInput<'b>> for View<'b> {
             let when_active: &'b StyleRefinement = cx.alloc(look(OtpPart::Cell).selected);
             for at in 0..length {
                 // The box the next digit goes in (the last, once full).
-                let active = move |cx: &Ctx| cx[focused] && cx[draft].chars().count().min(length - 1) == at;
+                let active = move |cx: &Ctx<'b>| cx[focused] && cx[draft].chars().count().min(length - 1) == at;
                 cells = cells.child(crate::rx::row().look(&look(OtpPart::Cell))
                     .style_with(move |cx, s| if active(cx) { let mut s = s; s.refine(&when_active); s } else { s })
                     .child(crate::rx::text(move |cx| crate::rx::Text::data(match cx[draft].chars().nth(at) { Some(_) if masked => String::from("•"), Some(c) => c.to_string(), None => String::new() }))));

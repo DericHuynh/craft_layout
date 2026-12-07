@@ -328,7 +328,7 @@ fn row53_a_launcher_search_is_heard_without_looking() {
     let mut app = Harness::rx(500.0, 400.0, move |cx| {
         let query = cx.input(String::new());
         let selected = cx.input(0usize);
-        let results = move |cx: &Ctx| files.iter().filter(|f| !cx[query].is_empty() && f.contains(cx[query].as_str())).map(|f| f.to_string()).collect::<Vec<_>>();
+        let results = move |cx: &Ctx<'b>| files.iter().filter(|f| !cx[query].is_empty() && f.contains(cx[query].as_str())).map(|f| f.to_string()).collect::<Vec<_>>();
         let o = o.clone();
         column()
             .child(column().on(KeyDown, move |cx, event| {

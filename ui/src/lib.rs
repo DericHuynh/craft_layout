@@ -45,7 +45,7 @@ extern crate self as craft_ui;
 /// craft_reactive, for `#[derive(Model)]` in an app that names only
 /// craft_ui.
 #[doc(hidden)]
-pub use craft_reactive as __reactive;
+pub use craft_planes as __reactive;
 
 /// A public enum that can grow: `#[non_exhaustive]`, with exhaustive
 /// views in a hidden module named after it (`Role` → `role_views`) and

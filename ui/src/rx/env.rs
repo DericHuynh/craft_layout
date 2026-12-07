@@ -43,7 +43,7 @@ crate::local::window_local! {
 }
 
 /// The versions, made with the root.
-pub(super) fn install(root: &mut Ctx) {
+pub(super) fn install(root: &mut Ctx<'_>) {
     let versions = core::array::from_fn(|_| Some(NonNull::from(root.input(0u64))));
     VERSIONS.with(|v| v.set(versions));
     SEEN.with(|s| s.set(CHANGES.with(|c| c.get())));
@@ -58,7 +58,7 @@ pub(crate) fn changed(env: Env) {
 /// Reads `env`'s version: the rule follows its changes. An effect that
 /// resolves against `env` in its apply returns it, so a change applies
 /// (effects skip equal results).
-pub(crate) fn track(cx: &Ctx, env: Env) -> u64 {
+pub(crate) fn track(cx: &Ctx<'_>, env: Env) -> u64 {
     match VERSIONS.with(|v| v.get())[env as usize] {
         // SAFETY: a cell of the root, which outlives every rule and is never
         // freed before it.

@@ -20,14 +20,14 @@ use crate::motion::Motion;
 /// A row per item of `items` (any iterator: a `Vec`, a range, a filtered
 /// `iter()`), by position until [`key`](ForEach::key) keys it; finished by
 /// [`row`](ForEach::row).
-pub fn for_each<'b, T: PartialEq + Clone + 'static, I: IntoIterator<Item = T>>(items: impl Fn(&Ctx) -> I + 'b) -> ForEach<'b, T, usize> {
+pub fn for_each<'b, T: PartialEq + Clone + 'static, I: IntoIterator<Item = T>>(items: impl Fn(&Ctx<'b>) -> I + 'b) -> ForEach<'b, T, usize> {
     ForEach { items: Box::new(move |cx| items(cx).into_iter().enumerate().collect()), empty: None, presence: None }
 }
 
 /// A list being built ([`for_each`]).
 pub struct ForEach<'b, T, K> {
     /// Each row's key and item, in order: by position until keyed.
-    items: Box<dyn Fn(&Ctx) -> Vec<(K, T)> + 'b>,
+    items: Box<dyn Fn(&Ctx<'b>) -> Vec<(K, T)> + 'b>,
     empty: Option<Branch<'b>>,
     presence: Option<Motion>,
 }
@@ -98,8 +98,8 @@ pub fn for_each_in<'b, K: Ord + Clone + 'static, V: 'static>(shown: impl Shown<'
 
 /// A list of entries being built ([`for_each_in`]).
 pub struct ForEachIn<'b, K: 'static, V: 'static> {
-    source: &'b Keyed<'static, K, V>,
-    keys: Box<dyn Fn(&Ctx) -> Vec<K> + 'b>,
+    source: Keyed<'b, K, V>,
+    keys: Box<dyn Fn(&Ctx<'b>) -> Vec<K> + 'b>,
     empty: Option<Branch<'b>>,
     presence: Option<Motion>,
 }

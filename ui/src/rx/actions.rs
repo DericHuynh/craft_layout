@@ -36,7 +36,7 @@ impl<'b> Ui<'b> {
     /// holds (a Save while there are changes): a key does not run it,
     /// and buttons, commands and menu items made from it are disabled.
     /// Several rules for one action must all hold.
-    pub fn enable(&mut self, action: impl Action, rule: impl Fn(&Ctx) -> bool + 'b) {
+    pub fn enable(&mut self, action: impl Action, rule: impl Fn(&Ctx<'b>) -> bool + 'b) {
         let name = crate::name::intern(&action);
         let cell: NonNull<craft_reactive::Derived<'static, bool>> = NonNull::from(self.derive(rule));
         AVAILABLE.with(|a| a.borrow_mut().push((name, cell)));
@@ -51,7 +51,7 @@ impl<'b> Ui<'b> {
 
 /// Whether the action named `name` is available: every rule given for it
 /// holds (none given: it is). In a rule, follows them.
-pub(crate) fn enabled(cx: &Ctx, name: NameId) -> bool {
+pub(crate) fn enabled(cx: &Ctx<'_>, name: NameId) -> bool {
     crate::rx::env::track(cx, crate::rx::env::Env::App);
     let cells: Vec<_> = AVAILABLE.with(|a| a.borrow().iter().filter(|(n, _)| *n == name).map(|(_, c)| *c).collect());
     // SAFETY: a cell is in the list only while its scope lives (`enable`).

@@ -155,7 +155,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -
     let first_weekday = crate::intl::first_weekday();
     let in_years = move |d: Date| d.year() >= years.0 && d.year() <= years.1;
     let this = cx.this();
-    let pick = move |cx: &mut Ctx, day: Date| {
+    let pick = move |cx: &mut Ctx<'b>, day: Date| {
         if off(day) || !in_years(day) { return; }
         cx[cursor] = day;
         if day.first_of_month() != cx[month] { cx[month] = day.first_of_month(); }
@@ -170,7 +170,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -
     // Focus follows the cursor in the grid, once it has focus.
     let grid_focused = cx.input(false);
     // Back and on: a month, a year, a page of years, within the years.
-    let step = move |cx: &mut Ctx, forward: bool| {
+    let step = move |cx: &mut Ctx<'b>, forward: bool| {
         let sign = if forward { 1 } else { -1 };
         match cx[view] {
             CalendarView::Day => { let to = cx[month].add_months(sign); if in_years(to) { cx[month] = to; } }
@@ -178,7 +178,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -
             CalendarView::Year => { let to = cx[page] + YEARS * sign; if to <= years.1 && to + YEARS - 1 >= years.0 { cx[page] = to; } }
         }
     };
-    let can_step = move |cx: &Ctx, forward: bool| match cx[view] {
+    let can_step = move |cx: &Ctx<'b>, forward: bool| match cx[view] {
         CalendarView::Day => in_years(cx[month].add_months(if forward { 1 } else { -1 })),
         CalendarView::Month => in_years(cx[month].add_months(if forward { 12 } else { -12 })),
         CalendarView::Year => if forward { cx[page] + YEARS <= years.1 } else { cx[page] > years.0 },
@@ -220,11 +220,11 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -
         let week = w.cx[w.item];
         let mut row = crate::rx::row().role(Role::Row);
         for d in 0..7 {
-            let at = move |cx: &Ctx| cx[shown_weeks].get(week).map(|w| w[d]);
-            let outside = move |cx: &Ctx| at(cx).is_none_or(|x| x.first_of_month() != cx[month]);
-            let usable = move |cx: &Ctx| at(cx).is_some_and(|x| !off(x) && in_years(x));
-            let picked = move |cx: &Ctx| at(cx).is_some_and(|x| cx[value].picked(x));
-            let between = move |cx: &Ctx| at(cx).is_some_and(|x| cx[value].between(x));
+            let at = move |cx: &Ctx<'b>| cx[shown_weeks].get(week).map(|w| w[d]);
+            let outside = move |cx: &Ctx<'b>| at(cx).is_none_or(|x| x.first_of_month() != cx[month]);
+            let usable = move |cx: &Ctx<'b>| at(cx).is_some_and(|x| !off(x) && in_years(x));
+            let picked = move |cx: &Ctx<'b>| at(cx).is_some_and(|x| cx[value].picked(x));
+            let between = move |cx: &Ctx<'b>| at(cx).is_some_and(|x| cx[value].between(x));
             let me = w.cx.node_ref();
             // The cursor's cell takes focus while the grid has it.
             w.cx.effect(move |cx| cx[grid_focused] && at(cx) == Some(cx[cursor]), move |cx, mine| if mine && let Some(el) = cx[me] { el.focus(); });
@@ -278,7 +278,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -
         let mut row = crate::rx::row().gap_1();
         for c in 0..3u8 {
             let m = r * 3 + c + 1;
-            let date = move |cx: &Ctx| Date::new(cx[month].year(), m, 1);
+            let date = move |cx: &Ctx<'b>| Date::new(cx[month].year(), m, 1);
             row = row.item(div().h_9().rounded_md().flex_row().items_center().justify_center().text_sm().role(Role::Button).focusable().cursor_pointer()
                 .when(State::Hover, move |s| s.bg(colors.accent))
                 .state(State::Selected, move |cx| cx[month].month() == m)
@@ -293,8 +293,8 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -
     for r in 0..4 {
         let mut row = crate::rx::row().gap_1();
         for c in 0..5 {
-            let year = move |cx: &Ctx| cx[page] + r * 5 + c;
-            let shown = move |cx: &Ctx| year(cx) >= years.0 && year(cx) <= years.1;
+            let year = move |cx: &Ctx<'b>| cx[page] + r * 5 + c;
+            let shown = move |cx: &Ctx<'b>| year(cx) >= years.0 && year(cx) <= years.1;
             row = row.item(div().h_9().rounded_md().flex_row().items_center().justify_center().text_sm().role(Role::Button).focusable().cursor_pointer()
                 .when(State::Hover, move |s| s.bg(colors.accent))
                 .state(State::Selected, move |cx| cx[month].year() == year(cx))
@@ -311,7 +311,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -
         }
         year_rows = year_rows.child(row);
     }
-    let shows = move |which: CalendarView| move |cx: &Ctx, s: crate::style::StyleRefinement| if cx[view] == which { s } else { s.hidden() };
+    let shows = move |which: CalendarView| move |cx: &Ctx<'b>, s: crate::style::StyleRefinement| if cx[view] == which { s } else { s.hidden() };
     let mut root = crate::rx::column().gap_2().p_3().w(crate::style::px(280.0))
         .child(header)
         .child(day_grid.style_with(shows(CalendarView::Day)))

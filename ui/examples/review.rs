@@ -151,7 +151,7 @@ impl<'b> Tracker<'b> {
     /// Called from the button and from the dialog's Enter alike. A handler
     /// is one transaction: readers see the issue, the cleared draft and the
     /// closed dialog together.
-    fn create(self, cx: &mut Ctx) {
+    fn create(self, cx: &mut Ctx<'b>) {
         if cx[self.draft].trim().is_empty() { return; }
         let id = cx[self.next];
         cx[self.next] += 1;
@@ -162,13 +162,13 @@ impl<'b> Tracker<'b> {
         cx[self.adding] = false;
     }
 
-    fn close(self, cx: &mut Ctx, id: u32) {
+    fn close(self, cx: &mut Ctx<'b>, id: u32) {
         // An entry's cells: one field written, its readers alone run.
         let issue = cx.entry(self.issues, id);
         cx[issue.open] = false;
     }
 
-    fn close_all(self, cx: &mut Ctx) {
+    fn close_all(self, cx: &mut Ctx<'b>) {
         let ids: Vec<u32> = cx.iter(self.issues).map(|(&id, _)| id).collect();
         for id in ids { self.close(cx, id); }
     }
@@ -197,7 +197,7 @@ impl<'b> Tracker<'b> {
 
     /// Open issues per priority, counted in one pass.
     fn chart(self) -> impl IntoView<'b> {
-        let counts = move |cx: &Ctx| {
+        let counts = move |cx: &Ctx<'b>| {
             let mut n = [0.0f32; 3];
             for (_, i) in cx.iter(self.issues).filter(|(_, i)| i.open) { n[PRIOS.iter().position(|p| *p == i.prio).unwrap_or(0)] += 1.0; }
             PRIOS.iter().cloned().zip(n).collect::<Vec<_>>()

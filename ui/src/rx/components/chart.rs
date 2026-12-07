@@ -88,14 +88,14 @@ const LABEL_SIZE: f32 = 11.0;
 #[derive(Clone, Copy, PartialEq)]
 enum Kind { Bar, Line { area: bool, dots: bool }, Pie { inner: f32 }, Candle, Radar }
 
-type Rule<'b, T> = Box<dyn Fn(&Ctx) -> Vec<T> + 'b>;
+type Rule<'b, T> = Box<dyn Fn(&Ctx<'b>) -> Vec<T> + 'b>;
 
 /// A chart ([module docs](self)): [`Chart::bar`], [`Chart::line`],
 /// [`Chart::area`] or [`Chart::pie`].
 pub struct Chart<'b, T: 'static> {
     kind: Kind,
     rows: Rule<'b, T>,
-    label: Box<dyn Fn(&Ctx, &T) -> Text + 'b>,
+    label: Box<dyn Fn(&Ctx<'b>, &T) -> Text + 'b>,
     value: Box<dyn Fn(&T) -> f32 + 'b>,
     /// A candle's open, high, low and close.
     ohlc: Option<Box<dyn Fn(&T) -> [f32; 4] + 'b>>,
@@ -111,34 +111,34 @@ pub struct Chart<'b, T: 'static> {
 /// `Chart::lines(|_| vec![(1, 3.0), (2, 5.0)])`.
 impl<'b, L: crate::rx::ItemText + Clone + PartialEq + 'static> Chart<'b, (L, f32)> {
     /// A bar per pair.
-    pub fn bars(series: impl Fn(&Ctx) -> Vec<(L, f32)> + 'b) -> Self { Chart::new(Kind::Bar, series, |_, p: &(L, f32)| p.0.item_text(), |p| p.1) }
+    pub fn bars(series: impl Fn(&Ctx<'b>) -> Vec<(L, f32)> + 'b) -> Self { Chart::new(Kind::Bar, series, |_, p: &(L, f32)| p.0.item_text(), |p| p.1) }
     /// A line through the pairs, a dot at each.
-    pub fn lines(series: impl Fn(&Ctx) -> Vec<(L, f32)> + 'b) -> Self { Chart::new(Kind::Line { area: false, dots: true }, series, |_, p: &(L, f32)| p.0.item_text(), |p| p.1) }
+    pub fn lines(series: impl Fn(&Ctx<'b>) -> Vec<(L, f32)> + 'b) -> Self { Chart::new(Kind::Line { area: false, dots: true }, series, |_, p: &(L, f32)| p.0.item_text(), |p| p.1) }
     /// The pairs as a filled area.
-    pub fn areas(series: impl Fn(&Ctx) -> Vec<(L, f32)> + 'b) -> Self { Chart::new(Kind::Line { area: true, dots: false }, series, |_, p: &(L, f32)| p.0.item_text(), |p| p.1) }
+    pub fn areas(series: impl Fn(&Ctx<'b>) -> Vec<(L, f32)> + 'b) -> Self { Chart::new(Kind::Line { area: true, dots: false }, series, |_, p: &(L, f32)| p.0.item_text(), |p| p.1) }
     /// A slice per pair.
-    pub fn pies(series: impl Fn(&Ctx) -> Vec<(L, f32)> + 'b) -> Self { Chart::new(Kind::Pie { inner: 0.0 }, series, |_, p: &(L, f32)| p.0.item_text(), |p| p.1) }
+    pub fn pies(series: impl Fn(&Ctx<'b>) -> Vec<(L, f32)> + 'b) -> Self { Chart::new(Kind::Pie { inner: 0.0 }, series, |_, p: &(L, f32)| p.0.item_text(), |p| p.1) }
     /// A spoke per pair.
-    pub fn radars(series: impl Fn(&Ctx) -> Vec<(L, f32)> + 'b) -> Self { Chart::new(Kind::Radar, series, |_, p: &(L, f32)| p.0.item_text(), |p| p.1) }
+    pub fn radars(series: impl Fn(&Ctx<'b>) -> Vec<(L, f32)> + 'b) -> Self { Chart::new(Kind::Radar, series, |_, p: &(L, f32)| p.0.item_text(), |p| p.1) }
 }
 
 impl<'b, T: Clone + PartialEq + 'static> Chart<'b, T> {
-    fn new<L: Into<Text>>(kind: Kind, rows: impl Fn(&Ctx) -> Vec<T> + 'b, label: impl Fn(&Ctx, &T) -> L + 'b, value: impl Fn(&T) -> f32 + 'b) -> Self {
+    fn new<L: Into<Text>>(kind: Kind, rows: impl Fn(&Ctx<'b>) -> Vec<T> + 'b, label: impl Fn(&Ctx<'b>, &T) -> L + 'b, value: impl Fn(&T) -> f32 + 'b) -> Self {
         Chart { kind, rows: Box::new(rows), label: Box::new(move |cx, t| label(cx, t).into()), value: Box::new(value), ohlc: None, color: None, ticks: 4, name: None, id: None }
     }
     /// A bar per row.
-    pub fn bar<L: Into<Text>>(rows: impl Fn(&Ctx) -> Vec<T> + 'b, label: impl Fn(&Ctx, &T) -> L + 'b, value: impl Fn(&T) -> f32 + 'b) -> Self { Chart::new(Kind::Bar, rows, label, value) }
+    pub fn bar<L: Into<Text>>(rows: impl Fn(&Ctx<'b>) -> Vec<T> + 'b, label: impl Fn(&Ctx<'b>, &T) -> L + 'b, value: impl Fn(&T) -> f32 + 'b) -> Self { Chart::new(Kind::Bar, rows, label, value) }
     /// A line through the rows, a dot on each.
-    pub fn line<L: Into<Text>>(rows: impl Fn(&Ctx) -> Vec<T> + 'b, label: impl Fn(&Ctx, &T) -> L + 'b, value: impl Fn(&T) -> f32 + 'b) -> Self { Chart::new(Kind::Line { area: false, dots: true }, rows, label, value) }
+    pub fn line<L: Into<Text>>(rows: impl Fn(&Ctx<'b>) -> Vec<T> + 'b, label: impl Fn(&Ctx<'b>, &T) -> L + 'b, value: impl Fn(&T) -> f32 + 'b) -> Self { Chart::new(Kind::Line { area: false, dots: true }, rows, label, value) }
     /// A line with the area under it filled.
-    pub fn area<L: Into<Text>>(rows: impl Fn(&Ctx) -> Vec<T> + 'b, label: impl Fn(&Ctx, &T) -> L + 'b, value: impl Fn(&T) -> f32 + 'b) -> Self { Chart::new(Kind::Line { area: true, dots: false }, rows, label, value) }
+    pub fn area<L: Into<Text>>(rows: impl Fn(&Ctx<'b>) -> Vec<T> + 'b, label: impl Fn(&Ctx<'b>, &T) -> L + 'b, value: impl Fn(&T) -> f32 + 'b) -> Self { Chart::new(Kind::Line { area: true, dots: false }, rows, label, value) }
     /// A slice per row, a share of the whole; a legend under it.
-    pub fn pie<L: Into<Text>>(rows: impl Fn(&Ctx) -> Vec<T> + 'b, label: impl Fn(&Ctx, &T) -> L + 'b, value: impl Fn(&T) -> f32 + 'b) -> Self { Chart::new(Kind::Pie { inner: 0.0 }, rows, label, value) }
+    pub fn pie<L: Into<Text>>(rows: impl Fn(&Ctx<'b>) -> Vec<T> + 'b, label: impl Fn(&Ctx<'b>, &T) -> L + 'b, value: impl Fn(&T) -> f32 + 'b) -> Self { Chart::new(Kind::Pie { inner: 0.0 }, rows, label, value) }
     /// A candle per row from its open, high, low and close: a wick from low
     /// to high, a body from open to close, the theme's bullish color when
     /// it closed at or above its open and bearish below. The axis fits the
     /// prices, not zero.
-    pub fn candlestick<L: Into<Text>>(rows: impl Fn(&Ctx) -> Vec<T> + 'b, label: impl Fn(&Ctx, &T) -> L + 'b, ohlc: impl Fn(&T) -> [f32; 4] + 'b) -> Self {
+    pub fn candlestick<L: Into<Text>>(rows: impl Fn(&Ctx<'b>) -> Vec<T> + 'b, label: impl Fn(&Ctx<'b>, &T) -> L + 'b, ohlc: impl Fn(&T) -> [f32; 4] + 'b) -> Self {
         let ohlc: alloc::rc::Rc<dyn Fn(&T) -> [f32; 4] + 'b> = alloc::rc::Rc::new(ohlc);
         let close = ohlc.clone();
         let mut chart = Chart::new(Kind::Candle, rows, label, move |t| close(t)[3]);
@@ -147,7 +147,7 @@ impl<'b, T: Clone + PartialEq + 'static> Chart<'b, T> {
     }
     /// A spoke per row around a center, the rows' values joined into a
     /// shape over rings at the axis's ticks.
-    pub fn radar<L: Into<Text>>(rows: impl Fn(&Ctx) -> Vec<T> + 'b, label: impl Fn(&Ctx, &T) -> L + 'b, value: impl Fn(&T) -> f32 + 'b) -> Self { Chart::new(Kind::Radar, rows, label, value) }
+    pub fn radar<L: Into<Text>>(rows: impl Fn(&Ctx<'b>) -> Vec<T> + 'b, label: impl Fn(&Ctx<'b>, &T) -> L + 'b, value: impl Fn(&T) -> f32 + 'b) -> Self { Chart::new(Kind::Radar, rows, label, value) }
     /// A pie with a hole, its radius this share of the pie's (a donut).
     pub fn inner_radius(mut self, ratio: f32) -> Self { if let Kind::Pie { inner } = &mut self.kind { *inner = ratio.clamp(0.0, 0.95); } self }
     /// Each row's color (else the theme's chart colors in turn; a line's is
@@ -168,7 +168,7 @@ impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
         crate::rx::view(move |cx| {
             let Chart { kind, rows, label, value, ohlc, color, ticks, name, id } = chart;
             let ohlc: Option<&'b dyn Fn(&T) -> [f32; 4]> = match ohlc { Some(f) => Some(&**cx.alloc(f)), None => None };
-            let label: &'b dyn Fn(&Ctx, &T) -> Text = cx.alloc(label);
+            let label: &'b dyn Fn(&Ctx<'b>, &T) -> Text = cx.alloc(label);
             let value: &'b dyn Fn(&T) -> f32 = cx.alloc(value);
             let color: Option<&'b dyn Fn(&T) -> Color> = match color { Some(f) => Some(&**cx.alloc(f)), None => None };
             let rows = cx.derive(move |cx| rows(cx));
@@ -181,7 +181,7 @@ impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
             let frame = cx.bounds_cell();
             // The plot's place within the chart's box.
             let plot = move |b: crate::paint::Bounds| (LEFT, TOP, (b.width - LEFT - RIGHT).max(0.0), (b.height - TOP - BOTTOM).max(0.0));
-            let values = move |cx: &Ctx| cx[rows].iter().map(|t| value(t)).collect::<Vec<f32>>();
+            let values = move |cx: &Ctx<'b>| cx[rows].iter().map(|t| value(t)).collect::<Vec<f32>>();
             // The pie's center and radius, and each slice's angles.
             let pie_geometry = move |b: crate::paint::Bounds| {
                 let r = (b.width.min(b.height) / 2.0 - 4.0).max(0.0);
@@ -201,7 +201,7 @@ impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
                 vals.iter().map(|v| { let sweep = if total > 0.0 { v.max(0.0) / total * core::f32::consts::TAU } else { 0.0 }; let s = (at, at + sweep); at += sweep; s }).collect::<Vec<_>>()
             };
             // Which row is under a point in the chart's box.
-            let row_at = move |cx: &Ctx, (x, y): (f32, f32)| -> Option<usize> {
+            let row_at = move |cx: &Ctx<'b>, (x, y): (f32, f32)| -> Option<usize> {
                 let n = cx[rows].len();
                 if n == 0 { return None; }
                 let b = cx[frame];
@@ -354,7 +354,7 @@ impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
                     }
                 });
             // The row under the pointer, in real text near it.
-            let tip_at = move |cx: &Ctx| -> (f32, f32) {
+            let tip_at = move |cx: &Ctx<'b>| -> (f32, f32) {
                 let b = cx[frame];
                 let n = cx[rows].len().max(1);
                 let Some(i) = cx[hovered] else { return (0.0, 0.0) };
@@ -378,7 +378,7 @@ impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
                     .place(crate::rx::At::overlay_with(move |cx, at| { let (x, y) = tip_at(cx); at.left(crate::style::px(x + 8.0)).top(crate::style::px(y)) }))
                     .into()
             });
-            let summary = move |cx: &Ctx| {
+            let summary = move |cx: &Ctx<'b>| {
                 let parts: Vec<String> = cx[rows].iter().map(|t| alloc::format!("{} {}", label(cx, t).words(), number(value(t)))).collect();
                 Text::data(crate::intl::list(&parts, crate::intl::ListKind::And))
             };
@@ -518,8 +518,8 @@ pub(crate) fn sankey_layout(n: usize, links: &[(usize, usize, f32)], width: f32,
 /// its flow, joined by bands as thick as theirs. The pointer over a node
 /// shows its name and flow; assistive technology reads the flows.
 pub struct Sankey<'b, N: 'static> {
-    links: Box<dyn Fn(&Ctx) -> Vec<(N, N, f32)> + 'b>,
-    label: Box<dyn Fn(&Ctx, &N) -> Text + 'b>,
+    links: Box<dyn Fn(&Ctx<'b>) -> Vec<(N, N, f32)> + 'b>,
+    label: Box<dyn Fn(&Ctx<'b>, &N) -> Text + 'b>,
     name: Option<Text>,
     id: Option<crate::name::NameId>,
 }
@@ -527,7 +527,7 @@ pub struct Sankey<'b, N: 'static> {
 impl<'b, N: Clone + PartialEq + 'static> Sankey<'b, N> {
     /// The flows `links` gives (source, target, amount), nodes named by
     /// `label`.
-    pub fn new<L: Into<Text>>(links: impl Fn(&Ctx) -> Vec<(N, N, f32)> + 'b, label: impl Fn(&Ctx, &N) -> L + 'b) -> Self {
+    pub fn new<L: Into<Text>>(links: impl Fn(&Ctx<'b>) -> Vec<(N, N, f32)> + 'b, label: impl Fn(&Ctx<'b>, &N) -> L + 'b) -> Self {
         Sankey { links: Box::new(links), label: Box::new(move |cx, n| label(cx, n).into()), name: None, id: None }
     }
 }
@@ -536,7 +536,7 @@ impl<'b, N: Clone + PartialEq + 'static> From<Sankey<'b, N>> for View<'b> {
     fn from(sankey: Sankey<'b, N>) -> View<'b> {
         crate::rx::view(move |cx| {
             let Sankey { links, label, name, id } = sankey;
-            let label: &'b dyn Fn(&Ctx, &N) -> Text = cx.alloc(label);
+            let label: &'b dyn Fn(&Ctx<'b>, &N) -> Text = cx.alloc(label);
             // The nodes in order of first mention, and the links by index.
             let graph = cx.derive(move |cx| {
                 let given = links(cx);
@@ -549,7 +549,7 @@ impl<'b, N: Clone + PartialEq + 'static> From<Sankey<'b, N>> for View<'b> {
             let hovered = cx.input(None::<usize>);
             // The labels need room at the sides.
             let inset = 72.0;
-            let layout = move |cx: &Ctx| {
+            let layout = move |cx: &Ctx<'b>| {
                 let b = cx[frame];
                 let (nodes, joined) = &cx[graph];
                 sankey_layout(nodes.len(), joined, (b.width - 2.0 * inset).max(0.0), (b.height - 8.0).max(0.0))
@@ -602,7 +602,7 @@ impl<'b, N: Clone + PartialEq + 'static> From<Sankey<'b, N>> for View<'b> {
                     }))
                     .into()
             });
-            let summary = move |cx: &Ctx| {
+            let summary = move |cx: &Ctx<'b>| {
                 let (nodes, joined) = &cx[graph];
                 let parts: Vec<String> = joined.iter().map(|&(a, b, v)| alloc::format!("{} → {} {}", label(cx, &nodes[a]).words(), label(cx, &nodes[b]).words(), number(v))).collect();
                 Text::data(crate::intl::list(&parts, crate::intl::ListKind::And))

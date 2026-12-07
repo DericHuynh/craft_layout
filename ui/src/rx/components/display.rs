@@ -122,7 +122,7 @@ impl<'b> From<Tag> for View<'b> {
 /// A count, dot or icon over the top-right corner of a child, after the
 /// kit's `Badge`. The count follows cells; zero shows nothing.
 pub struct Badge<'b> {
-    count: Box<dyn Fn(&Ctx) -> usize + 'b>,
+    count: Box<dyn Fn(&Ctx<'b>) -> usize + 'b>,
     max: usize,
     dot: bool,
     icon: Option<crate::components::IconName>,
@@ -137,7 +137,7 @@ impl Styled for Badge<'_> {
 
 impl<'b> Badge<'b> {
     pub fn new() -> Self { Badge { count: Box::new(|_| 0), max: 99, dot: false, icon: None, color: None, child: None, style: StyleRefinement::default() } }
-    pub fn count(mut self, f: impl Fn(&Ctx) -> usize + 'b) -> Self { self.count = Box::new(f); self }
+    pub fn count(mut self, f: impl Fn(&Ctx<'b>) -> usize + 'b) -> Self { self.count = Box::new(f); self }
     pub fn max(mut self, max: usize) -> Self { self.max = max; self }
     pub fn dot(mut self) -> Self { self.dot = true; self }
     pub fn icon(mut self, icon: crate::components::IconName) -> Self { self.icon = Some(icon); self }
@@ -157,7 +157,7 @@ impl<'b> From<Badge<'b>> for View<'b> {
         let look = move |mark| kit::<crate::looks::Badge>(&crate::looks::BadgeOptions { mark, color });
         let (dot_look, icon_look, count_look) = (look(BadgeMark::Dot), look(BadgeMark::Icon), look(BadgeMark::Count));
         // What the mark shows now: the dot, the icon, or the count's text.
-        let shown = move |cx: &Ctx| -> Option<String> {
+        let shown = move |cx: &Ctx<'b>| -> Option<String> {
             if dot || icon.is_some() { return Some(String::new()); }
             let n = count(cx);
             (n > 0).then(|| if n > max { format!("{max}+") } else { n.to_string() })
@@ -390,7 +390,7 @@ pub fn with_tooltip<'b>(element: Element<'b>, tip: impl Into<crate::rx::Text>) -
 
 /// [`with_tooltip`], shown only while `when` holds (a collapsed sidebar's
 /// items, whose labels are hidden).
-pub(crate) fn tooltip_if<'b>(element: Element<'b>, tip: impl Into<crate::rx::Text>, when: impl Fn(&Ctx) -> bool + 'b) -> View<'b> {
+pub(crate) fn tooltip_if<'b>(element: Element<'b>, tip: impl Into<crate::rx::Text>, when: impl Fn(&Ctx<'b>) -> bool + 'b) -> View<'b> {
     let tip = tip.into();
     crate::rx::view(move |cx| {
         let hovered = cx.input(false);

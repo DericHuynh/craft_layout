@@ -863,7 +863,7 @@ mod dialog {
         fn is_open(&self) -> bool { self.app.text(Ids::Value) == "true" }
     }
 
-    fn page(dialog: impl for<'b> FnOnce(&mut Ui<'b>, &'b Input<'static, bool>) -> View<'b> + 'static) -> Page {
+    fn page(dialog: impl for<'b> FnOnce(&mut Ui<'b>, Input<'b, bool>) -> View<'b> + 'static) -> Page {
         env::set(env::ReducedMotion, true);
         let open = HostCell::new((0u32, false));
         let beneath = counter();
@@ -883,7 +883,7 @@ mod dialog {
         Page { open, beneath, app }
     }
 
-    fn simple<'b>(_: &mut Ui<'b>, open: &'b Input<'static, bool>) -> View<'b> {
+    fn simple<'b>(_: &mut Ui<'b>, open: Input<'b, bool>) -> View<'b> {
         Dialog::new(open).id(Ids::D)
             .title(Text::fixed("Edit profile"))
             .description(Text::fixed("Make changes to your profile."))

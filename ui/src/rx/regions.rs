@@ -37,11 +37,11 @@ pub fn id_scope<'b>(key: impl crate::name::Names<crate::name::kind::Id>, view: i
 /// `'b: 'static`; named types, split lifetimes and turbofish do not help.)
 pub struct Row<'a, 'c, 'b, T: 'static> {
     pub cx: &'a mut Sub<'c, 'b>,
-    pub item: &'c Input<'static, T>,
+    pub item: Input<'c, T>,
     /// Where the row stands, from 0, as Solid's `For` index: it follows the
     /// list as rows move, and its readers re-run only when this row's place
     /// changes (`text(move |cx| Text::data(format!("{}.", cx[index] + 1)))`).
-    pub index: &'c Input<'static, usize>,
+    pub index: Input<'c, usize>,
     /// Its coming and going: with `.presence(motion)` on the list or
     /// branch, a row on its way out stays mounted while its progress eases
     /// to 0; without, it is always in.
@@ -53,7 +53,7 @@ pub struct Row<'a, 'c, 'b, T: 'static> {
 /// that repeats keeps a row per occurrence: the first 1 of `[1, 1, 2]` is
 /// the first 1 of `[2, 1, 1, 1]`.
 pub(crate) fn keyed<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static, I: IntoIterator<Item = (K, V)>>(
-    items: impl Fn(&Ctx) -> I + 'b,
+    items: impl Fn(&Ctx<'b>) -> I + 'b,
     row: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, V>) -> View<'c> + 'b,
 ) -> View<'b> {
     region(move |cx| counted(items(cx)), row, None)
@@ -92,16 +92,16 @@ fn in_order(standing: &[usize]) -> Vec<bool> {
 /// A live row of a region.
 struct RowState<V> {
     child: Child<'static>,
-    set: craft_reactive::HandlerId<V>,
+    set: crate::rx::HandlerId<V>,
     /// Opens and closes its presence, when the region animates rows.
-    open: Option<craft_reactive::HandlerId<bool>>,
+    open: Option<crate::rx::HandlerId<bool>>,
     /// On its way out: gone from the items, kept until its exit lands.
     leaving: bool,
     /// Its exit has landed (its progress reached 0 while leaving): the
     /// region removes it on its next update.
     landed: bool,
     /// Moves the row's index cell.
-    place: craft_reactive::HandlerId<usize>,
+    place: crate::rx::HandlerId<usize>,
     tops: Vec<El>,
     value: V,
     at: usize,
@@ -109,7 +109,7 @@ struct RowState<V> {
 }
 
 /// A region's items rule, erased.
-type Items<'b, K, V> = Box<dyn Fn(&Ctx) -> Vec<((K, u32), V)> + 'b>;
+type Items<'b, K, V> = Box<dyn Fn(&Ctx<'b>) -> Vec<((K, u32), V)> + 'b>;
 /// A region's row builder, erased.
 type RowFn<'b, V> = Box<dyn for<'a, 'c> Fn(Row<'a, 'c, 'b, V>) -> View<'c> + 'b>;
 
@@ -117,7 +117,7 @@ type RowFn<'b, V> = Box<dyn for<'a, 'c> Fn(Row<'a, 'c, 'b, V>) -> View<'c> + 'b>
 /// are boxed here, so the region's code is one per key and item type, not
 /// one per call site.
 pub(crate) fn region<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(
-    items: impl Fn(&Ctx) -> Vec<((K, u32), V)> + 'b,
+    items: impl Fn(&Ctx<'b>) -> Vec<((K, u32), V)> + 'b,
     row: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, V>) -> View<'c> + 'b,
     leave: Option<crate::motion::Motion>,
 ) -> View<'b> {
@@ -141,7 +141,7 @@ fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(i
         // Bumped by a row whose exit landed, so the region runs and removes
         // it: removal follows the row's own progress, on the animation
         // clock (at once under reduced motion), not a timer of its own.
-        let landed: &'b Input<'static, u64> = cx.input(0);
+        let landed: Input<'b, u64> = cx.input(0);
         cx.rule_effect(move |cx| (items(cx), cx[landed]), move |cx, (items, _)| {
             let now = update.get() + 1;
             update.set(now);
@@ -285,17 +285,17 @@ fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(i
 /// is in, and its progress, from the region's `.presence(motion)`. A row of
 /// a region without one is always in.
 #[derive(Clone, Copy)]
-pub struct Presence<'b>(Option<(&'b Derived<'static, bool>, &'b Derived<'static, f32>)>);
+pub struct Presence<'b>(Option<(Derived<'b, bool>, Derived<'b, f32>)>);
 
 impl Presence<'_> {
     /// Always in: a row of a region that does not animate its rows.
     pub(crate) const IN: Presence<'static> = Presence(None);
     /// 0 when out, 1 when in; eases between them over the motion token's
     /// duration.
-    pub fn progress(&self, cx: &Ctx) -> f32 { self.0.map_or(1.0, |(_, progress)| cx[progress]) }
+    pub fn progress(&self, cx: &Ctx<'_>) -> f32 { self.0.map_or(1.0, |(_, progress)| cx[progress]) }
     /// Whether it is on its way out: still shown, but to be inert (no
     /// pointer, focus or reading).
-    pub fn leaving(&self, cx: &Ctx) -> bool { self.0.is_some_and(|(open, _)| !cx[open]) }
+    pub fn leaving(&self, cx: &Ctx<'_>) -> bool { self.0.is_some_and(|(open, _)| !cx[open]) }
 }
 
 /// What [`show`] branches on: a `bool` (no payload), an `Option<T>` (the
@@ -340,13 +340,13 @@ impl<T: PartialEq + Clone + 'static, E: PartialEq + Clone + 'static> Branch for 
 /// show(move |cx| cx[selected]).then(|Row { cx, item, .. }| details(cx, item))
 /// show(move |cx| cx[profile].clone()).then(ok_view).otherwise(|Row { item, .. }| error_view(item))
 /// ```
-pub fn show<'b, C: Branch>(when: impl Fn(&Ctx) -> C + 'b) -> Show<'b, C> {
+pub fn show<'b, C: Branch>(when: impl Fn(&Ctx<'b>) -> C + 'b) -> Show<'b, C> {
     Show { when: Box::new(when), then: None, otherwise: None, presence: None }
 }
 
 /// A branch being built ([`show`]).
 pub struct Show<'b, C: Branch> {
-    when: Box<dyn Fn(&Ctx) -> C + 'b>,
+    when: Box<dyn Fn(&Ctx<'b>) -> C + 'b>,
     then: Option<RowFn<'b, C::Then>>,
     otherwise: Option<RowFn<'b, C::Else>>,
     presence: Option<crate::motion::Motion>,

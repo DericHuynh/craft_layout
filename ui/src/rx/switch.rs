@@ -12,6 +12,7 @@ use crate::view::arrange::{Arrangement, ItemBuilder, Kind};
 use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
+use crate::rx::{Derived};
 
 /// A shared child's item properties: the same in every case, or per
 /// arrangement (`it.on::<Grid>(|g| g.col_span(2))`).
@@ -55,12 +56,12 @@ enum Entry<'b, K> {
     Content(usize, Rc<dyn for<'c> Fn(&mut Sub<'c, 'b>) -> View<'c> + 'b>),
     /// A matching case's content: given the switch's key, which case is
     /// active, and its own index, the view that shows it.
-    Matched(usize, Box<dyn FnOnce(&'b craft_reactive::Derived<'static, K>, &'b craft_reactive::Derived<'static, Option<usize>>, usize) -> View<'b> + 'b>),
+    Matched(usize, Box<dyn FnOnce(Derived<'b, K>, Derived<'b, Option<usize>>, usize) -> View<'b> + 'b>),
 }
 
 /// A place whose arrangement or content follows `key` ([`switch`]).
 pub struct Switch<'b, K> {
-    key: Box<dyn Fn(&Ctx) -> K + 'b>,
+    key: Box<dyn Fn(&Ctx<'b>) -> K + 'b>,
     /// Each case's test of the key, style and arrangement.
     cases: Vec<(Box<dyn Fn(&K) -> bool + 'b>, StyleRefinement, Kind)>,
     default: Option<usize>,
@@ -73,7 +74,7 @@ pub struct Switch<'b, K> {
 /// A place whose arrangement or content follows `key`: add cases
 /// (`case`, `case_or_default`, `content_case`) and shared children
 /// (`child`, `item`) in the order they are placed.
-pub fn switch<'b, K: PartialEq + Clone + 'static>(key: impl Fn(&Ctx) -> K + 'b) -> Switch<'b, K> {
+pub fn switch<'b, K: PartialEq + Clone + 'static>(key: impl Fn(&Ctx<'b>) -> K + 'b) -> Switch<'b, K> {
     Switch { key: Box::new(key), cases: Vec::new(), default: None, entries: Vec::new(), unmount_hidden: false, style: StyleRefinement::default(), id: None }
 }
 

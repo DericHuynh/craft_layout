@@ -7,13 +7,13 @@ use super::*;
 // ---------------------------------------------------------------------------
 // Views
 
-pub type TextFn<'b> = Box<dyn Fn(&Ctx) -> super::Text + 'b>;
+pub type TextFn<'b> = Box<dyn Fn(&Ctx<'b>) -> super::Text + 'b>;
 
 /// A text element's words: a rule that builds them ([`text`]), or one
 /// that reads the user's words by reference ([`text_of`]).
 pub(crate) enum TextRule<'b> {
     Built(TextFn<'b>),
-    Borrowed(Box<dyn for<'a> Fn(&'a Ctx) -> &'a str + 'b>),
+    Borrowed(Box<dyn for<'a> Fn(&'a Ctx<'b>) -> &'a str + 'b>),
 }
 
 /// What a component returns.
@@ -59,7 +59,7 @@ impl<'b> View<'b> {
     pub fn empty() -> Self { View(Inner::Empty) }
     /// Hidden while `shown` does not hold, kept mounted (its state kept):
     /// an element hides itself; other views get a box to hide.
-    pub(crate) fn hidden_unless(self, shown: impl Fn(&Ctx) -> bool + 'b) -> View<'b> {
+    pub(crate) fn hidden_unless(self, shown: impl Fn(&Ctx<'b>) -> bool + 'b) -> View<'b> {
         match self.0 {
             Inner::Element(element) => element.style_with(move |cx, s| if shown(cx) { s } else { s.hidden() }).into(),
             other => div().style_with(move |cx, s| if shown(cx) { s } else { s.hidden() }).child(View(other)).into(),
@@ -97,7 +97,7 @@ pub struct Element<'b> {
     /// Properties eased when they change, and over what.
     pub(crate) transition: Option<(crate::motion::Props, crate::motion::Motion)>,
     /// The app's own states (`Names<kind::State>`) by bit, and when each is on.
-    pub(crate) app_states: Vec<(u32, Box<dyn Fn(&Ctx) -> bool + 'b>)>,
+    pub(crate) app_states: Vec<(u32, Box<dyn Fn(&Ctx<'b>) -> bool + 'b>)>,
     /// How it arranges its children (`grid()`: a grid), for a switch.
     pub(crate) arrangement: crate::view::arrange::Kind,
     /// Whether its id is a kit part's: under the nearest ancestor with an
@@ -110,17 +110,17 @@ pub struct Element<'b> {
     pub(crate) names: [Option<crate::name::NameId>; 3],
     pub(crate) style: StyleRefinement,
     /// Style that follows cells: applied over `style` whenever it changes.
-    pub(crate) reactive: Vec<Box<dyn Fn(&Ctx, StyleRefinement) -> StyleRefinement + 'b>>,
+    pub(crate) reactive: Vec<Box<dyn Fn(&Ctx<'b>, StyleRefinement) -> StyleRefinement + 'b>>,
     /// Its id's last segment, under the id scope it mounts in ([`id_scope`]).
     pub(crate) id: Option<crate::name::NameId>,
     /// Each handler, bound to the element's scope when it mounts.
     pub(crate) handlers: Vec<Bind<'b>>,
     pub(crate) focusable: bool,
-    pub(crate) tab_stop: Option<Box<dyn Fn(&Ctx) -> bool + 'b>>,
+    pub(crate) tab_stop: Option<Box<dyn Fn(&Ctx<'b>) -> bool + 'b>>,
     /// The cell its laid-out bounds go to.
-    pub(crate) bounds: Option<(&'b Derived<'static, crate::paint::Bounds>, bool)>,
+    pub(crate) bounds: Option<(Derived<'b, crate::paint::Bounds>, bool)>,
     /// The slot that holds it while it is mounted.
-    pub(crate) node_ref: Option<&'b Input<'static, Option<crate::view::ElementRef>>>,
+    pub(crate) node_ref: Option<Input<'b, Option<crate::view::ElementRef>>>,
     /// The recipe's look it was given, and its style right after (only
     /// while the inspector records layers).
     pub(crate) recipe: Option<Box<(Option<crate::recipe::LookSource>, StyleRefinement, StyleRefinement)>>,
@@ -128,7 +128,7 @@ pub struct Element<'b> {
     pub(crate) arrows: bool,
     /// States assistive technology and styles read (disabled, selected…),
     /// each following cells.
-    pub(crate) flags: Vec<(crate::a11y::State, Box<dyn Fn(&Ctx) -> bool + 'b>)>,
+    pub(crate) flags: Vec<(crate::a11y::State, Box<dyn Fn(&Ctx<'b>) -> bool + 'b>)>,
     /// What assistive technology reads: role, name, description, link, value, live region.
     pub(crate) semantics: Option<Box<Semantics<'b>>>,
     /// Being an overlay or a focus scope: where it is placed, what dismisses it, when it is inert.
@@ -155,11 +155,11 @@ pub(crate) struct Semantics<'b> {
     pub(crate) live: bool,
     pub(crate) href: Option<String>,
     /// A range's value, minimum and maximum, following cells.
-    pub(crate) value: Option<Box<dyn Fn(&Ctx) -> Option<[f32; 3]> + 'b>>,
+    pub(crate) value: Option<Box<dyn Fn(&Ctx<'b>) -> Option<[f32; 3]> + 'b>>,
     /// Its value as text, for assistive technology.
-    pub(crate) value_text: Option<Box<dyn Fn(&Ctx) -> super::Text + 'b>>,
+    pub(crate) value_text: Option<Box<dyn Fn(&Ctx<'b>) -> super::Text + 'b>>,
     /// Its name, following cells (`aria_label_with`).
-    pub(crate) label_rule: Option<Box<dyn Fn(&Ctx) -> super::Text + 'b>>,
+    pub(crate) label_rule: Option<Box<dyn Fn(&Ctx<'b>) -> super::Text + 'b>>,
 }
 
 /// Being an overlay or a focus scope: where it is placed, what dismisses it, when it is inert. An element has this part only when one of its builders set
@@ -168,16 +168,16 @@ pub(crate) struct Semantics<'b> {
 pub(crate) struct Overlay<'b> {
     /// Where it is placed in the overlay layer: next to an element, or in
     /// the window's center.
-    pub(crate) anchor: Option<(Option<&'b Input<'static, Option<crate::view::ElementRef>>>, crate::graph::Placement, f32)>,
+    pub(crate) anchor: Option<(Option<Input<'b, Option<crate::view::ElementRef>>>, crate::graph::Placement, f32)>,
     /// A point the overlay is placed at instead of an element.
-    pub(crate) anchor_point: Option<&'b Input<'static, (f32, f32)>>,
+    pub(crate) anchor_point: Option<Input<'b, (f32, f32)>>,
     /// Whether it is a focus scope: focus enters it when it opens and
     /// returns when it goes; `true` keeps Tab inside (a modal).
     pub(crate) modal: Option<bool>,
     /// What an outside press or Escape does (an overlay's).
     pub(crate) dismiss: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
     /// While it holds: no pointer, focus or reading (a dialog leaving).
-    pub(crate) inert: Option<Box<dyn Fn(&Ctx) -> bool + 'b>>,
+    pub(crate) inert: Option<Box<dyn Fn(&Ctx<'b>) -> bool + 'b>>,
 }
 
 /// Scrolling: on which axes, and the cell holding its offset. An element has this part only when one of its builders set
@@ -186,9 +186,9 @@ pub(crate) struct Overlay<'b> {
 pub(crate) struct Scrolling<'b> {
     /// Whether it scrolls, on each axis, and the cell holding its offset.
     pub(crate) scroll: Option<(bool, bool)>,
-    pub(crate) scroll_offset: Option<&'b Input<'static, (f32, f32)>>,
+    pub(crate) scroll_offset: Option<Input<'b, (f32, f32)>>,
     /// The cell told how far it can scroll on each axis.
-    pub(crate) scroll_range: Option<&'b Derived<'static, (f32, f32)>>,
+    pub(crate) scroll_range: Option<Derived<'b, (f32, f32)>>,
 }
 
 /// What it draws besides its box: an icon, an image, a canvas painter, styled text runs. An element has this part only when one of its builders set
@@ -200,10 +200,10 @@ pub(crate) struct Drawing<'b> {
     /// The image it shows (`image`).
     pub(crate) image: Option<crate::image::ImageId>,
     /// Paints the element from cells it reads (its size, the clock).
-    pub(crate) canvas: Option<Box<dyn Fn(&Ctx, &mut crate::paint::Canvas, crate::paint::Bounds) + 'b>>,
+    pub(crate) canvas: Option<Box<dyn Fn(&Ctx<'b>, &mut crate::paint::Canvas, crate::paint::Bounds) + 'b>>,
     /// Where some bytes of its laid-out text are ([`Element::caret_places`]):
     /// the cell they go to, and the bytes asked about.
-    pub(crate) caret_places: Option<(&'b Derived<'static, Option<alloc::rc::Rc<super::CaretPlaces>>>, &'b Derived<'static, Vec<usize>>)>,
+    pub(crate) caret_places: Option<(Derived<'b, Option<alloc::rc::Rc<super::CaretPlaces>>>, Derived<'b, Vec<usize>>)>,
 }
 
 impl<'b> Element<'b> {
@@ -252,42 +252,42 @@ pub(super) type Bind<'b> = Box<dyn FnOnce(&mut crate::events::Handlers<'static>,
 /// Server state a component owns ([`Ui::resource`]).
 pub struct Resource<'b, T: 'static> {
     /// The last value fetched; `None` before the first lands.
-    pub value: &'b Input<'static, Option<T>>,
+    pub value: Input<'b, Option<T>>,
     /// Whether a fetch is in flight.
-    pub pending: &'b Input<'static, bool>,
-    pub(crate) reloads: &'b Input<'static, u64>,
+    pub pending: Input<'b, bool>,
+    pub(crate) reloads: Input<'b, u64>,
     /// The action a reload made inside one keeps open until the fetch lands.
-    pub(crate) joined: &'b core::cell::Cell<Option<craft_reactive::Joined>>,
+    pub(crate) joined: &'b core::cell::Cell<Option<craft_planes::Joined>>,
 }
 
 impl<T: 'static> Resource<'_, T> {
     /// Fetches again with the same key. Inside an action ([`Ui::action`])
     /// the action waits for the answer: its optimistic writes stay until
     /// the new value shows.
-    pub fn reload(&self, cx: &mut Ctx) {
+    pub fn reload(&self, cx: &mut Ctx<'_>) {
         if let Some(joined) = cx.join_action() && let Some(older) = self.joined.replace(Some(joined)) { cx.leave_action(older); }
         cx[self.reloads] += 1;
     }
     /// The value, once a fetch has landed and none is in flight (tracked):
     /// `None` while loading. With a `Result` value, `Some(Err(..))` is the
     /// failed state.
-    pub fn loaded<'a>(&self, cx: &'a Ctx) -> Option<&'a T> {
+    pub fn loaded<'a>(&self, cx: &'a Ctx<'_>) -> Option<&'a T> {
         if cx[self.pending] { None } else { cx[self.value].as_ref() }
     }
     /// Whether a fetch is in flight (tracked).
-    pub fn loading(&self, cx: &Ctx) -> bool { cx[self.pending] }
+    pub fn loading(&self, cx: &Ctx<'_>) -> bool { cx[self.pending] }
 }
 
 /// Runs the engine handler `id` with `event` (a stale one does nothing).
 /// [`call`], for the crate's modules outside the view layer.
-pub(crate) fn call_handler<E: Clone + 'static>(id: craft_reactive::HandlerId<E>, event: &E) { call(id, event) }
+pub(crate) fn call_handler<E: Clone + 'static>(id: crate::rx::HandlerId<E>, event: &E) { call(id, event) }
 
-pub(super) fn call<E: Clone + 'static>(id: craft_reactive::HandlerId<E>, event: &E) {
+pub(super) fn call<E: Clone + 'static>(id: crate::rx::HandlerId<E>, event: &E) {
     // Called while the root runs (from inside a handler or an effect): run
     // it once the root is done, not never.
     if BUSY.with(|b| b.get()) {
         let event = event.clone();
-        QUEUED.with(|q| q.borrow_mut().push(Box::new(move |cx: &mut Ctx| { cx.call(id, &event); })));
+        QUEUED.with(|q| q.borrow_mut().push(Box::new(move |cx: &mut Ctx<'_>| { cx.call(id, &event); })));
         return;
     }
     with_root(|cx| cx.call(id, event));
@@ -360,7 +360,7 @@ pub fn icon<'b>(key: impl crate::components::IconKey) -> Element<'b> {
 /// again where it was built (under the same strings and theme) when what
 /// it reads changes.
 #[track_caller]
-pub fn text<'b, T: Into<super::Text>>(f: impl Fn(&Ctx) -> T + 'b) -> Element<'b> {
+pub fn text<'b, T: Into<super::Text>>(f: impl Fn(&Ctx<'b>) -> T + 'b) -> Element<'b> {
     let mut element = div();
     element.kind = NodeKind::Text;
     element.text = Some(TextRule::Built(Box::new(move |cx| f(cx).into())));
@@ -371,7 +371,7 @@ pub fn text<'b, T: Into<super::Text>>(f: impl Fn(&Ctx) -> T + 'b) -> Element<'b>
 /// &cx[issue.title])`): data, as `Text::data`, with no copy written at
 /// the call. The element keeps one buffer it rewrites when the words
 /// change, and copies it into the drawn text only then.
-pub fn text_of<'b>(f: impl for<'a> Fn(&'a Ctx) -> &'a str + 'b) -> Element<'b> {
+pub fn text_of<'b>(f: impl for<'a> Fn(&'a Ctx<'b>) -> &'a str + 'b) -> Element<'b> {
     let mut element = div();
     element.kind = NodeKind::Text;
     element.text = Some(TextRule::Borrowed(Box::new(f)));
@@ -481,7 +481,7 @@ impl<'b> Element<'b> {
     /// A drag source: a press on it moved past a few pixels starts a drag
     /// carrying `f`'s data (it is in `State::Dragging` meanwhile), dropped
     /// where the pointer is released (`.on(Dropped, ..)`).
-    pub fn drag_data(self, f: impl Fn(&Ctx) -> crate::events::DragData + 'b) -> Self {
+    pub fn drag_data(self, f: impl Fn(&Ctx<'b>) -> crate::events::DragData + 'b) -> Self {
         self.bind(move |h, cx| { let id = cx.handler(move |cx, slot: &crate::events::DragSlot| slot.set(f(cx))); h.drag.push(Box::new(move |slot| call(id, slot))) })
     }
     pub(super) fn bind(mut self, bind: impl FnOnce(&mut crate::events::Handlers<'static>, &mut Ui<'b>) + 'b) -> Self {
@@ -506,7 +506,7 @@ impl<'b> Element<'b> {
     }
     /// Paint this element with `paint`, given its size; it repaints when a
     /// cell it reads changes (read [`time`] to animate).
-    pub fn paint(mut self, paint: impl Fn(&Ctx, &mut crate::paint::Canvas, crate::paint::Bounds) + 'b) -> Self { self.drawing_part().canvas = Some(Box::new(paint)); self }
+    pub fn paint(mut self, paint: impl Fn(&Ctx<'b>, &mut crate::paint::Canvas, crate::paint::Bounds) + 'b) -> Self { self.drawing_part().canvas = Some(Box::new(paint)); self }
     /// A style while `condition` holds: a state (`State::Hover`,
     /// `State::group(Card, State::Hover)`), a preference
     /// (`env::Pref(Density::Compact)`), a container's size
@@ -550,8 +550,8 @@ impl<'b> Element<'b> {
     /// a write of the item's offset.
     /// Tells `cell` how far its content can scroll on each axis (its
     /// content beyond its own size, as laid out): a scrollbar's extent.
-    pub fn scroll_range(mut self, cell: &'b Derived<'static, (f32, f32)>) -> Self { self.scrolling_part().scroll_range = Some(cell); self }
-    pub fn scroll_offset(mut self, cell: &'b Input<'static, (f32, f32)>) -> Self { self.scrolling_part().scroll_offset = Some(cell); if self.scrolling_part().scroll.is_none() { self.scrolling_part().scroll = Some((false, true)); } self }
+    pub fn scroll_range(mut self, cell: Derived<'b, (f32, f32)>) -> Self { self.scrolling_part().scroll_range = Some(cell); self }
+    pub fn scroll_offset(mut self, cell: Input<'b, (f32, f32)>) -> Self { self.scrolling_part().scroll_offset = Some(cell); if self.scrolling_part().scroll.is_none() { self.scrolling_part().scroll = Some((false, true)); } self }
     /// A modal: focus enters it, Tab stays inside, and focus goes back to
     /// what opened it when it goes.
     pub fn modal(mut self) -> Self { self.overlay_part().modal = Some(true); self }
@@ -560,11 +560,11 @@ impl<'b> Element<'b> {
     pub fn focus_scope(mut self) -> Self { self.overlay_part().modal = Some(false); self }
     /// Writes its laid-out bounds to `cell` after each layout that moves it
     /// ([`Ui::bounds_cell`]).
-    pub fn bounds(mut self, cell: &'b Derived<'static, crate::paint::Bounds>) -> Self { self.bounds = Some((cell, false)); self }
+    pub fn bounds(mut self, cell: Derived<'b, crate::paint::Bounds>) -> Self { self.bounds = Some((cell, false)); self }
     /// Its bounds in the content of the scroll container it is in, as a
     /// cell: where it is in what scrolls, which scrolling does not change
     /// (a list's anchoring rule reads it).
-    pub fn bounds_in_content(mut self, cell: &'b Derived<'static, crate::paint::Bounds>) -> Self { self.bounds = Some((cell, true)); self }
+    pub fn bounds_in_content(mut self, cell: Derived<'b, crate::paint::Bounds>) -> Self { self.bounds = Some((cell, true)); self }
     /// Where the bytes `bytes` of its laid-out text (its first text child's)
     /// are, relative to it, as a cell the frame writes after each layout
     /// that moved them or when the bytes asked about change: a caret, a
@@ -572,21 +572,21 @@ impl<'b> Element<'b> {
     /// (`reactive/FAMILIES.md` §3.10, U2): a rule reads where its text is
     /// from this cell, never from the window, and runs again when it is
     /// written.
-    pub fn caret_places(mut self, cell: &'b Derived<'static, Option<alloc::rc::Rc<super::CaretPlaces>>>, bytes: &'b Derived<'static, Vec<usize>>) -> Self { self.drawing_part().caret_places = Some((cell, bytes)); self }
+    pub fn caret_places(mut self, cell: Derived<'b, Option<alloc::rc::Rc<super::CaretPlaces>>>, bytes: Derived<'b, Vec<usize>>) -> Self { self.drawing_part().caret_places = Some((cell, bytes)); self }
     /// Fills `slot` with this element while it is mounted ([`Ui::node_ref`]).
-    pub fn node_ref(mut self, slot: &'b Input<'static, Option<crate::view::ElementRef>>) -> Self { self.node_ref = Some(slot); self }
+    pub fn node_ref(mut self, slot: Input<'b, Option<crate::view::ElementRef>>) -> Self { self.node_ref = Some(slot); self }
     /// Whether Tab stops at it, following `f` (a group's one stop).
-    pub fn tab_stop(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.tab_stop = Some(Box::new(f)); self }
+    pub fn tab_stop(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.tab_stop = Some(Box::new(f)); self }
     /// Its role for assistive technology (`Role::Button`, …).
     pub fn role(mut self, role: crate::a11y::Role) -> Self { self.semantics_part().role = Some(role); self }
     /// The address a link goes to, for assistive technology.
     pub fn href(mut self, href: &str) -> Self { self.semantics_part().href = Some(String::from(href)); self }
     /// A range's value, minimum and maximum (a progress bar, a slider),
     /// following `f`.
-    pub fn aria_value(mut self, f: impl Fn(&Ctx) -> Option<[f32; 3]> + 'b) -> Self { self.semantics_part().value = Some(Box::new(f)); self }
+    pub fn aria_value(mut self, f: impl Fn(&Ctx<'b>) -> Option<[f32; 3]> + 'b) -> Self { self.semantics_part().value = Some(Box::new(f)); self }
     /// Its value as assistive technology reads it, following cells (a
     /// combobox's chosen item).
-    pub fn aria_value_text<T: Into<super::Text>>(self, f: impl Fn(&Ctx) -> T + 'b) -> Self {
+    pub fn aria_value_text<T: Into<super::Text>>(self, f: impl Fn(&Ctx<'b>) -> T + 'b) -> Self {
         let mut this = self;
         this.semantics_part().value_text = Some(Box::new(move |cx| f(cx).into()));
         this
@@ -602,7 +602,7 @@ impl<'b> Element<'b> {
     /// Its accessible name following cells: an element whose content
     /// stands for something that changes (a calendar's day as the month
     /// turns).
-    pub fn aria_label_with<T: Into<super::Text>>(self, f: impl Fn(&Ctx) -> T + 'b) -> Self {
+    pub fn aria_label_with<T: Into<super::Text>>(self, f: impl Fn(&Ctx<'b>) -> T + 'b) -> Self {
         let mut this = self;
         this.semantics_part().label_rule = Some(Box::new(move |cx| f(cx).into()));
         this
@@ -647,7 +647,7 @@ impl<'b> Element<'b> {
     /// In state `key` while `f` holds: a kit state (`State::Checked`, which
     /// assistive technology also hears) or the app's own (`impl Names<kind::State>`),
     /// for `.when(state, ..)` conditions here and in groups and peers.
-    pub fn state(mut self, key: impl crate::name::Names<crate::name::kind::State> + 'static, f: impl Fn(&Ctx) -> bool + 'b) -> Self {
+    pub fn state(mut self, key: impl crate::name::Names<crate::name::kind::State> + 'static, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self {
         match (&key as &dyn core::any::Any).downcast_ref::<crate::a11y::State>() {
             Some(state) => self.flags.push((*state, Box::new(f))),
             None => self.app_states.push((crate::condition::state_bit(&key), Box::new(f))),
@@ -660,15 +660,15 @@ impl<'b> Element<'b> {
     pub fn transition(mut self, props: crate::motion::Props, motion: crate::motion::Motion) -> Self { self.transition = Some((props, motion)); self }
     /// Inert while `f` holds: it and what is in it take no pointer, focus
     /// or reading (an overlay on its way out).
-    pub fn inert(mut self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.overlay_part().inert = Some(Box::new(f)); self }
+    pub fn inert(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.overlay_part().inert = Some(Box::new(f)); self }
     /// Checked while `f` holds.
-    pub fn checked(self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.state(crate::a11y::State::Checked, f) }
+    pub fn checked(self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.state(crate::a11y::State::Checked, f) }
     /// Selected while `f` holds (the chosen tab, option or row).
-    pub fn selected(self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.state(crate::a11y::State::Selected, f) }
+    pub fn selected(self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.state(crate::a11y::State::Selected, f) }
     /// Expanded while `f` holds (a disclosure's trigger).
-    pub fn expanded(self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.state(crate::a11y::State::Expanded, f) }
+    pub fn expanded(self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.state(crate::a11y::State::Expanded, f) }
     /// Disabled while `f` holds.
-    pub fn disabled(self, f: impl Fn(&Ctx) -> bool + 'b) -> Self { self.state(crate::a11y::State::Disabled, f) }
+    pub fn disabled(self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.state(crate::a11y::State::Disabled, f) }
     /// A recipe's look: its base style, and its hover, pressed and focus
     /// styles as this element's.
     pub fn look(mut self, look: &crate::recipe::Look) -> Self {
@@ -700,7 +700,7 @@ impl<'b> Element<'b> {
     pub fn focusable(mut self) -> Self { self.focusable = true; self }
     /// Style that follows cells: `f` gets the style so far and returns it
     /// changed, and re-runs when what it reads changes.
-    pub fn style_with(mut self, f: impl Fn(&Ctx, StyleRefinement) -> StyleRefinement + 'b) -> Self {
+    pub fn style_with(mut self, f: impl Fn(&Ctx<'b>, StyleRefinement) -> StyleRefinement + 'b) -> Self {
         self.reactive.push(Box::new(f));
         self
     }

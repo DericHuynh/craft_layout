@@ -117,12 +117,12 @@ impl<'b> From<Settings<'b>> for View<'b> {
                 w
             }).collect()).collect()).collect();
             let words: &'b [Vec<Vec<Vec<String>>>] = cx.alloc(words);
-            let needle = move |cx: &Ctx| cx[query].trim().to_lowercase();
+            let needle = move |cx: &Ctx<'b>| cx[query].trim().to_lowercase();
             let hit = cx.derive(move |cx| {
                 let q = needle(cx);
                 words.iter().map(|p| p.iter().map(|g| g.iter().map(|w| matches(w, &q)).collect::<Vec<_>>()).collect::<Vec<_>>()).collect::<Vec<_>>()
             });
-            let page_has = move |cx: &Ctx| cx[hit].iter().map(|p| p.iter().flatten().any(|&m| m)).collect::<Vec<_>>();
+            let page_has = move |cx: &Ctx<'b>| cx[hit].iter().map(|p| p.iter().flatten().any(|&m| m)).collect::<Vec<_>>();
             // A search that leaves the chosen page with nothing moves to the
             // first page that has matches.
             cx.effect(move |cx| page_for(cx[page], &page_has(cx)), move |cx, to| if cx[page] != to { cx[page] = to });
@@ -137,7 +137,7 @@ impl<'b> From<Settings<'b>> for View<'b> {
             // scroll far enough to bring it to the top) until the user
             // scrolls.
             let clicked = cx.input(None::<usize>);
-            let at_top = move |cx: &Ctx| -> Option<usize> {
+            let at_top = move |cx: &Ctx<'b>| -> Option<usize> {
                 if let Some(g) = cx[clicked] { return Some(g); }
                 let p = cx[page];
                 let top = cx[offset].1 + 8.0;
@@ -161,8 +161,8 @@ impl<'b> From<Settings<'b>> for View<'b> {
             let mut content = crate::rx::column().gap_6().p_6();
             for (p, settings_page) in pages.into_iter().enumerate() {
                 let SettingsPage { title, icon, groups } = settings_page;
-                let chosen = move |cx: &Ctx| cx[page] == p;
-                let listed = move |cx: &Ctx| cx[query].trim().is_empty() || page_has(cx).get(p).copied().unwrap_or(false);
+                let chosen = move |cx: &Ctx<'b>| cx[page] == p;
+                let listed = move |cx: &Ctx<'b>| cx[query].trim().is_empty() || page_has(cx).get(p).copied().unwrap_or(false);
                 let mut entry = crate::rx::row().items_center().gap_2().h_8().px_2().rounded_md().text_sm()
                     .role(Role::Button).focusable().cursor_pointer().aria_label(title.clone())
                     .state(State::Selected, chosen)
@@ -177,8 +177,8 @@ impl<'b> From<Settings<'b>> for View<'b> {
                 // Its titled groups, under it while it is the chosen page.
                 for (g, group) in groups.iter().enumerate() {
                     let Some(group_title) = group.title.clone() else { continue };
-                    let group_listed = move |cx: &Ctx| chosen(cx) && cx[hit][p][g].iter().any(|&m| m);
-                    let marked = move |cx: &Ctx| at_top(cx) == Some(g);
+                    let group_listed = move |cx: &Ctx<'b>| chosen(cx) && cx[hit][p][g].iter().any(|&m| m);
+                    let marked = move |cx: &Ctx<'b>| at_top(cx) == Some(g);
                     let cell = group_tops[p][g];
                     nav = nav.child(crate::rx::row().items_center().h_7().pl_8().pr_2().rounded_md().text_sm()
                         .role(Role::Button).focusable().cursor_pointer().aria_label(group_title.clone())
@@ -196,7 +196,7 @@ impl<'b> From<Settings<'b>> for View<'b> {
                     .child(div().text_xl().font_semibold().child(title.element()));
                 for (g, group) in groups.into_iter().enumerate() {
                     let SettingsGroup { title, items } = group;
-                    let shows = move |cx: &Ctx| cx[hit][p][g].iter().any(|&m| m);
+                    let shows = move |cx: &Ctx<'b>| cx[hit][p][g].iter().any(|&m| m);
                     let mut card = crate::rx::column().gap_3().bounds_in_content(group_tops[p][g])
                         .style_with(move |cx, s| if shows(cx) { s } else { s.hidden() });
                     if let Some(title) = title { card = card.child(div().text_sm().font_semibold().text_color(colors.muted_foreground).child(title.element())); }
@@ -216,7 +216,7 @@ impl<'b> From<Settings<'b>> for View<'b> {
                 }
                 content = content.child(body);
             }
-            let nothing = move |cx: &Ctx| !cx[query].trim().is_empty() && !page_has(cx).iter().any(|&h| h);
+            let nothing = move |cx: &Ctx<'b>| !cx[query].trim().is_empty() && !page_has(cx).iter().any(|&h| h);
             content = content.child(crate::rx::show(nothing).then(|_| div().text_sm().text_color(crate::theme::colors().muted_foreground).child(crate::rx::label(crate::strings::KitMessage::NoMatches)).into()));
             let mut root = crate::rx::row().size_full()
                 .child(nav)

@@ -106,7 +106,7 @@ impl<'b> From<ScrollArea<'b>> for View<'b> {
                 cx[recent] = true;
                 cx.task(crate::tasks::sleep(LINGER), move |cx, ()| if cx[scrolls] == this { cx[recent] = false });
             });
-            let visible = move |cx: &Ctx| show == ScrollbarShow::Always || cx[hovered] || cx[recent];
+            let visible = move |cx: &Ctx<'b>| show == ScrollbarShow::Always || cx[hovered] || cx[recent];
             let mut viewport = div().size_full().scroll_offset(offset).scroll_range(range).bounds(bounds).child(content);
             viewport.scrolling_part().scroll = Some(axes);
             let mut root = div().size_full().overflow_hidden().on(crate::rx::Hover, move |cx, &on| cx[hovered] = on).child(viewport);
@@ -121,23 +121,23 @@ impl<'b> From<ScrollArea<'b>> for View<'b> {
 }
 
 /// One scrollbar: its track along the area's end edge, and its thumb.
-fn bar<'b>(vertical: bool, offset: &'b crate::rx::Input<'static, (f32, f32)>, range: &'b crate::rx::Derived<'static, (f32, f32)>, bounds: &'b crate::rx::Derived<'static, crate::paint::Bounds>, visible: impl Fn(&Ctx) -> bool + Copy + 'b) -> View<'b> {
+fn bar<'b>(vertical: bool, offset: &'b crate::rx::Input<'static, (f32, f32)>, range: &'b crate::rx::Derived<'static, (f32, f32)>, bounds: &'b crate::rx::Derived<'static, crate::paint::Bounds>, visible: impl Fn(&Ctx<'b>) -> bool + Copy + 'b) -> View<'b> {
     crate::rx::view(move |cx| {
         let colors = crate::theme::colors();
         let pick = move |pair: (f32, f32)| if vertical { pair.1 } else { pair.0 };
-        let thumb = move |cx: &Ctx| {
+        let thumb = move |cx: &Ctx<'b>| {
             let b = cx[bounds];
             let viewport = if vertical { b.height } else { b.width };
             Thumb::new(viewport - 2.0 * INSET, viewport, pick(cx[range]))
         };
         let thumb_hovered = cx.input(false);
         let dragging = cx.input(None::<f32>);
-        let set = move |cx: &mut Ctx, to: f32| {
+        let set = move |cx: &mut Ctx<'b>, to: f32| {
             let now = cx[offset];
             let next = if vertical { (now.0, to) } else { (to, now.1) };
             if next != now { cx[offset] = next; }
         };
-        let shown = move |cx: &Ctx| thumb(cx).is_some() && (visible(cx) || cx[dragging].is_some());
+        let shown = move |cx: &Ctx<'b>| thumb(cx).is_some() && (visible(cx) || cx[dragging].is_some());
         // The track: presses beside the thumb page toward them.
         let track = div()
             .style_with(move |cx, s| {

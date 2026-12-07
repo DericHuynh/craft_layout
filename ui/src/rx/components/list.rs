@@ -75,15 +75,15 @@ pub(crate) fn search<T: Clone>(sections: &[ListSection<T>], query: &str, label: 
 
 /// A list to choose from ([module docs](self)).
 pub struct List<'b, T: 'static> {
-    sections: Box<dyn Fn(&Ctx) -> Vec<ListSection<T>> + 'b>,
+    sections: Box<dyn Fn(&Ctx<'b>) -> Vec<ListSection<T>> + 'b>,
     selected: Binding<'b, Option<T>>,
-    label: Box<dyn Fn(&Ctx, &T) -> Text + 'b>,
+    label: Box<dyn Fn(&Ctx<'b>, &T) -> Text + 'b>,
     query: Option<Binding<'b, String>>,
     confirm: Option<Box<dyn Fn(&mut Ui<'b>, &T) + 'b>>,
-    disabled: Option<Box<dyn Fn(&Ctx, &T) -> bool + 'b>>,
-    keywords: Option<Box<dyn Fn(&Ctx, &T) -> Vec<Text> + 'b>>,
+    disabled: Option<Box<dyn Fn(&Ctx<'b>, &T) -> bool + 'b>>,
+    keywords: Option<Box<dyn Fn(&Ctx<'b>, &T) -> Vec<Text> + 'b>>,
     hint: Option<Box<dyn Fn(&T) -> Option<Text> + 'b>>,
-    checked: Option<Box<dyn Fn(&Ctx, &T) -> bool + 'b>>,
+    checked: Option<Box<dyn Fn(&Ctx<'b>, &T) -> bool + 'b>>,
     follow_search: bool,
     placeholder: Text,
     name: Option<Text>,
@@ -99,7 +99,7 @@ impl<'b, T: Clone + PartialEq + core::fmt::Display + 'static> List<'b, T> {
 
 impl<'b, T: Clone + PartialEq + 'static> List<'b, T> {
     /// A list over `selected` whose items `label` names.
-    pub fn labeled<L: Into<Text>>(selected: impl IntoBinding<'b, Option<T>>, label: impl Fn(&Ctx, &T) -> L + 'b) -> Self {
+    pub fn labeled<L: Into<Text>>(selected: impl IntoBinding<'b, Option<T>>, label: impl Fn(&Ctx<'b>, &T) -> L + 'b) -> Self {
         List { sections: Box::new(|_| Vec::new()), selected: selected.into_binding(), label: Box::new(move |cx, item| label(cx, item).into()), query: None, confirm: None, disabled: None, keywords: None, hint: None, checked: None, follow_search: false, placeholder: Text::from(crate::strings::KitMessage::Search), name: None, id: None }
     }
     /// Its items, in one section.
@@ -109,7 +109,7 @@ impl<'b, T: Clone + PartialEq + 'static> List<'b, T> {
         self
     }
     /// Its sections, following cells.
-    pub fn sections(mut self, f: impl Fn(&Ctx) -> Vec<ListSection<T>> + 'b) -> Self { self.sections = Box::new(f); self }
+    pub fn sections(mut self, f: impl Fn(&Ctx<'b>) -> Vec<ListSection<T>> + 'b) -> Self { self.sections = Box::new(f); self }
     /// A search field over it, its query the list's own.
     pub fn searchable(mut self) -> Self { self.query = Some(Binding::own(String::new())); self }
     /// What the search field shows while empty (`Search…` by default).
@@ -121,13 +121,13 @@ impl<'b, T: Clone + PartialEq + 'static> List<'b, T> {
     /// Items `f` holds disabled (following cells: a command whose action
     /// is unavailable): shown, but the arrows pass them and neither a
     /// click nor Enter chooses them.
-    pub fn disabled_items(mut self, f: impl Fn(&Ctx, &T) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
+    pub fn disabled_items(mut self, f: impl Fn(&Ctx<'b>, &T) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
     /// More words a search matches an item by, besides its label.
-    pub fn keywords(mut self, f: impl Fn(&Ctx, &T) -> Vec<Text> + 'b) -> Self { self.keywords = Some(Box::new(f)); self }
+    pub fn keywords(mut self, f: impl Fn(&Ctx<'b>, &T) -> Vec<Text> + 'b) -> Self { self.keywords = Some(Box::new(f)); self }
     /// Text shown at an item's end (a shortcut, a count).
     pub fn hint(mut self, f: impl Fn(&T) -> Option<Text> + 'b) -> Self { self.hint = Some(Box::new(f)); self }
     /// A check before the items `f` holds checked (a setting that is on).
-    pub fn checked(mut self, f: impl Fn(&Ctx, &T) -> bool + 'b) -> Self { self.checked = Some(Box::new(f)); self }
+    pub fn checked(mut self, f: impl Fn(&Ctx<'b>, &T) -> bool + 'b) -> Self { self.checked = Some(Box::new(f)); self }
     /// The selection is a highlight that follows the search: each query
     /// selects its first usable match (a command palette's).
     pub fn follow_search(mut self) -> Self { self.follow_search = true; self }
@@ -139,11 +139,11 @@ impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
             let List { sections, selected, label, query, confirm, disabled, keywords, hint, checked, follow_search, placeholder, name, id } = list;
             let selected: Bound<'b, Option<T>> = cx.place(selected);
             let query: Option<Bound<'b, String>> = query.map(|q| cx.place(q));
-            let label: &'b dyn Fn(&Ctx, &T) -> Text = cx.alloc(label);
-            let disabled: &'b dyn Fn(&Ctx, &T) -> bool = match disabled { Some(f) => &**cx.alloc(f), None => &|_: &Ctx, _: &T| false };
-            let keywords: Option<&'b dyn Fn(&Ctx, &T) -> Vec<Text>> = match keywords { Some(f) => Some(&**cx.alloc(f)), None => None };
+            let label: &'b dyn Fn(&Ctx<'b>, &T) -> Text = cx.alloc(label);
+            let disabled: &'b dyn Fn(&Ctx<'b>, &T) -> bool = match disabled { Some(f) => &**cx.alloc(f), None => &|_: &Ctx<'b>, _: &T| false };
+            let keywords: Option<&'b dyn Fn(&Ctx<'b>, &T) -> Vec<Text>> = match keywords { Some(f) => Some(&**cx.alloc(f)), None => None };
             let hint: Option<&'b dyn Fn(&T) -> Option<Text>> = match hint { Some(f) => Some(&**cx.alloc(f)), None => None };
-            let checked: Option<&'b dyn Fn(&Ctx, &T) -> bool> = match checked { Some(f) => Some(&**cx.alloc(f)), None => None };
+            let checked: Option<&'b dyn Fn(&Ctx<'b>, &T) -> bool> = match checked { Some(f) => Some(&**cx.alloc(f)), None => None };
             let confirm: Option<&'b dyn Fn(&mut Ui<'b>, &T)> = match confirm { Some(f) => Some(&**cx.alloc(f)), None => None };
             // A row's click runs the confirmation in the list's own scope.
             let this = cx.this();
@@ -163,17 +163,17 @@ impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
                 };
                 match query { Some(q) => search(&all, &cx[q], words), None => all }
             });
-            let sizes = move |cx: &Ctx| cx[shown].iter().map(|s| s.items.iter().map(|(_, i)| !disabled(cx, i)).collect()).collect::<Vec<Vec<bool>>>();
+            let sizes = move |cx: &Ctx<'b>| cx[shown].iter().map(|s| s.items.iter().map(|(_, i)| !disabled(cx, i)).collect()).collect::<Vec<Vec<bool>>>();
             // A highlight that follows the search: each query (and the first
             // showing) selects the first usable match.
             if follow_search {
                 cx.effect(move |cx| step(&sizes(cx), None, true).and_then(|p| cx[shown].get(p.section).and_then(|s| s.items.get(p.row)).map(|(_, t)| t.clone())), move |cx, first| cx[selected] = first);
             }
-            let at = move |cx: &Ctx| -> Option<IndexPath> {
+            let at = move |cx: &Ctx<'b>| -> Option<IndexPath> {
                 let chosen = cx[selected].as_ref()?;
                 cx[shown].iter().enumerate().find_map(|(section, s)| s.items.iter().position(|(_, i)| i == chosen).map(|row| IndexPath { section, row }))
             };
-            let item_at = move |cx: &Ctx, path: IndexPath| cx[shown].get(path.section).and_then(|s| s.items.get(path.row)).map(|(_, t)| t.clone());
+            let item_at = move |cx: &Ctx<'b>, path: IndexPath| cx[shown].get(path.section).and_then(|s| s.items.get(path.row)).map(|(_, t)| t.clone());
             let look = |part| kit::<crate::looks::List>(&part);
             let (option_look, title_look, empty_look) = (look(ListPart::Option), look(ListPart::Label), look(ListPart::Empty));
             let (option_look, title_look): (&'b crate::recipe::Look, &'b crate::recipe::Look) = (cx.alloc(option_look), cx.alloc(title_look));
@@ -209,7 +209,7 @@ impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
                 }));
                 let items = crate::rx::for_each(move |cx| cx[shown].get(index).map(|s| s.items.clone()).unwrap_or_default()).pairs().row(move |row| {
                     let item = row.item;
-                    let off = move |cx: &Ctx| disabled(cx, &cx[item]);
+                    let off = move |cx: &Ctx<'b>| disabled(cx, &cx[item]);
                     let mut option = crate::rx::row().items_center().role(Role::Option)
                         .state(State::Selected, move |cx| cx[selected].as_ref() == Some(&cx[item]))
                         .state(State::Disabled, off)
@@ -228,7 +228,7 @@ impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
                         s
                     });
                     if let Some(checked) = checked {
-                        let on = move |cx: &Ctx| checked(cx, &cx[item]);
+                        let on = move |cx: &Ctx<'b>| checked(cx, &cx[item]);
                         option = option.state(State::Checked, on)
                             .item(div().size_4().child(crate::rx::show(on).then(|_| crate::rx::icon(crate::components::IconName::Check).into())), |it| it.flex_shrink_0());
                     }

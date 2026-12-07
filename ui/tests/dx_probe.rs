@@ -34,7 +34,7 @@ impl env::EnvKey for ApiKey { type Value = Option<std::rc::Rc<Api>>; fn default(
 
 /// A row: its item as a cell that follows it, the list to toggle it in.
 /// Nothing is cloned.
-fn todo_row<'c, 'b: 'c>(todo: &'c Input<'static, Todo>, todos: &'b Input<'static, Vec<Todo>>, id: u32) -> View<'c> {
+fn todo_row<'c, 'b: 'c>(todo: Input<'c, Todo>, todos: Input<'b, Vec<Todo>>, id: u32) -> View<'c> {
     row().items_center()
         .gap_2()
         .child(rx::button().id(Ids::T(id)).on(Click, move |cx, _| {

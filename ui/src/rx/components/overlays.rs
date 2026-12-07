@@ -6,6 +6,7 @@ use super::{Control, Disable};
 use super::*;
 #[allow(unused_imports)]
 use crate::rx::{IntoView, Sub};
+use crate::rx::{Input};
 
 /// A trigger that opens content anchored next to it in the overlay layer,
 /// after the kit's `Popover`. The content is built in its own scope while
@@ -155,7 +156,7 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                 let close = on_close_request.as_ref().is_none_or(|f| f(cx, reason));
                 if close { cx[open] = false; }
             });
-            let close = move |cx: &mut Ctx, reason: CloseReason| { crate::rx::enter(cx, this, move |cx| request(cx, reason)); };
+            let close = move |cx: &mut Ctx<'b>, reason: CloseReason| { crate::rx::enter(cx, this, move |cx| request(cx, reason)); };
             // The default action, in the dialog's own scope as a close is.
             let submit: Option<&'b dyn Fn(&mut Ui<'b>)> = match on_submit { Some(f) => Some(&**cx.alloc(f)), None => None };
             use crate::components::DialogEntrance;
@@ -242,11 +243,11 @@ impl<'b> From<Dialog<'b>> for View<'b> {
 /// toast closed early cancels its timer; the timer waits while the pointer
 /// is over the toaster.
 pub struct Toasts<'b> {
-    list: &'b craft_reactive::Input<'static, Vec<(u64, crate::components::Notification)>>,
-    next: &'b craft_reactive::Input<'static, u64>,
-    paused: &'b craft_reactive::Input<'static, bool>,
+    list: Input<'b, Vec<(u64, crate::components::Notification)>>,
+    next: Input<'b, u64>,
+    paused: Input<'b, bool>,
     /// The ones on their way out: shown, fading, then removed.
-    leaving: &'b craft_reactive::Input<'static, Vec<u64>>,
+    leaving: Input<'b, Vec<u64>>,
     /// How many show at once.
     limit: usize,
 }
@@ -260,7 +261,7 @@ impl<'b> Toasts<'b> {
         cx.alloc(Toasts { list, next, paused, leaving, limit: 5 })
     }
     /// Show `notification`, replacing one with the same id. Its key.
-    pub fn push(&self, cx: &mut Ctx, notification: crate::components::Notification) -> u64 {
+    pub fn push(&self, cx: &mut Ctx<'b>, notification: crate::components::Notification) -> u64 {
         if let Some(id) = notification.id
             && let Some(at) = cx[self.list].iter().position(|(_, n)| n.id == Some(id))
         {
@@ -274,22 +275,22 @@ impl<'b> Toasts<'b> {
         key
     }
     /// Closes the toast `key`: it fades out, then goes.
-    pub fn dismiss(&self, cx: &mut Ctx, key: u64) {
+    pub fn dismiss(&self, cx: &mut Ctx<'b>, key: u64) {
         if cx[self.list].iter().any(|(k, _)| *k == key) && !cx[self.leaving].contains(&key) { cx[self.leaving].push(key); }
     }
-    pub fn clear(&self, cx: &mut Ctx) {
+    pub fn clear(&self, cx: &mut Ctx<'b>) {
         let keys: Vec<u64> = cx[self.list].iter().map(|(k, _)| *k).collect();
         for key in keys { self.dismiss(cx, key); }
     }
     /// Closes the toast pushed with `.id(key)`, if one shows.
-    pub fn dismiss_named(&self, cx: &mut Ctx, key: impl crate::name::Names<crate::name::kind::Notification>) {
+    pub fn dismiss_named(&self, cx: &mut Ctx<'b>, key: impl crate::name::Names<crate::name::kind::Notification>) {
         let crate::components::ToastId::Named(id) = crate::components::ToastId::named(key) else { return };
         let found: Vec<u64> = cx[self.list].iter().filter(|(_, n)| n.id == Some(id)).map(|(k, _)| *k).collect();
         for k in found { self.dismiss(cx, k); }
     }
     /// How many are mounted, counting those on their way out.
-    pub fn len(&self, cx: &Ctx) -> usize { cx[self.list].len() }
-    pub fn is_empty(&self, cx: &Ctx) -> bool { self.len(cx) == 0 }
+    pub fn len(&self, cx: &Ctx<'b>) -> usize { cx[self.list].len() }
+    pub fn is_empty(&self, cx: &Ctx<'b>) -> bool { self.len(cx) == 0 }
 }
 
 /// Where `toasts` show: the window's bottom-right corner, newest at the
@@ -303,7 +304,7 @@ pub fn toaster<'b>(toasts: &'b Toasts<'b>) -> View<'b> {
     crate::rx::portal(root)
 }
 
-fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, item: &'c craft_reactive::Input<'static, (u64, crate::components::Notification)>) -> View<'c> {
+fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, item: Input<'c, (u64, crate::components::Notification)>) -> View<'c> {
     use crate::components::{AlertVariant, IconName};
     use crate::motion::Motion;
     let (key, n) = cx[item].clone();
@@ -474,7 +475,7 @@ fn alert_dialog<'b>(cx: &mut Ui<'b>, a: AlertDialog<'b>) -> View<'b> {
         let AlertDialog { mut dialog, open, ok, cancel, danger, on_ok, on_cancel } = a;
         let open = cx.place(open);
         dialog.open = super::Binding::Place(open);
-        let this: Rc<core::cell::Cell<Option<craft_reactive::Scope<'b>>>> = Rc::new(core::cell::Cell::new(None));
+        let this: Rc<core::cell::Cell<Option<Option<crate::rx::Scope<'b>>>>> = Rc::new(core::cell::Cell::new(None));
         let scope = this.clone();
         // Escape cancels, as the Cancel button does.
         let escape_cancels = on_cancel.clone();

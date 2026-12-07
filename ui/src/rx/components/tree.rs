@@ -98,7 +98,7 @@ fn initially_open<K: Ord + Clone>(items: &[TreeItem<K>], out: &mut BTreeSet<K>) 
 
 /// A tree to choose from ([module docs](self)).
 pub struct Tree<'b, K: 'static> {
-    items: Box<dyn Fn(&Ctx) -> Vec<TreeItem<K>> + 'b>,
+    items: Box<dyn Fn(&Ctx<'b>) -> Vec<TreeItem<K>> + 'b>,
     selected: Binding<'b, Option<K>>,
     expanded: Option<Binding<'b, BTreeSet<K>>>,
     confirm: Option<Box<dyn Fn(&mut Ui<'b>, &K) + 'b>>,
@@ -108,7 +108,7 @@ pub struct Tree<'b, K: 'static> {
 
 impl<'b, K: Ord + Clone + 'static> Tree<'b, K> {
     /// A tree of `items` (following cells), selecting into `selected`.
-    pub fn new(selected: impl IntoBinding<'b, Option<K>>, items: impl Fn(&Ctx) -> Vec<TreeItem<K>> + 'b) -> Self {
+    pub fn new(selected: impl IntoBinding<'b, Option<K>>, items: impl Fn(&Ctx<'b>) -> Vec<TreeItem<K>> + 'b) -> Self {
         Tree { items: Box::new(items), selected: selected.into_binding(), expanded: None, confirm: None, name: None, id: None }
     }
     /// The open folders, kept where the app says (otherwise the tree's own,
@@ -140,7 +140,7 @@ impl<'b, K: Ord + Clone + 'static> From<Tree<'b, K>> for View<'b> {
                 let Some(path) = path else { return };
                 if path.iter().any(|k| !cx[open].contains(k)) { cx[open].extend(path); }
             });
-            let toggle = move |cx: &mut Ctx, key: &K| {
+            let toggle = move |cx: &mut Ctx<'b>, key: &K| {
                 if !cx[open].remove(key) { cx[open].insert(key.clone()); }
             };
             let look = |part| kit::<crate::looks::List>(&part);
@@ -186,7 +186,7 @@ impl<'b, K: Ord + Clone + 'static> From<Tree<'b, K>> for View<'b> {
             if let Some(name) = name { root = root.aria_label(name); }
             let rows = crate::rx::for_each(move |cx| cx[shown].clone()).key(|e: &Entry<K>| e.key.clone()).row(move |row| {
                 let entry = row.item;
-                let is_selected = move |cx: &Ctx| cx[selected].as_ref() == Some(&cx[entry].key);
+                let is_selected = move |cx: &Ctx<'b>| cx[selected].as_ref() == Some(&cx[entry].key);
                 let mut item = crate::rx::row().items_center().role(Role::TreeItem)
                     .state(State::Selected, is_selected)
                     .state(State::Expanded, move |cx| cx[entry].expanded)

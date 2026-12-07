@@ -51,7 +51,7 @@ crate::local::window_local! {
 }
 
 /// Makes the families with the root.
-pub(super) fn install(root: &mut Ctx) {
+pub(super) fn install(root: &mut Ctx<'_>) {
     let families = Families {
         text: root.bindings_around(deliver_text, around),
         label: root.bindings_around(|_, at, text: &super::Text| {
@@ -76,7 +76,7 @@ pub(super) fn uninstall() { FAMILIES.with(|f| f.set(None)); }
 pub(super) fn families() -> Families { FAMILIES.with(|f| f.get()).expect("the root is running") }
 
 /// A built text: its words, its runs' colors, its message key.
-fn deliver_text(_: &mut Ctx, at: &mut At<TextTarget>, (text, _): &(super::Text, u64)) {
+fn deliver_text(_: &mut Ctx<'_>, at: &mut At<TextTarget>, (text, _): &(super::Text, u64)) {
     let target = &mut at.to;
     let el = target.el;
     graph::set(el, graph::Attr::Text(ElementText::Owned(text.shown())));
@@ -99,7 +99,7 @@ fn deliver_text(_: &mut Ctx, at: &mut At<TextTarget>, (text, _): &(super::Text, 
 impl<'b> Ui<'b> {
     /// Binds `compute` to `target` in `family`, ending with this scope;
     /// run under the contexts it was built in.
-    pub(super) fn bind<T: PartialEq + 'static, D: 'static>(&mut self, family: Family<T, D>, target: D, compute: Box<dyn Fn(&Ctx) -> T + 'b>) {
+    pub(super) fn bind<T: PartialEq + 'static, D: 'static>(&mut self, family: Family<T, D>, target: D, compute: Box<dyn Fn(&Ctx<'b>) -> T + 'b>) {
         // The builder's box, as it is: the family enters the contexts.
         self.0.bind_boxed(family, At { to: target, contexts: super::context::captured() }, compute);
     }

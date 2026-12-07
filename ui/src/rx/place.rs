@@ -13,9 +13,9 @@ pub struct At<'b>(Place<'b>);
 
 enum Place<'b> {
     Overlay(crate::style::StyleRefinement),
-    OverlayWith(Box<dyn Fn(&Ctx, OverlayItem<'static>) -> OverlayItem<'static> + 'b>),
-    Anchored(&'b Input<'static, Option<crate::view::ElementRef>>, crate::graph::Placement, f32),
-    Point(&'b Input<'static, (f32, f32)>, crate::graph::Placement),
+    OverlayWith(Box<dyn Fn(&Ctx<'b>, OverlayItem<'static>) -> OverlayItem<'static> + 'b>),
+    Anchored(Input<'b, Option<crate::view::ElementRef>>, crate::graph::Placement, f32),
+    Point(Input<'b, (f32, f32)>, crate::graph::Placement),
     WindowCenter,
 }
 
@@ -29,17 +29,17 @@ impl<'b> At<'b> {
     /// Out of its parent's flow, at insets that follow cells: a shape on a
     /// canvas, a pinned row, a slider's thumb
     /// (`At::overlay_with(move |cx, at| at.left(px(cx[x])).top(px(cx[y])))`).
-    pub fn overlay_with(f: impl Fn(&Ctx, OverlayItem<'static>) -> OverlayItem<'static> + 'b) -> At<'b> {
+    pub fn overlay_with(f: impl Fn(&Ctx<'b>, OverlayItem<'static>) -> OverlayItem<'static> + 'b) -> At<'b> {
         At(Place::OverlayWith(Box::new(f)))
     }
     /// In the overlay layer next to the element in `to` (a
     /// [`Ui::node_ref`](super::Ui::node_ref)), on `placement`'s side.
-    pub fn anchored(to: &'b Input<'static, Option<crate::view::ElementRef>>, placement: crate::graph::Placement) -> At<'b> {
+    pub fn anchored(to: Input<'b, Option<crate::view::ElementRef>>, placement: crate::graph::Placement) -> At<'b> {
         At(Place::Anchored(to, placement, 0.0))
     }
     /// In the overlay layer at a point that follows the cell (a context
     /// menu's), on `placement`'s side of it.
-    pub fn at_point(point: &'b Input<'static, (f32, f32)>, placement: crate::graph::Placement) -> At<'b> {
+    pub fn at_point(point: Input<'b, (f32, f32)>, placement: crate::graph::Placement) -> At<'b> {
         At(Place::Point(point, placement))
     }
     /// In the overlay layer at the window's center (a dialog).
