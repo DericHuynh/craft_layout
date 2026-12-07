@@ -1,10 +1,11 @@
 //! The prototype against `craft_layout`'s `LayoutTree`: the same random
-//! trees give the same rectangles, bit for bit.
+//! trees, and the same random edits to them, give the same rectangles.
 
-use craft_flat::{Align, Arrange as FlatArrange, Builder, Decl, Frame, Item, Leaf, Len, PX, Size, Spec, Stack, Text, Tree};
-use craft_layout::{Anchor, Arrange, Axis, ChildrenLayout, LayoutParams, LayoutTree, Lu, NodeId, Pos, TextContent, Xy};
+use craft_flat::{Align, Arrange as FlatArrange, Decl, Frame, Item, Leaf, Len, Node, PX, Size, Spec, Stack, Text, Tree};
+use craft_layout::{Anchor, Arrange, Axis, ChildrenLayout, Destination, LayoutParams, LayoutTree, Lu, NodeId, Pos, TextContent, Xy};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
+use std::collections::HashMap;
 
 fn lu(v: Len) -> Lu { Lu::from_units(v) }
 
@@ -45,31 +46,43 @@ fn params(spec: &Spec) -> LayoutParams {
     p
 }
 
-fn random_spec(rng: &mut StdRng, leaf: bool) -> Spec {
-    let length = |rng: &mut StdRng| PX * rng.random_range(0..60) + rng.random_range(0..4) * (PX / 4);
+fn length(rng: &mut StdRng) -> Len { PX * rng.random_range(0..60) + rng.random_range(0..4) * (PX / 4) }
+
+fn random_frame(rng: &mut StdRng) -> Frame {
     let size = |rng: &mut StdRng| match rng.random_range(0..3) {
         0 => Size::Px(length(rng)),
         1 => Size::Fill,
         _ => Size::Fit,
     };
-    let item = Item { align: match rng.random_range(0..6) { 0 => Align::Center, 1 => Align::End, _ => Align::Start } };
-    if rng.random_range(0..4) == 0 {
-        let decl = if leaf { Decl::Leaf(Leaf::DEFAULT) } else { Decl::Stack(Stack::DEFAULT) };
-        return Spec { decl, item };
-    }
     let pad = |rng: &mut StdRng| if rng.random_range(0..3) == 0 { PX * rng.random_range(0..8) } else { 0 };
-    let frame = Frame { size: [size(rng), size(rng)], padding: [[pad(rng), pad(rng)], [pad(rng), pad(rng)]] };
-    let decl = if leaf {
-        Decl::Leaf(Leaf { frame, content: (rng.random_range(0..2) == 0).then(|| [length(rng), length(rng)]) })
-    } else {
-        Decl::Stack(Stack {
-            frame,
-            axis: rng.random_range(0..2),
-            gap: if rng.random_range(0..2) == 0 { 0 } else { PX * rng.random_range(0..6) },
-            arrange: match rng.random_range(0..6) { 0 => FlatArrange::Center, 1 => FlatArrange::End, 2 => FlatArrange::SpaceBetween, _ => FlatArrange::Start },
-        })
-    };
-    Spec { decl, item }
+    Frame { size: [size(rng), size(rng)], padding: [[pad(rng), pad(rng)], [pad(rng), pad(rng)]] }
+}
+
+fn random_item(rng: &mut StdRng) -> Item {
+    Item { align: match rng.random_range(0..6) { 0 => Align::Center, 1 => Align::End, _ => Align::Start } }
+}
+
+fn random_stack(rng: &mut StdRng) -> Stack {
+    if rng.random_range(0..4) == 0 { return Stack::DEFAULT; }
+    Stack {
+        frame: random_frame(rng),
+        axis: rng.random_range(0..2),
+        gap: if rng.random_range(0..2) == 0 { 0 } else { PX * rng.random_range(0..6) },
+        arrange: match rng.random_range(0..6) { 0 => FlatArrange::Center, 1 => FlatArrange::End, 2 => FlatArrange::SpaceBetween, _ => FlatArrange::Start },
+    }
+}
+
+fn random_leaf(rng: &mut StdRng) -> Leaf {
+    if rng.random_range(0..4) == 0 { return Leaf::DEFAULT; }
+    Leaf { frame: random_frame(rng), content: (rng.random_range(0..2) == 0).then(|| [length(rng), length(rng)]) }
+}
+
+fn random_text(rng: &mut StdRng) -> Text {
+    Text { frame: random_frame(rng), line: PX * rng.random_range(8..20), space: PX * rng.random_range(0..6) }
+}
+
+fn random_words(rng: &mut StdRng) -> Vec<Len> {
+    (0..rng.random_range(1..12)).map(|_| PX * rng.random_range(1..60) + rng.random_range(0..4) * (PX / 4)).collect()
 }
 
 /// What `LayoutTree` measures: fixed content, or words that wrap.
@@ -78,8 +91,8 @@ enum Content {
     Words { words: Vec<Len>, space: Len, line: Len },
 }
 
-/// Words broken greedily at `wrap`, directly (not by the staircase): the
-/// widest line and the height.
+/// Words broken greedily at `wrap`, directly: the widest line and the
+/// height.
 fn measure(content: &Content, wrap: Option<Lu>) -> Xy<Lu> {
     match content {
         Content::Fixed(size) => Xy::new(lu(size[0]), lu(size[1])),
@@ -99,83 +112,170 @@ fn measure(content: &Content, wrap: Option<Lu>) -> Xy<Lu> {
     }
 }
 
-/// A random tree, built into both.
-fn build(rng: &mut StdRng, nodes: usize) -> (Tree, LayoutTree<Content>, Vec<NodeId>) {
-    let mut root = random_spec(rng, false);
-    if let Decl::Stack(stack) = &mut root.decl { stack.frame.size = [Size::Fill, Size::Fill]; }
-    root.item = Item::default();
-    let mut flat = Builder::new(root);
-    let mut tree: LayoutTree<Content> = LayoutTree::new();
-    let r = tree.root();
-    tree.update_node_params(&r, params(&root)).unwrap();
-    let mut ids = vec![r];
-    let mut open = vec![r];
-    for _ in 1..nodes {
-        // Close a few, then open a child of the innermost open node.
-        while open.len() > 1 && rng.random_range(0..3) == 0 {
-            open.pop();
-            flat.close();
-        }
-        let parent = *open.last().unwrap();
-        if rng.random_range(0..5) == 0 {
-            // A text that wraps.
-            let mut spec = random_spec(rng, true);
-            let frame = match spec.decl { Decl::Leaf(leaf) => leaf.frame, _ => Frame::DEFAULT };
-            let text = Text { frame, line: PX * rng.random_range(8..20), space: PX * rng.random_range(0..6) };
-            spec.decl = Decl::Text(text);
-            let words: Vec<Len> = (0..rng.random_range(1..12)).map(|_| PX * rng.random_range(1..60) + rng.random_range(0..4) * (PX / 4)).collect();
-            flat.text(text, spec.item, &words);
-            let id: NodeId = tree.add_node_with_context(&parent, params(&spec), Content::Words { words, space: text.space, line: text.line }).unwrap().into();
-            ids.push(id);
-            continue;
-        }
-        let leaf = rng.random_range(0..3) == 0;
-        let spec = random_spec(rng, leaf);
-        flat.open(spec);
-        let id: NodeId = match spec.decl {
-            Decl::Leaf(Leaf { content: Some(content), .. }) => tree.add_node_with_context(&parent, params(&spec), Content::Fixed(content)),
-            _ => tree.add_node(&parent, params(&spec)),
-        }.unwrap().into();
-        ids.push(id);
-        if leaf { flat.close(); } else { open.push(id); }
+/// The two trees, kept alike.
+struct Pair {
+    flat: Tree,
+    tree: LayoutTree<Content>,
+    ids: HashMap<Node, NodeId>,
+    nodes: Vec<Node>,
+}
+
+impl Pair {
+    fn new(rng: &mut StdRng) -> Self {
+        let mut root = random_stack(rng);
+        root.frame.size = [Size::Fill, Size::Fill];
+        let (flat, r) = Tree::new(root);
+        let mut tree: LayoutTree<Content> = LayoutTree::new();
+        let t = tree.root();
+        tree.update_node_params(&t, params(&root.into())).unwrap();
+        Pair { flat, tree, ids: HashMap::from([(r, t)]), nodes: vec![r] }
     }
-    (flat.finish(), tree, ids)
+
+    fn stacks(&self) -> Vec<Node> {
+        self.nodes.iter().copied().filter(|&n| self.flat.kind(n) == craft_flat::Kind::Stack).collect()
+    }
+
+    /// A random child of `parent` to insert before, or `None` for last.
+    fn before(&self, rng: &mut StdRng, parent: Node) -> Option<Node> {
+        let children: Vec<Node> = self.flat.children(parent).collect();
+        if children.is_empty() || rng.random_range(0..3) == 0 { None } else { Some(children[rng.random_range(0..children.len())]) }
+    }
+
+    fn add(&mut self, rng: &mut StdRng) {
+        let stacks = self.stacks();
+        let parent = stacks[rng.random_range(0..stacks.len())];
+        let before = self.before(rng, parent);
+        let item = random_item(rng);
+        let (node, spec, content) = match rng.random_range(0..5) {
+            0 => {
+                let text = random_text(rng);
+                let words = random_words(rng);
+                let node = self.flat.add_text(parent, before, text, item, &words).unwrap();
+                (node, Spec { decl: Decl::Text(text), item }, Some(Content::Words { words, space: text.space, line: text.line }))
+            }
+            1 | 2 => {
+                let leaf = random_leaf(rng);
+                let spec = Spec { decl: Decl::Leaf(leaf), item };
+                (self.flat.add(parent, before, spec).unwrap(), spec, leaf.content.map(Content::Fixed))
+            }
+            _ => {
+                let spec = Spec { decl: Decl::Stack(random_stack(rng)), item };
+                (self.flat.add(parent, before, spec).unwrap(), spec, None)
+            }
+        };
+        let p = self.ids[&parent];
+        let id: NodeId = match content {
+            Some(content) => self.tree.add_node_with_context(&p, params(&spec), content),
+            None => self.tree.add_node(&p, params(&spec)),
+        }.unwrap().into();
+        if let Some(before) = before {
+            self.tree.move_node(&id.as_child().unwrap(), Destination::Before(&self.ids[&before].as_child().unwrap())).unwrap();
+        }
+        self.ids.insert(node, id);
+        self.nodes.push(node);
+    }
+
+    fn remove(&mut self, rng: &mut StdRng) {
+        if self.nodes.len() < 2 { return; }
+        let node = self.nodes[rng.random_range(1..self.nodes.len())];
+        let id = self.ids[&node];
+        assert!(self.flat.remove(node));
+        self.tree.remove(&id.as_child().unwrap()).unwrap();
+        self.nodes.retain(|&n| self.flat.contains(n));
+        self.ids.retain(|n, _| self.flat.contains(*n));
+    }
+
+    fn move_one(&mut self, rng: &mut StdRng) {
+        if self.nodes.len() < 2 { return; }
+        let node = self.nodes[rng.random_range(1..self.nodes.len())];
+        let stacks = self.stacks();
+        let parent = stacks[rng.random_range(0..stacks.len())];
+        let before = self.before(rng, parent);
+        if !self.flat.move_to(node, parent, before) { return; }
+        let child = self.ids[&node].as_child().unwrap();
+        match before {
+            Some(b) => self.tree.move_node(&child, Destination::Before(&self.ids[&b].as_child().unwrap())).unwrap(),
+            None => self.tree.move_node(&child, Destination::LastChildOf(&self.ids[&parent])).unwrap(),
+        }
+    }
+
+    fn set(&mut self, rng: &mut StdRng) {
+        let node = self.nodes[rng.random_range(0..self.nodes.len())];
+        let id = self.ids[&node];
+        let item = if node == self.flat.root() { Item::default() } else { random_item(rng) };
+        let spec = match self.flat.decl(node) {
+            Decl::Stack(_) => {
+                let mut stack = random_stack(rng);
+                if node == self.flat.root() { stack.frame.size = [Size::Fill, Size::Fill]; }
+                Spec { decl: Decl::Stack(stack), item }
+            }
+            Decl::Leaf(old) => {
+                let mut leaf = random_leaf(rng);
+                // Content is the node's own, as a text's words: kept.
+                leaf.content = old.content;
+                Spec { decl: Decl::Leaf(leaf), item }
+            }
+            Decl::Text(text) => {
+                if rng.random_range(0..2) == 0 {
+                    let words = random_words(rng);
+                    assert!(self.flat.set_words(node, &words));
+                    self.tree.update_node_context(&id, Some(Content::Words { words, space: text.space, line: text.line })).unwrap();
+                    return;
+                }
+                Spec { decl: Decl::Text(random_text(rng)), item }
+            }
+        };
+        assert!(self.flat.set(node, spec));
+        if let Decl::Text(text) = spec.decl {
+            let words = self.flat.words(node);
+            self.tree.update_node_context(&id, Some(Content::Words { words, space: text.space, line: text.line })).unwrap();
+        }
+        self.tree.update_node_params(&id, params(&spec)).unwrap();
+    }
+
+    /// Solves both and compares every node: within one unit (craft_layout
+    /// places some offsets through float math). How many nodes were one off.
+    fn check(&mut self, window: [Len; 2], context: &str) -> usize {
+        self.flat.solve(window);
+        self.tree.solve_layout_with_measure(Xy::new(lu(window[0]), lu(window[1])), |_, content, wrap| {
+            content.map_or(Xy::new(Lu::ZERO, Lu::ZERO), |c| measure(c, wrap))
+        }).unwrap();
+        let mut rects = HashMap::new();
+        self.flat.walk(|node, rect| { rects.insert(node, rect); });
+        assert_eq!(rects.len(), self.nodes.len(), "{context}: the walk visits every node");
+        let mut off_by_one = 0;
+        for &node in &self.nodes {
+            let r = self.tree.layout(&self.ids[&node]).unwrap();
+            let theirs = [r.x[0], r.x[1], r.y[0], r.y[1]].map(|v| v.units());
+            let ours = rects[&node];
+            let off = (0..4).map(|e| (ours[e] - theirs[e]).abs()).max().unwrap();
+            assert!(off <= 1, "{context}: {:?}\n ours {ours:?}\n theirs {theirs:?}", self.flat.decl(node));
+            off_by_one += usize::from(off == 1);
+            assert_eq!(self.flat.size_of(node), [ours[1] - ours[0], ours[3] - ours[2]], "{context}: size_of");
+        }
+        off_by_one
+    }
 }
 
 #[test]
-fn the_prototype_lays_out_as_layout_tree() {
+fn the_prototype_lays_out_as_layout_tree_through_edits() {
     let window = [PX * 640, PX * 480];
-    let mut kept = (0, 0);
-    let mut units_off = 0;
-    for seed in 0..3000u64 {
+    let (mut checked, mut off) = (0, 0);
+    for seed in 0..1000u64 {
         let mut rng = StdRng::seed_from_u64(seed);
-        let nodes = rng.random_range(2..200);
-        let (mut flat, mut tree, ids) = build(&mut rng, nodes);
-        flat.solve(window);
-        tree.solve_layout_with_measure(Xy::new(lu(window[0]), lu(window[1])), |_, content, wrap| {
-            content.map_or(Xy::new(Lu::ZERO, Lu::ZERO), |c| measure(c, wrap))
-        }).unwrap();
-        let mut rects = vec![[0; 4]; flat.len()];
-        flat.walk(|i, rect| rects[i] = rect);
-        if std::env::var("DUMP").is_ok_and(|d| d == seed.to_string()) {
-            for (i, id) in ids.iter().enumerate() {
-                let r = tree.layout(id).unwrap();
-                let depth = { let mut d = 0; let mut at = i; while let Some(p) = flat.parent(at) { d += 1; at = p; } d };
-                eprintln!("{:indent$}{i}: {:?} ours {:?} theirs {:?}", "", flat.decl(i), rects[i].map(|v| v as f64 / 65536.0), [r.x[0], r.x[1], r.y[0], r.y[1]].map(|v| v.units() as f64 / 65536.0), indent = depth * 2);
+        let mut pair = Pair::new(&mut rng);
+        for _ in 0..rng.random_range(1..60) { pair.add(&mut rng); }
+        off += pair.check(window, &format!("seed {seed}, built"));
+        for step in 0..30 {
+            match rng.random_range(0..6) {
+                0 | 1 => pair.add(&mut rng),
+                2 => pair.remove(&mut rng),
+                3 => pair.move_one(&mut rng),
+                _ => pair.set(&mut rng),
             }
+            off += pair.check(window, &format!("seed {seed}, step {step}"));
+            checked += pair.nodes.len();
         }
-        for (i, id) in ids.iter().enumerate() {
-            let r = tree.layout(id).unwrap();
-            let theirs = [r.x[0], r.x[1], r.y[0], r.y[1]].map(|v| v.units());
-            // Within one unit: craft_layout places some offsets through float
-            // math, rounding once where this sums rounded lengths.
-            let off = (0..4).map(|e| (rects[i][e] - theirs[e]).abs()).max().unwrap();
-            assert!(off <= 1, "seed {seed}: node {i} ({:?})\n ours {:?}\n theirs {:?}", flat.decl(i), rects[i], theirs);
-            units_off += usize::from(off == 1);
-            assert_eq!(flat.size_of(i), [rects[i][1] - rects[i][0], rects[i][3] - rects[i][2]], "seed {seed}: node {i}'s size_of");
-        }
-        kept.0 += flat.kept();
-        kept.1 += flat.len();
     }
-    println!("lengths kept: {} for {} nodes; {units_off} nodes one unit (1/65536 px) off", kept.0, kept.1);
+    println!("{checked} node checks; {off} one unit (1/65536 px) off");
 }

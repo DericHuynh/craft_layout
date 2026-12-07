@@ -3,7 +3,7 @@
 //! On wasm32, from `flat/`:
 //! `CARGO_TARGET_WASM32_WASIP1_RUNNER="node ../tools/wasi-run.mjs" cargo test --release --target wasm32-wasip1 --test memory -- --nocapture`
 
-use craft_flat::{Builder, Frame, Item, Leaf, PX, Size, Spec, Stack, Text};
+use craft_flat::{Frame, Item, Leaf, PX, Size, Spec, Stack, Text, Tree};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicIsize, Ordering};
 
@@ -32,22 +32,20 @@ static ALLOCATOR: Counting = Counting;
 /// Live bytes of a column of `n` nodes made by `item`, laid out.
 fn mounted(n: usize, item: fn(usize) -> Spec) -> isize {
     let before = LIVE.load(Ordering::Relaxed);
-    let mut builder = Builder::new(Stack { frame: Frame { size: [Size::Fill, Size::Fill], ..Frame::DEFAULT }, ..Stack::DEFAULT });
+    let (mut tree, root) = Tree::new(Stack { frame: Frame { size: [Size::Fill, Size::Fill], ..Frame::DEFAULT }, ..Stack::DEFAULT });
     for i in 0..n {
         match item(i) {
             // A text: eight words of varying widths.
             Spec { decl: craft_flat::Decl::Text(text), item } => {
                 let words: Vec<i64> = (0..8).map(|w| PX * (12 + ((i + w) % 9) as i64)).collect();
-                builder.text(text, item, &words);
+                tree.add_text(root, None, text, item, &words);
             }
-            spec => { builder.leaf(spec); }
+            spec => { tree.add(root, None, spec); }
         }
     }
-    let mut tree = builder.finish();
     tree.solve([PX * 800, PX * 600]);
-    // Shed what building over-allocated, as a long-lived tree would.
     let live = LIVE.load(Ordering::Relaxed) - before;
-    assert_eq!(tree.len(), n + 1);
+    assert_eq!(tree.slots(), n + 1);
     drop(tree);
     live
 }
