@@ -39,6 +39,51 @@ effects delivered at a transaction's end or `flush`), checked against it.
 - **The pull is iterative**: a check walks an explicit stack, runs go
   upward, each reading only fresh values.
 
+## Async cells
+
+`derive` of a rule returning a future makes an async cell (`src/tasks.rs`,
+`std` feature); a rule returning a value is today's derived cell, chosen
+by the compiler (`Value<Now>` / `Value<Later>`, a marker on the return
+type: the closure's `cx` is still inferred), with no poll or check.
+
+```rust
+let user = cx.derive(move |cx| {
+    let id = cx[user_id];                 // tracked
+    async move {
+        let u = fetch(id).await;
+        let p = prefs.get();              // tracked too, after the await
+        (u, p)
+    }
+});
+```
+
+- The future is polled at once, in its slot (never moved, never boxed): one
+  that does not wait answers within the run. One that waits is kept, the
+  cell loading; its waker queues it, and `cx.poll_ready()` polls the woken
+  ones (`cx.on_wake(f)` tells the host).
+- While polled, handles read themselves: `h.get()` (a clone), `h.with(f)` (a
+  look), tracked. A reference never spans an `await`. A read checks the
+  handle's family, kind, value type and slot (a foreign handle panics).
+- Latest wins: a source change drops the future in flight (cancelling it)
+  and the rule runs again from the start (at the next pull, or at the
+  future's wake); stale wakers carry an old run number and are ignored.
+- Answers keep the equality cutoff; the last answer stays readable while a
+  new one is in flight (`is_pending`, `latest`).
+- A rule reading an async cell with no answer yet stops (unwinding) and
+  stays dirty; an effect whose compute stops waits, and applies once its
+  sources answered. At the top level such a read panics; `latest` and
+  `try_read` do not. `settle` treats a stop as a conflict.
+- Cost to code without async cells: +0.5 to 0.8% instructions (the run
+  catches unwinding only once a context has an async cell).
+- Tests (`tests/async.rs`): immediate answers, landing and holding,
+  cancellation and stale answers, the last answer while revalidating, reads
+  after an await, restart at the wake, equal answers, an effect over two
+  async cells, async reading async, disposal of futures in flight, wakes
+  from other threads, foreign handles, `settle`; and random graphs of sync
+  and async cells with random writes, releases, pulls and polls, checked at
+  rest against their formulas (20,000 seeds: 207,000 requests, 82,000
+  cancelled).
+
 ## Scopes and disposal
 
 `cx.scope(|cx| …)` runs a build; every cell, effect, watcher, family and
@@ -359,7 +404,8 @@ Speed, ns per op (best of five), craft_reactive's bench workloads:
 
 What craft_reactive has and this does not: `project`, `filter_map`,
 `collect`, sorting, models and field-precise aspects, writable derived
-cells, async (holds, resources), bindings, the audit, Verus models. A rule
+cells, merged holds across async cells (transitions), bindings, the
+audit, Verus models. A rule
 that reads a missing key or iterates a collection stays a reader of the
 whole collection (more runs than needed, values still right). Delivery
 order is by family and slot, not creation.

@@ -36,6 +36,10 @@ use sorted::Sorted;
 mod scope;
 pub use scope::Scope;
 #[cfg(feature = "std")]
+mod tasks;
+#[cfg(feature = "std")]
+pub use tasks::NotReady;
+#[cfg(feature = "std")]
 mod par;
 #[cfg(feature = "std")]
 mod shared;
@@ -187,6 +191,15 @@ impl Marks {
     fn block(&mut self, s: u32) -> (&mut [u64; 8], u64) {
         // SAFETY: `s` is a slot of the family, made with `ensure`.
         (unsafe { &mut self.blocks.get_unchecked_mut((s >> 6) as usize).0 }, 1u64 << (s & 63))
+    }
+
+    /// Slot `s` dirty (not check: dirty and check at once is dead).
+    #[cfg(feature = "std")]
+    #[inline(always)]
+    fn dirty(&mut self, s: u32) {
+        let (b, bit) = self.block(s);
+        b[DIRTY] |= bit;
+        b[CHECK] &= !bit;
     }
 
     /// Slot `s`, dead, made a fresh cell's: not dead, dirty or check.
@@ -344,6 +357,12 @@ impl<E> Drop for Chunks<E> {
 struct Packed<T> { default: T, blocks: Vec<(u64, Vec<T>)>, len: u32 }
 
 impl<T> Packed<T> {
+    #[inline(always)]
+    fn get(&self, s: u32) -> &T {
+        let (bits, vals) = &self.blocks[(s >> 6) as usize];
+        let b = 1u64 << (s & 63);
+        if bits & b == 0 { &self.default } else { &vals[(bits & (b - 1)).count_ones() as usize] }
+    }
     /// Slot `s` back at the default (its value, if stored, dropped).
     fn reset(&mut self, s: u32) {
         let (bits, vals) = &mut self.blocks[(s >> 6) as usize];
@@ -353,12 +372,6 @@ impl<T> Packed<T> {
 }
 
 impl<T: PartialEq> Packed<T> {
-    #[inline(always)]
-    fn get(&self, s: u32) -> &T {
-        let (bits, vals) = &self.blocks[(s >> 6) as usize];
-        let b = 1u64 << (s & 63);
-        if bits & b == 0 { &self.default } else { &vals[(bits & (b - 1)).count_ones() as usize] }
-    }
     /// Whether the value changed.
     fn set(&mut self, s: u32, v: T) -> bool {
         let (bits, vals) = &mut self.blocks[(s >> 6) as usize];
@@ -386,7 +399,7 @@ impl<T: PartialEq> Packed<T> {
 // ---------------------------------------------------------------- families
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind { Input, State, Keyed, Derived, Effect, Member, Sum }
+enum Kind { Input, State, Keyed, Derived, Effect, Member, Sum, #[cfg_attr(not(feature = "std"), allow(dead_code))] Async }
 
 /// What a family's typed column does, seen by the graph.
 trait Ops<M: Mode, B: Brand> {
@@ -400,6 +413,15 @@ trait Ops<M: Mode, B: Brand> {
     /// A sink: entry `slot` of its source is about to change (`old`: a
     /// pointer to its value before, if it had one).
     fn note(&self, _slot: u32, _old: Option<*const ()>) {}
+    /// The cells' value type (its id with lifetimes erased): what a read in
+    /// a future checks a handle against (asked only there, so kept here, not
+    /// in the family's record, which every access indexes).
+    #[cfg(feature = "std")]
+    fn value(&self) -> TypeId { TypeId::of::<()>() }
+    /// An async family: polls slot `s`'s future of run `run` (`None`: no
+    /// such future); whether its answer changed.
+    #[cfg(feature = "std")]
+    fn poll(&self, _cx: &Cx<M, B>, _s: u32, _run: u32) -> Option<bool> { None }
     /// Drops what the slots hold, when the context ends: values of the
     /// present ones, rules and keys of those not `dead` (a freed slot's are
     /// gone already).
@@ -521,6 +543,12 @@ struct Graph<M: Mode, B: Brand> {
     inbox: Option<alloc::sync::Arc<shared::Inbox<M, B>>>,
     /// Scopes (`scope.rs`).
     sc: scope::Scopes<M, B>,
+    /// Async cells (`tasks.rs`); whether there are any (a run then catches
+    /// a stop).
+    #[cfg(feature = "std")]
+    tasks: tasks::Tasks,
+    #[cfg(feature = "std")]
+    has_async: bool,
 }
 
 // ---------------------------------------------------------------- modes
@@ -746,6 +774,33 @@ fn erase<'a, M: Mode, B: Brand>(ops: Box<dyn Ops<M, B> + 'a>) -> Box<dyn Ops<M, 
     unsafe { core::mem::transmute::<Box<dyn Ops<M, B> + 'a>, Box<dyn Ops<M, B>>>(ops) }
 }
 
+/// A rule's return, which picks the cell `derive` makes: a value now (a
+/// derived cell), or a future of one (an async cell, `std` feature). `Mk`
+/// tells the two impls apart ([`Now`], [`Later`]); a value type needs
+/// `PartialEq` (the cutoff), which no future has, so one applies.
+pub trait Value<Mk>: Sized {
+    /// The cell's value.
+    type Out;
+    /// The cell's handle.
+    type Cell<B: Brand>;
+    #[doc(hidden)]
+    fn derive_in<M: Mode, B: Brand, F: Fn(&Cx<M, B>) -> Self + Holds<M> + Outlives<B>>(cx: &mut Cx<M, B>, f: F) -> Self::Cell<B> where Self::Out: Shares<M> + Outlives<B>, Self: Holds<M> + Outlives<B>;
+}
+
+/// [`Value`]'s marker for a rule returning a value.
+pub enum Now {}
+/// [`Value`]'s marker for a rule returning a future.
+pub enum Later {}
+
+impl<T: PartialEq> Value<Now> for T {
+    type Out = T;
+    type Cell<B: Brand> = Derived<T, B>;
+    #[inline(always)]
+    fn derive_in<M: Mode, B: Brand, F: Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>>(cx: &mut Cx<M, B>, f: F) -> Derived<T, B> where T: Shares<M> + Outlives<B> {
+        cx.derive_now(f)
+    }
+}
+
 /// A named brand, declared with [`brand!`]: its context is told apart by
 /// its type alone.
 pub trait Named: 'static {}
@@ -830,7 +885,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// A new context, its brand not claimed (`fresh`'s, `new`'s).
     fn make() -> Self {
         let root = ROOTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), scratch: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 0, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new() }) }
+        Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), scratch: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 0, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), #[cfg(feature = "std")] tasks: tasks::Tasks::new(), #[cfg(feature = "std")] has_async: false }) }
     }
 
     #[inline(always)]
@@ -921,6 +976,11 @@ handle!(
 handle!(
     /// A cached value computed from other cells.
     Derived<T>);
+#[cfg(feature = "std")]
+handle!(
+    /// An async cell: `derive` of a rule returning a future (`tasks.rs`).
+    /// Its value is its last answer.
+    Async<T>);
 handle!(
     /// A family of derived values, one per key.
     Family<K, V>);
@@ -1304,6 +1364,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         b[CHECK] &= !bit;
         b[COMPUTING] |= bit;
         let had = b[PRESENT] & bit != 0;
+        // Present from now (with the other marks, one write): a rule that
+        // reads its own slot stops on `COMPUTING` first; an async cell left
+        // with no answer clears it, a stop puts it back.
+        b[PRESENT] |= bit;
         let kind = fam.kind;
         let ops: *const dyn Ops<M, B> = fam.ops;
         let start = g.reads.len();
@@ -1317,6 +1381,16 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         } else { false };
         let outer = (core::mem::replace(&mut g.running, x), core::mem::replace(&mut g.running_from, start));
         // SAFETY: a family's column lives as long as the graph.
+        #[cfg(feature = "std")]
+        let changed = if g.has_async {
+            // A rule may stop (an async cell with no answer): its frame
+            // comes down, it stays dirty, and the stop goes on.
+            match std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| unsafe { (*ops).run(self, s, locate(s), had, full) })) {
+                Ok(changed) => changed,
+                Err(p) => self.unwound(x, outer, start, had, p),
+            }
+        } else { unsafe { (*ops).run(self, s, locate(s), had, full) } };
+        #[cfg(not(feature = "std"))]
         let changed = unsafe { (*ops).run(self, s, locate(s), had, full) };
         let g = self.g();
         (g.running, g.running_from) = outer;
@@ -1325,7 +1399,6 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         b[COMPUTING] &= !bit;
         b[DIRTY] &= !bit;
         b[CHECK] &= !bit;
-        b[PRESENT] |= bit;
         self.reconcile(x, start);
         if changed {
             if kind == Kind::Effect { self.g().fams[f as usize].marks.set(DELIVER, s); } else { self.changed(x); }
@@ -1379,6 +1452,13 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 let (f, s) = (fam_of(x), slot_of(x));
                 // One disposed by an apply before it, this round, looks fresh
                 // and has nothing to deliver.
+                #[cfg(feature = "std")]
+                if self.g.get_mut().has_async {
+                    // Its compute may stop (an async cell with no answer): it
+                    // waits, looked at again when an answer lands.
+                    if self.try_read(|cx| cx.refresh(x)).is_none() { self.effect_waits(x); continue; }
+                } else { self.refresh(x); }
+                #[cfg(not(feature = "std"))]
                 self.refresh(x);
                 if self.g.get_mut().fams[f as usize].marks.clear(DELIVER, s) {
                     let ops: *const dyn Ops<M, B> = self.g.get_mut().fams[f as usize].ops;
@@ -1418,6 +1498,8 @@ struct InputCol<T> { vals: UnsafeCell<Vec<T>> }
 
 impl<M: Mode, B: Brand, T> Ops<M, B> for InputCol<T> {
     fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
+    #[cfg(feature = "std")]
+    fn value(&self) -> TypeId { type_key::<T>() }
     // Values stay until reused, and go with the `Vec`.
 }
 
@@ -1508,6 +1590,8 @@ impl<M: Mode, B: Brand, H: Under<B>, T> IndexMut<Input<T, H>> for Cx<M, B> {
 struct StateCol<T> { packed: UnsafeCell<Packed<T>> }
 impl<M: Mode, B: Brand, T> Ops<M, B> for StateCol<T> {
     fn vals(&self) -> *const () { &self.packed as *const _ as *const () }
+    #[cfg(feature = "std")]
+    fn value(&self) -> TypeId { type_key::<T>() }
     fn free(&self, s: u32, _: bool) {
         // SAFETY: only the graph touches the column, through `&mut Cx`.
         unsafe { (*self.packed.get()).reset(s) }
@@ -1581,6 +1665,8 @@ struct DerivedCol<F, T> { rules: Chunks<F>, vals: Chunks<MaybeUninit<T>> }
 
 impl<M: Mode, B: Brand, F: Fn(&Cx<M, B>) -> T, T: PartialEq> Ops<M, B> for DerivedCol<F, T> {
     fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
+    #[cfg(feature = "std")]
+    fn value(&self) -> TypeId { type_key::<T>() }
     #[inline]
     fn run(&self, cx: &Cx<M, B>, _: u32, at: (usize, usize), had: bool, _: bool) -> bool {
         // SAFETY: slot `s` was pushed (at `at`); its value is initialized
@@ -1605,8 +1691,17 @@ impl<M: Mode, B: Brand, F: Fn(&Cx<M, B>) -> T, T: PartialEq> Ops<M, B> for Deriv
 }
 
 impl<M: Mode, B: Brand> Cx<M, B> {
-    /// A value computed by `f` from the cells it reads, when read.
-    pub fn derive<T: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>>(&mut self, f: F) -> Derived<T, B> {
+    /// A value computed by `f` from the cells it reads, when read. If `f`
+    /// returns a future (`|cx| { let id = cx[x]; async move { … } }`), the
+    /// cell is async ([`Async`], `std` feature): its value is the future's
+    /// answer. Which it is, the compiler decides ([`Value`]): a rule
+    /// returning a value is today's derived cell, with no poll and no check.
+    pub fn derive<Mk, R: Value<Mk>, F: Fn(&Cx<M, B>) -> R + Holds<M> + Outlives<B>>(&mut self, f: F) -> R::Cell<B> where R::Out: Shares<M> + Outlives<B>, R: Holds<M> + Outlives<B> {
+        R::derive_in(self, f)
+    }
+
+    /// A derived cell (`derive` of a rule returning a value).
+    fn derive_now<T: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>) -> T + Holds<M> + Outlives<B>>(&mut self, f: F) -> Derived<T, B> {
         self.before_write();
         let fam_id = self.fam_for(Kind::Derived, type_key::<F>(), || {
             let col = Box::new(DerivedCol::<F, T> { rules: Chunks::new(), vals: Chunks::new() });

@@ -59,3 +59,7 @@ required-features = ["dioxus"]
 [[test]]
 name = "fresh"
 required-features = ["std"]
+
+[[test]]
+name = "async"
+required-features = ["std"]

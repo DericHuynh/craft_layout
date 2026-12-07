@@ -253,7 +253,7 @@ impl<B: Brand> Cx<Shared, B> {
                     while b != 0 {
                         let s = w.block << 6 | b.trailing_zeros();
                         b &= b - 1;
-                        self.refresh(id(w.fam, s));
+                        self.settle_one(id(w.fam, s));
                     }
                 }
                 break;
@@ -264,6 +264,16 @@ impl<B: Brand> Cx<Shared, B> {
                 break;
             }
         }
+    }
+
+    /// Brings slot `x` up to date on this thread; whether it is now. A rule
+    /// that stops (an async cell with no answer) stays dirty; an effect
+    /// waits for an answer.
+    fn settle_one(&mut self, x: Id) -> bool {
+        if !self.g.get_mut().has_async { self.refresh(x); return true; }
+        if self.try_read(|cx| cx.refresh(x)).is_some() { return true; }
+        if self.gr().fams[fam_of(x) as usize].kind == Kind::Effect { self.effect_waits(x); }
+        false
     }
 
     /// Gathers every derived slot and member (and with `effects`, effect)
@@ -365,8 +375,7 @@ impl<B: Brand> Cx<Shared, B> {
         WAITED.fetch_add(waited, Ordering::Relaxed);
         if let Some(p) = panic { resume_unwind(p) }
         // Stopped rules run alone, after every value of the level is in.
-        moved |= !stopped.is_empty();
-        for x in stopped { self.refresh(x); }
+        for x in stopped { moved |= self.settle_one(x); }
         moved
     }
 }
@@ -502,7 +511,9 @@ fn work<B: Brand>(cx: &Shares<B>, level: &[Work], cuts: &[usize], cursors: &[Cur
                 r.todo &= !bit;
                 let x = id(w.fam, w.block << 6 | bit.trailing_zeros());
                 let t = unsafe { &mut *tls() };
-                if !p.is::<Conflict>() {
+                // An async cell with no answer: a stop like a conflict (it
+                // runs alone after the commit, and stops there or waits).
+                if !p.is::<Conflict>() && !p.is::<crate::NotReady>() {
                     t.reads.truncate(t.start);
                     panic = Some(p);
                     blocks.push(Block { fam: w.fam, block: w.block, done: r.done, ran: r.ran, tell: r.changed & readers });
