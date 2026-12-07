@@ -90,3 +90,33 @@ fn a_named_brand_cannot_name_a_second_context() {
     let _first = Cx::<craft_planes::Local, Twice>::new();
     let _second = Cx::<craft_planes::Local, Twice>::new();
 }
+
+/// Other threads send edits to a context that stays on its thread (its
+/// effect holds an `Rc`): applied in order at its next flush.
+#[test]
+fn other_threads_write_a_local_context_through_a_writer() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    craft_planes::root(|cx| {
+        let count = cx.input(0u64);
+        let seen = std::rc::Rc::new(std::cell::Cell::new(0u64));
+        let s = seen.clone();
+        cx.effect(move |cx| cx[count], move |_, v| s.set(v));
+        let wakes = std::sync::Arc::new(AtomicUsize::new(0));
+        let w = wakes.clone();
+        cx.on_sent(move || { w.fetch_add(1, Ordering::Relaxed); });
+        let writer = cx.writer();
+        let threads: Vec<_> = (0..4).map(|_| {
+            let writer = writer.clone();
+            std::thread::spawn(move || for _ in 0..1000 { writer.send(move |cx| cx[count] += 1); })
+        }).collect();
+        for t in threads { t.join().unwrap(); }
+        assert_eq!(wakes.load(Ordering::Relaxed), 4000);
+        assert_eq!(cx.receive(), 4000);
+        assert_eq!(cx[count], 4000);
+        assert_eq!(seen.get(), 4000, "the effect ran after the edits");
+        // A write through the writer, picked up by the next flush.
+        writer.write(count, 7);
+        cx.flush();
+        assert_eq!(seen.get(), 7);
+    });
+}

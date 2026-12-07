@@ -34,7 +34,7 @@ extern crate std;
 #[cfg(feature = "std")]
 mod shared;
 #[cfg(feature = "std")]
-pub use shared::SharedCx;
+pub use shared::{SharedCx, Writer};
 
 #[cfg(feature = "dioxus")]
 pub mod dioxus;
@@ -382,6 +382,10 @@ struct Graph<M: Mode, B: Brand> {
     made: u64,
     /// A flush round's pending effects, by creation number.
     round: Vec<(u64, Id)>,
+    /// Edits sent from other threads (`Cx::writer`), applied at the next
+    /// flush.
+    #[cfg(feature = "std")]
+    inbox: Option<alloc::sync::Arc<shared::Inbox<M, B>>>,
 }
 
 // ---------------------------------------------------------------- modes
@@ -547,7 +551,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     pub fn new() -> Self {
         B::claim();
         let root = ROOTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), scratch: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 0, round: Vec::new() }) }
+        Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), scratch: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 0, round: Vec::new(), #[cfg(feature = "std")] inbox: None }) }
     }
 
     #[inline(always)]
@@ -1000,6 +1004,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// Delivers the effects whose values changed.
     pub fn flush(&mut self) {
+        // What other threads sent first: their edits are writes like any.
+        #[cfg(feature = "std")]
+        self.receive();
         // Round by round: the effects pending now, in creation order; those
         // an effect's apply makes pending go to the next round.
         for rounds in 0.. {
@@ -1109,6 +1116,20 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// nothing is compared.
     #[inline]
     pub fn set<H: Settable<B>>(&mut self, h: H, v: H::Value) { h.set_in(self, v) }
+
+    /// Reads cell `h` without the running rule depending on it (a derived
+    /// cell is brought up to date all the same): a change to it will not
+    /// run the rule again. Outside a rule, the same as `cx[h]`.
+    #[inline]
+    pub fn untracked<H: Handle<B>, T>(&self, h: H) -> &T where Self: Index<H, Output = T> {
+        let g = self.g();
+        let running = core::mem::replace(&mut g.running, NONE);
+        let v: *const T = &self[h];
+        self.g().running = running;
+        // SAFETY: `v` points into a column of the context, alive while `self`
+        // is borrowed; only `running` was touched meanwhile.
+        unsafe { &*v }
+    }
 }
 
 impl<M: Mode, B: Brand, T> IndexMut<Input<T, B>> for Cx<M, B> {
