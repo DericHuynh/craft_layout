@@ -7,73 +7,17 @@ use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use std::collections::HashMap;
 
-fn lu(v: Len) -> Lu { Lu::from_units(v) }
-
-/// `spec` as `LayoutTree`'s parameters.
-fn params(spec: &Spec) -> LayoutParams {
-    let mut p = LayoutParams::DEFAULT;
-    let size = |s: Size| match s {
-        Size::Px(v) => craft_layout::Size::Pixels(lu(v)),
-        Size::Fill => craft_layout::Size::Fill,
-        Size::Fit => craft_layout::Size::FitContent,
-    };
-    let (frame, axis, gap, arrange, text) = match spec.decl {
-        Decl::Stack(stack) => (stack.frame, stack.axis, stack.gap, stack.arrange, TextContent::None),
-        Decl::Leaf(leaf) => (leaf.frame, 1, 0, FlatArrange::Start, if leaf.content.is_some() { TextContent::Fixed } else { TextContent::None }),
-        Decl::Text(text) => (text.frame, 1, 0, FlatArrange::Start, TextContent::Wrapping),
-        Decl::Grid(grid) => (grid.frame, 0, 0, FlatArrange::Start, TextContent::None),
-    };
-    p.rules.size = Xy::new(size(frame.size[0]), size(frame.size[1]));
-    p.rules.padding = Xy::new(frame.padding[0].map(lu), frame.padding[1].map(lu));
-    let bound = |b: Option<Len>| b.map(|v| craft_layout::Size::Pixels(lu(v)));
-    p.rules.min = Xy::new(bound(frame.min[0]), bound(frame.min[1]));
-    p.rules.max = Xy::new(bound(frame.max[0]), bound(frame.max[1]));
-    p.layout.arrangement = ChildrenLayout::Sequence {
-        axis: if axis == 0 { Axis::X } else { Axis::Y },
-        arrange: match arrange {
-            FlatArrange::Start => Arrange::Start,
-            FlatArrange::Center => Arrange::Center,
-            FlatArrange::End => Arrange::End,
-            FlatArrange::SpaceBetween => Arrange::SpaceBetween,
-        },
-        spacing: lu(gap),
-        lines: match spec.decl { Decl::Stack(Stack { wrap: Some(line_gap), .. }) => Some(craft_layout::Lines::new(lu(line_gap))), _ => None },
-    };
-    if let Decl::Grid(grid) = spec.decl {
-        p.layout.arrangement = ChildrenLayout::Grid {
-            columns: match grid.template {
-                Some(template) => craft_layout::MainAxisCellSize::Tracks(craft_layout::GridTracks::new(&template[..grid.columns as usize].iter().map(|t| match t {
-                    craft_flat::Track::Px(px) => craft_layout::Track::px(lu(*px)),
-                    craft_flat::Track::Fr(w) => craft_layout::Track::fr(craft_layout::Factor::whole(*w as i32)),
-                    craft_flat::Track::Content => craft_layout::Track::max_content(),
-                }).collect::<Vec<_>>()).unwrap()),
-                None => craft_layout::MainAxisCellSize::Count(grid.columns),
-            },
-            spacing_x: lu(grid.gap[0]),
-            spacing_y: lu(grid.gap[1]),
-            main_axis: Axis::X,
-            backfill: false,
-            lanes: false,
-        };
-    }
-    let (pos, anchor) = match spec.item.align {
-        Align::Start => (Pos::Start, Anchor::Start),
-        Align::Center => (Pos::Center, Anchor::Center),
-        Align::End => (Pos::End, Anchor::End),
-    };
-    p.item.position = Xy::new_symm(pos);
-    p.item.anchor = Xy::new_symm(anchor);
-    p.measure.text = text;
-    p.node.disabled = frame.hidden;
-    p
-}
+mod common;
+use common::*;
 
 fn length(rng: &mut StdRng) -> Len { PX * rng.random_range(0..60) + rng.random_range(0..4) * (PX / 4) }
 
 fn random_frame(rng: &mut StdRng) -> Frame {
-    let size = |rng: &mut StdRng| match rng.random_range(0..3) {
-        0 => Size::Px(length(rng)),
-        1 => Size::Fill,
+    let size = |rng: &mut StdRng| match rng.random_range(0..7) {
+        0 | 1 => Size::Px(length(rng)),
+        2 | 3 => Size::Fill,
+        4 if std::env::var("PARITY_NO_FRAC").is_ok() => { rng.random_range(0..65536); Size::Fit }
+        4 => Size::Frac(rng.random_range(0..65536)),
         _ => Size::Fit,
     };
     let pad = |rng: &mut StdRng| if rng.random_range(0..3) == 0 { PX * rng.random_range(0..8) } else { 0 };
@@ -128,33 +72,6 @@ fn random_text(rng: &mut StdRng) -> Text {
 
 fn random_words(rng: &mut StdRng) -> Vec<Len> {
     (0..rng.random_range(1..12)).map(|_| PX * rng.random_range(1..60) + rng.random_range(0..4) * (PX / 4)).collect()
-}
-
-/// What `LayoutTree` measures: fixed content, or words that wrap.
-enum Content {
-    Fixed([Len; 2]),
-    Words { words: Vec<Len>, space: Len, line: Len },
-}
-
-/// Words broken greedily at `wrap`, directly: the widest line and the
-/// height.
-fn measure(content: &Content, wrap: Option<Lu>) -> Xy<Lu> {
-    match content {
-        Content::Fixed(size) => Xy::new(lu(size[0]), lu(size[1])),
-        Content::Words { words, space, line } => {
-            let wrap = wrap.map_or(Len::MAX, |w| w.units());
-            let (mut lines, mut widest, mut width) = (0, 0, None::<Len>);
-            for &word in words {
-                width = Some(match width {
-                    Some(w) if w + space + word <= wrap => w + space + word,
-                    Some(w) => { widest = widest.max(w); lines += 1; word }
-                    None => word,
-                });
-            }
-            if let Some(w) = width { widest = widest.max(w); lines += 1; }
-            Xy::new(lu(widest), lu(line * lines))
-        }
-    }
 }
 
 /// The two trees, kept alike.
@@ -377,19 +294,23 @@ impl Pair {
                 let px = |r: [Len; 4]| r.map(|v| v as f64 / 65536.0);
                 let theirs_of = |n: Node| { let r = self.tree.layout(&self.ids[&n]).unwrap(); [r.x[0], r.x[1], r.y[0], r.y[1]].map(|v| v.units()) };
                 let mut below = Vec::new();
-                let mut stack = vec![(node, 1)];
+                let mut stack = vec![(self.flat.parent(node).unwrap_or(node), 1)];
                 while let Some((n, depth)) = stack.pop() {
                     for c in self.flat.children(n) {
-                        below.push(format!("{:indent$}{:?} {:?}\n{:indent$}  ours {:?} theirs {:?}", "", self.flat.decl(c), self.flat.item(c), "", px(rects[&c]), px(theirs_of(c)), indent = depth * 2));
+                        below.push(format!("{:indent$}{:?} {:?}\n{:indent$}  ours {:?} theirs {:?}", "", self.flat.decl(c), self.flat.item(c), "", rects.get(&c).map(|&r| px(r)), self.tree.layout(&self.ids[&c]).ok().map(|_| px(theirs_of(c))), indent = depth * 2));
                         stack.push((c, depth + 1));
                     }
                 }
                 eprintln!("subtree of the node:\n{}", below.join("\n"));
                 eprintln!("LayoutTree's warnings: {:?}", self.tree.warnings());
+                if let Some(parent) = self.flat.parent(node) {
+                    eprintln!("children: ours {} theirs {}", self.flat.children(parent).count(), self.tree.children(&self.ids[&parent]).unwrap().count());
+                    for c in self.flat.children(parent) { eprintln!("   {:?} hidden {}", self.flat.kind(c), frame_of(&self.flat.decl(c)).hidden); }
+                }
                 let parent = self.flat.parent(node).unwrap_or(node);
                 let node = parent;
-                let children: Vec<String> = self.flat.children(node).map(|c| format!("  {:?} {:?}\n    ours {:?} theirs {:?}", self.flat.decl(c), self.flat.item(c), px(rects[&c]), px(theirs_of(c)))).collect();
-                panic!("{context}: ours {:?} theirs {:?}\n parent {:?}\n  ours {:?} theirs {:?}\n its children:\n{}", px(ours), px(theirs), self.flat.decl(node), px(rects[&node]), px(theirs_of(node)), children.join("\n"));
+                let children: Vec<String> = self.flat.children(node).map(|c| format!("  {:?} {:?}\n    ours {:?} theirs {:?}", self.flat.decl(c), self.flat.item(c), rects.get(&c).map(|&r| px(r)), self.tree.layout(&self.ids[&c]).ok().map(|_| px(theirs_of(c))))).collect();
+                panic!("{context}: ours {:?} theirs {:?}\n parent {:?}\n  ours {:?} theirs {:?}\n its children:\n{}", px(ours), px(theirs), self.flat.decl(node), rects.get(&node).map(|&r| px(r)), self.tree.layout(&self.ids[&node]).ok().map(|_| px(theirs_of(node))), children.join("\n"));
             }
             off_by_one += usize::from(off == 1);
             assert_eq!(self.flat.size_of(node), [ours[1] - ours[0], ours[3] - ours[2]], "{context}: size_of");
@@ -401,6 +322,8 @@ impl Pair {
 #[test]
 fn the_prototype_lays_out_as_layout_tree_through_edits() {
     let window = [PX * 640, PX * 480];
+    // Every container's summary kept, so edits exercise them.
+    craft_flat::WIDE.store(0, std::sync::atomic::Ordering::Relaxed);
     let (mut checked, mut off) = (0, 0);
     let (mut visited, mut total, mut multiline, mut cycles, mut grid_rows) = (0, 0, 0, 0, 0);
     for seed in 0..1000u64 {
@@ -415,7 +338,10 @@ fn the_prototype_lays_out_as_layout_tree_through_edits() {
                 3 => { pair.move_one(&mut rng); "move" }
                 _ => { pair.set(&mut rng); "set" }
             };
-            off += pair.check(window, &format!("seed {seed}, step {step} after {op}"));
+            // Every fifth step in a smaller window, with the edit: the
+            // solve after it, and the one back, lay out a window change.
+            let window = if step % 5 == 4 { [PX * 600, PX * 450] } else { window };
+            off += pair.check(window, &format!("seed {seed}, step {step} after {op} in {}x{}", window[0] / PX, window[1] / PX));
             checked += pair.nodes.len();
         }
         visited += pair.visited;

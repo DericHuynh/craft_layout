@@ -44,6 +44,9 @@ pub enum Size {
     /// Along its parent's main axis, an equal share of the room its
     /// siblings leave; across it, the parent's content box.
     Fill,
+    /// A fraction of its parent's content box, in units of 1/65536 (65536
+    /// is all of it). Gives a parent that fits its content nothing.
+    Frac(Len),
     /// Its content's size plus padding: a stack's children laid end to end
     /// along its axis and the largest across it, a leaf's content. Children
     /// that fill count as nothing.
@@ -88,6 +91,11 @@ impl Frame {
     /// Fills its parent's width and fits its content's height, as
     /// craft_ui's `div`.
     pub const DEFAULT: Frame = Frame { size: [Size::Fill, Size::Fit], padding: [[0; 2]; 2], min: [None; 2], max: [None; 2], hidden: false };
+
+    /// `fraction` (of 65536) of `room` (of nothing where it is negative).
+    pub fn of(fraction: Len, room: Len) -> Len {
+        nearest_even(room.max(0) * fraction, 1 << 16)
+    }
 
     /// `length` within its bounds along `axis`.
     pub fn bound(&self, axis: Axis, length: Len) -> Len {
@@ -421,9 +429,40 @@ struct TextNode {
 /// and a generation. A child's attached [`Item`], when it declares one, is
 /// in a sorted list; lengths a solve computes are kept per axis, packed by
 /// slot behind a presence plane.
+/// What a container's shown children declare, by axis: how many, how many
+/// fill, how many are fractions.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+struct Summary {
+    count: u32,
+    fill: [u32; 2],
+    frac: [u32; 2],
+}
+
+impl Summary {
+    /// Counts `frame` in (`by` 1) or out (`by` -1), where shown.
+    fn count(&mut self, frame: &Frame, by: i32) {
+        if frame.hidden { return; }
+        self.count = self.count.wrapping_add_signed(by);
+        for axis in 0..2 {
+            match frame.size[axis] {
+                Size::Fill => self.fill[axis] = self.fill[axis].wrapping_add_signed(by),
+                Size::Frac(_) => self.frac[axis] = self.frac[axis].wrapping_add_signed(by),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// How many children make a container wide: its [`Summary`] is kept. For
+/// tests, which set it to 0 to keep one for every container.
+#[doc(hidden)]
+pub static WIDE: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(16);
+
 pub struct Tree {
     parent: Vec<u32>,
-    first: Vec<u32>,
+    /// A node's last child; the children are a ring through `next`, the
+    /// last's `next` the first: appending and prepending take no walk.
+    last: Vec<u32>,
     next: Vec<u32>,
     kind: Vec<Kind>,
     payload: Vec<u32>,
@@ -453,6 +492,14 @@ pub struct Tree {
     /// Slots edited since the last solve: each changed what its parent
     /// lays out.
     dirty: Vec<u32>,
+    /// Of those, the ones whose declaration or place changed (not only their
+    /// words): what their parent had from them cannot be told again. Sorted
+    /// while a solve runs.
+    reframed: Vec<u32>,
+    /// What the shown children of a wide container declare (`WIDE` or more
+    /// children), so a solve after an edit need not read every one: made
+    /// when first asked, then kept exact by every edit.
+    wide: core::cell::RefCell<BTreeMap<u32, Summary>>,
     /// The last incremental solve's passes, for diagnosis.
     #[doc(hidden)]
     pub last_passes: Vec<(Axis, Vec<(u32, Len)>)>,
@@ -472,12 +519,12 @@ impl Tree {
     /// A tree of one node, the root.
     pub fn new(root: impl Into<Spec>) -> (Tree, Node) {
         let mut tree = Tree {
-            parent: Vec::new(), first: Vec::new(), next: Vec::new(), kind: Vec::new(), payload: Vec::new(), generation: Vec::new(), free: Vec::new(),
+            parent: Vec::new(), last: Vec::new(), next: Vec::new(), kind: Vec::new(), payload: Vec::new(), generation: Vec::new(), free: Vec::new(),
             stacks: Table::new(Stack::DEFAULT), leaves: Table::new(Leaf::DEFAULT), text_table: Table::new(Text::DEFAULT), grids: Table::new(Grid::DEFAULT),
             texts: Vec::new(), free_texts: Vec::new(), words: Vec::new(),
             items: Vec::new(), item_table: Table::new(Item::default()),
             kept: [Plane::default(), Plane::default()], sizes: [Vec::new(), Vec::new()], window: [0; 2],
-            solved: false, dirty: Vec::new(), last_passes: Vec::new(),
+            solved: false, dirty: Vec::new(), reframed: Vec::new(), wide: Default::default(), last_passes: Vec::new(),
         };
         let root = tree.make(root.into(), &[]);
         (tree, root)
@@ -517,12 +564,12 @@ impl Tree {
             Some(slot) => {
                 let s = slot as usize;
                 self.generation[s] = self.generation[s].wrapping_add(1);
-                (self.parent[s], self.first[s], self.next[s], self.kind[s], self.payload[s]) = (NONE, NONE, NONE, kind, payload);
+                (self.parent[s], self.last[s], self.next[s], self.kind[s], self.payload[s]) = (NONE, NONE, NONE, kind, payload);
                 slot
             }
             None => {
                 self.parent.push(NONE);
-                self.first.push(NONE);
+                self.last.push(NONE);
                 self.next.push(NONE);
                 self.kind.push(kind);
                 self.payload.push(payload);
@@ -548,35 +595,73 @@ impl Tree {
     /// children) or last.
     fn attach(&mut self, slot: u32, parent: u32, before: Option<u32>) {
         self.parent[slot as usize] = parent;
-        let before = before.unwrap_or(NONE);
-        if self.first[parent as usize] == before {
-            self.next[slot as usize] = before;
-            self.first[parent as usize] = slot;
+        self.summarize(parent, slot, 1);
+        let last = self.last[parent as usize];
+        if last == NONE {
+            self.next[slot as usize] = slot;
+            self.last[parent as usize] = slot;
             return;
         }
-        let mut at = self.first[parent as usize];
-        while self.next[at as usize] != before {
-            at = self.next[at as usize];
-        }
-        self.next[slot as usize] = before;
+        // The one it goes after: the last, to append or to go first.
+        let at = match before {
+            None => { self.last[parent as usize] = slot; last }
+            Some(before) => {
+                let mut at = last;
+                while self.next[at as usize] != before { at = self.next[at as usize]; }
+                at
+            }
+        };
+        self.next[slot as usize] = self.next[at as usize];
         self.next[at as usize] = slot;
+    }
+
+    /// Slot `s`'s first child, or `NONE`.
+    fn first_of(&self, s: usize) -> u32 {
+        let last = self.last[s];
+        if last == NONE { NONE } else { self.next[last as usize] }
+    }
+
+    /// The child after `c` in its parent, or `NONE`.
+    fn after(&self, c: u32) -> u32 {
+        if self.last[self.parent[c as usize] as usize] == c { NONE } else { self.next[c as usize] }
     }
 
     /// Unlinks `slot` from its parent.
     fn detach(&mut self, slot: u32) {
-        let parent = self.parent[slot as usize];
-        let after = self.next[slot as usize];
-        if self.first[parent as usize] == slot {
-            self.first[parent as usize] = after;
+        self.summarize(self.parent[slot as usize], slot, -1);
+        let parent = self.parent[slot as usize] as usize;
+        if self.next[slot as usize] == slot {
+            self.last[parent] = NONE;
         } else {
-            let mut at = self.first[parent as usize];
-            while self.next[at as usize] != slot {
-                at = self.next[at as usize];
-            }
-            self.next[at as usize] = after;
+            let mut at = self.last[parent];
+            while self.next[at as usize] != slot { at = self.next[at as usize]; }
+            self.next[at as usize] = self.next[slot as usize];
+            if self.last[parent] == slot { self.last[parent] = at; }
         }
         self.parent[slot as usize] = NONE;
         self.next[slot as usize] = NONE;
+    }
+
+    /// Counts child `slot` in or out of `parent`'s summary, if it has one.
+    fn summarize(&mut self, parent: u32, slot: u32, by: i32) {
+        let frame = *self.frame(slot as usize);
+        if let Some(summary) = self.wide.get_mut().get_mut(&parent) { summary.count(&frame, by); }
+    }
+
+    /// Container slot `s`'s summary: kept, or counted (and kept, if it is
+    /// wide).
+    fn summary(&self, s: usize) -> Summary {
+        if let Some(&summary) = self.wide.borrow().get(&(s as u32)) { return summary; }
+        let mut summary = Summary::default();
+        let mut children = 0;
+        for c in self.child_slots(s) {
+            summary.count(self.frame(c as usize), 1);
+            children += 1;
+        }
+        if children >= WIDE.load(core::sync::atomic::Ordering::Relaxed) {
+            self.wide.borrow_mut().insert(s as u32, summary);
+        }
+        summary
     }
 
     /// Whether `before` is a child of `parent` (or `None`, for last).
@@ -616,14 +701,15 @@ impl Tree {
         let mut stack = alloc::vec![node.slot];
         while let Some(slot) = stack.pop() {
             let s = slot as usize;
-            let mut child = self.first[s];
+            let mut child = self.first_of(s);
             while child != NONE {
                 stack.push(child);
-                child = self.next[child as usize];
+                child = self.after(child);
             }
             if self.kind[s] == Kind::Text { self.free_texts.push(self.payload[s]); }
+            self.wide.get_mut().remove(&slot);
             self.set_item(slot, Item::default());
-            (self.kind[s], self.first[s], self.next[s], self.parent[s]) = (Kind::Free, NONE, NONE, NONE);
+            (self.kind[s], self.last[s], self.next[s], self.parent[s]) = (Kind::Free, NONE, NONE, NONE);
             self.free.push(slot);
         }
         true
@@ -663,13 +749,16 @@ impl Tree {
         }
         let s = node.slot();
         let was_hidden = self.frame(s).hidden;
+        let parent = self.parent[s];
+        self.summarize(parent, node.slot, -1);
         match (self.kind[s], spec.decl) {
             (Kind::Stack, Decl::Stack(stack)) => self.payload[s] = self.stacks.intern(stack),
             (Kind::Leaf, Decl::Leaf(leaf)) => self.payload[s] = self.leaves.intern(leaf),
             (Kind::Grid, Decl::Grid(grid)) => self.payload[s] = self.grids.intern(grid),
             (Kind::Text, Decl::Text(text)) => { let decl = self.text_table.intern(text); self.texts[self.payload[s] as usize].decl = decl; }
-            _ => return false,
+            _ => { self.summarize(parent, node.slot, 1); return false; }
         }
+        self.summarize(parent, node.slot, 1);
         self.set_item(node.slot, spec.item);
         self.mark(node.slot);
         // Shown again, its subtree was laid out by no solve while hidden.
@@ -695,14 +784,20 @@ impl Tree {
         for (k, &w) in words.iter().enumerate() {
             self.words[at + k] = u32::try_from(w).expect("a word narrower than 65,536 px");
         }
-        self.mark(node.slot);
+        // Its frame and place stand: only its content changed.
+        if self.solved { self.dirty.push(node.slot); }
         true
     }
 
     /// Records that `slot` changed what its parent lays out, for the next
     /// incremental solve; before the first solve nothing is incremental.
     fn mark(&mut self, slot: u32) {
-        if self.solved { self.dirty.push(slot); }
+        if self.solved { self.dirty.push(slot); self.reframed.push(slot); }
+    }
+
+    /// Whether slot `c`'s declaration or place changed since the last solve.
+    fn is_reframed(&self, c: u32) -> bool {
+        self.reframed.binary_search(&c).is_ok()
     }
 
     /// The number of slots, free ones included.
@@ -752,11 +847,11 @@ impl Tree {
     }
 
     fn child_slots(&self, s: usize) -> impl Iterator<Item = u32> + '_ {
-        let mut at = self.first[s];
+        let mut at = self.first_of(s);
         core::iter::from_fn(move || {
             if at == NONE { return None; }
             let child = at;
-            at = self.next[child as usize];
+            at = self.after(child);
             Some(child)
         })
     }
@@ -792,20 +887,19 @@ impl Tree {
         self.sizes[0].len() + self.sizes[1].len()
     }
 
-    fn frame(&self, s: usize) -> Frame {
-        match self.decl_of(s) {
-            Decl::Stack(stack) => stack.frame,
-            Decl::Leaf(leaf) => leaf.frame,
-            Decl::Text(text) => text.frame,
-            Decl::Grid(grid) => grid.frame,
+    /// Slot `s`'s frame, read in place (a declaration is large to copy).
+    fn frame(&self, s: usize) -> &Frame {
+        let at = self.payload[s] as usize;
+        match self.kind[s] {
+            Kind::Stack | Kind::Free => &self.stacks.list[at].frame,
+            Kind::Leaf => &self.leaves.list[at].frame,
+            Kind::Grid => &self.grids.list[at].frame,
+            Kind::Text => &self.text_table.list[self.texts[at].decl as usize].frame,
         }
     }
 
-    fn grid(&self, s: usize) -> Option<Grid> {
-        match self.decl_of(s) {
-            Decl::Grid(grid) => Some(grid),
-            _ => None,
-        }
+    fn grid(&self, s: usize) -> Option<&Grid> {
+        (self.kind[s] == Kind::Grid).then(|| &self.grids.list[self.payload[s] as usize])
     }
 
     /// Whether slot `s` takes children: a stack or a grid.
@@ -813,11 +907,8 @@ impl Tree {
         matches!(self.kind[s], Kind::Stack | Kind::Grid)
     }
 
-    fn stack(&self, s: usize) -> Option<Stack> {
-        match (self.kind[s], self.decl_of(s)) {
-            (Kind::Stack, Decl::Stack(stack)) => Some(stack),
-            _ => None,
-        }
+    fn stack(&self, s: usize) -> Option<&Stack> {
+        (self.kind[s] == Kind::Stack).then(|| &self.stacks.list[self.payload[s] as usize])
     }
 
     /// Text `node`'s words: their widths.
@@ -854,6 +945,11 @@ impl Tree {
         (widest, lines)
     }
 
+    /// Whether slot `s`'s parent is a grid.
+    fn in_grid(&self, s: usize) -> bool {
+        self.parent[s] != NONE && self.kind[self.parent[s] as usize] == Kind::Grid
+    }
+
     /// Whether slot `s`'s parent is a wrap.
     fn in_wrap(&self, s: usize) -> bool {
         let parent = self.parent[s];
@@ -873,6 +969,9 @@ impl Tree {
     fn derived(&self, s: usize, axis: Axis) -> bool {
         match self.frame(s).size[axis] {
             Size::Px(_) => true,
+            // A fraction along a stack's axis is of its room less the gaps
+            // between its children: kept.
+            Size::Frac(_) => self.parent_axis(s) != Some(axis) && !self.in_wrap(s) && !self.in_grid(s),
             // Across a wrap, a child that fills follows its line, and in a
             // grid its cell: kept.
             Size::Fill => s == 0 || (self.parent_axis(s) != Some(axis) && !self.in_wrap(s) && self.parent[s] != NONE && self.kind[self.parent[s] as usize] != Kind::Grid),
@@ -888,6 +987,7 @@ impl Tree {
         let frame = self.frame(s);
         frame.bound(axis, match frame.size[axis] {
             Size::Px(length) => length,
+            Size::Frac(f) => Frame::of(f, room),
             Size::Fill => room,
             Size::Fit => frame.padding[axis][0] + frame.padding[axis][1],
         })
@@ -917,8 +1017,13 @@ impl Tree {
     /// out again ([`solve_edits`](Self::solve_edits)). The number of nodes
     /// whose lengths were laid out.
     pub fn solve(&mut self, window: [Len; 2]) -> usize {
-        if !self.solved || window != self.window {
+        if !self.solved {
             return self.solve_all(window);
+        }
+        // A new window: an edit to the root's room, laid out as any edit.
+        if window != self.window {
+            self.window = window;
+            self.dirty.push(0);
         }
         self.solve_edits()
     }
@@ -926,25 +1031,26 @@ impl Tree {
     /// Lays out what the edits since the last solve can change: the engine
     /// ([`engine::propagate`]) over this tree's links and its kinds' rules.
     fn solve_edits(&mut self) -> usize {
-        let n = self.kind.len();
         let mut dirty = core::mem::take(&mut self.dirty);
         self.dirty = Vec::new();
         dirty.retain(|&slot| self.kind[slot as usize] != Kind::Free && (slot == 0 || self.parent[slot as usize] != NONE));
         dirty.sort_unstable();
         dirty.dedup();
+        self.reframed.sort_unstable();
+        self.reframed.dedup();
         let propagated = engine::propagate(&*self, &dirty);
+        self.reframed = Vec::new();
         self.last_passes = propagated.passes;
         let new = propagated.lengths;
-        // Keep the new lengths.
-        let touched: Vec<u32> = new[0].keys().chain(new[1].keys()).copied().collect::<alloc::collections::BTreeSet<u32>>().into_iter().collect();
-        let mut size = alloc::vec![[0 as Len; 2]; n];
-        for &slot in &touched {
-            let s = slot as usize;
-            let old = self.size_at(s);
-            size[s] = core::array::from_fn(|axis| new[axis].get(&slot).copied().unwrap_or(old[axis]));
-        }
-        self.keep(&touched, &size);
-        touched.len()
+        // Keep the new lengths: each touched slot's, the other axis's as it
+        // stood where only one was laid out.
+        let touched: Vec<u32> = new[0].keys().chain(new[1].keys().filter(|&slot| !new[0].contains(slot))).collect();
+        let sized: Vec<(u32, [Len; 2])> = touched.iter().map(|&slot| {
+            let old = self.size_at(slot as usize);
+            (slot, core::array::from_fn(|axis| new[axis].get(slot).unwrap_or(old[axis])))
+        }).collect();
+        self.keep(&sized);
+        sized.len()
     }
 
     /// A child's contribution to its stack's content along `axis`: its fixed
@@ -954,37 +1060,37 @@ impl Tree {
         match frame.size[axis] {
             Size::Px(px) => frame.bound(axis, px),
             Size::Fit => length,
-            // A child that fills takes what room there is: it asks only for
-            // its minimum.
-            Size::Fill => frame.bound(axis, 0),
+            // A child that fills, or is a fraction, takes what room there is:
+            // it asks only for its minimum.
+            Size::Fill | Size::Frac(_) => frame.bound(axis, 0),
         }
     }
 
-    /// Keeps the lengths of the subtree `order` laid out as `size`: in place
+    /// Keeps the lengths laid out (`sized`, by slot): in place
     /// where the same lengths stay kept; else the columns are rebuilt, a copy
     /// of the others' kept lengths (none laid out again).
-    fn keep(&mut self, order: &[u32], size: &[[Len; 2]]) {
+    fn keep(&mut self, sized: &[(u32, [Len; 2])]) {
         let n = self.kind.len();
         for axis in 0..2 {
             let kept = |tree: &Tree, s: usize| tree.keeps(s, axis);
-            let same = order.iter().all(|&slot| self.kept[axis].get(slot as usize) == kept(self, slot as usize))
+            let same = sized.iter().all(|&(slot, _)| self.kept[axis].get(slot as usize) == kept(self, slot as usize))
                 && self.kept[axis].words.len() >= n.div_ceil(64);
             if same {
-                for &slot in order {
+                for &(slot, size) in sized {
                     if self.kept[axis].get(slot as usize) {
                         let at = self.kept[axis].rank(slot as usize);
-                        self.sizes[axis][at] = size[slot as usize][axis];
+                        self.sizes[axis][at] = size[axis];
                     }
                 }
                 continue;
             }
-            let mut inside = Plane::with_len(n);
-            for &slot in order { inside.set(slot as usize); }
             let mut plane = Plane::with_len(n);
             let mut lengths = Vec::new();
+            let mut inside = engine::Members::with_capacity(sized.len());
+            for &(slot, size) in sized { inside.insert(slot, size[axis]); }
             for s in 0..n {
-                if inside.get(s) {
-                    if kept(self, s) { plane.set(s); lengths.push(size[s][axis]); }
+                if let Some(length) = inside.get(s as u32) {
+                    if kept(self, s) { plane.set(s); lengths.push(length); }
                 } else if self.kind[s] != Kind::Free && self.kept[axis].get(s) && kept(self, s) {
                     plane.set(s);
                     lengths.push(self.sizes[axis][self.kept[axis].rank(s)]);
@@ -1009,6 +1115,7 @@ impl Tree {
         let n = self.kind.len();
         self.window = window;
         self.dirty = Vec::new();
+        self.reframed = Vec::new();
         // Every member stale, none kept: the engine computes them all.
         let order = self.preorder(0);
         self.kept = [Plane::default(), Plane::default()];
@@ -1021,7 +1128,7 @@ impl Tree {
             for s in 0..n {
                 if self.keeps(s, axis) {
                     kept.set(s);
-                    lengths.push(new[axis][&(s as u32)]);
+                    lengths.push(new[axis].get(s as u32).unwrap());
                 }
             }
             kept.seal();
@@ -1036,6 +1143,22 @@ impl Tree {
     /// `node`'s solved size, kept or derived from its parent's.
     pub fn size_of(&self, node: Node) -> [Len; 2] {
         self.size_at(node.slot())
+    }
+
+    /// Slot `s`'s solved length along `axis` alone: kept, or derived from
+    /// its parent's along the same axis.
+    fn length_at(&self, s: usize, axis: Axis) -> Len {
+        if self.kept[axis].get(s) {
+            return self.sizes[axis][self.kept[axis].rank(s)];
+        }
+        let room = match self.parent[s] {
+            NONE => self.window[axis],
+            parent => {
+                let padding = self.frame(parent as usize).padding[axis];
+                (self.length_at(parent as usize, axis) - padding[0] - padding[1]).max(0)
+            }
+        };
+        self.derived_length(s, axis, room)
     }
 
     fn size_at(&self, s: usize) -> [Len; 2] {
@@ -1099,7 +1222,7 @@ impl Tree {
                 let room = self.room(s, size);
                 let inner: [Len; 2] = core::array::from_fn(|axis| size[axis] - padding[axis][0] - padding[axis][1]);
                 let places = self.grid_places(s, &grid, room);
-                path.push(Open { slot: at, origin: [origin[0] + padding[0][0], origin[1] + padding[1][0]], room, inner, next: 0, between: 0, child: self.first[s], places, placed: 0 });
+                path.push(Open { slot: at, origin: [origin[0] + padding[0][0], origin[1] + padding[1][0]], room, inner, next: 0, between: 0, child: self.first_of(s), places, placed: 0 });
             } else if let Some(stack) = self.stack(s).filter(|_| self.shown(s).next().is_some()) {
                 let padding = stack.frame.padding;
                 let room = self.room(s, size);
@@ -1111,18 +1234,18 @@ impl Tree {
                     Some(line_gap) => self.wrap_places(s, &stack, line_gap, room),
                     None => Vec::new(),
                 };
-                path.push(Open { slot: at, origin: [origin[0] + padding[0][0], origin[1] + padding[1][0]], room, inner, next: lead, between, child: self.first[s], places, placed: 0 });
+                path.push(Open { slot: at, origin: [origin[0] + padding[0][0], origin[1] + padding[1][0]], room, inner, next: lead, between, child: self.first_of(s), places, placed: 0 });
             }
             // The next node in preorder: the next child of the innermost open
             // stack that has one left.
             loop {
                 let Some(open) = path.last_mut() else { return };
                 while open.child != NONE && self.frame(open.child as usize).hidden {
-                    open.child = self.next[open.child as usize];
+                    open.child = self.after(open.child);
                 }
                 if open.child != NONE {
                     at = open.child;
-                    open.child = self.next[at as usize];
+                    open.child = self.after(at);
                     break;
                 }
                 path.pop();
@@ -1170,7 +1293,7 @@ impl Tree {
         // child that fills asks only its minimum), not its final size.
         let lines = self.lines(s, stack, room[main], &|c| {
             let size = sizes.iter().find(|e| e.0 == c).map_or([0; 2], |e| e.1);
-            core::array::from_fn(|a| if a == main { self.asks(stack, c, a, size[a]) } else { self.contribution(c as usize, a, size[a]) })
+            core::array::from_fn(|a| if a == main { self.asks(stack, c, a, size[a], Some(room[main])) } else { self.contribution(c as usize, a, size[a]) })
         });
         let mut places = Vec::with_capacity(sizes.len());
         let (mut at, mut line_start) = (0, 0);
@@ -1197,13 +1320,17 @@ impl Tree {
     /// Along `axis`, what `children` (in a line `gap` apart, in `room`) that
     /// fill get: they share the room the others leave; one whose share its
     /// bounds would change is frozen at its bound, and the rest share again.
-    fn shares(&self, children: &[u32], axis: Axis, room: Len, gap: Len, asks: &dyn Fn(u32) -> Len) -> BTreeMap<u32, Len> {
-        let mut shares = BTreeMap::new();
+    /// A fraction takes its part of `fractions_of`.
+    fn shares(&self, children: &[u32], axis: Axis, room: Len, gap: Len, fractions_of: Len, asks: &dyn Fn(u32) -> Len) -> engine::Members {
+        let mut shares = engine::Members::new();
         let mut taken = 0;
         let mut open: Vec<u32> = Vec::new();
         for &c in children {
-            match self.frame(c as usize).size[axis] {
+            let frame = self.frame(c as usize);
+            match frame.size[axis] {
                 Size::Fill => open.push(c),
+                // A fraction takes its part of the room.
+                Size::Frac(f) => taken += frame.bound(axis, Frame::of(f, fractions_of)),
                 _ => taken += asks(c),
             }
         }
@@ -1236,9 +1363,13 @@ impl Tree {
     /// across) — its hypothetical size, as CSS breaks lines. Stretched to its
     /// line, its length then changes without moving it to another line: no
     /// cycle between lines, widths and heights.
-    fn asks(&self, stack: &Stack, c: u32, axis: Axis, length: Len) -> Len {
+    /// A fraction along the wrap asks for its part of the wrap's `room`.
+    fn asks(&self, stack: &Stack, c: u32, axis: Axis, length: Len, room: Option<Len>) -> Len {
         let frame = self.frame(c as usize);
         let cross = 1 - stack.axis;
+        if axis == stack.axis && let (Size::Frac(f), Some(room)) = (frame.size[axis], room) {
+            return frame.bound(axis, Frame::of(f, room));
+        }
         if axis == stack.axis && frame.size[cross] == Size::Fill && frame.size[axis] == Size::Fit {
             return self.hypothetical(c, axis, cross, frame.bound(cross, 0));
         }
@@ -1253,7 +1384,7 @@ impl Tree {
         lengths[across] = Some(given);
         let sub = Sub { tree: self, root: c, given: lengths };
         let order = self.preorder(c);
-        engine::propagate(&sub, &order).lengths[axis].get(&c).copied().unwrap_or(0)
+        engine::propagate(&sub, &order).lengths[axis].get(c).unwrap_or(0)
     }
 
     /// Wrap slot `s`'s children broken into lines no longer than `room`
@@ -1314,7 +1445,10 @@ impl engine::Graph for Tree {
     }
 
     fn kept(&self, s: u32, axis: Axis) -> bool {
-        self.keeps(s as usize, axis)
+        // Asked of the children a broadcast gives lengths: shown, under
+        // shown parents up to the root.
+        let s = s as usize;
+        self.kind[s] != Kind::Free && !self.frame(s).hidden && !self.frame(0).hidden && !self.derived(s, axis)
     }
 
     fn previous(&self, s: u32, axis: Axis) -> Option<Len> {
@@ -1323,11 +1457,11 @@ impl engine::Graph for Tree {
     }
 
     fn current(&self, s: u32, axis: Axis) -> Len {
-        self.size_at(s as usize)[axis]
+        self.length_at(s as usize, axis)
     }
 
     fn follows(&self, s: u32, axis: Axis) -> bool {
-        self.frame(s as usize).size[axis] == Size::Fill
+        matches!(self.frame(s as usize).size[axis], Size::Fill | Size::Frac(_))
     }
 
     fn fold(&self, s: u32, axis: Axis, other: &dyn Fn(u32, Axis) -> Len, child: &dyn Fn(u32) -> Len) -> Len {
@@ -1370,7 +1504,7 @@ impl engine::Graph for Tree {
                 let room = (other(s, main) - padding[0] - padding[1]).max(0);
                 let outer = |c: u32| -> [Len; 2] {
                     let mut o = [0; 2];
-                    o[main] = self.asks(&stack, c, main, other(c, main));
+                    o[main] = self.asks(&stack, c, main, other(c, main), Some(room));
                     o[axis] = self.contribution(c as usize, axis, child(c));
                     o
                 };
@@ -1381,11 +1515,44 @@ impl engine::Graph for Tree {
             Decl::Stack(stack) => {
                 let (mut content, mut count) = (0 as Len, 0);
                 for c in self.shown(i) {
-                    let outer = if stack.wrap.is_some() { self.asks(&stack, c, axis, child(c)) } else { self.contribution(c as usize, axis, child(c)) };
+                    let outer = if stack.wrap.is_some() { self.asks(&stack, c, axis, child(c), None) } else { self.contribution(c as usize, axis, child(c)) };
                     content = if axis == stack.axis { content + outer } else { content.max(outer) };
                     count += 1;
                 }
                 if axis == stack.axis && count > 1 { content += stack.gap * (count - 1); }
+                // Children that are a fraction of this content box (less its
+                // gaps), along the axis: the box is what the others take plus
+                // those fractions of itself, x = others + f x, so x = others
+                // / (1 - f), as craft_layout solves it. A fraction its bounds
+                // would change is that bound instead, and the rest solve again.
+                if axis == stack.axis {
+                    let mut open: Vec<(Len, &Frame)> = self.shown(i).filter_map(|c| {
+                        let frame = self.frame(c as usize);
+                        match frame.size[axis] { Size::Frac(f) => Some((f, frame)), _ => None }
+                    }).collect();
+                    if !open.is_empty() {
+                        // In a wrap a fraction is of the whole box, gaps and
+                        // all; in a stack, of the box less its gaps.
+                        let gaps = if count > 1 && stack.wrap.is_none() { stack.gap * (count - 1) } else { 0 };
+                        // The others: everything but the fractions' minima.
+                        let mut fixed = content - gaps - open.iter().map(|(_, frame)| frame.bound(axis, 0)).sum::<Len>();
+                        let mut room = fixed;
+                        loop {
+                            let fractions: Len = open.iter().map(|(f, _)| f).sum();
+                            if fractions >= 1 << 16 { break; }
+                            room = nearest_even(fixed << 16, (1 << 16) - fractions);
+                            let before = open.len();
+                            open.retain(|(f, frame)| {
+                                let length = Frame::of(*f, room);
+                                let bounded = frame.bound(axis, length);
+                                if bounded != length { fixed += bounded; false } else { true }
+                            });
+                            if open.len() == before { break; }
+                            if open.is_empty() { room = fixed; break; }
+                        }
+                        content = gaps + room;
+                    }
+                }
                 content
             }
         };
@@ -1407,6 +1574,8 @@ impl engine::Graph for Tree {
                 let frame = self.frame(c as usize);
                 out(c, match frame.size[axis] {
                     Size::Px(px) => frame.bound(axis, px),
+                    // A fraction of its cell.
+                    Size::Frac(f) => frame.bound(axis, Frame::of(f, grid.cell(axis, room, items.len(), k, &widest))),
                     Size::Fit => child(c),
                     Size::Fill => frame.bound(axis, grid.cell(axis, room, items.len(), k, &widest)),
                 });
@@ -1417,10 +1586,15 @@ impl engine::Graph for Tree {
         let padding = stack.frame.padding[axis];
         let room = (own - padding[0] - padding[1]).max(0);
         let main = stack.axis;
+        let gaps = stack.gap * (self.shown(i).count() as Len - 1).max(0);
         let given = |c: u32, share: Option<Len>, across: Len| {
             let frame = self.frame(c as usize);
             match frame.size[axis] {
                 Size::Px(px) => frame.bound(axis, px),
+                // Along the axis, a fraction of the room less the gaps.
+                Size::Frac(f) if axis == main => frame.bound(axis, Frame::of(f, room - gaps)),
+                // Across: of the room, or in a wrap of its line.
+                Size::Frac(f) => frame.bound(axis, Frame::of(f, across)),
                 Size::Fit => child(c),
                 Size::Fill if axis == main => share.unwrap_or(0),
                 Size::Fill => frame.bound(axis, across),
@@ -1429,15 +1603,15 @@ impl engine::Graph for Tree {
         if stack.wrap.is_some() {
             // Line by line: along the axis, a line's children that fill
             // share what its others leave; across, they take its thickness.
+            let main_room = if axis == main { room } else { (other(s, main) - stack.frame.padding[main][0] - stack.frame.padding[main][1]).max(0) };
             let outer = |c: u32| -> [Len; 2] {
                 let mut o = [0; 2];
                 for a in 0..2 {
                     let length = if a == axis { child(c) } else { other(c, a) };
-                    o[a] = if a == main { self.asks(&stack, c, a, length) } else { self.contribution(c as usize, a, length) };
+                    o[a] = if a == main { self.asks(&stack, c, a, length, Some(main_room)) } else { self.contribution(c as usize, a, length) };
                 }
                 o
             };
-            let main_room = if axis == main { room } else { (other(s, main) - stack.frame.padding[main][0] - stack.frame.padding[main][1]).max(0) };
             let lines = self.lines(i, &stack, main_room, &outer);
             let children: Vec<u32> = self.shown(i).collect();
             let mut at = 0;
@@ -1447,10 +1621,16 @@ impl engine::Graph for Tree {
                 // Along the line, what each child asks for is its final
                 // length: a child that fills across keeps its hypothetical
                 // length when stretched (its content overflows), as CSS.
-                let asks = |c: u32| self.asks(&stack, c, axis, child(c));
-                let shares = if axis == main { self.shares(line, axis, room, stack.gap, &asks) } else { BTreeMap::new() };
+                let asks = |c: u32| self.asks(&stack, c, axis, child(c), Some(room));
+                let shares = if axis == main { self.shares(line, axis, room, stack.gap, room, &asks) } else { engine::Members::new() };
                 for &c in line {
-                    let length = if axis == main && self.frame(c as usize).size[axis] != Size::Fill { asks(c) } else { given(c, shares.get(&c).copied(), thick) };
+                    let length = match self.frame(c as usize).size[axis] {
+                        // A fraction of the wrap's room.
+                        Size::Frac(f) if axis == main => self.frame(c as usize).bound(axis, Frame::of(f, room)),
+                        Size::Fill => given(c, shares.get(c), thick),
+                        _ if axis == main => asks(c),
+                        _ => given(c, shares.get(c), thick),
+                    };
                     out(c, length);
                 }
             }
@@ -1458,9 +1638,9 @@ impl engine::Graph for Tree {
         }
         let children: Vec<u32> = self.shown(i).collect();
         let asks = |c: u32| self.contribution(c as usize, axis, child(c));
-        let shares = if axis == main { self.shares(&children, axis, room, stack.gap, &asks) } else { BTreeMap::new() };
+        let shares = if axis == main { self.shares(&children, axis, room, stack.gap, room - gaps, &asks) } else { engine::Members::new() };
         for c in children {
-            out(c, given(c, shares.get(&c).copied(), room));
+            out(c, given(c, shares.get(c), room));
         }
     }
 
@@ -1468,6 +1648,7 @@ impl engine::Graph for Tree {
         let frame = self.frame(0);
         match frame.size[axis] {
             Size::Px(px) => frame.bound(axis, px),
+            Size::Frac(f) => frame.bound(axis, Frame::of(f, self.window[axis])),
             Size::Fill => frame.bound(axis, self.window[axis]),
             Size::Fit => content,
         }
@@ -1486,6 +1667,129 @@ impl engine::Graph for Tree {
         // A wrap's thickness: its children's lengths along its axis break
         // its lines.
         self.stack(s as usize).is_some_and(|stack| stack.wrap.is_some() && axis != stack.axis)
+    }
+
+    fn sized_by_content(&self, s: u32, axis: Axis) -> bool {
+        self.frame(s as usize).size[axis] == Size::Fit
+    }
+
+    /// A stack that does not wrap: along its axis, the content was the sum of
+    /// the children's contributions and the gaps, so it moves by theirs;
+    /// across, the largest, so it holds unless that one shrank. Not with
+    /// fractions along it (the content solves for itself), nor where its
+    /// bounds clamped it (what it fit is lost), nor where a child changed
+    /// its declaration or place.
+    fn fold_changed(&self, s: u32, axis: Axis, was: Len, changes: &[(u32, Len, Len)]) -> Option<Len> {
+        if let Some(grid) = self.even_grid(s as usize, axis, changes) {
+            // Equal tracks, each the largest item's: the largest again.
+            let frame = &grid.frame;
+            if frame.min[axis].is_some_and(|min| was <= min) || frame.max[axis].is_some_and(|max| was >= max) { return None; }
+            let padding = frame.padding[axis][0] + frame.padding[axis][1];
+            let tracks = grid.tracks(axis, self.summary(s as usize).count as usize);
+            let gaps = grid.gap[axis] * (tracks - 1);
+            let spanned = was - padding - gaps;
+            if spanned % tracks != 0 { return None; }
+            let largest = self.largest_again(axis, spanned / tracks, changes)?;
+            return Some(frame.bound(axis, tracks * largest + gaps + padding));
+        }
+        let stack = self.plain_stack(s as usize, changes)?;
+        let frame = &stack.frame;
+        if frame.min[axis].is_some_and(|min| was <= min) || frame.max[axis].is_some_and(|max| was >= max) { return None; }
+        let padding = frame.padding[axis][0] + frame.padding[axis][1];
+        let content = was - padding;
+        let shown = changes.iter().filter(|&&(c, _, _)| !self.frame(c as usize).hidden);
+        let contribution = |c: u32, length: Len| self.contribution(c as usize, axis, length);
+        let content = if axis == stack.axis {
+            if self.summary(s as usize).frac[axis] > 0 { return None; }
+            content + shown.map(|&(c, old, new)| contribution(c, new) - contribution(c, old)).sum::<Len>()
+        } else {
+            self.largest_again(axis, content, changes)?
+        };
+        Some(frame.bound(axis, content + padding))
+    }
+
+    /// A stack that does not wrap: each child's length follows from its own,
+    /// and from the room where it fills or is a fraction. With no such
+    /// children, or the room as it stood, the others' stand; except that a
+    /// share along the axis moves with every other's contribution.
+    fn broadcast_changed(&self, s: u32, axis: Axis, own: Len, room_same: bool, changes: &[(u32, Len, Len)], out: &mut dyn FnMut(u32, Len)) -> bool {
+        if let Some(grid) = self.even_grid(s as usize, axis, changes) {
+            // Equal cells: each from the room alone.
+            let summary = self.summary(s as usize);
+            if !room_same && summary.fill[axis] + summary.frac[axis] > 0 { return false; }
+            let padding = grid.frame.padding[axis];
+            let cell = grid.cell(axis, (own - padding[0] - padding[1]).max(0), summary.count as usize, 0, &|_| 0);
+            for &(c, _, new) in changes {
+                let frame = self.frame(c as usize);
+                if frame.hidden { continue; }
+                out(c, match frame.size[axis] {
+                    Size::Px(px) => frame.bound(axis, px),
+                    Size::Frac(f) => frame.bound(axis, Frame::of(f, cell)),
+                    Size::Fit => new,
+                    Size::Fill => frame.bound(axis, cell),
+                });
+            }
+            return true;
+        }
+        let Some(stack) = self.plain_stack(s as usize, changes) else { return false };
+        let main = stack.axis;
+        let padding = stack.frame.padding[axis];
+        let room = (own - padding[0] - padding[1]).max(0);
+        let summary = self.summary(s as usize);
+        if !room_same && summary.fill[axis] + summary.frac[axis] > 0 { return false; }
+        let mut givens: Vec<(u32, Len)> = Vec::with_capacity(changes.len());
+        let mut moved = 0;
+        for &(c, old, new) in changes {
+            let frame = self.frame(c as usize);
+            if frame.hidden { continue; }
+            moved += self.contribution(c as usize, axis, new) - self.contribution(c as usize, axis, old);
+            givens.push((c, match frame.size[axis] {
+                Size::Px(px) => frame.bound(axis, px),
+                Size::Frac(f) if axis == main => frame.bound(axis, Frame::of(f, room - stack.gap * (summary.count as Len - 1).max(0))),
+                Size::Frac(f) => frame.bound(axis, Frame::of(f, room)),
+                Size::Fit => new,
+                Size::Fill if axis == main => return false,
+                Size::Fill => frame.bound(axis, room),
+            }));
+        }
+        if axis == main && moved != 0 && summary.fill[axis] > 0 { return false; }
+        for (c, given) in givens { out(c, given); }
+        true
+    }
+}
+
+impl Tree {
+    /// The largest of the shown children's contributions along `axis`, the
+    /// `largest` before the `changes`: `None` where that one shrank (the next
+    /// largest is not known).
+    fn largest_again(&self, axis: Axis, largest: Len, changes: &[(u32, Len, Len)]) -> Option<Len> {
+        let mut now = largest;
+        for &(c, old, new) in changes {
+            if self.frame(c as usize).hidden { continue; }
+            let (old, new) = (self.contribution(c as usize, axis, old), self.contribution(c as usize, axis, new));
+            if old == largest && new < old { return None; }
+            now = now.max(new);
+        }
+        Some(now)
+    }
+
+    /// Slot `s`'s declaration when it is a grid of equal tracks along `axis`
+    /// (no template there) and none of the `changes`' children changed
+    /// declaration or place.
+    fn even_grid(&self, s: usize, axis: Axis, changes: &[(u32, Len, Len)]) -> Option<&Grid> {
+        if self.kind[s] != Kind::Grid { return None; }
+        let grid = &self.grids.list[self.payload[s] as usize];
+        if (axis == 0 && grid.template.is_some()) || changes.iter().any(|&(c, _, _)| self.is_reframed(c)) { return None; }
+        Some(grid)
+    }
+
+    /// Slot `s`'s declaration when it is a stack that does not wrap and none
+    /// of the `changes`' children changed declaration or place.
+    fn plain_stack(&self, s: usize, changes: &[(u32, Len, Len)]) -> Option<&Stack> {
+        if self.kind[s] != Kind::Stack { return None; }
+        let stack = &self.stacks.list[self.payload[s] as usize];
+        if stack.wrap.is_some() || changes.iter().any(|&(c, _, _)| self.is_reframed(c)) { return None; }
+        Some(stack)
     }
 }
 
