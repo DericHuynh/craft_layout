@@ -5,8 +5,8 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 export PATH="${VERUS:-$HOME/git/FeroVCS/.tools/verus-pilot/verus-x86-linux}:$PATH"
 export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-1.99.1}
-for model in pull folds chunks holds present edges map_folds sorted progress consistency rounds sort_by dynamic settle inbox fields disposal; do
+for model in shipped pull folds holds present edges map_folds sorted progress consistency rounds sort_by dynamic settle inbox fields disposal window; do
     verus --edition 2024 --no-cheating --triggers-mode silent --crate-type lib "$here/$model.rs" 2>&1 | grep -E "^error|verification results" || true
     verus --edition 2024 --no-cheating --triggers-mode silent --crate-type lib "$here/$model.rs" >/dev/null 2>&1 || { echo "$model: failed"; exit 1; }
 done
-echo "verus: 17 models: pull, folds, chunks, holds, present marks, edges and slot reuse, map folds, the sorted index, holds ending, from-scratch consistency, round limit and binding order, SortedBy, changing dependencies, settle, the Writer inbox, field marking, disposal"
+echo "verus: 17 models (shipped: locate, chunk_len): pull, folds, holds, present marks, edges and slot reuse, map folds, the sorted index, holds ending, from-scratch consistency, round limit and binding order, SortedBy, changing dependencies, settle, the Writer inbox, field marking, disposal"

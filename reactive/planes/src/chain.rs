@@ -285,30 +285,8 @@ impl<F, T> FoldA<F, T> { pub(crate) fn new(op: F, identity: T) -> Self { FoldA {
 /// `reduce`: as `fold`, `None` for no items.
 pub struct ReduceA<F>(pub(crate) F);
 
-/// A segment tree: leaf `s` the item of slot `s` (none: absent), each
-/// node its children combined.
-pub struct Tree<T> { cap: usize, nodes: Vec<Option<T>> }
-impl<T> Default for Tree<T> { fn default() -> Self { Tree { cap: 0, nodes: Vec::new() } } }
-
-impl<T: Clone> Tree<T> {
-    fn join(a: &Option<T>, b: &Option<T>, op: &impl Fn(&T, &T) -> T) -> Option<T> {
-        match (a, b) { (Some(a), Some(b)) => Some(op(a, b)), (Some(a), None) => Some(a.clone()), (None, Some(b)) => Some(b.clone()), (None, None) => None }
-    }
-    fn set(&mut self, s: usize, v: Option<T>, op: &impl Fn(&T, &T) -> T) {
-        if s >= self.cap {
-            // Doubled to fit: the leaves moved, the nodes made again.
-            let cap = (s + 1).next_power_of_two().max(1);
-            let mut nodes: Vec<Option<T>> = (0..2 * cap).map(|_| None).collect();
-            for (i, leaf) in self.nodes.drain(..).skip(self.cap).enumerate() { nodes[cap + i] = leaf; }
-            for i in (1..cap).rev() { nodes[i] = Self::join(&nodes[2 * i], &nodes[2 * i + 1], op); }
-            (self.cap, self.nodes) = (cap, nodes);
-        }
-        let mut i = self.cap + s;
-        self.nodes[i] = v;
-        while i > 1 { i /= 2; self.nodes[i] = Self::join(&self.nodes[2 * i], &self.nodes[2 * i + 1], op); }
-    }
-    fn root(&self) -> Option<&T> { self.nodes.get(1).and_then(|n| n.as_ref()) }
-}
+// The segment tree (`src/fold_tree.rs`, verified as shipped).
+use crate::fold_tree::Tree;
 
 impl<M: Mode, B: Brand, K, T: Clone + PartialEq, F: Fn(&T, &T) -> T> Agg<M, B, K, T> for FoldA<F, T> {
     type Acc = Tree<T>;

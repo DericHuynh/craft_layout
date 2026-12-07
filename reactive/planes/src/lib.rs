@@ -36,6 +36,8 @@ use sorted::Sorted;
 mod scope;
 pub use scope::{Scope, Dispose, Effect, Handler};
 mod chain;
+mod chunk_place;
+mod fold_tree;
 mod map_fold;
 pub use map_fold::MapChain;
 mod sort_by;
@@ -310,19 +312,8 @@ impl<T> core::ops::IndexMut<usize> for Col<T> {
 /// lines, so no two threads write one line (false sharing).
 const LINE: usize = 64;
 
-/// Slot `s`'s chunk and its place there: chunks of 16, 16, 32, 64, 128, …
-/// slots, starting at slots 0, 16, 32, 64, 128, …: from 64 on, a chunk
-/// starts at a multiple of 64 slots, so a block of marks (64 slots) never
-/// straddles two chunks, and its values start on a cache line.
-#[inline(always)]
-fn locate(s: u32) -> (usize, usize) {
-    let l = 31 - (s | 15).leading_zeros();
-    ((l - 3) as usize, (s - ((1u32 << l) & !15)) as usize)
-}
-
-/// Chunk `c`'s slots.
-#[inline(always)]
-fn chunk_len(c: usize) -> usize { 1 << (c + 3).max(4) }
+// Where a slot's value is (`src/chunk_place.rs`, verified as shipped).
+use chunk_place::{locate, chunk_len};
 
 /// Values that never move: chunks of 16, 32, 64, … slots, each starting on
 /// a cache line and kept as a raw pointer to its allocation, so a slot's
