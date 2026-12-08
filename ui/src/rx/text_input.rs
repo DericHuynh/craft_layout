@@ -248,9 +248,6 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let ed: &'b Editor<'b> = cx.alloc(Editor { value, caret, anchor, preedit, history, read_only });
     let text_ref = cx.node_ref();
     let text_bounds = cx.bounds_cell();
-    // Where the caret and the selection's ends are: a layout output the
-    // frame writes for the bytes asked about (`Element::caret_places`).
-    let places = cx.caret_places_cell();
     let asked = cx.derive(move |cx| {
         let (anchor, caret) = ed.latest(cx);
         let at = caret + cx[ed.preedit].len();
@@ -259,6 +256,9 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         bytes.dedup();
         bytes
     });
+    // Where the caret and the selection's ends are, as the last layout put
+    // them: a rule of this field's scope.
+    let places = cx.caret_places_cell(text_ref, asked);
     // The host's way in while this field has focus.
     let erased = cx.handler(move |cx, req: &HostReq| {
         let cx = cx;
@@ -415,7 +415,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         .child(match rows {
             Some(rows) => div().w_full().min_h(px(20.0 * rows as f32)),
             None => div().text_no_wrap().min_h(px(20.0)),
-        }.node_ref(text_ref).bounds(text_bounds).caret_places(places, asked).child(text(move |cx| Text::data(shown(cx)))))
+        }.node_ref(text_ref).bounds(text_bounds).child(text(move |cx| Text::data(shown(cx)))))
         .child(div().text_no_wrap().look(&look(TextInputPart::Placeholder))
             .style_with(move |cx, s| if empty(cx) { s } else { s.hidden() })
             .child(options.placeholder.element()).place(crate::rx::At::overlay(|at| at.left(px(0.0)).top(px(0.0)))))

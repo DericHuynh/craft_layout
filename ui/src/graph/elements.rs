@@ -374,6 +374,9 @@ impl Elements {
     /// What the solved layout says about `el`: overflow and its wrap line.
     pub(crate) fn facts(&self, el: El) -> Option<craft_layout::LayoutFacts> {
         self.layout(el)?;
+        // craft_flat's passes leave craft_layout's records behind: the
+        // facts come from the rectangles alone.
+        if self.flat.is_some() { return flat::facts(self, el); }
         self.layout.layout_facts(self, el)
     }
 }

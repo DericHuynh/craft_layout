@@ -552,6 +552,11 @@ struct Fam<M: Mode, B: Brand> {
     /// writes; a family's reads every member (an edge each), so a member's
     /// change reaches it as any reader's.
     proxy: u32,
+    /// A collection's members, a cell (a slot of the `Whole` family, as
+    /// `proxy`; `NO_PROXY` until first read): what reading its keys or its
+    /// length reads. Raised when an entry arrives or goes, not when one
+    /// changes.
+    members: u32,
     /// Queued with the graph's effect families.
     queued: bool,
     /// A projection's collection: the next family's slot 0 writes it, and
@@ -578,7 +583,7 @@ impl<M: Mode, B: Brand> Fam<M, B> {
             kind, marks: Marks::default(),
             readers: Col::new(), readers_over: Vec::new(), sources: Col::new(), sources_over: Vec::new(), sources_free: Vec::new(),
             readers_free: Vec::new(), free: Vec::new(), reused: false, transient: false,
-            notify: Vec::new(), proxy: NO_PROXY, queued: false, produced: false, made: Col::new(), ops, vals,
+            notify: Vec::new(), proxy: NO_PROXY, members: NO_PROXY, queued: false, produced: false, made: Col::new(), ops, vals,
         }
     }
     fn slot(&mut self) {
@@ -2153,6 +2158,50 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.fetch(p);
     }
 
+    /// The running rule reads collection `f`'s members: its members cell,
+    /// made if it has none.
+    fn read_members(&self, f: u32) {
+        let s = self.gr().fams[f as usize].members;
+        let p = if s == NO_PROXY { self.make_members(f) } else { id(self.gr().whole, s) };
+        self.fetch(p);
+    }
+
+    /// Collection `f`'s members cell, made: a slot of the `Whole` family
+    /// that reads nothing (a projection's, its producer), raised by
+    /// `members_changed`.
+    #[cold]
+    fn make_members(&self, f: u32) -> Id {
+        #[cfg(feature = "std")]
+        if self.gr().running == PAR { par::conflict() }
+        let g = self.g();
+        let w = g.whole;
+        // SAFETY: the `Whole` family's column is a `WholeCol`.
+        let col = unsafe { &*(g.fams[w as usize].ops as *const dyn Ops<M, B> as *const WholeCol) };
+        let s = col.slots.get();
+        col.slots.set(s + 1);
+        g.fams[w as usize].slot();
+        g.fams[w as usize].marks.set(DIRTY, s);
+        let p = id(w, s);
+        g.fams[f as usize].members = s;
+        if g.fams[f as usize].produced {
+            let start = g.reads.len();
+            g.reads.push(project::producer(f));
+            self.reconcile(p, start);
+        }
+        p
+    }
+
+    /// An entry of collection `f` arrived or went: its members cell (if
+    /// any) is raised.
+    pub(crate) fn members_changed(&self, f: u32) {
+        let s = self.gr().fams[f as usize].members;
+        if s == NO_PROXY { return; }
+        let g = self.g();
+        let p = id(g.whole, s);
+        if Self::raise(g, fam_of(p), slot_of(p), true) && g.fams[fam_of(p) as usize].readers[slot_of(p) as usize] != NONE { g.work.push(p); }
+        self.propagate();
+    }
+
     /// Family `f`'s proxy, or `NONE`.
     #[inline]
     pub(crate) fn proxy_of(&self, f: u32) -> Id {
@@ -2708,16 +2757,26 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         self.gr().fams[fam_of(x) as usize].readers[slot_of(x) as usize] != NONE
     }
 
-    /// The number of entries of collection `c` (a whole read: as `iter`).
+    /// The number of entries of collection `c` (a read of its members: an
+    /// entry arriving or going runs the rule again, a change to one does
+    /// not).
     pub fn len<C: Collection<B>>(&self, c: C) -> usize {
         let f = c.fam_in(self);
         if C::PRODUCED { self.fetch(project::producer(f)); }
-        self.read_whole(f);
+        self.read_members(f);
         self.gr().fams[f as usize].marks.blocks.iter().map(|b| b[PRESENT].count_ones() as usize).sum()
     }
 
-    /// The keys of collection `c`, in slot order (a whole read: as `iter`).
-    pub fn keys<'a, C: Collection<B>>(&'a self, c: C) -> impl Iterator<Item = &'a C::K> where C::K: Ord + Clone + 'a, C::V: 'a { self.iter(c).map(|(k, _)| k) }
+    /// The keys of collection `c`, in slot order (a read of its members, as
+    /// `len`: an edit to an entry does not run the rule again).
+    pub fn keys<'a, C: Collection<B>>(&'a self, c: C) -> impl Iterator<Item = &'a C::K> where C::K: Ord + Clone + 'a, C::V: 'a {
+        let f = c.fam_in(self);
+        if C::PRODUCED { self.fetch(project::producer(f)); }
+        self.read_members(f);
+        let col = self.keyed_ref::<C::K, C::V>(f);
+        let present = self.gr().fams[f as usize].marks.plane(PRESENT);
+        col.keys.iter().enumerate().filter(move |(s, _)| present.contains(*s as u32)).map(|(_, k)| k)
+    }
 }
 
 impl<M: Mode, B: Brand, H: Under<B>, T> Index<Writable<T, H>> for Cx<M, B> {
@@ -3105,6 +3164,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         col.vals[s as usize].write(v);
         self.g.get_mut().fams[f as usize].marks.set(PRESENT, s);
         self.changed(id(f, s));
+        if !had { self.members_changed(f); }
         self.after_write();
     }
 
@@ -3218,6 +3278,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // SAFETY: the entry was present (now marked gone): read out once.
         let v = unsafe { col.vals[s as usize].assume_init_read() };
         self.changed(id(f, s));
+        self.members_changed(f);
         self.after_write();
         Some(v)
     }
@@ -3436,3 +3497,26 @@ impl<B: Brand, H: Under<B>, K: Ord + Clone, W> Depend<B> for ProjectedMap<K, W, 
 /// For tests: bytes of a graph's own tables (not the columns).
 #[doc(hidden)]
 pub fn __sizes() -> (usize, usize) { (core::mem::size_of::<Fam<Local, Dynamic>>(), core::mem::size_of::<Set>()) }
+
+/// A handle by reference reads as the handle: `cx[&h]` is `cx[h]`, for
+/// code that keeps handles behind references.
+macro_rules! index_by_ref {
+    ($($ty:ident),*) => {$(
+        impl<'e, M: Mode, B: Brand, H: Under<B>, T> Index<&'e $ty<T, H>> for Cx<M, B> where Self: Index<$ty<T, H>> {
+            type Output = <Self as Index<$ty<T, H>>>::Output;
+            #[inline(always)]
+            fn index(&self, h: &'e $ty<T, H>) -> &Self::Output { &self[*h] }
+        }
+    )*};
+}
+index_by_ref!(Input, State, Derived, Writable);
+
+impl<'e, M: Mode, B: Brand, H: Under<B>, T> IndexMut<&'e Input<T, H>> for Cx<M, B> {
+    #[inline(always)]
+    fn index_mut(&mut self, h: &'e Input<T, H>) -> &mut T { &mut self[*h] }
+}
+
+impl<'e, M: Mode, B: Brand, H: Under<B>, T> IndexMut<&'e Writable<T, H>> for Cx<M, B> {
+    #[inline(always)]
+    fn index_mut(&mut self, h: &'e Writable<T, H>) -> &mut T { &mut self[*h] }
+}

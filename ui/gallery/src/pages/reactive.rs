@@ -139,10 +139,10 @@ fn optimistic_list<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     };
     let rows = rx::div().gap_1().child(for_each(move |cx| cx[shown].clone()).key(|item: &String| item.clone()).row(move |rx::Row { item, .. }| {
         // Not on the server yet: dimmed.
-        let on_server = move |cx: &rx::Ctx| cx[list.value].as_ref().is_some_and(|items| items.contains(&cx[item]));
+        macro_rules! on_server { ($cx:ident) => { $cx[list.value].as_ref().is_some_and(|items| items.contains(&$cx[item])) } }
         rx::row().items_center().gap_2().py_1()
-            .style_with(move |cx, s| s.opacity(if on_server(cx) { 1.0 } else { 0.5 }))
-            .child(rx::icon(IconName::Check).size(Axes::BOTH, px(14.0)).style_with(move |cx, s| if on_server(cx) { s.text_color(rgb(0x16a34a)) } else { s.text_color(colors().muted_foreground) }))
+            .style_with(move |cx, s| s.opacity(if on_server!(cx) { 1.0 } else { 0.5 }))
+            .child(rx::icon(IconName::Check).size(Axes::BOTH, px(14.0)).style_with(move |cx, s| if on_server!(cx) { s.text_color(rgb(0x16a34a)) } else { s.text_color(colors().muted_foreground) }))
             .child(rx::div().text_sm().child(rx::text(move |cx| Text::data(cx[item].clone()))))
             .into()
     }));
@@ -181,7 +181,7 @@ fn leaderboard<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         let last = cx[players].iter().enumerate().min_by_key(|(_, p)| p.1).map_or(n - 1, |(i, _)| i);
         cx[players][last].1 = 900 + r % 90;
     };
-    let ranked = move |cx: &rx::Ctx| { let mut v = cx[players].clone(); v.sort_by(|a, b| b.1.cmp(&a.1)); v };
+    let ranked = move |cx: &rx::Ctx<'b>| { let mut v = cx[players].clone(); v.sort_by(|a, b| b.1.cmp(&a.1)); v };
     let rows = rx::div().gap_1().child(for_each(ranked).key(|p: &(String, u32)| p.0.clone()).row(move |rx::Row { cx, item, index, .. }| {
         let name = cx.untracked(item).0.clone();
         rx::row().items_center().gap_3().py_1()

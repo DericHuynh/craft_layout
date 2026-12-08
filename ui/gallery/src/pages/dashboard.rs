@@ -125,11 +125,11 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
 }
 
 /// A tile whose number and bar ease to `share` of the metric's goal.
-fn stat_tile<'b>(cx: &mut rx::Ui<'b>, metric: &'static Metric, share: impl Fn(&rx::Ctx) -> f32 + 'b) -> rx::Element<'b> {
+fn stat_tile<'b>(cx: &mut rx::Ui<'b>, metric: &'static Metric, share: impl Fn(&rx::Ctx<'b>) -> f32 + 'b) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card};
     let share = cx.derive(share);
     let eased = cx.animated(move |cx| cx[share], 500.0);
-    let rising = move |cx: &rx::Ctx| cx[share] >= 0.6;
+    let rising = move |cx: &rx::Ctx<'b>| cx[share] >= 0.6;
     card()
         .gap_2()
         .child(
@@ -152,7 +152,7 @@ fn stat_tile<'b>(cx: &mut rx::Ui<'b>, metric: &'static Metric, share: impl Fn(&r
 
 /// The series as bars, a month each; they redraw when it or the size
 /// change, and the pointer reads a month.
-fn chart<'b>(series: &'b rx::Derived<'static, Vec<f32>>) -> rx::Element<'b> {
+fn chart<'b>(series: rx::Derived<'b, Vec<f32>>) -> rx::Element<'b> {
     use rx::components::Chart;
     rx::div().h_48().w_full().child(Chart::bar(move |cx| cx[series].iter().copied().enumerate().collect::<Vec<_>>(), |_, &(month, _): &(usize, f32)| month_name(month), |&(_, v)| (v * 10.0).round() / 10.0)
         .color(|&(month, _)| if month % 3 == 2 { rgb(0xec4899).into() } else { rgb(0x6366f1).into() })
@@ -184,7 +184,7 @@ fn more_charts<'b>() -> rx::Element<'b> {
 }
 
 /// Signups over the year, and where visitors came from.
-fn trends<'b>(series: &'b rx::Derived<'static, Vec<f32>>) -> rx::Element<'b> {
+fn trends<'b>(series: rx::Derived<'b, Vec<f32>>) -> rx::Element<'b> {
     use crate::ui::rx::{card, card_title};
     use rx::components::{Chart, Tag};
     let sources = [(M::Search, 46.0f32), (M::Direct, 28.0), (M::Social, 16.0), (M::Referral, 10.0)];

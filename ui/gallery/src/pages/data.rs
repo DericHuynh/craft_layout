@@ -133,7 +133,7 @@ fn people<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         )
 }
 
-fn person_row<'c>(person: Person, cell: &'c rx::Input<'static, Person>) -> rx::View<'c> {
+fn person_row<'c>(person: Person, cell: rx::Input<'c, Person>) -> rx::View<'c> {
     use crate::ui::rx::caption;
     use rx::components::Avatar;
     rx::row().items_center()

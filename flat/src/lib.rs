@@ -148,6 +148,12 @@ pub enum Bound {
     /// A minimum that is its min-content length, except in a grid's cell,
     /// where it is none (CSS's `auto` minimum: its tracks size by content).
     Automatic,
+    /// A fraction (of 65536) of the length its parent gives it, the one a
+    /// [`Size::Frac`] there is of: its content box (along a stack, less the
+    /// gaps; along a wrap, its room), its cell, the window at the root.
+    /// What it contributes to a parent sized by its content leaves it out,
+    /// as a CSS percentage against a size not known yet.
+    Frac(Len),
 }
 
 /// What every kind declares: its size and padding.
@@ -203,9 +209,18 @@ impl Frame {
         self.px_min(axis).map_or(length, |min| length.max(min))
     }
 
-    /// `length` within its bounds along `axis`, a `Fill` bound being `room`.
+    /// `length` within its bounds along `axis`, a `Fill` bound being
+    /// `room` and a fraction of `whole`.
+    pub fn clamp_in(&self, axis: Axis, length: Len, room: Len, whole: Len) -> Len {
+        let resolve = |b: Bound| match b { Bound::Px(v) => v, Bound::Frac(f) => Frame::of(f, whole), Bound::Fill | Bound::MinContent | Bound::Automatic => room };
+        let length = self.max[axis].map_or(length, |max| length.min(resolve(max)));
+        self.min[axis].map_or(length, |min| length.max(resolve(min)))
+    }
+
+    /// `length` within its bounds along `axis`, a `Fill` bound being `room`
+    /// (a fraction, of `room` too).
     pub fn clamp(&self, axis: Axis, length: Len, room: Len) -> Len {
-        let resolve = |b: Bound| match b { Bound::Px(v) => v, Bound::Fill | Bound::MinContent | Bound::Automatic => room };
+        let resolve = |b: Bound| match b { Bound::Px(v) => v, Bound::Frac(f) => Frame::of(f, room), Bound::Fill | Bound::MinContent | Bound::Automatic => room };
         let length = self.max[axis].map_or(length, |max| length.min(resolve(max)));
         self.min[axis].map_or(length, |min| length.max(resolve(min)))
     }
@@ -223,6 +238,11 @@ impl Frame {
     /// Whether a bound along `axis` is its min-content length.
     pub fn min_content_bounded(&self, axis: Axis) -> bool {
         matches!(self.min[axis], Some(Bound::MinContent | Bound::Automatic)) || matches!(self.max[axis], Some(Bound::MinContent | Bound::Automatic))
+    }
+
+    /// Whether a bound along `axis` is a fraction of what it is given.
+    pub fn frac_bounded(&self, axis: Axis) -> bool {
+        matches!(self.min[axis], Some(Bound::Frac(_))) || matches!(self.max[axis], Some(Bound::Frac(_)))
     }
 
     /// Whether a bound along `axis` is the room it is given.
@@ -709,7 +729,8 @@ impl Summary {
         self.count = self.count.wrapping_add_signed(by);
         for axis in 0..2 {
             if frame.fills(axis) { self.fill[axis] = self.fill[axis].wrapping_add_signed(by); }
-            if let Size::Frac(_) = frame.size[axis] { self.frac[axis] = self.frac[axis].wrapping_add_signed(by); }
+            // A fraction, or bounded by one: it follows the room.
+            if matches!(frame.size[axis], Size::Frac(_)) || frame.frac_bounded(axis) { self.frac[axis] = self.frac[axis].wrapping_add_signed(by); }
         }
     }
 }
@@ -1484,9 +1505,13 @@ impl Tree {
     /// stretches to its `Fill` maximum ([`Rule::stretch`]).
     fn sized(&self, s: usize, axis: Axis) -> Size {
         let frame = self.frame(s);
-        if frame.rule[axis].stretch && frame.max[axis] == Some(Bound::Fill) && (s == 0 || self.placed_freely(s) || self.parent_axis(s) != Some(axis)) {
-            Size::Fill
-        } else { frame.size[axis] }
+        let outside = s == 0 || self.placed_freely(s) || self.parent_axis(s) != Some(axis);
+        // Sized at its maximum, where that is the room or a fraction of it.
+        match frame.max[axis] {
+            Some(Bound::Fill) if frame.rule[axis].stretch && outside => Size::Fill,
+            Some(Bound::Frac(f)) if frame.rule[axis].stretch && outside => Size::Frac(f),
+            _ => frame.size[axis],
+        }
     }
 
     fn derived(&self, s: usize, axis: Axis) -> bool {
@@ -1501,8 +1526,8 @@ impl Tree {
                 Size::Aspect(_) => false,
             };
         }
-        // Bounded by a share, a line or a cell: kept.
-        if self.frame(s).fill_bounded(axis) && s != 0 && (self.parent_axis(s) == Some(axis) || self.in_wrap(s) || self.in_grid(s)) {
+        // Bounded by a share, a line or a cell, or a fraction of one: kept.
+        if (self.frame(s).fill_bounded(axis) || self.frame(s).frac_bounded(axis)) && s != 0 && (self.parent_axis(s) == Some(axis) || self.in_wrap(s) || self.in_grid(s)) {
             return false;
         }
         match self.frame(s).size[axis] {
@@ -1537,7 +1562,7 @@ impl Tree {
         // A node kept by no solve yet (just edited) reads as this only as a
         // length to compare with: its min-content, which would read its
         // subtree and so itself, is left out.
-        if frame.min_content_bounded(axis) { frame.clamp(axis, length, room) } else { self.clamp_at(s, axis, length, room) }
+        if frame.min_content_bounded(axis) { frame.clamp_in(axis, length, room, whole) } else { self.clamp_at(s, axis, length, room, whole) }
     }
 
     /// `size` less slot `s`'s padding: its content box.
@@ -1732,15 +1757,16 @@ impl Tree {
     /// fits its content and a bound is its room.
     fn keeps_content_at(&self, s: usize, axis: Axis) -> bool {
         let frame = self.frame(s);
-        matches!(frame.size[axis], Size::Fit | Size::Aspect(_)) && frame.fill_bounded(axis)
+        matches!(frame.size[axis], Size::Fit | Size::Aspect(_)) && (frame.fill_bounded(axis) || frame.frac_bounded(axis))
     }
 
-    /// Bound `b` of slot `s` along `axis`, a `Fill` bound being `room`
-    /// (none where no room is known).
-    fn resolve_bound(&self, s: usize, axis: Axis, b: Bound, room: Option<Len>) -> Option<Len> {
+    /// Bound `b` of slot `s` along `axis`, a `Fill` bound being `room` and
+    /// a fraction of `whole` (none where they are not known).
+    fn resolve_bound(&self, s: usize, axis: Axis, b: Bound, room: Option<Len>, whole: Option<Len>) -> Option<Len> {
         match b {
             Bound::Px(v) => Some(v),
             Bound::Fill => room,
+            Bound::Frac(f) => whole.map(|whole| Frame::of(f, whole)),
             Bound::MinContent => Some(self.min_content(s, axis)),
             Bound::Automatic if self.in_grid(s) => None,
             // Capped by a fixed size and a fixed maximum (css-flexbox §4.5).
@@ -1755,30 +1781,31 @@ impl Tree {
 
     /// `length` within slot `s`'s bounds along `axis` (its `Fill` bounds
     /// `room`, left out where `None`): the least wins where they cross.
-    fn clamp_with(&self, s: usize, axis: Axis, length: Len, room: Option<Len>) -> Len {
+    fn clamp_with(&self, s: usize, axis: Axis, length: Len, room: Option<Len>, whole: Option<Len>) -> Len {
         let frame = self.frame(s);
-        let length = frame.max[axis].and_then(|b| self.resolve_bound(s, axis, b, room)).map_or(length, |max| length.min(max));
-        frame.min[axis].and_then(|b| self.resolve_bound(s, axis, b, room)).map_or(length, |min| length.max(min))
+        let length = frame.max[axis].and_then(|b| self.resolve_bound(s, axis, b, room, whole)).map_or(length, |max| length.min(max));
+        frame.min[axis].and_then(|b| self.resolve_bound(s, axis, b, room, whole)).map_or(length, |min| length.max(min))
     }
 
     /// `length` within slot `s`'s fixed bounds (pixels, min-content).
     fn bound_at(&self, s: usize, axis: Axis, length: Len) -> Len {
-        self.clamp_with(s, axis, length, None)
+        self.clamp_with(s, axis, length, None, None)
     }
 
-    /// `length` within slot `s`'s bounds, a `Fill` bound being `room`.
-    fn clamp_at(&self, s: usize, axis: Axis, length: Len, room: Len) -> Len {
-        self.clamp_with(s, axis, length, Some(room))
+    /// `length` within slot `s`'s bounds, a `Fill` bound being `room` and
+    /// a fraction of `whole`.
+    fn clamp_at(&self, s: usize, axis: Axis, length: Len, room: Len, whole: Len) -> Len {
+        self.clamp_with(s, axis, length, Some(room), Some(whole))
     }
 
     /// Slot `s`'s fixed minimum along `axis`.
     fn fixed_min(&self, s: usize, axis: Axis) -> Option<Len> {
-        self.frame(s).min[axis].and_then(|b| self.resolve_bound(s, axis, b, None))
+        self.frame(s).min[axis].and_then(|b| self.resolve_bound(s, axis, b, None, None))
     }
 
     /// Slot `s`'s fixed maximum along `axis`.
     fn fixed_max(&self, s: usize, axis: Axis) -> Option<Len> {
-        self.frame(s).max[axis].and_then(|b| self.resolve_bound(s, axis, b, None))
+        self.frame(s).max[axis].and_then(|b| self.resolve_bound(s, axis, b, None, None))
     }
 
     /// Slot `s`'s min-content length along `axis`: as folded in this solve,
@@ -1944,7 +1971,7 @@ impl Tree {
         match frame.size[axis] {
             Size::Px(px) => self.bound_at(c, axis, px),
             // A content kept beside its length is kept unbounded.
-            Size::Fit | Size::Aspect(_) if frame.fill_bounded(axis) => self.bound_at(c, axis, length()),
+            Size::Fit | Size::Aspect(_) if frame.fill_bounded(axis) || frame.frac_bounded(axis) => self.bound_at(c, axis, length()),
             Size::Fit | Size::Aspect(_) => length(),
             // A child that fills, or is a fraction, takes what room there is:
             // it asks only for its minimum.
@@ -2277,6 +2304,7 @@ impl Tree {
     /// bound being that too. A fraction takes its part of `fractions_of`.
     /// `own` gives a child's own size where it fits its content (unbounded).
     fn shares(&self, children: &[u32], axis: Axis, room: Len, gap: Len, fractions_of: Len, asks: &dyn Fn(u32) -> Len, own_size: &dyn Fn(u32) -> Len) -> engine::Members {
+        let whole = Some(fractions_of);
         let mut taken = 0;
         // Each one that shares: its own size (none where it fills), and
         // where constrained, the least and most it takes and its weight.
@@ -2289,7 +2317,9 @@ impl Tree {
             if !frame.fills(axis) {
                 taken += match frame.size[axis] {
                     // A fraction takes its part of the room.
-                    Size::Frac(f) => self.bound_at(c as usize, axis, Frame::of(f, fractions_of)) + self.margins(c, axis),
+                    Size::Frac(f) => self.clamp_with(c as usize, axis, Frame::of(f, fractions_of), None, whole) + self.margins(c, axis),
+                    // With the room known, a fraction bound counts.
+                    _ if frame.frac_bounded(axis) => self.clamp_with(c as usize, axis, asks(c) - self.margins(c, axis), None, whole) + self.margins(c, axis),
                     _ => asks(c),
                 };
                 continue;
@@ -2316,9 +2346,9 @@ impl Tree {
             // size and maximum (which still cap it after).
             let min = match frame.min[axis] {
                 Some(Bound::Automatic) if !self.in_grid(c as usize) => Some(self.min_content(c as usize, axis)),
-                _ => self.fixed_min(c as usize, axis),
+                b => b.and_then(|b| self.resolve_bound(c as usize, axis, b, None, whole)),
             };
-            let max = self.fixed_max(c as usize, axis);
+            let max = frame.max[axis].and_then(|b| self.resolve_bound(c as usize, axis, b, None, whole));
             if own.is_none() && min.is_none() && max.is_none() {
                 unconstrained = true;
                 continue;
@@ -2338,7 +2368,7 @@ impl Tree {
         for (c, own, unit) in sharing {
             let fill = nearest_even(even * self.item_of(c).fill_weight, PX);
             let fill = unit.map_or(fill, |unit| nearest_even(fill * unit, PX));
-            shares.insert(c, self.clamp_at(c as usize, axis, own.unwrap_or(fill), fill));
+            shares.insert(c, self.clamp_at(c as usize, axis, own.unwrap_or(fill), fill, fractions_of));
         }
         shares
     }
@@ -2354,12 +2384,16 @@ impl Tree {
         let frame = self.frame(c as usize);
         let cross = 1 - stack.axis;
         if axis == stack.axis && let (Size::Frac(f), Some(room)) = (frame.size[axis], room) {
-            return self.bound_at(c as usize, axis, Frame::of(f, room)) + self.margins(c, axis);
+            return self.clamp_with(c as usize, axis, Frame::of(f, room), None, Some(room)) + self.margins(c, axis);
         }
-        if axis == stack.axis && self.asked_hypothetically(stack, c) {
-            return self.bound_at(c as usize, axis, self.hypothetical(c, axis, cross, self.bound_at(c as usize, cross, 0))) + self.margins(c, axis);
+        let asked = if axis == stack.axis && self.asked_hypothetically(stack, c) {
+            self.bound_at(c as usize, axis, self.hypothetical(c, axis, cross, self.bound_at(c as usize, cross, 0))) + self.margins(c, axis)
+        } else { self.contribution_with(c as usize, axis, length) };
+        // With the wrap's room known, a fraction bound along it counts.
+        match room {
+            Some(room) if axis == stack.axis && frame.frac_bounded(axis) => self.clamp_with(c as usize, axis, asked - self.margins(c, axis), None, Some(room)) + self.margins(c, axis),
+            _ => asked,
         }
-        self.contribution_with(c as usize, axis, length)
     }
 
     /// Whether wrap `stack`'s child `c` asks along the wrap for its
@@ -2451,7 +2485,7 @@ impl engine::Graph for Tree {
 
     fn follows(&self, s: u32, axis: Axis) -> bool {
         let frame = self.frame(s as usize);
-        matches!(frame.size[axis], Size::Fill | Size::Frac(_)) || frame.fill_bounded(axis)
+        matches!(frame.size[axis], Size::Fill | Size::Frac(_)) || frame.fill_bounded(axis) || frame.frac_bounded(axis)
     }
 
     fn keeps_content(&self, s: u32, axis: Axis) -> bool {
@@ -2565,7 +2599,7 @@ impl engine::Graph for Tree {
                     Size::Frac(f) => Frame::of(f, room),
                     Size::Fit | Size::Aspect(_) => child(c),
                     Size::Fill => inside,
-                }, inside));
+                }, inside, room));
             }
         }
         if let Some(grid) = self.grid(i) {
@@ -2585,7 +2619,7 @@ impl engine::Graph for Tree {
                     Size::Frac(f) => Frame::of(f, cell),
                     Size::Fit | Size::Aspect(_) => child(c),
                     Size::Fill => inside,
-                }, inside));
+                }, inside, cell));
             }
             return;
         }
@@ -2601,15 +2635,15 @@ impl engine::Graph for Tree {
             // Across, it fills the room its margins leave; a fraction is
             // of the whole.
             let inside = (across - self.margins(c, axis)).max(0);
+            // Along the axis, a fraction is of the room less the gaps;
+            // across, of the room, or in a wrap of its line.
+            let whole = if axis == main { room - gaps } else { across };
             self.clamp_at(c as usize, axis, match self.sized(c as usize, axis) {
                 Size::Px(px) => px,
-                // Along the axis, a fraction of the room less the gaps.
-                Size::Frac(f) if axis == main => Frame::of(f, room - gaps),
-                // Across: of the room, or in a wrap of its line.
-                Size::Frac(f) => Frame::of(f, across),
+                Size::Frac(f) => Frame::of(f, whole),
                 Size::Fit | Size::Aspect(_) => child(c),
                 Size::Fill => inside,
-            }, inside)
+            }, inside, whole)
         };
         if stack.wrap.is_some() {
             // Line by line: along the axis, a line's children that fill
@@ -2642,8 +2676,8 @@ impl engine::Graph for Tree {
                     let length = match frame.size[axis] {
                         _ if axis == main && frame.fills(axis) => given(c, shares.get(c), thick),
                         // A fraction of the wrap's room.
-                        Size::Frac(f) if axis == main => self.bound_at(c as usize, axis, Frame::of(f, room)),
-                        _ if axis == main => asks(c) - self.margins(c, axis),
+                        Size::Frac(f) if axis == main => self.clamp_with(c as usize, axis, Frame::of(f, room), None, Some(room)),
+                        _ if axis == main => self.clamp_with(c as usize, axis, asks(c) - self.margins(c, axis), None, Some(room)),
                         _ => given(c, shares.get(c), thick),
                     };
                     out(c, length);
@@ -2666,7 +2700,7 @@ impl engine::Graph for Tree {
             Size::Frac(f) => Frame::of(f, window),
             Size::Fill => window,
             Size::Fit | Size::Aspect(_) => content,
-        }, window)
+        }, window, window)
     }
 
     fn reads_across(&self, s: u32, axis: Axis) -> bool {
@@ -2765,7 +2799,7 @@ impl engine::Graph for Tree {
     /// children, or the room as it stood, the others' stand; except that a
     /// share along the axis moves with every other's contribution.
     fn broadcast_changed(&self, s: u32, axis: Axis, own: Len, room_same: bool, changes: &[(u32, Len, Len)], out: &mut dyn FnMut(u32, Len)) -> bool {
-        if changes.iter().any(|&(c, _, _)| { let f = self.frame(c as usize); f.fill_bounded(axis) || f.min_content_bounded(axis) || self.item_of(c).free }) { return false; }
+        if changes.iter().any(|&(c, _, _)| { let f = self.frame(c as usize); f.fill_bounded(axis) || f.frac_bounded(axis) || f.min_content_bounded(axis) || self.item_of(c).free }) { return false; }
         if let Some(grid) = self.even_grid(s as usize, axis, changes) {
             // Equal cells: each from the room alone.
             let summary = self.summary(s as usize);

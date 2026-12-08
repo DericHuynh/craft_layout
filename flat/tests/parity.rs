@@ -34,8 +34,23 @@ fn random_frame(rng: &mut StdRng) -> Frame {
     let bound_x = |rng: &mut StdRng| match rng.random_range(0..5) { 0 => Some(Bound::Px(length(rng))), 1 => Some(Bound::Fill), 2 => Some(Bound::MinContent), _ => None };
     let min_x = |rng: &mut StdRng| if rng.random_range(0..6) == 0 { Some(Bound::Automatic) } else { bound_x(rng) };
     let rule = |rng: &mut StdRng| Rule { content_unit: rng.random_range(0..4) == 0, stretch: rng.random_range(0..4) == 0 };
-    let frame = Frame { size: [size(rng), size(rng)], padding: [[pad(rng), pad(rng)], [pad(rng), pad(rng)]], min: [min_x(rng), if rng.random_range(0..6) == 0 { Some(Bound::Automatic) } else { bound(rng) }], max: [bound_x(rng), bound(rng)], hidden: rng.random_range(0..12) == 0, rule: [rule(rng), rule(rng)], flipped: [rng.random_range(0..6) == 0, rng.random_range(0..6) == 0] };
+    let mut frame = Frame { size: [size(rng), size(rng)], padding: [[pad(rng), pad(rng)], [pad(rng), pad(rng)]], min: [min_x(rng), if rng.random_range(0..6) == 0 { Some(Bound::Automatic) } else { bound(rng) }], max: [bound_x(rng), bound(rng)], hidden: rng.random_range(0..12) == 0, rule: [rule(rng), rule(rng)], flipped: [rng.random_range(0..6) == 0, rng.random_range(0..6) == 0] };
+    // Now and then a bound that is a fraction of what the parent gives
+    // (drawn apart, so the trees stay the stream's).
+    FRACS.with(|coin| {
+        let mut coin = coin.borrow_mut();
+        let mut frac = |coin: &mut StdRng| Bound::Frac(if coin.random_range(0..2) == 0 { 65536 } else { coin.random_range(8192..65536) });
+        for axis in 0..2 {
+            if coin.random_range(0..6) == 0 { frame.max[axis] = Some(frac(&mut coin)); }
+            if coin.random_range(0..10) == 0 { frame.min[axis] = Some(frac(&mut coin)); }
+        }
+    });
     frame
+}
+
+thread_local! {
+    /// Draws for fractional bounds, apart from each test's stream.
+    static FRACS: std::cell::RefCell<StdRng> = std::cell::RefCell::new(StdRng::seed_from_u64(std::env::var("FRACS").ok().and_then(|v| v.parse().ok()).unwrap_or(0xF2AC)));
 }
 
 fn random_item(rng: &mut StdRng) -> Item {

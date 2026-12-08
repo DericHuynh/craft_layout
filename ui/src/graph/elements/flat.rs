@@ -118,8 +118,10 @@ pub(crate) fn spec(store: &Elements, el: El) -> Result<(Spec, Option<Vec<Shaped>
     let spec = spec_of(&params, if text { Content::Measured } else { Content::None }, children).map_err(|m| m.join(" + "))?;
     if !text { return Ok((spec, None)); }
     let Some(data) = data else { return Err("text without content".into()) };
+    // A line that does not wrap is one step, whatever its room.
+    let no_wrap = data.text_style().no_wrap;
     let steps = craft_flat::shape_sized(STEPS, |wrap: Option<Len>| {
-        let size = data.text_size(wrap.map(Lu::from_units));
+        let size = data.text_size(if no_wrap { None } else { wrap.map(Lu::from_units) });
         [size.x.units(), size.y.units()]
     }).ok_or_else(|| String::from("text that is no staircase"))?;
     Ok((spec, Some(steps)))
@@ -309,15 +311,15 @@ impl Elements {
 #[cfg(feature = "std")]
 static TALLY: std::sync::Mutex<(u64, u64, alloc::collections::BTreeMap<String, u64>)> = std::sync::Mutex::new((0, 0, alloc::collections::BTreeMap::new()));
 
-/// `CRAFT_FLAT_LOG=<dir>`: each process's passes each way, and the first
-/// reason of each fallback pass.
+/// `CRAFT_FLAT_LOG=<dir>`: each process's passes each way, and for each
+/// reason, the fallback passes it was among.
 fn log(flat: &Flat, fell_back: bool) {
     #[cfg(feature = "std")]
     {
         let Ok(dir) = std::env::var("CRAFT_FLAT_LOG") else { return };
         let Ok(mut t) = TALLY.lock() else { return };
         if fell_back { t.1 += 1 } else { t.0 += 1 }
-        if fell_back && let Some(reason) = flat.uncarried.values().min() { *t.2.entry(reason.clone()).or_default() += 1; }
+        if fell_back { let mut seen: Vec<&String> = flat.uncarried.values().collect(); seen.sort(); seen.dedup(); for reason in seen { *t.2.entry(reason.clone()).or_default() += 1; } }
         let mut text = format!("flat {}\nfallback {}\n", t.0, t.1);
         for (k, v) in t.2.iter() { text += &format!("reason\t{v}\t{k}\n"); }
         let name = std::env::args().next().unwrap_or_default();
@@ -326,4 +328,44 @@ fn log(flat: &Flat, fell_back: bool) {
     }
     #[cfg(not(feature = "std"))]
     let _ = (flat, fell_back);
+}
+
+/// `el`'s layout facts, from the store's rectangles alone (as craft_layout
+/// derives them, without its records).
+pub(crate) fn facts(store: &Elements, el: El) -> Option<craft_layout::LayoutFacts> {
+    use craft_layout::{Axis, LayoutFacts};
+    let in_flow = |kid: El| store.params(kid).is_some_and(|p| !p.node.disabled && !p.item.free_placement);
+    let rect_of = |kid: El| if store.params(kid).is_some_and(|p| p.node.disabled) { None } else { store.layout(kid) };
+    let rect = store.layout(el)?;
+    let params = store.params(el).copied().unwrap_or(LayoutParams::DEFAULT);
+    let mut facts = LayoutFacts::default();
+    let kids: Vec<XyRect> = store.children(el).filter(|&k| in_flow(k)).filter_map(rect_of).collect();
+    for axis in 0..2 {
+        let (range, pad) = if axis == 0 { (rect.x, params.rules.padding.x) } else { (rect.y, params.rules.padding.y) };
+        let inner = [range[0] + pad[0], range[1] - pad[1]];
+        facts.overflowing[axis] = kids.iter().any(|k| { let r = if axis == 0 { k.x } else { k.y }; r[0] < inner[0] || inner[1] < r[1] });
+    }
+    if let Some(parent) = store.parent(el)
+        && let Some(pp) = store.params(parent)
+        && let ChildrenLayout::Sequence { axis, lines: Some(_), .. } = pp.layout.arrangement
+        && in_flow(el)
+    {
+        let x = matches!(axis, Axis::X);
+        let flipped = if x { pp.layout.origin_flipped.x } else { pp.layout.origin_flipped.y };
+        let items: Vec<(El, [Lu; 2])> = store.children(parent).filter(|&k| in_flow(k))
+            .filter_map(|k| rect_of(k).map(|r| (k, if x { r.x } else { r.y })))
+            .map(|(k, [a, b])| (k, if flipped { [-b, -a] } else { [a, b] }))
+            .collect();
+        let mut line = 0u32;
+        let lines: Vec<u32> = items.iter().enumerate().map(|(i, (_, r))| {
+            if i > 0 && r[0] < items[i - 1].1[1] { line += 1; }
+            line
+        }).collect();
+        if let Some(at) = items.iter().position(|(k, _)| *k == el) {
+            facts.line = Some(lines[at]);
+            facts.first_in_line = at == 0 || lines[at - 1] != lines[at];
+            facts.last_in_line = at + 1 == lines.len() || lines[at + 1] != lines[at];
+        }
+    }
+    Some(facts)
 }

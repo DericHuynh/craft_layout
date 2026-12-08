@@ -29,9 +29,9 @@ pub enum ShellMsg {
 }
 
 /// What every page's view may take from the shell.
-struct Shared<'b> {
-    tasks: &'b rx::Input<'static, Vec<Task>>,
-    toasts: &'b rx::components::Toasts<'b>,
+struct Shared<'b, 'p> {
+    tasks: rx::Input<'b, Vec<Task>>,
+    toasts: &'p rx::components::Toasts<'p>,
 }
 
 /// The pages, in the sidebar's order, each once: its id, its title, its
@@ -64,8 +64,8 @@ macro_rules! pages {
             pub const ALL: [Page; [$(Page::$page),*].len()] = [$(Page::$page),*];
             fn title(self) -> PageTitle { match self { $(Page::$page => PageTitle::$page),* } }
             fn icon(self) -> IconName { match self { $(Page::$page => IconName::$icon),* } }
-            fn view<'c>(self, cx: &mut rx::Ui<'c>, shared: &Shared<'c>) -> rx::View<'c> {
-                match self { $(Page::$page => (|$cx: &mut rx::Ui<'c>, $shared: &Shared<'c>| $view)(cx, shared)),* }
+            fn view<'c, 'p: 'c>(self, cx: &mut rx::Ui<'c>, shared: &Shared<'c, 'p>) -> rx::View<'c> {
+                match self { $(Page::$page => (|$cx: &mut rx::Ui<'c>, $shared: &Shared<'c, 'p>| $view)(cx, shared)),* }
             }
         }
     };
@@ -124,7 +124,7 @@ fn shell<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     // typed, where it scrolled) when you come back to it.
     let mut content = rx::div();
     for this in Page::ALL {
-        let mounted = rx::show(move |cx| cx[visited].contains(&this)).then(move |Row { cx, .. }| this.view(cx, &Shared { tasks, toasts }));
+        let mounted = rx::show(move |cx| cx[visited].contains(&this)).then(move |Row { cx, .. }| this.view(cx, &Shared { tasks: tasks.within(), toasts }));
         content = content.child(rx::div().style_with(move |cx, s| if cx[page] == this { s } else { s.hidden() }).child(mounted));
     }
     rx::row().items_center()
@@ -140,10 +140,10 @@ fn shell<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
 }
 
 /// The links to the pages.
-fn nav<'c>(page: &'c rx::Input<'static, Page>, visited: &'c rx::Input<'static, Vec<Page>>, tasks: &'c rx::Input<'static, Vec<Task>>, narrow: &'c rx::Derived<'static, bool>) -> rx::Element<'c> {
+fn nav<'c>(page: rx::Input<'c, Page>, visited: rx::Input<'c, Vec<Page>>, tasks: rx::Input<'c, Vec<Task>>, narrow: rx::Derived<'c, bool>) -> rx::Element<'c> {
     let mut list = rx::div().gap_1().scroll_x().style_with(move |cx, s| if cx[narrow] { s.flex_row().w_full() } else { s });
     for this in Page::ALL {
-        let selected = move |cx: &rx::Ctx| cx[page] == this;
+        let selected = move |cx: &rx::Ctx<'c>| cx[page] == this;
         let mut link = rx::button()
             .id(this)
             .role(craft_ui::a11y::Role::Button)
@@ -176,9 +176,9 @@ fn nav<'c>(page: &'c rx::Input<'static, Page>, visited: &'c rx::Input<'static, V
     list
 }
 
-fn sidebar<'b>(page: &'b rx::Input<'static, Page>, visited: &'b rx::Input<'static, Vec<Page>>, dark: &'b rx::Input<'static, bool>, compact: &'b rx::Input<'static, bool>, tasks: &'b rx::Input<'static, Vec<Task>>, narrow: &'b rx::Derived<'static, bool>) -> rx::Element<'b> {
+fn sidebar<'b>(page: rx::Input<'b, Page>, visited: rx::Input<'b, Vec<Page>>, dark: rx::Input<'b, bool>, compact: rx::Input<'b, bool>, tasks: rx::Input<'b, Vec<Task>>, narrow: rx::Derived<'b, bool>) -> rx::Element<'b> {
     use rx::components::{Separator, Toggle};
-    let wide_only = move |cx: &rx::Ctx, s: StyleRefinement| if cx[narrow] { s.hidden() } else { s };
+    let wide_only = move |cx: &rx::Ctx<'b>, s: StyleRefinement| if cx[narrow] { s.hidden() } else { s };
     rx::div()
         .w(px(232.0))
         .p_4()
@@ -198,7 +198,7 @@ fn sidebar<'b>(page: &'b rx::Input<'static, Page>, visited: &'b rx::Input<'stati
         )
         // The pages: a list down the sidebar, or, in the top bar, a strip
         // on a line of its own after the settings, scrolling sideways.
-        .child(rx::show(move |cx| !cx[narrow]).then(move |_| nav(page, visited, tasks, narrow).into()))
+        .child(rx::show(move |cx| !cx[narrow]).then(move |_| nav(page.within(), visited.within(), tasks.within(), narrow.within()).into()))
         .item(rx::div().style_with(wide_only), |it| it.flex_1())
         .child(rx::div().style_with(wide_only).child(Separator::horizontal()))
         .child(
@@ -209,12 +209,12 @@ fn sidebar<'b>(page: &'b rx::Input<'static, Page>, visited: &'b rx::Input<'stati
                 .child(setting(ShellMsg::DarkTheme, Toggle::new(dark).id(Ids::Theme).icon(IconName::Moon), narrow))
                 .child(setting(ShellMsg::CompactRows, Toggle::new(compact).id(Ids::Density).icon(IconName::Menu), narrow)),
         )
-        .child(rx::show(move |cx| cx[narrow]).then(move |_| nav(page, visited, tasks, narrow).into()))
+        .child(rx::show(move |cx| cx[narrow]).then(move |_| nav(page.within(), visited.within(), tasks.within(), narrow.within()).into()))
 }
 
 /// A setting: its label beside its control, or, in the top bar, the
 /// control alone (its icon says what it is, and it keeps its name).
-fn setting<'b>(label: ShellMsg, control: impl rx::IntoView<'b>, narrow: &'b rx::Derived<'static, bool>) -> rx::Element<'b> {
+fn setting<'b>(label: ShellMsg, control: impl rx::IntoView<'b>, narrow: rx::Derived<'b, bool>) -> rx::Element<'b> {
     rx::row().items_center().justify_between().px_2()
         .style_with(move |cx, s| if cx[narrow] { s.px_0() } else { s })
         .child(rx::div().text_sm().text_color(colors().muted_foreground).style_with(move |cx, s| if cx[narrow] { s.hidden() } else { s }).child(rx::label(label)))

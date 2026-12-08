@@ -125,7 +125,7 @@ impl Filter {
 
 /// The page: the tasks are the app's (the sidebar counts them), so they
 /// outlive the page.
-pub fn page<'b>(cx: &mut rx::Ui<'b>, tasks: &'b rx::Input<'static, Vec<Task>>) -> rx::View<'b> {
+pub fn page<'b>(cx: &mut rx::Ui<'b>, tasks: rx::Input<'b, Vec<Task>>) -> rx::View<'b> {
     use crate::ui::rx::{caption, card, heading};
     use rx::components::{Button, ButtonGroup, Separator};
     let draft = cx.input(String::new());
@@ -133,7 +133,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, tasks: &'b rx::Input<'static, Vec<Task>>) -
     let shown = cx.derive(move |cx| cx[tasks].iter().filter(|task| cx[filter].keeps(task)).cloned().collect::<Vec<Task>>());
     let done = cx.derive(move |cx| cx[tasks].iter().filter(|task| task.done).count());
     // Shared by the Add button and Enter in the field.
-    let add = move |cx: &mut rx::Ctx| {
+    let add = move |cx: &mut rx::Ctx<'b>| {
         let title = String::from(cx[draft].trim());
         if title.is_empty() {
             return;
@@ -143,7 +143,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, tasks: &'b rx::Input<'static, Vec<Task>>) -
         cx[draft] = String::new();
     };
     let filters = Filter::ALL.into_iter().fold(ButtonGroup::new().id(Ids::Filters).outline().selected(filter), |group, this| group.option(this, Button::new(this.label())));
-    let list = rx::div().gap_1().child(for_each(move |cx| cx[shown].clone()).key(|task: &Task| task.id).row(move |row| task_row(row.cx, tasks, row.item)));
+    let list = rx::div().gap_1().child(for_each(move |cx| cx[shown].clone()).key(|task: &Task| task.id).row(move |row| task_row(row.cx, tasks.within(), row.item)));
     rx::div()
         .gap_6()
         .child(heading(M::Title, M::Subtitle))
@@ -182,13 +182,13 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, tasks: &'b rx::Input<'static, Vec<Task>>) -
 
 /// One task. It edits the tasks by its id, so it needs nothing but them and
 /// its own item.
-fn task_row<'c, 'b: 'c>(cx: &mut rx::Sub<'c, 'b>, tasks: &'b rx::Input<'static, Vec<Task>>, task: &'c rx::Input<'static, Task>) -> rx::View<'c> {
+fn task_row<'c, 'b: 'c>(cx: &mut rx::Sub<'c, 'b>, tasks: rx::Input<'c, Vec<Task>>, task: rx::Input<'c, Task>) -> rx::View<'c> {
     use rx::components::Button;
     let id = cx[task].id;
-    let edit = move |cx: &mut rx::Ctx, f: fn(&mut Task)| {
+    let edit = move |cx: &mut rx::Ctx<'c>, f: fn(&mut Task)| {
         if let Some(task) = cx[tasks].iter_mut().find(|task| task.id == id) { f(task); }
     };
-    let done = move |cx: &rx::Ctx| cx[task].done;
+    let done = move |cx: &rx::Ctx<'c>| cx[task].done;
     // The delete button shows on the row's hover, and while the keyboard is
     // on it: cells the row's and the button's own handlers set.
     let hovered = cx.input(false);

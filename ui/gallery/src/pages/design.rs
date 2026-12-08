@@ -177,7 +177,7 @@ pub struct Doc {
 }
 
 /// The shapes, by id (ids from 1; 0 is "none" and "the canvas").
-type Shapes = rx::Keyed<'static, u32, Shape>;
+type Shapes<'b> = rx::Keyed<'b, u32, Shape>;
 
 /// The fills a shape may take.
 /// The last is ink, which text takes.
@@ -199,10 +199,10 @@ const SCOPES: [M; 3] = [M::ShapeScopes, M::RowScopes, M::InspectorScopes];
 
 /// What every part of the editor shares.
 struct Env<'b> {
-    doc: &'b DocCells<'b, rx::Input<'static, Doc>>,
-    shapes: &'b Shapes,
+    doc: DocCells<Doc, rx::Brand<'b>>,
+    shapes: Shapes<'b>,
     /// Read whole entries instead of fields: the counter's switch.
-    whole: &'b rx::Input<'static, bool>,
+    whole: rx::Input<'b, bool>,
     /// The selection, read per shape: a new selection runs the old and
     /// the new shape's rules alone.
     selected: rx::Which<'b, u32>,
@@ -232,7 +232,7 @@ fn shape(kind: Kind, name: M, x: f32, y: f32, w: f32, h: f32, fill: u32, parent:
     Shape { name: craft_ui::strings::text(&name), kind, text: String::new(), x, y, w, h, radius: if kind == Kind::Frame { 12.0 } else { 6.0 }, fill, opacity: 1.0, visible: true, parent, children: Vec::new() }
 }
 
-fn starter(cx: &mut rx::Ctx, shapes: &Shapes) -> Doc {
+fn starter<'b>(cx: &mut rx::Ctx<'b>, shapes: Shapes<'b>) -> Doc {
     let mut hero = shape(Kind::Frame, M::Hero, 24.0, 24.0, 320.0, 200.0, 5, 0);
     hero.children = alloc::vec![2, 3, 4];
     let mut headline = shape(Kind::Text, M::Headline, 20.0, 20.0, 240.0, 40.0, INK, 1);
@@ -248,7 +248,7 @@ fn starter(cx: &mut rx::Ctx, shapes: &Shapes) -> Doc {
 
 pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     use crate::ui::rx::{caption, card, card_title, heading};
-    let shapes: &'b Shapes = cx.keyed();
+    let shapes: Shapes<'b> = cx.keyed();
     let doc = starter(cx, shapes);
     let env: &'b Env<'b> = {
         let doc = cx.model(doc);
@@ -278,19 +278,19 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
 
 // ---------------------------------------------------------------- edits
 
-fn snapshot(cx: &rx::Ctx, env: &Env) -> Snapshot {
+fn snapshot<'c, 'b: 'c>(cx: &rx::Ctx<'c>, env: &Env<'b>) -> Snapshot {
     Snapshot { roots: cx[env.doc.roots].clone(), next: cx[env.doc.next], shapes: cx.iter(env.shapes).map(|(k, v)| (*k, v.clone())).collect() }
 }
 
 /// Keeps the document as it is now as an undo step (before an edit).
-fn checkpoint(cx: &rx::Ctx, env: &Env) {
+fn checkpoint<'c, 'b: 'c>(cx: &rx::Ctx<'c>, env: &Env<'b>) {
     env.undo.borrow_mut().push(snapshot(cx, env));
     env.redo.borrow_mut().clear();
 }
 
 /// Puts the document back to `snap`: only entries that differ are written,
 /// so only their scopes hear it.
-fn restore(cx: &mut rx::Ctx, env: &Env, snap: Snapshot) {
+fn restore<'c, 'b: 'c>(cx: &mut rx::Ctx<'c>, env: &Env<'b>, snap: Snapshot) {
     let gone: Vec<u32> = cx.keys(env.shapes).copied().filter(|k| !snap.shapes.iter().any(|(id, _)| id == k)).collect();
     if cx[env.doc.roots] != snap.roots { cx[env.doc.roots] = snap.roots; }
     cx[env.doc.next] = snap.next;
@@ -302,32 +302,32 @@ fn restore(cx: &mut rx::Ctx, env: &Env, snap: Snapshot) {
     if selected != 0 && cx.get(env.shapes, &selected).is_none() { cx[env.doc.selected] = 0; }
 }
 
-fn undo(cx: &mut rx::Ctx, env: &Env) {
+fn undo<'c, 'b: 'c>(cx: &mut rx::Ctx<'c>, env: &Env<'b>) {
     let Some(snap) = env.undo.borrow_mut().pop() else { return };
     env.redo.borrow_mut().push(snapshot(cx, env));
     restore(cx, env, snap);
 }
 
-fn redo(cx: &mut rx::Ctx, env: &Env) {
+fn redo<'c, 'b: 'c>(cx: &mut rx::Ctx<'c>, env: &Env<'b>) {
     let Some(snap) = env.redo.borrow_mut().pop() else { return };
     env.undo.borrow_mut().push(snapshot(cx, env));
     restore(cx, env, snap);
 }
 
 /// Writes `parent`'s list of children (the canvas's for 0).
-fn set_children(cx: &mut rx::Ctx, env: &Env, parent: u32, f: impl FnOnce(&mut Vec<u32>)) {
+fn set_children<'c, 'b: 'c>(cx: &mut rx::Ctx<'c>, env: &Env<'b>, parent: u32, f: impl FnOnce(&mut Vec<u32>)) {
     if parent == 0 {
         f(&mut cx[env.doc.roots]);
     } else if cx.get(env.shapes, &parent).is_some() {
         // The parent's children alone: its other fields' rules do not run.
-        let p = cx.entry(env.shapes, parent);
+        let p = cx.cells_of(env.shapes, &parent);
         f(&mut cx[p.children]);
     }
 }
 
 /// Adds a shape of `kind`: into the selected frame (or the selection's
 /// frame), else onto the canvas.
-fn add(cx: &mut rx::Ctx, env: &Env, kind: Kind) {
+fn add<'c, 'b: 'c>(cx: &mut rx::Ctx<'c>, env: &Env<'b>, kind: Kind) {
     checkpoint(cx, env);
     let selected = cx[env.doc.selected];
     let parent = match cx.get(env.shapes, &selected) {
@@ -350,7 +350,7 @@ fn add(cx: &mut rx::Ctx, env: &Env, kind: Kind) {
 }
 
 /// Removes `id` and everything inside it.
-fn delete(cx: &mut rx::Ctx, env: &Env, id: u32) {
+fn delete<'c, 'b: 'c>(cx: &mut rx::Ctx<'c>, env: &Env<'b>, id: u32) {
     let Some(s) = cx.get(env.shapes, &id).cloned() else { return };
     checkpoint(cx, env);
     set_children(cx, env, s.parent, |c| c.retain(|&k| k != id));
@@ -362,10 +362,10 @@ fn delete(cx: &mut rx::Ctx, env: &Env, id: u32) {
 }
 
 /// Copies `id` (and what is inside it) beside it.
-fn duplicate(cx: &mut rx::Ctx, env: &Env, id: u32) {
+fn duplicate<'c, 'b: 'c>(cx: &mut rx::Ctx<'c>, env: &Env<'b>, id: u32) {
     let Some(s) = cx.get(env.shapes, &id).cloned() else { return };
     checkpoint(cx, env);
-    fn copy(cx: &mut rx::Ctx, env: &Env, id: u32, parent: u32, shift: f32) -> u32 {
+    fn copy<'c, 'b: 'c>(cx: &mut rx::Ctx<'c>, env: &Env<'b>, id: u32, parent: u32, shift: f32) -> u32 {
         let mut s = cx.get(env.shapes, &id).cloned().unwrap();
         let new = cx[env.doc.next];
         cx[env.doc.next] += 1;
@@ -389,7 +389,7 @@ fn toolbar<'b>(env: &'b Env<'b>) -> rx::View<'b> {
     for (i, kind) in Kind::ALL.into_iter().enumerate() {
         bar = bar.child(Button::new(kind.word()).icon(kind.icon()).ghost().with_size(Size::Small).id(Ds::Add(i)).on_click(move |cx| add(cx, env, kind)));
     }
-    let selected = move |cx: &rx::Ctx| cx[env.doc.selected] == 0;
+    let selected = move |cx: &rx::Ctx<'b>| cx[env.doc.selected] == 0;
     bar.child(Separator::vertical())
         .child(Button::icon_only(IconName::Undo, M::Undo).ghost().with_size(Size::Small).id(Ds::Undo).on_click(move |cx| undo(cx, env)))
         .child(Button::icon_only(IconName::Redo, M::Redo).ghost().with_size(Size::Small).id(Ds::Redo).on_click(move |cx| redo(cx, env)))
@@ -414,7 +414,7 @@ fn canvas<'b>(env: &'b Env<'b>) -> rx::Element<'b> {
 }
 
 /// The shapes `list` names, each in a scope of its own.
-fn shapes<'c, 'b: 'c>(env: &'b Env<'b>, list: impl Fn(&rx::Ctx) -> Vec<u32> + 'c) -> rx::View<'c> {
+fn shapes<'c, 'b: 'c>(env: &'b Env<'b>, list: impl Fn(&rx::Ctx<'c>) -> Vec<u32> + 'c) -> rx::View<'c> {
     for_each(move |cx| list(cx).into_iter().map(|id| (id, id))).pairs().row(move |row| {
         let id = row.cx[row.item];
         shape_view(row.cx, env, id)
@@ -424,13 +424,13 @@ fn shapes<'c, 'b: 'c>(env: &'b Env<'b>, list: impl Fn(&rx::Ctx) -> Vec<u32> + 'c
 /// Whether shape `id` is selected: through the which, which wakes the
 /// old and the new selection alone, or (`whole`) through the whole
 /// document, which wakes every shape.
-fn is_selected(cx: &rx::Ctx, env: &Env, id: u32) -> bool {
+fn is_selected<'c, 'b: 'c>(cx: &rx::Ctx<'c>, env: &Env<'b>, id: u32) -> bool {
     if cx[env.whole] { cx[env.doc].selected == id } else { env.selected.is(cx, &id) }
 }
 
 /// Follows a drag of shape `s`: moving it, or (`resize`) its size, by how
 /// far the pointer has gone, snapped; an undo step on the first move.
-fn dragged<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, s: &'c ShapeCells<'c, rx::Entry<'c, u32, Shape>>, resize: bool, d: &craft_ui::events::DragEvent) {
+fn dragged<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, s: ShapeCells<Shape, rx::Brand<'c>>, resize: bool, d: &craft_ui::events::DragEvent) {
     use craft_ui::events::DragPhase;
     match d.phase {
         DragPhase::Start => env.drag.set(Some(Drag { resize, at: [cx[s.x], cx[s.y], cx[s.w], cx[s.h]], moved: false })),
@@ -458,7 +458,7 @@ fn dragged<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, s: &'c ShapeCells<
 /// style is a rule of its own: a drag runs its place, a new fill its paint,
 /// a new selection its ring.
 fn shape_view<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx::View<'c> {
-    let s = cx.entry(env.shapes, id);
+    let s = cx.cells_of(env.shapes, &id);
     // Read once, outside any rule: a shape's kind never changes.
     let kind = cx[s.kind];
     env.live[0].set(env.live[0].get() + 1);
@@ -525,7 +525,7 @@ fn layers<'b>(env: &'b Env<'b>) -> rx::Element<'b> {
 
 /// A row per shape `list` names, children indented under their frame,
 /// each row a scope of its own.
-fn layer_rows<'c, 'b: 'c>(env: &'b Env<'b>, depth: u32, list: impl Fn(&rx::Ctx) -> Vec<u32> + 'c) -> rx::View<'c> {
+fn layer_rows<'c, 'b: 'c>(env: &'b Env<'b>, depth: u32, list: impl Fn(&rx::Ctx<'c>) -> Vec<u32> + 'c) -> rx::View<'c> {
     for_each(move |cx| list(cx).into_iter().rev().map(|id| (id, id))).pairs().row(move |row| {
         let id = row.cx[row.item];
         layer_row(row.cx, env, depth, id)
@@ -534,7 +534,7 @@ fn layer_rows<'c, 'b: 'c>(env: &'b Env<'b>, depth: u32, list: impl Fn(&rx::Ctx) 
 
 fn layer_row<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, depth: u32, id: u32) -> rx::View<'c> {
     use rx::components::Button;
-    let s = cx.entry(env.shapes, id);
+    let s = cx.cells_of(env.shapes, &id);
     let kind = cx[s.kind];
     env.live[1].set(env.live[1].get() + 1);
     cx.on_cleanup(move |_| env.live[1].set(env.live[1].get() - 1));
@@ -581,14 +581,14 @@ fn inspector<'b>(env: &'b Env<'b>) -> rx::Element<'b> {
 fn panel<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx::View<'c> {
     use rx::components::{Slider, Switch};
     use rx::components::TextInput;
-    let s = cx.entry(env.shapes, id);
+    let s = cx.cells_of(env.shapes, &id);
     let kind = cx[s.kind];
     env.live[2].set(env.live[2].get() + 1);
     cx.on_cleanup(move |_| env.live[2].set(env.live[2].get() - 1));
     // A number field bound straight to an `f32` field of the shape.
-    let number = |field: &'c dyn rx::PlaceMut<'static, Value = f32>, name: M, id: Ds| rx::row().items_center().gap_2()
+    macro_rules! number { ($field:expr, $name:expr, $id:expr) => {{ let (field, name, id) = ($field, $name, $id); rx::row().items_center().gap_2()
         .child(rx::div().w(px(14.0)).text_xs().text_color(colors().muted_foreground).child(rx::label(name)))
-        .item(rx::div().min_w_0().child(rx::components::NumberInput::new(field).fraction_digits(0).label(name).id(id)), |it| it.flex_1());
+        .item(rx::div().min_w_0().child(rx::components::NumberInput::new(field).fraction_digits(0).label(name).id(id)), |it| it.flex_1()) }} }
     let label = |m: M| rx::div().text_xs().text_color(colors().muted_foreground).child(rx::label(m));
     let mut fills = rx::row().gap_2().flex_wrap();
     for (i, fill) in FILLS.into_iter().enumerate() {
@@ -604,8 +604,8 @@ fn panel<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx::View
     if kind == Kind::Text {
         out = out.child(rx::div().gap_1().child(label(M::Content)).child(TextInput::new(s.text).label(M::Content).id(Ds::Text)));
     }
-    out.child(rx::row().gap_2().item(number(s.x, M::X, Ds::X).min_w_0(), |it| it.flex_1()).item(number(s.y, M::Y, Ds::Y).min_w_0(), |it| it.flex_1()))
-        .child(rx::row().gap_2().item(number(s.w, M::W, Ds::W).min_w_0(), |it| it.flex_1()).item(number(s.h, M::H, Ds::H).min_w_0(), |it| it.flex_1()))
+    out.child(rx::row().gap_2().item(number!(s.x, M::X, Ds::X).min_w_0(), |it| it.flex_1()).item(number!(s.y, M::Y, Ds::Y).min_w_0(), |it| it.flex_1()))
+        .child(rx::row().gap_2().item(number!(s.w, M::W, Ds::W).min_w_0(), |it| it.flex_1()).item(number!(s.h, M::H, Ds::H).min_w_0(), |it| it.flex_1()))
         .child(rx::div().gap_1().child(label(M::Radius)).child(Slider::new(s.radius).range(0.0, 48.0).step(1.0).id(Ds::Radius)))
         .child(rx::div().gap_1().child(label(M::Opacity)).child(Slider::new(s.opacity).range(0.0, 1.0).step(0.05).id(Ds::Opacity)))
         .child(rx::div().gap_1().child(label(M::Fill)).child(fills))
@@ -621,7 +621,7 @@ fn counters<'b>(cx: &mut rx::Ui<'b>, env: &'b Env<'b>) -> rx::Element<'b> {
     use craft_ui::tasks::sleep;
     use rx::components::Button;
     let tick = cx.input(0u32);
-    fn refresh<'b>(cx: &mut rx::Ui<'b>, tick: &'b rx::Input<'static, u32>) {
+    fn refresh<'b>(cx: &mut rx::Ui<'b>, tick: rx::Input<'b, u32>) {
         cx.task(sleep(500.0), move |cx, ()| { cx[tick] += 1; refresh(cx, tick); });
     }
     refresh(cx, tick);

@@ -271,7 +271,7 @@ use ControlsMsg as M;
 const NOTIFY: [ControlsMsg; 3] = [M::Mentions, M::DirectMessages, M::WeeklyDigest];
 
 /// The page on the new API (`craft_ui::rx`).
-pub fn page<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> rx::View<'b> {
+pub fn page<'b, 'p: 'b>(cx: &mut rx::Ui<'b>, toasts: &'p rx::components::Toasts<'p>) -> rx::View<'b> {
     use crate::ui::rx::heading;
     let lanes = rx::grid()
         .grid_cols(GridTemplate::auto_fill(Lu::px(420)))
@@ -308,7 +308,7 @@ fn choices<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Checkbox, RadioGroup, Separator, Switch};
     let picked = cx.input([true, false, true]);
-    let all = move |cx: &rx::Ctx| cx[picked].iter().all(|&on| on);
+    let all = move |cx: &rx::Ctx<'b>| cx[picked].iter().all(|&on| on);
     let airplane = cx.input(false);
     let locked = cx.input(true);
     let size = cx.input(Some(1usize));
@@ -687,7 +687,7 @@ impl rx::ItemText for Priority {
 const PRIORITIES: [Priority; 4] = [Priority::Low, Priority::Normal, Priority::High, Priority::Urgent];
 
 /// Modal dialogs, a sheet, menus, a select and notifications.
-fn overlays<'b>(cx: &mut rx::Ui<'b>, toasts: &'b rx::components::Toasts<'b>) -> rx::Element<'b> {
+fn overlays<'b, 'p: 'b>(cx: &mut rx::Ui<'b>, toasts: &'p rx::components::Toasts<'p>) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{AlertDialog, Button, Checkbox, Command, CommandPalette, ContextMenu, Dialog, DropdownMenu, Label, Select, Sheet};
     let edit = cx.input(false);

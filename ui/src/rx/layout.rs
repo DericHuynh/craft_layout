@@ -41,8 +41,6 @@ pub(super) enum Track {
     Range,
     /// Which of its style conditions hold, a bit each.
     Conditions(Rc<[crate::condition::Condition]>),
-    /// Where the bytes a cell names are in its laid-out text.
-    Places(Derived<'static, Vec<usize>>),
 }
 
 /// An output's value.
@@ -51,7 +49,6 @@ pub(super) enum Out {
     Bounds(Bounds),
     Range((f32, f32)),
     Conditions(u64),
-    Places(Rc<CaretPlaces>),
 }
 
 /// Where bytes of a text are, relative to the element holding it
@@ -120,16 +117,16 @@ fn layout() -> Layout { LAYOUT.with(|l| l.get()).expect("the root is running") }
 fn lay_out(cx: &Ctx<'static>, out: &mut Draft<'_, u32, (Out, u64), Local, Brand<'static>>, tree: Input<'static, u64>, frame: Input<'static, u64>, tracked: Keyed<'static, u32, (El, Track)>) {
     let _ = cx[tree];
     let frame = cx[frame];
-    let asked: Vec<(u32, El, Track, Option<Vec<usize>>)> = cx.iter(tracked).map(|(&key, (el, track))| {
-        let bytes = match track { Track::Places(bytes) => Some(cx[*bytes].clone()), _ => None };
-        (key, *el, track.clone(), bytes)
-    }).collect();
+    // What is asked is the root's own: the elements' mounts write it. The
+    // rule reads no cell of a narrower scope (one may be ending, its record
+    // gone, before the effect ending it runs).
+    let asked: Vec<(u32, El, Track)> = cx.iter(tracked).map(|(&key, (el, track))| (key, *el, track.clone())).collect();
     let now: Vec<(u32, Out)> = super::context::layout_stratum(|| {
         // What the last layout said: the frame's layout phase solves, and
         // the tree's revision (`sync_layout`) brings it in. Solving here,
         // inside a rule reading its own bounds, would lay out styles not
         // applied yet.
-        asked.iter().map(|(key, el, track, bytes)| (*key, measure(*el, track, bytes.as_deref().unwrap_or(&[])))).collect()
+        asked.iter().map(|(key, el, track)| (*key, measure(*el, track))).collect()
     });
     for (key, value) in now {
         match out.get(&key) {
@@ -146,7 +143,7 @@ fn lay_out(cx: &Ctx<'static>, out: &mut Draft<'_, u32, (Out, u64), Local, Brand<
 }
 
 /// What the layout says for one output.
-fn measure(el: El, track: &Track, bytes: &[usize]) -> Out {
+fn measure(el: El, track: &Track) -> Out {
     match track {
         Track::Bounds(in_content) => Out::Bounds(graph::with(|g| {
             let mut b = g.bounds(el)?;
@@ -171,7 +168,6 @@ fn measure(el: El, track: &Track, bytes: &[usize]) -> Out {
             let own = graph::with(|g| g.state_word(el)).unwrap_or(0);
             Out::Conditions(tests.iter().enumerate().fold(0u64, |bits, (i, c)| if c.holds(el, own) { bits | 1 << i } else { bits }))
         }
-        Track::Places(_) => Out::Places(Rc::new(graph::with(|g| caret_places(g, el, bytes)).unwrap_or_default())),
     }
 }
 
@@ -213,13 +209,35 @@ pub(super) fn range_cell<'b>(cx: &mut Ui<'b>) -> Derived<'b, (f32, f32)> {
     cell
 }
 
-/// A caret places cell for the bytes `bytes` names, its element given when
-/// it is mounted (`Element::caret_places`).
-pub(super) fn places_cell<'b>(cx: &mut Ui<'b>) -> Derived<'b, Option<Rc<CaretPlaces>>> {
-    let key = new_key();
-    let cell = output_cell(cx, key, |out| match out { Out::Places(p) => Some(Some(p.clone())), _ => None }, None);
-    remember(cx, id_of(cell), key);
-    cell
+/// A caret places cell: where `bytes` are in the text of the element in
+/// `node`, as of the last layout. A rule of the caller's scope, reading the
+/// tree's revision and the frame as the family's rule does (and, as its
+/// outputs, changing at most once a frame): the bytes are a cell of that
+/// scope, so the root's rule never reads them, and a scope that is ending
+/// takes its cell with it (the record its bytes follow may be gone).
+pub(super) fn places_cell<'b>(cx: &mut Ui<'b>, node: Input<'b, Option<crate::view::ElementRef>>, bytes: Derived<'b, Vec<usize>>) -> Derived<'b, Option<Rc<CaretPlaces>>> {
+    let Layout { tree, frame, .. } = layout();
+    // What it last said, and the frame it changed in (0: its first value,
+    // which is no change).
+    let last: &'b core::cell::RefCell<Option<(Rc<CaretPlaces>, u64)>> = cx.alloc(core::cell::RefCell::new(None));
+    cx.derive(move |cx| {
+        let _ = cx[tree];
+        let frame = cx[frame];
+        let el = cx[node]?.0;
+        let bytes = cx[bytes].clone();
+        let now = super::context::layout_stratum(|| graph::with(|g| caret_places(g, el, &bytes)).unwrap_or_default());
+        let mut last = last.borrow_mut();
+        let at = match &*last {
+            Some((old, _)) if **old == now => return Some(old.clone()),
+            // Changed already this frame: the next one takes it.
+            Some((old, at)) if *at == frame => return Some(old.clone()),
+            Some(_) => frame,
+            None => 0,
+        };
+        let now = Rc::new(now);
+        *last = Some((now.clone(), at));
+        Some(now)
+    })
 }
 
 /// An output cell's identity (its slot), as `KEYS` knows it.

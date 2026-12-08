@@ -54,7 +54,7 @@ pub fn params(spec: &Spec) -> LayoutParams {
     };
     p.rules.size = Xy::new(size(frame.size[0]), size(frame.size[1]));
     p.rules.padding = Xy::new(frame.padding[0].map(lu), frame.padding[1].map(lu));
-    let bound = |b: Option<Bound>| b.map(|b| match b { Bound::Px(v) => craft_layout::Size::Pixels(lu(v)), Bound::Fill => craft_layout::Size::Fill, Bound::MinContent => craft_layout::Size::MinContent, Bound::Automatic => craft_layout::Size::Automatic });
+    let bound = |b: Option<Bound>| b.map(|b| match b { Bound::Px(v) => craft_layout::Size::Pixels(lu(v)), Bound::Fill => craft_layout::Size::Fill, Bound::MinContent => craft_layout::Size::MinContent, Bound::Automatic => craft_layout::Size::Automatic, Bound::Frac(f) => craft_layout::Size::Frac(craft_layout::Factor::from_units(f)) });
     p.rules.min = Xy::new(bound(frame.min[0]), bound(frame.min[1]));
     p.rules.max = Xy::new(bound(frame.max[0]), bound(frame.max[1]));
     p.layout.arrangement = ChildrenLayout::Sequence {
@@ -161,6 +161,7 @@ pub fn spec_of(params: &LayoutParams, content: Content, children: usize) -> Resu
         Some(craft_layout::Size::Fill) => Some(Bound::Fill),
         Some(craft_layout::Size::MinContent) => Some(Bound::MinContent),
         Some(craft_layout::Size::Automatic) => Some(Bound::Automatic),
+        Some(craft_layout::Size::Frac(f)) => Some(Bound::Frac(f.units())),
         Some(other) => { miss(format!("bound {}", variant(&format!("{other:?}")))); None }
     };
     let (min, max) = ([bound(rules.min.x), bound(rules.min.y)], [bound(rules.max.x), bound(rules.max.y)]);

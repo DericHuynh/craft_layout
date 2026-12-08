@@ -794,3 +794,35 @@ fn a_scoped_recursive_family_goes_with_its_scope() {
         }
     });
 }
+
+/// Reading a collection's keys or length reads its members: an entry
+/// arriving or going runs the rule again, an edit to one does not (a
+/// list of ids stays put while a note is typed in).
+#[test]
+fn keys_and_len_follow_members_not_values() {
+    let (runs, r) = counter();
+    craft_planes::root(|cx| {
+        let c = cx.keyed::<u32, String>();
+        cx.insert(c, 1, "a".into());
+        cx.insert(c, 2, "b".into());
+        let keys = cx.derive(move |cx| { r.set(r.get() + 1); (cx.keys(c).copied().collect::<Vec<_>>(), cx.len(c)) });
+        assert_eq!(cx[keys], (vec![1, 2], 2));
+        assert_eq!(runs.get(), 1);
+        // An edit: no run.
+        cx.insert(c, 1, "edited".into());
+        cx.get_mut(c, &2).unwrap().push('!');
+        assert_eq!(cx[keys], (vec![1, 2], 2));
+        assert_eq!(runs.get(), 1, "an edit leaves the keys");
+        // An arrival and a removal: a run each.
+        cx.insert(c, 3, "c".into());
+        assert_eq!(cx[keys], (vec![1, 2, 3], 3));
+        assert_eq!(runs.get(), 2);
+        cx.remove(c, &1);
+        assert_eq!(cx[keys], (vec![2, 3], 2));
+        assert_eq!(runs.get(), 3);
+        // Back in its old slot.
+        cx.insert(c, 1, "again".into());
+        assert_eq!(cx[keys].1, 3);
+        assert_eq!(runs.get(), 4);
+    });
+}

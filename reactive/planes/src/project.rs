@@ -233,12 +233,14 @@ self.keyed_slot::<K, V>(f, key.clone()).0
         let old = had.then(|| col.vals[s as usize].as_ptr() as *const ());
         self.note_whole(f, s, old);
         if had { unsafe { col.vals[s as usize].assume_init_drop() } }
+        let arrives_or_goes = had != v.is_some();
         match v {
             Some(v) => { col.vals[s as usize].write(v); self.g().fams[f as usize].marks.set(PRESENT, s); }
             // Gone: no missing key's slot (it held an entry).
             None => { let m = &mut self.g().fams[f as usize].marks; m.clear(PRESENT, s); m.clear(GHOST, s); }
         }
         self.changed(id(f, s));
+        if arrives_or_goes { self.members_changed(f); }
         Some(s)
     }
 

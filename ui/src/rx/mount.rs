@@ -93,7 +93,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             let Semantics { role, label, label_message, description, live, href, value, value_text, label_rule } = semantics.map(|p| *p).unwrap_or_default();
             let Overlay { anchor, anchor_point, modal, dismiss, inert } = overlay.map(|p| *p).unwrap_or_default();
             let Scrolling { scroll, scroll_offset, scroll_range } = scrolling.map(|p| *p).unwrap_or_default();
-            let Drawing { icon, image, canvas, caret_places } = drawing.map(|p| *p).unwrap_or_default();
+            let Drawing { icon, image, canvas } = drawing.map(|p| *p).unwrap_or_default();
             // Its style from the start (its own, before reactive styles and
             // conditions), so the graph works out its layout and text once.
             let layout = crate::style::scoped_layout();
@@ -301,12 +301,6 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                     paint(cx, &mut canvas, crate::paint::Bounds::new(0.0, 0.0, b.width, b.height));
                     alloc::rc::Rc::new(canvas.ops)
                 }, move |_, ops| graph::send(Command::Canvas(el, Some(ops))));
-            }
-            if let Some((cell, bytes)) = caret_places {
-                // SAFETY: the query lives in this scope, which removes the
-                // output before it ends (`layout::track`).
-                let bytes: Derived<'static, Vec<usize>> = unsafe { super::erase(bytes) };
-                super::layout::track(cx, super::layout::key_of(cell), el, super::layout::Track::Places(bytes));
             }
             if let Some((cell, in_content)) = bounds.map(|b| *b) {
                 super::layout::track(cx, super::layout::key_of(cell), el, super::layout::Track::Bounds(in_content));

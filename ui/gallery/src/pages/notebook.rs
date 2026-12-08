@@ -120,7 +120,7 @@ pub struct Notebook {
 pub struct Note { pub title: String, pub body: String }
 
 /// The notes, by id.
-type Notes = rx::Keyed<'static, u32, Note>;
+type Notes<'b> = rx::Keyed<'b, u32, Note>;
 
 fn starter() -> Notebook {
     Notebook {
@@ -132,7 +132,7 @@ fn starter() -> Notebook {
     }
 }
 
-fn starter_notes(cx: &mut rx::Ctx, notes: &Notes) {
+fn starter_notes<'b>(cx: &mut rx::Ctx<'b>, notes: Notes<'b>) {
     for (id, title, body) in [(1, M::Ideas, M::IdeasBody), (2, M::Groceries, M::GroceriesBody), (3, M::Trip, M::TripBody)] {
         cx.insert(notes, id, Note { title: craft_ui::strings::text(&title), body: craft_ui::strings::text(&body) });
     }
@@ -142,7 +142,7 @@ fn starter_notes(cx: &mut rx::Ctx, notes: &Notes) {
 const SYNC_EVERY: f64 = 1200.0;
 
 /// The model's cells, as the page holds them.
-type Cells<'b> = NotebookCells<'b, rx::Input<'static, Notebook>>;
+type Cells<'b> = NotebookCells<Notebook, rx::Brand<'b>>;
 
 /// The panels the inspector counts.
 const PANELS: [M; 4] = [M::ListPanel, M::EditorPanel, M::ToolbarPanel, M::StatusPanel];
@@ -157,8 +157,8 @@ impl Counts {
 
 pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     use crate::ui::rx::{caption, card, card_title, heading};
-    let nb: &'b Cells<'b> = cx.model(starter());
-    let notes: &'b Notes = cx.keyed();
+    let nb: Cells<'b> = cx.model(starter());
+    let notes: Notes<'b> = cx.keyed();
     starter_notes(cx, notes);
     // Read whole values instead of fields: the inspector's switch.
     let whole = cx.input(false);
@@ -197,7 +197,7 @@ macro_rules! read {
 
 /// The sync: every `SYNC_EVERY` ms it checks in, and saves what is pending
 /// while online. It writes the sync fields alone.
-fn sync_loop<'b>(cx: &mut rx::Ui<'b>, nb: &'b Cells<'b>) {
+fn sync_loop<'b>(cx: &mut rx::Ui<'b>, nb: Cells<'b>) {
     cx.task(sleep(SYNC_EVERY), move |cx, ()| {
         cx[nb.sync.checked] += 1;
         if cx[nb.sync.online] && cx[nb.sync.pending] > 0 {
@@ -209,7 +209,7 @@ fn sync_loop<'b>(cx: &mut rx::Ui<'b>, nb: &'b Cells<'b>) {
     });
 }
 
-fn toolbar<'b>(nb: &'b Cells<'b>, whole: &'b rx::Input<'static, bool>, counts: &'b Counts) -> rx::View<'b> {
+fn toolbar<'b>(nb: Cells<'b>, whole: rx::Input<'b, bool>, counts: &'b Counts) -> rx::View<'b> {
     use rx::components::{Button, Separator, Toggle, Toolbar};
     Toolbar::new().label(M::Settings)
         .child(Toggle::new(nb.view.sidebar).icon(IconName::PanelLeft).label(M::Sidebar).id(Nb::Sidebar))
@@ -229,12 +229,12 @@ fn toolbar<'b>(nb: &'b Cells<'b>, whole: &'b rx::Input<'static, bool>, counts: &
         .into()
 }
 
-fn sidebar<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static, bool>, counts: &'b Counts) -> rx::Element<'b> {
+fn sidebar<'b>(nb: Cells<'b>, notes: Notes<'b>, whole: rx::Input<'b, bool>, counts: &'b Counts) -> rx::Element<'b> {
     use rx::components::Button;
     use rx::components::TextInput;
     // The ids the search keeps. With no search it reads the ids alone, so
     // an edit to a note does not run it; a search reads what it matches.
-    let shown = move |cx: &rx::Ctx| -> Vec<u32> {
+    let shown = move |cx: &rx::Ctx<'b>| -> Vec<u32> {
         counts.bump(0);
         let query = read!(cx, nb, whole, view.search).to_lowercase();
         if query.is_empty() && !cx[whole] { return cx.keys(notes).copied().collect(); }
@@ -247,7 +247,7 @@ fn sidebar<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static
     // runs again for its title alone.
     let list = for_each(move |cx| shown(cx).into_iter().map(|id| (id, id))).pairs().row(move |row| {
         let id = row.cx[row.item];
-        let note = row.cx.entry(notes, id);
+        let note = row.cx.cells_of(notes, &id);
         rx::div().id(Nb::Note(id as usize)).px_3().py_2().rounded_md().cursor_pointer().text_sm()
             .when(State::Hover, |s| s.bg(colors().accent))
             .style_with(move |cx, s| if cx[nb.selected] == id { s.bg(colors().accent).font_medium() } else { s })
@@ -276,13 +276,13 @@ fn sidebar<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static
         })))
 }
 
-fn editor<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static, bool>, counts: &'b Counts) -> rx::Element<'b> {
+fn editor<'b>(nb: Cells<'b>, notes: Notes<'b>, whole: rx::Input<'b, bool>, counts: &'b Counts) -> rx::Element<'b> {
     use rx::components::TextInput;
     // The open note, remade when the selection moves: its fields are
     // handles of their own, bound straight to the fields and the preview.
     let open = for_each(move |cx| { let id = cx[nb.selected]; [(id, id)] }).pairs().row(move |row| {
         let id = row.cx[row.item];
-        let note = row.cx.entry(notes, id);
+        let note = row.cx.cells_of(notes, &id);
         let preview = rx::text(move |cx| {
             counts.bump(1);
             let body = if cx[whole] { cx[note].body.clone() } else { cx[note.body].clone() };
@@ -303,16 +303,16 @@ fn editor<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static,
     rx::div().p_4().gap_3().min_w_0().child(open)
 }
 
-fn status<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static, bool>, counts: &'b Counts) -> rx::View<'b> {
+fn status<'b>(nb: Cells<'b>, notes: Notes<'b>, whole: rx::Input<'b, bool>, counts: &'b Counts) -> rx::View<'b> {
     use rx::components::StatusBar;
-    let sync = move |cx: &rx::Ctx| {
+    let sync = move |cx: &rx::Ctx<'b>| {
         counts.bump(3);
         (read!(cx, nb, whole, sync.pending), read!(cx, nb, whole, sync.saved), read!(cx, nb, whole, sync.checked), read!(cx, nb, whole, sync.online), read!(cx, nb, whole, editor.spellcheck))
     };
     // The open note's words, through its entry.
     let words = for_each(move |cx| { let id = cx[nb.selected]; [(id, id)] }).pairs().row(move |row| {
         let id = row.cx[row.item];
-        let note = row.cx.entry(notes, id);
+        let note = row.cx.cells_of(notes, &id);
         rx::text(move |cx| {
             counts.bump(3);
             let body = if cx[whole] { &cx[note].body } else { &cx[note.body] };
@@ -331,7 +331,7 @@ fn status<'b>(nb: &'b Cells<'b>, notes: &'b Notes, whole: &'b rx::Input<'static,
     rx::div().border_t_1().border_color(Sides::ALL, colors().border).child(bar).into()
 }
 
-fn settings<'b>(nb: &'b Cells<'b>) -> rx::View<'b> {
+fn settings<'b>(nb: Cells<'b>) -> rx::View<'b> {
     use rx::components::{Dialog, Slider, Switch};
     Dialog::new(nb.view.settings).title(M::Settings).description(M::SettingsNote)
         .content(move |_| rx::div().gap_4()
@@ -347,7 +347,7 @@ fn settings<'b>(nb: &'b Cells<'b>) -> rx::View<'b> {
 fn inspector<'b>(cx: &mut rx::Ui<'b>, counts: &'b Counts) -> rx::Element<'b> {
     use rx::components::Button;
     let tick = cx.input(0u32);
-    fn refresh<'b>(cx: &mut rx::Ui<'b>, tick: &'b rx::Input<'static, u32>) {
+    fn refresh<'b>(cx: &mut rx::Ui<'b>, tick: rx::Input<'b, u32>) {
         cx.task(sleep(500.0), move |cx, ()| { cx[tick] += 1; refresh(cx, tick); });
     }
     refresh(cx, tick);

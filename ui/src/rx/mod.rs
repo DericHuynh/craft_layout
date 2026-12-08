@@ -430,9 +430,14 @@ impl<'b> Ui<'b> {
     /// A cell of how far an element scrolls on each axis
     /// ([`Element::scroll_range`]): a layout output, as [`bounds_cell`](Self::bounds_cell).
     pub fn scroll_range_cell(&mut self) -> Derived<'b, (f32, f32)> { layout::range_cell(self) }
-    /// A cell of where bytes of an element's text are
-    /// ([`Element::caret_places`]): a layout output.
-    pub fn caret_places_cell(&mut self) -> Derived<'b, Option<Rc<CaretPlaces>>> { layout::places_cell(self) }
+    /// A cell of where `bytes` of the text in the element `node` holds are
+    /// (relative to that element), as the last layout put them: a caret, a
+    /// selection's ends. `None` while nothing is mounted there. It runs
+    /// again after a layout that moved them, or when the bytes change, at
+    /// most once a frame, as a layout output (`reactive/FAMILIES.md`
+    /// §3.10, U2): a rule reads where its text is from this cell, never
+    /// from the window.
+    pub fn caret_places_cell(&mut self, node: Input<'b, Option<crate::view::ElementRef>>, bytes: Derived<'b, Vec<usize>>) -> Derived<'b, Option<Rc<CaretPlaces>>> { layout::places_cell(self, node, bytes) }
 
     /// A value easing to `target` over `duration_ms` whenever it changes,
     /// as CSS transitions do. A rule like any other: it reads the root's
