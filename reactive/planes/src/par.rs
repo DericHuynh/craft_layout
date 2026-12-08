@@ -46,13 +46,25 @@ struct Tls {
     reads: ManuallyDrop<Vec<Id>>, start: usize, untracking: Id, kept: ManuallyDrop<Vec<Id>>, current: Id, waits: Id, round: *const Round,
     blocks: ManuallyDrop<Vec<Block>>, odd: ManuallyDrop<Odd>, odd_reads: ManuallyDrop<Vec<Id>>, ready: ManuallyDrop<Vec<Id>>,
     panic: Option<Box<dyn core::any::Any + Send>>, stack: ManuallyDrop<Vec<Id>>,
+    runs: ManuallyDrop<Vec<Live>>,
+}
+
+/// A block's run in progress on this thread (`drive`), innermost last:
+/// its place; the slots it holds (`taken` for it), of those started; the
+/// slots settled and changed, told to the round (`fresh`, `chgd`) once,
+/// when it ends, or before this thread waits (`publish`).
+struct Live { at: u32, owned: u64, started: u64, done: u64, changed: u64 }
+
+std::thread_local! {
+    /// A settle's round, kept for the next on this thread.
+    static ROUND: core::cell::Cell<Option<Round>> = const { core::cell::Cell::new(None) };
 }
 
 std::thread_local! {
     static TLS: UnsafeCell<Tls> = const { UnsafeCell::new(Tls {
         reads: ManuallyDrop::new(Vec::new()), start: 0, untracking: NONE, kept: ManuallyDrop::new(Vec::new()), current: NONE, waits: NONE, round: core::ptr::null(),
         blocks: ManuallyDrop::new(Vec::new()), odd: ManuallyDrop::new(Vec::new()), odd_reads: ManuallyDrop::new(Vec::new()), ready: ManuallyDrop::new(Vec::new()),
-        panic: None, stack: ManuallyDrop::new(Vec::new()),
+        panic: None, stack: ManuallyDrop::new(Vec::new()), runs: ManuallyDrop::new(Vec::new()),
     }) };
 }
 
@@ -304,7 +316,10 @@ impl<B: Brand> Cx<Shared, B> {
     fn settle_with(&mut self, pool: Option<&Pool>, least: usize, effects: bool) {
         let mut level = Vec::new();
         let mut settled = Vec::new();
-        let mut round = Round::new();
+        // The last settle's round, its words all back to zero: kept, so a
+        // flush does not allocate and zero a word per slot again. (One a
+        // panic left is dropped with it.)
+        let mut round = ROUND.take().unwrap_or_else(Round::new);
         // Each round takes every marked slot: slots run as their sources in
         // the round settle, a rule reading one not settled yet runs it there
         // (`pull`). What stops (a read of another kind of cell, a rule that
@@ -330,6 +345,7 @@ impl<B: Brand> Cx<Shared, B> {
             // will report): left to reads.
             if !self.run_level(&level, pool, &mut settled, &mut round) { break; }
         }
+        ROUND.set(Some(round));
     }
 
     /// Brings slot `x` up to date on this thread; whether it is now. A rule
@@ -413,9 +429,13 @@ impl<B: Brand> Cx<Shared, B> {
             *round.taken[at].get_mut() = 0;
             *round.chgd[at].get_mut() = 0;
             *round.stuck[at].get_mut() = 0;
-            let mut b = w.bits;
-            while b != 0 { *round.count[at << 6 | b.trailing_zeros() as usize].get_mut() = 0; b &= b - 1; }
         }
+        // Only the slots given a count (those ready at the start never are).
+        for &(at, bits) in &round.counted {
+            let mut b = bits;
+            while b != 0 { *round.count[(at as usize) << 6 | b.trailing_zeros() as usize].get_mut() = 0; b &= b - 1; }
+        }
+        round.counted.clear();
         moved
     }
 
@@ -440,7 +460,8 @@ impl<B: Brand> Cx<Shared, B> {
             round.chgd.resize_with(t, || AtomicU64::new(0));
             round.stuck.resize_with(t, || AtomicU64::new(0));
         }
-        if round.queues.len() < threads { round.queues.resize_with(threads, || std::sync::Mutex::new(Vec::new())); }
+        // One queue a thread (a kept round may have had more threads).
+        round.queues.resize_with(threads, || std::sync::Mutex::new(Vec::new()));
         round.lens.clear();
         round.lens.resize_with(threads, || Cursor(AtomicUsize::new(0)));
         round.idle.clear();
@@ -449,22 +470,36 @@ impl<B: Brand> Cx<Shared, B> {
         // Each slot's sources in the round: on the pool's threads for a
         // large round (they only read the graph, and write the counts of
         // their own share), the shares' results in order.
-        let n: usize = level.iter().map(|w| w.bits.count_ones() as usize).sum();
+        // The slots reading one cell of an always fresh family are ready, a
+        // block at a time; the rest are counted, on the pool's threads if
+        // many (they only read the graph, and write their own counts).
+        let mut claims = Vec::new();
+        let mut rest = Vec::new();
+        let mut n = 0usize;
+        for w in level {
+            let fed = w.bits & fed(g, w);
+            let at = round.base[w.fam as usize] + w.block;
+            if fed != 0 { claims.push(Work { fam: w.fam, block: w.block, at, bits: fed }); }
+            if w.bits & !fed != 0 { rest.push(Work { fam: w.fam, block: w.block, at, bits: w.bits & !fed }); n += (w.bits & !fed).count_ones() as usize; }
+        }
         let r: &Round = round;
-        let parts: Vec<(Vec<Work>, Vec<Id>)> = match pool {
+        let parts: Vec<(Vec<Work>, Vec<Id>, Vec<(u32, u64)>)> = match pool {
             Some(p) if n >= 4096 && threads > 1 => {
                 let cx = Shares(self as *const Self);
+                let rest = &rest;
                 p.pool.broadcast(|t| {
-                    let (lo, hi) = (level.len() * t.index() / threads, level.len() * (t.index() + 1) / threads);
+                    let (lo, hi) = (rest.len() * t.index() / threads, rest.len() * (t.index() + 1) / threads);
                     // SAFETY: as `work`'s: the graph is only read.
-                    count_sources(cx.get().gr(), r, &level[lo..hi])
+                    count_sources(cx.get().gr(), r, &rest[lo..hi])
                 })
             }
-            _ => alloc::vec![count_sources(g, r, level)],
+            _ => alloc::vec![count_sources(g, r, &rest)],
         };
-        let (mut claims, mut alone) = (Vec::new(), Vec::new());
-        for (c, a) in parts { claims.extend(c); alone.extend(a); }
+        let mut alone = Vec::new();
+        for (c, a, k) in parts { claims.extend(c); alone.extend(a); round.counted.extend(k); }
         claims.sort_unstable_by_key(|w| w.at);
+        // A block both fed and counted: one claim (rising, distinct places).
+        claims.dedup_by(|b, a| if a.at == b.at { a.bits |= b.bits; true } else { false });
         (claims, alone, total)
     }
 
@@ -573,19 +608,28 @@ fn ready<M: Mode, B: Brand>(g: &Graph<M, B>, x: Id) -> Option<bool> {
 #[inline(always)]
 pub(crate) fn run_block<M: Mode, B: Brand>(cx: &Cx<M, B>, w: Work, r: &mut Run, mut step: impl FnMut(u32, bool) -> bool) {
     let g = cx.gr();
-    let round = unsafe { (*tls()).round };
+    // An effect's slot is no rule's source: never pulled, and each is
+    // handed to one thread once (a claim or its count's end), so a round
+    // keeps no bits for it (taken, fresh, changed).
+    let round = match unsafe { (*tls()).round } {
+        r if !r.is_null() && g.fams[w.fam as usize].kind == Kind::Effect => core::ptr::null(),
+        r => r,
+    };
     while r.todo != 0 {
         let bit = r.todo & r.todo.wrapping_neg();
         let s = w.block << 6 | bit.trailing_zeros();
         let x = id(w.fam, s);
-        // Taken, just before it runs (not before: a slot claimed and not
-        // started could be waited on by a thread this one waits on): one
-        // another thread took (pulled) is its to settle.
-        if !round.is_null() && r.taken & bit == 0 {
-            let rd = unsafe { &*round };
-            let at = (rd.base[w.fam as usize] + w.block) as usize;
-            if rd.taken[at].fetch_or(bit, Ordering::AcqRel) & bit != 0 { r.todo &= !bit; continue; }
-            r.taken |= bit;
+        // Taken by the run at its start (`drive`), unless given back since
+        // (`publish`, before this thread waited): taken again, or skipped
+        // if another thread took it. Started: not to give back.
+        if !round.is_null() {
+            let l = unsafe { (*tls()).runs.last_mut().unwrap_unchecked() };
+            if l.owned & bit == 0 {
+                let rd = unsafe { &*round };
+                if rd.taken[l.at as usize].fetch_or(bit, Ordering::AcqRel) & bit != 0 { r.todo &= !bit; continue; }
+                l.owned |= bit;
+            }
+            l.started |= bit;
         }
         if r.fresh & bit == 0 && r.known & bit == 0 {
             match ready(g, x) {
@@ -598,7 +642,7 @@ pub(crate) fn run_block<M: Mode, B: Brand>(cx: &Cx<M, B>, w: Work, r: &mut Run, 
             // Marked check, its sources fresh: none changed.
             r.done |= bit;
             r.todo &= !bit;
-            fresh_now(round, w, bit);
+            settled_here(round, bit, false);
             continue;
         }
         let start = {
@@ -629,21 +673,42 @@ pub(crate) fn run_block<M: Mode, B: Brand>(cx: &Cx<M, B>, w: Work, r: &mut Run, 
         r.ran |= bit;
         r.changed |= (changed as u64) << (s & 63);
         r.todo &= !bit;
-        if changed && !round.is_null() {
-            let rd = unsafe { &*round };
-            rd.chgd[(rd.base[w.fam as usize] + w.block) as usize].fetch_or(bit, Ordering::Release);
-        }
-        fresh_now(round, w, bit);
+        settled_here(round, bit, changed);
     }
 }
 
-/// Slot `bit` of block `w` settled: its value is in for reads at once (a
-/// later slot of the block, on this thread, may read it).
+/// Slot `bit` of the innermost run settled (`changed`): its value is in
+/// for reads on this thread at once (a later slot of the block may read
+/// it); for others when the run ends or publishes.
 #[inline(always)]
-fn fresh_now(round: *const Round, w: Work, bit: u64) {
+fn settled_here(round: *const Round, bit: u64, changed: bool) {
     if round.is_null() { return; }
-    let rd = unsafe { &*round };
-    rd.fresh[(rd.base[w.fam as usize] + w.block) as usize].fetch_or(bit, Ordering::Release);
+    let l = unsafe { (*tls()).runs.last_mut().unwrap_unchecked() };
+    l.done |= bit;
+    if changed { l.changed |= bit; }
+}
+
+/// Before this thread waits for another: what its runs settled is told
+/// (that one may be waiting for it), and the slots they hold and have not
+/// started are given back (that one may need one): no two threads wait on
+/// each other unless their rules read in a cycle.
+fn publish(rd: &Round) {
+    let t = unsafe { &mut *tls() };
+    for l in t.runs.iter_mut() {
+        let at = l.at as usize;
+        if l.changed != 0 { rd.chgd[at].fetch_or(l.changed, Ordering::Release); }
+        if l.done != 0 { rd.fresh[at].fetch_or(l.done, Ordering::Release); }
+        let back = l.owned & !l.started;
+        if back != 0 { rd.taken[at].fetch_and(!back, Ordering::AcqRel); l.owned &= !back; }
+    }
+}
+
+/// Whether slot `bit` of block place `at` settled on this thread in a run
+/// still going (told to no one yet); `changed` too, with `chg`.
+#[inline(always)]
+fn here(at: usize, bit: u64, chg: bool) -> bool {
+    let t = unsafe { &*tls() };
+    t.runs.iter().any(|l| l.at as usize == at && (if chg { l.changed } else { l.done }) & bit != 0)
 }
 
 /// Runs the slots left in `r` of block `w` (a claimed one, a ready one,
@@ -652,6 +717,22 @@ fn fresh_now(round: *const Round, w: Work, bit: u64) {
 /// not settled are marked stuck: a reader waiting for one stops.
 fn drive<M: Mode, B: Brand>(cx: &Cx<M, B>, ops: *const dyn Ops<M, B>, w: Work, r: &mut Run) -> bool {
     let mut ok = true;
+    // The block's slots taken at once (an effect's need not be, see
+    // `run_block`); those another thread took are its.
+    let round = unsafe { (*tls()).round };
+    let live = !round.is_null() && cx.gr().fams[w.fam as usize].kind != Kind::Effect;
+    if live {
+        let rd = unsafe { &*round };
+        let at = (rd.base[w.fam as usize] + w.block) as usize;
+        let want = r.todo & !r.taken;
+        let mut owned = r.taken;
+        if want != 0 {
+            let had = rd.taken[at].fetch_or(want, Ordering::AcqRel) & want;
+            owned |= want & !had;
+            r.todo &= !had;
+        }
+        unsafe { (*tls()).runs.push(Live { at: at as u32, owned, started: 0, done: 0, changed: 0 }) };
+    }
     while r.todo != 0 {
         // One catch for the block: a stop resumes after its slot.
         // SAFETY: the block's slots left are this thread's (taken); their
@@ -688,9 +769,18 @@ fn drive<M: Mode, B: Brand>(cx: &Cx<M, B>, ops: *const dyn Ops<M, B>, w: Work, r
             t.reads.truncate(start);
         }
     }
-    // Taken and left (a panic broke the run off): stuck.
-    let stuck = r.taken & !r.done;
-    if stuck != 0 { stick(w, stuck); }
+    if live {
+        let rd = unsafe { &*round };
+        let l = unsafe { (*tls()).runs.pop().unwrap_unchecked() };
+        let at = l.at as usize;
+        // Changed before fresh: a reader seeing it fresh sees whether.
+        if l.changed != 0 { rd.chgd[at].fetch_or(l.changed, Ordering::Release); }
+        if l.done != 0 { rd.fresh[at].fetch_or(l.done, Ordering::Release); }
+        // Held and left (a panic broke the run off, or it waits for a
+        // later round): stuck.
+        let stuck = l.owned & !l.done;
+        if stuck != 0 { stick(w, stuck); }
+    }
     ok
 }
 
@@ -722,10 +812,13 @@ pub(crate) fn pull<M: Mode, B: Brand>(cx: &Cx<M, B>, x: Id) -> bool {
     if rd.count[at << 6 | (s & 63) as usize].load(Ordering::Relaxed) > u32::MAX / 2 { return false; }
     let mut spins = 0u32;
     loop {
-        if rd.fresh[at].load(Ordering::Acquire) & bit != 0 { return true; }
+        if rd.fresh[at].load(Ordering::Acquire) & bit != 0 || here(at, bit, false) { return true; }
         if rd.stuck[at].load(Ordering::Acquire) & bit != 0 { return false; }
         if rd.taken[at].fetch_or(bit, Ordering::AcqRel) & bit == 0 { break; }
         if unsafe { (*tls()).stack.contains(&x) } { return false; }
+        // About to wait: nothing of this thread's held back from others
+        // (and one of its own runs' slots, not started, is free to take).
+        if spins == 0 { publish(rd); spins = 1; continue; }
         spins += 1;
         if spins < 128 { core::hint::spin_loop(); }
         else if spins < 160 { std::thread::yield_now(); }
@@ -749,7 +842,8 @@ pub(crate) fn pull<M: Mode, B: Brand>(cx: &Cx<M, B>, x: Id) -> bool {
             if (mb[DIRTY] | mb[CHECK]) >> (slot_of(src) & 63) & 1 == 0 { continue; }
             if !(past(src) || pull(cx, src)) { known = false; break; }
             let Some(sat) = rd.place(src) else { known = false; break };
-            if rd.chgd[sat].load(Ordering::Acquire) >> (slot_of(src) & 63) & 1 != 0 { dirty = true; break; }
+            let sbit = 1u64 << (slot_of(src) & 63);
+            if rd.chgd[sat].load(Ordering::Acquire) & sbit != 0 || here(sat, sbit, true) { dirty = true; break; }
         }
     }
     if !known {
@@ -797,6 +891,8 @@ pub(crate) struct Round {
     /// Slots settled this round whose value changed (set before `fresh`).
     chgd: Vec<AtomicU64>,
     stuck: Vec<AtomicU64>,
+    /// The blocks' slots given a count this round (to zero after).
+    counted: Vec<(u32, u64)>,
     queues: Vec<std::sync::Mutex<Vec<Id>>>,
     /// Each queue's length, as last left (to skip empty ones unlocked).
     lens: Vec<Cursor>,
@@ -805,7 +901,7 @@ pub(crate) struct Round {
 }
 
 impl Round {
-    fn new() -> Round { Round { base: Vec::new(), inlvl: Vec::new(), fresh: Vec::new(), chg: Vec::new(), count: Vec::new(), taken: Vec::new(), chgd: Vec::new(), stuck: Vec::new(), queues: Vec::new(), lens: Vec::new(), idle: Vec::new() } }
+    fn new() -> Round { Round { base: Vec::new(), inlvl: Vec::new(), fresh: Vec::new(), chg: Vec::new(), count: Vec::new(), taken: Vec::new(), chgd: Vec::new(), stuck: Vec::new(), counted: Vec::new(), queues: Vec::new(), lens: Vec::new(), idle: Vec::new() } }
 
     /// Slot `x`'s block's place, if its family and block are in the round's
     /// span.
@@ -831,7 +927,10 @@ pub(crate) fn past(x: Id) -> bool {
     let r = unsafe { (*tls()).round };
     if r.is_null() { return false; }
     let r = unsafe { &*r };
-    match r.place(x) { Some(at) => r.fresh[at].load(Ordering::Acquire) >> (slot_of(x) & 63) & 1 != 0, None => false }
+    match r.place(x) {
+        Some(at) => { let bit = 1u64 << (slot_of(x) & 63); r.fresh[at].load(Ordering::Acquire) & bit != 0 || here(at, bit, false) }
+        None => false,
+    }
 }
 
 /// After settling `done` of block (`fam`, `block`), `changed` of them:
@@ -841,7 +940,7 @@ pub(crate) fn past(x: Id) -> bool {
 /// effect outside a settle, a sum) keep their change for the commit to
 /// tell: the result.
 fn settled<M: Mode, B: Brand>(g: &Graph<M, B>, round: &Round, fam: u32, block: u32, done: u64, changed: u64, ready: &mut Vec<Id>) -> u64 {
-    // (Fresh already: each slot as it settled, `fresh_now`.)
+    // (Fresh already: told as its run ended, `drive`.)
     let f = &g.fams[fam as usize];
     if f.kind == Kind::Effect { return changed; }
     let mut tell = 0u64;
@@ -882,22 +981,12 @@ fn settled<M: Mode, B: Brand>(g: &Graph<M, B>, round: &Round, fam: u32, block: u
 
 /// The sources in the round of `level`'s slots, each one's count stored:
 /// the slots with none, by block (claims), and those to run alone.
-fn count_sources<M: Mode, B: Brand>(g: &Graph<M, B>, round: &Round, level: &[Work]) -> (Vec<Work>, Vec<Id>) {
-    let (mut claims, mut alone) = (Vec::new(), Vec::new());
+fn count_sources<M: Mode, B: Brand>(g: &Graph<M, B>, round: &Round, level: &[Work]) -> (Vec<Work>, Vec<Id>, Vec<(u32, u64)>) {
+    let (mut claims, mut alone, mut counted) = (Vec::new(), Vec::new(), Vec::new());
     for w in level {
-        let fam = &g.fams[w.fam as usize];
         let at = (round.base[w.fam as usize] + w.block) as usize;
-        // The slots reading one cell of an always fresh family, a whole
-        // block's in one vector pass: ready.
-        let fed = match words(&fam.sources, w.block) {
-            Some(srcs) => match srcs.iter().find(|&&x| x & OVER == 0).copied() {
-                Some(x) if matches!(g.fams[fam_of(x) as usize].kind, Kind::Input | Kind::State | Kind::Keyed) => { let f = (x >> 32) as u32; mask(srcs, |hi, _| hi == f) }
-                _ => 0,
-            },
-            None => 0,
-        };
-        let mut ready = w.bits & fed;
-        let mut b = w.bits & !fed;
+        let mut ready = 0u64;
+        let mut b = w.bits;
         while b != 0 {
             let bit = b & b.wrapping_neg();
             b &= b - 1;
@@ -922,8 +1011,23 @@ fn count_sources<M: Mode, B: Brand>(g: &Graph<M, B>, round: &Round, level: &[Wor
             else { n.store(c, Ordering::Relaxed); }
         }
         if ready != 0 { claims.push(Work { fam: w.fam, block: w.block, at: at as u32, bits: ready }); }
+        if w.bits & !ready != 0 { counted.push((at as u32, w.bits & !ready)); }
     }
-    (claims, alone)
+    (claims, alone, counted)
+}
+
+/// Block `w`'s slots reading one cell of an always fresh family (an
+/// input, state or keyed): ready, whatever else is stale. A vector pass
+/// over the block's source words.
+#[inline]
+fn fed<M: Mode, B: Brand>(g: &Graph<M, B>, w: &Work) -> u64 {
+    match words(&g.fams[w.fam as usize].sources, w.block) {
+        Some(srcs) => match srcs.iter().find(|&&x| x & OVER == 0).copied() {
+            Some(x) if matches!(g.fams[fam_of(x) as usize].kind, Kind::Input | Kind::State | Kind::Keyed) => { let f = (x >> 32) as u32; mask(srcs, |hi, _| hi == f) }
+            _ => 0,
+        },
+        None => 0,
+    }
 }
 
 /// Thread `me`'s share of a round: slots made ready on this thread first
