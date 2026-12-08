@@ -9,7 +9,7 @@
 
 use super::El;
 use crate::alloc_prelude::*;
-use craft_layout::{ChildrenLayout, LayoutParams, Size, TextContent};
+use craft_layout::LayoutParams;
 
 #[cfg(feature = "std")]
 std::thread_local! {
@@ -20,70 +20,15 @@ std::thread_local! {
     static COUNTS: core::cell::RefCell<(alloc::collections::BTreeMap<String, u64>, alloc::collections::BTreeMap<String, u64>, u64)> = core::cell::RefCell::new(Default::default());
 }
 
-/// The features `params` uses that craft_flat lacks, by parity item.
+/// The fields of `params` craft_flat cannot carry: the reasons
+/// `craft_flat::layout_params::spec_of` gives (its declarations' round trip
+/// through `LayoutParams`), so the census follows craft_flat as it grows.
+/// Text is shaped and measured by the text system: craft_flat's own text is
+/// words a space apart at one line height.
 pub(crate) fn missing(p: &LayoutParams, has_children: bool) -> Vec<String> {
-    let d = LayoutParams::DEFAULT;
-    let mut out: Vec<String> = Vec::new();
-    let mut add = |s: &str| if !out.iter().any(|o| o == s) { out.push(s.into()) };
-    let size_ok = |s: &Size| matches!(s, Size::Pixels(_) | Size::Fill | Size::FitContent | Size::Frac(_) | Size::AspectRatio(_));
-    for s in [p.rules.size.x, p.rules.size.y] {
-        if !size_ok(&s) { add(&format!("10 size {}", variant(&s))); }
-    }
-    for b in [p.rules.min.x, p.rules.min.y, p.rules.max.x, p.rules.max.y].into_iter().flatten() {
-        if !matches!(b, Size::Pixels(_)) { add(&format!("10 bound {}", variant(&b))); }
-    }
-    if p.rules.rule != d.rules.rule { add("17 size rule (basis, shrink, fill unit)"); }
-    if p.rules.scrolls.x || p.rules.scrolls.y { add("25 scrolling boxes"); }
-    if p.measure.image.is_some() { add("24 images"); }
-    if p.measure.custom != d.measure.custom { add("24 custom content"); }
-    match p.measure.text {
-        TextContent::None => {}
-        // craft_flat's text is words a space apart at one line height;
-        // craft_ui's is shaped and measured by the text system.
-        TextContent::Wrapping => add("6+ text measured by a callback"),
-        TextContent::Fixed => add("6+ fixed text measured by a callback"),
-    }
-    match &p.layout.arrangement {
-        ChildrenLayout::Free => if has_children { add("14 free layout") },
-        ChildrenLayout::Sequence { arrange, lines, .. } => {
-            let a = format!("{arrange:?}");
-            if !matches!(a.as_str(), "Start" | "Center" | "End" | "SpaceBetween") { add(&format!("13 arrange {a}")); }
-            if let Some(lines) = lines && *lines != craft_layout::Lines::new(lines.gap) { add("18 line options"); }
-        }
-        ChildrenLayout::Grid { columns, main_axis, backfill, lanes, .. } => {
-            let c = format!("{columns:?}");
-            if !(c.starts_with("Count") || c.starts_with("Tracks")) { add(&format!("19 grid columns {}", c.split(['(', ' ', '{']).next().unwrap_or(""))); }
-            if c.contains("MinContent") || c.contains("Auto") || c.contains("FitContent") || c.contains("Minmax") { add("21 track kinds"); }
-            if *main_axis != craft_layout::Axis::X { add("19 grid along y"); }
-            if *backfill { add("19 grid backfill"); }
-            if *lanes { add("28 lanes (masonry)"); }
-        }
-    }
-    let l = &p.layout;
-    if l.grid_rows.is_some() || l.implicit_tracks != d.layout.implicit_tracks || l.track_align != d.layout.track_align { add("20 grid rows, implicit tracks, track alignment"); }
-    if l.subgrid_rows { add("27 subgrids"); }
-    if l.origin_flipped != d.layout.origin_flipped { add("23 flipped origins"); }
-    if l.containment != d.layout.containment { add("29 containment"); }
-    let i = &p.item;
-    let pos = format!("{:?}", i.position);
-    let anchor = format!("{:?}", i.anchor);
-    let aligned = |pos: &str, anchor: &str| matches!((pos, anchor), ("Start", "Start") | ("Center", "Center") | ("End", "End"));
-    let (px, py, ax, ay) = (format!("{:?}", i.position.x), format!("{:?}", i.position.y), format!("{:?}", i.anchor.x), format!("{:?}", i.anchor.y));
-    if !(aligned(&px, &ax) && aligned(&py, &ay)) { add("14 positions and anchors"); } else if px != py { add("5 alignment per axis"); }
-    let _ = (pos, anchor);
-    if i.margin != d.item.margin { add("11 margins"); }
-    if i.fill_weight != d.item.fill_weight { add("12 fill weights"); }
-    if i.grid_span != d.item.grid_span || i.grid_start != d.item.grid_start { add("19 grid spans and starts"); }
-    if i.free_placement || i.free_margins || i.static_position { add("16 free placement in a flow"); }
-    if i.offset != d.item.offset { add("15 relative offset"); }
-    if i.auto_margins != d.item.auto_margins || i.safe != d.item.safe { add("22 auto margins, safe alignment"); }
-    if i.window_overflow != d.item.window_overflow { add("26 window overflow"); }
-    let n = &p.node;
-    if n.turned || n.transform.is_some() || n.outline != d.node.outline { add("29 geometry (turned, transforms, outlines)"); }
-    out
+    use craft_flat::layout_params::{spec_of, Content};
+    spec_of(p, Content::Measured, has_children as usize).err().unwrap_or_default()
 }
-
-fn variant(s: &Size) -> String { format!("{s:?}").split(['(', ' ', '{']).next().unwrap_or("").into() }
 
 /// Counts `el` once, by the features its parameters use.
 pub(crate) fn note(el: El, p: &LayoutParams, has_children: bool) {

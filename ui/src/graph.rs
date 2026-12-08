@@ -22,6 +22,7 @@ mod compositor;
 mod elements;
 pub(crate) mod scene;
 mod flat_census;
+pub(crate) mod flat_mirror;
 pub(crate) use elements::{ElView, Elements};
 mod frame;
 mod focus;

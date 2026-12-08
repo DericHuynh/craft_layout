@@ -81,6 +81,8 @@ fn layout() {
         graph::with(|graph| if graph.needs_layout() { graph.solve() });
         // The element tree in the reactive graph, checked against the store.
         graph::scene::sync();
+        // craft_flat on the same tree, surveyed (`CRAFT_FLAT=<dir>`).
+        graph::flat_mirror::check();
     }
 }
 

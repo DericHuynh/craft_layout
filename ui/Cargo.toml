@@ -38,6 +38,8 @@ craft_layout = { path = "..", default-features = false }
 # The reactive engine (`../reactive`, `REACTIVE.md`): cells, rules,
 # effects and child scopes.
 craft_planes = { path = "../reactive/planes" }
+# The census of what craft_flat lacks (`graph/flat_census.rs`).
+craft_flat = { path = "../flat", features = ["layout"] }
 # The element tree, styles and layout as keys of the reactive graph
 # (`scene/README.md`): mirrored and checked while the move is under way.
 craft_scene = { path = "scene" }

@@ -66,6 +66,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft_flat"
+version = "0.1.0"
+dependencies = [
+ "craft_layout",
+]
+
+[[package]]
 name = "craft_layout"
 version = "0.1.0"
 dependencies = [
@@ -103,6 +110,7 @@ dependencies = [
 name = "craft_ui"
 version = "0.1.0"
 dependencies = [
+ "craft_flat",
  "craft_layout",
  "craft_macros",
  "craft_planes",
