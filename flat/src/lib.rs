@@ -1794,7 +1794,6 @@ impl Tree {
         let even = even_share(budget, weight, &mut active, unconstrained).max(0);
         let mut shares = engine::Members::new();
         for (c, own, unit) in sharing {
-            let frame = self.frame(c as usize);
             let fill = nearest_even(even * self.item_of(c).fill_weight, PX);
             let fill = unit.map_or(fill, |unit| nearest_even(fill * unit, PX));
             shares.insert(c, self.clamp_at(c as usize, axis, own.unwrap_or(fill), fill));
