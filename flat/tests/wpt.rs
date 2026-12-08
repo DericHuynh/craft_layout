@@ -169,8 +169,8 @@ fn spec_of(params: &LayoutParams, text: Option<&ahem::AhemText>, children: usize
         }
     };
     let rule = |r: craft_layout::SizeRule| -> Result<Rule, String> {
-        if r.base != craft_layout::SizeBase::Regular { miss(format!("size base {:?}", r.base), ()); }
-        Ok(Rule { content_unit: r.fill_unit == craft_layout::FillUnit::Content })
+        if !matches!(r.base, craft_layout::SizeBase::Regular | craft_layout::SizeBase::Maximum) { miss(format!("size base {:?}", r.base), ()); }
+        Ok(Rule { content_unit: r.fill_unit == craft_layout::FillUnit::Content, stretch: r.base == craft_layout::SizeBase::Maximum })
     };
     let rules = &params.rules;
     let frame = Frame {

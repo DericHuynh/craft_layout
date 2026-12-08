@@ -76,6 +76,7 @@ pub fn params(spec: &Spec) -> LayoutParams {
     for (axis, rule) in frame.rule.iter().enumerate() {
         let r = if axis == 0 { &mut p.rules.rule.x } else { &mut p.rules.rule.y };
         if rule.content_unit { r.fill_unit = craft_layout::FillUnit::Content; }
+        if rule.stretch { r.base = craft_layout::SizeBase::Maximum; }
     }
     p.measure.text = text;
     p.node.disabled = frame.hidden;

@@ -153,12 +153,17 @@ pub struct Rule {
     /// counts in units of that size (`FillUnit::Content`): a row of
     /// capped items shrinks each in proportion to its content.
     pub content_unit: bool,
+    /// Where its maximum is `Fill` and it is not along its parent's main
+    /// axis, it is that maximum, floored by its minimum, whatever its size
+    /// (`SizeBase::Maximum`, CSS's stretch): its size still counts toward a
+    /// parent that fits its content.
+    pub stretch: bool,
 }
 
 impl Frame {
     /// Fills its parent's width and fits its content's height, as
     /// craft_ui's `div`.
-    pub const DEFAULT: Frame = Frame { size: [Size::Fill, Size::Fit], padding: [[0; 2]; 2], min: [None; 2], max: [None; 2], hidden: false, rule: [Rule { content_unit: false }; 2], flipped: [false; 2] };
+    pub const DEFAULT: Frame = Frame { size: [Size::Fill, Size::Fit], padding: [[0; 2]; 2], min: [None; 2], max: [None; 2], hidden: false, rule: [Rule { content_unit: false, stretch: false }; 2], flipped: [false; 2] };
 
     /// `fraction` (of 65536) of `room` (of nothing where it is negative).
     pub fn of(fraction: Len, room: Len) -> Len {
@@ -1239,6 +1244,15 @@ impl Tree {
     /// Whether slot `s`'s length along `axis` follows from its declaration
     /// and its parent's size alone, so it is not kept: a fixed length,
     /// filling across its parent's axis, or fitting nothing.
+    /// Slot `s`'s size along `axis` as it is given room: `Fill` where it
+    /// stretches to its `Fill` maximum ([`Rule::stretch`]).
+    fn sized(&self, s: usize, axis: Axis) -> Size {
+        let frame = self.frame(s);
+        if frame.rule[axis].stretch && frame.max[axis] == Some(Bound::Fill) && (s == 0 || self.placed_freely(s) || self.parent_axis(s) != Some(axis)) {
+            Size::Fill
+        } else { frame.size[axis] }
+    }
+
     fn derived(&self, s: usize, axis: Axis) -> bool {
         // Bounded by its subtree: kept.
         if self.frame(s).min_content_bounded(axis) { return false; }
@@ -1278,7 +1292,7 @@ impl Tree {
         // fraction is of the whole.
         let whole = room;
         let room = if s == 0 { room } else { (room - self.margins(s as u32, axis)).max(0) };
-        let length = match frame.size[axis] {
+        let length = match self.sized(s, axis) {
             Size::Px(length) => length,
             Size::Frac(f) => Frame::of(f, whole),
             Size::Fill => room,
@@ -2180,9 +2194,8 @@ impl engine::Graph for Tree {
             let padding = self.frame(i).padding[axis];
             let room = (own - padding[0] - padding[1]).max(0);
             for c in self.free_shown(i) {
-                let frame = self.frame(c as usize);
                 let inside = (room - self.margins(c, axis)).max(0);
-                out(c, self.clamp_at(c as usize, axis, match frame.size[axis] {
+                out(c, self.clamp_at(c as usize, axis, match self.sized(c as usize, axis) {
                     Size::Px(px) => px,
                     Size::Frac(f) => Frame::of(f, room),
                     Size::Fit | Size::Aspect(_) => child(c),
@@ -2199,10 +2212,9 @@ impl engine::Graph for Tree {
             let width = |c: u32| if axis == 0 { child(c) } else { other(c, 0) };
             let widest = self.column_widest(&grid, &items, &width);
             for (k, &c) in items.iter().enumerate() {
-                let frame = self.frame(c as usize);
                 let cell = grid.cell(axis, room, items.len(), k, &widest);
                 let inside = (cell - self.margins(c, axis)).max(0);
-                out(c, self.clamp_at(c as usize, axis, match frame.size[axis] {
+                out(c, self.clamp_at(c as usize, axis, match self.sized(c as usize, axis) {
                     Size::Px(px) => px,
                     // A fraction of its cell.
                     Size::Frac(f) => Frame::of(f, cell),
@@ -2224,7 +2236,7 @@ impl engine::Graph for Tree {
             // Across, it fills the room its margins leave; a fraction is
             // of the whole.
             let inside = (across - self.margins(c, axis)).max(0);
-            self.clamp_at(c as usize, axis, match frame.size[axis] {
+            self.clamp_at(c as usize, axis, match self.sized(c as usize, axis) {
                 Size::Px(px) => px,
                 // Along the axis, a fraction of the room less the gaps.
                 Size::Frac(f) if axis == main => Frame::of(f, room - gaps),
@@ -2283,9 +2295,8 @@ impl engine::Graph for Tree {
     }
 
     fn root(&self, axis: Axis, content: Len) -> Len {
-        let frame = self.frame(0);
         let window = self.window[axis];
-        self.clamp_at(0, axis, match frame.size[axis] {
+        self.clamp_at(0, axis, match self.sized(0, axis) {
             Size::Px(px) => px,
             Size::Frac(f) => Frame::of(f, window),
             Size::Fill => window,

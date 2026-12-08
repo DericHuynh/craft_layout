@@ -23,7 +23,7 @@ fn random_frame(rng: &mut StdRng) -> Frame {
     let bound = |rng: &mut StdRng| match rng.random_range(0..4) { 0 => Some(Bound::Px(length(rng))), 1 => Some(Bound::Fill), _ => None };
     // Min-content along x, as craft_ui uses it.
     let bound_x = |rng: &mut StdRng| match rng.random_range(0..5) { 0 => Some(Bound::Px(length(rng))), 1 => Some(Bound::Fill), 2 => Some(Bound::MinContent), _ => None };
-    let rule = |rng: &mut StdRng| Rule { content_unit: rng.random_range(0..4) == 0 };
+    let rule = |rng: &mut StdRng| Rule { content_unit: rng.random_range(0..4) == 0, stretch: rng.random_range(0..4) == 0 };
     let frame = Frame { size: [size(rng), size(rng)], padding: [[pad(rng), pad(rng)], [pad(rng), pad(rng)]], min: [bound_x(rng), bound(rng)], max: [bound_x(rng), bound(rng)], hidden: rng.random_range(0..12) == 0, rule: [rule(rng), rule(rng)], flipped: [rng.random_range(0..6) == 0, rng.random_range(0..6) == 0] };
     frame
 }
