@@ -146,6 +146,14 @@ impl Pool {
         Pool { pool, threads }
     }
 
+    /// A pool on threads the caller made: where `std::thread::spawn` is
+    /// not there (wasm, whose threads are Web Workers the host starts), a
+    /// `rayon_core::ThreadPoolBuilder` with its own `spawn_handler`.
+    pub fn from_rayon(pool: rayon_core::ThreadPool) -> Pool {
+        let threads = pool.current_num_threads().max(1);
+        Pool { pool, threads }
+    }
+
     /// How many threads.
     pub fn threads(&self) -> usize { self.threads }
 

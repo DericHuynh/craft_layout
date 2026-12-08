@@ -61,3 +61,59 @@ Node 22.23.5 (V8), Intel Xeon @ 2.10 GHz, 4 cores; rustc nightly
   through wasm exports would add a boundary call (tens of ns) per write.
 - mux is the heaviest for both: every write reruns the record memo (a
   100-element array, allocated) and all 100 readers of it.
+
+## Threads: a rayon pool of 6 Web Workers against Solid on 6 workers
+
+`threads/` builds craft_planes with its `std` feature for wasm threads
+(atomics, one shared imported memory, std rebuilt: `threads/build.sh`).
+Its rayon pool's threads are Node `worker_threads` the module asks the host
+for (`spawn`, through `Pool::from_rayon` and a `spawn_handler`): each
+instantiates the same module on the shared memory, takes its own stack
+and thread-locals, and runs its rayon thread. Writes go through
+`flush_in(&pool)`: effect computes on the pool, deliveries on the main
+thread in creation order.
+
+Solid's graph belongs to one thread, so its 6-thread side is 6 workers,
+each holding an equal share of the effects in its own graph. Each write
+is sent through a SharedArrayBuffer (`Atomics.notify`), and the main
+thread waits (`Atomics.wait`) until all 6 have flushed. That is the best
+case for Solid: it skips a single graph's coordination, which craft_planes
+pays.
+
+The workload: N effects over one input. Effect `i` computes WORK steps of
+a 32-bit LCG from `x ^ i`. Each write is delivered before the next. Effect
+runs and the sum of what they saw are checked against a reference.
+
+Run: `./threads/build.sh && cd js && node --conditions=browser threads.mjs`
+(`THREADS=n` to change the count). The results below are milliseconds per
+write, medians of 15 samples. Node 22, on a **4-core** Xeon at 2.1 GHz, so
+6 threads oversubscribe it on both sides.
+
+| case | planes 1 | Solid 1 | Solid / planes | planes 6 | Solid 6 | Solid / planes | planes speedup | Solid speedup |
+|---|---|---|---|---|---|---|---|---|
+| 100,000 cells, 10 steps | 4.390 | 40.809 | 9.3× | 3.572 | 14.039 | 3.9× | 1.23× | 2.91× |
+| 10,000 cells, 100 steps | 1.633 | 5.100 | 3.1× | 1.220 | 2.445 | 2.0× | 1.34× | 2.09× |
+| 10,000 cells, 1000 steps | 13.182 | 15.533 | 1.2× | 3.944 | 7.098 | 1.8× | 3.34× | 2.19× |
+| 1,000 cells, 1000 steps | 1.311 | 1.511 | 1.2× | 0.653 | 1.006 | 1.5× | 2.01× | 1.50× |
+| 1,000 cells, 100 steps | 0.175 | 0.390 | 2.2× | 0.359 | 0.436 | 1.2× | 0.49× | 0.89× |
+
+With 4 threads, one per core, the results are close. craft_planes was
+3.24× faster with the pool on 10,000 × 1000 steps, where Solid was 1.92×
+faster with its workers, and it leads Solid by 1.6–4.4× on all cases.
+
+## Reading it
+
+- On rules that do real work, craft_planes scales better than Solid's
+  6 independent graphs (3.3× against 2.2×) and stays ahead on every
+  threaded case.
+- On cheap rules it barely scales (1.2× on 100,000 cells): the computes
+  spread over the pool, but committing a level and delivering 100,000
+  effects in order on the main thread stay serial. That serial floor is
+  about 35 ns per effect in wasm. Natively (`examples/parallel.rs`) the
+  same case stops at about 2× (25 → 12–15 ns per effect). Solid's split
+  scales further there because each worker delivers its own effects,
+  which is possible only because its partitions share nothing.
+- At 1,000 cells × 100 steps (0.2 ms of work), waking the pool costs
+  more than it saves: craft_planes is faster on one thread (0.175 ms)
+  than on 6 (0.359 ms). `flush` (one thread) is the better call at that
+  size. The same holds for Solid's workers.

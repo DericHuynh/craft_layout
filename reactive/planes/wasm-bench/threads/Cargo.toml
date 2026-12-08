@@ -1,0 +1,22 @@
+[package]
+name = "craft_planes_wasm_threads"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# craft_planes on a rayon pool of Web Workers (Node worker_threads sharing
+# one wasm memory) against SolidJS 2.0 on as many workers. See ../README.md.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+craft_planes = { path = "../..", features = ["std"] }
+rayon-core = "1.13"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
