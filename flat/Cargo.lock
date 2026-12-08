@@ -26,6 +26,7 @@ name = "craft_flat"
 version = "0.1.0"
 dependencies = [
  "craft_css",
+ "craft_flat",
  "craft_layout",
  "rand",
  "roxmltree",

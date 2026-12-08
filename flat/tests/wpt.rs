@@ -26,8 +26,9 @@ mod grid_lines;
 mod translate;
 mod common;
 
-use craft_flat::{Bound, Rule, Align, Arrange, Decl, Frame, Grid, Item, Len, Node, Size, Spec, Stack, Text, Track};
-use craft_layout::{ChildrenLayout, LayoutParams, Lu, MainAxisCellSize, NodeId, PixelScale, Pos, TextContent, Xy};
+use craft_flat::layout_params::Content;
+use craft_flat::{Decl, Len, Node, Spec, Stack};
+use craft_layout::{ChildrenLayout, LayoutParams, Lu, NodeId, PixelScale, TextContent, Xy};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use translate::{Built, Parent};
@@ -44,94 +45,6 @@ enum Outcome {
     Unsupported(String),
 }
 
-/// The first field where `a` and `b` differ, as `part.field`.
-thread_local! {
-    /// What the translation of one node could not carry: every reason, so
-    /// the scoreboard can tell what would unblock a case wholly.
-    static MISSES: core::cell::RefCell<Vec<String>> = const { core::cell::RefCell::new(Vec::new()) };
-}
-
-/// Records `reason` as a feature the prototype lacks; `default` stands in.
-fn miss<T>(reason: String, default: T) -> T {
-    MISSES.with(|m| { let mut m = m.borrow_mut(); if !m.contains(&reason) { m.push(reason); } });
-    default
-}
-
-/// A `Debug` struct's top-level fields: `Name { a: x, b: y }` as
-/// `[(a, x), (b, y)]`; `None` for anything else.
-fn fields(s: &str) -> Option<Vec<(String, String)>> {
-    let open = s.find(" { ")?;
-    if !s.ends_with(" }") || s[..open].contains(['(', '[', '{']) { return None; }
-    let body = &s[open + 3..s.len() - 2];
-    let (mut out, mut depth, mut start) = (Vec::new(), 0i32, 0);
-    let bytes = body.as_bytes();
-    for (k, &b) in bytes.iter().enumerate() {
-        match b {
-            b'(' | b'[' | b'{' => depth += 1,
-            b')' | b']' | b'}' => depth -= 1,
-            b',' if depth == 0 && bytes.get(k + 1) == Some(&b' ') => { out.push(&body[start..k]); start = k + 2; }
-            _ => {}
-        }
-    }
-    out.push(&body[start..]);
-    out.into_iter().map(|f| f.split_once(": ").map(|(n, v)| (n.to_string(), v.to_string()))).collect()
-}
-
-/// Every field `a` and `b` differ in, as `group.field` (the innermost
-/// struct field holding the difference).
-fn differences(a: &LayoutParams, b: &LayoutParams) -> Vec<String> {
-    fn walk(group: &str, field: &str, x: &str, y: &str, out: &mut Vec<String>) {
-        if x == y { return; }
-        // Inside an option on both sides: its fields.
-        if let (Some(u), Some(v)) = (x.strip_prefix("Some(").and_then(|r| r.strip_suffix(')')), y.strip_prefix("Some(").and_then(|r| r.strip_suffix(')'))) {
-            return walk(group, field, u, v, out);
-        }
-        match (fields(x), fields(y)) {
-            (Some(p), Some(q)) if p.len() == q.len() && p.iter().zip(&q).all(|(a, b)| a.0 == b.0) => {
-                for ((name, u), (_, v)) in p.iter().zip(&q) { walk(&format!("{group}.{field}"), name, u, v, out); }
-            }
-            _ => {
-                // A size base is reported as such where it is translated.
-                if field == "base" && group.starts_with("rules.rule") { return; }
-                let d = format!("{group}.{field}").replacen("rules.rules.", "rules.", 1).replacen("layout.layout.", "layout.", 1).replacen("item.item.", "item.", 1).replacen("measure.measure.", "measure.", 1).replacen("node.node.", "node.", 1);
-                if !out.contains(&d) { out.push(d); }
-            }
-        }
-    }
-    let mut out = Vec::new();
-    for (name, x, y) in [
-        ("rules", format!("{:?}", a.rules), format!("{:?}", b.rules)),
-        ("measure", format!("{:?}", a.measure), format!("{:?}", b.measure)),
-        ("layout", format!("{:?}", a.layout), format!("{:?}", b.layout)),
-        ("item", format!("{:?}", a.item), format!("{:?}", b.item)),
-        ("node", format!("{:?}", a.node), format!("{:?}", b.node)),
-    ] { walk(name, name, &x, &y, &mut out); }
-    out
-}
-
-#[allow(dead_code)]
-fn first_difference(a: &LayoutParams, b: &LayoutParams) -> String {
-    let parts = [
-        ("rules", format!("{:?}", a.rules), format!("{:?}", b.rules)),
-        ("measure", format!("{:?}", a.measure), format!("{:?}", b.measure)),
-        ("layout", format!("{:?}", a.layout), format!("{:?}", b.layout)),
-        ("item", format!("{:?}", a.item), format!("{:?}", b.item)),
-        ("node", format!("{:?}", a.node), format!("{:?}", b.node)),
-    ];
-    for (name, x, y) in parts {
-        if x == y { continue; }
-        let at = x.bytes().zip(y.bytes()).position(|(p, q)| p != q).unwrap_or(x.len().min(y.len()));
-        let before = &x[..at];
-        let field = before.rfind(": ").map(|colon| {
-            let head = &before[..colon];
-            let start = head.rfind(|c: char| !(c.is_alphanumeric() || c == '_')).map_or(0, |k| k + 1);
-            head[start..].to_string()
-        }).unwrap_or_default();
-        return format!("{name}.{field}");
-    }
-    "same".into()
-}
-
 /// `params` (and a text's Ahem runs) as a `craft_flat` declaration and a
 /// text's words, where the round trip through [`common::params`] gives
 /// `params` back exactly. A free layout (the default) of no children, or of
@@ -139,120 +52,27 @@ fn first_difference(a: &LayoutParams, b: &LayoutParams) -> String {
 /// The viewport's one child is placed free at its corner: in its flow,
 /// alike.
 fn spec_of(params: &LayoutParams, text: Option<&ahem::AhemText>, children: usize, root: bool, under_root: bool) -> Result<(Spec, Vec<Len>), String> {
-    MISSES.with(|m| m.borrow_mut().clear());
     let mut normalized = *params;
     if under_root {
         normalized.item.free_placement = LayoutParams::DEFAULT.item.free_placement;
         normalized.item.free_margins = LayoutParams::DEFAULT.item.free_margins;
     }
-    if matches!(params.layout.arrangement, ChildrenLayout::Free) && (children == 0 || (root && children == 1)) {
+    if matches!(params.layout.arrangement, ChildrenLayout::Free) && root && children == 1 {
         normalized.layout.arrangement = common::params(&Stack::DEFAULT.into()).layout.arrangement;
     }
-    let params = &normalized;
-    let size = |s: craft_layout::Size| -> Result<Size, String> {
-        Ok(match s {
-            craft_layout::Size::Pixels(v) => Size::Px(v.units()),
-            craft_layout::Size::Frac(f) => Size::Frac(f.units()),
-            craft_layout::Size::Fill => Size::Fill,
-            craft_layout::Size::FitContent => Size::Fit,
-            craft_layout::Size::AspectRatio(r) => Size::Aspect(r.units()),
-            other => miss(format!("size {other:?}"), Size::Fit),
-        })
-    };
-    let bound = |b: Option<craft_layout::Size>| -> Result<Option<Bound>, String> {
-        match b {
-            None => Ok(None),
-            Some(craft_layout::Size::Pixels(v)) => Ok(Some(Bound::Px(v.units()))),
-            Some(craft_layout::Size::Fill) => Ok(Some(Bound::Fill)),
-            Some(craft_layout::Size::MinContent) => Ok(Some(Bound::MinContent)),
-            Some(craft_layout::Size::Automatic) => Ok(Some(Bound::Automatic)),
-            Some(other) => Ok(miss(format!("bound {other:?}"), None)),
-        }
-    };
-    let rule = |r: craft_layout::SizeRule| -> Result<Rule, String> {
-        if !matches!(r.base, craft_layout::SizeBase::Regular | craft_layout::SizeBase::Maximum) { miss(format!("size base {:?}", r.base), ()); }
-        Ok(Rule { content_unit: r.fill_unit == craft_layout::FillUnit::Content, stretch: r.base == craft_layout::SizeBase::Maximum })
-    };
-    let rules = &params.rules;
-    let frame = Frame {
-        size: [size(rules.size.x)?, size(rules.size.y)?],
-        padding: [rules.padding.x.map(|v| v.units()), rules.padding.y.map(|v| v.units())],
-        min: [bound(rules.min.x)?, bound(rules.min.y)?],
-        max: [bound(rules.max.x)?, bound(rules.max.y)?],
-        hidden: params.node.disabled,
-        rule: [rule(rules.rule.x)?, rule(rules.rule.y)?],
-        flipped: [params.layout.origin_flipped.x, params.layout.origin_flipped.y],
-    };
-    let align = |p: Pos| match p {
-        Pos::Start => Ok::<Align, String>(Align::Start),
-        Pos::Center => Ok(Align::Center),
-        Pos::End => Ok(Align::End),
-        other => Ok(miss(format!("position {other:?}"), Align::Start)),
-    };
-    let margin = |m: [craft_layout::Margin; 2]| m.map(|m| m.as_px().map_or_else(|| miss("margin auto".into(), 0), |v| v.units()));
-    let item = Item { align: [align(params.item.position.x)?, align(params.item.position.y)?], fill_weight: params.item.fill_weight.units(), margin: [margin(params.item.margin.x), margin(params.item.margin.y)], free: params.item.free_placement, free_margins: params.item.free_margins };
     let mut words = Vec::new();
-    let decl = match (&params.layout.arrangement, params.measure.text) {
-        (_, TextContent::Wrapping) => {
-            let Some(text) = text else { return Err("text without content".into()) };
+    let content = match (params.measure.text, text) {
+        (TextContent::Wrapping, Some(text)) => {
             // Words a space glyph apart: runs joined without one (broken
             // at zero-width spaces) have no counterpart.
             if text.runs.iter().skip(1).any(|&(_, spaced)| !spaced) { return Err("text runs without spaces".into()); }
             words = text.runs.iter().map(|&(count, _)| count as Len * text.glyph.units()).collect();
-            Decl::Text(Text { frame, line: text.line.units(), space: text.glyph.units() })
+            Content::Words { line: text.line.units(), space: text.glyph.units() }
         }
-        (ChildrenLayout::Sequence { axis, arrange, spacing, lines }, _) => Decl::Stack(Stack {
-            frame,
-            axis: if *axis == craft_layout::Axis::X { 0 } else { 1 },
-            gap: spacing.units(),
-            arrange: match arrange {
-                craft_layout::Arrange::Start => Arrange::Start,
-                craft_layout::Arrange::Center => Arrange::Center,
-                craft_layout::Arrange::End => Arrange::End,
-                craft_layout::Arrange::SpaceBetween => Arrange::SpaceBetween,
-                craft_layout::Arrange::SpaceAround => Arrange::SpaceAround,
-                craft_layout::Arrange::SpaceEvenly => Arrange::SpaceEvenly,
-            },
-            wrap: lines.map(|lines| lines.gap.units()),
-            line_align: lines.map_or(Arrange::Start, |lines| match lines.align {
-                craft_layout::Arrange::Start => Arrange::Start,
-                craft_layout::Arrange::Center => Arrange::Center,
-                craft_layout::Arrange::End => Arrange::End,
-                craft_layout::Arrange::SpaceBetween => Arrange::SpaceBetween,
-                craft_layout::Arrange::SpaceAround => Arrange::SpaceAround,
-                craft_layout::Arrange::SpaceEvenly => Arrange::SpaceEvenly,
-            }),
-            line_stretch: lines.is_some_and(|lines| lines.stretch),
-        }),
-        (ChildrenLayout::Grid { columns, spacing_x, spacing_y, .. }, _) => {
-            let (count, template) = match columns {
-                MainAxisCellSize::Count(n) => (*n, None),
-                MainAxisCellSize::Tracks(tracks) => {
-                    let tracks = tracks.tracks();
-                    if tracks.is_empty() || tracks.len() > 4 { miss(format!("{} columns in a template", tracks.len()), ()); }
-                    let mut template = [Track::Px(0); 4];
-                    for (k, track) in tracks.iter().take(4).enumerate() {
-                        template[k] = if *track == craft_layout::Track::max_content() { Track::Content } else {
-                            match (track.min, track.max) {
-                                (craft_layout::TrackMin::Px(a), craft_layout::TrackMax::Px(b)) if a == b => Track::Px(a.units()),
-                                (_, craft_layout::TrackMax::Fr(f)) if f.units() % 65536 == 0 && f.units() > 0 => Track::Fr((f.units() / 65536) as u32),
-                                _ => miss(format!("track {}", format!("{track:?}").split([' ', '{', '(']).next().unwrap_or("")), Track::Px(0)),
-                            }
-                        };
-                    }
-                    (tracks.len().clamp(1, 4) as u32, Some(template))
-                }
-                other => miss(format!("grid columns {}", format!("{other:?}").split([' ', '{', '(']).next().unwrap_or("")), (2, None)),
-            };
-            Decl::Grid(Grid { frame, columns: count, gap: [spacing_x.units(), spacing_y.units()], template })
-        }
-        (other, _) => return Err(format!("arrangement {}", format!("{other:?}").split([' ', '{', '(']).next().unwrap_or(""))),
+        (TextContent::Wrapping, None) => return Err("text without content".into()),
+        _ => Content::None,
     };
-    let spec = Spec { decl, item };
-    let back = common::params(&spec);
-    if back != *params { for d in differences(params, &back) { miss(d, ()); } }
-    let misses = MISSES.with(|m| core::mem::take(&mut *m.borrow_mut()));
-    if !misses.is_empty() { return Err(misses.join(" + ")); }
+    let spec = craft_flat::layout_params::spec_of(&normalized, content, children).map_err(|m| m.join(" + "))?;
     Ok((spec, words))
 }
 

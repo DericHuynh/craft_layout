@@ -26,6 +26,8 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 pub mod engine;
+#[cfg(feature = "layout")]
+pub mod layout_params;
 
 /// A length in units of 1/65536 px.
 pub type Len = i64;
@@ -459,6 +461,72 @@ pub fn staircase(words: &[Len], space: Len) -> Vec<Step> {
     steps
 }
 
+/// One step of a shaped text's staircase: from wrap width `from` on,
+/// until the next step's, the text is `width` wide (its widest line) and
+/// `height` high. A text measured by its caller (shaped, in lines of its
+/// own heights) is given as these steps, from width 0 up, the last holding
+/// from there on (one line): a function of its wrap width kept once, as a
+/// text of words keeps its [`staircase`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shaped {
+    pub from: Len,
+    pub width: Len,
+    pub height: Len,
+}
+
+/// The staircase of a text broken by `measure`: at a wrap width, its widest
+/// line, its height and the least wrap width at which it breaks otherwise
+/// (`Len::MAX` when none: it is one line), as [`break_lines`] gives. From
+/// width 0 up, one measurement per step.
+pub fn shape(mut measure: impl FnMut(Len) -> (Len, Len, Len)) -> Vec<Shaped> {
+    let mut steps: Vec<Shaped> = Vec::new();
+    let mut wrap = 0;
+    loop {
+        let (width, height, next) = measure(wrap);
+        if steps.last().is_none_or(|last| last.width != width || last.height != height) {
+            steps.push(Shaped { from: wrap, width, height });
+        }
+        if next == Len::MAX || next <= wrap { break; }
+        wrap = next;
+    }
+    steps
+}
+
+/// The staircase of a text measured by `measure` at a wrap width (`None`:
+/// unbounded), where it breaks greedily: each result holds from some width
+/// on up to where the next begins. Each step is found by bisection, so a
+/// measure that gives only sizes serves; `None` past `limit` steps (a text
+/// that scales with its room, say, is no staircase).
+pub fn shape_sized(limit: usize, mut measure: impl FnMut(Option<Len>) -> [Len; 2]) -> Option<Vec<Shaped>> {
+    let mut down: Vec<Shaped> = Vec::new();
+    let mut value = measure(None);
+    let mut hi = value[0].max(0);
+    // Wider than one line still breaks: the unbounded result holds above.
+    let at = measure(Some(hi));
+    if at != value {
+        down.push(Shaped { from: hi + 1, width: value[0], height: value[1] });
+        value = at;
+    }
+    loop {
+        if down.len() > limit { return None; }
+        if hi == 0 || measure(Some(0)) == value {
+            down.push(Shaped { from: 0, width: value[0], height: value[1] });
+            break;
+        }
+        // The least width giving `value`: `top` gives it, `lo` not.
+        let (mut lo, mut top) = (0, hi);
+        while top - lo > 1 {
+            let mid = lo + (top - lo) / 2;
+            if measure(Some(mid)) == value { top = mid } else { lo = mid }
+        }
+        down.push(Shaped { from: top, width: value[0], height: value[1] });
+        value = measure(Some(lo));
+        hi = lo;
+    }
+    down.reverse();
+    Some(down)
+}
+
 /// Interned values of one type; id 0 is the default.
 struct Table<T> {
     list: Vec<T>,
@@ -553,12 +621,14 @@ impl Node {
 /// No link.
 const NONE: u32 = u32::MAX;
 
-/// A text node's record: its declaration and where its words are.
+/// A text node's record: its declaration and where its words are (or,
+/// shaped, its steps: three numbers each).
 #[derive(Clone, Copy)]
 struct TextNode {
     decl: u32,
     words: u32,
     count: u32,
+    shaped: bool,
 }
 
 /// A tree of typed nodes in stable slots.
@@ -801,7 +871,7 @@ impl Tree {
             Decl::Leaf(leaf) => (Kind::Leaf, self.leaves.intern(leaf)),
             Decl::Grid(grid) => (Kind::Grid, self.grids.intern(grid)),
             Decl::Text(text) => {
-                let record = TextNode { decl: self.text_table.intern(text), words: self.words.len() as u32, count: words.len() as u32 };
+                let record = TextNode { decl: self.text_table.intern(text), words: self.words.len() as u32, count: words.len() as u32, shaped: false };
                 self.words.extend(words.iter().map(|&w| u32::try_from(w).expect("a word narrower than 65,536 px")));
                 let at = match self.free_texts.pop() {
                     Some(at) => { self.texts[at as usize] = record; at }
@@ -931,6 +1001,57 @@ impl Tree {
         self.add_with(parent, before, Spec { decl: Decl::Text(text), item }, words)
     }
 
+    /// A new text measured by its caller, as its `steps` ([`shape`]), under
+    /// `parent`, as [`add`](Self::add). Its `line` and `space` are not read.
+    pub fn add_shaped(&mut self, parent: Node, before: Option<Node>, text: Text, item: Item, steps: &[Shaped]) -> Option<Node> {
+        let node = self.add_with(parent, before, Spec { decl: Decl::Text(text), item }, &[])?;
+        self.store_shape(node.slot(), steps);
+        Some(node)
+    }
+
+    /// Writes `steps` as slot `s`'s text record's.
+    fn store_shape(&mut self, s: usize, steps: &[Shaped]) {
+        let record = &mut self.texts[self.payload[s] as usize];
+        let need = 3 * steps.len() as u32;
+        if need > if record.shaped { 3 * record.count } else { record.count } {
+            record.words = self.words.len() as u32;
+            self.words.extend((0..need).map(|_| 0));
+        }
+        record.count = steps.len() as u32;
+        record.shaped = true;
+        let at = record.words as usize;
+        let narrow = |v: Len| u32::try_from(v).expect("a step within 65,536 px");
+        for (k, step) in steps.iter().enumerate() {
+            debug_assert!(k == 0 || step.from > steps[k - 1].from, "steps from width 0 up");
+            self.words[at + 3 * k..at + 3 * k + 3].copy_from_slice(&[narrow(step.from), narrow(step.width), narrow(step.height)]);
+        }
+    }
+
+    /// Gives text `node` new steps ([`shape`]), shaped from then on.
+    /// `false` when it is not a text.
+    pub fn set_shape(&mut self, node: Node, steps: &[Shaped]) -> bool {
+        if !self.contains(node) || self.kind[node.slot()] != Kind::Text {
+            return false;
+        }
+        self.store_shape(node.slot(), steps);
+        self.content_changed(node.slot);
+        true
+    }
+
+    /// Text `node`'s steps, where it is shaped.
+    pub fn shape_of(&self, node: Node) -> Option<Vec<Shaped>> {
+        if !self.contains(node) || self.kind[node.slot()] != Kind::Text { return None; }
+        let record = self.texts[self.payload[node.slot()] as usize];
+        record.shaped.then(|| (0..record.count as usize).map(|k| self.step(record, k)).collect())
+    }
+
+    /// Step `k` of a shaped text's record.
+    fn step(&self, record: TextNode, k: usize) -> Shaped {
+        let at = record.words as usize + 3 * k;
+        let v = |i: usize| Len::from(self.words[at + i]);
+        Shaped { from: v(0), width: v(1), height: v(2) }
+    }
+
     fn add_with(&mut self, parent: Node, before: Option<Node>, spec: Spec, words: &[Len]) -> Option<Node> {
         if !self.contains(parent) || !self.container(parent.slot()) || !self.is_child(before, parent) {
             return None;
@@ -1026,21 +1147,27 @@ impl Tree {
         }
         let record = &mut self.texts[self.payload[node.slot()] as usize];
         // In place when they fit, else appended (the old range is dropped).
-        if words.len() as u32 > record.count {
+        if words.len() as u32 > if record.shaped { 3 * record.count } else { record.count } {
             record.words = self.words.len() as u32;
             self.words.extend(words.iter().map(|_| 0));
         }
         record.count = words.len() as u32;
+        record.shaped = false;
         let at = record.words as usize;
         for (k, &w) in words.iter().enumerate() {
             self.words[at + k] = u32::try_from(w).expect("a word narrower than 65,536 px");
         }
-        // Its frame and place stand: only its content changed; but where
-        // its min-content bounds it, its length changes as its frame's.
-        let frame = self.frame(node.slot());
-        if frame.min_content_bounded(0) || frame.min_content_bounded(1) { self.mark(node.slot); }
-        else if self.solved { self.dirty.push(node.slot); }
+        self.content_changed(node.slot);
         true
+    }
+
+    /// Records that text slot `slot`'s content changed: its frame and place
+    /// stand; but where its min-content bounds it, its length changes as
+    /// its frame's.
+    fn content_changed(&mut self, slot: u32) {
+        let frame = self.frame(slot as usize);
+        if frame.min_content_bounded(0) || frame.min_content_bounded(1) { self.mark(slot); }
+        else if self.solved { self.dirty.push(slot); }
     }
 
     /// Records that `slot` changed what its parent lays out, for the next
@@ -1210,6 +1337,7 @@ impl Tree {
     pub fn words(&self, node: Node) -> Vec<Len> {
         if self.kind[node.slot()] != Kind::Text { return Vec::new(); }
         let record = self.texts[self.payload[node.slot()] as usize];
+        if record.shaped { return Vec::new(); }
         self.words[record.words as usize..(record.words + record.count) as usize].iter().map(|&w| Len::from(w)).collect()
     }
 
@@ -1226,6 +1354,7 @@ impl Tree {
     fn wrapped(&self, s: usize, wrap: Option<Len>) -> (Len, u32) {
         let Decl::Text(text) = self.decl_of(s) else { return (0, 0) };
         let record = self.texts[self.payload[s] as usize];
+        debug_assert!(!record.shaped);
         let words = &self.words[record.words as usize..(record.words + record.count) as usize];
         let (mut lines, mut widest, mut width) = (0u32, 0, None::<Len>);
         for &word in words {
@@ -1238,6 +1367,28 @@ impl Tree {
         }
         if let Some(w) = width { widest = widest.max(w); lines += 1; }
         (widest, lines)
+    }
+
+    /// Text slot `s` wrapped at `wrap` (`None`: unbounded): its widest line
+    /// and its height, from its words or, shaped, its steps.
+    fn text_size(&self, s: usize, wrap: Option<Len>) -> (Len, Len) {
+        let Decl::Text(text) = self.decl_of(s) else { return (0, 0) };
+        let record = self.texts[self.payload[s] as usize];
+        if !record.shaped {
+            let (widest, lines) = self.wrapped(s, wrap);
+            return (widest, text.line * lines as Len);
+        }
+        if record.count == 0 { return (0, 0); }
+        // The last step from at most `wrap` (the narrowest, below them all).
+        let (mut lo, mut hi) = (0usize, record.count as usize);
+        if let Some(wrap) = wrap {
+            while hi - lo > 1 {
+                let mid = (lo + hi) / 2;
+                if self.step(record, mid).from <= wrap { lo = mid } else { hi = mid }
+            }
+        } else { lo = hi - 1; }
+        let step = self.step(record, lo);
+        (step.width, step.height)
     }
 
     /// Whether slot `s`'s parent is a grid.
@@ -1604,9 +1755,9 @@ impl Tree {
         let (own, children) = match self.decl_of(s) {
             Decl::Leaf(leaf) => (leaf.content.map_or(0, |content| content[axis]), 0),
             // Its longest word; across, its height at its width.
-            Decl::Text(text) => (if axis == 0 { self.wrapped(s, Some(0)).0 } else {
+            Decl::Text(text) => (if axis == 0 { self.text_size(s, Some(0)).0 } else {
                 let wrap = (own_across(0) - text.frame.padding[0][0] - text.frame.padding[0][1]).max(0);
-                text.line * self.wrapped(s, Some(wrap)).1 as Len
+                self.text_size(s, Some(wrap)).1
             }, 0),
             Decl::Stack(stack) => {
                 let shown: Vec<Len> = self.shown(s).map(contribution).collect();
@@ -2278,11 +2429,11 @@ impl engine::Graph for Tree {
             }
             Decl::Text(text) => {
                 if axis == 0 {
-                    self.wrapped(i, None).0
+                    self.text_size(i, None).0
                 } else {
                     let padding = text.frame.padding[0];
                     let wrap = (other(s, 0) - padding[0] - padding[1]).max(0);
-                    text.line * self.wrapped(i, Some(wrap)).1 as Len
+                    self.text_size(i, Some(wrap)).1
                 }
             }
             // A wrap across its axis: its lines at its own length along it.

@@ -6,8 +6,14 @@ description = "Prototype: layout stored as topology, per-kind defaults and spars
 publish = false
 
 [dependencies]
+# `layout_params`: declarations as craft_layout's parameters and back.
+craft_layout = { path = "..", default-features = false, optional = true }
+
+[features]
+layout = ["dep:craft_layout"]
 
 [dev-dependencies]
+craft_flat = { path = ".", features = ["layout"] }
 craft_layout = { path = "..", default-features = false }
 rand = "0.9"
 # web-platform-tests through the conformance translation (tests/wpt.rs).

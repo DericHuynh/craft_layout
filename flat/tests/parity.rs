@@ -10,6 +10,15 @@ use std::collections::HashMap;
 mod common;
 use common::*;
 
+/// `words` of `text` as a shaped text's steps: what a caller's greedy
+/// breaker measures, so it lays out as the text of words does.
+fn shaped(words: &[Len], text: Text) -> Vec<craft_flat::Shaped> {
+    craft_flat::shape(|wrap| {
+        let (lines, widest, next) = craft_flat::break_lines(words, text.space, wrap);
+        (widest, text.line * lines as Len, next)
+    })
+}
+
 fn length(rng: &mut StdRng) -> Len { PX * rng.random_range(0..60) + rng.random_range(0..4) * (PX / 4) }
 
 fn random_frame(rng: &mut StdRng) -> Frame {
@@ -125,6 +134,10 @@ struct Pair {
     /// `set`: the tree before it, the node set (by index) and its spec.
     window: [Len; 2],
     last_set: Option<(Vec<(Option<usize>, Spec, Vec<Len>)>, usize, Edit)>,
+    /// Texts given to craft_flat as steps ([`shaped`]), and their words.
+    shaped: HashMap<Node, Vec<Len>>,
+    /// Which texts are shaped, drawn apart from the trees' own draws.
+    coin: StdRng,
 }
 
 impl Pair {
@@ -135,7 +148,12 @@ impl Pair {
         let mut tree: LayoutTree<Content> = LayoutTree::new();
         let t = tree.root();
         tree.update_node_params(&t, params(&root.into())).unwrap();
-        Pair { flat, last: HashMap::new(), changed: Vec::new(), tree, ids: HashMap::from([(r, t)]), nodes: vec![r], visited: 0, total: 0, multiline: 0, cycles: 0, stale: 0, grid_rows: 0, window: [0; 2], last_set: None }
+        Pair { flat, last: HashMap::new(), changed: Vec::new(), tree, ids: HashMap::from([(r, t)]), nodes: vec![r], visited: 0, total: 0, multiline: 0, cycles: 0, stale: 0, grid_rows: 0, window: [0; 2], last_set: None, shaped: HashMap::new(), coin: StdRng::seed_from_u64(0x5A4E) }
+    }
+
+    /// Text `node`'s words, shaped or not.
+    fn words(&self, node: Node) -> Vec<Len> {
+        self.shaped.get(&node).cloned().unwrap_or_else(|| self.flat.words(node))
     }
 
     fn is_wrap(&self, node: Node) -> bool {
@@ -171,7 +189,12 @@ impl Pair {
             0 => {
                 let text = random_text(rng);
                 let words = random_words(rng);
-                let node = self.flat.add_text(parent, before, text, item, &words).unwrap();
+                // Half of them measured by the caller, as steps.
+                let node = if self.coin.random_range(0..2) == 0 {
+                    let node = self.flat.add_shaped(parent, before, text, item, &shaped(&words, text)).unwrap();
+                    self.shaped.insert(node, words.clone());
+                    node
+                } else { self.flat.add_text(parent, before, text, item, &words).unwrap() };
                 (node, Spec { decl: Decl::Text(text), item }, Some(Content::Words { words, space: text.space, line: text.line }))
             }
             1 | 2 => {
@@ -254,7 +277,10 @@ impl Pair {
                     let (before, order) = self.snapshot_nodes();
                     let at = order.iter().position(|&n| n == node).unwrap();
                     self.last_set = Some((before, at, Edit::Words(words.clone())));
-                    assert!(self.flat.set_words(node, &words));
+                    if self.shaped.contains_key(&node) {
+                        assert!(self.flat.set_shape(node, &shaped(&words, text)));
+                        self.shaped.insert(node, words.clone());
+                    } else { assert!(self.flat.set_words(node, &words)); }
                     self.tree.update_node_context(&id, Some(Content::Words { words, space: text.space, line: text.line })).unwrap();
                     return;
                 }
@@ -266,7 +292,9 @@ impl Pair {
         self.last_set = Some((before, at, Edit::Spec(spec)));
         assert!(self.flat.set(node, spec));
         if let Decl::Text(text) = spec.decl {
-            let words = self.flat.words(node);
+            let words = self.words(node);
+            // Shaped again in its new lines.
+            if self.shaped.contains_key(&node) { assert!(self.flat.set_shape(node, &shaped(&words, text))); }
             self.tree.update_node_context(&id, Some(Content::Words { words, space: text.space, line: text.line })).unwrap();
         }
         self.tree.update_node_params(&id, params(&spec)).unwrap();
@@ -285,7 +313,7 @@ impl Pair {
             for c in self.flat.children(n) {
                 let spec = Spec { decl: self.flat.decl(c), item: self.flat.item(c) };
                 let content = match spec.decl {
-                    Decl::Text(text) => Some(Content::Words { words: self.flat.words(c), space: text.space, line: text.line }),
+                    Decl::Text(text) => Some(Content::Words { words: self.words(c), space: text.space, line: text.line }),
                     Decl::Leaf(Leaf { content: Some(size), .. }) => Some(Content::Fixed(size)),
                     _ => None,
                 };
@@ -316,7 +344,7 @@ impl Pair {
         let mut stack = vec![(self.flat.root(), None)];
         while let Some((n, parent)) = stack.pop() {
             let at = out.len();
-            out.push((parent, Spec { decl: self.flat.decl(n), item: self.flat.item(n) }, self.flat.words(n)));
+            out.push((parent, Spec { decl: self.flat.decl(n), item: self.flat.item(n) }, self.words(n)));
             order.push(n);
             let children: Vec<Node> = self.flat.children(n).collect();
             for &c in children.iter().rev() { stack.push((c, Some(at))); }
@@ -446,6 +474,9 @@ impl Pair {
     }
 }
 
+/// `SALT=<n>`: other trees than the default stream's, by seed xor `n`.
+fn salt() -> u64 { std::env::var("SALT").ok().and_then(|v| v.parse().ok()).unwrap_or(0) }
+
 #[test]
 fn the_prototype_lays_out_as_layout_tree_through_edits() {
     let window = [PX * 640, PX * 480];
@@ -456,7 +487,7 @@ fn the_prototype_lays_out_as_layout_tree_through_edits() {
     // `SURVEY=1`: every failing seed counted, none minimized.
     if std::env::var("SURVEY").is_ok() {
         let failed: Vec<u64> = (0..1000u64).filter(|&seed| std::panic::catch_unwind(|| {
-            let mut rng = StdRng::seed_from_u64(seed);
+            let mut rng = StdRng::seed_from_u64(seed ^ salt());
             let mut pair = Pair::new(&mut rng);
             for _ in 0..rng.random_range(1..60) { pair.add(&mut rng); }
             pair.check(window, "built");
@@ -476,7 +507,7 @@ fn the_prototype_lays_out_as_layout_tree_through_edits() {
     }
     let from: u64 = std::env::var("FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
     for seed in from..1000u64 {
-        let mut rng = StdRng::seed_from_u64(seed);
+        let mut rng = StdRng::seed_from_u64(seed ^ salt());
         let mut pair = Pair::new(&mut rng);
         for _ in 0..rng.random_range(1..60) { pair.add(&mut rng); }
         pair.check(window, &format!("seed {seed}, built"));

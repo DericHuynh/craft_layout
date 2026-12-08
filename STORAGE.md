@@ -481,7 +481,7 @@ unit, in `flat/tests/parity.rs`), **partial**, or open.
 | 3 | padding | `rules.padding` | done |
 | 4 | min and max in pixels | `rules.min`, `rules.max` | done |
 | 5 | alignment across a stack, in a cell (start, center, end), per axis | `item.position`, `item.anchor` (matching) | done |
-| 6 | wrapping text, fixed content | `measure.text` | done |
+| 6 | wrapping text, fixed content; text measured by its caller (shaped: its staircase of sizes, `Tree::add_shaped`) | `measure.text` | done |
 | 7 | wraps (greedy lines, gap; fills inside) | `Sequence { lines: Some(Lines::new) }` | done |
 | 8 | grids: count, fixed/`fr`/content templates | `Grid { Count, Tracks }` | done (fit-content template grids open) |
 | 9 | hidden nodes | `node.disabled` | done |

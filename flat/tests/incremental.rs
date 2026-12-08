@@ -69,3 +69,14 @@ fn a_walk_from_a_node_places_its_subtree_as_the_whole_walk() {
         assert!(seen >= 1);
     }
 }
+
+#[test]
+fn a_staircase_found_by_bisection_is_the_one_greedy_breaking_gives() {
+    use craft_flat::{break_lines, shape, shape_sized};
+    let words: Vec<Len> = [30, 12, 45, 8, 8, 60, 21, 33, 5, 17].iter().map(|w| w * PX + 3).collect();
+    let (space, line) = (4 * PX, 14 * PX);
+    let exact = shape(|wrap| { let (lines, widest, next) = break_lines(&words, space, wrap); (widest, line * lines as Len, next) });
+    let found = shape_sized(1000, |wrap| { let (lines, widest, _) = break_lines(&words, space, wrap.unwrap_or(Len::MAX)); [widest, line * lines as Len] }).unwrap();
+    assert_eq!(found, exact);
+    assert!(exact.len() > 5);
+}
