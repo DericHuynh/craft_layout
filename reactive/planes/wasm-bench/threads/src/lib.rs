@@ -75,6 +75,28 @@ pub extern "C" fn graph(cells: u32, work: u32) -> *mut Graph {
     Box::into_raw(Box::new(Graph { cx, x }))
 }
 
+/// `chains` chains of `depth` derived cells over one input, cell `k` of
+/// chain `c` computing `spin(prev ^ (c * depth + k), work)`, an effect on
+/// each chain's last cell.
+#[unsafe(no_mangle)]
+pub extern "C" fn chains(chains: u32, depth: u32, work: u32) -> *mut Graph {
+    let mut cx = Cx::<Shared>::new();
+    let x = cx.input(0u32);
+    for c in 0..chains {
+        let first = c * depth;
+        let mut prev = cx.derive(move |cx| spin(cx[x] ^ first, work));
+        for k in 1..depth {
+            let p = prev;
+            let seed = first + k;
+            prev = cx.derive(move |cx| spin(cx[p] ^ seed, work));
+        }
+        let last = prev;
+        cx.effect(move |cx| cx[last], |_, v| saw(v));
+    }
+    cx.flush();
+    Box::into_raw(Box::new(Graph { cx, x }))
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn drop_graph(g: *mut Graph) { drop(unsafe { Box::from_raw(g) }); }
 

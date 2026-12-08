@@ -147,3 +147,45 @@ fn a_panic_in_a_rule_reaches_the_caller() {
     cx.settle_on(4);
     for (i, &d) in cells.iter().enumerate() { assert_eq!(cx[d], 4 + i as u64); }
 }
+
+/// Chains a thread follows link by link inside one level, with an equality
+/// cutoff part way down (a link that does not change: the rest of its chain
+/// is checked, not run) and a fan-in at the end (a reader of two links,
+/// left to the next level): the same effects as `flush` on one thread.
+#[test]
+fn chains_followed() {
+    use std::sync::{Arc, Mutex};
+    let make = |log: Arc<Mutex<Vec<(u32, u64)>>>| {
+        let mut cx = Cx::<Shared>::new();
+        let x = cx.input(1u64);
+        let mut ends = Vec::new();
+        for c in 0..300u32 {
+            let mut prev = cx.derive(move |cx| cx[x] + c as u64);
+            for k in 1..30u32 {
+                let p = prev;
+                // Link 10 of the odd chains cuts the change off.
+                if k == 10 && c % 2 == 1 { prev = cx.derive(move |cx| cx[p] / 1_000_000); }
+                else { prev = cx.derive(move |cx| cx[p].wrapping_mul(31).wrapping_add(k as u64)); }
+            }
+            ends.push(prev);
+        }
+        for (c, pair) in ends.chunks(2).enumerate() {
+            let (a, b) = (pair[0], pair[1]);
+            let both = cx.derive(move |cx| cx[a] ^ cx[b]);
+            let log = log.clone();
+            cx.effect(move |cx| cx[both], move |_, v| log.lock().unwrap().push((c as u32, v)));
+        }
+        cx.flush();
+        (cx, x)
+    };
+    let (la, lb) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
+    let (mut a, xa) = make(la.clone());
+    let (mut b, xb) = make(lb.clone());
+    for v in 2..12u64 {
+        a.set(xa, v); b.set(xb, v);
+        a.__flush_with(4, 0);
+        b.flush();
+        assert_eq!(*la.lock().unwrap(), *lb.lock().unwrap(), "write {v}");
+        assert_eq!(la.lock().unwrap().len(), 150 * (v as usize - 1) + 150);
+    }
+}

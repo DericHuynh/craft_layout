@@ -167,6 +167,11 @@ impl Pool {
     }
 }
 
+/// `frontier`'s scratch: each family's first block's place (and the
+/// total), a word per block of readers found, the places touched.
+#[derive(Default)]
+struct Front { base: Vec<u32>, words: Vec<u64>, touched: Vec<u32> }
+
 /// A run's cursor, alone on its cache line.
 #[repr(align(64))]
 struct Cursor(AtomicUsize);
@@ -185,6 +190,9 @@ pub(crate) struct Run {
     fresh: u64,
     /// The block's sources words (`fresh`'s), when it is whole.
     srcs: *const [u64; 64],
+    /// Slots known ready though a source is still marked: one this thread
+    /// settled this level (a chain followed).
+    known: u64,
 }
 
 /// The bits of `words` for which `f(hi, lo)` holds, `f` of a word's halves:
@@ -277,11 +285,23 @@ impl<B: Brand> Cx<Shared, B> {
 
     fn settle_with(&mut self, pool: Option<&Pool>, least: usize, effects: bool) {
         let mut level = Vec::new();
+        let mut settled = Vec::new();
+        let mut front = Front::default();
+        // The first level is every marked slot; each one after, the readers
+        // of what the last one settled (a slot waiting on a source is looked
+        // at again only once that source settles: a chain of depth d is d
+        // levels of its width, not d of the whole graph). When that finds
+        // nothing, or nothing moves, every marked slot once more.
+        let mut full = true;
         loop {
             level.clear();
-            let (n, blocks) = self.level(&mut level, effects);
-            if n == 0 { break; }
-            if n < least {
+            let (n, blocks) = if full { self.level(&mut level, effects) } else { self.frontier(&settled, &mut front, &mut level, effects) };
+            if n == 0 {
+                if full { break; }
+                full = true;
+                continue;
+            }
+            if full && n < least {
                 // Few: reads settle them, each pulling what it needs.
                 for w in &level {
                     let mut b = w.bits;
@@ -293,12 +313,80 @@ impl<B: Brand> Cx<Shared, B> {
                 }
                 break;
             }
-            if !self.run_level(&level, blocks, pool) {
+            settled.clear();
+            if !self.run_level(&level, blocks, if n < least { None } else { pool }, &mut settled) {
                 // Nothing moved (slots waiting on each other: a cycle a
                 // read will report): left to reads.
-                break;
+                if full { break; }
+                full = true;
+                continue;
+            }
+            full = false;
+        }
+    }
+
+    /// The next level: the slots marked dirty or check (and of a family
+    /// `level` would take) that read a slot of `settled`, by rising place;
+    /// how many, and how many blocks in all. None (a full gather instead)
+    /// when walking big reader sets would cost more than one.
+    fn frontier(&self, settled: &[(u32, u32, u64)], front: &mut Front, level: &mut Vec<Work>, effects: bool) -> (usize, u32) {
+        let g = self.gr();
+        // Places afresh (a stopped rule run alone may have made members);
+        // the words are all zero between calls.
+        front.base.clear();
+        let mut at = 0u32;
+        for f in 0..g.fams.len() { front.base.push(at); at += g.fams[f].marks.blocks.len() as u32; }
+        front.base.push(at);
+        if front.words.len() < at as usize { front.words.resize(at as usize, 0); }
+        let total = *front.base.last().unwrap();
+        let mut budget = total as usize + 64;
+        let Front { base, words, touched } = front;
+        let mut add = |rf: u32, wi: u32, bits: u64| {
+            let at = (base[rf as usize] + wi) as usize;
+            if words[at] == 0 { touched.push(at as u32); }
+            words[at] |= bits;
+        };
+        let mut over = false;
+        'all: for &(f, block, mut bits) in settled {
+            let fam = &g.fams[f as usize];
+            while bits != 0 {
+                let s = block << 6 | bits.trailing_zeros();
+                bits &= bits - 1;
+                let w = fam.readers[s as usize];
+                if w == NONE { continue; }
+                if w & OVER == 0 { add(fam_of(w), slot_of(w) >> 6, 1 << (slot_of(w) & 63)); continue; }
+                for (rf, set) in &fam.readers_over[(w & !OVER) as usize] {
+                    match set {
+                        Set::Small(n, a) => for &rs in &a[..*n as usize] { add(*rf, rs >> 6, 1 << (rs & 63)); },
+                        Set::Big(p) => {
+                            budget = budget.saturating_sub(p.words.len());
+                            if budget == 0 { over = true; break 'all; }
+                            for (wi, &b) in p.words.iter().enumerate() { if b != 0 { add(*rf, wi as u32, b); } }
+                        }
+                    }
+                }
             }
         }
+        touched.sort_unstable();
+        let mut n = 0;
+        let mut f = 0usize;
+        for &at in touched.iter() {
+            let bits = core::mem::take(&mut words[at as usize]);
+            if over { continue; }
+            while base[f + 1] <= at { f += 1; }
+            let fam = &g.fams[f];
+            if !(matches!(fam.kind, Kind::Derived | Kind::Member) || effects && fam.kind == Kind::Effect) { continue; }
+            let block = at - base[f];
+            let b = &fam.marks.blocks[block as usize];
+            let bits = bits & (b[DIRTY] | b[CHECK]) & !(b[DIRTY] & b[CHECK]);
+            if bits != 0 {
+                n += bits.count_ones() as usize;
+                level.push(Work { fam: f as u32, block, at, bits });
+            }
+        }
+        touched.clear();
+        if over { level.clear(); return (0, total); }
+        (n, total)
     }
 
     /// Brings slot `x` up to date on this thread; whether it is now. A rule
@@ -335,7 +423,7 @@ impl<B: Brand> Cx<Shared, B> {
 
     /// Runs a level on `pool`'s threads (on this one without), then commits
     /// it; whether anything was settled.
-    fn run_level(&mut self, level: &[Work], blocks: u32, pool: Option<&Pool>) -> bool {
+    fn run_level(&mut self, level: &[Work], blocks: u32, pool: Option<&Pool>, settled: &mut Vec<(u32, u32, u64)>) -> bool {
         let outer = core::mem::replace(&mut self.g.get_mut().running, PAR);
         let cx = Shares(self as *const Self);
         let threads = pool.map_or(1, |p| p.threads);
@@ -352,27 +440,16 @@ impl<B: Brand> Cx<Shared, B> {
             Some(p) => p.pool.broadcast(|t| work(&cx, level, &cuts, &cursors, t.index())),
         };
         self.g.get_mut().running = outer;
-        self.commit(done)
+        self.commit(done, settled)
     }
 
     /// Commits what the threads did, as runs on one thread would have.
-    fn commit(&mut self, done: Vec<Done>) -> bool {
+    fn commit(&mut self, mut done: Vec<Done>, settled: &mut Vec<(u32, u32, u64)>) -> bool {
         let mut moved = false;
         let (mut ran, mut waited) = (0, 0);
         let mut stopped = Vec::new();
         let mut panic = None;
-        // Marks first, a block at a time.
-        for d in &done {
-            for b in &d.blocks {
-                let blk = &mut self.g.get_mut().fams[b.fam as usize].marks.blocks[b.block as usize];
-                blk[DIRTY] &= !b.done;
-                blk[CHECK] &= !b.done;
-                blk[PRESENT] |= b.ran;
-                moved |= b.done != 0;
-                ran += b.ran.count_ones() as usize;
-            }
-        }
-        for mut d in done {
+        for d in &mut done {
             // The slots whose sources change.
             let mut from = 0usize;
             for &(x, outcome, end) in &d.odd {
@@ -401,12 +478,28 @@ impl<B: Brand> Cx<Shared, B> {
             }
             if panic.is_none() { panic = d.panic.take(); }
         }
+        // Marks after the readers are told (a reader a thread followed and
+        // settled was raised by its source's change: cleared here), a block at
+        // a time.
+        for d in &done {
+            for b in &d.blocks {
+                let blk = &mut self.g.get_mut().fams[b.fam as usize].marks.blocks[b.block as usize];
+                blk[DIRTY] &= !b.done;
+                blk[CHECK] &= !b.done;
+                blk[PRESENT] |= b.ran;
+                moved |= b.done != 0;
+                if b.done != 0 { settled.push((b.fam, b.block, b.done)); }
+                ran += b.ran.count_ones() as usize;
+            }
+        }
         RAN.fetch_add(ran + waited + stopped.len(), Ordering::Relaxed);
         STOPS.fetch_add(stopped.len(), Ordering::Relaxed);
         WAITED.fetch_add(waited, Ordering::Relaxed);
         if let Some(p) = panic { resume_unwind(p) }
         // Stopped rules run alone, after every value of the level is in.
-        for x in stopped { moved |= self.settle_one(x); }
+        for x in stopped {
+            if self.settle_one(x) { moved = true; settled.push((fam_of(x), slot_of(x) >> 6, 1 << (slot_of(x) & 63))); }
+        }
         moved
     }
 }
@@ -442,7 +535,7 @@ pub(crate) fn run_block<M: Mode, B: Brand>(cx: &Cx<M, B>, w: Work, r: &mut Run, 
         let bit = r.todo & r.todo.wrapping_neg();
         let s = w.block << 6 | bit.trailing_zeros();
         let x = id(w.fam, s);
-        if r.fresh & bit == 0 {
+        if r.fresh & bit == 0 && r.known & bit == 0 {
             match ready(g, x) {
                 Some(true) => {}
                 Some(false) => { r.todo &= !bit; continue; }
@@ -479,6 +572,100 @@ pub(crate) fn run_block<M: Mode, B: Brand>(cx: &Cx<M, B>, w: Work, r: &mut Run, 
         r.changed |= (changed as u64) << (s & 63);
         r.todo &= !bit;
     }
+}
+
+/// Runs the slots left in `r` of block `w` (a claimed one, or a reader
+/// this thread may take), stops caught a slot at a time; false on a panic
+/// (kept in `panic`), what was done kept in `r`.
+fn drive<B: Brand>(cx: &Cx<Shared, B>, ops: *const dyn Ops<Shared, B>, w: Work, r: &mut Run, odd: &mut Odd, panic: &mut Option<Box<dyn core::any::Any + Send>>) -> bool {
+    while r.todo != 0 {
+        // One catch for the block: a stop resumes after its slot.
+        // SAFETY: the block's slots left are this thread's (claimed, or
+        // readers no other thread may take); their rules write only their
+        // own values.
+        let caught = catch_unwind(AssertUnwindSafe(|| unsafe { (*ops).run_block(cx, w, r, odd) }));
+        if let Err(p) = caught {
+            // The slot that stopped: the lowest left.
+            let bit = r.todo & r.todo.wrapping_neg();
+            r.todo &= !bit;
+            let x = id(w.fam, w.block << 6 | bit.trailing_zeros());
+            let t = unsafe { &mut *tls() };
+            // An async cell with no answer: a stop like a conflict (it
+            // runs alone after the commit, and stops there or waits).
+            if !p.is::<Conflict>() && !p.is::<crate::NotReady>() {
+                t.reads.truncate(t.start);
+                *panic = Some(p);
+                return false;
+            }
+            if t.waits == NONE {
+                t.reads.truncate(t.start);
+                odd.push((x, STOPPED, t.reads.len() as u32));
+            } else {
+                let at = t.waits;
+                if !t.reads[t.start..].contains(&at) { t.reads.push(at); }
+                odd.push((x, WAITS_FOR, t.reads.len() as u32));
+            }
+        }
+    }
+    true
+}
+
+/// Whether `y` could run were `x` fresh: every other source of it is.
+#[inline(always)]
+fn ready_but<M: Mode, B: Brand>(g: &Graph<M, B>, y: Id, x: Id) -> bool {
+    for &src in Cx::<M, B>::sources_of(g, y) {
+        if src == x { continue; }
+        let sf = &g.fams[fam_of(src) as usize];
+        if matches!(sf.kind, Kind::Input | Kind::State | Kind::Keyed) { continue; }
+        let b = &sf.marks.blocks[(slot_of(src) >> 6) as usize];
+        if (b[DIRTY] | b[CHECK]) >> (slot_of(src) & 63) & 1 != 0 { return false; }
+    }
+    true
+}
+
+/// Follows chains down from the slots of `blocks` past `from` (settled by
+/// this thread this level): a derived reader whose only source not fresh
+/// is one of them runs now, on this thread, and so on down. No other
+/// thread takes such a reader: marks stay as they are until the commit, so
+/// to every other thread it waits on that source. The level's barriers
+/// were a chain's depth; here a thread runs a chain's links back to back.
+/// False on a panic.
+fn follow<B: Brand>(cx: &Cx<Shared, B>, blocks: &mut Vec<Block>, odd: &mut Odd, panic: &mut Option<Box<dyn core::any::Any + Send>>) -> bool {
+    let g = cx.gr();
+    let mut i = blocks.len() - 1;
+    while i < blocks.len() {
+        let Block { fam: f, block, done, tell, .. } = blocks[i];
+        i += 1;
+        let fam = &g.fams[f as usize];
+        if !matches!(fam.kind, Kind::Derived | Kind::Member) { continue; }
+        let mut d = done;
+        while d != 0 {
+            let s = block << 6 | d.trailing_zeros();
+            let bit = d & d.wrapping_neg();
+            d &= d - 1;
+            let w = fam.readers[s as usize];
+            // One reader in place: a chain's next link (a list's readers
+            // wait for the next level).
+            if w == NONE || w & OVER != 0 { continue; }
+            let (yf, ys) = (fam_of(w), slot_of(w));
+            let yfam = &g.fams[yf as usize];
+            if !matches!(yfam.kind, Kind::Derived | Kind::Member) { continue; }
+            let yb = ys >> 6;
+            let ybit = 1u64 << (ys & 63);
+            let mark = &yfam.marks.blocks[yb as usize];
+            let (dirty, check) = (mark[DIRTY] & ybit != 0, mark[CHECK] & ybit != 0);
+            if dirty == check || !ready_but(g, w, id(f, s)) { continue; }
+            // Marked check, its source changed: it runs.
+            let dirty_word = if tell & bit != 0 { mark[DIRTY] | ybit } else { mark[DIRTY] };
+            let yw = Work { fam: yf, block: yb, at: 0, bits: ybit };
+            let mut r = Run { todo: ybit, done: 0, ran: 0, changed: 0, dirty: dirty_word, present: mark[PRESENT], fresh: 0, srcs: core::ptr::null(), known: ybit };
+            let ok = drive(cx, yfam.ops, yw, &mut r, odd, panic);
+            let has_readers = yfam.readers[ys as usize] != NONE;
+            if r.done != 0 || !ok { blocks.push(Block { fam: yf, block: yb, done: r.done, ran: r.ran, tell: if has_readers { r.changed } else { 0 } }); }
+            if !ok { return false; }
+        }
+    }
+    true
 }
 
 /// Thread `me`'s share of a level: its own run's blocks, then the others',
@@ -529,38 +716,15 @@ fn work<B: Brand>(cx: &Shares<B>, level: &[Work], cuts: &[usize], cursors: &[Cur
                 None => (0..64u32).fold(0, |m, o| m | (fam.readers.0.get(((w.block << 6) + o) as usize).is_some_and(|&y| y != NONE) as u64) << o),
             }
         };
-        let mut r = Run { todo: w.bits, done: 0, ran: 0, changed: 0, dirty: mark[DIRTY], present: mark[PRESENT], fresh, srcs };
-        while r.todo != 0 {
-            // One catch for the block: a stop resumes after its slot.
-            // SAFETY: the block is this thread's (claimed); its slots' rules
-            // write only their own values.
-            let caught = catch_unwind(AssertUnwindSafe(|| unsafe { (*ops).run_block(cx, *w, &mut r, &mut odd) }));
-            if let Err(p) = caught {
-                // The slot that stopped: the lowest left.
-                let bit = r.todo & r.todo.wrapping_neg();
-                r.todo &= !bit;
-                let x = id(w.fam, w.block << 6 | bit.trailing_zeros());
-                let t = unsafe { &mut *tls() };
-                // An async cell with no answer: a stop like a conflict (it
-                // runs alone after the commit, and stops there or waits).
-                if !p.is::<Conflict>() && !p.is::<crate::NotReady>() {
-                    t.reads.truncate(t.start);
-                    panic = Some(p);
-                    blocks.push(Block { fam: w.fam, block: w.block, done: r.done, ran: r.ran, tell: r.changed & readers });
-                    break 'claim;
-                }
-                if t.waits == NONE {
-                    t.reads.truncate(t.start);
-                    odd.push((x, STOPPED, t.reads.len() as u32));
-                } else {
-                    let at = t.waits;
-                    if !t.reads[t.start..].contains(&at) { t.reads.push(at); }
-                    odd.push((x, WAITS_FOR, t.reads.len() as u32));
-                }
-            }
+        let mut r = Run { todo: w.bits, done: 0, ran: 0, changed: 0, dirty: mark[DIRTY], present: mark[PRESENT], fresh, srcs, known: 0 };
+        if !drive(cx, ops, *w, &mut r, &mut odd, &mut panic) {
+            blocks.push(Block { fam: w.fam, block: w.block, done: r.done, ran: r.ran, tell: r.changed & readers });
+            break 'claim;
         }
         let (done, ran, tell) = (r.done, r.ran, r.changed & readers);
         if done != 0 { blocks.push(Block { fam: w.fam, block: w.block, done, ran, tell }); }
+        // Down the chains from what this block settled.
+        if done != 0 && !follow(cx, &mut blocks, &mut odd, &mut panic) { break 'claim; }
     }
     let t = unsafe { &mut *tls() };
     Done { blocks, odd, reads: core::mem::take(&mut *t.reads), panic }
