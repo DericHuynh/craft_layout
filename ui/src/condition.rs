@@ -201,6 +201,12 @@ impl Condition {
         self.terms().iter().all(|kind| matches!(kind, Kind::Own(_) | Kind::OwnEnabled(_)))
     }
 
+    /// Whether it reads only its own element's state word (its states and
+    /// its `has` bits): it can change only when that word does.
+    pub(crate) fn local(&self) -> bool {
+        self.terms().iter().all(|kind| matches!(kind, Kind::Own(_) | Kind::OwnEnabled(_) | Kind::Has(_)))
+    }
+
     /// A preference is on (`env::set(env::Pref(key), on)`).
     pub fn pref(key: impl Names<kind::Pref>) -> Condition {
         Condition::term(Kind::Pref(pref_signal(&key).0))

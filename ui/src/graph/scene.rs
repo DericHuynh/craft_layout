@@ -139,16 +139,40 @@ pub(crate) fn engine() -> Engine {
     };
     #[cfg(feature = "std")]
     {
-        ENGINE.with(|e| *e.get().get_or_insert_with(|| match std::env::var("CRAFT_LAYOUT").as_deref() {
-            Ok("store") => Engine::Store,
-            Ok("flat") => Engine::StoreFlat,
-            Ok("scene") => Engine::Scene,
-            Ok("scene-flat") => Engine::SceneFlat,
-            _ => by_features,
-        }))
+        // Read once per thread: the variable, else the features.
+        ENGINE.with(|e| match e.get() {
+            Some(engine) => engine,
+            None => {
+                let engine = match std::env::var("CRAFT_LAYOUT").as_deref() {
+                    Ok("store") => Engine::Store,
+                    Ok("flat") => Engine::StoreFlat,
+                    Ok("scene") => Engine::Scene,
+                    Ok("scene-flat") => Engine::SceneFlat,
+                    _ => by_features,
+                };
+                e.set(Some(engine));
+                engine
+            }
+        })
     }
     #[cfg(not(feature = "std"))]
     by_features
+}
+
+/// Picks the engine by code (`web::host::layout_engine`): before the first
+/// app starts on this thread, as the engine is read once.
+pub(crate) fn choose_engine(code: u32) {
+    let chosen = match code {
+        1 => Some(Engine::Store),
+        2 => Some(Engine::StoreFlat),
+        3 => Some(Engine::Scene),
+        4 => Some(Engine::SceneFlat),
+        _ => None,
+    };
+    #[cfg(feature = "std")]
+    ENGINE.with(|e| e.set(chosen));
+    #[cfg(not(feature = "std"))]
+    let _ = chosen;
 }
 
 /// Whether the scene lays out with craft_flat where it carries the tree.
@@ -163,7 +187,14 @@ pub(crate) fn lays_out() -> bool { matches!(engine(), Engine::Scene | Engine::Sc
 pub(crate) fn enabled() -> bool {
     #[cfg(feature = "std")]
     {
-        ON.with(|on| *on.get().get_or_insert_with(|| std::env::var("CRAFT_SCENE").is_ok_and(|v| v == "1")))
+        ON.with(|on| match on.get() {
+            Some(on) => on,
+            None => {
+                let enabled = std::env::var("CRAFT_SCENE").is_ok_and(|v| v == "1");
+                on.set(Some(enabled));
+                enabled
+            }
+        })
     }
     #[cfg(not(feature = "std"))]
     false
@@ -378,7 +409,8 @@ pub(crate) fn pass(window: Xy<Lu>) -> Option<Vec<(El, XyRect)>> {
 /// or craft_layout with the elements craft_flat refused and why.
 #[cfg(feature = "std")]
 fn report() {
-    if std::env::var_os("CRAFT_FLAT_REPORT").is_none() || !flat_in_scene() { return; }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("CRAFT_FLAT_REPORT").is_some()) || !flat_in_scene() { return; }
     STATS.with(|st| {
         let st = st.borrow();
         let Some(st) = st.as_ref() else { return };

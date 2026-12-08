@@ -322,7 +322,8 @@ static TALLY: std::sync::Mutex<(u64, u64, alloc::collections::BTreeMap<String, u
 fn log(flat: &Flat, fell_back: bool) {
     #[cfg(feature = "std")]
     {
-        let Ok(dir) = std::env::var("CRAFT_FLAT_LOG") else { return };
+        static DIR: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+        let Some(dir) = DIR.get_or_init(|| std::env::var("CRAFT_FLAT_LOG").ok()) else { return };
         let Ok(mut t) = TALLY.lock() else { return };
         if fell_back { t.1 += 1 } else { t.0 += 1 }
         if fell_back { let mut seen: Vec<&String> = flat.uncarried.values().collect(); seen.sort(); seen.dedup(); for reason in seen { *t.2.entry(reason.clone()).or_default() += 1; } }

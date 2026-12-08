@@ -70,6 +70,14 @@ pub fn resize(width: f32, height: f32) {
     with_app(|app| app.resize(width, height));
 }
 
+/// The layout engine, before the app starts: 1 the store's craft_layout
+/// solve, 2 the store on craft_flat, 3 the scene, 4 the scene on
+/// craft_flat; anything else, the features' (std builds; no_std ones keep
+/// the features').
+pub fn layout_engine(code: u32) {
+    crate::graph::scene::choose_engine(code);
+}
+
 pub fn pixel_scale(scale: f32) {
     with_app(|app| app.set_pixel_scale(scale));
 }
@@ -367,6 +375,10 @@ macro_rules! export_app {
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_resize(width: f32, height: f32) {
                 h::resize(width, height)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_layout_engine(code: u32) {
+                h::layout_engine(code)
             }
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_pixel_scale(scale: f32) {

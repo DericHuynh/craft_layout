@@ -2527,6 +2527,15 @@ impl Graph {
             return;
         }
         extra.has = has;
+        // Its state word changed with them.
+        self.note_state_change(el);
+    }
+
+    /// `el`'s state word changed: listed for `take_state_changes`.
+    fn note_state_change(&mut self, el: El) {
+        if let Some(changes) = &mut self.state_changes {
+            if changes.len() < STATE_CHANGES_LISTED { changes.push(el) } else { self.state_changes = None }
+        }
     }
 
     /// Refresh the `has` bits of the watchers among `el` and its ancestors.
@@ -2582,9 +2591,7 @@ impl Graph {
         }
         data.state = state;
         self.state_epoch += 1;
-        if let Some(changes) = &mut self.state_changes {
-            if changes.len() < STATE_CHANGES_LISTED { changes.push(el) } else { self.state_changes = None }
-        }
+        self.note_state_change(el);
         self.refresh_has_above(el);
     }
 

@@ -3317,6 +3317,9 @@ const status = document.getElementById('status');
 try {
   await __wbg_init({ module_or_path: './craft_ui_gallery_bg.wasm' });
   const exports = wasm;
+  // `?layout=store|flat|scene|scene-flat`: the layout engine (for tests).
+  const layout = { store: 1, flat: 2, scene: 3, 'scene-flat': 4 }[new URLSearchParams(location.search).get('layout')];
+  if (layout) exports.craft_layout_engine(layout);
   window.craft = await run(document.getElementById('app'), exports, { gpu: { attach: craft_gpu_attach, frame: craft_gpu_frame } });
   status.hidden = true;
 } catch (error) {
