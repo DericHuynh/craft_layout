@@ -113,3 +113,18 @@ pub extern "C" fn run(g: *mut Graph, from: u32, iters: u32, pooled: u32) -> f64 
     }
     unsafe { now() - t }
 }
+
+/// Rules that start reading a derived cell they never read (a stop on a
+/// pool thread: it unwinds), settled with `pooled` or on this thread: the
+/// sum of their values, the same both ways.
+#[unsafe(no_mangle)]
+pub extern "C" fn stops(pooled: u32) -> f64 {
+    let mut cx = Cx::<Shared>::new();
+    let x = cx.input(0u32);
+    let base: Vec<_> = (0..2000u32).map(|i| cx.derive(move |cx| cx[x].wrapping_mul(7) ^ i)).collect();
+    let tops: Vec<_> = (0..2000usize).map(|i| { let b = base[(i * 7) % 2000]; cx.derive(move |cx| if cx[x] > 0 { cx[b].wrapping_add(i as u32) } else { 1 }) }).collect();
+    for &t in &tops { black_box(cx[t]); }
+    cx.set(x, 3);
+    match (pooled != 0).then(|| POOL.get().expect("make_pool first")) { Some(p) => cx.settle_in(p), None => cx.settle_on(1) }
+    tops.iter().map(|&t| cx[t] as f64).sum()
+}

@@ -19,11 +19,11 @@ fn main() {
         cx.effect(move |cx| cx[last], |_, v| { black_box(v); });
     }
     cx.flush();
-    let pool = craft_planes::Pool::new(threads);
+    let pool = craft_planes::Pool::new(threads.max(1));
     for v in 1..4 {
         cx.set(x, v);
         let t = Instant::now();
-        if threads > 1 { cx.flush_in(&pool) } else { cx.flush() }
+        if threads > 1 { cx.flush_in(&pool) } else if threads == 0 { cx.__flush_with(1, 0) } else { cx.flush() }
         println!("{:?} runs {:?}", t.elapsed(), craft_planes::__parallel_runs());
     }
 }
