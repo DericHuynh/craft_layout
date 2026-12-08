@@ -135,18 +135,21 @@ reference on both sides.
 
 | case | planes 1 | Solid 1 | Solid / planes | planes 6 | Solid 6 | Solid / planes | planes speedup | Solid speedup |
 |---|---|---|---|---|---|---|---|---|
-| 100 chains of 1000, 1000 steps | 130.0 | 205.9 | 1.6× | 37.9 | 60.1 | 1.6× | 3.43× | 3.42× |
-| 1000 chains of 1000, 100 steps | 169.2 | 2043.2 | 12.1× | 71.7 | 303.4 | 4.2× | 2.36× | 6.73× |
-| 100,000 chains of 10, 100 steps | 201.7 | 1179.3 | 5.8× | 97.1 | 287.8 | 3.0× | 2.08× | 4.10× |
-| 10,000 chains of 100, 100 steps | 174.3 | 2005.8 | 11.5× | 78.9 | 395.0 | 5.0× | 2.21× | 5.08× |
-| dag 50×2000, 100 steps | 108.6 | 534.0 | 4.9× | 97.2 | 1039.7 | 10.7× | 1.12× | 0.51× |
-| dag 200×500, 100 steps | 95.5 | 443.7 | 4.6× | 89.4 | 831.6 | 9.3× | 1.07× | 0.53× |
-| dag 1000×100, 100 steps | 96.3 | 494.5 | 5.1× | 105.7 | 870.6 | 8.2× | 0.91× | 0.57× |
-| dag 20×500, 1000 steps | 15.8 | 37.0 | 2.3× | 10.2 | 79.2 | 7.8× | 1.56× | 0.47× |
+| 100 chains of 1000, 1000 steps | 147.4 | 258.4 | 1.8× | 42.6 | 63.1 | 1.5× | 3.46× | 4.09× |
+| 1000 chains of 1000, 100 steps | 195.4 | 1681.9 | 8.6× | 83.5 | 374.5 | 4.5× | 2.34× | 4.49× |
+| 100,000 chains of 10, 100 steps | 228.4 | 1261.6 | 5.5× | 100.2 | 349.6 | 3.5× | 2.28× | 3.61× |
+| 10,000 chains of 100, 100 steps | 190.8 | 1973.1 | 10.3× | 85.7 | 393.4 | 4.6× | 2.22× | 5.01× |
+| dag 50×2000, 100 steps | 91.3 | 441.4 | 4.8× | 76.1 | 764.7 | 10.0× | 1.20× | 0.58× |
+| dag 200×500, 100 steps | 91.3 | 413.0 | 4.5× | 85.0 | 774.1 | 9.1× | 1.07× | 0.53× |
+| dag 1000×100, 100 steps | 83.8 | 388.7 | 4.6× | 82.5 | 762.5 | 9.2× | 1.02× | 0.51× |
+| dag 20×500, 1000 steps | 16.9 | 33.3 | 2.0× | 9.2 | 71.1 | 7.8× | 1.84× | 0.47× |
 
-The effects cases on this build: 100,000 × 10 steps 4.46 / 7.21 ms (1 / 6
-threads), 10,000 × 100 1.46 / 1.73, 10,000 × 1000 9.94 / 4.48, 1,000 × 1000
-1.03 / 0.79, 1,000 × 100 0.14 / 0.42.
+The effects cases on this build (1 / 6 threads, ms per write; before the
+dataflow scheduler the pooled times were 3.57, 1.22, 3.94, 0.65, 0.36):
+100,000 × 10 steps 5.06 / 4.21, 10,000 × 100 1.89 / 1.23, 10,000 × 1000
+14.59 / 4.45, 1,000 × 1000 1.46 / 0.72, 1,000 × 100 0.18 / 0.37. Timings on
+this shared machine drift by 10–20% between runs (Solid's one-thread
+chains moved as much), so compare within a run.
 
 ### How a round runs now
 
@@ -179,15 +182,37 @@ it only if one changed.
 
 ### Limits that remain
 
-- DAGs with cheap cells barely scale (0.9–1.1×). After each write the
+- DAGs with cheap cells barely scale (1.0–1.2×). After each write the
   commit reconciles every dynamic source switch serially (about 49k per
   write here, about 28 ms natively), touching scattered reader sets. One
   thread pays the same cost inline, so the parallel part is a fraction of
   the write.
 - Per-cell atomics (counts, fresh and changed bits) cost about 1 µs per
   cell under contention against about 0.2 µs on one thread. Heavier cells
-  (the 20×500 DAG at 1000 steps) scale 1.56×.
-- 100,000 cheap effects are slower pooled than before this scheduler
-  (7.2 ms against 3.6 ms): every ready cell now goes through the
-  count-and-release machinery even when its sources are all inputs.
-  1,000 cells × 100 steps still runs better on one thread.
+  (the 20×500 DAG at 1000 steps) scale 1.84×.
+- 100,000 cheap effects pooled are still a little slower than before the
+  dataflow scheduler (4.2 against 3.6 ms); the other effects cases are
+  back to their earlier times. 1,000 cells × 100 steps still runs better
+  on one thread.
+
+### Regressions fixed after the scheduler landed
+
+The first measurements of the dataflow scheduler had pooled effects 2–7×
+slower than before it (100,000 × 10: 7.2 ms; natively 40 ns per effect
+against 14) and pooled derived cells about 2× slower. Causes and fixes:
+
+- Three atomic read-modify-writes per slot (taken, fresh, changed). An
+  effect keeps none: no rule reads one, so none is pulled, and each is
+  handed out once. Other blocks take their slots with one `fetch_or` when
+  their run starts and tell what they settled once when it ends; reads on
+  the same thread see it at once. A thread about to wait for another first
+  tells what it settled and gives back the slots it holds but has not
+  started, so the batching cannot make two threads wait on each other.
+- The round's per-slot words were allocated and zeroed on every flush;
+  the round is now kept per thread, and only counted slots are zeroed.
+- Counting sources woke the pool for every round of 4,096 slots or more,
+  even when every slot reads only an input; those are now found in a
+  serial pass and only the rest are counted.
+
+This also sped up the pooled DAGs (50×2000: 97 to 76 ms; 1000×100: 106 to
+83 ms).
