@@ -37,6 +37,9 @@ fn the_tree_names_roles_and_follows_focus() {
             .child(rx::button().id(Ids::Close).size_8().aria_label(Text::fixed("Close")).child(Text::fixed("×")))
             .child(column().id(Ids::Docs).child(Link::new(Text::fixed("Docs")).href(craft_ui::url::Url::from_static("https://example.com"))))
             .child(text(move |cx| Text::data(format!("saved {}", cx[count]))))
+            // A region away from the origin, a button in it: the mirror
+            // nests the button's element in the region's.
+            .child(column().role(Role::Region).aria_label(Text::fixed("Panel")).p_4().child(rx::button().w_16().h_8().child(Text::fixed("Inner"))))
             .into()
     });
     web.frame(0.0);

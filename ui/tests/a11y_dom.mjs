@@ -69,6 +69,16 @@ if (writes !== writesBefore) fail(`an unchanged tree wrote to the DOM ${writes -
 const order = [];
 const walkOrder = (e) => { for (const c of e.children) { order.push(c); walkOrder(c); } };
 walkOrder(layer);
+// A nested element sits where its node is: placed relative to the element
+// it is nested in, which is itself placed (the boxes are the layer's).
+for (const n of nodes) {
+  let el = all.find((e) => e.parentElement && (e.textContent === n.name || e.attrs['aria-label'] === n.name) && n.name);
+  if (!el) continue;
+  let x = 0, y = 0;
+  for (let e = el; e && e !== layer; e = e.parentElement) { x += parseFloat(e.style.left); y += parseFloat(e.style.top); }
+  if (Math.abs(x - n.x) > 0.01 || Math.abs(y - n.y) > 0.01) fail(`${n.name} placed at ${x},${y}, its node at ${n.x},${n.y}`);
+}
+if (!all.some((e) => e.parentElement !== layer)) fail('the tree has no nested element to check placement with');
 // Removed nodes leave the mirror.
 syncAccessibility(layer, nodes.filter((n) => n.name !== 'Docs'), () => {});
 if (docs.parentElement) fail('a removed node stayed');

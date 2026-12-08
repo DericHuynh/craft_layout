@@ -732,14 +732,18 @@ export function syncAccessibility(layer, nodes, act, canvas = null) {
       el._craftStyled = true;
       Object.assign(el.style, { position: 'absolute', opacity: '0', margin: '0', padding: '0', border: '0', overflow: 'hidden', pointerEvents: 'none', fontSize: '1px' });
     }
-    // Only a box that moved is written: an animation moves a few.
-    const box = `${node.x},${node.y},${node.w},${node.h}`;
-    if (el._craftBox !== box) {
-      el._craftBox = box;
-      Object.assign(el.style, { left: `${node.x}px`, top: `${node.y}px`, width: `${node.w}px`, height: `${node.h}px` });
-    }
     const parent = node.parent != null && byId.get(node.parent) && !['button', 'a', 'span', 'input'].includes(byId.get(node.parent).tagName.toLowerCase())
       ? byId.get(node.parent) : layer;
+    // Its box in the layer, kept for its children; placed relative to the
+    // element it is nested in (itself placed absolutely).
+    el._craftAt = [node.x, node.y];
+    const [px, py] = parent === layer ? [0, 0] : parent._craftAt;
+    // Only a box that moved is written: an animation moves a few.
+    const box = `${node.x - px},${node.y - py},${node.w},${node.h}`;
+    if (el._craftBox !== box) {
+      el._craftBox = box;
+      Object.assign(el.style, { left: `${node.x - px}px`, top: `${node.y - py}px`, width: `${node.w}px`, height: `${node.h}px` });
+    }
     // Tree order: right after the last child placed under the same parent
     // (or first), moving it only when it is not there already.
     const before = placed.get(parent);
