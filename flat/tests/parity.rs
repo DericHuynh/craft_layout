@@ -42,14 +42,20 @@ fn random_item(rng: &mut StdRng) -> Item {
     Item { align, fill_weight, margin, free, free_margins }
 }
 
+fn random_arrange(rng: &mut StdRng) -> FlatArrange {
+    match rng.random_range(0..9) { 0 => FlatArrange::Center, 1 => FlatArrange::End, 2 => FlatArrange::SpaceBetween, 3 => FlatArrange::SpaceAround, 4 => FlatArrange::SpaceEvenly, _ => FlatArrange::Start }
+}
+
 fn random_stack(rng: &mut StdRng) -> Stack {
     if rng.random_range(0..4) == 0 { return Stack::DEFAULT; }
     Stack {
         frame: random_frame(rng),
         axis: rng.random_range(0..2),
         gap: if rng.random_range(0..2) == 0 { 0 } else { PX * rng.random_range(0..6) },
-        arrange: match rng.random_range(0..6) { 0 => FlatArrange::Center, 1 => FlatArrange::End, 2 => FlatArrange::SpaceBetween, _ => FlatArrange::Start },
+        arrange: random_arrange(rng),
         wrap: None,
+        line_align: FlatArrange::Start,
+        line_stretch: false,
     }
 }
 
@@ -70,7 +76,8 @@ fn random_grid(rng: &mut StdRng) -> Grid {
 
 /// A row that wraps, its lines `wrap` apart.
 fn random_wrap(rng: &mut StdRng) -> Stack {
-    Stack { axis: rng.random_range(0..2), arrange: FlatArrange::Start, wrap: Some(PX * rng.random_range(0..6)), ..random_stack(rng) }
+    let line_align = if rng.random_range(0..2) == 0 { FlatArrange::Start } else { random_arrange(rng) };
+    Stack { axis: rng.random_range(0..2), wrap: Some(PX * rng.random_range(0..6)), line_align, line_stretch: rng.random_range(0..4) == 0, ..random_stack(rng) }
 }
 
 

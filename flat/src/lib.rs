@@ -72,6 +72,28 @@ pub enum Arrange {
     End,
     /// The room divided equally between the children, none at the edges.
     SpaceBetween,
+    /// Each child an equal part of the room, half on each side.
+    SpaceAround,
+    /// The room divided equally between the children and the edges.
+    SpaceEvenly,
+}
+
+/// Where `n` items `total` long together start in `room` arranged by
+/// `arrange`, and the extra between them: as craft_layout's
+/// `line_start_and_gap`. `start`: where the room starts in window
+/// coordinates (centering rounds there).
+fn arranged(arrange: Arrange, start: Len, room: Len, total: Len, n: Len) -> (Len, Len) {
+    let free = (room - total).max(0);
+    match arrange {
+        Arrange::Start => (0, 0),
+        Arrange::Center => (centered(start, room, total), 0),
+        Arrange::End => (room - total, 0),
+        Arrange::SpaceBetween if n > 1 => (0, nearest_even(free, n - 1)),
+        Arrange::SpaceBetween => (0, 0),
+        Arrange::SpaceAround if n > 0 => { let extra = nearest_even(free, n); (nearest_even(extra, 2), extra) }
+        Arrange::SpaceEvenly if n > 0 => { let extra = nearest_even(free, n + 1); (extra, extra) }
+        Arrange::SpaceAround | Arrange::SpaceEvenly => (0, 0),
+    }
 }
 
 /// Where a child sits across its stack.
@@ -197,11 +219,18 @@ pub struct Stack {
     /// box, and the gap between lines. Lines are greedy, each as thick as
     /// its thickest child.
     pub wrap: Option<Len>,
+    /// In a wrap, how its lines are arranged across it in the room they
+    /// leave (CSS's `align-content`); placement only.
+    pub line_align: Arrange,
+    /// In a wrap, whether its lines share the room they leave across it,
+    /// each growing by an equal part, before `line_align`; placement only:
+    /// what a line holds is not resized.
+    pub line_stretch: bool,
 }
 
 impl Stack {
     /// A column, as craft_ui's `div`.
-    pub const DEFAULT: Stack = Stack { frame: Frame::DEFAULT, axis: 1, gap: 0, arrange: Arrange::Start, wrap: None };
+    pub const DEFAULT: Stack = Stack { frame: Frame::DEFAULT, axis: 1, gap: 0, arrange: Arrange::Start, wrap: None, line_align: Arrange::Start, line_stretch: false };
 }
 
 /// A leaf: a box with no children, sized by its frame or its content.
@@ -1830,10 +1859,25 @@ impl Tree {
             core::array::from_fn(|a| if a == main { self.asks(stack, c, a, || size[a], Some(room[main])) } else { self.contribution(c as usize, a, size[a]) })
         });
         let mut places = Vec::with_capacity(sizes.len());
-        let (mut at, mut line_start) = (0, 0);
+        // The lines across: stretched into the room they leave, else
+        // arranged in it.
+        let n = lines.len() as Len;
+        let total = lines.iter().map(|line| line.1).sum::<Len>() + line_gap * (n - 1).max(0);
+        let free = inner[cross] - total;
+        let (mut line_start, line_between, extra) = if stack.line_stretch && n > 0 && free > 0 {
+            (0, 0, nearest_even(free, n))
+        } else {
+            let (lead, between) = arranged(stack.line_align, corner[cross], inner[cross], total, n);
+            (lead, between, 0)
+        };
+        let mut at = 0;
         for (count, thick) in lines {
-            let mut next = 0;
-            for &(c, size) in &sizes[at..at + count as usize] {
+            let thick = thick + extra;
+            // Along the line: arranged in the room it leaves.
+            let line = &sizes[at..at + count as usize];
+            let used = line.iter().map(|&(c, size)| size[main] + self.margins(c, main)).sum::<Len>() + stack.gap * (count as Len - 1).max(0);
+            let (mut next, between) = arranged(stack.arrange, corner[main], inner[main], used, count as Len);
+            for &(c, size) in line {
                 let margin = [self.logical_margin(c, 0), self.logical_margin(c, 1)];
                 let inside = thick - margin[cross][0] - margin[cross][1];
                 let mut place = [0; 2];
@@ -1841,10 +1885,10 @@ impl Tree {
                 place[main] = place_in(flipped[main], inner[main], corner[main], next + margin[main][0], size[main], size[main], Align::Start);
                 place[cross] = place_in(flipped[cross], inner[cross], corner[cross], line_start + margin[cross][0], inside, size[cross], self.item_of(c).align[cross]);
                 places.push(place);
-                next += margin[main][0] + size[main] + margin[main][1] + stack.gap;
+                next += margin[main][0] + size[main] + margin[main][1] + stack.gap + between;
             }
             at += count as usize;
-            line_start += thick + line_gap;
+            line_start += thick + line_gap + line_between;
         }
         places
     }
@@ -1997,15 +2041,8 @@ impl Tree {
             count += 1;
         }
         if count > 1 { used += stack.gap * (count - 1); }
-        let free = room[main] - used;
-        match stack.arrange {
-            Arrange::Start => (0, 0, used),
-            Arrange::Center => (centered(start, room[main], used), 0, used),
-            Arrange::End => (free, 0, used),
-            // Overflowing, space between falls back to the start.
-            Arrange::SpaceBetween if count > 1 && free > 0 => (0, nearest_even(free, count - 1), used),
-            Arrange::SpaceBetween => (0, 0, used),
-        }
+        let (lead, between) = arranged(stack.arrange, start, room[main], used, count);
+        (lead, between, used)
     }
 }
 

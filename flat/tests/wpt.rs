@@ -82,6 +82,10 @@ fn fields(s: &str) -> Option<Vec<(String, String)>> {
 fn differences(a: &LayoutParams, b: &LayoutParams) -> Vec<String> {
     fn walk(group: &str, field: &str, x: &str, y: &str, out: &mut Vec<String>) {
         if x == y { return; }
+        // Inside an option on both sides: its fields.
+        if let (Some(u), Some(v)) = (x.strip_prefix("Some(").and_then(|r| r.strip_suffix(')')), y.strip_prefix("Some(").and_then(|r| r.strip_suffix(')'))) {
+            return walk(group, field, u, v, out);
+        }
         match (fields(x), fields(y)) {
             (Some(p), Some(q)) if p.len() == q.len() && p.iter().zip(&q).all(|(a, b)| a.0 == b.0) => {
                 for ((name, u), (_, v)) in p.iter().zip(&q) { walk(&format!("{group}.{field}"), name, u, v, out); }
@@ -205,9 +209,19 @@ fn spec_of(params: &LayoutParams, text: Option<&ahem::AhemText>, children: usize
                 craft_layout::Arrange::Center => Arrange::Center,
                 craft_layout::Arrange::End => Arrange::End,
                 craft_layout::Arrange::SpaceBetween => Arrange::SpaceBetween,
-                other => miss(format!("arrange {other:?}"), Arrange::Start),
+                craft_layout::Arrange::SpaceAround => Arrange::SpaceAround,
+                craft_layout::Arrange::SpaceEvenly => Arrange::SpaceEvenly,
             },
             wrap: lines.map(|lines| lines.gap.units()),
+            line_align: lines.map_or(Arrange::Start, |lines| match lines.align {
+                craft_layout::Arrange::Start => Arrange::Start,
+                craft_layout::Arrange::Center => Arrange::Center,
+                craft_layout::Arrange::End => Arrange::End,
+                craft_layout::Arrange::SpaceBetween => Arrange::SpaceBetween,
+                craft_layout::Arrange::SpaceAround => Arrange::SpaceAround,
+                craft_layout::Arrange::SpaceEvenly => Arrange::SpaceEvenly,
+            }),
+            line_stretch: lines.is_some_and(|lines| lines.stretch),
         }),
         (ChildrenLayout::Grid { columns, spacing_x, spacing_y, .. }, _) => {
             let (count, template) = match columns {

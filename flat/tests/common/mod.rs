@@ -35,9 +35,14 @@ pub fn params(spec: &Spec) -> LayoutParams {
             FlatArrange::Center => Arrange::Center,
             FlatArrange::End => Arrange::End,
             FlatArrange::SpaceBetween => Arrange::SpaceBetween,
+            FlatArrange::SpaceAround => Arrange::SpaceAround,
+            FlatArrange::SpaceEvenly => Arrange::SpaceEvenly,
         },
         spacing: lu(gap),
-        lines: match spec.decl { Decl::Stack(Stack { wrap: Some(line_gap), .. }) => Some(craft_layout::Lines::new(lu(line_gap))), _ => None },
+        lines: match spec.decl {
+            Decl::Stack(Stack { wrap: Some(line_gap), line_align, line_stretch, .. }) => Some(craft_layout::Lines { align: arrange_of(line_align), stretch: line_stretch, ..craft_layout::Lines::new(lu(line_gap)) }),
+            _ => None,
+        },
     };
     if let Decl::Grid(grid) = spec.decl {
         p.layout.arrangement = ChildrenLayout::Grid {
@@ -107,3 +112,14 @@ pub fn measure(content: &Content, wrap: Option<Lu>) -> Xy<Lu> {
     }
 }
 
+/// A craft_flat arrangement as craft_layout's.
+pub fn arrange_of(arrange: FlatArrange) -> Arrange {
+    match arrange {
+        FlatArrange::Start => Arrange::Start,
+        FlatArrange::Center => Arrange::Center,
+        FlatArrange::End => Arrange::End,
+        FlatArrange::SpaceBetween => Arrange::SpaceBetween,
+        FlatArrange::SpaceAround => Arrange::SpaceAround,
+        FlatArrange::SpaceEvenly => Arrange::SpaceEvenly,
+    }
+}
