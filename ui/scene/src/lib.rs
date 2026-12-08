@@ -167,6 +167,7 @@ struct LayoutState {
 }
 
 /// A look at the layout rule's state, for tests and diagnostics.
+#[derive(Clone)]
 pub struct SceneStats(Rc<RefCell<LayoutState>>, Rc<core::cell::Cell<usize>>);
 
 impl SceneStats {
@@ -176,6 +177,12 @@ impl SceneStats {
     pub fn last_run(&self) -> LayoutRun { self.0.borrow().last }
     /// How many elements the style rule's last run computed.
     pub fn styles_computed(&self) -> usize { self.1.get() }
+    /// What the last layout says about `el`: overflow and its wrap line.
+    pub fn layout_facts(&self, el: El) -> Option<craft_layout::LayoutFacts> { self.0.borrow().tree.facts(el) }
+    /// The grid `el` lays its children out in, as of the last layout.
+    pub fn grid_geometry(&self, el: El) -> Option<craft_layout::GridGeometry> { self.0.borrow().tree.grid_geometry(el) }
+    /// The cell grid child `el` was placed in, `[column, row]`.
+    pub fn grid_cell(&self, el: El) -> Option<[u32; 2]> { self.0.borrow().tree.grid_cell(el) }
     /// The layout tree as SVG, as of the last run.
     pub fn svg(&self) -> alloc::string::String { self.0.borrow_mut().tree.svg() }
 }

@@ -200,6 +200,24 @@ impl SceneTree {
         let _ = solving.solve_layout_incremental(window);
     }
 
+    /// What the last solve says about `el`: overflow and its wrap line.
+    pub(crate) fn facts(&self, el: El) -> Option<craft_layout::LayoutFacts> {
+        self.rect(el)?;
+        self.layout.layout_facts(self, el)
+    }
+
+    /// The grid `el` lays its children out in, as solved.
+    pub(crate) fn grid_geometry(&self, el: El) -> Option<craft_layout::GridGeometry> {
+        if !self.live(el) { return None; }
+        self.layout.grid_geometry(self, el)
+    }
+
+    /// The cell grid child `el` was placed in, `[column, row]`.
+    pub(crate) fn grid_cell(&self, el: El) -> Option<[u32; 2]> {
+        if !self.live(el) { return None; }
+        self.layout.grid_cell(self, el)
+    }
+
     /// The tree as SVG (craft_layout's dump), for diagnostics.
     pub(crate) fn svg(&mut self) -> alloc::string::String { alloc::format!("<!-- {} elements -->", self.slots.iter().filter(|s| s.live).count()) }
 }
