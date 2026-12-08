@@ -102,6 +102,10 @@ enum Edit { Spec(Spec), Words(Vec<Len>), Remove }
 /// The two trees, kept alike.
 struct Pair {
     flat: Tree,
+    /// Every shown node's size after the last check: what `solve_changes`
+    /// reports against.
+    last: HashMap<Node, [Len; 2]>,
+    changed: Vec<u32>,
     tree: LayoutTree<Content>,
     ids: HashMap<Node, NodeId>,
     nodes: Vec<Node>,
@@ -131,7 +135,7 @@ impl Pair {
         let mut tree: LayoutTree<Content> = LayoutTree::new();
         let t = tree.root();
         tree.update_node_params(&t, params(&root.into())).unwrap();
-        Pair { flat, tree, ids: HashMap::from([(r, t)]), nodes: vec![r], visited: 0, total: 0, multiline: 0, cycles: 0, stale: 0, grid_rows: 0, window: [0; 2], last_set: None }
+        Pair { flat, last: HashMap::new(), changed: Vec::new(), tree, ids: HashMap::from([(r, t)]), nodes: vec![r], visited: 0, total: 0, multiline: 0, cycles: 0, stale: 0, grid_rows: 0, window: [0; 2], last_set: None }
     }
 
     fn is_wrap(&self, node: Node) -> bool {
@@ -325,7 +329,8 @@ impl Pair {
         craft_flat::engine::NOT_CONVERGED.store(false, std::sync::atomic::Ordering::Relaxed);
         let previous = std::mem::replace(&mut self.window, window);
         let last_set = self.last_set.take();
-        self.visited += self.flat.solve(window);
+        let mut changed = std::mem::take(&mut self.changed);
+        self.visited += self.flat.solve_changes(window, &mut changed);
         let converged = !craft_flat::engine::NOT_CONVERGED.load(std::sync::atomic::Ordering::Relaxed);
         if !converged {
             for (axis, changed) in &self.flat.last_passes() {
@@ -337,6 +342,14 @@ impl Pair {
         // The incremental solve as a solve from scratch gives it.
         let live = self.shown();
         let incremental: Vec<[Len; 2]> = live.iter().map(|&n| self.flat.size_of(n)).collect();
+        // Every size that changed is reported.
+        for (k, &n) in live.iter().enumerate() {
+            if self.last.get(&n) != Some(&incremental[k]) {
+                assert!(changed.binary_search(&(n.slot() as u32)).is_ok(), "{context}: {:?} changed from {:?} to {:?}, not reported", self.flat.decl(n), self.last.get(&n), incremental[k]);
+            }
+        }
+        self.last = live.iter().copied().zip(incremental.iter().copied()).collect();
+        self.changed = changed;
         let index: HashMap<Node, usize> = live.iter().enumerate().map(|(k, &n)| (n, k)).collect();
         self.flat.solve_from_scratch(window);
         for (k, &node) in live.iter().enumerate() {

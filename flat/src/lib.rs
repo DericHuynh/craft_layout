@@ -1331,20 +1331,36 @@ impl Tree {
     /// out again ([`solve_edits`](Self::solve_edits)). The number of nodes
     /// whose lengths were laid out.
     pub fn solve(&mut self, window: [Len; 2]) -> usize {
+        self.solve_into(window, None)
+    }
+
+    /// [`solve`](Self::solve), and into `changed`, sorted, the slots whose
+    /// size changed (added, set or moved nodes among them; every slot on
+    /// the first solve): what readers of sizes must see again. Sizes not
+    /// laid out stand.
+    pub fn solve_changes(&mut self, window: [Len; 2], changed: &mut Vec<u32>) -> usize {
+        changed.clear();
+        self.solve_into(window, Some(changed))
+    }
+
+    fn solve_into(&mut self, window: [Len; 2], changed: Option<&mut Vec<u32>>) -> usize {
         if !self.solved {
-            return self.solve_all(window);
+            let laid_out = self.solve_all(window);
+            if let Some(changed) = changed { changed.extend(self.preorder(0)); changed.sort_unstable(); }
+            return laid_out;
         }
         // A new window: an edit to the root's room, laid out as any edit.
+        let before = self.window;
         if window != self.window {
             self.window = window;
             self.dirty.push(0);
         }
-        self.solve_edits()
+        self.solve_edits(changed, before)
     }
 
     /// Lays out what the edits since the last solve can change: the engine
     /// ([`engine::propagate`]) over this tree's links and its kinds' rules.
-    fn solve_edits(&mut self) -> usize {
+    fn solve_edits(&mut self, changed: Option<&mut Vec<u32>>, before: [Len; 2]) -> usize {
         self.min_contents.get_mut().clear();
         let mut dirty = core::mem::take(&mut self.dirty);
         dirty.retain(|&slot| self.kind[slot as usize] != Kind::Free && (slot == 0 || self.parent[slot as usize] != NONE));
@@ -1369,11 +1385,58 @@ impl Tree {
         self.reframed.dedup();
         let mut scratch = self.scratch.take().unwrap_or_default();
         engine::propagate_in(&*self, &dirty, &mut scratch);
+        // What changed: each slot laid out, and the children that follow
+        // them without being laid out (virtual: derived from their
+        // parent's room), down their chains; read as they stood before
+        // the lengths are kept (in the window before), and after.
+        let olds = changed.as_ref().map(|_| {
+            let window = core::mem::replace(&mut self.window, before);
+            let mut seen = engine::Members::new();
+            let mut stack: Vec<u32> = scratch.lengths[0].keys().chain(scratch.lengths[1].keys()).collect();
+            let mut olds = Vec::new();
+            while let Some(slot) = stack.pop() {
+                let s = slot as usize;
+                if s >= self.kind.len() || (s != 0 && self.parent[s] == NONE) || seen.insert(slot, 0).is_some() { continue; }
+                olds.push((slot, self.size_at(s)));
+                for c in self.child_slots(s) {
+                    if self.derived(c as usize, 0) || self.derived(c as usize, 1) { stack.push(c); }
+                }
+            }
+            self.window = window;
+            olds
+        });
+        // Under an edited slot, the followers derive from its edited
+        // declaration: their sizes before cannot be read back, so they are
+        // reported.
+        let reframed = changed.is_some().then(|| {
+            let mut out = Vec::new();
+            // Its children all (what they derive from, and whether they
+            // keep a length, may have changed with it), and below them the
+            // followers.
+            let mut stack: Vec<(u32, bool)> = self.reframed.iter().map(|&s| (s, true)).collect();
+            while let Some((slot, edited)) = stack.pop() {
+                out.push(slot);
+                if (slot as usize) >= self.kind.len() { continue; }
+                for c in self.child_slots(slot as usize) {
+                    if edited || self.derived(c as usize, 0) || self.derived(c as usize, 1) { stack.push((c, false)); }
+                }
+            }
+            out
+        });
         self.reframed.clear();
         dirty.clear();
         self.dirty = dirty;
         for axis in 0..2 { for (slot, content) in scratch.contents[axis].iter() { self.contents[axis].insert(slot, content); } }
         let laid_out = self.keep_lengths(&scratch.lengths);
+        if let (Some(changed), Some(olds), Some(reframed)) = (changed, olds, reframed) {
+            for (slot, old) in olds {
+                if self.size_at(slot as usize) != old { changed.push(slot); }
+            }
+            changed.extend(reframed);
+            changed.sort_unstable();
+            changed.dedup();
+            changed.retain(|&slot| slot == 0 || self.parent[slot as usize] != NONE);
+        }
         // An edit's tables are kept for the next; a large solve's dropped.
         if scratch.capacity() <= 1 << 12 { self.scratch = Some(scratch); }
         laid_out
