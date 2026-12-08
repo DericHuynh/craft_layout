@@ -559,44 +559,40 @@ a real difference.
 
 ### Census of craft_ui's use (2026-12-08)
 
-`ui/src/graph/flat_census.rs`, run over craft_ui's whole suite (83 test
-binaries, 82,613 distinct elements, `CRAFT_SCENE=1
-CRAFT_FLAT_CENSUS=<dir>`). Each element is counted once per binary.
+`ui/src/graph/flat_census.rs`, run over craft_ui's whole suite (`CRAFT_SCENE=1
+CRAFT_FLAT_CENSUS=<dir>`), each element counted once per binary. It counts
+what `craft_flat::layout_params::spec_of` cannot carry (the round trip of a
+declaration through `LayoutParams`), so it follows craft_flat as it grows.
+A first census, from a hand-kept list of features, overstated the gaps
+(alignment per axis, `Fill` and `MinContent` bounds and the size rule were
+already carried).
 
-| Elements | Need nothing missing | Need exactly one item | Need several |
+| Elements | Carried | Carried but text measured by a callback, before shaped text | Not carried |
 | --- | --- | --- | --- |
-| 82,613 | 42,500 (51%) | 12,096 | 28,017 |
+| 81,478 | 81,312 (99.8%) | (14,200 of them) | 166 |
 
-Elements needing exactly one item, by item:
+What the 166 use: positions in pixels (141; free placement), a free layout
+of several children, outlines and containment, a fraction bound, a grid
+start, contour spacing.
 
-| Item | Elements |
-| --- | --- |
-| 5 alignment set per axis | 9,292 |
-| text measured by a callback | 2,381 (+12 fixed) |
-| 16 free placement in a flow | 282 |
-| 10 bounds in `Fill` | 101 |
-| 10 bounds in `MinContent` | 22 |
-| 29, 19, 20, 11 | 6 together |
+### craft_flat laying craft_ui out, checked (2026-12-08)
 
-Elements using each item at all (of 82,613; binaries of 83):
+`ui/src/graph/flat_mirror.rs` (`CRAFT_FLAT=<dir>`): after each layout pass
+of the whole suite, a craft_flat tree of the element store, each text as
+the staircase of its measured sizes (`shape_sized`, bisection over the
+text system's measure), solved from scratch and compared with the store's
+rectangles.
 
-| Item | Elements | Binaries |
-| --- | --- | --- |
-| 10 bounds in `Fill` | 27,864 | 43 |
-| 10 bounds in `MinContent` | 27,479 | 35 |
-| 17 size rule (basis, shrink, fill unit) | 27,448 | 36 |
-| 5 alignment set per axis | 17,274 | 32 |
-| text measured by a callback | 14,397 (+451 fixed) | 55 |
-| 16 free placement in a flow | 429 | 83 |
-| 14 positions and anchors | 141 (+6 free layout) | 26 |
-| 29 geometry, containment | 11 | 10 |
-| 10 bounds in `Frac` | 6 | 5 |
-| 19, 20, 11 | 4 | 3 |
+| Passes | Compared | Rectangles equal | Differing |
+| --- | --- | --- | --- |
+| 34,660 | 30,151 | 5,146,820 | 0 |
 
-So the order is: bounds in `Fill` and `MinContent` and the size rule, which
-mostly occur together (about 27,500 elements each); alignment set per axis;
-text measured by a callback. These would cover nearly all of craft_ui. Items
-13, 15, 18, 21–28 never occur in the suite.
+Passes not compared, by the first element that could not be carried:
+positions in pixels (3,979), a free layout (321), containment and outlines
+(100), a snapped pixel grid (54), turned nodes (27), grid starts (7),
+balanced lines (6), contour spacing (6). So what remains before craft_ui
+lays out on craft_flat: free positions (item 14), then snapping to the
+pixel grid; then the mirror kept incrementally instead of rebuilt.
 
 ## 6g. The engine hosted in craft_planes (2026-12-08)
 
