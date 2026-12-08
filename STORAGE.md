@@ -536,6 +536,47 @@ engines still differ, from scratch) and prints it with both engines'
 rectangles; it also solves a fresh `LayoutTree` to tell a stale oracle from
 a real difference.
 
+### Census of craft_ui's use (2026-12-08)
+
+`ui/src/graph/flat_census.rs`, run over craft_ui's whole suite (83 test
+binaries, 82,613 distinct elements, `CRAFT_SCENE=1
+CRAFT_FLAT_CENSUS=<dir>`). Each element is counted once per binary.
+
+| Elements | Need nothing missing | Need exactly one item | Need several |
+| --- | --- | --- | --- |
+| 82,613 | 42,500 (51%) | 12,096 | 28,017 |
+
+Elements needing exactly one item, by item:
+
+| Item | Elements |
+| --- | --- |
+| 5 alignment set per axis | 9,292 |
+| text measured by a callback | 2,381 (+12 fixed) |
+| 16 free placement in a flow | 282 |
+| 10 bounds in `Fill` | 101 |
+| 10 bounds in `MinContent` | 22 |
+| 29, 19, 20, 11 | 6 together |
+
+Elements using each item at all (of 82,613; binaries of 83):
+
+| Item | Elements | Binaries |
+| --- | --- | --- |
+| 10 bounds in `Fill` | 27,864 | 43 |
+| 10 bounds in `MinContent` | 27,479 | 35 |
+| 17 size rule (basis, shrink, fill unit) | 27,448 | 36 |
+| 5 alignment set per axis | 17,274 | 32 |
+| text measured by a callback | 14,397 (+451 fixed) | 55 |
+| 16 free placement in a flow | 429 | 83 |
+| 14 positions and anchors | 141 (+6 free layout) | 26 |
+| 29 geometry, containment | 11 | 10 |
+| 10 bounds in `Frac` | 6 | 5 |
+| 19, 20, 11 | 4 | 3 |
+
+So the order is: bounds in `Fill` and `MinContent` and the size rule, which
+mostly occur together (about 27,500 elements each); alignment set per axis;
+text measured by a callback. These would cover nearly all of craft_ui. Items
+13, 15, 18, 21–28 never occur in the suite.
+
 ## 7. Open questions
 
 - Chunk size for packed values: bigger chunks amortize the per-chunk header,
