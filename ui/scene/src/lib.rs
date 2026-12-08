@@ -54,7 +54,7 @@ use craft_layout::{LayoutParams, Lu, PixelScale, TreeAdapter, Xy, XyRect};
 
 mod adapter;
 mod flat;
-use adapter::SceneTree;
+use adapter::{At, SceneTree};
 use craft_planes::{Brand, Draft, Dynamic, Input, Keyed, Local, Projection};
 
 /// The local context of brand `B` a scene lives in: craft_planes'
@@ -479,7 +479,7 @@ macro_rules! scene_for {
                     st.tree = SceneTree::new(params_of(ROOT).unwrap_or(LayoutParams::DEFAULT), scale);
                     st.fresh = false;
                     out.reconcile(core::iter::empty());
-                    for (i, &c) in cx.get(children, &ROOT).into_iter().flatten().enumerate() { build(cx, g, nodes, children, resolved, st, c, ROOT, i, &mut run); }
+                    for (i, &c) in cx.get(children, &ROOT).into_iter().flatten().enumerate() { build(cx, g, nodes, children, resolved, st, c, ROOT, At::Index(i), &mut run); }
                 } else {
                     let (changed_nodes, changed_styles, changed_lists) = (changed_nodes.unwrap(), changed_styles.unwrap(), changed_lists.unwrap());
                     // Removals first: a removed element's subtree goes with it.
@@ -493,13 +493,18 @@ macro_rules! scene_for {
                     lists.sort_unstable();
                     for (_, p) in lists {
                         if !st.tree.live(p) { continue; }
+                        // The fewest edits: the children standing in order
+                        // stay; the rest (new, from elsewhere or out of
+                        // place) go before their successor, the last first.
+                        // (A build may take live elements from this list
+                        // into its subtree: places name a sibling, not an
+                        // index.)
+                        let want: Vec<El> = cx.get(children, &p).cloned().unwrap_or_default();
+                        let have = st.tree.children_of(p);
+                        if have == want { continue; }
                         let mut reordered = false;
-                        for (i, &c) in cx.get(children, &p).into_iter().flatten().enumerate() {
-                            if st.tree.live(c) {
-                                if st.tree.parent_of(c) != Some(p) || st.tree.children_of(p).get(i) != Some(&c) { st.tree.place(c, p, i); reordered = true; }
-                            } else {
-                                build(cx, g, nodes, children, resolved, st, c, p, i, &mut run);
-                            }
+                        for (c, before) in crate::reorder(&have, &want) {
+                            if st.tree.live(c) { st.tree.place(c, p, At::Before(before)); reordered = true; } else { build(cx, g, nodes, children, resolved, st, c, p, At::Before(before), &mut run); }
                         }
                         if reordered { run.reordered += 1; }
                     }
@@ -566,21 +571,21 @@ macro_rules! scene_for {
         /// listed order.
         #[allow(clippy::too_many_arguments)]
         fn build<G: Grammar>(
-            cx: &Cx, g: &G, nodes: Keyed<El, Node<G>, B>, children: Keyed<El, Vec<El>, B>, resolved: Projection<El, G::Inherited, B>, st: &mut LayoutState, el: El, parent: El, index: usize,
+            cx: &Cx, g: &G, nodes: Keyed<El, Node<G>, B>, children: Keyed<El, Vec<El>, B>, resolved: Projection<El, G::Inherited, B>, st: &mut LayoutState, el: El, parent: El, at: At,
             run: &mut LayoutRun,
         ) {
-            let mut stack = alloc::vec![(el, parent, index)];
-            while let Some((el, parent, index)) = stack.pop() {
+            let mut stack = alloc::vec![(el, parent, at)];
+            while let Some((el, parent, at)) = stack.pop() {
                 let (Some(node), Some(value)) = (cx.get(nodes, &el), cx.get(resolved, &el)) else { continue };
                 let params = g.params(&node.style, node.content.as_ref(), value);
                 if st.tree.live(el) {
                     st.tree.set_params(el, params);
-                    st.tree.place(el, parent, index);
+                    st.tree.place(el, parent, at);
                 } else {
-                    st.tree.attach(el, parent, index, params);
+                    st.tree.attach(el, parent, at, params);
                 }
                 run.added += 1;
-                if let Some(kids) = cx.get(children, &el) { for (i, &c) in kids.iter().enumerate().rev() { stack.push((c, el, i)); } }
+                if let Some(kids) = cx.get(children, &el) { for (i, &c) in kids.iter().enumerate().rev() { stack.push((c, el, At::Index(i))); } }
             }
         }
 
@@ -590,3 +595,73 @@ macro_rules! scene_for {
 
 scene_for!(dynamic, Dynamic);
 scene_for!(static_root, StaticRoot);
+
+/// The moves that make the list `have` read `want` (the same elements,
+/// `have` perhaps with others the moves leave be): each moved element and
+/// the one it goes before (`None`: last), applied in turn. The longest run
+/// of `want` already in order in `have` stays; the rest go before their
+/// successor, the last first, so one element out of place is one move.
+pub fn reorder<T: Copy + Ord>(have: &[T], want: &[T]) -> Vec<(T, Option<T>)> {
+    let at: alloc::collections::BTreeMap<T, usize> = have.iter().enumerate().map(|(i, &c)| (c, i)).collect();
+    let pos: Vec<Option<usize>> = want.iter().map(|c| at.get(c).copied()).collect();
+    // The longest increasing run of positions (patience sorting): `tails[k]`
+    // the index in `want` ending the best run of length k + 1.
+    let mut tails: Vec<usize> = Vec::new();
+    let mut back: Vec<Option<usize>> = alloc::vec![None; want.len()];
+    for (i, p) in pos.iter().enumerate() {
+        let Some(p) = *p else { continue };
+        let k = tails.partition_point(|&t| pos[t].unwrap() < p);
+        back[i] = k.checked_sub(1).map(|k| tails[k]);
+        if k == tails.len() { tails.push(i) } else { tails[k] = i }
+    }
+    let mut keep = alloc::vec![false; want.len()];
+    let mut at = tails.last().copied();
+    while let Some(i) = at { keep[i] = true; at = back[i]; }
+    let mut moves = Vec::new();
+    for i in (0..want.len()).rev() {
+        if !keep[i] { moves.push((want[i], want.get(i + 1).copied())); }
+    }
+    moves
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::reorder;
+    use alloc::vec::Vec;
+
+    /// The moves applied as `Scene::move_to` does: out, then in at the
+    /// index of the element it goes before (counted without it).
+    fn applied(have: &[u32], moves: &[(u32, Option<u32>)]) -> Vec<u32> {
+        let mut list = have.to_vec();
+        for &(c, before) in moves {
+            list.retain(|&x| x != c);
+            let at = before.and_then(|b| list.iter().position(|&x| x == b)).unwrap_or(list.len());
+            list.insert(at, c);
+        }
+        list
+    }
+
+    #[test]
+    fn reorder_reaches_the_order_with_few_moves() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = |n: usize| { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; (seed % n as u64) as usize };
+        for case in 0..2000 {
+            let n = 1 + case % 12;
+            let mut want: Vec<u32> = (0..n as u32).collect();
+            for i in (1..n).rev() { want.swap(i, next(i + 1)); }
+            let mut have = want.clone();
+            match case % 3 {
+                // One element out of place: one move.
+                0 => { let from = next(n); let c = have.remove(from); have.insert(next(n), c); }
+                1 => for i in (1..n).rev() { have.swap(i, next(i + 1)) },
+                // Others in the list the moves leave be.
+                _ => { for i in (1..n).rev() { have.swap(i, next(i + 1)) } have.insert(next(n + 1), 100); have.insert(next(n + 2), 101); }
+            }
+            let moves = reorder(&have, &want);
+            let got: Vec<u32> = applied(&have, &moves).into_iter().filter(|&x| x < 100).collect();
+            assert_eq!(got, want, "have {have:?} moves {moves:?}");
+            if case % 3 == 0 { assert!(moves.len() <= 1, "one out of place took {moves:?}"); }
+        }
+    }
+}

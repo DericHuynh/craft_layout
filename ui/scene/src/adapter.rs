@@ -48,6 +48,15 @@ pub(crate) struct SceneTree {
 
 fn link(i: u32) -> Option<El> { (i != NONE).then_some(El(i)) }
 
+/// Where among its siblings an element goes.
+#[derive(Clone, Copy)]
+pub(crate) enum At {
+    /// Child this index (counted without it).
+    Index(usize),
+    /// Before this sibling (`None`: last).
+    Before(Option<El>),
+}
+
 impl SceneTree {
     /// A tree of the root alone, with `params`, snapping to `scale`.
     pub(crate) fn new(params: LayoutParams, scale: Option<PixelScale>) -> Self {
@@ -119,26 +128,29 @@ impl SceneTree {
 
     /// Adds `el` (new, or gone before) as child `index` of `parent`, with
     /// `params`; its children come by later calls.
-    pub(crate) fn attach(&mut self, el: El, parent: El, index: usize, params: LayoutParams) {
+    pub(crate) fn attach(&mut self, el: El, parent: El, at: At, params: LayoutParams) {
         debug_assert!(self.live(parent) && !self.live(el));
         self.grow(el);
         self.slots[el.0 as usize] = Slot { live: true, ..EMPTY };
         self.params[el.0 as usize] = params;
-        let before = self.child_at(parent, index);
+        let before = match at { At::Index(index) => self.child_at(parent, index), At::Before(before) => before };
         self.attach_links(el, parent, before);
         let _ = self.register_child_attached(el);
     }
 
-    /// Moves live `el` to be child `index` of `parent` (counted without
-    /// `el`), unless it stands there already.
-    pub(crate) fn place(&mut self, el: El, parent: El, index: usize) {
+    /// Moves live `el` to `at` under `parent`, unless it stands there
+    /// already.
+    pub(crate) fn place(&mut self, el: El, parent: El, at: At) {
         if self.parent_of(el) == Some(parent) {
-            let siblings = self.children_of(parent);
-            if siblings.iter().position(|&c| c == el) == Some(index) { return; }
+            let there = match at {
+                At::Index(index) => self.children_of(parent).iter().position(|&c| c == el) == Some(index),
+                At::Before(before) => link(self.slots[el.0 as usize].next) == before,
+            };
+            if there { return; }
         }
         self.register_child_moving(el, parent);
         self.detach_links(el);
-        let before = self.child_at(parent, index);
+        let before = match at { At::Index(index) => self.child_at(parent, index), At::Before(before) => before };
         self.attach_links(el, parent, before);
         self.register_child_moved(el);
     }

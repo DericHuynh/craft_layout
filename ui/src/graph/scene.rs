@@ -314,8 +314,11 @@ fn apply(cx: &mut crate::rx::Ctx<'static>, scene: UiScene, plan: Plan) {
             for (parent, children) in plan.orders {
                 let Some(&p) = map.get(&parent) else { continue };
                 let want: Vec<craft_scene::El> = children.iter().filter_map(|c| map.get(c).copied()).collect();
-                if cx.get(scene.children, &p).is_some_and(|have| *have != want) {
-                    for (i, c) in want.into_iter().enumerate() { scene.move_to(cx, c, p, i); }
+                let Some(have) = cx.get(scene.children, &p).filter(|have| **have != want).cloned() else { continue };
+                // The fewest moves: what stands in order already stays.
+                for (c, before) in craft_scene::reorder(&have, &want) {
+                    let at = before.and_then(|b| cx.get(scene.children, &p).and_then(|list| list.iter().filter(|&&x| x != c).position(|&x| x == b)));
+                    scene.move_to(cx, c, p, at.unwrap_or(usize::MAX));
                 }
             }
         });
@@ -435,3 +438,4 @@ pub(crate) fn grid_cell(el: El) -> Option<[u32; 2]> {
     let s = MAP.with(|m| m.borrow().get(&el).copied())?;
     STATS.with(|st| st.borrow().as_ref()?.grid_cell(s))
 }
+
