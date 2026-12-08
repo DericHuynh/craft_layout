@@ -655,12 +655,15 @@ every child a changed list no longer holds leaves the tree); and the
 solve's report alone as what moves (a node whose kept content changed
 but not its size re-broke its parent's wrap: hence `Tree::reached`).
 
-**An engine defect it found:** one step in 89,986 where craft_flat's
+**A cycle, not a defect:** one step in 89,986 where craft_flat's
 incremental solve differs from its solve from scratch (seed 164, step
-15: a child added to a grid that fills a column fitting its content; the
-grid keeps a height of nothing, from scratch it has 15 px). The rule's
-tree equals the inputs' there, so it is the engine's; the test lists it
-as known and fails on any other.
+15, minimized to 9 nodes: a grid added to a `Fill`-height grid in a
+column inside a column wrap). The rule's tree equals the inputs' there,
+and craft_layout's `LayoutTree` reports a cycle on the same tree: a
+column wrap whose children fill across (§6e), whose fixed point depends
+on where a solve starts. The test asks `LayoutTree` on every differing
+step, counts cycles apart, as `flat/tests/parity.rs` excludes them, and
+fails on any other difference; 3,000 seeds give none.
 
 **Limits.** A row that grows makes its column, and so the root, the
 highest parent: the walk covers the whole tree (3,002 positions computed

@@ -19,3 +19,5 @@ craft_planes = { path = "../../reactive/planes" }
 
 [dev-dependencies]
 rand = "0.9"
+# The minimizer asks craft_layout's LayoutTree whether a tree is a cycle.
+craft_layout = { path = "../..", default-features = false }

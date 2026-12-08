@@ -13,6 +13,9 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+#[path = "../../tests/common/mod.rs"]
+mod common;
+
 fn length(rng: &mut StdRng) -> Len { PX * rng.random_range(0..60) + rng.random_range(0..4) * (PX / 4) }
 
 fn random_frame(rng: &mut StdRng) -> Frame {
@@ -138,18 +141,11 @@ fn published(cx: &Cx, layout: &Layout) -> BTreeMap<Id, Rect> {
     layout.preorder(cx).into_iter().filter_map(|id| Some((id, layout.bounds_of(cx, id)?))).collect()
 }
 
-/// Steps where craft_flat's own incremental solve differs from its solve
-/// from scratch (an engine defect, not the hosting's: the rule's tree equals
-/// the inputs' tree there). Seed 164, step 15: a child added to a grid that
-/// fills a column fitting its content; the grid keeps a height of nothing,
-/// a solve from scratch gives it 15 px (`STORAGE.md` §6g).
-const KNOWN_ENGINE: &[(u64, usize)] = &[(164, 15)];
-
 #[test]
 fn edits_publish_what_the_engine_walks_and_equal_a_tree_from_scratch() {
     let seeds: u64 = std::env::var("SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(200);
     let (mut walked_total, mut published_total, mut steps) = (0usize, 0usize, 0usize);
-    let (mut engine_differs, mut solve_differs, mut structure_differs, mut unknown_engine) = (0, 0, 0, 0);
+    let (mut engine_differs, mut solve_differs, mut structure_differs, mut cycles) = (0, 0, 0, 0);
     let only: Option<u64> = std::env::var("SEED").ok().and_then(|s| s.parse().ok());
     for seed in 0..seeds {
         if only.is_some_and(|o| o != seed) { continue; }
@@ -167,6 +163,7 @@ fn edits_publish_what_the_engine_walks_and_equal_a_tree_from_scratch() {
             ids.push(layout.add(&mut cx, parent, spec, &words));
         }
         for step in 0..30 {
+            let before = (snapshot(&cx, &layout), window);
             for _ in 0..rng.random_range(1..4) {
                 ids.retain(|id| cx.get(layout.nodes, id).is_some());
                 let id = ids[rng.random_range(0..ids.len())];
@@ -247,8 +244,11 @@ fn edits_publish_what_the_engine_walks_and_equal_a_tree_from_scratch() {
                 // what differs; else the rule built another tree.
                 let own = stats.__solved_from_scratch();
                 if own == scratch {
-                    solve_differs += 1;
-                    if !KNOWN_ENGINE.contains(&(seed, step)) { unknown_engine += 1; }
+                    // A cycle LayoutTree reports: a fixed point that depends
+                    // on history, not compared. Else craft_flat's defect.
+                    let now = snapshot(&cx, &layout);
+                    if cyclic(&now, window) { cycles += 1; } else { solve_differs += 1; }
+                    if std::env::var("MINIMIZE").is_ok() { minimize(before.0, before.1, now, window); }
                 } else {
                     eprintln!("seed {seed} step {step}: the rule's tree is not the inputs' tree");
                     for (id, (kids, spec, words)) in stats.__structure() {
@@ -265,9 +265,9 @@ fn edits_publish_what_the_engine_walks_and_equal_a_tree_from_scratch() {
             }
         }
     }
-    println!("{steps} steps: {walked_total} rectangles walked, {published_total} published; {engine_differs} incremental trees differing from scratch: {solve_differs} by craft_flat's incremental solve, {structure_differs} by the rule's tree");
-    assert_eq!(structure_differs, 0);
-    assert_eq!(unknown_engine, 0, "craft_flat's incremental solve differs from scratch where it is not known to");
+    println!("{steps} steps: {walked_total} rectangles walked, {published_total} published; {engine_differs} incremental trees differing from scratch: {cycles} where LayoutTree reports a cycle, {solve_differs} by craft_flat's incremental solve, {structure_differs} by the rule's tree");
+    assert_eq!(structure_differs, 0, "the rule's tree is the inputs' tree");
+    assert_eq!(solve_differs, 0, "craft_flat's incremental solve equals its solve from scratch where there is no cycle");
 }
 
 /// A column of `n` rows, each a wrapping text that fills the row and a
@@ -337,4 +337,137 @@ fn a_reader_of_one_rectangle_runs_when_it_changes() {
     layout.set_words(&mut cx, texts[10], &back);
     let _ = cx[reader];
     assert!(runs.get() <= base + 2);
+}
+
+/// The layout's tree as nodes in preorder: each one's parent (an index
+/// before it), declaration and words; by id.
+type Snapshot = Vec<(Id, Option<Id>, Spec, Vec<Len>)>;
+
+fn snapshot(cx: &Cx, layout: &Layout) -> Snapshot {
+    layout.preorder(cx).into_iter().map(|id| { let e = cx.get(layout.nodes, &id).unwrap(); (id, e.parent, e.spec, e.words.clone()) }).collect()
+}
+
+/// craft_flat trees of `nodes` (built in order, each under its parent):
+/// rectangles by id, for a tree solved once in `window`.
+fn build_tree(nodes: &Snapshot) -> (Tree, BTreeMap<Id, craft_flat::Node>) {
+    let (mut tree, root) = Tree::new(nodes[0].2);
+    let mut at = BTreeMap::new();
+    at.insert(nodes[0].0, root);
+    for (id, parent, spec, words) in &nodes[1..] {
+        let Some(&p) = parent.and_then(|p| at.get(&p)) else { continue };
+        let made = match spec.decl { Decl::Text(t) => tree.add_text(p, None, t, spec.item, words), _ => tree.add(p, None, *spec) };
+        if let Some(n) = made { at.insert(*id, n); }
+    }
+    (tree, at)
+}
+
+fn rects(tree: &Tree, at: &BTreeMap<Id, craft_flat::Node>) -> BTreeMap<Id, Rect> {
+    let back: BTreeMap<usize, Id> = at.iter().map(|(id, n)| (n.slot(), *id)).collect();
+    let mut out = BTreeMap::new();
+    tree.walk(|n, r| { out.insert(back[&n.slot()], r); });
+    out
+}
+
+/// Whether going from `before` to `after` (one node added, specs or words
+/// changed, the window changed) incrementally gives other rectangles than
+/// `after` from scratch.
+fn differs(before: &Snapshot, wb: [Len; 2], after: &Snapshot, wa: [Len; 2]) -> bool {
+    let (mut tree, mut at) = build_tree(before);
+    tree.solve(wb);
+    // The added nodes, under their parents, at their places.
+    for (k, (id, parent, spec, words)) in after.iter().enumerate() {
+        if at.contains_key(id) {
+            let old = before.iter().find(|n| n.0 == *id).unwrap();
+            if old.2 != *spec { if !tree.set(at[id], *spec) { return false; } }
+            if old.3 != *words { tree.set_words(at[id], words); }
+            continue;
+        }
+        let Some(&p) = parent.and_then(|p| at.get(&p)) else { continue };
+        // Before the next sibling already in the tree.
+        let next = after[k + 1..].iter().find(|n| n.1 == *parent && at.contains_key(&n.0)).map(|n| at[&n.0]);
+        let made = match spec.decl { Decl::Text(t) => tree.add_text(p, next, t, spec.item, words), _ => tree.add(p, next, *spec) };
+        if let Some(n) = made { at.insert(*id, n); }
+    }
+    // Moves, as the rule applies them: each parent's children from the last
+    // back, each before the one placed after it, one in place left alone.
+    for (pid, _, _, _) in after.iter() {
+        let Some(&pn) = at.get(pid) else { continue };
+        let mut next: Option<craft_flat::Node> = None;
+        for (id, _, _, _) in after.iter().filter(|n| n.1 == Some(*pid)).collect::<Vec<_>>().into_iter().rev() {
+            let Some(&n) = at.get(id) else { continue };
+            if tree.parent(n) != Some(pn) || tree.next_sibling(n) != next { if !tree.move_to(n, pn, next) { return false; } }
+            next = Some(n);
+        }
+    }
+    tree.solve(wa);
+    let incremental = rects(&tree, &at);
+    let (mut fresh, fat) = build_tree(after);
+    fresh.solve(wa);
+    incremental != rects(&fresh, &fat)
+}
+
+/// Removes subtrees (from both snapshots) while the incremental solve
+/// still differs; prints what is left.
+fn minimize(mut before: Snapshot, wb: [Len; 2], mut after: Snapshot, wa: [Len; 2]) {
+    assert!(differs(&before, wb, &after, wa), "not reproduced on a plain tree");
+    let below = |nodes: &Snapshot, top: Id| -> Vec<Id> {
+        let mut out = vec![top];
+        let mut k = 0;
+        while k < out.len() { let p = out[k]; out.extend(nodes.iter().filter(|n| n.1 == Some(p)).map(|n| n.0)); k += 1; }
+        out
+    };
+    loop {
+        let mut shrunk = false;
+        for id in after.iter().map(|n| n.0).skip(1).collect::<Vec<_>>() {
+            let gone = below(&after, id);
+            let b: Snapshot = before.iter().filter(|n| !gone.contains(&n.0)).cloned().collect();
+            let a: Snapshot = after.iter().filter(|n| !gone.contains(&n.0)).cloned().collect();
+            if a.len() < after.len() && differs(&b, wb, &a, wa) { before = b; after = a; shrunk = true; }
+        }
+        // Declarations made plain where it still differs.
+        if !shrunk { break; }
+    }
+    eprintln!("minimized: window {wb:?} -> {wa:?}");
+    for n in &after { eprintln!("  {:?} under {:?}: {:?} words {:?}{}", n.0, n.1, n.2, n.3, if before.iter().any(|b| b.0 == n.0) { "" } else { "   <- added" }); }
+    let (mut tree, at) = build_tree(&after);
+    tree.solve(wa);
+    eprintln!("  from scratch: {:?}", rects(&tree, &at));
+    use std::sync::atomic::Ordering::Relaxed;
+    craft_flat::engine::NOT_CONVERGED.store(false, Relaxed);
+    let (mut t, a) = build_tree(&before);
+    t.solve(wb);
+    let quiet = !craft_flat::engine::NOT_CONVERGED.load(Relaxed);
+    differs(&before, wb, &after, wa);
+    eprintln!("  first solve converged: {quiet}; incremental converged: {}", !craft_flat::engine::NOT_CONVERGED.load(Relaxed));
+    eprintln!("  LayoutTree reports a cycle: {}", cyclic(&after, wa));
+    let _ = (&mut t, a);
+}
+
+/// Whether craft_layout's `LayoutTree` reports a cycle laying `nodes` out
+/// in `window`: lengths that read each other (a column wrap whose children
+/// fill across, `STORAGE.md` §6e), whose fixed point can depend on where a
+/// solve starts, so incremental and from-scratch solves are not compared
+/// there (as `flat/tests/parity.rs` does not compare them).
+fn cyclic(nodes: &Snapshot, window: [Len; 2]) -> bool {
+    use craft_layout::{LayoutTree, Lu, NodeId, Xy};
+    let mut lt: LayoutTree<common::Content> = LayoutTree::new();
+    let r = lt.root();
+    lt.update_node_params(&r, common::params(&nodes[0].2)).unwrap();
+    let mut handles: BTreeMap<Id, NodeId> = BTreeMap::new();
+    handles.insert(nodes[0].0, r.into());
+    for (id, parent, spec, words) in &nodes[1..] {
+        // Under a node that holds no children: laid out by neither.
+        let Some(p) = *parent else { continue };
+        let Some(&q) = handles.get(&p) else { continue };
+        if !nodes.iter().any(|n| n.0 == p && container(&n.2)) { continue; }
+        let content = match spec.decl {
+            Decl::Text(text) => Some(common::Content::Words { words: words.clone(), space: text.space, line: text.line }),
+            Decl::Leaf(Leaf { content: Some(size), .. }) => Some(common::Content::Fixed(size)),
+            _ => None,
+        };
+        let n: NodeId = match content { Some(c) => lt.add_node_with_context(&q, common::params(spec), c), None => lt.add_node(&q, common::params(spec)) }.unwrap().into();
+        handles.insert(*id, n);
+    }
+    lt.solve_layout_with_measure(Xy::new(common::lu(window[0]), common::lu(window[1])), |_, c, wrap| c.map_or(Xy::new(Lu::ZERO, Lu::ZERO), |c| common::measure(c, wrap))).is_err()
+        || lt.warnings().iter().any(|w| format!("{w:?}").contains("Cycle"))
 }
