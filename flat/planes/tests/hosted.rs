@@ -46,7 +46,15 @@ fn random_item(rng: &mut StdRng) -> Item {
     // Now and then placed freely, its margins moving it half the time.
     let free = rng.random_range(0..8) == 0;
     let free_margins = free && rng.random_range(0..2) == 0;
-    Item { align, fill_weight, margin, free, free_margins }
+    // Free ones placed at a point now and then.
+    let mut at = |rng: &mut StdRng| match rng.random_range(0..8) {
+        0 => Some(craft_flat::Place { at: craft_flat::At::Px(length(rng) / 2), anchor: [0, 32768, 65536, 16384][rng.random_range(0..4)] }),
+        1 => Some(craft_flat::Place { at: craft_flat::At::FromEnd(length(rng) / 2), anchor: [0, 32768, 65536][rng.random_range(0..3)] }),
+        2 => Some(craft_flat::Place { at: craft_flat::At::Frac(rng.random_range(0..65537)), anchor: [0, 32768, 65536][rng.random_range(0..3)] }),
+        _ => None,
+    };
+    let place = if free { [at(rng), at(rng)] } else { [None; 2] };
+    Item { align, fill_weight, margin, free, free_margins, place }
 }
 
 fn random_arrange(rng: &mut StdRng) -> FlatArrange {

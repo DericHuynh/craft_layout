@@ -107,6 +107,27 @@ pub enum Align {
     End,
 }
 
+/// Where a free child's reference point is along an axis of its parent's
+/// content box (craft_layout's `Pos::{Pixels, PixelsFromEnd, Frac}`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum At {
+    /// This far in from the start.
+    Px(Len),
+    /// This far in from the end (CSS `right`, `bottom`).
+    FromEnd(Len),
+    /// This fraction (of 65536) of the box in from the start.
+    Frac(Len),
+}
+
+/// A free child's position along an axis: its reference point, and which
+/// point of its own box sits there (a fraction of its length, of 65536:
+/// 0 its start, 65536 its end).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Place {
+    pub at: At,
+    pub anchor: Len,
+}
+
 /// A minimum or maximum.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Bound {
@@ -375,10 +396,13 @@ pub struct Item {
     /// box: from its start the start margin pushes it in, from its end the
     /// end margin pulls it back, centered both by half.
     pub free_margins: bool,
+    /// Placed freely, where it is along x and y instead of by its
+    /// alignment.
+    pub place: [Option<Place>; 2],
 }
 
 impl Default for Item {
-    fn default() -> Self { Item { align: [Align::Start; 2], fill_weight: PX, margin: [[0; 2]; 2], free: false, free_margins: false } }
+    fn default() -> Self { Item { align: [Align::Start; 2], fill_weight: PX, margin: [[0; 2]; 2], free: false, free_margins: false, place: [None; 2] } }
 }
 
 /// A node to build: its declaration and its place in its parent.
@@ -507,11 +531,21 @@ pub fn shape_sized(limit: usize, mut measure: impl FnMut(Option<Len>) -> [Len; 2
         down.push(Shaped { from: hi + 1, width: value[0], height: value[1] });
         value = at;
     }
+    let narrowest = measure(Some(0));
     loop {
         if down.len() > limit { return None; }
-        if hi == 0 || measure(Some(0)) == value {
+        if hi == 0 || narrowest == value {
             down.push(Shaped { from: 0, width: value[0], height: value[1] });
             break;
+        }
+        // Greedy breaking holds a result from its widest line with more
+        // than one word on up: most often its widest, tried first.
+        if value[0] > 0 && value[0] < hi && measure(Some(value[0])) == value { hi = value[0]; }
+        if measure(Some(hi - 1)) != value {
+            down.push(Shaped { from: hi, width: value[0], height: value[1] });
+            value = measure(Some(hi - 1));
+            hi -= 1;
+            continue;
         }
         // The least width giving `value`: `top` gives it, `lo` not.
         let (mut lo, mut top) = (0, hi);
@@ -525,6 +559,24 @@ pub fn shape_sized(limit: usize, mut measure: impl FnMut(Option<Len>) -> [Len; 2
     }
     down.reverse();
     Some(down)
+}
+
+/// `edge` snapped to the device pixel grid at `scale` device pixels per
+/// pixel (of 65536), as craft_layout snaps a published edge: to the device
+/// pixel it lands on (ties away from zero), back in units (half to even).
+/// Each edge alone: snapping is a pass over the rectangles a walk gives.
+pub fn snap_edge(edge: Len, scale: Len) -> Len {
+    if scale <= 0 { return edge; }
+    let (per_px, per_one) = (1i128 << 16, 1i128 << 16);
+    let product = edge as i128 * scale as i128;
+    let denominator = per_px * per_one;
+    let pixel = (product.unsigned_abs() + denominator as u128 / 2) / denominator as u128;
+    let pixel = if product < 0 { -(pixel as i128) } else { pixel as i128 };
+    let numerator = pixel * per_px * per_one;
+    let s = scale as i128;
+    let (q, r) = (numerator.div_euclid(s), numerator.rem_euclid(s));
+    let q = if 2 * r > s || (2 * r == s && q % 2 != 0) { q + 1 } else { q };
+    q.clamp(-(i64::MAX as i128 - 1), i64::MAX as i128 - 1) as Len
 }
 
 /// Interned values of one type; id 0 is the default.
@@ -1267,18 +1319,34 @@ impl Tree {
     fn free_start(&self, c: u32, axis: Axis, start: Len, inner: Len, size: Len) -> Len {
         let item = self.item_of(c);
         let flipped = self.frame(self.parent[c as usize] as usize).flipped[axis];
-        let at = match (item.align[axis], flipped) {
-            (Align::Center, _) => start + centered(start, inner, size),
-            (Align::Start, false) | (Align::End, true) => start,
-            (Align::End, false) | (Align::Start, true) => start + inner - size,
+        let scale = |v: Len, f: Len| nearest_even(v * f, 1 << 16);
+        let at = match item.place[axis] {
+            // As craft_layout's `resolve_position`: a reference point from
+            // the origin edge (the far one where flipped), its anchor there.
+            Some(Place { at: reference, anchor }) => {
+                let (origin, far) = if flipped { (start + inner, start) } else { (start, start + inner) };
+                let point = match reference {
+                    At::Px(p) => if flipped { origin - p } else { origin + p },
+                    At::FromEnd(p) => if flipped { far + p } else { far - p },
+                    At::Frac(f) => { let off = scale(inner, f); if flipped { origin - off } else { origin + off } }
+                };
+                let offset = scale(size, anchor);
+                if flipped { point + offset - size } else { point - offset }
+            }
+            None => match (item.align[axis], flipped) {
+                (Align::Center, _) => start + centered(start, inner, size),
+                (Align::Start, false) | (Align::End, true) => start,
+                (Align::End, false) | (Align::Start, true) => start + inner - size,
+            },
         };
         if !item.free_margins { return at; }
         let m = item.margin[axis];
         let first = if flipped { m[1] } else { m[0] };
-        let shift = match item.align[axis] {
-            Align::Start => first,
-            Align::End => first - (m[0] + m[1]),
-            Align::Center => first - nearest_even(m[0] + m[1], 2),
+        let shift = match (item.place[axis], item.align[axis]) {
+            (Some(place), _) => first - scale(m[0] + m[1], place.anchor),
+            (None, Align::Start) => first,
+            (None, Align::End) => first - (m[0] + m[1]),
+            (None, Align::Center) => first - nearest_even(m[0] + m[1], 2),
         };
         if flipped { at - shift } else { at + shift }
     }

@@ -21,6 +21,8 @@ use craft_layout::{
 
 use super::Node;
 
+pub(crate) mod flat;
+
 /// An element of the tree: its slot and the slot's generation when it was
 /// made.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -75,12 +77,14 @@ pub(crate) struct Elements {
     /// the elements whose links, parameters or content changed since
     /// `take_touched`, possibly repeated.
     touched: Option<Vec<El>>,
+    /// craft_flat's tree, where it lays the store out (`flat`).
+    flat: Option<alloc::boxed::Box<flat::Flat>>,
 }
 
 impl Elements {
     /// A tree of one element, the root, with `params` and `node`.
     pub(crate) fn new(params: LayoutParams, node: Node) -> Self {
-        let mut tree = Elements { slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), params: ParamsTable::new(), free: Vec::new(), layout: LayoutData::new(), moved: Vec::new(), touched: None };
+        let mut tree = Elements { slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), params: ParamsTable::new(), free: Vec::new(), layout: LayoutData::new(), moved: Vec::new(), touched: None, flat: flat::wanted().then(|| alloc::boxed::Box::new(flat::Flat::new())) };
         let id = tree.params.intern(&params);
         tree.slots.push(Slot { generation: 0, parent: NONE, first: NONE, last: NONE, next: NONE, prev: NONE, params: Some(id), hidden: params.node.disabled, published: false, ticket: 0 });
         tree.nodes.push(Some(node));
@@ -273,12 +277,20 @@ impl Elements {
     /// Lays the tree out in `window`, reevaluating what the edits since the
     /// last solve reach.
     pub(crate) fn solve(&mut self, window: Xy<Lu>) -> Result<BatchLayoutStats, BatchLayoutError> {
+        if let Some(stats) = self.flat_solve(window) { return Ok(stats); }
         self.solve_layout_incremental(window)
+    }
+
+    /// Passes craft_flat laid out, and passes craft_layout did instead
+    /// (`flat`); `None` where craft_flat does not lay the store out.
+    pub fn flat_passes(&self) -> Option<(u64, u64)> {
+        self.flat.as_ref().map(|f| (f.flat_passes, f.fallback_passes))
     }
 
     /// The device pixels per logical pixel that rectangles snap to; `None`
     /// for no snapping.
     pub(crate) fn set_pixel_scale(&mut self, scale: Option<PixelScale>) {
+        if let Some(f) = &mut self.flat { f.scale = scale.map(|s| s.get().units()); }
         self.layout.set_pixel_scale(scale);
     }
 
@@ -302,6 +314,7 @@ impl Elements {
     #[inline]
     fn touch(&mut self, el: El) {
         if let Some(t) = &mut self.touched { t.push(el); }
+        if let Some(f) = &mut self.flat { f.touched.push(el); }
     }
 
     /// Links detached `el` under `parent`, before `before` or last.

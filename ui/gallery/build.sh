@@ -5,7 +5,8 @@
 # HTTP, for example with `node serve.mjs`.
 set -e
 cd "$(dirname "$0")"
-cargo build --release --target wasm32-unknown-unknown --features gpu
+# Extra features as arguments, e.g. `./build.sh flat-layout`.
+cargo build --release --target wasm32-unknown-unknown --features "gpu $*"
 wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section --out-dir www target/wasm32-unknown-unknown/release/craft_ui_gallery.wasm
 rm -f www/craft_ui_gallery.wasm
 cp ../web/craft-canvas.js www/

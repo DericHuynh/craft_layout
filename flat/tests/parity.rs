@@ -49,7 +49,18 @@ fn random_item(rng: &mut StdRng) -> Item {
     // Now and then placed freely, its margins moving it half the time.
     let free = rng.random_range(0..8) == 0;
     let free_margins = free && rng.random_range(0..2) == 0;
-    Item { align, fill_weight, margin, free, free_margins }
+    Item { align, fill_weight, margin, free, free_margins, place: [None; 2] }
+}
+
+/// A free child's position along an axis, or none (its alignment).
+fn random_place(rng: &mut StdRng) -> Option<craft_flat::Place> {
+    use craft_flat::{At, Place};
+    match rng.random_range(0..4) {
+        0 => Some(Place { at: At::Px(length(rng) / 2), anchor: [0, 32768, 65536, 16384][rng.random_range(0..4)] }),
+        1 => Some(Place { at: At::FromEnd(length(rng) / 2), anchor: [0, 32768, 65536][rng.random_range(0..3)] }),
+        2 => Some(Place { at: At::Frac(rng.random_range(0..65537)), anchor: [0, 32768, 65536][rng.random_range(0..3)] }),
+        _ => None,
+    }
 }
 
 fn random_arrange(rng: &mut StdRng) -> FlatArrange {
@@ -179,7 +190,10 @@ impl Pair {
         let stacks = self.stacks();
         let parent = stacks[rng.random_range(0..stacks.len())];
         let before = self.before(rng, parent);
-        let item = random_item(rng);
+        let mut item = random_item(rng);
+        // Free ones placed at a point now and then (drawn apart, so the
+        // trees stay the stream's).
+        if item.free { item.place = [random_place(&mut self.coin), random_place(&mut self.coin)]; }
         let wrapped = self.is_wrap(parent);
         // No text in a column wrap: LayoutTree measures one there at its
         // unwrapped width whatever width it is given (a known defect,
@@ -256,7 +270,8 @@ impl Pair {
     fn set(&mut self, rng: &mut StdRng) {
         let node = self.nodes[rng.random_range(0..self.nodes.len())];
         let id = self.ids[&node];
-        let item = if node == self.flat.root() { Item::default() } else { random_item(rng) };
+        let mut item = if node == self.flat.root() { Item::default() } else { random_item(rng) };
+        if item.free { item.place = [random_place(&mut self.coin), random_place(&mut self.coin)]; }
         let spec = match self.flat.decl(node) {
             Decl::Stack(old) => {
                 // A wrap stays one.
@@ -676,4 +691,31 @@ fn frame_of(decl: &Decl) -> Frame {
         Decl::Text(text) => text.frame,
         Decl::Grid(grid) => grid.frame,
     }
+}
+
+#[test]
+fn snapped_to_a_pixel_grid_the_rectangles_are_ours_snapped_edge_by_edge() {
+    let window = [PX * 640, PX * 480];
+    craft_flat::WIDE.store(0, std::sync::atomic::Ordering::Relaxed);
+    let (mut checked, mut cycles) = (0, 0);
+    for seed in 0..400u64 {
+        let mut rng = StdRng::seed_from_u64(seed ^ salt());
+        let mut pair = Pair::new(&mut rng);
+        for _ in 0..rng.random_range(1..60) { pair.add(&mut rng); }
+        let scale = [1.25, 1.5, 2.0, 2.25, 3.0, 1.75, 2.625][seed as usize % 7];
+        let factor = craft_layout::Factor::from_f64(scale);
+        pair.tree.set_pixel_scale(craft_layout::PixelScale::new(factor));
+        pair.flat.solve(window);
+        pair.tree.solve_layout_with_measure(Xy::new(lu(window[0]), lu(window[1])), |_, content, wrap| content.map_or(Xy::new(Lu::ZERO, Lu::ZERO), |c| measure(c, wrap))).unwrap();
+        if pair.tree.warnings().iter().any(|w| matches!(w, craft_layout::LayoutWarning::Cycle { .. })) { cycles += 1; continue; }
+        let mut rects = HashMap::new();
+        pair.flat.walk(|node, rect| { rects.insert(node, rect.map(|e| craft_flat::snap_edge(e, factor.units()))); });
+        for node in pair.shown() {
+            let r = pair.tree.layout(&pair.ids[&node]).unwrap();
+            let theirs = [r.x[0], r.x[1], r.y[0], r.y[1]].map(|v| v.units());
+            assert_eq!(rects[&node], theirs, "seed {seed} at scale {scale}: {:?}", pair.flat.decl(node));
+            checked += 1;
+        }
+    }
+    println!("{checked} snapped rectangles, all exact; {cycles} trees not compared (cycles)");
 }

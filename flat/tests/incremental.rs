@@ -80,3 +80,24 @@ fn a_staircase_found_by_bisection_is_the_one_greedy_breaking_gives() {
     assert_eq!(found, exact);
     assert!(exact.len() > 5);
 }
+
+#[test]
+fn staircases_found_by_bisection_equal_greedy_breaking_on_random_texts() {
+    use craft_flat::{break_lines, shape, shape_sized};
+    let mut seed = 7u64;
+    let mut next = || { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed >> 33) as i64 };
+    let (mut all_calls, mut all_steps) = (0, 0);
+    for _ in 0..300 {
+        let n = 1 + next() % 30;
+        let words: Vec<Len> = (0..n).map(|_| (next() % 80) * PX + next() % PX).collect();
+        let (space, line) = ((next() % 8) * PX, 14 * PX);
+        let mut calls = 0;
+        let exact = shape(|wrap| { let (lines, widest, next) = break_lines(&words, space, wrap); (widest, line * lines as Len, next) });
+        let found = shape_sized(4096, |wrap| { calls += 1; let (lines, widest, _) = break_lines(&words, space, wrap.unwrap_or(Len::MAX)); [widest, line * lines as Len] }).unwrap();
+        assert_eq!(found, exact, "{words:?} {space}");
+        all_calls += calls;
+        all_steps += exact.len();
+    }
+    println!("{all_calls} measures for {all_steps} steps");
+    assert!(all_calls <= 6 * all_steps, "{all_calls} measures for {all_steps} steps");
+}

@@ -13,9 +13,8 @@
 
 use super::{El, Graph};
 use crate::alloc_prelude::*;
-use craft_flat::layout_params::{spec_of, Content};
 use craft_flat::{Decl, Len, Node, Shaped, Tree};
-use craft_layout::{ChildrenLayout, LayoutParams, Lu, TextContent};
+use craft_layout::LayoutParams;
 
 #[cfg(feature = "std")]
 std::thread_local! {
@@ -36,9 +35,6 @@ struct Tally {
     only_flat: u64,
     examples: Vec<String>,
 }
-
-/// Steps past which a text is taken not to be a staircase.
-const STEPS: usize = 4096;
 
 /// Checks the store's last layout against craft_flat's.
 pub(crate) fn check() {
@@ -81,23 +77,9 @@ struct Compared {
 }
 
 /// The store's element `el` as a craft_flat declaration, and its steps
-/// where it is text.
-fn spec(g: &Graph, el: El, root: bool) -> Result<(craft_flat::Spec, Option<Vec<Shaped>>), String> {
-    let mut params = g.tree.params(el).copied().unwrap_or(LayoutParams::DEFAULT);
-    let children = g.tree.children(el).count();
-    // The root places its one child free at its corner: in its flow, alike.
-    if root && matches!(params.layout.arrangement, ChildrenLayout::Free) && children <= 1 {
-        params.layout.arrangement = craft_flat::layout_params::params(&craft_flat::Stack::DEFAULT.into()).layout.arrangement;
-    }
-    let text = params.measure.text != TextContent::None;
-    let spec = spec_of(&params, if text { Content::Measured } else { Content::None }, children).map_err(|m| m.join(" + "))?;
-    if !text { return Ok((spec, None)); }
-    let Some(node) = g.tree.context(el) else { return Err("text without content".into()) };
-    let steps = craft_flat::shape_sized(STEPS, |wrap: Option<Len>| {
-        let size = node.text_size(wrap.map(Lu::from_units));
-        [size.x.units(), size.y.units()]
-    }).ok_or_else(|| String::from("text that is no staircase"))?;
-    Ok((spec, Some(steps)))
+/// where it is text: the backend's own mapping.
+fn spec(g: &Graph, el: El, _root: bool) -> Result<(craft_flat::Spec, Option<Vec<Shaped>>), String> {
+    super::elements::flat::spec(&g.tree, el)
 }
 
 fn compare(g: &Graph) -> Result<Compared, String> {

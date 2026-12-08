@@ -4,7 +4,7 @@
 //! taken from parameters only where the round trip gives them back
 //! exactly; else the fields it could not carry are the reasons.
 
-use crate::{Align, Arrange as FlatArrange, Bound, Decl, Frame, Grid, Item, Leaf, Len, Rule, Size, Spec, Stack, Text, Track};
+use crate::{Align, At, Place, Arrange as FlatArrange, Bound, Decl, Frame, Grid, Item, Leaf, Len, Rule, Size, Spec, Stack, Text, Track};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -88,7 +88,17 @@ pub fn params(spec: &Spec) -> LayoutParams {
         Align::Center => (Pos::Center, Anchor::Center),
         Align::End => (Pos::End, Anchor::End),
     };
-    let [x, y] = spec.item.align.map(pos);
+    let [mut x, mut y] = spec.item.align.map(pos);
+    for (axis, out) in [&mut x, &mut y].into_iter().enumerate() {
+        let Some(place) = spec.item.place[axis] else { continue };
+        let at = match place.at {
+            At::Px(v) => Pos::Pixels(lu(v)),
+            At::FromEnd(v) => Pos::PixelsFromEnd(lu(v)),
+            At::Frac(f) => Pos::Frac(craft_layout::Factor::from_units(f)),
+        };
+        let anchor = match place.anchor { 0 => Anchor::Start, 32768 => Anchor::Center, 65536 => Anchor::End, f => Anchor::Frac(craft_layout::Factor::from_units(f)) };
+        *out = (at, anchor);
+    }
     p.item.position = Xy::new(x.0, y.0);
     p.item.anchor = Xy::new(x.1, y.1);
     p.item.fill_weight = craft_layout::Factor::from_units(spec.item.fill_weight);
@@ -167,16 +177,25 @@ pub fn spec_of(params: &LayoutParams, content: Content, children: usize) -> Resu
         rule: [rule(rules.rule.x), rule(rules.rule.y)],
         flipped: [params.layout.origin_flipped.x, params.layout.origin_flipped.y],
     };
-    let mut align = |p: Pos| match p {
+    let free = params.item.free_placement;
+    let mut place = [None; 2];
+    let mut align = |axis: usize, p: Pos, anchor: Anchor| match p {
         Pos::Start => Align::Start,
         Pos::Center => Align::Center,
         Pos::End => Align::End,
-        other => { miss(format!("position {}", variant(&format!("{other:?}")))); Align::Start }
+        // Free children only: a position in a flow is the flow's.
+        Pos::Pixels(_) | Pos::PixelsFromEnd(_) | Pos::Frac(_) if free => {
+            let at = match p { Pos::Pixels(v) => At::Px(v.units()), Pos::PixelsFromEnd(v) => At::FromEnd(v.units()), Pos::Frac(f) => At::Frac(f.units()), _ => unreachable!() };
+            let anchor = match anchor { Anchor::Start => 0, Anchor::Center => 32768, Anchor::End => 65536, Anchor::Frac(f) => f.units() };
+            place[axis] = Some(Place { at, anchor });
+            Align::Start
+        }
+        other => { miss(format!("position {} in a flow", variant(&format!("{other:?}")))); Align::Start }
     };
-    let aligned = [align(params.item.position.x), align(params.item.position.y)];
+    let aligned = [align(0, params.item.position.x, params.item.anchor.x), align(1, params.item.position.y, params.item.anchor.y)];
     let mut margin = |m: [craft_layout::Margin; 2]| m.map(|m| m.as_px().map_or_else(|| { miss("margin auto".into()); 0 }, |v| v.units()));
     let margins = [margin(params.item.margin.x), margin(params.item.margin.y)];
-    let item = Item { align: aligned, fill_weight: params.item.fill_weight.units(), margin: margins, free: params.item.free_placement, free_margins: params.item.free_margins };
+    let item = Item { align: aligned, fill_weight: params.item.fill_weight.units(), margin: margins, free: params.item.free_placement, free_margins: params.item.free_margins, place };
     let decl = match (&params.layout.arrangement, params.measure.text, content) {
         (_, TextContent::Wrapping, Content::Words { line, space }) => Decl::Text(Text { frame, line, space }),
         (_, TextContent::Fixed, Content::Fixed(size)) => Decl::Leaf(Leaf { frame, content: Some(size) }),
