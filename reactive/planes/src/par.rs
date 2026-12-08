@@ -36,10 +36,12 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 /// `untracking`: the slot (`current`) an untrack block is cutting the reads
 /// of (`NONE`: none); `kept`: reads of track blocks inside it, put
 /// back after its cut (as `Graph`'s, for the thread).
-struct Tls { reads: ManuallyDrop<Vec<Id>>, start: usize, untracking: Id, kept: ManuallyDrop<Vec<Id>>, current: Id, waits: Id }
+/// `past`: the slot a followed chain link may read though its marks say
+/// stale (this thread settled it this level: `follow`).
+struct Tls { reads: ManuallyDrop<Vec<Id>>, start: usize, untracking: Id, kept: ManuallyDrop<Vec<Id>>, current: Id, waits: Id, past: Id }
 
 std::thread_local! {
-    static TLS: UnsafeCell<Tls> = const { UnsafeCell::new(Tls { reads: ManuallyDrop::new(Vec::new()), start: 0, untracking: NONE, kept: ManuallyDrop::new(Vec::new()), current: NONE, waits: NONE }) };
+    static TLS: UnsafeCell<Tls> = const { UnsafeCell::new(Tls { reads: ManuallyDrop::new(Vec::new()), start: 0, untracking: NONE, kept: ManuallyDrop::new(Vec::new()), current: NONE, waits: NONE, past: NONE }) };
 }
 
 /// The thread's state. No reference to it is held across a call into a
@@ -53,6 +55,11 @@ struct Conflict;
 /// Stops the running rule (its thread catches it; no panic message).
 #[cold]
 pub(crate) fn conflict() -> ! { resume_unwind(Box::new(Conflict)) }
+
+/// Whether `x`, marked stale, is the slot this thread settled and is
+/// following past (fresh to the rule running).
+#[inline(always)]
+pub(crate) fn past(x: Id) -> bool { unsafe { (*tls()).past == x } }
 
 /// Stops the running rule: it read `x`, which is not fresh.
 #[cold]
@@ -227,7 +234,9 @@ const WAITS_FOR: u8 = 1;
 const STOPPED: u8 = 2;
 
 /// What a thread did.
-struct Done { blocks: Vec<Block>, odd: Vec<(Id, u8, u32)>, reads: Vec<Id>, panic: Option<Box<dyn core::any::Any + Send>> }
+/// `raise`: followed readers marked check whose source changed, that
+/// stopped: dirty at the commit (their sources may no longer link them).
+struct Done { blocks: Vec<Block>, odd: Vec<(Id, u8, u32)>, reads: Vec<Id>, raise: Vec<Id>, panic: Option<Box<dyn core::any::Any + Send>> }
 
 /// The context, to hand to threads: they only read the graph (`gr`), and
 /// write the values of the blocks they claim.
@@ -463,6 +472,7 @@ impl<B: Brand> Cx<Shared, B> {
                 if outcome == WAITS_FOR { waited += 1; }
                 moved = true;
             }
+            for &y in &d.raise { Self::raise(self.g.get_mut(), fam_of(y), slot_of(y), true); }
             // The readers of what changed; effects that changed, to deliver.
             for b in &d.blocks {
                 if self.gr().fams[b.fam as usize].kind == Kind::Effect {
@@ -630,40 +640,48 @@ fn ready_but<M: Mode, B: Brand>(g: &Graph<M, B>, y: Id, x: Id) -> bool {
 /// to every other thread it waits on that source. The level's barriers
 /// were a chain's depth; here a thread runs a chain's links back to back.
 /// False on a panic.
-fn follow<B: Brand>(cx: &Cx<Shared, B>, blocks: &mut Vec<Block>, odd: &mut Odd, panic: &mut Option<Box<dyn core::any::Any + Send>>) -> bool {
+fn follow<B: Brand>(cx: &Cx<Shared, B>, blocks: &mut Vec<Block>, odd: &mut Odd, raise: &mut Vec<Id>, panic: &mut Option<Box<dyn core::any::Any + Send>>) -> bool {
     let g = cx.gr();
-    let mut i = blocks.len() - 1;
-    while i < blocks.len() {
-        let Block { fam: f, block, done, tell, .. } = blocks[i];
-        i += 1;
-        let fam = &g.fams[f as usize];
-        if !matches!(fam.kind, Kind::Derived | Kind::Member) { continue; }
-        let mut d = done;
-        while d != 0 {
-            let s = block << 6 | d.trailing_zeros();
-            let bit = d & d.wrapping_neg();
-            d &= d - 1;
-            let w = fam.readers[s as usize];
-            // One reader in place: a chain's next link (a list's readers
-            // wait for the next level).
-            if w == NONE || w & OVER != 0 { continue; }
-            let (yf, ys) = (fam_of(w), slot_of(w));
-            let yfam = &g.fams[yf as usize];
-            if !matches!(yfam.kind, Kind::Derived | Kind::Member) { continue; }
-            let yb = ys >> 6;
-            let ybit = 1u64 << (ys & 63);
-            let mark = &yfam.marks.blocks[yb as usize];
-            let (dirty, check) = (mark[DIRTY] & ybit != 0, mark[CHECK] & ybit != 0);
-            if dirty == check || !ready_but(g, w, id(f, s)) { continue; }
-            // Marked check, its source changed: it runs.
-            let dirty_word = if tell & bit != 0 { mark[DIRTY] | ybit } else { mark[DIRTY] };
-            let yw = Work { fam: yf, block: yb, at: 0, bits: ybit };
-            let mut r = Run { todo: ybit, done: 0, ran: 0, changed: 0, dirty: dirty_word, present: mark[PRESENT], fresh: 0, srcs: core::ptr::null(), known: ybit };
-            let ok = drive(cx, yfam.ops, yw, &mut r, odd, panic);
-            let has_readers = yfam.readers[ys as usize] != NONE;
-            if r.done != 0 || !ok { blocks.push(Block { fam: yf, block: yb, done: r.done, ran: r.ran, tell: if has_readers { r.changed } else { 0 } }); }
-            if !ok { return false; }
+    let first = blocks.len() - 1;
+    if !matches!(g.fams[blocks[first].fam as usize].kind, Kind::Derived | Kind::Member) { return true; }
+    // Slots to follow from: (their entry in `blocks`, slot).
+    let mut todo: Vec<(usize, u32)> = Vec::new();
+    let mut d = blocks[first].done;
+    while d != 0 { todo.push((first, blocks[first].block << 6 | d.trailing_zeros())); d &= d - 1; }
+    while let Some((e, s)) = todo.pop() {
+        let f = blocks[e].fam;
+        let bit = 1u64 << (s & 63);
+        let w = g.fams[f as usize].readers[s as usize];
+        // One reader in place: a chain's next link (a list's readers
+        // wait for the next level).
+        if w == NONE || w & OVER != 0 { continue; }
+        let (yf, ys) = (fam_of(w), slot_of(w));
+        let yfam = &g.fams[yf as usize];
+        if !matches!(yfam.kind, Kind::Derived | Kind::Member) { continue; }
+        let yb = ys >> 6;
+        let ybit = 1u64 << (ys & 63);
+        let mark = &yfam.marks.blocks[yb as usize];
+        let (dirty, check) = (mark[DIRTY] & ybit != 0, mark[CHECK] & ybit != 0);
+        if dirty == check || !ready_but(g, w, id(f, s)) { continue; }
+        // Marked check, its source changed: it runs.
+        let dirty_word = if blocks[e].tell & bit != 0 { mark[DIRTY] | ybit } else { mark[DIRTY] };
+        let yw = Work { fam: yf, block: yb, at: 0, bits: ybit };
+        let mut r = Run { todo: ybit, done: 0, ran: 0, changed: 0, dirty: dirty_word, present: mark[PRESENT], fresh: 0, srcs: core::ptr::null(), known: ybit };
+        unsafe { (*tls()).past = id(f, s) };
+        let ok = drive(cx, yfam.ops, yw, &mut r, odd, panic);
+        unsafe { (*tls()).past = NONE };
+        if r.done == 0 && check && blocks[e].tell & bit != 0 { raise.push(w); }
+        if r.done != 0 {
+            // Its one reader settled knowing: nothing to tell at the commit.
+            blocks[e].tell &= !bit;
+            let tell = if yfam.readers[ys as usize] != NONE { r.changed } else { 0 };
+            // Consecutive links share a block: one entry for them.
+            let ye = match blocks.last() { Some(l) if l.fam == yf && l.block == yb && blocks.len() - 1 > first => blocks.len() - 1, _ => { blocks.push(Block { fam: yf, block: yb, done: 0, ran: 0, tell: 0 }); blocks.len() - 1 } };
+            let l = &mut blocks[ye];
+            l.done |= r.done; l.ran |= r.ran; l.tell |= tell;
+            todo.push((ye, ys));
         }
+        if !ok { return false; }
     }
     true
 }
@@ -678,7 +696,7 @@ fn work<B: Brand>(cx: &Shares<B>, level: &[Work], cuts: &[usize], cursors: &[Cur
         let t = unsafe { &mut *tls() };
         t.reads.clear();
     }
-    let (mut blocks, mut odd) = (Vec::new(), Vec::new());
+    let (mut blocks, mut odd, mut raise) = (Vec::new(), Vec::new(), Vec::new());
     let mut panic = None;
     let runs = cursors.len();
     let mut run = me;
@@ -724,8 +742,8 @@ fn work<B: Brand>(cx: &Shares<B>, level: &[Work], cuts: &[usize], cursors: &[Cur
         let (done, ran, tell) = (r.done, r.ran, r.changed & readers);
         if done != 0 { blocks.push(Block { fam: w.fam, block: w.block, done, ran, tell }); }
         // Down the chains from what this block settled.
-        if done != 0 && !follow(cx, &mut blocks, &mut odd, &mut panic) { break 'claim; }
+        if done != 0 && !follow(cx, &mut blocks, &mut odd, &mut raise, &mut panic) { break 'claim; }
     }
     let t = unsafe { &mut *tls() };
-    Done { blocks, odd, reads: core::mem::take(&mut *t.reads), panic }
+    Done { blocks, odd, reads: core::mem::take(&mut *t.reads), raise, panic }
 }

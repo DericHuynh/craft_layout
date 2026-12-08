@@ -489,6 +489,7 @@ fn random_runs_against_the_model() {
 #[test]
 fn random_runs_against_the_model_settled() {
     for seed in 0..seeds() / 4 {
+        if std::env::var("ONLY").is_ok_and(|o| o != seed.to_string()) { continue; }
         let p = program(seed);
         craft_planes::root_shared(|cx| run_model!(cx, Shared, &p, seed, |cx: &mut Cx<Shared>| cx.__settle_with(3, 0)));
     }

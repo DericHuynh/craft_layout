@@ -1542,7 +1542,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     #[inline(never)]
     fn check(&self, x: Id) {
         #[cfg(feature = "std")]
-        if self.gr().running == PAR { par::wait_for(x) }
+        if self.gr().running == PAR { if par::past(x) { return } par::wait_for(x) }
         self.check_in(x)
     }
 
@@ -1694,7 +1694,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let (f, s) = (fam_of(x), slot_of(x));
         let g = self.g();
         #[cfg(feature = "std")]
-        if g.running == PAR { par::wait_for(x) }
+        if g.running == PAR { if par::past(x) { return } par::wait_for(x) }
         let fam = &mut g.fams[f as usize];
         let (b, bit) = fam.marks.block(s);
         if b[COMPUTING] & bit != 0 { panic!("cycle: a rule reads its own value"); }
