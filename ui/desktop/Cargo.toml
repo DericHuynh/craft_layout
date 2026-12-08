@@ -8,7 +8,7 @@ description = "Run a craft_ui app in a desktop window, drawn with Vello on wgpu;
 [workspace]
 
 [dependencies]
-craft_ui = { path = "..", default-features = false, features = ["std", "font-inter"] }
+craft_ui = { path = "..", default-features = false, features = ["scene-layout", "flat-layout", "std", "font-inter"] }
 craft_ui_gpu = { path = "../gpu" }
 winit = "0.30.12"
 pollster = "0.4"

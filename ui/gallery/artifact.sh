@@ -2,7 +2,7 @@
 # Assemble the gallery as one artifact page (www/artifact.html, served as
 # index.html beside craft_ui_gallery_bg.wasm): the page's header, the module
 # glue wasm-bindgen wrote, the canvas host, and the start, in one module.
-# Run after build.sh (pass its features, e.g. `./build.sh flat-layout`).
+# Run after build.sh.
 set -e
 cd "$(dirname "$0")"
 page=www/artifact.html

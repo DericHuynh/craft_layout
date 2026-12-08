@@ -16,7 +16,7 @@ flat-layout = []
 # craft_ui takes its layout from craft_scene, the element tree in the
 # reactive graph (`graph::scene`; `CRAFT_LAYOUT=scene` in a std build).
 scene-layout = []
-default = ["std", "font-inter"]
+default = ["std", "font-inter", "scene-layout", "flat-layout"]
 # Thread-local runtimes (one per thread, as tests need), stderr diagnostics,
 # SVG files from the harness, frame checking against full repaints
 # (`WebApp::check_frames`) and run-time CPU detection in craft_layout.

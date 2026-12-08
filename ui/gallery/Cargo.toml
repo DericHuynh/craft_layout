@@ -16,12 +16,9 @@ crate-type = ["cdylib", "rlib"]
 # through wasm-bindgen; without it the module is no_std with no imports and
 # draws with the 2D canvas.
 gpu = ["dep:craft_ui_gpu"]
-# Lay out with craft_flat (craft_ui's `flat-layout`), craft_layout where an
-# element uses what craft_flat lacks.
-flat-layout = ["craft_ui/flat-layout"]
 
 [dependencies]
-craft_ui = { path = "..", default-features = false, features = ["compact", "font-inter", "bindgen", "tailwind"] }
+craft_ui = { path = "..", default-features = false, features = ["scene-layout", "flat-layout", "compact", "font-inter", "bindgen", "tailwind"] }
 craft_ui_gpu = { path = "../gpu", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -29,7 +26,7 @@ craft_ui_gpu = { path = "../gpu", optional = true }
 dlmalloc = { version = "0.2", features = ["global"] }
 
 [dev-dependencies]
-craft_ui = { path = "..", default-features = false, features = ["compact", "font-inter", "std", "tailwind"] }
+craft_ui = { path = "..", default-features = false, features = ["scene-layout", "flat-layout", "compact", "font-inter", "std", "tailwind"] }
 
 [profile.release]
 # Debug sections only: wasm-bindgen reads the target_features section.

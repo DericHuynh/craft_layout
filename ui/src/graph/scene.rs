@@ -326,7 +326,9 @@ pub(crate) fn sync() {
             assert!(same, "the scene laid out {el:?} at {scene_rect:?}, the store at {rect:?}");
         }
         // `CRAFT_SCENE_DEBUG=1`: how much each pass checked.
+        #[cfg(feature = "std")]
         if ::std::env::var("CRAFT_SCENE_DEBUG").is_ok() { ::std::eprintln!("scene: compared {compared} of {total}"); }
+        let _ = (compared, total);
     });
 }
 
@@ -361,6 +363,8 @@ pub(crate) fn pass(window: Xy<Lu>) -> Option<Vec<(El, XyRect)>> {
         };
         apply(cx, scene, plan);
         let (keys, now) = cx.changed_since(scene.bounds, SINCE.with(|s| s.get()));
+        #[cfg(feature = "std")]
+        report();
         SINCE.with(|s| s.set(now));
         match keys {
             // Each element whose rectangle the pass changed.
@@ -368,6 +372,22 @@ pub(crate) fn pass(window: Xy<Lu>) -> Option<Vec<(El, XyRect)>> {
             None => MAP.with(|m| m.borrow().iter().filter_map(|(el, s)| Some((*el, scene.bounds_of(cx, *s)?))).collect()),
         }
     })
+}
+
+/// With `CRAFT_FLAT_REPORT` set, which engine laid the pass out: craft_flat,
+/// or craft_layout with the elements craft_flat refused and why.
+#[cfg(feature = "std")]
+fn report() {
+    if std::env::var_os("CRAFT_FLAT_REPORT").is_none() || !flat_in_scene() { return; }
+    STATS.with(|st| {
+        let st = st.borrow();
+        let Some(st) = st.as_ref() else { return };
+        if st.flat_laid_out() { std::eprintln!("flat: laid out"); return; }
+        let uncarried = st.flat_uncarried();
+        let mut reasons = std::collections::BTreeMap::<String, usize>::new();
+        for (_, r) in &uncarried { *reasons.entry(r.clone()).or_default() += 1; }
+        std::eprintln!("flat: craft_layout for {} refused: {reasons:?}", uncarried.len());
+    });
 }
 
 /// The grid `el` lays its children out in, as the scene's last layout
