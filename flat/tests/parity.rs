@@ -33,7 +33,10 @@ fn random_item(rng: &mut StdRng) -> Item {
     let align = [align(), align()];
     // Weights: mostly one share, sometimes none, a fraction or several.
     let fill_weight = match rng.random_range(0..8) { 0 => 0, 1 => PX / 2 + rng.random_range(0..PX), 2 => PX * rng.random_range(2..4), _ => PX };
-    Item { align, fill_weight }
+    // Margins: mostly none, else a few pixels, now and then negative.
+    let mut margin = || match rng.random_range(0..10) { 0..=6 => 0, 7 | 8 => PX * rng.random_range(1..8) / 2, _ => -PX * rng.random_range(1..6) / 2 };
+    let margin = [[margin(), margin()], [margin(), margin()]];
+    Item { align, fill_weight, margin }
 }
 
 fn random_stack(rng: &mut StdRng) -> Stack {

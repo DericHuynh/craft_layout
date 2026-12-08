@@ -319,10 +319,15 @@ pub struct Item {
     /// Its weight where it shares its parent's room along the parent's
     /// axis, in units of 1/65536 (65536 is one share).
     pub fill_weight: Len,
+    /// Space outside its box along x and y, `[start, end]` each (may be
+    /// negative): its parent reads its outer length, its length and these;
+    /// it fills what room its margins leave and is placed past its start
+    /// margin.
+    pub margin: [[Len; 2]; 2],
 }
 
 impl Default for Item {
-    fn default() -> Self { Item { align: [Align::Start; 2], fill_weight: PX } }
+    fn default() -> Self { Item { align: [Align::Start; 2], fill_weight: PX, margin: [[0; 2]; 2] } }
 }
 
 /// A node to build: its declaration and its place in its parent.
@@ -1160,9 +1165,13 @@ impl Tree {
     /// from its parent's content box.
     fn derived_length(&self, s: usize, axis: Axis, room: Len) -> Len {
         let frame = self.frame(s);
+        // Across its parent, it fills the room its margins leave; a
+        // fraction is of the whole.
+        let whole = room;
+        let room = if s == 0 { room } else { (room - self.margins(s as u32, axis)).max(0) };
         let length = match frame.size[axis] {
             Size::Px(length) => length,
-            Size::Frac(f) => Frame::of(f, room),
+            Size::Frac(f) => Frame::of(f, whole),
             Size::Fill => room,
             Size::Fit | Size::Aspect(_) => frame.padding[axis][0] + frame.padding[axis][1],
         };
@@ -1359,7 +1368,7 @@ impl Tree {
             let frame = self.frame(c as usize);
             let measured = frame.min[axis] == Some(Bound::MinContent) && !matches!(frame.size[axis], Size::Px(_));
             let input = if measured { self.min_content(c as usize, axis) } else { regular(c) };
-            self.bound_at(c as usize, axis, input)
+            self.bound_at(c as usize, axis, input) + self.margins(c, axis)
         };
         let padding = self.frame(s).padding[axis];
         let (own, children) = match self.decl_of(s) {
@@ -1380,13 +1389,14 @@ impl Tree {
                         let gaps = stack.gap * (n - 1).max(0);
                         let content: Len = shown.iter().sum();
                         let fractions: Vec<(Len, u32)> = self.shown(s).filter_map(|c| match self.frame(c as usize).size[axis] { Size::Frac(f) => Some((f, c)), _ => None }).collect();
-                        if fractions.is_empty() { content + gaps } else {
+                        let children = if fractions.is_empty() { content } else {
                             let others = content - fractions.iter().map(|&(_, c)| self.bound_at(c as usize, axis, 0)).sum::<Len>();
-                            gaps + fit_fractions(others, &fractions, &|c, v| self.bound_at(c as usize, axis, v))
-                        }
+                            fit_fractions(others, &fractions, &|c, v| self.bound_at(c as usize, axis, v))
+                        };
+                        children.max(0) + gaps
                     }
                     // Across a wrap: its lines at its own length along it,
-                    // as its fold breaks them.
+                    // as its fold breaks and sizes them.
                     (false, Some(line_gap)) => {
                         let main = stack.axis;
                         let pad = stack.frame.padding[main];
@@ -1394,7 +1404,8 @@ impl Tree {
                         let outer = |c: u32| -> [Len; 2] {
                             let mut o = [0; 2];
                             o[main] = self.asks(&stack, c, main, || content_across(c, main), Some(room));
-                            o[axis] = contribution(c);
+                            // Its lines as laid out: each child at its size.
+                            o[axis] = self.contribution_with(c as usize, axis, || regular(c));
                             o
                         };
                         let lines = self.lines(s, &stack, room, &outer);
@@ -1402,7 +1413,7 @@ impl Tree {
                     }
                     _ => shown.iter().copied().max().unwrap_or(0),
                 };
-                (0, children)
+                (0, children.max(0))
             }
             Decl::Grid(grid) => {
                 let shown: Vec<Len> = self.shown(s).map(contribution).collect();
@@ -1412,7 +1423,7 @@ impl Tree {
                     // one its widest item per unit.
                     Some(template) if !template[..grid.columns.clamp(1, 4) as usize].contains(&Track::Content) => {
                         let tracks = &template[..grid.columns.clamp(1, 4) as usize];
-                        let unit = shown.iter().copied().max().unwrap_or(0);
+                        let unit = shown.iter().copied().max().unwrap_or(0).max(0);
                         (0, tracks.iter().map(|t| match t { Track::Px(px) => *px, Track::Fr(w) => unit * Len::from(*w), Track::Content => 0 }).sum::<Len>() + grid.gap[0] * (tracks.len() as Len - 1))
                     }
                     // One with tracks sized by their items, sized as CSS
@@ -1422,10 +1433,10 @@ impl Tree {
                     Some(template) => {
                         let tracks = &template[..grid.columns.clamp(1, 4) as usize];
                         let mut widest = alloc::vec![0 as Len; tracks.len()];
-                        for (k, c) in self.shown(s).enumerate() { widest[k % tracks.len()] = widest[k % tracks.len()].max(self.bound_at(c as usize, axis, regular(c))); }
+                        for (k, c) in self.shown(s).enumerate() { widest[k % tracks.len()] = widest[k % tracks.len()].max(self.bound_at(c as usize, axis, regular(c)) + self.margins(c, axis)); }
                         (0, tracks.iter().enumerate().map(|(k, t)| match t { Track::Px(px) => *px, Track::Content => widest[k], Track::Fr(_) => 0 }).sum::<Len>() + grid.gap[0] * (tracks.len() as Len - 1))
                     }
-                    None => (0, tracks * shown.iter().copied().max().unwrap_or(0) + grid.gap[axis] * (tracks - 1).max(0)),
+                    None => (0, tracks * shown.iter().copied().max().unwrap_or(0).max(0) + grid.gap[axis] * (tracks - 1).max(0)),
                 }
             }
         };
@@ -1455,6 +1466,17 @@ impl Tree {
     /// counts: a child that fits its content.
     #[inline]
     fn contribution_with(&self, c: usize, axis: Axis, length: impl FnOnce() -> Len) -> Len {
+        self.inner_contribution(c, axis, length) + self.margins(c as u32, axis)
+    }
+
+    /// Child `c`'s margins along `axis`, together.
+    fn margins(&self, c: u32, axis: Axis) -> Len {
+        let m = self.item_of(c).margin[axis];
+        m[0] + m[1]
+    }
+
+    /// [`contribution_with`](Self::contribution_with) without the margins.
+    fn inner_contribution(&self, c: usize, axis: Axis, length: impl FnOnce() -> Len) -> Len {
         let frame = self.frame(c);
         match frame.size[axis] {
             Size::Px(px) => self.bound_at(c, axis, px),
@@ -1618,13 +1640,14 @@ impl Tree {
                     let parent = self.stack(open.slot as usize).expect("an open node is a stack");
                     let (main, cross) = (parent.axis, 1 - parent.axis);
                     let mut origin = open.origin;
-                    origin[main] += open.next;
-                    open.next += size[main] + parent.gap + open.between;
-                    let slack = open.inner[cross] - size[cross];
-                    origin[cross] += match self.item_of(at).align[cross] {
+                    let margin = self.item_of(at).margin;
+                    origin[main] += open.next + margin[main][0];
+                    open.next += margin[main][0] + size[main] + margin[main][1] + parent.gap + open.between;
+                    let inside = open.inner[cross] - margin[cross][0] - margin[cross][1];
+                    origin[cross] += margin[cross][0] + match self.item_of(at).align[cross] {
                         Align::Start => 0,
-                        Align::Center => centered(origin[cross], open.inner[cross], size[cross]),
-                        Align::End => slack,
+                        Align::Center => centered(origin[cross] + margin[cross][0], inside, size[cross]),
+                        Align::End => inside - size[cross],
                     };
                     origin
                 }
@@ -1690,6 +1713,8 @@ impl Tree {
             core::array::from_fn(|axis| {
                 let cell = grid.cell(axis, room[axis], n, k, &widest);
                 let start = grid.cell_start(axis, room[axis], n, k, &widest);
+                let margin = self.item_of(c).margin[axis];
+                let (start, cell) = (start + margin[0], cell - margin[0] - margin[1]);
                 start + match self.item_of(c).align[axis] {
                     Align::Start => 0,
                     Align::Center => centered(corner[axis] + start, cell, size[axis]),
@@ -1717,16 +1742,18 @@ impl Tree {
         for (count, thick) in lines {
             let mut next = 0;
             for &(c, size) in &sizes[at..at + count as usize] {
-                let slack = thick - size[cross];
+                let margin = self.item_of(c).margin;
+                let inside = thick - margin[cross][0] - margin[cross][1];
                 let mut place = [0; 2];
-                place[main] = next;
-                place[cross] = line_start + match self.item_of(c).align[cross] {
+                place[main] = next + margin[main][0];
+                let start = line_start + margin[cross][0];
+                place[cross] = start + match self.item_of(c).align[cross] {
                     Align::Start => 0,
-                    Align::Center => centered(corner[cross] + line_start, thick, size[cross]),
-                    Align::End => slack,
+                    Align::Center => centered(corner[cross] + start, inside, size[cross]),
+                    Align::End => inside - size[cross],
                 };
                 places.push(place);
-                next += size[main] + stack.gap;
+                next += margin[main][0] + size[main] + margin[main][1] + stack.gap;
             }
             at += count as usize;
             line_start += thick + line_gap;
@@ -1756,7 +1783,7 @@ impl Tree {
             if !frame.fills(axis) {
                 taken += match frame.size[axis] {
                     // A fraction takes its part of the room.
-                    Size::Frac(f) => self.bound_at(c as usize, axis, Frame::of(f, fractions_of)),
+                    Size::Frac(f) => self.bound_at(c as usize, axis, Frame::of(f, fractions_of)) + self.margins(c, axis),
                     _ => asks(c),
                 };
                 continue;
@@ -1767,6 +1794,7 @@ impl Tree {
                 Size::Frac(f) => Some(Frame::of(f, fractions_of)),
                 Size::Fit | Size::Aspect(_) => Some(own_size(c)),
             };
+            taken += self.margins(c, axis);
             let fill_weight = self.item_of(c).fill_weight;
             // Counted in units of its own size, where it has one.
             let w = match own {
@@ -1789,8 +1817,10 @@ impl Tree {
             }
             active.push((lo, hi, w));
         }
-        if children.len() > 1 { taken += gap * (children.len() as Len - 1); }
-        let budget = room - taken;
+        // The room the gaps leave, at least nothing, less what the others
+        // and the margins take.
+        let gaps = if children.len() > 1 { gap * (children.len() as Len - 1) } else { 0 };
+        let budget = (room - gaps).max(0) - taken;
         let even = even_share(budget, weight, &mut active, unconstrained).max(0);
         let mut shares = engine::Members::new();
         for (c, own, unit) in sharing {
@@ -1812,10 +1842,10 @@ impl Tree {
         let frame = self.frame(c as usize);
         let cross = 1 - stack.axis;
         if axis == stack.axis && let (Size::Frac(f), Some(room)) = (frame.size[axis], room) {
-            return self.bound_at(c as usize, axis, Frame::of(f, room));
+            return self.bound_at(c as usize, axis, Frame::of(f, room)) + self.margins(c, axis);
         }
         if axis == stack.axis && self.asked_hypothetically(stack, c) {
-            return self.bound_at(c as usize, axis, self.hypothetical(c, axis, cross, self.bound_at(c as usize, cross, 0)));
+            return self.bound_at(c as usize, axis, self.hypothetical(c, axis, cross, self.bound_at(c as usize, cross, 0))) + self.margins(c, axis);
         }
         self.contribution_with(c as usize, axis, length)
     }
@@ -1853,8 +1883,10 @@ impl Tree {
                     *thick = (*thick).max(o[cross]);
                     used += stack.gap + o[main];
                 }
+                // A line is never thinner than nothing (a child's negative
+                // margins can make its outer length so).
                 _ => {
-                    lines.push((1, o[cross]));
+                    lines.push((1, o[cross].max(0)));
                     used = o[main];
                 }
             }
@@ -1873,7 +1905,7 @@ impl Tree {
         let main = stack.axis;
         let (mut used, mut count) = (0, 0);
         for child in self.shown(s) {
-            used += self.size_at(child as usize)[main];
+            used += self.size_at(child as usize)[main] + self.margins(child, main);
             count += 1;
         }
         if count > 1 { used += stack.gap * (count - 1); }
@@ -1943,7 +1975,7 @@ impl engine::Graph for Tree {
             // item, with the gaps.
             Decl::Grid(grid) => {
                 let items: Vec<u32> = self.shown(i).collect();
-                let widest = items.iter().map(|&c| self.contribution_with(c as usize, axis, || child(c))).max().unwrap_or(0);
+                let widest = items.iter().map(|&c| self.contribution_with(c as usize, axis, || child(c))).max().unwrap_or(0).max(0);
                 let tracks = grid.tracks(axis, items.len());
                 match grid.template.filter(|_| axis == 0) {
                     // A template that fits its content: fixed tracks as
@@ -1990,7 +2022,7 @@ impl engine::Graph for Tree {
                     content = if axis == stack.axis { content + outer } else { content.max(outer) };
                     count += 1;
                 }
-                if axis == stack.axis && count > 1 { content += stack.gap * (count - 1); }
+                let gaps = if axis == stack.axis && count > 1 { stack.gap * (count - 1) } else { 0 };
                 // Children that are a fraction of this content box less its
                 // gaps (in a wrap too), along the axis: the box is what the
                 // others take plus those fractions of itself, solved as
@@ -2003,12 +2035,13 @@ impl engine::Graph for Tree {
                         match self.frame(c as usize).size[axis] { Size::Frac(f) => Some((f, c)), _ => None }
                     }).collect();
                     if !fractions.is_empty() {
-                        let gaps = if count > 1 { stack.gap * (count - 1) } else { 0 };
-                        let others = content - gaps - fractions.iter().map(|&(_, c)| self.bound_at(c as usize, axis, 0)).sum::<Len>();
-                        content = gaps + fit_fractions(others, &fractions, &|c, v| self.bound_at(c as usize, axis, v));
+                        let others = content - fractions.iter().map(|&(_, c)| self.bound_at(c as usize, axis, 0)).sum::<Len>();
+                        content = fit_fractions(others, &fractions, &|c, v| self.bound_at(c as usize, axis, v));
                     }
                 }
-                content
+                // Negative margins pull its children to nothing at most;
+                // the gaps come after.
+                content.max(0) + gaps
             }
         };
         let padding = self.frame(i).padding[axis];
@@ -2028,13 +2061,14 @@ impl engine::Graph for Tree {
             for (k, &c) in items.iter().enumerate() {
                 let frame = self.frame(c as usize);
                 let cell = grid.cell(axis, room, items.len(), k, &widest);
+                let inside = (cell - self.margins(c, axis)).max(0);
                 out(c, self.clamp_at(c as usize, axis, match frame.size[axis] {
                     Size::Px(px) => px,
                     // A fraction of its cell.
                     Size::Frac(f) => Frame::of(f, cell),
                     Size::Fit | Size::Aspect(_) => child(c),
-                    Size::Fill => cell,
-                }, cell));
+                    Size::Fill => inside,
+                }, inside));
             }
             return;
         }
@@ -2047,6 +2081,9 @@ impl engine::Graph for Tree {
             let frame = self.frame(c as usize);
             // Along the axis, one that shares takes its share.
             if axis == main && frame.fills(axis) { return share.unwrap_or(0); }
+            // Across, it fills the room its margins leave; a fraction is
+            // of the whole.
+            let inside = (across - self.margins(c, axis)).max(0);
             self.clamp_at(c as usize, axis, match frame.size[axis] {
                 Size::Px(px) => px,
                 // Along the axis, a fraction of the room less the gaps.
@@ -2054,8 +2091,8 @@ impl engine::Graph for Tree {
                 // Across: of the room, or in a wrap of its line.
                 Size::Frac(f) => Frame::of(f, across),
                 Size::Fit | Size::Aspect(_) => child(c),
-                Size::Fill => across,
-            }, across)
+                Size::Fill => inside,
+            }, inside)
         };
         if stack.wrap.is_some() {
             // Line by line: along the axis, a line's children that fill
@@ -2089,7 +2126,7 @@ impl engine::Graph for Tree {
                         _ if axis == main && frame.fills(axis) => given(c, shares.get(c), thick),
                         // A fraction of the wrap's room.
                         Size::Frac(f) if axis == main => self.bound_at(c as usize, axis, Frame::of(f, room)),
-                        _ if axis == main => asks(c),
+                        _ if axis == main => asks(c) - self.margins(c, axis),
                         _ => given(c, shares.get(c), thick),
                     };
                     out(c, length);
@@ -2188,7 +2225,11 @@ impl engine::Graph for Tree {
         let frame = &stack.frame;
         if frame.px_min(axis).is_some_and(|min| was <= min) || frame.px_max(axis).is_some_and(|max| was >= max) { return None; }
         let padding = frame.padding[axis][0] + frame.padding[axis][1];
-        let content = was - padding;
+        let count = self.summary(s as usize).count as Len;
+        let gaps = if axis == stack.axis { stack.gap * (count - 1).max(0) } else { 0 };
+        let content = was - padding - gaps;
+        // Children floored at nothing: what they summed is lost.
+        if content <= 0 { return None; }
         let shown = changes.iter().filter(|&&(c, _, _)| !self.frame(c as usize).hidden);
         let contribution = |c: u32, length: Len| self.contribution(c as usize, axis, length);
         let content = if axis == stack.axis {
@@ -2197,7 +2238,7 @@ impl engine::Graph for Tree {
         } else {
             self.largest_again(axis, content, changes)?
         };
-        Some(self.bound_at(s as usize, axis, content + padding))
+        Some(self.bound_at(s as usize, axis, content.max(0) + gaps + padding))
     }
 
     /// A stack that does not wrap: each child's length follows from its own,
@@ -2219,7 +2260,7 @@ impl engine::Graph for Tree {
                     Size::Px(px) => frame.bound(axis, px),
                     Size::Frac(f) => frame.bound(axis, Frame::of(f, cell)),
                     Size::Fit | Size::Aspect(_) => new,
-                    Size::Fill => frame.bound(axis, cell),
+                    Size::Fill => frame.bound(axis, (cell - self.margins(c, axis)).max(0)),
                 });
             }
             return true;
@@ -2242,7 +2283,7 @@ impl engine::Graph for Tree {
                 Size::Frac(f) => frame.bound(axis, Frame::of(f, room)),
                 Size::Fit | Size::Aspect(_) => new,
                 Size::Fill if axis == main => return false,
-                Size::Fill => frame.bound(axis, room),
+                Size::Fill => frame.bound(axis, (room - self.margins(c, axis)).max(0)),
             }));
         }
         if axis == main && moved != 0 && summary.fill[axis] > 0 { return false; }

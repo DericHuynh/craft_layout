@@ -183,7 +183,8 @@ fn spec_of(params: &LayoutParams, text: Option<&ahem::AhemText>, children: usize
         Pos::End => Ok(Align::End),
         other => Ok(miss(format!("position {other:?}"), Align::Start)),
     };
-    let item = Item { align: [align(params.item.position.x)?, align(params.item.position.y)?], fill_weight: params.item.fill_weight.units() };
+    let margin = |m: [craft_layout::Margin; 2]| m.map(|m| m.as_px().map_or_else(|| miss("margin auto".into(), 0), |v| v.units()));
+    let item = Item { align: [align(params.item.position.x)?, align(params.item.position.y)?], fill_weight: params.item.fill_weight.units(), margin: [margin(params.item.margin.x), margin(params.item.margin.y)] };
     let mut words = Vec::new();
     let decl = match (&params.layout.arrangement, params.measure.text) {
         (_, TextContent::Wrapping) => {

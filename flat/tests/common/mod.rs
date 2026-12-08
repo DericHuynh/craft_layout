@@ -65,6 +65,9 @@ pub fn params(spec: &Spec) -> LayoutParams {
     p.item.position = Xy::new(x.0, y.0);
     p.item.anchor = Xy::new(x.1, y.1);
     p.item.fill_weight = craft_layout::Factor::from_units(spec.item.fill_weight);
+    let m = |v: Len| craft_layout::Margin::px(craft_layout::Lu::from_units(v)).expect("a finite margin");
+    let [mx, my] = spec.item.margin;
+    p.item.margin = Xy::new([m(mx[0]), m(mx[1])], [m(my[0]), m(my[1])]);
     for (axis, rule) in frame.rule.iter().enumerate() {
         let r = if axis == 0 { &mut p.rules.rule.x } else { &mut p.rules.rule.y };
         if rule.content_unit { r.fill_unit = craft_layout::FillUnit::Content; }
