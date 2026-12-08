@@ -117,6 +117,10 @@ pub struct Frame {
     pub hidden: bool,
     /// How its size combines with its bounds, along x and y.
     pub rule: [Rule; 2],
+    /// Along x and y, whether its children are placed from its far edge
+    /// (a reversed row, a right-to-left frame): its arrangement mirrored,
+    /// its children's start margins their far ones.
+    pub flipped: [bool; 2],
 }
 
 /// How a node's size along an axis combines with its bounds: craft_layout's
@@ -132,7 +136,7 @@ pub struct Rule {
 impl Frame {
     /// Fills its parent's width and fits its content's height, as
     /// craft_ui's `div`.
-    pub const DEFAULT: Frame = Frame { size: [Size::Fill, Size::Fit], padding: [[0; 2]; 2], min: [None; 2], max: [None; 2], hidden: false, rule: [Rule { content_unit: false }; 2] };
+    pub const DEFAULT: Frame = Frame { size: [Size::Fill, Size::Fit], padding: [[0; 2]; 2], min: [None; 2], max: [None; 2], hidden: false, rule: [Rule { content_unit: false }; 2], flipped: [false; 2] };
 
     /// `fraction` (of 65536) of `room` (of nothing where it is negative).
     pub fn of(fraction: Len, room: Len) -> Len {
@@ -324,10 +328,18 @@ pub struct Item {
     /// it fills what room its margins leave and is placed past its start
     /// margin.
     pub margin: [[Len; 2]; 2],
+    /// Placed freely in its parent's content box, out of its flow: by its
+    /// alignment on both axes, filling that box less its margins; its
+    /// parent's content and its siblings do not read it.
+    pub free: bool,
+    /// Placed freely, its margins move it, as CSS's absolutely positioned
+    /// box: from its start the start margin pushes it in, from its end the
+    /// end margin pulls it back, centered both by half.
+    pub free_margins: bool,
 }
 
 impl Default for Item {
-    fn default() -> Self { Item { align: [Align::Start; 2], fill_weight: PX, margin: [[0; 2]; 2] } }
+    fn default() -> Self { Item { align: [Align::Start; 2], fill_weight: PX, margin: [[0; 2]; 2], free: false, free_margins: false } }
 }
 
 /// A node to build: its declaration and its place in its parent.
@@ -524,14 +536,17 @@ struct TextNode {
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 struct Summary {
     count: u32,
+    /// Shown children placed freely (not in `count`).
+    free: u32,
     fill: [u32; 2],
     frac: [u32; 2],
 }
 
 impl Summary {
     /// Counts `frame` in (`by` 1) or out (`by` -1), where shown.
-    fn count(&mut self, frame: &Frame, by: i32) {
+    fn count(&mut self, frame: &Frame, free: bool, by: i32) {
         if frame.hidden { return; }
+        if free { self.free = self.free.wrapping_add_signed(by); return; }
         self.count = self.count.wrapping_add_signed(by);
         for axis in 0..2 {
             if frame.fills(axis) { self.fill[axis] = self.fill[axis].wrapping_add_signed(by); }
@@ -685,6 +700,20 @@ fn centered(start: Len, room: Len, size: Len) -> Len {
     nearest_even(2 * start + room, 2) - nearest_even(size, 2) - start
 }
 
+/// Where a box `size` long aligned by `align` in a cell `start`..`start +
+/// cell` of a content box `inner` long at `corner` (window coordinates)
+/// starts, from the corner: where the box is `flipped`, the cell mirrored
+/// and the alignment with it, centering as it is.
+fn place_in(flipped: bool, inner: Len, corner: Len, start: Len, cell: Len, size: Len, align: Align) -> Len {
+    let start = if flipped { inner - start - cell } else { start };
+    let align = match (align, flipped) { (Align::Start, true) => Align::End, (Align::End, true) => Align::Start, (a, _) => a };
+    start + match align {
+        Align::Start => 0,
+        Align::Center => centered(corner + start, cell, size),
+        Align::End => cell - size,
+    }
+}
+
 impl Tree {
     /// A tree of one node, the root.
     pub fn new(root: impl Into<Spec>) -> (Tree, Node) {
@@ -815,7 +844,8 @@ impl Tree {
     /// Counts child `slot` in or out of `parent`'s summary, if it has one.
     fn summarize(&mut self, parent: u32, slot: u32, by: i32) {
         let frame = *self.frame(slot as usize);
-        if let Some(summary) = self.wide.get_mut().get_mut(&parent) { summary.count(&frame, by); }
+        let free = self.item_of(slot).free;
+        if let Some(summary) = self.wide.get_mut().get_mut(&parent) { summary.count(&frame, free, by); }
     }
 
     /// Container slot `s`'s summary: kept, or counted (and kept, if it is
@@ -825,7 +855,7 @@ impl Tree {
         let mut summary = Summary::default();
         let mut children = 0;
         for c in self.child_slots(s) {
-            summary.count(self.frame(c as usize), 1);
+            summary.count(self.frame(c as usize), self.item_of(c).free, 1);
             children += 1;
         }
         if children >= WIDE.load(core::sync::atomic::Ordering::Relaxed) {
@@ -928,8 +958,8 @@ impl Tree {
             (Kind::Text, Decl::Text(text)) => { let decl = self.text_table.intern(text); self.texts[self.payload[s] as usize].decl = decl; }
             _ => { self.summarize(parent, node.slot, 1); return false; }
         }
-        self.summarize(parent, node.slot, 1);
         self.set_item(node.slot, spec.item);
+        self.summarize(parent, node.slot, 1);
         self.mark(node.slot);
         // Shown again, its subtree was laid out by no solve while hidden.
         if was_hidden && !self.frame(s).hidden {
@@ -1031,7 +1061,48 @@ impl Tree {
 
     /// Slot `s`'s shown children, in order: what layout counts.
     fn shown(&self, s: usize) -> impl Iterator<Item = u32> + '_ {
-        self.child_slots(s).filter(|&c| !self.frame(c as usize).hidden)
+        self.child_slots(s).filter(|&c| !self.frame(c as usize).hidden && !self.item_of(c).free)
+    }
+
+    /// Slot `s`'s shown children placed freely, out of its flow.
+    fn free_shown(&self, s: usize) -> impl Iterator<Item = u32> + '_ {
+        self.child_slots(s).filter(|&c| !self.frame(c as usize).hidden && self.item_of(c).free)
+    }
+
+    /// Whether slot `s` is a child placed freely.
+    fn placed_freely(&self, s: usize) -> bool {
+        self.parent[s] != NONE && self.item_of(s as u32).free
+    }
+
+    /// Child `c`'s margins along its parent's `axis`, `[start, end]` in the
+    /// parent's frame: reversed where the parent is flipped there.
+    fn logical_margin(&self, c: u32, axis: Axis) -> [Len; 2] {
+        let m = self.item_of(c).margin[axis];
+        let parent = self.parent[c as usize];
+        if parent != NONE && self.frame(parent as usize).flipped[axis] { [m[1], m[0]] } else { m }
+    }
+
+    /// Where free child `c`, `size` long along `axis`, starts in its
+    /// parent's content box `start`..`start + inner` (window coordinates):
+    /// by its alignment as position and anchor, from the far edge where the
+    /// parent is flipped, moved by its margins where they move it.
+    fn free_start(&self, c: u32, axis: Axis, start: Len, inner: Len, size: Len) -> Len {
+        let item = self.item_of(c);
+        let flipped = self.frame(self.parent[c as usize] as usize).flipped[axis];
+        let at = match (item.align[axis], flipped) {
+            (Align::Center, _) => start + centered(start, inner, size),
+            (Align::Start, false) | (Align::End, true) => start,
+            (Align::End, false) | (Align::Start, true) => start + inner - size,
+        };
+        if !item.free_margins { return at; }
+        let m = item.margin[axis];
+        let first = if flipped { m[1] } else { m[0] };
+        let shift = match item.align[axis] {
+            Align::Start => first,
+            Align::End => first - (m[0] + m[1]),
+            Align::Center => first - nearest_even(m[0] + m[1], 2),
+        };
+        if flipped { at - shift } else { at + shift }
     }
 
     /// Whether slot `s` or an ancestor is hidden.
@@ -1142,6 +1213,15 @@ impl Tree {
     fn derived(&self, s: usize, axis: Axis) -> bool {
         // Bounded by its subtree: kept.
         if self.frame(s).min_content_bounded(axis) { return false; }
+        // Placed freely: from its parent's content box alone, as across a
+        // stack, along either axis.
+        if self.placed_freely(s) {
+            return match self.frame(s).size[axis] {
+                Size::Px(_) | Size::Frac(_) | Size::Fill => true,
+                Size::Fit => self.shown(s).next().is_none() && self.free_shown(s).next().is_none() && !matches!(self.decl_of(s), Decl::Leaf(Leaf { content: Some(_), .. }) | Decl::Text(_) | Decl::Grid(_)),
+                Size::Aspect(_) => false,
+            };
+        }
         // Bounded by a share, a line or a cell: kept.
         if self.frame(s).fill_bounded(axis) && s != 0 && (self.parent_axis(s) == Some(axis) || self.in_wrap(s) || self.in_grid(s)) {
             return false;
@@ -1156,7 +1236,7 @@ impl Tree {
             Size::Fill => s == 0 || (self.parent_axis(s) != Some(axis) && !self.in_wrap(s) && self.parent[s] != NONE && self.kind[self.parent[s] as usize] != Kind::Grid),
             // Fitting nothing: a box with no children or content is its
             // padding (a grid, its gaps too: computed).
-            Size::Fit => self.shown(s).next().is_none() && !matches!(self.decl_of(s), Decl::Leaf(Leaf { content: Some(_), .. }) | Decl::Text(_) | Decl::Grid(_)),
+            Size::Fit => self.shown(s).next().is_none() && self.free_shown(s).next().is_none() && !matches!(self.decl_of(s), Decl::Leaf(Leaf { content: Some(_), .. }) | Decl::Text(_) | Decl::Grid(_)),
             Size::Aspect(_) => false,
         }
     }
@@ -1619,7 +1699,7 @@ impl Tree {
         // its content box as children fill it (never negative) and as they
         // are placed in it (negative when padding exceeds its size), where
         // its next child goes along its axis, and the extra between them.
-        struct Open { slot: u32, origin: [Len; 2], room: [Len; 2], inner: [Len; 2], next: Len, between: Len, child: u32, places: Vec<[Len; 2]>, placed: usize }
+        struct Open { slot: u32, origin: [Len; 2], room: [Len; 2], inner: [Len; 2], next: Len, between: Len, lead: Len, used: Len, child: u32, places: Vec<[Len; 2]>, placed: usize }
         let mut path: Vec<Open> = Vec::new();
         let mut at = 0u32;
         loop {
@@ -1630,7 +1710,9 @@ impl Tree {
             };
             let origin = match path.last_mut() {
                 None => [0, 0],
-                // In a wrap: where its line put it.
+                // Placed freely: in the content box, by itself.
+                Some(open) if self.item_of(at).free => core::array::from_fn(|a| self.free_start(at, a, open.origin[a], open.inner[a], size[a])),
+                // In a wrap or a grid: where its line or cell put it.
                 Some(open) if !open.places.is_empty() => {
                     open.placed += 1;
                     let offset = open.places[open.placed - 1];
@@ -1640,7 +1722,7 @@ impl Tree {
                     let parent = self.stack(open.slot as usize).expect("an open node is a stack");
                     let (main, cross) = (parent.axis, 1 - parent.axis);
                     let mut origin = open.origin;
-                    let margin = self.item_of(at).margin;
+                    let margin = [self.logical_margin(at, 0), self.logical_margin(at, 1)];
                     origin[main] += open.next + margin[main][0];
                     open.next += margin[main][0] + size[main] + margin[main][1] + parent.gap + open.between;
                     let inside = open.inner[cross] - margin[cross][0] - margin[cross][1];
@@ -1649,28 +1731,41 @@ impl Tree {
                         Align::Center => centered(origin[cross] + margin[cross][0], inside, size[cross]),
                         Align::End => inside - size[cross],
                     };
+                    // A flipped frame: the arrangement mirrored; centered
+                    // across, as it is.
+                    let flipped = parent.frame.flipped;
+                    if flipped[main] {
+                        origin[main] = 2 * open.origin[main] + open.inner[main] - origin[main] - size[main];
+                    }
+                    if flipped[cross] {
+                        origin[cross] = if self.item_of(at).align[cross] == Align::Center {
+                            let m = self.item_of(at).margin[cross];
+                            open.origin[cross] + m[0] + centered(open.origin[cross] + m[0], open.inner[cross] - m[0] - m[1], size[cross])
+                        } else { 2 * open.origin[cross] + open.inner[cross] - origin[cross] - size[cross] };
+                    }
                     origin
                 }
             };
             visit(Node { slot: at, generation: self.generation[s] }, [origin[0], origin[0] + size[0], origin[1], origin[1] + size[1]]);
-            if let Some(grid) = self.grid(s).filter(|_| self.shown(s).next().is_some()) {
+            let any = self.shown(s).next().is_some() || self.free_shown(s).next().is_some();
+            if let Some(grid) = self.grid(s).filter(|_| any) {
                 let padding = grid.frame.padding;
                 let room = self.room(s, size);
                 let inner: [Len; 2] = core::array::from_fn(|axis| size[axis] - padding[axis][0] - padding[axis][1]);
-                let places = self.grid_places(s, &grid, room, [origin[0] + padding[0][0], origin[1] + padding[1][0]]);
-                path.push(Open { slot: at, origin: [origin[0] + padding[0][0], origin[1] + padding[1][0]], room, inner, next: 0, between: 0, child: self.first_of(s), places, placed: 0 });
-            } else if let Some(stack) = self.stack(s).filter(|_| self.shown(s).next().is_some()) {
+                let places = self.grid_places(s, &grid, room, inner, [origin[0] + padding[0][0], origin[1] + padding[1][0]]);
+                path.push(Open { slot: at, origin: [origin[0] + padding[0][0], origin[1] + padding[1][0]], room, inner, next: 0, between: 0, lead: 0, used: 0, child: self.first_of(s), places, placed: 0 });
+            } else if let Some(stack) = self.stack(s).filter(|_| any) {
                 let padding = stack.frame.padding;
                 let room = self.room(s, size);
                 // Arranged in its content box unclamped: with padding larger
                 // than the box, the room is negative.
                 let inner: [Len; 2] = core::array::from_fn(|axis| size[axis] - padding[axis][0] - padding[axis][1]);
-                let (lead, between) = self.arrangement(s, &stack, inner, origin[stack.axis] + padding[stack.axis][0]);
+                let (lead, between, used) = self.arrangement(s, &stack, inner, origin[stack.axis] + padding[stack.axis][0]);
                 let places = match stack.wrap {
-                    Some(line_gap) => self.wrap_places(s, &stack, line_gap, room, [origin[0] + padding[0][0], origin[1] + padding[1][0]]),
+                    Some(line_gap) => self.wrap_places(s, &stack, line_gap, room, inner, [origin[0] + padding[0][0], origin[1] + padding[1][0]]),
                     None => Vec::new(),
                 };
-                path.push(Open { slot: at, origin: [origin[0] + padding[0][0], origin[1] + padding[1][0]], room, inner, next: lead, between, child: self.first_of(s), places, placed: 0 });
+                path.push(Open { slot: at, origin: [origin[0] + padding[0][0], origin[1] + padding[1][0]], room, inner, next: lead, between, lead, used, child: self.first_of(s), places, placed: 0 });
             }
             // The next node in preorder: the next child of the innermost open
             // stack that has one left.
@@ -1704,22 +1799,19 @@ impl Tree {
     /// Where grid slot `s` places each item, from its content box's corner:
     /// its cell's corner, the item aligned in the cell on both axes.
     /// `corner` is the content box's corner in window coordinates.
-    fn grid_places(&self, s: usize, grid: &Grid, room: [Len; 2], corner: [Len; 2]) -> Vec<[Len; 2]> {
+    fn grid_places(&self, s: usize, grid: &Grid, room: [Len; 2], inner: [Len; 2], corner: [Len; 2]) -> Vec<[Len; 2]> {
         let items: Vec<u32> = self.shown(s).collect();
         let n = items.len();
         let widest = self.column_widest(grid, &items, &|c| self.read_content(c as usize, 0, self.size_at(c as usize)[0]));
+        let flipped = grid.frame.flipped;
         items.iter().enumerate().map(|(k, &c)| {
             let size = self.size_at(c as usize);
             core::array::from_fn(|axis| {
                 let cell = grid.cell(axis, room[axis], n, k, &widest);
                 let start = grid.cell_start(axis, room[axis], n, k, &widest);
-                let margin = self.item_of(c).margin[axis];
+                let margin = self.logical_margin(c, axis);
                 let (start, cell) = (start + margin[0], cell - margin[0] - margin[1]);
-                start + match self.item_of(c).align[axis] {
-                    Align::Start => 0,
-                    Align::Center => centered(corner[axis] + start, cell, size[axis]),
-                    Align::End => cell - size[axis],
-                }
+                place_in(flipped[axis], inner[axis], corner[axis], start, cell, size[axis], self.item_of(c).align[axis])
             })
         }).collect()
     }
@@ -1727,7 +1819,7 @@ impl Tree {
     /// Where wrap slot `s` places each child, from its content box's corner:
     /// line by line, each child aligned across its line.
     /// `corner` is the content box's corner in window coordinates.
-    fn wrap_places(&self, s: usize, stack: &Stack, line_gap: Len, room: [Len; 2], corner: [Len; 2]) -> Vec<[Len; 2]> {
+    fn wrap_places(&self, s: usize, stack: &Stack, line_gap: Len, room: [Len; 2], inner: [Len; 2], corner: [Len; 2]) -> Vec<[Len; 2]> {
         let (main, cross) = (stack.axis, 1 - stack.axis);
         let sizes: Vec<(u32, [Len; 2])> = self.shown(s).map(|c| (c, self.size_at(c as usize))).collect();
         // Broken as the solve broke them: by what each child asks for (a
@@ -1742,16 +1834,12 @@ impl Tree {
         for (count, thick) in lines {
             let mut next = 0;
             for &(c, size) in &sizes[at..at + count as usize] {
-                let margin = self.item_of(c).margin;
+                let margin = [self.logical_margin(c, 0), self.logical_margin(c, 1)];
                 let inside = thick - margin[cross][0] - margin[cross][1];
                 let mut place = [0; 2];
-                place[main] = next + margin[main][0];
-                let start = line_start + margin[cross][0];
-                place[cross] = start + match self.item_of(c).align[cross] {
-                    Align::Start => 0,
-                    Align::Center => centered(corner[cross] + start, inside, size[cross]),
-                    Align::End => inside - size[cross],
-                };
+                let flipped = stack.frame.flipped;
+                place[main] = place_in(flipped[main], inner[main], corner[main], next + margin[main][0], size[main], size[main], Align::Start);
+                place[cross] = place_in(flipped[cross], inner[cross], corner[cross], line_start + margin[cross][0], inside, size[cross], self.item_of(c).align[cross]);
                 places.push(place);
                 next += margin[main][0] + size[main] + margin[main][1] + stack.gap;
             }
@@ -1898,9 +1986,9 @@ impl Tree {
     /// between children, from the room its children leave.
     /// `start`: where the content box starts along the axis, in window
     /// coordinates (centering rounds there).
-    fn arrangement(&self, s: usize, stack: &Stack, room: [Len; 2], start: Len) -> (Len, Len) {
+    fn arrangement(&self, s: usize, stack: &Stack, room: [Len; 2], start: Len) -> (Len, Len, Len) {
         if stack.arrange == Arrange::Start {
-            return (0, 0);
+            return (0, 0, 0);
         }
         let main = stack.axis;
         let (mut used, mut count) = (0, 0);
@@ -1911,12 +1999,12 @@ impl Tree {
         if count > 1 { used += stack.gap * (count - 1); }
         let free = room[main] - used;
         match stack.arrange {
-            Arrange::Start => (0, 0),
-            Arrange::Center => (centered(start, room[main], used), 0),
-            Arrange::End => (free, 0),
+            Arrange::Start => (0, 0, used),
+            Arrange::Center => (centered(start, room[main], used), 0, used),
+            Arrange::End => (free, 0, used),
             // Overflowing, space between falls back to the start.
-            Arrange::SpaceBetween if count > 1 && free > 0 => (0, nearest_even(free, count - 1)),
-            Arrange::SpaceBetween => (0, 0),
+            Arrange::SpaceBetween if count > 1 && free > 0 => (0, nearest_even(free, count - 1), used),
+            Arrange::SpaceBetween => (0, 0, used),
         }
     }
 }
@@ -2050,6 +2138,21 @@ impl engine::Graph for Tree {
 
     fn broadcast(&self, s: u32, axis: Axis, own: Len, other: &dyn Fn(u32, Axis) -> Len, content_of: &dyn Fn(u32, Axis) -> Len, child: &dyn Fn(u32) -> Len, out: &mut dyn FnMut(u32, Len)) {
         let i = s as usize;
+        // Free children: in the content box, as across a stack.
+        {
+            let padding = self.frame(i).padding[axis];
+            let room = (own - padding[0] - padding[1]).max(0);
+            for c in self.free_shown(i) {
+                let frame = self.frame(c as usize);
+                let inside = (room - self.margins(c, axis)).max(0);
+                out(c, self.clamp_at(c as usize, axis, match frame.size[axis] {
+                    Size::Px(px) => px,
+                    Size::Frac(f) => Frame::of(f, room),
+                    Size::Fit | Size::Aspect(_) => child(c),
+                    Size::Fill => inside,
+                }, inside));
+            }
+        }
         if let Some(grid) = self.grid(i) {
             // Each item in its cell: an equal share of the room the gaps
             // leave.
@@ -2230,7 +2333,7 @@ impl engine::Graph for Tree {
         let content = was - padding - gaps;
         // Children floored at nothing: what they summed is lost.
         if content <= 0 { return None; }
-        let shown = changes.iter().filter(|&&(c, _, _)| !self.frame(c as usize).hidden);
+        let shown = changes.iter().filter(|&&(c, _, _)| !self.frame(c as usize).hidden && !self.item_of(c).free);
         let contribution = |c: u32, length: Len| self.contribution(c as usize, axis, length);
         let content = if axis == stack.axis {
             if self.summary(s as usize).frac[axis] > 0 { return None; }
@@ -2246,11 +2349,11 @@ impl engine::Graph for Tree {
     /// children, or the room as it stood, the others' stand; except that a
     /// share along the axis moves with every other's contribution.
     fn broadcast_changed(&self, s: u32, axis: Axis, own: Len, room_same: bool, changes: &[(u32, Len, Len)], out: &mut dyn FnMut(u32, Len)) -> bool {
-        if changes.iter().any(|&(c, _, _)| { let f = self.frame(c as usize); f.fill_bounded(axis) || f.min_content_bounded(axis) }) { return false; }
+        if changes.iter().any(|&(c, _, _)| { let f = self.frame(c as usize); f.fill_bounded(axis) || f.min_content_bounded(axis) || self.item_of(c).free }) { return false; }
         if let Some(grid) = self.even_grid(s as usize, axis, changes) {
             // Equal cells: each from the room alone.
             let summary = self.summary(s as usize);
-            if !room_same && summary.fill[axis] + summary.frac[axis] > 0 { return false; }
+            if !room_same && summary.fill[axis] + summary.frac[axis] + summary.free > 0 { return false; }
             let padding = grid.frame.padding[axis];
             let cell = grid.cell(axis, (own - padding[0] - padding[1]).max(0), summary.count as usize, 0, &|_| 0);
             for &(c, _, new) in changes {
@@ -2270,7 +2373,7 @@ impl engine::Graph for Tree {
         let padding = stack.frame.padding[axis];
         let room = (own - padding[0] - padding[1]).max(0);
         let summary = self.summary(s as usize);
-        if !room_same && summary.fill[axis] + summary.frac[axis] > 0 { return false; }
+        if !room_same && summary.fill[axis] + summary.frac[axis] + summary.free > 0 { return false; }
         let mut givens: Vec<(u32, Len)> = Vec::with_capacity(changes.len());
         let mut moved = 0;
         for &(c, old, new) in changes {
@@ -2299,7 +2402,7 @@ impl Tree {
     fn largest_again(&self, axis: Axis, largest: Len, changes: &[(u32, Len, Len)]) -> Option<Len> {
         let mut now = largest;
         for &(c, old, new) in changes {
-            if self.frame(c as usize).hidden { continue; }
+            if self.frame(c as usize).hidden || self.item_of(c).free { continue; }
             let (old, new) = (self.contribution(c as usize, axis, old), self.contribution(c as usize, axis, new));
             if old == largest && new < old { return None; }
             now = now.max(new);

@@ -24,7 +24,7 @@ fn random_frame(rng: &mut StdRng) -> Frame {
     // Min-content along x, as craft_ui uses it.
     let bound_x = |rng: &mut StdRng| match rng.random_range(0..5) { 0 => Some(Bound::Px(length(rng))), 1 => Some(Bound::Fill), 2 => Some(Bound::MinContent), _ => None };
     let rule = |rng: &mut StdRng| Rule { content_unit: rng.random_range(0..4) == 0 };
-    let frame = Frame { size: [size(rng), size(rng)], padding: [[pad(rng), pad(rng)], [pad(rng), pad(rng)]], min: [bound_x(rng), bound(rng)], max: [bound_x(rng), bound(rng)], hidden: rng.random_range(0..12) == 0, rule: [rule(rng), rule(rng)] };
+    let frame = Frame { size: [size(rng), size(rng)], padding: [[pad(rng), pad(rng)], [pad(rng), pad(rng)]], min: [bound_x(rng), bound(rng)], max: [bound_x(rng), bound(rng)], hidden: rng.random_range(0..12) == 0, rule: [rule(rng), rule(rng)], flipped: [rng.random_range(0..6) == 0, rng.random_range(0..6) == 0] };
     frame
 }
 
@@ -36,7 +36,10 @@ fn random_item(rng: &mut StdRng) -> Item {
     // Margins: mostly none, else a few pixels, now and then negative.
     let mut margin = || match rng.random_range(0..10) { 0..=6 => 0, 7 | 8 => PX * rng.random_range(1..8) / 2, _ => -PX * rng.random_range(1..6) / 2 };
     let margin = [[margin(), margin()], [margin(), margin()]];
-    Item { align, fill_weight, margin }
+    // Now and then placed freely, its margins moving it half the time.
+    let free = rng.random_range(0..8) == 0;
+    let free_margins = free && rng.random_range(0..2) == 0;
+    Item { align, fill_weight, margin, free, free_margins }
 }
 
 fn random_stack(rng: &mut StdRng) -> Stack {
@@ -86,7 +89,7 @@ fn random_words(rng: &mut StdRng) -> Vec<Len> {
 
 /// An edit `set` makes: a new spec, or a text's new words.
 #[derive(Clone, Debug)]
-enum Edit { Spec(Spec), Words(Vec<Len>) }
+enum Edit { Spec(Spec), Words(Vec<Len>), Remove }
 
 /// The two trees, kept alike.
 struct Pair {
@@ -101,6 +104,9 @@ struct Pair {
     multiline: usize,
     /// Checks skipped where LayoutTree found a cycle.
     cycles: usize,
+    /// Checks where LayoutTree's incremental solve differs from its own
+    /// solve from scratch, which ours matches: its defect, not compared.
+    stale: usize,
     /// Checks that saw a grid of more than one row.
     grid_rows: usize,
     /// The window of the last solve, and the last edit when it was a
@@ -117,7 +123,7 @@ impl Pair {
         let mut tree: LayoutTree<Content> = LayoutTree::new();
         let t = tree.root();
         tree.update_node_params(&t, params(&root.into())).unwrap();
-        Pair { flat, tree, ids: HashMap::from([(r, t)]), nodes: vec![r], visited: 0, total: 0, multiline: 0, cycles: 0, grid_rows: 0, window: [0; 2], last_set: None }
+        Pair { flat, tree, ids: HashMap::from([(r, t)]), nodes: vec![r], visited: 0, total: 0, multiline: 0, cycles: 0, stale: 0, grid_rows: 0, window: [0; 2], last_set: None }
     }
 
     fn is_wrap(&self, node: Node) -> bool {
@@ -187,6 +193,9 @@ impl Pair {
         if self.nodes.len() < 2 { return; }
         let node = self.nodes[rng.random_range(1..self.nodes.len())];
         let id = self.ids[&node];
+        let (before, order) = self.snapshot_nodes();
+        let at = order.iter().position(|&n| n == node).unwrap();
+        self.last_set = Some((before, at, Edit::Remove));
         assert!(self.flat.remove(node));
         self.tree.remove(&id.as_child().unwrap()).unwrap();
         self.nodes.retain(|&n| self.flat.contains(n));
@@ -372,12 +381,21 @@ impl Pair {
             self.cycles += 1;
             return;
         }
+        let mut fresh: Option<HashMap<Node, [Len; 4]>> = None;
         for &node in &shown {
             let r = self.tree.layout(&self.ids[&node]).unwrap();
             let theirs = [r.x[0], r.x[1], r.y[0], r.y[1]].map(|v| v.units());
             let ours = rects[&node];
             let off = (0..4).map(|e| (ours[e] - theirs[e]).abs()).max().unwrap();
             if off > 0 {
+                // LayoutTree's incremental solve stale: from scratch it
+                // lays out as ours does everywhere.
+                let fresh = fresh.get_or_insert_with(|| self.fresh(window));
+                if shown.iter().all(|n| fresh.get(n) == rects.get(n)) {
+                    if self.stale == 0 { eprintln!("{context}: LayoutTree's incremental solve differs from its own from scratch (ours agrees with that) at {:?}", self.flat.decl(node)); }
+                    self.stale += 1;
+                    return;
+                }
                 let px = |r: [Len; 4]| r.map(|v| v as f64 / 65536.0);
                 let theirs_of = |n: Node| { let r = self.tree.layout(&self.ids[&n]).unwrap(); [r.x[0], r.x[1], r.y[0], r.y[1]].map(|v| v.units()) };
                 let mut below = Vec::new();
@@ -413,7 +431,7 @@ fn the_prototype_lays_out_as_layout_tree_through_edits() {
     // Every container's summary kept, so edits exercise them.
     craft_flat::WIDE.store(0, std::sync::atomic::Ordering::Relaxed);
     let mut checked = 0;
-    let (mut visited, mut total, mut multiline, mut cycles, mut grid_rows) = (0, 0, 0, 0, 0);
+    let (mut visited, mut total, mut multiline, mut cycles, mut grid_rows, mut stale) = (0, 0, 0, 0, 0, 0);
     for seed in 0..1000u64 {
         let mut rng = StdRng::seed_from_u64(seed);
         let mut pair = Pair::new(&mut rng);
@@ -436,10 +454,11 @@ fn the_prototype_lays_out_as_layout_tree_through_edits() {
         total += pair.total;
         multiline += pair.multiline;
         cycles += pair.cycles;
+        stale += pair.stale;
         grid_rows += pair.grid_rows;
     }
     println!("solves laid out {visited} of {total} nodes ({:.0}%); {multiline} wraps seen breaking into lines", 100.0 * visited as f64 / total as f64);
-    println!("{cycles} checks not compared: LayoutTree found a cycle; {grid_rows} grids seen with several rows");
+    println!("{cycles} checks not compared: LayoutTree found a cycle; {stale}: its incremental solve was stale; {grid_rows} grids seen with several rows");
     assert!(grid_rows > 1000, "grids have several rows");
     assert!(multiline > 1000, "wraps break into lines");
     println!("{checked} node checks, all exact");
@@ -536,11 +555,13 @@ fn set_differs(nodes: &[(Option<usize>, Spec, Vec<Len>)], at: usize, spec: &Edit
     match spec {
         Edit::Spec(spec) => { flat.set(handles[at], *spec); }
         Edit::Words(words) => { flat.set_words(handles[at], words); }
+        Edit::Remove => { flat.remove(handles[at]); }
     }
     flat.solve(after);
-    let incremental: Vec<[Len; 2]> = handles.iter().map(|&n| flat.size_of(n)).collect();
+    let live: Vec<bool> = handles.iter().map(|&n| flat.contains(n)).collect();
+    let incremental: Vec<[Len; 2]> = handles.iter().map(|&n| if flat.contains(n) { flat.size_of(n) } else { [0; 2] }).collect();
     flat.solve_from_scratch(after);
-    handles.iter().enumerate().filter_map(|(k, &n)| (flat.size_of(n) != incremental[k]).then(|| (k, incremental[k], flat.size_of(n)))).collect()
+    handles.iter().enumerate().filter(|&(k, _)| live[k]).filter_map(|(k, &n)| (flat.size_of(n) != incremental[k]).then(|| (k, incremental[k], flat.size_of(n)))).collect()
 }
 
 /// The tree before a `set` the incremental solve gets wrong, with subtrees

@@ -176,6 +176,7 @@ fn spec_of(params: &LayoutParams, text: Option<&ahem::AhemText>, children: usize
         max: [bound(rules.max.x)?, bound(rules.max.y)?],
         hidden: params.node.disabled,
         rule: [rule(rules.rule.x)?, rule(rules.rule.y)?],
+        flipped: [params.layout.origin_flipped.x, params.layout.origin_flipped.y],
     };
     let align = |p: Pos| match p {
         Pos::Start => Ok::<Align, String>(Align::Start),
@@ -184,7 +185,7 @@ fn spec_of(params: &LayoutParams, text: Option<&ahem::AhemText>, children: usize
         other => Ok(miss(format!("position {other:?}"), Align::Start)),
     };
     let margin = |m: [craft_layout::Margin; 2]| m.map(|m| m.as_px().map_or_else(|| miss("margin auto".into(), 0), |v| v.units()));
-    let item = Item { align: [align(params.item.position.x)?, align(params.item.position.y)?], fill_weight: params.item.fill_weight.units(), margin: [margin(params.item.margin.x), margin(params.item.margin.y)] };
+    let item = Item { align: [align(params.item.position.x)?, align(params.item.position.y)?], fill_weight: params.item.fill_weight.units(), margin: [margin(params.item.margin.x), margin(params.item.margin.y)], free: params.item.free_placement, free_margins: params.item.free_margins };
     let mut words = Vec::new();
     let decl = match (&params.layout.arrangement, params.measure.text) {
         (_, TextContent::Wrapping) => {

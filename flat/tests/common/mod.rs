@@ -74,6 +74,9 @@ pub fn params(spec: &Spec) -> LayoutParams {
     }
     p.measure.text = text;
     p.node.disabled = frame.hidden;
+    p.layout.origin_flipped = Xy::new(frame.flipped[0], frame.flipped[1]);
+    p.item.free_placement = spec.item.free;
+    p.item.free_margins = spec.item.free_margins;
     p
 }
 
