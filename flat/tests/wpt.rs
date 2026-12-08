@@ -26,7 +26,7 @@ mod grid_lines;
 mod translate;
 mod common;
 
-use craft_flat::{Align, Arrange, Decl, Frame, Grid, Item, Len, Node, Size, Spec, Stack, Text, Track};
+use craft_flat::{Bound, Align, Arrange, Decl, Frame, Grid, Item, Len, Node, Size, Spec, Stack, Text, Track};
 use craft_layout::{ChildrenLayout, LayoutParams, Lu, MainAxisCellSize, NodeId, PixelScale, Pos, TextContent, Xy};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -93,10 +93,11 @@ fn spec_of(params: &LayoutParams, text: Option<&ahem::AhemText>, children: usize
             other => return Err(format!("size {other:?}")),
         })
     };
-    let bound = |b: Option<craft_layout::Size>| -> Result<Option<Len>, String> {
+    let bound = |b: Option<craft_layout::Size>| -> Result<Option<Bound>, String> {
         match b {
             None => Ok(None),
-            Some(craft_layout::Size::Pixels(v)) => Ok(Some(v.units())),
+            Some(craft_layout::Size::Pixels(v)) => Ok(Some(Bound::Px(v.units()))),
+            Some(craft_layout::Size::Fill) => Ok(Some(Bound::Fill)),
             Some(other) => Err(format!("bound {other:?}")),
         }
     };

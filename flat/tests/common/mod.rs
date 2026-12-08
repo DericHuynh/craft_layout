@@ -2,7 +2,7 @@
 //! parameters, and the content `LayoutTree` measures.
 #![allow(dead_code)]
 
-use craft_flat::{Align, Arrange as FlatArrange, Decl, Len, Size, Spec, Stack};
+use craft_flat::{Align, Bound, Arrange as FlatArrange, Decl, Len, Size, Spec, Stack};
 use craft_layout::{Anchor, Arrange, Axis, ChildrenLayout, LayoutParams, Lu, Pos, TextContent, Xy};
 
 pub fn lu(v: Len) -> Lu { Lu::from_units(v) }
@@ -25,7 +25,7 @@ pub fn params(spec: &Spec) -> LayoutParams {
     };
     p.rules.size = Xy::new(size(frame.size[0]), size(frame.size[1]));
     p.rules.padding = Xy::new(frame.padding[0].map(lu), frame.padding[1].map(lu));
-    let bound = |b: Option<Len>| b.map(|v| craft_layout::Size::Pixels(lu(v)));
+    let bound = |b: Option<Bound>| b.map(|b| match b { Bound::Px(v) => craft_layout::Size::Pixels(lu(v)), Bound::Fill => craft_layout::Size::Fill });
     p.rules.min = Xy::new(bound(frame.min[0]), bound(frame.min[1]));
     p.rules.max = Xy::new(bound(frame.max[0]), bound(frame.max[1]));
     p.layout.arrangement = ChildrenLayout::Sequence {

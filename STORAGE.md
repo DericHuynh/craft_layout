@@ -485,7 +485,7 @@ unit, in `flat/tests/parity.rs`), **partial**, or open.
 | 7 | wraps (greedy lines, gap; fills inside) | `Sequence { lines: Some(Lines::new) }` | done |
 | 8 | grids: count, fixed/`fr`/content templates | `Grid { Count, Tracks }` | done (fit-content template grids open) |
 | 9 | hidden nodes | `node.disabled` | done |
-| 10 | size kinds: fraction, min-content, automatic, aspect ratio; bounds in any kind | `Size::{Frac, MinContent, Automatic, AspectRatio}` | partial: fractions done |
+| 10 | size kinds: fraction, min-content, automatic, aspect ratio; bounds in any kind | `Size::{Frac, MinContent, Automatic, AspectRatio}` | partial: fractions, `Fill` bounds done |
 | 11 | margins | `item.margin` | |
 | 12 | fill weights | `item.fill_weight` | |
 | 13 | remaining arrangements | `Arrange::{SpaceAround, SpaceEvenly}` | |
@@ -507,6 +507,20 @@ unit, in `flat/tests/parity.rs`), **partial**, or open.
 | 29 | geometry: turned, transforms, outlines, containment, contours, clearance | `node.turned`, `transform`, `outline`, `containment`, `contour_spacing`, `clearance` | |
 
 Rules found on the way (item 10 and the exactness):
+
+- A `Fill` minimum or maximum is the stack's even share (in a wrap, its
+  line's; across, the content box; in a grid, the cell; at the root, the
+  window). Along a stack's axis a node with one shares the room as one
+  that fills: the freeze works on its fixed bounds and its own size (a
+  `Fill` maximum caps it at its size, else its size floors it), and the
+  `Fill` bounds then clamp the result as the final even share, a minimum
+  winning. Violations summing under 66 units freeze nothing
+  (`EVEN_SHARE_EPSILON`).
+- A box that fits its content and has a `Fill` bound keeps two lengths:
+  its content, which its parent fits and wraps break lines at, and its
+  clamped length. The engine keeps the content beside the member
+  (`Graph::keeps_content`) and gives folds and broadcasts a reader of it
+  across axes.
 
 - A fraction is of its parent's content box; along a stack's axis, of the
   box less the gaps between children; in a wrap's line, of the whole box.

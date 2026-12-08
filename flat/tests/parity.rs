@@ -1,7 +1,7 @@
 //! The prototype against `craft_layout`'s `LayoutTree`: the same random
 //! trees, and the same random edits to them, give the same rectangles.
 
-use craft_flat::{Align, Arrange as FlatArrange, Decl, Frame, Grid, Item, Leaf, Len, Node, PX, Size, Spec, Stack, Text, Tree};
+use craft_flat::{Align, Bound, Arrange as FlatArrange, Decl, Frame, Grid, Item, Leaf, Len, Node, PX, Size, Spec, Stack, Text, Tree};
 use craft_layout::{Destination, LayoutTree, Lu, NodeId, Xy};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
@@ -20,7 +20,7 @@ fn random_frame(rng: &mut StdRng) -> Frame {
         _ => Size::Fit,
     };
     let pad = |rng: &mut StdRng| if rng.random_range(0..3) == 0 { PX * rng.random_range(0..8) } else { 0 };
-    let bound = |rng: &mut StdRng| (rng.random_range(0..5) == 0).then(|| length(rng));
+    let bound = |rng: &mut StdRng| match rng.random_range(0..4) { 0 => Some(Bound::Px(length(rng))), 1 => Some(Bound::Fill), _ => None };
     Frame { size: [size(rng), size(rng)], padding: [[pad(rng), pad(rng)], [pad(rng), pad(rng)]], min: [bound(rng), bound(rng)], max: [bound(rng), bound(rng)], hidden: rng.random_range(0..12) == 0 }
 }
 

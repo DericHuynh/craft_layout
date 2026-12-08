@@ -147,11 +147,13 @@ pub trait Graph {
     /// The fold: `s`'s content length along `axis`, from its members along
     /// the earlier axes (`other`: a text's width) and its children's
     /// (`child`).
-    fn fold(&self, s: u32, axis: Axis, other: &dyn Fn(u32, Axis) -> Len, child: &dyn Fn(u32) -> Len) -> Len;
+    /// `content` reads what a parent reads of a slot along the other axis:
+    /// its content where it [keeps one](Self::keeps_content), else its member.
+    fn fold(&self, s: u32, axis: Axis, other: &dyn Fn(u32, Axis) -> Len, content: &dyn Fn(u32, Axis) -> Len, child: &dyn Fn(u32) -> Len) -> Len;
     /// The broadcast: `s`'s children's members along `axis`, from `s`'s and
     /// its children's contributions (`child`).
     /// `other` reads members along the other axis (a wrap's lines).
-    fn broadcast(&self, s: u32, axis: Axis, own: Len, other: &dyn Fn(u32, Axis) -> Len, child: &dyn Fn(u32) -> Len, out: &mut dyn FnMut(u32, Len));
+    fn broadcast(&self, s: u32, axis: Axis, own: Len, other: &dyn Fn(u32, Axis) -> Len, content: &dyn Fn(u32, Axis) -> Len, child: &dyn Fn(u32) -> Len, out: &mut dyn FnMut(u32, Len));
     /// The root's member along `axis`, given its content length.
     fn root(&self, axis: Axis, content: Len) -> Len;
     /// Whether `s`'s member along `axis` reads its member along the other
@@ -187,6 +189,14 @@ pub trait Graph {
         let _ = (s, axis, own, room_same, changes, out);
         false
     }
+    /// Whether `s` keeps its content (its fold) along `axis` beside its
+    /// member, because the two differ: a box that fits its content and is
+    /// bounded by its parent's room. Its parent reads the content (as
+    /// `child` in [`fold`](Self::fold) and [`broadcast`](Self::broadcast)).
+    fn keeps_content(&self, s: u32, axis: Axis) -> bool { let _ = (s, axis); false }
+    /// `s`'s content along `axis` as of the last solve, where it
+    /// [keeps one](Self::keeps_content).
+    fn content(&self, s: u32, axis: Axis) -> Len { self.current(s, axis) }
 }
 
 /// What a propagation computed, and the tables it computed it in, kept
@@ -195,6 +205,8 @@ pub trait Graph {
 #[derive(Default)]
 pub struct Scratch {
     pub lengths: [Members; 2],
+    /// The contents laid out of the slots that keep one, by axis.
+    pub contents: [Members; 2],
     /// Each pass: its axis and where its changes end in `changed`.
     passes: Vec<(Axis, usize)>,
     changed: Vec<(u32, Len)>,
@@ -236,6 +248,7 @@ impl Scratch {
 /// What a propagation computed: the members it laid out, by axis.
 pub struct Propagated {
     pub lengths: [Members; 2],
+    pub contents: [Members; 2],
     /// Each pass: its axis and the members it changed, for diagnosis.
     pub passes: Vec<(Axis, Vec<(u32, Len)>)>,
 }
@@ -254,7 +267,7 @@ pub fn propagate(graph: &impl Graph, stale: &[u32]) -> Propagated {
     let mut scratch = Scratch::default();
     propagate_in(graph, stale, &mut scratch);
     let passes = scratch.passes();
-    Propagated { lengths: core::mem::take(&mut scratch.lengths), passes }
+    Propagated { lengths: core::mem::take(&mut scratch.lengths), contents: core::mem::take(&mut scratch.contents), passes }
 }
 
 /// Propagates the edits to `stale` (the slots whose declarations, content
@@ -265,6 +278,7 @@ pub fn propagate(graph: &impl Graph, stale: &[u32]) -> Propagated {
 pub fn propagate_in(graph: &impl Graph, stale: &[u32], scratch: &mut Scratch) {
     let [x, y] = &mut scratch.lengths;
     for m in [x, y, &mut scratch.edited] { m.clear(); }
+    for m in &mut scratch.contents { m.clear(); }
     scratch.passes.clear();
     scratch.changed.clear();
     for &s in stale { scratch.edited.insert(s, 0); }
@@ -295,12 +309,12 @@ pub fn propagate_in(graph: &impl Graph, stale: &[u32], scratch: &mut Scratch) {
 
 /// `s`'s affected children with their lengths before this pass and now
 /// (their folds where they have one), into `out`.
-fn changes_of(graph: &impl Graph, axis: Axis, s: u32, first_kid: &Members, next_kid: &Members, new: &Members, fit: &Members, out: &mut Vec<(u32, Len, Len)>) {
+fn changes_of(graph: &impl Graph, axis: Axis, s: u32, first_kid: &Members, next_kid: &Members, new: &Members, fit: &Members, contents: &Members, out: &mut Vec<(u32, Len, Len)>) {
     out.clear();
     let mut kid = first_kid.get(s);
     while let Some(c) = kid {
         let c = c as u32;
-        let old = new.get(c).unwrap_or_else(|| graph.current(c, axis));
+        let old = if graph.keeps_content(c, axis) { contents.get(c).unwrap_or_else(|| graph.content(c, axis)) } else { new.get(c).unwrap_or_else(|| graph.current(c, axis)) };
         out.push((c, old, fit.get(c).unwrap_or(old)));
         kid = next_kid.get(c);
     }
@@ -311,9 +325,11 @@ fn changes_of(graph: &impl Graph, axis: Axis, s: u32, first_kid: &Members, next_
 /// into `scratch.lengths[axis]` (the other axis's read across); the
 /// members it changed appended to `scratch.changed`.
 fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
-    let Scratch { lengths, changed, edited, seeds: seed_set, pending, depth, path, found, start, up, first_kid, next_kid, fit, folded, raised, tops, done, queue, givens, changes, .. } = scratch;
+    let Scratch { lengths, contents: both_contents, changed, edited, seeds: seed_set, pending, depth, path, found, start, up, first_kid, next_kid, fit, folded, raised, tops, done, queue, givens, changes, .. } = scratch;
     let [x, y] = lengths;
     let (new, across) = if axis == 0 { (x, &*y) } else { (y, &*x) };
+    let [cx, cy] = both_contents;
+    let (contents, contents_across) = if axis == 0 { (cx, &*cy) } else { (cy, &*cx) };
     let seeds = &mut pending[axis];
     for m in [&mut *seed_set, &mut *depth] { m.reserve(seeds.len()); }
     for m in [&mut *first_kid, &mut *next_kid, &mut *raised] { m.clear(); }
@@ -365,6 +381,11 @@ fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
     // reads of it); it raises its parent likewise. Where nothing raises,
     // the walk stops: the folds above stand.
     let before = |new: &Members, c: u32| new.get(c).unwrap_or_else(|| graph.current(c, axis));
+    // What a parent reads of child `c` where this pass did not fold it: its
+    // content where it keeps one, else its member.
+    let content_of = |new: &Members, contents: &Members, c: u32| if graph.keeps_content(c, axis) { contents.get(c).unwrap_or_else(|| graph.content(c, axis)) } else { before(new, c) };
+    // Along the other axis: a content where kept, else the member.
+    let content_across = |c: u32, a: Axis| if graph.keeps_content(c, a) { contents_across.get(c).unwrap_or_else(|| graph.content(c, a)) } else { across.get(c).unwrap_or_else(|| graph.current(c, a)) };
     for &s in up.iter() {
         let mut kid = first_kid.get(s);
         let mut raised_under = false;
@@ -377,20 +398,21 @@ fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
         let mut moved = false;
         if graph.sized_by_content(s, axis) {
             let again = if edited.contains(s) { None } else {
-                changes_of(graph, axis, s, first_kid, next_kid, new, fit, changes);
-                graph.fold_changed(s, axis, before(new, s), changes)
+                changes_of(graph, axis, s, first_kid, next_kid, new, fit, contents, changes);
+                graph.fold_changed(s, axis, content_of(new, contents, s), changes)
             };
             let content = again.unwrap_or_else(|| {
                 let read = |c: u32, a: Axis| {
                     let map = if a == axis { &*new } else { across };
                     map.get(c).unwrap_or_else(|| graph.current(c, a))
                 };
-                let child = |c: u32| fit.get(c).unwrap_or_else(|| read(c, axis));
-                graph.fold(s, axis, &read, &child)
+                let child = |c: u32| fit.get(c).unwrap_or_else(|| content_of(new, contents, c));
+                let content = |c: u32, a: Axis| if a == axis { child(c) } else { content_across(c, a) };
+                graph.fold(s, axis, &read, &content, &child)
             });
             fit.insert(s, content);
             // Read only where it decides: a seed parent is folded anyway.
-            moved = graph.parent(s).is_some_and(|p| !seed_set.contains(p)) && content != before(new, s);
+            moved = graph.parent(s).is_some_and(|p| !seed_set.contains(p)) && content != content_of(new, contents, s);
         }
         if moved || (edited.contains(s) && graph.reshaped(s)) || graph.parent(s).is_some_and(|p| graph.reads_folds(p)) {
             raised.insert(s, 0);
@@ -408,7 +430,7 @@ fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
         if done.contains(t) { continue; }
         let earlier = new.get(t);
         if t == top {
-            let root = graph.root(axis, fit.get(top).unwrap_or_else(|| before(new, top)));
+            let root = graph.root(axis, fit.get(top).unwrap_or_else(|| content_of(new, contents, top)));
             if new.insert(top, root) != Some(root) { changed.push((top, root)); }
         } else if earlier.is_none() {
             new.insert(t, graph.current(t, axis));
@@ -428,18 +450,19 @@ fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
             // bit: a virtual member's earlier value cannot be read back) nor
             // since the last pass.
             let partial = !edited.contains(s) && {
-                changes_of(graph, axis, s, first_kid, next_kid, new, fit, changes);
+                changes_of(graph, axis, s, first_kid, next_kid, new, fit, contents, changes);
                 let stood = !room_changed && own == earlier.unwrap_or_else(|| graph.current(s, axis));
                 graph.broadcast_changed(s, axis, own, stood, changes, &mut |c, given| givens.push((c, given)))
             };
             if !partial {
                 givens.clear();
-                let child = |c: u32| fit.get(c).unwrap_or_else(|| new.get(c).unwrap_or_else(|| graph.current(c, axis)));
+                let child = |c: u32| fit.get(c).unwrap_or_else(|| content_of(new, contents, c));
                 let read = |c: u32, a: Axis| {
                     let map = if a == axis { &*new } else { across };
                     map.get(c).unwrap_or_else(|| graph.current(c, a))
                 };
-                graph.broadcast(s, axis, own, &read, &child, &mut |c, given| givens.push((c, given)));
+                let content = |c: u32, a: Axis| if a == axis { child(c) } else { content_across(c, a) };
+                graph.broadcast(s, axis, own, &read, &content, &child, &mut |c, given| givens.push((c, given)));
             }
             for &(c, given) in givens.iter() {
                 // Changed: a kept member against what was kept (cutoff); a
@@ -459,5 +482,10 @@ fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
                 }
             }
         }
+    }
+    // The contents folded of the slots that keep one, for the passes and
+    // solves after (this pass read them from `fit`).
+    for &s in up.iter() {
+        if let Some(content) = fit.get(s).filter(|_| graph.keeps_content(s, axis)) { contents.insert(s, content); }
     }
 }
