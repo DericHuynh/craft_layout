@@ -122,6 +122,9 @@ pub enum Bound {
     /// own min-content where that is their minimum and they have no fixed
     /// size, else their size), with its padding.
     MinContent,
+    /// A minimum that is its min-content length, except in a grid's cell,
+    /// where it is none (CSS's `auto` minimum: its tracks size by content).
+    Automatic,
 }
 
 /// What every kind declares: its size and padding.
@@ -179,7 +182,7 @@ impl Frame {
 
     /// `length` within its bounds along `axis`, a `Fill` bound being `room`.
     pub fn clamp(&self, axis: Axis, length: Len, room: Len) -> Len {
-        let resolve = |b: Bound| match b { Bound::Px(v) => v, Bound::Fill | Bound::MinContent => room };
+        let resolve = |b: Bound| match b { Bound::Px(v) => v, Bound::Fill | Bound::MinContent | Bound::Automatic => room };
         let length = self.max[axis].map_or(length, |max| length.min(resolve(max)));
         self.min[axis].map_or(length, |min| length.max(resolve(min)))
     }
@@ -196,7 +199,7 @@ impl Frame {
 
     /// Whether a bound along `axis` is its min-content length.
     pub fn min_content_bounded(&self, axis: Axis) -> bool {
-        self.min[axis] == Some(Bound::MinContent) || self.max[axis] == Some(Bound::MinContent)
+        matches!(self.min[axis], Some(Bound::MinContent | Bound::Automatic)) || matches!(self.max[axis], Some(Bound::MinContent | Bound::Automatic))
     }
 
     /// Whether a bound along `axis` is the room it is given.
@@ -1426,6 +1429,14 @@ impl Tree {
             Bound::Px(v) => Some(v),
             Bound::Fill => room,
             Bound::MinContent => Some(self.min_content(s, axis)),
+            Bound::Automatic if self.in_grid(s) => None,
+            // Capped by a fixed size and a fixed maximum (css-flexbox §4.5).
+            Bound::Automatic => {
+                let frame = self.frame(s);
+                let floor = self.min_content(s, axis);
+                let floor = if let Size::Px(px) = frame.size[axis] { floor.min(px) } else { floor };
+                Some(frame.px_max(axis).map_or(floor, |max| floor.min(max)))
+            }
         }
     }
 
@@ -1489,7 +1500,7 @@ impl Tree {
         // within its fixed bounds.
         let contribution = |c: u32| -> Len {
             let frame = self.frame(c as usize);
-            let measured = frame.min[axis] == Some(Bound::MinContent) && !matches!(frame.size[axis], Size::Px(_));
+            let measured = (frame.min[axis] == Some(Bound::MinContent) || (frame.min[axis] == Some(Bound::Automatic) && !self.in_grid(c as usize))) && !matches!(frame.size[axis], Size::Px(_));
             let input = if measured { self.min_content(c as usize, axis) } else { regular(c) };
             self.bound_at(c as usize, axis, input) + self.margins(c, axis)
         };
@@ -1608,6 +1619,9 @@ impl Tree {
             Size::Fit | Size::Aspect(_) => length(),
             // A child that fills, or is a fraction, takes what room there is:
             // it asks only for its minimum.
+            // In a grid's cell an automatic minimum is no floor, but its
+            // tracks size by the content.
+            Size::Fill | Size::Frac(_) if frame.min[axis] == Some(Bound::Automatic) && self.in_grid(c) => self.min_content(c, axis),
             Size::Fill | Size::Frac(_) => self.bound_at(c, axis, 0),
         }
     }
