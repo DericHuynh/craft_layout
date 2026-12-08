@@ -598,6 +598,80 @@ mostly occur together (about 27,500 elements each); alignment set per axis;
 text measured by a callback. These would cover nearly all of craft_ui. Items
 13, 15, 18, 21–28 never occur in the suite.
 
+## 6g. The engine hosted in craft_planes (2026-12-08)
+
+`flat/planes` (`craft_flat_planes`): a tree's rectangles as one keyed
+family of craft_planes' graph, refreshed as a whole by the engine, as
+`craft_scene` hosts craft_layout's solver.
+
+- **Inputs** are collections: each node's parent, declaration and words
+  (`Layout::nodes`), each node's children in order (`Layout::children`),
+  and the window. An edit writes one entry.
+- **Rectangles** (`Layout::bounds`) are a projection keyed by node. Its
+  rule keeps a `craft_flat::Tree` as its state and applies the edits since
+  its last run: removals; child lists from the top down, from the last
+  child back, each before the one placed after it (a child already in
+  place is left alone, not laid out again); declarations (another kind is
+  built again in place) and words. It solves incrementally.
+- **What it walks again.** A rectangle can change only below the parent
+  of a node the solve reported (size changed; added, set or moved), the
+  parent of a node it laid out (`Tree::reached`: a wrap breaks lines at
+  what each child asks for and a grid's content columns read contents, so
+  a place reads more than sizes), or the parent a node was removed or
+  moved from. Centering rounds in window coordinates, so a subtree moves
+  with its corner and offsets relative to a parent are not stable: the
+  rule walks again (`Tree::walk_from`) below the highest of those parents
+  from the corner it published for it, which nothing reported can have
+  moved, and publishes the rectangles that differ. What the walk does not
+  reach below such a parent is hidden now, and its rectangle goes.
+- **Readers** of one rectangle (`Layout::bounds_of` in any rule) bring
+  layout up to date on demand and run again only when that rectangle
+  changes.
+
+Checked by `flat/planes/tests/hosted.rs`: 3,000 random trees (the parity
+test's declarations: stacks, wraps, grids with templates, texts, leaves,
+every bound and rule) through 30 steps each of random edits (adds,
+removals, moves, reorders, declarations of the same or another kind,
+words, hiding, the window), 89,986 steps in all. After every step the
+projection equals craft_flat's own walk of the rule's tree, and that
+tree equals one built from the inputs (structure, declarations, words).
+
+| An edit to a list of 1,000 rows (3,002 nodes) | laid out | walked | published |
+| --- | --- | --- | --- |
+| a text to as many lines | 1 | 3 | 0 |
+| a text to more lines (its row grows; 300 rows below move) | 4 | 3,002 | 900 |
+
+A reader of one row's rectangle runs again when a row above it grows,
+and not when a row below it changes.
+
+Bugs the random test found in the hosting, each a way the rule's tree
+drifted from the inputs: a new node's subtree from the inputs holding a
+node already in the tree (moved under it in the same run: it was built a
+second time; now moved); a node moved under one that holds no children
+(`move_to` refuses: it stayed; now out of the tree, as a tree built from
+the inputs leaves it out); a node moved under a node not in the tree (its
+new parent's list is never applied: it stayed under its old parent; now
+every child a changed list no longer holds leaves the tree); and the
+solve's report alone as what moves (a node whose kept content changed
+but not its size re-broke its parent's wrap: hence `Tree::reached`).
+
+**An engine defect it found:** one step in 89,986 where craft_flat's
+incremental solve differs from its solve from scratch (seed 164, step
+15: a child added to a grid that fills a column fitting its content; the
+grid keeps a height of nothing, from scratch it has 15 px). The rule's
+tree equals the inputs' there, so it is the engine's; the test lists it
+as known and fails on any other.
+
+**Limits.** A row that grows makes its column, and so the root, the
+highest parent: the walk covers the whole tree (3,002 positions computed
+to publish 900). Walking from the first moved child rather than its
+parent would cover only what follows it, where the arrangement starts at
+the start; centered and end arrangements move every child. The layout's
+inputs are craft_flat declarations: craft_ui's elements reach it only
+through a translation of `LayoutParams`, which covers 51% of its elements
+today (the census above), so craft_ui does not lay out on it yet (task 6,
+after task 4).
+
 ## 7. Open questions
 
 - Chunk size for packed values: bigger chunks amortize the per-chunk header,

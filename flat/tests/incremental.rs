@@ -43,3 +43,29 @@ fn an_edit_lays_out_what_it_reaches() {
     tree.solve_from_scratch(window);
     assert_eq!(incremental, texts.iter().map(|&t| tree.size_of(t)).collect::<Vec<_>>());
 }
+
+/// A walk from any node, at the corner the whole walk gives it, places its
+/// subtree as the whole walk does: in a column of rows, a wrap of
+/// centered boxes and a grid.
+#[test]
+fn a_walk_from_a_node_places_its_subtree_as_the_whole_walk() {
+    use craft_flat::{Align, Grid};
+    let window = [400 * PX, 600 * PX];
+    let (mut tree, _) = list(30);
+    let root = tree.root();
+    let wrap = tree.add(root, None, Stack { axis: 0, gap: 3 * PX, wrap: Some(5 * PX), ..Stack::DEFAULT }).unwrap();
+    for i in 0..12 {
+        let item = Item { align: [Align::Center; 2], ..Item::default() };
+        tree.add(wrap, None, craft_flat::Spec { decl: craft_flat::Decl::Leaf(Leaf { frame: Frame { size: [Size::Px((17 + i * 7) * PX + 3), Size::Px((5 + i % 4) * PX + 1)], ..Frame::DEFAULT }, content: None }), item }).unwrap();
+    }
+    let grid = tree.add(root, None, Grid { columns: 3, ..Grid::DEFAULT }).unwrap();
+    for i in 0..7 { tree.add(grid, None, Leaf { frame: Frame { size: [Size::Px((10 + i) * PX), Size::Px(9 * PX)], ..Frame::DEFAULT }, content: None }).unwrap(); }
+    tree.solve(window);
+    let mut all = std::collections::BTreeMap::new();
+    tree.walk(|n, r| { all.insert(n.slot(), (n, r)); });
+    for (_, &(node, rect)) in &all {
+        let mut seen = 0;
+        tree.walk_from(node, [rect[0], rect[2]], |n, r| { seen += 1; assert_eq!(all[&n.slot()].1, r, "slot {} from {}", n.slot(), node.slot()); });
+        assert!(seen >= 1);
+    }
+}

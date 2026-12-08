@@ -1,0 +1,340 @@
+//! craft_flat's engine hosted in craft_planes: a layout edited step by step
+//! publishes exactly the rectangles craft_flat's own walk gives its tree,
+//! that tree equals one built from scratch from the inputs, a reader of one
+//! rectangle runs again only when it changes, and an edit costs what it
+//! reaches.
+
+use craft_flat::{Align, Bound, Rule, Arrange as FlatArrange, Decl, Frame, Grid, Item, Leaf, Len, PX, Size, Spec, Stack, Text, Tree};
+use craft_flat_planes::{Cx, Id, Layout, Rect, ROOT};
+use craft_flat_planes::craft_planes::Dynamic;
+use rand::rngs::StdRng;
+use rand::{Rng, SeedableRng};
+use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+fn length(rng: &mut StdRng) -> Len { PX * rng.random_range(0..60) + rng.random_range(0..4) * (PX / 4) }
+
+fn random_frame(rng: &mut StdRng) -> Frame {
+    let size = |rng: &mut StdRng| match rng.random_range(0..7) {
+        0 | 1 => Size::Px(length(rng)),
+        2 | 3 => Size::Fill,
+        4 => Size::Frac(rng.random_range(0..65536)),
+        _ => Size::Fit,
+    };
+    let pad = |rng: &mut StdRng| if rng.random_range(0..3) == 0 { PX * rng.random_range(0..8) } else { 0 };
+    let bound = |rng: &mut StdRng| match rng.random_range(0..4) { 0 => Some(Bound::Px(length(rng))), 1 => Some(Bound::Fill), _ => None };
+    // Min-content along x, as craft_ui uses it.
+    let bound_x = |rng: &mut StdRng| match rng.random_range(0..5) { 0 => Some(Bound::Px(length(rng))), 1 => Some(Bound::Fill), 2 => Some(Bound::MinContent), _ => None };
+    let min_x = |rng: &mut StdRng| if rng.random_range(0..6) == 0 { Some(Bound::Automatic) } else { bound_x(rng) };
+    let rule = |rng: &mut StdRng| Rule { content_unit: rng.random_range(0..4) == 0, stretch: rng.random_range(0..4) == 0 };
+    let frame = Frame { size: [size(rng), size(rng)], padding: [[pad(rng), pad(rng)], [pad(rng), pad(rng)]], min: [min_x(rng), if rng.random_range(0..6) == 0 { Some(Bound::Automatic) } else { bound(rng) }], max: [bound_x(rng), bound(rng)], hidden: rng.random_range(0..12) == 0, rule: [rule(rng), rule(rng)], flipped: [rng.random_range(0..6) == 0, rng.random_range(0..6) == 0] };
+    frame
+}
+
+fn random_item(rng: &mut StdRng) -> Item {
+    let mut align = || match rng.random_range(0..6) { 0 => Align::Center, 1 => Align::End, _ => Align::Start };
+    let align = [align(), align()];
+    // Weights: mostly one share, sometimes none, a fraction or several.
+    let fill_weight = match rng.random_range(0..8) { 0 => 0, 1 => PX / 2 + rng.random_range(0..PX), 2 => PX * rng.random_range(2..4), _ => PX };
+    // Margins: mostly none, else a few pixels, now and then negative.
+    let mut margin = || match rng.random_range(0..10) { 0..=6 => 0, 7 | 8 => PX * rng.random_range(1..8) / 2, _ => -PX * rng.random_range(1..6) / 2 };
+    let margin = [[margin(), margin()], [margin(), margin()]];
+    // Now and then placed freely, its margins moving it half the time.
+    let free = rng.random_range(0..8) == 0;
+    let free_margins = free && rng.random_range(0..2) == 0;
+    Item { align, fill_weight, margin, free, free_margins }
+}
+
+fn random_arrange(rng: &mut StdRng) -> FlatArrange {
+    match rng.random_range(0..9) { 0 => FlatArrange::Center, 1 => FlatArrange::End, 2 => FlatArrange::SpaceBetween, 3 => FlatArrange::SpaceAround, 4 => FlatArrange::SpaceEvenly, _ => FlatArrange::Start }
+}
+
+fn random_stack(rng: &mut StdRng) -> Stack {
+    if rng.random_range(0..4) == 0 { return Stack::DEFAULT; }
+    Stack {
+        frame: random_frame(rng),
+        axis: rng.random_range(0..2),
+        gap: if rng.random_range(0..2) == 0 { 0 } else { PX * rng.random_range(0..6) },
+        arrange: random_arrange(rng),
+        wrap: None,
+        line_align: FlatArrange::Start,
+        line_stretch: false,
+    }
+}
+
+fn random_grid(rng: &mut StdRng) -> Grid {
+    let track = |rng: &mut StdRng| match rng.random_range(0..3) {
+        0 => craft_flat::Track::Px(length(rng)),
+        1 => craft_flat::Track::Fr(rng.random_range(1..4)),
+        _ => craft_flat::Track::Content,
+    };
+    let template = (rng.random_range(0..2) == 0).then(|| [track(rng), track(rng), track(rng), track(rng)]);
+    let mut frame = random_frame(rng);
+    // A template's grid fills or is fixed across: how craft_layout sizes a
+    // template that fits its content (flexible and content columns at once)
+    // is its own, not pinned here.
+    if template.is_some() && frame.size[0] == Size::Fit { frame.size[0] = Size::Fill; }
+    Grid { frame, columns: rng.random_range(1..5), gap: [PX * rng.random_range(0..6), PX * rng.random_range(0..6)], template }
+}
+
+/// A row that wraps, its lines `wrap` apart.
+fn random_wrap(rng: &mut StdRng) -> Stack {
+    let line_align = if rng.random_range(0..2) == 0 { FlatArrange::Start } else { random_arrange(rng) };
+    Stack { axis: rng.random_range(0..2), wrap: Some(PX * rng.random_range(0..6)), line_align, line_stretch: rng.random_range(0..4) == 0, ..random_stack(rng) }
+}
+
+
+fn random_leaf(rng: &mut StdRng) -> Leaf {
+    if rng.random_range(0..4) == 0 { return Leaf::DEFAULT; }
+    Leaf { frame: random_frame(rng), content: (rng.random_range(0..2) == 0).then(|| [length(rng), length(rng)]) }
+}
+
+fn random_text(rng: &mut StdRng) -> Text {
+    Text { frame: random_frame(rng), line: PX * rng.random_range(8..20), space: PX * rng.random_range(0..6) }
+}
+
+fn random_words(rng: &mut StdRng) -> Vec<Len> {
+    (0..rng.random_range(1..12)).map(|_| PX * rng.random_range(1..60) + rng.random_range(0..4) * (PX / 4)).collect()
+}
+
+fn random_spec(rng: &mut StdRng) -> Spec {
+    let decl = match rng.random_range(0..10) {
+        0..=2 => Decl::Stack(random_stack(rng)),
+        3 => Decl::Stack(random_wrap(rng)),
+        4 => Decl::Grid(random_grid(rng)),
+        5 | 6 => Decl::Text(random_text(rng)),
+        _ => Decl::Leaf(random_leaf(rng)),
+    };
+    let item = if rng.random_range(0..2) == 0 { Item::default() } else { random_item(rng) };
+    Spec { decl, item }
+}
+
+fn container(spec: &Spec) -> bool { matches!(spec.decl, Decl::Stack(_) | Decl::Grid(_)) }
+
+/// The rectangles of a craft_flat tree built from scratch from the layout's
+/// inputs, by node.
+fn from_scratch(cx: &Cx, layout: &Layout, window: [Len; 2]) -> BTreeMap<Id, Rect> {
+    let root = cx.get(layout.nodes, &ROOT).unwrap();
+    let (mut tree, node) = Tree::new(root.spec);
+    let mut ids = BTreeMap::new();
+    ids.insert(node.slot(), ROOT);
+    let mut stack = vec![(ROOT, node)];
+    while let Some((id, node)) = stack.pop() {
+        for &c in cx.get(layout.children, &id).into_iter().flatten() {
+            let e = cx.get(layout.nodes, &c).unwrap();
+            let made = match e.spec.decl { Decl::Text(t) => tree.add_text(node, None, t, e.spec.item, &e.words), _ => tree.add(node, None, e.spec) };
+            if let Some(n) = made { ids.insert(n.slot(), c); stack.push((c, n)); }
+        }
+    }
+    tree.solve(window);
+    let mut out = BTreeMap::new();
+    tree.walk(|n, r| { out.insert(ids[&n.slot()], r); });
+    out
+}
+
+/// The rectangles the projection holds, by node.
+fn published(cx: &Cx, layout: &Layout) -> BTreeMap<Id, Rect> {
+    layout.preorder(cx).into_iter().filter_map(|id| Some((id, layout.bounds_of(cx, id)?))).collect()
+}
+
+/// Steps where craft_flat's own incremental solve differs from its solve
+/// from scratch (an engine defect, not the hosting's: the rule's tree equals
+/// the inputs' tree there). Seed 164, step 15: a child added to a grid that
+/// fills a column fitting its content; the grid keeps a height of nothing,
+/// a solve from scratch gives it 15 px (`STORAGE.md` §6g).
+const KNOWN_ENGINE: &[(u64, usize)] = &[(164, 15)];
+
+#[test]
+fn edits_publish_what_the_engine_walks_and_equal_a_tree_from_scratch() {
+    let seeds: u64 = std::env::var("SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(200);
+    let (mut walked_total, mut published_total, mut steps) = (0usize, 0usize, 0usize);
+    let (mut engine_differs, mut solve_differs, mut structure_differs, mut unknown_engine) = (0, 0, 0, 0);
+    let only: Option<u64> = std::env::var("SEED").ok().and_then(|s| s.parse().ok());
+    for seed in 0..seeds {
+        if only.is_some_and(|o| o != seed) { continue; }
+        let mut rng = StdRng::seed_from_u64(seed);
+        let mut cx = Cx::new();
+        let mut window = [PX * rng.random_range(100..600), PX * rng.random_range(100..600)];
+        let (layout, stats) = Layout::<Dynamic>::new(&mut cx, Stack { frame: Frame { size: [Size::Fill, Size::Fill], ..Frame::DEFAULT }, ..Stack::DEFAULT }, window);
+        cx[layout.window] = window;
+        let mut ids = vec![ROOT];
+        for _ in 0..rng.random_range(1..40) {
+            let parents: Vec<Id> = ids.iter().copied().filter(|id| container(&cx.get(layout.nodes, id).unwrap().spec)).collect();
+            let parent = parents[rng.random_range(0..parents.len())];
+            let spec = random_spec(&mut rng);
+            let words = random_words(&mut rng);
+            ids.push(layout.add(&mut cx, parent, spec, &words));
+        }
+        for step in 0..30 {
+            for _ in 0..rng.random_range(1..4) {
+                ids.retain(|id| cx.get(layout.nodes, id).is_some());
+                let id = ids[rng.random_range(0..ids.len())];
+                let op = rng.random_range(0..12);
+                if only.is_some() && step >= 0 { eprintln!("step {step}: op {op} on {id:?}"); }
+                match op {
+                    0 | 1 => {
+                        let parents: Vec<Id> = ids.iter().copied().filter(|id| container(&cx.get(layout.nodes, id).unwrap().spec)).collect();
+                        let parent = parents[rng.random_range(0..parents.len())];
+                        let at = rng.random_range(0..=cx.get(layout.children, &parent).unwrap().len());
+                        let spec = random_spec(&mut rng);
+                        let words = random_words(&mut rng);
+                        ids.push(layout.insert(&mut cx, parent, at, spec, &words));
+                    }
+                    2 if id != ROOT => layout.remove(&mut cx, id),
+                    3 if id != ROOT => {
+                        let parents: Vec<Id> = ids.iter().copied().filter(|p| container(&cx.get(layout.nodes, p).unwrap().spec) && !layout.is_below(&cx, *p, id)).collect();
+                        if parents.is_empty() { continue; }
+                        let parent = parents[rng.random_range(0..parents.len())];
+                        let at = rng.random_range(0..=cx.get(layout.children, &parent).unwrap().len());
+                        layout.move_to(&mut cx, id, parent, at);
+                    }
+                    4 => {
+                        // Another declaration of the same kind.
+                        let mut spec = cx.get(layout.nodes, &id).unwrap().spec;
+                        let fresh = random_spec(&mut rng);
+                        if std::mem::discriminant(&fresh.decl) == std::mem::discriminant(&spec.decl) { spec = fresh; } else { spec.item = fresh.item; }
+                        layout.set_spec(&mut cx, id, spec);
+                    }
+                    5 if id != ROOT => layout.set_spec(&mut cx, id, random_spec(&mut rng)),
+                    6 | 7 => { let words = random_words(&mut rng); layout.set_words(&mut cx, id, &words); }
+                    8 => {
+                        // Hidden or shown.
+                        let mut spec = cx.get(layout.nodes, &id).unwrap().spec;
+                        let frame = match &mut spec.decl { Decl::Stack(s) => &mut s.frame, Decl::Leaf(l) => &mut l.frame, Decl::Text(t) => &mut t.frame, Decl::Grid(g) => &mut g.frame };
+                        frame.hidden = !frame.hidden;
+                        layout.set_spec(&mut cx, id, spec);
+                    }
+                    9 if rng.random_range(0..4) == 0 => {
+                        window = [PX * rng.random_range(100..600), PX * rng.random_range(100..600)];
+                        cx[layout.window] = window;
+                    }
+                    _ => {
+                        // A child list reordered.
+                        let parent = cx.get(layout.nodes, &id).unwrap().parent.unwrap_or(ROOT);
+                        let n = cx.get(layout.children, &parent).unwrap().len();
+                        if n > 1 { let child = cx.get(layout.children, &parent).unwrap()[rng.random_range(0..n)]; layout.move_to(&mut cx, child, parent, rng.random_range(0..n)); }
+                    }
+                }
+            }
+            if only.is_some() && std::env::var("DUMP").is_ok_and(|d| d == step.to_string()) {
+                for id in layout.preorder(&cx) {
+                    let e = cx.get(layout.nodes, &id).unwrap();
+                    eprintln!("{id:?} parent {:?} kids {:?} {:?} item {:?}", e.parent, cx.get(layout.children, &id).unwrap(), e.spec.decl, e.spec.item);
+                }
+            }
+            let got = published(&cx, &layout);
+            let bad = stats.__check();
+            assert!(bad.is_empty(), "seed {seed} step {step}: {bad:?}");
+            let run = stats.last_run();
+            steps += 1;
+            walked_total += run.walked;
+            published_total += run.published;
+            // Exactly what craft_flat's own walk gives the rule's tree.
+            let walked = stats.walked();
+            assert_eq!(got, walked, "seed {seed} step {step}: the projection against the engine's walk ({run:?})");
+            // That tree equals one built from scratch from the inputs.
+            let scratch = from_scratch(&cx, &layout, window);
+            if walked != scratch {
+                engine_differs += 1;
+                eprintln!("seed {seed} step {step}: incremental differs");
+                if only.is_some() {
+                    for (id, r) in &walked { if scratch.get(id) != Some(r) { eprintln!("  {id:?}: incremental {r:?}, scratch {:?}", scratch.get(id)); } }
+                    for id in scratch.keys() { if !walked.contains_key(id) { eprintln!("  {id:?}: only from scratch"); } }
+                }
+                // The rule's own tree solved from scratch: equal to the one
+                // built from the inputs, the engine's incremental solve is
+                // what differs; else the rule built another tree.
+                let own = stats.__solved_from_scratch();
+                if own == scratch {
+                    solve_differs += 1;
+                    if !KNOWN_ENGINE.contains(&(seed, step)) { unknown_engine += 1; }
+                } else {
+                    eprintln!("seed {seed} step {step}: the rule's tree is not the inputs' tree");
+                    for (id, (kids, spec, words)) in stats.__structure() {
+                        let e = cx.get(layout.nodes, &id).unwrap();
+                        let want: Vec<Id> = cx.get(layout.children, &id).unwrap().clone();
+                        let item = |s: &Spec| s.item;
+                        if kids != want && container(&e.spec) { eprintln!("  {id:?}: children {kids:?}, inputs {want:?}"); }
+                        if spec.decl != e.spec.decl || item(&spec) != item(&e.spec) { eprintln!("  {id:?}: spec {spec:?}, inputs {:?}", e.spec); }
+                        if matches!(e.spec.decl, Decl::Text(_)) && words != e.words { eprintln!("  {id:?}: words differ"); }
+                    }
+                    structure_differs += 1;
+                }
+                break;
+            }
+        }
+    }
+    println!("{steps} steps: {walked_total} rectangles walked, {published_total} published; {engine_differs} incremental trees differing from scratch: {solve_differs} by craft_flat's incremental solve, {structure_differs} by the rule's tree");
+    assert_eq!(structure_differs, 0);
+    assert_eq!(unknown_engine, 0, "craft_flat's incremental solve differs from scratch where it is not known to");
+}
+
+/// A column of `n` rows, each a wrapping text that fills the row and a
+/// 24 px icon, in a 400 px window: the texts.
+fn list(cx: &mut Cx, n: usize) -> (Layout, craft_flat_planes::Stats, Vec<Id>) {
+    let (layout, stats) = Layout::<Dynamic>::new(cx, Stack { frame: Frame { size: [Size::Fill, Size::Fill], ..Frame::DEFAULT }, ..Stack::DEFAULT }, [400 * PX, 600 * PX]);
+    let column = layout.add(cx, ROOT, Stack::DEFAULT, &[]);
+    let mut texts = Vec::new();
+    for i in 0..n {
+        let row = layout.add(cx, column, Stack { axis: 0, gap: 8 * PX, ..Stack::DEFAULT }, &[]);
+        let words: Vec<Len> = (0..4 + i % 5).map(|w| PX * (20 + ((i + w) % 30) as i64)).collect();
+        texts.push(layout.add(cx, row, Text { frame: Frame { size: [Size::Fill, Size::Fit], ..Frame::DEFAULT }, ..Text::DEFAULT }, &words));
+        layout.add(cx, row, Leaf { frame: Frame { size: [Size::Px(24 * PX), Size::Px(24 * PX)], ..Frame::DEFAULT }, content: None }, &[]);
+    }
+    (layout, stats, texts)
+}
+
+#[test]
+fn an_edit_costs_what_it_reaches() {
+    let mut cx = Cx::new();
+    let (layout, stats, texts) = list(&mut cx, 1000);
+    assert!(layout.bounds_of(&cx, texts[0]).is_some());
+    let all = stats.last_run();
+    // A text edited to as many lines: its row keeps its height.
+    let mut words = cx.get(layout.nodes, &texts[500]).unwrap().words.clone();
+    words[0] += PX;
+    layout.set_words(&mut cx, texts[500], &words);
+    layout.bounds_of(&cx, texts[500]);
+    let same = stats.last_run();
+    // To more lines: its row grows, and every row below it moves.
+    let long: Vec<Len> = (0..40).map(|w| PX * (30 + w % 7)).collect();
+    layout.set_words(&mut cx, texts[700], &long);
+    layout.bounds_of(&cx, texts[700]);
+    let grown = stats.last_run();
+    println!("built: {all:?}\nas many lines: {same:?}\nmore lines: {grown:?}");
+    assert!(same.laid_out <= 4 && same.walked <= 4 && same.published <= 1, "{same:?}");
+    assert!(grown.laid_out <= 8, "{grown:?}");
+    // The rows below the grown one move (299 rows of 3 nodes), and only they.
+    assert!(grown.published <= 3 * 300 + 4, "{grown:?}");
+}
+
+#[test]
+fn a_reader_of_one_rectangle_runs_when_it_changes() {
+    let mut cx = Cx::new();
+    let (layout, _, texts) = list(&mut cx, 50);
+    let runs = Rc::new(Cell::new(0));
+    let r = runs.clone();
+    let watched = texts[40];
+    let reader = cx.derive(move |cx| { r.set(r.get() + 1); layout.bounds_of(cx, watched) });
+    let first = cx[reader];
+    assert!(first.is_some());
+    let base = runs.get();
+    // An edit below it that does not move it: the reader stays.
+    let mut words = cx.get(layout.nodes, &texts[45]).unwrap().words.clone();
+    words[0] += PX;
+    layout.set_words(&mut cx, texts[45], &words);
+    assert_eq!(cx[reader], first);
+    assert_eq!(runs.get(), base, "an edit below it");
+    // An edit above it that grows a row: it moves, the reader runs once.
+    let long: Vec<Len> = (0..40).map(|w| PX * (30 + w % 7)).collect();
+    layout.set_words(&mut cx, texts[10], &long);
+    let moved = cx[reader];
+    assert_ne!(moved, first);
+    assert_eq!(runs.get(), base + 1, "an edit above it");
+    // Removing the grown row's text puts it back.
+    let back = cx.get(layout.nodes, &texts[11]).unwrap().words.clone();
+    layout.set_words(&mut cx, texts[10], &back);
+    let _ = cx[reader];
+    assert!(runs.get() <= base + 2);
+}

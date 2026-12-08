@@ -649,6 +649,8 @@ pub struct Tree {
     /// The engine's tables, kept from one incremental solve to the next (an
     /// edit's are small; a full solve's are dropped).
     scratch: Option<alloc::boxed::Box<engine::Scratch>>,
+    /// The slots the last incremental solve laid out (`reached`).
+    reached: Vec<u32>,
 }
 
 /// A box that fits `others` and the `fractions` of itself (each child's
@@ -760,7 +762,7 @@ impl Tree {
             texts: Vec::new(), free_texts: Vec::new(), words: Vec::new(),
             items: Vec::new(), item_table: Table::new(Item::default()),
             kept: [Plane::default(), Plane::default()], sizes: [Vec::new(), Vec::new()], contents: [BTreeMap::new(), BTreeMap::new()], min_contents: core::cell::RefCell::new(BTreeMap::new()), window: [0; 2],
-            solved: false, dirty: Vec::new(), reframed: Vec::new(), wide: Default::default(), scratch: Default::default(),
+            solved: false, dirty: Vec::new(), reframed: Vec::new(), wide: Default::default(), scratch: Default::default(), reached: Vec::new(),
         };
         let root = tree.make(root.into(), &[]);
         (tree, root)
@@ -774,6 +776,18 @@ impl Tree {
     /// Whether `node` is in the tree.
     pub fn contains(&self, node: Node) -> bool {
         self.generation.get(node.slot()).is_some_and(|&g| g == node.generation) && self.kind[node.slot()] != Kind::Free
+    }
+
+    /// The handle of the node in slot `slot`, if one is there.
+    pub fn node_at(&self, slot: usize) -> Option<Node> {
+        (slot < self.kind.len() && self.kind[slot] != Kind::Free).then(|| Node { slot: slot as u32, generation: self.generation[slot] })
+    }
+
+    /// The child after `node` in its parent (shown or not); `None` for the
+    /// last, the root, or a node not in the tree.
+    pub fn next_sibling(&self, node: Node) -> Option<Node> {
+        if !self.contains(node) || node.slot == 0 { return None; }
+        self.handle(self.after(node.slot))
     }
 
     fn handle(&self, slot: u32) -> Option<Node> {
@@ -1345,6 +1359,7 @@ impl Tree {
 
     fn solve_into(&mut self, window: [Len; 2], changed: Option<&mut Vec<u32>>) -> usize {
         if !self.solved {
+            self.reached.clear();
             let laid_out = self.solve_all(window);
             if let Some(changed) = changed { changed.extend(self.preorder(0)); changed.sort_unstable(); }
             return laid_out;
@@ -1426,6 +1441,10 @@ impl Tree {
         self.reframed.clear();
         dirty.clear();
         self.dirty = dirty;
+        self.reached.clear();
+        self.reached.extend(scratch.lengths[0].keys().chain(scratch.lengths[1].keys()).chain(scratch.contents[0].keys()).chain(scratch.contents[1].keys()));
+        self.reached.sort_unstable();
+        self.reached.dedup();
         for axis in 0..2 { for (slot, content) in scratch.contents[axis].iter() { self.contents[axis].insert(slot, content); } }
         let laid_out = self.keep_lengths(&scratch.lengths);
         if let (Some(changed), Some(olds), Some(reframed)) = (changed, olds, reframed) {
@@ -1469,6 +1488,18 @@ impl Tree {
         }).collect();
         self.keep(&sized);
         sized.len()
+    }
+
+    /// The slots the last solve laid out (a length or a kept content
+    /// computed), sorted, if it was incremental; nothing after a solve of
+    /// the whole tree (the first, or from scratch). A child's place
+    /// reads more than its siblings' sizes (a wrap breaks lines at what
+    /// each asks for, a grid's content columns at their contents): below
+    /// the parents of these, and of what
+    /// [`solve_changes`](Self::solve_changes) reports, every place is as
+    /// it was.
+    pub fn reached(&self) -> &[u32] {
+        &self.reached
     }
 
     /// The last incremental solve's passes, for diagnosis: each one's axis
@@ -1828,24 +1859,38 @@ impl Tree {
 
     /// Every node's rectangle, `[x0, x1, y0, y1]` in window coordinates,
     /// in preorder: positions from the sizes, by one walk.
-    pub fn walk(&self, mut visit: impl FnMut(Node, [Len; 4])) {
+    pub fn walk(&self, visit: impl FnMut(Node, [Len; 4])) {
         // A hidden root shows nothing.
         if self.frame(0).hidden { return; }
+        self.walk_below(0, [0, 0], visit);
+    }
+
+    /// [`walk`](Self::walk) over `node`'s subtree alone, `node` at
+    /// `origin` (its corner, in window coordinates, as the whole walk
+    /// places it): what a reader of rectangles walks again below the
+    /// highest node an edit reached. Nothing when `node` is not in the
+    /// tree or is hidden (itself or by an ancestor).
+    pub fn walk_from(&self, node: Node, origin: [Len; 2], visit: impl FnMut(Node, [Len; 4])) {
+        if !self.contains(node) || self.hidden_at(node.slot()) { return; }
+        self.walk_below(node.slot, origin, visit);
+    }
+
+    fn walk_below(&self, start: u32, start_origin: [Len; 2], mut visit: impl FnMut(Node, [Len; 4])) {
         // The walk's position: each open stack's slot, its content origin,
         // its content box as children fill it (never negative) and as they
         // are placed in it (negative when padding exceeds its size), where
         // its next child goes along its axis, and the extra between them.
         struct Open { slot: u32, origin: [Len; 2], room: [Len; 2], inner: [Len; 2], next: Len, between: Len, child: u32, places: Vec<[Len; 2]>, placed: usize }
         let mut path: Vec<Open> = Vec::new();
-        let mut at = 0u32;
+        let mut at = start;
         loop {
             let s = at as usize;
-            let size = if s == 0 { self.size_at(0) } else {
+            let size = if path.is_empty() { self.size_at(s) } else {
                 let room = path.last().map_or(self.window, |open| open.room);
                 core::array::from_fn(|axis| if self.kept[axis].get(s) { self.sizes[axis][self.kept[axis].rank(s)] } else { self.derived_length(s, axis, room[axis]) })
             };
             let origin = match path.last_mut() {
-                None => [0, 0],
+                None => start_origin,
                 // Placed freely: in the content box, by itself.
                 Some(open) if self.item_of(at).free => core::array::from_fn(|a| self.free_start(at, a, open.origin[a], open.inner[a], size[a])),
                 // In a wrap or a grid: where its line or cell put it.
