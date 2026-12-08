@@ -138,6 +138,7 @@ fn plan(g: &mut Graph, first: bool) -> Plan {
         if let Some(p) = parent { parents.insert(p); }
         parents.insert(el);
         let params = g.tree.params(el).copied().unwrap_or(LayoutParams::DEFAULT);
+        super::flat_census::note(el, &params, g.tree.first_child(el).is_some());
         steps.push(Step::Put { el, depth: depth(g, el), parent, params, edited: true });
     }
     let orders = parents.into_iter().filter(|p| g.tree.contains(*p)).map(|p| (p, g.tree.children(p).collect())).collect();
@@ -212,6 +213,7 @@ pub(crate) fn sync() {
         pairs.into_iter().map(|(el, s)| (el, scene.bounds_of(cx, s))).collect::<Vec<_>>()
     });
     let Some(checked) = checked else { return };
+    super::flat_census::flush();
     super::with(|g| {
         let total = checked.len();
         let mut compared = 0;

@@ -21,6 +21,7 @@ use craft_layout::{Anchor, Axis, Pos, Size, Xy};
 mod compositor;
 mod elements;
 pub(crate) mod scene;
+mod flat_census;
 pub(crate) use elements::{ElView, Elements};
 mod frame;
 mod focus;
