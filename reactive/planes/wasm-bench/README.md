@@ -117,3 +117,77 @@ faster with its workers, and it leads Solid by 1.6–4.4× on all cases.
   more than it saves: craft_planes is faster on one thread (0.175 ms)
   than on 6 (0.359 ms). `flush` (one thread) is the better call at that
   size. The same holds for Solid's workers.
+
+## Chains and a dynamic multi-level DAG (6 workers, after the dataflow scheduler)
+
+Run: `SET=chains,dag node --conditions=browser threads.mjs` (`SET=effects` for
+the table above). Milliseconds per write, medians of 5 samples, same
+4-core machine. Every sample's effect runs and sums are checked against a
+reference on both sides.
+
+- **chains**: N independent chains of D memos, an effect at each end.
+- **dag LxW**: L layers of W memos over 8 inputs (one input written per
+  write). Each cell reads a cell of the layer before (`a`), a cell of
+  any earlier layer (`b`), an earlier cell of its own layer (lateral),
+  and one of two cells from earlier layers chosen by `a`'s value, so its
+  sources change between writes. Effects on the last layer. Solid's
+  workers each hold the whole graph and deliver a slice of the sinks.
+
+| case | planes 1 | Solid 1 | Solid / planes | planes 6 | Solid 6 | Solid / planes | planes speedup | Solid speedup |
+|---|---|---|---|---|---|---|---|---|
+| 100 chains of 1000, 1000 steps | 130.0 | 205.9 | 1.6× | 37.9 | 60.1 | 1.6× | 3.43× | 3.42× |
+| 1000 chains of 1000, 100 steps | 169.2 | 2043.2 | 12.1× | 71.7 | 303.4 | 4.2× | 2.36× | 6.73× |
+| 100,000 chains of 10, 100 steps | 201.7 | 1179.3 | 5.8× | 97.1 | 287.8 | 3.0× | 2.08× | 4.10× |
+| 10,000 chains of 100, 100 steps | 174.3 | 2005.8 | 11.5× | 78.9 | 395.0 | 5.0× | 2.21× | 5.08× |
+| dag 50×2000, 100 steps | 108.6 | 534.0 | 4.9× | 97.2 | 1039.7 | 10.7× | 1.12× | 0.51× |
+| dag 200×500, 100 steps | 95.5 | 443.7 | 4.6× | 89.4 | 831.6 | 9.3× | 1.07× | 0.53× |
+| dag 1000×100, 100 steps | 96.3 | 494.5 | 5.1× | 105.7 | 870.6 | 8.2× | 0.91× | 0.57× |
+| dag 20×500, 1000 steps | 15.8 | 37.0 | 2.3× | 10.2 | 79.2 | 7.8× | 1.56× | 0.47× |
+
+The effects cases on this build: 100,000 × 10 steps 4.46 / 7.21 ms (1 / 6
+threads), 10,000 × 100 1.46 / 1.73, 10,000 × 1000 9.94 / 4.48, 1,000 × 1000
+1.03 / 0.79, 1,000 × 100 0.14 / 0.42.
+
+### How a round runs now
+
+Settling used to go level by level, with a barrier between levels. A rule
+whose dynamic read landed on a cell not yet settled stopped and waited
+for the next round, which on these DAGs meant about 500 rounds per write.
+Now each round counts every marked cell's stale sources. Cells with none
+start at once, and a settled cell releases its readers as their counts
+reach zero, through per-thread stacks and stealable queues. A rule that
+reads an unsettled cell pulls it inline: it runs it on the spot, or,
+for a cell only marked "check", pulls that cell's sources first and runs
+it only if one changed.
+
+### Bugs found on the way
+
+- Reader sets were a bitmap over the whole family, so telling a cell's
+  few readers scanned the family. A sorted list form between the small
+  and bitmap forms took the one-thread DAG from 800 ms to 70 ms
+  natively.
+- Two hangs in the idle protocol: threads cleared their idle flag after
+  every spin, so no thread saw all of them idle; and a thread stopped
+  by a panic left without setting its flag.
+- Idle threads spun with `yield_now`, which does nothing on wasm. With 6
+  workers on 4 cores, a spinner kept a thread holding work off its core
+  for a scheduler slice: a floor of about 4.5 ms per write (1,000
+  effects × 100 steps: 4.7 ms pooled against 0.18 ms on one thread).
+  Idle threads now sleep after a short spin. This cut the pooled DAG
+  times by a third to a half and brought the chains from 42–117 ms to
+  38–97 ms.
+
+### Limits that remain
+
+- DAGs with cheap cells barely scale (0.9–1.1×). After each write the
+  commit reconciles every dynamic source switch serially (about 49k per
+  write here, about 28 ms natively), touching scattered reader sets. One
+  thread pays the same cost inline, so the parallel part is a fraction of
+  the write.
+- Per-cell atomics (counts, fresh and changed bits) cost about 1 µs per
+  cell under contention against about 0.2 µs on one thread. Heavier cells
+  (the 20×500 DAG at 1000 steps) scale 1.56×.
+- 100,000 cheap effects are slower pooled than before this scheduler
+  (7.2 ms against 3.6 ms): every ready cell now goes through the
+  count-and-release machinery even when its sources are all inputs.
+  1,000 cells × 100 steps still runs better on one thread.
