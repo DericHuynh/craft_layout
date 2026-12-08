@@ -165,8 +165,9 @@ pub trait Graph {
     /// its fold (its declaration, its place): its parent is folded again.
     fn reshaped(&self, s: u32) -> bool { let _ = s; true }
     /// Whether `s` reads more of its children than their folds (a wrap
-    /// breaking lines at their hypothetical sizes): folded again whenever a
-    /// child is.
+    /// breaking lines at their hypothetical sizes), or something above it
+    /// reads its subtree so (it lies in a child a wrap lays out
+    /// hypothetically): folded again whenever a child is.
     fn reads_folds(&self, s: u32) -> bool { let _ = s; true }
     /// Whether `s`'s member along `axis` is its fold (it fits its content):
     /// otherwise nothing reads the fold, and it is not computed.

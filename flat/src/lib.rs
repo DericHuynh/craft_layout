@@ -247,8 +247,10 @@ pub enum Decl {
 /// What a child declares about its place in its parent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct Item {
-    /// Across a stack.
-    pub align: Align,
+    /// Along x and y: across a stack (its cross axis; the main axis is
+    /// the stack's arrangement), in a grid cell (both), across a wrap's
+    /// line.
+    pub align: [Align; 2],
 }
 
 /// A node to build: its declaration and its place in its parent.
@@ -1298,7 +1300,7 @@ impl Tree {
                     origin[main] += open.next;
                     open.next += size[main] + parent.gap + open.between;
                     let slack = open.inner[cross] - size[cross];
-                    origin[cross] += match self.item_of(at).align {
+                    origin[cross] += match self.item_of(at).align[cross] {
                         Align::Start => 0,
                         Align::Center => centered(origin[cross], open.inner[cross], size[cross]),
                         Align::End => slack,
@@ -1367,7 +1369,7 @@ impl Tree {
             core::array::from_fn(|axis| {
                 let cell = grid.cell(axis, room[axis], n, k, &widest);
                 let start = grid.cell_start(axis, room[axis], n, k, &widest);
-                start + match self.item_of(c).align {
+                start + match self.item_of(c).align[axis] {
                     Align::Start => 0,
                     Align::Center => centered(corner[axis] + start, cell, size[axis]),
                     Align::End => cell - size[axis],
@@ -1396,7 +1398,7 @@ impl Tree {
                 let slack = thick - size[cross];
                 let mut place = [0; 2];
                 place[main] = next;
-                place[cross] = line_start + match self.item_of(c).align {
+                place[cross] = line_start + match self.item_of(c).align[cross] {
                     Align::Start => 0,
                     Align::Center => centered(corner[cross] + line_start, thick, size[cross]),
                     Align::End => slack,
@@ -1463,10 +1465,17 @@ impl Tree {
         if axis == stack.axis && let (Size::Frac(f), Some(room)) = (frame.size[axis], room) {
             return frame.bound(axis, Frame::of(f, room));
         }
-        if axis == stack.axis && frame.size[cross] == Size::Fill && frame.size[axis] == Size::Fit {
+        if axis == stack.axis && self.asked_hypothetically(stack, c) {
             return self.hypothetical(c, axis, cross, frame.bound(cross, 0));
         }
         self.contribution_with(c as usize, axis, length)
+    }
+
+    /// Whether wrap `stack`'s child `c` asks along the wrap for its
+    /// hypothetical length: it fills across and fits its content along.
+    fn asked_hypothetically(&self, stack: &Stack, c: u32) -> bool {
+        let frame = self.frame(c as usize);
+        frame.size[1 - stack.axis] == Size::Fill && frame.size[stack.axis] == Size::Fit
     }
 
     /// `c`'s length along `axis` when its length along `across` is `given`:
@@ -1765,9 +1774,21 @@ impl engine::Graph for Tree {
     }
 
     /// A wrap breaks lines at its children's hypothetical sizes, which move
-    /// with their subtrees though their folds stand.
+    /// with their subtrees though their folds stand: a wrap reads its
+    /// children so, and every node inside a child it lays out
+    /// hypothetically reads its own children so for it.
     fn reads_folds(&self, s: u32) -> bool {
-        self.stack(s as usize).is_some_and(|stack| stack.wrap.is_some())
+        let mut at = s;
+        loop {
+            let a = at as usize;
+            if self.stack(a).is_some_and(|stack| stack.wrap.is_some()) { return at == s; }
+            let parent = self.parent[a];
+            if parent == NONE { return false; }
+            if let Some(stack) = self.stack(parent as usize).filter(|stack| stack.wrap.is_some()) {
+                return self.asked_hypothetically(&stack, at);
+            }
+            at = parent;
+        }
     }
 
     /// A stack that does not wrap: along its axis, the content was the sum of

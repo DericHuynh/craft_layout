@@ -25,7 +25,8 @@ fn random_frame(rng: &mut StdRng) -> Frame {
 }
 
 fn random_item(rng: &mut StdRng) -> Item {
-    Item { align: match rng.random_range(0..6) { 0 => Align::Center, 1 => Align::End, _ => Align::Start } }
+    let mut align = || match rng.random_range(0..6) { 0 => Align::Center, 1 => Align::End, _ => Align::Start };
+    Item { align: [align(), align()] }
 }
 
 fn random_stack(rng: &mut StdRng) -> Stack {
@@ -73,6 +74,10 @@ fn random_words(rng: &mut StdRng) -> Vec<Len> {
     (0..rng.random_range(1..12)).map(|_| PX * rng.random_range(1..60) + rng.random_range(0..4) * (PX / 4)).collect()
 }
 
+/// An edit `set` makes: a new spec, or a text's new words.
+#[derive(Clone, Debug)]
+enum Edit { Spec(Spec), Words(Vec<Len>) }
+
 /// The two trees, kept alike.
 struct Pair {
     flat: Tree,
@@ -88,6 +93,10 @@ struct Pair {
     cycles: usize,
     /// Checks that saw a grid of more than one row.
     grid_rows: usize,
+    /// The window of the last solve, and the last edit when it was a
+    /// `set`: the tree before it, the node set (by index) and its spec.
+    window: [Len; 2],
+    last_set: Option<(Vec<(Option<usize>, Spec, Vec<Len>)>, usize, Edit)>,
 }
 
 impl Pair {
@@ -98,7 +107,7 @@ impl Pair {
         let mut tree: LayoutTree<Content> = LayoutTree::new();
         let t = tree.root();
         tree.update_node_params(&t, params(&root.into())).unwrap();
-        Pair { flat, tree, ids: HashMap::from([(r, t)]), nodes: vec![r], visited: 0, total: 0, multiline: 0, cycles: 0, grid_rows: 0 }
+        Pair { flat, tree, ids: HashMap::from([(r, t)]), nodes: vec![r], visited: 0, total: 0, multiline: 0, cycles: 0, grid_rows: 0, window: [0; 2], last_set: None }
     }
 
     fn is_wrap(&self, node: Node) -> bool {
@@ -211,6 +220,9 @@ impl Pair {
             Decl::Text(text) => {
                 if rng.random_range(0..2) == 0 {
                     let words = random_words(rng);
+                    let (before, order) = self.snapshot_nodes();
+                    let at = order.iter().position(|&n| n == node).unwrap();
+                    self.last_set = Some((before, at, Edit::Words(words.clone())));
                     assert!(self.flat.set_words(node, &words));
                     self.tree.update_node_context(&id, Some(Content::Words { words, space: text.space, line: text.line })).unwrap();
                     return;
@@ -218,6 +230,9 @@ impl Pair {
                 Spec { decl: Decl::Text(random_text(rng)), item }
             }
         };
+        let (before, order) = self.snapshot_nodes();
+        let at = order.iter().position(|&n| n == node).unwrap();
+        self.last_set = Some((before, at, Edit::Spec(spec)));
         assert!(self.flat.set(node, spec));
         if let Decl::Text(text) = spec.decl {
             let words = self.flat.words(node);
@@ -260,20 +275,29 @@ impl Pair {
     /// The tree as nodes in preorder: each one's parent (an index), spec
     /// and words.
     fn snapshot(&self) -> Vec<(Option<usize>, Spec, Vec<Len>)> {
+        self.snapshot_nodes().0
+    }
+
+    /// [`Pair::snapshot`], with the node at each index.
+    fn snapshot_nodes(&self) -> (Vec<(Option<usize>, Spec, Vec<Len>)>, Vec<Node>) {
+        let mut order = Vec::new();
         let mut out = Vec::new();
         let mut stack = vec![(self.flat.root(), None)];
         while let Some((n, parent)) = stack.pop() {
             let at = out.len();
             out.push((parent, Spec { decl: self.flat.decl(n), item: self.flat.item(n) }, self.flat.words(n)));
+            order.push(n);
             let children: Vec<Node> = self.flat.children(n).collect();
             for &c in children.iter().rev() { stack.push((c, Some(at))); }
         }
-        out
+        (out, order)
     }
 
     /// Solves both and compares every node: exactly, to the unit.
     fn check(&mut self, window: [Len; 2], context: &str) {
         craft_flat::engine::NOT_CONVERGED.store(false, std::sync::atomic::Ordering::Relaxed);
+        let previous = std::mem::replace(&mut self.window, window);
+        let last_set = self.last_set.take();
         self.visited += self.flat.solve(window);
         let converged = !craft_flat::engine::NOT_CONVERGED.load(std::sync::atomic::Ordering::Relaxed);
         if !converged {
@@ -294,6 +318,9 @@ impl Pair {
                 let path: Vec<String> = std::iter::successors(Some(node), |&n| self.flat.parent(n)).map(|n| format!("{:?}", self.flat.decl(n))).collect();
                 for c in self.flat.children(node).filter(|c| index.contains_key(c)) {
                     eprintln!("  child {:?} {:?}: incremental {:?} from scratch {:?}", c, self.flat.decl(c), incremental[index[&c]], self.flat.size_of(c));
+                }
+                if let Some((before, at, spec)) = &last_set {
+                    eprintln!("{}", minimize_set(before.clone(), *at, spec.clone(), previous, window));
                 }
                 panic!("{context}{}: incremental {:?} from scratch {fresh:?}\n path (node first):\n  {}", if converged { "" } else { " (the incremental solve did not converge)" }, incremental[k], path.join("\n  "));
             }
@@ -471,6 +498,61 @@ fn minimize(mut nodes: Vec<(Option<usize>, Spec, Vec<Len>)>, window: [Len; 2]) -
         out += &format!("{:indent$}#{i} {:?} {:?}{}\n", "", spec.decl, spec.item, if words.is_empty() { String::new() } else { format!(" words {:?}", words) }, indent = depth * 2);
         out += &format!("{:indent$}   ours {:?} theirs {:?}\n", "", px(rects[i].0), px(rects[i].1), indent = depth * 2);
     }
+    out
+}
+
+/// `nodes` built and solved in `before`, node `at` set to `spec` and solved
+/// again in `after`: the nodes (by index) whose sizes the incremental solve
+/// gives other than a solve from scratch, and both sizes.
+fn set_differs(nodes: &[(Option<usize>, Spec, Vec<Len>)], at: usize, spec: &Edit, before: [Len; 2], after: [Len; 2]) -> Vec<(usize, [Len; 2], [Len; 2])> {
+    let (mut flat, root) = Tree::new(nodes[0].1);
+    let mut handles = vec![root];
+    for (parent, spec, words) in &nodes[1..] {
+        let p = handles[parent.unwrap()];
+        handles.push(match spec.decl {
+            Decl::Text(text) => flat.add_text(p, None, text, spec.item, words).unwrap(),
+            _ => flat.add(p, None, *spec).unwrap(),
+        });
+    }
+    flat.solve(before);
+    match spec {
+        Edit::Spec(spec) => { flat.set(handles[at], *spec); }
+        Edit::Words(words) => { flat.set_words(handles[at], words); }
+    }
+    flat.solve(after);
+    let incremental: Vec<[Len; 2]> = handles.iter().map(|&n| flat.size_of(n)).collect();
+    flat.solve_from_scratch(after);
+    handles.iter().enumerate().filter_map(|(k, &n)| (flat.size_of(n) != incremental[k]).then(|| (k, incremental[k], flat.size_of(n)))).collect()
+}
+
+/// The tree before a `set` the incremental solve gets wrong, with subtrees
+/// not holding the node set removed while it still does: printed.
+fn minimize_set(mut nodes: Vec<(Option<usize>, Spec, Vec<Len>)>, mut at: usize, spec: Edit, before: [Len; 2], after: [Len; 2]) -> String {
+    if set_differs(&nodes, at, &spec, before, after).is_empty() { return "minimize_set: rebuilt, the incremental solve agrees".into(); }
+    let mut k = nodes.len() - 1;
+    while k >= 1 {
+        let holds = std::iter::successors(Some(at), |&i| nodes[i].0).any(|i| i == k);
+        if k < nodes.len() && !holds {
+            let mut gone = vec![false; nodes.len()];
+            for i in k..nodes.len() { gone[i] = i == k || nodes[i].0.is_some_and(|p| gone[p]); }
+            let mut map = vec![usize::MAX; nodes.len()];
+            let mut kept = Vec::new();
+            for (i, n) in nodes.iter().enumerate() {
+                if gone[i] { continue; }
+                map[i] = kept.len();
+                kept.push((n.0.map(|p| map[p]), n.1, n.2.clone()));
+            }
+            if !set_differs(&kept, map[at], &spec, before, after).is_empty() { nodes = kept; at = map[at]; }
+        }
+        k -= 1;
+    }
+    let off = set_differs(&nodes, at, &spec, before, after);
+    let mut out = format!("set minimized to {} nodes, node #{at} set to {:?}; windows {:?} then {:?}\n", nodes.len(), spec, before.map(|v| v / PX), after.map(|v| v / PX));
+    for (i, (parent, spec, words)) in nodes.iter().enumerate() {
+        let depth = std::iter::successors(*parent, |&p| nodes[p].0).count();
+        out += &format!("{:indent$}#{i} {:?} {:?}{}\n", "", spec.decl, spec.item, if words.is_empty() { String::new() } else { format!(" words {:?}", words) }, indent = depth * 2);
+    }
+    for (k, inc, fresh) in off { out += &format!("  #{k}: incremental {inc:?} from scratch {fresh:?}\n"); }
     out
 }
 

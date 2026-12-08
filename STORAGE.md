@@ -480,7 +480,7 @@ unit, in `flat/tests/parity.rs`), **partial**, or open.
 | 2 | sizes: pixels, fill, fit content | `rules.size` | done |
 | 3 | padding | `rules.padding` | done |
 | 4 | min and max in pixels | `rules.min`, `rules.max` | done |
-| 5 | alignment across a stack, in a cell (start, center, end) | `item.position`, `item.anchor` (matching) | done |
+| 5 | alignment across a stack, in a cell (start, center, end), per axis | `item.position`, `item.anchor` (matching) | done |
 | 6 | wrapping text, fixed content | `measure.text` | done |
 | 7 | wraps (greedy lines, gap; fills inside) | `Sequence { lines: Some(Lines::new) }` | done |
 | 8 | grids: count, fixed/`fr`/content templates | `Grid { Count, Tracks }` | done (fit-content template grids open) |

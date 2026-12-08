@@ -108,13 +108,13 @@ fn spec_of(params: &LayoutParams, text: Option<&ahem::AhemText>, children: usize
         max: [bound(rules.max.x)?, bound(rules.max.y)?],
         hidden: params.node.disabled,
     };
-    let align = match params.item.position.x {
-        Pos::Start => Align::Start,
-        Pos::Center => Align::Center,
-        Pos::End => Align::End,
-        other => return Err(format!("position {other:?}")),
+    let align = |p: Pos| match p {
+        Pos::Start => Ok(Align::Start),
+        Pos::Center => Ok(Align::Center),
+        Pos::End => Ok(Align::End),
+        other => Err(format!("position {other:?}")),
     };
-    let item = Item { align };
+    let item = Item { align: [align(params.item.position.x)?, align(params.item.position.y)?] };
     let mut words = Vec::new();
     let decl = match (&params.layout.arrangement, params.measure.text) {
         (_, TextContent::Wrapping) => {

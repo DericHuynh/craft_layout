@@ -56,13 +56,14 @@ pub fn params(spec: &Spec) -> LayoutParams {
             lanes: false,
         };
     }
-    let (pos, anchor) = match spec.item.align {
+    let pos = |a: Align| match a {
         Align::Start => (Pos::Start, Anchor::Start),
         Align::Center => (Pos::Center, Anchor::Center),
         Align::End => (Pos::End, Anchor::End),
     };
-    p.item.position = Xy::new_symm(pos);
-    p.item.anchor = Xy::new_symm(anchor);
+    let [x, y] = spec.item.align.map(pos);
+    p.item.position = Xy::new(x.0, y.0);
+    p.item.anchor = Xy::new(x.1, y.1);
     p.measure.text = text;
     p.node.disabled = frame.hidden;
     p
