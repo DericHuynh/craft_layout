@@ -21,8 +21,10 @@ fn random_frame(rng: &mut StdRng) -> Frame {
     };
     let pad = |rng: &mut StdRng| if rng.random_range(0..3) == 0 { PX * rng.random_range(0..8) } else { 0 };
     let bound = |rng: &mut StdRng| match rng.random_range(0..4) { 0 => Some(Bound::Px(length(rng))), 1 => Some(Bound::Fill), _ => None };
+    // Min-content along x, as craft_ui uses it.
+    let bound_x = |rng: &mut StdRng| match rng.random_range(0..5) { 0 => Some(Bound::Px(length(rng))), 1 => Some(Bound::Fill), 2 => Some(Bound::MinContent), _ => None };
     let rule = |rng: &mut StdRng| Rule { content_unit: rng.random_range(0..4) == 0 };
-    let frame = Frame { size: [size(rng), size(rng)], padding: [[pad(rng), pad(rng)], [pad(rng), pad(rng)]], min: [bound(rng), bound(rng)], max: [bound(rng), bound(rng)], hidden: rng.random_range(0..12) == 0, rule: [rule(rng), rule(rng)] };
+    let frame = Frame { size: [size(rng), size(rng)], padding: [[pad(rng), pad(rng)], [pad(rng), pad(rng)]], min: [bound_x(rng), bound(rng)], max: [bound_x(rng), bound(rng)], hidden: rng.random_range(0..12) == 0, rule: [rule(rng), rule(rng)] };
     frame
 }
 
@@ -323,6 +325,14 @@ impl Pair {
                 let path: Vec<String> = std::iter::successors(Some(node), |&n| self.flat.parent(n)).map(|n| format!("{:?}", self.flat.decl(n))).collect();
                 for c in self.flat.children(node).filter(|c| index.contains_key(c)) {
                     eprintln!("  child {:?} {:?}: incremental {:?} from scratch {:?}", c, self.flat.decl(c), incremental[index[&c]], self.flat.size_of(c));
+                }
+                if std::env::var("DUMP").is_ok() {
+                    let (nodes, order) = self.snapshot_nodes();
+                    for (k, (parent, spec, words)) in nodes.iter().enumerate() {
+                        let n = order[k];
+                        let inc = index.get(&n).map(|&i| incremental[i]);
+                        eprintln!("{k} parent {parent:?} {:?} {:?} words {words:?}\n    incremental {inc:?} scratch {:?}", spec.decl, spec.item, self.flat.size_of(n));
+                    }
                 }
                 if let Some((before, at, spec)) = &last_set {
                     eprintln!("{}", minimize_set(before.clone(), *at, spec.clone(), previous, window));

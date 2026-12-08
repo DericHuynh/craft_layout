@@ -95,6 +95,11 @@ pub enum Bound {
     /// from its own size: a `Fill` maximum caps it there at that size, a
     /// minimum floors it.
     Fill,
+    /// Its min-content length: its text at its longest word, its fixed
+    /// content, and its children at their min-content contributions (their
+    /// own min-content where that is their minimum and they have no fixed
+    /// size, else their size), with its padding.
+    MinContent,
 }
 
 /// What every kind declares: its size and padding.
@@ -143,7 +148,7 @@ impl Frame {
 
     /// `length` within its bounds along `axis`, a `Fill` bound being `room`.
     pub fn clamp(&self, axis: Axis, length: Len, room: Len) -> Len {
-        let resolve = |b: Bound| match b { Bound::Px(v) => v, Bound::Fill => room };
+        let resolve = |b: Bound| match b { Bound::Px(v) => v, Bound::Fill | Bound::MinContent => room };
         let length = self.max[axis].map_or(length, |max| length.min(resolve(max)));
         self.min[axis].map_or(length, |min| length.max(resolve(min)))
     }
@@ -156,6 +161,11 @@ impl Frame {
     /// Its fixed maximum along `axis`.
     pub fn px_max(&self, axis: Axis) -> Option<Len> {
         match self.max[axis] { Some(Bound::Px(v)) => Some(v), _ => None }
+    }
+
+    /// Whether a bound along `axis` is its min-content length.
+    pub fn min_content_bounded(&self, axis: Axis) -> bool {
+        self.min[axis] == Some(Bound::MinContent) || self.max[axis] == Some(Bound::MinContent)
     }
 
     /// Whether a bound along `axis` is the room it is given.
@@ -560,6 +570,10 @@ pub struct Tree {
     /// Along each axis, the contents of the slots that keep one beside
     /// their length ([`engine::Graph::keeps_content`]).
     contents: [BTreeMap<u32, Len>; 2],
+    /// The min-content lengths read in this solve, by slot and axis: each
+    /// folded with its node, or read from the kept lengths where its
+    /// subtree did not change ([`Bound::MinContent`]).
+    min_contents: core::cell::RefCell<BTreeMap<(u32, u8), Len>>,
     /// The window of the last solve.
     window: [Len; 2],
     /// Whether a solve has published the kept lengths.
@@ -587,13 +601,13 @@ pub struct Tree {
 /// is the fixed part over what the free fractions leave (the fixed part
 /// alone when they leave less than 1/1000); until it moves by at most one
 /// part in 65,536, or 64 steps.
-fn fit_fractions(others: Len, fractions: &[(Len, &Frame)], axis: Axis) -> Len {
+fn fit_fractions(others: Len, fractions: &[(Len, u32)], bound: &dyn Fn(u32, Len) -> Len) -> Len {
     let mut estimate: Len = 0;
     for _ in 0..64 {
         let (mut fixed, mut free) = (others, 0);
-        for &(f, frame) in fractions {
+        for &(f, c) in fractions {
             let wanted = Frame::of(f, estimate);
-            let allowed = frame.bound(axis, wanted);
+            let allowed = bound(c, wanted);
             if allowed == wanted { free += f } else { fixed += allowed }
         }
         let next = if free <= 65470 { nearest_even(fixed << 16, (1 << 16) - free) } else { fixed };
@@ -674,7 +688,7 @@ impl Tree {
             stacks: Table::new(Stack::DEFAULT), leaves: Table::new(Leaf::DEFAULT), text_table: Table::new(Text::DEFAULT), grids: Table::new(Grid::DEFAULT),
             texts: Vec::new(), free_texts: Vec::new(), words: Vec::new(),
             items: Vec::new(), item_table: Table::new(Item::default()),
-            kept: [Plane::default(), Plane::default()], sizes: [Vec::new(), Vec::new()], contents: [BTreeMap::new(), BTreeMap::new()], window: [0; 2],
+            kept: [Plane::default(), Plane::default()], sizes: [Vec::new(), Vec::new()], contents: [BTreeMap::new(), BTreeMap::new()], min_contents: core::cell::RefCell::new(BTreeMap::new()), window: [0; 2],
             solved: false, dirty: Vec::new(), reframed: Vec::new(), wide: Default::default(), scratch: Default::default(),
         };
         let root = tree.make(root.into(), &[]);
@@ -935,8 +949,11 @@ impl Tree {
         for (k, &w) in words.iter().enumerate() {
             self.words[at + k] = u32::try_from(w).expect("a word narrower than 65,536 px");
         }
-        // Its frame and place stand: only its content changed.
-        if self.solved { self.dirty.push(node.slot); }
+        // Its frame and place stand: only its content changed; but where
+        // its min-content bounds it, its length changes as its frame's.
+        let frame = self.frame(node.slot());
+        if frame.min_content_bounded(0) || frame.min_content_bounded(1) { self.mark(node.slot); }
+        else if self.solved { self.dirty.push(node.slot); }
         true
     }
 
@@ -1118,6 +1135,8 @@ impl Tree {
     /// and its parent's size alone, so it is not kept: a fixed length,
     /// filling across its parent's axis, or fitting nothing.
     fn derived(&self, s: usize, axis: Axis) -> bool {
+        // Bounded by its subtree: kept.
+        if self.frame(s).min_content_bounded(axis) { return false; }
         // Bounded by a share, a line or a cell: kept.
         if self.frame(s).fill_bounded(axis) && s != 0 && (self.parent_axis(s) == Some(axis) || self.in_wrap(s) || self.in_grid(s)) {
             return false;
@@ -1141,12 +1160,16 @@ impl Tree {
     /// from its parent's content box.
     fn derived_length(&self, s: usize, axis: Axis, room: Len) -> Len {
         let frame = self.frame(s);
-        frame.clamp(axis, match frame.size[axis] {
+        let length = match frame.size[axis] {
             Size::Px(length) => length,
             Size::Frac(f) => Frame::of(f, room),
             Size::Fill => room,
             Size::Fit | Size::Aspect(_) => frame.padding[axis][0] + frame.padding[axis][1],
-        }, room)
+        };
+        // A node kept by no solve yet (just edited) reads as this only as a
+        // length to compare with: its min-content, which would read its
+        // subtree and so itself, is left out.
+        if frame.min_content_bounded(axis) { frame.clamp(axis, length, room) } else { self.clamp_at(s, axis, length, room) }
     }
 
     /// `size` less slot `s`'s padding: its content box.
@@ -1187,8 +1210,24 @@ impl Tree {
     /// Lays out what the edits since the last solve can change: the engine
     /// ([`engine::propagate`]) over this tree's links and its kinds' rules.
     fn solve_edits(&mut self) -> usize {
+        self.min_contents.get_mut().clear();
         let mut dirty = core::mem::take(&mut self.dirty);
         dirty.retain(|&slot| self.kind[slot as usize] != Kind::Free && (slot == 0 || self.parent[slot as usize] != NONE));
+        // A node bounded by its min-content reads its whole subtree's,
+        // which no member carries: an edit below it lays it out again.
+        let edited = dirty.len();
+        for k in 0..edited {
+            let mut at = self.parent[dirty[k] as usize];
+            while at != NONE {
+                let frame = self.frame(at as usize);
+                // Its parent reads that bound in its own fold.
+                if frame.min_content_bounded(0) || frame.min_content_bounded(1) {
+                    dirty.push(at);
+                    if self.parent[at as usize] != NONE { dirty.push(self.parent[at as usize]); }
+                }
+                at = self.parent[at as usize];
+            }
+        }
         dirty.sort_unstable();
         dirty.dedup();
         self.reframed.sort_unstable();
@@ -1248,11 +1287,156 @@ impl Tree {
         matches!(frame.size[axis], Size::Fit | Size::Aspect(_)) && frame.fill_bounded(axis)
     }
 
+    /// Bound `b` of slot `s` along `axis`, a `Fill` bound being `room`
+    /// (none where no room is known).
+    fn resolve_bound(&self, s: usize, axis: Axis, b: Bound, room: Option<Len>) -> Option<Len> {
+        match b {
+            Bound::Px(v) => Some(v),
+            Bound::Fill => room,
+            Bound::MinContent => Some(self.min_content(s, axis)),
+        }
+    }
+
+    /// `length` within slot `s`'s bounds along `axis` (its `Fill` bounds
+    /// `room`, left out where `None`): the least wins where they cross.
+    fn clamp_with(&self, s: usize, axis: Axis, length: Len, room: Option<Len>) -> Len {
+        let frame = self.frame(s);
+        let length = frame.max[axis].and_then(|b| self.resolve_bound(s, axis, b, room)).map_or(length, |max| length.min(max));
+        frame.min[axis].and_then(|b| self.resolve_bound(s, axis, b, room)).map_or(length, |min| length.max(min))
+    }
+
+    /// `length` within slot `s`'s fixed bounds (pixels, min-content).
+    fn bound_at(&self, s: usize, axis: Axis, length: Len) -> Len {
+        self.clamp_with(s, axis, length, None)
+    }
+
+    /// `length` within slot `s`'s bounds, a `Fill` bound being `room`.
+    fn clamp_at(&self, s: usize, axis: Axis, length: Len, room: Len) -> Len {
+        self.clamp_with(s, axis, length, Some(room))
+    }
+
+    /// Slot `s`'s fixed minimum along `axis`.
+    fn fixed_min(&self, s: usize, axis: Axis) -> Option<Len> {
+        self.frame(s).min[axis].and_then(|b| self.resolve_bound(s, axis, b, None))
+    }
+
+    /// Slot `s`'s fixed maximum along `axis`.
+    fn fixed_max(&self, s: usize, axis: Axis) -> Option<Len> {
+        self.frame(s).max[axis].and_then(|b| self.resolve_bound(s, axis, b, None))
+    }
+
+    /// Slot `s`'s min-content length along `axis`: as folded in this solve,
+    /// else from the kept lengths (its subtree unchanged).
+    fn min_content(&self, s: usize, axis: Axis) -> Len {
+        // The fold's, from this solve's lengths; else read from those kept,
+        // not kept, as they may not be solved yet.
+        if let Some(&v) = self.min_contents.borrow().get(&(s as u32, axis as u8)) { return v; }
+        self.min_content_with(s, axis, None, None)
+    }
+
+    /// Slot `s`'s min-content length along `axis`, its children's sizes
+    /// read by `child` (else from the kept lengths): as craft_layout's
+    /// `intrinsic_content` measuring min-content.
+    fn min_content_with(&self, s: usize, axis: Axis, child: Option<&dyn Fn(u32) -> Len>, live: Option<(&dyn Fn(u32, Axis) -> Len, &dyn Fn(u32, Axis) -> Len)>) -> Len {
+        // Its own length and its children's contents across, this solve's
+        // where a fold reads them, else those kept.
+        let own_across = |axis: Axis| live.map_or_else(|| self.length_at(s, axis), |(other, _)| other(s as u32, axis));
+        let content_across = |c: u32, axis: Axis| live.map_or_else(|| self.read_content(c as usize, axis, self.length_at(c as usize, axis)), |(_, content_of)| content_of(c, axis));
+        let regular = |c: u32| -> Len {
+            match self.frame(c as usize).size[axis] {
+                Size::Fill | Size::Frac(_) => 0,
+                Size::Px(px) => px,
+                Size::Fit | Size::Aspect(_) => match child {
+                    Some(child) => child(c),
+                    None => self.read_content(c as usize, axis, self.length_at(c as usize, axis)),
+                },
+            }
+        };
+        // A child's min-content contribution: its own min-content where
+        // that is its minimum and it has no fixed size, else its size,
+        // within its fixed bounds.
+        let contribution = |c: u32| -> Len {
+            let frame = self.frame(c as usize);
+            let measured = frame.min[axis] == Some(Bound::MinContent) && !matches!(frame.size[axis], Size::Px(_));
+            let input = if measured { self.min_content(c as usize, axis) } else { regular(c) };
+            self.bound_at(c as usize, axis, input)
+        };
+        let padding = self.frame(s).padding[axis];
+        let (own, children) = match self.decl_of(s) {
+            Decl::Leaf(leaf) => (leaf.content.map_or(0, |content| content[axis]), 0),
+            // Its longest word; across, its height at its width.
+            Decl::Text(text) => (if axis == 0 { self.wrapped(s, Some(0)).0 } else {
+                let wrap = (own_across(0) - text.frame.padding[0][0] - text.frame.padding[0][1]).max(0);
+                text.line * self.wrapped(s, Some(wrap)).1 as Len
+            }, 0),
+            Decl::Stack(stack) => {
+                let shown: Vec<Len> = self.shown(s).map(contribution).collect();
+                let n = shown.len() as Len;
+                let along = axis == stack.axis;
+                // A wrap gives each child a line of its own.
+                let children = match (along, stack.wrap) {
+                    // Fractions of itself solved as its content's are.
+                    (true, None) => {
+                        let gaps = stack.gap * (n - 1).max(0);
+                        let content: Len = shown.iter().sum();
+                        let fractions: Vec<(Len, u32)> = self.shown(s).filter_map(|c| match self.frame(c as usize).size[axis] { Size::Frac(f) => Some((f, c)), _ => None }).collect();
+                        if fractions.is_empty() { content + gaps } else {
+                            let others = content - fractions.iter().map(|&(_, c)| self.bound_at(c as usize, axis, 0)).sum::<Len>();
+                            gaps + fit_fractions(others, &fractions, &|c, v| self.bound_at(c as usize, axis, v))
+                        }
+                    }
+                    // Across a wrap: its lines at its own length along it,
+                    // as its fold breaks them.
+                    (false, Some(line_gap)) => {
+                        let main = stack.axis;
+                        let pad = stack.frame.padding[main];
+                        let room = (own_across(main) - pad[0] - pad[1]).max(0);
+                        let outer = |c: u32| -> [Len; 2] {
+                            let mut o = [0; 2];
+                            o[main] = self.asks(&stack, c, main, || content_across(c, main), Some(room));
+                            o[axis] = contribution(c);
+                            o
+                        };
+                        let lines = self.lines(s, &stack, room, &outer);
+                        lines.iter().map(|line| line.1).sum::<Len>() + line_gap * (lines.len() as Len - 1).max(0)
+                    }
+                    _ => shown.iter().copied().max().unwrap_or(0),
+                };
+                (0, children)
+            }
+            Decl::Grid(grid) => {
+                let shown: Vec<Len> = self.shown(s).map(contribution).collect();
+                let tracks = grid.tracks(axis, shown.len());
+                match grid.template.filter(|_| axis == 0) {
+                    // A template of fixed and flexible tracks: each flexible
+                    // one its widest item per unit.
+                    Some(template) if !template[..grid.columns.clamp(1, 4) as usize].contains(&Track::Content) => {
+                        let tracks = &template[..grid.columns.clamp(1, 4) as usize];
+                        let unit = shown.iter().copied().max().unwrap_or(0);
+                        (0, tracks.iter().map(|t| match t { Track::Px(px) => *px, Track::Fr(w) => unit * Len::from(*w), Track::Content => 0 }).sum::<Len>() + grid.gap[0] * (tracks.len() as Len - 1))
+                    }
+                    // One with tracks sized by their items, sized as CSS
+                    // under a min-content constraint: flexible tracks (at
+                    // least nothing) take nothing, those sized by their
+                    // items their widest item's max-content.
+                    Some(template) => {
+                        let tracks = &template[..grid.columns.clamp(1, 4) as usize];
+                        let mut widest = alloc::vec![0 as Len; tracks.len()];
+                        for (k, c) in self.shown(s).enumerate() { widest[k % tracks.len()] = widest[k % tracks.len()].max(self.bound_at(c as usize, axis, regular(c))); }
+                        (0, tracks.iter().enumerate().map(|(k, t)| match t { Track::Px(px) => *px, Track::Content => widest[k], Track::Fr(_) => 0 }).sum::<Len>() + grid.gap[0] * (tracks.len() as Len - 1))
+                    }
+                    None => (0, tracks * shown.iter().copied().max().unwrap_or(0) + grid.gap[axis] * (tracks - 1).max(0)),
+                }
+            }
+        };
+        own.max(children) + padding[0] + padding[1]
+    }
+
     /// Slot `s`'s fold `content` along `axis` within its fixed bounds, except
     /// where it keeps its content: that is kept as it is (its size counts
     /// in its share's weight unbounded), and bounded where read.
     fn content_bound(&self, s: usize, axis: Axis, content: Len) -> Len {
-        if self.keeps_content_at(s, axis) { content } else { self.frame(s).bound(axis, content) }
+        if self.keeps_content_at(s, axis) { content } else { self.bound_at(s, axis, content) }
     }
 
     /// What slot `s`'s parent reads of it along `axis` given its solved
@@ -1273,13 +1457,13 @@ impl Tree {
     fn contribution_with(&self, c: usize, axis: Axis, length: impl FnOnce() -> Len) -> Len {
         let frame = self.frame(c);
         match frame.size[axis] {
-            Size::Px(px) => frame.bound(axis, px),
+            Size::Px(px) => self.bound_at(c, axis, px),
             // A content kept beside its length is kept unbounded.
-            Size::Fit | Size::Aspect(_) if frame.fill_bounded(axis) => frame.bound(axis, length()),
+            Size::Fit | Size::Aspect(_) if frame.fill_bounded(axis) => self.bound_at(c, axis, length()),
             Size::Fit | Size::Aspect(_) => length(),
             // A child that fills, or is a fraction, takes what room there is:
             // it asks only for its minimum.
-            Size::Fill | Size::Frac(_) => frame.bound(axis, 0),
+            Size::Fill | Size::Frac(_) => self.bound_at(c, axis, 0),
         }
     }
 
@@ -1329,6 +1513,7 @@ impl Tree {
 
     /// Lays the whole tree out in `window`.
     fn solve_all(&mut self, window: [Len; 2]) -> usize {
+        self.min_contents.get_mut().clear();
         let n = self.kind.len();
         self.window = window;
         self.dirty = Vec::new();
@@ -1571,7 +1756,7 @@ impl Tree {
             if !frame.fills(axis) {
                 taken += match frame.size[axis] {
                     // A fraction takes its part of the room.
-                    Size::Frac(f) => frame.bound(axis, Frame::of(f, fractions_of)),
+                    Size::Frac(f) => self.bound_at(c as usize, axis, Frame::of(f, fractions_of)),
                     _ => asks(c),
                 };
                 continue;
@@ -1593,7 +1778,7 @@ impl Tree {
             let unit = match own { Some(own) if frame.rule[axis].content_unit && own > 0 => Some(own), _ => None };
             sharing.push((c, own, unit));
             weight += w;
-            let (min, max) = (frame.px_min(axis), frame.px_max(axis));
+            let (min, max) = (self.fixed_min(c as usize, axis), self.fixed_max(c as usize, axis));
             if own.is_none() && min.is_none() && max.is_none() {
                 unconstrained = true;
                 continue;
@@ -1612,7 +1797,7 @@ impl Tree {
             let frame = self.frame(c as usize);
             let fill = nearest_even(even * self.item_of(c).fill_weight, PX);
             let fill = unit.map_or(fill, |unit| nearest_even(fill * unit, PX));
-            shares.insert(c, frame.clamp(axis, own.unwrap_or(fill), fill));
+            shares.insert(c, self.clamp_at(c as usize, axis, own.unwrap_or(fill), fill));
         }
         shares
     }
@@ -1628,10 +1813,10 @@ impl Tree {
         let frame = self.frame(c as usize);
         let cross = 1 - stack.axis;
         if axis == stack.axis && let (Size::Frac(f), Some(room)) = (frame.size[axis], room) {
-            return frame.bound(axis, Frame::of(f, room));
+            return self.bound_at(c as usize, axis, Frame::of(f, room));
         }
         if axis == stack.axis && self.asked_hypothetically(stack, c) {
-            return frame.bound(axis, self.hypothetical(c, axis, cross, frame.bound(cross, 0)));
+            return self.bound_at(c as usize, axis, self.hypothetical(c, axis, cross, self.bound_at(c as usize, cross, 0)));
         }
         self.contribution_with(c as usize, axis, length)
     }
@@ -1744,6 +1929,11 @@ impl engine::Graph for Tree {
 
     fn fold(&self, s: u32, axis: Axis, other: &dyn Fn(u32, Axis) -> Len, content_of: &dyn Fn(u32, Axis) -> Len, child: &dyn Fn(u32) -> Len) -> Len {
         let i = s as usize;
+        // Its min-content, where a bound reads it: folded with it.
+        if self.frame(i).min_content_bounded(axis) {
+            let v = self.min_content_with(i, axis, Some(child), Some((other, content_of)));
+            self.min_contents.borrow_mut().insert((s, axis as u8), v);
+        }
         // From a ratio: the other axis's length, not the content.
         if let Size::Aspect(ratio) = self.frame(i).size[axis] {
             return self.content_bound(i, axis, aspect(axis, other(s, 1 - axis), ratio));
@@ -1810,14 +2000,13 @@ impl engine::Graph for Tree {
                 // the rest are free, and the box is the fixed part over
                 // what the free fractions leave; until it settles.
                 if axis == stack.axis {
-                    let fractions: Vec<(Len, &Frame)> = self.shown(i).filter_map(|c| {
-                        let frame = self.frame(c as usize);
-                        match frame.size[axis] { Size::Frac(f) => Some((f, frame)), _ => None }
+                    let fractions: Vec<(Len, u32)> = self.shown(i).filter_map(|c| {
+                        match self.frame(c as usize).size[axis] { Size::Frac(f) => Some((f, c)), _ => None }
                     }).collect();
                     if !fractions.is_empty() {
                         let gaps = if count > 1 { stack.gap * (count - 1) } else { 0 };
-                        let others = content - gaps - fractions.iter().map(|(_, frame)| frame.bound(axis, 0)).sum::<Len>();
-                        content = gaps + fit_fractions(others, &fractions, axis);
+                        let others = content - gaps - fractions.iter().map(|&(_, c)| self.bound_at(c as usize, axis, 0)).sum::<Len>();
+                        content = gaps + fit_fractions(others, &fractions, &|c, v| self.bound_at(c as usize, axis, v));
                     }
                 }
                 content
@@ -1840,7 +2029,7 @@ impl engine::Graph for Tree {
             for (k, &c) in items.iter().enumerate() {
                 let frame = self.frame(c as usize);
                 let cell = grid.cell(axis, room, items.len(), k, &widest);
-                out(c, frame.clamp(axis, match frame.size[axis] {
+                out(c, self.clamp_at(c as usize, axis, match frame.size[axis] {
                     Size::Px(px) => px,
                     // A fraction of its cell.
                     Size::Frac(f) => Frame::of(f, cell),
@@ -1859,7 +2048,7 @@ impl engine::Graph for Tree {
             let frame = self.frame(c as usize);
             // Along the axis, one that shares takes its share.
             if axis == main && frame.fills(axis) { return share.unwrap_or(0); }
-            frame.clamp(axis, match frame.size[axis] {
+            self.clamp_at(c as usize, axis, match frame.size[axis] {
                 Size::Px(px) => px,
                 // Along the axis, a fraction of the room less the gaps.
                 Size::Frac(f) if axis == main => Frame::of(f, room - gaps),
@@ -1892,7 +2081,7 @@ impl engine::Graph for Tree {
                 // length when stretched (its content overflows), as CSS.
                 let asks = |c: u32| self.asks(&stack, c, axis, || child(c), Some(room));
                 let own = |c: u32| if self.asked_hypothetically(&stack, c) {
-                    self.hypothetical(c, axis, 1 - axis, self.frame(c as usize).bound(1 - axis, 0))
+                    self.hypothetical(c, axis, 1 - axis, self.bound_at(c as usize, 1 - axis, 0))
                 } else { child(c) };
                 let shares = if axis == main { self.shares(line, axis, room, stack.gap, room, &asks, &own) } else { engine::Members::new() };
                 for &c in line {
@@ -1900,7 +2089,7 @@ impl engine::Graph for Tree {
                     let length = match frame.size[axis] {
                         _ if axis == main && frame.fills(axis) => given(c, shares.get(c), thick),
                         // A fraction of the wrap's room.
-                        Size::Frac(f) if axis == main => frame.bound(axis, Frame::of(f, room)),
+                        Size::Frac(f) if axis == main => self.bound_at(c as usize, axis, Frame::of(f, room)),
                         _ if axis == main => asks(c),
                         _ => given(c, shares.get(c), thick),
                     };
@@ -1920,7 +2109,7 @@ impl engine::Graph for Tree {
     fn root(&self, axis: Axis, content: Len) -> Len {
         let frame = self.frame(0);
         let window = self.window[axis];
-        frame.clamp(axis, match frame.size[axis] {
+        self.clamp_at(0, axis, match frame.size[axis] {
             Size::Px(px) => px,
             Size::Frac(f) => Frame::of(f, window),
             Size::Fill => window,
@@ -1945,8 +2134,10 @@ impl engine::Graph for Tree {
         self.stack(s as usize).is_some_and(|stack| stack.wrap.is_some() && axis != stack.axis)
     }
 
+    /// Fitting its content, or bounded by its min-content (folded with it).
     fn sized_by_content(&self, s: u32, axis: Axis) -> bool {
-        matches!(self.frame(s as usize).size[axis], Size::Fit | Size::Aspect(_))
+        let frame = self.frame(s as usize);
+        matches!(frame.size[axis], Size::Fit | Size::Aspect(_)) || frame.min_content_bounded(axis)
     }
 
     /// Only its words changed: its parent reads nothing of it but its fold.
@@ -1981,7 +2172,7 @@ impl engine::Graph for Tree {
     fn fold_changed(&self, s: u32, axis: Axis, was: Len, changes: &[(u32, Len, Len)]) -> Option<Len> {
         // A length from a ratio is no fold of its children.
         if matches!(self.frame(s as usize).size[axis], Size::Aspect(_)) { return None; }
-        if self.keeps_content_at(s as usize, axis) || changes.iter().any(|&(c, _, _)| self.keeps_content_at(c as usize, axis)) { return None; }
+        if self.frame(s as usize).min_content_bounded(axis) || self.keeps_content_at(s as usize, axis) || changes.iter().any(|&(c, _, _)| self.keeps_content_at(c as usize, axis)) { return None; }
         if let Some(grid) = self.even_grid(s as usize, axis, changes) {
             // Equal tracks, each the largest item's: the largest again.
             let frame = &grid.frame;
@@ -1992,7 +2183,7 @@ impl engine::Graph for Tree {
             let spanned = was - padding - gaps;
             if spanned % tracks != 0 { return None; }
             let largest = self.largest_again(axis, spanned / tracks, changes)?;
-            return Some(frame.bound(axis, tracks * largest + gaps + padding));
+            return Some(self.bound_at(s as usize, axis, tracks * largest + gaps + padding));
         }
         let stack = self.plain_stack(s as usize, changes)?;
         let frame = &stack.frame;
@@ -2007,7 +2198,7 @@ impl engine::Graph for Tree {
         } else {
             self.largest_again(axis, content, changes)?
         };
-        Some(frame.bound(axis, content + padding))
+        Some(self.bound_at(s as usize, axis, content + padding))
     }
 
     /// A stack that does not wrap: each child's length follows from its own,
@@ -2015,7 +2206,7 @@ impl engine::Graph for Tree {
     /// children, or the room as it stood, the others' stand; except that a
     /// share along the axis moves with every other's contribution.
     fn broadcast_changed(&self, s: u32, axis: Axis, own: Len, room_same: bool, changes: &[(u32, Len, Len)], out: &mut dyn FnMut(u32, Len)) -> bool {
-        if changes.iter().any(|&(c, _, _)| self.frame(c as usize).fill_bounded(axis)) { return false; }
+        if changes.iter().any(|&(c, _, _)| { let f = self.frame(c as usize); f.fill_bounded(axis) || f.min_content_bounded(axis) }) { return false; }
         if let Some(grid) = self.even_grid(s as usize, axis, changes) {
             // Equal cells: each from the room alone.
             let summary = self.summary(s as usize);
@@ -2124,7 +2315,7 @@ impl engine::Graph for Sub<'_> {
         let frame = self.tree.frame(self.root as usize);
         match (self.given[axis], frame.size[axis]) {
             (Some(given), _) => given,
-            (None, Size::Px(px)) => frame.bound(axis, px),
+            (None, Size::Px(px)) => self.tree.bound_at(self.root as usize, axis, px),
             // Along the wrap it fits its content.
             (None, _) => self.tree.content_bound(self.root as usize, axis, content),
         }

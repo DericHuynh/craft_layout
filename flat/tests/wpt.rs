@@ -98,6 +98,7 @@ fn spec_of(params: &LayoutParams, text: Option<&ahem::AhemText>, children: usize
             None => Ok(None),
             Some(craft_layout::Size::Pixels(v)) => Ok(Some(Bound::Px(v.units()))),
             Some(craft_layout::Size::Fill) => Ok(Some(Bound::Fill)),
+            Some(craft_layout::Size::MinContent) => Ok(Some(Bound::MinContent)),
             Some(other) => Err(format!("bound {other:?}")),
         }
     };
