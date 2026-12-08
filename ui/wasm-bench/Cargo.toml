@@ -11,7 +11,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-craft_ui = { path = "..", default-features = false, features = ["font-inter", "bindgen"] }
+craft_ui = { path = "..", default-features = false, features = ["font-inter", "bindgen", "tailwind"] }
 dlmalloc = { version = "0.2", features = ["global"] }
 
 [profile.release]

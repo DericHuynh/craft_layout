@@ -75,15 +75,15 @@ fn list<'b>(cx: &mut Ui<'b>, n: usize, paragraphs: bool) -> View<'b> {
                     .rounded_md()
                     .bg(rgb(0x18181b))
                     .text_color(rgb(0xffffff))
-                    .child(label("Bump"))
-                    .on_click(move |_| bump(&TARGET)),
+                    .child(label(Text::data("Bump")))
+                    .on(Click, move |_, _| bump(&TARGET)),
             ),
         )
         .child(column().children((0..n).map(|i| {
             // Each row's value is its own cell; two are the host's.
             let own = cx.input(0);
             let (target_reader, visible_reader) = (target_reader.clone(), visible_reader.clone());
-            let value = move |cx: &Ctx| match i {
+            let value = move |cx: &Ctx<'b>| match i {
                 _ if i == target => target_reader.get(cx),
                 _ if i == visible => visible_reader.get(cx),
                 _ => cx[own],
@@ -93,12 +93,12 @@ fn list<'b>(cx: &mut Ui<'b>, n: usize, paragraphs: bool) -> View<'b> {
                 .px_3()
                 .py_1()
                 .border_b_1()
-                .border_color(rgb(0xe5e5e5))
-                .item(column().child(label(&format!("Item {i}"))), |it| it.flex_1())
-                .child(text(move |cx| format!("{}", value(cx))))
-                .child(column().px_2().rounded_md().bg(rgb(0xf4f4f5)).child(label("tag")));
+                .border_b_color(rgb(0xe5e5e5))
+                .item(column().child(label(Text::data(&format!("Item {i}")))), |it| it.flex_1())
+                .child(text(move |cx| Text::data(format!("{}", value(cx)))))
+                .child(column().px_2().rounded_md().bg(rgb(0xf4f4f5)).child(label(Text::data("tag"))));
             if paragraphs {
-                column().child(row).child(column().px_3().pb_2().text_sm().child(label(LOREM)))
+                column().child(row).child(column().px_3().pb_2().text_sm().child(label(Text::data(LOREM))))
             } else {
                 row.h_8()
             }
