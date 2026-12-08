@@ -238,6 +238,11 @@ impl Scratch {
         self.passes.iter().map(|&(axis, end)| { let pass = (axis, self.changed[at..end].to_vec()); at = end; pass }).collect()
     }
 
+    /// Whether the last propagation went back to an axis after the other:
+    /// members along x read members along y that changed (a column wrap,
+    /// a width from a ratio).
+    pub fn fed_back(&self) -> bool { self.passes.len() > 2 }
+
     /// The largest table it holds.
     pub fn capacity(&self) -> usize {
         [&self.lengths[0], &self.lengths[1], &self.edited, &self.seeds, &self.depth, &self.first_kid, &self.next_kid, &self.fit, &self.folded, &self.raised, &self.done]

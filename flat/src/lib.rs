@@ -325,6 +325,12 @@ pub enum Track {
 /// A grid: its children one per cell, in order, `columns` to a row. Its
 /// columns follow its template when it has one, else share its content box
 /// equally; its rows share it equally.
+///
+/// With `fill`, as many columns as fit tracks that wide (CSS
+/// `repeat(auto-fill, …)`), however many `columns` says; with `fit` too,
+/// no more than it has items (`auto-fit`). With `lanes`, its rows are
+/// lanes (masonry, CSS `grid-lanes`): each item, in order, under the
+/// column that ends highest, the earliest on a tie, at its own height.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Grid {
     pub frame: Frame,
@@ -333,10 +339,51 @@ pub struct Grid {
     pub gap: [Len; 2],
     /// Its columns, the first `columns` of them.
     pub template: Option<[Track; 4]>,
+    /// Columns as many as fit this wide (no template).
+    pub fill: Option<Len>,
+    /// With `fill`: no more columns than items.
+    pub fit: bool,
+    /// Its items in lanes (no template).
+    pub lanes: bool,
+}
+
+/// The most lanes a grid lays out, as craft_layout's.
+pub const MAX_LANES: usize = 64;
+
+/// How many columns `track` wide, `gap` apart, fit in `inner`: at least
+/// one, the quotient rounded to a unit before its floor, as craft_layout's.
+fn fill_columns(inner: Len, track: Len, gap: Len) -> u32 {
+    let step = track + gap;
+    if step <= 0 { return 1; }
+    let quotient = nearest_even((inner.max(0) + gap) * PX, step);
+    quotient.div_euclid(PX).clamp(1, u32::MAX as Len) as u32
+}
+
+/// Lanes: where each of `extents` lands, in order (its lane and the top it
+/// starts at), in `count` lanes `gap` apart, and how far the lanes reach.
+/// A lane's end is read as at least its start (an item's negative margins
+/// pull it back no further), as craft_layout's.
+fn lanes(count: usize, extents: impl Iterator<Item = Len>, gap: Len) -> (Vec<(usize, Len)>, Len) {
+    let count = count.clamp(1, MAX_LANES);
+    let mut tops = [0 as Len; MAX_LANES];
+    let mut placed = Vec::new();
+    for extent in extents {
+        let mut best = 0;
+        for lane in 1..count { if tops[lane].max(0) < tops[best].max(0) { best = lane; } }
+        let top = tops[best].max(0);
+        placed.push((best, top));
+        tops[best] = top + extent + gap;
+    }
+    let reach = if placed.is_empty() { 0 } else { (tops[..count].iter().map(|t| (*t).max(0)).max().unwrap_or(0) - gap).max(0) };
+    (placed, reach)
 }
 
 impl Grid {
-    pub const DEFAULT: Grid = Grid { frame: Frame::DEFAULT, columns: 2, gap: [0; 2], template: None };
+    pub const DEFAULT: Grid = Grid { frame: Frame::DEFAULT, columns: 2, gap: [0; 2], template: None, fill: None, fit: false, lanes: false };
+
+    /// Whether its columns or its rows read more than its declaration:
+    /// columns its width, lanes its items' heights.
+    fn uneven(&self) -> bool { self.fill.is_some() || self.lanes }
 
     /// Its columns' widths in a content box `room` wide, when it has a
     /// template; `widest(column)`, the widest item there (a fold over every
@@ -1644,6 +1691,16 @@ impl Tree {
         self.reframed.dedup();
         let mut scratch = self.scratch.take().unwrap_or_default();
         engine::propagate_in(&*self, &dirty, &mut scratch);
+        // Lengths along x that read lengths along y (a column wrap's width,
+        // its lines' heights) can be the fixed point of a cycle across the
+        // axes, one of several. A solve from scratch reaches the one its
+        // first estimates lead to; this solve started from the lengths
+        // kept, and may have reached another. Where it went back to x, the
+        // tree is laid out from scratch, so that both give the same.
+        if scratch.fed_back() {
+            self.scratch = Some(scratch);
+            return self.solve_again(changed, before, dirty);
+        }
         // What changed: each slot laid out, and the children that follow
         // them without being laid out (virtual: derived from their
         // parent's room), down their chains; read as they stood before
@@ -1702,6 +1759,44 @@ impl Tree {
         }
         // An edit's tables are kept for the next; a large solve's dropped.
         if scratch.capacity() <= 1 << 12 { self.scratch = Some(scratch); }
+        laid_out
+    }
+
+    /// The tree laid out from scratch in place of an incremental solve,
+    /// with what changed reported as that solve reports it: each slot whose
+    /// size moved, and those under an edited one.
+    fn solve_again(&mut self, changed: Option<&mut Vec<u32>>, before: [Len; 2], mut dirty: Vec<u32>) -> usize {
+        let window = self.window;
+        let olds = changed.as_ref().map(|_| {
+            self.window = before;
+            let olds: Vec<(u32, [Len; 2])> = self.preorder(0).into_iter().filter(|&slot| (slot as usize) < self.kind.len()).map(|slot| (slot, self.size_at(slot as usize))).collect();
+            self.window = window;
+            olds
+        });
+        let mut reframed: Vec<u32> = Vec::new();
+        let mut stack: Vec<u32> = self.reframed.clone();
+        while let Some(slot) = stack.pop() {
+            reframed.push(slot);
+            if (slot as usize) < self.kind.len() { stack.extend(self.child_slots(slot as usize)); }
+        }
+        self.reframed.clear();
+        dirty.clear();
+        let scratch = self.scratch.take();
+        let laid_out = self.solve_all(window);
+        self.scratch = scratch;
+        self.dirty = dirty;
+        // Every slot laid out: every place to read again.
+        self.reached = self.preorder(0);
+        self.reached.sort_unstable();
+        if let (Some(changed), Some(olds)) = (changed, olds) {
+            for (slot, old) in olds {
+                if self.size_at(slot as usize) != old { changed.push(slot); }
+            }
+            changed.extend(reframed);
+            changed.sort_unstable();
+            changed.dedup();
+            changed.retain(|&slot| slot == 0 || self.parent[slot as usize] != NONE);
+        }
         laid_out
     }
 
@@ -1891,7 +1986,14 @@ impl Tree {
                 };
                 (0, children.max(0))
             }
+            // Filled columns: one track's width.
+            Decl::Grid(Grid { fill: Some(track), .. }) if axis == 0 => (0, track),
+            Decl::Grid(grid) if grid.lanes && axis == 1 => {
+                let grid = self.counted(s, &grid, own_across(0));
+                (0, lanes(grid.columns as usize, self.shown(s).map(contribution), grid.gap[1]).1)
+            }
             Decl::Grid(grid) => {
+                let grid = self.counted(s, &grid, own_across(0));
                 let shown: Vec<Len> = self.shown(s).map(contribution).collect();
                 let tracks = grid.tracks(axis, shown.len());
                 match grid.template.filter(|_| axis == 0) {
@@ -2211,6 +2313,19 @@ impl Tree {
         }
     }
 
+    /// Grid slot `s`'s `grid` with its columns counted: filled ones from
+    /// its width `width`.
+    fn counted(&self, s: usize, grid: &Grid, width: Len) -> Grid {
+        let Some(track) = grid.fill else { return *grid };
+        let padding = grid.frame.padding[0];
+        let mut columns = fill_columns(width - padding[0] - padding[1], track, grid.gap[0]);
+        if grid.fit {
+            let items = self.shown(s).count() as u32;
+            if items > 0 && items < columns { columns = items; }
+        }
+        Grid { columns, ..*grid }
+    }
+
     /// Grid `grid`'s widest item contribution per column, from `items`'
     /// widths: the strided fold its content columns read.
     fn column_widest(&self, grid: &Grid, items: &[u32], width: &dyn Fn(u32) -> Len) -> impl Fn(usize) -> Len + use<> {
@@ -2230,8 +2345,26 @@ impl Tree {
     /// its cell's corner, the item aligned in the cell on both axes.
     /// `corner` is the content box's corner in window coordinates.
     fn grid_places(&self, s: usize, grid: &Grid, room: [Len; 2], inner: [Len; 2], corner: [Len; 2]) -> Vec<[Len; 2]> {
+        let grid = &self.counted(s, grid, self.size_at(s)[0]);
         let items: Vec<u32> = self.shown(s).collect();
         let n = items.len();
+        if grid.lanes {
+            // Each in the lane that ends highest, at its own height.
+            let (placed, _) = lanes(grid.columns as usize, items.iter().map(|&c| self.size_at(c as usize)[1] + self.margins(c, 1)), grid.gap[1]);
+            let flipped = grid.frame.flipped;
+            return items.iter().zip(placed).map(|(&c, (lane, top))| {
+                let size = self.size_at(c as usize);
+                core::array::from_fn(|axis| {
+                    let (cell, start) = if axis == 0 {
+                        let cell = grid.cell(0, room[0], n, lane, &|_| 0);
+                        (cell, grid.cell_start(0, room[0], n, lane, &|_| 0))
+                    } else { (size[1] + self.margins(c, 1), top) };
+                    let margin = self.logical_margin(c, axis);
+                    let (start, cell) = (start + margin[0], cell - margin[0] - margin[1]);
+                    place_in(flipped[axis], inner[axis], corner[axis], start, cell, size[axis], self.item_of(c).align[axis])
+                })
+            }).collect();
+        }
         let widest = self.column_widest(grid, &items, &|c| self.read_content(c as usize, 0, self.size_at(c as usize)[0]));
         let flipped = grid.frame.flipped;
         items.iter().enumerate().map(|(k, &c)| {
@@ -2411,7 +2544,12 @@ impl Tree {
         lengths[across] = Some(given);
         let sub = Sub { tree: self, root: c, given: lengths };
         let order = self.preorder(c);
-        engine::propagate(&sub, &order).lengths[axis].get(c).unwrap_or(0)
+        // Its min-contents are the hypothetical's, at lengths of its own:
+        // kept apart, so the solve does not read them as its own.
+        let solve = core::mem::take(&mut *self.min_contents.borrow_mut());
+        let length = engine::propagate(&sub, &order).lengths[axis].get(c).unwrap_or(0);
+        *self.min_contents.borrow_mut() = solve;
+        length
     }
 
     /// Wrap slot `s`'s children broken into lines no longer than `room`
@@ -2511,7 +2649,15 @@ impl engine::Graph for Tree {
             Decl::Leaf(leaf) => leaf.content.map_or(0, |content| content[axis]),
             // A grid that fits its content: its tracks as wide as its widest
             // item, with the gaps.
+            // Filled columns: one track's width.
+            Decl::Grid(Grid { fill: Some(track), .. }) if axis == 0 => track,
+            // Lanes: the tallest.
+            Decl::Grid(grid) if grid.lanes && axis == 1 => {
+                let grid = self.counted(i, &grid, other(s, 0));
+                lanes(grid.columns as usize, self.shown(i).map(|c| self.contribution_with(c as usize, axis, || child(c))), grid.gap[1]).1
+            }
             Decl::Grid(grid) => {
+                let grid = self.counted(i, &grid, if axis == 1 { other(s, 0) } else { 0 });
                 let items: Vec<u32> = self.shown(i).collect();
                 let widest = items.iter().map(|&c| self.contribution_with(c as usize, axis, || child(c))).max().unwrap_or(0).max(0);
                 let tracks = grid.tracks(axis, items.len());
@@ -2603,6 +2749,7 @@ impl engine::Graph for Tree {
             }
         }
         if let Some(grid) = self.grid(i) {
+            let grid = self.counted(i, grid, if axis == 0 { own } else { other(s, 0) });
             // Each item in its cell: an equal share of the room the gaps
             // leave.
             let padding = grid.frame.padding[axis];
@@ -2710,7 +2857,9 @@ impl engine::Graph for Tree {
         match self.decl_of(s as usize) {
             Decl::Text(_) => axis == 1,
             Decl::Stack(stack) => stack.wrap.is_some() && axis != stack.axis,
-            Decl::Leaf(_) | Decl::Grid(_) => false,
+            // Filled columns: its rows, its width.
+            Decl::Grid(grid) => axis == 1 && grid.fill.is_some(),
+            Decl::Leaf(_) => false,
         }
     }
 
@@ -2866,7 +3015,7 @@ impl Tree {
     fn even_grid(&self, s: usize, axis: Axis, changes: &[(u32, Len, Len)]) -> Option<&Grid> {
         if self.kind[s] != Kind::Grid { return None; }
         let grid = &self.grids.list[self.payload[s] as usize];
-        if (axis == 0 && grid.template.is_some()) || changes.iter().any(|&(c, _, _)| self.is_reframed(c)) { return None; }
+        if (axis == 0 && grid.template.is_some()) || grid.uneven() || changes.iter().any(|&(c, _, _)| self.is_reframed(c)) { return None; }
         Some(grid)
     }
 

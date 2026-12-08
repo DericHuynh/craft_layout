@@ -74,13 +74,17 @@ pub fn params(spec: &Spec) -> LayoutParams {
                     Track::Fr(w) => craft_layout::Track::fr(craft_layout::Factor::whole(*w as i32)),
                     Track::Content => craft_layout::Track::max_content(),
                 }).collect::<Vec<_>>()).expect("at most four tracks")),
-                None => MainAxisCellSize::Count(grid.columns),
+                None => match (grid.fill, grid.fit) {
+                    (Some(track), false) => MainAxisCellSize::Width(lu(track)),
+                    (Some(track), true) => MainAxisCellSize::FitWidth(lu(track)),
+                    (None, _) => MainAxisCellSize::Count(grid.columns),
+                },
             },
             spacing_x: lu(grid.gap[0]),
             spacing_y: lu(grid.gap[1]),
             main_axis: Axis::X,
             backfill: false,
-            lanes: false,
+            lanes: grid.lanes,
         };
     }
     let pos = |a: Align| match a {
@@ -211,9 +215,12 @@ pub fn spec_of(params: &LayoutParams, content: Content, children: usize) -> Resu
             line_align: lines.map_or(FlatArrange::Start, |lines| arrange_from(lines.align)),
             line_stretch: lines.is_some_and(|lines| lines.stretch),
         }),
-        (ChildrenLayout::Grid { columns, spacing_x, spacing_y, .. }, ..) => {
+        (ChildrenLayout::Grid { columns, spacing_x, spacing_y, lanes, .. }, ..) => {
+            let mut fill = None;
             let (count, template) = match columns {
                 MainAxisCellSize::Count(n) => (*n, None),
+                MainAxisCellSize::Width(track) => { fill = Some((track.units(), false)); (1, None) }
+                MainAxisCellSize::FitWidth(track) => { fill = Some((track.units(), true)); (1, None) }
                 MainAxisCellSize::Tracks(tracks) => {
                     let tracks = tracks.tracks();
                     if tracks.is_empty() || tracks.len() > 4 { miss(format!("{} columns in a template", tracks.len())); }
@@ -231,7 +238,8 @@ pub fn spec_of(params: &LayoutParams, content: Content, children: usize) -> Resu
                 }
                 other => { miss(format!("grid columns {}", variant(&format!("{other:?}")))); (2, None) }
             };
-            Decl::Grid(Grid { frame, columns: count, gap: [spacing_x.units(), spacing_y.units()], template })
+            if *lanes && template.is_some() { miss("lanes over a template".into()); }
+            Decl::Grid(Grid { frame, columns: count, gap: [spacing_x.units(), spacing_y.units()], template, fill: fill.map(|f| f.0), fit: fill.is_some_and(|f| f.1), lanes: *lanes })
         }
         (other, ..) => return Err(alloc::vec![format!("arrangement {}", variant(&format!("{other:?}")))]),
     };

@@ -134,7 +134,7 @@ fn list(engine: &mut dyn Engine, n: usize) -> Scene {
 /// A three-column grid of `n` cards, each a padded column of a title, a
 /// body text and a wrapping row of five tags: a dashboard.
 fn cards(engine: &mut dyn Engine, n: usize) -> Scene {
-    let grid = engine.add(0, Grid { frame: Frame { size: [Size::Fill, Size::Fit], ..Frame::DEFAULT }, columns: 3, gap: [12 * PX, 12 * PX], template: None }.into(), None);
+    let grid = engine.add(0, Grid { frame: Frame { size: [Size::Fill, Size::Fit], ..Frame::DEFAULT }, columns: 3, gap: [12 * PX, 12 * PX], template: None, ..Grid::DEFAULT }.into(), None);
     let mut texts = Vec::new();
     for i in 0..n {
         let card = engine.add(grid, Stack { frame: Frame { size: [Size::Fill, Size::Fit], padding: [[8 * PX, 8 * PX], [8 * PX, 8 * PX]], ..Frame::DEFAULT }, gap: 6 * PX, ..Stack::DEFAULT }.into(), None);

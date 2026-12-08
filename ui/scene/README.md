@@ -34,8 +34,26 @@ Verus-model invariants on the graph after every step of the random test.
   style and rectangle equals a fresh scene built from the same inputs, and
   no entry outlives its element. This is rule 1 for projections, which
   `Cx::__audit` does not yet cover (it audits derived cells and members).
+  `incremental_equals_from_scratch_on_craft_flat` runs the same batches on
+  craft_flat, and `craft_flat_equals_craft_layout` compares each batch's
+  rectangles between the two engines.
 
 ## Into craft_ui: where it stands
+
+- **craft_ui lays out from the scene, on craft_flat, by default.** With
+  craft_ui's `scene-layout` and `flat-layout` features (its defaults, and
+  the gallery's, the wasm demo's and the desktop host's), the layout phase
+  takes every rectangle from the scene's `bounds`: between the pipeline's
+  layout passes the store's touched elements go to the scene, and the
+  rectangles it changed (its log of `bounds`) come back. The scene lays out
+  with craft_flat (`src/flat.rs`, the grammar's `flat()`) where craft_flat
+  carries the tree, and with its craft_layout adapter where it does not
+  (an element using what craft_flat refuses, `SceneStats::flat_uncarried`
+  says what). Every gallery page lays out on craft_flat, its masonry lanes
+  included. In a std build `CRAFT_LAYOUT=store|flat|scene|scene-flat`
+  picks the engine (the store's own solve, on craft_layout or craft_flat;
+  the scene, on its adapter or craft_flat), and `CRAFT_FLAT_REPORT=1`
+  prints which laid each pass out. The UI suite passes on all four.
 
 - **The scene is a `TreeAdapter`.** The layout rule no longer copies the
   scene into a `LayoutTree`: it keeps what the solver walks by element and

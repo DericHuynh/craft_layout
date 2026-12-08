@@ -107,7 +107,22 @@ fn random_grid(rng: &mut StdRng) -> Grid {
     // template that fits its content (flexible and content columns at once)
     // is its own, not pinned here.
     if template.is_some() && frame.size[0] == Size::Fit { frame.size[0] = Size::Fill; }
-    Grid { frame, columns: rng.random_range(1..5), gap: [PX * rng.random_range(0..6), PX * rng.random_range(0..6)], template }
+    let grid = Grid { frame, columns: rng.random_range(1..5), gap: [PX * rng.random_range(0..6), PX * rng.random_range(0..6)], template, ..Grid::DEFAULT };
+    // Now and then, columns as many as fit and items in lanes (drawn apart,
+    // so the trees stay the stream's).
+    if template.is_some() || std::env::var("NO_LANES").is_ok() { return grid; }
+    LANES.with(|coin| {
+        let mut coin = coin.borrow_mut();
+        let fill = (coin.random_range(0..3) == 0).then(|| PX * coin.random_range(4..120) + coin.random_range(0..4) * (PX / 4));
+        let fit = fill.is_some() && coin.random_range(0..2) == 0;
+        let lanes = coin.random_range(0..3) == 0;
+        Grid { fill, fit, lanes, columns: if fill.is_some() { 1 } else { grid.columns }, ..grid }
+    })
+}
+
+thread_local! {
+    /// Draws for filled columns and lanes, apart from each test's stream.
+    static LANES: std::cell::RefCell<StdRng> = std::cell::RefCell::new(StdRng::seed_from_u64(std::env::var("LANES").ok().and_then(|v| v.parse().ok()).unwrap_or(0x1A4E)));
 }
 
 /// A row that wraps, its lines `wrap` apart.
@@ -631,6 +646,17 @@ fn minimize(mut nodes: Vec<(Option<usize>, Spec, Vec<Len>)>, window: [Len; 2]) -
         }
         k -= 1;
     }
+    // Then each field of each node back to its default while they differ.
+    loop {
+        let mut simpler = false;
+        for k in 0..nodes.len() {
+            for m in 0..MUTATIONS {
+                let mut trial = nodes.clone();
+                if mutate(&mut trial[k].1, m) && fails(&trial) { nodes = trial; simpler = true; }
+            }
+        }
+        if !simpler { break; }
+    }
     let (off, _, rects) = differ_rects(&nodes, window);
     let px = |r: Option<[Len; 4]>| r.map(|r| r.map(|v| v as f64 / 65536.0));
     let mut out = format!("minimized to {} nodes (differing: {off:?}):\n", nodes.len());
@@ -689,6 +715,20 @@ fn minimize_set(mut nodes: Vec<(Option<usize>, Spec, Vec<Len>)>, mut at: usize, 
         }
         k -= 1;
     }
+    // Then each field of each node, back to its default while the
+    // difference stays.
+    let mut spec = spec;
+    loop {
+        let mut simpler = false;
+        for k in 0..=nodes.len() {
+            for m in 0..MUTATIONS {
+                let (mut trial, mut trial_spec) = (nodes.clone(), spec.clone());
+                let changed = if k == nodes.len() { match &mut trial_spec { Edit::Spec(s) => mutate(s, m), _ => false } } else { mutate(&mut trial[k].1, m) };
+                if changed && !set_differs(&trial, at, &trial_spec, before, after).is_empty() { nodes = trial; spec = trial_spec; simpler = true; }
+            }
+        }
+        if !simpler { break; }
+    }
     let off = set_differs(&nodes, at, &spec, before, after);
     let mut out = format!("set minimized to {} nodes, node #{at} set to {:?}; windows {:?} then {:?}\n", nodes.len(), spec, before.map(|v| v / PX), after.map(|v| v / PX));
     for (i, (parent, spec, words)) in nodes.iter().enumerate() {
@@ -697,6 +737,45 @@ fn minimize_set(mut nodes: Vec<(Option<usize>, Spec, Vec<Len>)>, mut at: usize, 
     }
     for (k, inc, fresh) in off { out += &format!("  #{k}: incremental {inc:?} from scratch {fresh:?}\n"); }
     out
+}
+
+const MUTATIONS: usize = 22;
+
+/// `spec` with field `m` back to its default: whether that changed it.
+fn mutate(spec: &mut Spec, m: usize) -> bool {
+    let before = *spec;
+    let frame = match &mut spec.decl {
+        Decl::Stack(stack) => {
+            match m {
+                18 => stack.gap = 0,
+                19 => stack.arrange = FlatArrange::Start,
+                20 => if stack.wrap.is_some() { stack.wrap = Some(0) },
+                21 => { stack.line_align = FlatArrange::Start; stack.line_stretch = false }
+                _ => {}
+            }
+            &mut stack.frame
+        }
+        Decl::Leaf(leaf) => &mut leaf.frame,
+        Decl::Text(text) => &mut text.frame,
+        Decl::Grid(grid) => {
+            if m == 18 { grid.gap = [0; 2]; }
+            &mut grid.frame
+        }
+    };
+    match m {
+        0 | 1 => frame.size[m] = Size::Fit,
+        2 | 3 => frame.padding[m - 2] = [0; 2],
+        4 | 5 => frame.min[m - 4] = None,
+        6 | 7 => frame.max[m - 6] = None,
+        8 | 9 => frame.rule[m - 8] = Rule::default(),
+        10 | 11 => frame.flipped[m - 10] = false,
+        12 | 13 => spec.item.margin[m - 12] = [0; 2],
+        14 | 15 => spec.item.align[m - 14] = Align::Start,
+        16 => spec.item.fill_weight = PX,
+        17 => if let Decl::Leaf(leaf) = &mut spec.decl { leaf.content = None },
+        _ => {}
+    }
+    *spec != before
 }
 
 fn frame_of(decl: &Decl) -> Frame {
