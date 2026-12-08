@@ -258,8 +258,11 @@ impl Marks {
     fn plane(&self, p: usize) -> Plane { Plane { words: self.blocks.iter().map(|b| b[p]).collect() } }
 }
 
-/// A set of a family's slots: up to three in place, then a plane.
-enum Set { Small(u32, [u32; 3]), Big(Box<Plane>) }
+/// A set of a family's slots: up to three in place, then a sorted list,
+/// then a plane once dense (a slot per word of the plane's span, or more:
+/// a plane is walked word by word from slot 0, so a sparse one spread over
+/// a large family costs its whole span to walk, and to keep).
+enum Set { Small(u32, [u32; 3]), List(Vec<u32>), Big(Box<Plane>) }
 
 impl Set {
     fn one(s: u32) -> Set { Set::Small(1, [s, 0, 0]) }
@@ -268,10 +271,19 @@ impl Set {
             Set::Small(n, a) => {
                 if a[..*n as usize].contains(&s) { return; }
                 if (*n as usize) < 3 { a[*n as usize] = s; *n += 1; return; }
-                let mut p = Plane::default();
-                for &x in a.iter() { p.insert(x); }
-                p.insert(s);
-                *self = Set::Big(Box::new(p));
+                let mut v = alloc::vec![a[0], a[1], a[2], s];
+                v.sort_unstable();
+                *self = Set::List(v);
+            }
+            Set::List(v) => {
+                let Err(at) = v.binary_search(&s) else { return };
+                v.insert(at, s);
+                // Dense: a plane.
+                if v.len() >= 32 && v.len() as u32 > *v.last().unwrap() >> 6 {
+                    let mut p = Plane::default();
+                    for &x in v.iter() { p.insert(x); }
+                    *self = Set::Big(Box::new(p));
+                }
             }
             Set::Big(p) => { p.insert(s); }
         }
@@ -279,12 +291,16 @@ impl Set {
     fn remove(&mut self, s: u32) {
         match self {
             Set::Small(n, a) => if let Some(k) = a[..*n as usize].iter().position(|&x| x == s) { a[k] = a[*n as usize - 1]; *n -= 1; },
+            Set::List(v) => if let Ok(at) = v.binary_search(&s) { v.remove(at); },
             Set::Big(p) => { p.remove(s); }
         }
     }
     fn is_empty(&self) -> bool {
-        match self { Set::Small(n, _) => *n == 0, Set::Big(p) => p.words.iter().all(|&w| w == 0) }
+        match self { Set::Small(n, _) => *n == 0, Set::List(v) => v.is_empty(), Set::Big(p) => p.words.iter().all(|&w| w == 0) }
     }
+    /// The `j`th slot of a list (none past its end, or of another kind).
+    #[inline(always)]
+    fn list_at(&self, j: usize) -> Option<u32> { match self { Set::List(v) => v.get(j).copied(), _ => None } }
 }
 
 // ---------------------------------------------------------------- columns
@@ -486,10 +502,10 @@ trait Ops<M: Mode, B: Brand> {
     /// (The rule is called only by `run`: a closure with one caller is
     /// inlined into it, whatever its size.)
     #[cfg(feature = "std")]
-    fn run_block(&self, cx: &Cx<M, B>, w: par::Work, r: &mut par::Run, odd: &mut par::Odd) {
-        if w.block == 0 { return par::run_block(cx, w, r, odd, |s, had| self.run(cx, s, locate(s), had, false)); }
+    fn run_block(&self, cx: &Cx<M, B>, w: par::Work, r: &mut par::Run) {
+        if w.block == 0 { return par::run_block(cx, w, r, |s, had| self.run(cx, s, locate(s), had, false)); }
         let (c, o) = locate(w.block << 6);
-        par::run_block(cx, w, r, odd, |s, had| self.run(cx, s, (c, o + (s & 63) as usize), had, false))
+        par::run_block(cx, w, r, |s, had| self.run(cx, s, (c, o + (s & 63) as usize), had, false))
     }
 }
 
@@ -1437,15 +1453,20 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             let list_at = (w & !OVER) as usize;
             let n = g.fams[fam_of(x) as usize].readers_over[list_at].len();
             for k in 0..n {
-                let (rf, small) = {
+                let (rf, small, list) = {
                     let e = &g.fams[fam_of(x) as usize].readers_over[list_at][k];
-                    (e.0, match &e.1 { Set::Small(n, a) => Some((*n, *a)), Set::Big(_) => None })
+                    (e.0, match &e.1 { Set::Small(n, a) => Some((*n, *a)), _ => None }, matches!(e.1, Set::List(_)))
+                };
+                let one = |g: &mut Graph<M, B>, rs: u32| {
+                    if g.fams[rf as usize].kind == Kind::Sum { g.fams[rf as usize].marks.set(GENERAL, rs); }
+                    if Self::raise(g, rf, rs, true) && g.fams[rf as usize].readers[rs as usize] != NONE { g.work.push(id(rf, rs)); }
                 };
                 match small {
-                    Some((n, a)) => for &rs in &a[..n as usize] {
-                        if g.fams[rf as usize].kind == Kind::Sum { g.fams[rf as usize].marks.set(GENERAL, rs); }
-                        if Self::raise(g, rf, rs, true) && g.fams[rf as usize].readers[rs as usize] != NONE { g.work.push(id(rf, rs)); }
-                    },
+                    Some((n, a)) => for &rs in &a[..n as usize] { one(g, rs) },
+                    None if list => {
+                        let mut j = 0;
+                        while let Some(rs) = g.fams[fam_of(x) as usize].readers_over[list_at][k].1.list_at(j) { one(g, rs); j += 1; }
+                    }
                     None => Self::raise_words(g, fam_of(x), list_at, k, rf),
                 }
             }
@@ -1498,10 +1519,18 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             for k in 0..n {
                 let (rf, small, words) = match &g.fams[fam_of(x) as usize].readers_over[list_at][k] {
                     (rf, Set::Small(n, a)) => (*rf, Some((*n, *a)), 0),
+                    (rf, Set::List(_)) => (*rf, None, usize::MAX),
                     (rf, Set::Big(p)) => (*rf, None, p.words.len()),
                 };
                 match small {
                     Some((n, a)) => for &rs in &a[..n as usize] { if Self::raise(g, rf, rs, false) { g.work.push(id(rf, rs)); } },
+                    None if words == usize::MAX => {
+                        let mut j = 0;
+                        while let Some(rs) = g.fams[fam_of(x) as usize].readers_over[list_at][k].1.list_at(j) {
+                            if Self::raise(g, rf, rs, false) { g.work.push(id(rf, rs)); }
+                            j += 1;
+                        }
+                    }
                     None => for wi in 0..words {
                         let mut bits = match &g.fams[fam_of(x) as usize].readers_over[list_at][k].1 { Set::Big(p) => p.words[wi], _ => 0 };
                         while bits != 0 {
@@ -1542,7 +1571,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     #[inline(never)]
     fn check(&self, x: Id) {
         #[cfg(feature = "std")]
-        if self.gr().running == PAR { if par::past(x) { return } par::wait_for(x) }
+        if self.gr().running == PAR { if par::past(x) || par::pull(self, x) { return } par::wait_for(x) }
         self.check_in(x)
     }
 
@@ -1610,6 +1639,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         for (rf, set) in &fam.readers_over[(w & !OVER) as usize] {
             match set {
                 Set::Small(n, a) => out.extend(a[..*n as usize].iter().map(|&s| id(*rf, s))),
+                Set::List(v) => out.extend(v.iter().map(|&s| id(*rf, s))),
                 Set::Big(p) => for (wi, &bits) in p.words.iter().enumerate() { let mut b = bits; while b != 0 { out.push(id(*rf, (wi as u32) << 6 | b.trailing_zeros())); b &= b - 1; } },
             }
         }
@@ -1694,7 +1724,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let (f, s) = (fam_of(x), slot_of(x));
         let g = self.g();
         #[cfg(feature = "std")]
-        if g.running == PAR { if par::past(x) { return } par::wait_for(x) }
+        if g.running == PAR { if par::past(x) || par::pull(self, x) { return } par::wait_for(x) }
         let fam = &mut g.fams[f as usize];
         let (b, bit) = fam.marks.block(s);
         if b[COMPUTING] & bit != 0 { panic!("cycle: a rule reads its own value"); }
