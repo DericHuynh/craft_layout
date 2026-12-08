@@ -25,7 +25,7 @@ fn random_frame(rng: &mut StdRng) -> Frame {
     let bound_x = |rng: &mut StdRng| match rng.random_range(0..5) { 0 => Some(Bound::Px(length(rng))), 1 => Some(Bound::Fill), 2 => Some(Bound::MinContent), _ => None };
     let min_x = |rng: &mut StdRng| if rng.random_range(0..6) == 0 { Some(Bound::Automatic) } else { bound_x(rng) };
     let rule = |rng: &mut StdRng| Rule { content_unit: rng.random_range(0..4) == 0, stretch: rng.random_range(0..4) == 0 };
-    let frame = Frame { size: [size(rng), size(rng)], padding: [[pad(rng), pad(rng)], [pad(rng), pad(rng)]], min: [min_x(rng), bound(rng)], max: [bound_x(rng), bound(rng)], hidden: rng.random_range(0..12) == 0, rule: [rule(rng), rule(rng)], flipped: [rng.random_range(0..6) == 0, rng.random_range(0..6) == 0] };
+    let frame = Frame { size: [size(rng), size(rng)], padding: [[pad(rng), pad(rng)], [pad(rng), pad(rng)]], min: [min_x(rng), if rng.random_range(0..6) == 0 { Some(Bound::Automatic) } else { bound(rng) }], max: [bound_x(rng), bound(rng)], hidden: rng.random_range(0..12) == 0, rule: [rule(rng), rule(rng)], flipped: [rng.random_range(0..6) == 0, rng.random_range(0..6) == 0] };
     frame
 }
 
@@ -355,7 +355,7 @@ impl Pair {
                     }
                 }
                 if let Some((before, at, spec)) = &last_set {
-                    eprintln!("{}", minimize_set(before.clone(), *at, spec.clone(), previous, window));
+                    if std::env::var("SURVEY").is_err() { eprintln!("{}", minimize_set(before.clone(), *at, spec.clone(), previous, window)); }
                 }
                 panic!("{context}{}: incremental {:?} from scratch {fresh:?}\n path (node first):\n  {}", if converged { "" } else { " (the incremental solve did not converge)" }, incremental[k], path.join("\n  "));
             }
@@ -418,7 +418,7 @@ impl Pair {
                 eprintln!("LayoutTree's warnings: {:?}", self.tree.warnings());
                 let fresh = self.fresh(window);
                 eprintln!("LayoutTree from scratch: {:?}", px(fresh[&node]));
-                eprintln!("{}", minimize(self.snapshot(), window));
+                if std::env::var("SURVEY").is_err() { eprintln!("{}", minimize(self.snapshot(), window)); }
                 if let Some(parent) = self.flat.parent(node) {
                     eprintln!("children: ours {} theirs {}", self.flat.children(parent).count(), self.tree.children(&self.ids[&parent]).unwrap().count());
                     for c in self.flat.children(parent) { eprintln!("   {:?} hidden {}", self.flat.kind(c), frame_of(&self.flat.decl(c)).hidden); }
@@ -440,7 +440,29 @@ fn the_prototype_lays_out_as_layout_tree_through_edits() {
     craft_flat::WIDE.store(0, std::sync::atomic::Ordering::Relaxed);
     let mut checked = 0;
     let (mut visited, mut total, mut multiline, mut cycles, mut grid_rows, mut stale) = (0, 0, 0, 0, 0, 0);
-    for seed in 0..1000u64 {
+    // `SURVEY=1`: every failing seed counted, none minimized.
+    if std::env::var("SURVEY").is_ok() {
+        let failed: Vec<u64> = (0..1000u64).filter(|&seed| std::panic::catch_unwind(|| {
+            let mut rng = StdRng::seed_from_u64(seed);
+            let mut pair = Pair::new(&mut rng);
+            for _ in 0..rng.random_range(1..60) { pair.add(&mut rng); }
+            pair.check(window, "built");
+            let steps = if std::env::var("BUILT").is_ok() { 0 } else { 30 };
+            for step in 0..steps {
+                match rng.random_range(0..6) {
+                    0 | 1 => pair.add(&mut rng),
+                    2 => pair.remove(&mut rng),
+                    3 => pair.move_one(&mut rng),
+                    _ => pair.set(&mut rng),
+                }
+                let window = if step % 5 == 4 { [PX * 600, PX * 450] } else { window };
+                pair.check(window, "step");
+            }
+        }).is_err()).collect();
+        panic!("{} seeds failed: {failed:?}", failed.len());
+    }
+    let from: u64 = std::env::var("FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    for seed in from..1000u64 {
         let mut rng = StdRng::seed_from_u64(seed);
         let mut pair = Pair::new(&mut rng);
         for _ in 0..rng.random_range(1..60) { pair.add(&mut rng); }
