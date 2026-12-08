@@ -2085,7 +2085,7 @@ impl Tree {
     /// coordinates (centering rounds there).
     fn arrangement(&self, s: usize, stack: &Stack, room: [Len; 2], start: Len) -> (Len, Len) {
         if stack.arrange == Arrange::Start {
-            return (0, 0, 0);
+            return (0, 0);
         }
         let main = stack.axis;
         let (mut used, mut count) = (0, 0);
