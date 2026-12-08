@@ -110,12 +110,24 @@ pub struct Frame {
     pub max: [Option<Bound>; 2],
     /// Not shown: it and its subtree take no room and have no rectangle.
     pub hidden: bool,
+    /// How its size combines with its bounds, along x and y.
+    pub rule: [Rule; 2],
+}
+
+/// How a node's size along an axis combines with its bounds: craft_layout's
+/// `SizeRule`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct Rule {
+    /// Where it shares its parent's room with its own size, its weight
+    /// counts in units of that size (`FillUnit::Content`): a row of
+    /// capped items shrinks each in proportion to its content.
+    pub content_unit: bool,
 }
 
 impl Frame {
     /// Fills its parent's width and fits its content's height, as
     /// craft_ui's `div`.
-    pub const DEFAULT: Frame = Frame { size: [Size::Fill, Size::Fit], padding: [[0; 2]; 2], min: [None; 2], max: [None; 2], hidden: false };
+    pub const DEFAULT: Frame = Frame { size: [Size::Fill, Size::Fit], padding: [[0; 2]; 2], min: [None; 2], max: [None; 2], hidden: false, rule: [Rule { content_unit: false }; 2] };
 
     /// `fraction` (of 65536) of `room` (of nothing where it is negative).
     pub fn of(fraction: Len, room: Len) -> Len {
@@ -288,12 +300,19 @@ pub enum Decl {
 }
 
 /// What a child declares about its place in its parent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Item {
     /// Along x and y: across a stack (its cross axis; the main axis is
     /// the stack's arrangement), in a grid cell (both), across a wrap's
     /// line.
     pub align: [Align; 2],
+    /// Its weight where it shares its parent's room along the parent's
+    /// axis, in units of 1/65536 (65536 is one share).
+    pub fill_weight: Len,
+}
+
+impl Default for Item {
+    fn default() -> Self { Item { align: [Align::Start; 2], fill_weight: PX } }
 }
 
 /// A node to build: its declaration and its place in its parent.
@@ -583,6 +602,50 @@ fn fit_fractions(others: Len, fractions: &[(Len, &Frame)], axis: Axis) -> Len {
         if settled { break; }
     }
     estimate
+}
+
+/// Violations summing to less than this (a thousandth of a pixel) freeze
+/// nothing: craft_layout's `EVEN_SHARE_EPSILON`.
+const EVEN_SHARE_EPSILON: Len = 66;
+
+/// The even share of `budget` among children of total weight `weight`, of
+/// which `active` are constrained (each the least and most it takes and
+/// its weight) and some, where `unconstrained`, are not: as craft_layout's
+/// `freeze_fill_share`, per unit of weight (65,536), before it is floored
+/// at nothing.
+fn even_share(budget: Len, weight: Len, active: &mut Vec<(Len, Len, Len)>, unconstrained: bool) -> Len {
+    let share = |left: Len, weight: Len| if weight > 0 { nearest_even(left * PX, weight) } else { 0 };
+    // A constrained child's size at `share`, and how far it is off it.
+    let resolve = |&(lo, hi, w): &(Len, Len, Len), share: Len| {
+        let target = nearest_even(share * w, PX);
+        let capped = if hi < target { hi } else { target };
+        let size = if capped < lo { lo } else { capped };
+        (size, size - target)
+    };
+    let mut unfrozen = weight;
+    if active.len() == 1 {
+        let s = share(budget, unfrozen);
+        if !unconstrained { return s; }
+        let (size, violation) = resolve(&active[0], s);
+        return if violation.abs() > EVEN_SHARE_EPSILON { share(budget - size, unfrozen - active[0].2) } else { s };
+    }
+    let mut frozen = 0;
+    let mut s = 0;
+    while !active.is_empty() || unconstrained {
+        s = share(budget - frozen, unfrozen);
+        if active.is_empty() { return s; }
+        let total: Len = active.iter().map(|c| resolve(c, s).1).sum();
+        if total.abs() < EVEN_SHARE_EPSILON { return s; }
+        let before = active.len();
+        active.retain(|c| {
+            let (size, violation) = resolve(c, s);
+            let freeze = if total > 0 { violation > EVEN_SHARE_EPSILON } else { violation < -EVEN_SHARE_EPSILON };
+            if freeze { frozen += size; unfrozen -= c.2; }
+            !freeze
+        });
+        if active.len() == before { return s; }
+    }
+    s
 }
 
 /// `a / b` for `b > 0`, rounded to the nearest, ties to even.
@@ -1185,6 +1248,13 @@ impl Tree {
         matches!(frame.size[axis], Size::Fit | Size::Aspect(_)) && frame.fill_bounded(axis)
     }
 
+    /// Slot `s`'s fold `content` along `axis` within its fixed bounds, except
+    /// where it keeps its content: that is kept as it is (its size counts
+    /// in its share's weight unbounded), and bounded where read.
+    fn content_bound(&self, s: usize, axis: Axis, content: Len) -> Len {
+        if self.keeps_content_at(s, axis) { content } else { self.frame(s).bound(axis, content) }
+    }
+
     /// What slot `s`'s parent reads of it along `axis` given its solved
     /// `length`: its content where it keeps one, else the length.
     fn read_content(&self, s: usize, axis: Axis, length: Len) -> Len {
@@ -1204,6 +1274,8 @@ impl Tree {
         let frame = self.frame(c);
         match frame.size[axis] {
             Size::Px(px) => frame.bound(axis, px),
+            // A content kept beside its length is kept unbounded.
+            Size::Fit | Size::Aspect(_) if frame.fill_bounded(axis) => frame.bound(axis, length()),
             Size::Fit | Size::Aspect(_) => length(),
             // A child that fills, or is a fraction, takes what room there is:
             // it asks only for its minimum.
@@ -1478,84 +1550,69 @@ impl Tree {
     }
 
     /// Along `axis`, what `children` (in a line `gap` apart, in `room`) that
-    /// fill get: they share the room the others leave; one whose share its
-    /// bounds would change is frozen at its bound, and the rest share again.
-    /// A fraction takes its part of `fractions_of`.
-    fn shares(&self, children: &[u32], axis: Axis, room: Len, gap: Len, fractions_of: Len, asks: &dyn Fn(u32) -> Len) -> engine::Members {
-        let mut shares = engine::Members::new();
+    /// share it get: those that fill or have a `Fill` bound. As
+    /// craft_layout's fill budget: the room the others leave is shared by
+    /// weight; one whose size its bounds (and its own size, where it has
+    /// one) change is frozen there and the rest share again; the share
+    /// left is the even share, and each one is then its size (the even
+    /// share times its weight where it fills) within its bounds, a `Fill`
+    /// bound being that too. A fraction takes its part of `fractions_of`.
+    /// `own` gives a child's own size where it fits its content (unbounded).
+    fn shares(&self, children: &[u32], axis: Axis, room: Len, gap: Len, fractions_of: Len, asks: &dyn Fn(u32) -> Len, own_size: &dyn Fn(u32) -> Len) -> engine::Members {
         let mut taken = 0;
-        let mut open: Vec<u32> = Vec::new();
-        // Each one that shares: the least and the most it takes, from its
-        // fixed bounds and its own size (none where it fills): a `Fill`
-        // maximum caps it at its size, else its size floors it.
-        let mut limits = engine::Members::new();
-        let mut highs = engine::Members::new();
+        // Each one that shares: its own size (none where it fills), and
+        // where constrained, the least and most it takes and its weight.
+        let mut sharing: Vec<(u32, Option<Len>, Option<Len>)> = Vec::new();
+        let mut active: Vec<(Len, Len, Len)> = Vec::new();
+        let mut weight: Len = 0;
+        let mut unconstrained = false;
         for &c in children {
             let frame = self.frame(c as usize);
-            if frame.fills(axis) {
-                open.push(c);
-                let (mut lo, mut hi) = (frame.px_min(axis).unwrap_or(Len::MIN), frame.px_max(axis).unwrap_or(Len::MAX));
-                let own = match frame.size[axis] {
-                    Size::Fill => None,
-                    Size::Px(px) => Some(px),
-                    Size::Frac(f) => Some(Frame::of(f, fractions_of)),
-                    Size::Fit | Size::Aspect(_) => Some(asks(c)),
+            if !frame.fills(axis) {
+                taken += match frame.size[axis] {
+                    // A fraction takes its part of the room.
+                    Size::Frac(f) => frame.bound(axis, Frame::of(f, fractions_of)),
+                    _ => asks(c),
                 };
-                if let Some(own) = own {
-                    if frame.max[axis] == Some(Bound::Fill) { hi = hi.min(own); } else { lo = lo.max(own.min(hi)); }
-                }
-                limits.insert(c, lo);
-                highs.insert(c, hi);
                 continue;
             }
-            match frame.size[axis] {
-                // A fraction takes its part of the room.
-                Size::Frac(f) => taken += frame.bound(axis, Frame::of(f, fractions_of)),
-                _ => taken += asks(c),
+            let own = match frame.size[axis] {
+                Size::Fill => None,
+                Size::Px(px) => Some(px),
+                Size::Frac(f) => Some(Frame::of(f, fractions_of)),
+                Size::Fit | Size::Aspect(_) => Some(own_size(c)),
+            };
+            let fill_weight = self.item_of(c).fill_weight;
+            // Counted in units of its own size, where it has one.
+            let w = match own {
+                Some(own) if frame.rule[axis].content_unit && own > 0 => nearest_even(fill_weight * own, PX),
+                _ => fill_weight,
+            };
+            // Its share where it is the room: the even share times its
+            // weight, then (in units of its size) times that, each rounded.
+            let unit = match own { Some(own) if frame.rule[axis].content_unit && own > 0 => Some(own), _ => None };
+            sharing.push((c, own, unit));
+            weight += w;
+            let (min, max) = (frame.px_min(axis), frame.px_max(axis));
+            if own.is_none() && min.is_none() && max.is_none() {
+                unconstrained = true;
+                continue;
             }
+            let (mut lo, mut hi) = (min.unwrap_or(Len::MIN), max.unwrap_or(Len::MAX));
+            if let Some(own) = own {
+                if frame.max[axis] == Some(Bound::Fill) { hi = hi.min(own); } else { lo = lo.max(own.min(hi)); }
+            }
+            active.push((lo, hi, w));
         }
-        let within = |c: u32, share: Len| {
-            let (lo, hi) = (limits.get(c).unwrap(), highs.get(c).unwrap());
-            let capped = if hi < share { hi } else { share };
-            if capped < lo { lo } else { capped }
-        };
         if children.len() > 1 { taken += gap * (children.len() as Len - 1); }
-        let mut free = room - taken;
-        let sharing: Vec<u32> = open.clone();
-        let mut last = 0;
-        while !open.is_empty() {
-            let share = nearest_even(free.max(0), open.len() as Len);
-            last = share;
-            // As CSS flexbox resolves flexible lengths: with the bounds'
-            // violations summed, only the maxima are frozen when they
-            // outweigh, only the minima when those do, all at a tie.
-            let violations: Vec<(u32, Len)> = open.iter().map(|&c| (c, within(c, share))).filter(|&(_, v)| v != share).collect();
-            let total: Len = violations.iter().map(|&(_, v)| v - share).sum();
-            // Violations summing to under a thousandth of a pixel freeze
-            // nothing: each takes its share within its bounds, as
-            // craft_layout's `EVEN_SHARE_EPSILON`.
-            if total.abs() < 66 {
-                for &c in &open { shares.insert(c, within(c, share)); }
-                break;
-            }
-            let frozen: Vec<(u32, Len)> = violations.into_iter().filter(|&(_, v)| (total > 0) == (v > share)).collect();
-            if frozen.is_empty() {
-                for &c in &open { shares.insert(c, share); }
-                break;
-            }
-            for (c, v) in frozen {
-                shares.insert(c, v);
-                free -= v;
-                open.retain(|&o| o != c);
-            }
-        }
-        // Then its bounds that are the room, as the last share.
-        for c in sharing {
+        let budget = room - taken;
+        let even = even_share(budget, weight, &mut active, unconstrained).max(0);
+        let mut shares = engine::Members::new();
+        for (c, own, unit) in sharing {
             let frame = self.frame(c as usize);
-            if frame.fill_bounded(axis) {
-                let v = shares.get(c).unwrap_or(0);
-                shares.insert(c, frame.clamp(axis, v, last));
-            }
+            let fill = nearest_even(even * self.item_of(c).fill_weight, PX);
+            let fill = unit.map_or(fill, |unit| nearest_even(fill * unit, PX));
+            shares.insert(c, frame.clamp(axis, own.unwrap_or(fill), fill));
         }
         shares
     }
@@ -1574,7 +1631,7 @@ impl Tree {
             return frame.bound(axis, Frame::of(f, room));
         }
         if axis == stack.axis && self.asked_hypothetically(stack, c) {
-            return self.hypothetical(c, axis, cross, frame.bound(cross, 0));
+            return frame.bound(axis, self.hypothetical(c, axis, cross, frame.bound(cross, 0)));
         }
         self.contribution_with(c as usize, axis, length)
     }
@@ -1689,7 +1746,7 @@ impl engine::Graph for Tree {
         let i = s as usize;
         // From a ratio: the other axis's length, not the content.
         if let Size::Aspect(ratio) = self.frame(i).size[axis] {
-            return self.frame(i).bound(axis, aspect(axis, other(s, 1 - axis), ratio));
+            return self.content_bound(i, axis, aspect(axis, other(s, 1 - axis), ratio));
         }
         let content = match self.decl_of(i) {
             Decl::Leaf(leaf) => leaf.content.map_or(0, |content| content[axis]),
@@ -1767,7 +1824,7 @@ impl engine::Graph for Tree {
             }
         };
         let padding = self.frame(i).padding[axis];
-        self.frame(i).bound(axis, content + padding[0] + padding[1])
+        self.content_bound(i, axis, content + padding[0] + padding[1])
     }
 
     fn broadcast(&self, s: u32, axis: Axis, own: Len, other: &dyn Fn(u32, Axis) -> Len, content_of: &dyn Fn(u32, Axis) -> Len, child: &dyn Fn(u32) -> Len, out: &mut dyn FnMut(u32, Len)) {
@@ -1834,7 +1891,10 @@ impl engine::Graph for Tree {
                 // length: a child that fills across keeps its hypothetical
                 // length when stretched (its content overflows), as CSS.
                 let asks = |c: u32| self.asks(&stack, c, axis, || child(c), Some(room));
-                let shares = if axis == main { self.shares(line, axis, room, stack.gap, room, &asks) } else { engine::Members::new() };
+                let own = |c: u32| if self.asked_hypothetically(&stack, c) {
+                    self.hypothetical(c, axis, 1 - axis, self.frame(c as usize).bound(1 - axis, 0))
+                } else { child(c) };
+                let shares = if axis == main { self.shares(line, axis, room, stack.gap, room, &asks, &own) } else { engine::Members::new() };
                 for &c in line {
                     let frame = self.frame(c as usize);
                     let length = match frame.size[axis] {
@@ -1851,7 +1911,7 @@ impl engine::Graph for Tree {
         }
         let children: Vec<u32> = self.shown(i).collect();
         let asks = |c: u32| self.contribution_with(c as usize, axis, || child(c));
-        let shares = if axis == main { self.shares(&children, axis, room, stack.gap, room - gaps, &asks) } else { engine::Members::new() };
+        let shares = if axis == main { self.shares(&children, axis, room, stack.gap, room - gaps, &asks, child) } else { engine::Members::new() };
         for c in children {
             out(c, given(c, shares.get(c), room));
         }
@@ -1921,7 +1981,7 @@ impl engine::Graph for Tree {
     fn fold_changed(&self, s: u32, axis: Axis, was: Len, changes: &[(u32, Len, Len)]) -> Option<Len> {
         // A length from a ratio is no fold of its children.
         if matches!(self.frame(s as usize).size[axis], Size::Aspect(_)) { return None; }
-        if changes.iter().any(|&(c, _, _)| self.keeps_content_at(c as usize, axis)) { return None; }
+        if self.keeps_content_at(s as usize, axis) || changes.iter().any(|&(c, _, _)| self.keeps_content_at(c as usize, axis)) { return None; }
         if let Some(grid) = self.even_grid(s as usize, axis, changes) {
             // Equal tracks, each the largest item's: the largest again.
             let frame = &grid.frame;
@@ -2066,7 +2126,7 @@ impl engine::Graph for Sub<'_> {
             (Some(given), _) => given,
             (None, Size::Px(px)) => frame.bound(axis, px),
             // Along the wrap it fits its content.
-            (None, _) => content,
+            (None, _) => self.tree.content_bound(self.root as usize, axis, content),
         }
     }
     fn reads_across(&self, s: u32, axis: Axis) -> bool { engine::Graph::reads_across(self.tree, s, axis) }

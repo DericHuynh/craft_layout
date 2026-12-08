@@ -487,12 +487,12 @@ unit, in `flat/tests/parity.rs`), **partial**, or open.
 | 9 | hidden nodes | `node.disabled` | done |
 | 10 | size kinds: fraction, min-content, automatic, aspect ratio; bounds in any kind | `Size::{Frac, MinContent, Automatic, AspectRatio}` | partial: fractions, `Fill` bounds done |
 | 11 | margins | `item.margin` | |
-| 12 | fill weights | `item.fill_weight` | |
+| 12 | fill weights | `item.fill_weight` | done |
 | 13 | remaining arrangements | `Arrange::{SpaceAround, SpaceEvenly}` | |
 | 14 | free layout: positions and anchors (pixels, fractions, from end) | `Free`, `Pos`, `Anchor` | |
 | 15 | relative offset | `item.offset` | |
 | 16 | free placement in a flow | `item.free_placement`, `free_margins`, `static_position` | |
-| 17 | flex basis, shrink, maximum base, fill unit | `rules.rule` (`SizeRule`) | |
+| 17 | flex basis, shrink, maximum base, fill unit | `rules.rule` (`SizeRule`) | partial: fill unit done |
 | 18 | line options: balance, last line, align, stretch | `Lines` | |
 | 19 | grid cell width, fit width, spans, starts, backfill | `MainAxisCellSize::{Width, FitWidth}`, `grid_span`, `grid_start`, `backfill` | |
 | 20 | grid rows template, implicit tracks, track alignment | `grid_rows`, `implicit_tracks`, `track_align` | |
@@ -516,6 +516,13 @@ Rules found on the way (item 10 and the exactness):
   `Fill` bounds then clamp the result as the final even share, a minimum
   winning. Violations summing under 66 units freeze nothing
   (`EVEN_SHARE_EPSILON`).
+- The share follows craft_layout's `freeze_fill_share` exactly: weights
+  per unit of 65,536, a lone constrained child with no unconstrained ones
+  taking the whole budget, signed shares floored at nothing only at the
+  end. A child's length is then its own size (the even share times its
+  weight where it fills) within its bounds, a `Fill` bound being the even
+  share times its fill weight and, counted in content units, times its
+  unbounded content, each product rounded.
 - A box that fits its content and has a `Fill` bound keeps two lengths:
   its content, which its parent fits and wraps break lines at, and its
   clamped length. The engine keeps the content beside the member

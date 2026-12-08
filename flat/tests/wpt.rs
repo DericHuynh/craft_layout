@@ -26,7 +26,7 @@ mod grid_lines;
 mod translate;
 mod common;
 
-use craft_flat::{Bound, Align, Arrange, Decl, Frame, Grid, Item, Len, Node, Size, Spec, Stack, Text, Track};
+use craft_flat::{Bound, Rule, Align, Arrange, Decl, Frame, Grid, Item, Len, Node, Size, Spec, Stack, Text, Track};
 use craft_layout::{ChildrenLayout, LayoutParams, Lu, MainAxisCellSize, NodeId, PixelScale, Pos, TextContent, Xy};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -101,6 +101,10 @@ fn spec_of(params: &LayoutParams, text: Option<&ahem::AhemText>, children: usize
             Some(other) => Err(format!("bound {other:?}")),
         }
     };
+    let rule = |r: craft_layout::SizeRule| -> Result<Rule, String> {
+        if r.base != craft_layout::SizeBase::Regular { return Err(format!("size base {:?}", r.base)); }
+        Ok(Rule { content_unit: r.fill_unit == craft_layout::FillUnit::Content })
+    };
     let rules = &params.rules;
     let frame = Frame {
         size: [size(rules.size.x)?, size(rules.size.y)?],
@@ -108,6 +112,7 @@ fn spec_of(params: &LayoutParams, text: Option<&ahem::AhemText>, children: usize
         min: [bound(rules.min.x)?, bound(rules.min.y)?],
         max: [bound(rules.max.x)?, bound(rules.max.y)?],
         hidden: params.node.disabled,
+        rule: [rule(rules.rule.x)?, rule(rules.rule.y)?],
     };
     let align = |p: Pos| match p {
         Pos::Start => Ok(Align::Start),
@@ -115,7 +120,7 @@ fn spec_of(params: &LayoutParams, text: Option<&ahem::AhemText>, children: usize
         Pos::End => Ok(Align::End),
         other => Err(format!("position {other:?}")),
     };
-    let item = Item { align: [align(params.item.position.x)?, align(params.item.position.y)?] };
+    let item = Item { align: [align(params.item.position.x)?, align(params.item.position.y)?], fill_weight: params.item.fill_weight.units() };
     let mut words = Vec::new();
     let decl = match (&params.layout.arrangement, params.measure.text) {
         (_, TextContent::Wrapping) => {

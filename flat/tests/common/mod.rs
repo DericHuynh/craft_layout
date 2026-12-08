@@ -64,6 +64,11 @@ pub fn params(spec: &Spec) -> LayoutParams {
     let [x, y] = spec.item.align.map(pos);
     p.item.position = Xy::new(x.0, y.0);
     p.item.anchor = Xy::new(x.1, y.1);
+    p.item.fill_weight = craft_layout::Factor::from_units(spec.item.fill_weight);
+    for (axis, rule) in frame.rule.iter().enumerate() {
+        let r = if axis == 0 { &mut p.rules.rule.x } else { &mut p.rules.rule.y };
+        if rule.content_unit { r.fill_unit = craft_layout::FillUnit::Content; }
+    }
     p.measure.text = text;
     p.node.disabled = frame.hidden;
     p

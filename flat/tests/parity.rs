@@ -1,7 +1,7 @@
 //! The prototype against `craft_layout`'s `LayoutTree`: the same random
 //! trees, and the same random edits to them, give the same rectangles.
 
-use craft_flat::{Align, Bound, Arrange as FlatArrange, Decl, Frame, Grid, Item, Leaf, Len, Node, PX, Size, Spec, Stack, Text, Tree};
+use craft_flat::{Align, Bound, Rule, Arrange as FlatArrange, Decl, Frame, Grid, Item, Leaf, Len, Node, PX, Size, Spec, Stack, Text, Tree};
 use craft_layout::{Destination, LayoutTree, Lu, NodeId, Xy};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
@@ -21,12 +21,17 @@ fn random_frame(rng: &mut StdRng) -> Frame {
     };
     let pad = |rng: &mut StdRng| if rng.random_range(0..3) == 0 { PX * rng.random_range(0..8) } else { 0 };
     let bound = |rng: &mut StdRng| match rng.random_range(0..4) { 0 => Some(Bound::Px(length(rng))), 1 => Some(Bound::Fill), _ => None };
-    Frame { size: [size(rng), size(rng)], padding: [[pad(rng), pad(rng)], [pad(rng), pad(rng)]], min: [bound(rng), bound(rng)], max: [bound(rng), bound(rng)], hidden: rng.random_range(0..12) == 0 }
+    let rule = |rng: &mut StdRng| Rule { content_unit: rng.random_range(0..4) == 0 };
+    let frame = Frame { size: [size(rng), size(rng)], padding: [[pad(rng), pad(rng)], [pad(rng), pad(rng)]], min: [bound(rng), bound(rng)], max: [bound(rng), bound(rng)], hidden: rng.random_range(0..12) == 0, rule: [rule(rng), rule(rng)] };
+    frame
 }
 
 fn random_item(rng: &mut StdRng) -> Item {
     let mut align = || match rng.random_range(0..6) { 0 => Align::Center, 1 => Align::End, _ => Align::Start };
-    Item { align: [align(), align()] }
+    let align = [align(), align()];
+    // Weights: mostly one share, sometimes none, a fraction or several.
+    let fill_weight = match rng.random_range(0..8) { 0 => 0, 1 => PX / 2 + rng.random_range(0..PX), 2 => PX * rng.random_range(2..4), _ => PX };
+    Item { align, fill_weight }
 }
 
 fn random_stack(rng: &mut StdRng) -> Stack {
