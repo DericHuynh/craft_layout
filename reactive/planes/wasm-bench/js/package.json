@@ -1,0 +1,1 @@
+{ "name": "planes-vs-solid", "private": true, "type": "module", "dependencies": { "solid-js": "2.0.5" } }
