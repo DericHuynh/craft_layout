@@ -79,6 +79,9 @@ use crate::open_enum;
 /// How many elements' state changes are listed between condition checks
 /// before every element counts as changed (a hover moves a handful).
 const STATE_CHANGES_LISTED: usize = 32;
+/// Layout passes a frame's layout phase runs at most (anchored overlays
+/// placed between them).
+pub(crate) const LAYOUT_PASSES: usize = 4;
 
 /// An element: a node of the layout graph. Copying one costs nothing.
 pub use elements::El;
@@ -2797,22 +2800,47 @@ impl Graph {
     }
 
     /// Lay out the graph, then place anchored overlays and lay out again
-    /// while they move.
+    /// while they move (at most `LAYOUT_PASSES` passes).
     pub(crate) fn solve(&mut self) {
-        for _ in 0..4 {
-            if !self.layout_dirty {
-                break;
-            }
-            self.layout_dirty = false;
-            self.paint_dirty = true;
-            self.geometry_epoch += 1;
-            let result = self.tree.solve(Xy::new(crate::math::lu(self.viewport.x), crate::math::lu(self.viewport.y)));
-            match result {
-                Ok(stats) => self.tools.work.layout += stats.computed as u64,
-                Err(error) => crate::log::warn(alloc::format!("layout failed: {error:?}")),
-            }
-            self.place_anchored();
+        for _ in 0..LAYOUT_PASSES {
+            let Some(window) = self.pass_begin() else { break };
+            let result = self.tree.solve(window);
+            self.pass_end(result);
         }
+        self.solve_end();
+    }
+
+    /// A layout pass starts, if one is due: the window it lays out in.
+    pub(crate) fn pass_begin(&mut self) -> Option<Xy<craft_layout::Lu>> {
+        if !self.layout_dirty { return None; }
+        self.layout_dirty = false;
+        self.paint_dirty = true;
+        self.geometry_epoch += 1;
+        Some(Xy::new(crate::math::lu(self.viewport.x), crate::math::lu(self.viewport.y)))
+    }
+
+    /// A pass the scene laid out: its rectangles taken (`None`: the root
+    /// was held, so the store solves itself), and the pass ended.
+    pub(crate) fn pass_scene(&mut self, window: Xy<craft_layout::Lu>, rects: Option<Vec<(El, craft_layout::XyRect)>>) {
+        let result = match rects {
+            Some(rects) => Ok(self.tree.publish(rects)),
+            None => self.tree.solve(window),
+        };
+        self.pass_end(result);
+    }
+
+    /// A layout pass's end: its result counted, anchored overlays placed
+    /// (which may make another pass due).
+    pub(crate) fn pass_end(&mut self, result: Result<craft_layout::BatchLayoutStats, craft_layout::BatchLayoutError>) {
+        match result {
+            Ok(stats) => self.tools.work.layout += stats.computed as u64,
+            Err(error) => crate::log::warn(alloc::format!("layout failed: {error:?}")),
+        }
+        self.place_anchored();
+    }
+
+    /// After the passes: what reads the settled geometry.
+    pub(crate) fn solve_end(&mut self) {
         // A sticky element's offset reads the geometry around it.
         for s in self.sticky.clone() {
             self.unstick(s);

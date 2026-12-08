@@ -16,6 +16,7 @@ oracle = ["craft_planes/oracle"]
 [dependencies]
 craft_layout = { path = "../..", default-features = false }
 craft_planes = { path = "../../reactive/planes" }
+craft_flat = { path = "../../flat", features = ["layout"] }
 
 [dev-dependencies]
 rand = "0.9"

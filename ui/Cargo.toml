@@ -13,6 +13,9 @@ publish = false
 # craft_flat lays the element store out (`graph/elements/flat.rs`), craft_layout
 # where an element uses what craft_flat lacks. Without it, `CRAFT_LAYOUT=flat`.
 flat-layout = []
+# craft_ui takes its layout from craft_scene, the element tree in the
+# reactive graph (`graph::scene`; `CRAFT_LAYOUT=scene` in a std build).
+scene-layout = []
 default = ["std", "font-inter"]
 # Thread-local runtimes (one per thread, as tests need), stderr diagnostics,
 # SVG files from the harness, frame checking against full repaints

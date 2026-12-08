@@ -101,6 +101,7 @@ dependencies = [
 name = "craft_scene"
 version = "0.1.0"
 dependencies = [
+ "craft_flat",
  "craft_layout",
  "craft_planes",
  "rand",

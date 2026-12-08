@@ -25,6 +25,9 @@ crate::local::window_local! {
 
 /// Runs `f` with the root, if there is one and it is not already running;
 /// then the handler calls queued while it ran.
+/// Whether the root context is free to take (`with_root` would run).
+pub(crate) fn root_free() -> bool { ROOT.with(|root| root.borrow().is_some()) }
+
 pub(crate) fn with_root<R>(f: impl FnOnce(&mut Ctx<'static>) -> R) -> Option<R> {
     let mut root = ROOT.with(|root| root.borrow_mut().take())?;
     BUSY.with(|b| b.set(true));

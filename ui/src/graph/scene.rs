@@ -17,7 +17,7 @@
 //! element). With the whole UI suite equal, the store's solve goes and the
 //! scene's projection is the layout.
 
-use super::{El, Graph};
+use super::{El, Elements, Graph};
 use crate::alloc_prelude::*;
 use core::cell::{Cell, RefCell};
 use craft_layout::{LayoutParams, Lu, Xy, XyRect};
@@ -34,18 +34,53 @@ pub(crate) struct Params;
 pub(crate) struct Measured {
     el: El,
     edits: u64,
+    /// Whether it wraps.
+    wraps: bool,
+}
+
+/// An element's style as the scene takes it: its resolved layout
+/// parameters, and why craft_flat cannot carry it beyond them (what the
+/// store keeps outside its parameters: gap rules a grid paints from its
+/// tracks, text that fits its room).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Styled {
+    params: LayoutParams,
+    refused: Option<&'static str>,
+}
+
+/// What the store says of `el` beyond its parameters: why craft_flat
+/// cannot carry it, and whether its text wraps.
+fn outside_params(tree: &Elements, el: El, params: &LayoutParams) -> (Option<&'static str>, bool) {
+    let Some(data) = tree.context(el) else { return (None, true) };
+    let text = params.measure.text != craft_layout::TextContent::None;
+    let refused = if data.style.gap_rules.iter().any(Option::is_some) && matches!(params.layout.arrangement, craft_layout::ChildrenLayout::Grid { .. }) {
+        Some("gap rules in a grid (painted from craft_layout's tracks)")
+    } else if text && data.text_style().fit {
+        Some("text that fits its room")
+    } else {
+        None
+    };
+    (refused, !(text && data.text_style().no_wrap))
 }
 
 impl Grammar for Params {
-    type Style = LayoutParams;
+    type Style = Styled;
     type Content = Measured;
     type Inherited = ();
 
-    fn step(&self, _: &(), _: &LayoutParams) {}
+    fn step(&self, _: &(), _: &Styled) {}
 
-    fn params(&self, style: &LayoutParams, _: Option<&Measured>, _: &()) -> LayoutParams {
-        *style
+    fn params(&self, style: &Styled, _: Option<&Measured>, _: &()) -> LayoutParams {
+        style.params
     }
+
+    fn flat(&self) -> bool { flat_in_scene() }
+
+    fn refused(&self, style: &Styled, _: Option<&Measured>, _: &(), _: &LayoutParams) -> Option<alloc::string::String> {
+        style.refused.map(alloc::string::String::from)
+    }
+
+    fn wraps(&self, content: &Measured, _: &()) -> bool { content.wraps }
 
     fn measure(&self, content: &Measured, _: &(), wrap: Option<Lu>) -> Xy<Lu> {
         super::with(|g| g.tree.context(content.el).map(|node| node.text_size(wrap))).flatten().unwrap_or(Xy::new(Lu::ZERO, Lu::ZERO))
@@ -64,12 +99,65 @@ crate::local::window_local! {
     static MAP: RefCell<hashbrown::HashMap<El, craft_scene::El>> = RefCell::new(hashbrown::HashMap::new());
     /// Content edits so far (`Measured::edits`).
     static EDITS: Cell<u64> = Cell::new(0);
+    /// What the scene's layout rule knows beyond rectangles (a grid's
+    /// tracks).
+    static STATS: RefCell<Option<craft_scene::SceneStats>> = RefCell::new(None);
+    /// Each scene element's store element (`MAP` the other way).
+    static BACK: RefCell<hashbrown::HashMap<craft_scene::El, El>> = RefCell::new(hashbrown::HashMap::new());
+    /// The bounds log's count the last pass read up to.
+    static SINCE: Cell<u64> = Cell::new(0);
 }
 
 #[cfg(feature = "std")]
 std::thread_local! {
     static ON: Cell<Option<bool>> = Cell::new(None);
+    static ENGINE: Cell<Option<Engine>> = const { Cell::new(None) };
 }
+
+/// What lays the element store out.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Engine {
+    /// The store's own craft_layout solve.
+    Store,
+    /// craft_flat on the store (craft_layout where it lacks a feature).
+    StoreFlat,
+    /// The scene, the element tree in the reactive graph, with craft_layout.
+    Scene,
+    /// The scene with craft_flat (craft_layout where it lacks a feature).
+    SceneFlat,
+}
+
+/// The engine: by the `scene-layout` and `flat-layout` features, unless
+/// `CRAFT_LAYOUT` (`store`, `flat`, `scene`, `scene-flat`) names one in a
+/// std build.
+pub(crate) fn engine() -> Engine {
+    let by_features = match (cfg!(feature = "scene-layout"), cfg!(feature = "flat-layout")) {
+        (true, true) => Engine::SceneFlat,
+        (true, false) => Engine::Scene,
+        (false, true) => Engine::StoreFlat,
+        (false, false) => Engine::Store,
+    };
+    #[cfg(feature = "std")]
+    {
+        ENGINE.with(|e| *e.get().get_or_insert_with(|| match std::env::var("CRAFT_LAYOUT").as_deref() {
+            Ok("store") => Engine::Store,
+            Ok("flat") => Engine::StoreFlat,
+            Ok("scene") => Engine::Scene,
+            Ok("scene-flat") => Engine::SceneFlat,
+            _ => by_features,
+        }))
+    }
+    #[cfg(not(feature = "std"))]
+    by_features
+}
+
+/// Whether the scene lays out with craft_flat where it carries the tree.
+pub(crate) fn flat_in_scene() -> bool { engine() == Engine::SceneFlat }
+
+/// Whether the scene lays the store out: its rectangles are the store's,
+/// the store's own solve runs only where the scene cannot (a pass nested
+/// in one holding the root).
+pub(crate) fn lays_out() -> bool { matches!(engine(), Engine::Scene | Engine::SceneFlat) }
 
 /// Whether the mirror runs (`CRAFT_SCENE=1`).
 pub(crate) fn enabled() -> bool {
@@ -86,7 +174,7 @@ enum Step {
     /// Gone from the store (with its subtree).
     Gone(El),
     /// In the store: under `parent`, with these parameters.
-    Put { el: El, depth: u32, parent: Option<El>, params: LayoutParams, edited: bool },
+    Put { el: El, depth: u32, parent: Option<El>, style: Styled, wraps: bool, edited: bool },
 }
 
 /// One pass's edits, read from the store.
@@ -97,12 +185,12 @@ struct Plan {
     window: Xy<Lu>,
     scale: Option<craft_layout::PixelScale>,
     root: El,
-    root_params: LayoutParams,
+    root_params: Styled,
 }
 
-fn depth(g: &Graph, mut el: El) -> u32 {
+fn depth(tree: &Elements, mut el: El) -> u32 {
     let mut d = 0;
-    while let Some(p) = g.tree.parent(el) {
+    while let Some(p) = tree.parent(el) {
         el = p;
         d += 1;
     }
@@ -111,18 +199,24 @@ fn depth(g: &Graph, mut el: El) -> u32 {
 
 /// Reads the edits since the last pass (everything, the first time).
 fn plan(g: &mut Graph, first: bool) -> Plan {
-    let root = g.tree.root();
+    let window = Xy::new(crate::math::lu(g.viewport.x), crate::math::lu(g.viewport.y));
+    plan_of(&mut g.tree, first, window, g.pixel_scale)
+}
+
+/// The same, of the store alone.
+fn plan_of(tree: &mut Elements, first: bool, window: Xy<Lu>, scale: Option<craft_layout::PixelScale>) -> Plan {
+    let root = tree.root();
     let mut touched = if first {
-        g.tree.record_touches(true);
+        tree.record_touches(true);
         let mut all = Vec::new();
         let mut stack = alloc::vec![root];
         while let Some(el) = stack.pop() {
             all.push(el);
-            stack.extend(g.tree.children(el));
+            stack.extend(tree.children(el));
         }
         all
     } else {
-        g.tree.take_touched()
+        tree.take_touched()
     };
     // A touched element's content edit is a text change unless it is new.
     touched.sort_unstable();
@@ -130,21 +224,22 @@ fn plan(g: &mut Graph, first: bool) -> Plan {
     let mut steps = Vec::with_capacity(touched.len());
     let mut parents = alloc::collections::BTreeSet::new();
     for &el in &touched {
-        if !g.tree.contains(el) {
+        if !tree.contains(el) {
             steps.push(Step::Gone(el));
             continue;
         }
-        let parent = g.tree.parent(el);
+        let parent = tree.parent(el);
         if let Some(p) = parent { parents.insert(p); }
         parents.insert(el);
-        let params = g.tree.params(el).copied().unwrap_or(LayoutParams::DEFAULT);
-        super::flat_census::note(el, &params, g.tree.first_child(el).is_some());
-        steps.push(Step::Put { el, depth: depth(g, el), parent, params, edited: true });
+        let params = tree.params(el).copied().unwrap_or(LayoutParams::DEFAULT);
+        super::flat_census::note(el, &params, tree.first_child(el).is_some());
+        let (refused, wraps) = outside_params(tree, el, &params);
+        steps.push(Step::Put { el, depth: depth(tree, el), parent, style: Styled { params, refused }, wraps, edited: true });
     }
-    let orders = parents.into_iter().filter(|p| g.tree.contains(*p)).map(|p| (p, g.tree.children(p).collect())).collect();
-    let window = Xy::new(crate::math::lu(g.viewport.x), crate::math::lu(g.viewport.y));
-    let root_params = g.tree.params(root).copied().unwrap_or(LayoutParams::DEFAULT);
-    Plan { steps, orders, window, scale: g.pixel_scale, root, root_params }
+    let orders = parents.into_iter().filter(|p| tree.contains(*p)).map(|p| (p, tree.children(p).collect())).collect();
+    let params = tree.params(root).copied().unwrap_or(LayoutParams::DEFAULT);
+    let root_params = Styled { params, refused: outside_params(tree, root, &params).0 };
+    Plan { steps, orders, window, scale, root, root_params }
 }
 
 /// Applies a pass's edits to the scene.
@@ -152,6 +247,7 @@ fn apply(cx: &mut crate::rx::Ctx<'static>, scene: UiScene, plan: Plan) {
     MAP.with(|map| {
         let mut map = map.borrow_mut();
         map.insert(plan.root, scene.root());
+        BACK.with(|b| b.borrow_mut().insert(scene.root(), plan.root));
         cx.transaction(|cx| {
             if cx[scene.window] != plan.window { cx[scene.window] = plan.window; }
             if cx[scene.scale] != plan.scale { cx[scene.scale] = plan.scale; }
@@ -163,13 +259,14 @@ fn apply(cx: &mut crate::rx::Ctx<'static>, scene: UiScene, plan: Plan) {
             }
             // What a removal took with it.
             map.retain(|_, s| cx.get(scene.nodes, s).is_some());
+            BACK.with(|b| b.borrow_mut().retain(|s, _| cx.get(scene.nodes, s).is_some()));
             put.sort_by_key(|s| match s { Step::Put { depth, .. } => *depth, Step::Gone(_) => 0 });
             for step in put {
-                let Step::Put { el, parent, params, edited, .. } = step else { continue };
+                let Step::Put { el, parent, style: params, wraps, edited, .. } = step else { continue };
                 let Some(parent) = parent else { continue };
                 let Some(&p) = map.get(&parent) else { continue };
                 let edits = if edited { EDITS.with(|e| { e.set(e.get() + 1); e.get() }) } else { 0 };
-                let content = Some(Measured { el, edits });
+                let content = Some(Measured { el, edits, wraps });
                 match map.get(&el).copied() {
                     Some(s) => {
                         scene.set_style(cx, s, params);
@@ -179,6 +276,7 @@ fn apply(cx: &mut crate::rx::Ctx<'static>, scene: UiScene, plan: Plan) {
                     None => {
                         let s = scene.add(cx, p, params, content);
                         map.insert(el, s);
+                        BACK.with(|b| b.borrow_mut().insert(s, el));
                     }
                 }
             }
@@ -196,23 +294,27 @@ fn apply(cx: &mut crate::rx::Ctx<'static>, scene: UiScene, plan: Plan) {
 /// After the store's solve: brings the scene up to date with the store,
 /// lays it out, and checks every rectangle against the store's.
 pub(crate) fn sync() {
-    if !enabled() { return; }
+    if !enabled() || lays_out() { return; }
     let first = SCENE.with(|s| s.get()).is_none();
-    let Some(plan) = super::with(|g| plan(g, first)) else { return };
+    // The edits are taken once the root is in hand: a pass nested in one
+    // that holds it (a destructor settling while a row is disposed) leaves
+    // them to the next.
     let checked = crate::rx::with_root(|cx| {
+        let plan = super::with(|g| plan(g, first))?;
         let scene = match SCENE.with(|s| s.get()) {
             Some(scene) => scene,
             None => {
-                let (scene, _) = UiScene::new(cx, Params, plan.root_params, (), plan.window);
+                let (scene, stats) = UiScene::new(cx, Params, plan.root_params, (), plan.window);
+                STATS.with(|s| *s.borrow_mut() = Some(stats));
                 SCENE.with(|s| s.set(Some(scene)));
                 scene
             }
         };
         apply(cx, scene, plan);
         let pairs: Vec<(El, craft_scene::El)> = MAP.with(|m| m.borrow().iter().map(|(a, b)| (*a, *b)).collect());
-        pairs.into_iter().map(|(el, s)| (el, scene.bounds_of(cx, s))).collect::<Vec<_>>()
+        Some(pairs.into_iter().map(|(el, s)| (el, scene.bounds_of(cx, s))).collect::<Vec<_>>())
     });
-    let Some(checked) = checked else { return };
+    let Some(Some(checked)) = checked else { return };
     super::flat_census::flush();
     super::with(|g| {
         let total = checked.len();
@@ -236,4 +338,48 @@ fn same(a: &XyRect, b: &XyRect) -> bool {
 pub(crate) fn uninstall() {
     SCENE.with(|s| s.set(None));
     MAP.with(|m| m.borrow_mut().clear());
+}
+
+/// A layout pass by the scene: the store's edits since the last pass
+/// applied to it, and the rectangles that changed. `None` while the root
+/// is held (a pass nested in one that holds it): the store solves itself,
+/// and the edits wait for the next pass.
+pub(crate) fn pass(window: Xy<Lu>) -> Option<Vec<(El, XyRect)>> {
+    if !crate::rx::root_free() { return None; }
+    let first = SCENE.with(|s| s.get()).is_none();
+    let mut plan = super::with(|g| plan(g, first))?;
+    plan.window = window;
+    crate::rx::with_root(|cx| {
+        let scene = match SCENE.with(|s| s.get()) {
+            Some(scene) => scene,
+            None => {
+                let (scene, stats) = UiScene::new(cx, Params, plan.root_params, (), plan.window);
+                STATS.with(|s| *s.borrow_mut() = Some(stats));
+                SCENE.with(|s| s.set(Some(scene)));
+                scene
+            }
+        };
+        apply(cx, scene, plan);
+        let (keys, now) = cx.changed_since(scene.bounds, SINCE.with(|s| s.get()));
+        SINCE.with(|s| s.set(now));
+        match keys {
+            // Each element whose rectangle the pass changed.
+            Some(keys) => BACK.with(|b| { let b = b.borrow(); keys.into_iter().filter_map(|s| Some((*b.get(&s)?, scene.bounds_of(cx, s)?))).collect() }),
+            None => MAP.with(|m| m.borrow().iter().filter_map(|(el, s)| Some((*el, scene.bounds_of(cx, *s)?))).collect()),
+        }
+    })
+}
+
+/// The grid `el` lays its children out in, as the scene's last layout
+/// says (where the scene lays the store out).
+pub(crate) fn grid_geometry(el: El) -> Option<craft_layout::GridGeometry> {
+    let s = MAP.with(|m| m.borrow().get(&el).copied())?;
+    STATS.with(|st| st.borrow().as_ref()?.grid_geometry(s))
+}
+
+/// The cell grid child `el` was placed in, `[column, row]`, as the
+/// scene's last layout says.
+pub(crate) fn grid_cell(el: El) -> Option<[u32; 2]> {
+    let s = MAP.with(|m| m.borrow().get(&el).copied())?;
+    STATS.with(|st| st.borrow().as_ref()?.grid_cell(s))
 }

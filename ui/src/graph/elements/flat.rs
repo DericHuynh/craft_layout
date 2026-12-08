@@ -42,26 +42,21 @@ pub(crate) struct Flat {
     pub(super) scale: Option<Len>,
     /// Whether the tree has been built from the store.
     built: bool,
+    /// Elements declared with a free layout: their children are free
+    /// items, declared again when it stops being free.
+    free: hashbrown::HashSet<El>,
     /// Passes each way, for the record.
     pub(crate) flat_passes: u64,
     pub(crate) fallback_passes: u64,
 }
 
-/// Whether craft_flat lays the store out (`CRAFT_LAYOUT=flat`, or the
-/// `flat-layout` feature).
-pub(crate) fn wanted() -> bool {
-    #[cfg(feature = "flat-layout")]
-    { true }
-    #[cfg(all(not(feature = "flat-layout"), feature = "std"))]
-    { std::env::var("CRAFT_LAYOUT").is_ok_and(|v| v == "flat") }
-    #[cfg(all(not(feature = "flat-layout"), not(feature = "std")))]
-    { false }
-}
+/// Whether craft_flat lays the store out (`scene::engine`: `StoreFlat`).
+pub(crate) fn wanted() -> bool { super::super::scene::engine() == super::super::scene::Engine::StoreFlat }
 
 impl Flat {
     pub(crate) fn new() -> Self {
         let (tree, _) = Tree::new(craft_flat::Stack::DEFAULT);
-        Flat { tree, nodes: Vec::new(), els: Vec::new(), uncarried: hashbrown::HashMap::new(), touched: Vec::new(), scale: None, built: false, flat_passes: 0, fallback_passes: 0 }
+        Flat { tree, nodes: Vec::new(), els: Vec::new(), uncarried: hashbrown::HashMap::new(), free: hashbrown::HashSet::new(), touched: Vec::new(), scale: None, built: false, flat_passes: 0, fallback_passes: 0 }
     }
 
     fn node(&self, el: El) -> Option<FlatNode> {
@@ -151,6 +146,8 @@ impl Elements {
             let (tree, node) = Tree::new(spec);
             flat.tree = tree;
             flat.nodes.clear();
+            flat.free.clear();
+            self.note_free(flat, root);
             flat.els.clear();
             flat.map(root, node);
             self.flat_add_below(flat, root);
@@ -175,6 +172,11 @@ impl Elements {
         Some(BatchLayoutStats { computed, ..BatchLayoutStats::default() })
     }
 
+    /// Notes whether `el` is declared with a free layout.
+    fn note_free(&self, flat: &mut Flat, el: El) {
+        if self.params(el).is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { flat.free.insert(el); } else { flat.free.remove(&el); }
+    }
+
     /// Adds `el`'s children (and theirs) that the tree does not hold yet.
     fn flat_add_below(&self, flat: &mut Flat, el: El) {
         let mut stack = vec![el];
@@ -189,6 +191,7 @@ impl Elements {
 
     /// Adds `el` under `parent`'s node, before `before` or last.
     fn flat_add(&self, flat: &mut Flat, el: El, parent: FlatNode, before: Option<FlatNode>) {
+        self.note_free(flat, el);
         let (spec, steps) = match spec(self, el) {
             Ok(s) => { flat.uncarried.remove(&el); s }
             Err(reason) => { flat.uncarried.insert(el, reason); (placeholder(), None) }
@@ -223,6 +226,7 @@ impl Elements {
                 if let Some((_, n)) = entry && !flat.tree.contains(*n) { *entry = None; }
             }
             flat.uncarried.retain(|el, _| self.contains(*el));
+            flat.free.retain(|el| self.contains(*el));
         }
         // Each live touched element, its parent (whose children changed)
         // and, under a free layout, its children: declared again.
@@ -231,7 +235,8 @@ impl Elements {
             if !self.contains(el) { continue; }
             again.push(el);
             if let Some(p) = self.parent(el) { again.push(p); }
-            if self.params(el).is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { again.extend(self.children(el)); }
+            // Free now, or until now (its children free items still).
+            if flat.free.contains(&el) || self.params(el).is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { again.extend(self.children(el)); }
         }
         again.sort_unstable();
         again.dedup();
@@ -280,6 +285,7 @@ impl Elements {
     /// Declares `el`'s node `n` again from the store: in place where its
     /// kind stands, else built again with its subtree.
     fn flat_set(&self, flat: &mut Flat, el: El, n: FlatNode) {
+        self.note_free(flat, el);
         let (spec, steps) = match spec(self, el) {
             Ok(s) => { flat.uncarried.remove(&el); s }
             Err(reason) => { flat.uncarried.insert(el, reason); (placeholder(), None) }

@@ -21,7 +21,14 @@ struct Resolved { font: i32, color: u32 }
 
 const BASE: Resolved = Resolved { font: 10, color: 0 };
 
+std::thread_local! {
+    /// Whether this test's scenes lay out with craft_flat.
+    static FLAT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl Grammar for Toy {
+    fn flat(&self) -> bool { FLAT.with(|f| f.get()) }
+
     type Style = Style;
     type Content = String;
     type Inherited = Resolved;
@@ -35,7 +42,8 @@ impl Grammar for Toy {
         let width = if style.fill { Size::Fill } else { style.width.map_or(Size::FitContent, |w| Size::Pixels(Lu::px(w))) };
         LayoutParams {
             rules: BoxRules { size: Xy::new(width, Size::FitContent), padding: Xy::new([Lu::px(style.pad); 2], [Lu::px(style.pad); 2]), ..LayoutParams::DEFAULT.rules },
-            layout: ChildrenParams { arrangement: ChildrenLayout::Sequence { arrange: Arrange::Start, axis, spacing: Lu::px(style.gap), lines: None }, ..LayoutParams::DEFAULT.layout },
+            // A text lays out no children.
+            layout: if content.is_some() { LayoutParams::DEFAULT.layout } else { ChildrenParams { arrangement: ChildrenLayout::Sequence { arrange: Arrange::Start, axis, spacing: Lu::px(style.gap), lines: None }, ..LayoutParams::DEFAULT.layout } },
             measure: Measure { text: if content.is_some() { TextContent::Fixed } else { TextContent::None }, ..LayoutParams::DEFAULT.measure },
             ..LayoutParams::DEFAULT
         }
@@ -208,6 +216,61 @@ fn incremental_equals_from_scratch() {
     }
 }
 
+/// The same with craft_flat laying out: edited step by step, it equals a
+/// scene built at once (also by craft_flat).
+#[test]
+fn incremental_equals_from_scratch_on_craft_flat() {
+    FLAT.with(|f| f.set(true));
+    incremental_equals_from_scratch();
+}
+
+/// craft_flat and craft_layout give every scene the same rectangles: a
+/// scene edited step by step on craft_flat against one built at once on
+/// craft_layout.
+#[test]
+fn craft_flat_equals_craft_layout() {
+    let mut flat_runs = 0;
+    for seed in 0..40u64 {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
+        root(|cx| {
+            FLAT.with(|f| f.set(true));
+            let (scene, stats) = new_scene(cx);
+            let mut els = vec![ROOT];
+            for step in 0..60 {
+                if std::env::var("EDITS").is_ok() { eprintln!("step {step}"); }
+                cx.transaction(|cx| for _ in 0..rng.random_range(1..4) { edit(cx, scene, &mut els, &mut rng); });
+                if step % 2 == 0 {
+                    let flat: Vec<_> = scene.preorder(cx).into_iter().map(|el| (el, scene.bounds_of(cx, el).map(px))).collect();
+                    // Text with children: craft_layout's (and so equal).
+                    if !stats.flat_laid_out() { assert!(!stats.flat_uncarried().is_empty()); continue; }
+                    flat_runs += 1;
+                    FLAT.with(|f| f.set(false));
+                    let fresh = rebuilt(cx, scene);
+                    let fresh_order = fresh.preorder(cx);
+                    for ((el, rect), new) in flat.into_iter().zip(fresh_order) {
+                        assert_eq!(rect, fresh.bounds_of(cx, new).map(px), "seed {seed} step {step}: bounds of {el:?}");
+                    }
+                    FLAT.with(|f| f.set(true));
+                }
+            }
+        });
+    }
+    assert!(flat_runs > 100, "craft_flat laid out {flat_runs} of 1200 compared runs");
+}
+
+/// A fresh scene of `scene`'s inputs, its elements in the same preorder.
+fn rebuilt(cx: &mut Cx, scene: Scene<Toy>) -> Scene<Toy> {
+    let order = scene.preorder(cx);
+    let (fresh, _) = <Scene<Toy>>::new(cx, Toy, cx.get(scene.nodes, &ROOT).unwrap().style.clone(), cx[scene.root_value].clone(), cx[scene.window]);
+    let mut map = BTreeMap::from([(ROOT, ROOT)]);
+    for &el in &order[1..] {
+        let node = cx.get(scene.nodes, &el).unwrap().clone();
+        let parent = map[&node.parent.unwrap()];
+        map.insert(el, fresh.add(cx, parent, node.style, node.content));
+    }
+    fresh
+}
+
 fn random_style(rng: &mut impl Rng) -> Style {
     Style {
         font: rng.random_bool(0.3).then(|| rng.random_range(8..24)),
@@ -228,18 +291,21 @@ fn edit(cx: &mut Cx, scene: Scene<Toy>, els: &mut Vec<El>, rng: &mut impl Rng) {
             let parent = pick(rng, els);
             let at = rng.random_range(0..3);
             let content = rng.random_bool(0.5).then(|| "x".repeat(rng.random_range(1..8)));
-            els.push(scene.insert(cx, parent, at, random_style(rng), content));
+            let st = random_style(rng);
+            let el = scene.insert(cx, parent, at, st.clone(), content.clone());
+            if std::env::var("EDITS").is_ok() { eprintln!("  insert {el:?} < {parent:?} @{at} {st:?} {content:?}"); }
+            els.push(el);
         }
-        4 | 5 => { let el = pick(rng, els); scene.set_style(cx, el, random_style(rng)); }
+        4 | 5 => { let el = pick(rng, els); let st = random_style(rng); if std::env::var("EDITS").is_ok() { eprintln!("  style {el:?} {st:?}"); } scene.set_style(cx, el, st); }
         6 => {
             let el = pick(rng, els);
-            if el != ROOT { scene.set_content(cx, el, rng.random_bool(0.7).then(|| "y".repeat(rng.random_range(1..8)))); }
+            if el != ROOT { let c = rng.random_bool(0.7).then(|| "y".repeat(rng.random_range(1..8))); if std::env::var("EDITS").is_ok() { eprintln!("  content {el:?} {c:?}"); } scene.set_content(cx, el, c); }
         }
         7 => {
             let (el, parent) = (pick(rng, els), pick(rng, els));
-            if el != ROOT && !scene.is_below(cx, parent, el) { scene.move_to(cx, el, parent, rng.random_range(0..3)); }
+            if el != ROOT && !scene.is_below(cx, parent, el) { let at = rng.random_range(0..3); if std::env::var("EDITS").is_ok() { eprintln!("  move {el:?} < {parent:?} @{at}"); } scene.move_to(cx, el, parent, at); }
         }
-        8 => { let el = pick(rng, els); if el != ROOT && rng.random_bool(0.5) { scene.remove(cx, el); } }
+        8 => { let el = pick(rng, els); if el != ROOT && rng.random_bool(0.5) { if std::env::var("EDITS").is_ok() { eprintln!("  remove {el:?}"); } scene.remove(cx, el); } }
         _ => {
             if rng.random_bool(0.3) { cx.set(scene.root_value, Resolved { font: rng.random_range(8..14), color: rng.random_range(0..3) }); }
             if rng.random_bool(0.2) { cx.set(scene.window, Xy::new(Lu::px(rng.random_range(200..900)), Lu::px(600))); }
@@ -304,4 +370,26 @@ fn one_edit_in_a_long_list_stays_local() {
         assert_eq!(stats.layout_runs(), runs + 1);
         assert_eq!((stats.last_run().added, stats.last_run().reordered), (1, 0));
     });
+}
+
+/// A parent that stops being a free layout (a text, here, that loses its
+/// content) frees its children: craft_flat declares them again, as items
+/// of its new layout.
+#[test]
+fn a_parent_no_longer_free_takes_its_children_back() {
+    let mut out = Vec::new();
+    for flat in [false, true] {
+        root(|cx| {
+            FLAT.with(|f| f.set(flat));
+            let (scene, stats) = <Scene<Toy>>::new(cx, Toy, Style { pad: 4, ..Style::default() }, BASE, window());
+            let holder = scene.add(cx, ROOT, Style { row: true, width: Some(48), pad: 3, ..Style::default() }, text("xxx"));
+            let inner = scene.add(cx, holder, Style { row: true, fill: true, pad: 2, ..Style::default() }, None);
+            let _ = scene.bounds_of(cx, holder);
+            scene.set_content(cx, holder, None);
+            out.push((scene.bounds_of(cx, holder).map(px), scene.bounds_of(cx, inner).map(px)));
+            assert_eq!(stats.flat_laid_out(), flat);
+        });
+    }
+    assert_eq!(out[0], out[1]);
+    assert_eq!(out[0], (Some([4, 4, 48, 10]), Some([7, 7, 42, 4])));
 }

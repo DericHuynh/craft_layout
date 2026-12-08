@@ -53,6 +53,7 @@ use core::marker::PhantomData;
 use craft_layout::{LayoutParams, Lu, PixelScale, TreeAdapter, Xy, XyRect};
 
 mod adapter;
+mod flat;
 use adapter::SceneTree;
 use craft_planes::{Brand, Draft, Dynamic, Input, Keyed, Local, Projection};
 
@@ -95,6 +96,22 @@ pub trait Grammar: 'static {
     /// The width of its content's longest unbreakable run (what
     /// `Size::MinContent` reads); by default, its width wrapped at zero.
     fn min_width(&self, content: &Self::Content, resolved: &Self::Inherited) -> Lu { self.measure(content, resolved, Some(Lu::ZERO)).x }
+
+    /// Whether the scene lays out with craft_flat wherever it carries the
+    /// tree (craft_layout where an element uses what craft_flat lacks).
+    fn flat(&self) -> bool { false }
+    /// Why the language keeps an element from craft_flat beyond its
+    /// parameters (`params`), if it does.
+    fn refused(&self, style: &Self::Style, content: Option<&Self::Content>, resolved: &Self::Inherited, params: &LayoutParams) -> Option<alloc::string::String> {
+        let _ = (style, content, resolved, params);
+        None
+    }
+    /// Whether its content wraps (one that does not is one size, whatever
+    /// its room).
+    fn wraps(&self, content: &Self::Content, resolved: &Self::Inherited) -> bool {
+        let _ = (content, resolved);
+        true
+    }
 }
 
 /// An element's inputs.
@@ -164,6 +181,8 @@ struct LayoutState {
     last: LayoutRun,
     runs: usize,
     scale: Option<PixelScale>,
+    /// craft_flat's tree, when the grammar lays out with it.
+    flat: Option<flat::Flat>,
 }
 
 /// A look at the layout rule's state, for tests and diagnostics.
@@ -175,6 +194,13 @@ impl SceneStats {
     pub fn layout_runs(&self) -> usize { self.0.borrow().runs }
     /// What its last run did.
     pub fn last_run(&self) -> LayoutRun { self.0.borrow().last }
+    #[doc(hidden)]
+    pub fn flat_describe(&self, el: El) -> Option<alloc::string::String> { self.0.borrow().flat.as_ref()?.describe(el) }
+    /// Whether craft_flat laid the last run out (else craft_layout did).
+    pub fn flat_laid_out(&self) -> bool { self.0.borrow().flat.as_ref().is_some_and(|f| f.published) }
+    /// Why craft_flat cannot carry the elements it cannot, as of the last
+    /// run (empty while it carries the scene or is not asked for).
+    pub fn flat_uncarried(&self) -> Vec<(El, alloc::string::String)> { self.0.borrow().flat.as_ref().map(|f| f.uncarried.iter().map(|(e, r)| (*e, r.clone())).collect()).unwrap_or_default() }
     /// How many elements the style rule's last run computed.
     pub fn styles_computed(&self) -> usize { self.1.get() }
     /// What the last layout says about `el`: overflow and its wrap line.
@@ -213,7 +239,7 @@ macro_rules! scene_for {
                 let scale = cx.input(None::<PixelScale>);
                 let next = cx.input(1u32);
 
-                let state = Rc::new(RefCell::new(LayoutState { tree: SceneTree::new(LayoutParams::DEFAULT, None), fresh: true, last: LayoutRun::default(), runs: 0, scale: None }));
+                let state = Rc::new(RefCell::new(LayoutState { tree: SceneTree::new(LayoutParams::DEFAULT, None), fresh: true, last: LayoutRun::default(), runs: 0, scale: None, flat: None }));
                 let visited = Rc::new(core::cell::Cell::new(0));
                 let resolved = {
                     let g = grammar.clone();
@@ -391,6 +417,32 @@ macro_rules! scene_for {
             })
         }
 
+        /// The scene as the craft_flat engine reads it.
+        struct SceneView<'a, G: Grammar> {
+            cx: &'a Cx, g: &'a G, nodes: Keyed<El, Node<G>, B>, children: Keyed<El, Vec<El>, B>, resolved: Projection<El, G::Inherited, B>,
+        }
+
+        impl<G: Grammar> flat::View for SceneView<'_, G> {
+            fn live(&self, el: El) -> bool { self.cx.get(self.nodes, &el).is_some() }
+            fn params(&self, el: El) -> Option<LayoutParams> {
+                let node = self.cx.get(self.nodes, &el)?;
+                Some(self.g.params(&node.style, node.content.as_ref(), self.cx.get(self.resolved, &el)?))
+            }
+            fn parent(&self, el: El) -> Option<El> { self.cx.get(self.nodes, &el)?.parent }
+            fn children(&self, el: El) -> Vec<El> { self.cx.get(self.children, &el).cloned().unwrap_or_default() }
+            fn has_content(&self, el: El) -> bool { self.cx.get(self.nodes, &el).is_some_and(|n| n.content.is_some()) }
+            fn measure(&self, el: El, wrap: Option<Lu>) -> Xy<Lu> {
+                self.cx.get(self.nodes, &el).and_then(|node| Some(self.g.measure(node.content.as_ref()?, self.cx.get(self.resolved, &el)?, wrap))).unwrap_or(Xy::new(Lu::ZERO, Lu::ZERO))
+            }
+            fn wraps(&self, el: El) -> bool {
+                self.cx.get(self.nodes, &el).and_then(|node| Some(self.g.wraps(node.content.as_ref()?, self.cx.get(self.resolved, &el)?))).unwrap_or(true)
+            }
+            fn refused(&self, el: El, params: &LayoutParams) -> Option<alloc::string::String> {
+                let node = self.cx.get(self.nodes, &el)?;
+                self.g.refused(&node.style, node.content.as_ref(), self.cx.get(self.resolved, &el)?, params)
+            }
+        }
+
         /// The layout rule: the edits since its last run applied to the tree
         /// it keeps (reported to the solver as they are applied), an
         /// incremental solve, and the rectangles that moved published.
@@ -406,6 +458,11 @@ macro_rules! scene_for {
             let changed_nodes = out.changed(cx, nodes);
             let changed_styles = out.changed(cx, resolved);
             let changed_lists = out.changed(cx, children);
+            // What craft_flat's tree takes in: every element changed.
+            let touched: Option<Vec<El>> = match (&changed_nodes, &changed_styles, &changed_lists) {
+                (Some(a), Some(b), Some(c)) => Some(a.iter().chain(b).chain(c).copied().collect()),
+                _ => None,
+            };
             st.runs += 1;
             let mut run = LayoutRun::default();
             cx.untrack(|cx| {
@@ -460,6 +517,27 @@ macro_rules! scene_for {
                         run.updated += 1;
                     }
                 }
+                // craft_flat, where the grammar asks for it and it carries
+                // the tree: its rectangles, every one (a run of the adapter
+                // before it may have left others).
+                if g.flat() {
+                    let view = SceneView { cx, g, nodes, children, resolved };
+                    let built = match (&mut st.flat, touched) {
+                        (Some(f), Some(touched)) if !first => f.apply(&view, touched),
+                        _ => false,
+                    };
+                    if !built { st.flat = Some(flat::Flat::build(&view, ROOT)); }
+                    let f = st.flat.as_mut().expect("built");
+                    if f.uncarried.is_empty() {
+                        f.solve(window, scale.map(|s| s.get().units()), |el, rect| if out.get(&el) != Some(&rect) { out.insert(el, rect); run.published += 1; });
+                        f.published = true;
+                        st.last = run;
+                        return;
+                    }
+                } else {
+                    st.flat = None;
+                }
+                let after_flat = st.flat.as_mut().is_some_and(|f| core::mem::replace(&mut f.published, false));
                 st.tree.solve(window, &mut |el, wrap| {
                     let measured = cx.get(nodes, &el).and_then(|node| Some(g.measure(node.content.as_ref()?, cx.get(resolved, &el)?, wrap)));
                     measured.unwrap_or(Xy::new(Lu::ZERO, Lu::ZERO))
@@ -471,6 +549,8 @@ macro_rules! scene_for {
                     None => out.remove(&el),
                 };
                 for el in st.tree.take_moved() { publish(&st.tree, el, out, &mut run); }
+                // After craft_flat's runs: every rectangle, the adapter's.
+                if after_flat { rehide.push(ROOT); }
                 for top in rehide {
                     let mut stack = alloc::vec![top];
                     while let Some(el) = stack.pop() {

@@ -79,12 +79,18 @@ pub(crate) struct Elements {
     touched: Option<Vec<El>>,
     /// craft_flat's tree, where it lays the store out (`flat`).
     flat: Option<alloc::boxed::Box<flat::Flat>>,
+    /// Whether the scene lays the store out (`graph::scene::lays_out`):
+    /// its rectangles come in through `publish`.
+    scene: bool,
+    /// Whether the scene laid the last pass out (else the store's own
+    /// solve did, the root being held): who to ask about a grid's tracks.
+    scene_solved: bool,
 }
 
 impl Elements {
     /// A tree of one element, the root, with `params` and `node`.
     pub(crate) fn new(params: LayoutParams, node: Node) -> Self {
-        let mut tree = Elements { slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), params: ParamsTable::new(), free: Vec::new(), layout: LayoutData::new(), moved: Vec::new(), touched: None, flat: flat::wanted().then(|| alloc::boxed::Box::new(flat::Flat::new())) };
+        let mut tree = Elements { slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), params: ParamsTable::new(), free: Vec::new(), layout: LayoutData::new(), moved: Vec::new(), touched: None, flat: flat::wanted().then(|| alloc::boxed::Box::new(flat::Flat::new())), scene: super::scene::lays_out(), scene_solved: false };
         let id = tree.params.intern(&params);
         tree.slots.push(Slot { generation: 0, parent: NONE, first: NONE, last: NONE, next: NONE, prev: NONE, params: Some(id), hidden: params.node.disabled, published: false, ticket: 0 });
         tree.nodes.push(Some(node));
@@ -278,7 +284,16 @@ impl Elements {
     /// last solve reach.
     pub(crate) fn solve(&mut self, window: Xy<Lu>) -> Result<BatchLayoutStats, BatchLayoutError> {
         if let Some(stats) = self.flat_solve(window) { return Ok(stats); }
+        self.scene_solved = false;
         self.solve_layout_incremental(window)
+    }
+
+    /// Takes rectangles another engine laid out (the scene's pass).
+    pub(crate) fn publish(&mut self, rects: Vec<(El, XyRect)>) -> BatchLayoutStats {
+        let computed = rects.len();
+        self.scene_solved = true;
+        for (el, rect) in rects { TreeAdapter::write_output_rect(self, el, rect, rect); }
+        BatchLayoutStats { computed, ..BatchLayoutStats::default() }
     }
 
     /// Passes craft_flat laid out, and passes craft_layout did instead
@@ -362,12 +377,14 @@ impl Elements {
     /// Where grid `el`'s tracks are after the last solve.
     pub(crate) fn grid_geometry(&self, el: El) -> Option<craft_layout::GridGeometry> {
         self.slot(el)?;
+        if self.scene_solved { return super::scene::grid_geometry(el); }
         self.layout.grid_geometry(self, el)
     }
 
     /// The cell grid child `el` was placed in, `[column, row]`.
     pub(crate) fn grid_cell(&self, el: El) -> Option<[u32; 2]> {
         self.slot(el)?;
+        if self.scene_solved { return super::scene::grid_cell(el); }
         self.layout.grid_cell(self, el)
     }
 
@@ -376,7 +393,7 @@ impl Elements {
         self.layout(el)?;
         // craft_flat's passes leave craft_layout's records behind: the
         // facts come from the rectangles alone.
-        if self.flat.is_some() { return flat::facts(self, el); }
+        if self.flat.is_some() || self.scene_solved { return flat::facts(self, el); }
         self.layout.layout_facts(self, el)
     }
 }
