@@ -727,7 +727,9 @@ pub(crate) fn pull<M: Mode, B: Brand>(cx: &Cx<M, B>, x: Id) -> bool {
         if rd.taken[at].fetch_or(bit, Ordering::AcqRel) & bit == 0 { break; }
         if unsafe { (*tls()).stack.contains(&x) } { return false; }
         spins += 1;
-        if spins < 128 { core::hint::spin_loop(); } else { std::thread::yield_now(); }
+        if spins < 128 { core::hint::spin_loop(); }
+        else if spins < 160 { std::thread::yield_now(); }
+        else { std::thread::sleep(core::time::Duration::from_micros(5)); }
     }
     // Run it here: the running rule's state kept, and back after.
     let g = cx.gr();
@@ -1041,7 +1043,12 @@ fn work<B: Brand>(cx: &Shares<B>, level: &[Work], cuts: &[usize], cursors: &[Cur
         if stolen { spins = 0; continue; }
         if round.idle.iter().all(|f| f.0.load(Ordering::SeqCst) == 1) { break; }
         spins += 1;
-        if spins < 64 { core::hint::spin_loop(); } else { std::thread::yield_now(); }
+        // Spin briefly, then give the core up for real: on wasm `yield_now`
+        // is nothing, and with more threads than cores a spinning idle one
+        // keeps out a thread that holds work.
+        if spins < 64 { core::hint::spin_loop(); }
+        else if spins < 96 { std::thread::yield_now(); }
+        else { std::thread::sleep(core::time::Duration::from_micros(20)); }
     }
     let t = unsafe { &mut *tls() };
     t.round = core::ptr::null();
