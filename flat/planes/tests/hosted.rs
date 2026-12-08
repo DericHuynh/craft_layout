@@ -86,7 +86,7 @@ fn random_grid(rng: &mut StdRng) -> Grid {
     // template that fits its content (flexible and content columns at once)
     // is its own, not pinned here.
     if template.is_some() && frame.size[0] == Size::Fit { frame.size[0] = Size::Fill; }
-    Grid { frame, columns: rng.random_range(1..5), gap: [PX * rng.random_range(0..6), PX * rng.random_range(0..6)], template }
+    Grid { frame, columns: rng.random_range(1..5), gap: [PX * rng.random_range(0..6), PX * rng.random_range(0..6)], template, ..Grid::DEFAULT }
 }
 
 /// A row that wraps, its lines `wrap` apart.
