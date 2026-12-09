@@ -274,25 +274,31 @@ impl<'a> RulesOwn<'a> {
     }
 }
 
-/// What an element states that its descendants inherit (`scene::Resolved`):
-/// the fields of its style its layout rules and its text style resolve
-/// from, and its kind. Equal for two styles that pass the same down.
-#[derive(Clone, PartialEq, Debug)]
-pub(crate) struct Inherits {
-    layout: Option<crate::style::ScopeRules>,
-    layout_edit: crate::style::LayoutEdit,
-    layout_for_children: crate::style::LayoutEdit,
-    pub(crate) text: crate::style::TextStyle,
-    kind: NodeKind,
+/// What an element states that the scene resolves it from
+/// (`scene::Resolved`): its own style, its kind, the axes it scrolls on
+/// and where it is anchored (`refresh_params`'s inputs of its own).
+#[derive(Clone, Debug)]
+pub(crate) struct Own {
+    pub(crate) style: Rc<Style>,
+    pub(crate) kind: NodeKind,
+    pub(crate) scroll: [bool; 2],
+    pub(crate) anchor: Option<(f32, f32)>,
 }
 
-impl Inherits {
-    pub(crate) fn of(style: &Style, kind: NodeKind) -> Self {
-        Inherits { layout: style.layout, layout_edit: style.layout_edit, layout_for_children: style.layout_for_children, text: style.text.clone(), kind }
+impl PartialEq for Own {
+    fn eq(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.scroll == other.scroll && self.anchor == other.anchor
+            && (Rc::ptr_eq(&self.style, &other.style) || *self.style == *other.style)
+    }
+}
+
+impl Own {
+    pub(crate) fn of(data: &Node) -> Self {
+        Own { style: (*data.style).clone(), kind: data.kind, scroll: data.scroll().map_or([false; 2], |s| [s.x, s.y]), anchor: data.anchor_position() }
     }
 
     pub(crate) fn rules(&self) -> RulesOwn<'_> {
-        RulesOwn { style: RulesStyle { layout: &self.layout, layout_edit: &self.layout_edit, layout_for_children: &self.layout_for_children }, kind: self.kind }
+        RulesOwn::of(&self.style, self.kind)
     }
 }
 
@@ -2281,10 +2287,8 @@ impl Graph {
         // Its inherited attributes follow the edit of its inputs (before
         // `note`, which may lower it): kept if its own value is unchanged,
         // else resolved again in its subtree (`style::attribute::edited`).
-        if rules_change || text_changed {
-            // The scene resolves what its descendants inherit from these.
-            self.tree.inherits_changed(el);
-        }
+        // The scene resolves it from its style (`scene::Resolved`).
+        self.tree.own_changed(el);
         let rules_change = rules_change && attribute::edited(&Rules(self), &mut *self.rules_cache.borrow_mut(), el);
         let text_changed = text_changed && attribute::edited(&TextStyle(self), &mut *self.text_cache.borrow_mut(), el);
         if screen_sized && !self.overlays.screen_sized.contains(&el) {
@@ -2554,6 +2558,9 @@ impl Graph {
     }
 
     fn refresh_params_one(&mut self, el: El, pending: &mut Vec<El>) {
+        if self.data(el).is_none() { return; }
+        // Its own inputs may have changed (its scroll axes, its anchor).
+        self.tree.own_changed(el);
         let Some(data) = self.data(el) else { return };
         let parent = self.parent(el);
         let parent_style = parent.and_then(|parent| self.data(parent)).map(|parent| parent.style.clone());

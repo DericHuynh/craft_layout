@@ -284,9 +284,9 @@ impl Elements {
         true
     }
 
-    /// Records that what `el`'s descendants inherit from its style changed
-    /// (`scene::Resolved`).
-    pub(crate) fn inherits_changed(&mut self, el: El) {
+    /// Records that what the scene resolves `el` from changed (its style,
+    /// its scroll axes, its anchor: `scene::Resolved`).
+    pub(crate) fn own_changed(&mut self, el: El) {
         if self.contains(el) {
             self.touch(el);
         }

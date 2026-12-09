@@ -51,7 +51,7 @@ pub(crate) struct Styled {
     refused: Option<&'static str>,
     /// What it states that its children inherit from (`Resolved`): its
     /// own style and its kind. `None` for a node that is not an element.
-    own: Option<alloc::rc::Rc<super::Inherits>>,
+    own: Option<alloc::rc::Rc<super::Own>>,
 }
 
 impl PartialEq for Styled {
@@ -65,22 +65,33 @@ impl PartialEq for Styled {
     }
 }
 
-/// What an element inherits, resolved (`Grammar::Inherited`): its layout
-/// rules (`Graph::layout_rules`) and its text style
-/// (`Graph::resolved_text`), with the window's rules they start from.
-/// The equations of the store's `Rules` and `TextStyle`, so the scene's
-/// projection holds what the store's caches hold.
+/// An element's style, resolved (`Grammar::Inherited`): its layout rules
+/// (`Graph::layout_rules`), its text style (`Graph::resolved_text`) and its
+/// layout parameters (`Graph::refresh_params`), with what its children
+/// resolve theirs from (its own style, its content floor) and the window
+/// (its rules and size). The equations of the store's `Rules`,
+/// `TextStyle` and `refresh_params`, so the scene's projection holds what
+/// the store keeps.
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) struct Resolved {
     window: crate::style::LayoutDefaults,
+    viewport: Xy<f32>,
     rules: super::RulesNode,
     pub(crate) text: crate::style::ResolvedText,
+    /// Its own style, which its children's parameters read.
+    style: Option<alloc::rc::Rc<crate::style::Style>>,
+    pub(crate) params: alloc::rc::Rc<LayoutParams>,
+    pub(crate) floor: crate::style::ContentFloor,
 }
 
 impl Resolved {
-    /// What the root inherits under the window's rules `window`.
-    fn above_root(window: crate::style::LayoutDefaults) -> Self {
-        Resolved { window, rules: super::RulesNode::above_root(window), text: crate::style::ResolvedText::default() }
+    /// What the root inherits under the window's rules `window`, in a
+    /// window of `viewport` logical pixels.
+    fn above_root(window: crate::style::LayoutDefaults, viewport: Xy<f32>) -> Self {
+        Resolved {
+            window, viewport, rules: super::RulesNode::above_root(window), text: crate::style::ResolvedText::default(),
+            style: None, params: alloc::rc::Rc::new(LayoutParams::DEFAULT), floor: crate::style::ContentFloor::None,
+        }
     }
 
     /// Its layout rules (`Graph::layout_rules`).
@@ -109,11 +120,29 @@ impl Grammar for Params {
 
     fn step(&self, passed: &Resolved, style: &Styled) -> Resolved {
         let own = style.own.as_deref();
-        Resolved {
-            window: passed.window,
-            rules: super::rules_step(passed.window, own.map(super::Inherits::rules), &passed.rules),
-            text: own.map_or_else(crate::style::ResolvedText::default, |own| own.text.inherit(&passed.text)),
+        let rules = super::rules_step(passed.window, own.map(super::Own::rules), &passed.rules);
+        let Some(own) = own else {
+            return Resolved { rules, text: crate::style::ResolvedText::default(), style: None, params: alloc::rc::Rc::new(LayoutParams::DEFAULT), floor: crate::style::ContentFloor::None, ..passed.clone() };
+        };
+        let text = own.style.text.inherit(&passed.text);
+        let fits = |p: &LayoutParams| [crate::style::content_sized(p, craft_layout::Axis::X), crate::style::content_sized(p, craft_layout::Axis::Y)];
+        let context = crate::style::ParamsContext {
+            kind: own.kind, viewport: passed.viewport, hidden: false,
+            no_wrap: own.kind == crate::style::NodeKind::Text && text.no_wrap,
+            parent_fit: if passed.style.is_some() { fits(&passed.params) } else { [false; 2] },
+            parent_floor: passed.floor, defaults: rules.rules, scroll: own.scroll,
+        };
+        let mut params = crate::style::layout_params(&own.style, passed.style.as_deref(), &context);
+        let floor = crate::style::content_floor(&params);
+        if let Some((x, y)) = own.anchor {
+            use craft_layout::{Anchor, Pos, Size};
+            params.item.free_placement = true;
+            params.item.position = Xy::new(Pos::Pixels(crate::math::lu(x)), Pos::Pixels(crate::math::lu(y)));
+            params.item.anchor = Xy::new(Anchor::Start, Anchor::Start);
+            if params.rules.size.x == Size::Fill { params.rules.size.x = Size::FitContent; }
+            if params.rules.size.y == Size::Fill { params.rules.size.y = Size::FitContent; }
         }
+        Resolved { window: passed.window, viewport: passed.viewport, rules, text, style: Some(own.style.clone()), params: alloc::rc::Rc::new(params), floor }
     }
 
     fn params<'a>(&self, style: &'a Styled, _: Option<&Measured>, _: &Resolved) -> craft_scene::Lent<'a> {
@@ -151,12 +180,12 @@ struct UiMeasure(Measured);
 
 impl craft_flat::Measure for UiMeasure {
     fn measure(&self, wrap: Option<craft_flat::Len>) -> (craft_flat::Len, craft_flat::Len) {
-        let size = Params.measure(&self.0, &Resolved::above_root(crate::style::LayoutDefaults::default()), if self.0.wraps { wrap.map(Lu::from_units) } else { None });
+        let size = Params.measure(&self.0, &Resolved::above_root(crate::style::LayoutDefaults::default(), Xy::new(0.0, 0.0)), if self.0.wraps { wrap.map(Lu::from_units) } else { None });
         (size.x.units(), size.y.units())
     }
 
     fn min_width(&self) -> craft_flat::Len {
-        Params.min_width(&self.0, &Resolved::above_root(crate::style::LayoutDefaults::default())).units()
+        Params.min_width(&self.0, &Resolved::above_root(crate::style::LayoutDefaults::default(), Xy::new(0.0, 0.0))).units()
     }
 }
 
@@ -317,6 +346,8 @@ struct Plan {
     root_params: Styled,
     /// The window's layout rules (`Graph::layout_defaults`).
     defaults: crate::style::LayoutDefaults,
+    /// The window's size, in logical pixels (`Graph::viewport`).
+    viewport: Xy<f32>,
 }
 
 fn depth(tree: &Elements, mut el: El) -> u32 {
@@ -331,11 +362,11 @@ fn depth(tree: &Elements, mut el: El) -> u32 {
 /// Reads the edits since the last pass (everything, the first time).
 fn plan(g: &mut Graph, first: bool) -> Plan {
     let window = Xy::new(crate::math::lu(g.viewport.x), crate::math::lu(g.viewport.y));
-    plan_of(&mut g.tree, first, window, g.pixel_scale, g.layout_defaults)
+    plan_of(&mut g.tree, first, window, g.pixel_scale, g.layout_defaults, g.viewport)
 }
 
 /// The same, of the store alone.
-fn plan_of(tree: &mut Elements, first: bool, window: Xy<Lu>, scale: Option<craft_layout::PixelScale>, defaults: crate::style::LayoutDefaults) -> Plan {
+fn plan_of(tree: &mut Elements, first: bool, window: Xy<Lu>, scale: Option<craft_layout::PixelScale>, defaults: crate::style::LayoutDefaults, viewport: Xy<f32>) -> Plan {
     let root = tree.root();
     // One shared copy of each interned entry the pass reads: the store
     // keeps its entries in place while the pass reads it, so an entry's
@@ -346,7 +377,7 @@ fn plan_of(tree: &mut Elements, first: bool, window: Xy<Lu>, scale: Option<craft
         None => alloc::rc::Rc::new(LayoutParams::DEFAULT),
     };
     let params = share(tree.params(root));
-    let own = |tree: &Elements, el: El| tree.context(el).map(|data| alloc::rc::Rc::new(super::Inherits::of(&data.style, data.kind)));
+    let own = |tree: &Elements, el: El| tree.context(el).map(|data| alloc::rc::Rc::new(super::Own::of(data)));
     let root_params = Styled { refused: outside_params(tree, root, &params).0, params, own: own(tree, root) };
     let mut put = |tree: &Elements, el: El, parent: Option<El>, depth: u32| {
         let params = share(tree.params(el));
@@ -369,7 +400,7 @@ fn plan_of(tree: &mut Elements, first: bool, window: Xy<Lu>, scale: Option<craft
             if let Some(Step::Put { kids: n, .. }) = steps.last_mut() { *n = kids.len() as u32; }
             stack.extend(kids.iter().rev().map(|&c| (c, Some(el), depth + 1)));
         }
-        return Plan { steps, orders: Vec::new(), ordered: true, window, scale, root, root_params, defaults };
+        return Plan { steps, orders: Vec::new(), ordered: true, window, scale, root, root_params, defaults, viewport };
     }
     let mut touched = tree.take_touched();
     // A touched element's content edit is a text change unless it is new.
@@ -388,7 +419,7 @@ fn plan_of(tree: &mut Elements, first: bool, window: Xy<Lu>, scale: Option<craft
         steps.push(put(tree, el, parent, depth(tree, el)));
     }
     let orders = parents.into_iter().filter(|p| tree.contains(*p)).map(|p| (p, tree.children(p).collect())).collect();
-    Plan { steps, orders, ordered: false, window, scale, root, root_params, defaults }
+    Plan { steps, orders, ordered: false, window, scale, root, root_params, defaults, viewport }
 }
 
 /// Applies a pass's edits to the scene.
@@ -399,7 +430,7 @@ fn apply(cx: &mut crate::rx::Ctx<'static>, scene: UiScene, plan: Plan) {
         cx.transaction(|cx| {
             if cx[scene.window] != plan.window { cx[scene.window] = plan.window; }
             if cx[scene.scale] != plan.scale { cx[scene.scale] = plan.scale; }
-            if cx[scene.root_value].window != plan.defaults { cx[scene.root_value] = Resolved::above_root(plan.defaults); }
+            if cx[scene.root_value].window != plan.defaults || cx[scene.root_value].viewport != plan.viewport { cx[scene.root_value] = Resolved::above_root(plan.defaults, plan.viewport); }
             scene.set_style(cx, scene.root(), plan.root_params);
             let gone: Vec<El> = plan.steps.iter().filter_map(|s| match s { Step::Gone(el) => Some(*el), Step::Put { .. } => None }).collect();
             let mut put = plan.steps;
@@ -461,7 +492,7 @@ pub(crate) fn sync() {
         let scene = match SCENE.with(|s| s.get()) {
             Some(scene) => scene,
             None => {
-                let (scene, stats) = UiScene::new(cx, Params, plan.root_params.clone(), Resolved::above_root(plan.defaults), plan.window);
+                let (scene, stats) = UiScene::new(cx, Params, plan.root_params.clone(), Resolved::above_root(plan.defaults, plan.viewport), plan.window);
                 STATS.with(|s| *s.borrow_mut() = Some(stats));
                 SCENE.with(|s| s.set(Some(scene)));
                 scene
@@ -512,7 +543,7 @@ pub(crate) fn pass(window: Xy<Lu>) -> Option<Vec<(El, XyRect)>> {
         let scene = match SCENE.with(|s| s.get()) {
             Some(scene) => scene,
             None => {
-                let (scene, stats) = UiScene::new(cx, Params, plan.root_params.clone(), Resolved::above_root(plan.defaults), plan.window);
+                let (scene, stats) = UiScene::new(cx, Params, plan.root_params.clone(), Resolved::above_root(plan.defaults, plan.viewport), plan.window);
                 STATS.with(|s| *s.borrow_mut() = Some(stats));
                 SCENE.with(|s| s.set(Some(scene)));
                 scene
@@ -547,6 +578,8 @@ fn check_resolved(cx: &crate::rx::Ctx<'static>, scene: UiScene) {
                 let Some(resolved) = scene.style_of(cx, s) else { panic!("the scene resolved no style for {el:?}") };
                 assert_eq!(resolved.layout_rules(), g.layout_rules(el), "the scene's layout rules for {el:?} differ from the store's");
                 assert_eq!(resolved.text, g.resolved_text(el), "the scene's text style for {el:?} differs from the store's");
+                assert_eq!(Some(&*resolved.params), g.tree.params(el), "the scene's layout parameters for {el:?} differ from the store's");
+                assert_eq!(resolved.floor, g.floor_of(el), "the scene's content floor for {el:?} differs from the store's");
             }
         });
     }
