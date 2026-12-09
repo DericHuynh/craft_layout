@@ -175,7 +175,8 @@ fn row76_sparse_and_structural_changes_measured_apart_and_checked() {
     let structural = web.harness().work();
     assert!(!web.harness().exists(Ids::Row(7)) && web.harness().exists(Ids::Row(9)), "the filter applied");
     assert!(sparse.painted < 5 && sparse.layout < structural.layout, "a label costs little; filtering costs more: {sparse:?} vs {structural:?}");
-    assert!(structural.painted > sparse.painted, "{sparse:?} vs {structural:?}");
+    // The rows a filter moves are carried (reused), not painted again.
+    assert!(structural.painted + structural.reused > sparse.painted + sparse.reused, "{sparse:?} vs {structural:?}");
 }
 
 /// Sheet row 79, "Respect reduced-motion preferences throughout the

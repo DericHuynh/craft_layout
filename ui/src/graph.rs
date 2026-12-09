@@ -252,6 +252,83 @@ impl<V: Copy> Cache<El, V> for hashbrown::HashMap<El, V> {
     }
 }
 
+/// What a node states of its layout rules: the fields of its style its
+/// rules resolve from (`rules_step`), and its kind.
+#[derive(Clone, Copy)]
+pub(crate) struct RulesOwn<'a> {
+    style: RulesStyle<'a>,
+    kind: NodeKind,
+}
+
+/// The fields of a style layout rules resolve from.
+#[derive(Clone, Copy)]
+struct RulesStyle<'a> {
+    layout: &'a Option<crate::style::ScopeRules>,
+    layout_edit: &'a crate::style::LayoutEdit,
+    layout_for_children: &'a crate::style::LayoutEdit,
+}
+
+impl<'a> RulesOwn<'a> {
+    fn of(style: &'a Style, kind: NodeKind) -> Self {
+        RulesOwn { style: RulesStyle { layout: &style.layout, layout_edit: &style.layout_edit, layout_for_children: &style.layout_for_children }, kind }
+    }
+}
+
+/// What an element states that its descendants inherit (`scene::Resolved`):
+/// the fields of its style its layout rules and its text style resolve
+/// from, and its kind. Equal for two styles that pass the same down.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct Inherits {
+    layout: Option<crate::style::ScopeRules>,
+    layout_edit: crate::style::LayoutEdit,
+    layout_for_children: crate::style::LayoutEdit,
+    pub(crate) text: crate::style::TextStyle,
+    kind: NodeKind,
+}
+
+impl Inherits {
+    pub(crate) fn of(style: &Style, kind: NodeKind) -> Self {
+        Inherits { layout: style.layout, layout_edit: style.layout_edit, layout_for_children: style.layout_for_children, text: style.text.clone(), kind }
+    }
+
+    pub(crate) fn rules(&self) -> RulesOwn<'_> {
+        RulesOwn { style: RulesStyle { layout: &self.layout, layout_edit: &self.layout_edit, layout_for_children: &self.layout_for_children }, kind: self.kind }
+    }
+}
+
+/// One node's layout rules from its parent's (`Graph::resolve_rules`):
+/// `window` the window's rules, `own` its style and kind (`None` for a
+/// node that is not an element).
+fn rules_step(window: crate::style::LayoutDefaults, own: Option<RulesOwn<'_>>, previous: &RulesNode) -> RulesNode {
+    use crate::style::{Inherit, LayoutEdit, Lookup, Terminal};
+    let terminal = |t: Terminal<crate::style::LayoutDefaults>| match t {
+        Terminal::Root => window,
+        Terminal::Value(rules) => rules,
+    };
+    let Some(RulesOwn { style, kind }) = own else {
+        return RulesNode { rules: window, offers: true, mode: Inherit::DEFAULT, scope: None, find: None, for_children: LayoutEdit::new() };
+    };
+    let parent_edit = previous.for_children;
+    // Its scope: the one it was built in; a text run is in its element's.
+    let scope = style.layout.or_else(|| if kind == NodeKind::Text { previous.scope } else { None });
+    let mode = style.layout_edit.inherit.or(parent_edit.inherit).unwrap_or(previous.mode);
+    let offers = style.layout_edit.offers.or(parent_edit.offers).unwrap_or(true);
+    // A scope entered between it and its parent is nearer than the parent.
+    let entered = match (scope, previous.scope) {
+        (Some(here), above) if above.map(|a| a.id) != Some(here.id) => Some(here.rules),
+        _ => None,
+    };
+    let find = entered.or(if previous.offers { Some(previous.rules) } else { previous.find });
+    let base = match mode {
+        Inherit::From(t) => terminal(t),
+        Inherit::Nearest(Lookup::Parent, or) => if previous.offers { previous.rules } else { terminal(or) },
+        Inherit::Nearest(Lookup::Scope, or) => scope.map_or(terminal(or), |scope| scope.rules),
+        Inherit::Nearest(Lookup::Offering, or) => find.unwrap_or(terminal(or)),
+    };
+    let rules = style.layout_edit.apply(parent_edit.apply(base));
+    RulesNode { rules, offers, mode, scope, find, for_children: *style.layout_for_children }
+}
+
 /// Drop the cached values of `e`'s subtree, `e` included.
 fn forget_subtree<V, C: Cache<El, V>>(graph: &Graph, cache: &mut C, e: El) {
     let mut stack = alloc::vec![e];
@@ -1758,35 +1835,7 @@ impl Graph {
     /// else the parent's `find`. It reads its own style and its parent's
     /// record only: the equation of `Rules`.
     fn resolve_rules(&self, node: El, previous: &RulesNode) -> RulesNode {
-        use crate::style::{Inherit, LayoutEdit, Lookup, Terminal};
-        let window = self.layout_defaults;
-        let terminal = |t: Terminal<crate::style::LayoutDefaults>| match t {
-            Terminal::Root => window,
-            Terminal::Value(rules) => rules,
-        };
-        let Some(data) = self.data(node) else {
-            return RulesNode { rules: window, offers: true, mode: Inherit::DEFAULT, scope: None, find: None, for_children: LayoutEdit::new() };
-        };
-        let style = &data.style;
-        let parent_edit = previous.for_children;
-        // Its scope: the one it was built in; a text run is in its element's.
-        let scope = style.layout.or_else(|| if data.kind == NodeKind::Text { previous.scope } else { None });
-        let mode = style.layout_edit.inherit.or(parent_edit.inherit).unwrap_or(previous.mode);
-        let offers = style.layout_edit.offers.or(parent_edit.offers).unwrap_or(true);
-        // A scope entered between it and its parent is nearer than the parent.
-        let entered = match (scope, previous.scope) {
-            (Some(here), above) if above.map(|a| a.id) != Some(here.id) => Some(here.rules),
-            _ => None,
-        };
-        let find = entered.or(if previous.offers { Some(previous.rules) } else { previous.find });
-        let base = match mode {
-            Inherit::From(t) => terminal(t),
-            Inherit::Nearest(Lookup::Parent, or) => if previous.offers { previous.rules } else { terminal(or) },
-            Inherit::Nearest(Lookup::Scope, or) => scope.map_or(terminal(or), |scope| scope.rules),
-            Inherit::Nearest(Lookup::Offering, or) => find.unwrap_or(terminal(or)),
-        };
-        let rules = style.layout_edit.apply(parent_edit.apply(base));
-        RulesNode { rules, offers, mode, scope, find, for_children: style.layout_for_children }
+        rules_step(self.layout_defaults, self.data(node).map(|data| RulesOwn::of(&data.style, data.kind)), previous)
     }
 
     /// Keep `el`'s static, token-reading style in step with the window's
@@ -2232,6 +2281,10 @@ impl Graph {
         // Its inherited attributes follow the edit of its inputs (before
         // `note`, which may lower it): kept if its own value is unchanged,
         // else resolved again in its subtree (`style::attribute::edited`).
+        if rules_change || text_changed {
+            // The scene resolves what its descendants inherit from these.
+            self.tree.inherits_changed(el);
+        }
         let rules_change = rules_change && attribute::edited(&Rules(self), &mut *self.rules_cache.borrow_mut(), el);
         let text_changed = text_changed && attribute::edited(&TextStyle(self), &mut *self.text_cache.borrow_mut(), el);
         if screen_sized && !self.overlays.screen_sized.contains(&el) {

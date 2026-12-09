@@ -950,6 +950,8 @@ fn rows_moved_by_whole_pixels_keep_their_segments() {
         now += 16.0;
         let _ = app.frame(now);
         let work = app.harness().work();
-        assert!(work.reused >= 15 && work.painted > work.reused, "scale {scale}: {work:?}");
+        // The rows after it are carried whole (`frame::carry`): it and
+        // its ancestors are what paints.
+        assert!(work.reused >= 15 && work.painted >= 1 && work.painted < work.reused, "scale {scale}: {work:?}");
     }
 }

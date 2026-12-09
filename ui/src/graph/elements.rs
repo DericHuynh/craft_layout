@@ -284,6 +284,14 @@ impl Elements {
         true
     }
 
+    /// Records that what `el`'s descendants inherit from its style changed
+    /// (`scene::Resolved`).
+    pub(crate) fn inherits_changed(&mut self, el: El) {
+        if self.contains(el) {
+            self.touch(el);
+        }
+    }
+
     /// Records that `el`'s text or other content changed: it is measured
     /// again.
     pub(crate) fn content_changed(&mut self, el: El) {
