@@ -83,6 +83,10 @@ pub trait Grammar: 'static {
     /// What passes from parent to child (craft_ui: `ResolvedText` and the
     /// layout rules, `RulesNode`).
     type Inherited: PartialEq + Clone + 'static;
+    /// Whether anything passes from parent to child. When not, the root's
+    /// value is every element's, and the scene keeps that one value instead
+    /// of one per element.
+    const INHERITS: bool = true;
 
     /// The element's resolved value from what its parent passes down and
     /// its own style.
@@ -348,7 +352,10 @@ macro_rules! scene_for {
             }
 
             /// `el`'s resolved style (tracking that element alone).
-            pub fn style_of<'a>(&self, cx: &'a Cx, el: El) -> Option<&'a G::Inherited> { cx.get(self.resolved, &el) }
+            pub fn style_of<'a>(&self, cx: &'a Cx, el: El) -> Option<&'a G::Inherited> {
+                if !G::INHERITS && cx.get(self.nodes, &el).is_none() { return None; }
+                inherited::<G>(cx, self.resolved, el)
+            }
 
             /// `el`'s rectangle (tracking that element alone); brings layout up to
             /// date first.
@@ -378,6 +385,12 @@ macro_rules! scene_for {
             }
         }
 
+        /// `el`'s resolved value: its own, or the root's when nothing is
+        /// inherited.
+        fn inherited<'a, G: Grammar>(cx: &'a Cx, resolved: Projection<El, G::Inherited, B>, el: El) -> Option<&'a G::Inherited> {
+            cx.get(resolved, if G::INHERITS { &el } else { &ROOT })
+        }
+
         /// The inherited style's rule: `value(n) = step(value(parent), style(n))`,
         /// redone from the elements changed since its last run, down to where
         /// values stop changing.
@@ -386,6 +399,13 @@ macro_rules! scene_for {
             last_root: &RefCell<Option<G::Inherited>>,
         ) -> usize {
             let root_now = cx[root_value].clone();
+            if !G::INHERITS {
+                // One value, the root's, read for every element.
+                let Some(node) = cx.get(nodes, &ROOT) else { return 0 };
+                let value = g.step(&root_now, &node.style);
+                if out.get(&ROOT) != Some(&value) { out.insert(ROOT, value); }
+                return 1;
+            }
             let changed = out.changed(cx, nodes);
             // The child lists are read whole: a child added or moved is also a
             // changed node, so their changes need no delta here.
@@ -440,28 +460,28 @@ macro_rules! scene_for {
             fn live(&self, el: El) -> bool { self.cx.get(self.nodes, &el).is_some() }
             fn params(&self, el: El) -> Option<LayoutParams> {
                 let node = self.cx.get(self.nodes, &el)?;
-                Some(self.g.params(&node.style, node.content.as_ref(), self.cx.get(self.resolved, &el)?))
+                Some(self.g.params(&node.style, node.content.as_ref(), inherited::<G>(self.cx, self.resolved, el)?))
             }
             fn parent(&self, el: El) -> Option<El> { self.cx.get(self.nodes, &el)?.parent }
             fn children(&self, el: El) -> Vec<El> { self.cx.get(self.children, &el).cloned().unwrap_or_default() }
             fn has_content(&self, el: El) -> bool { self.cx.get(self.nodes, &el).is_some_and(|n| n.content.is_some()) }
             fn measure(&self, el: El, wrap: Option<Lu>) -> Xy<Lu> {
-                self.cx.get(self.nodes, &el).and_then(|node| Some(self.g.measure(node.content.as_ref()?, self.cx.get(self.resolved, &el)?, wrap))).unwrap_or(Xy::new(Lu::ZERO, Lu::ZERO))
+                self.cx.get(self.nodes, &el).and_then(|node| Some(self.g.measure(node.content.as_ref()?, inherited::<G>(self.cx, self.resolved, el)?, wrap))).unwrap_or(Xy::new(Lu::ZERO, Lu::ZERO))
             }
             fn measurer(&self, el: El) -> Option<(Rc<dyn craft_flat::Measure>, u64)> {
                 let node = self.cx.get(self.nodes, &el)?;
-                self.g.measurer(node.content.as_ref()?, self.cx.get(self.resolved, &el)?)
+                self.g.measurer(node.content.as_ref()?, inherited::<G>(self.cx, self.resolved, el)?)
             }
             fn measure_next(&self, el: El, wrap: Lu) -> Option<(Xy<Lu>, Option<Lu>)> {
                 let node = self.cx.get(self.nodes, &el)?;
-                self.g.measure_next(node.content.as_ref()?, self.cx.get(self.resolved, &el)?, wrap)
+                self.g.measure_next(node.content.as_ref()?, inherited::<G>(self.cx, self.resolved, el)?, wrap)
             }
             fn wraps(&self, el: El) -> bool {
-                self.cx.get(self.nodes, &el).and_then(|node| Some(self.g.wraps(node.content.as_ref()?, self.cx.get(self.resolved, &el)?))).unwrap_or(true)
+                self.cx.get(self.nodes, &el).and_then(|node| Some(self.g.wraps(node.content.as_ref()?, inherited::<G>(self.cx, self.resolved, el)?))).unwrap_or(true)
             }
             fn facts(&self, el: El) -> flat::Facts {
                 let children = self.cx.get(self.children, &el).map_or(0, |c| c.len());
-                let (Some(node), Some(resolved)) = (self.cx.get(self.nodes, &el), self.cx.get(self.resolved, &el)) else {
+                let (Some(node), Some(resolved)) = (self.cx.get(self.nodes, &el), inherited::<G>(self.cx, self.resolved, el)) else {
                     let parent = self.cx.get(self.nodes, &el).and_then(|n| n.parent);
                     return flat::Facts { params: None, refused: None, parent_free: false, measurer: None, parent, children, content: false, wraps: true };
                 };
@@ -482,7 +502,7 @@ macro_rules! scene_for {
             }
             fn refused(&self, el: El, params: &LayoutParams) -> Option<alloc::string::String> {
                 let node = self.cx.get(self.nodes, &el)?;
-                self.g.refused(&node.style, node.content.as_ref(), self.cx.get(self.resolved, &el)?, params)
+                self.g.refused(&node.style, node.content.as_ref(), inherited::<G>(self.cx, self.resolved, el)?, params)
             }
         }
 
@@ -511,9 +531,12 @@ macro_rules! scene_for {
             cx.untrack(|cx| {
                 let params_of = |el: El| -> Option<LayoutParams> {
                     let node = cx.get(nodes, &el)?;
-                    Some(g.params(&node.style, node.content.as_ref(), cx.get(resolved, &el)?))
+                    Some(g.params(&node.style, node.content.as_ref(), inherited::<G>(cx, resolved, el)?))
                 };
-                let first = rescaled || st.fresh || changed_nodes.is_none() || changed_styles.is_none() || changed_lists.is_none();
+                // Without inheritance a changed value is the root's, so
+                // every element's.
+                let shared = !G::INHERITS && changed_styles.as_ref().is_some_and(|c| !c.is_empty());
+                let first = shared || rescaled || st.fresh || changed_nodes.is_none() || changed_styles.is_none() || changed_lists.is_none();
                 if first {
                     // From scratch: every rectangle published again.
                     out.reconcile(core::iter::empty());
@@ -537,7 +560,7 @@ macro_rules! scene_for {
                     if f.uncarried.is_empty() {
                         // Every rectangle when the adapter's run published last.
                         let all = !f.published;
-                        f.solve(window, scale.map(|s| s.get().units()), all, |el, rect| if out.get(&el) != Some(&rect) { out.insert(el, rect); run.published += 1; });
+                        f.solve(window, scale.map(|s| s.get().units()), all, |el, rect| if out.set(el, rect) { run.published += 1; });
                         f.published = true;
                         st.fresh = false;
                         st.stale = true;
@@ -603,13 +626,13 @@ macro_rules! scene_for {
                 }
                 let after_flat = st.flat.as_mut().is_some_and(|f| core::mem::replace(&mut f.published, false));
                 st.tree.solve(window, &mut |el, wrap| {
-                    let measured = cx.get(nodes, &el).and_then(|node| Some(g.measure(node.content.as_ref()?, cx.get(resolved, &el)?, wrap)));
+                    let measured = cx.get(nodes, &el).and_then(|node| Some(g.measure(node.content.as_ref()?, inherited::<G>(cx, resolved, el)?, wrap)));
                     measured.unwrap_or(Xy::new(Lu::ZERO, Lu::ZERO))
                 }, &mut |el| {
-                    cx.get(nodes, &el).and_then(|node| Some(g.min_width(node.content.as_ref()?, cx.get(resolved, &el)?))).unwrap_or(Lu::ZERO)
+                    cx.get(nodes, &el).and_then(|node| Some(g.min_width(node.content.as_ref()?, inherited::<G>(cx, resolved, el)?))).unwrap_or(Lu::ZERO)
                 });
                 let publish = |tree: &SceneTree, el: El, out: &mut Draft<'_, El, XyRect, Local, B>, run: &mut LayoutRun| match tree.rect(el) {
-                    Some(rect) => if out.get(&el) != Some(&rect) { out.insert(el, rect); run.published += 1; },
+                    Some(rect) => if out.set(el, rect) { run.published += 1; },
                     None => out.remove(&el),
                 };
                 for el in st.tree.take_moved() { publish(&st.tree, el, out, &mut run); }
@@ -635,7 +658,7 @@ macro_rules! scene_for {
         ) {
             let mut stack = alloc::vec![(el, parent, at)];
             while let Some((el, parent, at)) = stack.pop() {
-                let (Some(node), Some(value)) = (cx.get(nodes, &el), cx.get(resolved, &el)) else { continue };
+                let (Some(node), Some(value)) = (cx.get(nodes, &el), inherited::<G>(cx, resolved, el)) else { continue };
                 let params = g.params(&node.style, node.content.as_ref(), value);
                 if st.tree.live(el) {
                     st.tree.set_params(el, params);

@@ -76,6 +76,9 @@ pub struct Draft<'a, K, V, M: Mode = Local, B: Brand = Dynamic> { cx: &'a Cx<M, 
 impl<'a, K: Ord + Clone, V: PartialEq, M: Mode, B: Brand> Draft<'a, K, V, M, B> {
     /// Sets `key`'s value.
     pub fn insert(&mut self, key: K, v: V) { self.cx.out_write(self.f, &key, Some(v)); }
+    /// Sets `key`'s value; whether that changed it (one lookup, where a
+    /// [`get`](Self::get) to compare and an [`insert`](Self::insert) are two).
+    pub fn set(&mut self, key: K, v: V) -> bool { self.cx.out_write_changed(self.f, &key, Some(v)).1 }
     /// Removes `key`'s entry.
     pub fn remove(&mut self, key: &K) { self.cx.out_write::<K, V>(self.f, key, None); }
     /// `key`'s value now (as this run left it).
@@ -220,16 +223,19 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// removed), if it differs; its slot (none for a key absent and left
     /// so).
     pub(crate) fn out_write<K: Ord + Clone, V: PartialEq>(&self, f: u32, key: &K, v: Option<V>) -> Option<u32> {
+        self.out_write_changed(f, key, v).0
+    }
+
+    /// [`out_write`](Self::out_write), and whether it changed the entry.
+    pub(crate) fn out_write_changed<K: Ord + Clone, V: PartialEq>(&self, f: u32, key: &K, v: Option<V>) -> (Option<u32>, bool) {
         let col = self.keyed_col::<K, V>(f);
         let s = match &v {
-            Some(_) => {
-self.keyed_slot::<K, V>(f, key.clone()).0
-            }
-            None => col.index.get(key)?,
+            Some(_) => self.keyed_slot::<K, V>(f, key.clone()).0,
+            None => match col.index.get(key) { Some(s) => s, None => return (None, false) },
         };
         let had = self.gr().fams[f as usize].marks.get(PRESENT, s);
-        if !had && v.is_none() { return Some(s); }
-        if let (true, Some(v)) = (had, &v) { if unsafe { col.vals[s as usize].assume_init_ref() } == v { return Some(s); } }
+        if !had && v.is_none() { return (Some(s), false); }
+        if let (true, Some(v)) = (had, &v) { if unsafe { col.vals[s as usize].assume_init_ref() } == v { return (Some(s), false); } }
         let old = had.then(|| col.vals[s as usize].as_ptr() as *const ());
         self.note_whole(f, s, old);
         if had { unsafe { col.vals[s as usize].assume_init_drop() } }
@@ -241,7 +247,7 @@ self.keyed_slot::<K, V>(f, key.clone()).0
         }
         self.changed(id(f, s));
         if arrives_or_goes { self.members_changed(f); }
-        Some(s)
+        (Some(s), true)
     }
 
     /// Removes every entry of output collection `f` whose slot is not in

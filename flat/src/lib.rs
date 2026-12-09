@@ -737,6 +737,12 @@ impl Node {
     pub fn slot(self) -> usize { self.slot as usize }
 }
 
+/// A fact a slot's declarations and links decide (`Tree::facts`).
+#[derive(Clone, Copy)]
+enum Fact { DerivedX = 0, DerivedY = 1, Hidden = 2 }
+
+/// No pure min-content kept (`Tree::pure_mins`).
+const NO_MIN: Len = Len::MIN;
 /// No link.
 const NONE: u32 = u32::MAX;
 
@@ -850,8 +856,19 @@ pub struct Tree {
     /// The texts' words (widths, units of 1/65536 px): their content, from
     /// which lines are broken when a solve asks, nothing derived kept.
     words: Vec<u32>,
-    /// The children that declare an [`Item`], by slot: (slot, item id).
-    items: Vec<(u32, u32)>,
+    /// Each slot's [`Item`] id (0, the default, past the end).
+    items: Vec<u32>,
+    /// Each slot's frame id: its declaration's frame, kept beside it so a
+    /// read is one index (`Tree::frame`).
+    frame_ids: Vec<u32>,
+    frame_table: Table<Frame>,
+    /// Bumped by every edit to the tree's shape or declarations (a link, a
+    /// frame, an item): what `facts` holds was read at one shape.
+    shape: u64,
+    /// By slot, facts its declarations and links alone decide, read when
+    /// first asked at the tree's shape: `shape << 6` and, per fact
+    /// ([`Fact`]), a bit for known and one for its value.
+    facts: core::cell::RefCell<Vec<u64>>,
     item_table: Table<Item>,
     /// Along each axis, which slots keep a solved length, and the lengths,
     /// packed by slot.
@@ -864,6 +881,13 @@ pub struct Tree {
     /// folded with its node, or read from the kept lengths where its
     /// subtree did not change ([`Bound::MinContent`]).
     min_contents: core::cell::RefCell<BTreeMap<(u32, u8), Len>>,
+    /// The min-content lengths that read no solved length (its subtree's
+    /// declarations and texts alone), by slot and axis (`NO_MIN`: none):
+    /// kept across solves, each dropped with an edit in its subtree.
+    pure_mins: core::cell::RefCell<Vec<[Len; 2]>>,
+    /// Counts the solved lengths a min-content read (where none were, it
+    /// is pure).
+    length_reads: core::cell::Cell<u64>,
     /// The window of the last solve.
     window: [Len; 2],
     /// Whether a solve has published the kept lengths.
@@ -993,8 +1017,8 @@ impl Tree {
             parent: Vec::new(), last: Vec::new(), next: Vec::new(), kind: Vec::new(), payload: Vec::new(), generation: Vec::new(), free: Vec::new(),
             stacks: Table::new(Stack::DEFAULT), leaves: Table::new(Leaf::DEFAULT), text_table: Table::new(Text::DEFAULT), grids: Table::new(Grid::DEFAULT),
             texts: Vec::new(), free_texts: Vec::new(), measures: Vec::new(), words: Vec::new(),
-            items: Vec::new(), item_table: Table::new(Item::default()),
-            kept: [Plane::default(), Plane::default()], sizes: [Vec::new(), Vec::new()], contents: [BTreeMap::new(), BTreeMap::new()], min_contents: core::cell::RefCell::new(BTreeMap::new()), window: [0; 2],
+            items: Vec::new(), item_table: Table::new(Item::default()), frame_ids: Vec::new(), frame_table: Table::new(Frame::DEFAULT), shape: 1, facts: core::cell::RefCell::new(Vec::new()),
+            kept: [Plane::default(), Plane::default()], sizes: [Vec::new(), Vec::new()], contents: [BTreeMap::new(), BTreeMap::new()], min_contents: core::cell::RefCell::new(BTreeMap::new()), pure_mins: core::cell::RefCell::new(Vec::new()), length_reads: core::cell::Cell::new(0), window: [0; 2],
             solved: false, dirty: Vec::new(), reframed: Vec::new(), wide: Default::default(), scratch: Default::default(), reached: Vec::new(),
         };
         let root = tree.make(root.into(), &[]);
@@ -1061,22 +1085,26 @@ impl Tree {
             }
         };
         self.set_item(slot, spec.item);
+        self.refresh_frame(slot as usize);
         Node { slot, generation: self.generation[slot as usize] }
     }
 
     fn set_item(&mut self, slot: u32, item: Item) {
-        let at = self.items.binary_search_by_key(&slot, |entry| entry.0);
-        match (at, item == Item::default()) {
-            (Ok(at), true) => { self.items.remove(at); }
-            (Ok(at), false) => self.items[at].1 = self.item_table.intern(item),
-            (Err(_), true) => {}
-            (Err(at), false) => { let id = self.item_table.intern(item); self.items.insert(at, (slot, id)); }
+        self.shape += 1;
+        let s = slot as usize;
+        if item == Item::default() {
+            if let Some(id) = self.items.get_mut(s) { *id = 0; }
+            return;
         }
+        let id = self.item_table.intern(item);
+        if self.items.len() <= s { self.items.resize(s + 1, 0); }
+        self.items[s] = id;
     }
 
     /// Links detached `slot` under `parent`, before `before` (one of its
     /// children) or last.
     fn attach(&mut self, slot: u32, parent: u32, before: Option<u32>) {
+        self.shape += 1;
         self.parent[slot as usize] = parent;
         self.summarize(parent, slot, 1);
         let last = self.last[parent as usize];
@@ -1111,6 +1139,7 @@ impl Tree {
 
     /// Unlinks `slot` from its parent.
     fn detach(&mut self, slot: u32) {
+        self.shape += 1;
         self.summarize(self.parent[slot as usize], slot, -1);
         let parent = self.parent[slot as usize] as usize;
         if self.next[slot as usize] == slot {
@@ -1272,6 +1301,7 @@ impl Tree {
             self.wide.get_mut().remove(&slot);
             self.set_item(slot, Item::default());
             (self.kind[s], self.last[s], self.next[s], self.parent[s]) = (Kind::Free, NONE, NONE, NONE);
+            self.refresh_frame(s);
             self.free.push(slot);
         }
         true
@@ -1320,6 +1350,7 @@ impl Tree {
             (Kind::Text, Decl::Text(text)) => { let decl = self.text_table.intern(text); self.texts[self.payload[s] as usize].decl = decl; }
             _ => { self.summarize(parent, node.slot, 1); return false; }
         }
+        self.refresh_frame(s);
         self.set_item(node.slot, spec.item);
         self.summarize(parent, node.slot, 1);
         self.mark(node.slot);
@@ -1402,10 +1433,7 @@ impl Tree {
     }
 
     fn item_of(&self, slot: u32) -> Item {
-        match self.items.binary_search_by_key(&slot, |entry| entry.0) {
-            Ok(at) => self.item_table.list[self.items[at].1 as usize],
-            Err(_) => Item::default(),
-        }
+        self.item_table.list[self.items.get(slot as usize).copied().unwrap_or(0) as usize]
     }
 
     /// `node`'s parent; `None` for the root.
@@ -1492,12 +1520,29 @@ impl Tree {
 
     /// Whether slot `s` or an ancestor is hidden.
     fn hidden_at(&self, s: usize) -> bool {
-        let mut at = s as u32;
-        while at != NONE {
-            if self.frame(at as usize).hidden { return true; }
-            at = self.parent[at as usize];
-        }
-        false
+        if let Some(v) = self.fact(s, Fact::Hidden) { return v; }
+        let parent = self.parent[s];
+        let v = self.frame(s).hidden || (parent != NONE && self.hidden_at(parent as usize));
+        self.keep_fact(s, Fact::Hidden, v)
+    }
+
+    /// Slot `s`'s `fact`, if read at the tree's shape.
+    #[inline]
+    fn fact(&self, s: usize, fact: Fact) -> Option<bool> {
+        let e = *self.facts.borrow().get(s)?;
+        let bit = 2 * fact as u64;
+        (e >> 6 == self.shape && e >> bit & 1 == 1).then_some(e >> (bit + 1) & 1 == 1)
+    }
+
+    /// Keeps slot `s`'s `fact`, `v`, at the tree's shape; gives it back.
+    fn keep_fact(&self, s: usize, fact: Fact, v: bool) -> bool {
+        let mut facts = self.facts.borrow_mut();
+        if facts.len() <= s { facts.resize(s + 1, 0); }
+        let e = &mut facts[s];
+        if *e >> 6 != self.shape { *e = self.shape << 6; }
+        let bit = 2 * fact as u64;
+        *e = *e & !(3 << bit) | 1 << bit | (v as u64) << (bit + 1);
+        v
     }
 
     /// Whether slot `s` keeps its length along `axis`: it is shown, and the
@@ -1517,7 +1562,24 @@ impl Tree {
     }
 
     /// Slot `s`'s frame, read in place (a declaration is large to copy).
+    #[inline]
     fn frame(&self, s: usize) -> &Frame {
+        let frame = &self.frame_table.list[self.frame_ids[s] as usize];
+        debug_assert!(self.kind[s] == Kind::Free || frame == self.declared_frame(s), "slot {s}'s frame id is its declaration's");
+        frame
+    }
+
+    /// Keeps slot `s`'s frame id with its declaration.
+    fn refresh_frame(&mut self, s: usize) {
+        self.shape += 1;
+        // A freed slot declares nothing: the default frame.
+        let id = if self.kind[s] == Kind::Free { 0 } else { self.frame_table.intern(*self.declared_frame(s)) };
+        if self.frame_ids.len() <= s { self.frame_ids.resize(s + 1, 0); }
+        self.frame_ids[s] = id;
+    }
+
+    /// Slot `s`'s frame, read from its declaration.
+    fn declared_frame(&self, s: usize) -> &Frame {
         let at = self.payload[s] as usize;
         match self.kind[s] {
             Kind::Stack | Kind::Free => &self.stacks.list[at].frame,
@@ -1634,6 +1696,14 @@ impl Tree {
     }
 
     fn derived(&self, s: usize, axis: Axis) -> bool {
+        let fact = if axis == 0 { Fact::DerivedX } else { Fact::DerivedY };
+        if let Some(v) = self.fact(s, fact) { return v; }
+        let v = self.derived_now(s, axis);
+        self.keep_fact(s, fact, v)
+    }
+
+    /// [`derived`](Self::derived), read from the declarations.
+    fn derived_now(&self, s: usize, axis: Axis) -> bool {
         // Bounded by its subtree: kept.
         if self.frame(s).min_content_bounded(axis) { return false; }
         // Placed freely: from its parent's content box alone, as across a
@@ -1741,6 +1811,7 @@ impl Tree {
     fn solve_edits(&mut self, changed: Option<&mut Vec<u32>>, before: [Len; 2]) -> usize {
         self.min_contents.get_mut().clear();
         let mut dirty = core::mem::take(&mut self.dirty);
+        for &slot in &dirty { self.drop_pure_mins(slot); }
         dirty.retain(|&slot| self.kind[slot as usize] != Kind::Free && (slot == 0 || self.parent[slot as usize] != NONE));
         // A node bounded by its min-content reads its whole subtree's,
         // which no member carries: an edit below it lays it out again.
@@ -1829,8 +1900,9 @@ impl Tree {
             changed.dedup();
             changed.retain(|&slot| slot == 0 || self.parent[slot as usize] != NONE);
         }
-        // An edit's tables are kept for the next; a large solve's dropped.
-        if scratch.capacity() <= 1 << 12 { self.scratch = Some(scratch); }
+        // The tables are kept for the next solve, unless far larger than the
+        // tree (a solve's are at most a few times its slots).
+        if scratch.capacity() <= (1 << 12).max(8 * self.kind.len()) { self.scratch = Some(scratch); }
         laid_out
     }
 
@@ -1980,8 +2052,30 @@ impl Tree {
     fn min_content(&self, s: usize, axis: Axis) -> Len {
         // The fold's, from this solve's lengths; else read from those kept,
         // not kept, as they may not be solved yet.
-        if let Some(&v) = self.min_contents.borrow().get(&(s as u32, axis as u8)) { return v; }
-        self.min_content_with(s, axis, None, None)
+        if let Some(v) = self.pure_mins.borrow().get(s).map(|m| m[axis]).filter(|&v| v != NO_MIN) { return v; }
+        if let Some(&v) = self.min_contents.borrow().get(&(s as u32, axis as u8)) {
+            self.length_reads.set(self.length_reads.get() + 1);
+            return v;
+        }
+        let reads = self.length_reads.get();
+        let v = self.min_content_with(s, axis, None, None);
+        if self.length_reads.get() == reads {
+            let mut pure = self.pure_mins.borrow_mut();
+            if pure.len() <= s { pure.resize(s + 1, [NO_MIN; 2]); }
+            pure[s][axis] = v;
+        }
+        v
+    }
+
+    /// Drops the pure min-contents an edit to `slot` can change: its own
+    /// and its ancestors'.
+    fn drop_pure_mins(&mut self, slot: u32) {
+        let pure = self.pure_mins.get_mut();
+        let mut at = slot;
+        while at != NONE {
+            if let Some(m) = pure.get_mut(at as usize) { *m = [NO_MIN; 2]; }
+            at = self.parent.get(at as usize).copied().unwrap_or(NONE);
+        }
     }
 
     /// Slot `s`'s min-content length along `axis`, its children's sizes
@@ -1990,18 +2084,20 @@ impl Tree {
     fn min_content_with(&self, s: usize, axis: Axis, child: Option<&dyn Fn(u32) -> Len>, live: Option<(&dyn Fn(u32, Axis) -> Len, &dyn Fn(u32, Axis) -> Len)>) -> Len {
         // Its own length and its children's contents across, this solve's
         // where a fold reads them, else those kept.
-        let own_across = |axis: Axis| live.map_or_else(|| self.length_at(s, axis), |(other, _)| other(s as u32, axis));
-        let content_across = |c: u32, axis: Axis| live.map_or_else(|| self.read_content(c as usize, axis, self.length_at(c as usize, axis)), |(_, content_of)| content_of(c, axis));
+        let read = || self.length_reads.set(self.length_reads.get() + 1);
+        if child.is_some() || live.is_some() { read(); }
+        let own_across = |axis: Axis| { read(); live.map_or_else(|| self.length_at(s, axis), |(other, _)| other(s as u32, axis)) };
+        let content_across = |c: u32, axis: Axis| { read(); live.map_or_else(|| self.read_content(c as usize, axis, self.length_at(c as usize, axis)), |(_, content_of)| content_of(c, axis)) };
         let regular = |c: u32| -> Len {
             match self.frame(c as usize).size[axis] {
                 // In a grid, an automatic minimum sizes its tracks.
                 Size::Fill | Size::Frac(_) if self.frame(c as usize).min[axis] == Some(Bound::Automatic) && self.in_grid(c as usize) => self.min_content(c as usize, axis),
                 Size::Fill | Size::Frac(_) => 0,
                 Size::Px(px) => px,
-                Size::Fit | Size::Aspect(_) => match child {
+                Size::Fit | Size::Aspect(_) => { read(); match child {
                     Some(child) => child(c),
                     None => self.read_content(c as usize, axis, self.length_at(c as usize, axis)),
-                },
+                } },
             }
         };
         // A child's min-content contribution: its own min-content where
@@ -2203,6 +2299,7 @@ impl Tree {
     /// Lays the whole tree out in `window`.
     fn solve_all(&mut self, window: [Len; 2]) -> usize {
         self.min_contents.get_mut().clear();
+        self.pure_mins.get_mut().clear();
         let n = self.kind.len();
         self.window = window;
         self.dirty = Vec::new();
@@ -2508,16 +2605,18 @@ impl Tree {
     /// share times its weight where it fills) within its bounds, a `Fill`
     /// bound being that too. A fraction takes its part of `fractions_of`.
     /// `own` gives a child's own size where it fits its content (unbounded).
-    fn shares(&self, children: &[u32], axis: Axis, room: Len, gap: Len, fractions_of: Len, asks: &dyn Fn(u32) -> Len, own_size: &dyn Fn(u32) -> Len) -> engine::Members {
+    /// Each child's share, by its place in `children` (`None`: it shares
+    /// nothing).
+    fn shares(&self, children: &[u32], axis: Axis, room: Len, gap: Len, fractions_of: Len, asks: &dyn Fn(u32) -> Len, own_size: &dyn Fn(u32) -> Len) -> Vec<Option<Len>> {
         let whole = Some(fractions_of);
         let mut taken = 0;
         // Each one that shares: its own size (none where it fills), and
         // where constrained, the least and most it takes and its weight.
-        let mut sharing: Vec<(u32, Option<Len>, Option<Len>)> = Vec::new();
+        let mut sharing: Vec<(usize, Option<Len>, Option<Len>)> = Vec::new();
         let mut active: Vec<(Len, Len, Len)> = Vec::new();
         let mut weight: Len = 0;
         let mut unconstrained = false;
-        for &c in children {
+        for (k, &c) in children.iter().enumerate() {
             let frame = self.frame(c as usize);
             if !frame.fills(axis) {
                 taken += match frame.size[axis] {
@@ -2545,7 +2644,7 @@ impl Tree {
             // Its share where it is the room: the even share times its
             // weight, then (in units of its size) times that, each rounded.
             let unit = match own { Some(own) if frame.rule[axis].content_unit && own > 0 => Some(own), _ => None };
-            sharing.push((c, own, unit));
+            sharing.push((k, own, unit));
             weight += w;
             // An automatic minimum floors its share uncapped by its fixed
             // size and maximum (which still cap it after).
@@ -2569,11 +2668,12 @@ impl Tree {
         let gaps = if children.len() > 1 { gap * (children.len() as Len - 1) } else { 0 };
         let budget = (room - gaps).max(0) - taken;
         let even = even_share(budget, weight, &mut active, unconstrained).max(0);
-        let mut shares = engine::Members::new();
-        for (c, own, unit) in sharing {
+        let mut shares = alloc::vec![None; children.len()];
+        for (k, own, unit) in sharing {
+            let c = children[k];
             let fill = nearest_even(even * self.item_of(c).fill_weight, PX);
             let fill = unit.map_or(fill, |unit| nearest_even(fill * unit, PX));
-            shares.insert(c, self.clamp_at(c as usize, axis, own.unwrap_or(fill), fill, fractions_of));
+            shares[k] = Some(self.clamp_at(c as usize, axis, own.unwrap_or(fill), fill, fractions_of));
         }
         shares
     }
@@ -2846,7 +2946,8 @@ impl engine::Graph for Tree {
         let padding = stack.frame.padding[axis];
         let room = (own - padding[0] - padding[1]).max(0);
         let main = stack.axis;
-        let gaps = stack.gap * (self.shown(i).count() as Len - 1).max(0);
+        let children: Vec<u32> = self.shown(i).collect();
+        let gaps = stack.gap * (children.len() as Len - 1).max(0);
         let given = |c: u32, share: Option<Len>, across: Len| {
             let frame = self.frame(c as usize);
             // Along the axis, one that shares takes its share.
@@ -2877,7 +2978,6 @@ impl engine::Graph for Tree {
                 o
             };
             let lines = self.lines(i, &stack, main_room, &outer);
-            let children: Vec<u32> = self.shown(i).collect();
             let mut at = 0;
             for (count, thick) in lines {
                 let line = &children[at..at + count as usize];
@@ -2889,26 +2989,28 @@ impl engine::Graph for Tree {
                 let own = |c: u32| if self.asked_hypothetically(&stack, c) {
                     self.hypothetical(c, axis, 1 - axis, self.bound_at(c as usize, 1 - axis, 0))
                 } else { child(c) };
-                let shares = if axis == main { self.shares(line, axis, room, stack.gap, room, &asks, &own) } else { engine::Members::new() };
-                for &c in line {
+                let shares = if axis == main { self.shares(line, axis, room, stack.gap, room, &asks, &own) } else { Vec::new() };
+                for (k, &c) in line.iter().enumerate() {
+                    let share = shares.get(k).copied().flatten();
                     let frame = self.frame(c as usize);
                     let length = match frame.size[axis] {
-                        _ if axis == main && frame.fills(axis) => given(c, shares.get(c), thick),
+                        _ if axis == main && frame.fills(axis) => given(c, share, thick),
                         // A fraction of the wrap's room.
                         Size::Frac(f) if axis == main => self.clamp_with(c as usize, axis, Frame::of(f, room), None, Some(room)),
                         _ if axis == main => self.clamp_with(c as usize, axis, asks(c) - self.margins(c, axis), None, Some(room)),
-                        _ => given(c, shares.get(c), thick),
+                        _ => given(c, share, thick),
                     };
                     out(c, length);
                 }
             }
             return;
         }
-        let children: Vec<u32> = self.shown(i).collect();
         let asks = |c: u32| self.contribution_with(c as usize, axis, || child(c));
-        let shares = if axis == main { self.shares(&children, axis, room, stack.gap, room - gaps, &asks, child) } else { engine::Members::new() };
-        for c in children {
-            out(c, given(c, shares.get(c), room));
+        if axis == main {
+            let shares = self.shares(&children, axis, room, stack.gap, room - gaps, &asks, child);
+            for (c, share) in children.into_iter().zip(shares) { out(c, given(c, share, room)); }
+        } else {
+            for c in children { out(c, given(c, None, room)); }
         }
     }
 

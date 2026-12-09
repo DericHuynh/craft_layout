@@ -20,7 +20,7 @@ use alloc::vec::Vec;
 use crate::{Axis, Len};
 
 /// Slots to lengths, for what a propagation touches: open addressing in a
-/// power-of-two table (a slot's place is its low bits, probed linearly), so a read or write takes constant time and the
+/// power-of-two table (a slot's place hashed, probed linearly), so a read or write takes constant time and the
 /// table grows with what is touched, not with the tree. Cleared in time
 /// proportional to what it held, so a solve's tables are reused.
 #[derive(Clone, Default)]
@@ -64,12 +64,15 @@ impl Members {
         self.order.clear();
     }
 
-    /// Slots are small dense integers: a slot's place is its low bits, so
-    /// a table as large as the tree is an array indexed by slot (walked in
-    /// order, no collisions), and a small one probes from there.
+    /// Slots are small dense integers, taken in runs and strides (a list's
+    /// rows, each so many slots apart): placed by their low bits they would
+    /// pile into long runs of probes wherever the tree outgrows the table.
+    /// A multiplicative hash (Fibonacci's) spreads them: a slot's place is
+    /// the top bits of its product with the golden ratio.
     #[inline]
     fn place(&self, s: u32) -> usize {
-        s as usize & (self.keys.len() - 1)
+        let bits = self.keys.len().trailing_zeros();
+        (s.wrapping_mul(0x9E37_79B9) as u64 >> (32 - bits)) as usize & (self.keys.len() - 1)
     }
 
     #[inline]

@@ -67,6 +67,7 @@ impl Grammar for Params {
     type Style = Styled;
     type Content = Measured;
     type Inherited = ();
+    const INHERITS: bool = false;
 
     fn step(&self, _: &(), _: &Styled) {}
 
