@@ -85,6 +85,31 @@ impl Resolved {
     pub(crate) fn layout_rules(&self) -> crate::style::LayoutDefaults { self.rules.rules }
 }
 
+crate::local::ui_local! {
+    /// Parameters lately made, most recent first: elements built alike
+    /// share one (a kilobyte each), as the store's `ParamsTable` shares
+    /// them. Per thread: resolve's steps may run on the pool.
+    static PARAMS: RefCell<Vec<alloc::sync::Arc<LayoutParams>>> = RefCell::new(Vec::new());
+}
+
+/// `params`, shared with an equal one lately made.
+fn shared(params: LayoutParams) -> alloc::sync::Arc<LayoutParams> {
+    /// Parameters kept to share, at most.
+    const KEPT: usize = 32;
+    PARAMS.with(|kept| {
+        let mut kept = kept.borrow_mut();
+        if let Some(i) = kept.iter().position(|p| **p == params) {
+            let found = kept[i].clone();
+            if i > 0 { kept[..=i].rotate_right(1); }
+            return found;
+        }
+        let made = alloc::sync::Arc::new(params);
+        if kept.len() == KEPT { kept.pop(); }
+        kept.insert(0, made.clone());
+        made
+    })
+}
+
 impl Grammar for Params {
     type Style = Styled;
     type Content = Measured;
@@ -93,7 +118,7 @@ impl Grammar for Params {
         let own = style.own.as_deref();
         let rules = super::rules_step(passed.window, own.map(super::Own::rules), &passed.rules);
         let Some(own) = own else {
-            return Resolved { rules, text: crate::style::ResolvedText::default(), style: None, params: alloc::sync::Arc::new(LayoutParams::DEFAULT), floor: crate::style::ContentFloor::None, ..passed.clone() };
+            return Resolved { rules, text: crate::style::ResolvedText::default(), style: None, params: shared(LayoutParams::DEFAULT), floor: crate::style::ContentFloor::None, ..passed.clone() };
         };
         let text = own.style.text.inherit(&passed.text);
         let fits = |p: &LayoutParams| [crate::style::content_sized(p, craft_layout::Axis::X), crate::style::content_sized(p, craft_layout::Axis::Y)];
@@ -113,7 +138,7 @@ impl Grammar for Params {
             if params.rules.size.x == Size::Fill { params.rules.size.x = Size::FitContent; }
             if params.rules.size.y == Size::Fill { params.rules.size.y = Size::FitContent; }
         }
-        Resolved { window: passed.window, rules, text, style: Some(own.style.clone()), params: alloc::sync::Arc::new(params), floor }
+        Resolved { window: passed.window, rules, text, style: Some(own.style.clone()), params: shared(params), floor }
     }
 
     fn params<'a>(&self, _: &'a Styled, _: Option<&Measured>, resolved: &'a Resolved) -> craft_scene::Lent<'a> {

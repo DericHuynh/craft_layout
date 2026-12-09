@@ -38,9 +38,9 @@ fn site() -> String {
     for line in trace.lines() {
         let line = line.trim();
         if let Some(name) = line.split_once(": ").map(|(_, name)| name) {
-            if (name.starts_with("craft_layout::") || name.starts_with("craft_ui::")) && !name.contains("alloc") {
+            if (name.starts_with("craft_layout::") || name.starts_with("craft_ui::") || name.starts_with("craft_scene::") || name.starts_with("craft_planes::") || name.starts_with("craft_flat::")) && !name.contains("alloc") {
                 frames.push(name.split("::h").next().unwrap_or(name).to_string());
-                if frames.len() == 3 {
+                if frames.len() == 4 {
                     break;
                 }
             }
@@ -213,22 +213,57 @@ fn per_layout_node() -> f64 {
 fn attribution() {
     let n = 4000;
     TRACK.store(2, Ordering::Relaxed);
-    let mut app = Harness::measured(800.0, 600.0, move |_| {
+    // `MEMORY_ROW=inbox`: of inbox rows, not empty divs.
+    let inbox = std::env::var("MEMORY_ROW").is_ok_and(|r| r == "inbox");
+    let n = if inbox { n / 4 } else { n };
+    let mut app = Harness::measured(800.0, 600.0, move |cx| {
         let mut list = column();
-        for _ in 0..n {
-            list = list.child(column());
+        for i in 0..n {
+            list = list.child(if inbox { inbox_row(cx, i) } else { column().into() });
         }
         list.into()
     });
     let _ = app.frame();
     TRACK.store(0, Ordering::Relaxed);
-    let mut sites = SITES.lock().unwrap().clone();
-    sites.sort_by(|a, b| b.1.cmp(&a.1));
-    for (_, size, site) in sites.iter().take(40) {
-        println!("{:7.1} {site}", *size as f64 / n as f64);
+    // By site: bytes per element (per row), and how many blocks.
+    let sites = SITES.lock().unwrap().clone();
+    let mut by: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
+    for (_, size, site) in &sites { let e = by.entry(site.clone()).or_default(); e.0 += size; e.1 += 1; }
+    let mut by: Vec<_> = by.into_iter().collect();
+    by.sort_by(|a, b| b.1.0.cmp(&a.1.0));
+    for (site, (size, count)) in by.iter().take(25) {
+        println!("{:9.1} x{count:<3} {site}", *size as f64 / n as f64);
     }
     drop(app);
 }
+
+
+/// An inbox row as `bench_compare` builds it: ~25 elements, a dozen
+/// bindings.
+fn inbox_row<'x>(cx: &mut Ui<'x>, i: usize) -> View<'x> {
+        let unread = cx.input(i % 3 == 0);
+        let tags = cx.input(i as u32 % 8);
+        let starred = cx.input(i % 5 == 0);
+        let tag = move |b: u32| row().px(px(6.0)).rounded_sm().bg(rgb(0xeef2ff))
+            .style_with(move |cx, s| if cx[tags] & (1 << b) != 0 { s } else { s.hidden() })
+            .child(label(Text::data("tag")).text_xs());
+        let button = |w: &'static str| row().px_2().rounded_md().border_1().child(label(Text::data(w)).text_xs());
+        row().p_3().gap_3().border_1()
+            .style_with(move |cx, s| s.bg(if cx[starred] { rgb(0xeff6ff) } else { rgb(0xffffff) }))
+            .child(column().size_10().rounded_full().bg(rgb(0x4f46e5)).items_center().justify_center()
+                .child(text(move |_| Text::data(format!("S{}", i % 26))).text_sm().font_bold()))
+            .child(column().min_w_0().gap_1()
+                .child(row().items_center().gap_2()
+                    .child(column().size_2().rounded_full().bg(rgb(0x2563eb)).style_with(move |cx, s| if cx[unread] { s } else { s.hidden() }))
+                    .child(text(move |_| Text::data(format!("Sender {i}"))).text_sm().style_with(move |cx, s| if cx[unread] { s.font_bold() } else { s.font_normal() }))
+                    .child(column())
+                    .child(text(move |_| Text::data(format!("{}:00", i % 24))).text_xs()))
+                .child(text(move |_| Text::data(format!("Subject {i}"))).text_sm())
+                .child(text(move |_| Text::data(format!("Preview of message {i}"))).text_sm())
+                .child(row().gap_1p5().child(tag(0)).child(tag(1)).child(tag(2)))
+                .child(row().gap_2().child(button("Reply")).child(button("Archive")).child(button("Star"))))
+            .into()
+    }
 
 #[test]
 fn element_costs() {
@@ -240,6 +275,8 @@ fn element_costs() {
     // Reactive rows: what their bindings cost (`reactive/FAMILIES.md` §7,
     // step 1b's measure).
     per_element("bound text", |cx, i| { let n = cx.input(i as u32); text(move |cx| Text::data(format!("{}", cx[n]))).into() });
+    // An inbox row (`bench_compare`'s): ~25 elements, a dozen bindings.
+    per_element("inbox row", inbox_row);
     per_element("settings row (label, checkbox, switch)", |cx, i| {
         let (on, wifi) = (cx.input(i % 2 == 0), cx.input(false));
         row().child(label(Text::data(&format!("setting {i}")))).child(Checkbox::new(on).label(Text::fixed("on"))).child(Switch::new(wifi).label(Text::fixed("wifi"))).into()
