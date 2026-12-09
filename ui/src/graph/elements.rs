@@ -85,8 +85,9 @@ pub(crate) struct Elements {
     carried: Vec<(El, (i32, i32))>,
     /// While the tree is mirrored into the reactive graph (`graph::scene`):
     /// the elements whose links, parameters or content changed since
-    /// `take_touched`, possibly repeated.
-    touched: Option<Vec<El>>,
+    /// `take_touched`, possibly repeated: those whose links changed, and
+    /// those whose own style or content alone did.
+    touched: Option<(Vec<El>, Vec<El>)>,
     /// craft_flat's tree, where it lays the store out (`flat`).
     flat: Option<alloc::boxed::Box<flat::Flat>>,
     /// Whether the scene lays the store out (`graph::scene::lays_out`):
@@ -280,15 +281,32 @@ impl Elements {
             self.set_hidden(el, above);
         }
         self.register_node_change(el, &old);
-        self.touch(el);
+        self.touch_own(el);
         true
+    }
+
+    /// Keeps `el`'s layout parameters as the scene resolved them
+    /// (`Graph::take_resolved`): `set_params` without telling the scene
+    /// again.
+    pub(crate) fn keep_params(&mut self, el: El, params: LayoutParams) {
+        let Some(id) = self.slot(el).and_then(|slot| slot.params) else { return };
+        let old = *self.params.get(id);
+        if old == params {
+            return;
+        }
+        self.slots[el.index as usize].params = Some(self.params.replace(id, &params));
+        if old.node.disabled != params.node.disabled {
+            let above = self.parent(el).and_then(|parent| self.slot(parent)).is_some_and(|slot| slot.hidden);
+            self.set_hidden(el, above);
+        }
+        self.register_node_change(el, &old);
     }
 
     /// Records that what the scene resolves `el` from changed (its style,
     /// its scroll axes, its anchor: `scene::Resolved`).
     pub(crate) fn own_changed(&mut self, el: El) {
         if self.contains(el) {
-            self.touch(el);
+            self.touch_own(el);
         }
     }
 
@@ -297,7 +315,7 @@ impl Elements {
     pub(crate) fn content_changed(&mut self, el: El) {
         if self.contains(el) {
             self.register_content_change(el);
-            self.touch(el);
+            self.touch_own(el);
         }
     }
 
@@ -387,18 +405,24 @@ impl Elements {
 
     /// Starts (or stops) recording edits for a mirror (`take_touched`).
     pub(crate) fn record_touches(&mut self, on: bool) {
-        self.touched = on.then(Vec::new);
+        self.touched = on.then(Default::default);
     }
 
     /// The elements edited since the last call (`record_touches`).
-    pub(crate) fn take_touched(&mut self) -> Vec<El> {
+    pub(crate) fn take_touched(&mut self) -> (Vec<El>, Vec<El>) {
         self.touched.as_mut().map(core::mem::take).unwrap_or_default()
     }
 
     /// Notes an edit to `el` for the mirror, if one is recording.
     #[inline]
+    /// Records that `el`'s own style or content changed, not its links.
+    fn touch_own(&mut self, el: El) {
+        if let Some(t) = &mut self.touched { t.1.push(el); }
+        if let Some(f) = &mut self.flat { f.touched.push(el); }
+    }
+
     fn touch(&mut self, el: El) {
-        if let Some(t) = &mut self.touched { t.push(el); }
+        if let Some(t) = &mut self.touched { t.0.push(el); }
         if let Some(f) = &mut self.flat { f.touched.push(el); }
     }
 

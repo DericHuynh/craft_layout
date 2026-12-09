@@ -34,34 +34,24 @@ pub(crate) struct Params;
 pub(crate) struct Measured {
     el: El,
     edits: u64,
-    /// Whether it wraps.
-    wraps: bool,
 }
 
-/// An element's style as the scene takes it: its resolved layout
-/// parameters, and why craft_flat cannot carry it beyond them (what the
-/// store keeps outside its parameters: gap rules a grid paints from its
-/// tracks, text that fits its room).
-///
-/// The parameters are shared: they are large, and elements built alike
-/// (a list's rows) have the same ones (`plan_of`).
+/// An element's style as the scene takes it: what it states of its own
+/// (`super::Own`: its style, kind, scroll axes and anchor), from which the
+/// scene resolves its style and layout parameters (`Resolved`). `None`
+/// for a node that is not an element.
 #[derive(Clone, Debug)]
 pub(crate) struct Styled {
-    params: alloc::rc::Rc<LayoutParams>,
-    refused: Option<&'static str>,
-    /// What it states that its children inherit from (`Resolved`): its
-    /// own style and its kind. `None` for a node that is not an element.
     own: Option<alloc::rc::Rc<super::Own>>,
 }
 
 impl PartialEq for Styled {
     fn eq(&self, other: &Self) -> bool {
-        let own = match (&self.own, &other.own) {
+        match (&self.own, &other.own) {
             (Some(a), Some(b)) => alloc::rc::Rc::ptr_eq(a, b) || **a == **b,
             (None, None) => true,
             _ => false,
-        };
-        own && self.refused == other.refused && (alloc::rc::Rc::ptr_eq(&self.params, &other.params) || *self.params == *other.params)
+        }
     }
 }
 
@@ -75,7 +65,6 @@ impl PartialEq for Styled {
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) struct Resolved {
     window: crate::style::LayoutDefaults,
-    viewport: Xy<f32>,
     rules: super::RulesNode,
     pub(crate) text: crate::style::ResolvedText,
     /// Its own style, which its children's parameters read.
@@ -85,11 +74,10 @@ pub(crate) struct Resolved {
 }
 
 impl Resolved {
-    /// What the root inherits under the window's rules `window`, in a
-    /// window of `viewport` logical pixels.
-    fn above_root(window: crate::style::LayoutDefaults, viewport: Xy<f32>) -> Self {
+    /// What the root inherits under the window's rules `window`.
+    fn above_root(window: crate::style::LayoutDefaults) -> Self {
         Resolved {
-            window, viewport, rules: super::RulesNode::above_root(window), text: crate::style::ResolvedText::default(),
+            window, rules: super::RulesNode::above_root(window), text: crate::style::ResolvedText::default(),
             style: None, params: alloc::rc::Rc::new(LayoutParams::DEFAULT), floor: crate::style::ContentFloor::None,
         }
     }
@@ -98,26 +86,10 @@ impl Resolved {
     pub(crate) fn layout_rules(&self) -> crate::style::LayoutDefaults { self.rules.rules }
 }
 
-/// What the store says of `el` beyond its parameters: why craft_flat
-/// cannot carry it, and whether its text wraps.
-fn outside_params(tree: &Elements, el: El, params: &LayoutParams) -> (Option<&'static str>, bool) {
-    let Some(data) = tree.context(el) else { return (None, true) };
-    let text = params.measure.text != craft_layout::TextContent::None;
-    let refused = if data.style.gap_rules.iter().any(Option::is_some) && matches!(params.layout.arrangement, craft_layout::ChildrenLayout::Grid { .. }) {
-        Some("gap rules in a grid (painted from craft_layout's tracks)")
-    } else if text && data.text_style().fit {
-        Some("text that fits its room")
-    } else {
-        None
-    };
-    (refused, !(text && data.text_style().no_wrap))
-}
-
 impl Grammar for Params {
     type Style = Styled;
     type Content = Measured;
     type Inherited = Resolved;
-
     fn step(&self, passed: &Resolved, style: &Styled) -> Resolved {
         let own = style.own.as_deref();
         let rules = super::rules_step(passed.window, own.map(super::Own::rules), &passed.rules);
@@ -127,7 +99,7 @@ impl Grammar for Params {
         let text = own.style.text.inherit(&passed.text);
         let fits = |p: &LayoutParams| [crate::style::content_sized(p, craft_layout::Axis::X), crate::style::content_sized(p, craft_layout::Axis::Y)];
         let context = crate::style::ParamsContext {
-            kind: own.kind, viewport: passed.viewport, hidden: false,
+            kind: own.kind, viewport: own.viewport.unwrap_or(Xy::new(0.0, 0.0)), hidden: false,
             no_wrap: own.kind == crate::style::NodeKind::Text && text.no_wrap,
             parent_fit: if passed.style.is_some() { fits(&passed.params) } else { [false; 2] },
             parent_floor: passed.floor, defaults: rules.rules, scroll: own.scroll,
@@ -142,20 +114,31 @@ impl Grammar for Params {
             if params.rules.size.x == Size::Fill { params.rules.size.x = Size::FitContent; }
             if params.rules.size.y == Size::Fill { params.rules.size.y = Size::FitContent; }
         }
-        Resolved { window: passed.window, viewport: passed.viewport, rules, text, style: Some(own.style.clone()), params: alloc::rc::Rc::new(params), floor }
+        Resolved { window: passed.window, rules, text, style: Some(own.style.clone()), params: alloc::rc::Rc::new(params), floor }
     }
 
-    fn params<'a>(&self, style: &'a Styled, _: Option<&Measured>, _: &Resolved) -> craft_scene::Lent<'a> {
-        craft_scene::Lent::Borrowed(&style.params)
+    fn params<'a>(&self, _: &'a Styled, _: Option<&Measured>, resolved: &'a Resolved) -> craft_scene::Lent<'a> {
+        craft_scene::Lent::Borrowed(&resolved.params)
     }
 
     fn flat(&self) -> bool { flat_in_scene() }
 
-    fn refused(&self, style: &Styled, _: Option<&Measured>, _: &Resolved, _: &LayoutParams) -> Option<alloc::string::String> {
-        style.refused.map(alloc::string::String::from)
+    /// Why craft_flat cannot carry it beyond its parameters (what the store
+    /// keeps outside them): gap rules a grid paints from its tracks, text
+    /// that fits its room.
+    fn refused(&self, style: &Styled, _: Option<&Measured>, resolved: &Resolved, params: &LayoutParams) -> Option<alloc::string::String> {
+        let own = style.own.as_deref()?;
+        let text = params.measure.text != craft_layout::TextContent::None;
+        if own.style.gap_rules.iter().any(Option::is_some) && matches!(params.layout.arrangement, craft_layout::ChildrenLayout::Grid { .. }) {
+            Some("gap rules in a grid (painted from craft_layout's tracks)".into())
+        } else if text && own.kind == crate::style::NodeKind::Text && resolved.text.fit {
+            Some("text that fits its room".into())
+        } else {
+            None
+        }
     }
 
-    fn wraps(&self, content: &Measured, _: &Resolved) -> bool { content.wraps }
+    fn wraps(&self, _: &Measured, resolved: &Resolved) -> bool { wraps(resolved) }
 
     fn measure(&self, content: &Measured, _: &Resolved, wrap: Option<Lu>) -> Xy<Lu> {
         super::with(|g| g.tree.context(content.el).map(|node| node.text_size(wrap))).flatten().unwrap_or(Xy::new(Lu::ZERO, Lu::ZERO))
@@ -165,9 +148,10 @@ impl Grammar for Params {
         super::with(|g| g.tree.context(content.el).and_then(|node| node.text_size_next(wrap))).flatten()
     }
 
-    fn measurer(&self, content: &Measured, _: &Resolved) -> Option<(alloc::rc::Rc<dyn craft_flat::Measure>, u64)> {
-        // (A text that fits its room is refused: `outside_params`.)
-        Some((alloc::rc::Rc::new(UiMeasure(*content)), content.edits ^ (u64::from(content.wraps) << 63)))
+    fn measurer(&self, content: &Measured, resolved: &Resolved) -> Option<(alloc::rc::Rc<dyn craft_flat::Measure>, u64)> {
+        // (A text that fits its room is refused: `refused`.)
+        let wraps = wraps(resolved);
+        Some((alloc::rc::Rc::new(UiMeasure(*content, wraps)), content.edits ^ (u64::from(wraps) << 63)))
     }
 
     fn min_width(&self, content: &Measured, _: &Resolved) -> Lu {
@@ -175,17 +159,23 @@ impl Grammar for Params {
     }
 }
 
-/// A text measured by the graph as craft_flat's solve asks.
-struct UiMeasure(Measured);
+/// Whether an element's text wraps: unless it is text that does not.
+fn wraps(resolved: &Resolved) -> bool {
+    !(resolved.params.measure.text != craft_layout::TextContent::None && resolved.text.no_wrap)
+}
+
+/// A text measured by the graph as craft_flat's solve asks, and whether it
+/// wraps.
+struct UiMeasure(Measured, bool);
 
 impl craft_flat::Measure for UiMeasure {
     fn measure(&self, wrap: Option<craft_flat::Len>) -> (craft_flat::Len, craft_flat::Len) {
-        let size = Params.measure(&self.0, &Resolved::above_root(crate::style::LayoutDefaults::default(), Xy::new(0.0, 0.0)), if self.0.wraps { wrap.map(Lu::from_units) } else { None });
+        let size = Params.measure(&self.0, &Resolved::above_root(crate::style::LayoutDefaults::default()), if self.1 { wrap.map(Lu::from_units) } else { None });
         (size.x.units(), size.y.units())
     }
 
     fn min_width(&self) -> craft_flat::Len {
-        Params.min_width(&self.0, &Resolved::above_root(crate::style::LayoutDefaults::default(), Xy::new(0.0, 0.0))).units()
+        Params.min_width(&self.0, &Resolved::above_root(crate::style::LayoutDefaults::default())).units()
     }
 }
 
@@ -231,6 +221,8 @@ crate::local::window_local! {
     static STATS: RefCell<Option<craft_scene::SceneStats>> = RefCell::new(None);
     /// The bounds log's count the last pass read up to.
     static SINCE: Cell<u64> = Cell::new(0);
+    /// The resolved styles' log count the last pass read up to.
+    static RESOLVED_SINCE: Cell<u64> = Cell::new(0);
 }
 
 #[cfg(feature = "std")]
@@ -330,7 +322,9 @@ enum Step {
     /// Gone from the store (with its subtree).
     Gone(El),
     /// In the store: under `parent`, with these parameters.
-    Put { el: El, depth: u32, parent: Option<El>, style: Styled, wraps: bool, edits: u64, kids: u32 },
+    Put { el: El, depth: u32, parent: Option<El>, style: Styled, edits: u64, kids: u32 },
+    /// In the store, its links as they were: its own style and content.
+    Own { el: El, style: Styled, edits: u64 },
 }
 
 /// One pass's edits, read from the store.
@@ -368,23 +362,12 @@ fn plan(g: &mut Graph, first: bool) -> Plan {
 /// The same, of the store alone.
 fn plan_of(tree: &mut Elements, first: bool, window: Xy<Lu>, scale: Option<craft_layout::PixelScale>, defaults: crate::style::LayoutDefaults, viewport: Xy<f32>) -> Plan {
     let root = tree.root();
-    // One shared copy of each interned entry the pass reads: the store
-    // keeps its entries in place while the pass reads it, so an entry's
-    // address names it.
-    let mut shared: hashbrown::HashMap<usize, alloc::rc::Rc<LayoutParams>> = hashbrown::HashMap::new();
-    let mut share = |params: Option<&LayoutParams>| match params {
-        Some(p) => shared.entry(p as *const LayoutParams as usize).or_insert_with(|| alloc::rc::Rc::new(*p)).clone(),
-        None => alloc::rc::Rc::new(LayoutParams::DEFAULT),
-    };
-    let params = share(tree.params(root));
-    let own = |tree: &Elements, el: El| tree.context(el).map(|data| alloc::rc::Rc::new(super::Own::of(data)));
-    let root_params = Styled { refused: outside_params(tree, root, &params).0, params, own: own(tree, root) };
-    let mut put = |tree: &Elements, el: El, parent: Option<El>, depth: u32| {
-        let params = share(tree.params(el));
-        super::flat_census::note(el, &params, tree.first_child(el).is_some());
-        let (refused, wraps) = outside_params(tree, el, &params);
+    let own = |tree: &Elements, el: El| Styled { own: tree.context(el).map(|data| alloc::rc::Rc::new(super::Own::of(data, viewport))) };
+    let root_params = own(tree, root);
+    let put = |tree: &Elements, el: El, parent: Option<El>, depth: u32| {
+        if let Some(params) = tree.params(el) { super::flat_census::note(el, params, tree.first_child(el).is_some()); }
         let edits = tree.context(el).map_or(0, |node| node.text_generation());
-        Step::Put { el, depth, parent, style: Styled { params, refused, own: own(tree, el) }, wraps, edits, kids: 0 }
+        Step::Put { el, depth, parent, style: own(tree, el), edits, kids: 0 }
     };
     if first {
         // Everything, parents first and each list in order: the scene is
@@ -402,11 +385,20 @@ fn plan_of(tree: &mut Elements, first: bool, window: Xy<Lu>, scale: Option<craft
         }
         return Plan { steps, orders: Vec::new(), ordered: true, window, scale, root, root_params, defaults, viewport };
     }
-    let mut touched = tree.take_touched();
+    let (mut touched, mut own_only) = tree.take_touched();
     // A touched element's content edit is a text change unless it is new.
     touched.sort_unstable();
     touched.dedup();
-    let mut steps = Vec::with_capacity(touched.len());
+    own_only.sort_unstable();
+    own_only.dedup();
+    let mut steps = Vec::with_capacity(touched.len() + own_only.len());
+    // Own edits alone: no links, no order to compare.
+    for &el in &own_only {
+        if touched.binary_search(&el).is_ok() { continue; }
+        let Some(data) = tree.context(el) else { continue };
+        let edits = data.text_generation();
+        steps.push(Step::Own { el, style: own(tree, el), edits });
+    }
     let mut parents = alloc::collections::BTreeSet::new();
     for &el in &touched {
         if !tree.contains(el) {
@@ -430,11 +422,11 @@ fn apply(cx: &mut crate::rx::Ctx<'static>, scene: UiScene, plan: Plan) {
         cx.transaction(|cx| {
             if cx[scene.window] != plan.window { cx[scene.window] = plan.window; }
             if cx[scene.scale] != plan.scale { cx[scene.scale] = plan.scale; }
-            if cx[scene.root_value].window != plan.defaults || cx[scene.root_value].viewport != plan.viewport { cx[scene.root_value] = Resolved::above_root(plan.defaults, plan.viewport); }
+            if cx[scene.root_value].window != plan.defaults { cx[scene.root_value] = Resolved::above_root(plan.defaults); }
             scene.set_style(cx, scene.root(), plan.root_params);
-            let gone: Vec<El> = plan.steps.iter().filter_map(|s| match s { Step::Gone(el) => Some(*el), Step::Put { .. } => None }).collect();
+            let gone: Vec<El> = plan.steps.iter().filter_map(|s| match s { Step::Gone(el) => Some(*el), _ => None }).collect();
             let mut put = plan.steps;
-            if !gone.is_empty() { put.retain(|s| matches!(s, Step::Put { .. })); }
+            if !gone.is_empty() { put.retain(|s| !matches!(s, Step::Gone(_))); }
             for el in gone {
                 let Some(s) = map.remove(&el) else { continue };
                 map.remove_back(&s);
@@ -447,12 +439,22 @@ fn apply(cx: &mut crate::rx::Ctx<'static>, scene: UiScene, plan: Plan) {
                 }
                 scene.remove(cx, s);
             }
-            if !plan.ordered { put.sort_by_key(|s| match s { Step::Put { depth, .. } => *depth, Step::Gone(_) => 0 }); }
+            if !plan.ordered { put.sort_by_key(|s| match s { Step::Put { depth, .. } => *depth, _ => 0 }); }
             for step in put {
-                let Step::Put { el, parent, style: params, wraps, edits, kids, .. } = step else { continue };
+                let (el, parent, params, edits, kids) = match step {
+                    Step::Put { el, parent, style, edits, kids, .. } => (el, parent, style, edits, kids),
+                    Step::Own { el, style, edits } => {
+                        if let Some(&s) = map.get(&el) {
+                            scene.set_style(cx, s, style);
+                            scene.set_content(cx, s, Some(Measured { el, edits }));
+                        }
+                        continue;
+                    }
+                    Step::Gone(_) => continue,
+                };
                 let Some(parent) = parent else { continue };
                 let Some(&p) = map.get(&parent) else { continue };
-                let content = Some(Measured { el, edits, wraps });
+                let content = Some(Measured { el, edits });
                 match map.get(&el).copied() {
                     Some(s) => {
                         scene.set_style(cx, s, params);
@@ -492,7 +494,7 @@ pub(crate) fn sync() {
         let scene = match SCENE.with(|s| s.get()) {
             Some(scene) => scene,
             None => {
-                let (scene, stats) = UiScene::new(cx, Params, plan.root_params.clone(), Resolved::above_root(plan.defaults, plan.viewport), plan.window);
+                let (scene, stats) = UiScene::new(cx, Params, plan.root_params.clone(), Resolved::above_root(plan.defaults), plan.window);
                 STATS.with(|s| *s.borrow_mut() = Some(stats));
                 SCENE.with(|s| s.set(Some(scene)));
                 scene
@@ -527,6 +529,7 @@ fn same(a: &XyRect, b: &XyRect) -> bool {
 /// Forgets the scene: its root is ending.
 pub(crate) fn uninstall() {
     SCENE.with(|s| s.set(None));
+    RESOLVED_SINCE.with(|s| s.set(0));
     MAP.with(|m| m.borrow_mut().clear());
 }
 
@@ -539,17 +542,40 @@ pub(crate) fn pass(window: Xy<Lu>) -> Option<Vec<(El, XyRect)>> {
     let first = SCENE.with(|s| s.get()).is_none();
     let mut plan = super::with(|g| plan(g, first))?;
     plan.window = window;
+    // Elements added, moved or removed: the content around them changed
+    // (a scroll's extent), even where no rectangle that stays moved.
+    if plan.steps.iter().any(|s| !matches!(s, Step::Own { .. })) { super::with(|g| g.geometry_changed()); }
     crate::rx::with_root(|cx| {
         let scene = match SCENE.with(|s| s.get()) {
             Some(scene) => scene,
             None => {
-                let (scene, stats) = UiScene::new(cx, Params, plan.root_params.clone(), Resolved::above_root(plan.defaults, plan.viewport), plan.window);
+                let (scene, stats) = UiScene::new(cx, Params, plan.root_params.clone(), Resolved::above_root(plan.defaults), plan.window);
                 STATS.with(|s| *s.borrow_mut() = Some(stats));
                 SCENE.with(|s| s.set(Some(scene)));
                 scene
             }
         };
         apply(cx, scene, plan);
+        // The styles the edits changed, resolved: the store takes its
+        // copies (texts shaped in them, parameters, floors, directions),
+        // and the texts it shaped again go to the scene before layout
+        // measures them.
+        let (keys, now) = cx.changed_since(scene.resolved, RESOLVED_SINCE.with(|s| s.get()));
+        RESOLVED_SINCE.with(|s| s.set(now));
+        let changed: Vec<(El, Resolved)> = MAP.with(|m| {
+            let m = m.borrow();
+            match keys {
+                Some(keys) => keys.into_iter().filter_map(|s| Some((*m.back(&s)?, cx.get(scene.resolved, &s)?.clone()))).collect(),
+                None => m.iter().filter_map(|(el, s)| Some((*el, cx.get(scene.resolved, s)?.clone()))).collect(),
+            }
+        });
+        if !changed.is_empty() {
+            let reshaped = super::with(|g| { g.take_resolved(changed); self::plan(g, false) });
+            if let Some(mut reshaped) = reshaped {
+                reshaped.window = window;
+                apply(cx, scene, reshaped);
+            }
+        }
         check_resolved(cx, scene);
         let (keys, now) = cx.changed_since(scene.bounds, SINCE.with(|s| s.get()));
         #[cfg(feature = "std")]

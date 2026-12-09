@@ -32,6 +32,8 @@ impl Grammar for Toy {
     type Style = Style;
     type Content = String;
     type Inherited = Resolved;
+    /// Its style and font: what layout reads (its color it does not).
+
 
     fn step(&self, passed: &Resolved, style: &Style) -> Resolved {
         Resolved { font: style.font.unwrap_or(passed.font), color: style.color.unwrap_or(passed.color) }
@@ -266,12 +268,12 @@ fn craft_flat_equals_craft_layout() {
 /// A fresh scene of `scene`'s inputs, its elements in the same preorder.
 fn rebuilt(cx: &mut Cx, scene: Scene<Toy>) -> Scene<Toy> {
     let order = scene.preorder(cx);
-    let (fresh, _) = <Scene<Toy>>::new(cx, Toy, cx.get(scene.nodes, &ROOT).unwrap().style.clone(), cx[scene.root_value].clone(), cx[scene.window]);
+    let (fresh, _) = <Scene<Toy>>::new(cx, Toy, cx.get(scene.styles, &ROOT).unwrap().clone(), cx[scene.root_value].clone(), cx[scene.window]);
     let mut map = BTreeMap::from([(ROOT, ROOT)]);
     for &el in &order[1..] {
         let node = cx.get(scene.nodes, &el).unwrap().clone();
         let parent = map[&node.parent.unwrap()];
-        map.insert(el, fresh.add(cx, parent, node.style, node.content));
+        map.insert(el, fresh.add(cx, parent, cx.get(scene.styles, &el).unwrap().clone(), node.content));
     }
     fresh
 }
@@ -322,12 +324,12 @@ fn edit(cx: &mut Cx, scene: Scene<Toy>, els: &mut Vec<El>, rng: &mut impl Rng) {
 /// inputs, element by element.
 fn check(cx: &mut Cx, scene: Scene<Toy>, seed: u64, step: usize) {
     let order = scene.preorder(cx);
-    let (fresh, _) = <Scene<Toy>>::new(cx, Toy, cx.get(scene.nodes, &ROOT).unwrap().style.clone(), cx[scene.root_value].clone(), cx[scene.window]);
+    let (fresh, _) = <Scene<Toy>>::new(cx, Toy, cx.get(scene.styles, &ROOT).unwrap().clone(), cx[scene.root_value].clone(), cx[scene.window]);
     let mut map = BTreeMap::from([(ROOT, ROOT)]);
     for &el in &order[1..] {
         let node = cx.get(scene.nodes, &el).unwrap().clone();
         let parent = map[&node.parent.unwrap()];
-        map.insert(el, fresh.add(cx, parent, node.style, node.content));
+        map.insert(el, fresh.add(cx, parent, cx.get(scene.styles, &el).unwrap().clone(), node.content));
     }
     for &el in &order {
         let (old, new) = (el, map[&el]);

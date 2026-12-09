@@ -283,18 +283,22 @@ pub(crate) struct Own {
     pub(crate) kind: NodeKind,
     pub(crate) scroll: [bool; 2],
     pub(crate) anchor: Option<(f32, f32)>,
+    /// The window's size, for a style that reads it (screen lengths:
+    /// `reads_viewport`); else none, so a resize leaves it alone.
+    pub(crate) viewport: Option<Xy<f32>>,
 }
 
 impl PartialEq for Own {
     fn eq(&self, other: &Self) -> bool {
-        self.kind == other.kind && self.scroll == other.scroll && self.anchor == other.anchor
+        self.kind == other.kind && self.scroll == other.scroll && self.anchor == other.anchor && self.viewport == other.viewport
             && (Rc::ptr_eq(&self.style, &other.style) || *self.style == *other.style)
     }
 }
 
 impl Own {
-    pub(crate) fn of(data: &Node) -> Self {
-        Own { style: (*data.style).clone(), kind: data.kind, scroll: data.scroll().map_or([false; 2], |s| [s.x, s.y]), anchor: data.anchor_position() }
+    pub(crate) fn of(data: &Node, viewport: Xy<f32>) -> Self {
+        let viewport = reads_viewport(&data.style).then_some(viewport);
+        Own { style: (*data.style).clone(), kind: data.kind, scroll: data.scroll().map_or([false; 2], |s| [s.x, s.y]), anchor: data.anchor_position(), viewport }
     }
 
     pub(crate) fn rules(&self) -> RulesOwn<'_> {
@@ -1114,6 +1118,8 @@ pub(crate) struct Graph {
     /// Counts layouts and scrolls; the paint that recorded the extents saw
     /// `extents_epoch`.
     geometry_epoch: u64,
+    /// `geometry_epoch` as `solve_end` last read the geometry.
+    settled_epoch: u64,
     /// Bumped whenever an element's state bits change: conditions on state
     /// need checking again only then (or after a layout).
     state_epoch: u64,
@@ -1621,6 +1627,7 @@ pub(crate) fn install(width: f32, height: f32) {
         themed: hashbrown::HashMap::new(),
         themed_with: None,
         geometry_epoch: 1,
+        settled_epoch: 0,
         state_epoch: 1,
         state_changes: Some(Vec::new()),
         extents_epoch: 0,
@@ -1781,7 +1788,10 @@ impl Graph {
         let el = self.tree.add(parent, before, params, node)?;
         // Made under the window's rules: under a scope or edit with other
         // rules (a direction, a shrink rule), its parameters follow those.
-        if self.layout_rules(el) != self.layout_defaults {
+        if scene::lays_out() {
+            // The scene resolves its style (`scene::Resolved`).
+            self.tree.own_changed(el);
+        } else if self.layout_rules(el) != self.layout_defaults {
             self.refresh_params(el);
         }
         if let Some(list) = self.a11y.reading.get_mut(&parent) {
@@ -1812,6 +1822,11 @@ impl Graph {
         }
         self.layout_defaults = defaults;
         self.rules_cache.borrow_mut().clear();
+        if scene::lays_out() {
+            // The scene's root value carries them (`scene::Resolved`).
+            self.layout_dirty = true;
+            return;
+        }
         let mut stack = alloc::vec![self.body];
         while let Some(el) = stack.pop() {
             self.refresh_params(el);
@@ -1827,7 +1842,13 @@ impl Graph {
     /// then its parent's child edit and its own edit over the base. Every
     /// step reads only ancestors, so it always ends.
     pub(crate) fn layout_rules(&self, el: El) -> crate::style::LayoutDefaults {
-        let resolved = attribute::resolve::<RustVec, _, _>(&Rules(self), &mut *self.rules_cache.borrow_mut(), el);
+        // Where the scene resolves styles (`scene::Resolved`), the store
+        // keeps no cache: a walk up the chain.
+        let resolved = if scene::lays_out() {
+            attribute::resolve::<RustVec, _, _>(&Rules(self), &mut hashbrown::HashMap::new(), el)
+        } else {
+            attribute::resolve::<RustVec, _, _>(&Rules(self), &mut *self.rules_cache.borrow_mut(), el)
+        };
         #[cfg(debug_assertions)]
         assert_eq!(resolved.rules, self.layout_rules_walk(el), "cached layout rules differ from the walk");
         resolved.rules
@@ -2289,8 +2310,12 @@ impl Graph {
         // else resolved again in its subtree (`style::attribute::edited`).
         // The scene resolves it from its style (`scene::Resolved`).
         self.tree.own_changed(el);
-        let rules_change = rules_change && attribute::edited(&Rules(self), &mut *self.rules_cache.borrow_mut(), el);
-        let text_changed = text_changed && attribute::edited(&TextStyle(self), &mut *self.text_cache.borrow_mut(), el);
+        let scene_resolves = scene::lays_out();
+        let rules_change = rules_change && !scene_resolves && attribute::edited(&Rules(self), &mut *self.rules_cache.borrow_mut(), el);
+        let text_changed = text_changed && !scene_resolves && attribute::edited(&TextStyle(self), &mut *self.text_cache.borrow_mut(), el);
+        if scene_resolves {
+            self.layout_dirty = true;
+        }
         if screen_sized && !self.overlays.screen_sized.contains(&el) {
             self.overlays.screen_sized.push(el);
         }
@@ -2318,9 +2343,11 @@ impl Graph {
             }
             self.apply_order(parent);
         }
-        self.refresh_params(el);
-        for child in self.children(el) {
-            self.refresh_params(child);
+        if !scene_resolves {
+            self.refresh_params(el);
+            for child in self.children(el) {
+                self.refresh_params(child);
+            }
         }
         // Its layout rules pass down: the whole subtree lowers again.
         if rules_change {
@@ -2516,7 +2543,11 @@ impl Graph {
 
 
     pub(crate) fn resolved_text(&self, el: El) -> ResolvedText {
-        let resolved = attribute::resolve::<RustVec, _, _>(&TextStyle(self), &mut *self.text_cache.borrow_mut(), el);
+        let resolved = if scene::lays_out() {
+            attribute::resolve::<RustVec, _, _>(&TextStyle(self), &mut hashbrown::HashMap::new(), el)
+        } else {
+            attribute::resolve::<RustVec, _, _>(&TextStyle(self), &mut *self.text_cache.borrow_mut(), el)
+        };
         #[cfg(debug_assertions)]
         assert_eq!(resolved, self.resolved_text_walk(el), "cached text style differs from the walk");
         resolved
@@ -2551,6 +2582,13 @@ impl Graph {
     /// Recompute `el`'s layout parameters, and its children's while the
     /// change reaches them (an explicit worklist: no recursion).
     fn refresh_params(&mut self, el: El) {
+        if scene::lays_out() {
+            // The scene resolves them from its own inputs (`scene::Resolved`),
+            // and `take_resolved` brings them back.
+            self.tree.own_changed(el);
+            self.layout_dirty = true;
+            return;
+        }
         let mut pending = vec![el];
         while let Some(el) = pending.pop() {
             self.refresh_params_one(el, &mut pending);
@@ -2628,7 +2666,24 @@ impl Graph {
     /// `changed` (the text itself changed), an unchanged style keeps the
     /// shaped block.
     fn refresh_text(&mut self, el: El, changed: bool) {
-        let resolved = self.resolved_text(el);
+        let resolved = if scene::lays_out() {
+            // Its style as the scene last resolved it; one not yet shaped
+            // is shaped once it is resolved (`take_resolved`).
+            match self.data(el) {
+                Some(data) if data.block().is_some() => data.text_style(),
+                _ => {
+                    self.layout_dirty = true;
+                    return;
+                }
+            }
+        } else {
+            self.resolved_text(el)
+        };
+        self.refresh_text_with(el, resolved, changed);
+    }
+
+    /// `refresh_text` with its style resolved: `resolved`.
+    fn refresh_text_with(&mut self, el: El, resolved: ResolvedText, changed: bool) {
         let Some(data) = self.data(el) else { return };
         let format = TextFormat {
             size: resolved.size,
@@ -2666,6 +2721,39 @@ impl Graph {
         }
         self.layout_dirty = true;
         self.paint_dirty = true;
+    }
+
+    /// Brings the store's copies of resolved styles up to date with the
+    /// scene's (`scene::Resolved`), for the elements whose resolved value
+    /// changed: what `refresh_params` and `refresh_text` did as each edit
+    /// was made, done once a pass from the family's changes.
+    pub(crate) fn take_resolved(&mut self, changed: Vec<(El, scene::Resolved)>) {
+        for (el, resolved) in changed {
+            let Some(data) = self.data(el) else { continue };
+            let text = data.kind == NodeKind::Text;
+            let rtl = resolved.layout_rules().dir == crate::style::Dir::Rtl;
+            let turned = data.rtl != rtl;
+            if turned {
+                if let Some(data) = self.data_mut(el) {
+                    data.rtl = rtl;
+                }
+                // Drawn mirrored now, and its text runs the other way.
+                self.invalidate_with(el, crate::invalidation::flags_for(class::INHERITED | class::LAYOUT | class::CLIP | class::RADIUS));
+            }
+            if text {
+                self.refresh_text_with(el, resolved.text, turned);
+            }
+            if self.floor_of(el) != resolved.floor {
+                if let Some(data) = self.data_mut(el) {
+                    data.floor = resolved.floor;
+                }
+                // Its text's min-content width changes with the same params.
+                if text {
+                    self.tree.content_changed(el);
+                }
+            }
+            self.tree.keep_params(el, *resolved.params);
+        }
     }
 
     fn refresh_text_subtree(&mut self, el: El) {
@@ -2943,6 +3031,8 @@ impl Graph {
         // solver re-evaluates whatever the new window size reaches.
         let screen_sized = self.overlays.screen_sized.clone();
         for el in screen_sized {
+            // (Where the scene resolves styles, each reads the window in
+            // its own inputs: `Own::viewport`.)
             self.refresh_params(el);
         }
         self.layout_dirty = true;
@@ -3012,13 +3102,20 @@ impl Graph {
         if !self.layout_dirty { return None; }
         self.layout_dirty = false;
         self.paint_dirty = true;
-        self.geometry_epoch += 1;
+        // Where the scene lays out, a pass that moves nothing (a style
+        // edit) keeps the geometry (`pass_scene`).
+        if !scene::lays_out() {
+            self.geometry_epoch += 1;
+        }
         Some(Xy::new(crate::math::lu(self.viewport.x), crate::math::lu(self.viewport.y)))
     }
 
     /// A pass the scene laid out: its rectangles taken (`None`: the root
     /// was held, so the store solves itself), and the pass ended.
     pub(crate) fn pass_scene(&mut self, window: Xy<craft_layout::Lu>, rects: Option<Vec<(El, craft_layout::XyRect)>>) {
+        if rects.as_ref().is_none_or(|rects| !rects.is_empty()) {
+            self.geometry_epoch += 1;
+        }
         let result = match rects {
             Some(rects) => Ok(self.tree.publish(rects)),
             None => self.tree.solve(window),
@@ -3038,17 +3135,25 @@ impl Graph {
 
     /// After the passes: what reads the settled geometry.
     pub(crate) fn solve_end(&mut self) {
+        // What reads the settled geometry, unless the passes moved nothing
+        // since it last read it (a pass for a style edit alone).
+        let moved = self.geometry_epoch != self.settled_epoch;
         // A sticky element's offset reads the geometry around it.
-        for s in self.sticky.clone() {
-            self.unstick(s);
+        if moved {
+            for s in self.sticky.clone() {
+                self.unstick(s);
+            }
         }
         self.run_after_layout();
         // Content may have shrunk: keep every offset within its new limit.
-        for el in self.scrolled.clone() {
-            if let Some(scroll) = self.data(el).and_then(|data| data.scroll()) {
-                self.scroll_to(el, scroll.offset);
+        if moved {
+            for el in self.scrolled.clone() {
+                if let Some(scroll) = self.data(el).and_then(|data| data.scroll()) {
+                    self.scroll_to(el, scroll.offset);
+                }
             }
         }
+        self.settled_epoch = self.geometry_epoch;
     }
 
 
@@ -3334,13 +3439,18 @@ mod tests {
         inner.set(Some(0x112233));
         h.frame();
         assert_eq!(deep(), Some(outer));
-        let (unchanged, kept) = with(|graph| {
-            let el = graph.find_id(Id::new(Ids::D(0))).unwrap();
-            let before = graph.text_cache.borrow().clone();
-            let changed = attribute::edited(&TextStyle(graph), &mut *graph.text_cache.borrow_mut(), el);
-            (!changed, *graph.text_cache.borrow() == before)
-        }).unwrap();
-        assert!(unchanged && kept, "an edit that changes no value keeps the cache");
+        // The store's cache, where the store resolves styles (the scene's
+        // projection cuts off by itself: `scene::Resolved`).
+        let scene = super::scene::lays_out();
+        if !scene {
+            let (unchanged, kept) = with(|graph| {
+                let el = graph.find_id(Id::new(Ids::D(0))).unwrap();
+                let before = graph.text_cache.borrow().clone();
+                let changed = attribute::edited(&TextStyle(graph), &mut *graph.text_cache.borrow_mut(), el);
+                (!changed, *graph.text_cache.borrow() == before)
+            }).unwrap();
+            assert!(unchanged && kept, "an edit that changes no value keeps the cache");
+        }
         // Another color: the subtree follows.
         inner.set(Some(0x445566));
         h.frame();
@@ -3351,6 +3461,7 @@ mod tests {
         shown.set(false);
         h.frame();
         assert!(with(|graph| !graph.text_cache.borrow().contains_key(&el)).unwrap());
+        let _ = scene;
     }
 
     /// User code that runs while a row is disposed (a destructor of a

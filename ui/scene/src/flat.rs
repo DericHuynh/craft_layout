@@ -257,8 +257,8 @@ impl Flat {
         }
         again.sort_unstable();
         again.dedup();
-        let depth = |el: El| { let (mut d, mut at) = (0u32, el); while let Some(p) = view.parent(at) { at = p; d += 1; } d };
-        let mut again: Vec<(u32, El)> = again.into_iter().map(|el| (depth(el), el)).collect();
+        let mut depths = crate::Depths::default();
+        let mut again: Vec<(u32, El)> = again.into_iter().map(|el| (depths.of(el, |e| Some(view.parent(e))).unwrap_or(0), el)).collect();
         again.sort_unstable();
         // Child lists to put in the scene's order: those of the touched
         // elements (a touched element's list may have changed) and of the
