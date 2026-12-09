@@ -83,16 +83,8 @@ pub(crate) struct Elements {
     /// are not in `moved`, since what paint keeps of them is in their
     /// parents' frames (`frame::offset_px`), which moved with them.
     carried: Vec<(El, (i32, i32))>,
-    /// While the tree is mirrored into the reactive graph (`graph::scene`):
-    /// the elements whose links, parameters or content changed since
-    /// `take_touched`, possibly repeated: those whose links changed, and
-    /// those whose own style or content alone did.
-    touched: Option<(Vec<El>, Vec<El>)>,
     /// craft_flat's tree, where it lays the store out (`flat`).
     flat: Option<alloc::boxed::Box<flat::Flat>>,
-    /// Whether the scene lays the store out (`graph::scene::lays_out`):
-    /// its rectangles come in through `publish`.
-    scene: bool,
     /// Whether the scene laid the last pass out (else the store's own
     /// solve did, the root being held): who to ask about a grid's tracks.
     scene_solved: bool,
@@ -101,7 +93,7 @@ pub(crate) struct Elements {
 impl Elements {
     /// A tree of one element, the root, with `params` and `node`.
     pub(crate) fn new(params: LayoutParams, node: Node) -> Self {
-        let mut tree = Elements { slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), params: ParamsTable::new(), free: Vec::new(), layout: LayoutData::new(), moved: Vec::new(), carried: Vec::new(), touched: None, flat: flat::wanted().then(|| alloc::boxed::Box::new(flat::Flat::new())), scene: super::scene::lays_out(), scene_solved: false };
+        let mut tree = Elements { slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), params: ParamsTable::new(), free: Vec::new(), layout: LayoutData::new(), moved: Vec::new(), carried: Vec::new(), flat: flat::wanted().then(|| alloc::boxed::Box::new(flat::Flat::new())), scene_solved: false };
         let id = tree.params.intern(&params);
         tree.slots.push(Slot { generation: 0, parent: NONE, first: NONE, last: NONE, next: NONE, prev: NONE, params: Some(id), hidden: params.node.disabled, published: false, ticket: 0 });
         tree.nodes.push(Some(node));
@@ -211,6 +203,7 @@ impl Elements {
         let _ = self.register_child_attached(el);
         self.touch(el);
         self.touch(parent);
+        super::scene::linked(self, el);
         Some(el)
     }
 
@@ -239,6 +232,7 @@ impl Elements {
         let hidden = self.slot(parent).is_some_and(|slot| slot.hidden);
         self.set_hidden(el, hidden);
         self.register_child_moved(el);
+        super::scene::linked(self, el);
         true
     }
 
@@ -249,6 +243,7 @@ impl Elements {
         self.touch(el);
         self.touch(parent);
         self.register_child_removing(el);
+        super::scene::unlinked(el);
         self.detach(el);
         self.register_children_change(parent);
         let mut stack = alloc::vec![el.index];
@@ -307,6 +302,7 @@ impl Elements {
     pub(crate) fn own_changed(&mut self, el: El) {
         if self.contains(el) {
             self.touch_own(el);
+            super::scene::restyled(self, el);
         }
     }
 
@@ -316,6 +312,7 @@ impl Elements {
         if self.contains(el) {
             self.register_content_change(el);
             self.touch_own(el);
+            super::scene::content(self, el);
         }
     }
 
@@ -403,26 +400,13 @@ impl Elements {
         core::mem::take(&mut self.carried)
     }
 
-    /// Starts (or stops) recording edits for a mirror (`take_touched`).
-    pub(crate) fn record_touches(&mut self, on: bool) {
-        self.touched = on.then(Default::default);
-    }
-
-    /// The elements edited since the last call (`record_touches`).
-    pub(crate) fn take_touched(&mut self) -> (Vec<El>, Vec<El>) {
-        self.touched.as_mut().map(core::mem::take).unwrap_or_default()
-    }
-
-    /// Notes an edit to `el` for the mirror, if one is recording.
-    #[inline]
-    /// Records that `el`'s own style or content changed, not its links.
+    /// Records that `el`'s own style or content changed, not its links
+    /// (for craft_flat's tree on the store).
     fn touch_own(&mut self, el: El) {
-        if let Some(t) = &mut self.touched { t.1.push(el); }
         if let Some(f) = &mut self.flat { f.touched.push(el); }
     }
 
     fn touch(&mut self, el: El) {
-        if let Some(t) = &mut self.touched { t.0.push(el); }
         if let Some(f) = &mut self.flat { f.touched.push(el); }
     }
 

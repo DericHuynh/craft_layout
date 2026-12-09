@@ -1,27 +1,26 @@
-//! The element tree in the reactive graph (`scene/README.md`, step 3):
-//! the element store's links, layout parameters and text, mirrored into a
-//! [`craft_scene::Scene`] in the root context, so layout is a projection
-//! of the one graph that rules read element by element.
+//! The element tree in the reactive graph (`scene/README.md`, step 3;
+//! FAMILIES_UI.md, stage L): the element store's links, own styles and
+//! text, kept in a [`craft_scene::Scene`] with a context of its own beside
+//! the store, so layout is a projection over element families.
 //!
-//! The store records the elements each edit touches (`Elements::touched`);
-//! once a layout pass, the mirror applies them to the scene: removed
-//! subtrees go, new and moved elements are put under their parent, changed
-//! parameters and text are set, and children are put in the store's
-//! order. Content is measured by the element's own text (`Node`), as the
-//! store's solve measures it.
+//! The store writes each edit through as it makes it (`linked`,
+//! `unlinked`, `restyled`, `content`): an element added or moved is put
+//! under its parent before its next sibling, a removed one goes with its
+//! subtree, a changed own style or text is set. Nothing is queued: a pass
+//! reads the scene's families as they stand (`pass`). The scene's
+//! context is its own, so a write never waits for the UI's root.
 //!
-//! While the graph's own solve still paints, the mirror is an oracle:
+//! While the graph's own solve still paints, the scene is an oracle:
 //! `CRAFT_SCENE=1` turns it on (`CRAFT_SCENE_DEBUG=1` also prints what
-//! each pass compared), and each pass checks that every rectangle
-//! the scene laid out equals the store's (a mismatch panics, naming the
-//! element). With the whole UI suite equal, the store's solve goes and the
-//! scene's projection is the layout.
+//! each pass compared), and each pass checks that every rectangle the
+//! scene laid out equals the store's (a mismatch panics, naming the
+//! element).
 
 use super::{El, Elements, Graph};
 use crate::alloc_prelude::*;
 use core::cell::{Cell, RefCell};
 use craft_layout::{LayoutParams, Lu, Xy, XyRect};
-use craft_scene::{Grammar, Scene, StaticRoot};
+use craft_scene::{Grammar, Scene};
 
 /// craft_ui's layout as a scene's style language, at the parameter level:
 /// an element's style is the layout parameters the graph resolved for it;
@@ -141,11 +140,11 @@ impl Grammar for Params {
     fn wraps(&self, _: &Measured, resolved: &Resolved) -> bool { wraps(resolved) }
 
     fn measure(&self, content: &Measured, _: &Resolved, wrap: Option<Lu>) -> Xy<Lu> {
-        super::with(|g| g.tree.context(content.el).map(|node| node.text_size(wrap))).flatten().unwrap_or(Xy::new(Lu::ZERO, Lu::ZERO))
+        super::peek(|g| g.tree.context(content.el).map(|node| node.text_size(wrap))).flatten().unwrap_or(Xy::new(Lu::ZERO, Lu::ZERO))
     }
 
     fn measure_next(&self, content: &Measured, _: &Resolved, wrap: Lu) -> Option<(Xy<Lu>, Option<Lu>)> {
-        super::with(|g| g.tree.context(content.el).and_then(|node| node.text_size_next(wrap))).flatten()
+        super::peek(|g| g.tree.context(content.el).and_then(|node| node.text_size_next(wrap))).flatten()
     }
 
     fn measurer(&self, content: &Measured, resolved: &Resolved) -> Option<(alloc::rc::Rc<dyn craft_flat::Measure>, u64)> {
@@ -155,7 +154,7 @@ impl Grammar for Params {
     }
 
     fn min_width(&self, content: &Measured, _: &Resolved) -> Lu {
-        super::with(|g| g.tree.context(content.el).map(|node| node.text_min_width())).flatten().unwrap_or(Lu::ZERO)
+        super::peek(|g| g.tree.context(content.el).map(|node| node.text_min_width())).flatten().unwrap_or(Lu::ZERO)
     }
 }
 
@@ -179,7 +178,7 @@ impl craft_flat::Measure for UiMeasure {
     }
 }
 
-type UiScene = Scene<Params, StaticRoot>;
+type UiScene = Scene<Params>;
 
 /// Each mirrored element's scene element and back, by their numbers (a
 /// store slot's, checked against its generation; a scene element's).
@@ -213,16 +212,11 @@ impl Links {
 }
 
 crate::local::window_local! {
-    static SCENE: Cell<Option<UiScene>> = Cell::new(None);
-    /// Each mirrored element's scene element.
-    static MAP: RefCell<Links> = RefCell::new(Links::new());
-    /// What the scene's layout rule knows beyond rectangles (a grid's
-    /// tracks).
-    static STATS: RefCell<Option<craft_scene::SceneStats>> = RefCell::new(None);
-    /// The bounds log's count the last pass read up to.
-    static SINCE: Cell<u64> = Cell::new(0);
-    /// The resolved styles' log count the last pass read up to.
-    static RESOLVED_SINCE: Cell<u64> = Cell::new(0);
+    /// The scene, once a pass has built it.
+    static LIVE: RefCell<Option<Live>> = RefCell::new(None);
+    /// An edit found the scene busy (a pass reading it): the next pass
+    /// builds it again from the store.
+    static STALE: Cell<bool> = Cell::new(false);
 }
 
 #[cfg(feature = "std")]
@@ -317,195 +311,190 @@ pub(crate) fn enabled() -> bool {
     false
 }
 
-/// What the store says about a touched element.
-enum Step {
-    /// Gone from the store (with its subtree).
-    Gone(El),
-    /// In the store: under `parent`, with these parameters.
-    Put { el: El, depth: u32, parent: Option<El>, style: Styled, edits: u64, kids: u32 },
-    /// In the store, its links as they were: its own style and content.
-    Own { el: El, style: Styled, edits: u64 },
-}
-
-/// One pass's edits, read from the store.
-struct Plan {
-    steps: Vec<Step>,
-    /// Parents whose children to put in the store's order, and that order.
-    orders: Vec<(El, Vec<El>)>,
-    /// Whether `steps` come parents first (else they are sorted so).
-    ordered: bool,
-    window: Xy<Lu>,
-    scale: Option<craft_layout::PixelScale>,
-    root: El,
-    root_params: Styled,
-    /// The window's layout rules (`Graph::layout_defaults`).
-    defaults: crate::style::LayoutDefaults,
-    /// The window's size, in logical pixels (`Graph::viewport`).
+/// The scene beside the store: its context, the scene, each element's
+/// scene element, and what the last pass read up to.
+struct Live {
+    cx: craft_scene::Cx,
+    scene: UiScene,
+    links: Links,
+    /// What the layout rule knows beyond rectangles (a grid's tracks).
+    stats: craft_scene::SceneStats,
+    /// The bounds log's count the last pass read up to.
+    since: u64,
+    /// The resolved styles' log count the last pass read up to.
+    resolved_since: u64,
+    /// The window's size, in logical pixels, as an element's own style
+    /// reads it (`super::Own::viewport`).
     viewport: Xy<f32>,
+    /// Elements added, moved or removed since the last pass: the content
+    /// around them changed (a scroll's extent), even where no rectangle
+    /// that stays moved.
+    relinked: bool,
 }
 
-fn depth(tree: &Elements, mut el: El) -> u32 {
-    let mut d = 0;
-    while let Some(p) = tree.parent(el) {
-        el = p;
-        d += 1;
-    }
-    d
+/// `el`'s own style as the scene takes it.
+fn styled(tree: &Elements, el: El, viewport: Xy<f32>) -> Styled {
+    Styled { own: tree.context(el).map(|data| alloc::sync::Arc::new(super::Own::of(data, viewport))) }
 }
 
-/// Reads the edits since the last pass (everything, the first time).
-fn plan(g: &mut Graph, first: bool) -> Plan {
-    let window = Xy::new(crate::math::lu(g.viewport.x), crate::math::lu(g.viewport.y));
-    plan_of(&mut g.tree, first, window, g.pixel_scale, g.layout_defaults, g.viewport)
+/// `el`'s text as the scene takes it.
+fn measured(tree: &Elements, el: El) -> Measured {
+    Measured { el, edits: tree.context(el).map_or(0, |node| node.text_generation()) }
 }
 
-/// The same, of the store alone.
-fn plan_of(tree: &mut Elements, first: bool, window: Xy<Lu>, scale: Option<craft_layout::PixelScale>, defaults: crate::style::LayoutDefaults, viewport: Xy<f32>) -> Plan {
-    let root = tree.root();
-    let own = |tree: &Elements, el: El| Styled { own: tree.context(el).map(|data| alloc::sync::Arc::new(super::Own::of(data, viewport))) };
-    let root_params = own(tree, root);
-    let put = |tree: &Elements, el: El, parent: Option<El>, depth: u32| {
-        if let Some(params) = tree.params(el) { super::flat_census::note(el, params, tree.first_child(el).is_some()); }
-        let edits = tree.context(el).map_or(0, |node| node.text_generation());
-        Step::Put { el, depth, parent, style: own(tree, el), edits, kids: 0 }
-    };
-    if first {
-        // Everything, parents first and each list in order: the scene is
-        // new, so its lists come out as the store's.
-        tree.record_touches(true);
-        let mut steps = Vec::with_capacity(tree.slot_count());
-        let mut stack = alloc::vec![(root, None, 0u32)];
-        let mut kids = Vec::new();
-        while let Some((el, parent, depth)) = stack.pop() {
-            steps.push(put(tree, el, parent, depth));
-            kids.clear();
-            kids.extend(tree.children(el));
-            if let Some(Step::Put { kids: n, .. }) = steps.last_mut() { *n = kids.len() as u32; }
-            stack.extend(kids.iter().rev().map(|&c| (c, Some(el), depth + 1)));
-        }
-        return Plan { steps, orders: Vec::new(), ordered: true, window, scale, root, root_params, defaults, viewport };
-    }
-    let (mut touched, mut own_only) = tree.take_touched();
-    // A touched element's content edit is a text change unless it is new.
-    touched.sort_unstable();
-    touched.dedup();
-    own_only.sort_unstable();
-    own_only.dedup();
-    let mut steps = Vec::with_capacity(touched.len() + own_only.len());
-    // Own edits alone: no links, no order to compare.
-    for &el in &own_only {
-        if touched.binary_search(&el).is_ok() { continue; }
-        let Some(data) = tree.context(el) else { continue };
-        let edits = data.text_generation();
-        steps.push(Step::Own { el, style: own(tree, el), edits });
-    }
-    let mut parents = alloc::collections::BTreeSet::new();
-    for &el in &touched {
-        if !tree.contains(el) {
-            steps.push(Step::Gone(el));
-            continue;
-        }
-        let parent = tree.parent(el);
-        if let Some(p) = parent { parents.insert(p); }
-        parents.insert(el);
-        steps.push(put(tree, el, parent, depth(tree, el)));
-    }
-    let orders = parents.into_iter().filter(|p| tree.contains(*p)).map(|p| (p, tree.children(p).collect())).collect();
-    Plan { steps, orders, ordered: false, window, scale, root, root_params, defaults, viewport }
-}
-
-/// Applies a pass's edits to the scene.
-fn apply(cx: &mut crate::rx::Ctx<'static>, scene: UiScene, plan: Plan) {
-    MAP.with(|map| {
-        let mut map = map.borrow_mut();
-        map.insert(plan.root, scene.root());
+impl Live {
+    /// The whole store's scene, parents first and each list in order.
+    fn build(g: &Graph) -> Live {
+        threads_from_env();
+        let tree = &g.tree;
+        let root = tree.root();
+        let mut cx = craft_scene::Cx::new();
+        let window = Xy::new(crate::math::lu(g.viewport.x), crate::math::lu(g.viewport.y));
+        let (scene, stats) = UiScene::new(&mut cx, Params, styled(tree, root, g.viewport), Resolved::above_root(g.layout_defaults), window);
+        let mut links = Links::new();
+        links.insert(root, scene.root());
+        let mut stack: Vec<(El, craft_scene::El)> = tree.children(root).collect::<Vec<_>>().into_iter().rev().map(|c| (c, scene.root())).collect();
         cx.transaction(|cx| {
-            if cx[scene.window] != plan.window { cx[scene.window] = plan.window; }
-            if cx[scene.scale] != plan.scale { cx[scene.scale] = plan.scale; }
-            if cx[scene.root_value].window != plan.defaults { cx[scene.root_value] = Resolved::above_root(plan.defaults); }
-            scene.set_style(cx, scene.root(), plan.root_params);
-            let gone: Vec<El> = plan.steps.iter().filter_map(|s| match s { Step::Gone(el) => Some(*el), _ => None }).collect();
-            let mut put = plan.steps;
-            if !gone.is_empty() { put.retain(|s| !matches!(s, Step::Gone(_))); }
-            for el in gone {
-                let Some(s) = map.remove(&el) else { continue };
-                map.remove_back(&s);
-                if cx.get(scene.nodes, &s).is_none() { continue; }
-                // What the removal takes with it: its subtree, unmapped.
-                let mut stack: Vec<craft_scene::El> = cx.get(scene.children, &s).cloned().unwrap_or_default();
-                while let Some(at) = stack.pop() {
-                    if let Some(kids) = cx.get(scene.children, &at) { stack.extend(kids.iter().copied()); }
-                    if let Some(el) = map.remove_back(&at) { map.remove(&el); }
-                }
-                scene.remove(cx, s);
-            }
-            if !plan.ordered { put.sort_by_key(|s| match s { Step::Put { depth, .. } => *depth, _ => 0 }); }
-            for step in put {
-                let (el, parent, params, edits, kids) = match step {
-                    Step::Put { el, parent, style, edits, kids, .. } => (el, parent, style, edits, kids),
-                    Step::Own { el, style, edits } => {
-                        if let Some(&s) = map.get(&el) {
-                            scene.set_style(cx, s, style);
-                            scene.set_content(cx, s, Some(Measured { el, edits }));
-                        }
-                        continue;
-                    }
-                    Step::Gone(_) => continue,
-                };
-                let Some(parent) = parent else { continue };
-                let Some(&p) = map.get(&parent) else { continue };
-                let content = Some(Measured { el, edits });
-                match map.get(&el).copied() {
-                    Some(s) => {
-                        scene.set_style(cx, s, params);
-                        scene.set_content(cx, s, content);
-                        if cx.get(scene.nodes, &s).and_then(|n| n.parent) != Some(p) { scene.move_to(cx, s, p, usize::MAX); }
-                    }
-                    None => {
-                        let s = scene.add_expecting(cx, p, params, content, kids as usize);
-                        map.insert(el, s);
-                    }
-                }
-            }
-            for (parent, children) in plan.orders {
-                let Some(&p) = map.get(&parent) else { continue };
-                let want: Vec<craft_scene::El> = children.iter().filter_map(|c| map.get(c).copied()).collect();
-                let Some(have) = cx.get(scene.children, &p).filter(|have| **have != want).cloned() else { continue };
-                // The fewest moves: what stands in order already stays.
-                for (c, before) in craft_scene::reorder(&have, &want) {
-                    let at = before.and_then(|b| cx.get(scene.children, &p).and_then(|list| list.iter().filter(|&&x| x != c).position(|&x| x == b)));
-                    scene.move_to(cx, c, p, at.unwrap_or(usize::MAX));
-                }
+            while let Some((el, p)) = stack.pop() {
+                if let Some(params) = tree.params(el) { super::flat_census::note(el, params, tree.first_child(el).is_some()); }
+                let kids: Vec<El> = tree.children(el).collect();
+                let s = scene.add_expecting(cx, p, styled(tree, el, g.viewport), Some(measured(tree, el)), kids.len());
+                links.insert(el, s);
+                stack.extend(kids.into_iter().rev().map(|c| (c, s)));
             }
         });
+        Live { cx, scene, links, stats, since: 0, resolved_since: 0, viewport: g.viewport, relinked: true }
+    }
+
+    /// Puts `el` where the store has it: under its parent, before its next
+    /// sibling; added (alone, as the store adds) or moved (with its
+    /// subtree).
+    fn link(&mut self, tree: &Elements, el: El) {
+        let Some(parent) = tree.parent(el) else { return };
+        let Some(&p) = self.links.get(&parent) else { STALE.with(|s| s.set(true)); return };
+        self.relinked = true;
+        let me = self.links.get(&el).copied();
+        let at = tree.next_sibling(el).and_then(|b| self.links.get(&b).copied()).and_then(|b| {
+            self.cx.get(self.scene.children, &p).and_then(|list| list.iter().filter(|&&x| Some(x) != me).position(|&x| x == b))
+        }).unwrap_or(usize::MAX);
+        match me {
+            Some(s) => self.scene.move_to(&mut self.cx, s, p, at),
+            None => {
+                if let Some(params) = tree.params(el) { super::flat_census::note(el, params, tree.first_child(el).is_some()); }
+                let s = self.scene.insert(&mut self.cx, p, at, styled(tree, el, self.viewport), Some(measured(tree, el)));
+                self.links.insert(el, s);
+            }
+        }
+    }
+
+    /// Takes `el` and its subtree off.
+    fn unlink(&mut self, el: El) {
+        let Some(s) = self.links.remove(&el) else { return };
+        self.relinked = true;
+        self.links.remove_back(&s);
+        if self.cx.get(self.scene.nodes, &s).is_none() { return; }
+        let mut stack: Vec<craft_scene::El> = self.cx.get(self.scene.children, &s).cloned().unwrap_or_default();
+        while let Some(at) = stack.pop() {
+            if let Some(kids) = self.cx.get(self.scene.children, &at) { stack.extend(kids.iter().copied()); }
+            if let Some(el) = self.links.remove_back(&at) { self.links.remove(&el); }
+        }
+        self.scene.remove(&mut self.cx, s);
+    }
+
+    /// The window's inputs, as the store has them.
+    fn inputs(&mut self, window: Xy<Lu>, scale: Option<craft_layout::PixelScale>, defaults: crate::style::LayoutDefaults) {
+        let (scene, cx) = (self.scene, &mut self.cx);
+        cx.transaction(|cx| {
+            if cx[scene.window] != window { cx[scene.window] = window; }
+            if cx[scene.scale] != scale { cx[scene.scale] = scale; }
+            if cx[scene.root_value].window != defaults { cx[scene.root_value] = Resolved::above_root(defaults); }
+        });
+    }
+
+    /// The resolved styles that changed since the last pass, by store
+    /// element.
+    fn resolved_changes(&mut self) -> Vec<(El, Resolved)> {
+        let (keys, now) = self.cx.changed_since(self.scene.resolved, self.resolved_since);
+        self.resolved_since = now;
+        let (cx, scene, links) = (&self.cx, self.scene, &self.links);
+        match keys {
+            Some(keys) => keys.into_iter().filter_map(|s| Some((*links.back(&s)?, cx.get(scene.resolved, &s)?.clone()))).collect(),
+            None => links.iter().filter_map(|(el, s)| Some((*el, cx.get(scene.resolved, s)?.clone()))).collect(),
+        }
+    }
+
+    /// The rectangles that changed since the last pass (laid out now).
+    fn bounds_changes(&mut self) -> Vec<(El, XyRect)> {
+        let (keys, now) = self.cx.changed_since(self.scene.bounds, self.since);
+        self.since = now;
+        let (cx, scene, links) = (&self.cx, self.scene, &self.links);
+        let mut corners = Default::default();
+        match keys {
+            Some(keys) => keys.into_iter().filter_map(|s| Some((*links.back(&s)?, scene.bounds_with(cx, s, &mut corners)?))).collect(),
+            None => links.iter().filter_map(|(el, s)| Some((*el, scene.bounds_with(cx, *s, &mut corners)?))).collect(),
+        }
+    }
+}
+
+/// Whether the store keeps a scene: where it lays out, or checks it.
+fn kept() -> bool { lays_out() || enabled() }
+
+/// An edit through to the scene, if there is one; one finding it busy
+/// leaves it to be built again.
+fn edit(f: impl FnOnce(&mut Live)) {
+    if !kept() { return; }
+    LIVE.with(|l| match l.try_borrow_mut() {
+        Ok(mut l) => if let Some(live) = l.as_mut() { f(live) },
+        Err(_) => STALE.with(|s| s.set(true)),
     });
 }
 
-/// After the store's solve: brings the scene up to date with the store,
-/// lays it out, and checks every rectangle against the store's.
+/// The store put `el` (new, or moved with its subtree) where it now is.
+pub(crate) fn linked(tree: &Elements, el: El) { edit(|l| l.link(tree, el)); }
+
+/// The store removed `el` and its subtree.
+pub(crate) fn unlinked(el: El) { edit(|l| l.unlink(el)); }
+
+/// `el`'s own style (its style, kind, scroll axes, anchor) changed.
+pub(crate) fn restyled(tree: &Elements, el: El) {
+    edit(|l| if let Some(&s) = l.links.get(&el) { let st = styled(tree, el, l.viewport); l.scene.set_style(&mut l.cx, s, st); });
+}
+
+/// `el`'s text changed.
+pub(crate) fn content(tree: &Elements, el: El) {
+    edit(|l| if let Some(&s) = l.links.get(&el) { l.scene.set_content(&mut l.cx, s, Some(measured(tree, el))); });
+}
+
+/// The window's size, for the own styles that read it: set before they
+/// are restyled.
+pub(crate) fn viewport(size: Xy<f32>) { edit(|l| l.viewport = size); }
+
+/// The scene, built from the store where it is missing or stale.
+fn ensure() -> Option<()> {
+    let stale = STALE.with(|s| s.replace(false));
+    let missing = LIVE.with(|l| l.borrow().is_none());
+    if stale || missing {
+        let live = super::with(|g| Live::build(g))?;
+        LIVE.with(|l| *l.borrow_mut() = Some(live));
+    }
+    Some(())
+}
+
+fn with_live<R>(f: impl FnOnce(&mut Live) -> R) -> Option<R> {
+    LIVE.with(|l| { let mut l = l.try_borrow_mut().ok()?; Some(f(l.as_mut()?)) })
+}
+
+/// After the store's solve: lays the scene out and checks every rectangle
+/// against the store's.
 pub(crate) fn sync() {
     if !enabled() || lays_out() { return; }
-    let first = SCENE.with(|s| s.get()).is_none();
-    // The edits are taken once the root is in hand: a pass nested in one
-    // that holds it (a destructor settling while a row is disposed) leaves
-    // them to the next.
-    let checked = crate::rx::with_root(|cx| {
-        let plan = super::with(|g| plan(g, first))?;
-        let scene = match SCENE.with(|s| s.get()) {
-            Some(scene) => scene,
-            None => {
-                threads_from_env();
-                let (scene, stats) = UiScene::new(cx, Params, plan.root_params.clone(), Resolved::above_root(plan.defaults), plan.window);
-                STATS.with(|s| *s.borrow_mut() = Some(stats));
-                SCENE.with(|s| s.set(Some(scene)));
-                scene
-            }
-        };
-        apply(cx, scene, plan);
-        let pairs: Vec<(El, craft_scene::El)> = MAP.with(|m| m.borrow().iter().map(|(a, b)| (*a, *b)).collect());
-        Some(pairs.into_iter().map(|(el, s)| (el, scene.bounds_of(cx, s))).collect::<Vec<_>>())
-    });
-    let Some(Some(checked)) = checked else { return };
+    if ensure().is_none() { return; }
+    let Some((window, scale, defaults)) = super::with(|g| (Xy::new(crate::math::lu(g.viewport.x), crate::math::lu(g.viewport.y)), g.pixel_scale, g.layout_defaults)) else { return };
+    let Some(checked) = with_live(|l| {
+        l.inputs(window, scale, defaults);
+        let (cx, scene) = (&l.cx, l.scene);
+        l.links.iter().map(|(el, s)| (*el, scene.bounds_of(cx, *s))).collect::<Vec<_>>()
+    }) else { return };
     super::flat_census::flush();
     super::with(|g| {
         let total = checked.len();
@@ -527,67 +516,34 @@ fn same(a: &XyRect, b: &XyRect) -> bool {
     a.x == b.x && a.y == b.y
 }
 
-/// Forgets the scene: its root is ending.
+/// Forgets the scene: its root is ending, or a new store starts.
 pub(crate) fn uninstall() {
-    SCENE.with(|s| s.set(None));
-    RESOLVED_SINCE.with(|s| s.set(0));
-    MAP.with(|m| m.borrow_mut().clear());
+    // (Its context goes after the borrow: dropping rules may reach back.)
+    let live = LIVE.with(|l| l.try_borrow_mut().ok().and_then(|mut l| l.take()));
+    drop(live);
+    STALE.with(|s| s.set(false));
 }
 
-/// A layout pass by the scene: the store's edits since the last pass
-/// applied to it, and the rectangles that changed. `None` while the root
-/// is held (a pass nested in one that holds it): the store solves itself,
-/// and the edits wait for the next pass.
+/// A layout pass by the scene: its families read as the store's edits
+/// left them, and the rectangles that changed. `None` without a store.
 pub(crate) fn pass(window: Xy<Lu>) -> Option<Vec<(El, XyRect)>> {
-    if !crate::rx::root_free() { return None; }
-    let first = SCENE.with(|s| s.get()).is_none();
-    let mut plan = super::with(|g| plan(g, first))?;
-    plan.window = window;
-    // Elements added, moved or removed: the content around them changed
-    // (a scroll's extent), even where no rectangle that stays moved.
-    if plan.steps.iter().any(|s| !matches!(s, Step::Own { .. })) { super::with(|g| g.geometry_changed()); }
-    crate::rx::with_root(|cx| {
-        let scene = match SCENE.with(|s| s.get()) {
-            Some(scene) => scene,
-            None => {
-                let (scene, stats) = UiScene::new(cx, Params, plan.root_params.clone(), Resolved::above_root(plan.defaults), plan.window);
-                STATS.with(|s| *s.borrow_mut() = Some(stats));
-                SCENE.with(|s| s.set(Some(scene)));
-                scene
-            }
-        };
-        apply(cx, scene, plan);
-        // The styles the edits changed, resolved: the store takes its
-        // copies (texts shaped in them, parameters, floors, directions),
-        // and the texts it shaped again go to the scene before layout
-        // measures them.
-        let (keys, now) = cx.changed_since(scene.resolved, RESOLVED_SINCE.with(|s| s.get()));
-        RESOLVED_SINCE.with(|s| s.set(now));
-        let changed: Vec<(El, Resolved)> = MAP.with(|m| {
-            let m = m.borrow();
-            match keys {
-                Some(keys) => keys.into_iter().filter_map(|s| Some((*m.back(&s)?, cx.get(scene.resolved, &s)?.clone()))).collect(),
-                None => m.iter().filter_map(|(el, s)| Some((*el, cx.get(scene.resolved, s)?.clone()))).collect(),
-            }
-        });
-        if !changed.is_empty() {
-            let reshaped = super::with(|g| { g.take_resolved(changed); self::plan(g, false) });
-            if let Some(mut reshaped) = reshaped {
-                reshaped.window = window;
-                apply(cx, scene, reshaped);
-            }
-        }
-        check_resolved(cx, scene);
-        let (keys, now) = cx.changed_since(scene.bounds, SINCE.with(|s| s.get()));
-        #[cfg(feature = "std")]
-        report();
-        SINCE.with(|s| s.set(now));
-        match keys {
-            // Each element whose rectangle the pass changed.
-            Some(keys) => MAP.with(|m| { let m = m.borrow(); let mut corners = Default::default(); keys.into_iter().filter_map(|s| Some((*m.back(&s)?, scene.bounds_with(cx, s, &mut corners)?))).collect() }),
-            None => MAP.with(|m| { let mut corners = Default::default(); m.borrow().iter().filter_map(|(el, s)| Some((*el, scene.bounds_with(cx, *s, &mut corners)?))).collect() }),
-        }
-    })
+    ensure()?;
+    let (scale, defaults) = super::with(|g| (g.pixel_scale, g.layout_defaults))?;
+    // The styles the edits changed, resolved: the store takes its copies
+    // (texts shaped in them, parameters, floors, directions); the texts it
+    // shaped again reach the scene (`content`) before layout measures them.
+    let (changed, relinked) = with_live(|l| { l.inputs(window, scale, defaults); (l.resolved_changes(), core::mem::take(&mut l.relinked)) })?;
+    if relinked { super::with(|g| g.geometry_changed()); }
+    if !changed.is_empty() {
+        super::with(|g| g.take_resolved(changed));
+    }
+    // An edit that found the scene busy: built again, read whole.
+    if STALE.with(|s| s.get()) { ensure()?; with_live(|l| { l.inputs(window, scale, defaults); l.resolved_changes() }); }
+    check_resolved();
+    let rects = with_live(Live::bounds_changes)?;
+    #[cfg(feature = "std")]
+    report();
+    Some(rects)
 }
 
 /// The scene's threads: `CRAFT_THREADS` (0 or unset: one per core; 1:
@@ -605,16 +561,16 @@ fn threads_from_env() {
 /// With `CRAFT_SCENE_STYLE=check` (a std build): every element's resolved
 /// style in the scene equals what the store's caches resolve for it
 /// (a mismatch panics, naming the element).
-fn check_resolved(cx: &crate::rx::Ctx<'static>, scene: UiScene) {
+fn check_resolved() {
     #[cfg(feature = "std")]
     {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if !*ON.get_or_init(|| std::env::var("CRAFT_SCENE_STYLE").as_deref() == Ok("check")) { return; }
-        let pairs: Vec<(El, craft_scene::El)> = MAP.with(|m| m.borrow().iter().map(|(a, b)| (*a, *b)).collect());
+        let Some(pairs) = with_live(|l| l.links.iter().filter_map(|(el, s)| Some((*el, l.scene.style_of(&l.cx, *s).cloned()))).collect::<Vec<_>>()) else { return };
         super::with(|g| {
-            for (el, s) in pairs {
+            for (el, resolved) in pairs {
                 if !g.tree.contains(el) || g.data(el).is_none() { continue; }
-                let Some(resolved) = scene.style_of(cx, s) else { panic!("the scene resolved no style for {el:?}") };
+                let Some(resolved) = resolved else { panic!("the scene resolved no style for {el:?}") };
                 assert_eq!(resolved.layout_rules(), g.layout_rules(el), "the scene's layout rules for {el:?} differ from the store's");
                 assert_eq!(resolved.text, g.resolved_text(el), "the scene's text style for {el:?} differs from the store's");
                 assert_eq!(Some(&*resolved.params), g.tree.params(el), "the scene's layout parameters for {el:?} differ from the store's");
@@ -622,7 +578,6 @@ fn check_resolved(cx: &crate::rx::Ctx<'static>, scene: UiScene) {
             }
         });
     }
-    let _ = (cx, scene);
 }
 
 /// With `CRAFT_FLAT_REPORT` set, which engine laid the pass out: craft_flat,
@@ -631,9 +586,8 @@ fn check_resolved(cx: &crate::rx::Ctx<'static>, scene: UiScene) {
 fn report() {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if !*ON.get_or_init(|| std::env::var_os("CRAFT_FLAT_REPORT").is_some()) || !flat_in_scene() { return; }
-    STATS.with(|st| {
-        let st = st.borrow();
-        let Some(st) = st.as_ref() else { return };
+    with_live(|l| {
+        let st = &l.stats;
         if st.flat_laid_out() { std::eprintln!("flat: laid out"); return; }
         let uncarried = st.flat_uncarried();
         let mut reasons = std::collections::BTreeMap::<String, usize>::new();
@@ -645,13 +599,11 @@ fn report() {
 /// The grid `el` lays its children out in, as the scene's last layout
 /// says (where the scene lays the store out).
 pub(crate) fn grid_geometry(el: El) -> Option<craft_layout::GridGeometry> {
-    let s = MAP.with(|m| m.borrow().get(&el).copied())?;
-    STATS.with(|st| st.borrow().as_ref()?.grid_geometry(s))
+    with_live(|l| l.stats.grid_geometry(*l.links.get(&el)?)).flatten()
 }
 
 /// The cell grid child `el` was placed in, `[column, row]`, as the
 /// scene's last layout says.
 pub(crate) fn grid_cell(el: El) -> Option<[u32; 2]> {
-    let s = MAP.with(|m| m.borrow().get(&el).copied())?;
-    STATS.with(|st| st.borrow().as_ref()?.grid_cell(s))
+    with_live(|l| l.stats.grid_cell(*l.links.get(&el)?)).flatten()
 }
