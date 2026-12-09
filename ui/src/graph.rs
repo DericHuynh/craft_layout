@@ -29,6 +29,7 @@ mod focus;
 mod a11y;
 mod overlays;
 mod inputs;
+mod pool;
 use crate::invalidation::class;
 use crate::memory::RustVec;
 use crate::style::attribute::{self, Cache, Inherit};
@@ -514,10 +515,11 @@ pub(crate) struct Node {
     /// Its children by extent, for walks over many children; rebuilt after
     /// a child's extent, the children or their order change.
     index: Cell<Option<Rc<frame::ChildIndex>>>,
-    /// Text content, for text elements.
-    text_part: Option<Box<TextPart>>,
-    /// Everything else an element may set, stored only once it sets any.
-    extra: Option<Box<Extra>>,
+    /// Text content, for text elements (its box reused, `pool`).
+    text_part: Option<pool::Pooled<TextPart>>,
+    /// Everything else an element may set, stored only once it sets any
+    /// (its box reused, `pool`).
+    extra: Option<pool::Pooled<Extra>>,
 }
 
 /// A text element's content: its text, and the text shaped with its
@@ -537,6 +539,9 @@ pub(crate) struct TextPart {
     /// whenever its size at some width may (its block or text style).
     generation: u64,
 }
+
+pool::recycle!(TextPart, TEXT_PARTS);
+pool::recycle!(Extra, EXTRAS);
 
 /// The last text generation given out (`TextPart::generation`).
 static TEXT_GENERATIONS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
