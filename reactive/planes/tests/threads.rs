@@ -159,3 +159,30 @@ fn a_panicking_edit_drops_the_rest() {
         assert_eq!(cx[x], 5);
     });
 }
+
+/// `Pool::map`: the same values, in order, on one thread and on four, and
+/// from inside a rule settling on the pool.
+#[test]
+fn pool_maps_in_order() {
+    use craft_planes::Pool;
+    let items: Vec<u64> = (0..10_000).collect();
+    let f = |x: &u64| x.wrapping_mul(2654435761) % 1000;
+    let one: Vec<u64> = items.iter().map(f).collect();
+    for threads in [1, 2, 4] {
+        assert_eq!(Pool::of(threads).map(&items, 64, f), one);
+        assert_eq!(Pool::of(threads).map(&items, 100_000, f), one);
+    }
+    assert!(Pool::of(4).map(&[] as &[u64], 1, f).is_empty());
+    // From a rule on the pool's threads (a nested scope).
+    let mut cx = craft_planes::Cx::<craft_planes::Shared>::new();
+    let x = cx.input(3u64);
+    let ds: Vec<_> = (0..512u64).map(|i| cx.derive(move |cx| {
+        let v: Vec<u64> = (0..200).map(|j| j + i + cx[x]).collect();
+        Pool::of(4).map(&v, 16, |a| a * 2).iter().sum::<u64>()
+    })).collect();
+    cx.settle_on(4);
+    for (i, d) in ds.iter().enumerate() {
+        let want: u64 = (0..200u64).map(|j| (j + i as u64 + 3) * 2).sum();
+        assert_eq!(cx[*d], want);
+    }
+}

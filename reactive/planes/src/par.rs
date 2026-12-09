@@ -183,6 +183,36 @@ impl Pool {
     /// How many threads.
     pub fn threads(&self) -> usize { self.threads }
 
+    /// The process's pool of `threads` threads, made at first use (the one
+    /// `settle_on(threads)` settles on).
+    pub fn of(threads: usize) -> &'static Pool { Pool::shared(threads) }
+
+    /// The process's pool of one thread per core.
+    pub fn machine() -> &'static Pool { Pool::shared(std::thread::available_parallelism().map_or(1, |n| n.get())) }
+
+    /// `f` of each of `items`, in order: in runs of at least `least` items
+    /// over the pool's threads (on this thread, when there are fewer than
+    /// two runs' worth or one thread). Pure work, for a rule to split what
+    /// it computes from values it read: `f` reads no cell (a context is
+    /// not `Sync`, so `f` cannot hold one).
+    pub fn map<T: Sync, R: Send>(&self, items: &[T], least: usize, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+        let least = least.max(1);
+        let runs = (items.len() / least).min(self.threads * 4);
+        if self.threads < 2 || runs < 2 {
+            return items.iter().map(f).collect();
+        }
+        let per = items.len().div_ceil(runs);
+        let mut out: Vec<Option<R>> = Vec::with_capacity(items.len());
+        out.resize_with(items.len(), || None);
+        let f = &f;
+        self.pool.scope(|s| {
+            for (ins, outs) in items.chunks(per).zip(out.chunks_mut(per)) {
+                s.spawn(move |_| for (i, o) in ins.iter().zip(outs) { *o = Some(f(i)); });
+            }
+        });
+        out.into_iter().map(|r| r.expect("each item mapped")).collect()
+    }
+
     /// A pool of `threads` threads for the process, made at first use: one
     /// per size, found by the size (no lock once made).
     fn shared(threads: usize) -> &'static Pool {
