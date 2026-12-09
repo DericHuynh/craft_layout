@@ -327,6 +327,27 @@ impl Inherit for TextStyle<'_> {
 /// Hash-consed styles (`FRAMEWORK.md` §8.4): equal styles share one `Rc`,
 /// found by a fingerprint, so interning compares a new style only with the
 /// few live styles that have the same fingerprint.
+/// An element's style layers and what each sets (the inspector's).
+pub(crate) type Layers = Rc<[(String, Vec<&'static str>)]>;
+
+/// Layer lists in use, each once.
+#[derive(Default)]
+struct LayerLists { set: hashbrown::HashSet<Layers>, kept: usize }
+
+impl LayerLists {
+    fn intern(&mut self, layers: Vec<(String, Vec<&'static str>)>) -> Layers {
+        if let Some(shared) = self.set.get(&layers[..]) { return shared.clone(); }
+        // Grown to twice what was kept: lists no element holds go.
+        if self.set.len() >= 2 * self.kept.max(64) {
+            self.set.retain(|l| Rc::strong_count(l) > 1);
+            self.kept = self.set.len();
+        }
+        let shared: Layers = layers.into();
+        self.set.insert(shared.clone());
+        shared
+    }
+}
+
 #[derive(Default)]
 struct Styles {
     table: hashbrown::HashMap<u64, Vec<alloc::rc::Weak<Style>>>,
@@ -377,10 +398,35 @@ impl Styles {
 /// A fingerprint of a style that equal styles share (numbers by value, with
 /// both zeros alike; enums by variant; lists by length). It only narrows
 /// the styles `Styles::intern` compares.
+/// FxHash's mix, unseeded: the same words, the same hash.
+struct Fx(u64);
+impl core::hash::Hasher for Fx {
+    #[inline]
+    fn finish(&self) -> u64 { self.0 }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) { for &b in bytes { self.write_u64(b as u64); } }
+    #[inline]
+    fn write_u8(&mut self, x: u8) { self.write_u64(x as u64) }
+    #[inline]
+    fn write_u16(&mut self, x: u16) { self.write_u64(x as u64) }
+    #[inline]
+    fn write_u32(&mut self, x: u32) { self.write_u64(x as u64) }
+    #[inline]
+    fn write_i32(&mut self, x: i32) { self.write_u64(x as u32 as u64) }
+    #[inline]
+    fn write_usize(&mut self, x: usize) { self.write_u64(x as u64) }
+    #[inline]
+    fn write_isize(&mut self, x: isize) { self.write_u64(x as u64) }
+    #[inline]
+    fn write_u64(&mut self, x: u64) { self.0 = (self.0.rotate_left(5) ^ x).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95); }
+}
+
 fn fingerprint(style: &Style) -> u64 {
-    use core::hash::{BuildHasher, Hash, Hasher};
+    use core::hash::{Hash, Hasher};
     use core::mem::discriminant;
-    let mut h = hashbrown::DefaultHashBuilder::default().build_hasher();
+    // A fixed hash: a fingerprint is compared across calls (a default
+    // builder is seeded afresh each time, and equal styles never met).
+    let mut h = Fx(0);
     let num = |h: &mut dyn Hasher, x: f32| h.write_u32(if x == 0.0 { 0 } else { x.to_bits() });
     for x in style.padding.iter().chain(&style.gap).chain(&style.border).chain(&style.radius).chain(&style.outline) {
         num(&mut h, *x);
@@ -521,7 +567,7 @@ pub(crate) struct Extra {
     /// Arrow keys move focus spatially inside it (`arrow_navigation`).
     pub arrows: bool,
     /// Its style's layers and what each sets (`Command::Layers`).
-    layers: Option<Box<[(String, Vec<&'static str>)]>>,
+    layers: Option<Layers>,
     pub scroll: Watched<Option<Scroll>, { class::SCROLL_SETUP }>,
     pub canvas: Watched<Option<Rc<Vec<CanvasOp>>>, { class::CREATED }>,
     pub icon: Watched<Option<IconPaint>, { class::CREATED }>,
@@ -946,6 +992,9 @@ pub(crate) struct Graph {
     ids: Vec<Option<El>>,
     /// Recently stored styles: elements styled alike share one.
     styles: Styles,
+    /// The inspector's layer lists, shared: elements built alike list
+    /// the same layers (one list, not one each, to make and to free).
+    layer_lists: LayerLists,
     /// Each element's resolved layout rules (`layout_rules`), an inherited
     /// attribute kept per node: a node resolves from its parent's record in
     /// O(1). Entries of a subtree go when a rule input in it changes.
@@ -1208,7 +1257,12 @@ crate::local::window_local! {
 
 // Graph mutations waiting for the graph (`send`).
 crate::local::window_local! {
-    static COMMANDS: RefCell<Vec<Command>> = RefCell::new(Vec::new());
+    static COMMANDS: RefCell<alloc::collections::VecDeque<Command>> = RefCell::new(alloc::collections::VecDeque::new());
+}
+
+// The window is ending (`end_window`).
+crate::local::window_local! {
+    static ENDING: core::cell::Cell<bool> = core::cell::Cell::new(false);
 }
 
 /// Run `f` on the installed graph, or return `None` when there is none or it
@@ -1294,7 +1348,9 @@ pub(crate) fn set(el: El, attr: Attr) {
 /// Apply `command` to the graph now, after any queued before it, or queue it
 /// while the graph is busy.
 pub(crate) fn send(command: Command) {
-    COMMANDS.with(|commands| commands.borrow_mut().push(command));
+    // The window ending: its elements go with the graph, whole.
+    if matches!(command, Command::Remove(_)) && ENDING.with(|e| e.get()) { return; }
+    COMMANDS.with(|commands| commands.borrow_mut().push_back(command));
     let _ = with(|_| ());
 }
 
@@ -1304,10 +1360,9 @@ impl Graph {
         // before anything queued now.
         let pending = PENDING.with(|p| core::mem::take(&mut *p.borrow_mut()));
         for (el, attr) in pending { self.set_attr(el, attr); }
-        while let Some(command) = COMMANDS.with(|commands| {
-            let mut commands = commands.borrow_mut();
-            (!commands.is_empty()).then(|| commands.remove(0))
-        }) {
+        // First in, first out; commands sent while one applies join the
+        // back.
+        while let Some(command) = COMMANDS.with(|commands| commands.borrow_mut().pop_front()) {
             match command {
                 Command::Style(el, style) => self.set_style(el, *style),
                 Command::Canvas(el, canvas) => self.set_canvas(el, canvas),
@@ -1319,8 +1374,9 @@ impl Graph {
                     self.focus.modal_focus = Some((el, visible));
                 }
                 Command::Layers(el, layers) => {
-                    if let Some(data) = self.data_mut(el) {
-                        data.extra_mut().layers = Some(layers.into_boxed_slice());
+                    if self.data(el).is_some() {
+                        let layers = self.layer_lists.intern(layers);
+                        if let Some(data) = self.data_mut(el) { data.extra_mut().layers = Some(layers); }
                     }
                 }
             }
@@ -1391,6 +1447,13 @@ impl Graph {
     }
 }
 
+/// The window is ending (its harness dropped): the app's cleanups no
+/// longer take its elements off one by one; the graph, dropped with the
+/// window, frees them at once.
+pub(crate) fn end_window() {
+    ENDING.with(|e| e.set(true));
+}
+
 pub(crate) fn installed() -> bool {
     GRAPH.with(|graph| graph.try_borrow().is_ok_and(|graph| graph.is_some()))
 }
@@ -1434,6 +1497,7 @@ pub(crate) fn install(width: f32, height: f32) {
         layout_defaults: crate::style::LayoutDefaults::CRAFT,
         ids: Vec::new(),
         styles: Styles::default(),
+        layer_lists: LayerLists::default(),
         rules_cache: core::cell::RefCell::new(hashbrown::HashMap::new()),
         text_cache: core::cell::RefCell::new(hashbrown::HashMap::new()),
         stale: Vec::new(),

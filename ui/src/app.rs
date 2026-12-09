@@ -573,6 +573,7 @@ impl Drop for Harness {
     fn drop(&mut self) {
         // The app ends in its own window; the window then ends.
         self.window.enter();
+        graph::end_window();
         if let Some(app) = self.rx_app.take() { crate::rx::unmount(app); }
     }
 }
