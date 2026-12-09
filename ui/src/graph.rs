@@ -1054,6 +1054,8 @@ pub(crate) struct Graph {
     /// Whether paint's frames were the elements' corners when it last
     /// painted (`frame::framed`).
     pub(crate) framed: bool,
+    /// What ancestors pass down, while `take_moved` damages many elements.
+    pub(crate) damage_memo: Option<frame::ContextMemo>,
     painted_theme: Option<Rc<crate::theme::Theme>>,
     /// The renderer composites layers (`compositor`): scroll containers
     /// paint their children into layers of their own.
@@ -1531,6 +1533,7 @@ pub(crate) fn install(width: f32, height: f32) {
         full_repaint: true,
         scale: 1.0,
         framed: true,
+        damage_memo: None,
         painted_theme: None,
         compositing: COMPOSITING.with(core::cell::Cell::get),
         clips_cut: CLIPS_CUT.with(core::cell::Cell::get),

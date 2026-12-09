@@ -290,6 +290,10 @@ pub struct Scratch {
     passes: Vec<(Axis, usize)>,
     changed: Vec<(u32, Len)>,
     edited: Members,
+    /// Of the edited, those whose children changed while their declaration
+    /// stood: their room stands (what follows it is compared, not taken as
+    /// changed); they are folded and give out lengths from every child.
+    relinked: Members,
     seeds: Members,
     pending: [Vec<u32>; 2],
     depth: Members,
@@ -354,6 +358,16 @@ const MAX_PASSES: usize = 8;
 /// changing: for tests.
 #[doc(hidden)]
 pub static NOT_CONVERGED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+impl Scratch {
+    /// The slots of the next propagation's stale ones whose children
+    /// changed while their declaration stood ([`Scratch::relinked`]).
+    pub fn set_relinked(&mut self, slots: &[u32]) {
+        self.relinked.clear();
+        self.relinked.make_room(slots.len());
+        for &s in slots { self.relinked.insert(s, 0); }
+    }
+}
 
 /// [`propagate_in`] in tables of its own.
 pub fn propagate(graph: &impl Graph, stale: &[u32]) -> Propagated {
@@ -420,7 +434,7 @@ fn changes_of(graph: &impl Graph, axis: Axis, s: u32, first_kid: &Members, next_
 /// into `scratch.lengths[axis]` (the other axis's read across); the
 /// members it changed appended to `scratch.changed`.
 fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
-    let Scratch { lengths, contents: both_contents, changed, edited, seeds: seed_set, pending, depth, path, found, start, up, first_kid, next_kid, fit, folded, raised, tops, done, queue, givens, changes, .. } = scratch;
+    let Scratch { lengths, contents: both_contents, changed, edited, relinked, seeds: seed_set, pending, depth, path, found, start, up, first_kid, next_kid, fit, folded, raised, tops, done, queue, givens, changes, .. } = scratch;
     let [x, y] = lengths;
     let (new, across) = if axis == 0 { (x, &*y) } else { (y, &*x) };
     let [cx, cy] = both_contents;
@@ -529,7 +543,9 @@ fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
         // Down the broadcast edges, each with its "room changed" bit and its
         // member before this pass.
         queue.clear();
-        queue.push((t, edited.contains(t), earlier));
+        // Its room changed where its declaration did (not where only its
+        // children did).
+        queue.push((t, edited.contains(t) && !relinked.contains(t), earlier));
         // Each with its member before this pass where it was in this one
         // (else read when asked: as it stood).
         while let Some((s, room_changed, earlier)) = queue.pop() {

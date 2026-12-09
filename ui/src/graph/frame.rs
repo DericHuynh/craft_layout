@@ -2097,11 +2097,18 @@ impl Graph {
     /// Damage what the canvas shows of `el` now: its clip region (`REGION`)
     /// or its extent (`FORCE`).
     fn damage_shown(&mut self, el: El, flags: u8) {
-        let Some(data) = self.data(el) else { return };
-        if !Graph::visible(data) {
+        if !self.data(el).is_some_and(Graph::visible) {
             return;
         }
-        let (_, place, layer) = self.context_at(el);
+        let (_, place, layer) = match self.damage_memo.take() {
+            Some(mut memo) => {
+                let context = self.context_memo(el, &mut memo);
+                self.damage_memo = Some(memo);
+                context
+            }
+            None => self.context_at(el),
+        };
+        let Some(data) = self.data(el) else { return };
         let mut shown = IRect::default();
         if flags & dirty::FORCE != 0 && layer.is_none() && self.effect_below(el) {
             // Effect layers below hold their own pixels: where one showed,
@@ -2528,6 +2535,8 @@ impl Graph {
     /// moved moves what its children show.
     fn take_moved(&mut self) {
         let carried = self.tree.take_carried();
+        // Many moved at once share their ancestors' places.
+        self.damage_memo = Some(ContextMemo::default());
         for el in self.tree.take_moved() {
             // Its layout rectangle changed (`class::LAYOUT`); only a clip's
             // region holds what its children show.
@@ -2568,6 +2577,7 @@ impl Graph {
             self.scroll_epoch += 1;
             self.scroll_travel += far + 2;
         }
+        self.damage_memo = None;
     }
 
     /// Whether `el` is strictly below `ancestor`.

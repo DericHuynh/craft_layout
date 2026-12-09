@@ -951,6 +951,11 @@ pub struct Tree {
     /// words): what their parent had from them cannot be told again. Sorted
     /// while a solve runs.
     reframed: Vec<u32>,
+    /// Of `dirty`, slots whose children came or went (or moved among
+    /// them) while their declaration stood: folded and given out to their
+    /// children again from every child, but their room stands, so what
+    /// follows it is compared, not reported (`engine::Scratch::relinked`).
+    relinked: Vec<u32>,
     /// What the shown children of a wide container declare (`WIDE` or more
     /// children), so a solve after an edit need not read every one: made
     /// when first asked, then kept exact by every edit.
@@ -1078,7 +1083,7 @@ impl Tree {
             texts: Vec::new(), free_texts: Vec::new(), measures: Vec::new(), words: Vec::new(),
             items: Vec::new(), item_table: Table::new(Item::default()), frame_ids: Vec::new(), frame_table: Table::new(Frame::DEFAULT), decl_frames: Default::default(), shape: 1, facts: core::cell::RefCell::new(Vec::new()),
             kept: [Plane::default(), Plane::default()], sizes: [Vec::new(), Vec::new()], contents: Default::default(), min_contents: Default::default(), pure_mins: core::cell::RefCell::new(Vec::new()), length_reads: core::cell::Cell::new(0), window: [0; 2],
-            solved: false, dirty: Vec::new(), reframed: Vec::new(), wide: Default::default(), wraps_seen: Default::default(), kids_buf: Default::default(), share_buf: Default::default(), scratch: Default::default(), reached: Vec::new(),
+            solved: false, dirty: Vec::new(), reframed: Vec::new(), relinked: Vec::new(), wide: Default::default(), wraps_seen: Default::default(), kids_buf: Default::default(), share_buf: Default::default(), scratch: Default::default(), reached: Vec::new(),
         };
         let root = tree.make(root.into(), &[]);
         (tree, root)
@@ -1346,7 +1351,7 @@ impl Tree {
         if !self.contains(node) || node.slot == 0 {
             return false;
         }
-        self.mark(self.parent[node.slot()]);
+        self.relink(self.parent[node.slot()]);
         self.detach(node.slot);
         let mut stack = alloc::vec![node.slot];
         while let Some(slot) = stack.pop() {
@@ -1379,7 +1384,7 @@ impl Tree {
             at = self.parent[at as usize];
         }
         let was_hidden = self.hidden_at(node.slot());
-        self.mark(self.parent[node.slot()]);
+        self.relink(self.parent[node.slot()]);
         self.detach(node.slot);
         self.attach(node.slot, parent.slot, before.map(|b| b.slot));
         self.mark(node.slot);
@@ -1455,6 +1460,23 @@ impl Tree {
     /// incremental solve; before the first solve nothing is incremental.
     fn mark(&mut self, slot: u32) {
         if self.solved { self.dirty.push(slot); self.reframed.push(slot); }
+    }
+
+    /// Records that `slot`'s children changed (one went, or moved away),
+    /// its declaration standing (`relinked`).
+    fn relink(&mut self, slot: u32) {
+        if self.solved { self.dirty.push(slot); self.relinked.push(slot); }
+    }
+
+    /// Whether a change in slot `s`'s children leaves the room it gives each
+    /// one standing: a stack that does not wrap, none of whose children
+    /// shares its length along the axis (a share moves when a sibling goes).
+    fn relink_keeps_room(&self, s: u32) -> bool {
+        let i = s as usize;
+        // The root's room is the window, which can change with it.
+        if s == 0 || self.kind[i] != Kind::Stack { return false; }
+        let Decl::Stack(stack) = self.decl_of(i) else { return false };
+        stack.wrap.is_none() && self.child_slots(i).all(|c| !engine::Graph::follows(self, c, stack.axis))
     }
 
     /// Whether slot `c`'s declaration or place changed since the last solve.
@@ -1941,9 +1963,17 @@ impl Tree {
         }
         dirty.sort_unstable();
         dirty.dedup();
+        // A parent whose children changed is reframed unless the room it
+        // gives each one stands (`relink_keeps_room`).
+        self.relinked.sort_unstable();
+        self.relinked.dedup();
+        let (relinked, reframe): (Vec<u32>, Vec<u32>) = self.relinked.iter().copied().partition(|&s| self.relink_keeps_room(s));
+        self.reframed.extend(reframe);
         self.reframed.sort_unstable();
         self.reframed.dedup();
+        let relinked: Vec<u32> = relinked.into_iter().filter(|&s| !self.is_reframed(s)).collect();
         let mut scratch = self.scratch.take().unwrap_or_default();
+        scratch.set_relinked(&relinked);
         engine::propagate_in(&*self, &dirty, &mut scratch);
         // Lengths along x that read lengths along y (a column wrap's width,
         // its lines' heights) can be the fixed point of a cycle across the
@@ -1959,21 +1989,21 @@ impl Tree {
         // them without being laid out (virtual: derived from their
         // parent's room), down their chains; read as they stood before
         // the lengths are kept (in the window before), and after.
+        // Only the slots laid out are read here: a follower's size is a
+        // function of its unchanged declaration and its parent's room, so it
+        // can change only where its parent's size did, which the walk after
+        // the lengths are kept follows down (`followers_changed`).
         let olds = changed.as_ref().map(|_| {
             let window = core::mem::replace(&mut self.window, before);
             let mut seen = engine::Members::new();
-            let mut stack: Vec<u32> = scratch.lengths[0].keys().chain(scratch.lengths[1].keys()).collect();
             let mut olds = Vec::new();
-            while let Some(slot) = stack.pop() {
+            for slot in scratch.lengths[0].keys().chain(scratch.lengths[1].keys()) {
                 let s = slot as usize;
                 if s >= self.kind.len() || (s != 0 && self.parent[s] == NONE) || seen.insert(slot, 0).is_some() { continue; }
                 olds.push((slot, self.size_at(s)));
-                for c in self.child_slots(s) {
-                    if self.derived(c as usize, 0) || self.derived(c as usize, 1) { stack.push(c); }
-                }
             }
             self.window = window;
-            olds
+            (olds, seen)
         });
         // Under an edited slot, the followers derive from its edited
         // declaration: their sizes before cannot be read back, so they are
@@ -1994,6 +2024,7 @@ impl Tree {
             out
         });
         self.reframed.clear();
+        self.relinked.clear();
         dirty.clear();
         self.dirty = dirty;
         self.reached.clear();
@@ -2002,10 +2033,8 @@ impl Tree {
         self.reached.dedup();
         for axis in 0..2 { for (slot, content) in scratch.contents[axis].iter() { self.contents[axis].insert(slot, content); } }
         let laid_out = self.keep_lengths(&scratch.lengths);
-        if let (Some(changed), Some(olds), Some(reframed)) = (changed, olds, reframed) {
-            for (slot, old) in olds {
-                if self.size_at(slot as usize) != old { changed.push(slot); }
-            }
+        if let (Some(changed), Some((olds, laid)), Some(reframed)) = (changed, olds, reframed) {
+            self.followers_changed(olds, &laid, changed);
             changed.extend(reframed);
             changed.sort_unstable();
             changed.dedup();
@@ -2015,6 +2044,33 @@ impl Tree {
         // tree (a solve's are at most a few times its slots).
         if scratch.capacity() <= (1 << 12).max(8 * self.kind.len()) { self.scratch = Some(scratch); }
         laid_out
+    }
+
+    /// Into `changed`, each slot of `olds` (slots laid out, with their
+    /// sizes before) whose size moved, and below each slot whose size moved
+    /// its followers (children whose length along some axis derives from
+    /// its room) whose size moved with it, down their chains. A follower's
+    /// size before is its derived lengths in its parent's room before (its
+    /// declaration is unchanged: an edited one is reported apart) and its
+    /// kept lengths, which no solve changed (it would be laid out).
+    fn followers_changed(&self, olds: Vec<(u32, [Len; 2])>, laid: &engine::Members, changed: &mut Vec<u32>) {
+        let mut stack = olds;
+        while let Some((slot, old)) = stack.pop() {
+            let s = slot as usize;
+            let new = self.size_at(s);
+            if new == old { continue; }
+            changed.push(slot);
+            let (room_before, room_now) = (self.room(s, old), self.room(s, new));
+            for c in self.child_slots(s) {
+                let cs = c as usize;
+                if laid.get(c).is_some() { continue; }
+                let derived = [self.derived(cs, 0), self.derived(cs, 1)];
+                if !(derived[0] && room_before[0] != room_now[0]) && !(derived[1] && room_before[1] != room_now[1]) { continue; }
+                let now = self.size_at(cs);
+                let before: [Len; 2] = core::array::from_fn(|axis| if derived[axis] { self.derived_length(cs, axis, room_before[axis]) } else { now[axis] });
+                stack.push((c, before));
+            }
+        }
     }
 
     /// The tree laid out from scratch in place of an incremental solve,
@@ -2035,6 +2091,7 @@ impl Tree {
             if (slot as usize) < self.kind.len() { stack.extend(self.child_slots(slot as usize)); }
         }
         self.reframed.clear();
+        self.relinked.clear();
         dirty.clear();
         let scratch = self.scratch.take();
         let laid_out = self.solve_all(window);
@@ -2422,6 +2479,7 @@ impl Tree {
         self.window = window;
         self.dirty = Vec::new();
         self.reframed = Vec::new();
+        self.relinked = Vec::new();
         self.scratch = None;
         // Every member stale, none kept: the engine computes them all.
         let order = self.preorder(0);
