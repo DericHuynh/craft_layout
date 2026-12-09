@@ -2696,10 +2696,15 @@ impl Graph {
     /// Nodes the layout moved: their segments are stale, and a clip that
     /// moved moves what its children show.
     fn take_moved(&mut self) {
-        let carried = self.tree.take_carried();
+        let mut carried = self.tree.take_carried();
+        // Rows that slid together under one parent: moved in place, the
+        // parent damaged once (`slide`).
+        let slid = self.slide(&carried);
+        if !slid.is_empty() { carried.retain(|(el, _)| slid.binary_search(el).is_err()); }
         // Many moved at once share their ancestors' places.
         self.damage_memo = Some(ContextMemo::default());
         for el in self.tree.take_moved() {
+            if slid.binary_search(&el).is_ok() { continue; }
             // Its layout rectangle changed (`class::LAYOUT`); only a clip's
             // region holds what its children show.
             let flags = crate::invalidation::flags_for(crate::invalidation::class::LAYOUT);
@@ -2746,6 +2751,88 @@ impl Graph {
             self.scroll_travel += far + 2;
         }
         self.damage_memo = None;
+    }
+
+    /// Children carried by whole device pixels, many under one parent (a
+    /// row inserted above a long list): a translation acts on what each
+    /// keeps (FAMILIES_UI.md §4.4), so each one's segment, extent and ink
+    /// move by its delta with nothing rebuilt, and the parent damages
+    /// where they showed and show now, once. The children slid, sorted;
+    /// the rest go through the queue (`invalidate_with`).
+    fn slide(&mut self, carried: &[(El, (i32, i32))]) -> Vec<El> {
+        /// Fewer under one parent go through the queue.
+        const MANY: usize = 16;
+        let mut slid = Vec::new();
+        if carried.len() < MANY || !self.compositor.layers.is_empty() || !self.compositor.dormant.is_empty() || self.full_repaint {
+            return slid;
+        }
+        let mut by_parent: alloc::collections::BTreeMap<El, Vec<(El, (i32, i32))>> = alloc::collections::BTreeMap::new();
+        for &(el, by) in carried {
+            if let Some(p) = self.parent(el) { by_parent.entry(p).or_default().push((el, by)); }
+        }
+        let frame = (self.frame + 1) as u32;
+        let mut far = 0i64;
+        for (parent, rows) in by_parent {
+            if rows.len() < MANY { continue; }
+            let Some(pdata) = self.data(parent) else { continue };
+            if pdata.style.gap_rules.iter().any(Option::is_some) || rotates(pdata) || !Graph::visible(pdata) { continue; }
+            let (_, place, layer) = self.context_at(parent);
+            if layer.is_some() || place.matrix.is_some() { continue; }
+            let inner = child_place(&self.tree, parent, pdata, &place, self.scale);
+            let mut shown = IRect::default();
+            // The children whose new rectangles reach furthest each way:
+            // the parent's extent and ink grow by them alone.
+            let mut reach: [Option<(El, i32)>; 8] = [None; 8];
+            let mut moved_any = false;
+            for (el, by) in rows {
+                let Some(data) = self.data(el) else { continue };
+                if data.queued != 0 || clips(data) || data.effect_root || rotates(data) || data.z_children > 0 || data.segment.local.is_none() && !data.stale { continue; }
+                // A built segment is reused only where its remainders and
+                // size are as before (`moved_segment`'s test).
+                if !data.stale && localized(&match raw_bounds(&self.tree, el) { Some(b) => b, None => continue }, self.scale).2 != data.segment.local { continue; }
+                // A waiting segment waits on only while still far.
+                if data.stale {
+                    let b = moved_rect(data.segment.bounds, by);
+                    let (sx, sy) = inner.shift;
+                    let d = &self.demand_rect;
+                    const MARGIN: i32 = 64;
+                    let gap = (d.x0 - (b.x1 + sx + MARGIN)).max((b.x0 + sx - MARGIN) - d.x1).max(d.y0 - (b.y1 + sy + MARGIN)).max((b.y0 + sy - MARGIN) - d.y1);
+                    if gap < 1 { continue; }
+                }
+                let (old_ink, extent, ink) = (data.ink.get(), moved_rect(data.extent.get(), by), moved_rect(data.ink.get(), by));
+                let Some(data) = self.data_mut(el) else { continue };
+                data.segment.translate(by.0, by.1);
+                data.extent.set(extent);
+                data.ink.set(ink);
+                data.painted = frame;
+                if Graph::visible(data) {
+                    shown = damage::union(&shown, &damage::union(&old_ink, &ink));
+                }
+                self.tools.work.reused += 1;
+                for (i, v) in [(0, -extent.x0), (1, -extent.y0), (2, extent.x1), (3, extent.y1), (4, -ink.x0), (5, -ink.y0), (6, ink.x1), (7, ink.y1)] {
+                    let empty = if i < 4 { damage::is_empty(&extent) } else { damage::is_empty(&ink) };
+                    if !empty && reach[i].is_none_or(|(_, best)| v > best) { reach[i] = Some((el, v)); }
+                }
+                far = far.max(i64::from(by.0.unsigned_abs().max(by.1.unsigned_abs())));
+                slid.push(el);
+                moved_any = true;
+            }
+            if !moved_any { continue; }
+            self.drop_index(parent);
+            if !damage::is_empty(&shown) { self.add_layer_damage(None, inner.device(shown)); }
+            let mut grown: Vec<El> = reach.iter().filter_map(|r| r.map(|(el, _)| el)).collect();
+            grown.sort_unstable();
+            grown.dedup();
+            for el in grown { self.grow_extents(el); }
+            self.paint_dirty = true;
+        }
+        // The waiting are checked again, as after a scroll as far.
+        if far > 0 && !self.stale.is_empty() {
+            self.scroll_epoch += 1;
+            self.scroll_travel += far + 2;
+        }
+        slid.sort_unstable();
+        slid
     }
 
     /// Whether `el` is strictly below `ancestor`.
