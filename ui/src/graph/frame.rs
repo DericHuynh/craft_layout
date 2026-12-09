@@ -3105,6 +3105,15 @@ const INDEX_FROM: usize = 64;
 /// `rows` (in the children's space), into `out`.
 fn children_meeting<'a>(tree: &'a Elements, el: ElView<'a>, data: &Node, rows: (i32, i32), out: &mut Vec<ElView<'a>>) {
     out.clear();
+    // A kept index (dropped when a child's extent, the children or their
+    // order change): only the children in the window, without listing
+    // them all first.
+    if let Some(index) = data.index.take() {
+        data.index.set(Some(index.clone()));
+        let (start, end) = crate::prune::window(&index.tops, &index.bottoms, &index.bottom_max, &index.top_min, rows.0, rows.1);
+        out.extend(index.children[start..end].iter().filter_map(|&child| tree.view(child)));
+        return;
+    }
     if data.z_children > 0 {
         // Rare: reorder by z-index with the handle sort paint order uses,
         // rather than instantiate another sort for views.
