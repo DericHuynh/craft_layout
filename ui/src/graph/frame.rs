@@ -177,6 +177,9 @@ pub(crate) struct Place {
     pub matrix: Option<Mat>,
     /// The shift where the outermost rotation began.
     pub base: (i32, i32),
+    /// The corner of the frame its children's values are in: the element's
+    /// `origin_px` (each `moved_by` adds the offset `shift` takes on).
+    pub origin: (i32, i32),
 }
 
 /// A 2D affine map: `x' = a x + c y + e`, `y' = b x + d y + f`.
@@ -264,7 +267,7 @@ impl Place {
     /// The root's place: the canvas `canvas` is the only clip. Pixels
     /// outside it do not exist.
     pub(crate) fn root(canvas: IRect) -> Self {
-        Self { shift: (0, 0), clip: canvas, interior: canvas, clips: Rc::from(Vec::new()), matrix: None, base: (0, 0) }
+        Self { shift: (0, 0), clip: canvas, interior: canvas, clips: Rc::from(Vec::new()), matrix: None, base: (0, 0), origin: (0, 0) }
     }
 
     /// `rect`, in content space, on the canvas within the clips.
@@ -620,9 +623,12 @@ pub(crate) fn window_bounds(tree: &Elements, el: El) -> Option<Bounds> {
     Some(tree.view(el).map_or(bounds, |view| transform_of(view).rect(&bounds)))
 }
 
-fn view_bounds(el: ElView<'_>) -> Option<Bounds> {
+/// `frame` is its parent's corner, as the place its parent passed on
+/// holds it (`Place::origin`).
+fn view_bounds(el: ElView<'_>, frame: (i32, i32)) -> Option<Bounds> {
     let bounds = el.layout().map(|rect| Bounds::new(crate::math::px(rect.x[0]), crate::math::px(rect.y[0]), crate::math::px(rect.x[1] - rect.x[0]), crate::math::px(rect.y[1] - rect.y[0])))?;
-    let frame = if framed() { el.parent().map_or((0, 0), view_origin) } else { (0, 0) };
+    debug_assert!(!framed() || frame == el.parent().map_or((0, 0), view_origin), "a place's origin is its element's corner");
+    let frame = if framed() { frame } else { (0, 0) };
     Some(transform_of(el).rect(&in_frame(bounds, frame)))
 }
 
@@ -635,12 +641,13 @@ fn view_origin(el: ElView<'_>) -> (i32, i32) {
 }
 
 /// `offset_px` for a view.
-fn view_offset(el: ElView<'_>) -> (i32, i32) {
+/// `frame` as for `view_bounds`.
+fn view_offset(el: ElView<'_>, frame: (i32, i32)) -> (i32, i32) {
     if !framed() {
         return (0, 0);
     }
-    let (a, b) = (view_origin(el), el.parent().map_or((0, 0), view_origin));
-    (a.0 - b.0, a.1 - b.1)
+    let a = view_origin(el);
+    (a.0 - frame.0, a.1 - frame.1)
 }
 
 /// An axis-aligned affine map: `(x, y)` to `(sx x + tx, sy y + ty)`.
@@ -1011,6 +1018,45 @@ pub(crate) fn child_place(tree: &Elements, el: El, data: &Node, place: &Place, s
     child_place_within(layout_bounds(tree, el), offset_px(tree, el), data, place, scale)
 }
 
+/// `child_place` from what `Placed` measured of `el` once.
+fn child_place_from(at: &Placed, data: &Node, place: &Place, scale: f32) -> Place {
+    if !clips(data) && !rotates(data) {
+        return moved_by(place.clone(), at.offset);
+    }
+    child_place_within(at.layout, at.offset, data, place, scale)
+}
+
+/// An element's geometry, read once from its layout and the corner of the
+/// frame it is in (its place's `origin`), for walks that would otherwise
+/// read it several times over.
+pub(crate) struct Placed {
+    /// `raw_bounds`.
+    pub raw: Option<Bounds>,
+    /// `layout_bounds`.
+    pub layout: Option<Bounds>,
+    /// `offset_px`.
+    pub offset: (i32, i32),
+}
+
+impl Placed {
+    /// `el`'s, in the frame whose corner is `frame` (its parent's
+    /// `origin_px`).
+    pub(crate) fn of(tree: &Elements, el: El, frame: (i32, i32)) -> Self {
+        let Some(absolute) = absolute_bounds(tree, el) else {
+            return Self { raw: None, layout: None, offset: (0, 0) };
+        };
+        if !framed() {
+            let layout = tree.view(el).map_or(absolute, |view| transform_of(view).rect(&absolute));
+            return Self { raw: Some(absolute), layout: Some(layout), offset: (0, 0) };
+        }
+        debug_assert_eq!(frame, frame_of(tree, el), "a place's origin is its element's parent's corner");
+        let own = localized(&absolute, FRAME_SCALE.with(core::cell::Cell::get)).1;
+        let raw = in_frame(absolute, frame);
+        let layout = tree.view(el).map_or(raw, |view| transform_of(view).rect(&raw));
+        Self { raw: Some(raw), layout: Some(layout), offset: (own.0 - frame.0, own.1 - frame.1) }
+    }
+}
+
 /// `child_place` for an element whose layout bounds are `bounds`.
 /// Where an element clips its children (CSS `overflow`): its padding box,
 /// inside its border, with each corner's radius less the wider border
@@ -1033,6 +1079,7 @@ fn child_place_within(bounds: Option<Bounds>, offset: (i32, i32), data: &Node, p
 fn moved_by(mut place: Place, offset: (i32, i32)) -> Place {
     if offset != (0, 0) {
         place.shift = (place.shift.0.saturating_add(offset.0), place.shift.1.saturating_add(offset.1));
+        place.origin = (place.origin.0 + offset.0, place.origin.1 + offset.1);
         if let Some(m) = &mut place.matrix {
             *m = m.then(Mat::translation(offset.0 as f32, offset.1 as f32));
         }
@@ -1068,6 +1115,8 @@ fn child_place_at(bounds: Option<Bounds>, data: &Node, place: &Place, scale: f32
         // rotation does: it goes into the map.
         matrix: place.matrix.map(|m| m.then(Mat::translation(-(sx as f32), -(sy as f32)))),
         base: place.base,
+        // Scrolling moves what paints, not the layout corners.
+        origin: place.origin,
     }
 }
 
@@ -1935,8 +1984,9 @@ impl Graph {
             None => (place, layer),
         };
         let data = self.tree.context(el)?;
+        let at = Placed::of(&self.tree, el, place.origin);
         // Far outside what the frame shows, its segment waits (`culled`).
-        let distance = self.cull_distance(el, data, place, layer);
+        let distance = self.cull_distance_at(at.raw, el, data, place, layer);
         let culled = distance.is_some();
         let segment = if culled {
             // Its bounds, which its extent covers, and nothing drawn.
@@ -1944,7 +1994,7 @@ impl Graph {
             // Its pixels grown by one: they hold its bounds however its
             // segment will round them (`device_bounds`), so its extent
             // covers it until it is built.
-            if let Some(bounds) = raw_bounds(&self.tree, el) { waiting.bounds = px_bounds(&bounds, 0.0, self.scale, 1); }
+            if let Some(bounds) = at.raw { waiting.bounds = px_bounds(&bounds, 0.0, self.scale, 1); }
             waiting
         } else if let Some(moved) = self.moved_segment(el, data, scratch) {
             self.tools.work.reused += 1;
@@ -1952,7 +2002,7 @@ impl Graph {
         } else { compute_segment(&self.tree, &mut self.text, el, data, inherited, self.scale) };
         scratch.pieces.clear();
         if !scratch.full {
-            let own = own_place(place, data, layout_bounds(&self.tree, el), self.scale);
+            let own = own_place(place, data, at.layout, self.scale);
             damage_change(&data.segment, &segment, &own, &mut self.text, self.scale, &mut scratch.units, &mut scratch.pieces);
         }
         let clipping = clips(data);
@@ -1963,7 +2013,7 @@ impl Graph {
         let next_inherited = inherited.child(data);
         let (next_place, next_layer) = match self.layer_of_container(el) {
             Some(i) => (self.compositor.layers[i].place.clone(), Some(i)),
-            None => (child_place(&self.tree, el, data, place, self.scale), layer),
+            None => (child_place_from(&at, data, place, self.scale), layer),
         };
         for &rect in &scratch.pieces {
             if !damage::is_empty(&rect) {
@@ -1976,7 +2026,7 @@ impl Graph {
             && !scratch.full
         {
             scratch.pieces.clear();
-            let own = own_place(dplace, data, layout_bounds(&self.tree, el), self.scale);
+            let own = own_place(dplace, data, at.layout, self.scale);
             damage_change(&data.segment, &segment, &own, &mut self.text, self.scale, &mut scratch.units, &mut scratch.pieces);
             if let Some(layer) = self.compositor.dormant.get_mut(*d) {
                 for &rect in &scratch.pieces {
@@ -1988,12 +2038,12 @@ impl Graph {
         }
         let next_dormant = match self.compositor.dormant.iter().position(|l| l.el == el) {
             Some(d) if dormant.is_none() => Some((d, self.compositor.dormant[d].place.clone())),
-            _ => dormant.map(|(d, p)| (d, child_place(&self.tree, el, data, &p, self.scale))),
+            _ => dormant.map(|(d, p)| (d, child_place_from(&at, data, &p, self.scale))),
         };
         let mut children = scratch.lists.pop().unwrap_or_default();
         children.clear();
         children.extend(self.children(el));
-        let offset = offset_px(&self.tree, el);
+        let offset = at.offset;
         Some(Recompute { el, segment, stale: distance, extent, ink, clipping, inherited: next_inherited, place: next_place, layer: next_layer, dormant: next_dormant, children, next: 0, subtree, offset })
     }
 
@@ -2314,8 +2364,16 @@ impl Graph {
         if layer.is_some() || place.matrix.is_some() || data.effect_root {
             return None;
         }
+        self.cull_distance_at(raw_bounds(&self.tree, el), el, data, place, layer)
+    }
+
+    /// `cull_distance` for an element whose `raw_bounds` are `bounds`.
+    fn cull_distance_at(&self, bounds: Option<Bounds>, el: El, data: &Node, place: &Place, layer: Option<usize>) -> Option<i64> {
+        if layer.is_some() || place.matrix.is_some() || data.effect_root {
+            return None;
+        }
         // Geometry first, in floats: most elements are near and stop here.
-        let bounds = raw_bounds(&self.tree, el)?;
+        let bounds = bounds?;
         const MARGIN: f32 = 64.0;
         let d = &self.demand_rect;
         let (sx, sy) = (place.shift.0 as f32, place.shift.1 as f32);
@@ -2907,7 +2965,7 @@ impl<'a> crate::walk::Walk for BackdropWalk<'a> {
             self.places.push(Place::root(IRect::default()));
             return;
         };
-        let bounds = view_bounds(el);
+        let bounds = view_bounds(el, place.origin);
         let own = own_place(&place, data, bounds, self.scale);
         let port = self.port[0];
         let segment = &data.segment;
@@ -2929,7 +2987,7 @@ impl<'a> crate::walk::Walk for BackdropWalk<'a> {
         if el.id() == self.target {
             self.reached = true;
         }
-        self.places.push(child_place_within(bounds, view_offset(el), data, &place, self.scale));
+        self.places.push(child_place_within(bounds, view_offset(el, place.origin), data, &place, self.scale));
     }
 
     fn kids_of(&mut self, el: ElView<'a>) -> Vec<ElView<'a>> {
@@ -3000,7 +3058,7 @@ impl<'a> crate::walk::Walk for OrderWalk<'a> {
             self.places.push(place);
             return;
         }
-        let bounds = view_bounds(el);
+        let bounds = view_bounds(el, place.origin);
         let own = own_place(&place, data, bounds, self.scale);
         for footprint in &data.segment.footprints {
             let at = own.device(*footprint);
@@ -3010,7 +3068,7 @@ impl<'a> crate::walk::Walk for OrderWalk<'a> {
                 }
             }
         }
-        self.places.push(child_place_within(bounds, view_offset(el), data, &place, self.scale));
+        self.places.push(child_place_within(bounds, view_offset(el, place.origin), data, &place, self.scale));
     }
 
     fn kids_of(&mut self, el: ElView<'a>) -> Vec<ElView<'a>> {
@@ -3122,7 +3180,8 @@ impl<'a> crate::walk::Walk for EmitWalk<'a> {
         };
         let mask = meeting(self.damage, all_of(self.damage), &place.device(data.extent.get()));
         // A rotation opens first: its own units and its subtree draw through it.
-        let bounds = view_bounds(el);
+        let origin = place.origin;
+        let bounds = view_bounds(el, origin);
         let own = own_place(&place, data, bounds, self.scale);
         let transform = own.clips.len() > place.clips.len();
         if transform && let Some(push) = own.clips.last() {
@@ -3163,7 +3222,7 @@ impl<'a> crate::walk::Walk for EmitWalk<'a> {
                 });
             }
         }
-        let next = child_place_within(bounds, view_offset(el), data, self.places.last().unwrap_or(&place), self.scale);
+        let next = child_place_within(bounds, view_offset(el, origin), data, self.places.last().unwrap_or(&place), self.scale);
         let clip = next.clips.len() > place.clips.len() && el.first_child().is_some();
         if clip {
             let pushes = next.clips[place.clips.len()..].to_vec();
@@ -3245,7 +3304,7 @@ impl<'a> crate::walk::Walk for OccludeWalk<'a> {
                 }
             }
         } else if !moved {
-            let own = own_place(&place, data, view_bounds(el), self.scale);
+            let own = own_place(&place, data, view_bounds(el, place.origin), self.scale);
             for (i, &(opaque, _)) in data.segment.opaque.iter().enumerate() {
                 let cover = own.device_opaque(opaque);
                 if !damage::is_empty(&cover) && self.rects.iter().any(|rect| damage::intersects(rect, &cover)) {
@@ -3253,7 +3312,7 @@ impl<'a> crate::walk::Walk for OccludeWalk<'a> {
                 }
             }
         }
-        self.places.push(child_place_within(view_bounds(el), view_offset(el), data, &place, self.scale));
+        self.places.push(child_place_within(view_bounds(el, place.origin), view_offset(el, place.origin), data, &place, self.scale));
         self.moved.push(moved);
     }
 
@@ -3312,7 +3371,7 @@ impl<'a> crate::walk::Walk for CollectWalk<'a> {
         let segment = &data.segment;
         let all = all_of(self.rects);
         let parent = place;
-        let bounds = view_bounds(el);
+        let bounds = view_bounds(el, parent.origin);
         let place = own_place(&parent, data, bounds, self.scale);
         // Under a rotation nothing is pixel-aligned: no flat parts.
         let rotated = place.matrix.is_some();
@@ -3345,7 +3404,7 @@ impl<'a> crate::walk::Walk for CollectWalk<'a> {
                 self.push(shape, cross.map(|flat| shifted(flat, place.shift)));
             }
         }
-        self.places.push(child_place_within(bounds, view_offset(el), data, &parent, self.scale));
+        self.places.push(child_place_within(bounds, view_offset(el, parent.origin), data, &parent, self.scale));
     }
 
     fn kids_of(&mut self, el: ElView<'a>) -> Vec<ElView<'a>> {

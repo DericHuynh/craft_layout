@@ -526,6 +526,7 @@ impl Graph {
             clips: alloc::rc::Rc::from(Vec::new()),
             matrix: None,
             base: (0, 0),
+            origin: place.origin,
         }
     }
 
