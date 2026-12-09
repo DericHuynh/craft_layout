@@ -1326,6 +1326,53 @@ impl TextBlock {
         lines
     }
 
+    /// The least width a line needs, wider than `wrap`, for `lines(wrap)`
+    /// to break otherwise: a line taking the first break that did not fit,
+    /// or its paragraph's rest (`None`: no wider wrap breaks otherwise).
+    /// Greedy breaking at `wrap` stands up to the first of these, so a
+    /// text's sizes over every width come one breaking each.
+    pub(crate) fn next_break(&self, wrap: f32) -> Option<f32> {
+        let limit = wrap + 0.01;
+        let mut least: Option<f32> = None;
+        let mut note = |w: f32| if w > limit { least = Some(least.map_or(w, |l: f32| l.min(w))) };
+        for paragraph in self.paragraphs.iter() {
+            let count = paragraph.shaped.len() as u32;
+            if paragraph.width() <= limit { continue; }
+            note(paragraph.width());
+            let mut start = 0u32;
+            let mut breaks = paragraph.shaped.breaks.iter().peekable();
+            while start < count {
+                let mut fit: Option<Break> = None;
+                while let Some(&&candidate) = breaks.peek() {
+                    if candidate.next <= start {
+                        breaks.next();
+                        continue;
+                    }
+                    let width = paragraph.visible_width(start, candidate.end);
+                    if width <= limit {
+                        fit = Some(candidate);
+                        breaks.next();
+                    } else {
+                        note(width);
+                        break;
+                    }
+                }
+                let rest = paragraph.visible_width(start, count);
+                if rest <= limit { break; }
+                note(rest);
+                let next = match fit {
+                    Some(fit) if fit.end > start => fit.next,
+                    _ => match breaks.peek() {
+                        Some(&&word) if word.end > start => word.next,
+                        _ => count,
+                    },
+                };
+                start = next;
+            }
+        }
+        least
+    }
+
     /// The lines when they follow the element's outline (`GEOMETRY.md` §6):
     /// `rows` are the rows its shape leaves room on, in order, each with its
     /// span in the content box (`craft_layout::band_span`); lines break

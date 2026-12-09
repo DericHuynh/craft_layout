@@ -740,6 +740,46 @@ impl Node {
 /// No link.
 const NONE: u32 = u32::MAX;
 
+/// A text measured by its caller as a solve asks: its widest line and its
+/// height wrapped at `wrap` (`None`: unbounded). A function of the wrap
+/// width, as a [`staircase`] is, but none is made: a solve measures it at
+/// the widths it reads alone (a long paragraph has a step at nearly every
+/// width, and is laid out at one). It must give the same size for the
+/// same width until it is replaced ([`Tree::set_measure`]).
+pub trait Measure {
+    fn measure(&self, wrap: Option<Len>) -> (Len, Len);
+}
+
+/// A measured text's measure, and its last answers: (wrap, width,
+/// height), the wrap `UNBOUNDED` for `None` and `NO_WRAP` where none.
+struct Measured {
+    measure: alloc::rc::Rc<dyn Measure>,
+    seen: core::cell::Cell<[(Len, Len, Len); 3]>,
+    /// The entry the next new answer takes.
+    turn: core::cell::Cell<u8>,
+}
+
+const UNBOUNDED: Len = -1;
+const NO_WRAP: Len = -2;
+
+impl Measured {
+    fn new(measure: alloc::rc::Rc<dyn Measure>) -> Measured {
+        Measured { measure, seen: core::cell::Cell::new([(NO_WRAP, 0, 0); 3]), turn: core::cell::Cell::new(0) }
+    }
+
+    fn size(&self, wrap: Option<Len>) -> (Len, Len) {
+        let key = wrap.map_or(UNBOUNDED, |w| w.max(0));
+        let mut seen = self.seen.get();
+        if let Some(&(_, w, h)) = seen.iter().find(|e| e.0 == key) { return (w, h); }
+        let (w, h) = self.measure.measure(wrap.map(|w| w.max(0)));
+        let turn = self.turn.get();
+        seen[turn as usize] = (key, w, h);
+        self.seen.set(seen);
+        self.turn.set((turn + 1) % 3);
+        (w, h)
+    }
+}
+
 /// A text node's record: its declaration and where its words are (or,
 /// shaped, its steps: three numbers each).
 #[derive(Clone, Copy)]
@@ -804,6 +844,9 @@ pub struct Tree {
     /// Text nodes' records, by payload; freed ones listed.
     texts: Vec<TextNode>,
     free_texts: Vec<u32>,
+    /// The measured texts' measures ([`Measure`]), by text record: where
+    /// one is, it gives the text's size (its words and steps are not read).
+    measures: Vec<Option<Measured>>,
     /// The texts' words (widths, units of 1/65536 px): their content, from
     /// which lines are broken when a solve asks, nothing derived kept.
     words: Vec<u32>,
@@ -949,7 +992,7 @@ impl Tree {
         let mut tree = Tree {
             parent: Vec::new(), last: Vec::new(), next: Vec::new(), kind: Vec::new(), payload: Vec::new(), generation: Vec::new(), free: Vec::new(),
             stacks: Table::new(Stack::DEFAULT), leaves: Table::new(Leaf::DEFAULT), text_table: Table::new(Text::DEFAULT), grids: Table::new(Grid::DEFAULT),
-            texts: Vec::new(), free_texts: Vec::new(), words: Vec::new(),
+            texts: Vec::new(), free_texts: Vec::new(), measures: Vec::new(), words: Vec::new(),
             items: Vec::new(), item_table: Table::new(Item::default()),
             kept: [Plane::default(), Plane::default()], sizes: [Vec::new(), Vec::new()], contents: [BTreeMap::new(), BTreeMap::new()], min_contents: core::cell::RefCell::new(BTreeMap::new()), window: [0; 2],
             solved: false, dirty: Vec::new(), reframed: Vec::new(), wide: Default::default(), scratch: Default::default(), reached: Vec::new(),
@@ -994,8 +1037,8 @@ impl Tree {
                 let record = TextNode { decl: self.text_table.intern(text), words: self.words.len() as u32, count: words.len() as u32, shaped: false };
                 self.words.extend(words.iter().map(|&w| u32::try_from(w).expect("a word narrower than 65,536 px")));
                 let at = match self.free_texts.pop() {
-                    Some(at) => { self.texts[at as usize] = record; at }
-                    None => { self.texts.push(record); (self.texts.len() - 1) as u32 }
+                    Some(at) => { self.texts[at as usize] = record; self.measures[at as usize] = None; at }
+                    None => { self.texts.push(record); self.measures.push(None); (self.texts.len() - 1) as u32 }
                 };
                 (Kind::Text, at)
             }
@@ -1131,6 +1174,7 @@ impl Tree {
 
     /// Writes `steps` as slot `s`'s text record's.
     fn store_shape(&mut self, s: usize, steps: &[Shaped]) {
+        self.measures[self.payload[s] as usize] = None;
         let record = &mut self.texts[self.payload[s] as usize];
         let need = 3 * steps.len() as u32;
         if need > if record.shaped { 3 * record.count } else { record.count } {
@@ -1163,6 +1207,32 @@ impl Tree {
         if !self.contains(node) || self.kind[node.slot()] != Kind::Text { return None; }
         let record = self.texts[self.payload[node.slot()] as usize];
         record.shaped.then(|| (0..record.count as usize).map(|k| self.step(record, k)).collect())
+    }
+
+    /// A new text measured by its caller as a solve asks ([`Measure`]),
+    /// under `parent`, as [`add`](Self::add). Its `line` and `space` are
+    /// not read.
+    pub fn add_measured(&mut self, parent: Node, before: Option<Node>, text: Text, item: Item, measure: alloc::rc::Rc<dyn Measure>) -> Option<Node> {
+        let node = self.add_with(parent, before, Spec { decl: Decl::Text(text), item }, &[])?;
+        self.measures[self.payload[node.slot()] as usize] = Some(Measured::new(measure));
+        Some(node)
+    }
+
+    /// Gives text `node` a new measure ([`Measure`]), measured from then
+    /// on: its size may have changed at any width. `false` when it is not
+    /// a text.
+    pub fn set_measure(&mut self, node: Node, measure: alloc::rc::Rc<dyn Measure>) -> bool {
+        if !self.contains(node) || self.kind[node.slot()] != Kind::Text {
+            return false;
+        }
+        self.measures[self.payload[node.slot()] as usize] = Some(Measured::new(measure));
+        self.content_changed(node.slot);
+        true
+    }
+
+    /// Whether text `node` is measured by a [`Measure`].
+    pub fn is_measured(&self, node: Node) -> bool {
+        self.contains(node) && self.kind[node.slot()] == Kind::Text && self.measures[self.payload[node.slot()] as usize].is_some()
     }
 
     /// Step `k` of a shaped text's record.
@@ -1198,7 +1268,7 @@ impl Tree {
                 stack.push(child);
                 child = self.after(child);
             }
-            if self.kind[s] == Kind::Text { self.free_texts.push(self.payload[s]); }
+            if self.kind[s] == Kind::Text { self.free_texts.push(self.payload[s]); self.measures[self.payload[s] as usize] = None; }
             self.wide.get_mut().remove(&slot);
             self.set_item(slot, Item::default());
             (self.kind[s], self.last[s], self.next[s], self.parent[s]) = (Kind::Free, NONE, NONE, NONE);
@@ -1265,6 +1335,7 @@ impl Tree {
         if !self.contains(node) || self.kind[node.slot()] != Kind::Text {
             return false;
         }
+        self.measures[self.payload[node.slot()] as usize] = None;
         let record = &mut self.texts[self.payload[node.slot()] as usize];
         // In place when they fit, else appended (the old range is dropped).
         if words.len() as u32 > if record.shaped { 3 * record.count } else { record.count } {
@@ -1509,6 +1580,7 @@ impl Tree {
     /// and its height, from its words or, shaped, its steps.
     fn text_size(&self, s: usize, wrap: Option<Len>) -> (Len, Len) {
         let Decl::Text(text) = self.decl_of(s) else { return (0, 0) };
+        if let Some(measured) = &self.measures[self.payload[s] as usize] { return measured.size(wrap); }
         let record = self.texts[self.payload[s] as usize];
         if !record.shaped {
             let (widest, lines) = self.wrapped(s, wrap);

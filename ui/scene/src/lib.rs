@@ -96,6 +96,17 @@ pub trait Grammar: 'static {
     /// The width of its content's longest unbreakable run (what
     /// `Size::MinContent` reads); by default, its width wrapped at zero.
     fn min_width(&self, content: &Self::Content, resolved: &Self::Inherited) -> Lu { self.measure(content, resolved, Some(Lu::ZERO)).x }
+    /// [`measure`](Self::measure) at `wrap`, and the least wider wrap at
+    /// which the size is other (`None`: none), from one measurement: a
+    /// text's sizes over every width then take one measurement a step
+    /// instead of a search. `None` (the default): not known this way.
+    fn measure_next(&self, _content: &Self::Content, _resolved: &Self::Inherited, _wrap: Lu) -> Option<(Xy<Lu>, Option<Lu>)> { None }
+
+    /// Its content measured as a layout asks, at the widths it reads
+    /// alone (no staircase made), with a key that changes when its sizes
+    /// may: where the language can measure apart from the scene. `None`
+    /// (the default): measured by its staircase.
+    fn measurer(&self, _content: &Self::Content, _resolved: &Self::Inherited) -> Option<(Rc<dyn craft_flat::Measure>, u64)> { None }
 
     /// Whether the scene lays out with craft_flat wherever it carries the
     /// tree (craft_layout where an element uses what craft_flat lacks).
@@ -183,6 +194,9 @@ struct LayoutState {
     scale: Option<PixelScale>,
     /// craft_flat's tree, when the grammar lays out with it.
     flat: Option<flat::Flat>,
+    /// Whether `tree` was left behind while craft_flat carried the scene:
+    /// it is built from scratch when next needed.
+    stale: bool,
 }
 
 /// A look at the layout rule's state, for tests and diagnostics.
@@ -204,11 +218,11 @@ impl SceneStats {
     /// How many elements the style rule's last run computed.
     pub fn styles_computed(&self) -> usize { self.1.get() }
     /// What the last layout says about `el`: overflow and its wrap line.
-    pub fn layout_facts(&self, el: El) -> Option<craft_layout::LayoutFacts> { self.0.borrow().tree.facts(el) }
+    pub fn layout_facts(&self, el: El) -> Option<craft_layout::LayoutFacts> { let st = self.0.borrow(); if st.stale { None } else { st.tree.facts(el) } }
     /// The grid `el` lays its children out in, as of the last layout.
-    pub fn grid_geometry(&self, el: El) -> Option<craft_layout::GridGeometry> { self.0.borrow().tree.grid_geometry(el) }
+    pub fn grid_geometry(&self, el: El) -> Option<craft_layout::GridGeometry> { let st = self.0.borrow(); if st.stale { None } else { st.tree.grid_geometry(el) } }
     /// The cell grid child `el` was placed in, `[column, row]`.
-    pub fn grid_cell(&self, el: El) -> Option<[u32; 2]> { self.0.borrow().tree.grid_cell(el) }
+    pub fn grid_cell(&self, el: El) -> Option<[u32; 2]> { let st = self.0.borrow(); if st.stale { None } else { st.tree.grid_cell(el) } }
     /// The layout tree as SVG, as of the last run.
     pub fn svg(&self) -> alloc::string::String { self.0.borrow_mut().tree.svg() }
 }
@@ -239,7 +253,7 @@ macro_rules! scene_for {
                 let scale = cx.input(None::<PixelScale>);
                 let next = cx.input(1u32);
 
-                let state = Rc::new(RefCell::new(LayoutState { tree: SceneTree::new(LayoutParams::DEFAULT, None), fresh: true, last: LayoutRun::default(), runs: 0, scale: None, flat: None }));
+                let state = Rc::new(RefCell::new(LayoutState { tree: SceneTree::new(LayoutParams::DEFAULT, None), fresh: true, last: LayoutRun::default(), runs: 0, scale: None, flat: None, stale: false }));
                 let visited = Rc::new(core::cell::Cell::new(0));
                 let resolved = {
                     let g = grammar.clone();
@@ -434,8 +448,31 @@ macro_rules! scene_for {
             fn measure(&self, el: El, wrap: Option<Lu>) -> Xy<Lu> {
                 self.cx.get(self.nodes, &el).and_then(|node| Some(self.g.measure(node.content.as_ref()?, self.cx.get(self.resolved, &el)?, wrap))).unwrap_or(Xy::new(Lu::ZERO, Lu::ZERO))
             }
+            fn measurer(&self, el: El) -> Option<(Rc<dyn craft_flat::Measure>, u64)> {
+                let node = self.cx.get(self.nodes, &el)?;
+                self.g.measurer(node.content.as_ref()?, self.cx.get(self.resolved, &el)?)
+            }
+            fn measure_next(&self, el: El, wrap: Lu) -> Option<(Xy<Lu>, Option<Lu>)> {
+                let node = self.cx.get(self.nodes, &el)?;
+                self.g.measure_next(node.content.as_ref()?, self.cx.get(self.resolved, &el)?, wrap)
+            }
             fn wraps(&self, el: El) -> bool {
                 self.cx.get(self.nodes, &el).and_then(|node| Some(self.g.wraps(node.content.as_ref()?, self.cx.get(self.resolved, &el)?))).unwrap_or(true)
+            }
+            fn facts(&self, el: El) -> flat::Facts {
+                let children = self.cx.get(self.children, &el).map_or(0, |c| c.len());
+                let Some(node) = self.cx.get(self.nodes, &el) else {
+                    return flat::Facts { params: None, parent: None, children, content: false, wraps: true };
+                };
+                let resolved = self.cx.get(self.resolved, &el);
+                let content = node.content.as_ref();
+                flat::Facts {
+                    params: resolved.map(|r| self.g.params(&node.style, content, r)),
+                    parent: node.parent,
+                    children,
+                    content: content.is_some(),
+                    wraps: content.zip(resolved).is_none_or(|(c, r)| self.g.wraps(c, r)),
+                }
             }
             fn refused(&self, el: El, params: &LayoutParams) -> Option<alloc::string::String> {
                 let node = self.cx.get(self.nodes, &el)?;
@@ -471,14 +508,50 @@ macro_rules! scene_for {
                     Some(g.params(&node.style, node.content.as_ref(), cx.get(resolved, &el)?))
                 };
                 let first = rescaled || st.fresh || changed_nodes.is_none() || changed_styles.is_none() || changed_lists.is_none();
+                if first {
+                    // From scratch: every rectangle published again.
+                    out.reconcile(core::iter::empty());
+                } else if let Some(changed_nodes) = &changed_nodes {
+                    // A removed element's rectangle goes with it (each of a
+                    // removed subtree's elements is a changed node).
+                    for el in changed_nodes { if cx.get(nodes, el).is_none() { out.remove(el); } }
+                }
+                // craft_flat, where the grammar asks for it and it carries
+                // the tree: its rectangles, every one (a run of the adapter
+                // before it may have left others). craft_layout's tree is
+                // then left behind, built again when next needed.
+                if g.flat() {
+                    let view = SceneView { cx, g, nodes, children, resolved };
+                    let built = match (&mut st.flat, touched) {
+                        (Some(f), Some(touched)) if !first => f.apply(&view, touched),
+                        _ => false,
+                    };
+                    if !built { st.flat = Some(flat::Flat::build(&view, ROOT)); }
+                    let f = st.flat.as_mut().expect("built");
+                    if f.uncarried.is_empty() {
+                        // Every rectangle when the adapter's run published last.
+                        let all = !f.published;
+                        f.solve(window, scale.map(|s| s.get().units()), all, |el, rect| if out.get(&el) != Some(&rect) { out.insert(el, rect); run.published += 1; });
+                        f.published = true;
+                        st.fresh = false;
+                        st.stale = true;
+                        st.last = run;
+                        return;
+                    }
+                } else {
+                    st.flat = None;
+                }
                 // Elements whose shown state may have changed (a `disabled`
                 // edit): their subtrees' entries are looked at again.
                 let mut rehide: Vec<El> = Vec::new();
-                if first {
+                if first || st.stale {
                     // From scratch: a fresh tree, built down from the root.
                     st.tree = SceneTree::new(params_of(ROOT).unwrap_or(LayoutParams::DEFAULT), scale);
                     st.fresh = false;
-                    out.reconcile(core::iter::empty());
+                    // Behind craft_flat's runs, every rectangle is
+                    // published again below (`after_flat`), else here.
+                    if st.stale && st.flat.as_ref().is_none_or(|f| !f.published) { rehide.push(ROOT); }
+                    st.stale = false;
                     for (i, &c) in cx.get(children, &ROOT).into_iter().flatten().enumerate() { build(cx, g, nodes, children, resolved, st, c, ROOT, At::Index(i), &mut run); }
                 } else {
                     let (changed_nodes, changed_styles, changed_lists) = (changed_nodes.unwrap(), changed_styles.unwrap(), changed_lists.unwrap());
@@ -521,26 +594,6 @@ macro_rules! scene_for {
                         if cx.get(nodes, &el).is_some_and(|n| n.content.is_some()) { st.tree.content_changed(el); }
                         run.updated += 1;
                     }
-                }
-                // craft_flat, where the grammar asks for it and it carries
-                // the tree: its rectangles, every one (a run of the adapter
-                // before it may have left others).
-                if g.flat() {
-                    let view = SceneView { cx, g, nodes, children, resolved };
-                    let built = match (&mut st.flat, touched) {
-                        (Some(f), Some(touched)) if !first => f.apply(&view, touched),
-                        _ => false,
-                    };
-                    if !built { st.flat = Some(flat::Flat::build(&view, ROOT)); }
-                    let f = st.flat.as_mut().expect("built");
-                    if f.uncarried.is_empty() {
-                        f.solve(window, scale.map(|s| s.get().units()), |el, rect| if out.get(&el) != Some(&rect) { out.insert(el, rect); run.published += 1; });
-                        f.published = true;
-                        st.last = run;
-                        return;
-                    }
-                } else {
-                    st.flat = None;
                 }
                 let after_flat = st.flat.as_mut().is_some_and(|f| core::mem::replace(&mut f.published, false));
                 st.tree.solve(window, &mut |el, wrap| {

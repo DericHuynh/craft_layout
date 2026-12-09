@@ -487,7 +487,13 @@ pub(crate) struct TextPart {
     spans: Option<Box<Vec<crate::text::TextSpan>>>,
     block: Watched<Option<TextBlock>, { class::TEXT }>,
     text_style: Watched<ResolvedText, { class::TEXT }>,
+    /// Which laying out of its text this is, unique to it: it changes
+    /// whenever its size at some width may (its block or text style).
+    generation: u64,
 }
+
+/// The last text generation given out (`TextPart::generation`).
+static TEXT_GENERATIONS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 /// What few elements set: handlers and identity, interaction signals,
 /// scrolling, drawings and anchoring.
@@ -743,6 +749,11 @@ impl Node {
     }
 
     #[inline]
+    /// Its text's generation (`TextPart::generation`; 0 without a text).
+    pub(crate) fn text_generation(&self) -> u64 {
+        self.text_part.as_ref().map_or(0, |part| part.generation)
+    }
+
     pub(crate) fn block(&self) -> Option<&TextBlock> {
         self.text_part.as_ref().and_then(|part| part.block.as_ref())
     }
@@ -764,6 +775,27 @@ impl Node {
         // A clamp shows at most its lines.
         let shown = self.text_style().shown_lines(libm::roundf(height / block.format.line_height) as usize).0;
         Xy::new(crate::math::lu(width), if shown == 0 { crate::math::lu(height) } else { crate::math::lu(shown as f32 * block.format.line_height) })
+    }
+
+    /// [`text_size`](Self::text_size) at `wrap`, and the least wider wrap
+    /// at which it is other (`None`: none): one breaking, where a size
+    /// alone would take a search for that width. `None` for a text whose
+    /// size follows its room otherwise (`text_fit`).
+    pub(crate) fn text_size_next(&self, wrap: craft_layout::Lu) -> Option<(Xy<craft_layout::Lu>, Option<craft_layout::Lu>)> {
+        use craft_layout::Lu;
+        let Some(block) = self.block() else { return Some((self.text_size(Some(wrap)), None)) };
+        if self.text_style().fit { return None; }
+        let size = self.text_size(Some(wrap));
+        let next = block.next_break(crate::math::px(wrap)).map(|needed| {
+            // The least wrap whose limit (as `TextBlock::lines` adds its
+            // slack, in f32) holds the width needed.
+            let holds = |u: i64| needed <= crate::math::px(Lu::from_units(u)) + 0.01;
+            let mut u = crate::math::lu(needed - 0.01).units().max(wrap.units() + 1);
+            while !holds(u) { u += 1; }
+            while u - 1 > wrap.units() && holds(u - 1) { u -= 1; }
+            Lu::from_units(u)
+        });
+        Some((size, next))
     }
 
     /// Its text's min-content width: a line that does not wrap stays
@@ -2468,6 +2500,7 @@ impl Graph {
         if let Some(data) = self.data_mut(el) {
             let part = data.text_part_mut();
             let change = part.block.set(Some(block)).and(part.text_style.set(resolved));
+            part.generation = TEXT_GENERATIONS.fetch_add(1, core::sync::atomic::Ordering::Relaxed) + 1;
             self.note(el, change);
         }
         self.tree.content_changed(el);

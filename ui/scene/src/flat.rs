@@ -16,10 +16,11 @@
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
+use alloc::rc::Rc;
 use alloc::vec::Vec;
 
 use craft_flat::layout_params::{spec_of, Content};
-use craft_flat::{Decl, Len, Node as FlatNode, Shaped, Spec, Tree};
+use craft_flat::{Decl, Len, Node as FlatNode, Shaped, Spec, Stack, Tree};
 use craft_layout::{ChildrenLayout, LayoutParams, Lu, Size, TextContent, Xy, XyRect};
 
 use crate::El;
@@ -37,10 +38,36 @@ pub(crate) trait View {
     fn has_content(&self, el: El) -> bool;
     /// Its content's size wrapped at `wrap`.
     fn measure(&self, el: El, wrap: Option<Lu>) -> Xy<Lu>;
+    /// Its content's size wrapped at `wrap`, and the least wider wrap at
+    /// which it is other (`Grammar::measure_next`), if known so.
+    fn measure_next(&self, _el: El, _wrap: Lu) -> Option<(Xy<Lu>, Option<Lu>)> { None }
+    /// Its content measured as a solve asks, and the key that changes
+    /// with its sizes (`Grammar::measurer`), if it is measured so.
+    fn measurer(&self, _el: El) -> Option<(Rc<dyn craft_flat::Measure>, u64)> { None }
     /// Whether its content wraps.
     fn wraps(&self, el: El) -> bool;
     /// Why the style language keeps it from craft_flat, if it does.
     fn refused(&self, el: El, params: &LayoutParams) -> Option<String>;
+    /// What a spec is made from, read at once.
+    fn facts(&self, el: El) -> Facts {
+        Facts { params: self.params(el), parent: self.parent(el), children: self.children(el).len(), content: self.has_content(el), wraps: self.wraps(el) }
+    }
+}
+
+/// How a text is measured: by its staircase, or as a solve asks (with
+/// the key that changes with its sizes).
+pub(crate) enum Shape {
+    Steps(Vec<Shaped>),
+    Measured(Rc<dyn craft_flat::Measure>, u64),
+}
+
+/// An element's facts a spec is made from (`View::facts`).
+pub(crate) struct Facts {
+    pub params: Option<LayoutParams>,
+    pub parent: Option<El>,
+    pub children: usize,
+    pub content: bool,
+    pub wraps: bool,
 }
 
 /// The engine's state in the layout rule.
@@ -51,11 +78,17 @@ pub(crate) struct Flat {
     els: Vec<Option<El>>,
     /// Elements craft_flat cannot carry, with the reason.
     pub(crate) uncarried: BTreeMap<El, String>,
+    /// The measured texts' keys (`View::measurer`): a text is measured
+    /// again where its key changed.
+    keys: BTreeMap<El, u64>,
     /// Whether the last run's rectangles were craft_flat's.
     pub(crate) published: bool,
     /// Elements declared with a free layout: their children are free
     /// items, declared again when it stops being free.
     free: alloc::collections::BTreeSet<El>,
+    /// Each node's corner (x, y) as the last walk placed it, by slot: where
+    /// a walk of its subtree alone starts.
+    corners: Vec<[craft_flat::Len; 2]>,
 }
 
 impl Flat {
@@ -64,7 +97,7 @@ impl Flat {
         let mut uncarried = BTreeMap::new();
         let spec = spec(view, root).map(|(s, _)| s).unwrap_or_else(|reason| { uncarried.insert(root, reason); placeholder() });
         let (tree, node) = Tree::new(spec);
-        let mut flat = Flat { tree, nodes: BTreeMap::new(), els: Vec::new(), uncarried, published: false, free: alloc::collections::BTreeSet::new() };
+        let mut flat = Flat { tree, nodes: BTreeMap::new(), els: Vec::new(), uncarried, keys: BTreeMap::new(), published: false, free: alloc::collections::BTreeSet::new(), corners: Vec::new() };
         if view.params(root).is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { flat.free.insert(root); }
         flat.map(root, node);
         flat.add_below(view, root);
@@ -86,6 +119,8 @@ impl Flat {
     fn forget_gone(&mut self) {
         let tree = &self.tree;
         self.nodes.retain(|_, n| tree.contains(*n));
+        let nodes = &self.nodes;
+        self.keys.retain(|el, _| nodes.contains_key(el));
     }
 
     fn add_below(&mut self, view: &impl View, el: El) {
@@ -100,9 +135,13 @@ impl Flat {
     }
 
     fn add(&mut self, view: &impl View, el: El, parent: FlatNode, before: Option<FlatNode>) {
-        let (spec, steps) = self.declared(view, el);
-        let node = match (spec.decl, steps) {
-            (Decl::Text(text), Some(steps)) => self.tree.add_shaped(parent, before, text, spec.item, &steps),
+        let (spec, shape) = self.declared(view, el);
+        let node = match (spec.decl, shape) {
+            (Decl::Text(text), Some(Shape::Steps(steps))) => self.tree.add_shaped(parent, before, text, spec.item, &steps),
+            (Decl::Text(text), Some(Shape::Measured(measure, key))) => {
+                self.keys.insert(el, key);
+                self.tree.add_measured(parent, before, text, spec.item, measure)
+            }
             _ => self.tree.add(parent, before, spec),
         };
         match node {
@@ -111,7 +150,7 @@ impl Flat {
         }
     }
 
-    fn declared(&mut self, view: &impl View, el: El) -> (Spec, Option<Vec<Shaped>>) {
+    fn declared(&mut self, view: &impl View, el: El) -> (Spec, Option<Shape>) {
         if view.params(el).is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { self.free.insert(el); } else { self.free.remove(&el); }
         match spec(view, el) {
             Ok(s) => { self.uncarried.remove(&el); s }
@@ -151,17 +190,20 @@ impl Flat {
         let depth = |el: El| { let (mut d, mut at) = (0u32, el); while let Some(p) = view.parent(at) { at = p; d += 1; } d };
         let mut again: Vec<(u32, El)> = again.into_iter().map(|el| (depth(el), el)).collect();
         again.sort_unstable();
-        let mut parents: Vec<El> = Vec::new();
+        // Child lists to put in the scene's order: those of the touched
+        // elements (a touched element's list may have changed) and of the
+        // parents a node was added or moved under.
+        let mut parents: Vec<El> = touched.iter().copied().filter(|&el| view.live(el)).collect();
         for &(_, el) in &again {
             let Some(parent) = view.parent(el) else {
                 if let Some(n) = self.node(el) && !self.set(view, el, n) { return false; }
                 continue;
             };
             let Some(pn) = self.node(parent) else { continue };
-            parents.push(parent);
             match self.node(el) {
                 Some(n) if self.tree.parent(n) == Some(pn) => { self.set(view, el, n); }
                 Some(n) => {
+                    parents.push(parent);
                     if !self.tree.move_to(n, pn, None) {
                         self.tree.remove(n);
                         self.forget_gone();
@@ -172,6 +214,7 @@ impl Flat {
                     }
                 }
                 None => {
+                    parents.push(parent);
                     self.add(view, el, pn, None);
                     self.add_below(view, el);
                 }
@@ -185,7 +228,8 @@ impl Flat {
             let want: Vec<FlatNode> = view.children(p).into_iter().filter_map(|c| self.node(c)).collect();
             let have: Vec<FlatNode> = self.tree.children(pn).collect();
             if want != have {
-                for n in want { self.tree.move_to(n, pn, None); }
+                // The fewest moves: what stands in order stays.
+                for (n, before) in crate::reorder(&have, &want) { self.tree.move_to(n, pn, before); }
             }
         }
         true
@@ -194,11 +238,21 @@ impl Flat {
     /// Declares `el`'s node `n` again: in place where its kind stands, else
     /// built again with its subtree. `false`: the root changed kind.
     fn set(&mut self, view: &impl View, el: El, n: FlatNode) -> bool {
-        let (spec, steps) = self.declared(view, el);
+        let (spec, shape) = self.declared(view, el);
         let same_kind = matches!((self.tree.decl(n), spec.decl), (Decl::Stack(_), Decl::Stack(_)) | (Decl::Grid(_), Decl::Grid(_)) | (Decl::Leaf(_), Decl::Leaf(_)) | (Decl::Text(_), Decl::Text(_)));
         if same_kind {
             if self.tree.decl(n) != spec.decl || self.tree.item(n) != spec.item { self.tree.set(n, spec); }
-            if let Some(steps) = steps && self.tree.shape_of(n).as_deref() != Some(&steps[..]) { self.tree.set_shape(n, &steps); }
+            match shape {
+                Some(Shape::Steps(steps)) => if self.tree.is_measured(n) || self.tree.shape_of(n).as_deref() != Some(&steps[..]) {
+                    self.keys.remove(&el);
+                    self.tree.set_shape(n, &steps);
+                },
+                Some(Shape::Measured(measure, key)) => if !self.tree.is_measured(n) || self.keys.get(&el) != Some(&key) {
+                    self.keys.insert(el, key);
+                    self.tree.set_measure(n, measure);
+                },
+                None => {}
+            }
             return true;
         }
         let Some(pn) = self.tree.parent(n) else { return false };
@@ -216,26 +270,81 @@ impl Flat {
         Some(alloc::format!("{:?} {:?}", self.tree.decl(n), self.tree.item(n)))
     }
 
-    /// Solves in `window` and gives every element's rectangle, snapped to
-    /// `scale` (device pixels per pixel, of 65536) if given.
-    pub(crate) fn solve(&mut self, window: Xy<Lu>, scale: Option<Len>, mut each: impl FnMut(El, XyRect)) {
+    /// Solves in `window` and gives the rectangles that may have moved,
+    /// snapped to `scale` (device pixels per pixel, of 65536) if given:
+    /// every element's when `all` (or the solve was of the whole tree),
+    /// else those below the parents of what the solve laid out or changed
+    /// (`Tree::reached`: elsewhere every place stands).
+    pub(crate) fn solve(&mut self, window: Xy<Lu>, scale: Option<Len>, all: bool, mut each: impl FnMut(El, XyRect)) {
         let mut changed = Vec::new();
         self.tree.solve_changes([window.x.units(), window.y.units()], &mut changed);
-        let els = &self.els;
-        self.tree.walk(|node, r| {
-            let Some(Some(el)) = els.get(node.slot()) else { return };
+        let reached = self.tree.reached();
+        // `None`: the whole tree. Else the parents of what moved in size or
+        // was laid out (the root itself if it did), the topmost of them,
+        // each with its corner, which stands: placed by a parent no change
+        // reached.
+        // (Nothing laid out and nothing changed: nothing moved. A solve of
+        // the whole tree reports every slot changed.)
+        if !all && reached.is_empty() && changed.is_empty() { return; }
+        let starts: Option<Vec<(FlatNode, [Len; 2])>> = (!all && !reached.is_empty()).then(|| {
+            let mut tops: alloc::collections::BTreeSet<usize> = alloc::collections::BTreeSet::new();
+            // A slot whose size changed moves its siblings: its parent's
+            // subtree. One laid out at the same size places its own
+            // children again, and its siblings only where its parent
+            // places by more than sizes (a wrap breaks lines at what each
+            // asks for, a grid sizes columns by their contents).
+            let by_more = |p: FlatNode| matches!(self.tree.decl(p), Decl::Grid(_) | Decl::Stack(Stack { wrap: Some(_), .. }));
+            for &slot in &changed {
+                let Some(n) = self.tree.node_at(slot as usize) else { continue };
+                tops.insert(self.tree.parent(n).unwrap_or(n).slot());
+            }
+            for &slot in reached {
+                if changed.binary_search(&slot).is_ok() { continue; }
+                let Some(n) = self.tree.node_at(slot as usize) else { continue };
+                let top = match self.tree.parent(n) { Some(p) if by_more(p) => p, _ => n };
+                tops.insert(top.slot());
+            }
+            let below_another = |s: usize| {
+                let mut at = self.tree.node_at(s).and_then(|n| self.tree.parent(n));
+                while let Some(p) = at {
+                    if tops.contains(&p.slot()) { return true; }
+                    at = self.tree.parent(p);
+                }
+                false
+            };
+            let mut starts = Vec::new();
+            for &s in &tops {
+                if below_another(s) { continue; }
+                let n = self.tree.node_at(s)?;
+                // The root, or a corner never walked: the whole tree.
+                self.tree.parent(n)?;
+                starts.push((n, *self.corners.get(s)?));
+            }
+            Some(starts)
+        }).flatten();
+        let (els, corners) = (&self.els, &mut self.corners);
+        let mut visit = |node: FlatNode, r: [Len; 4]| {
+            let s = node.slot();
+            if corners.len() <= s { corners.resize(s + 1, [0, 0]); }
+            corners[s] = [r[0], r[2]];
+            let Some(Some(el)) = els.get(s) else { return };
             let r = match scale { Some(s) => r.map(|e| craft_flat::snap_edge(e, s)), None => r };
             each(*el, Xy::new([Lu::from_units(r[0]), Lu::from_units(r[1])], [Lu::from_units(r[2]), Lu::from_units(r[3])]));
-        });
+        };
+        match starts {
+            None => self.tree.walk(visit),
+            Some(starts) => for (n, origin) in starts { self.tree.walk_from(n, origin, &mut visit) },
+        }
     }
 }
 
 /// `el`'s parameters as craft_flat carries them, with its content's
 /// steps; or why it cannot.
-fn spec(view: &impl View, el: El) -> Result<(Spec, Option<Vec<Shaped>>), String> {
-    let mut params = view.params(el).unwrap_or(LayoutParams::DEFAULT);
-    let children = view.children(el).len();
-    let parent = view.parent(el);
+fn spec(view: &impl View, el: El) -> Result<(Spec, Option<Shape>), String> {
+    let facts = view.facts(el);
+    let mut params = facts.params.unwrap_or(LayoutParams::DEFAULT);
+    let children = facts.children;
+    let parent = facts.parent;
     let parent_params = parent.and_then(|p| view.params(p));
     // A free layout (an overlay) places its children each at its own
     // position, filling it: as free children of a column, where its size
@@ -262,14 +371,39 @@ fn spec(view: &impl View, el: El) -> Result<(Spec, Option<Vec<Shaped>>), String>
     if text && children > 0 { return Err("text with children".into()); }
     let spec = spec_of(&params, if text { Content::Measured } else { Content::None }, children).map_err(|m| m.join(" + "))?;
     if !text { return Ok((spec, None)); }
-    if !view.has_content(el) { return Err("text without content".into()) }
+    if !facts.content { return Err("text without content".into()) }
+    // Measured as the solve asks, where the language can.
+    if let Some((measure, key)) = view.measurer(el) { return Ok((spec, Some(Shape::Measured(measure, key)))); }
     // A line that does not wrap is one step, whatever its room.
-    let wraps = view.wraps(el);
-    let steps = craft_flat::shape_sized(STEPS, |wrap: Option<Len>| {
+    let wraps = facts.wraps;
+    let searched = || craft_flat::shape_sized(STEPS, |wrap: Option<Len>| {
         let size = view.measure(el, if wraps { wrap.map(Lu::from_units) } else { None });
         [size.x.units(), size.y.units()]
-    }).ok_or_else(|| String::from("text that is no staircase"))?;
-    Ok((spec, Some(steps)))
+    });
+    if !wraps {
+        let size = view.measure(el, None);
+        let steps = craft_flat::shape(|_| (size.x.units(), size.y.units(), Len::MAX));
+        debug_assert_eq!(Some(&steps), searched().as_ref(), "the one step of {el:?} differs from the searched staircase");
+        return Ok((spec, Some(Shape::Steps(steps))));
+    }
+    // Where the measure says where the size next changes, a step is one
+    // measurement (else a search for its width).
+    let stepped = if view.measure_next(el, Lu::ZERO).is_some() {
+        let mut known = true;
+        let steps = craft_flat::shape(|wrap: Len| match view.measure_next(el, Lu::from_units(wrap)) {
+            Some((size, next)) => (size.x.units(), size.y.units(), next.map_or(Len::MAX, |n| n.units())),
+            None => { known = false; (0, 0, Len::MAX) }
+        });
+        (known && steps.len() <= STEPS).then_some(steps)
+    } else { None };
+    let steps = match stepped {
+        Some(steps) => {
+            debug_assert_eq!(Some(&steps), searched().as_ref(), "the stepped staircase of {el:?} differs from the searched one");
+            steps
+        }
+        None => searched().ok_or_else(|| String::from("text that is no staircase"))?,
+    };
+    Ok((spec, Some(Shape::Steps(steps))))
 }
 
 /// A column: what holds an element craft_flat cannot carry.

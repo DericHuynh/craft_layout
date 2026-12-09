@@ -28,8 +28,8 @@ use craft_scene::{Grammar, Scene, StaticRoot};
 /// its content is its text, measured by the graph.
 pub(crate) struct Params;
 
-/// An element's text: the element, and how many times its content changed
-/// (a new count measures it again).
+/// An element's text: the element, and its text's generation (a new one
+/// measures it again: `Node::text_generation`).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Measured {
     el: El,
@@ -86,8 +86,27 @@ impl Grammar for Params {
         super::with(|g| g.tree.context(content.el).map(|node| node.text_size(wrap))).flatten().unwrap_or(Xy::new(Lu::ZERO, Lu::ZERO))
     }
 
+    fn measure_next(&self, content: &Measured, _: &(), wrap: Lu) -> Option<(Xy<Lu>, Option<Lu>)> {
+        super::with(|g| g.tree.context(content.el).and_then(|node| node.text_size_next(wrap))).flatten()
+    }
+
+    fn measurer(&self, content: &Measured, _: &()) -> Option<(alloc::rc::Rc<dyn craft_flat::Measure>, u64)> {
+        // (A text that fits its room is refused: `outside_params`.)
+        Some((alloc::rc::Rc::new(UiMeasure(*content)), content.edits ^ (u64::from(content.wraps) << 63)))
+    }
+
     fn min_width(&self, content: &Measured, _: &()) -> Lu {
         super::with(|g| g.tree.context(content.el).map(|node| node.text_min_width())).flatten().unwrap_or(Lu::ZERO)
+    }
+}
+
+/// A text measured by the graph as craft_flat's solve asks.
+struct UiMeasure(Measured);
+
+impl craft_flat::Measure for UiMeasure {
+    fn measure(&self, wrap: Option<craft_flat::Len>) -> (craft_flat::Len, craft_flat::Len) {
+        let size = Params.measure(&self.0, &(), if self.0.wraps { wrap.map(Lu::from_units) } else { None });
+        (size.x.units(), size.y.units())
     }
 }
 
@@ -97,8 +116,6 @@ crate::local::window_local! {
     static SCENE: Cell<Option<UiScene>> = Cell::new(None);
     /// Each mirrored element's scene element.
     static MAP: RefCell<hashbrown::HashMap<El, craft_scene::El>> = RefCell::new(hashbrown::HashMap::new());
-    /// Content edits so far (`Measured::edits`).
-    static EDITS: Cell<u64> = Cell::new(0);
     /// What the scene's layout rule knows beyond rectangles (a grid's
     /// tracks).
     static STATS: RefCell<Option<craft_scene::SceneStats>> = RefCell::new(None);
@@ -205,7 +222,7 @@ enum Step {
     /// Gone from the store (with its subtree).
     Gone(El),
     /// In the store: under `parent`, with these parameters.
-    Put { el: El, depth: u32, parent: Option<El>, style: Styled, wraps: bool, edited: bool },
+    Put { el: El, depth: u32, parent: Option<El>, style: Styled, wraps: bool, edits: u64 },
 }
 
 /// One pass's edits, read from the store.
@@ -265,7 +282,8 @@ fn plan_of(tree: &mut Elements, first: bool, window: Xy<Lu>, scale: Option<craft
         let params = tree.params(el).copied().unwrap_or(LayoutParams::DEFAULT);
         super::flat_census::note(el, &params, tree.first_child(el).is_some());
         let (refused, wraps) = outside_params(tree, el, &params);
-        steps.push(Step::Put { el, depth: depth(tree, el), parent, style: Styled { params, refused }, wraps, edited: true });
+        let edits = tree.context(el).map_or(0, |node| node.text_generation());
+        steps.push(Step::Put { el, depth: depth(tree, el), parent, style: Styled { params, refused }, wraps, edits });
     }
     let orders = parents.into_iter().filter(|p| tree.contains(*p)).map(|p| (p, tree.children(p).collect())).collect();
     let params = tree.params(root).copied().unwrap_or(LayoutParams::DEFAULT);
@@ -286,17 +304,22 @@ fn apply(cx: &mut crate::rx::Ctx<'static>, scene: UiScene, plan: Plan) {
             let (mut gone, mut put): (Vec<_>, Vec<_>) = plan.steps.into_iter().partition(|s| matches!(s, Step::Gone(_)));
             for step in gone.drain(..) {
                 let Step::Gone(el) = step else { continue };
-                if let Some(s) = map.remove(&el) && cx.get(scene.nodes, &s).is_some() { scene.remove(cx, s); }
+                let Some(s) = map.remove(&el) else { continue };
+                BACK.with(|b| b.borrow_mut().remove(&s));
+                if cx.get(scene.nodes, &s).is_none() { continue; }
+                // What the removal takes with it: its subtree, unmapped.
+                let mut stack: Vec<craft_scene::El> = cx.get(scene.children, &s).cloned().unwrap_or_default();
+                while let Some(at) = stack.pop() {
+                    if let Some(kids) = cx.get(scene.children, &at) { stack.extend(kids.iter().copied()); }
+                    if let Some(el) = BACK.with(|b| b.borrow_mut().remove(&at)) { map.remove(&el); }
+                }
+                scene.remove(cx, s);
             }
-            // What a removal took with it.
-            map.retain(|_, s| cx.get(scene.nodes, s).is_some());
-            BACK.with(|b| b.borrow_mut().retain(|s, _| cx.get(scene.nodes, s).is_some()));
             put.sort_by_key(|s| match s { Step::Put { depth, .. } => *depth, Step::Gone(_) => 0 });
             for step in put {
-                let Step::Put { el, parent, style: params, wraps, edited, .. } = step else { continue };
+                let Step::Put { el, parent, style: params, wraps, edits, .. } = step else { continue };
                 let Some(parent) = parent else { continue };
                 let Some(&p) = map.get(&parent) else { continue };
-                let edits = if edited { EDITS.with(|e| { e.set(e.get() + 1); e.get() }) } else { 0 };
                 let content = Some(Measured { el, edits, wraps });
                 match map.get(&el).copied() {
                     Some(s) => {
