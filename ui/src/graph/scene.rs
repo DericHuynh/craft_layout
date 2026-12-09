@@ -10,11 +10,9 @@
 //! reads the scene's families as they stand (`pass`). The scene's
 //! context is its own, so a write never waits for the UI's root.
 //!
-//! While the graph's own solve still paints, the scene is an oracle:
-//! `CRAFT_SCENE=1` turns it on (`CRAFT_SCENE_DEBUG=1` also prints what
-//! each pass compared), and each pass checks that every rectangle the
-//! scene laid out equals the store's (a mismatch panics, naming the
-//! element).
+//! The scene is craft_ui's only layout: it lays out with craft_flat, and
+//! with craft_layout inside the scene where an element uses what
+//! craft_flat lacks (`Grammar::refused`). The store keeps no solver.
 
 use super::{El, Elements, Graph};
 use crate::alloc_prelude::*;
@@ -145,7 +143,7 @@ impl Grammar for Params {
         craft_scene::Lent::Borrowed(&resolved.params)
     }
 
-    fn flat(&self) -> bool { flat_in_scene() }
+    fn flat(&self) -> bool { true }
 
     /// Why craft_flat cannot carry it beyond its parameters (what the store
     /// keeps outside them): gap rules a grid paints from its tracks, text
@@ -244,98 +242,6 @@ crate::local::window_local! {
     static STALE: Cell<bool> = Cell::new(false);
 }
 
-#[cfg(feature = "std")]
-std::thread_local! {
-    static ON: Cell<Option<bool>> = Cell::new(None);
-    static ENGINE: Cell<Option<Engine>> = const { Cell::new(None) };
-}
-
-/// What lays the element store out.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Engine {
-    /// The store's own craft_layout solve.
-    Store,
-    /// craft_flat on the store (craft_layout where it lacks a feature).
-    StoreFlat,
-    /// The scene, the element tree in the reactive graph, with craft_layout.
-    Scene,
-    /// The scene with craft_flat (craft_layout where it lacks a feature).
-    SceneFlat,
-}
-
-/// The engine: by the `scene-layout` and `flat-layout` features, unless
-/// `CRAFT_LAYOUT` (`store`, `flat`, `scene`, `scene-flat`) names one in a
-/// std build.
-pub(crate) fn engine() -> Engine {
-    let by_features = match (cfg!(feature = "scene-layout"), cfg!(feature = "flat-layout")) {
-        (true, true) => Engine::SceneFlat,
-        (true, false) => Engine::Scene,
-        (false, true) => Engine::StoreFlat,
-        (false, false) => Engine::Store,
-    };
-    #[cfg(feature = "std")]
-    {
-        // Read once per thread: the variable, else the features.
-        ENGINE.with(|e| match e.get() {
-            Some(engine) => engine,
-            None => {
-                let engine = match std::env::var("CRAFT_LAYOUT").as_deref() {
-                    Ok("store") => Engine::Store,
-                    Ok("flat") => Engine::StoreFlat,
-                    Ok("scene") => Engine::Scene,
-                    Ok("scene-flat") => Engine::SceneFlat,
-                    _ => by_features,
-                };
-                e.set(Some(engine));
-                engine
-            }
-        })
-    }
-    #[cfg(not(feature = "std"))]
-    by_features
-}
-
-/// Picks the engine by code (`web::host::layout_engine`): before the first
-/// app starts on this thread, as the engine is read once.
-pub(crate) fn choose_engine(code: u32) {
-    let chosen = match code {
-        1 => Some(Engine::Store),
-        2 => Some(Engine::StoreFlat),
-        3 => Some(Engine::Scene),
-        4 => Some(Engine::SceneFlat),
-        _ => None,
-    };
-    #[cfg(feature = "std")]
-    ENGINE.with(|e| e.set(chosen));
-    #[cfg(not(feature = "std"))]
-    let _ = chosen;
-}
-
-/// Whether the scene lays out with craft_flat where it carries the tree.
-pub(crate) fn flat_in_scene() -> bool { engine() == Engine::SceneFlat }
-
-/// Whether the scene lays the store out: its rectangles are the store's,
-/// the store's own solve runs only where the scene cannot (a pass nested
-/// in one holding the root).
-pub(crate) fn lays_out() -> bool { matches!(engine(), Engine::Scene | Engine::SceneFlat) }
-
-/// Whether the mirror runs (`CRAFT_SCENE=1`).
-pub(crate) fn enabled() -> bool {
-    #[cfg(feature = "std")]
-    {
-        ON.with(|on| match on.get() {
-            Some(on) => on,
-            None => {
-                let enabled = std::env::var("CRAFT_SCENE").is_ok_and(|v| v == "1");
-                on.set(Some(enabled));
-                enabled
-            }
-        })
-    }
-    #[cfg(not(feature = "std"))]
-    false
-}
-
 /// The scene beside the store: its context, the scene, each element's
 /// scene element, and what the last pass read up to.
 struct Live {
@@ -385,7 +291,6 @@ impl Live {
         let mut stack: Vec<(El, craft_scene::El)> = tree.children(root).collect::<Vec<_>>().into_iter().rev().map(|c| (c, scene.root())).collect();
         cx.transaction(|cx| {
             while let Some((el, p)) = stack.pop() {
-                if let Some(params) = tree.params(el) { super::flat_census::note(el, params, tree.first_child(el).is_some()); }
                 let kids: Vec<El> = tree.children(el).collect();
                 let s = scene.add_expecting(cx, p, styled(tree, el, g.viewport), Some(measured(tree, el)), kids.len());
                 links.insert(el, s);
@@ -414,7 +319,6 @@ impl Live {
         match me {
             Some(s) => self.scene.move_to(&mut self.cx, s, p, at),
             None => {
-                if let Some(params) = tree.params(el) { super::flat_census::note(el, params, tree.first_child(el).is_some()); }
                 let s = self.scene.insert(&mut self.cx, p, at, styled(tree, el, self.viewport), Some(measured(tree, el)));
                 self.links.insert(el, s);
             }
@@ -477,13 +381,9 @@ impl Live {
     }
 }
 
-/// Whether the store keeps a scene: where it lays out, or checks it.
-fn kept() -> bool { lays_out() || enabled() }
-
 /// An edit through to the scene, if there is one; one finding it busy
 /// leaves it to be built again.
 fn edit(f: impl FnOnce(&mut Live)) {
-    if !kept() { return; }
     LIVE.with(|l| match l.try_borrow_mut() {
         Ok(mut l) => if let Some(live) = l.as_mut() { f(live) },
         Err(_) => STALE.with(|s| s.set(true)),
@@ -523,38 +423,6 @@ fn ensure() -> Option<()> {
 
 fn with_live<R>(f: impl FnOnce(&mut Live) -> R) -> Option<R> {
     LIVE.with(|l| { let mut l = l.try_borrow_mut().ok()?; let l = l.as_mut()?; l.flush_gone(); Some(f(l)) })
-}
-
-/// After the store's solve: lays the scene out and checks every rectangle
-/// against the store's.
-pub(crate) fn sync() {
-    if !enabled() || lays_out() { return; }
-    if ensure().is_none() { return; }
-    let Some((window, scale, defaults)) = super::with(|g| (Xy::new(crate::math::lu(g.viewport.x), crate::math::lu(g.viewport.y)), g.pixel_scale, g.layout_defaults)) else { return };
-    let Some(checked) = with_live(|l| {
-        l.inputs(window, scale, defaults);
-        let (cx, scene) = (&l.cx, l.scene);
-        l.links.iter().map(|(el, s)| (*el, scene.bounds_of(cx, *s))).collect::<Vec<_>>()
-    }) else { return };
-    super::flat_census::flush();
-    super::with(|g| {
-        let total = checked.len();
-        let mut compared = 0;
-        for (el, scene_rect) in checked {
-            let Some(rect) = g.tree.layout(el) else { continue };
-            compared += 1;
-            let same = scene_rect.is_some_and(|s| same(&s, &rect));
-            assert!(same, "the scene laid out {el:?} at {scene_rect:?}, the store at {rect:?}");
-        }
-        // `CRAFT_SCENE_DEBUG=1`: how much each pass checked.
-        #[cfg(feature = "std")]
-        if ::std::env::var("CRAFT_SCENE_DEBUG").is_ok() { ::std::eprintln!("scene: compared {compared} of {total}"); }
-        let _ = (compared, total);
-    });
-}
-
-fn same(a: &XyRect, b: &XyRect) -> bool {
-    a.x == b.x && a.y == b.y
 }
 
 /// Forgets the scene: its root is ending, or a new store starts.
@@ -626,7 +494,7 @@ fn check_resolved() {
 #[cfg(feature = "std")]
 fn report() {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*ON.get_or_init(|| std::env::var_os("CRAFT_FLAT_REPORT").is_some()) || !flat_in_scene() { return; }
+    if !*ON.get_or_init(|| std::env::var_os("CRAFT_FLAT_REPORT").is_some()) { return; }
     with_live(|l| {
         let st = &l.stats;
         if st.flat_laid_out() { std::eprintln!("flat: laid out"); return; }

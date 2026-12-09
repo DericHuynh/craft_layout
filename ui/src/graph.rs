@@ -17,13 +17,11 @@ use crate::text::{TextBlock, TextFormat, TextSystem};
 use alloc::rc::Rc;
 use alloc::sync::Arc;
 use core::cell::{Cell, RefCell};
-use craft_layout::{Anchor, Axis, Pos, Size, Xy};
+use craft_layout::{Axis, Xy};
 
 mod compositor;
 mod elements;
 pub(crate) mod scene;
-mod flat_census;
-pub(crate) mod flat_mirror;
 pub(crate) use elements::{ElView, Elements};
 mod frame;
 mod focus;
@@ -340,7 +338,10 @@ fn rules_step(window: crate::style::LayoutDefaults, own: Option<RulesOwn<'_>>, p
     RulesNode { rules, offers, mode, scope, find, for_children: *style.layout_for_children }
 }
 
-/// Drop the cached values of `e`'s subtree, `e` included.
+/// Drop the cached values of `e`'s subtree, `e` included (the attribute's
+/// cache contract; the scene resolves styles, so only a walk's cache uses
+/// it).
+#[allow(dead_code)]
 fn forget_subtree<V, C: Cache<El, V>>(graph: &Graph, cache: &mut C, e: El) {
     let mut stack = alloc::vec![e];
     while let Some(at) = stack.pop() {
@@ -794,10 +795,7 @@ impl Graph {
             core::mem::size_of::<Node>(), core::mem::size_of::<Extra>(), core::mem::size_of::<TextPart>(),
             elements::SLOT_BYTES, core::mem::size_of::<craft_layout::LayoutParams>());
         out += &format!("  kinds: {kinds:?}\n");
-        out += &format!("  caches: rules {} entries of {} B, text {} entries of {} B, styles table {} buckets\n",
-            self.rules_cache.borrow().len(), core::mem::size_of::<(El, RulesNode)>(),
-            self.text_cache.borrow().len(), core::mem::size_of::<(El, ResolvedText)>(),
-            self.styles.table.len());
+        out += &format!("  caches: styles table {} buckets\n", self.styles.table.len());
         out += &format!("  distinct styles: {}\n", styles.len());
         for (part, values) in &parts {
             out += &format!("  distinct {part}: {}\n", values.len());
@@ -1088,12 +1086,6 @@ pub(crate) struct Graph {
     /// The inspector's layer lists, shared: elements built alike list
     /// the same layers (one list, not one each, to make and to free).
     layer_lists: LayerLists,
-    /// Each element's resolved layout rules (`layout_rules`), an inherited
-    /// attribute kept per node: a node resolves from its parent's record in
-    /// O(1). Entries of a subtree go when a rule input in it changes.
-    rules_cache: core::cell::RefCell<hashbrown::HashMap<El, RulesNode>>,
-    /// The inherited text style's cached values (`TextStyle`).
-    text_cache: core::cell::RefCell<hashbrown::HashMap<El, ResolvedText>>,
     /// Elements whose segments were not built, far outside the frame
     /// (`Node::stale`), and the geometry they were last checked against.
     /// With each: how far outside the demand it was (device pixels) and the
@@ -1628,8 +1620,6 @@ pub(crate) fn install(width: f32, height: f32) {
         ids: Vec::new(),
         styles: Styles::default(),
         layer_lists: LayerLists::default(),
-        rules_cache: core::cell::RefCell::new(hashbrown::HashMap::new()),
-        text_cache: core::cell::RefCell::new(hashbrown::HashMap::new()),
         stale: Vec::new(),
         stale_epoch: 0,
         scroll_travel: 0,
@@ -1804,12 +1794,8 @@ impl Graph {
         let el = self.tree.add(parent, before, params, node)?;
         // Made under the window's rules: under a scope or edit with other
         // rules (a direction, a shrink rule), its parameters follow those.
-        if scene::lays_out() {
-            // The scene resolves its style (`scene::Resolved`).
-            self.tree.own_changed(el);
-        } else if self.layout_rules(el) != self.layout_defaults {
-            self.refresh_params(el);
-        }
+        // The scene resolves its style (`scene::Resolved`).
+        self.tree.own_changed(el);
         if let Some(list) = self.a11y.reading.get_mut(&parent) {
             let at = before.and_then(|before| list.iter().position(|&x| x == before)).unwrap_or(list.len());
             list.insert(at, el);
@@ -1837,17 +1823,8 @@ impl Graph {
             return;
         }
         self.layout_defaults = defaults;
-        self.rules_cache.borrow_mut().clear();
-        if scene::lays_out() {
-            // The scene's root value carries them (`scene::Resolved`).
-            self.layout_dirty = true;
-            return;
-        }
-        let mut stack = alloc::vec![self.body];
-        while let Some(el) = stack.pop() {
-            self.refresh_params(el);
-            stack.extend(self.children(el));
-        }
+        // The scene's root value carries them (`scene::Resolved`).
+        self.layout_dirty = true;
         self.layout_dirty = true;
     }
 
@@ -1860,11 +1837,7 @@ impl Graph {
     pub(crate) fn layout_rules(&self, el: El) -> crate::style::LayoutDefaults {
         // Where the scene resolves styles (`scene::Resolved`), the store
         // keeps no cache: a walk up the chain.
-        let resolved = if scene::lays_out() {
-            attribute::resolve::<RustVec, _, _>(&Rules(self), &mut hashbrown::HashMap::new(), el)
-        } else {
-            attribute::resolve::<RustVec, _, _>(&Rules(self), &mut *self.rules_cache.borrow_mut(), el)
-        };
+        let resolved = attribute::resolve::<RustVec, _, _>(&Rules(self), &mut hashbrown::HashMap::new(), el);
         #[cfg(debug_assertions)]
         assert_eq!(resolved.rules, self.layout_rules_walk(el), "cached layout rules differ from the walk");
         resolved.rules
@@ -1914,16 +1887,6 @@ impl Graph {
         }
     }
 
-    /// Forget the inherited attributes' cached values for `el`'s subtree,
-    /// which is leaving the tree.
-    fn forget_attributes(&self, el: El) {
-        if !self.rules_cache.borrow().is_empty() {
-            Rules(self).forget_below(&mut *self.rules_cache.borrow_mut(), el);
-        }
-        if !self.text_cache.borrow().is_empty() {
-            TextStyle(self).forget_below(&mut *self.text_cache.borrow_mut(), el);
-        }
-    }
 
     /// `layout_rules` resolved by walking the whole chain from the root.
     #[cfg(debug_assertions)]
@@ -2090,7 +2053,6 @@ impl Graph {
         }
         self.release_focus(el);
         let mut watchers = 0;
-        self.forget_attributes(el);
         if !self.themed.is_empty() {
             let mut stack = alloc::vec![el];
             while let Some(at) = stack.pop() {
@@ -2307,13 +2269,10 @@ impl Graph {
         if moves(&data.style) != moves(style) {
             frame::count_transformed(moves(style));
         }
-        let text_changed = data.style.text != style.text;
         let classes = style_classes(&data.style, &style);
         let z_change = (paint_z(&data.style) != 0) != (paint_z(style) != 0);
         let (old_z, new_z) = (paint_z(&data.style), paint_z(style));
         let order_change = data.style.order != style.order;
-        let rules_change = data.style.layout != style.layout || data.style.layout_edit != style.layout_edit
-            || data.style.layout_for_children != style.layout_for_children;
         let raised = paint_z(style) != 0;
         let screen_sized = reads_viewport(&style);
         let sets_text = style.text != crate::style::TextStyle::default();
@@ -2326,12 +2285,7 @@ impl Graph {
         // else resolved again in its subtree (`style::attribute::edited`).
         // The scene resolves it from its style (`scene::Resolved`).
         self.tree.own_changed(el);
-        let scene_resolves = scene::lays_out();
-        let rules_change = rules_change && !scene_resolves && attribute::edited(&Rules(self), &mut *self.rules_cache.borrow_mut(), el);
-        let text_changed = text_changed && !scene_resolves && attribute::edited(&TextStyle(self), &mut *self.text_cache.borrow_mut(), el);
-        if scene_resolves {
-            self.layout_dirty = true;
-        }
+        self.layout_dirty = true;
         if screen_sized && !self.overlays.screen_sized.contains(&el) {
             self.overlays.screen_sized.push(el);
         }
@@ -2358,23 +2312,6 @@ impl Graph {
                 self.a11y.reading.insert(parent, children);
             }
             self.apply_order(parent);
-        }
-        if !scene_resolves {
-            self.refresh_params(el);
-            for child in self.children(el) {
-                self.refresh_params(child);
-            }
-        }
-        // Its layout rules pass down: the whole subtree lowers again.
-        if rules_change {
-            let mut stack = self.children(el);
-            while let Some(at) = stack.pop() {
-                self.refresh_params(at);
-                stack.extend(self.children(at));
-            }
-        }
-        if text_changed {
-            self.refresh_text_subtree(el);
         }
     }
 
@@ -2559,11 +2496,7 @@ impl Graph {
 
 
     pub(crate) fn resolved_text(&self, el: El) -> ResolvedText {
-        let resolved = if scene::lays_out() {
-            attribute::resolve::<RustVec, _, _>(&TextStyle(self), &mut hashbrown::HashMap::new(), el)
-        } else {
-            attribute::resolve::<RustVec, _, _>(&TextStyle(self), &mut *self.text_cache.borrow_mut(), el)
-        };
+        let resolved = attribute::resolve::<RustVec, _, _>(&TextStyle(self), &mut hashbrown::HashMap::new(), el);
         #[cfg(debug_assertions)]
         assert_eq!(resolved, self.resolved_text_walk(el), "cached text style differs from the walk");
         resolved
@@ -2595,105 +2528,27 @@ impl Graph {
         self.data(el).map_or(crate::style::ContentFloor::None, |data| data.floor)
     }
 
-    /// Recompute `el`'s layout parameters, and its children's while the
-    /// change reaches them (an explicit worklist: no recursion).
+    /// `el`'s own inputs to its layout parameters changed (its scroll
+    /// axes, its anchor): the scene resolves them again.
     fn refresh_params(&mut self, el: El) {
-        if scene::lays_out() {
-            // The scene resolves them from its own inputs (`scene::Resolved`),
-            // and `take_resolved` brings them back.
-            self.tree.own_changed(el);
-            self.layout_dirty = true;
-            return;
-        }
-        let mut pending = vec![el];
-        while let Some(el) = pending.pop() {
-            self.refresh_params_one(el, &mut pending);
-        }
-    }
-
-    fn refresh_params_one(&mut self, el: El, pending: &mut Vec<El>) {
-        if self.data(el).is_none() { return; }
-        // Its own inputs may have changed (its scroll axes, its anchor).
+        // The scene resolves them from its own inputs (`scene::Resolved`),
+        // and `take_resolved` brings them back.
         self.tree.own_changed(el);
-        let Some(data) = self.data(el) else { return };
-        let parent = self.parent(el);
-        let parent_style = parent.and_then(|parent| self.data(parent)).map(|parent| parent.style.clone());
-        let parent_fit = parent.map_or([false; 2], |parent| self.fit_of(parent));
-        let parent_floor = parent.map_or(crate::style::ContentFloor::None, |parent| self.floor_of(parent));
-        let no_wrap = if data.kind == NodeKind::Text { data.text_style().no_wrap } else { false };
-        let defaults = self.layout_rules(el);
-        let scroll = data.scroll().map_or([false; 2], |scroll| [scroll.x, scroll.y]);
-        let context = ParamsContext { kind: data.kind, viewport: self.viewport, hidden: false, no_wrap, parent_fit, parent_floor, defaults, scroll };
-        let mut params = layout_params(&data.style, parent_style.as_deref(), &context);
-        let floor = crate::style::content_floor(&params);
-        if let Some((x, y)) = data.anchor_position() {
-            params.item.free_placement = true;
-            params.item.position = Xy::new(Pos::Pixels(crate::math::lu(x)), Pos::Pixels(crate::math::lu(y)));
-            params.item.anchor = Xy::new(Anchor::Start, Anchor::Start);
-            if params.rules.size.x == Size::Fill {
-                params.rules.size.x = Size::FitContent;
-            }
-            if params.rules.size.y == Size::Fill {
-                params.rules.size.y = Size::FitContent;
-            }
-        }
-        // The tree keeps the params (with a hidden ancestor's `disabled`
-        // merged in) and ignores an update that changes nothing.
-        let Some(&before) = self.tree.params(el) else { return };
-        let fit_before = self.fit_of(el);
-        let floor_before = self.floor_of(el);
-        if !self.tree.set_params(el, params) {
-            return;
-        }
-        let rtl = defaults.dir == crate::style::Dir::Rtl;
-        if self.data(el).is_some_and(|data| data.rtl != rtl) {
-            if let Some(data) = self.data_mut(el) {
-                data.rtl = rtl;
-            }
-            // Drawn mirrored now, and its text runs the other way.
-            self.invalidate_with(el, crate::invalidation::flags_for(class::INHERITED | class::LAYOUT | class::CLIP | class::RADIUS));
-            if self.data(el).is_some_and(|data| data.kind == NodeKind::Text) {
-                self.refresh_text(el, true);
-            }
-            self.layout_dirty = true;
-        }
-        let floor_changed = floor != floor_before;
-        if floor_changed {
-            if let Some(data) = self.data_mut(el) {
-                data.floor = floor;
-            }
-            // Its text's min-content width changes with the same params.
-            if self.data(el).is_some_and(|data| data.kind == NodeKind::Text) {
-                self.tree.content_changed(el);
-                self.layout_dirty = true;
-            }
-        }
-        if self.tree.params(el).is_some_and(|after| *after != before) || floor_changed {
-            self.layout_dirty = true;
-            // Children that stretch read whether this element fits its
-            // content, and all read its floor.
-            if self.fit_of(el) != fit_before || floor_changed {
-                pending.extend(self.children(el));
-            }
-        }
+        self.layout_dirty = true;
     }
 
     /// Shape a text element's text with its inherited style. Unless
     /// `changed` (the text itself changed), an unchanged style keeps the
     /// shaped block.
     fn refresh_text(&mut self, el: El, changed: bool) {
-        let resolved = if scene::lays_out() {
-            // Its style as the scene last resolved it; one not yet shaped
-            // is shaped once it is resolved (`take_resolved`).
-            match self.data(el) {
-                Some(data) if data.block().is_some() => data.text_style(),
-                _ => {
-                    self.layout_dirty = true;
-                    return;
-                }
+        // Its style as the scene last resolved it; one not yet shaped is
+        // shaped once it is resolved (`take_resolved`).
+        let resolved = match self.data(el) {
+            Some(data) if data.block().is_some() => data.text_style(),
+            _ => {
+                self.layout_dirty = true;
+                return;
             }
-        } else {
-            self.resolved_text(el)
         };
         self.refresh_text_with(el, resolved, changed);
     }
@@ -2772,17 +2627,6 @@ impl Graph {
         }
     }
 
-    fn refresh_text_subtree(&mut self, el: El) {
-        let mut stack = vec![el];
-        while let Some(id) = stack.pop() {
-            let Some(data) = self.data(id) else { continue };
-            let is_text = data.kind == NodeKind::Text;
-            stack.extend(self.children(id));
-            if is_text {
-                self.refresh_text(id, false);
-            }
-        }
-    }
 
     /// The interaction state of `el`. Reactive through its state signal.
     /// The signal of `el`'s state bits (low half) and, once it asks for
@@ -3062,7 +2906,6 @@ impl Graph {
     /// for crisp edges.
     pub(crate) fn set_pixel_scale(&mut self, scale: Option<f32>) {
         self.pixel_scale = scale.and_then(|scale| craft_layout::PixelScale::new(crate::math::factor(scale)));
-        self.tree.set_pixel_scale(self.pixel_scale);
         self.scale = scale.filter(|scale| scale.is_finite() && *scale > 0.0).unwrap_or(1.0);
         frame::set_frame_scale(self.scale);
         self.layout_dirty = true;
@@ -3103,41 +2946,29 @@ impl Graph {
         self.geometry_epoch += 1;
     }
 
-    /// Lay out the graph, then place anchored overlays and lay out again
-    /// while they move (at most `LAYOUT_PASSES` passes).
-    pub(crate) fn solve(&mut self) {
-        for _ in 0..LAYOUT_PASSES {
-            let Some(window) = self.pass_begin() else { break };
-            let result = self.tree.solve(window);
-            self.pass_end(result);
-        }
-        self.solve_end();
-    }
-
     /// A layout pass starts, if one is due: the window it lays out in.
     pub(crate) fn pass_begin(&mut self) -> Option<Xy<craft_layout::Lu>> {
         if !self.layout_dirty { return None; }
         self.layout_dirty = false;
         self.paint_dirty = true;
-        // Where the scene lays out, a pass that moves nothing (a style
-        // edit) keeps the geometry (`pass_scene`).
-        if !scene::lays_out() {
-            self.geometry_epoch += 1;
-        }
+        // A pass that moves nothing (a style edit) keeps the geometry
+        // (`pass_scene`).
         Some(Xy::new(crate::math::lu(self.viewport.x), crate::math::lu(self.viewport.y)))
     }
 
-    /// A pass the scene laid out: its rectangles taken (`None`: the root
-    /// was held, so the store solves itself), and the pass ended.
-    pub(crate) fn pass_scene(&mut self, window: Xy<craft_layout::Lu>, rects: Option<Vec<(El, craft_layout::XyRect)>>) {
-        if rects.as_ref().is_none_or(|rects| !rects.is_empty()) {
+    /// A pass the scene laid out: its rectangles taken, and the pass
+    /// ended. `None` (the scene was busy, which the frame never leaves it):
+    /// the layout stays due.
+    pub(crate) fn pass_scene(&mut self, rects: Option<Vec<(El, craft_layout::XyRect)>>) {
+        let Some(rects) = rects else {
+            self.layout_dirty = true;
+            return;
+        };
+        if !rects.is_empty() {
             self.geometry_epoch += 1;
         }
-        let result = match rects {
-            Some(rects) => Ok(self.tree.publish(rects)),
-            None => self.tree.solve(window),
-        };
-        self.pass_end(result);
+        let stats = self.tree.publish(rects);
+        self.pass_end(Ok(stats));
     }
 
     /// A layout pass's end: its result counted, anchored overlays placed
@@ -3456,29 +3287,16 @@ mod tests {
         inner.set(Some(0x112233));
         h.frame();
         assert_eq!(deep(), Some(outer));
-        // The store's cache, where the store resolves styles (the scene's
-        // projection cuts off by itself: `scene::Resolved`).
-        let scene = super::scene::lays_out();
-        if !scene {
-            let (unchanged, kept) = with(|graph| {
-                let el = graph.find_id(Id::new(Ids::D(0))).unwrap();
-                let before = graph.text_cache.borrow().clone();
-                let changed = attribute::edited(&TextStyle(graph), &mut *graph.text_cache.borrow_mut(), el);
-                (!changed, *graph.text_cache.borrow() == before)
-            }).unwrap();
-            assert!(unchanged && kept, "an edit that changes no value keeps the cache");
-        }
         // Another color: the subtree follows.
         inner.set(Some(0x445566));
         h.frame();
         assert_eq!(deep(), Some(rgb(0x445566).into()));
         assert_ne!(deep(), Some(outer));
-        // Removed: its values leave the cache.
+        // Removed: it is gone.
         let el = with(|graph| graph.find_id(Id::new(Ids::D(1)))).flatten().unwrap();
         shown.set(false);
         h.frame();
-        assert!(with(|graph| !graph.text_cache.borrow().contains_key(&el)).unwrap());
-        let _ = scene;
+        assert!(with(|graph| !graph.tree.contains(el)).unwrap());
     }
 
     /// User code that runs while a row is disposed (a destructor of a

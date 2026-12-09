@@ -78,25 +78,17 @@ fn reactive() -> bool {
 /// layout they wait for).
 fn layout() {
     if graph::installed() {
-        if graph::scene::lays_out() {
-            // The scene lays out: each pass's edits go to it outside the
-            // store's borrow (measuring reads the store), and its
-            // rectangles come back.
-            if graph::with(|graph| graph.needs_layout()) == Some(true) {
-                for _ in 0..graph::LAYOUT_PASSES {
-                    let Some(Some(window)) = graph::with(|graph| graph.pass_begin()) else { break };
-                    let rects = graph::scene::pass(window);
-                    graph::with(|graph| graph.pass_scene(window, rects));
-                }
-                graph::with(|graph| graph.solve_end());
+        // The scene lays out: each pass's edits go to it outside the
+        // store's borrow (measuring reads the store), and its rectangles
+        // come back.
+        if graph::with(|graph| graph.needs_layout()) == Some(true) {
+            for _ in 0..graph::LAYOUT_PASSES {
+                let Some(Some(window)) = graph::with(|graph| graph.pass_begin()) else { break };
+                let rects = graph::scene::pass(window);
+                graph::with(|graph| graph.pass_scene(rects));
             }
-        } else {
-            graph::with(|graph| if graph.needs_layout() { graph.solve() });
+            graph::with(|graph| graph.solve_end());
         }
-        // The element tree in the reactive graph, checked against the store.
-        graph::scene::sync();
-        // craft_flat on the same tree, surveyed (`CRAFT_FLAT=<dir>`).
-        graph::flat_mirror::check();
     }
 }
 

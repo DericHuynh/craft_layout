@@ -1,27 +1,17 @@
 //! The element tree: craft_ui's own store of elements, their links, layout
-//! parameters, solved rectangles and graph data (`Node`), laid out by
-//! craft_layout through [`TreeAdapter`].
+//! parameters, rectangles and graph data (`Node`). The scene lays it out
+//! (`scene::pass`) and its rectangles come back (`publish`).
 //!
 //! An element is an [`El`]: a slot and the generation that slot had when the
 //! element was made, so a handle to a removed element finds nothing even
 //! after its slot is reused. Parameters are interned (`ParamsTable`): elements
-//! built alike share one. The tree keeps no solver records: it solves only
-//! incrementally, and the scheduler keeps its own, so each element holds just
-//! its solver ticket.
-//!
-//! Edits are reported to the solver as they are made (`register_*`), so a
-//! solve reevaluates only what they reach, as with craft_layout's own
-//! `LayoutTree`.
+//! built alike share one. Edits are written through to the scene as they
+//! are made (`scene::linked`, `unlinked`, `restyled`, `content`).
 
 use alloc::vec::Vec;
-use craft_layout::{
-    BatchLayoutError, BatchLayoutStats, LayoutData, LayoutParams, Lu, NodeLayoutData, ParamsId, ParamsTable, PixelScale, TreeAdapter, Xy,
-    XyRect,
-};
+use craft_layout::{BatchLayoutStats, ChildrenLayout, LayoutParams, Lu, ParamsId, ParamsTable, XyRect};
 
 use super::Node;
-
-pub(crate) mod flat;
 
 /// An element of the tree: its slot and the slot's generation when it was
 /// made.
@@ -39,10 +29,6 @@ impl El {
 /// No link.
 const NONE: u32 = u32::MAX;
 
-/// A record the tree never writes: what the solver reads for an element's
-/// record (it keeps its own).
-static NO_RECORD: NodeLayoutData = NodeLayoutData::new();
-
 #[derive(Clone)]
 struct Slot {
     generation: u32,
@@ -57,8 +43,6 @@ struct Slot {
     hidden: bool,
     /// A rectangle was written since it was made.
     published: bool,
-    /// The solver's ticket (`TreeAdapter::layout_ticket`).
-    ticket: u64,
 }
 
 impl Slot {
@@ -75,7 +59,6 @@ pub(crate) struct Elements {
     rects: Vec<XyRect>,
     params: ParamsTable,
     free: Vec<u32>,
-    layout: LayoutData<El>,
     /// The elements whose rectangle changed since `take_moved`.
     moved: Vec<El>,
     /// Elements among `moved` whose subtree moved with them by whole device
@@ -83,19 +66,14 @@ pub(crate) struct Elements {
     /// are not in `moved`, since what paint keeps of them is in their
     /// parents' frames (`frame::offset_px`), which moved with them.
     carried: Vec<(El, (i32, i32))>,
-    /// craft_flat's tree, where it lays the store out (`flat`).
-    flat: Option<alloc::boxed::Box<flat::Flat>>,
-    /// Whether the scene laid the last pass out (else the store's own
-    /// solve did, the root being held): who to ask about a grid's tracks.
-    scene_solved: bool,
 }
 
 impl Elements {
     /// A tree of one element, the root, with `params` and `node`.
     pub(crate) fn new(params: LayoutParams, node: Node) -> Self {
-        let mut tree = Elements { slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), params: ParamsTable::new(), free: Vec::new(), layout: LayoutData::new(), moved: Vec::new(), carried: Vec::new(), flat: flat::wanted().then(|| alloc::boxed::Box::new(flat::Flat::new())), scene_solved: false };
+        let mut tree = Elements { slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), params: ParamsTable::new(), free: Vec::new(), moved: Vec::new(), carried: Vec::new() };
         let id = tree.params.intern(&params);
-        tree.slots.push(Slot { generation: 0, parent: NONE, first: NONE, last: NONE, next: NONE, prev: NONE, params: Some(id), hidden: params.node.disabled, published: false, ticket: 0 });
+        tree.slots.push(Slot { generation: 0, parent: NONE, first: NONE, last: NONE, next: NONE, prev: NONE, params: Some(id), hidden: params.node.disabled, published: false });
         tree.nodes.push(Some(node));
         tree.rects.push(XyRect::default());
         tree
@@ -182,7 +160,7 @@ impl Elements {
     pub(crate) fn add(&mut self, parent: El, before: Option<El>, params: LayoutParams, node: Node) -> Option<El> {
         let parent_hidden = self.slot(parent)?.hidden;
         let id = self.params.intern(&params);
-        let slot = Slot { generation: 0, parent: NONE, first: NONE, last: NONE, next: NONE, prev: NONE, params: Some(id), hidden: parent_hidden || params.node.disabled, published: false, ticket: 0 };
+        let slot = Slot { generation: 0, parent: NONE, first: NONE, last: NONE, next: NONE, prev: NONE, params: Some(id), hidden: parent_hidden || params.node.disabled, published: false };
         let index = match self.free.pop() {
             Some(index) => {
                 let generation = self.slots[index as usize].generation.wrapping_add(1);
@@ -199,10 +177,6 @@ impl Elements {
         };
         let el = El { index, generation: self.slots[index as usize].generation };
         self.attach(el, parent, before.filter(|&b| self.parent(b) == Some(parent)));
-        // Attached under a live parent: it cannot fail.
-        let _ = self.register_child_attached(el);
-        self.touch(el);
-        self.touch(parent);
         super::scene::linked(self, el);
         Some(el)
     }
@@ -223,15 +197,10 @@ impl Elements {
         if self.parent(el) == Some(parent) && self.next_sibling(el) == before {
             return true;
         }
-        self.register_child_moving(el, parent);
-        if let Some(old) = self.parent(el) { self.touch(old); }
-        self.touch(el);
-        self.touch(parent);
         self.detach(el);
         self.attach(el, parent, before);
         let hidden = self.slot(parent).is_some_and(|slot| slot.hidden);
         self.set_hidden(el, hidden);
-        self.register_child_moved(el);
         super::scene::linked(self, el);
         true
     }
@@ -239,13 +208,9 @@ impl Elements {
     /// Removes `el` and its subtree. `false` when it is not in the tree or
     /// is the root.
     pub(crate) fn remove(&mut self, el: El) -> bool {
-        let Some(parent) = self.parent(el) else { return false };
-        self.touch(el);
-        self.touch(parent);
-        self.register_child_removing(el);
+        if self.parent(el).is_none() { return false; }
         super::scene::unlinked(el);
         self.detach(el);
-        self.register_children_change(parent);
         let mut stack = alloc::vec![el.index];
         while let Some(index) = stack.pop() {
             let slot = &mut self.slots[index as usize];
@@ -263,26 +228,8 @@ impl Elements {
         true
     }
 
-    /// Gives `el` new layout parameters. `false` when it is not in the tree.
-    pub(crate) fn set_params(&mut self, el: El, params: LayoutParams) -> bool {
-        let Some(id) = self.slot(el).and_then(|slot| slot.params) else { return false };
-        let old = *self.params.get(id);
-        if old == params {
-            return true;
-        }
-        self.slots[el.index as usize].params = Some(self.params.replace(id, &params));
-        if old.node.disabled != params.node.disabled {
-            let above = self.parent(el).and_then(|parent| self.slot(parent)).is_some_and(|slot| slot.hidden);
-            self.set_hidden(el, above);
-        }
-        self.register_node_change(el, &old);
-        self.touch_own(el);
-        true
-    }
-
     /// Keeps `el`'s layout parameters as the scene resolved them
-    /// (`Graph::take_resolved`): `set_params` without telling the scene
-    /// again.
+    /// (`Graph::take_resolved`).
     pub(crate) fn keep_params(&mut self, el: El, params: LayoutParams) {
         let Some(id) = self.slot(el).and_then(|slot| slot.params) else { return };
         let old = *self.params.get(id);
@@ -294,14 +241,12 @@ impl Elements {
             let above = self.parent(el).and_then(|parent| self.slot(parent)).is_some_and(|slot| slot.hidden);
             self.set_hidden(el, above);
         }
-        self.register_node_change(el, &old);
     }
 
     /// Records that what the scene resolves `el` from changed (its style,
     /// its scroll axes, its anchor: `scene::Resolved`).
     pub(crate) fn own_changed(&mut self, el: El) {
         if self.contains(el) {
-            self.touch_own(el);
             super::scene::restyled(self, el);
         }
     }
@@ -310,27 +255,16 @@ impl Elements {
     /// again.
     pub(crate) fn content_changed(&mut self, el: El) {
         if self.contains(el) {
-            self.register_content_change(el);
-            self.touch_own(el);
             super::scene::content(self, el);
         }
     }
 
-    /// Lays the tree out in `window`, reevaluating what the edits since the
-    /// last solve reach.
-    pub(crate) fn solve(&mut self, window: Xy<Lu>) -> Result<BatchLayoutStats, BatchLayoutError> {
-        if let Some(stats) = self.flat_solve(window) { return Ok(stats); }
-        self.scene_solved = false;
-        self.solve_layout_incremental(window)
-    }
-
-    /// Takes rectangles another engine laid out (the scene's pass): the
-    /// elements whose rectangle changed. A subtree the scene left out moved
+    /// Takes the rectangles the scene's pass laid out: the elements whose
+    /// rectangle changed. A subtree the scene left out moved
     /// with its root: each such root moves its descendants by as much,
     /// ancestors first, so a descendant reported too ends where reported.
     pub(crate) fn publish(&mut self, mut rects: Vec<(El, XyRect)>) -> BatchLayoutStats {
         let computed = rects.len();
-        self.scene_solved = true;
         rects.sort_by_cached_key(|(el, _)| self.depth(*el));
         let mut below = Vec::new();
         for (el, rect) in rects {
@@ -342,7 +276,7 @@ impl Elements {
                     if let Some(px) = whole { self.carried.push((el, px)); }
                 }
             }
-            TreeAdapter::write_output_rect(self, el, rect, rect);
+            self.write_rect(el, rect);
         }
         BatchLayoutStats { computed, ..BatchLayoutStats::default() }
     }
@@ -375,19 +309,6 @@ impl Elements {
         }
     }
 
-    /// Passes craft_flat laid out, and passes craft_layout did instead
-    /// (`flat`); `None` where craft_flat does not lay the store out.
-    pub fn flat_passes(&self) -> Option<(u64, u64)> {
-        self.flat.as_ref().map(|f| (f.flat_passes, f.fallback_passes))
-    }
-
-    /// The device pixels per logical pixel that rectangles snap to; `None`
-    /// for no snapping.
-    pub(crate) fn set_pixel_scale(&mut self, scale: Option<PixelScale>) {
-        if let Some(f) = &mut self.flat { f.scale = scale.map(|s| s.get().units()); }
-        self.layout.set_pixel_scale(scale);
-    }
-
     /// The elements whose rectangle changed, or appeared, since the last
     /// call, possibly repeated.
     pub(crate) fn take_moved(&mut self) -> Vec<El> {
@@ -398,16 +319,6 @@ impl Elements {
     /// (`carried`), taken.
     pub(crate) fn take_carried(&mut self) -> Vec<(El, (i32, i32))> {
         core::mem::take(&mut self.carried)
-    }
-
-    /// Records that `el`'s own style or content changed, not its links
-    /// (for craft_flat's tree on the store).
-    fn touch_own(&mut self, el: El) {
-        if let Some(f) = &mut self.flat { f.touched.push(el); }
-    }
-
-    fn touch(&mut self, el: El) {
-        if let Some(f) = &mut self.flat { f.touched.push(el); }
     }
 
     /// Links detached `el` under `parent`, before `before` or last.
@@ -452,108 +363,52 @@ impl Elements {
         }
     }
 
-    /// Where grid `el`'s tracks are after the last solve.
+    /// Where grid `el`'s tracks are after the last layout.
     pub(crate) fn grid_geometry(&self, el: El) -> Option<craft_layout::GridGeometry> {
         self.slot(el)?;
-        if self.scene_solved { return super::scene::grid_geometry(el); }
-        self.layout.grid_geometry(self, el)
+        super::scene::grid_geometry(el)
     }
 
     /// The cell grid child `el` was placed in, `[column, row]`.
     pub(crate) fn grid_cell(&self, el: El) -> Option<[u32; 2]> {
         self.slot(el)?;
-        if self.scene_solved { return super::scene::grid_cell(el); }
-        self.layout.grid_cell(self, el)
+        super::scene::grid_cell(el)
     }
 
-    /// What the solved layout says about `el`: overflow and its wrap line.
+    /// What the layout says about `el`: overflow and its wrap line.
     /// `facts`' `overflowing` alone.
     pub(crate) fn overflowing(&self, el: El) -> [bool; 2] {
-        if self.flat.is_some() || self.scene_solved { return flat::overflowing(self, el).unwrap_or_default(); }
-        self.facts(el).map_or([false; 2], |facts| facts.overflowing)
+        overflowing(self, el).unwrap_or_default()
     }
 
     pub(crate) fn facts(&self, el: El) -> Option<craft_layout::LayoutFacts> {
-        self.layout(el)?;
-        // craft_flat's passes leave craft_layout's records behind: the
-        // facts come from the rectangles alone.
-        if self.flat.is_some() || self.scene_solved { return flat::facts(self, el); }
-        self.layout.layout_facts(self, el)
+        facts(self, el)
+    }
+
+    /// Writes `el`'s rectangle, noting it moved if it did.
+    fn write_rect(&mut self, el: El, rect: XyRect) {
+        if self.slot(el).is_none() {
+            return;
+        }
+        let slot = &mut self.slots[el.index as usize];
+        let at = &mut self.rects[el.index as usize];
+        if !slot.published || !same_bits(at, &rect) {
+            slot.published = true;
+            *at = rect;
+            self.moved.push(el);
+        }
+    }
+
+    /// `el`'s last rectangle, hidden or not.
+    pub(crate) fn output_rect(&self, el: El) -> Option<XyRect> {
+        let slot = self.slot(el)?;
+        slot.published.then(|| self.rects[el.index as usize])
     }
 }
 
 /// The bytes of one element's record in the tree (links, params id,
 /// ticket), for the census.
 pub(crate) const SLOT_BYTES: usize = core::mem::size_of::<Slot>();
-
-impl TreeAdapter for Elements {
-    type NodeId = El;
-
-    fn root(&self) -> El {
-        Elements::root(self)
-    }
-    fn parent(&self, i: El) -> Option<El> {
-        Elements::parent(self, i)
-    }
-    fn first_child(&self, i: El) -> Option<El> {
-        Elements::first_child(self, i)
-    }
-    fn next_sibling(&self, i: El) -> Option<El> {
-        Elements::next_sibling(self, i)
-    }
-    fn previous_sibling(&self, i: El) -> Option<El> {
-        Elements::prev_sibling(self, i)
-    }
-    fn node_layout_params(&self, i: El) -> &LayoutParams {
-        Elements::params(self, i).unwrap_or(&LayoutParams::DEFAULT)
-    }
-    // Solved only incrementally: the scheduler keeps its own records.
-    fn node_layout_data(&self, _: El) -> &NodeLayoutData {
-        &NO_RECORD
-    }
-    fn node_layout_data_mut(&mut self, _: El) -> &mut NodeLayoutData {
-        unreachable!("the element tree is solved only incrementally")
-    }
-    fn layout_ticket(&self, i: El) -> u64 {
-        self.slot(i).map_or(0, |slot| slot.ticket)
-    }
-    fn set_layout_ticket(&mut self, i: El, ticket: u64) {
-        if self.slot(i).is_some() {
-            self.slots[i.index as usize].ticket = ticket;
-        }
-    }
-    fn layout_data(&mut self) -> &mut LayoutData<El> {
-        &mut self.layout
-    }
-    fn measure_text_width(&mut self, i: El) -> Lu {
-        self.context(i).map_or(Lu::ZERO, |node| node.text_size(None).x)
-    }
-    fn measure_text_min_width(&mut self, i: El) -> Lu {
-        self.context(i).map_or(Lu::ZERO, Node::text_min_width)
-    }
-    fn measure_text_height(&mut self, i: El, wrap_width: Option<Lu>) -> Lu {
-        self.context(i).map_or(Lu::ZERO, |node| node.text_size(wrap_width).y)
-    }
-    fn write_output_rect(&mut self, i: El, rect: XyRect, _local: XyRect) {
-        if self.slot(i).is_none() {
-            return;
-        }
-        let slot = &mut self.slots[i.index as usize];
-        let at = &mut self.rects[i.index as usize];
-        if !slot.published || !same_bits(at, &rect) {
-            slot.published = true;
-            *at = rect;
-            self.moved.push(i);
-        }
-    }
-    fn retains_output_rects(&self) -> bool {
-        true
-    }
-    fn output_rect(&self, i: El) -> Option<XyRect> {
-        let slot = self.slot(i)?;
-        slot.published.then(|| self.rects[i.index as usize])
-    }
-}
 
 /// A view of an element of a borrowed tree.
 #[derive(Clone, Copy)]
@@ -617,4 +472,63 @@ impl<'a> ElView<'a> {
 /// Whether two rectangles are the same to the bit.
 fn same_bits(a: &XyRect, b: &XyRect) -> bool {
     a.x == b.x && a.y == b.y
+}
+
+/// `el`'s layout facts, from the store's rectangles alone (as craft_layout
+/// derives them, without its records).
+/// Whether `el`'s children in flow reach past its padding, across and
+/// down (`facts`' `overflowing`), without the rest of its facts.
+pub(crate) fn overflowing(store: &Elements, el: El) -> Option<[bool; 2]> {
+    let rect = store.layout(el)?;
+    let padding = store.params(el).map_or(LayoutParams::DEFAULT.rules.padding, |p| p.rules.padding);
+    let inner = [[rect.x[0] + padding.x[0], rect.x[1] - padding.x[1]], [rect.y[0] + padding.y[0], rect.y[1] - padding.y[1]]];
+    let mut out = [false; 2];
+    for kid in store.children(el) {
+        let Some(p) = store.params(kid) else { continue };
+        if p.node.disabled || p.item.free_placement { continue; }
+        let Some(k) = store.layout(kid) else { continue };
+        for (axis, r) in [k.x, k.y].into_iter().enumerate() {
+            out[axis] |= r[0] < inner[axis][0] || inner[axis][1] < r[1];
+        }
+        if out == [true; 2] { break; }
+    }
+    Some(out)
+}
+
+pub(crate) fn facts(store: &Elements, el: El) -> Option<craft_layout::LayoutFacts> {
+    use craft_layout::{Axis, LayoutFacts};
+    let in_flow = |kid: El| store.params(kid).is_some_and(|p| !p.node.disabled && !p.item.free_placement);
+    let rect_of = |kid: El| if store.params(kid).is_some_and(|p| p.node.disabled) { None } else { store.layout(kid) };
+    let rect = store.layout(el)?;
+    let params = store.params(el).copied().unwrap_or(LayoutParams::DEFAULT);
+    let mut facts = LayoutFacts::default();
+    let kids: Vec<XyRect> = store.children(el).filter(|&k| in_flow(k)).filter_map(rect_of).collect();
+    for axis in 0..2 {
+        let (range, pad) = if axis == 0 { (rect.x, params.rules.padding.x) } else { (rect.y, params.rules.padding.y) };
+        let inner = [range[0] + pad[0], range[1] - pad[1]];
+        facts.overflowing[axis] = kids.iter().any(|k| { let r = if axis == 0 { k.x } else { k.y }; r[0] < inner[0] || inner[1] < r[1] });
+    }
+    if let Some(parent) = store.parent(el)
+        && let Some(pp) = store.params(parent)
+        && let ChildrenLayout::Sequence { axis, lines: Some(_), .. } = pp.layout.arrangement
+        && in_flow(el)
+    {
+        let x = matches!(axis, Axis::X);
+        let flipped = if x { pp.layout.origin_flipped.x } else { pp.layout.origin_flipped.y };
+        let items: Vec<(El, [Lu; 2])> = store.children(parent).filter(|&k| in_flow(k))
+            .filter_map(|k| rect_of(k).map(|r| (k, if x { r.x } else { r.y })))
+            .map(|(k, [a, b])| (k, if flipped { [-b, -a] } else { [a, b] }))
+            .collect();
+        let mut line = 0u32;
+        let lines: Vec<u32> = items.iter().enumerate().map(|(i, (_, r))| {
+            if i > 0 && r[0] < items[i - 1].1[1] { line += 1; }
+            line
+        }).collect();
+        if let Some(at) = items.iter().position(|(k, _)| *k == el) {
+            facts.line = Some(lines[at]);
+            facts.first_in_line = at == 0 || lines[at - 1] != lines[at];
+            facts.last_in_line = at + 1 == lines.len() || lines[at + 1] != lines[at];
+        }
+    }
+    Some(facts)
 }

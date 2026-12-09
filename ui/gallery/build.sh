@@ -6,7 +6,7 @@
 set -e
 cd "$(dirname "$0")"
 # Extra features as arguments. The gallery lays out on craft_scene with
-# craft_flat (craft_ui's `scene-layout` and `flat-layout`).
+# craft_flat, craft_ui's only layout.
 cargo build --release --target wasm32-unknown-unknown --features "gpu $*"
 wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section --out-dir www target/wasm32-unknown-unknown/release/craft_ui_gallery.wasm
 rm -f www/craft_ui_gallery.wasm

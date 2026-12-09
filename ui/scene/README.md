@@ -40,20 +40,16 @@ Verus-model invariants on the graph after every step of the random test.
 
 ## Into craft_ui: where it stands
 
-- **craft_ui lays out from the scene, on craft_flat, by default.** With
-  craft_ui's `scene-layout` and `flat-layout` features (its defaults, and
-  the gallery's, the wasm demo's and the desktop host's), the layout phase
-  takes every rectangle from the scene's `bounds`: between the pipeline's
-  layout passes the store's touched elements go to the scene, and the
-  rectangles it changed (its log of `bounds`) come back. The scene lays out
-  with craft_flat (`src/flat.rs`, the grammar's `flat()`) where craft_flat
-  carries the tree, and with its craft_layout adapter where it does not
-  (an element using what craft_flat refuses, `SceneStats::flat_uncarried`
-  says what). Every gallery page lays out on craft_flat, its masonry lanes
-  included. In a std build `CRAFT_LAYOUT=store|flat|scene|scene-flat`
-  picks the engine (the store's own solve, on craft_layout or craft_flat;
-  the scene, on its adapter or craft_flat), and `CRAFT_FLAT_REPORT=1`
-  prints which laid each pass out. The UI suite passes on all four.
+- **craft_ui lays out from the scene, on craft_flat: its only layout.**
+  The layout phase takes every rectangle from the scene's `bounds`: the
+  store writes each edit through to the scene's families as it makes it,
+  and the rectangles a pass changed (its log of `bounds`) come back. The
+  scene lays out with craft_flat (`src/flat.rs`) where craft_flat carries
+  the tree, and with its craft_layout adapter where it does not (an
+  element using what craft_flat refuses, `SceneStats::flat_uncarried` says
+  what); `CRAFT_FLAT_REPORT=1` prints which laid each pass out. The
+  store's own solve, craft_flat on the store and the `CRAFT_LAYOUT` engine
+  switch are gone (2026-12-09): the store keeps no solver records.
 
 - **The scene is a `TreeAdapter`.** The layout rule no longer copies the
   scene into a `LayoutTree`: it keeps what the solver walks by element and
@@ -61,12 +57,11 @@ Verus-model invariants on the graph after every step of the random test.
   `_moved`, `_removing` + `register_children_change`, `register_node_change`,
   `register_content_change`), the incremental solve craft_ui's `Elements`
   runs today, driven by the graph's change log.
-- **Mirrored and checked (`ui/src/graph/scene.rs`).** craft_ui's element
-  store records the elements each edit touches; once a layout pass, the
-  mirror applies them to a scene in the root context (a parameter-level
-  `Grammar`: the store's resolved `LayoutParams`, text measured by the
-  element's `Node`). With `CRAFT_SCENE=1` every rectangle the scene lays
-  out is asserted equal to the store's, across the UI suite.
+- **Written through (`ui/src/graph/scene.rs`).** craft_ui's element store
+  writes each edit to the scene as it makes it (a parameter-level
+  `Grammar`: the element's own style, text measured by its `Node`).
+  `CRAFT_SCENE_STYLE=check` asserts every resolved style equal to a walk
+  of the store's own equations, across the UI suite.
 
 ## Into craft_ui: the plan
 

@@ -4,8 +4,7 @@
 //! move the selection, mark 10% read, insert at the top, remove one,
 //! filter to unread and back, resize, unmount. Medians in ms.
 //!
-//! `cargo test --release --features scene-layout,flat-layout --test
-//! bench_compare -- --ignored --nocapture`; `CRAFT_LAYOUT` picks the engine.
+//! `cargo test --release --test bench_compare -- --ignored --nocapture`.
 #![allow(deprecated)]
 
 use craft_ui::prelude::*;
@@ -200,8 +199,7 @@ fn case(n: usize, rounds: usize, reps: usize) {
         t[8].push(ms(s));
     }
     let cells: Vec<String> = OPS.iter().zip(&t).map(|(op, v)| format!("{op} {:.3}", median(v.clone()))).collect();
-    let engine = std::env::var("CRAFT_LAYOUT").unwrap_or_else(|_| "default".into());
-    println!("craft_ui[{engine}] n={n}\t{}", cells.join("\t"));
+    println!("craft_ui n={n}\t{}", cells.join("\t"));
 }
 
 #[test]
