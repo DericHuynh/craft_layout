@@ -43,6 +43,8 @@
 
 #![no_std]
 extern crate alloc;
+#[cfg(feature = "parallel")]
+extern crate std;
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::rc::Rc;
@@ -56,6 +58,51 @@ mod adapter;
 mod flat;
 use adapter::{At, SceneTree};
 use craft_planes::{Brand, Draft, Dynamic, Input, Keyed, Local, Projection};
+
+/// Threads for pointwise work (`par_map`): 0, one per core.
+#[cfg(feature = "parallel")]
+static THREADS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// How many threads scenes split pointwise work over (resolving a level of
+/// elements): `0`, one per core; `1`, this thread alone. Values are the
+/// same on any number.
+pub fn set_threads(threads: usize) {
+    #[cfg(feature = "parallel")]
+    THREADS.store(threads, core::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(feature = "parallel"))]
+    let _ = threads;
+}
+
+/// Items a thread takes at least: fewer, and splitting costs more than it
+/// saves.
+#[cfg(feature = "parallel")]
+static LEAST: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(64);
+
+/// Splits work of `least` items or more a thread: for tests, which split
+/// small scenes.
+#[doc(hidden)]
+pub fn __set_least(least: usize) {
+    #[cfg(feature = "parallel")]
+    LEAST.store(least.max(1), core::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(feature = "parallel"))]
+    let _ = least;
+}
+
+/// `f` of each of `items`, in order, over craft_planes' pool (`set_threads`).
+#[allow(unused_variables)]
+pub(crate) fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+    let least = LEAST.load(core::sync::atomic::Ordering::Relaxed);
+    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+    if items.len() >= 2 * least {
+        let n = match THREADS.load(core::sync::atomic::Ordering::Relaxed) {
+            0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
+            n => n,
+        };
+        if n > 1 { return craft_planes::Pool::of(n).map(items, least, f); }
+    }
+    items.iter().map(f).collect()
+}
 
 /// Elements' depths, each found by a walk up that stops at the first
 /// element whose depth is known: siblings and cousins share their walks.
@@ -99,14 +146,14 @@ impl El {
 
 /// A style language: what an element states, what it inherits, and how
 /// both become layout parameters and text measurements.
-pub trait Grammar: 'static {
+pub trait Grammar: Sync + 'static {
     /// An element's own style (craft_ui: its `StyleRefinement`).
-    type Style: PartialEq + Clone + 'static;
+    type Style: PartialEq + Clone + Send + Sync + 'static;
     /// What an element measures (craft_ui: its text).
     type Content: PartialEq + Clone + 'static;
     /// What passes from parent to child (craft_ui: `ResolvedText` and the
     /// layout rules, `RulesNode`).
-    type Inherited: PartialEq + Clone + 'static;
+    type Inherited: PartialEq + Clone + Send + Sync + 'static;
     /// Whether anything passes from parent to child. When not, the root's
     /// value is every element's, and the scene keeps that one value instead
     /// of one per element.
@@ -522,18 +569,38 @@ macro_rules! scene_for {
                 }
                 let mut seen = full.then(BTreeSet::new);
                 let mut visited = 0;
-                while let Some((d, el)) = queue.pop_first() {
-                    let (Some(node), Some(style)) = (cx.get(nodes, &el), cx.get(styles, &el)) else { out.remove(&el); continue };
-                    visited += 1;
-                    let value = match node.parent {
-                        None => g.step(&root_now, style),
-                        Some(p) => match out.get(&p) { Some(v) => g.step(v, style), None => continue },
-                    };
-                    let same = out.get(&el) == Some(&value);
-                    if !same { out.insert(el, value); }
-                    if let Some(seen) = &mut seen { seen.insert(el); }
-                    if !same || full {
-                        for &c in cx.get(children, &el).into_iter().flatten() { queue.insert((d + 1, c)); }
+                // A level at a time (parents settled before their children):
+                // its values computed together, on the pool when many.
+                let mut level: Vec<El> = Vec::new();
+                while let Some(&(d, _)) = queue.first() {
+                    level.clear();
+                    while let Some(&(e, el)) = queue.first() && e == d { queue.pop_first(); level.push(el); }
+                    let mut gone = Vec::new();
+                    let mut work: Vec<(El, &G::Style, &G::Inherited, Option<&G::Inherited>)> = Vec::with_capacity(level.len());
+                    for &el in &level {
+                        let (Some(node), Some(style)) = (cx.get(nodes, &el), cx.get(styles, &el)) else { gone.push(el); continue };
+                        let passed = match node.parent {
+                            None => &root_now,
+                            Some(p) => match out.get(&p) { Some(v) => v, None => continue },
+                        };
+                        work.push((el, style, passed, out.get(&el)));
+                    }
+                    visited += work.len();
+                    // The new value of each, `None` where it is the same.
+                    let values: Vec<Option<G::Inherited>> = crate::par_map(&work, |&(_, style, passed, old)| {
+                        let value = g.step(passed, style);
+                        (old != Some(&value)).then_some(value)
+                    });
+                    let els: Vec<El> = work.iter().map(|w| w.0).collect();
+                    drop(work);
+                    for el in gone { out.remove(&el); }
+                    for (el, value) in els.into_iter().zip(values) {
+                        let changed = value.is_some();
+                        if let Some(value) = value { out.insert(el, value); }
+                        if let Some(seen) = &mut seen { seen.insert(el); }
+                        if changed || full {
+                            for &c in cx.get(children, &el).into_iter().flatten() { queue.insert((d + 1, c)); }
+                        }
                     }
                 }
                 // A whole pass: what it did not reach is gone.

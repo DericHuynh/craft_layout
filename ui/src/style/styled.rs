@@ -396,7 +396,7 @@ pub trait GridStyle: Styled {
     /// This grid's named areas: items name the one they fill (`.area(key)`).
     /// Without `grid_cols`, the grid takes the template's columns.
     #[inline(always)]
-    fn grid_areas(self, areas: crate::style::GridAreas) -> Self { self.op(Op::GridAreas(alloc::rc::Rc::new(areas))) }
+    fn grid_areas(self, areas: crate::style::GridAreas) -> Self { self.op(Op::GridAreas(alloc::sync::Arc::new(areas))) }
     /// Whether its rows pack as lanes (masonry).
     #[inline(always)]
     fn lanes(self, on: bool) -> Self { self.op(Op::Lanes(on)) }

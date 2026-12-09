@@ -22,7 +22,7 @@ default = ["std", "font-inter", "scene-layout", "flat-layout"]
 # (`WebApp::check_frames`) and run-time CPU detection in craft_layout.
 # Without it the crate is `no_std` + `alloc` for single-threaded targets
 # such as `wasm32-unknown-unknown`.
-std = ["craft_layout/std", "slotmap/std", "harfrust/std", "skrifa/std", "craft_planes/std"]
+std = ["craft_layout/std", "slotmap/std", "harfrust/std", "skrifa/std", "craft_planes/std", "craft_scene/parallel"]
 # Bundle Inter (variable weight, Latin subset, 122 KB) as the default font.
 # Without it, add fonts with `text::add_font` before rendering text.
 font-inter = []

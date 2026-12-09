@@ -15,6 +15,7 @@ use crate::paint::{Bounds, CanvasOp};
 use crate::style::{Display, NodeKind, ParamsContext, ResolvedText, Rgba, Style, Transform, content_sized, layout_params};
 use crate::text::{TextBlock, TextFormat, TextSystem};
 use alloc::rc::Rc;
+use alloc::sync::Arc;
 use core::cell::{Cell, RefCell};
 use craft_layout::{Anchor, Axis, Pos, Size, Xy};
 
@@ -279,7 +280,7 @@ impl<'a> RulesOwn<'a> {
 /// and where it is anchored (`refresh_params`'s inputs of its own).
 #[derive(Clone, Debug)]
 pub(crate) struct Own {
-    pub(crate) style: Rc<Style>,
+    pub(crate) style: Arc<Style>,
     pub(crate) kind: NodeKind,
     pub(crate) scroll: [bool; 2],
     pub(crate) anchor: Option<(f32, f32)>,
@@ -291,7 +292,7 @@ pub(crate) struct Own {
 impl PartialEq for Own {
     fn eq(&self, other: &Self) -> bool {
         self.kind == other.kind && self.scroll == other.scroll && self.anchor == other.anchor && self.viewport == other.viewport
-            && (Rc::ptr_eq(&self.style, &other.style) || *self.style == *other.style)
+            && (Arc::ptr_eq(&self.style, &other.style) || *self.style == *other.style)
     }
 }
 
@@ -438,17 +439,17 @@ impl LayerLists {
 
 #[derive(Default)]
 struct Styles {
-    table: hashbrown::HashMap<u64, Vec<alloc::rc::Weak<Style>>>,
+    table: hashbrown::HashMap<u64, Vec<alloc::sync::Weak<Style>>>,
     /// Interns since the last sweep of dead entries.
     since_sweep: usize,
-    default: Option<Rc<Style>>,
+    default: Option<Arc<Style>>,
 }
 
 impl Styles {
     /// Sweep dead entries every this many interns.
     const SWEEP: usize = 4096;
 
-    fn intern(&mut self, style: Style) -> Rc<Style> {
+    fn intern(&mut self, style: Style) -> Arc<Style> {
         let print = fingerprint(&style);
         self.since_sweep += 1;
         if self.since_sweep >= Self::SWEEP {
@@ -467,13 +468,13 @@ impl Styles {
                 return shared;
             }
         }
-        let shared = Rc::new(style);
-        bucket.push(Rc::downgrade(&shared));
+        let shared = Arc::new(style);
+        bucket.push(Arc::downgrade(&shared));
         shared
     }
 
     /// The default style, shared.
-    fn default_style(&mut self) -> Rc<Style> {
+    fn default_style(&mut self) -> Arc<Style> {
         if let Some(shared) = &self.default {
             return shared.clone();
         }
@@ -585,7 +586,7 @@ pub(crate) struct Node {
     /// its descendants show moved.
     moved: u32,
     /// Shared with every element styled the same way (`Styles`).
-    pub style: Watched<Rc<Style>, { u32::MAX }>,
+    pub style: Watched<Arc<Style>, { u32::MAX }>,
     /// Device pixels, in its content space, covering the element's bounds
     /// and the footprints of it and its descendants, as of the last frame
     /// (possibly larger; a clipping element's children stay within its
@@ -702,7 +703,7 @@ impl Graph {
             let Some(node) = self.data(el) else { continue };
             elements += 1;
             *kinds.entry(format!("{:?}", node.kind)).or_default() += 1;
-            styles.insert(Rc::as_ptr(&node.style) as usize);
+            styles.insert(Arc::as_ptr(&node.style) as usize);
             note("node.id", node.id.is_some());
             note("node.text_part", node.text_part.is_some());
             note("node.extra", node.extra.is_some());
@@ -1016,7 +1017,7 @@ impl Node {
 }
 
 impl Node {
-    fn new(kind: NodeKind, style: Rc<Style>) -> Self {
+    fn new(kind: NodeKind, style: Arc<Style>) -> Self {
         Self {
             kind,
             state: 0,
@@ -1585,7 +1586,7 @@ pub(crate) fn install(width: f32, height: f32) {
     // Keep the fonts and shaping caches across graphs.
     let previous = GRAPH.with(|cell| cell.try_borrow_mut().ok().and_then(|mut slot| slot.take()));
     let text = previous.map(|graph| graph.text).or_else(|| SPARE_TEXT.with(|spare| spare.borrow_mut().take())).unwrap_or_else(TextSystem::new);
-    let body_style = Rc::new(Style::default());
+    let body_style = Arc::new(Style::default());
     let body_params = layout_params(&body_style, None, &ParamsContext { kind: NodeKind::Body, viewport, hidden: false, no_wrap: false, parent_fit: [false; 2], parent_floor: crate::style::ContentFloor::None, defaults: crate::style::LayoutDefaults::CRAFT, scroll: [false; 2] });
     let tree = Elements::new(body_params, Node::new(NodeKind::Body, body_style));
     let body = tree.root();
@@ -2230,7 +2231,7 @@ impl Graph {
         // an equal one held from before (another allocation) is no change
         // either.
         let shared = self.styles.intern(style);
-        if self.data(el).is_some_and(|data| Rc::ptr_eq(&data.style, &shared) || **data.style == *shared) {
+        if self.data(el).is_some_and(|data| Arc::ptr_eq(&data.style, &shared) || **data.style == *shared) {
             return;
         }
         let style = &*shared;

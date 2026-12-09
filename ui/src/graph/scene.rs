@@ -42,13 +42,13 @@ pub(crate) struct Measured {
 /// for a node that is not an element.
 #[derive(Clone, Debug)]
 pub(crate) struct Styled {
-    own: Option<alloc::rc::Rc<super::Own>>,
+    own: Option<alloc::sync::Arc<super::Own>>,
 }
 
 impl PartialEq for Styled {
     fn eq(&self, other: &Self) -> bool {
         match (&self.own, &other.own) {
-            (Some(a), Some(b)) => alloc::rc::Rc::ptr_eq(a, b) || **a == **b,
+            (Some(a), Some(b)) => alloc::sync::Arc::ptr_eq(a, b) || **a == **b,
             (None, None) => true,
             _ => false,
         }
@@ -68,8 +68,8 @@ pub(crate) struct Resolved {
     rules: super::RulesNode,
     pub(crate) text: crate::style::ResolvedText,
     /// Its own style, which its children's parameters read.
-    style: Option<alloc::rc::Rc<crate::style::Style>>,
-    pub(crate) params: alloc::rc::Rc<LayoutParams>,
+    style: Option<alloc::sync::Arc<crate::style::Style>>,
+    pub(crate) params: alloc::sync::Arc<LayoutParams>,
     pub(crate) floor: crate::style::ContentFloor,
 }
 
@@ -78,7 +78,7 @@ impl Resolved {
     fn above_root(window: crate::style::LayoutDefaults) -> Self {
         Resolved {
             window, rules: super::RulesNode::above_root(window), text: crate::style::ResolvedText::default(),
-            style: None, params: alloc::rc::Rc::new(LayoutParams::DEFAULT), floor: crate::style::ContentFloor::None,
+            style: None, params: alloc::sync::Arc::new(LayoutParams::DEFAULT), floor: crate::style::ContentFloor::None,
         }
     }
 
@@ -94,7 +94,7 @@ impl Grammar for Params {
         let own = style.own.as_deref();
         let rules = super::rules_step(passed.window, own.map(super::Own::rules), &passed.rules);
         let Some(own) = own else {
-            return Resolved { rules, text: crate::style::ResolvedText::default(), style: None, params: alloc::rc::Rc::new(LayoutParams::DEFAULT), floor: crate::style::ContentFloor::None, ..passed.clone() };
+            return Resolved { rules, text: crate::style::ResolvedText::default(), style: None, params: alloc::sync::Arc::new(LayoutParams::DEFAULT), floor: crate::style::ContentFloor::None, ..passed.clone() };
         };
         let text = own.style.text.inherit(&passed.text);
         let fits = |p: &LayoutParams| [crate::style::content_sized(p, craft_layout::Axis::X), crate::style::content_sized(p, craft_layout::Axis::Y)];
@@ -114,7 +114,7 @@ impl Grammar for Params {
             if params.rules.size.x == Size::Fill { params.rules.size.x = Size::FitContent; }
             if params.rules.size.y == Size::Fill { params.rules.size.y = Size::FitContent; }
         }
-        Resolved { window: passed.window, rules, text, style: Some(own.style.clone()), params: alloc::rc::Rc::new(params), floor }
+        Resolved { window: passed.window, rules, text, style: Some(own.style.clone()), params: alloc::sync::Arc::new(params), floor }
     }
 
     fn params<'a>(&self, _: &'a Styled, _: Option<&Measured>, resolved: &'a Resolved) -> craft_scene::Lent<'a> {
@@ -362,7 +362,7 @@ fn plan(g: &mut Graph, first: bool) -> Plan {
 /// The same, of the store alone.
 fn plan_of(tree: &mut Elements, first: bool, window: Xy<Lu>, scale: Option<craft_layout::PixelScale>, defaults: crate::style::LayoutDefaults, viewport: Xy<f32>) -> Plan {
     let root = tree.root();
-    let own = |tree: &Elements, el: El| Styled { own: tree.context(el).map(|data| alloc::rc::Rc::new(super::Own::of(data, viewport))) };
+    let own = |tree: &Elements, el: El| Styled { own: tree.context(el).map(|data| alloc::sync::Arc::new(super::Own::of(data, viewport))) };
     let root_params = own(tree, root);
     let put = |tree: &Elements, el: El, parent: Option<El>, depth: u32| {
         if let Some(params) = tree.params(el) { super::flat_census::note(el, params, tree.first_child(el).is_some()); }
@@ -494,6 +494,7 @@ pub(crate) fn sync() {
         let scene = match SCENE.with(|s| s.get()) {
             Some(scene) => scene,
             None => {
+                threads_from_env();
                 let (scene, stats) = UiScene::new(cx, Params, plan.root_params.clone(), Resolved::above_root(plan.defaults), plan.window);
                 STATS.with(|s| *s.borrow_mut() = Some(stats));
                 SCENE.with(|s| s.set(Some(scene)));
@@ -587,6 +588,18 @@ pub(crate) fn pass(window: Xy<Lu>) -> Option<Vec<(El, XyRect)>> {
             None => MAP.with(|m| { let mut corners = Default::default(); m.borrow().iter().filter_map(|(el, s)| Some((*el, scene.bounds_with(cx, *s, &mut corners)?))).collect() }),
         }
     })
+}
+
+/// The scene's threads: `CRAFT_THREADS` (0 or unset: one per core; 1:
+/// this thread alone) and, for tests, `CRAFT_PAR_LEAST` (the fewest items
+/// a thread takes).
+fn threads_from_env() {
+    #[cfg(feature = "std")]
+    {
+        let var = |name: &str| std::env::var(name).ok().and_then(|v| v.parse::<usize>().ok());
+        if let Some(n) = var("CRAFT_THREADS") { craft_scene::set_threads(n); }
+        if let Some(n) = var("CRAFT_PAR_LEAST") { craft_scene::__set_least(n); }
+    }
 }
 
 /// With `CRAFT_SCENE_STYLE=check` (a std build): every element's resolved

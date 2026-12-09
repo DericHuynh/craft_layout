@@ -12,6 +12,9 @@ publish = false
 # craft_planes' `__oracle`: the Verus models' invariants checked on the
 # graph after each step of the random test.
 oracle = ["craft_planes/oracle"]
+# Pointwise work (resolving a level of elements) split over craft_planes'
+# pool of threads.
+parallel = ["craft_planes/std"]
 
 [dependencies]
 craft_layout = { path = "../..", default-features = false }

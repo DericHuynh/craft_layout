@@ -231,6 +231,17 @@ fn incremental_equals_from_scratch_on_craft_flat() {
     incremental_equals_from_scratch();
 }
 
+/// The same with every level resolved over four threads (a thread per
+/// item): the values one thread gives.
+#[test]
+fn incremental_equals_from_scratch_on_threads() {
+    craft_scene::set_threads(4);
+    craft_scene::__set_least(1);
+    incremental_equals_from_scratch();
+    FLAT.with(|f| f.set(true));
+    incremental_equals_from_scratch();
+}
+
 /// craft_flat and craft_layout give every scene the same rectangles: a
 /// scene edited step by step on craft_flat against one built at once on
 /// craft_layout.

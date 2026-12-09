@@ -267,7 +267,7 @@ pub enum Op {
     GridLine(u8, u16),
     #[allow(private_interfaces)]
     Area(crate::name::NameId),
-    GridAreas(alloc::rc::Rc<super::GridAreas>),
+    GridAreas(alloc::sync::Arc<super::GridAreas>),
     Lanes(bool),
     /// A grid's rows are its parent grid's (`grid_rows_subgrid`).
     SubgridRows(bool),
@@ -351,7 +351,7 @@ pub struct Rare {
     /// Column start, row start, row span; the area an item names; a grid's areas.
     pub grid_lines: [Option<u16>; 3],
     pub(crate) area: Option<crate::name::NameId>,
-    pub grid_areas: Option<alloc::rc::Rc<super::GridAreas>>,
+    pub grid_areas: Option<alloc::sync::Arc<super::GridAreas>>,
     pub lanes: Option<bool>,
     /// A grid's rows are its parent grid's (`grid_rows_subgrid`).
     pub subgrid_rows: Option<bool>,

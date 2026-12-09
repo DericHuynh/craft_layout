@@ -561,7 +561,7 @@ pub struct Style {
     /// Explicit placement: start lines, row span, named area.
     pub grid_place: GridPlace,
     /// A grid's named areas (`grid_areas`).
-    pub grid_areas: Option<alloc::rc::Rc<GridAreas>>,
+    pub grid_areas: Option<alloc::sync::Arc<GridAreas>>,
     /// A grid laid out in lanes (masonry, `grid_lanes`).
     pub lanes: bool,
     /// A grid whose rows are its parent grid's (`grid_rows_subgrid`).
