@@ -573,6 +573,16 @@ pub(crate) fn offset_px(tree: &Elements, el: El) -> (i32, i32) {
     (a.0 - b.0, a.1 - b.1)
 }
 
+/// `offset_px` for an element in the frame whose corner is `frame`.
+pub(crate) fn offset_in(tree: &Elements, el: El, frame: (i32, i32)) -> (i32, i32) {
+    if !framed() {
+        return (0, 0);
+    }
+    debug_assert_eq!(frame, frame_of(tree, el), "a frame is its element's parent's corner");
+    let a = origin_px(tree, el);
+    (a.0 - frame.0, a.1 - frame.1)
+}
+
 /// `by`, a move of a rectangle in layout units, in whole device pixels:
 /// `None` unless it is whole (within `localized`'s 1/1024) and frames are
 /// the elements' corners, so that a subtree moved by it keeps what paint
@@ -802,7 +812,12 @@ fn shown_radii(radius: &[f32; 4], k: f32, shown: &Bounds) -> [f32; 4] {
 /// `corner_radii` in its own space, then through its transforms). Hit
 /// testing tests this shape.
 pub(crate) fn shown_shape(tree: &Elements, el: El) -> Option<(Bounds, [f32; 4])> {
-    let bounds = raw_bounds(tree, el)?;
+    shown_shape_in(tree, el, frame_of(tree, el))
+}
+
+/// `shown_shape` in the frame whose corner is `frame` (`device_bounds_in`).
+pub(crate) fn shown_shape_in(tree: &Elements, el: El, frame: (i32, i32)) -> Option<(Bounds, [f32; 4])> {
+    let bounds = in_frame(absolute_bounds(tree, el)?, if framed() { frame } else { (0, 0) });
     let view = tree.view(el)?;
     let radius = sided(view.context()?).radius;
     Some(shape_of(&bounds, radius, &transform_of(view)))
@@ -857,7 +872,14 @@ fn mapped(op: &PaintOp, a: Affine2) -> PaintOp {
 /// `el`'s layout bounds in device pixels of its content space (the pixels
 /// they touch), as its segment records them.
 pub(crate) fn device_bounds(tree: &Elements, el: El, data: &Node, scale: f32) -> Option<IRect> {
-    let absolute = raw_bounds(tree, el)?;
+    device_bounds_in(tree, el, data, scale, frame_of(tree, el))
+}
+
+/// `device_bounds` in the frame whose corner is `frame` (its parent's
+/// `origin_px`, as a walk down to it holds).
+pub(crate) fn device_bounds_in(tree: &Elements, el: El, data: &Node, scale: f32, frame: (i32, i32)) -> Option<IRect> {
+    debug_assert!(!framed() || frame == frame_of(tree, el), "a frame is its element's parent's corner");
+    let absolute = in_frame(absolute_bounds(tree, el)?, if framed() { frame } else { (0, 0) });
     let shown = tree.view(el).map_or(Affine2::IDENTITY, transform_of);
     if is_local(data, &shown) && let (bounds, origin, Some(_)) = localized(&absolute, scale) {
         let r = px_bounds(&bounds, 0.0, scale, 0);
@@ -960,6 +982,9 @@ pub(crate) fn own_place(place: &Place, data: &Node, bounds: Option<Bounds>, scal
 /// `el`'s rotation as shown, if it has one (see `rotation_of`).
 pub(crate) fn rotation_at(tree: &Elements, el: El, scale: f32) -> Option<Mat> {
     let data = tree.context(el)?;
+    if !rotates(data) {
+        return None;
+    }
     rotation_of(data, &layout_bounds(tree, el)?, scale)
 }
 

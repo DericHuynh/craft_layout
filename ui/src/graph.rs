@@ -1100,6 +1100,9 @@ struct HitSearch<'a> {
     /// a rotation the shift is where it began, and later scroll offsets are
     /// in the map (as `frame::Place` keeps them).
     places: Vec<((i32, i32), Option<frame::Mat>)>,
+    /// The corner of each place's frame (`frame::origin_px` of the element
+    /// entered), beside `places`.
+    origins: Vec<(i32, i32)>,
     lists: Vec<Vec<El>>,
 }
 
@@ -1124,6 +1127,11 @@ impl HitSearch<'_> {
             None => (x, y),
             Some(m) => m.inverse().apply(x, y),
         }
+    }
+
+    /// The corner of the frame the element being searched is in.
+    fn origin(&self) -> (i32, i32) {
+        self.origins.last().copied().unwrap_or((0, 0))
     }
 
     fn place(&self) -> ((i32, i32), Option<frame::Mat>) {
@@ -1164,10 +1172,10 @@ impl crate::hit::Hit for HitSearch<'_> {
         // (`frame::hit_slop_px`), so the extent still bounds its hits.
         let Some(data) = self.graph.data(el) else { return false };
         let slop = frame::hit_slop_px(data, s);
-        if !frame::device_bounds(&self.graph.tree, el, data, s).is_some_and(|bounds| self.holds_at(&frame::grown(&bounds, slop), place)) {
+        if !frame::device_bounds_in(&self.graph.tree, el, data, s, self.origin()).is_some_and(|bounds| self.holds_at(&frame::grown(&bounds, slop), place)) {
             return false;
         }
-        let Some((shape, radii)) = frame::shown_shape(&self.graph.tree, el) else { return true };
+        let Some((shape, radii)) = frame::shown_shape_in(&self.graph.tree, el, self.origin()) else { return true };
         if radii.iter().all(|r| *r <= 0.0) {
             return true;
         }
@@ -1193,11 +1201,14 @@ impl crate::hit::Hit for HitSearch<'_> {
         let Some(data) = self.graph.data(el) else {
             kids.clear();
             self.places.push((shift, matrix));
+            self.origins.push(self.origin());
             return kids;
         };
         let (sx, sy) = frame::scroll_shift(data, self.graph.scale);
         // Its children's frame: its corner (`frame::offset_px`).
-        let (ox, oy) = frame::offset_px(&self.graph.tree, el);
+        let frame = self.origin();
+        let (ox, oy) = frame::offset_in(&self.graph.tree, el, frame);
+        self.origins.push((frame.0 + ox, frame.1 + oy));
         match matrix {
             Some(m) => self.places.push((shift, Some(m.then(frame::Mat::translation((ox - sx) as f32, (oy - sy) as f32))))),
             None => {
@@ -1215,6 +1226,7 @@ impl crate::hit::Hit for HitSearch<'_> {
 
     fn leave(&mut self, _: El) {
         self.places.pop();
+        self.origins.pop();
     }
 }
 
@@ -3038,7 +3050,7 @@ impl Graph {
     fn hit_with(&self, x: f32, y: f32, prune: bool) -> Option<El> {
         let pixel = |v: f32| crate::space::clamp(crate::math::floor(v * self.scale) as i64);
         frame::set_frame_scale(self.scale);
-        let mut search = HitSearch { graph: self, x: pixel(x), y: pixel(y), places: vec![((0, 0), None)], lists: Vec::new() };
+        let mut search = HitSearch { graph: self, x: pixel(x), y: pixel(y), places: vec![((0, 0), None)], origins: vec![(0, 0)], lists: Vec::new() };
         crate::hit::hit::<crate::memory::Heap, _>(&mut search, self.body, prune)
     }
 
