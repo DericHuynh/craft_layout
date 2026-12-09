@@ -9,7 +9,7 @@
 #![allow(deprecated)]
 
 use craft_ui::prelude::*;
-use craft_ui::rx::{Shared, View};
+use craft_ui::rx::{NamedAction, Shared, View, run_action};
 use craft_ui::style::rgb;
 use craft_ui::web::WebApp;
 
@@ -21,7 +21,6 @@ struct Msg {
     time: String,
     tags: u8,
     unread: bool,
-    selected: bool,
     starred: bool,
 }
 
@@ -50,7 +49,6 @@ fn msg(i: usize) -> Msg {
         time: format!("{}:{:02}", 8 + i % 10, (i * 7) % 60),
         tags: (i % 7) as u8 & 7,
         unread: i % 3 == 0,
-        selected: i == 0,
         starred: i % 5 == 0,
     }
 }
@@ -60,12 +58,25 @@ fn button<'b>(words: impl Fn(&Ctx<'b>) -> &'static str + 'b) -> craft_ui::rx::El
         .child(text(move |cx| Text::data(words(cx))).text_xs().font_medium())
 }
 
-fn inbox<'b>(cx: &mut Ui<'b>, store: &Shared<u32, Msg>, unread_only: HostCell<bool>) -> View<'b> {
+/// The inbox's commands: the next message (`j`) and the unread filter.
+#[name(Action)]
+enum Act { Next, ToggleUnread }
+
+impl NamedAction for Act {
+    fn label(&self) -> Text { Text::data(match self { Act::Next => "Next message", Act::ToggleUnread => "Unread only" }) }
+}
+
+fn inbox<'b>(cx: &mut Ui<'b>, store: &Shared<u32, Msg>) -> View<'b> {
     let msgs = cx.shared(store);
-    let flag = unread_only.clone();
-    let shown = cx.filter(msgs, move |cx, m| !flag.get(cx) || m.unread);
+    let unread_only = cx.input(false);
+    let selected = cx.input(None::<u32>);
+    let shown = cx.filter(msgs, move |cx, m| !cx[unread_only] || m.unread);
     let unread = cx.filter(msgs, |_, m| m.unread);
+    let unread = cx.count(unread);
     let starred = cx.filter(msgs, |_, m| m.starred);
+    let starred = cx.count(starred);
+    let total = cx.count(msgs);
+    let current = cx.which(move |cx| cx[selected]);
     let top = row().h(px(48.0)).px_4().gap_3().items_center().border_1().border_color(craft_ui::style::Sides::ALL, rgb(BORDER))
         .child(label(Text::data("Inbox")).text_lg().font_bold())
         .item(row().h_8().px_3().items_center().rounded_lg().bg(rgb(0xf3f4f6)).child(label(Text::data("Search mail")).text_color(rgb(MUTED))), |it| it.flex_1())
@@ -73,14 +84,12 @@ fn inbox<'b>(cx: &mut Ui<'b>, store: &Shared<u32, Msg>, unread_only: HostCell<bo
     let nav = column().w(px(220.0)).p_3().gap_1().border_1().border_color(craft_ui::style::Sides::ALL, rgb(BORDER)).children(NAV.iter().enumerate().map(|(i, n)| {
         row().h_8().px_2().items_center().rounded_md().bg(if i == 0 { rgb(0xe0e7ff) } else { rgb(0xffffff) })
             .item(column().child(label(Text::data(*n)).text_sm()), |it| it.flex_1())
-            .child(row().px(px(6.0)).rounded_full().bg(rgb(0xf3f4f6)).child(text(move |cx| Text::data(format!("{}", if i == 0 { unread.len(cx) } else { i * 3 }))).text_xs()))
+            .child(row().px(px(6.0)).rounded_full().bg(rgb(0xf3f4f6)).child(text(move |cx| Text::data(format!("{}", if i == 0 { cx[unread] } else { i * 3 }))).text_xs()))
             .into()
     }).collect::<Vec<View<'b>>>());
-    let f = unread_only.clone();
     let chips = row().h_10().px_4().gap_2().items_center().children(CHIPS.iter().enumerate().map(|(i, c)| {
-        let f = f.clone();
         row().h_7().px(px(10.0)).items_center().rounded_full().border_1().border_color(craft_ui::style::Sides::ALL, rgb(BORDER))
-            .style_with(move |cx, s| if (i == 1) == f.get(cx) { s.bg(rgb(0xe0e7ff)) } else { s.bg(rgb(0xffffff)) })
+            .style_with(move |cx, s| if (i == 1) == cx[unread_only] { s.bg(rgb(0xe0e7ff)) } else { s.bg(rgb(0xffffff)) })
             .child(label(Text::data(*c)).text_sm())
             .into()
     }).collect::<Vec<View<'b>>>());
@@ -91,17 +100,17 @@ fn inbox<'b>(cx: &mut Ui<'b>, store: &Shared<u32, Msg>, unread_only: HostCell<bo
             .child(label(Text::data("+4.2%")).text_xs().text_color(rgb(0x16a34a)))
     };
     let stats = row().px_4().gap_3()
-        .item(stat("Messages", Box::new(move |cx| cx.len(msgs))), |it| it.flex_1())
-        .item(stat("Unread", Box::new(move |cx| unread.len(cx))), |it| it.flex_1())
-        .item(stat("Starred", Box::new(move |cx| starred.len(cx))), |it| it.flex_1())
+        .item(stat("Messages", Box::new(move |cx| cx[total])), |it| it.flex_1())
+        .item(stat("Unread", Box::new(move |cx| cx[unread])), |it| it.flex_1())
+        .item(stat("Starred", Box::new(move |cx| cx[starred])), |it| it.flex_1())
         .item(stat("Today", Box::new(|_| 42)), |it| it.flex_1());
-    let list = column().min_h_0().overflow_y_scroll().child(for_each_in(shown).row(|EntryRow { cx: _, item, .. }| {
+    let list = column().min_h_0().overflow_y_scroll().child(for_each_in(shown).row(move |EntryRow { cx: _, item, .. }| {
         let id = *item.key();
         let tag = |b: usize| row().px(px(6.0)).rounded_sm().bg(rgb(0xeef2ff))
             .style_with(move |cx, s| if cx[item].tags & (1 << b) != 0 { s } else { s.hidden() })
             .child(label(Text::data(TAGS[b])).text_xs());
         row().p_3().gap_3().border_1().border_color(craft_ui::style::Sides::ALL, rgb(BORDER))
-            .style_with(move |cx, s| s.bg(if cx[item].selected { rgb(0xeff6ff) } else { rgb(0xffffff) }))
+            .style_with(move |cx, s| s.bg(if current.is(cx, &Some(id)) { rgb(0xeff6ff) } else { rgb(0xffffff) }))
             .child(column().size_10().rounded_full().bg(rgb(0x4f46e5 + (id % 8) * 0x101010)).items_center().justify_center()
                 .child(text(move |cx| Text::data(cx[item].sender.split(' ').filter_map(|w| w.chars().next()).collect::<String>())).text_sm().font_bold().text_color(rgb(0xffffff))))
             .item(column().min_w_0().gap_1()
@@ -117,7 +126,14 @@ fn inbox<'b>(cx: &mut Ui<'b>, store: &Shared<u32, Msg>, unread_only: HostCell<bo
             .into()
     }));
     let main = column().min_w_0().min_h_0().child(chips).child(stats).item(list, |it| it.flex_1());
-    column().w_full().h_full().child(top).item(row().min_h_0().child(nav).item(main, |it| it.flex_1()), |it| it.flex_1()).into()
+    column().w_full().h_full()
+        .on(Act::Next, move |cx, _| {
+            let keys = shown.keys(cx);
+            let at = cx[selected].and_then(|k| keys.iter().position(|&x| x == k));
+            cx[selected] = keys.get(at.map_or(0, |i| (i + 1) % keys.len())).copied();
+        })
+        .on(Act::ToggleUnread, move |cx, _| cx[unread_only] = !cx[unread_only])
+        .child(top).item(row().min_h_0().child(nav).item(main, |it| it.flex_1()), |it| it.flex_1()).into()
 }
 
 fn ms(t: std::time::Instant) -> f64 { t.elapsed().as_secs_f64() * 1e3 }
@@ -133,10 +149,9 @@ fn case(n: usize, rounds: usize, reps: usize) {
         // Keys in display order: a new message gets a smaller key (the top).
         let mut keys: Vec<u32> = (0..n as u32).map(|i| 1_000_000 + i).collect();
         for (i, &k) in keys.iter().enumerate() { store.insert(k, msg(i)); }
-        let unread_only = HostCell::new(false);
-        let (s, u) = (store.clone(), unread_only.clone());
+        let s = store.clone();
         let start = std::time::Instant::now();
-        let mut app = WebApp::rx(1280.0, 800.0, move |cx| inbox(cx, &s, u.clone()));
+        let mut app = WebApp::rx(1280.0, 800.0, move |cx| inbox(cx, &s));
         now += 16.0;
         let _ = app.frame(now);
         t[0].push(ms(start));
@@ -147,36 +162,28 @@ fn case(n: usize, rounds: usize, reps: usize) {
             ms(s)
         };
         let mut top = 999_999u32;
-        let mut selected = 0usize;
         let mut xs: Vec<Vec<f64>> = vec![vec![]; OPS.len()];
         for r in 0..reps {
             store.update(&keys[2], |m| m.preview = format!("{} (edited {r})", SENTENCES[r % SENTENCES.len()]));
             xs[1].push(frame(&mut app));
-            store.update(&keys[selected], |m| m.selected = false);
-            selected = (selected + 1) % keys.len();
-            store.update(&keys[selected], |m| m.selected = true);
+            run_action(Act::Next);
             xs[2].push(frame(&mut app));
             for k in 0..n / 10 {
                 let i = (k * 10 + r) % keys.len();
                 store.update(&keys[i], |m| m.unread = !m.unread);
             }
             xs[3].push(frame(&mut app));
-            let mut m = msg(r);
-            m.selected = false;
-            store.insert(top, m);
+            store.insert(top, msg(r));
             keys.insert(0, top);
             top -= 1;
-            selected += 1;
             xs[4].push(frame(&mut app));
             let mid = keys.len() / 2;
-            if mid == selected { selected = 0; }
             store.remove(&keys[mid]);
             keys.remove(mid);
-            if selected > mid { selected -= 1; }
             xs[5].push(frame(&mut app));
-            unread_only.set(true);
+            run_action(Act::ToggleUnread);
             let a = frame(&mut app);
-            unread_only.set(false);
+            run_action(Act::ToggleUnread);
             xs[6].push((a + frame(&mut app)) / 2.0);
             app.resize(if r & 1 == 0 { 1180.0 } else { 1280.0 }, 800.0);
             xs[7].push(frame(&mut app));
