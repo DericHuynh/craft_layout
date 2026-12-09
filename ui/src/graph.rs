@@ -1051,6 +1051,9 @@ pub(crate) struct Graph {
     full_repaint: bool,
     /// Device pixels per logical pixel.
     pub(crate) scale: f32,
+    /// Whether paint's frames were the elements' corners when it last
+    /// painted (`frame::framed`).
+    pub(crate) framed: bool,
     painted_theme: Option<Rc<crate::theme::Theme>>,
     /// The renderer composites layers (`compositor`): scroll containers
     /// paint their children into layers of their own.
@@ -1188,9 +1191,14 @@ impl crate::hit::Hit for HitSearch<'_> {
             return kids;
         };
         let (sx, sy) = frame::scroll_shift(data, self.graph.scale);
+        // Its children's frame: its corner (`frame::offset_px`).
+        let (ox, oy) = frame::offset_px(&self.graph.tree, el);
         match matrix {
-            Some(m) => self.places.push((shift, Some(m.then(frame::Mat::translation(-(sx as f32), -(sy as f32)))))),
-            None => self.places.push((crate::space::scrolled(shift.0, shift.1, sx, sy), None)),
+            Some(m) => self.places.push((shift, Some(m.then(frame::Mat::translation((ox - sx) as f32, (oy - sy) as f32))))),
+            None => {
+                let (x, y) = crate::space::scrolled(shift.0, shift.1, sx, sy);
+                self.places.push(((x.saturating_add(ox), y.saturating_add(oy)), None));
+            }
         }
         Graph::paint_order(&self.graph.tree, el, data, &mut kids);
         kids
@@ -1522,6 +1530,7 @@ pub(crate) fn install(width: f32, height: f32) {
         frame: 0,
         full_repaint: true,
         scale: 1.0,
+        framed: true,
         painted_theme: None,
         compositing: COMPOSITING.with(core::cell::Cell::get),
         clips_cut: CLIPS_CUT.with(core::cell::Cell::get),
@@ -2083,8 +2092,8 @@ impl Graph {
             let mask = if data.rtl { (mask & 0b0001) << 1 | (mask & 0b0010) >> 1 | (mask & 0b0100) << 1 | (mask & 0b1000) >> 1 } else { mask };
             let rounded = |graph: &Graph, a: El| graph.data(a).is_some_and(|d| d.style.concentric != 0 || frame::sided(d).radius.iter().any(|&r| r > 0.0));
             let ancestor = self.ancestors(el).into_iter().find(|&a| rounded(self, a));
-            let radii = match (ancestor, frame::layout_bounds(&self.tree, el)) {
-                (Some(a), Some(inner)) => match (self.data(a), frame::layout_bounds(&self.tree, a)) {
+            let radii = match (ancestor, frame::window_bounds(&self.tree, el)) {
+                (Some(a), Some(inner)) => match (self.data(a), frame::window_bounds(&self.tree, a)) {
                     (Some(outer_data), Some(outer)) => {
                         let outer_radii = crate::paint::corner_radii(outer.width, outer.height, frame::sided(outer_data).radius);
                         crate::shape::concentric([outer.x, outer.y, outer.width, outer.height], outer_radii, [inner.x, inner.y, inner.width, inner.height])
@@ -2870,6 +2879,7 @@ impl Graph {
         self.pixel_scale = scale.and_then(|scale| craft_layout::PixelScale::new(crate::math::factor(scale)));
         self.tree.set_pixel_scale(self.pixel_scale);
         self.scale = scale.filter(|scale| scale.is_finite() && *scale > 0.0).unwrap_or(1.0);
+        frame::set_frame_scale(self.scale);
         self.layout_dirty = true;
         self.invalidate_all();
     }
@@ -3021,6 +3031,7 @@ impl Graph {
 
     fn hit_with(&self, x: f32, y: f32, prune: bool) -> Option<El> {
         let pixel = |v: f32| crate::space::clamp(crate::math::floor(v * self.scale) as i64);
+        frame::set_frame_scale(self.scale);
         let mut search = HitSearch { graph: self, x: pixel(x), y: pixel(y), places: vec![((0, 0), None)], lists: Vec::new() };
         crate::hit::hit::<crate::memory::Heap, _>(&mut search, self.body, prune)
     }

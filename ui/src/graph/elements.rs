@@ -78,6 +78,11 @@ pub(crate) struct Elements {
     layout: LayoutData<El>,
     /// The elements whose rectangle changed since `take_moved`.
     moved: Vec<El>,
+    /// Elements among `moved` whose subtree moved with them by whole device
+    /// pixels, and by how many: their descendants' rectangles moved too but
+    /// are not in `moved`, since what paint keeps of them is in their
+    /// parents' frames (`frame::offset_px`), which moved with them.
+    carried: Vec<(El, (i32, i32))>,
     /// While the tree is mirrored into the reactive graph (`graph::scene`):
     /// the elements whose links, parameters or content changed since
     /// `take_touched`, possibly repeated.
@@ -95,7 +100,7 @@ pub(crate) struct Elements {
 impl Elements {
     /// A tree of one element, the root, with `params` and `node`.
     pub(crate) fn new(params: LayoutParams, node: Node) -> Self {
-        let mut tree = Elements { slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), params: ParamsTable::new(), free: Vec::new(), layout: LayoutData::new(), moved: Vec::new(), touched: None, flat: flat::wanted().then(|| alloc::boxed::Box::new(flat::Flat::new())), scene: super::scene::lays_out(), scene_solved: false };
+        let mut tree = Elements { slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), params: ParamsTable::new(), free: Vec::new(), layout: LayoutData::new(), moved: Vec::new(), carried: Vec::new(), touched: None, flat: flat::wanted().then(|| alloc::boxed::Box::new(flat::Flat::new())), scene: super::scene::lays_out(), scene_solved: false };
         let id = tree.params.intern(&params);
         tree.slots.push(Slot { generation: 0, parent: NONE, first: NONE, last: NONE, next: NONE, prev: NONE, params: Some(id), hidden: params.node.disabled, published: false, ticket: 0 });
         tree.nodes.push(Some(node));
@@ -308,7 +313,11 @@ impl Elements {
         for (el, rect) in rects {
             if let Some(old) = self.output_rect(el) {
                 let by = (rect.x[0] - old.x[0], rect.y[0] - old.y[0]);
-                if by != (Lu::ZERO, Lu::ZERO) { self.move_below(el, by, &mut below); }
+                if by != (Lu::ZERO, Lu::ZERO) {
+                    let whole = super::frame::whole_px(by);
+                    self.move_below(el, by, whole.is_none(), &mut below);
+                    if let Some(px) = whole { self.carried.push((el, px)); }
+                }
             }
             TreeAdapter::write_output_rect(self, el, rect, rect);
         }
@@ -323,8 +332,9 @@ impl Elements {
         d
     }
 
-    /// Moves `el`'s descendants' rectangles by `by` (`stack`: scratch).
-    fn move_below(&mut self, el: El, by: (Lu, Lu), stack: &mut Vec<El>) {
+    /// Moves `el`'s descendants' rectangles by `by` (`stack`: scratch),
+    /// noting them as moved for paint when `note`.
+    fn move_below(&mut self, el: El, by: (Lu, Lu), note: bool, stack: &mut Vec<El>) {
         stack.clear();
         stack.extend(self.children(el));
         while let Some(c) = stack.pop() {
@@ -332,7 +342,7 @@ impl Elements {
             if slot.published {
                 let at = &mut self.rects[c.index as usize];
                 *at = XyRect::new([at.x[0] + by.0, at.x[1] + by.0], [at.y[0] + by.1, at.y[1] + by.1]);
-                self.moved.push(c);
+                if note { self.moved.push(c); }
             }
             stack.extend(self.children(c));
         }
@@ -355,6 +365,12 @@ impl Elements {
     /// call, possibly repeated.
     pub(crate) fn take_moved(&mut self) -> Vec<El> {
         core::mem::take(&mut self.moved)
+    }
+
+    /// The elements among `take_moved`'s that carried their subtree
+    /// (`carried`), taken.
+    pub(crate) fn take_carried(&mut self) -> Vec<(El, (i32, i32))> {
+        core::mem::take(&mut self.carried)
     }
 
     /// Starts (or stops) recording edits for a mirror (`take_touched`).

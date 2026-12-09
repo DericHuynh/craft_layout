@@ -179,9 +179,9 @@ impl Graph {
                 for &child in &children {
                     if let Some(kid) = self.data(child).filter(|kid| Graph::visible(kid))
                         && !damage::is_empty(&kid.extent.get())
-                        && !damage::includes_rect(&own, &rotate(kid.extent.get()))
+                        && !damage::includes_rect(&own, &rotate(super::moved_rect(kid.extent.get(), super::offset_px(&self.tree, el))))
                     {
-                        paint.uncovered = Some(format!("{el:?}: extent {own:?} misses child {child:?}'s extent {:?}", kid.extent.get()));
+                        paint.uncovered = Some(format!("{el:?}: extent {own:?} misses child {child:?}'s extent {:?} (its frame {:?} on)", kid.extent.get(), super::offset_px(&self.tree, el)));
                     }
                 }
             }
