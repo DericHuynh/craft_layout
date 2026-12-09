@@ -334,17 +334,21 @@ impl Elements {
 
     /// Moves `el`'s descendants' rectangles by `by` (`stack`: scratch),
     /// noting them as moved for paint when `note`.
-    fn move_below(&mut self, el: El, by: (Lu, Lu), note: bool, stack: &mut Vec<El>) {
+    fn move_below(&mut self, el: El, by: (Lu, Lu), note: bool, stack: &mut Vec<u32>) {
+        // By slot links: every slot reached is a live descendant.
+        let Some(first) = self.slot(el).and_then(|slot| Slot::link(slot.first)) else { return };
         stack.clear();
-        stack.extend(self.children(el));
-        while let Some(c) = stack.pop() {
-            let Some(slot) = self.slot(c) else { continue };
+        stack.push(first);
+        while let Some(i) = stack.pop() {
+            let slot = &self.slots[i as usize];
+            if let Some(next) = Slot::link(slot.next) { stack.push(next); }
+            if let Some(first) = Slot::link(slot.first) { stack.push(first); }
             if slot.published {
-                let at = &mut self.rects[c.index as usize];
+                let generation = slot.generation;
+                let at = &mut self.rects[i as usize];
                 *at = XyRect::new([at.x[0] + by.0, at.x[1] + by.0], [at.y[0] + by.1, at.y[1] + by.1]);
-                if note { self.moved.push(c); }
+                if note { self.moved.push(El { index: i, generation }); }
             }
-            stack.extend(self.children(c));
         }
     }
 
@@ -447,6 +451,12 @@ impl Elements {
     }
 
     /// What the solved layout says about `el`: overflow and its wrap line.
+    /// `facts`' `overflowing` alone.
+    pub(crate) fn overflowing(&self, el: El) -> [bool; 2] {
+        if self.flat.is_some() || self.scene_solved { return flat::overflowing(self, el).unwrap_or_default(); }
+        self.facts(el).map_or([false; 2], |facts| facts.overflowing)
+    }
+
     pub(crate) fn facts(&self, el: El) -> Option<craft_layout::LayoutFacts> {
         self.layout(el)?;
         // craft_flat's passes leave craft_layout's records behind: the

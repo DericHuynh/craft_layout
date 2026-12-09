@@ -1996,11 +1996,12 @@ impl Tree {
         let olds = changed.as_ref().map(|_| {
             let window = core::mem::replace(&mut self.window, before);
             let mut seen = engine::Members::new();
+            let mut memo = [engine::Members::new(), engine::Members::new()];
             let mut olds = Vec::new();
             for slot in scratch.lengths[0].keys().chain(scratch.lengths[1].keys()) {
                 let s = slot as usize;
                 if s >= self.kind.len() || (s != 0 && self.parent[s] == NONE) || seen.insert(slot, 0).is_some() { continue; }
-                olds.push((slot, self.size_at(s)));
+                olds.push((slot, self.size_memo(s, &mut memo)));
             }
             self.window = window;
             (olds, seen)
@@ -2055,9 +2056,10 @@ impl Tree {
     /// kept lengths, which no solve changed (it would be laid out).
     fn followers_changed(&self, olds: Vec<(u32, [Len; 2])>, laid: &engine::Members, changed: &mut Vec<u32>) {
         let mut stack = olds;
+        let mut memo = [engine::Members::new(), engine::Members::new()];
         while let Some((slot, old)) = stack.pop() {
             let s = slot as usize;
-            let new = self.size_at(s);
+            let new = self.size_memo(s, &mut memo);
             if new == old { continue; }
             changed.push(slot);
             let (room_before, room_now) = (self.room(s, old), self.room(s, new));
@@ -2066,7 +2068,7 @@ impl Tree {
                 if laid.get(c).is_some() { continue; }
                 let derived = [self.derived(cs, 0), self.derived(cs, 1)];
                 if !(derived[0] && room_before[0] != room_now[0]) && !(derived[1] && room_before[1] != room_now[1]) { continue; }
-                let now = self.size_at(cs);
+                let now = self.size_memo(cs, &mut memo);
                 let before: [Len; 2] = core::array::from_fn(|axis| if derived[axis] { self.derived_length(cs, axis, room_before[axis]) } else { now[axis] });
                 stack.push((c, before));
             }
@@ -2536,6 +2538,29 @@ impl Tree {
             }
         };
         self.derived_length(s, axis, room)
+    }
+
+    /// `size_at`, each size it reads of an ancestor kept in `memo` (one
+    /// table an axis): a walk over many slots under the same parents reads
+    /// each parent's once.
+    fn size_memo(&self, s: usize, memo: &mut [engine::Members; 2]) -> [Len; 2] {
+        if let (Some(x), Some(y)) = (memo[0].get(s as u32), memo[1].get(s as u32)) { return [x, y]; }
+        let mut room = None;
+        let mut size = [0; 2];
+        for axis in 0..2 {
+            size[axis] = if self.kept[axis].get(s) {
+                self.sizes[axis][self.kept[axis].rank(s)]
+            } else {
+                let room = *room.get_or_insert_with(|| match self.parent[s] {
+                    NONE => self.window,
+                    parent => { let p = self.size_memo(parent as usize, memo); self.room(parent as usize, p) }
+                });
+                self.derived_length(s, axis, room[axis])
+            };
+        }
+        memo[0].insert(s as u32, size[0]);
+        memo[1].insert(s as u32, size[1]);
+        size
     }
 
     fn size_at(&self, s: usize) -> [Len; 2] {

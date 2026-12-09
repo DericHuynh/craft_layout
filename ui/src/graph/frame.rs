@@ -2022,6 +2022,54 @@ impl Graph {
         Some(segment)
     }
 
+    /// An element that only carried its subtree by whole device pixels
+    /// (`dirty::MOVED` with `FORCE`, nothing else queued): everything below
+    /// it is in its frame, so it keeps every value there, and its own
+    /// segment, extent and ink, in its parent's frame, move by its move.
+    /// Its new ink; `None` where `recompute` is needed.
+    fn carry(&mut self, el: El, flags: u8, place: &Place, layer: Option<usize>, scratch: &Scratch) -> Option<IRect> {
+        if flags & !(dirty::OWN | dirty::FORCE | dirty::MOVED) != 0 || flags & (dirty::FORCE | dirty::MOVED) != (dirty::FORCE | dirty::MOVED) {
+            return None;
+        }
+        if self.effect_layer_of(el).is_some() || self.layer_of_container(el).is_some() || self.compositor.dormant.iter().any(|l| l.el == el) {
+            return None;
+        }
+        let data = self.data(el)?;
+        let (segment, by) = if data.stale {
+            // Waiting, and still far: its bounds grown by one (as
+            // `open_recompute` keeps them) move with it.
+            if scratch.full || self.cull_distance(el, data, place, layer).is_none() {
+                return None;
+            }
+            let old = data.segment.bounds;
+            let new = px_bounds(&raw_bounds(&self.tree, el)?, 0.0, self.scale, 1);
+            if new.x1 - new.x0 != old.x1 - old.x0 || new.y1 - new.y0 != old.y1 - old.y0 {
+                return None;
+            }
+            let mut segment = data.segment.clone();
+            segment.bounds = new;
+            (segment, (new.x0 - old.x0, new.y0 - old.y0))
+        } else {
+            let segment = self.moved_segment(el, data, scratch)?;
+            let by = (segment.origin.0 - data.segment.origin.0, segment.origin.1 - data.segment.origin.1);
+            (segment, by)
+        };
+        let (extent, ink) = (moved_rect(data.extent.get(), by), moved_rect(data.ink.get(), by));
+        let frame = self.frame;
+        self.tools.work.reused += 1;
+        let data = self.data_mut(el)?;
+        data.segment = segment;
+        data.queued &= !(dirty::OWN | dirty::SUBTREE | dirty::MOVED);
+        data.painted = frame as u32;
+        let moved = data.extent.get() != extent;
+        data.extent.set(extent);
+        data.ink.set(ink);
+        if moved && let Some(parent) = self.parent(el) {
+            self.drop_index(parent);
+        }
+        Some(ink)
+    }
+
     /// `recompute`'s visit of an element after its children: store its
     /// segment, extent and ink. Returns the extent and the ink.
     fn close_recompute(&mut self, done: Recompute, scratch: &mut Scratch) -> (IRect, IRect) {
@@ -2210,7 +2258,10 @@ impl Graph {
             }
             let (inherited, place, layer) = self.context_memo(el, &mut memo);
             scratch.entry = Some(el);
-            let ink = self.recompute(el, &inherited, &place, layer, flags & dirty::SUBTREE != 0, scratch);
+            let ink = match self.carry(el, flags, &place, layer, scratch) {
+                Some(ink) => ink,
+                None => self.recompute(el, &inherited, &place, layer, flags & dirty::SUBTREE != 0, scratch),
+            };
             scratch.entry = None;
             if flags & (dirty::FORCE | dirty::REGION) != 0 {
                 self.damage_dormant_shown(el, flags);
@@ -2317,6 +2368,7 @@ impl Graph {
 
     pub(crate) fn paint_frame(&mut self) -> Frame {
         set_frame_scale(self.scale);
+        self.offset_memo.set(None);
         // Frames change meaning when transforms come or all go: what paint
         // keeps is in the old ones.
         if self.framed != framed() {
@@ -2569,6 +2621,12 @@ impl Graph {
                 }
                 continue;
             }
+            if let Some(parent) = self.parent(el)
+                && self.data(parent).is_some_and(|data| data.style.gap_rules.iter().any(Option::is_some))
+            {
+                let flags = crate::invalidation::flags_for(crate::invalidation::class::LAYOUT);
+                self.invalidate_with(parent, flags & !dirty::REGION);
+            }
             far = far.max(i64::from(dx.unsigned_abs().max(dy.unsigned_abs())));
             // After its move is queued, keeping `MOVED`: only damage grows.
             self.invalidate_with(el, dirty::FORCE | dirty::MOVED);
@@ -2736,7 +2794,15 @@ impl crate::extent::Grow for GrowTree<'_> {
         if !Graph::visible(child) || rotates(parent) {
             return None;
         }
-        let rect = moved_rect(self.rect_of(child), offset_px(&self.graph.tree, p));
+        let offset = match self.graph.offset_memo.get() {
+            Some((at, offset)) if at == p => offset,
+            _ => {
+                let offset = offset_px(&self.graph.tree, p);
+                self.graph.offset_memo.set(Some((p, offset)));
+                offset
+            }
+        };
+        let rect = moved_rect(self.rect_of(child), offset);
         if clips(parent) {
             // The child may lie in a scrolled space: the parent holds its
             // bounds once the child draws (an extent holds them already).

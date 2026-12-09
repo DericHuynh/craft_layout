@@ -1056,6 +1056,9 @@ pub(crate) struct Graph {
     pub(crate) framed: bool,
     /// What ancestors pass down, while `take_moved` damages many elements.
     pub(crate) damage_memo: Option<frame::ContextMemo>,
+    /// The last element `offset_px` was read of while extents grow, and its
+    /// offset: siblings grow into the same parent (`paint_frame` clears it).
+    pub(crate) offset_memo: core::cell::Cell<Option<(El, (i32, i32))>>,
     painted_theme: Option<Rc<crate::theme::Theme>>,
     /// The renderer composites layers (`compositor`): scroll containers
     /// paint their children into layers of their own.
@@ -1534,6 +1537,7 @@ pub(crate) fn install(width: f32, height: f32) {
         scale: 1.0,
         framed: true,
         damage_memo: None,
+        offset_memo: core::cell::Cell::new(None),
         painted_theme: None,
         compositing: COMPOSITING.with(core::cell::Cell::get),
         clips_cut: CLIPS_CUT.with(core::cell::Cell::get),
@@ -2841,8 +2845,7 @@ impl Graph {
             *right = right.max(rect.right() + end.0);
             *bottom = bottom.max(rect.bottom() + end.1);
             let clips = self.data(child).is_none_or(|data| data.style.clip || data.scroll().is_some());
-            let overflows = self.facts_word(child) & 0b11 != 0;
-            if !clips && overflows {
+            if !clips && self.tree.overflowing(child) != [false; 2] {
                 self.reach(child, end, right, bottom);
             }
         }

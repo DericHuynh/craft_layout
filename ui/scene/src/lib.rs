@@ -411,6 +411,25 @@ macro_rules! scene_for {
                 Some(rect)
             }
 
+            /// [`Self::bounds_of`] for many elements: `corners` keeps each
+            /// ancestor's corner in window coordinates as it is read, so
+            /// siblings read their parent's once.
+            pub fn bounds_with(&self, cx: &Cx, el: El, corners: &mut BTreeMap<El, Option<(Lu, Lu)>>) -> Option<XyRect> {
+                let rect = self.local_bounds_of(cx, el)?;
+                let (x, y) = match cx.get(self.nodes, &el).and_then(|n| n.parent) {
+                    Some(p) => self.corner_with(cx, p, corners)?,
+                    None => (Lu::ZERO, Lu::ZERO),
+                };
+                Some(Xy::new([rect.x[0] + x, rect.x[1] + x], [rect.y[0] + y, rect.y[1] + y]))
+            }
+
+            fn corner_with(&self, cx: &Cx, el: El, corners: &mut BTreeMap<El, Option<(Lu, Lu)>>) -> Option<(Lu, Lu)> {
+                if let Some(&corner) = corners.get(&el) { return corner; }
+                let corner = self.bounds_with(cx, el, corners).map(|r| (r.x[0], r.y[0]));
+                corners.insert(el, corner);
+                corner
+            }
+
             /// `el`'s rectangle from its parent's corner (the root's in
             /// window coordinates), as `bounds` keeps it: a subtree that
             /// moves keeps its own (tracking that element alone).

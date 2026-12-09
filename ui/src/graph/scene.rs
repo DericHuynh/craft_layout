@@ -485,8 +485,8 @@ pub(crate) fn pass(window: Xy<Lu>) -> Option<Vec<(El, XyRect)>> {
         SINCE.with(|s| s.set(now));
         match keys {
             // Each element whose rectangle the pass changed.
-            Some(keys) => MAP.with(|m| { let m = m.borrow(); keys.into_iter().filter_map(|s| Some((*m.back(&s)?, scene.bounds_of(cx, s)?))).collect() }),
-            None => MAP.with(|m| m.borrow().iter().filter_map(|(el, s)| Some((*el, scene.bounds_of(cx, *s)?))).collect()),
+            Some(keys) => MAP.with(|m| { let m = m.borrow(); let mut corners = Default::default(); keys.into_iter().filter_map(|s| Some((*m.back(&s)?, scene.bounds_with(cx, s, &mut corners)?))).collect() }),
+            None => MAP.with(|m| { let mut corners = Default::default(); m.borrow().iter().filter_map(|(el, s)| Some((*el, scene.bounds_with(cx, *s, &mut corners)?))).collect() }),
         }
     })
 }

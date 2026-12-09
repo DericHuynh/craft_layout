@@ -339,6 +339,25 @@ fn log(flat: &Flat, fell_back: bool) {
 
 /// `el`'s layout facts, from the store's rectangles alone (as craft_layout
 /// derives them, without its records).
+/// Whether `el`'s children in flow reach past its padding, across and
+/// down (`facts`' `overflowing`), without the rest of its facts.
+pub(crate) fn overflowing(store: &Elements, el: El) -> Option<[bool; 2]> {
+    let rect = store.layout(el)?;
+    let padding = store.params(el).map_or(LayoutParams::DEFAULT.rules.padding, |p| p.rules.padding);
+    let inner = [[rect.x[0] + padding.x[0], rect.x[1] - padding.x[1]], [rect.y[0] + padding.y[0], rect.y[1] - padding.y[1]]];
+    let mut out = [false; 2];
+    for kid in store.children(el) {
+        let Some(p) = store.params(kid) else { continue };
+        if p.node.disabled || p.item.free_placement { continue; }
+        let Some(k) = store.layout(kid) else { continue };
+        for (axis, r) in [k.x, k.y].into_iter().enumerate() {
+            out[axis] |= r[0] < inner[axis][0] || inner[axis][1] < r[1];
+        }
+        if out == [true; 2] { break; }
+    }
+    Some(out)
+}
+
 pub(crate) fn facts(store: &Elements, el: El) -> Option<craft_layout::LayoutFacts> {
     use craft_layout::{Axis, LayoutFacts};
     let in_flow = |kid: El| store.params(kid).is_some_and(|p| !p.node.disabled && !p.item.free_placement);
