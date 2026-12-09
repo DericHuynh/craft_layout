@@ -325,6 +325,9 @@ impl<B: Brand> Cx<Shared, B> {
         // (`pull`). What stops (a read of another kind of cell, a rule that
         // made a member) is left for the next round.
         loop {
+            // A `which` whose choice moved marks its two members first, as
+            // a read from outside rules would.
+            self.settle_whiches();
             level.clear();
             let (n, _) = self.level(&mut level, effects);
             if n == 0 { break; }

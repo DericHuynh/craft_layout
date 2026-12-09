@@ -463,6 +463,9 @@ trait Ops<M: Mode, B: Brand> {
     fn audit(&self, _cx: &Cx<M, B>, _s: u32, _at: (usize, usize)) -> bool { false }
     /// Delivers effect slot `s`'s value.
     fn apply(&self, _cx: &mut Cx<M, B>, _s: u32) {}
+    /// A `which` family (`f`): marks the members whose answer the choice
+    /// moved.
+    fn settle(&self, _cx: &Cx<M, B>, _f: u32) {}
     /// A sink: entry `slot` of its source is about to change (`old`: a
     /// pointer to its value before, if it had one).
     fn note(&self, _slot: u32, _old: Option<*const ()>) {}
@@ -646,6 +649,9 @@ struct Graph<M: Mode, B: Brand> {
     deferred: bool,
     /// Collections' change logs (`changed_since`), by collection family.
     logs: BTreeMap<u32, u32>,
+    /// `which` families: each one's choice is looked at before a read from
+    /// outside rules and before each flush round (`settle_whiches`).
+    whiches: Vec<u32>,
 
 
     /// Tasks, actions, optimistic undos (`actions.rs`).
@@ -1008,7 +1014,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// A new context, its brand not claimed (`fresh`'s, `new`'s).
     fn make() -> Self {
         let root = ROOTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        let mut cx = Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 1, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, logs: BTreeMap::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), #[cfg(feature = "std")] has_async: false }) };
+        let mut cx = Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 1, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, logs: BTreeMap::new(), whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), #[cfg(feature = "std")] has_async: false }) };
         let w = cx.new_fam(Kind::Whole, Box::new(WholeCol { slots: core::cell::Cell::new(0) }));
         cx.g.get_mut().whole = w;
         cx
@@ -1573,6 +1579,26 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// a slot found dirty runs, its sources then all fresh; one whose
     /// sources all stood is clean. Runs therefore go upward, each reading
     /// only fresh values.
+    /// Looks at each `which` family's choice ([`WhichTask`]): before a
+    /// read from outside rules, a member's readers are marked as a
+    /// dependency on the choice would have marked them.
+    #[inline(never)]
+    fn settle_whiches_outside(&self) {
+        #[cfg(feature = "std")]
+        if self.gr().running == PAR { return; }
+        self.settle_whiches();
+    }
+
+    pub(crate) fn settle_whiches(&self) {
+        let mut i = 0;
+        while let Some(&f) = self.gr().whiches.get(i) {
+            let ops: *const dyn Ops<M, B> = self.gr().fams[f as usize].ops;
+            // SAFETY: the family stands (`retire_family` takes it off the list).
+            unsafe { (*ops).settle(self, f) };
+            i += 1;
+        }
+    }
+
     #[inline(never)]
     fn check(&self, x: Id) {
         #[cfg(feature = "std")]
@@ -1593,6 +1619,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     #[inline(always)]
     fn fetch_outside(&self, x: Id) {
+        if !self.gr().whiches.is_empty() { self.settle_whiches_outside(); }
         // `PAR` (a thread of `settle`) or `OUTA` (outside rules, async
         // cells about: a cell under an open hold shows its last value).
         #[cfg(feature = "std")]
@@ -1832,6 +1859,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Delivers the effects pending now, in creation order; whether there
     /// were any.
     fn deliver_round(&mut self) -> bool {
+        self.settle_whiches();
         {
             let g = self.g.get_mut();
             if g.pending.is_empty() { return false; }
@@ -2477,6 +2505,41 @@ trait Work<M: Mode, B: Brand, S, V> {
     fn call(&self, cx: &Cx<M, B>, space: &S, s: u32, at: (usize, usize)) -> V;
     /// Drops slot `s`'s part of the task (it is freed, or the family goes).
     fn drop_slot(&self, _s: u32) {}
+    /// Family `f`'s settle ([`Ops::settle`]).
+    fn settle(&self, _cx: &Cx<M, B>, _f: u32, _space: &S) {}
+}
+
+/// A `which` family's task: a key's member is whether the choice is that
+/// key. Members read the choice without depending on it (a new choice
+/// would otherwise run every member, a check per row); `settle` marks the
+/// members of the key the choice left and the key it took.
+struct WhichTask<K> { source: Id, last: UnsafeCell<K> }
+impl<M: Mode, B: Brand, K: PartialEq + Ord + Clone> Work<M, B, Keys<K>, bool> for WhichTask<K> {
+    #[inline(always)]
+    fn call(&self, cx: &Cx<M, B>, space: &Keys<K>, _: u32, at: (usize, usize)) -> bool {
+        cx.refresh(self.source);
+        // SAFETY: the slot was pushed with its key (at `at`).
+        cx.derived_value::<K>(self.source) == unsafe { &*space.keys.at_in(at) }
+    }
+    fn settle(&self, cx: &Cx<M, B>, f: u32, space: &Keys<K>) {
+        cx.refresh(self.source);
+        let now = cx.derived_value::<K>(self.source);
+        // SAFETY: only settle touches `last`, never reentrantly.
+        let last = unsafe { &mut *self.last.get() };
+        if *now == *last { return; }
+        let old = core::mem::replace(last, now.clone());
+        // SAFETY: the index is not borrowed across these lookups.
+        let index = unsafe { &*space.index.get() };
+        for key in [&old, now] {
+            let Some(s) = index.get(key) else { continue };
+            let fam = &mut cx.g().fams[f as usize];
+            if fam.marks.get(DEAD, s) { continue; }
+            // Dirty, its readers checked through it (as a source that may
+            // have changed): they run only if its answer did.
+            fam.marks.dirty(s);
+            if fam.readers[s as usize] != NONE { cx.g().work.push(id(f, s)); cx.propagate(); }
+        }
+    }
 }
 
 /// Each slot its own closure.
@@ -2551,6 +2614,7 @@ impl<K, V, const P: bool> MapSpace for Over<K, V, P> { fn fam(&self) -> u32 { se
 
 impl<M: Mode, B: Brand, S: Space + MapSpace, V: PartialEq, T: Work<M, B, S, V>> Ops<M, B> for DerivedCol<S, V, T> {
     fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
+    fn settle(&self, cx: &Cx<M, B>, f: u32) { self.task.settle(cx, f, &self.space) }
     #[cfg(feature = "std")]
     fn value(&self) -> TypeId { type_key::<V>() }
     #[inline]
@@ -2737,9 +2801,11 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // The same as `family`, unbounded: a handle is `Send`, `Sync`, and
         // as long-lived as the brand.
         self.before_write();
-        let col = Box::new(DerivedCol::<Keys<K>, bool, PerKey<_>> { space: Keys::new(), vals: Chunks::new(), task: PerKey(move |cx: &Cx<M, B>, k: &K| { cx.fetch(source.id); cx.derived_value::<K>(source.id) == k }) });
+        let last = UnsafeCell::new(self.derived_value::<K>(source.id).clone());
+        let col = Box::new(DerivedCol::<Keys<K>, bool, WhichTask<K>> { space: Keys::new(), vals: Chunks::new(), task: WhichTask { source: source.id, last } });
         let fam = self.new_fam(Kind::Member, col);
         self.g.get_mut().fams[fam as usize].transient = true;
+        self.g.get_mut().whiches.push(fam);
         Which { source, is: Family::at(id(fam, WHOLE), root) }
     }
 

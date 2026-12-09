@@ -491,6 +491,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         }
         // Sinks folding a collection: off its list.
         for fam in g.fams.0.iter_mut() { fam.notify.retain(|&x| fam_of(x) != f); }
+        g.whiches.retain(|&w| w != f);
         // Its proxy reads no member now (their slots go).
         let p = g.fams[f as usize].proxy;
         if p != crate::NO_PROXY {
