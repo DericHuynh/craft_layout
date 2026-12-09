@@ -2496,10 +2496,10 @@ impl Tree {
 
     /// Every node's rectangle, `[x0, x1, y0, y1]` in window coordinates,
     /// in preorder: positions from the sizes, by one walk.
-    pub fn walk(&self, visit: impl FnMut(Node, [Len; 4])) {
+    pub fn walk(&self, mut visit: impl FnMut(Node, [Len; 4])) {
         // A hidden root shows nothing.
         if self.frame(0).hidden { return; }
-        self.walk_below(0, [0, 0], visit);
+        self.walk_below(0, [0, 0], |n, r| { visit(n, r); true });
     }
 
     /// [`walk`](Self::walk) over `node`'s subtree alone, `node` at
@@ -2507,12 +2507,27 @@ impl Tree {
     /// places it): what a reader of rectangles walks again below the
     /// highest node an edit reached. Nothing when `node` is not in the
     /// tree or is hidden (itself or by an ancestor).
-    pub fn walk_from(&self, node: Node, origin: [Len; 2], visit: impl FnMut(Node, [Len; 4])) {
+    pub fn walk_from(&self, node: Node, origin: [Len; 2], mut visit: impl FnMut(Node, [Len; 4])) {
+        if !self.contains(node) || self.hidden_at(node.slot()) { return; }
+        self.walk_below(node.slot, origin, |n, r| { visit(n, r); true });
+    }
+
+    /// [`walk_from`](Self::walk_from), entering a node's children only when
+    /// `visit` returns true for it: a reader that keeps rectangles relative
+    /// to their parents skips a subtree that only moved.
+    pub fn walk_from_pruned(&self, node: Node, origin: [Len; 2], visit: impl FnMut(Node, [Len; 4]) -> bool) {
         if !self.contains(node) || self.hidden_at(node.slot()) { return; }
         self.walk_below(node.slot, origin, visit);
     }
 
-    fn walk_below(&self, start: u32, start_origin: [Len; 2], mut visit: impl FnMut(Node, [Len; 4])) {
+    /// [`walk`](Self::walk), entering a node's children only when `visit`
+    /// returns true for it.
+    pub fn walk_pruned(&self, visit: impl FnMut(Node, [Len; 4]) -> bool) {
+        if self.frame(0).hidden { return; }
+        self.walk_below(0, [0, 0], visit);
+    }
+
+    fn walk_below(&self, start: u32, start_origin: [Len; 2], mut visit: impl FnMut(Node, [Len; 4]) -> bool) {
         // The walk's position: each open stack's slot, its content origin,
         // its content box as children fill it (never negative) and as they
         // are placed in it (negative when padding exceeds its size), where
@@ -2564,8 +2579,8 @@ impl Tree {
                     origin
                 }
             };
-            visit(Node { slot: at, generation: self.generation[s] }, [origin[0], origin[0] + size[0], origin[1], origin[1] + size[1]]);
-            let any = self.shown(s).next().is_some() || self.free_shown(s).next().is_some();
+            let enter = visit(Node { slot: at, generation: self.generation[s] }, [origin[0], origin[0] + size[0], origin[1], origin[1] + size[1]]);
+            let any = enter && (self.shown(s).next().is_some() || self.free_shown(s).next().is_some());
             if let Some(grid) = self.grid(s).filter(|_| any) {
                 let padding = grid.frame.padding;
                 let room = self.room(s, size);

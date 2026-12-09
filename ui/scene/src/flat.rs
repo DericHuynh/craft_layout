@@ -106,9 +106,21 @@ pub(crate) struct Flat {
     /// Elements declared with a free layout: their children are free
     /// items, declared again when it stops being free.
     free: alloc::collections::BTreeSet<El>,
-    /// Each node's corner (x, y) as the last walk placed it, by slot: where
-    /// a walk of its subtree alone starts.
+    /// Each node's corner (x, y) as the last walk placed it, by slot, from
+    /// its parent's corner (the root's from the window's): a subtree a walk
+    /// skips keeps its own. Where a walk of a subtree alone starts.
     corners: Vec<[craft_flat::Len; 2]>,
+    /// Whether a walk placed the slot's node since it was mapped.
+    placed: Vec<bool>,
+    /// A walk's scratch, by slot: each node's corner now and before, and
+    /// its published (snapped) corner.
+    now: Vec<[craft_flat::Len; 2]>,
+    was: Vec<[craft_flat::Len; 2]>,
+    shown: Vec<[craft_flat::Len; 2]>,
+    /// The slots a solve laid out or resized, and their ancestors: a walk
+    /// enters these; below any other node only moved, which a reader of
+    /// rectangles relative to their parents need not hear of.
+    open: Vec<bool>,
 }
 
 impl Flat {
@@ -118,7 +130,7 @@ impl Flat {
         let mut specs = Specs::default();
         let spec = spec(view, root, view.facts(root), &mut specs).map(|(s, _)| s).unwrap_or_else(|reason| { uncarried.insert(root, reason); placeholder() });
         let (tree, node) = Tree::new(spec);
-        let mut flat = Flat { specs, tree, nodes: Vec::new(), els: Vec::new(), uncarried, keys: Vec::new(), published: false, free: alloc::collections::BTreeSet::new(), corners: Vec::new() };
+        let mut flat = Flat { specs, tree, nodes: Vec::new(), els: Vec::new(), uncarried, keys: Vec::new(), published: false, free: alloc::collections::BTreeSet::new(), corners: Vec::new(), placed: Vec::new(), now: Vec::new(), was: Vec::new(), shown: Vec::new(), open: Vec::new() };
         if view.params(root).is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { flat.free.insert(root); }
         flat.map(root, node);
         flat.add_below(view, root);
@@ -136,6 +148,22 @@ impl Flat {
         if self.nodes.len() <= e { self.nodes.resize(e + 1, None); }
         self.nodes[e] = Some(node);
         self.els[s] = Some(el);
+        if let Some(p) = self.placed.get_mut(s) { *p = false; }
+    }
+
+    /// Node `n`'s corner in window coordinates, from the corners kept
+    /// along its ancestors; `None` where a walk has not placed one.
+    fn corner(&self, n: FlatNode) -> Option<[craft_flat::Len; 2]> {
+        let mut at = Some(n);
+        let mut c = [0, 0];
+        while let Some(m) = at {
+            let s = m.slot();
+            if !self.placed.get(s).copied().unwrap_or(false) { return None; }
+            let k = self.corners[s];
+            c = [c[0] + k[0], c[1] + k[1]];
+            at = self.tree.parent(m);
+        }
+        Some(c)
     }
 
     fn key(&self, el: El) -> Option<u64> { self.keys.get(el.0 as usize).copied().flatten() }
@@ -362,22 +390,76 @@ impl Flat {
                 let n = self.tree.node_at(s)?;
                 // The root, or a corner never walked: the whole tree.
                 self.tree.parent(n)?;
-                starts.push((n, *self.corners.get(s)?));
+                starts.push((n, self.corner(n)?));
             }
             Some(starts)
         }).flatten();
-        let (els, corners) = (&self.els, &mut self.corners);
-        let mut visit = |node: FlatNode, r: [Len; 4]| {
-            let s = node.slot();
-            if corners.len() <= s { corners.resize(s + 1, [0, 0]); }
-            corners[s] = [r[0], r[2]];
-            let Some(Some(el)) = els.get(s) else { return };
-            let r = match scale { Some(s) => r.map(|e| craft_flat::snap_edge(e, s)), None => r };
-            each(*el, Xy::new([Lu::from_units(r[0]), Lu::from_units(r[1])], [Lu::from_units(r[2]), Lu::from_units(r[3])]));
+        let slots = self.els.len().max(self.corners.len());
+        for v in [&mut self.now, &mut self.was, &mut self.shown] { if v.len() < slots { v.resize(slots, [0, 0]); } }
+        if self.corners.len() < slots { self.corners.resize(slots, [0, 0]); }
+        if self.placed.len() < slots { self.placed.resize(slots, false); }
+        // The nodes a walk enters: what was laid out or resized, and the
+        // ancestors of those.
+        let whole = starts.is_none();
+        if !whole {
+            self.open.clear();
+            self.open.resize(slots, false);
+            for &slot in changed.iter().chain(reached) {
+                let mut at = self.tree.node_at(slot as usize);
+                while let Some(n) = at {
+                    let s = n.slot();
+                    if s >= self.open.len() { self.open.resize(s + 1, false); }
+                    if self.open[s] { break; }
+                    self.open[s] = true;
+                    at = self.tree.parent(n);
+                }
+            }
+        }
+        let snap = |e: craft_flat::Len| match scale { Some(s) => craft_flat::snap_edge(e, s), None => e };
+        // Seeds a start's parent: its corner, which stands (no change
+        // reached it), now as before.
+        let seed = |flat: &mut Flat, n: FlatNode| {
+            if let Some(p) = flat.tree.parent(n) {
+                let c = flat.corner(p).unwrap_or([0, 0]);
+                let ps = p.slot();
+                flat.now[ps] = c;
+                flat.was[ps] = c;
+                flat.shown[ps] = [snap(c[0]), snap(c[1])];
+            }
         };
-        match starts {
-            None => self.tree.walk(visit),
-            Some(starts) => for (n, origin) in starts { self.tree.walk_from(n, origin, &mut visit) },
+        let starts = match starts {
+            Some(starts) => starts,
+            None => self.tree.node_at(0).map(|root| alloc::vec![(root, [0, 0])]).unwrap_or_default(),
+        };
+        for (n, origin) in starts {
+            seed(self, n);
+            let tree = &self.tree;
+            let (els, corners, placed, now, was, shown, open) = (&self.els, &mut self.corners, &mut self.placed, &mut self.now, &mut self.was, &mut self.shown, &self.open);
+            let visit = |node: FlatNode, r: [Len; 4]| -> bool {
+                let s = node.slot();
+                let parent = tree.parent(node).map(|p| p.slot());
+                let (pn, pw, ps) = match parent { Some(p) => (now[p], was[p], shown[p]), None => ([0, 0], [0, 0], [0, 0]) };
+                let here = [r[0], r[2]];
+                let known = placed[s];
+                let before = if known { [pw[0] + corners[s][0], pw[1] + corners[s][1]] } else { here };
+                now[s] = here;
+                was[s] = before;
+                corners[s] = [here[0] - pn[0], here[1] - pn[1]];
+                placed[s] = true;
+                let r = r.map(snap);
+                shown[s] = [r[0], r[2]];
+                if let Some(Some(el)) = els.get(s) {
+                    // Published from its parent's published corner.
+                    let local = [r[0] - ps[0], r[1] - ps[0], r[2] - ps[1], r[3] - ps[1]];
+                    each(*el, Xy::new([Lu::from_units(local[0]), Lu::from_units(local[1])], [Lu::from_units(local[2]), Lu::from_units(local[3])]));
+                }
+                // Below a node only moved, by whole device pixels, nothing
+                // moved from it: its children keep their rectangles.
+                let moved = [here[0] - before[0], here[1] - before[1]];
+                let whole_px = scale.is_none_or(|px| px > 0 && moved[0] % px == 0 && moved[1] % px == 0);
+                whole || !known || !whole_px || open.get(s).copied().unwrap_or(true)
+            };
+            if whole { tree.walk_pruned(visit) } else { tree.walk_from_pruned(n, origin, visit) }
         }
     }
 }

@@ -89,7 +89,8 @@ fn reading_bounds_lays_out_on_demand() {
 }
 
 /// A style change below the root reruns only the readers of the elements
-/// whose resolved style or rectangle changed.
+/// whose resolved style or rectangle changed. Rectangles are kept from
+/// each parent's corner: a parent that moves leaves its children's alone.
 #[test]
 fn readers_rerun_only_for_their_element() {
     root(|cx| {
@@ -103,7 +104,7 @@ fn readers_rerun_only_for_their_element() {
             let counts = counts.clone();
             cx.derive(move |cx| {
                 counts[i].set(counts[i].get() + 1);
-                if bounds { format!("{:?}", scene.bounds_of(cx, el).map(px)) } else { format!("{:?}", scene.style_of(cx, el)) }
+                if bounds { format!("{:?}", scene.local_bounds_of(cx, el).map(px)) } else { format!("{:?}", scene.style_of(cx, el)) }
             })
         };
         let l1_box = watch(cx, l1, 0, true);
@@ -121,17 +122,21 @@ fn readers_rerun_only_for_their_element() {
         assert_eq!(scene.style_of(cx, r1), Some(&Resolved { font: 10, color: 7 }));
         assert_eq!(stats.last_run().published, 0, "a color moves nothing");
 
-        // A font on `left`: l1 is measured again and grows; r1 sits below
-        // `left`, so it moves too; their styles: only l1's.
+        // A font on `left`: l1 is measured again and grows; `right` sits
+        // below `left`, so it moves, and r1 with it, at the same place in
+        // `right`: r1's rectangle from its parent stands. Their styles:
+        // only l1's.
+        let r1_before = scene.bounds_of(cx, r1).map(px).unwrap();
         scene.set_style(cx, left, Style { row: true, font: Some(16), ..Style::default() });
         for h in [l1_box, r1_box, l1_style, r1_style] { let _ = cx[h].clone(); }
-        assert_eq!(counts.iter().map(Cell::get).collect::<Vec<_>>(), [2, 2, 2, 2]);
+        assert_eq!(counts.iter().map(Cell::get).collect::<Vec<_>>(), [2, 1, 2, 2]);
         assert_eq!(scene.bounds_of(cx, l1).map(px), Some([4, 4, 24, 16]));
+        assert!(scene.bounds_of(cx, r1).map(px).unwrap()[1] > r1_before[1], "r1 moved down with `right`");
 
         // Content on r1 the same width: its readers stay.
         scene.set_content(cx, r1, text("owt"));
         for h in [l1_box, r1_box, l1_style, r1_style] { let _ = cx[h].clone(); }
-        assert_eq!(counts.iter().map(Cell::get).collect::<Vec<_>>(), [2, 2, 2, 2]);
+        assert_eq!(counts.iter().map(Cell::get).collect::<Vec<_>>(), [2, 1, 2, 2]);
     });
 }
 

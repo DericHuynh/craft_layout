@@ -296,12 +296,46 @@ impl Elements {
         self.solve_layout_incremental(window)
     }
 
-    /// Takes rectangles another engine laid out (the scene's pass).
-    pub(crate) fn publish(&mut self, rects: Vec<(El, XyRect)>) -> BatchLayoutStats {
+    /// Takes rectangles another engine laid out (the scene's pass): the
+    /// elements whose rectangle changed. A subtree the scene left out moved
+    /// with its root: each such root moves its descendants by as much,
+    /// ancestors first, so a descendant reported too ends where reported.
+    pub(crate) fn publish(&mut self, mut rects: Vec<(El, XyRect)>) -> BatchLayoutStats {
         let computed = rects.len();
         self.scene_solved = true;
-        for (el, rect) in rects { TreeAdapter::write_output_rect(self, el, rect, rect); }
+        rects.sort_by_cached_key(|(el, _)| self.depth(*el));
+        let mut below = Vec::new();
+        for (el, rect) in rects {
+            if let Some(old) = self.output_rect(el) {
+                let by = (rect.x[0] - old.x[0], rect.y[0] - old.y[0]);
+                if by != (Lu::ZERO, Lu::ZERO) { self.move_below(el, by, &mut below); }
+            }
+            TreeAdapter::write_output_rect(self, el, rect, rect);
+        }
         BatchLayoutStats { computed, ..BatchLayoutStats::default() }
+    }
+
+    /// How many ancestors `el` has.
+    fn depth(&self, el: El) -> u32 {
+        let mut d = 0;
+        let mut at = self.parent(el);
+        while let Some(p) = at { d += 1; at = self.parent(p); }
+        d
+    }
+
+    /// Moves `el`'s descendants' rectangles by `by` (`stack`: scratch).
+    fn move_below(&mut self, el: El, by: (Lu, Lu), stack: &mut Vec<El>) {
+        stack.clear();
+        stack.extend(self.children(el));
+        while let Some(c) = stack.pop() {
+            let Some(slot) = self.slot(c) else { continue };
+            if slot.published {
+                let at = &mut self.rects[c.index as usize];
+                *at = XyRect::new([at.x[0] + by.0, at.x[1] + by.0], [at.y[0] + by.1, at.y[1] + by.1]);
+                self.moved.push(c);
+            }
+            stack.extend(self.children(c));
+        }
     }
 
     /// Passes craft_flat laid out, and passes craft_layout did instead

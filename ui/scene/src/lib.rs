@@ -398,9 +398,23 @@ macro_rules! scene_for {
                 inherited::<G>(cx, self.resolved, el)
             }
 
-            /// `el`'s rectangle (tracking that element alone); brings layout up to
-            /// date first.
-            pub fn bounds_of(&self, cx: &Cx, el: El) -> Option<XyRect> { cx.get(self.bounds, &el).copied() }
+            /// `el`'s rectangle in window coordinates (tracking it and its
+            /// ancestors); brings layout up to date first.
+            pub fn bounds_of(&self, cx: &Cx, el: El) -> Option<XyRect> {
+                let mut rect = self.local_bounds_of(cx, el)?;
+                let mut at = cx.get(self.nodes, &el).and_then(|n| n.parent);
+                while let Some(p) = at {
+                    let corner = cx.get(self.bounds, &p)?;
+                    rect = Xy::new([rect.x[0] + corner.x[0], rect.x[1] + corner.x[0]], [rect.y[0] + corner.y[0], rect.y[1] + corner.y[0]]);
+                    at = cx.get(self.nodes, &p).and_then(|n| n.parent);
+                }
+                Some(rect)
+            }
+
+            /// `el`'s rectangle from its parent's corner (the root's in
+            /// window coordinates), as `bounds` keeps it: a subtree that
+            /// moves keeps its own (tracking that element alone).
+            pub fn local_bounds_of(&self, cx: &Cx, el: El) -> Option<XyRect> { cx.get(self.bounds, &el).copied() }
 
             /// The elements in tree order (preorder), from the inputs.
             pub fn preorder(&self, cx: &Cx) -> Vec<El> {
@@ -613,6 +627,9 @@ macro_rules! scene_for {
                 // Elements whose shown state may have changed (a `disabled`
                 // edit): their subtrees' entries are looked at again.
                 let mut rehide: Vec<El> = Vec::new();
+                // Parents whose children changed: each child is published
+                // again from its (new) parent's corner.
+                let mut relinked: Vec<El> = Vec::new();
                 if first || st.stale {
                     // From scratch: a fresh tree, built down from the root.
                     st.tree = SceneTree::new(params_of(ROOT).unwrap_or(LayoutParams::DEFAULT), scale);
@@ -635,6 +652,7 @@ macro_rules! scene_for {
                     lists.sort_unstable();
                     for (_, p) in lists {
                         if !st.tree.live(p) { continue; }
+                        relinked.push(p);
                         // The fewest edits: the children standing in order
                         // stay; the rest (new, from elsewhere or out of
                         // place) go before their successor, the last first.
@@ -671,11 +689,23 @@ macro_rules! scene_for {
                 }, &mut |el| {
                     cx.get(nodes, &el).and_then(|node| Some(g.min_width(node.content.as_ref()?, inherited::<G>(cx, resolved, el)?))).unwrap_or(Lu::ZERO)
                 });
+                // From its parent's corner, as `bounds` keeps rectangles.
                 let publish = |tree: &SceneTree, el: El, out: &mut Draft<'_, El, XyRect, Local, B>, run: &mut LayoutRun| match tree.rect(el) {
-                    Some(rect) => if out.set(el, rect) { run.published += 1; },
+                    Some(rect) => {
+                        let corner = cx.get(nodes, &el).and_then(|n| n.parent).and_then(|p| tree.rect(p)).map_or([Lu::ZERO, Lu::ZERO], |r| [r.x[0], r.y[0]]);
+                        let local = Xy::new([rect.x[0] - corner[0], rect.x[1] - corner[0]], [rect.y[0] - corner[1], rect.y[1] - corner[1]]);
+                        if out.set(el, local) { run.published += 1; }
+                    }
                     None => out.remove(&el),
                 };
-                for el in st.tree.take_moved() { publish(&st.tree, el, out, &mut run); }
+                // A moved element's children are placed from its corner.
+                for el in st.tree.take_moved() {
+                    publish(&st.tree, el, out, &mut run);
+                    for c in st.tree.children_of(el) { publish(&st.tree, c, out, &mut run); }
+                }
+                for p in relinked {
+                    for c in st.tree.children_of(p) { publish(&st.tree, c, out, &mut run); }
+                }
                 // After craft_flat's runs: every rectangle, the adapter's.
                 if after_flat { rehide.push(ROOT); }
                 for top in rehide {
