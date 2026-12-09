@@ -55,7 +55,7 @@ pub(crate) trait View {
         let text = params.is_some_and(|p| p.measure.text != TextContent::None);
         Facts {
             refused: self.refused(el, &params.unwrap_or(LayoutParams::DEFAULT)),
-            parent_free: parent.and_then(|p| self.params(p)).is_some_and(|pp| matches!(pp.layout.arrangement, ChildrenLayout::Free)),
+            parent_free: false,
             measurer: if text { self.measurer(el) } else { None },
             params, parent, children: self.children(el).len(), content: self.has_content(el), wraps: self.wraps(el),
         }
@@ -75,7 +75,8 @@ pub(crate) struct Facts {
     /// Why the language keeps it from craft_flat, as declared
     /// (`View::refused` of its own parameters).
     pub refused: Option<String>,
-    /// Whether its parent lays its children out freely.
+    /// Whether its parent lays its children out freely: given by
+    /// [`Flat::declared`] (a parent is declared before its children).
     pub parent_free: bool,
     /// Where it is a text: its measure (`View::measurer`).
     pub measurer: Option<(Rc<dyn craft_flat::Measure>, u64)>,
@@ -88,14 +89,16 @@ pub(crate) struct Facts {
 /// The engine's state in the layout rule.
 pub(crate) struct Flat {
     tree: Tree,
-    nodes: BTreeMap<El, FlatNode>,
+    /// Each element's node, by the element's number (elements are numbered
+    /// densely from the root's).
+    nodes: Vec<Option<FlatNode>>,
     /// Each node's element, by the node's slot.
     els: Vec<Option<El>>,
     /// Elements craft_flat cannot carry, with the reason.
     pub(crate) uncarried: BTreeMap<El, String>,
     /// The measured texts' keys (`View::measurer`): a text is measured
     /// again where its key changed.
-    keys: BTreeMap<El, u64>,
+    keys: Vec<Option<u64>>,
     /// Whether the last run's rectangles were craft_flat's.
     pub(crate) published: bool,
     /// Elements declared with a free layout: their children are free
@@ -112,7 +115,7 @@ impl Flat {
         let mut uncarried = BTreeMap::new();
         let spec = spec(view, root, view.facts(root)).map(|(s, _)| s).unwrap_or_else(|reason| { uncarried.insert(root, reason); placeholder() });
         let (tree, node) = Tree::new(spec);
-        let mut flat = Flat { tree, nodes: BTreeMap::new(), els: Vec::new(), uncarried, keys: BTreeMap::new(), published: false, free: alloc::collections::BTreeSet::new(), corners: Vec::new() };
+        let mut flat = Flat { tree, nodes: Vec::new(), els: Vec::new(), uncarried, keys: Vec::new(), published: false, free: alloc::collections::BTreeSet::new(), corners: Vec::new() };
         if view.params(root).is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { flat.free.insert(root); }
         flat.map(root, node);
         flat.add_below(view, root);
@@ -120,22 +123,35 @@ impl Flat {
     }
 
     fn node(&self, el: El) -> Option<FlatNode> {
-        self.nodes.get(&el).copied().filter(|n| self.tree.contains(*n))
+        self.nodes.get(el.0 as usize).copied().flatten().filter(|n| self.tree.contains(*n))
     }
 
     fn map(&mut self, el: El, node: FlatNode) {
         let s = node.slot();
         if self.els.len() <= s { self.els.resize(s + 1, None); }
-        self.nodes.insert(el, node);
+        let e = el.0 as usize;
+        if self.nodes.len() <= e { self.nodes.resize(e + 1, None); }
+        self.nodes[e] = Some(node);
         self.els[s] = Some(el);
+    }
+
+    fn key(&self, el: El) -> Option<u64> { self.keys.get(el.0 as usize).copied().flatten() }
+
+    fn set_key(&mut self, el: El, key: Option<u64>) {
+        let e = el.0 as usize;
+        if self.keys.len() <= e { if key.is_none() { return; } self.keys.resize(e + 1, None); }
+        self.keys[e] = key;
     }
 
     /// Forgets the elements whose nodes went (with a removal).
     fn forget_gone(&mut self) {
         let tree = &self.tree;
-        self.nodes.retain(|_, n| tree.contains(*n));
-        let nodes = &self.nodes;
-        self.keys.retain(|el, _| nodes.contains_key(el));
+        for (e, n) in self.nodes.iter_mut().enumerate() {
+            if n.is_some_and(|n| !tree.contains(n)) {
+                *n = None;
+                if let Some(k) = self.keys.get_mut(e) { *k = None; }
+            }
+        }
     }
 
     fn add_below(&mut self, view: &impl View, el: El) {
@@ -154,7 +170,7 @@ impl Flat {
         let node = match (spec.decl, shape) {
             (Decl::Text(text), Some(Shape::Steps(steps))) => self.tree.add_shaped(parent, before, text, spec.item, &steps),
             (Decl::Text(text), Some(Shape::Measured(measure, key))) => {
-                self.keys.insert(el, key);
+                self.set_key(el, Some(key));
                 self.tree.add_measured(parent, before, text, spec.item, measure)
             }
             _ => self.tree.add(parent, before, spec),
@@ -166,7 +182,10 @@ impl Flat {
     }
 
     fn declared(&mut self, view: &impl View, el: El) -> (Spec, Option<Shape>) {
-        let facts = view.facts(el);
+        let mut facts = view.facts(el);
+        // Its parent, declared before it, as declared.
+        facts.parent_free = facts.parent.is_some_and(|p| self.free.contains(&p));
+        debug_assert_eq!(facts.parent_free, facts.parent.and_then(|p| view.params(p)).is_some_and(|pp| matches!(pp.layout.arrangement, ChildrenLayout::Free)), "{el:?}'s parent declared as it lays out");
         if facts.params.is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { self.free.insert(el); } else { self.free.remove(&el); }
         match spec(view, el, facts) {
             Ok(s) => { self.uncarried.remove(&el); s }
@@ -260,11 +279,11 @@ impl Flat {
             if self.tree.decl(n) != spec.decl || self.tree.item(n) != spec.item { self.tree.set(n, spec); }
             match shape {
                 Some(Shape::Steps(steps)) => if self.tree.is_measured(n) || self.tree.shape_of(n).as_deref() != Some(&steps[..]) {
-                    self.keys.remove(&el);
+                    self.set_key(el, None);
                     self.tree.set_shape(n, &steps);
                 },
-                Some(Shape::Measured(measure, key)) => if !self.tree.is_measured(n) || self.keys.get(&el) != Some(&key) {
-                    self.keys.insert(el, key);
+                Some(Shape::Measured(measure, key)) => if !self.tree.is_measured(n) || self.key(el) != Some(key) {
+                    self.set_key(el, Some(key));
                     self.tree.set_measure(n, measure);
                 },
                 None => {}

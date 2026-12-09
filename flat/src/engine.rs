@@ -19,16 +19,30 @@ use alloc::vec::Vec;
 
 use crate::{Axis, Len};
 
-/// Slots to lengths, for what a propagation touches: open addressing in a
-/// power-of-two table (a slot's place hashed, probed linearly), so a read or write takes constant time and the
-/// table grows with what is touched, not with the tree. Cleared in time
-/// proportional to what it held, so a solve's tables are reused.
+/// Slots to lengths, for what a propagation touches: a power-of-two table,
+/// so a read or write takes constant time and the table grows with what is
+/// touched, not with the tree. Cleared in time proportional to what it
+/// held, so a solve's tables are reused.
+///
+/// Two ways to place a slot. **Direct**: the slot is its place, in a table
+/// larger than every slot (the tree's, its `universe`): no collisions, read
+/// in slot order. Taken where a table holds a large part of the tree (a
+/// solve of most of it). **Hashed**: open addressing, a slot placed by a
+/// multiplicative hash (Fibonacci's) and probed linearly, for a table that
+/// holds a few slots of a large tree. Slots come in runs and strides (a
+/// list's rows, each so many slots apart): placed by their low bits in a
+/// small table, they would pile into long runs of probes.
 #[derive(Clone, Default)]
 pub struct Members {
     keys: Vec<u32>,
     values: Vec<Len>,
     /// The places written, in the order first written: iteration, clearing.
     order: Vec<u32>,
+    /// Whether a slot is its place.
+    direct: bool,
+    /// The slots of the tree solved (every slot is below): 0 where not
+    /// known, and the table never direct.
+    universe: usize,
 }
 
 const EMPTY: u32 = u32::MAX;
@@ -36,10 +50,22 @@ const EMPTY: u32 = u32::MAX;
 impl Members {
     pub fn new() -> Self { Members::default() }
 
-    /// Room for `n` slots without growing.
+    /// Room for `n` slots without growing (hashed).
     pub fn with_capacity(n: usize) -> Self {
         let capacity = (n * 2).next_power_of_two().max(16);
-        Members { keys: alloc::vec![EMPTY; capacity], values: alloc::vec![0; capacity], order: Vec::with_capacity(n) }
+        Members { keys: alloc::vec![EMPTY; capacity], values: alloc::vec![0; capacity], order: Vec::with_capacity(n), direct: false, universe: 0 }
+    }
+
+    /// Whether `n` slots of the universe are enough of it to place them
+    /// directly.
+    fn worth_direct(&self, n: usize) -> bool {
+        self.universe > 0 && n * 4 >= self.universe
+    }
+
+    /// Tells it the tree's slot count: what a direct table must hold.
+    pub fn set_universe(&mut self, universe: usize) {
+        self.universe = universe;
+        if self.direct && self.keys.len() < universe { self.grow_direct(universe); }
     }
 
     pub fn len(&self) -> usize { self.order.len() }
@@ -51,7 +77,28 @@ impl Members {
 
     /// Makes room for `n` slots without growing (emptied).
     pub fn reserve(&mut self, n: usize) {
-        if self.keys.len() < n * 2 { *self = Members::with_capacity(n); } else { self.clear(); }
+        if self.direct && self.keys.len() >= self.universe {
+            self.clear();
+        } else if self.worth_direct(n) {
+            self.clear();
+            self.grow_direct(self.universe);
+        } else if self.keys.len() < n * 2 || self.direct {
+            let universe = self.universe;
+            *self = Members::with_capacity(n);
+            self.universe = universe;
+        } else {
+            self.clear();
+        }
+    }
+
+    /// Makes room for `n` more slots, keeping those it holds.
+    pub fn make_room(&mut self, n: usize) {
+        if self.direct { return; }
+        if self.worth_direct(self.len() + n) {
+            self.grow_direct(self.universe);
+        } else if self.keys.len() < (self.len() + n) * 2 {
+            self.rehash((self.len() + n) * 2);
+        }
     }
 
     /// Empties it, keeping its table.
@@ -64,11 +111,8 @@ impl Members {
         self.order.clear();
     }
 
-    /// Slots are small dense integers, taken in runs and strides (a list's
-    /// rows, each so many slots apart): placed by their low bits they would
-    /// pile into long runs of probes wherever the tree outgrows the table.
-    /// A multiplicative hash (Fibonacci's) spreads them: a slot's place is
-    /// the top bits of its product with the golden ratio.
+    /// A hashed slot's place: the top bits of its product with the golden
+    /// ratio.
     #[inline]
     fn place(&self, s: u32) -> usize {
         let bits = self.keys.len().trailing_zeros();
@@ -77,6 +121,10 @@ impl Members {
 
     #[inline]
     fn find(&self, s: u32) -> Option<usize> {
+        if self.direct {
+            let at = s as usize;
+            return (at < self.keys.len() && self.keys[at] == s).then_some(at);
+        }
         if self.keys.is_empty() { return None; }
         let mask = self.keys.len() - 1;
         let mut at = self.place(s);
@@ -99,7 +147,20 @@ impl Members {
     /// Writes `s`'s length; its earlier one, if it had one.
     #[inline]
     pub fn insert(&mut self, s: u32, value: Len) -> Option<Len> {
-        if (self.order.len() + 1) * 2 > self.keys.len() { self.grow(); }
+        if self.direct {
+            let at = s as usize;
+            if at >= self.keys.len() { self.grow_direct(at + 1); }
+            if self.keys[at] == s { return Some(core::mem::replace(&mut self.values[at], value)); }
+            self.keys[at] = s;
+            self.values[at] = value;
+            self.order.push(s);
+            return None;
+        }
+        if (self.order.len() + 1) * 2 > self.keys.len() {
+            self.grow();
+            // Grown into a direct table: placed so.
+            if self.direct { return self.insert(s, value); }
+        }
         let mask = self.keys.len() - 1;
         let mut at = self.place(s);
         loop {
@@ -117,10 +178,23 @@ impl Members {
 
     fn grow(&mut self) {
         let capacity = (self.keys.len() * 2).max(16);
-        let old = core::mem::replace(self, Members { keys: alloc::vec![EMPTY; capacity], values: alloc::vec![0; capacity], order: Vec::with_capacity(capacity / 2) });
-        for &at in &old.order {
-            self.insert(old.keys[at as usize], old.values[at as usize]);
-        }
+        if self.worth_direct(capacity / 2) { self.grow_direct(self.universe); } else { self.rehash(capacity); }
+    }
+
+    /// Hashed again in a table of at least `capacity`.
+    fn rehash(&mut self, capacity: usize) {
+        let capacity = capacity.next_power_of_two().max(16);
+        let universe = self.universe;
+        let old = core::mem::replace(self, Members { keys: alloc::vec![EMPTY; capacity], values: alloc::vec![0; capacity], order: Vec::with_capacity(capacity / 2), direct: false, universe });
+        for &at in &old.order { self.insert(old.keys[at as usize], old.values[at as usize]); }
+    }
+
+    /// Placed directly, in a table above every slot below `at_least`.
+    fn grow_direct(&mut self, at_least: usize) {
+        let capacity = at_least.max(self.universe).next_power_of_two().max(16);
+        let universe = self.universe;
+        let old = core::mem::replace(self, Members { keys: alloc::vec![EMPTY; capacity], values: alloc::vec![0; capacity], order: Vec::with_capacity(capacity / 4), direct: true, universe });
+        for &at in &old.order { self.insert(old.keys[at as usize], old.values[at as usize]); }
     }
 
     /// The slots, in the order first written.
@@ -135,6 +209,8 @@ impl Members {
 pub trait Graph {
     /// The root slot: where the broadcast starts.
     fn top(&self) -> u32 { 0 }
+    /// How many slots it has (every slot is below): 0 where not known.
+    fn slots(&self) -> usize { 0 }
     /// Slot `s`'s parent; `None` for the root.
     fn parent(&self, s: u32) -> Option<u32>;
     /// Whether `s`'s member along `axis` is kept (materialized) after the
@@ -246,6 +322,15 @@ impl Scratch {
     /// a width from a ratio).
     pub fn fed_back(&self) -> bool { self.passes.len() > 2 }
 
+    /// Tells every table the tree's slot count.
+    fn set_universe(&mut self, universe: usize) {
+        let [x, y] = &mut self.lengths;
+        let [cx, cy] = &mut self.contents;
+        for m in [x, y, cx, cy, &mut self.edited, &mut self.seeds, &mut self.depth, &mut self.first_kid, &mut self.next_kid, &mut self.fit, &mut self.folded, &mut self.raised, &mut self.done] {
+            m.set_universe(universe);
+        }
+    }
+
     /// The largest table it holds.
     pub fn capacity(&self) -> usize {
         [&self.lengths[0], &self.lengths[1], &self.edited, &self.seeds, &self.depth, &self.first_kid, &self.next_kid, &self.fit, &self.folded, &self.raised, &self.done]
@@ -284,11 +369,13 @@ pub fn propagate(graph: &impl Graph, stale: &[u32]) -> Propagated {
 /// (a column wrap's width follows its height, a text's height its width).
 /// The members laid out are left in `scratch.lengths`.
 pub fn propagate_in(graph: &impl Graph, stale: &[u32], scratch: &mut Scratch) {
+    scratch.set_universe(graph.slots());
     let [x, y] = &mut scratch.lengths;
     for m in [x, y, &mut scratch.edited] { m.clear(); }
     for m in &mut scratch.contents { m.clear(); }
     scratch.passes.clear();
     scratch.changed.clear();
+    scratch.edited.make_room(stale.len());
     for &s in stale { scratch.edited.insert(s, 0); }
     for axis in 0..2 { scratch.pending[axis].clear(); scratch.pending[axis].extend_from_slice(stale); }
     let mut axis = 0;
@@ -366,11 +453,7 @@ fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
     }
     seeds.clear();
     for m in [&mut *fit, &mut *folded, &mut *done] { m.reserve(found.len()); }
-    if new.capacity() < found.len() * 2 {
-        let mut grown = Members::with_capacity(new.len() + found.len());
-        for (s, v) in new.iter() { grown.insert(s, v); }
-        *new = grown;
-    }
+    new.make_room(found.len());
     // Deepest first: a counting sort by depth.
     let deepest = found.iter().map(|&s| depth.get(s).unwrap()).max().unwrap_or(0) as usize;
     start.clear();

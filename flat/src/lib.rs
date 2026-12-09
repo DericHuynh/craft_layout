@@ -751,9 +751,13 @@ const NONE: u32 = u32::MAX;
 /// width, as a [`staircase`] is, but none is made: a solve measures it at
 /// the widths it reads alone (a long paragraph has a step at nearly every
 /// width, and is laid out at one). It must give the same size for the
-/// same width until it is replaced ([`Tree::set_measure`]).
+/// same width until it is replaced ([`Tree::set_measure`]). Wrapped at
+/// its unbounded width or wider, it is as unbounded (a line that fits is
+/// not broken): a solve reads that answer again there.
 pub trait Measure {
     fn measure(&self, wrap: Option<Len>) -> (Len, Len);
+    /// Its widest unbreakable run: its width wrapped at nothing.
+    fn min_width(&self) -> Len { self.measure(Some(0)).0 }
 }
 
 /// A measured text's measure, and its last answers: (wrap, width,
@@ -761,6 +765,10 @@ pub trait Measure {
 struct Measured {
     measure: alloc::rc::Rc<dyn Measure>,
     seen: core::cell::Cell<[(Len, Len, Len); 3]>,
+    /// Its size unbounded, once measured.
+    unbounded: core::cell::Cell<Option<(Len, Len)>>,
+    /// Its widest unbreakable run, once measured.
+    min_width: core::cell::Cell<Option<Len>>,
     /// The entry the next new answer takes.
     turn: core::cell::Cell<u8>,
 }
@@ -770,19 +778,37 @@ const NO_WRAP: Len = -2;
 
 impl Measured {
     fn new(measure: alloc::rc::Rc<dyn Measure>) -> Measured {
-        Measured { measure, seen: core::cell::Cell::new([(NO_WRAP, 0, 0); 3]), turn: core::cell::Cell::new(0) }
+        Measured { measure, seen: core::cell::Cell::new([(NO_WRAP, 0, 0); 3]), turn: core::cell::Cell::new(0), unbounded: core::cell::Cell::new(None), min_width: core::cell::Cell::new(None) }
     }
 
     fn size(&self, wrap: Option<Len>) -> (Len, Len) {
         let key = wrap.map_or(UNBOUNDED, |w| w.max(0));
+        // No narrower than its unbounded width: as unbounded.
+        if let Some((w, h)) = self.unbounded.get() && (key == UNBOUNDED || key >= w) {
+            debug_assert!(key == UNBOUNDED || self.measure.measure(Some(key)) == (w, h), "a text wrapped at {key}, no narrower than its width {w}, measures as unbounded");
+            return (w, h);
+        }
         let mut seen = self.seen.get();
         if let Some(&(_, w, h)) = seen.iter().find(|e| e.0 == key) { return (w, h); }
+        if key == UNBOUNDED {
+            let size = self.measure.measure(None);
+            self.unbounded.set(Some(size));
+            return size;
+        }
         let (w, h) = self.measure.measure(wrap.map(|w| w.max(0)));
         let turn = self.turn.get();
         seen[turn as usize] = (key, w, h);
         self.seen.set(seen);
         self.turn.set((turn + 1) % 3);
         (w, h)
+    }
+
+    fn min_width(&self) -> Len {
+        if let Some(w) = self.min_width.get() { return w; }
+        let w = self.measure.min_width();
+        debug_assert_eq!(w, self.measure.measure(Some(0)).0, "a text's widest run is its width wrapped at nothing");
+        self.min_width.set(Some(w));
+        w
     }
 }
 
@@ -1661,6 +1687,13 @@ impl Tree {
         (step.width, step.height)
     }
 
+    /// Text slot `s`'s widest unbreakable run: its width wrapped at
+    /// nothing.
+    fn text_min_width(&self, s: usize) -> Len {
+        if self.kind[s] == Kind::Text && let Some(measured) = &self.measures[self.payload[s] as usize] { return measured.min_width(); }
+        self.text_size(s, Some(0)).0
+    }
+
     /// Whether slot `s`'s parent is a grid.
     fn in_grid(&self, s: usize) -> bool {
         self.parent[s] != NONE && self.kind[self.parent[s] as usize] == Kind::Grid
@@ -2113,7 +2146,7 @@ impl Tree {
         let (own, children) = match self.decl_of(s) {
             Decl::Leaf(leaf) => (leaf.content.map_or(0, |content| content[axis]), 0),
             // Its longest word; across, its height at its width.
-            Decl::Text(text) => (if axis == 0 { self.text_size(s, Some(0)).0 } else {
+            Decl::Text(text) => (if axis == 0 { self.text_min_width(s) } else {
                 let wrap = (own_across(0) - text.frame.padding[0][0] - text.frame.padding[0][1]).max(0);
                 self.text_size(s, Some(wrap)).1
             }, 0),
@@ -2772,6 +2805,8 @@ impl Tree {
 /// The tree's kinds as the engine's rules: their links, which lengths they
 /// keep, and their equations.
 impl engine::Graph for Tree {
+    fn slots(&self) -> usize { self.kind.len() }
+
     fn parent(&self, s: u32) -> Option<u32> {
         let parent = self.parent[s as usize];
         (parent != NONE).then_some(parent)

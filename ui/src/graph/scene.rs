@@ -109,6 +109,10 @@ impl craft_flat::Measure for UiMeasure {
         let size = Params.measure(&self.0, &(), if self.0.wraps { wrap.map(Lu::from_units) } else { None });
         (size.x.units(), size.y.units())
     }
+
+    fn min_width(&self) -> craft_flat::Len {
+        Params.min_width(&self.0, &()).units()
+    }
 }
 
 type UiScene = Scene<Params, StaticRoot>;

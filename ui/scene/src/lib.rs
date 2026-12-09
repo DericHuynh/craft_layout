@@ -487,11 +487,10 @@ macro_rules! scene_for {
                 };
                 let content = node.content.as_ref();
                 let params = self.g.params(&node.style, content, resolved);
-                let parent_free = node.parent.is_some_and(|p| self.params(p).is_some_and(|pp| matches!(pp.layout.arrangement, craft_layout::ChildrenLayout::Free)));
                 let text = params.measure.text != craft_layout::TextContent::None;
                 flat::Facts {
                     refused: self.g.refused(&node.style, content, resolved, &params),
-                    parent_free,
+                    parent_free: false,
                     measurer: if text { content.and_then(|c| self.g.measurer(c, resolved)) } else { None },
                     params: Some(params),
                     parent: node.parent,
