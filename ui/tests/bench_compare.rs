@@ -146,7 +146,7 @@ const OPS: [&str; 9] = ["mount", "edit_text", "select", "mark_10pct", "insert_to
 #[inline(never)]
 fn op<const K: usize>(app: &mut WebApp, now: f64) -> f64 {
     let s = std::time::Instant::now();
-    let _ = app.frame(now);
+    let _ = app.frame(now + std::hint::black_box(K as f64) * 0.0);
     ms(s)
 }
 
