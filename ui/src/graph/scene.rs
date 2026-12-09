@@ -265,7 +265,7 @@ enum Step {
     /// Gone from the store (with its subtree).
     Gone(El),
     /// In the store: under `parent`, with these parameters.
-    Put { el: El, depth: u32, parent: Option<El>, style: Styled, wraps: bool, edits: u64 },
+    Put { el: El, depth: u32, parent: Option<El>, style: Styled, wraps: bool, edits: u64, kids: u32 },
 }
 
 /// One pass's edits, read from the store.
@@ -314,7 +314,7 @@ fn plan_of(tree: &mut Elements, first: bool, window: Xy<Lu>, scale: Option<craft
         super::flat_census::note(el, &params, tree.first_child(el).is_some());
         let (refused, wraps) = outside_params(tree, el, &params);
         let edits = tree.context(el).map_or(0, |node| node.text_generation());
-        Step::Put { el, depth, parent, style: Styled { params, refused }, wraps, edits }
+        Step::Put { el, depth, parent, style: Styled { params, refused }, wraps, edits, kids: 0 }
     };
     if first {
         // Everything, parents first and each list in order: the scene is
@@ -327,6 +327,7 @@ fn plan_of(tree: &mut Elements, first: bool, window: Xy<Lu>, scale: Option<craft
             steps.push(put(tree, el, parent, depth));
             kids.clear();
             kids.extend(tree.children(el));
+            if let Some(Step::Put { kids: n, .. }) = steps.last_mut() { *n = kids.len() as u32; }
             stack.extend(kids.iter().rev().map(|&c| (c, Some(el), depth + 1)));
         }
         return Plan { steps, orders: Vec::new(), ordered: true, window, scale, root, root_params };
@@ -377,7 +378,7 @@ fn apply(cx: &mut crate::rx::Ctx<'static>, scene: UiScene, plan: Plan) {
             }
             if !plan.ordered { put.sort_by_key(|s| match s { Step::Put { depth, .. } => *depth, Step::Gone(_) => 0 }); }
             for step in put {
-                let Step::Put { el, parent, style: params, wraps, edits, .. } = step else { continue };
+                let Step::Put { el, parent, style: params, wraps, edits, kids, .. } = step else { continue };
                 let Some(parent) = parent else { continue };
                 let Some(&p) = map.get(&parent) else { continue };
                 let content = Some(Measured { el, edits, wraps });
@@ -388,7 +389,7 @@ fn apply(cx: &mut crate::rx::Ctx<'static>, scene: UiScene, plan: Plan) {
                         if cx.get(scene.nodes, &s).and_then(|n| n.parent) != Some(p) { scene.move_to(cx, s, p, usize::MAX); }
                     }
                     None => {
-                        let s = scene.add(cx, p, params, content);
+                        let s = scene.add_expecting(cx, p, params, content, kids as usize);
                         map.insert(el, s);
                     }
                 }

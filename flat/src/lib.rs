@@ -958,6 +958,10 @@ pub struct Tree {
     /// How many interned stacks were looked at for a wrap, and whether one
     /// wraps (`any_wrap`; the table only grows).
     wraps_seen: core::cell::Cell<(usize, bool)>,
+    /// Lists a broadcast or a share fills and drops, kept for the next
+    /// (taken while in use: a call within one makes its own).
+    kids_buf: core::cell::Cell<Vec<u32>>,
+    share_buf: core::cell::Cell<(Vec<(usize, Option<Len>, Option<Len>)>, Vec<(Len, Len, Len)>)>,
     /// The engine's tables, kept from one incremental solve to the next (an
     /// edit's are small; a full solve's are dropped).
     scratch: Option<alloc::boxed::Box<engine::Scratch>>,
@@ -1074,7 +1078,7 @@ impl Tree {
             texts: Vec::new(), free_texts: Vec::new(), measures: Vec::new(), words: Vec::new(),
             items: Vec::new(), item_table: Table::new(Item::default()), frame_ids: Vec::new(), frame_table: Table::new(Frame::DEFAULT), decl_frames: Default::default(), shape: 1, facts: core::cell::RefCell::new(Vec::new()),
             kept: [Plane::default(), Plane::default()], sizes: [Vec::new(), Vec::new()], contents: Default::default(), min_contents: Default::default(), pure_mins: core::cell::RefCell::new(Vec::new()), length_reads: core::cell::Cell::new(0), window: [0; 2],
-            solved: false, dirty: Vec::new(), reframed: Vec::new(), wide: Default::default(), wraps_seen: Default::default(), scratch: Default::default(), reached: Vec::new(),
+            solved: false, dirty: Vec::new(), reframed: Vec::new(), wide: Default::default(), wraps_seen: Default::default(), kids_buf: Default::default(), share_buf: Default::default(), scratch: Default::default(), reached: Vec::new(),
         };
         let root = tree.make(root.into(), &[]);
         (tree, root)
@@ -2225,15 +2229,22 @@ impl Tree {
                 self.text_size(s, Some(wrap)).1
             }, 0),
             Decl::Stack(stack) => {
-                let shown: Vec<Len> = self.shown(s).map(contribution).collect();
-                let n = shown.len() as Len;
+                // Each shown child's contribution (each read, as each may
+                // read solved lengths), summed and the largest.
+                let (mut n, mut sum, mut largest) = (0 as Len, 0 as Len, None::<Len>);
+                for c in self.shown(s) {
+                    let v = contribution(c);
+                    n += 1;
+                    sum += v;
+                    largest = Some(largest.map_or(v, |m| m.max(v)));
+                }
                 let along = axis == stack.axis;
                 // A wrap gives each child a line of its own.
                 let children = match (along, stack.wrap) {
                     // Fractions of itself solved as its content's are.
                     (true, None) => {
                         let gaps = stack.gap * (n - 1).max(0);
-                        let content: Len = shown.iter().sum();
+                        let content: Len = sum;
                         let fractions: Vec<(Len, u32)> = self.shown(s).filter_map(|c| match self.frame(c as usize).size[axis] { Size::Frac(f) => Some((f, c)), _ => None }).collect();
                         let children = if fractions.is_empty() { content } else {
                             let others = content - fractions.iter().map(|&(_, c)| self.bound_at(c as usize, axis, 0)).sum::<Len>();
@@ -2257,7 +2268,7 @@ impl Tree {
                         let lines = self.lines(s, &stack, room, &outer);
                         lines.iter().map(|line| line.1).sum::<Len>() + line_gap * (lines.len() as Len - 1).max(0)
                     }
-                    _ => shown.iter().copied().max().unwrap_or(0),
+                    _ => largest.unwrap_or(0),
                 };
                 (0, children.max(0))
             }
@@ -2721,8 +2732,9 @@ impl Tree {
         let mut taken = 0;
         // Each one that shares: its own size (none where it fills), and
         // where constrained, the least and most it takes and its weight.
-        let mut sharing: Vec<(usize, Option<Len>, Option<Len>)> = Vec::new();
-        let mut active: Vec<(Len, Len, Len)> = Vec::new();
+        let (mut sharing, mut active) = self.share_buf.take();
+        sharing.clear();
+        active.clear();
         let mut weight: Len = 0;
         let mut unconstrained = false;
         for (k, &c) in children.iter().enumerate() {
@@ -2778,12 +2790,13 @@ impl Tree {
         let budget = (room - gaps).max(0) - taken;
         let even = even_share(budget, weight, &mut active, unconstrained).max(0);
         let mut shares = alloc::vec![None; children.len()];
-        for (k, own, unit) in sharing {
+        for &(k, own, unit) in &sharing {
             let c = children[k];
             let fill = nearest_even(even * self.item_of(c).fill_weight, PX);
             let fill = unit.map_or(fill, |unit| nearest_even(fill * unit, PX));
             shares[k] = Some(self.clamp_at(c as usize, axis, own.unwrap_or(fill), fill, fractions_of));
         }
+        self.share_buf.set((sharing, active));
         shares
     }
 
@@ -3059,7 +3072,9 @@ impl engine::Graph for Tree {
         let main = stack.axis;
         // Collected where shared out (along the axis, or by lines);
         // across, each is given the room alone.
-        let children: Vec<u32> = if axis == main || stack.wrap.is_some() { self.shown(i).collect() } else { Vec::new() };
+        let mut children = self.kids_buf.take();
+        children.clear();
+        if axis == main || stack.wrap.is_some() { children.extend(self.shown(i)); }
         let count = if axis == main || stack.wrap.is_some() { children.len() } else { self.shown(i).count() };
         let gaps = stack.gap * (count as Len - 1).max(0);
         let given = |c: u32, share: Option<Len>, across: Len| {
@@ -3117,15 +3132,17 @@ impl engine::Graph for Tree {
                     out(c, length);
                 }
             }
+            self.kids_buf.set(children);
             return;
         }
         let asks = |c: u32| self.contribution_with(c as usize, axis, || child(c));
         if axis == main {
             let shares = self.shares(&children, axis, room, stack.gap, room - gaps, &asks, child);
-            for (c, share) in children.into_iter().zip(shares) { out(c, given(c, share, room)); }
+            for (&c, share) in children.iter().zip(shares) { out(c, given(c, share, room)); }
         } else {
             for c in self.shown(i) { out(c, given(c, None, room)); }
         }
+        self.kids_buf.set(children);
     }
 
     fn root(&self, axis: Axis, content: Len) -> Len {

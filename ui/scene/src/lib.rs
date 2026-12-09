@@ -317,14 +317,25 @@ macro_rules! scene_for {
                 self.insert(cx, parent, usize::MAX, style, content)
             }
 
+            /// Adds an element as the last child of `parent`, with room for
+            /// `children` children (a mirror that knows them, adding them
+            /// next, grows each list once).
+            pub fn add_expecting(&self, cx: &mut Cx, parent: El, style: G::Style, content: Option<G::Content>, children: usize) -> El {
+                self.insert_with(cx, parent, usize::MAX, style, content, children)
+            }
+
             /// Adds an element as child `index` of `parent`.
             pub fn insert(&self, cx: &mut Cx, parent: El, index: usize, style: G::Style, content: Option<G::Content>) -> El {
+                self.insert_with(cx, parent, index, style, content, 0)
+            }
+
+            fn insert_with(&self, cx: &mut Cx, parent: El, index: usize, style: G::Style, content: Option<G::Content>, children: usize) -> El {
                 assert!(cx.get(self.nodes, &parent).is_some(), "the parent is in the scene");
                 let el = El(cx[self.next]);
                 cx[self.next] += 1;
                 cx.transaction(|cx| {
                     cx.insert(self.nodes, el, Node { parent: Some(parent), style, content });
-                    cx.insert(self.children, el, Vec::new());
+                    cx.insert(self.children, el, Vec::with_capacity(children));
                     let list = cx.get_mut(self.children, &parent).unwrap();
                     list.insert(index.min(list.len()), el);
                 });

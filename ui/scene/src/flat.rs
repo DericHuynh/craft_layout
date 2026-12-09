@@ -165,6 +165,9 @@ impl Flat {
         while let Some((c, pn)) = stack.pop() {
             if self.node(c).is_none() { self.add(view, c, pn, None); }
             let Some(cn) = self.node(c) else { continue };
+            // Moved here from elsewhere this run (so touched): declared,
+            // with what is below it, in its own turn.
+            if self.tree.parent(cn) != Some(pn) { continue; }
             stack.extend(view.children(c).iter().rev().map(|&k| (k, cn)));
         }
     }
