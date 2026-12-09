@@ -461,17 +461,23 @@ macro_rules! scene_for {
             }
             fn facts(&self, el: El) -> flat::Facts {
                 let children = self.cx.get(self.children, &el).map_or(0, |c| c.len());
-                let Some(node) = self.cx.get(self.nodes, &el) else {
-                    return flat::Facts { params: None, parent: None, children, content: false, wraps: true };
+                let (Some(node), Some(resolved)) = (self.cx.get(self.nodes, &el), self.cx.get(self.resolved, &el)) else {
+                    let parent = self.cx.get(self.nodes, &el).and_then(|n| n.parent);
+                    return flat::Facts { params: None, refused: None, parent_free: false, measurer: None, parent, children, content: false, wraps: true };
                 };
-                let resolved = self.cx.get(self.resolved, &el);
                 let content = node.content.as_ref();
+                let params = self.g.params(&node.style, content, resolved);
+                let parent_free = node.parent.is_some_and(|p| self.params(p).is_some_and(|pp| matches!(pp.layout.arrangement, craft_layout::ChildrenLayout::Free)));
+                let text = params.measure.text != craft_layout::TextContent::None;
                 flat::Facts {
-                    params: resolved.map(|r| self.g.params(&node.style, content, r)),
+                    refused: self.g.refused(&node.style, content, resolved, &params),
+                    parent_free,
+                    measurer: if text { content.and_then(|c| self.g.measurer(c, resolved)) } else { None },
+                    params: Some(params),
                     parent: node.parent,
                     children,
                     content: content.is_some(),
-                    wraps: content.zip(resolved).is_none_or(|(c, r)| self.g.wraps(c, r)),
+                    wraps: content.is_none_or(|c| self.g.wraps(c, resolved)),
                 }
             }
             fn refused(&self, el: El, params: &LayoutParams) -> Option<alloc::string::String> {

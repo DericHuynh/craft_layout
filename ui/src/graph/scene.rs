@@ -230,6 +230,8 @@ struct Plan {
     steps: Vec<Step>,
     /// Parents whose children to put in the store's order, and that order.
     orders: Vec<(El, Vec<El>)>,
+    /// Whether `steps` come parents first (else they are sorted so).
+    ordered: bool,
     window: Xy<Lu>,
     scale: Option<craft_layout::PixelScale>,
     root: El,
@@ -254,18 +256,31 @@ fn plan(g: &mut Graph, first: bool) -> Plan {
 /// The same, of the store alone.
 fn plan_of(tree: &mut Elements, first: bool, window: Xy<Lu>, scale: Option<craft_layout::PixelScale>) -> Plan {
     let root = tree.root();
-    let mut touched = if first {
-        tree.record_touches(true);
-        let mut all = Vec::new();
-        let mut stack = alloc::vec![root];
-        while let Some(el) = stack.pop() {
-            all.push(el);
-            stack.extend(tree.children(el));
-        }
-        all
-    } else {
-        tree.take_touched()
+    let params = tree.params(root).copied().unwrap_or(LayoutParams::DEFAULT);
+    let root_params = Styled { params, refused: outside_params(tree, root, &params).0 };
+    let put = |tree: &Elements, el: El, parent: Option<El>, depth: u32| {
+        let params = tree.params(el).copied().unwrap_or(LayoutParams::DEFAULT);
+        super::flat_census::note(el, &params, tree.first_child(el).is_some());
+        let (refused, wraps) = outside_params(tree, el, &params);
+        let edits = tree.context(el).map_or(0, |node| node.text_generation());
+        Step::Put { el, depth, parent, style: Styled { params, refused }, wraps, edits }
     };
+    if first {
+        // Everything, parents first and each list in order: the scene is
+        // new, so its lists come out as the store's.
+        tree.record_touches(true);
+        let mut steps = Vec::new();
+        let mut stack = alloc::vec![(root, None, 0u32)];
+        let mut kids = Vec::new();
+        while let Some((el, parent, depth)) = stack.pop() {
+            steps.push(put(tree, el, parent, depth));
+            kids.clear();
+            kids.extend(tree.children(el));
+            stack.extend(kids.iter().rev().map(|&c| (c, Some(el), depth + 1)));
+        }
+        return Plan { steps, orders: Vec::new(), ordered: true, window, scale, root, root_params };
+    }
+    let mut touched = tree.take_touched();
     // A touched element's content edit is a text change unless it is new.
     touched.sort_unstable();
     touched.dedup();
@@ -279,16 +294,10 @@ fn plan_of(tree: &mut Elements, first: bool, window: Xy<Lu>, scale: Option<craft
         let parent = tree.parent(el);
         if let Some(p) = parent { parents.insert(p); }
         parents.insert(el);
-        let params = tree.params(el).copied().unwrap_or(LayoutParams::DEFAULT);
-        super::flat_census::note(el, &params, tree.first_child(el).is_some());
-        let (refused, wraps) = outside_params(tree, el, &params);
-        let edits = tree.context(el).map_or(0, |node| node.text_generation());
-        steps.push(Step::Put { el, depth: depth(tree, el), parent, style: Styled { params, refused }, wraps, edits });
+        steps.push(put(tree, el, parent, depth(tree, el)));
     }
     let orders = parents.into_iter().filter(|p| tree.contains(*p)).map(|p| (p, tree.children(p).collect())).collect();
-    let params = tree.params(root).copied().unwrap_or(LayoutParams::DEFAULT);
-    let root_params = Styled { params, refused: outside_params(tree, root, &params).0 };
-    Plan { steps, orders, window, scale, root, root_params }
+    Plan { steps, orders, ordered: false, window, scale, root, root_params }
 }
 
 /// Applies a pass's edits to the scene.
@@ -301,9 +310,10 @@ fn apply(cx: &mut crate::rx::Ctx<'static>, scene: UiScene, plan: Plan) {
             if cx[scene.window] != plan.window { cx[scene.window] = plan.window; }
             if cx[scene.scale] != plan.scale { cx[scene.scale] = plan.scale; }
             scene.set_style(cx, scene.root(), plan.root_params);
-            let (mut gone, mut put): (Vec<_>, Vec<_>) = plan.steps.into_iter().partition(|s| matches!(s, Step::Gone(_)));
-            for step in gone.drain(..) {
-                let Step::Gone(el) = step else { continue };
+            let gone: Vec<El> = plan.steps.iter().filter_map(|s| match s { Step::Gone(el) => Some(*el), Step::Put { .. } => None }).collect();
+            let mut put = plan.steps;
+            if !gone.is_empty() { put.retain(|s| matches!(s, Step::Put { .. })); }
+            for el in gone {
                 let Some(s) = map.remove(&el) else { continue };
                 BACK.with(|b| b.borrow_mut().remove(&s));
                 if cx.get(scene.nodes, &s).is_none() { continue; }
@@ -315,7 +325,7 @@ fn apply(cx: &mut crate::rx::Ctx<'static>, scene: UiScene, plan: Plan) {
                 }
                 scene.remove(cx, s);
             }
-            put.sort_by_key(|s| match s { Step::Put { depth, .. } => *depth, Step::Gone(_) => 0 });
+            if !plan.ordered { put.sort_by_key(|s| match s { Step::Put { depth, .. } => *depth, Step::Gone(_) => 0 }); }
             for step in put {
                 let Step::Put { el, parent, style: params, wraps, edits, .. } = step else { continue };
                 let Some(parent) = parent else { continue };
@@ -461,4 +471,3 @@ pub(crate) fn grid_cell(el: El) -> Option<[u32; 2]> {
     let s = MAP.with(|m| m.borrow().get(&el).copied())?;
     STATS.with(|st| st.borrow().as_ref()?.grid_cell(s))
 }
-

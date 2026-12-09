@@ -50,7 +50,15 @@ pub(crate) trait View {
     fn refused(&self, el: El, params: &LayoutParams) -> Option<String>;
     /// What a spec is made from, read at once.
     fn facts(&self, el: El) -> Facts {
-        Facts { params: self.params(el), parent: self.parent(el), children: self.children(el).len(), content: self.has_content(el), wraps: self.wraps(el) }
+        let params = self.params(el);
+        let parent = self.parent(el);
+        let text = params.is_some_and(|p| p.measure.text != TextContent::None);
+        Facts {
+            refused: self.refused(el, &params.unwrap_or(LayoutParams::DEFAULT)),
+            parent_free: parent.and_then(|p| self.params(p)).is_some_and(|pp| matches!(pp.layout.arrangement, ChildrenLayout::Free)),
+            measurer: if text { self.measurer(el) } else { None },
+            params, parent, children: self.children(el).len(), content: self.has_content(el), wraps: self.wraps(el),
+        }
     }
 }
 
@@ -64,6 +72,13 @@ pub(crate) enum Shape {
 /// An element's facts a spec is made from (`View::facts`).
 pub(crate) struct Facts {
     pub params: Option<LayoutParams>,
+    /// Why the language keeps it from craft_flat, as declared
+    /// (`View::refused` of its own parameters).
+    pub refused: Option<String>,
+    /// Whether its parent lays its children out freely.
+    pub parent_free: bool,
+    /// Where it is a text: its measure (`View::measurer`).
+    pub measurer: Option<(Rc<dyn craft_flat::Measure>, u64)>,
     pub parent: Option<El>,
     pub children: usize,
     pub content: bool,
@@ -95,7 +110,7 @@ impl Flat {
     /// A tree built from the scene, down from `root`.
     pub(crate) fn build(view: &impl View, root: El) -> Flat {
         let mut uncarried = BTreeMap::new();
-        let spec = spec(view, root).map(|(s, _)| s).unwrap_or_else(|reason| { uncarried.insert(root, reason); placeholder() });
+        let spec = spec(view, root, view.facts(root)).map(|(s, _)| s).unwrap_or_else(|reason| { uncarried.insert(root, reason); placeholder() });
         let (tree, node) = Tree::new(spec);
         let mut flat = Flat { tree, nodes: BTreeMap::new(), els: Vec::new(), uncarried, keys: BTreeMap::new(), published: false, free: alloc::collections::BTreeSet::new(), corners: Vec::new() };
         if view.params(root).is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { flat.free.insert(root); }
@@ -151,8 +166,9 @@ impl Flat {
     }
 
     fn declared(&mut self, view: &impl View, el: El) -> (Spec, Option<Shape>) {
-        if view.params(el).is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { self.free.insert(el); } else { self.free.remove(&el); }
-        match spec(view, el) {
+        let facts = view.facts(el);
+        if facts.params.is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { self.free.insert(el); } else { self.free.remove(&el); }
+        match spec(view, el, facts) {
             Ok(s) => { self.uncarried.remove(&el); s }
             Err(reason) => { self.uncarried.insert(el, reason); (placeholder(), None) }
         }
@@ -286,7 +302,7 @@ impl Flat {
         // (Nothing laid out and nothing changed: nothing moved. A solve of
         // the whole tree reports every slot changed.)
         if !all && reached.is_empty() && changed.is_empty() { return; }
-        let starts: Option<Vec<(FlatNode, [Len; 2])>> = (!all && !reached.is_empty()).then(|| {
+        let starts: Option<Vec<(FlatNode, [Len; 2])>> = (!all).then(|| {
             let mut tops: alloc::collections::BTreeSet<usize> = alloc::collections::BTreeSet::new();
             // A slot whose size changed moves its siblings: its parent's
             // subtree. One laid out at the same size places its own
@@ -340,12 +356,11 @@ impl Flat {
 
 /// `el`'s parameters as craft_flat carries them, with its content's
 /// steps; or why it cannot.
-fn spec(view: &impl View, el: El) -> Result<(Spec, Option<Shape>), String> {
-    let facts = view.facts(el);
+fn spec(view: &impl View, el: El, facts: Facts) -> Result<(Spec, Option<Shape>), String> {
     let mut params = facts.params.unwrap_or(LayoutParams::DEFAULT);
+    let declared = params;
     let children = facts.children;
     let parent = facts.parent;
-    let parent_params = parent.and_then(|p| view.params(p));
     // A free layout (an overlay) places its children each at its own
     // position, filling it: as free children of a column, where its size
     // does not follow them and their margins are none.
@@ -359,21 +374,23 @@ fn spec(view: &impl View, el: El) -> Result<(Spec, Option<Shape>), String> {
         }
         params.layout.arrangement = craft_flat::layout_params::params(&craft_flat::Stack::DEFAULT.into()).layout.arrangement;
     }
-    if let Some(pp) = parent_params && matches!(pp.layout.arrangement, ChildrenLayout::Free) && !params.item.free_placement {
+    if facts.parent_free && !params.item.free_placement {
         let lone_root_child = parent.is_some_and(|p| view.parent(p).is_none() && view.children(p).len() == 1);
         if !lone_root_child {
             if params.item.margin != LayoutParams::DEFAULT.item.margin { return Err("margins in a free layout".into()); }
             params.item.free_placement = true;
         }
     }
-    if let Some(reason) = view.refused(el, &params) { return Err(reason); }
+    // Refused as declared, or as laid out where that differs.
+    let refused = if params == declared { facts.refused } else { view.refused(el, &params) };
+    if let Some(reason) = refused { return Err(reason); }
     let text = params.measure.text != TextContent::None;
     if text && children > 0 { return Err("text with children".into()); }
     let spec = spec_of(&params, if text { Content::Measured } else { Content::None }, children).map_err(|m| m.join(" + "))?;
     if !text { return Ok((spec, None)); }
     if !facts.content { return Err("text without content".into()) }
     // Measured as the solve asks, where the language can.
-    if let Some((measure, key)) = view.measurer(el) { return Ok((spec, Some(Shape::Measured(measure, key)))); }
+    if let Some((measure, key)) = facts.measurer { return Ok((spec, Some(Shape::Measured(measure, key)))); }
     // A line that does not wrap is one step, whatever its room.
     let wraps = facts.wraps;
     let searched = || craft_flat::shape_sized(STEPS, |wrap: Option<Len>| {
