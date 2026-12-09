@@ -1,6 +1,7 @@
 # craft_ui on families: components, regions, elements and paint
 
-Status: proposal (2026-12-09), nothing built. It follows
+Status: G, S and L built; P and R begun (§8 says where each stands).
+Proposed 2026-12-09. It follows
 `reactive/FAMILIES.md` (the engine as task families over a block-sparse
 relation; §3.6 leaves open "whether component families take the row's
 slot", §3.10 lists U2–U4 as waiting on one change of ownership) and
@@ -247,3 +248,53 @@ and L's families and G's local values.
 - `cx.input`, `derive`, `keyed`, `filter`, `which`, effects and scopes as
   the app sees them.
 - craft_flat's solver: R1 changes what it publishes, not how it solves.
+
+## 8. Where it stands (2026-12-09)
+
+Instruction counts are callgrind's, on the inbox app (`bench_compare`,
+scene-flat, release), at the row count given.
+
+**G, S, L: built.** The store's edits write through to the scene's
+families (`graph/scene.rs`: `linked`, `unlinked`, `restyled`, `content`
+from `Elements`); `touched`, `plan`, `apply` and the mirror are gone, and
+style resolves in `Scene::resolved` with craft_ui's grammar. Resolve runs a
+depth level at a time on craft_planes' pool (`Pool::map`), the same on 1
+and on 4 threads (`incremental_equals_from_scratch_on_threads`, the UI
+suite under `CRAFT_THREADS=4 CRAFT_PAR_LEAST=1`). At 5,000 rows the
+pool brings no wall-clock gain: the pointwise step is ~6% of mount, and a
+tree family's settle commits on one thread (`examples/tree_family.rs`).
+
+**P: one step.** A parent with many children carried by whole pixels
+(insert_top, remove) translates their segments, extents and ink in place
+and damages its inner area once (`Graph::slide`, §4.4's action), instead
+of queueing each row. insert_top's `paint_frame` at 5,000 rows: 27.5M →
+15.2M instructions; remove 19.5M → 13.4M. Not yet built: the segment as a
+family over `resolved` and the text layout, extent and ink as a fold,
+damage from `changed_since`, and members made on demand. The gate (paint
+work proportional to rows in view) is not met: every carried row is
+still visited, at a few hundred instructions each, because rows outside
+the view keep extents and ink in their parent's frame. Meeting it needs
+extent and ink in each element's own frame (a translation then changes
+nothing below the parent), and child offsets as a sum tree (§4.3), so a
+carried row is not a change at all.
+
+**R: one step.** `for_each_in` over a selection or a group reads the keys
+that changed (`Order`: `changed_since` on the selection's ranks), mounts a
+new key's row before the row of the key after it, drops a gone key's row
+and moves only a key whose place changed (`regions::delta_region`;
+checked against the whole-list region in `tests/delta_region.rs`). The
+scene removes the rows a filter drops together, one rewrite of the
+parent's child list (`Scene::remove_all`), not one per row. At 1,000
+rows: insert_top 23.5M → 19.9M, remove 14.2M → 12.0M, edit_text 12.4M →
+9.8M; filter_x2 174M → 169M.
+
+The R gate (filter time and bytes per row down 3×) is not met, and the
+profile says why: of filter_x2's 169M at 1,000 rows, the scene's layout
+projection takes 48M (the solve 9M of it), resolve 26M, removing elements
+from the scene 24M and from the store 15M, mounting 30M and the store's
+commands 28M; the rows' own reactive structure (scopes, rules) is a small
+part. An element is kept three times (the store's `Node`, the scene's
+`nodes`/`styles`/`children` entries, craft_flat's tree), at ~2.1 KB for
+an empty element. Template rows (per-site families) cut the rows' rules;
+the 3× needs one element record, read by the scene's families in place of
+the store's copy.

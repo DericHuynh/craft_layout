@@ -2700,11 +2700,18 @@ impl Graph {
         // Rows that slid together under one parent: moved in place, the
         // parent damaged once (`slide`).
         let slid = self.slide(&carried);
-        if !slid.is_empty() { carried.retain(|(el, _)| slid.binary_search(el).is_err()); }
+        // Marked by index: the moves and the carried test each in O(1).
+        let mark: Vec<bool> = if slid.is_empty() { Vec::new() } else {
+            let mut mark = vec![false; slid.iter().map(|el| el.slot_index() + 1).max().unwrap_or(0)];
+            for el in &slid { mark[el.slot_index()] = true; }
+            mark
+        };
+        let was_slid = |el: &El| mark.get(el.slot_index()).copied().unwrap_or(false);
+        if !slid.is_empty() { carried.retain(|(el, _)| !was_slid(el)); }
         // Many moved at once share their ancestors' places.
         self.damage_memo = Some(ContextMemo::default());
         for el in self.tree.take_moved() {
-            if slid.binary_search(&el).is_ok() { continue; }
+            if was_slid(&el) { continue; }
             // Its layout rectangle changed (`class::LAYOUT`); only a clip's
             // region holds what its children show.
             let flags = crate::invalidation::flags_for(crate::invalidation::class::LAYOUT);
@@ -2757,7 +2764,7 @@ impl Graph {
     /// row inserted above a long list): a translation acts on what each
     /// keeps (FAMILIES_UI.md §4.4), so each one's segment, extent and ink
     /// move by its delta with nothing rebuilt, and the parent damages
-    /// where they showed and show now, once. The children slid, sorted;
+    /// where they showed and show now, once. The children slid;
     /// the rest go through the queue (`invalidate_with`).
     fn slide(&mut self, carried: &[(El, (i32, i32))]) -> Vec<El> {
         /// Fewer under one parent go through the queue.
@@ -2766,14 +2773,15 @@ impl Graph {
         if carried.len() < MANY || !self.compositor.layers.is_empty() || !self.compositor.dormant.is_empty() || self.full_repaint {
             return slid;
         }
-        let mut by_parent: alloc::collections::BTreeMap<El, Vec<(El, (i32, i32))>> = alloc::collections::BTreeMap::new();
-        for &(el, by) in carried {
-            if let Some(p) = self.parent(el) { by_parent.entry(p).or_default().push((el, by)); }
-        }
+        // By parent: carried children come in runs under theirs, so the
+        // stable sort finds them in order.
+        let mut by_parent: Vec<(El, El, (i32, i32))> = carried.iter().filter_map(|&(el, by)| Some((self.parent(el)?, el, by))).collect();
+        by_parent.sort_by_key(|&(p, _, _)| p);
         let frame = (self.frame + 1) as u32;
         let mut far = 0i64;
-        for (parent, rows) in by_parent {
+        for rows in by_parent.chunk_by(|a, b| a.0 == b.0) {
             if rows.len() < MANY { continue; }
+            let parent = rows[0].0;
             let Some(pdata) = self.data(parent) else { continue };
             if pdata.style.gap_rules.iter().any(Option::is_some) || rotates(pdata) || !Graph::visible(pdata) { continue; }
             let (_, place, layer) = self.context_at(parent);
@@ -2784,7 +2792,7 @@ impl Graph {
             // the parent's extent and ink grow by them alone.
             let mut reach: [Option<(El, i32)>; 8] = [None; 8];
             let mut moved_any = false;
-            for (el, by) in rows {
+            for &(_, el, by) in rows {
                 let Some(data) = self.data(el) else { continue };
                 if data.queued != 0 || clips(data) || data.effect_root || rotates(data) || data.z_children > 0 || data.segment.local.is_none() && !data.stale { continue; }
                 // A built segment is reused only where its remainders and
@@ -2831,7 +2839,6 @@ impl Graph {
             self.scroll_epoch += 1;
             self.scroll_travel += far + 2;
         }
-        slid.sort_unstable();
         slid
     }
 

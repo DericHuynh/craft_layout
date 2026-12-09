@@ -93,13 +93,17 @@ impl<'b, K: Ord + Clone + PartialEq + 'static> ForEach<'b, K, K> {
 /// re-runs only what reads that key; an entry coming into view or leaving
 /// adds or drops its row.
 pub fn for_each_in<'b, K: Ord + Clone + 'static, V: 'static>(shown: impl Shown<'b, K, V> + 'b) -> ForEachIn<'b, K, V> {
-    ForEachIn { source: shown.source(), keys: Box::new(move |cx| shown.keys(cx)), empty: None, presence: None }
+    // Twice: one the rows read, one the empty state.
+    let order = shown.order().zip(shown.order());
+    ForEachIn { source: shown.source(), keys: Box::new(move |cx| shown.keys(cx)), order, empty: None, presence: None }
 }
 
 /// A list of entries being built ([`for_each_in`]).
 pub struct ForEachIn<'b, K: 'static, V: 'static> {
     source: Keyed<'b, K, V>,
     keys: Box<dyn Fn(&Ctx<'b>) -> Vec<K> + 'b>,
+    /// Its order per changed key, when the source keeps one.
+    order: Option<(Box<dyn super::lists::Order<'b, K> + 'b>, Box<dyn super::lists::Order<'b, K> + 'b>)>,
     empty: Option<Branch<'b>>,
     presence: Option<Motion>,
 }
@@ -111,7 +115,19 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> ForEachIn<'b, K, V> {
     pub fn presence(mut self, motion: Motion) -> Self { self.presence = Some(motion); self }
     /// The list, each row built by `row`.
     pub fn row(self, row: impl for<'a, 'c> Fn(EntryRow<'a, 'c, 'b, K, V>) -> View<'c> + 'b) -> View<'b> {
-        let ForEachIn { source, keys, empty, presence } = self;
+        let ForEachIn { source, keys, order, empty, presence } = self;
+        if let Some((order, other)) = order {
+            let entry_row: super::regions::RowFn<'b, K> = Box::new(move |Row { cx, item, index, presence }| {
+                let key = cx.untracked(item).clone();
+                let entry: &Entry<'b, K, V> = cx.alloc(Entry::new(source, key));
+                row(EntryRow { cx, item: entry, index, presence })
+            });
+            let rows = super::regions::delta_region(order, entry_row, presence);
+            return match empty {
+                None => rows,
+                Some(empty) => View(Inner::Many(alloc::vec![rows, show(move |cx| other.is_empty(cx)).then(move |row| empty(row.cx)).into()])),
+            };
+        }
         let mut list = for_each(keys).key(|k: &K| k.clone());
         list.empty = empty;
         list.presence = presence;

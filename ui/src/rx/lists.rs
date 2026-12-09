@@ -229,6 +229,67 @@ pub trait Shown<'b, K, V> {
     fn source(&self) -> Keyed<'b, K, V>;
     #[doc(hidden)]
     fn keys(&self, cx: &Ctx<'b>) -> Vec<K>;
+    /// Its order kept per changed key, when it keeps one: a region then
+    /// reads the keys that changed, not the whole list (FAMILIES_UI.md
+    /// §4.2).
+    #[doc(hidden)]
+    fn order(&self) -> Option<Box<dyn Order<'b, K> + 'b>> { None }
+}
+
+/// What a delta region reads of a list kept per changed key: which keys
+/// changed since a count, and where a key now stands (the shown key after
+/// it).
+#[doc(hidden)]
+pub trait Order<'b, K> {
+    /// The change count now, following every change (for a rule).
+    fn stamp(&self, cx: &Ctx<'b>) -> u64;
+    /// The keys changed since count `since` (`None`: not known, read
+    /// all) and the count now.
+    fn changed(&self, cx: &Ctx<'b>, since: u64) -> (Option<Vec<K>>, u64);
+    /// Where `key` stands: `None` when not shown, else the shown key after
+    /// it (`None` when last).
+    fn next(&self, cx: &Ctx<'b>, key: &K) -> Option<Option<K>>;
+    /// The shown keys, in order.
+    fn keys(&self, cx: &Ctx<'b>) -> Vec<K>;
+    /// Whether none is shown.
+    fn is_empty(&self, cx: &Ctx<'b>) -> bool;
+    /// `keys`, all shown, put in order.
+    fn sort(&self, cx: &Ctx<'b>, keys: &mut Vec<K>);
+}
+
+impl<'s: 'b, 'b, K: Ord + Clone + 'static, V: 'static, S: Ord + Clone + 'static> Order<'b, K> for &'s Selection<'s, K, V, S> {
+    fn stamp(&self, cx: &Ctx<'b>) -> u64 { cx.changed_since(self.ranks, u64::MAX).1 }
+    fn changed(&self, cx: &Ctx<'b>, since: u64) -> (Option<Vec<K>>, u64) {
+        self.sorted(cx, |_| ());
+        cx.changed_since(self.ranks, since)
+    }
+    fn next(&self, cx: &Ctx<'b>, key: &K) -> Option<Option<K>> {
+        let rank = cx.get(self.ranks, key)?.clone();
+        Some(self.sorted(cx, |s| s.range((core::ops::Bound::Excluded((rank, key.clone())), core::ops::Bound::Unbounded)).next().map(|(_, k)| k.clone())))
+    }
+    fn keys(&self, cx: &Ctx<'b>) -> Vec<K> { Selection::keys(self, cx) }
+    fn is_empty(&self, cx: &Ctx<'b>) -> bool { Selection::is_empty(self, cx) }
+    fn sort(&self, cx: &Ctx<'b>, keys: &mut Vec<K>) {
+        keys.sort_by_cached_key(|k| (cx.get(self.ranks, k).cloned(), k.clone()));
+    }
+}
+
+impl<'b, K: Ord + Clone + 'static, V: 'static, G: Ord + Clone + 'static, R: Ord + Clone + 'static> Order<'b, K> for Group<'b, K, V, G, R> {
+    fn stamp(&self, cx: &Ctx<'b>) -> u64 { cx.changed_since(self.groups.of, u64::MAX).1 }
+    fn changed(&self, cx: &Ctx<'b>, since: u64) -> (Option<Vec<K>>, u64) {
+        self.groups.read(cx, |_| ());
+        cx.changed_since(self.groups.of, since)
+    }
+    fn next(&self, cx: &Ctx<'b>, key: &K) -> Option<Option<K>> {
+        let (group, rank) = cx.get(self.groups.of, key)?.clone();
+        if group != self.group { return None; }
+        Some(self.groups.read(cx, |g| g.get(&group).and_then(|s| s.range((core::ops::Bound::Excluded((rank, key.clone())), core::ops::Bound::Unbounded)).next().map(|(_, k)| k.clone()))))
+    }
+    fn keys(&self, cx: &Ctx<'b>) -> Vec<K> { self.groups.keys_in(cx, &self.group) }
+    fn is_empty(&self, cx: &Ctx<'b>) -> bool { self.groups.len_in(cx, &self.group) == 0 }
+    fn sort(&self, cx: &Ctx<'b>, keys: &mut Vec<K>) {
+        keys.sort_by_cached_key(|k| (cx.get(self.groups.of, k).map(|(_, r)| r.clone()), k.clone()));
+    }
 }
 
 impl<'s: 'b, 'b, K: Ord + Clone + 'static, V: 'static> Shown<'b, K, V> for Keyed<'s, K, V> {
@@ -239,6 +300,7 @@ impl<'s: 'b, 'b, K: Ord + Clone + 'static, V: 'static> Shown<'b, K, V> for Keyed
 impl<'s: 'b, 'b, K: Ord + Clone + 'static, V: 'static, S: Ord + Clone + 'static> Shown<'b, K, V> for &'s Selection<'s, K, V, S> {
     fn source(&self) -> Keyed<'b, K, V> { self.source.within() }
     fn keys(&self, cx: &Ctx<'b>) -> Vec<K> { Selection::keys(self, cx) }
+    fn order(&self) -> Option<Box<dyn Order<'b, K> + 'b>> { Some(Box::new(*self)) }
 }
 
 impl<'s: 'b, 'b, K, V> Shown<'b, K, V> for &'s Slice<'s, K, V> {
@@ -249,6 +311,7 @@ impl<'s: 'b, 'b, K, V> Shown<'b, K, V> for &'s Slice<'s, K, V> {
 impl<'b, K: Ord + Clone + 'static, V: 'static, G: Ord + Clone + 'static, R: Ord + Clone + 'static> Shown<'b, K, V> for Group<'b, K, V, G, R> {
     fn source(&self) -> Keyed<'b, K, V> { self.groups.source }
     fn keys(&self, cx: &Ctx<'b>) -> Vec<K> { self.groups.keys_in(cx, &self.group) }
+    fn order(&self) -> Option<Box<dyn Order<'b, K> + 'b>> { Some(Box::new(Group { groups: self.groups, group: self.group.clone() })) }
 }
 
 /// A collection or a selection's values, in its order, as a rule a chart

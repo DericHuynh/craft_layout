@@ -1766,6 +1766,11 @@ impl Graph {
         self.tree.prev_sibling(el)
     }
 
+    /// The sibling just after `el` (O(1)).
+    pub(crate) fn next_sibling(&self, el: El) -> Option<El> {
+        self.tree.next_sibling(el)
+    }
+
     /// `el`'s children, in order.
     pub(crate) fn children(&self, el: El) -> Vec<El> {
         self.tree.children(el).collect()

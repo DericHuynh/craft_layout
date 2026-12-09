@@ -330,6 +330,10 @@ struct Live {
     /// around them changed (a scroll's extent), even where no rectangle
     /// that stays moved.
     relinked: bool,
+    /// Elements taken off but not yet out of their parents' lists: removed
+    /// together (`Scene::remove_all`), one rewrite of a list for the many
+    /// rows a filter drops, before anything reads the lists.
+    gone: Vec<craft_scene::El>,
 }
 
 /// `el`'s own style as the scene takes it.
@@ -363,19 +367,24 @@ impl Live {
                 stack.extend(kids.into_iter().rev().map(|c| (c, s)));
             }
         });
-        Live { cx, scene, links, stats, since: 0, resolved_since: 0, viewport: g.viewport, relinked: true }
+        Live { cx, scene, links, stats, since: 0, resolved_since: 0, viewport: g.viewport, relinked: true, gone: Vec::new() }
     }
 
     /// Puts `el` where the store has it: under its parent, before its next
     /// sibling; added (alone, as the store adds) or moved (with its
     /// subtree).
     fn link(&mut self, tree: &Elements, el: El) {
+        self.flush_gone();
         let Some(parent) = tree.parent(el) else { return };
         let Some(&p) = self.links.get(&parent) else { STALE.with(|s| s.set(true)); return };
         self.relinked = true;
         let me = self.links.get(&el).copied();
+        // From the end: rows mount and move before what ends their list.
         let at = tree.next_sibling(el).and_then(|b| self.links.get(&b).copied()).and_then(|b| {
-            self.cx.get(self.scene.children, &p).and_then(|list| list.iter().filter(|&&x| Some(x) != me).position(|&x| x == b))
+            self.cx.get(self.scene.children, &p).and_then(|list| {
+                let at = list.iter().rposition(|&x| x == b)?;
+                Some(if me.is_some_and(|me| list[..at].contains(&me)) { at - 1 } else { at })
+            })
         }).unwrap_or(usize::MAX);
         match me {
             Some(s) => self.scene.move_to(&mut self.cx, s, p, at),
@@ -398,7 +407,14 @@ impl Live {
             if let Some(kids) = self.cx.get(self.scene.children, &at) { stack.extend(kids.iter().copied()); }
             if let Some(el) = self.links.remove_back(&at) { self.links.remove(&el); }
         }
-        self.scene.remove(&mut self.cx, s);
+        self.gone.push(s);
+    }
+
+    /// Takes the elements unlinked since out of the scene, together.
+    fn flush_gone(&mut self) {
+        if self.gone.is_empty() { return; }
+        let gone = core::mem::take(&mut self.gone);
+        self.scene.remove_all(&mut self.cx, &gone);
     }
 
     /// The window's inputs, as the store has them.
@@ -481,7 +497,7 @@ fn ensure() -> Option<()> {
 }
 
 fn with_live<R>(f: impl FnOnce(&mut Live) -> R) -> Option<R> {
-    LIVE.with(|l| { let mut l = l.try_borrow_mut().ok()?; Some(f(l.as_mut()?)) })
+    LIVE.with(|l| { let mut l = l.try_borrow_mut().ok()?; let l = l.as_mut()?; l.flush_gone(); Some(f(l)) })
 }
 
 /// After the store's solve: lays the scene out and checks every rectangle

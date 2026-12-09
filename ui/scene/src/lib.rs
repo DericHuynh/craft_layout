@@ -460,6 +460,35 @@ macro_rules! scene_for {
                 });
             }
 
+            /// Removes each of `els` and its subtree, as `remove` one at a
+            /// time does, but a parent losing many children (a filter) has
+            /// its list rewritten once, not once per child. An element
+            /// already gone (below one removed before it) is skipped.
+            pub fn remove_all(&self, cx: &mut Cx, els: &[El]) {
+                if els.is_empty() { return; }
+                cx.transaction(|cx| {
+                    let mut by_parent: Vec<(El, El)> = Vec::with_capacity(els.len());
+                    for &el in els {
+                        assert!(el != ROOT, "the root stays");
+                        if let Some(parent) = cx.get(self.nodes, &el).and_then(|n| n.parent) { by_parent.push((parent, el)); }
+                    }
+                    by_parent.sort_unstable();
+                    for run in by_parent.chunk_by(|a, b| a.0 == b.0) {
+                        let parent = run[0].0;
+                        if let Some(list) = cx.get_mut(self.children, &parent) {
+                            if run.len() == 1 { let el = run[0].1; if let Some(i) = list.iter().rposition(|&c| c == el) { list.remove(i); } }
+                            else { list.retain(|c| run.binary_search_by(|(_, x)| x.cmp(c)).is_err()); }
+                        }
+                    }
+                    let mut stack: Vec<El> = els.to_vec();
+                    while let Some(at) = stack.pop() {
+                        if let Some(kids) = cx.remove(self.children, &at) { stack.extend(kids); }
+                        cx.remove(self.nodes, &at);
+                        cx.remove(self.styles, &at);
+                    }
+                });
+            }
+
             /// Whether `n` is `e` or lies below it.
             pub fn is_below(&self, cx: &Cx, mut n: El, e: El) -> bool {
                 loop {

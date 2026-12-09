@@ -111,7 +111,7 @@ struct RowState<V> {
 /// A region's items rule, erased.
 type Items<'b, K, V> = Box<dyn Fn(&Ctx<'b>) -> Vec<((K, u32), V)> + 'b>;
 /// A region's row builder, erased.
-type RowFn<'b, V> = Box<dyn for<'a, 'c> Fn(Row<'a, 'c, 'b, V>) -> View<'c> + 'b>;
+pub(crate) type RowFn<'b, V> = Box<dyn for<'a, 'c> Fn(Row<'a, 'c, 'b, V>) -> View<'c> + 'b>;
 
 /// `keyed`'s region, over items already keyed by occurrence. The closures
 /// are boxed here, so the region's code is one per key and item type, not
@@ -280,6 +280,174 @@ fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(i
                         }
                     }
                 });
+            }
+        });
+    })))
+}
+
+/// A row of a delta region: its scope, its handlers and its top elements.
+struct DeltaRow {
+    child: Child<'static>,
+    open: Option<crate::rx::HandlerId<bool>>,
+    leaving: bool,
+    landed: bool,
+    place: crate::rx::HandlerId<usize>,
+    tops: Vec<El>,
+    at: usize,
+}
+
+/// A region over a list kept per changed key (`Order`: a selection, a
+/// group): each update reads the keys that changed since the last
+/// (`changed_since`), mounts those that came in before the row of the key
+/// after them, drops those that went, and moves only a key whose place
+/// changed. `rows(S ⊕ δS) = rows(S) ⊕ map(row, δS)` (FAMILIES_UI.md §4.2):
+/// the rows that stay are not visited. Each row's item is its key.
+pub(crate) fn delta_region<'b, K: Ord + Clone + 'static>(order: Box<dyn lists::Order<'b, K> + 'b>, row: RowFn<'b, K>, leave: Option<crate::motion::Motion>) -> View<'b> {
+    View(Inner::Keyed(Box::new(move |cx: &mut Ui<'b>, parent: El, anchor: El| {
+        let this = cx.this();
+        let ids = ID_SCOPE.with(|s| s.get());
+        let owner = PART_OWNER.with(|o| o.get());
+        let contexts = CONTEXTS.with(|c| c.borrow().clone());
+        let row = cx.alloc(row);
+        let order: &'b dyn lists::Order<'b, K> = &**cx.alloc(order);
+        let rows: &'b RefCell<BTreeMap<K, DeltaRow>> = cx.alloc(RefCell::new(BTreeMap::new()));
+        let since: &'b core::cell::Cell<u64> = cx.alloc(core::cell::Cell::new(0));
+        let update: &'b core::cell::Cell<u64> = cx.alloc(core::cell::Cell::new(0));
+        let landed: Input<'b, u64> = cx.input(0);
+        cx.rule_effect(move |cx| (order.stamp(cx), cx[landed]), move |cx, _| {
+            let now = update.get() + 1;
+            update.set(now);
+            let done: Vec<K> = rows.borrow().iter().filter(|(_, row)| row.leaving && row.landed).map(|(k, _)| k.clone()).collect();
+            for key in done {
+                if let Some(row) = { let r = rows.borrow_mut().remove(&key); r } { cx.dispose(unsafe { erase::<_, Child<'b>>(row.child) }); }
+            }
+            let (changed, count) = order.changed(cx, since.get());
+            since.set(count);
+            let changed: Vec<K> = match changed {
+                Some(keys) => keys,
+                // Not known: every row and every key shown.
+                None => {
+                    let mut all = order.keys(cx);
+                    all.extend(rows.borrow().keys().cloned());
+                    all.sort();
+                    all.dedup();
+                    all
+                }
+            };
+            // Where each changed key stands now; those gone go first, before
+            // new rows mount (as in `region`).
+            let mut shown: Vec<K> = Vec::new();
+            let mut places: BTreeMap<K, Option<K>> = BTreeMap::new();
+            let mut structural = false;
+            for key in changed {
+                match order.next(cx, &key) {
+                    Some(next) => { places.insert(key.clone(), next); shown.push(key); }
+                    None => {
+                        let gone = rows.borrow().get(&key).is_some_and(|row| !row.leaving);
+                        if !gone { continue; }
+                        structural = true;
+                        match leave {
+                            Some(_) => {
+                                let open = {
+                                    let mut rows = rows.borrow_mut();
+                                    let row = rows.get_mut(&key).expect("a gone row is a row");
+                                    row.leaving = true;
+                                    row.open
+                                };
+                                if let Some(open) = open { cx.call(local(open), &false); }
+                            }
+                            None => if let Some(row) = { let r = rows.borrow_mut().remove(&key); r } { cx.dispose(unsafe { erase::<_, Child<'b>>(row.child) }); },
+                        }
+                    }
+                }
+            }
+            // Last first: each key's next row is in place when it is placed.
+            order.sort(cx, &mut shown);
+            for key in shown.iter().rev() {
+                // The element the row goes before: the first top of the next
+                // row that has one, else the region's end.
+                let before_el = {
+                    let rows = rows.borrow();
+                    let mut next = places.get(key).cloned().flatten();
+                    loop {
+                        match next {
+                            None => break anchor,
+                            Some(n) => match rows.get(&n).and_then(|row| row.tops.first().copied()) {
+                                Some(el) => break el,
+                                None => next = match places.get(&n) { Some(p) => p.clone(), None => order.next(cx, &n).flatten() },
+                            },
+                        }
+                    }
+                };
+                let existing = rows.borrow_mut().get_mut(key).map(|row| {
+                    if row.leaving { row.leaving = false; row.landed = false; }
+                    (row.open, row.tops.clone())
+                });
+                match existing {
+                    Some((open, tops)) => {
+                        if let Some(open) = open { cx.call(local(open), &true); }
+                        // Moved only where it no longer stands just before.
+                        let Some(&last) = tops.last() else { continue };
+                        let after = graph::with(|g| g.next_sibling(last)).flatten();
+                        if after != Some(before_el) {
+                            structural = true;
+                            graph::with(|g| { let mut next = Some(before_el); for &el in tops.iter().rev() { g.move_before(el, next); next = Some(el); } });
+                        }
+                    }
+                    None => {
+                        structural = true;
+                        let before = graph::with(|g| g.prev_sibling(before_el)).flatten();
+                        let (child, (place, open)) = scope_raw(cx, this, |scoped| {
+                            // SAFETY: as in `Sub::deref`.
+                            let sub = unsafe { &mut *(scoped as *mut _ as *mut Sub<'_, 'b>) };
+                            let item = sub.input(key.clone());
+                            let index = sub.input(0usize);
+                            let place = sub.handler(move |cx, at: &usize| cx.set(index, *at));
+                            let shown = leave.map(|_| sub.input(true));
+                            let open = shown.map(|shown| sub.handler(move |cx, on: &bool| if cx[shown] != *on { cx[shown] = *on }));
+                            let presence = match (leave, shown) {
+                                (Some(motion), Some(shown)) => {
+                                    let open = sub.derive(move |cx| cx[shown]);
+                                    let start = (now > 1).then_some(0.0);
+                                    let progress = sub.animated_from(start, move |cx| if cx[shown] { 1.0 } else { 0.0 }, move |_| motion.ms());
+                                    let key = key.clone();
+                                    sub.effect(move |cx| !cx[shown] && cx[progress] <= 0.0, move |cx, out| if out {
+                                        if let Some(row) = rows.borrow_mut().get_mut(&key) { row.landed = true; }
+                                        cx[landed] += 1;
+                                    });
+                                    Presence(Some((open, progress)))
+                                }
+                                _ => Presence(None),
+                            };
+                            with_contexts(contexts.clone(), || with_part_owner(owner, || with_id_scope(ids, || {
+                                let view = row(Row { cx: &mut *sub, item, index, presence });
+                                with_insert(Some((parent, before_el)), || mount_view(sub, view, parent));
+                            })));
+                            // SAFETY: as in `region`: kept with the row's scope.
+                            unsafe { (erase::<_, crate::rx::HandlerId<usize>>(place), open.map(|o| erase::<_, crate::rx::HandlerId<bool>>(o))) }
+                        });
+                        let child: Child<'static> = unsafe { erase(child) };
+                        let tops: Vec<El> = graph::with(|g| {
+                            let mut tops = Vec::new();
+                            let mut at = g.prev_sibling(before_el);
+                            while let Some(el) = at && Some(el) != before {
+                                tops.push(el);
+                                at = g.prev_sibling(el);
+                            }
+                            tops.reverse();
+                            tops
+                        }).unwrap_or_default();
+                        rows.borrow_mut().insert(key.clone(), DeltaRow { child, open, leaving: false, landed: false, place, tops, at: usize::MAX });
+                    }
+                }
+            }
+            // Places: a change of rows moves those after it (a write only
+            // where a row's place changed, so only its readers re-run).
+            if structural {
+                for (i, key) in order.keys(cx).iter().enumerate() {
+                    let call = rows.borrow_mut().get_mut(key).and_then(|row| (row.at != i).then(|| { row.at = i; row.place }));
+                    if let Some(place) = call { cx.call(local(place), &i); }
+                }
             }
         });
     })))
