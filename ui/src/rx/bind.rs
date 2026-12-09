@@ -88,11 +88,10 @@ fn deliver_text(_: &mut Ctx<'static>, at: &mut At<TextTarget>, (text, _): &(supe
     let (key, origin) = (text.key(), text.origin());
     target.had = (!text.runs().is_empty(), key.is_some());
     graph::with(|graph| if let Some(data) = graph.data_mut(el) {
-        let extra = data.extra_mut();
         if key.is_some() || had_key {
-            extra.semantics.get_or_insert_with(Default::default).label_message = key;
+            data.extra_mut().semantics.get_or_insert_with(Default::default).label_message = key;
         }
-        extra.text_origin = Some(origin);
+        data.text_origin = Some(origin);
     });
 }
 

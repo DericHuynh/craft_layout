@@ -580,6 +580,9 @@ pub(crate) struct Node {
     z_children: u16,
     /// Its id: 4 bytes, so an element with only an id needs no `Extra`.
     id: Option<crate::name::Id>,
+    /// Where its words came from (`rx::Text`): a message, data, or
+    /// English written in place. A byte, so bound text needs no `Extra`.
+    pub(crate) text_origin: Option<crate::rx::words::TextOrigin>,
     /// The frame that last recomputed its segment (frame numbers modulo
     /// 2^32: only compared for equality with the current frame).
     painted: u32,
@@ -655,9 +658,6 @@ pub(crate) struct Extra {
     has: u32,
     /// A live region: text changing in it is announced.
     pub live: bool,
-    /// Where its words came from (`rx::Text`): a message, data, or
-    /// English written in place.
-    pub text_origin: Option<crate::rx::words::TextOrigin>,
     /// Arrow keys move focus spatially inside it (`arrow_navigation`).
     pub arrows: bool,
     /// Its style's layers and what each sets (`Command::Layers`).
@@ -735,7 +735,6 @@ impl Graph {
                 note("extra.watches_has", extra.watches_has);
                 note("extra.has", extra.has != 0);
                 note("extra.live", extra.live);
-                note("extra.text_origin", extra.text_origin.is_some());
                 note("extra.arrows", extra.arrows);
                 note("extra.layers", extra.layers.is_some());
                 note("extra.scroll", extra.scroll.is_some());
@@ -1030,6 +1029,7 @@ impl Node {
             sets_text: Watched::new(false),
             z_children: 0,
             id: None,
+            text_origin: None,
             painted: 0,
             moved: 0,
             style: Watched::new(style),
@@ -2623,7 +2623,7 @@ impl Graph {
                     self.tree.content_changed(el);
                 }
             }
-            self.tree.keep_params(el, *resolved.params);
+            self.tree.keep_params(el, resolved.params.clone());
         }
     }
 

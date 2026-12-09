@@ -170,6 +170,8 @@ fn mounted(n: usize, item: for<'x> fn(&mut Ui<'x>, usize) -> View<'x>) -> isize 
 }
 
 fn per_element(name: &str, item: for<'x> fn(&mut Ui<'x>, usize) -> View<'x>) -> f64 {
+    // `MEMORY_ONLY=<part of a name>`: that kind alone (for a heap profiler).
+    if std::env::var("MEMORY_ONLY").is_ok_and(|only| !name.contains(&only)) { return 0.0; }
     let (small, large) = (2000, 4000);
     // Warm caches (fonts, shaping) so they count as fixed.
     let _ = mounted(10, item);
@@ -267,7 +269,7 @@ fn inbox_row<'x>(cx: &mut Ui<'x>, i: usize) -> View<'x> {
 
 #[test]
 fn element_costs() {
-    per_layout_node();
+    if std::env::var_os("MEMORY_ONLY").is_none() { per_layout_node(); }
     per_element("empty div", |_, _| column().into());
     per_element("styled div", |_, _| column().w(px(40.0)).h(px(20.0)).bg(rgb(0x336699)).into());
     per_element("text", |_, i| label(Text::data(&format!("row {i}"))).into());

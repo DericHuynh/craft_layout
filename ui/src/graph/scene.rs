@@ -37,19 +37,10 @@ pub(crate) struct Measured {
 /// (`super::Own`: its style, kind, scroll axes and anchor), from which the
 /// scene resolves its style and layout parameters (`Resolved`). `None`
 /// for a node that is not an element.
-#[derive(Clone, Debug)]
+/// Held in place (its style is shared: `Own::style`).
+#[derive(Clone, PartialEq, Debug)]
 pub(crate) struct Styled {
-    own: Option<alloc::sync::Arc<super::Own>>,
-}
-
-impl PartialEq for Styled {
-    fn eq(&self, other: &Self) -> bool {
-        match (&self.own, &other.own) {
-            (Some(a), Some(b)) => alloc::sync::Arc::ptr_eq(a, b) || **a == **b,
-            (None, None) => true,
-            _ => false,
-        }
-    }
+    own: Option<super::Own>,
 }
 
 /// An element's style, resolved (`Grammar::Inherited`): its layout rules
@@ -59,8 +50,26 @@ impl PartialEq for Styled {
 /// (its rules and size). The equations of the store's `Rules`,
 /// `TextStyle` and `refresh_params`, so the scene's projection holds what
 /// the store keeps.
-#[derive(Clone, PartialEq, Debug)]
-pub(crate) struct Resolved {
+///
+/// Held once per distinct value (`interned`): the elements of a template
+/// built many times (a list's rows) resolve to a few values, which every
+/// element of a site shares, and the store keeps the same parameters
+/// (`Elements::keep_params`).
+#[derive(Clone, Debug)]
+pub(crate) struct Resolved(alloc::sync::Arc<Values>);
+
+impl core::ops::Deref for Resolved {
+    type Target = Values;
+    fn deref(&self) -> &Values { &self.0 }
+}
+
+impl PartialEq for Resolved {
+    fn eq(&self, other: &Self) -> bool { alloc::sync::Arc::ptr_eq(&self.0, &other.0) || *self.0 == *other.0 }
+}
+
+/// What [`Resolved`] holds.
+#[derive(Clone, Debug)]
+pub(crate) struct Values {
     window: crate::style::LayoutDefaults,
     rules: super::RulesNode,
     pub(crate) text: crate::style::ResolvedText,
@@ -70,13 +79,25 @@ pub(crate) struct Resolved {
     pub(crate) floor: crate::style::ContentFloor,
 }
 
+impl PartialEq for Values {
+    fn eq(&self, other: &Self) -> bool {
+        let style = match (&self.style, &other.style) {
+            (Some(a), Some(b)) => alloc::sync::Arc::ptr_eq(a, b) || **a == **b,
+            (None, None) => true,
+            _ => false,
+        };
+        self.floor == other.floor && self.window == other.window && self.rules == other.rules && self.text == other.text && style
+            && (alloc::sync::Arc::ptr_eq(&self.params, &other.params) || *self.params == *other.params)
+    }
+}
+
 impl Resolved {
     /// What the root inherits under the window's rules `window`.
     fn above_root(window: crate::style::LayoutDefaults) -> Self {
-        Resolved {
+        Resolved(alloc::sync::Arc::new(Values {
             window, rules: super::RulesNode::above_root(window), text: crate::style::ResolvedText::default(),
             style: None, params: alloc::sync::Arc::new(LayoutParams::DEFAULT), floor: crate::style::ContentFloor::None,
-        }
+        }))
     }
 
     /// Its layout rules (`Graph::layout_rules`).
@@ -88,24 +109,37 @@ crate::local::ui_local! {
     /// share one (a kilobyte each), as the store's `ParamsTable` shares
     /// them. Per thread: resolve's steps may run on the pool.
     static PARAMS: RefCell<Vec<alloc::sync::Arc<LayoutParams>>> = RefCell::new(Vec::new());
+    /// Resolved values lately made, most recent first (`interned`).
+    static RESOLVED: RefCell<Vec<Resolved>> = RefCell::new(Vec::new());
 }
 
-/// `params`, shared with an equal one lately made.
-fn shared(params: LayoutParams) -> alloc::sync::Arc<LayoutParams> {
-    /// Parameters kept to share, at most.
-    const KEPT: usize = 32;
-    PARAMS.with(|kept| {
-        let mut kept = kept.borrow_mut();
-        if let Some(i) = kept.iter().position(|p| **p == params) {
-            let found = kept[i].clone();
-            if i > 0 { kept[..=i].rotate_right(1); }
-            return found;
-        }
-        let made = alloc::sync::Arc::new(params);
-        if kept.len() == KEPT { kept.pop(); }
-        kept.insert(0, made.clone());
-        made
-    })
+/// Values kept to share, at most: more than a list row's elements, so a
+/// row's sites find theirs as the next row is built.
+const KEPT: usize = 64;
+
+/// The one of `kept` (values lately made) that holds `value`, moved to
+/// the front; else `value` made into one, put in front.
+fn share<V, T: Clone>(kept: &mut Vec<T>, value: V, holds: impl Fn(&T, &V) -> bool, make: impl FnOnce(V) -> T) -> T {
+    if let Some(i) = kept.iter().position(|t| holds(t, &value)) {
+        let found = kept[i].clone();
+        if i > 0 { kept[..=i].rotate_right(1); }
+        return found;
+    }
+    let made = make(value);
+    if kept.len() == KEPT { kept.pop(); }
+    kept.insert(0, made.clone());
+    made
+}
+
+/// `params`, shared with an equal one lately made (the store's and the
+/// scene's).
+pub(crate) fn shared(params: LayoutParams) -> alloc::sync::Arc<LayoutParams> {
+    PARAMS.with(|kept| share(&mut kept.borrow_mut(), params, |p, v| **p == *v, alloc::sync::Arc::new))
+}
+
+/// `values` resolved, shared with an equal value lately made.
+fn interned(values: Values) -> Resolved {
+    RESOLVED.with(|kept| share(&mut kept.borrow_mut(), values, |r, v| *r.0 == *v, |v| Resolved(alloc::sync::Arc::new(v))))
 }
 
 impl Grammar for Params {
@@ -113,10 +147,10 @@ impl Grammar for Params {
     type Content = Measured;
     type Inherited = Resolved;
     fn step(&self, passed: &Resolved, style: &Styled) -> Resolved {
-        let own = style.own.as_deref();
+        let own = style.own.as_ref();
         let rules = super::rules_step(passed.window, own.map(super::Own::rules), &passed.rules);
         let Some(own) = own else {
-            return Resolved { rules, text: crate::style::ResolvedText::default(), style: None, params: shared(LayoutParams::DEFAULT), floor: crate::style::ContentFloor::None, ..passed.clone() };
+            return interned(Values { window: passed.window, rules, text: crate::style::ResolvedText::default(), style: None, params: shared(LayoutParams::DEFAULT), floor: crate::style::ContentFloor::None });
         };
         let text = own.style.text.inherit(&passed.text);
         let fits = |p: &LayoutParams| [crate::style::content_sized(p, craft_layout::Axis::X), crate::style::content_sized(p, craft_layout::Axis::Y)];
@@ -136,7 +170,7 @@ impl Grammar for Params {
             if params.rules.size.x == Size::Fill { params.rules.size.x = Size::FitContent; }
             if params.rules.size.y == Size::Fill { params.rules.size.y = Size::FitContent; }
         }
-        Resolved { window: passed.window, rules, text, style: Some(own.style.clone()), params: shared(params), floor }
+        interned(Values { window: passed.window, rules, text, style: Some(own.style.clone()), params: shared(params), floor })
     }
 
     fn params<'a>(&self, _: &'a Styled, _: Option<&Measured>, resolved: &'a Resolved) -> craft_scene::Lent<'a> {
@@ -149,7 +183,7 @@ impl Grammar for Params {
     /// keeps outside them): gap rules a grid paints from its tracks, text
     /// that fits its room.
     fn refused(&self, style: &Styled, _: Option<&Measured>, resolved: &Resolved, params: &LayoutParams) -> Option<alloc::string::String> {
-        let own = style.own.as_deref()?;
+        let own = style.own.as_ref()?;
         let text = params.measure.text != craft_layout::TextContent::None;
         if own.style.gap_rules.iter().any(Option::is_some) && matches!(params.layout.arrangement, craft_layout::ChildrenLayout::Grid { .. }) {
             Some("gap rules in a grid (painted from craft_layout's tracks)".into())
@@ -269,7 +303,7 @@ struct Live {
 
 /// `el`'s own style as the scene takes it.
 fn styled(tree: &Elements, el: El, viewport: Xy<f32>) -> Styled {
-    Styled { own: tree.context(el).map(|data| alloc::sync::Arc::new(super::Own::of(data, viewport))) }
+    Styled { own: tree.context(el).map(|data| super::Own::of(data, viewport)) }
 }
 
 /// `el`'s text as the scene takes it.

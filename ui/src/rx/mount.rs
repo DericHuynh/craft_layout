@@ -154,7 +154,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                 });
                 cx.effect(move |cx| cx[words].0, move |cx, _| {
                     graph::set(el, graph::Attr::Text(ElementText::Owned(cx[words].1.clone())));
-                    graph::with(|graph| if let Some(data) = graph.data_mut(el) { data.extra_mut().text_origin = Some(super::words::TextOrigin::Data); });
+                    graph::with(|graph| if let Some(data) = graph.data_mut(el) { data.text_origin = Some(super::words::TextOrigin::Data); });
                 });
             }
             if names.iter().any(Option::is_some) {

@@ -4,12 +4,13 @@
 //!
 //! An element is an [`El`]: a slot and the generation that slot had when the
 //! element was made, so a handle to a removed element finds nothing even
-//! after its slot is reused. Parameters are interned (`ParamsTable`): elements
-//! built alike share one. Edits are written through to the scene as they
+//! after its slot is reused. Parameters are the scene's (`scene::shared`):
+//! elements built alike share one, with the scene's resolved style. Edits are written through to the scene as they
 //! are made (`scene::linked`, `unlinked`, `restyled`, `content`).
 
 use alloc::vec::Vec;
-use craft_layout::{BatchLayoutStats, ChildrenLayout, LayoutParams, Lu, ParamsId, ParamsTable, XyRect};
+use alloc::sync::Arc;
+use craft_layout::{BatchLayoutStats, ChildrenLayout, LayoutParams, Lu, XyRect};
 
 use super::Node;
 
@@ -38,7 +39,7 @@ struct Slot {
     next: u32,
     prev: u32,
     /// Its parameters; `None` for a free slot.
-    params: Option<ParamsId>,
+    params: Option<Arc<LayoutParams>>,
     /// Hidden: it or an ancestor is disabled (it has no rectangle then).
     hidden: bool,
     /// A rectangle was written since it was made.
@@ -57,7 +58,6 @@ pub(crate) struct Elements {
     nodes: Vec<Option<Node>>,
     /// Each element's last solved absolute rectangle, by slot.
     rects: Vec<XyRect>,
-    params: ParamsTable,
     free: Vec<u32>,
     /// The elements whose rectangle changed since `take_moved`.
     moved: Vec<El>,
@@ -71,9 +71,9 @@ pub(crate) struct Elements {
 impl Elements {
     /// A tree of one element, the root, with `params` and `node`.
     pub(crate) fn new(params: LayoutParams, node: Node) -> Self {
-        let mut tree = Elements { slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), params: ParamsTable::new(), free: Vec::new(), moved: Vec::new(), carried: Vec::new() };
-        let id = tree.params.intern(&params);
-        tree.slots.push(Slot { generation: 0, parent: NONE, first: NONE, last: NONE, next: NONE, prev: NONE, params: Some(id), hidden: params.node.disabled, published: false });
+        let mut tree = Elements { slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), free: Vec::new(), moved: Vec::new(), carried: Vec::new() };
+        let hidden = params.node.disabled;
+        tree.slots.push(Slot { generation: 0, parent: NONE, first: NONE, last: NONE, next: NONE, prev: NONE, params: Some(super::scene::shared(params)), hidden, published: false });
         tree.nodes.push(Some(node));
         tree.rects.push(XyRect::default());
         tree
@@ -125,7 +125,7 @@ impl Elements {
 
     /// `el`'s layout parameters, as it was given them.
     pub(crate) fn params(&self, el: El) -> Option<&LayoutParams> {
-        Some(self.params.get(self.slot(el)?.params?))
+        self.slot(el)?.params.as_deref()
     }
 
     /// `el`'s graph data.
@@ -159,8 +159,8 @@ impl Elements {
     /// or last; `None` when `parent` is not in the tree.
     pub(crate) fn add(&mut self, parent: El, before: Option<El>, params: LayoutParams, node: Node) -> Option<El> {
         let parent_hidden = self.slot(parent)?.hidden;
-        let id = self.params.intern(&params);
-        let slot = Slot { generation: 0, parent: NONE, first: NONE, last: NONE, next: NONE, prev: NONE, params: Some(id), hidden: parent_hidden || params.node.disabled, published: false };
+        let hidden = parent_hidden || params.node.disabled;
+        let slot = Slot { generation: 0, parent: NONE, first: NONE, last: NONE, next: NONE, prev: NONE, params: Some(super::scene::shared(params)), hidden, published: false };
         let index = match self.free.pop() {
             Some(index) => {
                 let generation = self.slots[index as usize].generation.wrapping_add(1);
@@ -215,9 +215,7 @@ impl Elements {
         while let Some(index) = stack.pop() {
             let slot = &mut self.slots[index as usize];
             let mut child = slot.first;
-            if let Some(params) = slot.params.take() {
-                self.params.release(params);
-            }
+            slot.params = None;
             self.nodes[index as usize] = None;
             self.free.push(index);
             while child != NONE {
@@ -230,14 +228,17 @@ impl Elements {
 
     /// Keeps `el`'s layout parameters as the scene resolved them
     /// (`Graph::take_resolved`).
-    pub(crate) fn keep_params(&mut self, el: El, params: LayoutParams) {
-        let Some(id) = self.slot(el).and_then(|slot| slot.params) else { return };
-        let old = *self.params.get(id);
-        if old == params {
+    pub(crate) fn keep_params(&mut self, el: El, params: Arc<LayoutParams>) {
+        let Some(old) = self.slot(el).and_then(|slot| slot.params.clone()) else { return };
+        if Arc::ptr_eq(&old, &params) { return; }
+        if *old == *params {
+            // The same parameters: the scene's record, held once.
+            self.slots[el.index as usize].params = Some(params);
             return;
         }
-        self.slots[el.index as usize].params = Some(self.params.replace(id, &params));
-        if old.node.disabled != params.node.disabled {
+        let disabled = params.node.disabled;
+        self.slots[el.index as usize].params = Some(params);
+        if old.node.disabled != disabled {
             let above = self.parent(el).and_then(|parent| self.slot(parent)).is_some_and(|slot| slot.hidden);
             self.set_hidden(el, above);
         }
@@ -352,8 +353,8 @@ impl Elements {
         let mut stack = alloc::vec![(el.index, above)];
         while let Some((index, above)) = stack.pop() {
             let slot = &mut self.slots[index as usize];
-            let Some(params) = slot.params else { continue };
-            let hidden = above || self.params.get(params).node.disabled;
+            let Some(params) = &slot.params else { continue };
+            let hidden = above || params.node.disabled;
             slot.hidden = hidden;
             let mut child = slot.first;
             while child != NONE {
