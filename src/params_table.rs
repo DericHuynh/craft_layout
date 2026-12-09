@@ -1,11 +1,13 @@
 //! Interned layout parameters: elements built alike share one
-//! [`LayoutParams`] (160 bytes), and each node holds a 4-byte id.
+//! [`LayoutParams`] (over a kilobyte), and each node holds a 4-byte id.
 //!
 //! Entries are reference counted and compared bit for bit
-//! (`SameInput`). A lookup checks a few recently used entries, which is
-//! where siblings built from one template find their params; a miss adds
-//! an entry (reusing freed ones). A tree whose nodes all differ costs four
-//! bytes more per node than storing the params inline.
+//! (`SameInput`). A lookup checks the entry last found, then the entries
+//! whose fingerprint (a hash of a few fields `SameInput` compares) is the
+//! same; a miss adds an entry (reusing freed ones). A list whose rows hold
+//! a dozen kinds of element keeps a dozen entries, however long it is. A
+//! tree whose nodes all differ costs four bytes more per node than storing
+//! the params inline.
 #![allow(unexpected_cfgs)]
 
 #[cfg(not(verus_keep_ghost))]
@@ -45,8 +47,33 @@ impl ParamsId {
     }
 }
 
+/// A hash of fields `SameInput` compares by their bits (sizes' and
+/// arrangements' variants, paddings, flags): params alike have the same
+/// one. It only narrows the entries a lookup compares.
 #[cfg(not(verus_keep_ghost))]
-const RECENT: usize = 8;
+fn fingerprint(p: &LayoutParams) -> u64 {
+    use core::hash::{Hash, Hasher};
+    struct Fx(u64);
+    impl Hasher for Fx {
+        fn finish(&self) -> u64 { self.0 }
+        fn write(&mut self, bytes: &[u8]) { for &b in bytes { self.write_u64(u64::from(b)); } }
+        fn write_u64(&mut self, x: u64) { self.0 = (self.0.rotate_left(5) ^ x).wrapping_mul(0x517c_c1b7_2722_0a95); }
+        fn write_u32(&mut self, x: u32) { self.write_u64(u64::from(x)); }
+        fn write_usize(&mut self, x: usize) { self.write_u64(x as u64); }
+        fn write_isize(&mut self, x: isize) { self.write_u64(x as u64); }
+    }
+    use core::mem::discriminant;
+    let mut h = Fx(0);
+    let r = &p.rules;
+    discriminant(&r.size.x).hash(&mut h);
+    discriminant(&r.size.y).hash(&mut h);
+    h.write_u64(u64::from(r.min.x.is_some()) | u64::from(r.min.y.is_some()) << 1 | u64::from(r.max.x.is_some()) << 2 | u64::from(r.max.y.is_some()) << 3);
+    for v in r.padding.x.iter().chain(&r.padding.y) { h.write_u64(v.to_bits() as u64); }
+    discriminant(&p.layout.arrangement).hash(&mut h);
+    discriminant(&p.measure.text).hash(&mut h);
+    h.write_u64(u64::from(p.item.free_placement) | u64::from(p.node.disabled) << 1);
+    h.finish()
+}
 
 #[cfg(not(verus_keep_ghost))]
 /// Interned [`LayoutParams`]: what a tree keeps for each node is a 4-byte
@@ -59,8 +86,11 @@ pub struct ParamsTable {
     extensions: Vec<crate::declarations::Extensions>,
     counts: Vec<u32>,
     free: Vec<u32>,
-    recent: [u32; RECENT],
-    next: usize,
+    /// The entry last found or added.
+    last: u32,
+    /// Entries by fingerprint (`fingerprint`); a freed one stays listed
+    /// until it is reused.
+    index: alloc::collections::BTreeMap<u64, Vec<u32>>,
 }
 
 #[cfg(not(verus_keep_ghost))]
@@ -78,15 +108,28 @@ impl ParamsTable {
 
     /// An id for `params`, holding one more reference.
     pub fn intern(&mut self, params: &LayoutParams) -> ParamsId {
-        for &slot in &self.recent {
+        let live = |table: &Self, slot: u32| {
             let index = slot as usize;
-            if index < self.entries.len() && self.counts[index] > 0 && self.entries[index].same_input(params) {
-                self.counts[index] += 1;
-                return ParamsId::new(slot);
-            }
+            index < table.entries.len() && table.counts[index] > 0 && table.entries[index].same_input(params)
+        };
+        if live(self, self.last) {
+            self.counts[self.last as usize] += 1;
+            return ParamsId::new(self.last);
+        }
+        let print = fingerprint(params);
+        if let Some(&slot) = self.index.get(&print).and_then(|slots| slots.iter().find(|&&slot| live(self, slot))) {
+            self.counts[slot as usize] += 1;
+            self.last = slot;
+            return ParamsId::new(slot);
         }
         let slot = match self.free.pop() {
             Some(slot) => {
+                // Listed under its old params' fingerprint until now.
+                let old = fingerprint(&self.entries[slot as usize]);
+                if let Some(slots) = self.index.get_mut(&old) {
+                    slots.retain(|&s| s != slot);
+                    if slots.is_empty() { self.index.remove(&old); }
+                }
                 self.entries[slot as usize] = *params;
                 self.extensions[slot as usize] = params.extensions();
                 self.counts[slot as usize] = 1;
@@ -99,8 +142,8 @@ impl ParamsTable {
                 (self.entries.len() - 1) as u32
             }
         };
-        self.recent[self.next] = slot;
-        self.next = (self.next + 1) % RECENT;
+        self.index.entry(print).or_default().push(slot);
+        self.last = slot;
         ParamsId::new(slot)
     }
 

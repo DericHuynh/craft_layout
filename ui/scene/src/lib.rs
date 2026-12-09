@@ -45,6 +45,7 @@
 extern crate alloc;
 
 use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::borrow::Cow;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::cell::RefCell;
@@ -92,8 +93,9 @@ pub trait Grammar: 'static {
     /// its own style.
     fn step(&self, passed: &Self::Inherited, style: &Self::Style) -> Self::Inherited;
     /// Its layout parameters, from its own style, its content (if any) and
-    /// its resolved value.
-    fn params(&self, style: &Self::Style, content: Option<&Self::Content>, resolved: &Self::Inherited) -> LayoutParams;
+    /// its resolved value: borrowed from the style where it holds them
+    /// (they are large, and read for every element a pass builds).
+    fn params<'a>(&self, style: &'a Self::Style, content: Option<&Self::Content>, resolved: &Self::Inherited) -> Cow<'a, LayoutParams>;
     /// The size of its content, wrapped at `wrap` if given, in its resolved
     /// style.
     fn measure(&self, content: &Self::Content, resolved: &Self::Inherited, wrap: Option<Lu>) -> Xy<Lu>;
@@ -458,12 +460,12 @@ macro_rules! scene_for {
 
         impl<G: Grammar> flat::View for SceneView<'_, G> {
             fn live(&self, el: El) -> bool { self.cx.get(self.nodes, &el).is_some() }
-            fn params(&self, el: El) -> Option<LayoutParams> {
+            fn params(&self, el: El) -> Option<Cow<'_, LayoutParams>> {
                 let node = self.cx.get(self.nodes, &el)?;
                 Some(self.g.params(&node.style, node.content.as_ref(), inherited::<G>(self.cx, self.resolved, el)?))
             }
             fn parent(&self, el: El) -> Option<El> { self.cx.get(self.nodes, &el)?.parent }
-            fn children(&self, el: El) -> Vec<El> { self.cx.get(self.children, &el).cloned().unwrap_or_default() }
+            fn children(&self, el: El) -> &[El] { self.cx.get(self.children, &el).map_or(&[], |c| c.as_slice()) }
             fn has_content(&self, el: El) -> bool { self.cx.get(self.nodes, &el).is_some_and(|n| n.content.is_some()) }
             fn measure(&self, el: El, wrap: Option<Lu>) -> Xy<Lu> {
                 self.cx.get(self.nodes, &el).and_then(|node| Some(self.g.measure(node.content.as_ref()?, inherited::<G>(self.cx, self.resolved, el)?, wrap))).unwrap_or(Xy::new(Lu::ZERO, Lu::ZERO))
@@ -479,7 +481,7 @@ macro_rules! scene_for {
             fn wraps(&self, el: El) -> bool {
                 self.cx.get(self.nodes, &el).and_then(|node| Some(self.g.wraps(node.content.as_ref()?, inherited::<G>(self.cx, self.resolved, el)?))).unwrap_or(true)
             }
-            fn facts(&self, el: El) -> flat::Facts {
+            fn facts(&self, el: El) -> flat::Facts<'_> {
                 let children = self.cx.get(self.children, &el).map_or(0, |c| c.len());
                 let (Some(node), Some(resolved)) = (self.cx.get(self.nodes, &el), inherited::<G>(self.cx, self.resolved, el)) else {
                     let parent = self.cx.get(self.nodes, &el).and_then(|n| n.parent);
@@ -530,7 +532,7 @@ macro_rules! scene_for {
             cx.untrack(|cx| {
                 let params_of = |el: El| -> Option<LayoutParams> {
                     let node = cx.get(nodes, &el)?;
-                    Some(g.params(&node.style, node.content.as_ref(), inherited::<G>(cx, resolved, el)?))
+                    Some(g.params(&node.style, node.content.as_ref(), inherited::<G>(cx, resolved, el)?).into_owned())
                 };
                 // Without inheritance a changed value is the root's, so
                 // every element's.
@@ -658,7 +660,7 @@ macro_rules! scene_for {
             let mut stack = alloc::vec![(el, parent, at)];
             while let Some((el, parent, at)) = stack.pop() {
                 let (Some(node), Some(value)) = (cx.get(nodes, &el), inherited::<G>(cx, resolved, el)) else { continue };
-                let params = g.params(&node.style, node.content.as_ref(), value);
+                let params = g.params(&node.style, node.content.as_ref(), value).into_owned();
                 if st.tree.live(el) {
                     st.tree.set_params(el, params);
                     st.tree.place(el, parent, at);

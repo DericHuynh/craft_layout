@@ -37,16 +37,16 @@ impl Grammar for Toy {
         Resolved { font: style.font.unwrap_or(passed.font), color: style.color.unwrap_or(passed.color) }
     }
 
-    fn params(&self, style: &Style, content: Option<&String>, _: &Resolved) -> LayoutParams {
+    fn params<'a>(&self, style: &'a Style, content: Option<&String>, _: &Resolved) -> std::borrow::Cow<'a, LayoutParams> {
         let axis = if style.row { Axis::X } else { Axis::Y };
         let width = if style.fill { Size::Fill } else { style.width.map_or(Size::FitContent, |w| Size::Pixels(Lu::px(w))) };
-        LayoutParams {
+        std::borrow::Cow::Owned(LayoutParams {
             rules: BoxRules { size: Xy::new(width, Size::FitContent), padding: Xy::new([Lu::px(style.pad); 2], [Lu::px(style.pad); 2]), ..LayoutParams::DEFAULT.rules },
             // A text lays out no children.
             layout: if content.is_some() { LayoutParams::DEFAULT.layout } else { ChildrenParams { arrangement: ChildrenLayout::Sequence { arrange: Arrange::Start, axis, spacing: Lu::px(style.gap), lines: None }, ..LayoutParams::DEFAULT.layout } },
             measure: Measure { text: if content.is_some() { TextContent::Fixed } else { TextContent::None }, ..LayoutParams::DEFAULT.measure },
             ..LayoutParams::DEFAULT
-        }
+        })
     }
 
     /// Half the font size a character, one font size a line.

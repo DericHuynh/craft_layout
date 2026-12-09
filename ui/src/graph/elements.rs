@@ -165,6 +165,9 @@ impl Elements {
         (slot.published && !slot.hidden).then(|| self.rects[el.index as usize])
     }
 
+    /// How many slots it has, live or free: at least its element count.
+    pub(crate) fn slot_count(&self) -> usize { self.slots.len() }
+
     /// A view of `el`.
     pub(crate) fn view(&self, el: El) -> Option<ElView<'_>> {
         self.slot(el)?;

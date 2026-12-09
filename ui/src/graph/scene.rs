@@ -42,10 +42,19 @@ pub(crate) struct Measured {
 /// parameters, and why craft_flat cannot carry it beyond them (what the
 /// store keeps outside its parameters: gap rules a grid paints from its
 /// tracks, text that fits its room).
-#[derive(Clone, Copy, PartialEq, Debug)]
+///
+/// The parameters are shared: they are large, and elements built alike
+/// (a list's rows) have the same ones (`plan_of`).
+#[derive(Clone, Debug)]
 pub(crate) struct Styled {
-    params: LayoutParams,
+    params: alloc::rc::Rc<LayoutParams>,
     refused: Option<&'static str>,
+}
+
+impl PartialEq for Styled {
+    fn eq(&self, other: &Self) -> bool {
+        self.refused == other.refused && (alloc::rc::Rc::ptr_eq(&self.params, &other.params) || *self.params == *other.params)
+    }
 }
 
 /// What the store says of `el` beyond its parameters: why craft_flat
@@ -71,8 +80,8 @@ impl Grammar for Params {
 
     fn step(&self, _: &(), _: &Styled) {}
 
-    fn params(&self, style: &Styled, _: Option<&Measured>, _: &()) -> LayoutParams {
-        style.params
+    fn params<'a>(&self, style: &'a Styled, _: Option<&Measured>, _: &()) -> alloc::borrow::Cow<'a, LayoutParams> {
+        alloc::borrow::Cow::Borrowed(&style.params)
     }
 
     fn flat(&self) -> bool { flat_in_scene() }
@@ -261,10 +270,18 @@ fn plan(g: &mut Graph, first: bool) -> Plan {
 /// The same, of the store alone.
 fn plan_of(tree: &mut Elements, first: bool, window: Xy<Lu>, scale: Option<craft_layout::PixelScale>) -> Plan {
     let root = tree.root();
-    let params = tree.params(root).copied().unwrap_or(LayoutParams::DEFAULT);
-    let root_params = Styled { params, refused: outside_params(tree, root, &params).0 };
-    let put = |tree: &Elements, el: El, parent: Option<El>, depth: u32| {
-        let params = tree.params(el).copied().unwrap_or(LayoutParams::DEFAULT);
+    // One shared copy of each interned entry the pass reads: the store
+    // keeps its entries in place while the pass reads it, so an entry's
+    // address names it.
+    let mut shared: hashbrown::HashMap<usize, alloc::rc::Rc<LayoutParams>> = hashbrown::HashMap::new();
+    let mut share = |params: Option<&LayoutParams>| match params {
+        Some(p) => shared.entry(p as *const LayoutParams as usize).or_insert_with(|| alloc::rc::Rc::new(*p)).clone(),
+        None => alloc::rc::Rc::new(LayoutParams::DEFAULT),
+    };
+    let params = share(tree.params(root));
+    let root_params = Styled { refused: outside_params(tree, root, &params).0, params };
+    let mut put = |tree: &Elements, el: El, parent: Option<El>, depth: u32| {
+        let params = share(tree.params(el));
         super::flat_census::note(el, &params, tree.first_child(el).is_some());
         let (refused, wraps) = outside_params(tree, el, &params);
         let edits = tree.context(el).map_or(0, |node| node.text_generation());
@@ -274,7 +291,7 @@ fn plan_of(tree: &mut Elements, first: bool, window: Xy<Lu>, scale: Option<craft
         // Everything, parents first and each list in order: the scene is
         // new, so its lists come out as the store's.
         tree.record_touches(true);
-        let mut steps = Vec::new();
+        let mut steps = Vec::with_capacity(tree.slot_count());
         let mut stack = alloc::vec![(root, None, 0u32)];
         let mut kids = Vec::new();
         while let Some((el, parent, depth)) = stack.pop() {
@@ -376,7 +393,7 @@ pub(crate) fn sync() {
         let scene = match SCENE.with(|s| s.get()) {
             Some(scene) => scene,
             None => {
-                let (scene, stats) = UiScene::new(cx, Params, plan.root_params, (), plan.window);
+                let (scene, stats) = UiScene::new(cx, Params, plan.root_params.clone(), (), plan.window);
                 STATS.with(|s| *s.borrow_mut() = Some(stats));
                 SCENE.with(|s| s.set(Some(scene)));
                 scene
@@ -427,7 +444,7 @@ pub(crate) fn pass(window: Xy<Lu>) -> Option<Vec<(El, XyRect)>> {
         let scene = match SCENE.with(|s| s.get()) {
             Some(scene) => scene,
             None => {
-                let (scene, stats) = UiScene::new(cx, Params, plan.root_params, (), plan.window);
+                let (scene, stats) = UiScene::new(cx, Params, plan.root_params.clone(), (), plan.window);
                 STATS.with(|s| *s.borrow_mut() = Some(stats));
                 SCENE.with(|s| s.set(Some(scene)));
                 scene

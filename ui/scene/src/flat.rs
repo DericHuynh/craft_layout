@@ -14,6 +14,7 @@
 //! of its measured sizes. An element craft_flat cannot carry is held as a
 //! plain column, keeping the tree's shape.
 
+use alloc::borrow::Cow;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::rc::Rc;
@@ -31,9 +32,9 @@ const STEPS: usize = 512;
 /// What the engine reads of the scene (the layout rule's inputs).
 pub(crate) trait View {
     fn live(&self, el: El) -> bool;
-    fn params(&self, el: El) -> Option<LayoutParams>;
+    fn params(&self, el: El) -> Option<Cow<'_, LayoutParams>>;
     fn parent(&self, el: El) -> Option<El>;
-    fn children(&self, el: El) -> Vec<El>;
+    fn children(&self, el: El) -> &[El];
     /// Whether it has content to measure.
     fn has_content(&self, el: El) -> bool;
     /// Its content's size wrapped at `wrap`.
@@ -49,12 +50,12 @@ pub(crate) trait View {
     /// Why the style language keeps it from craft_flat, if it does.
     fn refused(&self, el: El, params: &LayoutParams) -> Option<String>;
     /// What a spec is made from, read at once.
-    fn facts(&self, el: El) -> Facts {
+    fn facts(&self, el: El) -> Facts<'_> {
         let params = self.params(el);
         let parent = self.parent(el);
-        let text = params.is_some_and(|p| p.measure.text != TextContent::None);
+        let text = params.as_ref().is_some_and(|p| p.measure.text != TextContent::None);
         Facts {
-            refused: self.refused(el, &params.unwrap_or(LayoutParams::DEFAULT)),
+            refused: self.refused(el, params.as_deref().unwrap_or(&LayoutParams::DEFAULT)),
             parent_free: false,
             measurer: if text { self.measurer(el) } else { None },
             params, parent, children: self.children(el).len(), content: self.has_content(el), wraps: self.wraps(el),
@@ -70,8 +71,8 @@ pub(crate) enum Shape {
 }
 
 /// An element's facts a spec is made from (`View::facts`).
-pub(crate) struct Facts {
-    pub params: Option<LayoutParams>,
+pub(crate) struct Facts<'a> {
+    pub params: Option<Cow<'a, LayoutParams>>,
     /// Why the language keeps it from craft_flat, as declared
     /// (`View::refused` of its own parameters).
     pub refused: Option<String>,
@@ -88,6 +89,8 @@ pub(crate) struct Facts {
 
 /// The engine's state in the layout rule.
 pub(crate) struct Flat {
+    /// Specs lately made (`Specs`).
+    specs: Specs,
     tree: Tree,
     /// Each element's node, by the element's number (elements are numbered
     /// densely from the root's).
@@ -113,9 +116,10 @@ impl Flat {
     /// A tree built from the scene, down from `root`.
     pub(crate) fn build(view: &impl View, root: El) -> Flat {
         let mut uncarried = BTreeMap::new();
-        let spec = spec(view, root, view.facts(root)).map(|(s, _)| s).unwrap_or_else(|reason| { uncarried.insert(root, reason); placeholder() });
+        let mut specs = Specs::default();
+        let spec = spec(view, root, view.facts(root), &mut specs).map(|(s, _)| s).unwrap_or_else(|reason| { uncarried.insert(root, reason); placeholder() });
         let (tree, node) = Tree::new(spec);
-        let mut flat = Flat { tree, nodes: Vec::new(), els: Vec::new(), uncarried, keys: Vec::new(), published: false, free: alloc::collections::BTreeSet::new(), corners: Vec::new() };
+        let mut flat = Flat { specs, tree, nodes: Vec::new(), els: Vec::new(), uncarried, keys: Vec::new(), published: false, free: alloc::collections::BTreeSet::new(), corners: Vec::new() };
         if view.params(root).is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { flat.free.insert(root); }
         flat.map(root, node);
         flat.add_below(view, root);
@@ -155,13 +159,14 @@ impl Flat {
     }
 
     fn add_below(&mut self, view: &impl View, el: El) {
-        let mut stack = alloc::vec![el];
-        while let Some(p) = stack.pop() {
-            let Some(pn) = self.node(p) else { continue };
-            for c in view.children(p) {
-                if self.node(c).is_none() { self.add(view, c, pn, None); }
-                stack.push(c);
-            }
+        // In preorder, each list in order: elements are numbered so, and
+        // the scene finds each one's entries after the last one's.
+        let Some(root) = self.node(el) else { return };
+        let mut stack: Vec<(El, FlatNode)> = view.children(el).iter().rev().map(|&c| (c, root)).collect();
+        while let Some((c, pn)) = stack.pop() {
+            if self.node(c).is_none() { self.add(view, c, pn, None); }
+            let Some(cn) = self.node(c) else { continue };
+            stack.extend(view.children(c).iter().rev().map(|&k| (k, cn)));
         }
     }
 
@@ -186,8 +191,8 @@ impl Flat {
         // Its parent, declared before it, as declared.
         facts.parent_free = facts.parent.is_some_and(|p| self.free.contains(&p));
         debug_assert_eq!(facts.parent_free, facts.parent.and_then(|p| view.params(p)).is_some_and(|pp| matches!(pp.layout.arrangement, ChildrenLayout::Free)), "{el:?}'s parent declared as it lays out");
-        if facts.params.is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { self.free.insert(el); } else { self.free.remove(&el); }
-        match spec(view, el, facts) {
+        if facts.params.as_ref().is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { self.free.insert(el); } else { self.free.remove(&el); }
+        match spec(view, el, facts, &mut self.specs) {
             Ok(s) => { self.uncarried.remove(&el); s }
             Err(reason) => { self.uncarried.insert(el, reason); (placeholder(), None) }
         }
@@ -260,7 +265,7 @@ impl Flat {
         parents.dedup();
         for p in parents {
             let Some(pn) = self.node(p) else { continue };
-            let want: Vec<FlatNode> = view.children(p).into_iter().filter_map(|c| self.node(c)).collect();
+            let want: Vec<FlatNode> = view.children(p).iter().filter_map(|&c| self.node(c)).collect();
             let have: Vec<FlatNode> = self.tree.children(pn).collect();
             if want != have {
                 // The fewest moves: what stands in order stays.
@@ -375,9 +380,37 @@ impl Flat {
 
 /// `el`'s parameters as craft_flat carries them, with its content's
 /// steps; or why it cannot.
-fn spec(view: &impl View, el: El, facts: Facts) -> Result<(Spec, Option<Shape>), String> {
-    let mut params = facts.params.unwrap_or(LayoutParams::DEFAULT);
-    let declared = params;
+/// Specs lately made, by what they were made from: elements built alike
+/// (a list's rows) ask for the same ones, and a spec is made by checking
+/// the parameters it carries field by field.
+#[derive(Default)]
+struct Specs {
+    recent: Vec<(LayoutParams, Content, bool, Spec)>,
+    next: usize,
+}
+
+impl Specs {
+    const KEPT: usize = 8;
+
+    /// `spec_of(params, content, children)`, which reads of the children
+    /// only whether there are none.
+    fn of(&mut self, params: &LayoutParams, content: Content, children: usize) -> Result<Spec, String> {
+        let bare = children == 0;
+        if let Some(&(.., spec)) = self.recent.iter().find(|(p, c, b, _)| *c == content && *b == bare && p == params) {
+            debug_assert_eq!(Ok(spec), spec_of(params, content, children), "a kept spec is the one made");
+            return Ok(spec);
+        }
+        let spec = spec_of(params, content, children).map_err(|m| m.join(" + "))?;
+        let entry = (*params, content, bare, spec);
+        if self.recent.len() < Self::KEPT { self.recent.push(entry) } else { self.recent[self.next] = entry; self.next = (self.next + 1) % Self::KEPT; }
+        Ok(spec)
+    }
+}
+
+fn spec(view: &impl View, el: El, facts: Facts<'_>, specs: &mut Specs) -> Result<(Spec, Option<Shape>), String> {
+    // Copied only where changed below.
+    let mut params: Cow<'_, LayoutParams> = facts.params.unwrap_or(Cow::Borrowed(&LayoutParams::DEFAULT));
+    let mut changed = false;
     let children = facts.children;
     let parent = facts.parent;
     // A free layout (an overlay) places its children each at its own
@@ -391,21 +424,23 @@ fn spec(view: &impl View, el: El, facts: Facts) -> Result<(Spec, Option<Shape>),
         if !lone_root && (fits(r.size.x) || fits(r.size.y) || bound_fits(r.min.x) || bound_fits(r.min.y) || bound_fits(r.max.x) || bound_fits(r.max.y)) {
             return Err("a free layout that fits its children".into());
         }
-        params.layout.arrangement = craft_flat::layout_params::params(&craft_flat::Stack::DEFAULT.into()).layout.arrangement;
+        params.to_mut().layout.arrangement = craft_flat::layout_params::params(&craft_flat::Stack::DEFAULT.into()).layout.arrangement;
+        changed = true;
     }
     if facts.parent_free && !params.item.free_placement {
         let lone_root_child = parent.is_some_and(|p| view.parent(p).is_none() && view.children(p).len() == 1);
         if !lone_root_child {
             if params.item.margin != LayoutParams::DEFAULT.item.margin { return Err("margins in a free layout".into()); }
-            params.item.free_placement = true;
+            params.to_mut().item.free_placement = true;
+            changed = true;
         }
     }
     // Refused as declared, or as laid out where that differs.
-    let refused = if params == declared { facts.refused } else { view.refused(el, &params) };
+    let refused = if changed { view.refused(el, &params) } else { facts.refused };
     if let Some(reason) = refused { return Err(reason); }
     let text = params.measure.text != TextContent::None;
     if text && children > 0 { return Err("text with children".into()); }
-    let spec = spec_of(&params, if text { Content::Measured } else { Content::None }, children).map_err(|m| m.join(" + "))?;
+    let spec = specs.of(&params, if text { Content::Measured } else { Content::None }, children)?;
     if !text { return Ok((spec, None)); }
     if !facts.content { return Err("text without content".into()) }
     // Measured as the solve asks, where the language can.

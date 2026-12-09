@@ -859,6 +859,29 @@ impl Summary {
 #[doc(hidden)]
 pub static WIDE: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(16);
 
+/// Lengths by slot, few or many: dense, with the slots set listed, so a
+/// lookup indexes and a clearing costs what was set.
+#[derive(Default)]
+struct SlotLens { vals: Vec<Len>, set: Vec<u32> }
+
+impl SlotLens {
+    /// What no slot holds.
+    const UNSET: Len = Len::MIN;
+    #[inline]
+    fn get(&self, s: u32) -> Option<Len> { self.vals.get(s as usize).copied().filter(|&v| v != Self::UNSET) }
+    fn insert(&mut self, s: u32, v: Len) {
+        debug_assert!(v != Self::UNSET, "a length");
+        let i = s as usize;
+        if self.vals.len() <= i { self.vals.resize(i + 1, Self::UNSET); }
+        if self.vals[i] == Self::UNSET { self.set.push(s); }
+        self.vals[i] = v;
+    }
+    fn clear(&mut self) {
+        for &s in &self.set { if let Some(v) = self.vals.get_mut(s as usize) { *v = Self::UNSET; } }
+        self.set.clear();
+    }
+}
+
 pub struct Tree {
     parent: Vec<u32>,
     /// A node's last child; the children are a ring through `next`, the
@@ -902,11 +925,11 @@ pub struct Tree {
     sizes: [Vec<Len>; 2],
     /// Along each axis, the contents of the slots that keep one beside
     /// their length ([`engine::Graph::keeps_content`]).
-    contents: [BTreeMap<u32, Len>; 2],
+    contents: [SlotLens; 2],
     /// The min-content lengths read in this solve, by slot and axis: each
     /// folded with its node, or read from the kept lengths where its
     /// subtree did not change ([`Bound::MinContent`]).
-    min_contents: core::cell::RefCell<BTreeMap<(u32, u8), Len>>,
+    min_contents: core::cell::RefCell<[SlotLens; 2]>,
     /// The min-content lengths that read no solved length (its subtree's
     /// declarations and texts alone), by slot and axis (`NO_MIN`: none):
     /// kept across solves, each dropped with an edit in its subtree.
@@ -1044,7 +1067,7 @@ impl Tree {
             stacks: Table::new(Stack::DEFAULT), leaves: Table::new(Leaf::DEFAULT), text_table: Table::new(Text::DEFAULT), grids: Table::new(Grid::DEFAULT),
             texts: Vec::new(), free_texts: Vec::new(), measures: Vec::new(), words: Vec::new(),
             items: Vec::new(), item_table: Table::new(Item::default()), frame_ids: Vec::new(), frame_table: Table::new(Frame::DEFAULT), shape: 1, facts: core::cell::RefCell::new(Vec::new()),
-            kept: [Plane::default(), Plane::default()], sizes: [Vec::new(), Vec::new()], contents: [BTreeMap::new(), BTreeMap::new()], min_contents: core::cell::RefCell::new(BTreeMap::new()), pure_mins: core::cell::RefCell::new(Vec::new()), length_reads: core::cell::Cell::new(0), window: [0; 2],
+            kept: [Plane::default(), Plane::default()], sizes: [Vec::new(), Vec::new()], contents: Default::default(), min_contents: Default::default(), pure_mins: core::cell::RefCell::new(Vec::new()), length_reads: core::cell::Cell::new(0), window: [0; 2],
             solved: false, dirty: Vec::new(), reframed: Vec::new(), wide: Default::default(), scratch: Default::default(), reached: Vec::new(),
         };
         let root = tree.make(root.into(), &[]);
@@ -1842,7 +1865,7 @@ impl Tree {
     /// Lays out what the edits since the last solve can change: the engine
     /// ([`engine::propagate`]) over this tree's links and its kinds' rules.
     fn solve_edits(&mut self, changed: Option<&mut Vec<u32>>, before: [Len; 2]) -> usize {
-        self.min_contents.get_mut().clear();
+        for m in self.min_contents.get_mut() { m.clear(); }
         let mut dirty = core::mem::take(&mut self.dirty);
         for &slot in &dirty { self.drop_pure_mins(slot); }
         dirty.retain(|&slot| self.kind[slot as usize] != Kind::Free && (slot == 0 || self.parent[slot as usize] != NONE));
@@ -2086,7 +2109,7 @@ impl Tree {
         // The fold's, from this solve's lengths; else read from those kept,
         // not kept, as they may not be solved yet.
         if let Some(v) = self.pure_mins.borrow().get(s).map(|m| m[axis]).filter(|&v| v != NO_MIN) { return v; }
-        if let Some(&v) = self.min_contents.borrow().get(&(s as u32, axis as u8)) {
+        if let Some(v) = self.min_contents.borrow()[axis].get(s as u32) {
             self.length_reads.set(self.length_reads.get() + 1);
             return v;
         }
@@ -2246,7 +2269,7 @@ impl Tree {
     /// What slot `s`'s parent reads of it along `axis` given its solved
     /// `length`: its content where it keeps one, else the length.
     fn read_content(&self, s: usize, axis: Axis, length: Len) -> Len {
-        if self.keeps_content_at(s, axis) { self.contents[axis].get(&(s as u32)).copied().unwrap_or(length) } else { length }
+        if self.keeps_content_at(s, axis) { self.contents[axis].get(s as u32).unwrap_or(length) } else { length }
     }
 
     /// A child's contribution to its stack's content along `axis`: its fixed
@@ -2331,7 +2354,7 @@ impl Tree {
 
     /// Lays the whole tree out in `window`.
     fn solve_all(&mut self, window: [Len; 2]) -> usize {
-        self.min_contents.get_mut().clear();
+        for m in self.min_contents.get_mut() { m.clear(); }
         self.pure_mins.get_mut().clear();
         let n = self.kind.len();
         self.window = window;
@@ -2344,8 +2367,10 @@ impl Tree {
         self.sizes = [Vec::new(), Vec::new()];
         let propagated = engine::propagate(&*self, &order);
         let new = propagated.lengths;
-        self.contents = [BTreeMap::new(), BTreeMap::new()];
-        for axis in 0..2 { for (slot, content) in propagated.contents[axis].iter() { self.contents[axis].insert(slot, content); } }
+        for axis in 0..2 {
+            self.contents[axis].clear();
+            for (slot, content) in propagated.contents[axis].iter() { self.contents[axis].insert(slot, content); }
+        }
         // Shown: in the preorder, under no hidden node (parents come first).
         let mut shown = Plane::with_len(n);
         for &slot in &order {
@@ -2846,7 +2871,7 @@ impl engine::Graph for Tree {
         // Its min-content, where a bound reads it: folded with it.
         if self.frame(i).min_content_bounded(axis) {
             let v = self.min_content_with(i, axis, Some(child), Some((other, content_of)));
-            self.min_contents.borrow_mut().insert((s, axis as u8), v);
+            self.min_contents.borrow_mut()[axis].insert(s, v);
         }
         // From a ratio: the other axis's length, not the content.
         if let Size::Aspect(ratio) = self.frame(i).size[axis] {

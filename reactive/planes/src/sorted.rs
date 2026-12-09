@@ -12,6 +12,10 @@
 //! (keys made in rising order fill their blocks). Keys are removed only
 //! when their slots are reused (a collection's slot made by a missing
 //! key's read, which nothing reads any more).
+//!
+//! A lookup first tries where the last one found its key, and the places
+//! next to it: a pass over a tree reads its elements' keys mostly in
+//! order. A key past every other goes straight to the last block.
 
 use alloc::vec::Vec;
 
@@ -55,13 +59,40 @@ fn place<K: Ord>(sorted: &[K], key: &K) -> usize {
 
 struct Block<K> { keys: Vec<K>, slots: Vec<u32> }
 
-pub(crate) struct Sorted<K> { blocks: Vec<Block<K>>, fences: Vec<K> }
+pub(crate) struct Sorted<K> {
+    blocks: Vec<Block<K>>,
+    fences: Vec<K>,
+    /// Where the last lookup found its key: its block, shifted, and its
+    /// place in the block (`hint`). Only a guess, checked before use;
+    /// atomic because lookups take `&self` (relaxed: plain loads and
+    /// stores).
+    hint: core::sync::atomic::AtomicU32,
+}
+
+/// A block's index and a place in it, as one `hint` word (a place is at
+/// most `BLOCK`, under 256).
+#[inline(always)]
+fn hint(b: usize, i: usize) -> u32 { ((b as u32) << 8) | i as u32 }
 
 impl<K> Sorted<K> {
     /// Every key with its slot, in order (the oracle's).
     #[cfg(feature = "oracle")]
     pub(crate) fn entries(&self) -> impl Iterator<Item = (&K, u32)> { self.blocks.iter().flat_map(|b| b.keys.iter().zip(b.slots.iter().copied())) }
-    pub(crate) const fn new() -> Self { Sorted { blocks: Vec::new(), fences: Vec::new() } }
+    pub(crate) const fn new() -> Self { Sorted { blocks: Vec::new(), fences: Vec::new(), hint: core::sync::atomic::AtomicU32::new(0) } }
+
+    /// `key`'s block and place, where the last lookup's or the next one
+    /// holds it.
+    #[inline(always)]
+    fn guess(&self, key: &K) -> Option<(usize, usize)> where K: PartialEq {
+        let h = self.hint.load(core::sync::atomic::Ordering::Relaxed);
+        let (b, i) = ((h >> 8) as usize, (h & 0xff) as usize);
+        let block = self.blocks.get(b)?;
+        if block.keys.get(i) == Some(key) { return Some((b, i)); }
+        if block.keys.get(i + 1) == Some(key) { return Some((b, i + 1)); }
+        if i > 0 && block.keys.get(i - 1) == Some(key) { return Some((b, i - 1)); }
+        if i + 1 >= block.keys.len() && self.blocks.get(b + 1).is_some_and(|next| next.keys.first() == Some(key)) { return Some((b + 1, 0)); }
+        None
+    }
 }
 
 impl<K: Ord + Clone> Sorted<K> {
@@ -69,11 +100,17 @@ impl<K: Ord + Clone> Sorted<K> {
     /// `key`'s slot.
     #[inline]
     pub(crate) fn get(&self, key: &K) -> Option<u32> {
+        if let Some((b, i)) = self.guess(key) {
+            self.hint.store(hint(b, i), core::sync::atomic::Ordering::Relaxed);
+            return Some(self.blocks[b].slots[i]);
+        }
         let b = place(&self.fences, key);
         let block = self.blocks.get(b)?;
         let i = place(&block.keys, key);
         // SAFETY: `key` is at most the block's last key: `i < len`.
-        (unsafe { block.keys.get_unchecked(i) } == key).then(|| block.slots[i])
+        let found = unsafe { block.keys.get_unchecked(i) } == key;
+        if found { self.hint.store(hint(b, i), core::sync::atomic::Ordering::Relaxed); }
+        found.then(|| block.slots[i])
     }
 
     /// `key`'s slot, made by `make` if it has none; whether it was made.
@@ -84,12 +121,17 @@ impl<K: Ord + Clone> Sorted<K> {
             self.blocks.push(Block { keys: alloc::vec![key], slots: alloc::vec![s] });
             return (s, true);
         }
+        if let Some((b, i)) = self.guess(&key) {
+            *self.hint.get_mut() = hint(b, i);
+            return (self.blocks[b].slots[i], false);
+        }
         // Past every key: the last block.
-        let b = place(&self.fences, &key).min(self.blocks.len() - 1);
+        let past = self.fences.last().is_some_and(|f| *f < key);
+        let b = if past { self.blocks.len() - 1 } else { place(&self.fences, &key).min(self.blocks.len() - 1) };
         let last = b + 1 == self.blocks.len();
         let block = &mut self.blocks[b];
-        let i = place(&block.keys, &key);
-        if i < block.keys.len() && block.keys[i] == key { return (block.slots[i], false); }
+        let i = if past { block.keys.len() } else { place(&block.keys, &key) };
+        if i < block.keys.len() && block.keys[i] == key { *self.hint.get_mut() = hint(b, i); return (block.slots[i], false); }
         let s = make();
         // Past every key, the last block full: a new block (keys made in
         // rising order fill their blocks, not leave them half empty).
