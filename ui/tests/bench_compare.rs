@@ -141,6 +141,15 @@ fn median(mut v: Vec<f64>) -> f64 { v.sort_by(f64::total_cmp); v[v.len() / 2] }
 
 const OPS: [&str; 9] = ["mount", "edit_text", "select", "mark_10pct", "insert_top", "remove", "filter", "resize", "unmount"];
 
+/// One op's frame, a function per op so a profile can single it out
+/// (`--toggle-collect='bench_compare::op::<2>'`).
+#[inline(never)]
+fn op<const K: usize>(app: &mut WebApp, now: f64) -> f64 {
+    let s = std::time::Instant::now();
+    let _ = app.frame(now);
+    ms(s)
+}
+
 fn case(n: usize, rounds: usize, reps: usize) {
     let mut t: Vec<Vec<f64>> = vec![vec![]; OPS.len()];
     let mut now = 0.0;
@@ -155,38 +164,33 @@ fn case(n: usize, rounds: usize, reps: usize) {
         now += 16.0;
         let _ = app.frame(now);
         t[0].push(ms(start));
-        let mut frame = |app: &mut WebApp| {
-            let s = std::time::Instant::now();
-            now += 16.0;
-            let _ = app.frame(now);
-            ms(s)
-        };
+        macro_rules! frame { ($k:literal, $app:expr) => {{ now += 16.0; op::<$k>($app, now) }} }
         let mut top = 999_999u32;
         let mut xs: Vec<Vec<f64>> = vec![vec![]; OPS.len()];
         for r in 0..reps {
             store.update(&keys[2], |m| m.preview = format!("{} (edited {r})", SENTENCES[r % SENTENCES.len()]));
-            xs[1].push(frame(&mut app));
+            xs[1].push(frame!(1, &mut app));
             run_action(Act::Next);
-            xs[2].push(frame(&mut app));
+            xs[2].push(frame!(2, &mut app));
             for k in 0..n / 10 {
                 let i = (k * 10 + r) % keys.len();
                 store.update(&keys[i], |m| m.unread = !m.unread);
             }
-            xs[3].push(frame(&mut app));
+            xs[3].push(frame!(3, &mut app));
             store.insert(top, msg(r));
             keys.insert(0, top);
             top -= 1;
-            xs[4].push(frame(&mut app));
+            xs[4].push(frame!(4, &mut app));
             let mid = keys.len() / 2;
             store.remove(&keys[mid]);
             keys.remove(mid);
-            xs[5].push(frame(&mut app));
+            xs[5].push(frame!(5, &mut app));
             run_action(Act::ToggleUnread);
-            let a = frame(&mut app);
+            let a = frame!(6, &mut app);
             run_action(Act::ToggleUnread);
-            xs[6].push((a + frame(&mut app)) / 2.0);
+            xs[6].push((a + frame!(6, &mut app)) / 2.0);
             app.resize(if r & 1 == 0 { 1180.0 } else { 1280.0 }, 800.0);
-            xs[7].push(frame(&mut app));
+            xs[7].push(frame!(7, &mut app));
         }
         for k in 1..8 { t[k].push(median(std::mem::take(&mut xs[k]))); }
         let s = std::time::Instant::now();
@@ -201,8 +205,11 @@ fn case(n: usize, rounds: usize, reps: usize) {
 #[test]
 #[ignore]
 fn bench_compare() {
-    for n in [1000, 5000] {
+    // `BC_N=5000 BC_ROUNDS=1 BC_REPS=2` for a profile.
+    let var = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<usize>().ok());
+    let ns = var("BC_N").map_or(vec![1000, 5000], |n| vec![n]);
+    for n in ns {
         let (rounds, reps) = if n > 1000 { (3, 5) } else { (5, 15) };
-        case(n, rounds, reps);
+        case(n, var("BC_ROUNDS").unwrap_or(rounds), var("BC_REPS").unwrap_or(reps));
     }
 }
