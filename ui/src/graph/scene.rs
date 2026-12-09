@@ -80,8 +80,8 @@ impl Grammar for Params {
 
     fn step(&self, _: &(), _: &Styled) {}
 
-    fn params<'a>(&self, style: &'a Styled, _: Option<&Measured>, _: &()) -> alloc::borrow::Cow<'a, LayoutParams> {
-        alloc::borrow::Cow::Borrowed(&style.params)
+    fn params<'a>(&self, style: &'a Styled, _: Option<&Measured>, _: &()) -> craft_scene::Lent<'a> {
+        craft_scene::Lent::Borrowed(&style.params)
     }
 
     fn flat(&self) -> bool { flat_in_scene() }
@@ -126,15 +126,44 @@ impl craft_flat::Measure for UiMeasure {
 
 type UiScene = Scene<Params, StaticRoot>;
 
+/// Each mirrored element's scene element and back, by their numbers (a
+/// store slot's, checked against its generation; a scene element's).
+struct Links {
+    scene: Vec<Option<(El, craft_scene::El)>>,
+    store: Vec<Option<El>>,
+}
+
+impl Links {
+    const fn new() -> Self { Links { scene: Vec::new(), store: Vec::new() } }
+    fn get(&self, el: &El) -> Option<&craft_scene::El> {
+        match self.scene.get(el.slot_index()) { Some(Some((e, s))) if e == el => Some(s), _ => None }
+    }
+    fn back(&self, s: &craft_scene::El) -> Option<&El> { self.store.get(s.index() as usize)?.as_ref() }
+    fn insert(&mut self, el: El, s: craft_scene::El) {
+        if let Some(old) = self.remove(&el) { self.remove_back(&old); }
+        let (i, k) = (el.slot_index(), s.index() as usize);
+        if self.scene.len() <= i { self.scene.resize(i + 1, None); }
+        // A slot reused: its last element's link goes.
+        if let Some((_, gone)) = self.scene[i].replace((el, s)) { self.remove_back(&gone); }
+        if self.store.len() <= k { self.store.resize(k + 1, None); }
+        self.store[k] = Some(el);
+    }
+    fn remove(&mut self, el: &El) -> Option<craft_scene::El> {
+        let at = self.scene.get_mut(el.slot_index())?;
+        if at.is_some_and(|(e, _)| e == *el) { at.take().map(|(_, s)| s) } else { None }
+    }
+    fn remove_back(&mut self, s: &craft_scene::El) -> Option<El> { self.store.get_mut(s.index() as usize)?.take() }
+    fn iter(&self) -> impl Iterator<Item = (&El, &craft_scene::El)> + '_ { self.scene.iter().filter_map(|l| l.as_ref().map(|(e, s)| (e, s))) }
+    fn clear(&mut self) { self.scene.clear(); self.store.clear(); }
+}
+
 crate::local::window_local! {
     static SCENE: Cell<Option<UiScene>> = Cell::new(None);
     /// Each mirrored element's scene element.
-    static MAP: RefCell<hashbrown::HashMap<El, craft_scene::El>> = RefCell::new(hashbrown::HashMap::new());
+    static MAP: RefCell<Links> = RefCell::new(Links::new());
     /// What the scene's layout rule knows beyond rectangles (a grid's
     /// tracks).
     static STATS: RefCell<Option<craft_scene::SceneStats>> = RefCell::new(None);
-    /// Each scene element's store element (`MAP` the other way).
-    static BACK: RefCell<hashbrown::HashMap<craft_scene::El, El>> = RefCell::new(hashbrown::HashMap::new());
     /// The bounds log's count the last pass read up to.
     static SINCE: Cell<u64> = Cell::new(0);
 }
@@ -327,7 +356,6 @@ fn apply(cx: &mut crate::rx::Ctx<'static>, scene: UiScene, plan: Plan) {
     MAP.with(|map| {
         let mut map = map.borrow_mut();
         map.insert(plan.root, scene.root());
-        BACK.with(|b| b.borrow_mut().insert(scene.root(), plan.root));
         cx.transaction(|cx| {
             if cx[scene.window] != plan.window { cx[scene.window] = plan.window; }
             if cx[scene.scale] != plan.scale { cx[scene.scale] = plan.scale; }
@@ -337,13 +365,13 @@ fn apply(cx: &mut crate::rx::Ctx<'static>, scene: UiScene, plan: Plan) {
             if !gone.is_empty() { put.retain(|s| matches!(s, Step::Put { .. })); }
             for el in gone {
                 let Some(s) = map.remove(&el) else { continue };
-                BACK.with(|b| b.borrow_mut().remove(&s));
+                map.remove_back(&s);
                 if cx.get(scene.nodes, &s).is_none() { continue; }
                 // What the removal takes with it: its subtree, unmapped.
                 let mut stack: Vec<craft_scene::El> = cx.get(scene.children, &s).cloned().unwrap_or_default();
                 while let Some(at) = stack.pop() {
                     if let Some(kids) = cx.get(scene.children, &at) { stack.extend(kids.iter().copied()); }
-                    if let Some(el) = BACK.with(|b| b.borrow_mut().remove(&at)) { map.remove(&el); }
+                    if let Some(el) = map.remove_back(&at) { map.remove(&el); }
                 }
                 scene.remove(cx, s);
             }
@@ -362,7 +390,6 @@ fn apply(cx: &mut crate::rx::Ctx<'static>, scene: UiScene, plan: Plan) {
                     None => {
                         let s = scene.add(cx, p, params, content);
                         map.insert(el, s);
-                        BACK.with(|b| b.borrow_mut().insert(s, el));
                     }
                 }
             }
@@ -457,7 +484,7 @@ pub(crate) fn pass(window: Xy<Lu>) -> Option<Vec<(El, XyRect)>> {
         SINCE.with(|s| s.set(now));
         match keys {
             // Each element whose rectangle the pass changed.
-            Some(keys) => BACK.with(|b| { let b = b.borrow(); keys.into_iter().filter_map(|s| Some((*b.get(&s)?, scene.bounds_of(cx, s)?))).collect() }),
+            Some(keys) => MAP.with(|m| { let m = m.borrow(); keys.into_iter().filter_map(|s| Some((*m.back(&s)?, scene.bounds_of(cx, s)?))).collect() }),
             None => MAP.with(|m| m.borrow().iter().filter_map(|(el, s)| Some((*el, scene.bounds_of(cx, *s)?))).collect()),
         }
     })

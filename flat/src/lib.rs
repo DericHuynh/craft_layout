@@ -911,6 +911,9 @@ pub struct Tree {
     /// read is one index (`Tree::frame`).
     frame_ids: Vec<u32>,
     frame_table: Table<Frame>,
+    /// Each interned declaration's frame id, by table (stacks, leaves,
+    /// grids, texts) and declaration id (`u32::MAX`: not yet interned).
+    decl_frames: [Vec<u32>; 4],
     /// Bumped by every edit to the tree's shape or declarations (a link, a
     /// frame, an item): what `facts` holds was read at one shape.
     shape: u64,
@@ -952,6 +955,9 @@ pub struct Tree {
     /// children), so a solve after an edit need not read every one: made
     /// when first asked, then kept exact by every edit.
     wide: core::cell::RefCell<BTreeMap<u32, Summary>>,
+    /// How many interned stacks were looked at for a wrap, and whether one
+    /// wraps (`any_wrap`; the table only grows).
+    wraps_seen: core::cell::Cell<(usize, bool)>,
     /// The engine's tables, kept from one incremental solve to the next (an
     /// edit's are small; a full solve's are dropped).
     scratch: Option<alloc::boxed::Box<engine::Scratch>>,
@@ -1066,9 +1072,9 @@ impl Tree {
             parent: Vec::new(), last: Vec::new(), next: Vec::new(), kind: Vec::new(), payload: Vec::new(), generation: Vec::new(), free: Vec::new(),
             stacks: Table::new(Stack::DEFAULT), leaves: Table::new(Leaf::DEFAULT), text_table: Table::new(Text::DEFAULT), grids: Table::new(Grid::DEFAULT),
             texts: Vec::new(), free_texts: Vec::new(), measures: Vec::new(), words: Vec::new(),
-            items: Vec::new(), item_table: Table::new(Item::default()), frame_ids: Vec::new(), frame_table: Table::new(Frame::DEFAULT), shape: 1, facts: core::cell::RefCell::new(Vec::new()),
+            items: Vec::new(), item_table: Table::new(Item::default()), frame_ids: Vec::new(), frame_table: Table::new(Frame::DEFAULT), decl_frames: Default::default(), shape: 1, facts: core::cell::RefCell::new(Vec::new()),
             kept: [Plane::default(), Plane::default()], sizes: [Vec::new(), Vec::new()], contents: Default::default(), min_contents: Default::default(), pure_mins: core::cell::RefCell::new(Vec::new()), length_reads: core::cell::Cell::new(0), window: [0; 2],
-            solved: false, dirty: Vec::new(), reframed: Vec::new(), wide: Default::default(), scratch: Default::default(), reached: Vec::new(),
+            solved: false, dirty: Vec::new(), reframed: Vec::new(), wide: Default::default(), wraps_seen: Default::default(), scratch: Default::default(), reached: Vec::new(),
         };
         let root = tree.make(root.into(), &[]);
         (tree, root)
@@ -1467,6 +1473,21 @@ impl Tree {
         self.decl_of(node.slot())
     }
 
+    /// Text slot `s`'s declaration, borrowed.
+    fn text_decl(&self, s: usize) -> Option<&Text> {
+        (self.kind[s] == Kind::Text).then(|| &self.text_table.list[self.texts[self.payload[s] as usize].decl as usize])
+    }
+
+    /// Whether slot `s` declares content of its own: a sized leaf, a text
+    /// or a grid (its gaps).
+    fn has_content_decl(&self, s: usize) -> bool {
+        match self.kind[s] {
+            Kind::Leaf => self.leaves.list[self.payload[s] as usize].content.is_some(),
+            Kind::Text | Kind::Grid => true,
+            Kind::Stack | Kind::Free => false,
+        }
+    }
+
     fn decl_of(&self, s: usize) -> Decl {
         match self.kind[s] {
             Kind::Stack | Kind::Free => Decl::Stack(self.stacks.list[self.payload[s] as usize]),
@@ -1622,7 +1643,27 @@ impl Tree {
     fn refresh_frame(&mut self, s: usize) {
         self.shape += 1;
         // A freed slot declares nothing: the default frame.
-        let id = if self.kind[s] == Kind::Free { 0 } else { self.frame_table.intern(*self.declared_frame(s)) };
+        let id = if self.kind[s] == Kind::Free { 0 } else {
+            // Declarations are interned: a declaration's frame once.
+            let at = self.payload[s] as usize;
+            let (table, decl) = match self.kind[s] {
+                Kind::Stack | Kind::Free => (0, at),
+                Kind::Leaf => (1, at),
+                Kind::Grid => (2, at),
+                Kind::Text => (3, self.texts[at].decl as usize),
+            };
+            match self.decl_frames[table].get(decl).copied().filter(|&f| f != u32::MAX) {
+                Some(f) => f,
+                None => {
+                    let f = self.frame_table.intern(*self.declared_frame(s));
+                    let frames = &mut self.decl_frames[table];
+                    if frames.len() <= decl { frames.resize(decl + 1, u32::MAX); }
+                    frames[decl] = f;
+                    f
+                }
+            }
+        };
+        debug_assert_eq!(self.frame_table.list[id as usize], if self.kind[s] == Kind::Free { Frame::DEFAULT } else { *self.declared_frame(s) }, "slot {s}'s frame as declared");
         if self.frame_ids.len() <= s { self.frame_ids.resize(s + 1, 0); }
         self.frame_ids[s] = id;
     }
@@ -1645,6 +1686,16 @@ impl Tree {
     /// Whether slot `s` takes children: a stack or a grid.
     fn container(&self, s: usize) -> bool {
         matches!(self.kind[s], Kind::Stack | Kind::Grid)
+    }
+
+    /// Whether a stack declared in this tree, now or before, wraps.
+    fn any_wrap(&self) -> bool {
+        let n = self.stacks.list.len();
+        let (seen, any) = self.wraps_seen.get();
+        if seen == n { return any; }
+        let any = any || self.stacks.list[seen..].iter().any(|stack| stack.wrap.is_some());
+        self.wraps_seen.set((n, any));
+        any
     }
 
     fn stack(&self, s: usize) -> Option<&Stack> {
@@ -1670,7 +1721,7 @@ impl Tree {
     /// Text slot `s` wrapped at `wrap` (`None`: one line): its widest line
     /// and its line count, broken from its words.
     fn wrapped(&self, s: usize, wrap: Option<Len>) -> (Len, u32) {
-        let Decl::Text(text) = self.decl_of(s) else { return (0, 0) };
+        let Some(text) = self.text_decl(s) else { return (0, 0) };
         let record = self.texts[self.payload[s] as usize];
         debug_assert!(!record.shaped);
         let words = &self.words[record.words as usize..(record.words + record.count) as usize];
@@ -1690,7 +1741,7 @@ impl Tree {
     /// Text slot `s` wrapped at `wrap` (`None`: unbounded): its widest line
     /// and its height, from its words or, shaped, its steps.
     fn text_size(&self, s: usize, wrap: Option<Len>) -> (Len, Len) {
-        let Decl::Text(text) = self.decl_of(s) else { return (0, 0) };
+        let Some(text) = self.text_decl(s) else { return (0, 0) };
         if let Some(measured) = &self.measures[self.payload[s] as usize] { return measured.size(wrap); }
         let record = self.texts[self.payload[s] as usize];
         if !record.shaped {
@@ -1767,7 +1818,7 @@ impl Tree {
         if self.placed_freely(s) {
             return match self.frame(s).size[axis] {
                 Size::Px(_) | Size::Frac(_) | Size::Fill => true,
-                Size::Fit => self.shown(s).next().is_none() && self.free_shown(s).next().is_none() && !matches!(self.decl_of(s), Decl::Leaf(Leaf { content: Some(_), .. }) | Decl::Text(_) | Decl::Grid(_)),
+                Size::Fit => self.shown(s).next().is_none() && self.free_shown(s).next().is_none() && !self.has_content_decl(s),
                 Size::Aspect(_) => false,
             };
         }
@@ -1785,7 +1836,7 @@ impl Tree {
             Size::Fill => s == 0 || (self.parent_axis(s) != Some(axis) && !self.in_wrap(s) && self.parent[s] != NONE && self.kind[self.parent[s] as usize] != Kind::Grid),
             // Fitting nothing: a box with no children or content is its
             // padding (a grid, its gaps too: computed).
-            Size::Fit => self.shown(s).next().is_none() && self.free_shown(s).next().is_none() && !matches!(self.decl_of(s), Decl::Leaf(Leaf { content: Some(_), .. }) | Decl::Text(_) | Decl::Grid(_)),
+            Size::Fit => self.shown(s).next().is_none() && self.free_shown(s).next().is_none() && !self.has_content_decl(s),
             Size::Aspect(_) => false,
         }
     }
@@ -3006,8 +3057,11 @@ impl engine::Graph for Tree {
         let padding = stack.frame.padding[axis];
         let room = (own - padding[0] - padding[1]).max(0);
         let main = stack.axis;
-        let children: Vec<u32> = self.shown(i).collect();
-        let gaps = stack.gap * (children.len() as Len - 1).max(0);
+        // Collected where shared out (along the axis, or by lines);
+        // across, each is given the room alone.
+        let children: Vec<u32> = if axis == main || stack.wrap.is_some() { self.shown(i).collect() } else { Vec::new() };
+        let count = if axis == main || stack.wrap.is_some() { children.len() } else { self.shown(i).count() };
+        let gaps = stack.gap * (count as Len - 1).max(0);
         let given = |c: u32, share: Option<Len>, across: Len| {
             let frame = self.frame(c as usize);
             // Along the axis, one that shares takes its share.
@@ -3070,7 +3124,7 @@ impl engine::Graph for Tree {
             let shares = self.shares(&children, axis, room, stack.gap, room - gaps, &asks, child);
             for (c, share) in children.into_iter().zip(shares) { out(c, given(c, share, room)); }
         } else {
-            for c in children { out(c, given(c, None, room)); }
+            for c in self.shown(i) { out(c, given(c, None, room)); }
         }
     }
 
@@ -3088,12 +3142,13 @@ impl engine::Graph for Tree {
         // A length from a ratio reads the other; a text's height its width;
         // a wrap's thickness, its length.
         if matches!(self.frame(s as usize).size[axis], Size::Aspect(_)) { return true; }
-        match self.decl_of(s as usize) {
-            Decl::Text(_) => axis == 1,
-            Decl::Stack(stack) => stack.wrap.is_some() && axis != stack.axis,
+        let at = self.payload[s as usize] as usize;
+        match self.kind[s as usize] {
+            Kind::Text => axis == 1,
+            Kind::Stack | Kind::Free => { let stack = &self.stacks.list[at]; stack.wrap.is_some() && axis != stack.axis }
             // Filled columns: its rows, its width.
-            Decl::Grid(grid) => axis == 1 && grid.fill.is_some(),
-            Decl::Leaf(_) => false,
+            Kind::Grid => axis == 1 && self.grids.list[at].fill.is_some(),
+            Kind::Leaf => false,
         }
     }
 
@@ -3119,6 +3174,8 @@ impl engine::Graph for Tree {
     /// children so, and every node inside a child it lays out
     /// hypothetically reads its own children so for it.
     fn reads_folds(&self, s: u32) -> bool {
+        // No stack wraps: none reads its children's folds.
+        if !self.any_wrap() { return false; }
         let mut at = s;
         loop {
             let a = at as usize;

@@ -31,6 +31,11 @@ pub struct El {
     generation: u32,
 }
 
+impl El {
+    /// Its slot: dense, reused once freed (with another generation).
+    pub(crate) fn slot_index(self) -> usize { self.index as usize }
+}
+
 /// No link.
 const NONE: u32 = u32::MAX;
 

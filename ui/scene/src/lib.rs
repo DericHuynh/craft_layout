@@ -45,7 +45,6 @@
 extern crate alloc;
 
 use alloc::collections::{BTreeMap, BTreeSet};
-use alloc::borrow::Cow;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::cell::RefCell;
@@ -95,7 +94,7 @@ pub trait Grammar: 'static {
     /// Its layout parameters, from its own style, its content (if any) and
     /// its resolved value: borrowed from the style where it holds them
     /// (they are large, and read for every element a pass builds).
-    fn params<'a>(&self, style: &'a Self::Style, content: Option<&Self::Content>, resolved: &Self::Inherited) -> Cow<'a, LayoutParams>;
+    fn params<'a>(&self, style: &'a Self::Style, content: Option<&Self::Content>, resolved: &Self::Inherited) -> Lent<'a>;
     /// The size of its content, wrapped at `wrap` if given, in its resolved
     /// style.
     fn measure(&self, content: &Self::Content, resolved: &Self::Inherited, wrap: Option<Lu>) -> Xy<Lu>;
@@ -143,6 +142,36 @@ pub struct Node<G: Grammar> {
 
 impl<G: Grammar> Clone for Node<G> {
     fn clone(&self) -> Self { Node { parent: self.parent, style: self.style.clone(), content: self.content.clone() } }
+}
+
+/// Layout parameters lent by a style, or made for it: boxed, as they are
+/// large and passed along (a `Cow` of them is as large borrowing as
+/// owning).
+pub enum Lent<'a> {
+    Borrowed(&'a LayoutParams),
+    Owned(alloc::boxed::Box<LayoutParams>),
+}
+
+impl Lent<'_> {
+    /// The parameters, owned.
+    pub fn into_owned(self) -> LayoutParams {
+        match self { Lent::Borrowed(p) => *p, Lent::Owned(p) => *p }
+    }
+
+    /// The parameters to change: owned first, if lent.
+    pub fn to_mut(&mut self) -> &mut LayoutParams {
+        if let Lent::Borrowed(p) = *self { *self = Lent::Owned(alloc::boxed::Box::new(*p)); }
+        match self { Lent::Owned(p) => p, Lent::Borrowed(_) => unreachable!("owned above") }
+    }
+}
+
+impl core::ops::Deref for Lent<'_> {
+    type Target = LayoutParams;
+    fn deref(&self) -> &LayoutParams { match self { Lent::Borrowed(p) => p, Lent::Owned(p) => p } }
+}
+
+impl From<LayoutParams> for Lent<'_> {
+    fn from(p: LayoutParams) -> Self { Lent::Owned(alloc::boxed::Box::new(p)) }
 }
 
 /// A tree of elements, its resolved styles and its layout, in one graph.
@@ -285,8 +314,7 @@ macro_rules! scene_for {
 
             /// Adds an element as the last child of `parent`.
             pub fn add(&self, cx: &mut Cx, parent: El, style: G::Style, content: Option<G::Content>) -> El {
-                let at = cx.get(self.children, &parent).map_or(0, Vec::len);
-                self.insert(cx, parent, at, style, content)
+                self.insert(cx, parent, usize::MAX, style, content)
             }
 
             /// Adds an element as child `index` of `parent`.
@@ -460,7 +488,7 @@ macro_rules! scene_for {
 
         impl<G: Grammar> flat::View for SceneView<'_, G> {
             fn live(&self, el: El) -> bool { self.cx.get(self.nodes, &el).is_some() }
-            fn params(&self, el: El) -> Option<Cow<'_, LayoutParams>> {
+            fn params(&self, el: El) -> Option<Lent<'_>> {
                 let node = self.cx.get(self.nodes, &el)?;
                 Some(self.g.params(&node.style, node.content.as_ref(), inherited::<G>(self.cx, self.resolved, el)?))
             }

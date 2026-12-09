@@ -14,7 +14,6 @@
 //! of its measured sizes. An element craft_flat cannot carry is held as a
 //! plain column, keeping the tree's shape.
 
-use alloc::borrow::Cow;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::rc::Rc;
@@ -24,7 +23,7 @@ use craft_flat::layout_params::{spec_of, Content};
 use craft_flat::{Decl, Len, Node as FlatNode, Shaped, Spec, Stack, Tree};
 use craft_layout::{ChildrenLayout, LayoutParams, Lu, Size, TextContent, Xy, XyRect};
 
-use crate::El;
+use crate::{El, Lent};
 
 /// Steps past which a content is taken not to be a staircase.
 const STEPS: usize = 512;
@@ -32,7 +31,7 @@ const STEPS: usize = 512;
 /// What the engine reads of the scene (the layout rule's inputs).
 pub(crate) trait View {
     fn live(&self, el: El) -> bool;
-    fn params(&self, el: El) -> Option<Cow<'_, LayoutParams>>;
+    fn params(&self, el: El) -> Option<Lent<'_>>;
     fn parent(&self, el: El) -> Option<El>;
     fn children(&self, el: El) -> &[El];
     /// Whether it has content to measure.
@@ -72,7 +71,7 @@ pub(crate) enum Shape {
 
 /// An element's facts a spec is made from (`View::facts`).
 pub(crate) struct Facts<'a> {
-    pub params: Option<Cow<'a, LayoutParams>>,
+    pub params: Option<Lent<'a>>,
     /// Why the language keeps it from craft_flat, as declared
     /// (`View::refused` of its own parameters).
     pub refused: Option<String>,
@@ -327,7 +326,7 @@ impl Flat {
         // the whole tree reports every slot changed.)
         if !all && reached.is_empty() && changed.is_empty() { return; }
         let starts: Option<Vec<(FlatNode, [Len; 2])>> = (!all).then(|| {
-            let mut tops: alloc::collections::BTreeSet<usize> = alloc::collections::BTreeSet::new();
+            let mut tops: Vec<usize> = Vec::with_capacity(changed.len() + reached.len());
             // A slot whose size changed moves its siblings: its parent's
             // subtree. One laid out at the same size places its own
             // children again, and its siblings only where its parent
@@ -336,18 +335,20 @@ impl Flat {
             let by_more = |p: FlatNode| matches!(self.tree.decl(p), Decl::Grid(_) | Decl::Stack(Stack { wrap: Some(_), .. }));
             for &slot in &changed {
                 let Some(n) = self.tree.node_at(slot as usize) else { continue };
-                tops.insert(self.tree.parent(n).unwrap_or(n).slot());
+                tops.push(self.tree.parent(n).unwrap_or(n).slot());
             }
             for &slot in reached {
                 if changed.binary_search(&slot).is_ok() { continue; }
                 let Some(n) = self.tree.node_at(slot as usize) else { continue };
                 let top = match self.tree.parent(n) { Some(p) if by_more(p) => p, _ => n };
-                tops.insert(top.slot());
+                tops.push(top.slot());
             }
+            tops.sort_unstable();
+            tops.dedup();
             let below_another = |s: usize| {
                 let mut at = self.tree.node_at(s).and_then(|n| self.tree.parent(n));
                 while let Some(p) = at {
-                    if tops.contains(&p.slot()) { return true; }
+                    if tops.binary_search(&p.slot()).is_ok() { return true; }
                     at = self.tree.parent(p);
                 }
                 false
@@ -390,7 +391,9 @@ struct Specs {
 }
 
 impl Specs {
-    const KEPT: usize = 8;
+    /// More than the kinds of element a list's rows hold: once each is
+    /// kept, each is found (kept specs go only to make room).
+    const KEPT: usize = 32;
 
     /// `spec_of(params, content, children)`, which reads of the children
     /// only whether there are none.
@@ -409,7 +412,7 @@ impl Specs {
 
 fn spec(view: &impl View, el: El, facts: Facts<'_>, specs: &mut Specs) -> Result<(Spec, Option<Shape>), String> {
     // Copied only where changed below.
-    let mut params: Cow<'_, LayoutParams> = facts.params.unwrap_or(Cow::Borrowed(&LayoutParams::DEFAULT));
+    let mut params: Lent<'_> = facts.params.unwrap_or(Lent::Borrowed(&LayoutParams::DEFAULT));
     let mut changed = false;
     let children = facts.children;
     let parent = facts.parent;
