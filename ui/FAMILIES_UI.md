@@ -168,80 +168,77 @@ rigidly moved row's paint is unchanged and the parent's composition
 reads its new offset: O(1) per row, O(rows in view) in all, with the child
 index (`prune::window`) choosing which rows are in view.
 
-## 5. The redesign
+## 5. Each stage against the model
 
-Five parts, each its own step, each measured before the next. The public
-API (`for_each_in`, `text`, `style_with`, `.on`, components) stays.
+A stage "uses families properly" when (i) its values live in a family keyed
+by element in the root `Cx`, (ii) each member is a function of its
+structural neighbourhood only (its own inputs, its parent's inherited
+value, its children's aggregates, its offset in its parent), so a change
+reaches the members whose inputs changed and no others, and (iii) its
+consumers read the family's changes (`changed_since`, `Draft::changed`),
+not a queue kept beside it. Where each stage stands:
 
-**R1. Rigid moves are offsets (layout and paint).** Finishes the
-relative-coordinates work paused for this note. The scene publishes, per
-list, the changed offsets as one range (`from index i, shift by d`)
-instead of republishing each later sibling; the element store applies it
-to the children's local rectangles without `move_below`; paint keeps each
-moved child's segments and ink and recomputes only the parent's
-composition (the parent's extent changes by `d`). Expected: insert_top
-and remove from ~124 and ~71 ms to the cost of one row plus O(n) offset
-writes (the store still holds one rectangle per row: well under 10 ms
-at 5k). A sum tree is not needed for this step: a linear pass over the
-siblings' offsets is a few µs per thousand.
+| Stage | (i) a family in the graph | (ii) members local | (iii) consumers read its changes |
+|---|---|---|---|
+| element inputs | no: the element store (`graph::Elements`), mirrored into `Scene::nodes`/`children` by `plan`/`apply` | yes | the mirror reads the store's `touched` list |
+| style | no: `rules_cache`, `text_cache` (hash maps), `attribute::edited`, `forget_below` in `graph.rs`; `Scene::resolved` exists but craft_ui's grammar does not inherit (`Params::INHERITS = false`) | yes (`step(parent, own)`) | no: style changes are `Command`s and dirty flags |
+| layout | yes: `Scene::bounds`, a projection whose rule runs craft_flat (an inner scheduler, as FAMILIES.md §3.10 allows) | yes since 1f2f655 (parent-relative) | partly: the store copies rectangles back as absolute ones (`publish`, `move_below`) |
+| paint | no: `Node::segment`, `extent`, `ink`, `index` in the store, dirtied by `take_moved` and `invalidate_with` | no: segments, extents and ink are in content-space device pixels, so a row moving moves every descendant's value | no |
 
-**R2. Delta regions.** `for_each_in` over a selection takes the
-selection's changed keys (`changed_since`) and its order index instead of
-`keys(cx) -> Vec<K>`; `counted`, the per-row comparison and `in_order` go
-for selections (the plain `for_each` over a rule's `Vec` keeps today's
-diff, since a `Vec` has no delta). Expected: O(|δS| log n) for the
-region's own work, from an estimated 1–2 ms at 5k (unmeasured) to µs; small for the benchmarks,
-but it removes the last O(n) term in select-like updates of big lists.
+## 6. The redesign, by stage
 
-**R3. One element store.** The element store's columns (parent, children,
-layout parameters, text, resolved style, local rectangle) become the
-scene's families directly, keyed by a dense element index (`El`'s
-number): `plan`/`apply` (copy 3) and the publish back (copy 4's return)
-go. This is the ownership change FAMILIES.md §3.10 names for U2–U4: the
-reactive root owns the element columns; the store's other readers (focus,
-hit testing, accessibility, the harness) read them through `Cx`. Expected:
-mount, filter and unmount lose the mirror's share (`plan`/`apply` and
-`Flat::apply` show in the filter profile; their share is to be measured).
+Each step is measured (the inbox benchmark, callgrind instruction counts
+on its operations, `tests/memory.rs`) and keeps the UI suite green on
+scene-flat, with `WebApp::check_frames` (incremental paint equals a full
+repaint) on for the paint steps. The public API stays.
 
-**R4. Rows as template instances.** The first row a region mounts
-records its template: sites, static structure, base styles, and for each
-reactive property the site's compute. Later rows of the same template
-become members: an element per site (columns, no per-row allocation
-beyond the key's slots), a binding per site and property (a slot in the
-site's family; the compute is the site's, called with the key), handlers
-per site. A row whose structure depends on its data keeps that part in a
-nested region (`show`), which is itself a family over the row keys.
-What this needs from the builder API: a row's computes must reach their
-row through `item` (and its key), not through other captured per-row
-values. `EntryRow` already gives `item` as a handle keyed by the row; the
-inbox's `let id = *item.key()` captured by value is the case to handle
-(the template records it as a function of the key). Rows that break the
-rule (captures that differ per row in other ways) fall back to today's
-per-row mount, detected by comparing a second instance's closures'
-captured bytes to the template's. Expected: filter and unmount from ~712
-and ~228 ms toward the cost of setting presence bits and laying out
-(estimate 5–10×; the per-row constant is most of today's cost).
+**G. Local geometry (paint and the store).** Condition (ii) for paint: an
+element's segment, extent and ink in its own device-pixel space (origin at
+its whole-pixel corner), its offset from its parent's corner kept apart.
+Absolute positions become what they are, a scan: walks (emit, damage,
+occlusion, hit testing) add offsets as they descend (`Place::shift` gains
+the element's offset), and `layout(el)` outside a walk sums the chain.
+The store keeps the scene's local rectangles; `move_below` goes. A
+rigidly moved row then changes one value, its offset: insert_top and
+remove from ~124 and ~71 ms toward the cost of one row (gate: under 10 ms
+at 5k).
 
-**R5. Paint as a family over bounds and style.** Paint's caches become a
-family keyed by element over `B`, `R` and the text layout, with the
-engine's changed planes in place of `take_moved` and the hand-kept
-dirty bits. With R1's offsets, a rigidly moved subtree is not in the
-changed plane at all. This is U4.
+**S. Style as a family.** `Scene::resolved` with craft_ui's own grammar:
+`Inherited` is `(RulesNode, ResolvedText)`, `step` the equations of
+`style/attribute.rs`; `rules_cache`, `text_cache`, `edited` and
+`forget_below` go. The store's readers of resolved style (layout
+parameters, text measuring, paint) read the projection's members.
+Layout parameters become a map over it (`cx.map(resolved, params)`:
+pointwise), shared by value as `plan_of` shares them now. Gate: mark_10pct
+and theme switches no slower; `styles_computed` counts only elements
+whose resolved value changed.
 
-## 6. Order and gates
+**L. Layout over the element families.** The element inputs live in the
+scene's collections, written by the binding families directly (U1's
+attributes into columns): the store's `touched` list, `plan` and `apply`
+go, and the store reads parent, children and rectangles from the
+families. `Scene::bounds` stays a projection running craft_flat; its
+inputs are `cx.map(resolved, params)` and the content family. Gate:
+mount, filter, unmount no slower; the mirror gone from their profiles.
 
-| Step | Gate |
-|---|---|
-| R1 | insert_top and remove at 5k under 10 ms; `tests/scene.rs` and the paint tests equal before and after; the UI suite green on scene-flat |
-| R2 | region work for one insert at 50k rows under 50 µs; keyed reconciliation tests (`regions`, `for_each`) green |
-| R3 | mount, filter and unmount no slower, and the mirror's instructions gone from their callgrind profiles; the UI suite green on every engine (`CRAFT_LAYOUT=store|flat|scene|scene-flat`) |
-| R4 | bytes per inbox row (`tests/memory.rs`) and filter time each down by at least 3×; the audit (`CRAFT_AUDIT=1`) clean |
-| R5 | paint instructions for insert_top proportional to rows in view |
+**P. Paint as a family.** `segment(e)` a map over `resolved(e)`, `e`'s
+size (not its position: G) and its text layout (a family too, keyed by
+element, from the text cache); `extent` and `ink` a fold over children
+(the tree's fold shape) plus offsets; the frame reads the segment family's
+`changed_since` for damage instead of `dirty`/`queued`. Members are made
+when read, so culling (`cull_distance`, `stale`, `wake_stale`) becomes
+demand: rows nobody draws have no segment. Gate: paint work for
+insert_top proportional to rows in view.
 
-R1 first: it is the remaining half of the relative-coordinates work, the
-largest benchmark gap after filter, and it needs no new engine shapes.
-R4 is the largest change and the largest win; R3 makes it cheaper to
-build (one store to instantiate templates into, not four).
+**R. Regions as Z-set consumers, rows as template instances** (§4.1–4.2):
+`for_each_in` over a selection reads its changed keys; then rows of one
+template become members of per-site families. Gate: bytes per inbox row
+and filter time each down 3×.
+
+Order: G, S, L, P, R. G first: it is the precondition of (ii) for paint
+and the largest measured cost after filter. S before L, since L's layout
+parameters are a map over S's family. P last of the stages: it reads S's
+and L's families and G's local values.
 
 ## 7. What does not change
 
