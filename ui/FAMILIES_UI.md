@@ -385,6 +385,20 @@ every element of a list (the segment's locality on all, its body and
 footprint on 62%), so moving any out of line saves bytes on few elements
 while adding an indirection on all.
 
+**F5, measured and not built (2026-12-10).** Paint segments shared by
+value (a body's rectangles relative to its origin, one body for the
+elements painted alike) were built and measured: an inbox template row
+35,780 → 35,766 bytes, and bench_compare's instructions at 1,000 rows
+5.126G → 5.132G. A list's rows outside the view build no segment (they
+are culled), so only the rows on screen hold bodies to share, and the
+lookup costs what the cheaper moves save; reverted. craft_flat's
+per-node records are columns already (links, kind, payload, ids and
+facts, ~37 bytes a node, declarations interned in tables), so sharing a
+template's repeated subtree would save at most 1–2 KB of a row's 35.8 KB,
+for a structural share in every edit; not built. What a row holds is
+the scene's, the store's and the engine's per-element records, each
+needed per row.
+
 **Windowed lists, first class (V, 2026-12-10).** A windowed list keeps
 every row it shows as a key and a height in one tree
 (`craft_planes::Measured`: a treap over the rows' order, each node its
