@@ -714,6 +714,8 @@ impl Graph {
             note("node.text_part", node.text_part.is_some());
             note("node.extra", node.extra.is_some());
             note("node.segment body", node.segment.has_body());
+            note("node.segment local", node.segment.local.is_some());
+            note("node.segment drawn", node.segment.drawn != IRect::default());
             let index = node.index.take();
             note("node.child index", index.is_some());
             node.index.set(index);

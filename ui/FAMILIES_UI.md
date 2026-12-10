@@ -368,3 +368,19 @@ elements are, held three times over (the store, the scene, craft_flat),
 each with its own links. The next cut is one element record whose links
 the scene and craft_flat read (`F4`), not more sharing of what a site
 computes.
+
+**One link identity (F4, 2026-12-10).** An element's scene record is
+named by its store slot (`craft_scene::El` is the slot index,
+`Scene::insert_as`), and craft_flat's node by the scene's element (a
+numbered tree, `Tree::numbered`): the three records keep their columns
+but no longer map one name to another (`Links`, the scene's flat
+`nodes`/`els` maps are gone). A freed store slot is reused only after the
+layout pass that saw it go (`Elements::retired`), so a scene or flat
+change never names a slot's next element. An element's own style rules
+(`Own`) are shared by value with the elements lately styled the same way,
+so a template's rows hold one per site. Inbox list row: `row` 38,280,
+`template` 35,780 (from 41,620 and 39,510 before F2). The store's `Node`
+stays: its census (`__element_census`) finds its fields set on nearly
+every element of a list (the segment's locality on all, its body and
+footprint on 62%), so moving any out of line saves bytes on few elements
+while adding an indirection on all.

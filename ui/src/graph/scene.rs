@@ -37,10 +37,10 @@ pub(crate) struct Measured {
 /// (`super::Own`: its style, kind, scroll axes and anchor), from which the
 /// scene resolves its style and layout parameters (`Resolved`). `None`
 /// for a node that is not an element.
-/// Held in place (its style is shared: `Own::style`).
+/// Shared by value (`owned`): a template's rows hold one for each site.
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) struct Styled {
-    own: Option<super::Own>,
+    own: Option<alloc::sync::Arc<super::Own>>,
 }
 
 /// An element's style, resolved (`Grammar::Inherited`): its layout rules
@@ -111,6 +111,8 @@ crate::local::ui_local! {
     static PARAMS: RefCell<Vec<alloc::sync::Arc<LayoutParams>>> = RefCell::new(Vec::new());
     /// Resolved values lately made, most recent first (`interned`).
     static RESOLVED: RefCell<Vec<Resolved>> = RefCell::new(Vec::new());
+    /// Own styles lately taken, most recent first (`owned`).
+    static OWNS: RefCell<Vec<alloc::sync::Arc<super::Own>>> = RefCell::new(Vec::new());
 }
 
 /// Values kept to share, at most: more than a list row's elements, so a
@@ -137,6 +139,11 @@ pub(crate) fn shared(params: LayoutParams) -> alloc::sync::Arc<LayoutParams> {
     PARAMS.with(|kept| share(&mut kept.borrow_mut(), params, |p, v| **p == *v, alloc::sync::Arc::new))
 }
 
+/// `own`, shared with an equal one lately taken.
+fn owned(own: super::Own) -> alloc::sync::Arc<super::Own> {
+    OWNS.with(|kept| share(&mut kept.borrow_mut(), own, |o, v| **o == *v, alloc::sync::Arc::new))
+}
+
 /// `values` resolved, shared with an equal value lately made.
 fn interned(values: Values) -> Resolved {
     RESOLVED.with(|kept| share(&mut kept.borrow_mut(), values, |r, v| *r.0 == *v, |v| Resolved(alloc::sync::Arc::new(v))))
@@ -147,7 +154,7 @@ impl Grammar for Params {
     type Content = Measured;
     type Inherited = Resolved;
     fn step(&self, passed: &Resolved, style: &Styled) -> Resolved {
-        let own = style.own.as_ref();
+        let own = style.own.as_deref();
         let rules = super::rules_step(passed.window, own.map(super::Own::rules), &passed.rules);
         let Some(own) = own else {
             return interned(Values { window: passed.window, rules, text: crate::style::ResolvedText::default(), style: None, params: shared(LayoutParams::DEFAULT), floor: crate::style::ContentFloor::None });
@@ -183,7 +190,7 @@ impl Grammar for Params {
     /// keeps outside them): gap rules a grid paints from its tracks, text
     /// that fits its room.
     fn refused(&self, style: &Styled, _: Option<&Measured>, resolved: &Resolved, params: &LayoutParams) -> Option<alloc::string::String> {
-        let own = style.own.as_ref()?;
+        let own = style.own.as_deref()?;
         let text = params.measure.text != craft_layout::TextContent::None;
         if own.style.gap_rules.iter().any(Option::is_some) && matches!(params.layout.arrangement, craft_layout::ChildrenLayout::Grid { .. }) {
             Some("gap rules in a grid (painted from craft_layout's tracks)".into())
@@ -277,7 +284,7 @@ struct Live {
 
 /// `el`'s own style as the scene takes it.
 fn styled(tree: &Elements, el: El, viewport: Xy<f32>) -> Styled {
-    Styled { own: tree.context(el).map(|data| super::Own::of(data, viewport)) }
+    Styled { own: tree.context(el).map(|data| owned(super::Own::of(data, viewport))) }
 }
 
 /// `el`'s text as the scene takes it.
