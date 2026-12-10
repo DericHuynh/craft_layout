@@ -604,6 +604,11 @@ pub(crate) struct Node {
     ink: Cell<IRect>,
     /// The element's own paint operations, as of the last frame.
     segment: frame::Segment,
+    /// Its corner less its parent's, in device pixels, when its segment,
+    /// extent and ink were last stored: those are in its own frame (its
+    /// corner, `frame::origin_px`), and this many device pixels from its
+    /// parent's. A move by whole device pixels changes only this.
+    at: Cell<(i32, i32)>,
     /// Its children by extent, for walks over many children; rebuilt after
     /// a child's extent, the children or their order change.
     index: Cell<Option<Rc<frame::ChildIndex>>>,
@@ -856,6 +861,18 @@ fn z_less(count: u16) -> u16 {
 }
 
 impl Node {
+    /// Its extent in its parent's frame (`at` on from its own).
+    #[inline]
+    pub(crate) fn extent_in(&self) -> IRect {
+        frame::moved_rect(self.extent.get(), self.at.get())
+    }
+
+    /// Its ink in its parent's frame.
+    #[inline]
+    pub(crate) fn ink_in(&self) -> IRect {
+        frame::moved_rect(self.ink.get(), self.at.get())
+    }
+
     #[inline]
     pub(crate) fn extra(&self) -> Option<&Extra> {
         self.extra.as_deref()
@@ -1043,6 +1060,7 @@ impl Node {
             extent: Cell::new(IRect::default()),
             ink: Cell::new(IRect::default()),
             segment: frame::Segment::default(),
+            at: Cell::new((0, 0)),
             index: Cell::new(None),
             text_part: None,
             extra: None,
@@ -1150,9 +1168,6 @@ pub(crate) struct Graph {
     pub(crate) framed: bool,
     /// What ancestors pass down, while `take_moved` damages many elements.
     pub(crate) damage_memo: Option<frame::ContextMemo>,
-    /// The last element `offset_px` was read of while extents grow, and its
-    /// offset: siblings grow into the same parent (`paint_frame` clears it).
-    pub(crate) offset_memo: core::cell::Cell<Option<(El, (i32, i32))>>,
     painted_theme: Option<Rc<crate::theme::Theme>>,
     /// The renderer composites layers (`compositor`): scroll containers
     /// paint their children into layers of their own.
@@ -1282,7 +1297,7 @@ impl crate::hit::Hit for HitSearch<'_> {
     /// Its extent is in its parent's content space (a rotated element's
     /// holds its subtree rotated).
     fn in_extent_at(&self, el: El) -> bool {
-        self.graph.data(el).is_some_and(|data| self.holds_at(&data.extent.get(), self.place()))
+        self.graph.data(el).is_some_and(|data| self.holds_at(&data.extent_in(), self.place()))
     }
 
     fn takes_at(&self, el: El) -> bool {
@@ -1653,7 +1668,6 @@ pub(crate) fn install(width: f32, height: f32) {
         scale: 1.0,
         framed: true,
         damage_memo: None,
-        offset_memo: core::cell::Cell::new(None),
         painted_theme: None,
         compositing: COMPOSITING.with(core::cell::Cell::get),
         clips_cut: CLIPS_CUT.with(core::cell::Cell::get),

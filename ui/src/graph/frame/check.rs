@@ -112,13 +112,15 @@ impl Graph {
         let at = segment.landing(self.scale);
         // Its own units draw through its rotation, if it has one.
         let parent = place;
-        let own = super::own_place(parent, data, super::layout_bounds(&self.tree, el), self.scale);
+        // Its segment is from its corner.
+        let mine = super::moved_by(parent.clone(), super::offset_px(&self.tree, el));
+        let own = super::own_place(&mine, data, super::layout_bounds(&self.tree, el), self.scale);
         let place = &own;
         let mut units = Vec::new();
         segment.units(&mut units);
         // The clips as the resolved frame draws them.
         let resolved_clips: Rc<[PaintOp]> = Scene { ops: place.clips.to_vec(), glyphs: Default::default() }.resolved(self.scale).ops.into();
-        scene.ops.push(PaintOp::Shift { x: parent.shift.0, y: parent.shift.1 });
+        scene.ops.push(PaintOp::Shift { x: mine.shift.0, y: mine.shift.1 });
         for index in 0..segment.ops.len() {
             super::append_op(&mut scene, &segment, index, at);
         }
@@ -136,14 +138,14 @@ impl Graph {
         Graph::paint_order(&self.tree, el, data, &mut children);
         // `covers`, in device pixels: the extent holds the element's drawn
         // rectangle and every showing child's extent.
-        let extent = parent.device(data.extent.get());
+        let extent = parent.device(data.extent_in());
         if paint.uncovered.is_none() {
             if !damage::includes_rect(&extent, &place.device(segment.drawn)) {
                 paint.uncovered = Some(format!("{el:?}: extent {extent:?} misses its drawn {:?}", place.device(segment.drawn)));
             }
             for &child in &children {
                 if let Some(kid) = self.data(child).filter(|kid| Graph::visible(kid)) {
-                    let inner = next.device(kid.extent.get());
+                    let inner = next.device(kid.extent_in());
                     if !damage::includes_rect(&extent, &inner) {
                         paint.uncovered = Some(format!("{el:?}: extent {extent:?} misses child {child:?}'s {inner:?}"));
                     }
@@ -151,13 +153,13 @@ impl Graph {
             }
             // `covers` for the ink: it holds the element's drawn rectangle
             // and every showing child's ink (`extent::draws_within`).
-            let ink = parent.device(data.ink.get());
+            let ink = parent.device(data.ink_in());
             if !damage::includes_rect(&ink, &place.device(segment.drawn)) {
                 paint.uncovered = Some(format!("{el:?}: ink {ink:?} misses its drawn {:?}", place.device(segment.drawn)));
             }
             for &child in &children {
                 if let Some(kid) = self.data(child).filter(|kid| Graph::visible(kid)) {
-                    let inner = next.device(kid.ink.get());
+                    let inner = next.device(kid.ink_in());
                     if !damage::includes_rect(&ink, &inner) {
                         paint.uncovered = Some(format!("{el:?}: ink {ink:?} misses child {child:?}'s {inner:?}"));
                     }
@@ -179,9 +181,9 @@ impl Graph {
                 for &child in &children {
                     if let Some(kid) = self.data(child).filter(|kid| Graph::visible(kid))
                         && !damage::is_empty(&kid.extent.get())
-                        && !damage::includes_rect(&own, &rotate(super::moved_rect(kid.extent.get(), super::offset_px(&self.tree, el))))
+                        && !damage::includes_rect(&own, &rotate(kid.extent_in()))
                     {
-                        paint.uncovered = Some(format!("{el:?}: extent {own:?} misses child {child:?}'s extent {:?} (its frame {:?} on)", kid.extent.get(), super::offset_px(&self.tree, el)));
+                        paint.uncovered = Some(format!("{el:?}: extent {own:?} misses child {child:?}'s extent {:?} (at {:?})", kid.extent.get(), kid.at.get()));
                     }
                 }
             }

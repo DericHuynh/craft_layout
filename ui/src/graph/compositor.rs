@@ -712,7 +712,7 @@ impl Graph {
     fn interior_and_rim(&self, i: usize, rects: &[IRect]) -> (Vec<IRect>, Vec<IRect>) {
         let layer = &self.compositor.layers[i];
         let Some(data) = self.data(layer.el) else { return (Vec::new(), rects.to_vec()) };
-        let own = frame::own_place(&layer.place, data, frame::layout_bounds(&self.tree, layer.el), self.scale);
+        let own = frame::own_place(&frame::entered(data, &layer.place), data, frame::layout_bounds(&self.tree, layer.el), self.scale);
         let interior: Vec<IRect> = data.segment.opaque.iter().map(|&(rect, _)| own.device_opaque(rect)).filter(|r| !damage::is_empty(r)).collect();
         let mut rim: Vec<IRect> = rects.to_vec();
         let mut next = Vec::new();
@@ -735,7 +735,7 @@ impl Graph {
             let LayerKind::Effect(EffectLayer { overlap, .. }) = layer.kind else { continue };
             let el = layer.el;
             let Some(data) = self.data(el).filter(|data| data.effect_root) else { continue };
-            let bounds = layer.place.device(data.ink.get());
+            let bounds = layer.place.device(data.ink_in());
             let solid = if overlap { None } else { self.solid_of(el, &layer.place) };
             self.compositor.layers[i].kind = LayerKind::Effect(EffectLayer { bounds, solid, overlap });
         }
@@ -892,7 +892,7 @@ impl Graph {
                 Some(transform) => transform.covering(r, offset),
                 None => shifted(r, offset),
             };
-            let at = place.device(data.ink.get());
+            let at = place.device(data.ink_in());
             let shows = if data.painted == 0 { damage::intersection(&place.clip, &canvas) } else { damage::intersection(&damage::union(&at, &moved(&at)), &canvas) };
             if !damage::is_empty(&shows) {
                 found.push((el, shows, place));
@@ -921,7 +921,7 @@ impl Graph {
             layer.transform = transform;
             // Its ink holds its transform until it is a layer
             // (and its subtree repaints without them): cover both.
-            let at = layer.place.device(data.ink.get());
+            let at = layer.place.device(data.ink_in());
             let bounds = if data.painted == 0 {
                 layer.from_canvas(shows)
             } else if data.effect_root {
@@ -951,7 +951,7 @@ impl Graph {
         }
         // Its origin in its layout box, through its ancestors' transforms
         // (its own leaves the origin where it is).
-        let b = frame::raw_bounds(&self.tree, el)?;
+        let b = frame::parent_bounds(&self.tree, el)?;
         let around = self.parent(el).and_then(|p| self.tree.view(p)).map_or(frame::Affine2::IDENTITY, frame::transform_of);
         let (ox, oy) = (b.x + b.width * t.origin[0], b.y + b.height * t.origin[1]);
         let origin = [(around.sx * ox + around.tx) * self.scale + shift.0 as f32, (around.sy * oy + around.ty) * self.scale + shift.1 as f32];
@@ -1053,6 +1053,7 @@ impl Graph {
         }
         // Its operations land at its segment's origin.
         let (ox, oy) = data.segment.origin;
+        let (ox, oy) = (ox + data.at.get().0, oy + data.at.get().1);
         let rect = IRect { x0: edges[0] as i32 + ox, y0: edges[1] as i32 + oy, x1: edges[2] as i32 + ox, y1: edges[3] as i32 + oy };
         Some((*color, shifted(&rect, place.shift)))
     }

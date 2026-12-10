@@ -73,6 +73,8 @@ pub(crate) struct Elements {
     retired: Vec<u32>,
     /// The elements whose rectangle changed since `take_moved`.
     moved: Vec<El>,
+    /// How many times each slot went into `moved` since it was taken.
+    changes: Vec<u8>,
     /// Elements among `moved` whose subtree moved with them by whole device
     /// pixels, and by how many: their descendants' rectangles moved too but
     /// are not in `moved`, since what paint keeps of them is in their
@@ -83,7 +85,7 @@ pub(crate) struct Elements {
 impl Elements {
     /// A tree of one element, the root, with `params` and `node`.
     pub(crate) fn new(params: LayoutParams, node: Node) -> Self {
-        let mut tree = Elements { slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), absolute: Default::default(), epoch: core::cell::Cell::new(1), free: Vec::new(), retired: Vec::new(), moved: Vec::new(), carried: Vec::new() };
+        let mut tree = Elements { slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), absolute: Default::default(), epoch: core::cell::Cell::new(1), free: Vec::new(), retired: Vec::new(), moved: Vec::new(), changes: Vec::new(), carried: Vec::new() };
         let hidden = params.node.disabled;
         tree.slots.push(Slot { generation: 0, parent: NONE, first: NONE, last: NONE, next: NONE, prev: NONE, params: Some(super::scene::shared(params)), hidden, published: false });
         tree.nodes.push(Some(node));
@@ -369,14 +371,30 @@ impl Elements {
             let slot = &self.slots[i as usize];
             if let Some(next) = Slot::link(slot.next) { stack.push(next); }
             if let Some(first) = Slot::link(slot.first) { stack.push(first); }
-            if slot.published { self.moved.push(El { index: i, generation: slot.generation }); }
+            if slot.published { let el = El { index: i, generation: slot.generation }; self.note_moved(el); }
         }
     }
 
     /// The elements whose rectangle changed, or appeared, since the last
     /// call, possibly repeated.
     pub(crate) fn take_moved(&mut self) -> Vec<El> {
-        core::mem::take(&mut self.moved)
+        let moved = core::mem::take(&mut self.moved);
+        for el in &moved { if let Some(c) = self.changes.get_mut(el.index as usize) { *c = 0; } }
+        moved
+    }
+
+    fn note_moved(&mut self, el: El) {
+        let i = el.index as usize;
+        if self.changes.len() <= i { self.changes.resize(i + 1, 0); }
+        self.changes[i] = self.changes[i].saturating_add(1);
+        self.moved.push(el);
+    }
+
+    /// Whether `el`'s one change since `take_moved` is its carry (its
+    /// rectangle moved once, by whole device pixels, and nothing above it
+    /// moved it otherwise).
+    pub(crate) fn carried_alone(&self, el: El) -> bool {
+        self.changes.get(el.index as usize) == Some(&1)
     }
 
     /// The elements among `take_moved`'s that carried their subtree
@@ -461,7 +479,7 @@ impl Elements {
         if !slot.published || !same_bits(at, &rect) {
             slot.published = true;
             *at = rect;
-            self.moved.push(el);
+            self.note_moved(el);
         }
     }
 

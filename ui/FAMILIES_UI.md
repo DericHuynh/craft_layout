@@ -265,19 +265,33 @@ suite under `CRAFT_THREADS=4 CRAFT_PAR_LEAST=1`). At 5,000 rows the
 pool brings no wall-clock gain: the pointwise step is ~6% of mount, and a
 tree family's settle commits on one thread (`examples/tree_family.rs`).
 
-**P: one step.** A parent with many children carried by whole pixels
-(insert_top, remove) translates their segments, extents and ink in place
-and damages its inner area once (`Graph::slide`, §4.4's action), instead
-of queueing each row. insert_top's `paint_frame` at 5,000 rows: 27.5M →
-15.2M instructions; remove 19.5M → 13.4M. Not yet built: the segment as a
-family over `resolved` and the text layout, extent and ink as a fold,
-damage from `changed_since`, and members made on demand. The gate (paint
-work proportional to rows in view) is not met: every carried row is
-still visited, at a few hundred instructions each, because rows outside
-the view keep extents and ink in their parent's frame. Meeting it needs
-extent and ink in each element's own frame (a translation then changes
-nothing below the parent), and child offsets as a sum tree (§4.3), so a
-carried row is not a change at all.
+**P: own frames (2026-12-10).** What paint keeps of an element (its
+segment, extent and ink) is in its own frame, from its whole-pixel
+corner, with its offset from its parent's corner beside it (`Node::at`).
+Walks pass each element the place its parent's children get and read
+its state through `entered` (that place moved by `at`). A row carried by
+whole device pixels keeps every value but `at` (`Graph::slide`), whatever
+lies below it. The store keeps rectangles from the parent's corner and
+sums a window rectangle when it is read, once an epoch, without
+allocating (`Elements::window_rect`); `publish` no longer rewrites a
+moved subtree. A clip whose scroll range alone changed is not recomputed
+(its segment, extent and ink stand; its region is damaged). A row slides
+only when the carry is its one change since the last frame
+(`carried_alone`); otherwise it goes through the queue. insert_top at
+5,000 rows (2 reps, edges snapped): `paint_frame` 29.8M (before stage A)
+→ 14.2M → 11.6M; the store's `publish` 25.2M → 3.0M; the whole op 102M →
+76.5M. At 1,000 rows paint is 6.1M.
+
+The gate (paint work proportional to rows in view) is not met: paint is
+6.1M at 1,000 rows and 11.6M at 5,000. Every carried row is still
+visited (its `at`, about 280 instructions with the checks around it), and
+the parent's child index is rebuilt from all its children. The linear
+work starts upstream of paint: the store receives one rectangle per later
+sibling (`bounds_changes` 44M at 5,000, craft_flat's `walk_below` 19M of
+it), so paint is handed one carried row per later sibling. Meeting the
+gate needs §4.3's offsets as sums through craft_flat, the scene's bounds,
+the store and the child index: an insert then changes one offset, and
+paint reads only the rows in view.
 
 **R: one step.** `for_each_in` over a selection or a group reads the keys
 that changed (`Order`: `changed_since` on the selection's ranks), mounts a

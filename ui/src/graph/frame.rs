@@ -548,7 +548,15 @@ fn footprint(op: &PaintOp, run: IRect, scale: f32) -> IRect {
 
 /// `el`'s layout rectangle as bounds, in content space.
 /// `el`'s laid-out rectangle, before any paint-time transform.
+/// In its own frame (its corner, `origin_px`), as its segment is.
 pub(crate) fn raw_bounds(tree: &Elements, el: El) -> Option<Bounds> {
+    let absolute = absolute_bounds(tree, el)?;
+    let frame = if framed() { corner_px(&absolute, FRAME_SCALE.with(core::cell::Cell::get)) } else { (0, 0) };
+    Some(in_frame(absolute, frame))
+}
+
+/// `raw_bounds` in its parent's frame.
+pub(crate) fn parent_bounds(tree: &Elements, el: El) -> Option<Bounds> {
     let frame = frame_of(tree, el);
     absolute_bounds(tree, el).map(|b| in_frame(b, frame))
 }
@@ -558,12 +566,13 @@ pub(crate) fn absolute_bounds(tree: &Elements, el: El) -> Option<Bounds> {
     tree.layout(el).map(|rect| Bounds::new(crate::math::px(rect.x[0]), crate::math::px(rect.y[0]), crate::math::px(rect.x[1] - rect.x[0]), crate::math::px(rect.y[1] - rect.y[0])))
 }
 
-// Paint frames (`ui/FAMILIES_UI.md`, step G). What paint keeps of an
-// element (its segment, extent and ink) is in its parent's frame: the
-// window's device pixels less the parent's corner, a whole device pixel
-// (`origin_px`). So a subtree moved by whole device pixels keeps every
-// value below its root: only the root's own changes, and the places walks
-// pass down add each element's offset from its parent (`child_place`).
+// Paint frames (`ui/FAMILIES_UI.md`, steps G and P). What paint keeps of
+// an element (its segment, extent and ink) is in its own frame: the
+// window's device pixels less its corner, a whole device pixel
+// (`origin_px`), with how far that corner is from its parent's (`Node::
+// at`). So an element moved by whole device pixels keeps every value but
+// `at`. The places walks pass down are its parent's children's; its own
+// is that moved by its offset (`entered`), and its children's add theirs.
 // While any stored style has a transform, every frame is the window's
 // (corners at 0), since transforms compose in window coordinates.
 
@@ -681,6 +690,7 @@ pub(crate) fn whole_px(by: (craft_layout::Lu, craft_layout::Lu)) -> Option<(i32,
 
 /// `r` moved by `offset` device pixels, from a child's frame to its
 /// parent's (empty stays empty).
+#[inline]
 pub(crate) fn moved_rect(r: IRect, offset: (i32, i32)) -> IRect {
     if offset == (0, 0) || damage::is_empty(&r) {
         return r;
@@ -724,7 +734,7 @@ fn view_placed(el: ElView<'_>, frame: (i32, i32)) -> (Option<Bounds>, (i32, i32)
     }
     debug_assert!(frame == el.parent().map_or((0, 0), view_origin), "a place's origin is its element's corner");
     let own = corner_px(&bounds, FRAME_SCALE.with(core::cell::Cell::get));
-    (Some(transform_of(el).rect(&in_frame(bounds, frame))), (own.0 - frame.0, own.1 - frame.1))
+    (Some(transform_of(el).rect(&in_frame(bounds, own))), (own.0 - frame.0, own.1 - frame.1))
 }
 
 /// `origin_px` for a view.
@@ -888,7 +898,7 @@ fn shown_radii(radius: &[f32; 4], k: f32, shown: &Bounds) -> [f32; 4] {
 /// `corner_radii` in its own space, then through its transforms). Hit
 /// testing tests this shape.
 pub(crate) fn shown_shape(tree: &Elements, el: El) -> Option<(Bounds, [f32; 4])> {
-    shown_shape_in(tree, el, frame_of(tree, el))
+    shown_shape_in(tree, el, origin_px(tree, el))
 }
 
 /// `shown_shape` in the frame whose corner is `frame` (`device_bounds_in`).
@@ -948,13 +958,12 @@ fn mapped(op: &PaintOp, a: Affine2) -> PaintOp {
 /// `el`'s layout bounds in device pixels of its content space (the pixels
 /// they touch), as its segment records them.
 pub(crate) fn device_bounds(tree: &Elements, el: El, data: &Node, scale: f32) -> Option<IRect> {
-    device_bounds_in(tree, el, data, scale, frame_of(tree, el))
+    device_bounds_in(tree, el, data, scale, origin_px(tree, el))
 }
 
 /// `device_bounds` in the frame whose corner is `frame` (its parent's
 /// `origin_px`, as a walk down to it holds).
 pub(crate) fn device_bounds_in(tree: &Elements, el: El, data: &Node, scale: f32, frame: (i32, i32)) -> Option<IRect> {
-    debug_assert!(!framed() || frame == frame_of(tree, el), "a frame is its element's parent's corner");
     let absolute = in_frame(absolute_bounds(tree, el)?, if framed() { frame } else { (0, 0) });
     let shown = tree.view(el).map_or(Affine2::IDENTITY, transform_of);
     if is_local(data, &shown) && let (bounds, origin, Some(_)) = localized(&absolute, scale) {
@@ -1119,6 +1128,12 @@ pub(crate) fn child_place(tree: &Elements, el: El, data: &Node, place: &Place, s
     child_place_within(layout_bounds(tree, el), offset_px(tree, el), data, place, scale)
 }
 
+/// Where `el`'s own segment, extent and ink land, given the place its
+/// parent passes on: that moved by its offset as stored (`Node::at`).
+pub(crate) fn entered(data: &Node, place: &Place) -> Place {
+    moved_by(place.clone(), data.at.get())
+}
+
 /// `child_place` from what `Placed` measured of `el` once.
 fn child_place_from(at: &Placed, data: &Node, place: &Place, scale: f32) -> Place {
     if !clips(data) && !rotates(data) {
@@ -1131,9 +1146,9 @@ fn child_place_from(at: &Placed, data: &Node, place: &Place, scale: f32) -> Plac
 /// frame it is in (its place's `origin`), for walks that would otherwise
 /// read it several times over.
 pub(crate) struct Placed {
-    /// `raw_bounds`.
+    /// `raw_bounds` (its own frame).
     pub raw: Option<Bounds>,
-    /// `layout_bounds`.
+    /// `layout_bounds` (its own frame).
     pub layout: Option<Bounds>,
     /// `offset_px`.
     pub offset: (i32, i32),
@@ -1152,7 +1167,7 @@ impl Placed {
         }
         debug_assert_eq!(frame, frame_of(tree, el), "a place's origin is its element's parent's corner");
         let own = corner_px(&absolute, FRAME_SCALE.with(core::cell::Cell::get));
-        let raw = in_frame(absolute, frame);
+        let raw = in_frame(absolute, own);
         let layout = tree.view(el).map_or(raw, |view| transform_of(view).rect(&raw));
         Self { raw: Some(raw), layout: Some(layout), offset: (own.0 - frame.0, own.1 - frame.1) }
     }
@@ -1173,12 +1188,13 @@ pub(crate) fn clip_box(bounds: &Bounds, data: &Node) -> (Bounds, [f32; 4]) {
 }
 
 #[inline]
+/// `bounds` are in its own frame, `place` the one its parent passes on.
 fn child_place_within(bounds: Option<Bounds>, offset: (i32, i32), data: &Node, place: &Place, scale: f32) -> Place {
-    moved_by(child_place_at(bounds, data, place, scale), offset)
+    child_place_at(bounds, data, &moved_by(place.clone(), offset), scale)
 }
 
 /// `place` with its children's frame `offset` device pixels on (`offset_px`).
-fn moved_by(mut place: Place, offset: (i32, i32)) -> Place {
+pub(crate) fn moved_by(mut place: Place, offset: (i32, i32)) -> Place {
     if offset != (0, 0) {
         place.shift = (place.shift.0.saturating_add(offset.0), place.shift.1.saturating_add(offset.1));
         place.origin = (place.origin.0 + offset.0, place.origin.1 + offset.1);
@@ -1247,7 +1263,7 @@ fn gap_rules(tree: &Elements, el: El, style: &crate::style::Style, opacity: f32,
     let from = ops.len();
     gap_rules_in_window(tree, el, style, opacity, ops);
     // Laid out in the window's coordinates: into `el`'s frame.
-    let frame = frame_of(tree, el);
+    let frame = origin_px(tree, el);
     if frame != (0, 0) {
         let scale = FRAME_SCALE.with(core::cell::Cell::get);
         let (dx, dy) = (frame.0 as f32 / scale, frame.1 as f32 / scale);
@@ -2048,7 +2064,7 @@ impl Graph {
                         None => (IRect::default(), IRect::default()),
                     }
                 } else {
-                    self.data(child).map_or((IRect::default(), IRect::default()), |data| (data.extent.get(), data.ink.get()))
+                    self.data(child).map_or((IRect::default(), IRect::default()), |data| (data.extent_in(), data.ink_in()))
                 };
                 top.absorb(child_rects);
                 continue;
@@ -2073,8 +2089,10 @@ impl Graph {
         };
         let data = self.tree.context(el)?;
         let at = Placed::of(&self.tree, el, place.origin);
+        // Its own frame's place: what it keeps is from its corner.
+        let mine = moved_by(place.clone(), at.offset);
         // Far outside what the frame shows, its segment waits (`culled`).
-        let distance = self.cull_distance_at(at.raw, el, data, place, layer);
+        let distance = self.cull_distance_at(at.raw, el, data, &mine, layer);
         let culled = distance.is_some();
         let segment = if culled {
             // Its bounds, which its extent covers, and nothing drawn.
@@ -2089,9 +2107,19 @@ impl Graph {
             moved
         } else { compute_segment_at(&self.tree, &mut self.text, el, data, inherited, self.scale, || at.raw) };
         scratch.pieces.clear();
+        // Its old segment, from its corner now (it moved by whole pixels
+        // since it was stored when `at` differs).
+        let was = data.at.get();
+        let moved_old;
+        let old = if was == at.offset || scratch.full { &data.segment } else {
+            let mut old = data.segment.clone();
+            old.translate(was.0 - at.offset.0, was.1 - at.offset.1);
+            moved_old = old;
+            &moved_old
+        };
         if !scratch.full {
-            let own = own_place(place, data, at.layout, self.scale);
-            damage_change(&data.segment, &segment, &own, &mut self.text, self.scale, &mut scratch.units, &mut scratch.pieces);
+            let own = own_place(&mine, data, at.layout, self.scale);
+            damage_change(old, &segment, &own, &mut self.text, self.scale, &mut scratch.units, &mut scratch.pieces);
         }
         let clipping = clips(data);
         // Its extent holds where it can be hit: its bounds, grown by its
@@ -2114,8 +2142,8 @@ impl Graph {
             && !scratch.full
         {
             scratch.pieces.clear();
-            let own = own_place(dplace, data, at.layout, self.scale);
-            damage_change(&data.segment, &segment, &own, &mut self.text, self.scale, &mut scratch.units, &mut scratch.pieces);
+            let own = own_place(&moved_by(dplace.clone(), at.offset), data, at.layout, self.scale);
+            damage_change(old, &segment, &own, &mut self.text, self.scale, &mut scratch.units, &mut scratch.pieces);
             if let Some(layer) = self.compositor.dormant.get_mut(*d) {
                 for &rect in &scratch.pieces {
                     if !damage::is_empty(&rect) {
@@ -2193,25 +2221,28 @@ impl Graph {
             (segment, by)
         };
         let (extent, ink) = (moved_rect(data.extent.get(), by), moved_rect(data.ink.get(), by));
+        let offset = offset_px(&self.tree, el);
         let frame = self.frame;
         self.tools.work.reused += 1;
         let data = self.data_mut(el)?;
         data.segment = segment;
         data.queued &= !(dirty::OWN | dirty::SUBTREE | dirty::MOVED);
         data.painted = frame as u32;
-        let moved = data.extent.get() != extent;
+        let moved = data.extent_in() != moved_rect(extent, offset);
         data.extent.set(extent);
         data.ink.set(ink);
+        data.at.set(offset);
         if moved && let Some(parent) = self.parent(el) {
             self.drop_index(parent);
         }
-        Some(ink)
+        Some(moved_rect(ink, offset))
     }
 
     /// `recompute`'s visit of an element after its children: store its
-    /// segment, extent and ink. Returns the extent and the ink.
+    /// segment, extent and ink. Returns the extent and the ink, in its
+    /// parent's frame.
     fn close_recompute(&mut self, done: Recompute, scratch: &mut Scratch) -> (IRect, IRect) {
-        let Recompute { el, segment, stale, extent, ink, children, .. } = done;
+        let Recompute { el, segment, stale, extent, ink, children, offset, .. } = done;
         scratch.lists.push(children);
         // Rotated: its subtree's extent and ink, through the rotation, in
         // its parent's content space.
@@ -2228,9 +2259,10 @@ impl Graph {
             data.segment = segment;
             data.queued &= !(dirty::OWN | dirty::SUBTREE | dirty::MOVED);
             data.painted = frame as u32;
-            moved = data.extent.get() != extent;
+            moved = data.extent_in() != moved_rect(extent, offset);
             data.extent.set(extent);
             data.ink.set(ink);
+            data.at.set(offset);
         }
         if moved && let Some(parent) = self.parent(el) {
             self.drop_index(parent);
@@ -2238,7 +2270,7 @@ impl Graph {
         if let Some(distance) = stale.filter(|_| newly_stale) {
             self.stale.push(el, distance, self.scroll_travel);
         }
-        (extent, ink)
+        (moved_rect(extent, offset), moved_rect(ink, offset))
     }
 
     /// Queue `el` for the next frame. Damage that depends on what the canvas
@@ -2307,9 +2339,9 @@ impl Graph {
             return;
         }
         if flags & dirty::FORCE != 0 {
-            shown = place.device(data.ink.get());
+            shown = place.device(data.ink_in());
         } else if clips(data) {
-            shown = own_place(&place, data, layout_bounds(&self.tree, el), self.scale).device(data.segment.bounds);
+            shown = own_place(&entered(data, &place), data, layout_bounds(&self.tree, el), self.scale).device(data.segment.bounds);
         }
         self.add_layer_damage(layer, shown);
         self.damage_dormant_shown(el, flags);
@@ -2329,10 +2361,10 @@ impl Graph {
             }
             let above = effects.iter().any(|&e| self.chain(e).contains(&el));
             if !above || self.layer_of_container(el).is_some() {
-                out.push(place.device(data.ink.get()));
+                out.push(place.device(data.ink_in()));
                 continue;
             }
-            out.push(own_place(&place, data, layout_bounds(&self.tree, el), self.scale).device(data.segment.drawn));
+            out.push(own_place(&entered(data, &place), data, layout_bounds(&self.tree, el), self.scale).device(data.segment.drawn));
             let inner = child_place(&self.tree, el, data, &place, self.scale);
             for child in self.children(el) {
                 stack.push((child, inner.clone()));
@@ -2353,9 +2385,9 @@ impl Graph {
         }
         let mut shown = IRect::default();
         if flags & dirty::FORCE != 0 {
-            shown = dplace.device(data.ink.get());
+            shown = dplace.device(data.ink_in());
         } else if flags & dirty::REGION != 0 && clips(data) {
-            shown = own_place(&dplace, data, layout_bounds(&self.tree, el), self.scale).device(data.segment.bounds);
+            shown = own_place(&entered(data, &dplace), data, layout_bounds(&self.tree, el), self.scale).device(data.segment.bounds);
         }
         self.add_dormant_damage(d, shown);
     }
@@ -2396,7 +2428,11 @@ impl Graph {
             }
             let (inherited, place, layer) = self.context_memo(el, &mut memo);
             scratch.entry = Some(el);
-            let ink = match self.carry(el, flags, &place, layer, scratch) {
+            // Only what a clip shows of its children moved (its scroll
+            // range or offset): its segment, extent and ink stand, and its
+            // region is damaged below.
+            let region_only = flags == dirty::REGION && self.data(el).is_some_and(|data| data.painted != 0 && !data.stale && clips(data));
+            let ink = match if region_only { self.data(el).map(Node::ink_in) } else { self.carry(el, flags, &place, layer, scratch) } {
                 Some(ink) => ink,
                 None => self.recompute(el, &inherited, &place, layer, flags & dirty::SUBTREE != 0, scratch),
             };
@@ -2422,7 +2458,7 @@ impl Graph {
                 && let Some(data) = self.data(el)
                 && clips(data)
             {
-                let region = place.device(data.segment.bounds);
+                let region = entered(data, &place).device(data.segment.bounds);
                 self.add_layer_damage(layer, region);
             }
             self.grow_extents(el);
@@ -2452,7 +2488,7 @@ impl Graph {
         if layer.is_some() || place.matrix.is_some() || data.effect_root {
             return None;
         }
-        self.cull_distance_at(raw_bounds(&self.tree, el), el, data, place, layer)
+        self.cull_distance_at(raw_bounds(&self.tree, el), el, data, &moved_by(place.clone(), offset_px(&self.tree, el)), layer)
     }
 
     /// `cull_distance` for an element whose `raw_bounds` are `bounds`.
@@ -2516,7 +2552,6 @@ impl Graph {
 
     pub(crate) fn paint_frame(&mut self) -> Frame {
         set_frame_scale(self.scale);
-        self.offset_memo.set(None);
         // Frames change meaning when transforms come or all go: what paint
         // keeps is in the old ones.
         if self.framed != framed() {
@@ -2736,8 +2771,11 @@ impl Graph {
     fn take_moved(&mut self) {
         let mut carried = self.tree.take_carried();
         // Rows that slid together under one parent: moved in place, the
-        // parent damaged once (`slide`).
-        let slid = self.slide(&carried);
+        // parent damaged once (`slide`). Only those whose one change since
+        // the last frame is that carry: `at` then moves by it exactly.
+        let once: Vec<bool> = if carried.len() < 16 { Vec::new() } else { carried.iter().map(|(el, _)| self.tree.carried_alone(*el)).collect() };
+        let moved = self.tree.take_moved();
+        let slid = self.slide(&carried, &once);
         // Marked by index: the moves and the carried test each in O(1).
         let mark: Vec<bool> = if slid.is_empty() { Vec::new() } else {
             let mut mark = vec![false; slid.iter().map(|el| el.slot_index() + 1).max().unwrap_or(0)];
@@ -2748,7 +2786,7 @@ impl Graph {
         if !slid.is_empty() { carried.retain(|(el, _)| !was_slid(el)); }
         // Many moved at once share their ancestors' places.
         self.damage_memo = Some(ContextMemo::default());
-        for el in self.tree.take_moved() {
+        for el in moved {
             if was_slid(&el) { continue; }
             // Its layout rectangle changed (`class::LAYOUT`); only a clip's
             // region holds what its children show.
@@ -2799,12 +2837,13 @@ impl Graph {
     }
 
     /// Children carried by whole device pixels, many under one parent (a
-    /// row inserted above a long list): a translation acts on what each
-    /// keeps (FAMILIES_UI.md §4.4), so each one's segment, extent and ink
-    /// move by its delta with nothing rebuilt, and the parent damages
-    /// where they showed and show now, once. The children slid;
+    /// row inserted above a long list): what each keeps is from its own
+    /// corner (FAMILIES_UI.md §4.4), so only its offset from its parent
+    /// changes, and the parent damages where they showed and show now,
+    /// once. The children slid;
     /// the rest go through the queue (`invalidate_with`).
-    fn slide(&mut self, carried: &[(El, (i32, i32))]) -> Vec<El> {
+    fn slide(&mut self, carried: &[(El, (i32, i32))], once: &[bool]) -> Vec<El> {
+        debug_assert!(once.is_empty() || once.len() == carried.len());
         /// Fewer under one parent go through the queue.
         const MANY: usize = 16;
         let mut slid = Vec::new();
@@ -2813,8 +2852,11 @@ impl Graph {
         }
         // By parent: carried children come in runs under theirs, so the
         // stable sort finds them in order.
-        let mut by_parent: Vec<(El, El, (i32, i32))> = carried.iter().filter_map(|&(el, by)| Some((self.parent(el)?, el, by))).collect();
-        by_parent.sort_by_key(|&(p, _, _)| p);
+        let mut by_parent: Vec<(El, El, (i32, i32))> = carried.iter().zip(once).filter(|(_, alone)| **alone).filter_map(|(&(el, by), _)| Some((self.parent(el)?, el, by))).collect();
+        // Usually in runs already (siblings publish together).
+        if !by_parent.chunk_by(|a, b| a.0 == b.0).map(|run| run[0].0).is_sorted() {
+            by_parent.sort_by_key(|&(p, _, _)| p);
+        }
         let frame = (self.frame + 1) as u32;
         let mut far = 0i64;
         for rows in by_parent.chunk_by(|a, b| a.0 == b.0) {
@@ -2836,29 +2878,35 @@ impl Graph {
                 // A built segment is reused only where its remainders and
                 // size are as before (`moved_segment`'s test).
                 if !data.stale && localized(&match raw_bounds(&self.tree, el) { Some(b) => b, None => continue }, self.scale).2 != data.segment.local { continue; }
+                // What it keeps is from its corner: moved by whole device
+                // pixels, only `at` changes.
+                let was = data.at.get();
+                let now = (was.0 + by.0, was.1 + by.1);
+                debug_assert_eq!(now, offset_px(&self.tree, el), "a carried child's offset moves by its move");
                 // A waiting segment waits on only while still far.
                 if data.stale {
-                    let b = moved_rect(data.segment.bounds, by);
+                    let b = moved_rect(data.segment.bounds, now);
                     let (sx, sy) = inner.shift;
                     let d = &self.demand_rect;
                     const MARGIN: i32 = 64;
                     let gap = (d.x0 - (b.x1 + sx + MARGIN)).max((b.x0 + sx - MARGIN) - d.x1).max(d.y0 - (b.y1 + sy + MARGIN)).max((b.y0 + sy - MARGIN) - d.y1);
                     if gap < 1 { continue; }
                 }
-                let (old_ink, extent, ink) = (data.ink.get(), moved_rect(data.extent.get(), by), moved_rect(data.ink.get(), by));
-                let Some(data) = self.data_mut(el) else { continue };
-                data.segment.translate(by.0, by.1);
-                data.extent.set(extent);
-                data.ink.set(ink);
-                data.painted = frame;
-                if Graph::visible(data) {
-                    shown = damage::union(&shown, &damage::union(&old_ink, &ink));
-                }
+                let extent = moved_rect(data.extent.get(), now);
+                // A waiting segment draws nothing: only its extent moves.
+                let ink = if data.stale && damage::is_empty(&data.ink.get()) { IRect::default() } else {
+                    let ink = moved_rect(data.ink.get(), now);
+                    if Graph::visible(data) {
+                        shown = damage::union(&shown, &damage::union(&data.ink_in(), &ink));
+                    }
+                    ink
+                };
+                data.at.set(now);
+                if let Some(data) = self.data_mut(el) { data.painted = frame; }
                 self.tools.work.reused += 1;
-                for (i, v) in [(0, -extent.x0), (1, -extent.y0), (2, extent.x1), (3, extent.y1), (4, -ink.x0), (5, -ink.y0), (6, ink.x1), (7, ink.y1)] {
-                    let empty = if i < 4 { damage::is_empty(&extent) } else { damage::is_empty(&ink) };
-                    if !empty && reach[i].is_none_or(|(_, best)| v > best) { reach[i] = Some((el, v)); }
-                }
+                let mut reach_of = |i: usize, v: i32| if reach[i].is_none_or(|(_, best)| v > best) { reach[i] = Some((el, v)); };
+                if !damage::is_empty(&extent) { reach_of(0, -extent.x0); reach_of(1, -extent.y0); reach_of(2, extent.x1); reach_of(3, extent.y1); }
+                if !damage::is_empty(&ink) { reach_of(4, -ink.x0); reach_of(5, -ink.y0); reach_of(6, ink.x1); reach_of(7, ink.y1); }
                 far = far.max(i64::from(by.0.unsigned_abs().max(by.1.unsigned_abs())));
                 slid.push(el);
                 moved_any = true;
@@ -2950,7 +2998,9 @@ impl Graph {
             let segment = compute_segment(&graph.tree, &mut graph.text, el, data, inherited, graph.scale);
             let mut children = Vec::new();
             Graph::paint_order(&graph.tree, el, data, &mut children);
-            let own = own_place(place, data, layout_bounds(&graph.tree, el), graph.scale);
+            // Its segment is from its corner.
+            let mine = moved_by(place.clone(), offset_px(&graph.tree, el));
+            let own = own_place(&mine, data, layout_bounds(&graph.tree, el), graph.scale);
             let transform = own.clips.len() > place.clips.len();
             if transform && let Some(push) = own.clips.last() {
                 scene.ops.push(push.clone());
@@ -2959,9 +3009,9 @@ impl Graph {
             if layer {
                 scene.ops.push(PaintOp::PushLayer { opacity: data.style.opacity });
             }
-            if !segment.ops.is_empty() && shift != Some(place.shift) {
-                scene.ops.push(PaintOp::Shift { x: place.shift.0, y: place.shift.1 });
-                shift = Some(place.shift);
+            if !segment.ops.is_empty() && shift != Some(mine.shift) {
+                scene.ops.push(PaintOp::Shift { x: mine.shift.0, y: mine.shift.1 });
+                shift = Some(mine.shift);
             }
             let at = segment.landing(graph.scale);
             for index in 0..segment.ops.len() {
@@ -3016,8 +3066,14 @@ struct GrowTree<'a> {
 }
 
 impl GrowTree<'_> {
+    /// In its own frame.
     fn rect_of(&self, data: &Node) -> IRect {
         if self.ink { data.ink.get() } else { data.extent.get() }
+    }
+
+    /// In its parent's frame.
+    fn rect_in(&self, data: &Node) -> IRect {
+        if self.ink { data.ink_in() } else { data.extent_in() }
     }
 }
 
@@ -3036,15 +3092,7 @@ impl crate::extent::Grow for GrowTree<'_> {
         if !Graph::visible(child) || rotates(parent) {
             return None;
         }
-        let offset = match self.graph.offset_memo.get() {
-            Some((at, offset)) if at == p => offset,
-            _ => {
-                let offset = offset_px(&self.graph.tree, p);
-                self.graph.offset_memo.set(Some((p, offset)));
-                offset
-            }
-        };
-        let rect = moved_rect(self.rect_of(child), offset);
+        let rect = self.rect_in(child);
         if clips(parent) {
             // The child may lie in a scrolled space: the parent holds its
             // bounds once the child draws (an extent holds them already).
@@ -3083,7 +3131,7 @@ fn all_of(rects: &[IRect]) -> u64 {
 /// and whether its device extent meets `rects`.
 fn hits_in(places: &[Place], rects: &[IRect], el: ElView<'_>) -> bool {
     let (Some(place), Some(data)) = (places.last(), el.context()) else { return false };
-    Graph::visible(data) && meeting(rects, all_of(rects), &place.device(data.extent.get())) != 0
+    Graph::visible(data) && meeting(rects, all_of(rects), &place.device(data.extent_in())) != 0
 }
 
 /// The node's children that may meet `rects`, in paint order (the top of
@@ -3150,7 +3198,7 @@ impl<'a> crate::walk::Walk for BackdropWalk<'a> {
             return;
         };
         let (bounds, offset) = view_placed(el, place.origin);
-        let own = own_place(&place, data, bounds, self.scale);
+        let own = own_place(&entered(data, &place), data, bounds, self.scale);
         let port = self.port[0];
         let segment = &data.segment;
         for (i, footprint) in segment.footprints.iter().enumerate() {
@@ -3243,7 +3291,7 @@ impl<'a> crate::walk::Walk for OrderWalk<'a> {
             return;
         }
         let (bounds, offset) = view_placed(el, place.origin);
-        let own = own_place(&place, data, bounds, self.scale);
+        let own = own_place(&entered(data, &place), data, bounds, self.scale);
         for footprint in &data.segment.footprints {
             let at = own.device(*footprint);
             for (j, (_, rect)) in self.candidates.iter().enumerate() {
@@ -3362,11 +3410,11 @@ impl<'a> crate::walk::Walk for EmitWalk<'a> {
             self.transformed.push(None);
             return;
         };
-        let mask = meeting(self.damage, all_of(self.damage), &place.device(data.extent.get()));
+        let mask = meeting(self.damage, all_of(self.damage), &place.device(data.extent_in()));
         // A rotation opens first: its own units and its subtree draw through it.
         let origin = place.origin;
         let (bounds, offset) = view_placed(el, origin);
-        let own = own_place(&place, data, bounds, self.scale);
+        let own = own_place(&entered(data, &place), data, bounds, self.scale);
         let transform = own.clips.len() > place.clips.len();
         if transform && let Some(push) = own.clips.last() {
             for_each_rect(mask, |r| self.passes[r].ops.push(push.clone()));
@@ -3489,7 +3537,7 @@ impl<'a> crate::walk::Walk for OccludeWalk<'a> {
                 }
             }
         } else if !moved {
-            let own = own_place(&place, data, bounds, self.scale);
+            let own = own_place(&entered(data, &place), data, bounds, self.scale);
             for (i, &(opaque, _)) in data.segment.opaque.iter().enumerate() {
                 let cover = own.device_opaque(opaque);
                 if !damage::is_empty(&cover) && self.rects.iter().any(|rect| damage::intersects(rect, &cover)) {
@@ -3557,7 +3605,7 @@ impl<'a> crate::walk::Walk for CollectWalk<'a> {
         let all = all_of(self.rects);
         let parent = place;
         let (bounds, offset) = view_placed(el, parent.origin);
-        let place = own_place(&parent, data, bounds, self.scale);
+        let place = own_place(&entered(data, &parent), data, bounds, self.scale);
         // Under a rotation nothing is pixel-aligned: no flat parts.
         let rotated = place.matrix.is_some();
         if meeting(self.rects, all, &place.device(segment.drawn)) != 0 {
@@ -3646,7 +3694,7 @@ fn children_meeting<'a>(tree: &'a Elements, el: ElView<'a>, data: &Node, rows: (
         let index = cached.unwrap_or_else(|| {
             let (mut tops, mut bottoms) = (Vec::with_capacity(out.len()), Vec::with_capacity(out.len()));
             for child in out.iter() {
-                let extent = child.context().map_or(IRect::default(), |data| data.extent.get());
+                let extent = child.context().map_or(IRect::default(), |data| data.extent_in());
                 let (top, bottom) = if damage::is_empty(&extent) { (i32::MAX, i32::MIN) } else { (extent.y0, extent.y1) };
                 tops.push(top);
                 bottoms.push(bottom);
@@ -3700,7 +3748,8 @@ struct Recompute {
     children: Vec<El>,
     next: usize,
     subtree: bool,
-    /// Its children's frame, from its own (`offset_px`).
+    /// Its corner less its parent's (`offset_px`): what it keeps is from
+    /// its corner, its children's rectangles from theirs moved by theirs.
     offset: (i32, i32),
 }
 
@@ -3708,7 +3757,6 @@ impl Recompute {
     /// A child's extent and ink: clipped children stay within the bounds,
     /// in another space when scrolled.
     fn absorb(&mut self, (extent, ink): (IRect, IRect)) {
-        let (extent, ink) = (moved_rect(extent, self.offset), moved_rect(ink, self.offset));
         self.extent = crate::extent::absorb(&self.extent, &extent, self.clipping, &self.segment.bounds);
         self.ink = crate::extent::absorb(&self.ink, &ink, self.clipping, &self.segment.bounds);
     }

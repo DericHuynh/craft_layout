@@ -148,13 +148,19 @@ fn median(mut v: Vec<f64>) -> f64 { v.sort_by(f64::total_cmp); v[v.len() / 2] }
 
 const OPS: [&str; 9] = ["mount", "edit_text", "select", "mark_10pct", "insert_top", "remove", "filter", "resize", "unmount"];
 
+static OP_COUNTS: [std::sync::atomic::AtomicUsize; 9] = [const { std::sync::atomic::AtomicUsize::new(0) }; 9];
+
 /// One op's frame, a function per op so a profile can single it out
 /// (`--toggle-collect='bench_compare::op::<2>'`).
 #[inline(never)]
 fn op<const K: usize>(app: &mut WebApp, now: f64) -> f64 {
+    // Its own count: the copies differ, so none is merged into another and
+    // a profile toggled on one sees that op alone.
+    OP_COUNTS[K].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let s = std::time::Instant::now();
     let _ = app.frame(now + std::hint::black_box(K as f64) * 0.0);
-    ms(s)
+    // Not a tail call: the profile sees this op return.
+    std::hint::black_box(ms(s))
 }
 
 fn case(n: usize, rounds: usize, reps: usize) {
