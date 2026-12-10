@@ -62,7 +62,7 @@ pub(crate) struct Elements {
     rects: Vec<XyRect>,
     /// Each element's window rectangle as last read (`layout`), with the
     /// epoch it was read in; valid while that is `epoch`.
-    absolute: core::cell::RefCell<Vec<(u32, XyRect)>>,
+    absolute: core::cell::RefCell<(Vec<(u32, XyRect)>, Vec<u32>)>,
     /// Bumped by each change of a rectangle or a link: the window
     /// rectangles read before are stale.
     epoch: core::cell::Cell<u32>,
@@ -162,29 +162,47 @@ impl Elements {
     /// that corner. Read once an epoch: a walk reads each ancestor's once.
     fn window_rect(&self, i: u32) -> XyRect {
         let epoch = self.epoch.get();
-        let mut absolute = self.absolute.borrow_mut();
+        let mut cells = self.absolute.borrow_mut();
+        let (absolute, chain) = &mut *cells;
         if absolute.len() < self.rects.len() { absolute.resize(self.rects.len(), (0, XyRect::default())); }
+        let at = |absolute: &[(u32, XyRect)], k: u32| -> Option<XyRect> {
+            let (stamp, rect) = absolute[k as usize];
+            (stamp == epoch).then_some(rect)
+        };
+        let place = |local: XyRect, corner: (Lu, Lu)| XyRect::new([local.x[0] + corner.0, local.x[1] + corner.0], [local.y[0] + corner.1, local.y[1] + corner.1]);
+        if let Some(rect) = at(absolute, i) { return rect; }
+        // Most reads are of children of a parent read already.
+        let parent = Slot::link(self.slots[i as usize].parent);
+        if let Some(rect) = match parent { None => Some(XyRect::default()), Some(p) => at(absolute, p) } {
+            let rect = place(self.rects[i as usize], if parent.is_some() { (rect.x[0], rect.y[0]) } else { (Lu::ZERO, Lu::ZERO) });
+            absolute[i as usize] = (epoch, rect);
+            return rect;
+        }
         // Up to the nearest ancestor read this epoch (or past the root).
-        let mut chain: alloc::vec::Vec<u32> = alloc::vec::Vec::new();
-        let mut at = i;
+        chain.clear();
+        let mut k = i;
         let mut corner = (Lu::ZERO, Lu::ZERO);
         loop {
-            let (stamp, rect) = absolute[at as usize];
-            if stamp == epoch { corner = (rect.x[0], rect.y[0]); break; }
-            chain.push(at);
-            match Slot::link(self.slots[at as usize].parent) {
-                Some(parent) => at = parent,
+            if let Some(rect) = at(absolute, k) { corner = (rect.x[0], rect.y[0]); break; }
+            chain.push(k);
+            match Slot::link(self.slots[k as usize].parent) {
+                Some(parent) => k = parent,
                 None => break,
             }
         }
         let mut rect = XyRect::default();
-        for &at in chain.iter().rev() {
-            let local = self.rects[at as usize];
-            rect = XyRect::new([local.x[0] + corner.0, local.x[1] + corner.0], [local.y[0] + corner.1, local.y[1] + corner.1]);
-            absolute[at as usize] = (epoch, rect);
+        for &k in chain.iter().rev() {
+            rect = place(self.rects[k as usize], corner);
+            absolute[k as usize] = (epoch, rect);
             corner = (rect.x[0], rect.y[0]);
         }
-        if chain.is_empty() { absolute[i as usize].1 } else { rect }
+        rect
+    }
+
+    /// `el`'s rectangle from its parent's corner, where `layout` has one.
+    pub(crate) fn local_rect(&self, el: El) -> Option<XyRect> {
+        let slot = self.slot(el)?;
+        (slot.published && !slot.hidden).then(|| self.rects[el.index as usize])
     }
 
     /// Window rectangles read before are stale.
@@ -527,14 +545,15 @@ fn same_bits(a: &XyRect, b: &XyRect) -> bool {
 /// Whether `el`'s children in flow reach past its padding, across and
 /// down (`facts`' `overflowing`), without the rest of its facts.
 pub(crate) fn overflowing(store: &Elements, el: El) -> Option<[bool; 2]> {
-    let rect = store.layout(el)?;
+    // From `el`'s corner: its children's rectangles as stored.
+    let rect = store.local_rect(el)?;
     let padding = store.params(el).map_or(LayoutParams::DEFAULT.rules.padding, |p| p.rules.padding);
-    let inner = [[rect.x[0] + padding.x[0], rect.x[1] - padding.x[1]], [rect.y[0] + padding.y[0], rect.y[1] - padding.y[1]]];
+    let inner = [[padding.x[0], rect.x[1] - rect.x[0] - padding.x[1]], [padding.y[0], rect.y[1] - rect.y[0] - padding.y[1]]];
     let mut out = [false; 2];
     for kid in store.children(el) {
         let Some(p) = store.params(kid) else { continue };
         if p.node.disabled || p.item.free_placement { continue; }
-        let Some(k) = store.layout(kid) else { continue };
+        let Some(k) = store.local_rect(kid) else { continue };
         for (axis, r) in [k.x, k.y].into_iter().enumerate() {
             out[axis] |= r[0] < inner[axis][0] || inner[axis][1] < r[1];
         }
