@@ -255,6 +255,12 @@ impl Flat {
         // elements (a touched element's list may have changed) and of the
         // parents a node was added or moved under.
         let mut parents: Vec<El> = touched.iter().copied().filter(|&el| view.live(el)).collect();
+        // Each new element's place among its siblings, by parent, found
+        // once per parent: a new node goes in before its next sibling where
+        // that one stands already (a row inserted above others), so its
+        // parent's list needs no move (a move relinks the parent, which the
+        // solve then lays out from all its children).
+        let mut places: BTreeMap<El, BTreeMap<El, usize>> = BTreeMap::new();
         for &(_, el) in &again {
             let Some(parent) = view.parent(el) else {
                 if let Some(n) = self.node(el) && !self.set(view, el, n) { return false; }
@@ -276,7 +282,10 @@ impl Flat {
                 }
                 None => {
                     parents.push(parent);
-                    self.add(view, el, pn, None);
+                    let siblings = view.children(parent);
+                    let place = places.entry(parent).or_insert_with(|| siblings.iter().enumerate().map(|(i, &c)| (c, i)).collect());
+                    let before = place.get(&el).and_then(|&i| siblings.get(i + 1)).and_then(|&next| self.node(next));
+                    self.add(view, el, pn, before);
                     self.add_below(view, el);
                 }
             }

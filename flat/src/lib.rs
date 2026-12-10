@@ -951,6 +951,10 @@ pub struct Tree {
     /// words): what their parent had from them cannot be told again. Sorted
     /// while a solve runs.
     reframed: Vec<u32>,
+    /// Of the reframed slots, those added since the last solve (sorted
+    /// with them): their parent read nothing of them before, so a stack
+    /// folds them in as new contributions (`fold_changed`).
+    added: Vec<u32>,
     /// Of `dirty`, slots whose children came or went (or moved among
     /// them) while their declaration stood: folded and given out to their
     /// children again from every child, but their room stands, so what
@@ -1093,7 +1097,7 @@ impl Tree {
             texts: Vec::new(), free_texts: Vec::new(), measures: Vec::new(), words: Vec::new(),
             items: Vec::new(), item_table: Table::new(Item::default()), frame_ids: Vec::new(), frame_table: Table::new(Frame::DEFAULT), decl_frames: Default::default(), shape: 1, facts: core::cell::RefCell::new(Vec::new()),
             kept: [Plane::default(), Plane::default()], sizes: [Vec::new(), Vec::new()], contents: Default::default(), min_contents: Default::default(), pure_mins: core::cell::RefCell::new(Vec::new()), length_reads: core::cell::Cell::new(0), window: [0; 2],
-            solved: false, dirty: Vec::new(), reframed: Vec::new(), relinked: Vec::new(), rekeep: Vec::new(), freed: Vec::new(), numbered: false, next_slot: None, wide: Default::default(), wraps_seen: Default::default(), kids_buf: Default::default(), share_buf: Default::default(), scratch: Default::default(), reached: Vec::new(),
+            solved: false, dirty: Vec::new(), reframed: Vec::new(), added: Vec::new(), relinked: Vec::new(), rekeep: Vec::new(), freed: Vec::new(), numbered: false, next_slot: None, wide: Default::default(), wraps_seen: Default::default(), kids_buf: Default::default(), share_buf: Default::default(), scratch: Default::default(), reached: Vec::new(),
         };
         let root = tree.make(root.into(), &[]);
         (tree, root)
@@ -1380,6 +1384,7 @@ impl Tree {
         let node = self.make(spec, words);
         self.attach(node.slot, parent.slot, before.map(|b| b.slot));
         self.mark(node.slot);
+        if self.solved { self.added.push(node.slot); }
         Some(node)
     }
 
@@ -1523,6 +1528,13 @@ impl Tree {
     /// Whether slot `c`'s declaration or place changed since the last solve.
     fn is_reframed(&self, c: u32) -> bool {
         self.reframed.binary_search(&c).is_ok()
+    }
+
+    /// Whether slot `c` was added since the last solve (and is still
+    /// where it was added: a move reframes it as well, and its old
+    /// parent is relinked).
+    fn is_added(&self, c: u32) -> bool {
+        self.added.binary_search(&c).is_ok()
     }
 
     /// The number of slots, free ones included.
@@ -2012,6 +2024,8 @@ impl Tree {
         self.reframed.extend(reframe);
         self.reframed.sort_unstable();
         self.reframed.dedup();
+        self.added.sort_unstable();
+        self.added.dedup();
         let relinked: Vec<u32> = relinked.into_iter().filter(|&s| !self.is_reframed(s)).collect();
         let mut scratch = self.scratch.take().unwrap_or_default();
         scratch.set_relinked(&relinked);
@@ -2080,6 +2094,7 @@ impl Tree {
             }
         }
         self.reframed.clear();
+        self.added.clear();
         self.relinked.clear();
         dirty.clear();
         self.dirty = dirty;
@@ -2148,6 +2163,7 @@ impl Tree {
             if (slot as usize) < self.kind.len() { stack.extend(self.child_slots(slot as usize)); }
         }
         self.reframed.clear();
+        self.added.clear();
         self.relinked.clear();
         dirty.clear();
         let scratch = self.scratch.take();
@@ -2606,6 +2622,7 @@ impl Tree {
         self.window = window;
         self.dirty = Vec::new();
         self.reframed = Vec::new();
+        self.added = Vec::new();
         self.relinked = Vec::new();
         self.rekeep = Vec::new();
         self.freed = Vec::new();
@@ -3461,19 +3478,21 @@ impl engine::Graph for Tree {
         if frame.px_min(axis).is_some_and(|min| was <= min) || frame.px_max(axis).is_some_and(|max| was >= max) { return None; }
         let padding = frame.padding[axis][0] + frame.padding[axis][1];
         let count = self.summary(s as usize).count as Len;
-        let gaps = if axis == stack.axis { stack.gap * (count - 1).max(0) } else { 0 };
-        let content = was - padding - gaps;
+        // Children added since: no contribution before, and one gap each.
+        let added = changes.iter().filter(|&&(c, _, _)| self.is_added(c) && !self.frame(c as usize).hidden && !self.item_of(c).free).count() as Len;
+        let gaps_at = |count: Len| if axis == stack.axis { stack.gap * (count - 1).max(0) } else { 0 };
+        let content = was - padding - gaps_at(count - added);
         // Children floored at nothing: what they summed is lost.
         if content <= 0 { return None; }
         let shown = changes.iter().filter(|&&(c, _, _)| !self.frame(c as usize).hidden && !self.item_of(c).free);
         let contribution = |c: u32, length: Len| self.contribution(c as usize, axis, length);
         let content = if axis == stack.axis {
             if self.summary(s as usize).frac[axis] > 0 { return None; }
-            content + shown.map(|&(c, old, new)| contribution(c, new) - contribution(c, old)).sum::<Len>()
+            content + shown.map(|&(c, old, new)| if self.is_added(c) { contribution(c, new) } else { contribution(c, new) - contribution(c, old) }).sum::<Len>()
         } else {
             self.largest_again(axis, content, changes)?
         };
-        Some(self.bound_at(s as usize, axis, content.max(0) + gaps + padding))
+        Some(self.bound_at(s as usize, axis, content.max(0) + gaps_at(count) + padding))
     }
 
     /// A stack that does not wrap: each child's length follows from its own,
@@ -3511,7 +3530,14 @@ impl engine::Graph for Tree {
         for &(c, old, new) in changes {
             let frame = self.frame(c as usize);
             if frame.hidden { continue; }
-            moved += self.contribution(c as usize, axis, new) - self.contribution(c as usize, axis, old);
+            if self.is_added(c) {
+                // A new child: its contribution and a gap more along the
+                // axis, and a count more that fractions divide by.
+                if axis == main && summary.frac[axis] > 0 { return false; }
+                moved += self.contribution(c as usize, axis, new) + if axis == main { stack.gap } else { 0 };
+            } else {
+                moved += self.contribution(c as usize, axis, new) - self.contribution(c as usize, axis, old);
+            }
             givens.push((c, match frame.size[axis] {
                 Size::Px(px) => frame.bound(axis, px),
                 Size::Frac(f) if axis == main => frame.bound(axis, Frame::of(f, room - stack.gap * (summary.count as Len - 1).max(0))),
@@ -3535,7 +3561,10 @@ impl Tree {
         let mut now = largest;
         for &(c, old, new) in changes {
             if self.frame(c as usize).hidden || self.item_of(c).free { continue; }
-            let (old, new) = (self.contribution(c as usize, axis, old), self.contribution(c as usize, axis, new));
+            let new = self.contribution(c as usize, axis, new);
+            // An added child had no contribution to shrink from.
+            if self.is_added(c) { now = now.max(new); continue; }
+            let old = self.contribution(c as usize, axis, old);
             if old == largest && new < old { return None; }
             now = now.max(new);
         }
@@ -3553,11 +3582,12 @@ impl Tree {
     }
 
     /// Slot `s`'s declaration when it is a stack that does not wrap and none
-    /// of the `changes`' children changed declaration or place.
+    /// of the `changes`' children changed declaration or place, other than
+    /// by being added (folded in as new contributions).
     fn plain_stack(&self, s: usize, changes: &[(u32, Len, Len)]) -> Option<&Stack> {
         if self.kind[s] != Kind::Stack { return None; }
         let stack = &self.stacks.list[self.payload[s] as usize];
-        if stack.wrap.is_some() || changes.iter().any(|&(c, _, _)| self.is_reframed(c)) { return None; }
+        if stack.wrap.is_some() || changes.iter().any(|&(c, _, _)| self.is_reframed(c) && !self.is_added(c)) { return None; }
         Some(stack)
     }
 }
