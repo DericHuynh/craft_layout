@@ -337,9 +337,11 @@ builds the row's view once: each element is a site, each of its rules
 (text, style with its conditions' output, tab stop, value, label, flags,
 states) a shared compute reading `cx[item]` as the row it runs for (the
 row is in the member's target; the family enters it around the compute).
+Its handlers are bound once; each row's element holds the site's table
+and its row, which a dispatch enters while it delivers.
 A row is its key: its elements and their members. A template with what a
-row holds of its own (handlers, an id, a transition, a component, a
-region, a cell it writes) is built per row, as `row` does. Bytes per row
+row holds of its own (an id, a transition, a component, a region, a cell
+it writes) is built per row, as `row` does. Bytes per row
 of an inbox list over a keyed collection (`tests/memory.rs`,
 `list_costs`): `row` 41,620, `template` 39,510. The closures were a
 small part: what a row holds is now its elements' records (the store's

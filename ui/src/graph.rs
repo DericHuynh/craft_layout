@@ -658,6 +658,9 @@ pub(crate) struct Extra {
     /// Whether `has` bits are kept for it, and their value.
     watches_has: bool,
     has: u32,
+    /// The template row it is of, when its handlers are its site's: they
+    /// run as that row's (`rx::InRow`).
+    pub row: Option<crate::rx::TemplateRow>,
     /// A live region: text changing in it is announced.
     pub live: bool,
     /// Arrow keys move focus spatially inside it (`arrow_navigation`).

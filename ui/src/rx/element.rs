@@ -286,7 +286,9 @@ pub(super) fn call<E: Clone + 'static>(id: crate::rx::HandlerId<E>, event: &E) {
     // it once the root is done, not never.
     if BUSY.with(|b| b.get()) {
         let event = event.clone();
-        QUEUED.with(|q| q.borrow_mut().push(Box::new(move |cx: &mut Ctx<'static>| { cx.call(id, &event); })));
+        // A template's handler runs later as the row it was called for.
+        let row = super::template::current();
+        QUEUED.with(|q| q.borrow_mut().push(Box::new(move |cx: &mut Ctx<'static>| super::template::in_row(row, || { cx.call(id, &event); }))));
         return;
     }
     with_root(|cx| cx.call(id, event));

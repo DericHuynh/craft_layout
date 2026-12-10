@@ -84,6 +84,21 @@ pub(super) fn in_row<R>(row: Row, f: impl FnOnce() -> R) -> R {
     out
 }
 
+/// The row whose compute or handler is running.
+pub(super) fn current() -> Row { CURRENT.with(|c| c.get()) }
+
+/// A row entered until dropped: an element's handlers run as its row's
+/// while they are delivered to (`events`).
+pub(crate) struct InRow(Row);
+
+impl InRow {
+    pub(crate) fn enter(row: Row) -> InRow { InRow(CURRENT.with(|c| c.replace(row))) }
+}
+
+impl Drop for InRow {
+    fn drop(&mut self) { CURRENT.with(|c| c.set(self.0)); }
+}
+
 /// The keys of a template's rows, by slot.
 pub(crate) struct Rows<K> {
     table: u32,
@@ -203,18 +218,22 @@ pub(super) struct Site<'b> {
     icon: Option<(&'static str, Option<&'static str>, f32, bool)>,
     semantics: Option<(Option<crate::a11y::Role>, Option<String>, Option<crate::name::NameId>, Option<String>, Option<String>)>,
     binds: Vec<Bind<'b>>,
+    /// Its handlers, bound once: every row's element of it holds this
+    /// table, and runs them as its row's.
+    handlers: Option<Rc<crate::events::Handlers<'static>>>,
     children: Vec<Site<'b>>,
 }
 
 /// Whether every element of `view` can be a site: no component, region or
 /// scope of its own, and none of what an element holds per row of its own
-/// (handlers, an id, a transition, a cell it writes).
+/// (an id, a transition, a cell it writes). Handlers are bound once: a
+/// row's element runs them as its row's.
 fn shareable(view: &View<'_>) -> bool {
     match &view.0 {
         Inner::Empty => true,
         Inner::Many(views) => views.iter().all(shareable),
         Inner::Element(e) => {
-            e.transition.is_none() && e.handlers.is_empty() && e.id.is_none() && e.bounds.is_none() && e.node_ref.is_none()
+            e.transition.is_none() && e.id.is_none() && e.bounds.is_none() && e.node_ref.is_none()
                 && !matches!(e.text, Some(super::element::TextRule::Borrowed(_)))
                 && e.overlay.as_ref().is_none_or(|o| o.anchor.is_none() && o.anchor_point.is_none() && o.dismiss.is_none())
                 && e.scrolling.is_none()
@@ -237,7 +256,7 @@ fn compile<'b>(cx: &mut Ui<'b>, view: View<'b>, out: &mut Vec<Site<'b>>) {
 
 fn site<'b>(cx: &mut Ui<'b>, element: super::element::Element<'b>) -> Site<'b> {
     use super::element::{Drawing, Overlay, Semantics};
-    let super::element::Element { kind, made_at, text, transition: _, arrangement: _, app_states, part: _, conditions, names, style: base, reactive, id: _, handlers: _, focusable, tab_stop, bounds: _, node_ref: _, recipe: _, arrows, flags, semantics, overlay, scrolling: _, drawing, children } = element;
+    let super::element::Element { kind, made_at, text, transition: _, arrangement: _, app_states, part: _, conditions, names, style: base, reactive, id: _, handlers, focusable, tab_stop, bounds: _, node_ref: _, recipe: _, arrows, flags, semantics, overlay, scrolling: _, drawing, children } = element;
     let Semantics { role, label, label_message, description, live, href, value, value_text, label_rule } = semantics.map(|p| *p).unwrap_or_default();
     let Overlay { modal, inert, .. } = overlay.map(|p| *p).unwrap_or_default();
     let Drawing { icon, image, .. } = drawing.map(|p| *p).unwrap_or_default();
@@ -292,9 +311,14 @@ fn site<'b>(cx: &mut Ui<'b>, element: super::element::Element<'b>) -> Site<'b> {
     for (bit, f) in app_states { binds.push(Bind::StateBit(bit, cx.share(families.state_bit, f))); }
     for (state, f) in flags { binds.push(Bind::State(state, cx.share(families.state, f))); }
     let semantics = (role.is_some() || label.is_some() || href.is_some() || description.is_some()).then_some((role, label, label_message, href, description));
+    let handlers = (!handlers.is_empty()).then(|| {
+        let mut bound = crate::events::Handlers::default();
+        for bind in handlers { bind(&mut bound, cx); }
+        Rc::new(bound)
+    });
     let mut sites = Vec::new();
     for child in children { compile(cx, child, &mut sites); }
-    Site { kind, made_at, made, image, live, arrows, names, text, own_theme, tests, themed, layout, style, focusable, modal, icon, semantics, binds, children: sites }
+    Site { kind, made_at, made, image, live, arrows, names, text, own_theme, tests, themed, layout, style, focusable, modal, icon, semantics, binds, handlers, children: sites }
 }
 
 /// What a row holds: its members, to dispose when it goes.
@@ -338,6 +362,23 @@ fn instantiate<'b, 'c>(cx: &mut Ui<'c>, sites: &[Site<'b>], parent: El, row: Row
             // scope (and the cell) ends.
             let holding = holding.map(|cell| unsafe { erase::<_, Derived<'static, u64>>(cell) });
             members.push(cx.bind_shared(*rule, StyleTarget { el, site: style.clone(), holding, made_with: *made_with }, row));
+        }
+        if let Some(bound) = &site.handlers {
+            graph::with(|graph| if let Some(data) = graph.data_mut(el) {
+                let extra = data.extra_mut();
+                extra.handlers = Some(graph::Held::Owned(bound.clone()));
+                extra.row = Some(row);
+            });
+            // Focus may have come to it before its handlers were in place.
+            let (has, within) = graph::with(|graph| match graph.focus.focused {
+                Some(f) => (f == el, graph.path(f).contains(&el)),
+                None => (false, false),
+            }).unwrap_or((false, false));
+            if has || within {
+                let _row = InRow::enter(row);
+                if has { for handler in &bound.focus { handler(true); } }
+                if within { for handler in &bound.focus_within { handler(true); } }
+            }
         }
         if site.focusable { graph::with(|graph| if let Some(data) = graph.data_mut(el) { data.focusable = true }); }
         if let Some(trap) = site.modal { graph::send(Command::FocusScope(el, trap)); }

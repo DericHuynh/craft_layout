@@ -115,9 +115,10 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> ForEachIn<'b, K, V> {
     pub fn presence(mut self, motion: Motion) -> Self { self.presence = Some(motion); self }
     /// The list, its rows one template over each entry: `build` runs once,
     /// and every row shares its rules (one per element of it, each reading
-    /// `cx[item]` as the row it runs for), so a row costs its elements and
-    /// its key. A template with what a row must hold of its own (handlers,
-    /// ids, components, regions) is built for each row instead.
+    /// `cx[item]` as the row it runs for; its handlers too, bound once), so
+    /// a row costs its elements and its key. A template with what a row
+    /// must hold of its own (ids, transitions, components, regions, cells
+    /// it writes) is built for each row instead.
     pub fn template(self, build: impl for<'c> Fn(super::template::Template<'c, 'b, K, V>) -> View<'c> + 'b) -> View<'b> {
         let ForEachIn { source, keys, order, empty, presence } = self;
         let build: super::template::Build<'b, K, V> = Box::new(build);

@@ -89,6 +89,7 @@ mod shared;
 mod mount;
 mod template;
 pub use template::{Item, Template};
+pub(crate) use template::{InRow, Row as TemplateRow};
 mod bind;
 mod layout;
 pub use layout::CaretPlaces;

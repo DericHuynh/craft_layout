@@ -254,6 +254,8 @@ impl Handlers<'_> {
 /// may remove the element meanwhile.
 struct HandlersRef {
     handlers: graph::Held<Handlers<'static>>,
+    /// A template's element: its handlers run as its row's meanwhile.
+    _row: Option<crate::rx::InRow>,
 }
 
 impl core::ops::Deref for HandlersRef {
@@ -324,7 +326,12 @@ pub fn drop_data(x: f32, y: f32, data: DragData) -> bool {
 fn handlers(el: El) -> Option<(HandlersRef, Bounds)> {
     let (handlers, bounds) = graph::with(|graph| Some((graph.data(el)?.handlers()?, graph.bounds(el)?))).flatten()?;
     TARGET.with(|t| t.set(Some(el)));
-    Some((HandlersRef { handlers }, bounds))
+    Some((HandlersRef { handlers, _row: row_of(el) }, bounds))
+}
+
+/// The template row `el`'s handlers run as, entered.
+fn row_of(el: El) -> Option<crate::rx::InRow> {
+    graph::with(|graph| graph.data(el)?.extra()?.row).flatten().map(crate::rx::InRow::enter)
 }
 
 crate::local::window_local! {
@@ -356,7 +363,7 @@ pub(crate) fn emit<E: crate::rx::AppEvent>(event: E) {
 fn handlers_unplaced(el: El) -> Option<HandlersRef> {
     let handlers = graph::with(|graph| graph.data(el)?.handlers()).flatten()?;
     TARGET.with(|t| t.set(Some(el)));
-    Some(HandlersRef { handlers })
+    Some(HandlersRef { handlers, _row: row_of(el) })
 }
 
 /// Call the overlay dismiss handler `find` takes from the graph, if any.
