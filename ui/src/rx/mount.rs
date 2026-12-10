@@ -71,6 +71,19 @@ pub(super) fn mount_view<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El) {
     }
 }
 
+/// An element's style rule: its reactive styles over `base` (shared by
+/// value with an equal one another row's site made), which of its
+/// conditions hold, and the theme's version when it reads tokens (so a
+/// new theme applies).
+pub(super) fn style_rule<'b>(base: Rc<StyleRefinement>, reactive: Vec<Box<dyn Fn(&Ctx<'b>, StyleRefinement) -> StyleRefinement + 'b>>, holding: Option<Derived<'b, u64>>, themed: bool) -> Box<dyn Fn(&Ctx<'b>) -> super::bind::StyleValue + 'b> {
+    Box::new(move |cx| {
+        let theme = if themed { super::env::track(cx, super::env::Env::Theme) } else { 0 };
+        let refined = if reactive.is_empty() { base.clone() } else { super::template::style(reactive.iter().fold((*base).clone(), |style, f| f(cx, style))) };
+        let bits = holding.map_or(0, |cell| cx[cell]);
+        (refined, bits, theme)
+    })
+}
+
 /// One step of [`mount_view`]: `view` itself; what is under it goes on
 /// `work`.
 pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: &mut Vec<Work<'b>>) {
@@ -243,27 +256,12 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                     style
                 }, move |_, style| graph::send(Command::Style(el, Box::new(style))));
             } else {
-                let base = super::template::style(base);
-                // With no reactive style, the first run gives the style it
-                // was made with (no condition holds yet): nothing to send.
-                let made_with = core::cell::Cell::new(reactive.is_empty());
-                cx.rule_effect(move |cx| {
-                    // Resolved under the theme in the apply: its version is
-                    // part of the result, so a new theme applies.
-                    let theme = if themed { super::env::track(cx, super::env::Env::Theme) } else { 0 };
-                    // Shared with the equal style another row's site made.
-                    let refined = if reactive.is_empty() { base.clone() } else { super::template::style(reactive.iter().fold((*base).clone(), |style, f| f(cx, style))) };
-                    let bits = holding.map_or(0, |cell| cx[cell]);
-                    (refined, bits, theme)
-                }, move |_, (refined, bits, _)| {
-                    if made_with.replace(false) && bits == 0 { return; }
-                    let mut style = resolve(&refined);
-                    let theme = theme_now();
-                    for (i, refinement) in conditions.iter().enumerate() {
-                        if bits >> i & 1 == 1 { refinement.apply(&mut style, &theme); }
-                    }
-                    graph::send(Command::Style(el, Box::new(style)));
-                });
+                // A member of the style family. With no reactive style, the
+                // first run gives the style it was made with (no condition
+                // holds yet): nothing to send.
+                let site = Rc::new(super::bind::StyleSite { layout, theme: own_theme.clone(), conditions });
+                let target = super::bind::StyleTarget { el, site, holding: None, made_with: reactive.is_empty() };
+                cx.bind(families.style, target, style_rule(super::template::style(base), reactive, holding, themed));
             }
             if !handlers.is_empty() {
                 let mut bound = crate::events::Handlers::default();
@@ -366,6 +364,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             work.push(Work::Remove(el));
             for child in children.into_iter().rev() { work.push(Work::Mount(child, el)); }
         }
+        Inner::Placed(place) => place(cx, parent),
         Inner::Component(component) => {
             let view = component(cx);
             work.push(Work::Mount(view, parent));

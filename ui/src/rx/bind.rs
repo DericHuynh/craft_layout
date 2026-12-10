@@ -7,6 +7,8 @@ use super::*;
 use craft_planes::Bindings;
 
 type Family<T, D> = Bindings<T, At<D>, Brand<'static>>;
+/// A compute a template's site shares among its rows' members.
+pub(super) type Shared<'b, T, D> = craft_planes::SharedCompute<T, At<D>, Brand<'b>>;
 
 /// A binding's target, and the contexts it was built under: its family
 /// enters them around its compute (`around`), so a compute is the
@@ -14,13 +16,16 @@ type Family<T, D> = Bindings<T, At<D>, Brand<'static>>;
 pub(super) struct At<D> {
     pub(super) to: D,
     contexts: super::context::Contexts,
+    /// The template row it is of (`template::Row::NONE` if none): its
+    /// computes are its site's, shared, and read the row's entry.
+    pub(super) row: super::template::Row,
 }
 
 /// Runs a binding's compute under the contexts it was built in (marked as
 /// a rule in debug builds).
 fn around<D>(at: &At<D>, compute: &mut dyn FnMut()) {
     let _rule = super::context::RuleRunning::enter();
-    if at.contexts.is_empty() { compute() } else { super::context::with_contexts(at.contexts.clone(), || compute()) }
+    super::template::in_row(at.row, || if at.contexts.is_empty() { compute() } else { super::context::with_contexts(at.contexts.clone(), || compute()) })
 }
 
 /// A built text's element and what its delivery last sent.
@@ -44,6 +49,45 @@ pub(super) struct Families {
     pub(super) state_bit: Family<bool, (El, u32)>,
     pub(super) state: Family<bool, (El, crate::a11y::State)>,
     pub(super) scroll_to: Family<(f32, f32), El>,
+    pub(super) style: Family<StyleValue, StyleTarget>,
+}
+
+/// What a style rule computes: its refined style (shared by value), which
+/// of its conditions hold, and the theme's version when it reads tokens.
+pub(super) type StyleValue = (Rc<StyleRefinement>, u64, u64);
+
+/// What an element's style rule resolves against, the same for every row
+/// of a template's site: its subtree's layout rules and theme, and its
+/// condition styles.
+pub(super) struct StyleSite {
+    pub(super) layout: Option<crate::style::ScopeRules>,
+    pub(super) theme: Option<crate::theme::RxTheme>,
+    pub(super) conditions: Rc<[StyleRefinement]>,
+}
+
+impl StyleSite {
+    /// `refined` over the default under the subtree's layout, with the
+    /// condition styles that `bits` hold over it.
+    pub(super) fn resolve(&self, refined: &StyleRefinement, bits: u64) -> Style {
+        let theme = self.theme.as_ref().map_or_else(crate::theme::current_theme, |t| t.now());
+        let mut style = Style::default();
+        style.layout = self.layout;
+        refined.apply(&mut style, &theme);
+        for (i, refinement) in self.conditions.iter().enumerate() {
+            if bits >> i & 1 == 1 { refinement.apply(&mut style, &theme); }
+        }
+        style
+    }
+}
+
+/// A styled element: its site, which of its conditions hold (an output of
+/// the layout family), and whether it was made with the style the rule
+/// first gives (nothing to send then).
+pub(super) struct StyleTarget {
+    pub(super) el: El,
+    pub(super) site: Rc<StyleSite>,
+    pub(super) holding: Option<Derived<'static, u64>>,
+    pub(super) made_with: bool,
 }
 
 crate::local::window_local! {
@@ -65,6 +109,11 @@ pub(super) fn install(root: &mut Ctx<'static>) {
         state_bit: root.bindings_around(|_, at, on: &bool| { let (el, bit) = at.to; graph::set(el, graph::Attr::StateBit(bit, *on)) }, around),
         state: root.bindings_around(|_, at, on: &bool| { let (el, state) = at.to; graph::set(el, graph::Attr::State(state, *on)) }, around),
         scroll_to: root.bindings_around(|_, at, to: &(f32, f32)| graph::set(at.to, graph::Attr::ScrollTo(*to)), around),
+        style: root.bindings_around(|_, at, (refined, bits, _): &StyleValue| {
+            let target = &mut at.to;
+            if core::mem::replace(&mut target.made_with, false) && *bits == 0 { return; }
+            graph::send(Command::Style(target.el, Box::new(target.site.resolve(refined, *bits))));
+        }, around),
     };
     FAMILIES.with(|f| f.set(Some(families)));
 }
@@ -100,6 +149,26 @@ impl<'b> Ui<'b> {
     /// run under the contexts it was built in.
     pub(super) fn bind<T: PartialEq + 'static, D: 'static>(&mut self, family: Family<T, D>, target: D, compute: Box<dyn Fn(&Ctx<'b>) -> T + 'b>) {
         // The builder's box, as it is: the family enters the contexts.
-        self.0.bind_boxed(family.within(), At { to: target, contexts: super::context::captured() }, compute);
+        self.0.bind_boxed(family.within(), At { to: target, contexts: super::context::captured(), row: super::template::Row::NONE }, compute);
+    }
+
+    /// `compute` shared by the members of `family` that a template's site
+    /// binds, one per row: it reads the row being run (`template::Item`).
+    pub(super) fn share<T: PartialEq + 'static, D: 'static>(&mut self, family: Family<T, D>, compute: impl Fn(&Ctx<'b>) -> T + 'b) -> Shared<'b, T, D> {
+        self.0.share(family.within(), move |cx, _: &At<D>| compute(cx))
+    }
+
+    /// The same, reading the member's target.
+    pub(super) fn share_at<T: PartialEq + 'static, D: 'static>(&mut self, family: Family<T, D>, compute: impl Fn(&Ctx<'b>, &D) -> T + 'b) -> Shared<'b, T, D> {
+        self.0.share(family.within(), move |cx, at: &At<D>| compute(cx, &at.to))
+    }
+
+    /// A member of `shared` for `target` in `row`, made under the contexts
+    /// of this scope; not the scope's: the row's owner disposes it.
+    pub(super) fn bind_shared<T: PartialEq + 'static, D: 'static>(&mut self, shared: Shared<'_, T, D>, target: D, row: super::template::Row) -> craft_planes::Binding<Brand<'b>> {
+        // SAFETY: made by an enclosing scope (the template's region), which
+        // unshares it when it ends, after its rows.
+        let shared: Shared<'b, T, D> = unsafe { erase(shared) };
+        self.0.bind_shared(shared, At { to: target, contexts: super::context::captured(), row })
     }
 }

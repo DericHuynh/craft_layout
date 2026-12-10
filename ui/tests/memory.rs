@@ -267,6 +267,70 @@ fn inbox_row<'x>(cx: &mut Ui<'x>, i: usize) -> View<'x> {
             .into()
     }
 
+/// A message of an inbox list ([`list_costs`]).
+#[derive(Clone, PartialEq)]
+struct Msg { sender: String, subject: String, preview: String, time: String, unread: bool, starred: bool, tags: u32 }
+
+/// Bytes per row of `n` inbox rows over a keyed collection, each built on
+/// its own (`row`) or one template they share (`template`).
+fn mounted_list(n: usize, template: bool) -> isize {
+    let before = live();
+    TRACK.store(usize::from(n == 4000), Ordering::Relaxed);
+    let mut app = Harness::measured(800.0, 600.0, move |cx| {
+        let msgs = cx.keyed::<u32, Msg>();
+        for i in 0..n as u32 {
+            cx.insert(msgs, i, Msg { sender: format!("Sender {i}"), subject: format!("Subject {i}"), preview: format!("Preview of message {i}"), time: format!("{}:00", i % 24), unread: i % 3 == 0, starred: i % 5 == 0, tags: i % 8 });
+        }
+        let shown = cx.filter(msgs, |_, _| true);
+        macro_rules! message_row { ($item:ident) => {{
+            let tag = move |b: u32| row().px(px(6.0)).rounded_sm().bg(rgb(0xeef2ff))
+                .style_with(move |cx, s| if cx[$item].tags & (1 << b) != 0 { s } else { s.hidden() })
+                .child(label(Text::data("tag")).text_xs());
+            let button = |w: &'static str| row().px_2().rounded_md().border_1().child(label(Text::data(w)).text_xs());
+            row().p_3().gap_3().border_1()
+                .style_with(move |cx, s| s.bg(if cx[$item].starred { rgb(0xeff6ff) } else { rgb(0xffffff) }))
+                .child(column().size_10().rounded_full().bg(rgb(0x4f46e5)).items_center().justify_center()
+                    .child(text(move |cx| Text::data(format!("S{}", cx[$item].tags))).text_sm().font_bold()))
+                .child(column().min_w_0().gap_1()
+                    .child(row().items_center().gap_2()
+                        .child(column().size_2().rounded_full().bg(rgb(0x2563eb)).style_with(move |cx, s| if cx[$item].unread { s } else { s.hidden() }))
+                        .child(text(move |cx| Text::data(cx[$item].sender.clone())).text_sm().style_with(move |cx, s| if cx[$item].unread { s.font_bold() } else { s.font_normal() }))
+                        .child(column())
+                        .child(text(move |cx| Text::data(cx[$item].time.clone())).text_xs()))
+                    .child(text(move |cx| Text::data(cx[$item].subject.clone())).text_sm())
+                    .child(text(move |cx| Text::data(cx[$item].preview.clone())).text_sm())
+                    .child(row().gap_1p5().child(tag(0)).child(tag(1)).child(tag(2)))
+                    .child(row().gap_2().child(button("Reply")).child(button("Archive")).child(button("Star"))))
+                .into()
+        }}; }
+        let list = if template {
+            for_each_in(shown).template(move |Template { item, .. }| message_row!(item))
+        } else {
+            for_each_in(shown).row(move |EntryRow { item, .. }| message_row!(item))
+        };
+        column().child(list).into()
+    });
+    let _ = app.frame();
+    TRACK.store(0, Ordering::Relaxed);
+    let after = live();
+    drop(app);
+    after - before
+}
+
+/// Inbox rows of a list: each its own rules, or its template's.
+#[test]
+fn list_costs() {
+    for template in [false, true] {
+        let name = if template { "inbox list row (template)" } else { "inbox list row (row)" };
+        if std::env::var("MEMORY_ONLY").is_ok_and(|only| !name.contains(&only)) { continue; }
+        // `MEMORY_LIST_N=<n>`: n rows alone (for a heap profiler).
+        if let Some(n) = std::env::var("MEMORY_LIST_N").ok().and_then(|n| n.parse().ok()) { let _ = mounted_list(n, template); continue; }
+        let _ = mounted_list(10, template);
+        let (a, b) = (mounted_list(1000, template), mounted_list(2000, template));
+        println!("{name}: {:.1} bytes per row", (b - a) as f64 / 1000.0);
+    }
+}
+
 #[test]
 fn element_costs() {
     if std::env::var_os("MEMORY_ONLY").is_none() { per_layout_node(); }

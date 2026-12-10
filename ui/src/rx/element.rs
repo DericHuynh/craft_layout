@@ -40,6 +40,8 @@ pub(crate) enum Inner<'b> {
     Element(Box<Element<'b>>),
     /// A keyed region: mounts itself under its anchor.
     Keyed(Box<dyn FnOnce(&mut Ui<'b>, El, El) + 'b>),
+    /// Elements it makes itself under its parent (a template's row).
+    Placed(Box<dyn FnOnce(&mut Ui<'b>, El) + 'b>),
     /// A component, called in the scope it mounts in.
     Component(Box<dyn FnOnce(&mut Ui<'b>) -> View<'b> + 'b>),
     /// A view mounted in the overlay layer, above the window's content.

@@ -113,6 +113,31 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> ForEachIn<'b, K, V> {
     pub fn empty(mut self, view: impl for<'c> Fn(&mut Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.empty = Some(Box::new(view)); self }
     /// Rows ease in and out ([`ForEach::presence`]).
     pub fn presence(mut self, motion: Motion) -> Self { self.presence = Some(motion); self }
+    /// The list, its rows one template over each entry: `build` runs once,
+    /// and every row shares its rules (one per element of it, each reading
+    /// `cx[item]` as the row it runs for), so a row costs its elements and
+    /// its key. A template with what a row must hold of its own (handlers,
+    /// ids, components, regions) is built for each row instead.
+    pub fn template(self, build: impl for<'c> Fn(super::template::Template<'c, 'b, K, V>) -> View<'c> + 'b) -> View<'b> {
+        let ForEachIn { source, keys, order, empty, presence } = self;
+        let build: super::template::Build<'b, K, V> = Box::new(build);
+        match order {
+            Some((order, other)) => {
+                let rows = super::template::rows(source, build, move |row| super::regions::delta_region(order, row, presence));
+                match empty {
+                    None => rows,
+                    Some(empty) => View(Inner::Many(alloc::vec![rows, show(move |cx| other.is_empty(cx)).then(move |row| empty(row.cx)).into()])),
+                }
+            }
+            None => {
+                let mut list = for_each(keys).key(|k: &K| k.clone());
+                list.empty = empty;
+                list.presence = presence;
+                super::template::rows(source, build, move |row| list.row(row))
+            }
+        }
+    }
+
     /// The list, each row built by `row`.
     pub fn row(self, row: impl for<'a, 'c> Fn(EntryRow<'a, 'c, 'b, K, V>) -> View<'c> + 'b) -> View<'b> {
         let ForEachIn { source, keys, order, empty, presence } = self;

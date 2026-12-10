@@ -88,6 +88,7 @@ mod lists;
 mod shared;
 mod mount;
 mod template;
+pub use template::{Item, Template};
 mod bind;
 mod layout;
 pub use layout::CaretPlaces;
