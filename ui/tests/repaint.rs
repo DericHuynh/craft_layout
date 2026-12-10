@@ -880,6 +880,48 @@ fn moved_rows_repaint_exactly() {
     }
 }
 
+/// A long list (FAMILIES_UI.md §8, P): rows inserted and removed at its
+/// top and middle slide every row below them, which paint moves without
+/// visiting them where it can; scrolled between edits, at whole and
+/// fractional scales, every frame matches a full repaint.
+#[test]
+fn long_lists_slide_exactly() {
+    for (seed, scale) in [(11u64, 1.0f32), (13, 1.5), (17, 2.0), (19, 2.25)] {
+        let order = rx::HostCell::new((0..200u32).collect::<Vec<_>>());
+        let o = order.clone();
+        let mut app = WebApp::rx(320.0, 480.0, move |_| {
+            column().id(Ids::Long).w(px(300.0)).h(px(480.0)).overflow_y_scroll().gap(Axes::BOTH, px(2.0)).p(px(3.5))
+                .child(for_each(move |cx| o.get(cx)).key(|id: &u32| *id).row(|rx::Row { cx, item, .. }| {
+                    let id = cx[item];
+                    rx::row().h(px(17.0 + (id % 4) as f32 * 0.75)).px(px(4.0)).bg(rgb(0x305070 + (id % 50) * 0x030201)).rounded(px(2.0))
+                        .child(label(Text::data(format!("Row {id}"))).text_color(rgb(0xffffff)))
+                        .into()
+                }))
+                .into()
+        });
+        app.set_pixel_scale(scale);
+        app.check_frames();
+        let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let mut now = 0.0;
+        let _ = app.frame(now);
+        let mut next = 1000u32;
+        for step in 0..48 {
+            let mut rows = order.peek();
+            match rng.below(6) {
+                0 | 1 => { rows.insert(0, next); next += 1; }
+                2 => { if !rows.is_empty() { rows.remove(0); } }
+                3 => { let at = rng.below(rows.len() as u64 + 1) as usize; rows.insert(at, next); next += 1; }
+                4 => { if !rows.is_empty() { let at = rng.below(rows.len() as u64) as usize; rows.remove(at); } }
+                _ => { rows.splice(0..0, (0..20).map(|k| next + k)); next += 20; }
+            }
+            order.set(rows);
+            if step % 5 == 4 { app.harness().scroll(Ids::Long, if rng.below(3) == 0 { -900.0 } else { 700.0 }); }
+            now += 16.0;
+            let _ = app.frame(now);
+        }
+    }
+}
+
 /// Demand-driven paint (`FRAMEWORK.md` §12): a list six screens long builds
 /// the segments of rows near the screen only; scrolling to the bottom in
 /// steps builds the others as they come near, and every frame matches a

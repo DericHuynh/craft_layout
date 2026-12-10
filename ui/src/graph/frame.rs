@@ -36,6 +36,7 @@ use crate::style::{Background, Decoration, NodeKind, ResolvedText, Rgba, TextAli
 use crate::text::{GlyphPlanes, TextFormat, TextSystem};
 use alloc::rc::Rc;
 use super::{ElView, Elements};
+use craft_layout::{Lu, XyRect};
 
 /// An element of the tree a walk borrows, checked once (`craft_layout::NodeView`).
 
@@ -550,15 +551,15 @@ fn footprint(op: &PaintOp, run: IRect, scale: f32) -> IRect {
 /// `el`'s laid-out rectangle, before any paint-time transform.
 /// In its own frame (its corner, `origin_px`), as its segment is.
 pub(crate) fn raw_bounds(tree: &Elements, el: El) -> Option<Bounds> {
-    let absolute = absolute_bounds(tree, el)?;
-    let frame = if framed() { corner_px(&absolute, FRAME_SCALE.with(core::cell::Cell::get)) } else { (0, 0) };
-    Some(in_frame(absolute, frame))
+    let rect = tree.layout(el)?;
+    let frame = if framed() { corner_of(&rect, FRAME_SCALE.with(core::cell::Cell::get)) } else { (0, 0) };
+    Some(framed_bounds(&rect, frame))
 }
 
 /// `raw_bounds` in its parent's frame.
 pub(crate) fn parent_bounds(tree: &Elements, el: El) -> Option<Bounds> {
     let frame = frame_of(tree, el);
-    absolute_bounds(tree, el).map(|b| in_frame(b, frame))
+    tree.layout(el).map(|rect| framed_bounds(&rect, frame))
 }
 
 /// `el`'s layout rectangle in the window's logical pixels.
@@ -590,24 +591,67 @@ pub(crate) fn framed() -> bool {
     TRANSFORMED.with(core::cell::Cell::get) == 0
 }
 
-/// `localized`'s corner of `bounds` alone: its whole device pixel.
+/// `rect`'s corner in whole device pixels at `scale`, as `split_px`
+/// finds it, from its layout units: exact (in `f64`) wherever `scale`
+/// multiplies them exactly, so a rectangle moved by whole device pixels
+/// keeps what is left (`framed_bounds`).
 #[inline]
-fn corner_px(bounds: &Bounds, scale: f32) -> (i32, i32) {
-    // As `split_px`, without what is left.
-    let whole = |v: f32| -> Option<i32> {
-        let d = v * scale;
+fn corner_of(rect: &XyRect, scale: f32) -> (i32, i32) {
+    let whole = |v: Lu| -> Option<i32> {
+        let d = device_f64(v, scale);
         if !(d.abs() < 1.0e9) {
             return None;
         }
+        // The whole pixel at or below (a cast truncates toward zero).
         let t = d as i32;
-        let whole = if (t as f32) > d { t - 1 } else { t };
-        Some(if d - whole as f32 > 1.0 - 1.0 / 1024.0 { whole + 1 } else { whole })
+        let w = if f64::from(t) > d { t - 1 } else { t };
+        Some(if d - f64::from(w) > 1.0 - 1.0 / 1024.0 { w + 1 } else { w })
     };
-    match (whole(bounds.x), whole(bounds.y)) {
+    match (whole(rect.x[0]), whole(rect.y[0])) {
         (Some(x), Some(y)) => (x, y),
         _ => (0, 0),
     }
 }
+
+/// `v` in device pixels at `scale`.
+#[inline]
+fn device_f64(v: Lu, scale: f32) -> f64 {
+    v.units() as f64 * f64::from(scale) / Lu::PER_PX as f64
+}
+
+/// `rect` as bounds in logical pixels, in the frame whose corner is
+/// `frame` device pixels (the window's while frames are not kept). Where
+/// it is not the window's, the corner is taken off in device pixels
+/// before rounding to `f32`: what is left is the same wherever the
+/// rectangle moves by whole device pixels.
+#[inline]
+fn framed_bounds(rect: &XyRect, frame: (i32, i32)) -> Bounds {
+    let (width, height) = (crate::math::px(rect.x[1] - rect.x[0]), crate::math::px(rect.y[1] - rect.y[0]));
+    if frame == (0, 0) || !framed() {
+        return Bounds::new(crate::math::px(rect.x[0]), crate::math::px(rect.y[0]), width, height);
+    }
+    let scale = FRAME_SCALE.with(core::cell::Cell::get);
+    let at = |v: Lu, f: i32| ((device_f64(v, scale) - f64::from(f)) / f64::from(scale)) as f32;
+    Bounds::new(at(rect.x[0], frame.0), at(rect.y[0], frame.1), width, height)
+}
+
+/// Whether `scale` multiplies any layout length exactly in `f64` (its
+/// significand has at most 5 bits, as 1, 1.25, 1.5, 2 or 2.25 do), so
+/// that `corner_of` and `framed_bounds` are exact.
+pub(crate) fn exact_scale(scale: f32) -> bool {
+    scale.is_finite() && scale > 0.0 && scale.to_bits() & ((1 << 19) - 1) == 0
+}
+
+/// Whether `el`'s rectangle has the size of the segment keyed `key`
+/// (`localized`).
+#[inline]
+fn same_size(tree: &Elements, el: El, key: Option<[u32; 5]>) -> bool {
+    match (tree.local_rect(el), key) {
+        (Some(rect), Some(key)) => crate::math::px(rect.x[1] - rect.x[0]).to_bits() == key[2] && crate::math::px(rect.y[1] - rect.y[0]).to_bits() == key[3],
+        _ => false,
+    }
+}
+
 
 /// `v` logical pixels at `scale`: the whole device pixel at or below it,
 /// or the one above when within 1/1024 of it, and what is left in logical
@@ -640,8 +684,8 @@ pub(crate) fn origin_px(tree: &Elements, el: El) -> (i32, i32) {
     if !framed() {
         return (0, 0);
     }
-    match absolute_bounds(tree, el) {
-        Some(b) => corner_px(&b, FRAME_SCALE.with(core::cell::Cell::get)),
+    match tree.layout(el) {
+        Some(rect) => corner_of(&rect, FRAME_SCALE.with(core::cell::Cell::get)),
         None => (0, 0),
     }
 }
@@ -698,14 +742,6 @@ pub(crate) fn moved_rect(r: IRect, offset: (i32, i32)) -> IRect {
     shifted(r, offset)
 }
 
-/// `bounds` in a frame whose corner is `frame` device pixels.
-fn in_frame(bounds: Bounds, frame: (i32, i32)) -> Bounds {
-    if frame == (0, 0) {
-        return bounds;
-    }
-    let scale = FRAME_SCALE.with(core::cell::Cell::get);
-    Bounds::new(bounds.x - frame.0 as f32 / scale, bounds.y - frame.1 as f32 / scale, bounds.width, bounds.height)
-}
 
 /// Where `el` shows: its layout rectangle through its own and its
 /// ancestors' paint-time transforms. Painting, clipping, extents and hit
@@ -728,13 +764,12 @@ pub(crate) fn window_bounds(tree: &Elements, el: El) -> Option<Bounds> {
 /// holds it (`Place::origin`).
 fn view_placed(el: ElView<'_>, frame: (i32, i32)) -> (Option<Bounds>, (i32, i32)) {
     let Some(rect) = el.layout() else { return (None, (0, 0)) };
-    let bounds = Bounds::new(crate::math::px(rect.x[0]), crate::math::px(rect.y[0]), crate::math::px(rect.x[1] - rect.x[0]), crate::math::px(rect.y[1] - rect.y[0]));
     if !framed() {
-        return (Some(transform_of(el).rect(&bounds)), (0, 0));
+        return (Some(transform_of(el).rect(&framed_bounds(&rect, (0, 0)))), (0, 0));
     }
     debug_assert!(frame == el.parent().map_or((0, 0), view_origin), "a place's origin is its element's corner");
-    let own = corner_px(&bounds, FRAME_SCALE.with(core::cell::Cell::get));
-    (Some(transform_of(el).rect(&in_frame(bounds, own))), (own.0 - frame.0, own.1 - frame.1))
+    let own = corner_of(&rect, FRAME_SCALE.with(core::cell::Cell::get));
+    (Some(transform_of(el).rect(&framed_bounds(&rect, own))), (own.0 - frame.0, own.1 - frame.1))
 }
 
 /// `origin_px` for a view.
@@ -742,7 +777,7 @@ fn view_origin(el: ElView<'_>) -> (i32, i32) {
     if !framed() {
         return (0, 0);
     }
-    el.layout().map_or((0, 0), |rect| localized(&Bounds::new(crate::math::px(rect.x[0]), crate::math::px(rect.y[0]), crate::math::px(rect.x[1] - rect.x[0]), crate::math::px(rect.y[1] - rect.y[0])), FRAME_SCALE.with(core::cell::Cell::get)).1)
+    el.layout().map_or((0, 0), |rect| corner_of(&rect, FRAME_SCALE.with(core::cell::Cell::get)))
 }
 
 
@@ -903,7 +938,7 @@ pub(crate) fn shown_shape(tree: &Elements, el: El) -> Option<(Bounds, [f32; 4])>
 
 /// `shown_shape` in the frame whose corner is `frame` (`device_bounds_in`).
 pub(crate) fn shown_shape_in(tree: &Elements, el: El, frame: (i32, i32)) -> Option<(Bounds, [f32; 4])> {
-    let bounds = in_frame(absolute_bounds(tree, el)?, if framed() { frame } else { (0, 0) });
+    let bounds = framed_bounds(&tree.layout(el)?, frame);
     let view = tree.view(el)?;
     let radius = sided(view.context()?).radius;
     Some(shape_of(&bounds, radius, &transform_of(view)))
@@ -964,7 +999,7 @@ pub(crate) fn device_bounds(tree: &Elements, el: El, data: &Node, scale: f32) ->
 /// `device_bounds` in the frame whose corner is `frame` (its parent's
 /// `origin_px`, as a walk down to it holds).
 pub(crate) fn device_bounds_in(tree: &Elements, el: El, data: &Node, scale: f32, frame: (i32, i32)) -> Option<IRect> {
-    let absolute = in_frame(absolute_bounds(tree, el)?, if framed() { frame } else { (0, 0) });
+    let absolute = framed_bounds(&tree.layout(el)?, frame);
     let shown = tree.view(el).map_or(Affine2::IDENTITY, transform_of);
     if is_local(data, &shown) && let (bounds, origin, Some(_)) = localized(&absolute, scale) {
         let r = px_bounds(&bounds, 0.0, scale, 0);
@@ -1158,16 +1193,17 @@ impl Placed {
     /// `el`'s, in the frame whose corner is `frame` (its parent's
     /// `origin_px`).
     pub(crate) fn of(tree: &Elements, el: El, frame: (i32, i32)) -> Self {
-        let Some(absolute) = absolute_bounds(tree, el) else {
+        let Some(rect) = tree.layout(el) else {
             return Self { raw: None, layout: None, offset: (0, 0) };
         };
         if !framed() {
+            let absolute = framed_bounds(&rect, (0, 0));
             let layout = tree.view(el).map_or(absolute, |view| transform_of(view).rect(&absolute));
             return Self { raw: Some(absolute), layout: Some(layout), offset: (0, 0) };
         }
         debug_assert_eq!(frame, frame_of(tree, el), "a place's origin is its element's parent's corner");
-        let own = corner_px(&absolute, FRAME_SCALE.with(core::cell::Cell::get));
-        let raw = in_frame(absolute, own);
+        let own = corner_of(&rect, FRAME_SCALE.with(core::cell::Cell::get));
+        let raw = framed_bounds(&rect, own);
         let layout = tree.view(el).map_or(raw, |view| transform_of(view).rect(&raw));
         Self { raw: Some(raw), layout: Some(layout), offset: (own.0 - frame.0, own.1 - frame.1) }
     }
@@ -2212,9 +2248,16 @@ impl Graph {
             if new.x1 - new.x0 != old.x1 - old.x0 || new.y1 - new.y0 != old.y1 - old.y0 {
                 return None;
             }
+            // In its own frame, a move shifts its bounds only where what
+            // is left of its corner rounds otherwise: its children's
+            // extents would not shift with it.
+            let by = (new.x0 - old.x0, new.y0 - old.y0);
+            if by != (0, 0) && self.tree.first_child(el).is_some() {
+                return None;
+            }
             let mut segment = data.segment.clone();
             segment.bounds = new;
-            (segment, (new.x0 - old.x0, new.y0 - old.y0))
+            (segment, by)
         } else {
             let segment = self.moved_segment(el, data, raw_bounds(&self.tree, el), scratch)?;
             let by = (segment.origin.0 - data.segment.origin.0, segment.origin.1 - data.segment.origin.1);
@@ -2859,6 +2902,10 @@ impl Graph {
         }
         let frame = (self.frame + 1) as u32;
         let mut far = 0i64;
+        // Where the scale multiplies layout units exactly, a move by whole
+        // device pixels keeps what is left of the corner (`framed_bounds`):
+        // a segment is kept where its size is.
+        let exact = exact_scale(self.scale);
         for rows in by_parent.chunk_by(|a, b| a.0 == b.0) {
             if rows.len() < MANY { continue; }
             let parent = rows[0].0;
@@ -2877,7 +2924,7 @@ impl Graph {
                 if data.queued != 0 || clips(data) || data.effect_root || rotates(data) || data.z_children > 0 || data.segment.local.is_none() && !data.stale { continue; }
                 // A built segment is reused only where its remainders and
                 // size are as before (`moved_segment`'s test).
-                if !data.stale && localized(&match raw_bounds(&self.tree, el) { Some(b) => b, None => continue }, self.scale).2 != data.segment.local { continue; }
+                if !data.stale && !if exact { same_size(&self.tree, el, data.segment.local) } else { localized(&match raw_bounds(&self.tree, el) { Some(b) => b, None => continue }, self.scale).2 == data.segment.local } { continue; }
                 // What it keeps is from its corner: moved by whole device
                 // pixels, only `at` changes.
                 let was = data.at.get();
