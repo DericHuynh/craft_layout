@@ -1106,6 +1106,9 @@ pub(crate) struct Graph {
     /// elements toward the screen without moving them in layout (a layout
     /// that moves one recomputes it, which checks it again).
     pub(crate) scroll_epoch: u64,
+    /// Layout passes run: what a text's layout (a caret's place) moves with
+    /// even where no bounds change.
+    pub(crate) passes: u64,
     /// `frame::demand` for the frame being painted.
     pub(crate) demand_rect: crate::damage::IRect,
     /// The token readers (`FRAMEWORK.md` §8.3): elements whose style is
@@ -1631,6 +1634,7 @@ pub(crate) fn install(width: f32, height: f32) {
         stale_epoch: 0,
         scroll_travel: 0,
         scroll_epoch: 1,
+        passes: 0,
         demand_rect: crate::damage::IRect { x0: 0, y0: 0, x1: 0, y1: 0 },
         themed: hashbrown::HashMap::new(),
         themed_with: None,
@@ -2981,6 +2985,7 @@ impl Graph {
     /// A layout pass's end: its result counted, anchored overlays placed
     /// (which may make another pass due).
     pub(crate) fn pass_end(&mut self, result: Result<craft_layout::BatchLayoutStats, craft_layout::BatchLayoutError>) {
+        self.passes += 1;
         match result {
             Ok(stats) => self.tools.work.layout += stats.computed as u64,
             Err(error) => crate::log::warn(alloc::format!("layout failed: {error:?}")),

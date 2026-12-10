@@ -74,6 +74,10 @@ fn reactive() -> bool {
     crate::rx::poll() | pulled
 }
 
+/// Lays out now, if the tree changed: what a rule reading layout pulls
+/// (`rx::layout::ensure_layout`).
+pub(crate) fn lay_out() { layout() }
+
 /// Phases 3 and 4 (`Graph::solve` runs the post-layout requests after the
 /// layout they wait for).
 fn layout() {

@@ -1,6 +1,6 @@
 # The engine as one construct: task families over a block-sparse relation
 
-Status: accepted direction (2026-12-05), §8 decided; step 0 measured (§7a); steps 1, 1b, 1c, 2, 3, 4, 5 and 6 done (§7); U1 done, U2's gate met, the rest of U2 and U3–U4 wait on the ownership change §3.10 describes. Follows PIPELINES.md §3f (consumers as
+Status: accepted direction (2026-12-05), §8 decided; step 0 measured (§7a); steps 1, 1b, 1c, 2, 3, 4, 5 and 6 done (§7); U1 done, U2 done (layout pulled on demand, 2026-12-10), U3 in part, U4 waits on the ownership change §3.10 describes. Follows PIPELINES.md §3f (consumers as
 folds) and DESIGN_LOG 70–71 (change actions). The public API (`cx.input`,
 `derive`, `keyed`, `family`, `project`, chains, effects, scopes, tasks)
 stays; this redesigns what is under it.
@@ -421,22 +421,27 @@ changed attributes as bits, it is a few bytes an attribute.
   rules read that cell. No rule reads the window (`graph::with_keyed` and
   `context::outside_rule` are gone), and the six caret and selection
   mismatches the audit found are gone.
-- **Not built: layout pulled on demand (the rest of U2), U3, U4.** They
-  need one change of ownership first. The reactive root (`rx::root`, a
-  thread-local holding the `Cx`) and the element graph (`graph::GRAPH`, a
-  thread-local holding the layout tree) are separate owners, and the
-  graph cannot read cells: so attributes cannot be families the layout
-  reads, and layout cannot be a derived cell a rule pulls. Making layout a
-  derived family means the layout run owns the tree as its value (as a
-  projection owns its `Draft`), reads attribute families as its sources
-  (a family-wide read: their changed slots, §3.4), applies them, solves,
-  and publishes bounds as a projection keyed by element (only changed
-  bounds notify); `sync_bounds` and the outputs phase then go, the
-  pipeline's 64 passes become the flush's rounds (U3's bound), and the
-  frame's paint is the one projection (U4). That moves the frame model
-  (`pipeline.rs`), the element graph's ownership and every reader of
-  layout state (focus, hit testing, accessibility, the harness), and needs
-  its own plan before it is built.
+- **Layout pulled on demand (the rest of U2, and U3's bound), built
+  2026-12-10.** No layout read waits for a frame. Without moving the
+  tree's ownership, the two owners meet at one seam: `Cx::on_round`, a
+  hook the flush calls before each round (the last, empty one included).
+  craft_ui's hook (`rx/layout.rs`: `round`) brings layout up to date when
+  anything reads it (a tracked output, a windowed list's measured rows, a
+  scroll follower), delivers state changes, scroll positions and measured
+  heights, and bumps one input (`tree`) when the layout's epoch moved.
+  Layout outputs are derived rules: a geometry read depends on `tree`
+  and calls `ensure_layout` before it reads, so a rule that reads its
+  own bounds sees the bounds of now; an output only a local condition
+  decides (hover, focus) depends on its element's state stamp instead,
+  and does not lay out. Feedback (a size that follows its own bounds, a
+  container query that flips its own width) settles inside the flush, in
+  rounds; one that never settles stops at the round limit (64) and the
+  frame ends there, the next frame going on from where it stopped.
+  `sync_bounds`'s once-a-frame writes are gone; the pipeline's pass loop
+  stays as the frame's outer settle, but no output waits on it. Host reads outside a rule (`geometry_reads_inside_writes_do_not_force_layout`)
+  still see the last layout. Not built: the tree as the layout's owned
+  value and attributes as the families it reads (the ownership change
+  above), and U4.
 
 ## 4. What goes away
 
@@ -483,8 +488,8 @@ sets, Z-sets) and instantiated per consumer.
 | 2 | Edge shapes: pointwise and broadcast subset; the run's read landing by shape | done 2026-12-06 (DESIGN_LOG 75): broadcast subsets (a family's slots reading a cell whole share one edge, made at 8 readers), slot marks as the family's `stale`/`dirty` planes, readers kept by the graph. The write per entry 94 → under 1 instruction (≫5×), the whole shared-cell case 527 → 409 instructions an entry; a single change about 6% more instructions. Pointwise edges stay the source notices (`touched`) and the key-read entries' own nodes (1c): a chain entry reads its source key only when its key is read |
 | 3 | Family refresh (§3.4) for sinks, iteration and bags | done 2026-12-06 (DESIGN_LOG 76): a write's walk skips readers already dirty (the family-wide edge walked once per batch, in effect), readerless slots in a row share one placeholder run, subsets' cells refreshed once before the queue. Batch then filtered count −11.5% instructions, batch then sum −6.7%; one change within 1% |
 | U1 | Element properties as input families keyed by element: bindings write an attribute's column instead of queueing a `Command` (after 1c–3: columns, edge shapes, family refresh) | done 2026-12-06 as attributes set directly (§3.10, "Built"): no command for bound properties; the busy-graph fallback never taken in the UI suite |
-| U2 | Layout outputs as derived families, pulled on demand: `sync_bounds`, the outputs phase and write-back cells go; the caret a derived attribute | gate met 2026-12-06: the caret a layout output (`caret_places`), no window read in a rule, `with_keyed` gone, the caret mismatches gone from the audit. Not built: layout pulled on demand (`sync_bounds` stays), which needs the ownership change §3.10 describes |
-| U3 | Feedback as declared delayed reads, bounded, in place of the 64-pass loop | not started: follows layout as a derived family (§3.10). Today layout outputs are already read a pass late and written at most once a frame each (`sync_bounds`), so the 64 passes are a cap, not the bound |
+| U2 | Layout outputs as derived families, pulled on demand: `sync_bounds`, the outputs phase and write-back cells go; the caret a derived attribute | gate met 2026-12-06: the caret a layout output (`caret_places`), no window read in a rule, `with_keyed` gone. Pulled on demand 2026-12-10 (§3.10): outputs are derived rules that lay out before they read, through `Cx::on_round`; the tree's ownership is unchanged |
+| U3 | Feedback as declared delayed reads, bounded, in place of the 64-pass loop | in part 2026-12-10: feedback settles in the flush's rounds, bounded by its round limit, with no delayed read (the user's choice over declared delays) |
 | U4 | Paint as a family over layout outputs; the GPU the one projection | not started: follows U3 |
 | 4 | Change actions: `Aspects` as leaf words, deltas to `project` rules | done 2026-12-06 (DESIGN_LOG 77): `Aspects` one word (bits below leaf 63, a range past it), `Graph::extra` gone; `Draft::changed` gives a `project` rule its source's changed keys: 182 µs → 325 ns for one change of 10,000 |
 | 5 | Verus: `scheduler.rs` over bit planes and shapes, the family refresh lemma, the change-action laws | done 2026-12-06 (DESIGN_LOG 78): `verus/planes.rs` (planes and subsets keep the invariant; a refresh leaves no bit and runs exactly the dirty or changed slots), `verus/aspects.rs` (leaf-set laws), in `check.sh` |

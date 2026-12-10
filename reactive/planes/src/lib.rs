@@ -649,6 +649,8 @@ struct Graph<M: Mode, B: Brand> {
     round_defer: bool,
     /// A flush stopped at the limit since `take_deferred` last looked.
     deferred: bool,
+    /// Runs before each flush round ([`Cx::on_round`]).
+    round_hook: Option<fn(&mut Cx<M, B>)>,
     /// Collections' change logs (`changed_since`), by collection family.
     logs: BTreeMap<u32, u32>,
     /// `which` families: each one's choice is looked at before a read from
@@ -1016,7 +1018,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// A new context, its brand not claimed (`fresh`'s, `new`'s).
     fn make() -> Self {
         let root = ROOTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        let mut cx = Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 1, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, logs: BTreeMap::new(), whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), #[cfg(feature = "std")] has_async: false }) };
+        let mut cx = Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 1, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, round_hook: None, logs: BTreeMap::new(), whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), #[cfg(feature = "std")] has_async: false }) };
         let w = cx.new_fam(Kind::Whole, Box::new(WholeCol { slots: core::cell::Cell::new(0) }));
         cx.g.get_mut().whole = w;
         cx
@@ -1861,6 +1863,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// Delivers the effects pending now, in creation order; whether there
     /// were any.
     fn deliver_round(&mut self) -> bool {
+        // What the host brings up to date before a round (a UI's layout,
+        // which rules then read as it is now): its writes join the round.
+        if let Some(hook) = self.g.get_mut().round_hook { hook(self); }
         self.settle_whiches();
         {
             let g = self.g.get_mut();

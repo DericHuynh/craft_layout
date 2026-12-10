@@ -133,8 +133,9 @@ fn geometry_reads_inside_writes_do_not_force_layout() {
 }
 
 /// A binding that sizes an element from its own measured bounds (the web's
-/// ResizeObserver loop) cannot hang the frame: each change waits for the
-/// next layout.
+/// ResizeObserver loop) cannot hang the frame: layout reads are not
+/// delayed, so it runs round after round in the frame's flushes, each
+/// stopping at its round limit, and the frame ends.
 #[test]
 fn a_bounds_feedback_loop_does_not_hang() {
     let (done, finished) = mpsc::channel();
@@ -153,11 +154,12 @@ fn a_bounds_feedback_loop_does_not_hang() {
         }
     });
     let (start, one, two) = finished.recv_timeout(Duration::from_secs(20)).expect("a feedback loop through bounds hung");
-    // The element sits two levels deep: a frame runs at most depth + 1
-    // notification rounds (`notify_rounds::rounds_are_bounded`), so the
-    // binding takes at most a few steps per frame, not 64.
-    assert!(one - start <= 40.0 && two - one <= 40.0, "grew {start} -> {one} -> {two}");
-    assert!(two > start, "the binding still runs, a frame at a time");
+    // Bounded: each frame's flushes stop at their round limit (64 rounds
+    // each, the pipeline's 64 passes at most), and each frame grows it as
+    // much as the one before.
+    assert!(one - start <= 10.0 * 64.0 * 64.0, "grew {start} -> {one} -> {two}");
+    assert!(two > one && one > start, "the binding still runs: {start} -> {one} -> {two}");
+    assert_eq!(two - one, one - start, "each frame takes the same bounded number of steps");
 }
 
 /// At a fractional device pixel ratio, element edges land on whole device
@@ -534,4 +536,24 @@ fn mounting_damages_what_a_subtree_draws_not_its_bounds() {
     let frame = app.frame();
     assert!(!frame.full && meets(&frame, a), "the box's place repaints: {:?}", frame.damage);
     assert!(damage_within(&frame, a), "removing damaged {:?}, beyond the box {a:?}", frame.damage);
+}
+
+/// Layout reads are not delayed: a rule reading an element's bounds reads
+/// the layout as it is now, so feedback that settles does so in the frame
+/// that started it, however many times an output changes on the way (a
+/// width stepping 10 -> 20 -> 30 from its own bounds, which used to take a
+/// frame per step).
+#[test]
+fn a_layout_read_sees_the_layout_now() {
+    let app = Harness::rx(400.0, 300.0, |cx| {
+        let size = cx.bounds_cell();
+        let seen = cx.input(Vec::<f32>::new());
+        cx.effect(move |cx| cx[size].width, move |cx, w| { let cx = cx; cx[seen].push(w); });
+        column()
+            .child(column().id(Ids::A).h_8().bounds(size).style_with(move |cx, s| s.w(px(match cx[size].width { w if w < 10.0 => 10.0, w if w < 20.0 => 20.0, _ => 30.0 }))))
+            .child(text(move |cx| Text::data(format!("{:?}", cx[seen]))).id(Ids::B))
+            .into()
+    });
+    assert_eq!(app.bounds(Ids::A).width, 30.0, "settled in the first frame");
+    assert_eq!(app.text(Ids::B), "[0.0, 10.0, 20.0, 30.0]", "each step seen in turn, none skipped or stale");
 }

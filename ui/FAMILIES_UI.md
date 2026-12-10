@@ -403,11 +403,11 @@ of the graph (`rx::virtual_list`), not a component over cells:
   before their rules can read an entry that went.
 - *Window out.* Mounting is the difference between the window before and
   now; each mounted row's index is its place in the tree.
-- *Heights from layout.* The layout measures the mounted rows once a pass
-  and hands a list the heights that changed in one batch
-  (`layout::measurer`, from `sync_layout`): no bounds cell and no effects
-  per row. The pipeline's passes settle a window (mount, measure, mount
-  the rows the measured heights bring in) within a frame.
+- *Heights from layout.* Before each flush round, the layout (brought up
+  to date then) measures the mounted rows and hands a list the heights
+  that changed in one batch (`layout::measurer`): no bounds cell and no
+  effects per row. The flush's rounds settle a window (mount, measure,
+  mount the rows the measured heights bring in) within a frame.
 - *The reader's place.* A change of keys or heights holds the row at the
   viewport's top (or its bottom, `anchor_end`) and moves the offset by as
   much as its top moved, in the same update (`anchored_offset`'s rule).
@@ -421,3 +421,29 @@ above the reader 0.14, move 0.06, remove 0.13; 100,000 entries, scroll
 0.56, insert 0.18, move 0.09, remove 0.14; 96 elements either way.
 Mounting reads each key once (8 ms and 74 ms, the collection's own
 inserts included).
+
+## Layout reads, not delayed (U2, 2026-12-10)
+
+A rule that reads layout (bounds, scroll range, caret places, a
+container query) reads the layout of now: layout is pulled on demand.
+
+- *One seam.* `Cx::on_round` (craft_planes) runs a hook before each flush
+  round. craft_ui's (`rx/layout.rs`: `round`) lays out if anything reads
+  layout and the tree is stale, delivers state changes, scroll positions
+  and measured heights, and bumps one input, `tree`, when the layout's
+  epoch moved (geometry, scroll, conditions, preferences, a pass).
+- *Outputs are derived rules.* A geometry output depends on `tree` and
+  calls `ensure_layout` before it reads; one that only a local condition
+  decides (hover, focus) depends on its element's state stamp and does
+  not lay out. The outputs phase, its pending list and its once-a-frame
+  writes are gone.
+- *Feedback settles in rounds.* A size that follows its own bounds
+  reaches its fixed point in the frame it starts
+  (`tests/feedback.rs`, `engine_claims.rs`:
+  `a_layout_read_sees_the_layout_now`); one that never settles stops at
+  the round limit, and the next frame goes on from there
+  (`a_bounds_feedback_loop_does_not_hang`,
+  `a_container_query_that_feeds_back_does_not_hang_a_frame`).
+- *Nothing reads, nothing pulled.* With no reader, the frame lays out once
+  after the flush, as before: an app that reads no layout pays nothing
+  for the hook. Host reads outside rules see the last layout.

@@ -1,34 +1,36 @@
-//! Layout as a family of the graph (`reactive/FAMILIES.md` §3.10, U2–U3).
+//! Layout as a family of the graph (`reactive/FAMILIES.md` §3.10, U2–U3),
+//! pulled on demand.
 //!
 //! What the layout says about an element (its bounds, how far it scrolls,
 //! which of its style conditions hold, where bytes of its text are) is a
-//! key of one projection, `outputs`, keyed by output: its rule reads the
-//! outputs asked for (a collection the elements' mounts write and their
-//! cleanups remove), the bytes a text field asks about, and the tree's
-//! revision, brings the layout up to date if it is not, and writes what
-//! each output is now. A cell reading an output reads its key: it runs
-//! again when that output changes, not when another does. No phase copies
-//! layout results into cells any more; a rule reading an output pulls the
-//! layout.
+//! rule: reading it brings the layout up to date first, if the tree
+//! changed since it last ran (`ensure_layout`), then measures. No phase
+//! copies layout results into cells: a rule reads the layout as it is now,
+//! never as of a pass or a frame before.
 //!
-//! Feedback through layout is a delayed read (U3): the tree's revision is
-//! written once a pass (`sync_layout`), so an output read in a pass is the
-//! layout as of the last one, and each output changes at most once a
-//! frame (a size that follows its own bounds grows a frame at a time
-//! instead of looping in one), the frame being an input the rule reads.
+//! What tells those rules the layout moved is the root's round hook
+//! (`round`, `Cx::on_round`): before each round of a flush it lays out what
+//! the round before changed, writes the tree's revision when anything
+//! moved (the rules reading bounds, ranges and layout facts run again in
+//! that flush), tells the rules of local style conditions of the elements
+//! whose state changed (per element), writes scroll offsets back, and
+//! hands windowed lists the heights of their rows. So a rule reading
+//! layout, and what it writes, settle in the flush that changed the tree.
 //!
-//! The rule reads the window: it is the layout's own rule, the stratum
-//! that owns the tree (`context::layout_stratum`), and what it reads is
-//! keyed by the tree's revision. Every other rule reads layout through it.
+//! Feedback through layout (a container query whose result resizes its
+//! container, a size following its own bounds) runs round after round in
+//! the same flush until it settles; one that never settles stops at the
+//! flush's round limit and goes on in the next frame
+//! (`Cx::defer_past_round_limit`), so it cannot hang one.
 //!
-//! A scroll offset is not here: the app writes it, so it is an input the
-//! frame writes back when the layout clamps or a wheel moves it
-//! (`sync_scroll`).
+//! The host's own reads (`ElementRef::bounds`, the harness) read the
+//! element graph as the last layout left it: writes from outside a flush
+//! do not lay out once per read.
 
 #[allow(unused_imports)]
 use super::*;
 use crate::paint::Bounds;
-use craft_planes::{Draft, Handle};
+use craft_planes::Handle;
 
 /// What an output asks of the layout.
 #[derive(Clone)]
@@ -68,34 +70,39 @@ impl CaretPlaces {
 /// The root's layout family.
 #[derive(Clone, Copy)]
 struct Layout {
-    /// The tree's revision: written once a pass.
+    /// Moves on when anything laid out moved (bounds, offsets, structure).
     tree: Input<'static, u64>,
-    /// The frame (`app::settle` call).
-    frame: Input<'static, u64>,
+    /// Per element, moves on when its state word changed: what its local
+    /// conditions read.
+    states: Keyed<'static, El, u64>,
+    /// Moves on when more states changed than the graph lists.
+    all_states: Input<'static, u64>,
     /// The outputs asked for, by key: the element and what it asks.
     tracked: Keyed<'static, u32, (El, Track)>,
-    /// Each output's value, and the frame it last changed in.
-    outputs: Projection<'static, u32, (Out, u64)>,
 }
 
 crate::local::window_local! {
     static LAYOUT: core::cell::Cell<Option<Layout>> = core::cell::Cell::new(None);
     /// The next output's key.
     static NEXT: core::cell::Cell<u32> = core::cell::Cell::new(1);
+    /// Outputs that read geometry (not only local conditions): while there
+    /// are any, each flush round lays out first.
+    static GEOMETRY_READERS: core::cell::Cell<usize> = core::cell::Cell::new(0);
     /// The keys of output cells made before their element (`Ui::bounds_cell`),
     /// by the cell's address, until it is mounted.
     static KEYS: RefCell<alloc::collections::BTreeMap<u64, u32>> = RefCell::new(alloc::collections::BTreeMap::new());
-    /// Each output cell's writer, by key: `sync_layout` calls those whose
-    /// output changed (a pushed change, not every cell checked a pass).
-    static WRITERS: RefCell<alloc::collections::BTreeMap<u32, crate::rx::HandlerId<Out>>> = RefCell::new(alloc::collections::BTreeMap::new());
-    /// `outputs`' change count `sync_layout` last saw.
-    static SINCE: core::cell::Cell<u64> = core::cell::Cell::new(0);
-    /// Scroll offsets the frame writes back: the element, the cell's
-    /// handler, the offset last written and the frame it was.
-    static SCROLLS: RefCell<Vec<(El, crate::rx::HandlerId<(f32, f32)>, Option<(f32, f32)>, u64)>> = RefCell::new(Vec::new());
-    static FRAME: core::cell::Cell<u64> = core::cell::Cell::new(1);
-    /// Which outputs the rule measures again, and when (`Pending`).
-    static PENDING: RefCell<Pending> = RefCell::new(Pending::new());
+    /// Scroll offsets written back: the element, the cell's handler and
+    /// the offset last written.
+    static SCROLLS: RefCell<Vec<(El, crate::rx::HandlerId<(f32, f32)>, Option<(f32, f32)>)>> = RefCell::new(Vec::new());
+    /// The layout's revision (states and geometry, scrolls, preferences) the
+    /// tree's cell last said.
+    static SEEN: core::cell::Cell<((u64, u64), u64, u64)> = core::cell::Cell::new(((0, 0), 0, 0));
+    /// Laying out now: a rule pulled while it does reads what is there.
+    static LAYING: core::cell::Cell<bool> = core::cell::Cell::new(false);
+    /// Something the hook did since `sync_layout` last asked.
+    static MOVED: core::cell::Cell<bool> = core::cell::Cell::new(false);
+    /// How many local outputs read each element's state stamp.
+    static STATE_READERS: RefCell<alloc::collections::BTreeMap<El, u32>> = RefCell::new(alloc::collections::BTreeMap::new());
     /// Rows windowed regions measure, by region (`measurer`): each row's
     /// element and the height last told, and the region's handler.
     static MEASURES: RefCell<alloc::collections::BTreeMap<u32, Measures>> = RefCell::new(alloc::collections::BTreeMap::new());
@@ -145,124 +152,75 @@ fn measured() -> Vec<(crate::rx::HandlerId<Vec<(u64, f32)>>, Vec<(u64, f32)>)> {
     })
 }
 
-/// What the layout rule measures again when it runs. An output whose value
-/// follows its element's state word alone (`Condition::local`) is measured
-/// when that word changed; the others (bounds, ranges, conditions reading
-/// other elements, layout facts, containers or preferences) every time.
-struct Pending {
-    /// Every output: the first run, or more state changes than listed.
-    all: bool,
-    /// The local outputs by element.
-    local: alloc::collections::BTreeMap<El, Vec<u32>>,
-    /// The outputs measured each run.
-    always: alloc::collections::BTreeSet<u32>,
-    /// Outputs asked for since the last run.
-    fresh: Vec<u32>,
-    /// Elements whose state word changed since the last run.
-    changed: Vec<El>,
-    /// Outputs whose change waits for the next frame.
-    deferred: alloc::collections::BTreeSet<u32>,
-    /// Outputs no longer asked for.
-    gone: Vec<u32>,
-}
-
-impl Pending {
-    const fn new() -> Self {
-        Pending { all: true, local: alloc::collections::BTreeMap::new(), always: alloc::collections::BTreeSet::new(), fresh: Vec::new(), changed: Vec::new(), deferred: alloc::collections::BTreeSet::new(), gone: Vec::new() }
-    }
-
-    /// The state changes the graph listed since it was last asked: their
-    /// elements, or every output where there were more than it lists.
-    fn take_state_changes(&mut self) {
-        match graph::with(|g| g.take_state_changes()) {
-            Some(Some(els)) => self.changed.extend(els),
-            Some(None) => self.all = true,
-            None => {}
-        }
-    }
-}
-
 /// Makes the layout family with the root.
 pub(super) fn install(root: &mut Ctx<'static>) {
     let tree: Input<'static, u64> = root.input(0);
-    let frame: Input<'static, u64> = root.input(1);
+    let states: Keyed<'static, El, u64> = root.keyed();
+    let all_states: Input<'static, u64> = root.input(0);
     let tracked: Keyed<'static, u32, (El, Track)> = root.keyed();
-    let outputs = root.project(move |cx, out| lay_out(cx, out, tree, frame, tracked));
-    LAYOUT.with(|l| l.set(Some(Layout { tree, frame, tracked, outputs })));
+    LAYOUT.with(|l| l.set(Some(Layout { tree, states, all_states, tracked })));
+    SEEN.with(|s| s.set(((0, 0), 0, 0)));
+    root.on_round(round);
 }
 
 /// Forgets the family: its root is ending.
 pub(super) fn uninstall() {
     LAYOUT.with(|l| l.set(None));
-    PENDING.with(|p| *p.borrow_mut() = Pending::new());
     KEYS.with(|k| k.borrow_mut().clear());
-    WRITERS.with(|w| w.borrow_mut().clear());
     SCROLLS.with(|s| s.borrow_mut().clear());
     MEASURES.with(|m| m.borrow_mut().clear());
+    STATE_READERS.with(|r| r.borrow_mut().clear());
 }
 
 fn layout() -> Layout { LAYOUT.with(|l| l.get()).expect("the root is running") }
 
-/// The layout family's rule: every output asked for, as the layout says
-/// now; an output that changed already this frame keeps its value until
-/// the next.
-fn lay_out(cx: &Ctx<'static>, out: &mut Draft<'_, u32, (Out, u64), Local, Brand<'static>>, tree: Input<'static, u64>, frame: Input<'static, u64>, tracked: Keyed<'static, u32, (El, Track)>) {
-    let _ = cx[tree];
-    let frame = cx[frame];
-    // Outputs arriving or going run it again; what changes in the layout
-    // and the states, the tree's revision says, and `PENDING` which.
-    let _ = cx.len(tracked);
-    // The state changes since the pass's end too (the layout's stratum
-    // reads the window).
-    super::context::layout_stratum(|| PENDING.with(|p| p.borrow_mut().take_state_changes()));
-    let (keys, gone) = PENDING.with(|p| {
-        let mut p = p.borrow_mut();
-        let gone = core::mem::take(&mut p.gone);
-        if core::mem::take(&mut p.all) {
-            p.fresh.clear();
-            p.changed.clear();
-            p.deferred.clear();
-            return (None, gone);
-        }
-        let mut keys: alloc::collections::BTreeSet<u32> = p.always.clone();
-        keys.extend(p.fresh.drain(..));
-        keys.extend(core::mem::take(&mut p.deferred));
-        for el in core::mem::take(&mut p.changed) {
-            if let Some(at) = p.local.get(&el) { keys.extend(at.iter().copied()); }
-        }
-        (Some(keys), gone)
+/// Brings the layout up to date, if the tree changed since it last ran:
+/// what a rule reading layout does first. Not while laying out, nor while
+/// the element graph is busy (a read inside its borrow reads what is there).
+pub(crate) fn ensure_layout() {
+    if LAYING.with(|l| l.get()) { return; }
+    // The layout's stratum: it owns the tree, and reads it.
+    super::context::layout_stratum(|| {
+        if graph::with(|g| g.needs_layout()) != Some(true) { return; }
+        LAYING.with(|l| l.set(true));
+        crate::pipeline::lay_out();
+        LAYING.with(|l| l.set(false));
     });
-    // What is asked is the root's own: the elements' mounts write it. The
-    // rule reads no cell of a narrower scope (one may be ending, its record
-    // gone, before the effect ending it runs).
-    let asked: Vec<(u32, El, Track)> = match &keys {
-        None => cx.iter(tracked).map(|(&key, (el, track))| (key, *el, track.clone())).collect(),
-        Some(keys) => keys.iter().filter_map(|key| cx.get(tracked, key).map(|(el, track)| (*key, *el, track.clone()))).collect(),
-    };
-    let now: Vec<(u32, Out)> = super::context::layout_stratum(|| {
-        // What the last layout said: the frame's layout phase solves, and
-        // the tree's revision (`sync_layout`) brings it in. Solving here,
-        // inside a rule reading its own bounds, would lay out styles not
-        // applied yet.
-        asked.iter().map(|(key, el, track)| (*key, measure(*el, track))).collect()
-    });
-    let mut deferred = Vec::new();
-    for (key, value) in now {
-        match out.get(&key) {
-            Some((old, _)) if *old == value => {}
-            // Changed already this frame: the next one takes it.
-            Some((_, at)) if *at == frame => deferred.push(key),
-            Some(_) => out.insert(key, (value, frame)),
-            // A first value is no change: the frame's one change is left.
-            None => out.insert(key, (value, 0)),
-        }
+}
+
+/// The root's round hook: before each round of a flush, the layout is
+/// brought up to date and what reads it told what moved.
+fn round(cx: &mut Ctx<'static>) {
+    let Some(l) = LAYOUT.with(|l| l.get()) else { return };
+    // Laid out for what reads it: with no reader, the frame's layout
+    // phase lays out once, after the flush.
+    let read = GEOMETRY_READERS.with(|n| n.get()) > 0 || MEASURES.with(|m| !m.borrow().is_empty()) || SCROLLS.with(|s| !s.borrow().is_empty());
+    if read { ensure_layout(); }
+    let mut moved = false;
+    // The local conditions of the elements whose state changed.
+    match graph::with(|g| g.take_state_changes()) {
+        Some(Some(els)) => for el in els {
+            if let Some(n) = cx.get_mut(l.states, &el) { *n += 1; moved = true; }
+        },
+        Some(None) => { cx[l.all_states] += 1; moved = true; }
+        None => {}
     }
-    if !deferred.is_empty() { PENDING.with(|p| p.borrow_mut().deferred.extend(deferred)); }
-    let gone: Vec<u32> = match keys {
-        None => out.iter().map(|(&k, _)| k).filter(|k| cx.get(tracked, k).is_none()).collect(),
-        Some(_) => gone.into_iter().filter(|k| out.get(k).is_some() && cx.get(tracked, k).is_none()).collect(),
-    };
-    for key in gone { out.remove(&key); }
+    // Scroll offsets the layout clamped or input moved, to their cells.
+    let scrolls: Vec<(crate::rx::HandlerId<(f32, f32)>, (f32, f32))> = SCROLLS.with(|s| s.borrow_mut().iter_mut().filter_map(|(el, id, last)| {
+        let now = graph::with(|g| g.data(*el).and_then(|d| d.scroll()).map(|s| s.offset)).flatten().unwrap_or_default();
+        (*last != Some(now)).then(|| { *last = Some(now); (*id, now) })
+    }).collect());
+    for (id, at) in &scrolls { cx.call(*id, at); }
+    // Windowed lists' rows, measured.
+    let heights = measured();
+    for (id, rows) in &heights { cx.call(*id, rows); }
+    // Anything laid out moved: what reads bounds, ranges and layout facts
+    // runs again.
+    // (Other elements' states and preferences too: what a condition that
+    // is not local reads.)
+    let now = graph::with(|g| (g.condition_epoch(), g.scroll_epoch ^ g.passes << 32, crate::condition::pref_epoch())).unwrap_or_default();
+    if SEEN.with(|s| s.replace(now)) != now { cx[l.tree] += 1; moved = true; }
+    if moved | !scrolls.is_empty() | !heights.is_empty() { MOVED.with(|m| m.set(true)); }
 }
 
 /// What the layout says for one output.
@@ -308,23 +266,28 @@ fn caret_places(g: &crate::graph::Graph, el: El, bytes: &[usize]) -> CaretPlaces
 /// A key for an output.
 fn new_key() -> u32 { NEXT.with(|n| { let k = n.get(); n.set(k + 1); k }) }
 
-/// A cell of output `key`, through `pick`, `fallback` before the layout
-/// says. The output is pushed to it: `sync_layout` writes the cells of the
-/// outputs that changed (a cell reading the family would be checked every
-/// pass, each of them, for the few that changed).
+/// A rule of output `key`, through `pick`, `fallback` while no element is
+/// tracked under it: the layout as it is when read. A local condition
+/// reads its element's state stamp; any other output reads the tree's
+/// revision and brings the layout up to date before it measures.
 fn output_cell<'b, T: PartialEq + 'b>(cx: &mut Ui<'b>, key: u32, pick: fn(&Out) -> Option<T>, fallback: T) -> Derived<'b, T> where T: Clone {
-    // A key new now: the layout has said nothing of it yet.
-    let cell = cx.input(fallback.clone());
-    let id = cx.handler(move |cx, out: &Out| {
-        let v = pick(out).unwrap_or_else(|| fallback.clone());
-        if cx[cell] != v { cx[cell] = v }
-    });
-    // SAFETY: dropped in the scope's cleanup; a stale handler does nothing.
-    let id: crate::rx::HandlerId<Out> = unsafe { crate::rx::erase(id) };
-    WRITERS.with(|w| w.borrow_mut().insert(key, id));
-    cx.on_cleanup(move |_| WRITERS.with(|w| { w.borrow_mut().remove(&key); }));
-    cx.derive(move |cx| cx[cell].clone())
+    let Layout { tree, states, all_states, tracked } = layout();
+    cx.derive(move |cx| {
+        let Some((el, track)) = cx.get(tracked, &key).cloned() else { return fallback.clone() };
+        if local(&track) {
+            let _ = cx.get(states, &el);
+            let _ = cx[all_states];
+        } else {
+            let _ = cx[tree];
+            ensure_layout();
+        }
+        let out = super::context::layout_stratum(|| measure(el, &track));
+        pick(&out).unwrap_or_else(|| fallback.clone())
+    })
 }
+
+/// Whether `track` follows its element's state word alone.
+fn local(track: &Track) -> bool { matches!(track, Track::Conditions(tests) if tests.iter().all(|c| c.local())) }
 
 /// A bounds cell, its element given when it is mounted (`Element::bounds`).
 pub(super) fn bounds_cell<'b>(cx: &mut Ui<'b>) -> Derived<'b, Bounds> {
@@ -344,33 +307,17 @@ pub(super) fn range_cell<'b>(cx: &mut Ui<'b>) -> Derived<'b, (f32, f32)> {
 }
 
 /// A caret places cell: where `bytes` are in the text of the element in
-/// `node`, as of the last layout. A rule of the caller's scope, reading the
-/// tree's revision and the frame as the family's rule does (and, as its
-/// outputs, changing at most once a frame): the bytes are a cell of that
-/// scope, so the root's rule never reads them, and a scope that is ending
-/// takes its cell with it (the record its bytes follow may be gone).
+/// `node`, as the layout puts them now. A rule of the caller's scope: the
+/// bytes are a cell of that scope, so a scope that is ending takes its
+/// cell with it (the record its bytes follow may be gone).
 pub(super) fn places_cell<'b>(cx: &mut Ui<'b>, node: Input<'b, Option<crate::view::ElementRef>>, bytes: Derived<'b, Vec<usize>>) -> Derived<'b, Option<Rc<CaretPlaces>>> {
-    let Layout { tree, frame, .. } = layout();
-    // What it last said, and the frame it changed in (0: its first value,
-    // which is no change).
-    let last: &'b core::cell::RefCell<Option<(Rc<CaretPlaces>, u64)>> = cx.alloc(core::cell::RefCell::new(None));
+    let Layout { tree, .. } = layout();
     cx.derive(move |cx| {
         let _ = cx[tree];
-        let frame = cx[frame];
         let el = cx[node]?.0;
         let bytes = cx[bytes].clone();
-        let now = super::context::layout_stratum(|| graph::with(|g| caret_places(g, el, &bytes)).unwrap_or_default());
-        let mut last = last.borrow_mut();
-        let at = match &*last {
-            Some((old, _)) if **old == now => return Some(old.clone()),
-            // Changed already this frame: the next one takes it.
-            Some((old, at)) if *at == frame => return Some(old.clone()),
-            Some(_) => frame,
-            None => 0,
-        };
-        let now = Rc::new(now);
-        *last = Some((now.clone(), at));
-        Some(now)
+        ensure_layout();
+        Some(Rc::new(super::context::layout_stratum(|| graph::with(|g| caret_places(g, el, &bytes)).unwrap_or_default())))
     })
 }
 
@@ -390,24 +337,23 @@ pub(super) fn key_of<T>(cell: Derived<'_, T>) -> u32 {
 /// Asks the layout for `track` of `el` as output `key`, until `cx`'s scope
 /// ends.
 pub(super) fn track<'b>(cx: &mut Ui<'b>, key: u32, el: El, track: Track) {
-    let tracked = layout().tracked;
-    let local = matches!(&track, Track::Conditions(tests) if tests.iter().all(|c| c.local()));
-    PENDING.with(|p| {
-        let mut p = p.borrow_mut();
-        if local { p.local.entry(el).or_default().push(key) } else { p.always.insert(key); }
-        p.fresh.push(key);
-    });
-    cx.insert(tracked, key, (el, track));
-    cx.on_cleanup(move |cx| {
-        cx.remove(tracked, &key);
-        PENDING.with(|p| {
-            let mut p = p.borrow_mut();
-            if local {
-                if let Some(at) = p.local.get_mut(&el) { at.retain(|&k| k != key); if at.is_empty() { p.local.remove(&el); } }
-            } else { p.always.remove(&key); }
-            p.gone.push(key);
+    let Layout { tracked, states, .. } = layout();
+    if local(&track) {
+        // The element's state stamp, while a local output reads it.
+        let first = STATE_READERS.with(|r| { let mut r = r.borrow_mut(); let n = r.entry(el).or_insert(0); *n += 1; *n == 1 });
+        if first { cx.insert(states, el, 0); }
+        cx.on_cleanup(move |cx| {
+            let last = STATE_READERS.with(|r| { let mut r = r.borrow_mut(); let n = r.get_mut(&el).map(|n| { *n -= 1; *n }); if n == Some(0) { r.remove(&el); } n == Some(0) });
+            if last { cx.remove(states, &el); }
         });
-    });
+    }
+    if !local(&track) {
+        // A geometry reader: the round hook lays out for it.
+        GEOMETRY_READERS.with(|n| n.set(n.get() + 1));
+        cx.on_cleanup(|_| GEOMETRY_READERS.with(|n| n.set(n.get() - 1)));
+    }
+    cx.insert(tracked, key, (el, track));
+    cx.on_cleanup(move |cx| { cx.remove(tracked, &key); });
 }
 
 /// A new output of `el` read through a cell made now (one no app code
@@ -426,57 +372,18 @@ pub(super) fn pick_conditions(out: &Out) -> Option<u64> { match out { Out::Condi
 /// Writes `el`'s scroll offset back to its cell after the layout clamps it
 /// or input moves it, until `cx`'s scope ends.
 pub(super) fn track_scroll<'b>(cx: &mut Ui<'b>, el: El, id: crate::rx::HandlerId<(f32, f32)>) {
-    SCROLLS.with(|s| s.borrow_mut().push((el, id, None, 0)));
+    SCROLLS.with(|s| s.borrow_mut().push((el, id, None)));
     cx.on_cleanup(move |_| SCROLLS.with(|s| s.borrow_mut().retain(|(e, ..)| *e != el)));
 }
 
 /// A new frame (`app::settle`).
-pub(crate) fn new_frame() {
-    let frame = FRAME.with(|f| { f.set(f.get() + 1); f.get() });
-    if let Some(l) = LAYOUT.with(|l| l.get()) { with_root(|cx| cx[l.frame] = frame); }
-}
+pub(crate) fn new_frame() {}
 
-/// The pass's end (`app::settle`): the tree's revision moves on, so the
-/// layout family takes in what this pass changed, and scroll offsets come
-/// back to their cells. Whether an output or an offset changed.
+/// The pipeline's outputs phase, after its layout: a flush, whose round
+/// hook tells the readers what that layout moved. Whether it did anything.
 pub(crate) fn sync_layout() -> bool {
-    // The state changes the graph kept for this pass: the outputs of their
-    // elements are measured again with the tree's revision.
-    PENDING.with(|p| p.borrow_mut().take_state_changes());
-    let scrolled = sync_scroll();
-    let Some(l) = LAYOUT.with(|l| l.get()) else { return scrolled };
-    let heights = measured();
-    if !heights.is_empty() { with_root(|cx| cx.transaction(|cx| for (id, rows) in &heights { cx.call(*id, rows); })); }
-    let changed = !heights.is_empty() | with_root(|cx| {
-        cx.transaction(|cx| cx[l.tree] += 1);
-        let since = SINCE.with(|s| s.get());
-        let (keys, now) = cx.changed_since(l.outputs, since);
-        SINCE.with(|s| s.set(now));
-        // The changed outputs to their cells (every cell's, when the
-        // projection cannot say which).
-        let calls: Vec<(crate::rx::HandlerId<Out>, Out)> = WRITERS.with(|w| {
-            let w = w.borrow();
-            match &keys {
-                Some(keys) => keys.iter().filter_map(|k| Some((*w.get(k)?, cx.get(l.outputs, k)?.0.clone()))).collect(),
-                None => w.iter().filter_map(|(k, id)| Some((*id, cx.get(l.outputs, k)?.0.clone()))).collect(),
-            }
-        });
-        if !calls.is_empty() { cx.transaction(|cx| for (id, out) in &calls { cx.call(*id, out); }); }
-        keys.map_or(cx.len(l.outputs) > 0, |keys| !keys.is_empty())
-    }).unwrap_or(false);
-    scrolled | changed
-}
-
-/// Scroll offsets the layout or input moved, written back once a frame.
-fn sync_scroll() -> bool {
-    let frame = FRAME.with(|f| f.get());
-    let mut calls = Vec::new();
-    SCROLLS.with(|s| for (el, id, last, written) in s.borrow_mut().iter_mut() {
-        if *written == frame { continue; }
-        let now = graph::with(|g| g.data(*el).and_then(|d| d.scroll()).map(|s| s.offset)).flatten().unwrap_or_default();
-        if *last != Some(now) { *last = Some(now); *written = frame; calls.push((*id, now)); }
-    });
-    if calls.is_empty() { return false; }
-    with_root(|cx| cx.transaction(|cx| for (id, at) in calls { cx.call(id, &at); }));
-    true
+    MOVED.with(|m| m.set(false));
+    if LAYOUT.with(|l| l.get()).is_none() { return false; }
+    with_root(|cx| cx.flush());
+    MOVED.with(|m| m.replace(false))
 }

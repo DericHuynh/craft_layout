@@ -168,6 +168,13 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// a bounded number of times.
     pub fn defer_past_round_limit(&mut self, defer: bool) { self.g.get_mut().round_defer = defer; }
 
+    /// `hook` runs before each round of a flush, and before its end (a
+    /// round with nothing pending): what it writes is delivered in that
+    /// round, so a host can bring derived outside state up to date (a
+    /// UI's layout, after the effects that edit its tree) and let the
+    /// rules reading it run in the same flush.
+    pub fn on_round(&mut self, hook: fn(&mut Self)) { self.g.get_mut().round_hook = Some(hook); }
+
     /// Whether a flush stopped at the round limit (effects left for the
     /// next) since this was last asked: the host's frame should end there.
     pub fn take_deferred(&mut self) -> bool { core::mem::take(&mut self.g.get_mut().deferred) }

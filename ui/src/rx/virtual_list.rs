@@ -12,8 +12,8 @@
 //!   `virtual_window::window`, verified, says over the same tops): O(log n).
 //!   Mounting is the difference between the window before and now; a row
 //!   comes and goes with its key, so it keeps its state while it shows.
-//! - **Heights from layout.** The layout measures the mounted rows once a
-//!   pass and tells the list the heights that changed in one batch
+//! - **Heights from layout.** Before each flush round the layout measures
+//!   the mounted rows and tells the list the heights that changed in one batch
 //!   (`layout::measurer`): no cell or effect per row. Unmeasured rows take
 //!   the estimate.
 //! - **The reader's place.** When rows above the one the reader sees
@@ -227,7 +227,7 @@ fn region<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, source: Sourc
         let rows: &'b RefCell<BTreeMap<K, Mounted>> = cx.alloc(RefCell::new(BTreeMap::new()));
         let by_id: &'b RefCell<BTreeMap<u64, K>> = cx.alloc(RefCell::new(BTreeMap::new()));
         let next_id: &'b Cell<u64> = cx.alloc(Cell::new(0));
-        // The heights in, a batch a pass.
+        // The heights in, a batch a round.
         let measure = super::layout::measurer(cx, move |cx, batch: &Vec<(u64, f32)>| {
             let heights: Vec<(K, f32)> = { let by_id = by_id.borrow(); batch.iter().filter_map(|(id, h)| Some((by_id.get(id)?.clone(), *h))).collect() };
             window.take_heights(cx, heights);

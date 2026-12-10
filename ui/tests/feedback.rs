@@ -32,8 +32,10 @@ fn a_container_query_settles_on_the_next_frame() {
     assert_eq!(app.bounds(Ids::Grid).height, 96.0);
 }
 
+/// Layout reads are not delayed: a size that follows its own bounds grows
+/// round after round in the frame that started it, to its cap.
 #[test]
-fn a_size_that_follows_its_own_bounds_keeps_growing_a_frame_at_a_time() {
+fn a_size_that_follows_its_own_bounds_settles_in_its_frame() {
     let mut app = Harness::rx(800.0, 100.0, |cx| {
         let size = cx.bounds_cell();
         column().child(column().id(Ids::Grow).bounds(size).style_with(move |cx, s| {
@@ -44,5 +46,5 @@ fn a_size_that_follows_its_own_bounds_keeps_growing_a_frame_at_a_time() {
     let first = app.bounds(Ids::Grow).width;
     app.advance(16.0);
     let second = app.bounds(Ids::Grow).width;
-    assert!(first < 500.0 && second > first, "{first} then {second}");
+    assert!(first == 500.0 && second == 500.0, "{first} then {second}");
 }
