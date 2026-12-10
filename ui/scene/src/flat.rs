@@ -20,7 +20,7 @@ use alloc::rc::Rc;
 use alloc::vec::Vec;
 
 use craft_flat::layout_params::{spec_of, Content};
-use craft_flat::{Decl, Len, Node as FlatNode, Shaped, Spec, Stack, Tree};
+use craft_flat::{Decl, Len, Node as FlatNode, Shaped, Spec, Stack, Tree, WalkStep};
 use craft_layout::{ChildrenLayout, LayoutParams, Lu, Size, TextContent, Xy, XyRect};
 
 use crate::{El, Lent};
@@ -33,6 +33,8 @@ pub(crate) trait View {
     fn live(&self, el: El) -> bool;
     fn params(&self, el: El) -> Option<Lent<'_>>;
     fn parent(&self, el: El) -> Option<El>;
+    /// How many times it was moved (`Node::moves`).
+    fn moves(&self, _el: El) -> u32 { 0 }
     fn children(&self, el: El) -> &[El];
     /// Whether it has content to measure.
     fn has_content(&self, el: El) -> bool;
@@ -116,7 +118,43 @@ pub(crate) struct Flat {
     /// enters these; below any other node only moved, which a reader of
     /// rectangles relative to their parents need not hear of.
     open: Vec<bool>,
+    /// The slots `open` marks, to clear them.
+    marked: Vec<u32>,
+    /// By slot, how many of its children `open` marks that the walk has
+    /// not reached yet.
+    open_left: Vec<u32>,
+    /// Each node's size as the last walk placed it, by slot; and whether
+    /// it stood across its own stack's axis in this walk.
+    sizes: Vec<[Len; 2]>,
+    steady: Vec<bool>,
+    /// The children of long stacks in runs (`craft_planes::runs`): a
+    /// child's corner (`corners`) and published rectangle add its run's
+    /// shift, so a stretch of siblings moves at once.
+    runs: craft_planes::runs::SlotRuns<Two>,
+    /// Stretches moved since taken (`take_shifted`): each first child and
+    /// how far it and every later sibling moved, published.
+    shifted: Vec<(El, [Len; 2])>,
+    /// Each element's move count as last placed (`View::moves`), by
+    /// element.
+    moves: Vec<u32>,
 }
+
+/// Two lengths that add: a corner's shift.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub(crate) struct Two(pub [Len; 2]);
+
+impl core::ops::Add for Two {
+    type Output = Two;
+    fn add(self, o: Two) -> Two { Two([self.0[0] + o.0[0], self.0[1] + o.0[1]]) }
+}
+
+impl core::ops::Sub for Two {
+    type Output = Two;
+    fn sub(self, o: Two) -> Two { Two([self.0[0] - o.0[0], self.0[1] - o.0[1]]) }
+}
+
+/// Stacks with this many children from on keep them in runs.
+const RUNS_FROM: usize = 32;
 
 impl Flat {
     /// A tree built from the scene, down from `root`.
@@ -127,7 +165,7 @@ impl Flat {
         let (mut tree, node) = Tree::new(spec);
         // Its nodes are the scene's elements: element `e` in slot `e`.
         tree.numbered();
-        let mut flat = Flat { specs, tree, uncarried, keys: Vec::new(), published: false, free: alloc::collections::BTreeSet::new(), corners: Vec::new(), placed: Vec::new(), now: Vec::new(), was: Vec::new(), shown: Vec::new(), open: Vec::new() };
+        let mut flat = Flat { specs, tree, uncarried, keys: Vec::new(), published: false, free: alloc::collections::BTreeSet::new(), corners: Vec::new(), placed: Vec::new(), now: Vec::new(), was: Vec::new(), shown: Vec::new(), open: Vec::new(), marked: Vec::new(), open_left: Vec::new(), sizes: Vec::new(), steady: Vec::new(), runs: Default::default(), shifted: Vec::new(), moves: Vec::new() };
         if view.params(root).is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { flat.free.insert(root); }
         flat.map(root, node);
         flat.add_below(view, root);
@@ -153,7 +191,8 @@ impl Flat {
             let s = m.slot();
             if !self.placed.get(s).copied().unwrap_or(false) { return None; }
             let k = self.corners[s];
-            c = [c[0] + k[0], c[1] + k[1]];
+            let by = self.runs.shift_of(s as u32).0;
+            c = [c[0] + k[0] + by[0], c[1] + k[1] + by[1]];
             at = self.tree.parent(m);
         }
         Some(c)
@@ -201,10 +240,69 @@ impl Flat {
             }
             _ => self.tree.add(parent, before, spec),
         };
+        if let Some(node) = node { self.into_runs(node); }
         match node {
             Some(node) => self.map(el, node),
             None => { self.uncarried.insert(el, "a child of a text".into()); }
         }
+    }
+
+    /// `node`, just linked: into its parent's runs, if it keeps them.
+    fn into_runs(&mut self, node: FlatNode) {
+        let Some(p) = self.tree.parent(node) else { return };
+        let ps = p.slot() as u32;
+        if !self.runs.has(ps) { return; }
+        // By its next sibling: found at once (its previous one is found
+        // by walking from the first).
+        let next = self.tree.next_sibling(node).map(|n| n.slot() as u32);
+        if !self.runs.insert_before(ps, node.slot() as u32, next) { self.fold_runs(ps); }
+    }
+
+    /// `slot` leaves its parent's runs (unlinked, moved, or reslotted),
+    /// and its own children's runs go.
+    fn out_of_runs(&mut self, slot: u32) {
+        let corners = &mut self.corners;
+        self.runs.remove(slot, |c, by| if let Some(k) = corners.get_mut(c as usize) { k[0] += by.0[0]; k[1] += by.0[1]; });
+        self.fold_runs(slot);
+    }
+
+    /// `n` and its subtree leave every run (about to go, to be built
+    /// again).
+    fn out_of_runs_below(&mut self, n: FlatNode) {
+        if self.runs.is_empty() { return; }
+        let mut stack = alloc::vec![n];
+        while let Some(m) = stack.pop() {
+            self.out_of_runs(m.slot() as u32);
+            stack.extend(self.tree.children(m));
+        }
+    }
+
+    /// `parent`'s runs go, their shifts into its children's corners.
+    fn fold_runs(&mut self, parent: u32) {
+        let corners = &mut self.corners;
+        self.runs.fold(parent, |c, by| if let Some(k) = corners.get_mut(c as usize) { k[0] += by.0[0]; k[1] += by.0[1]; });
+    }
+
+    /// The stretches moved since the last call: each first child and how
+    /// far it and its later siblings moved (published units). Their
+    /// rectangles in `bounds` are less those moves (`shift_of`).
+    fn moves_of(&self, el: El) -> u32 {
+        self.moves.get(el.0 as usize).copied().unwrap_or(0)
+    }
+
+    fn set_moves(&mut self, el: El, moves: u32) {
+        let e = el.0 as usize;
+        if self.moves.len() <= e { if moves == 0 { return; } self.moves.resize(e + 1, 0); }
+        self.moves[e] = moves;
+    }
+
+    pub(crate) fn take_shifted(&mut self) -> Vec<(El, [Len; 2])> {
+        core::mem::take(&mut self.shifted)
+    }
+
+    /// What `el`'s rectangle in `bounds` lacks: its run's shift.
+    pub(crate) fn shift_of(&self, el: El) -> [Len; 2] {
+        self.runs.shift_of(el.0).0
     }
 
     fn declared(&mut self, view: &impl View, el: El) -> (Spec, Option<Shape>) {
@@ -227,6 +325,9 @@ impl Flat {
         touched.dedup();
         let mut removed = false;
         for &el in &touched {
+            if !view.live(el) && !self.runs.is_empty() { self.out_of_runs(el.0); }
+        }
+        for &el in &touched {
             if view.live(el) { continue; }
             self.uncarried.remove(&el);
             if let Some(n) = self.node(el) { self.tree.remove(n); removed = true; }
@@ -248,49 +349,95 @@ impl Flat {
         }
         again.sort_unstable();
         again.dedup();
+        // Every change to a list is an edit of the elements it adds, moves
+        // or removes (the scene writes each one's node; a move within a
+        // list counts in its `moves`), and the others keep their order:
+        // placing each added or moved element before its next sibling,
+        // from the last of a list's to the first, puts the list in order
+        // (each one's next sibling stands where it goes by then). A new
+        // node goes in before its next sibling where that one stands (a
+        // row inserted above others): its parent's list needs no move (a
+        // move relinks the parent, which the solve then lays out from all
+        // its children).
+        let needs_place = |this: &Self, el: El, parent: El| -> bool {
+            let Some(pn) = this.node(parent) else { return false };
+            match this.node(el) {
+                None => true,
+                Some(n) => this.tree.parent(n) != Some(pn) || this.moves_of(el) != view.moves(el),
+            }
+        };
         let mut depths = crate::Depths::default();
-        let mut again: Vec<(u32, El)> = again.into_iter().map(|el| (depths.of(el, |e| Some(view.parent(e))).unwrap_or(0), el)).collect();
+        // By depth (parents first), then each list's places from its end.
+        let mut again: Vec<(u32, u32, core::cmp::Reverse<usize>, El, Option<usize>)> = again.into_iter().map(|el| {
+            let depth = depths.of(el, |e| Some(view.parent(e))).unwrap_or(0);
+            match view.parent(el) {
+                Some(parent) if needs_place(self, el, parent) => {
+                    // (Not found in its list, where the scene is in error:
+                    // the list is read whole.)
+                    let at = index_in(view.children(parent), el).or(Some(usize::MAX));
+                    (depth, parent.0, core::cmp::Reverse(at.unwrap_or(0)), el, at)
+                }
+                Some(parent) => (depth, parent.0, core::cmp::Reverse(usize::MAX), el, None),
+                None => (depth, u32::MAX, core::cmp::Reverse(0), el, None),
+            }
+        }).collect();
         again.sort_unstable();
-        // Child lists to put in the scene's order: those of the touched
-        // elements (a touched element's list may have changed) and of the
-        // parents a node was added or moved under.
-        let mut parents: Vec<El> = touched.iter().copied().filter(|&el| view.live(el)).collect();
-        // Each new element's place among its siblings, by parent, found
-        // once per parent: a new node goes in before its next sibling where
-        // that one stands already (a row inserted above others), so its
-        // parent's list needs no move (a move relinks the parent, which the
-        // solve then lays out from all its children).
-        let mut places: BTreeMap<El, BTreeMap<El, usize>> = BTreeMap::new();
-        for &(_, el) in &again {
+        // Lists whose order is to be read whole: where an element's next
+        // sibling has no node to go before.
+        let mut parents: Vec<El> = Vec::new();
+        for &(_, _, _, el, at) in &again {
             let Some(parent) = view.parent(el) else {
                 if let Some(n) = self.node(el) && !self.set(view, el, n) { return false; }
                 continue;
             };
             let Some(pn) = self.node(parent) else { continue };
+            // Where it goes: before its next sibling's node (`None`: last).
+            let next = at.map(|i| view.children(parent).get(i.wrapping_add(1)).copied());
+            let before = next.flatten().and_then(|next| self.node(next));
+            if at == Some(usize::MAX) || (next.flatten().is_some() && before.is_none()) { parents.push(parent); }
             match self.node(el) {
-                Some(n) if self.tree.parent(n) == Some(pn) => { self.set(view, el, n); }
+                Some(n) if self.tree.parent(n) == Some(pn) => {
+                    self.set(view, el, n);
+                    // Moved within its list: before its next sibling (its
+                    // node read again: one of a new kind is built anew).
+                    if next.is_some() && let Some(n) = self.node(el) {
+                        self.set_moves(el, view.moves(el));
+                        if self.tree.next_sibling(n) != before {
+                            if !self.runs.is_empty() { self.fold_runs(pn.slot() as u32); }
+                            self.tree.move_to(n, pn, before);
+                        }
+                    }
+                }
                 Some(n) => {
-                    parents.push(parent);
-                    if !self.tree.move_to(n, pn, None) {
+                    self.set_moves(el, view.moves(el));
+                    if !self.runs.is_empty() { self.out_of_runs(n.slot() as u32); self.fold_runs(pn.slot() as u32); }
+                    if !self.tree.move_to(n, pn, before) {
+                        self.out_of_runs_below(n);
                         self.tree.remove(n);
                         self.forget_gone();
-                        self.add(view, el, pn, None);
+                        self.add(view, el, pn, before);
                         self.add_below(view, el);
                     } else {
                         self.set(view, el, n);
                     }
                 }
                 None => {
-                    parents.push(parent);
-                    let siblings = view.children(parent);
-                    let place = places.entry(parent).or_insert_with(|| siblings.iter().enumerate().map(|(i, &c)| (c, i)).collect());
-                    let before = place.get(&el).and_then(|&i| siblings.get(i + 1)).and_then(|&next| self.node(next));
+                    self.set_moves(el, view.moves(el));
                     self.add(view, el, pn, before);
                     self.add_below(view, el);
                 }
             }
         }
-        // Children in the scene's order.
+        // Children in the scene's order, where an element's place was not
+        // found by its next sibling (else checked, in debug builds).
+        #[cfg(debug_assertions)]
+        for &el in &touched {
+            if !view.live(el) || parents.contains(&el) { continue; }
+            let Some(pn) = self.node(el) else { continue };
+            let want: Vec<FlatNode> = view.children(el).iter().filter_map(|&c| self.node(c)).collect();
+            let have: Vec<FlatNode> = self.tree.children(pn).collect();
+            debug_assert!(want == have, "{el:?}'s children are in the scene's order");
+        }
         parents.sort_unstable();
         parents.dedup();
         for p in parents {
@@ -299,6 +446,7 @@ impl Flat {
             let have: Vec<FlatNode> = self.tree.children(pn).collect();
             if want != have {
                 // The fewest moves: what stands in order stays.
+                self.fold_runs(pn.slot() as u32);
                 for (n, before) in crate::reorder(&have, &want) { self.tree.move_to(n, pn, before); }
             }
         }
@@ -327,6 +475,7 @@ impl Flat {
         }
         let Some(pn) = self.tree.parent(n) else { return false };
         let before = self.tree.next_sibling(n);
+        self.out_of_runs_below(n);
         self.tree.remove(n);
         self.forget_gone();
         self.add(view, el, pn, before);
@@ -345,7 +494,7 @@ impl Flat {
     /// every element's when `all` (or the solve was of the whole tree),
     /// else those below the parents of what the solve laid out or changed
     /// (`Tree::reached`: elsewhere every place stands).
-    pub(crate) fn solve(&mut self, window: Xy<Lu>, scale: Option<Len>, all: bool, mut each: impl FnMut(El, XyRect)) {
+    pub(crate) fn solve(&mut self, window: Xy<Lu>, scale: Option<Len>, all: bool, shifts: bool, mut each: impl FnMut(El, XyRect)) {
         let mut changed = Vec::new();
         self.tree.solve_changes([window.x.units(), window.y.units()], &mut changed);
         let reached = self.tree.reached();
@@ -401,17 +550,29 @@ impl Flat {
         // The nodes a walk enters: what was laid out or resized, and the
         // ancestors of those.
         let whole = starts.is_none();
+        // Cleared where the last solve marked (not every slot).
+        for &m in &self.marked {
+            let m = m as usize;
+            if let Some(o) = self.open.get_mut(m) { *o = false; }
+            if let Some(l) = self.open_left.get_mut(m) { *l = 0; }
+        }
+        self.marked.clear();
+        if self.open.len() < slots { self.open.resize(slots, false); }
+        if self.open_left.len() < slots { self.open_left.resize(slots, 0); }
+        if self.sizes.len() < slots { self.sizes.resize(slots, [0, 0]); }
+        if self.steady.len() < slots { self.steady.resize(slots, false); }
         if !whole {
-            self.open.clear();
-            self.open.resize(slots, false);
             for &slot in changed.iter().chain(reached) {
                 let mut at = self.tree.node_at(slot as usize);
                 while let Some(n) = at {
                     let s = n.slot();
-                    if s >= self.open.len() { self.open.resize(s + 1, false); }
+                    if s >= self.open.len() { self.open.resize(s + 1, false); self.open_left.resize(s + 1, 0); }
                     if self.open[s] { break; }
                     self.open[s] = true;
+                    self.marked.push(s as u32);
                     at = self.tree.parent(n);
+                    // Its parent waits on one more open child.
+                    if let Some(p) = at { self.open_left[p.slot()] += 1; }
                 }
             }
         }
@@ -435,32 +596,83 @@ impl Flat {
             seed(self, n);
             let tree = &self.tree;
             let (corners, placed, now, was, shown, open) = (&mut self.corners, &mut self.placed, &mut self.now, &mut self.was, &mut self.shown, &self.open);
-            let visit = |node: FlatNode, r: [Len; 4]| -> bool {
+            let (open_left, sizes, steady, runs, shifted) = (&mut self.open_left, &mut self.sizes, &mut self.steady, &mut self.runs, &mut self.shifted);
+            let mut visit = |node: FlatNode, r: [Len; 4]| -> WalkStep {
                 let s = node.slot();
-                let parent = tree.parent(node).map(|p| p.slot());
+                let parent_node = tree.parent(node);
+                let parent = parent_node.map(|p| p.slot());
                 let (pn, pw, ps) = match parent { Some(p) => (now[p], was[p], shown[p]), None => ([0, 0], [0, 0], [0, 0]) };
                 let here = [r[0], r[2]];
                 let known = placed[s];
-                let before = if known { [pw[0] + corners[s][0], pw[1] + corners[s][1]] } else { here };
+                let by = runs.shift_of(s as u32).0;
+                let corner = [corners[s][0] + by[0], corners[s][1] + by[1]];
+                let before = if known { [pw[0] + corner[0], pw[1] + corner[1]] } else { here };
+                let local = [here[0] - pn[0], here[1] - pn[1]];
+                let size = [r[1] - r[0], r[3] - r[2]];
+                let is_open = !whole && open.get(s).copied().unwrap_or(true);
+                if let (Some(p), Some(pnode)) = (parent, parent_node) && !whole {
+                    if is_open {
+                        open_left[p] = open_left[p].saturating_sub(1);
+                    } else if shifts && known && open_left[p] == 0 && steady[p] {
+                        // Its size stands and no sibling after it changed:
+                        // in a stack whose children move together, it and
+                        // every later sibling moved as it did, from their
+                        // parent's corner (`WalkStep::Rest`). Kept in runs,
+                        // they move at once.
+                        let d = [local[0] - corner[0], local[1] - corner[1]];
+                        let parent_moved = [pn[0] - pw[0], pn[1] - pw[1]];
+                        let whole_px = scale.is_none_or(|px| px > 0 && d[0] % px == 0 && d[1] % px == 0 && parent_moved[0] % px == 0 && parent_moved[1] % px == 0);
+                        if whole_px && let Decl::Stack(stack) = tree.decl(pnode) && d[1 - stack.axis] == 0 && tree.shown_count(pnode) >= RUNS_FROM && tree.shifts_together(pnode) {
+                            if d == [0, 0] { return WalkStep::Rest; }
+                            if !runs.has(p as u32) {
+                                let kids: Vec<u32> = tree.children(pnode).map(|c| c.slot() as u32).collect();
+                                runs.build(p as u32, &kids, |_, _| {});
+                            }
+                            let moved_alone = |corners: &mut Vec<[Len; 2]>, c: u32, by: Two| { let k = &mut corners[c as usize]; k[0] += by.0[0]; k[1] += by.0[1]; };
+                            let mut partial: Vec<u32> = Vec::new();
+                            if runs.shift_from(s as u32, Two(d), |c, by| { moved_alone(corners, c, by); partial.push(c); }) {
+                                shifted.push((El(s as u32), d));
+                                // Those moved alone are published again,
+                                // less their (unchanged) run's shift.
+                                for c in partial {
+                                    let Some(cn) = tree.node_at(c as usize) else { continue };
+                                    let Some(sz) = sizes.get(c as usize).copied() else { continue };
+                                    let _ = cn;
+                                    let k = corners[c as usize];
+                                    let snapped = [snap(pn[0] + k[0] + runs.shift_of(c).0[0]) - ps[0], snap(pn[1] + k[1] + runs.shift_of(c).0[1]) - ps[1]];
+                                    let own = [snapped[0] - runs.shift_of(c).0[0], snapped[1] - runs.shift_of(c).0[1]];
+                                    let far = [snap(pn[0] + k[0] + runs.shift_of(c).0[0] + sz[0]) - ps[0] - runs.shift_of(c).0[0], snap(pn[1] + k[1] + runs.shift_of(c).0[1] + sz[1]) - ps[1] - runs.shift_of(c).0[1]];
+                                    each(El(c), Xy::new([Lu::from_units(own[0]), Lu::from_units(far[0])], [Lu::from_units(own[1]), Lu::from_units(far[1])]));
+                                }
+                                return WalkStep::Rest;
+                            }
+                        }
+                    }
+                }
                 now[s] = here;
                 was[s] = before;
-                corners[s] = [here[0] - pn[0], here[1] - pn[1]];
+                corners[s] = [local[0] - by[0], local[1] - by[1]];
                 placed[s] = true;
+                // Whether its size across its own stack stands (its
+                // children's cross places do then).
+                steady[s] = known && match tree.decl(node) { Decl::Stack(stack) => sizes[s][1 - stack.axis] == size[1 - stack.axis], _ => false };
+                sizes[s] = size;
                 let r = r.map(snap);
                 shown[s] = [r[0], r[2]];
                 {
                     // Published from its parent's published corner (the
-                    // node in slot `s` is element `s`).
-                    let local = [r[0] - ps[0], r[1] - ps[0], r[2] - ps[1], r[3] - ps[1]];
+                    // node in slot `s` is element `s`), less its run's
+                    // shift.
+                    let local = [r[0] - ps[0] - by[0], r[1] - ps[0] - by[0], r[2] - ps[1] - by[1], r[3] - ps[1] - by[1]];
                     each(El(s as u32), Xy::new([Lu::from_units(local[0]), Lu::from_units(local[1])], [Lu::from_units(local[2]), Lu::from_units(local[3])]));
                 }
                 // Below a node only moved, by whole device pixels, nothing
                 // moved from it: its children keep their rectangles.
                 let moved = [here[0] - before[0], here[1] - before[1]];
                 let whole_px = scale.is_none_or(|px| px > 0 && moved[0] % px == 0 && moved[1] % px == 0);
-                whole || !known || !whole_px || open.get(s).copied().unwrap_or(true)
+                if whole || !known || !whole_px || is_open { WalkStep::Enter } else { WalkStep::Skip }
             };
-            if whole { tree.walk_pruned(visit) } else { tree.walk_from_pruned(n, origin, visit) }
+            if whole { tree.walk_steps(&mut visit) } else { tree.walk_from_steps(n, origin, &mut visit) }
         }
     }
 }
@@ -568,3 +780,15 @@ fn spec(view: &impl View, el: El, facts: Facts<'_>, specs: &mut Specs) -> Result
 
 /// A column: what holds an element craft_flat cannot carry.
 fn placeholder() -> Spec { craft_flat::Stack::DEFAULT.into() }
+
+/// Where `el` is in `list`, searched from both ends at once: O(its
+/// distance from the nearer end) (a row inserted at the top or the bottom
+/// of a long list).
+fn index_in(list: &[El], el: El) -> Option<usize> {
+    let n = list.len();
+    for k in 0..n.div_ceil(2) {
+        if list[k] == el { return Some(k); }
+        if list[n - 1 - k] == el { return Some(n - 1 - k); }
+    }
+    None
+}

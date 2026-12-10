@@ -29,10 +29,13 @@ fn xorshift(s: &mut u64) -> u64 { *s ^= *s << 13; *s ^= *s >> 7; *s ^= *s << 17;
 
 fn run(seed: u64, steps: usize, grouped: bool) { run_with(seed, steps, grouped, Rows::Own) }
 
-fn run_with(seed: u64, steps: usize, grouped: bool, rows: Rows) {
+fn run_with(seed: u64, steps: usize, grouped: bool, rows: Rows) { run_sized(seed, steps, grouped, rows, (12, 20)) }
+
+/// `size`: the keys at the start, and how many keys the steps draw from.
+fn run_sized(seed: u64, steps: usize, grouped: bool, rows: Rows, size: (u32, u32)) {
     let mut app = Harness::rx(400.0, 4000.0, move |cx| {
         let items = cx.keyed::<u32, i32>();
-        for k in 0..12u32 { cx.insert(items, k, (k as i32 * 7) % 10); }
+        for k in 0..size.0 { cx.insert(items, k, (k as i32 * 7) % 10); }
         let rng = cx.input(seed);
         let cut = cx.input(3i32);
         let desc = cx.input(false);
@@ -57,7 +60,7 @@ fn run_with(seed: u64, steps: usize, grouped: bool, rows: Rows) {
                 let mut s = cx[rng];
                 let r = xorshift(&mut s);
                 cx[rng] = s;
-                let key = (r >> 8) as u32 % 20;
+                let key = (r >> 8) as u32 % size.1;
                 let value = ((r >> 20) % 10) as i32;
                 match r % 7 {
                     0 | 1 => { cx.insert(items, key, value); }
@@ -104,4 +107,12 @@ fn template_rows_follow_a_sorted_filter() {
 #[test]
 fn a_template_with_a_component_is_built_per_row() {
     for seed in [5, 13] { run_with(seed, 100, false, Rows::Fallback); }
+}
+
+/// A list long enough to keep its rows' places in several runs: each
+/// row's index, read as the rows above it come and go, is its place.
+#[test]
+fn a_long_delta_region_keeps_its_indices() {
+    for seed in [2, 31] { run_sized(seed, 60, false, Rows::Own, (400, 500)); }
+    run_sized(5, 40, true, Rows::Own, (400, 500));
 }

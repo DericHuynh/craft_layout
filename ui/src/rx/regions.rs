@@ -41,7 +41,7 @@ pub struct Row<'a, 'c, 'b, T: 'static> {
     /// Where the row stands, from 0, as Solid's `For` index: it follows the
     /// list as rows move, and its readers re-run only when this row's place
     /// changes (`text(move |cx| Text::data(format!("{}.", cx[index] + 1)))`).
-    pub index: Input<'c, usize>,
+    pub index: RowIndex<'c>,
     /// Its coming and going: with `.presence(motion)` on the list or
     /// branch, a row on its way out stays mounted while its progress eases
     /// to 0; without, it is always in.
@@ -237,7 +237,7 @@ fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(i
                                 _ => Presence(None),
                             };
                             with_contexts(contexts.clone(), || with_part_owner(owner, || with_id_scope(ids, || {
-                                let view = row(Row { cx: &mut *sub, item, index, presence });
+                                let view = row(Row { cx: &mut *sub, item, index: index.into(), presence });
                                 with_insert(Some((parent, anchor)), || mount_view(sub, view, parent));
                             })));
                             // SAFETY: the row's handlers are kept with its scope
@@ -291,9 +291,9 @@ struct DeltaRow {
     open: Option<crate::rx::HandlerId<bool>>,
     leaving: bool,
     landed: bool,
-    place: crate::rx::HandlerId<usize>,
+    /// Its place among the region's rows (`RowPlaces`).
+    slot: u32,
     tops: Vec<El>,
-    at: usize,
 }
 
 /// A region over a list kept per changed key (`Order`: a selection, a
@@ -302,6 +302,101 @@ struct DeltaRow {
 /// after them, drops those that went, and moves only a key whose place
 /// changed. `rows(S ⊕ δS) = rows(S) ⊕ map(row, δS)` (FAMILIES_UI.md §4.2):
 /// the rows that stay are not visited. Each row's item is its key.
+/// Where a row stands, read as a cell (`cx[index]`): the input its region
+/// writes, or, in a region over a list kept per changed key, a cell its
+/// region's runs of rows compute when read (a row inserted above a long
+/// list moves the rest at once, `RowPlaces`).
+#[derive(Clone, Copy)]
+pub struct RowIndex<'c>(IndexCell<'c>);
+
+#[derive(Clone, Copy)]
+enum IndexCell<'c> {
+    Kept(Input<'c, usize>),
+    Ran(Derived<'c, usize>),
+}
+
+impl<'c> From<Input<'c, usize>> for RowIndex<'c> {
+    fn from(h: Input<'c, usize>) -> Self { RowIndex(IndexCell::Kept(h)) }
+}
+
+impl<'c> core::ops::Index<RowIndex<'c>> for Ctx<'c> {
+    type Output = usize;
+    fn index(&self, i: RowIndex<'c>) -> &usize {
+        match i.0 { IndexCell::Kept(h) => &self[h], IndexCell::Ran(h) => &self[h] }
+    }
+}
+
+/// The places of a delta region's rows, in runs (`craft_planes::runs`):
+/// each row has a slot, and its place is its base plus its run's shift.
+/// A row placed or taken out moves those after it by their runs. Each
+/// row's index cell reads its run's version (`versions`), bumped when the
+/// run's shift, members or bases change: an index nobody reads costs
+/// nothing, and one that is read is computed again only with its run.
+#[derive(Default)]
+struct RowPlaces {
+    runs: craft_planes::runs::SlotRuns<i64>,
+    base: Vec<i64>,
+    free: Vec<u32>,
+    slots: u32,
+    /// Each run's stamp and shift at the last bump.
+    seen: Vec<(u32, i64)>,
+    /// Runs a row left or joined since the last bump.
+    touched: Vec<u32>,
+}
+
+impl RowPlaces {
+    fn slot(&mut self) -> u32 {
+        let s = self.free.pop().unwrap_or_else(|| { self.slots += 1; self.slots - 1 });
+        if self.base.len() <= s as usize { self.base.resize(s as usize + 1, 0); }
+        s
+    }
+
+    fn value(&self, slot: u32) -> i64 { self.base[slot as usize] + self.runs.shift_of(slot) }
+
+    fn placed(&self, slot: u32) -> bool { self.runs.run_of(slot).is_some() }
+
+    /// Places `slot` before `next` (last if `None`).
+    fn insert(&mut self, slot: u32, next: Option<u32>) {
+        let p = match next { Some(n) => self.value(n), None => self.runs.count(0) as i64 };
+        let next = next.filter(|&n| self.placed(n));
+        assert!(self.runs.insert_before(0, slot, next), "a row goes before a placed row");
+        self.base[slot as usize] = p - self.runs.shift_of(slot);
+        if let Some(r) = self.runs.run_of(slot) { self.touched.push(r); }
+        if let Some(n) = next {
+            let base = &mut self.base;
+            self.runs.shift_from(n, 1, |c, by| base[c as usize] += by);
+        }
+    }
+
+    /// Takes `slot` out of the places.
+    fn remove(&mut self, slot: u32) {
+        let Some(r) = self.runs.run_of(slot) else { return };
+        self.touched.push(r);
+        let after = self.runs.next_of(slot);
+        let base = &mut self.base;
+        self.runs.remove(slot, |c, by| base[c as usize] += by);
+        if let Some(a) = after {
+            let base = &mut self.base;
+            self.runs.shift_from(a, -1, |c, by| base[c as usize] += by);
+        }
+    }
+
+    /// The runs whose rows' places may have changed since the last call.
+    fn bump(&mut self) -> Vec<u32> {
+        let mut out = core::mem::take(&mut self.touched);
+        if let Some(runs) = self.runs.runs_of(0) {
+            for (r, stamp, shift, _) in runs {
+                let r = r as usize;
+                if self.seen.len() <= r { self.seen.resize(r + 1, (0, 0)); }
+                if self.seen[r] != (stamp, shift) { self.seen[r] = (stamp, shift); out.push(r as u32); }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+}
+
 pub(crate) fn delta_region<'b, K: Ord + Clone + 'static>(order: Box<dyn lists::Order<'b, K> + 'b>, row: RowFn<'b, K>, leave: Option<crate::motion::Motion>) -> View<'b> {
     View(Inner::Keyed(Box::new(move |cx: &mut Ui<'b>, parent: El, anchor: El| {
         let this = cx.this();
@@ -313,13 +408,21 @@ pub(crate) fn delta_region<'b, K: Ord + Clone + 'static>(order: Box<dyn lists::O
         let rows: &'b RefCell<BTreeMap<K, DeltaRow>> = cx.alloc(RefCell::new(BTreeMap::new()));
         let since: &'b core::cell::Cell<u64> = cx.alloc(core::cell::Cell::new(0));
         let update: &'b core::cell::Cell<u64> = cx.alloc(core::cell::Cell::new(0));
+        let spots: &'b RefCell<RowPlaces> = cx.alloc(RefCell::new(RowPlaces::default()));
+        let versions: Keyed<'b, u32, u64> = cx.keyed();
+        let bumps: &'b core::cell::Cell<u64> = cx.alloc(core::cell::Cell::new(0));
+        // The rows that finished leaving since the last update.
+        let gone_out: &'b RefCell<Vec<K>> = cx.alloc(RefCell::new(Vec::new()));
         let landed: Input<'b, u64> = cx.input(0);
         cx.rule_effect(move |cx| (order.stamp(cx), cx[landed]), move |cx, _| {
             let now = update.get() + 1;
             update.set(now);
-            let done: Vec<K> = rows.borrow().iter().filter(|(_, row)| row.leaving && row.landed).map(|(k, _)| k.clone()).collect();
+            let done: Vec<K> = core::mem::take(&mut *gone_out.borrow_mut()).into_iter().filter(|k| rows.borrow().get(k).is_some_and(|row| row.leaving && row.landed)).collect();
             for key in done {
-                if let Some(row) = { let r = rows.borrow_mut().remove(&key); r } { cx.dispose(unsafe { erase::<_, Child<'b>>(row.child) }); }
+                if let Some(row) = { let r = rows.borrow_mut().remove(&key); r } {
+                    { let mut spots = spots.borrow_mut(); spots.remove(row.slot); spots.free.push(row.slot); }
+                    cx.dispose(unsafe { erase::<_, Child<'b>>(row.child) });
+                }
             }
             let (changed, count) = order.changed(cx, since.get());
             since.set(count);
@@ -352,11 +455,16 @@ pub(crate) fn delta_region<'b, K: Ord + Clone + 'static>(order: Box<dyn lists::O
                                     let mut rows = rows.borrow_mut();
                                     let row = rows.get_mut(&key).expect("a gone row is a row");
                                     row.leaving = true;
+                                    // Out of the places while it leaves.
+                                    spots.borrow_mut().remove(row.slot);
                                     row.open
                                 };
                                 if let Some(open) = open { cx.call(local(open), &false); }
                             }
-                            None => if let Some(row) = { let r = rows.borrow_mut().remove(&key); r } { cx.dispose(unsafe { erase::<_, Child<'b>>(row.child) }); },
+                            None => if let Some(row) = { let r = rows.borrow_mut().remove(&key); r } {
+                                { let mut spots = spots.borrow_mut(); spots.remove(row.slot); spots.free.push(row.slot); }
+                                cx.dispose(unsafe { erase::<_, Child<'b>>(row.child) });
+                            },
                         }
                     }
                 }
@@ -379,12 +487,22 @@ pub(crate) fn delta_region<'b, K: Ord + Clone + 'static>(order: Box<dyn lists::O
                         }
                     }
                 };
+                // The row after it, placed: it goes before that one's place.
+                let next_slot = places.get(key).cloned().flatten().and_then(|n| rows.borrow().get(&n).map(|row| row.slot));
                 let existing = rows.borrow_mut().get_mut(key).map(|row| {
                     if row.leaving { row.leaving = false; row.landed = false; }
-                    (row.open, row.tops.clone())
+                    (row.open, row.tops.clone(), row.slot)
                 });
                 match existing {
-                    Some((open, tops)) => {
+                    Some((open, tops, slot)) => {
+                        {
+                            let mut spots = spots.borrow_mut();
+                            let next_slot = next_slot.filter(|&n| spots.placed(n));
+                            if !spots.placed(slot) || spots.runs.next_of(slot) != next_slot {
+                                spots.remove(slot);
+                                spots.insert(slot, next_slot);
+                            }
+                        }
                         if let Some(open) = open { cx.call(local(open), &true); }
                         // Moved only where it no longer stands just before.
                         let Some(&last) = tops.last() else { continue };
@@ -396,13 +514,26 @@ pub(crate) fn delta_region<'b, K: Ord + Clone + 'static>(order: Box<dyn lists::O
                     }
                     None => {
                         structural = true;
+                        // Its place first: its index reads it as it mounts.
+                        let slot = {
+                            let mut spots = spots.borrow_mut();
+                            let slot = spots.slot();
+                            let next_slot = next_slot.filter(|&n| spots.placed(n));
+                            spots.insert(slot, next_slot);
+                            slot
+                        };
+                        if let Some(r) = spots.borrow().runs.run_of(slot) && cx.get(versions, &r).is_none() { cx.insert(versions, r, 0); }
                         let before = graph::with(|g| g.prev_sibling(before_el)).flatten();
-                        let (child, (place, open)) = scope_raw(cx, this, |scoped| {
+                        let (child, open) = scope_raw(cx, this, |scoped| {
                             // SAFETY: as in `Sub::deref`.
                             let sub = unsafe { &mut *(scoped as *mut _ as *mut Sub<'_, 'b>) };
                             let item = sub.input(key.clone());
-                            let index = sub.input(0usize);
-                            let place = sub.handler(move |cx, at: &usize| cx.set(index, *at));
+                            // Computed when read, again with its run.
+                            let index = RowIndex(IndexCell::Ran(sub.derive(move |cx| {
+                                let spots = spots.borrow();
+                                if let Some(r) = spots.runs.run_of(slot) { let _ = cx.get(versions, &r); }
+                                spots.value(slot).max(0) as usize
+                            })));
                             let shown = leave.map(|_| sub.input(true));
                             let open = shown.map(|shown| sub.handler(move |cx, on: &bool| if cx[shown] != *on { cx[shown] = *on }));
                             let presence = match (leave, shown) {
@@ -413,6 +544,7 @@ pub(crate) fn delta_region<'b, K: Ord + Clone + 'static>(order: Box<dyn lists::O
                                     let key = key.clone();
                                     sub.effect(move |cx| !cx[shown] && cx[progress] <= 0.0, move |cx, out| if out {
                                         if let Some(row) = rows.borrow_mut().get_mut(&key) { row.landed = true; }
+                                        gone_out.borrow_mut().push(key.clone());
                                         cx[landed] += 1;
                                     });
                                     Presence(Some((open, progress)))
@@ -420,11 +552,11 @@ pub(crate) fn delta_region<'b, K: Ord + Clone + 'static>(order: Box<dyn lists::O
                                 _ => Presence(None),
                             };
                             with_contexts(contexts.clone(), || with_part_owner(owner, || with_id_scope(ids, || {
-                                let view = row(Row { cx: &mut *sub, item, index, presence });
+                                let view = row(Row { cx: &mut *sub, item, index: index.into(), presence });
                                 with_insert(Some((parent, before_el)), || mount_view(sub, view, parent));
                             })));
                             // SAFETY: as in `region`: kept with the row's scope.
-                            unsafe { (erase::<_, crate::rx::HandlerId<usize>>(place), open.map(|o| erase::<_, crate::rx::HandlerId<bool>>(o))) }
+                            unsafe { open.map(|o| erase::<_, crate::rx::HandlerId<bool>>(o)) }
                         });
                         let child: Child<'static> = unsafe { erase(child) };
                         let tops: Vec<El> = graph::with(|g| {
@@ -437,17 +569,17 @@ pub(crate) fn delta_region<'b, K: Ord + Clone + 'static>(order: Box<dyn lists::O
                             tops.reverse();
                             tops
                         }).unwrap_or_default();
-                        rows.borrow_mut().insert(key.clone(), DeltaRow { child, open, leaving: false, landed: false, place, tops, at: usize::MAX });
+                        rows.borrow_mut().insert(key.clone(), DeltaRow { child, open, leaving: false, landed: false, slot, tops });
                     }
                 }
             }
-            // Places: a change of rows moves those after it (a write only
-            // where a row's place changed, so only its readers re-run).
-            if structural {
-                for (i, key) in order.keys(cx).iter().enumerate() {
-                    let call = rows.borrow_mut().get_mut(key).and_then(|row| (row.at != i).then(|| { row.at = i; row.place }));
-                    if let Some(place) = call { cx.call(local(place), &i); }
-                }
+            // Places: the runs whose rows' places changed, their versions
+            // bumped (an index read is computed again; one not read costs
+            // nothing).
+            let _ = structural;
+            for r in spots.borrow_mut().bump() {
+                bumps.set(bumps.get() + 1);
+                cx.insert(versions, r, bumps.get());
             }
         });
     })))

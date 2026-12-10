@@ -670,18 +670,15 @@ impl<T: Ord + Copy> Table<T> {
     }
 }
 
-/// One bit per node, with the count of set bits before each word: rank in
-/// O(1), about 1.5 bits a node.
+/// One bit per node.
 #[derive(Default)]
 struct Plane {
     words: Vec<u64>,
-    /// Set bits before each word.
-    before: Vec<u32>,
 }
 
 impl Plane {
     fn with_len(n: usize) -> Self {
-        Plane { words: alloc::vec![0; n.div_ceil(64)], before: Vec::new() }
+        Plane { words: alloc::vec![0; n.div_ceil(64)] }
     }
 
     fn set(&mut self, i: usize) {
@@ -691,24 +688,113 @@ impl Plane {
     fn get(&self, i: usize) -> bool {
         self.words.get(i / 64).is_some_and(|word| word >> (i % 64) & 1 != 0)
     }
+}
 
-    /// Counts the bits before each word, after the bits are set.
-    fn seal(&mut self) {
-        self.before.clear();
-        self.before.reserve_exact(self.words.len());
-        let mut total = 0;
-        for word in &self.words {
-            self.before.push(total);
-            total += word.count_ones();
+/// Which slots keep a solved length along one axis, and the lengths,
+/// packed by slot in blocks of `KEPT_BLOCK` words (64 slots each): a slot
+/// that starts or stops keeping one moves its own block's lengths alone,
+/// not the tree's.
+#[derive(Default)]
+struct Kept {
+    words: Vec<u64>,
+    /// Set bits before each word, within its block.
+    before: Vec<u16>,
+    /// Each block's lengths, in slot order.
+    blocks: Vec<Vec<Len>>,
+}
+
+const KEPT_BLOCK: usize = 64;
+
+impl Kept {
+    /// Kept lengths from `kept` (slots in increasing order, with lengths),
+    /// over `n` slots.
+    fn build(n: usize, kept: impl IntoIterator<Item = (usize, Len)>) -> Self {
+        let mut out = Kept::default();
+        out.cover(n);
+        for (s, length) in kept {
+            out.words[s / 64] |= 1 << (s % 64);
+            out.blocks[s / 64 / KEPT_BLOCK].push(length);
         }
-        self.words.shrink_to_fit();
+        for b in 0..out.blocks.len() { out.recount(b); }
+        out
     }
 
-    /// The set bits before `i`.
-    fn rank(&self, i: usize) -> usize {
+    /// Whether it has room for `n` slots.
+    fn covers(&self, n: usize) -> bool {
+        self.words.len() >= n.div_ceil(64)
+    }
+
+    /// Room for `n` slots (none kept past the old room).
+    fn cover(&mut self, n: usize) {
+        let words = n.div_ceil(64);
+        let had = self.words.len();
+        if had >= words { return; }
+        self.words.resize(words, 0);
+        self.before.resize(words, 0);
+        self.blocks.resize_with(words.div_ceil(KEPT_BLOCK), Vec::new);
+        // The new words of a block begun before count its old ones.
+        if had % KEPT_BLOCK != 0 { self.recount(had / KEPT_BLOCK); }
+    }
+
+    /// Counts block `b`'s bits before each of its words.
+    fn recount(&mut self, b: usize) {
+        let mut total = 0u16;
+        for w in b * KEPT_BLOCK..((b + 1) * KEPT_BLOCK).min(self.words.len()) {
+            self.before[w] = total;
+            total += self.words[w].count_ones() as u16;
+        }
+    }
+
+    fn get(&self, i: usize) -> bool {
+        self.words.get(i / 64).is_some_and(|word| word >> (i % 64) & 1 != 0)
+    }
+
+    /// Where slot `i`'s length is in its block, kept or not.
+    fn at(&self, i: usize) -> usize {
         let word = i / 64;
         let below = self.words[word] & ((1u64 << (i % 64)) - 1);
         self.before[word] as usize + below.count_ones() as usize
+    }
+
+    /// Slot `i`'s kept length; it keeps one.
+    fn length(&self, i: usize) -> Len {
+        self.blocks[i / 64 / KEPT_BLOCK][self.at(i)]
+    }
+
+    /// Slot `i`'s kept length, if it keeps one.
+    fn length_of(&self, i: usize) -> Option<Len> {
+        self.get(i).then(|| self.length(i))
+    }
+
+    /// Writes slot `i`'s length, where it keeps one.
+    fn write(&mut self, i: usize, length: Len) {
+        if self.get(i) {
+            let at = self.at(i);
+            self.blocks[i / 64 / KEPT_BLOCK][at] = length;
+        }
+    }
+
+    /// Slot `i` starts (with `length`) or stops keeping a length.
+    fn flip(&mut self, i: usize, on: bool, length: Len) {
+        if self.get(i) == on { if on { self.write(i, length); } return; }
+        let (word, b) = (i / 64, i / 64 / KEPT_BLOCK);
+        let at = self.at(i);
+        if on {
+            self.words[word] |= 1 << (i % 64);
+            self.blocks[b].insert(at, length);
+        } else {
+            self.words[word] &= !(1 << (i % 64));
+            self.blocks[b].remove(at);
+        }
+        let end = ((b + 1) * KEPT_BLOCK).min(self.words.len());
+        for w in word + 1..end {
+            self.before[w] = if on { self.before[w] + 1 } else { self.before[w] - 1 };
+        }
+    }
+
+    /// How many slots keep a length.
+    fn count(&self) -> usize {
+        self.blocks.iter().map(Vec::len).sum()
     }
 }
 
@@ -854,6 +940,18 @@ impl Summary {
     }
 }
 
+/// What a walk does after a node's visit ([`Tree::walk_steps`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WalkStep {
+    /// Its children are walked.
+    Enter,
+    /// They are not.
+    Skip,
+    /// Neither they nor its later siblings are (in a wrap or grid, as
+    /// `Skip`).
+    Rest,
+}
+
 /// How many children make a container wide: its [`Summary`] is kept. For
 /// tests, which set it to 0 to keep one for every container.
 #[doc(hidden)]
@@ -924,8 +1022,7 @@ pub struct Tree {
     item_table: Table<Item>,
     /// Along each axis, which slots keep a solved length, and the lengths,
     /// packed by slot.
-    kept: [Plane; 2],
-    sizes: [Vec<Len>; 2],
+    kept: [Kept; 2],
     /// Along each axis, the contents of the slots that keep one beside
     /// their length ([`engine::Graph::keeps_content`]).
     contents: [SlotLens; 2],
@@ -1096,7 +1193,7 @@ impl Tree {
             stacks: Table::new(Stack::DEFAULT), leaves: Table::new(Leaf::DEFAULT), text_table: Table::new(Text::DEFAULT), grids: Table::new(Grid::DEFAULT),
             texts: Vec::new(), free_texts: Vec::new(), measures: Vec::new(), words: Vec::new(),
             items: Vec::new(), item_table: Table::new(Item::default()), frame_ids: Vec::new(), frame_table: Table::new(Frame::DEFAULT), decl_frames: Default::default(), shape: 1, facts: core::cell::RefCell::new(Vec::new()),
-            kept: [Plane::default(), Plane::default()], sizes: [Vec::new(), Vec::new()], contents: Default::default(), min_contents: Default::default(), pure_mins: core::cell::RefCell::new(Vec::new()), length_reads: core::cell::Cell::new(0), window: [0; 2],
+            kept: [Kept::default(), Kept::default()], contents: Default::default(), min_contents: Default::default(), pure_mins: core::cell::RefCell::new(Vec::new()), length_reads: core::cell::Cell::new(0), window: [0; 2],
             solved: false, dirty: Vec::new(), reframed: Vec::new(), added: Vec::new(), relinked: Vec::new(), rekeep: Vec::new(), freed: Vec::new(), numbered: false, next_slot: None, wide: Default::default(), wraps_seen: Default::default(), kids_buf: Default::default(), share_buf: Default::default(), scratch: Default::default(), reached: Vec::new(),
         };
         let root = tree.make(root.into(), &[]);
@@ -1148,6 +1245,20 @@ impl Tree {
     pub fn next_sibling(&self, node: Node) -> Option<Node> {
         if !self.contains(node) || node.slot == 0 { return None; }
         self.handle(self.after(node.slot))
+    }
+
+    /// The child before `node` in its parent; `None` for the first. Found
+    /// from the first child on: as far as `node` is from it.
+    pub fn prev_sibling(&self, node: Node) -> Option<Node> {
+        if !self.contains(node) || node.slot == 0 { return None; }
+        let mut at = self.first_of(self.parent[node.slot as usize] as usize);
+        if at == node.slot { return None; }
+        while at != NONE {
+            let next = self.after(at);
+            if next == node.slot { return self.handle(at); }
+            at = next;
+        }
+        None
     }
 
     fn handle(&self, slot: u32) -> Option<Node> {
@@ -1707,7 +1818,7 @@ impl Tree {
 
     /// The number of lengths kept, both axes.
     pub fn kept(&self) -> usize {
-        self.sizes[0].len() + self.sizes[1].len()
+        self.kept[0].count() + self.kept[1].count()
     }
 
     /// Slot `s`'s frame, read in place (a declaration is large to copy).
@@ -2081,10 +2192,17 @@ impl Tree {
         });
         // The slots whose keeping a length can have changed though no
         // length of theirs was laid out (`keep`).
+        // A relinked parent's children that stayed read what they did: a
+        // child's keeping reads its own declaration and its parent's (the
+        // children added or moved are reframed), so only a reframed slot's
+        // children are read again.
         let mut recheck = engine::Members::new();
         for &slot in self.reframed.iter().chain(&self.relinked) {
             if (slot as usize) >= self.kind.len() { continue; }
             recheck.insert(slot, 0);
+        }
+        for &slot in &self.reframed {
+            if (slot as usize) >= self.kind.len() { continue; }
             for c in self.child_slots(slot as usize) { recheck.insert(c, 0); }
         }
         for slot in core::mem::take(&mut self.freed) { recheck.insert(slot, 0); }
@@ -2191,15 +2309,12 @@ impl Tree {
         let touched = || new[0].keys().chain(new[1].keys().filter(|&slot| !new[0].contains(slot)));
         // The same lengths kept: written in place, each axis's own.
         let n = self.kind.len();
-        let same = recheck.is_empty() && (0..2).all(|axis| self.kept[axis].words.len() >= n.div_ceil(64)
+        let same = recheck.is_empty() && (0..2).all(|axis| self.kept[axis].covers(n)
             && touched().all(|slot| self.kept[axis].get(slot as usize) == self.keeps(slot as usize, axis)));
         if same {
             for axis in 0..2 {
                 for (slot, length) in new[axis].iter() {
-                    if self.kept[axis].get(slot as usize) {
-                        let at = self.kept[axis].rank(slot as usize);
-                        self.sizes[axis][at] = length;
-                    }
+                    self.kept[axis].write(slot as usize, length);
                 }
             }
             return touched().count();
@@ -2210,13 +2325,14 @@ impl Tree {
             let old = self.size_at(slot as usize);
             (slot, core::array::from_fn(|axis| new[axis].get(slot).unwrap_or(old[axis])))
         }).collect();
-        // A laid out slot's parent and children read it in whether they
-        // keep a length (`derived`).
+        // A laid out slot's parent reads it in whether it keeps a length
+        // (`derived`: a box fitting no shown child). Its children read
+        // only declarations (theirs, its own): a changed one is reframed,
+        // and its children rechecked with it (`solve_edits`).
         for &(slot, _) in &sized {
             let s = slot as usize;
             if s >= self.kind.len() || self.kind[s] == Kind::Free { continue; }
             if self.parent[s] != NONE { recheck.insert(self.parent[s], 0); }
-            for c in self.child_slots(s) { recheck.insert(c, 0); }
         }
         self.keep(&sized, Some(&recheck));
         sized.len()
@@ -2534,41 +2650,15 @@ impl Tree {
                 let new = self.kind[s] != Kind::Free && (inside.contains(slot) || old) && self.keeps(s, axis);
                 if new != old { flips.push((slot, new)); }
             }
-            let plane = &self.kept[axis];
-            if flips.is_empty() && plane.words.len() >= n.div_ceil(64) {
-                for &(slot, size) in sized {
-                    if plane.get(slot as usize) { self.sizes[axis][plane.rank(slot as usize)] = size[axis]; }
-                }
-                continue;
-            }
-            // The bits flipped, and the lengths spliced in order between
-            // the runs kept.
-            let mut words = plane.words.clone();
-            words.resize(n.div_ceil(64), 0);
-            let old = core::mem::take(&mut self.sizes[axis]);
-            let mut sizes = Vec::with_capacity(old.len() + flips.len());
-            let mut cursor = 0;
+            // The bits flipped, each in its block, and the lengths written.
+            let kept = &mut self.kept[axis];
+            kept.cover(n);
             for &(slot, on) in &flips {
-                let s = slot as usize;
-                let at = if s / 64 < plane.words.len() { plane.rank(s) } else { old.len() };
-                sizes.extend_from_slice(&old[cursor..at]);
-                cursor = at;
-                if on {
-                    words[s / 64] |= 1 << (s % 64);
-                    sizes.push(inside.get(slot).unwrap_or(0));
-                } else {
-                    words[s / 64] &= !(1 << (s % 64));
-                    cursor += 1;
-                }
+                kept.flip(slot as usize, on, inside.get(slot).unwrap_or(0));
             }
-            sizes.extend_from_slice(&old[cursor..]);
-            let mut plane = Plane { words, before: Vec::new() };
-            plane.seal();
             for &(slot, size) in sized {
-                if plane.get(slot as usize) { sizes[plane.rank(slot as usize)] = size[axis]; }
+                kept.write(slot as usize, size[axis]);
             }
-            self.kept[axis] = plane;
-            self.sizes[axis] = sizes;
         }
     }
 
@@ -2578,32 +2668,24 @@ impl Tree {
         for axis in 0..2 {
             let kept = |tree: &Tree, s: usize| tree.keeps(s, axis);
             let same = sized.iter().all(|&(slot, _)| self.kept[axis].get(slot as usize) == kept(self, slot as usize))
-                && self.kept[axis].words.len() >= n.div_ceil(64);
+                && self.kept[axis].covers(n);
             if same {
                 for &(slot, size) in sized {
-                    if self.kept[axis].get(slot as usize) {
-                        let at = self.kept[axis].rank(slot as usize);
-                        self.sizes[axis][at] = size[axis];
-                    }
+                    self.kept[axis].write(slot as usize, size[axis]);
                 }
                 continue;
             }
-            let mut plane = Plane::with_len(n);
-            let mut lengths = Vec::new();
             let mut inside = engine::Members::with_capacity(sized.len());
             for &(slot, size) in sized { inside.insert(slot, size[axis]); }
+            let mut lengths = Vec::new();
             for s in 0..n {
                 if let Some(length) = inside.get(s as u32) {
-                    if kept(self, s) { plane.set(s); lengths.push(length); }
+                    if kept(self, s) { lengths.push((s, length)); }
                 } else if self.kind[s] != Kind::Free && self.kept[axis].get(s) && kept(self, s) {
-                    plane.set(s);
-                    lengths.push(self.sizes[axis][self.kept[axis].rank(s)]);
+                    lengths.push((s, self.kept[axis].length(s)));
                 }
             }
-            plane.seal();
-            lengths.shrink_to_fit();
-            self.kept[axis] = plane;
-            self.sizes[axis] = lengths;
+            self.kept[axis] = Kept::build(n, lengths);
         }
     }
 
@@ -2629,8 +2711,7 @@ impl Tree {
         self.scratch = None;
         // Every member stale, none kept: the engine computes them all.
         let order = self.preorder(0);
-        self.kept = [Plane::default(), Plane::default()];
-        self.sizes = [Vec::new(), Vec::new()];
+        self.kept = [Kept::default(), Kept::default()];
         let propagated = engine::propagate(&*self, &order);
         let new = propagated.lengths;
         for axis in 0..2 {
@@ -2646,18 +2727,8 @@ impl Tree {
         }
         // Kept where not derived, axis by axis, packed by slot.
         for axis in 0..2 {
-            let mut kept = Plane::with_len(n);
-            let mut lengths = Vec::new();
-            for s in 0..n {
-                if shown.get(s) && !self.derived(s, axis) {
-                    kept.set(s);
-                    lengths.push(new[axis].get(s as u32).unwrap());
-                }
-            }
-            kept.seal();
-            lengths.shrink_to_fit();
-            self.kept[axis] = kept;
-            self.sizes[axis] = lengths;
+            let lengths: Vec<(usize, Len)> = (0..n).filter(|&s| shown.get(s) && !self.derived(s, axis)).map(|s| (s, new[axis].get(s as u32).unwrap())).collect();
+            self.kept[axis] = Kept::build(n, lengths);
         }
         self.solved = true;
         order.len()
@@ -2672,7 +2743,7 @@ impl Tree {
     /// its parent's along the same axis.
     fn length_at(&self, s: usize, axis: Axis) -> Len {
         if self.kept[axis].get(s) {
-            return self.sizes[axis][self.kept[axis].rank(s)];
+            return self.kept[axis].length(s);
         }
         let room = match self.parent[s] {
             NONE => self.window[axis],
@@ -2693,7 +2764,7 @@ impl Tree {
         let mut size = [0; 2];
         for axis in 0..2 {
             size[axis] = if self.kept[axis].get(s) {
-                self.sizes[axis][self.kept[axis].rank(s)]
+                self.kept[axis].length(s)
             } else {
                 let room = *room.get_or_insert_with(|| match self.parent[s] {
                     NONE => self.window,
@@ -2711,7 +2782,7 @@ impl Tree {
         let mut room = None;
         core::array::from_fn(|axis| {
             if self.kept[axis].get(s) {
-                return self.sizes[axis][self.kept[axis].rank(s)];
+                return self.kept[axis].length(s);
             }
             let room = *room.get_or_insert_with(|| match self.parent[s] {
                 NONE => self.window,
@@ -2726,7 +2797,7 @@ impl Tree {
     pub fn walk(&self, mut visit: impl FnMut(Node, [Len; 4])) {
         // A hidden root shows nothing.
         if self.frame(0).hidden { return; }
-        self.walk_below(0, [0, 0], |n, r| { visit(n, r); true });
+        self.walk_below(0, [0, 0], |n, r| { visit(n, r); WalkStep::Enter });
     }
 
     /// [`walk`](Self::walk) over `node`'s subtree alone, `node` at
@@ -2736,25 +2807,63 @@ impl Tree {
     /// tree or is hidden (itself or by an ancestor).
     pub fn walk_from(&self, node: Node, origin: [Len; 2], mut visit: impl FnMut(Node, [Len; 4])) {
         if !self.contains(node) || self.hidden_at(node.slot()) { return; }
-        self.walk_below(node.slot, origin, |n, r| { visit(n, r); true });
+        self.walk_below(node.slot, origin, |n, r| { visit(n, r); WalkStep::Enter });
     }
 
     /// [`walk_from`](Self::walk_from), entering a node's children only when
     /// `visit` returns true for it: a reader that keeps rectangles relative
     /// to their parents skips a subtree that only moved.
-    pub fn walk_from_pruned(&self, node: Node, origin: [Len; 2], visit: impl FnMut(Node, [Len; 4]) -> bool) {
+    pub fn walk_from_pruned(&self, node: Node, origin: [Len; 2], mut visit: impl FnMut(Node, [Len; 4]) -> bool) {
         if !self.contains(node) || self.hidden_at(node.slot()) { return; }
-        self.walk_below(node.slot, origin, visit);
+        self.walk_below(node.slot, origin, |n, r| if visit(n, r) { WalkStep::Enter } else { WalkStep::Skip });
     }
 
     /// [`walk`](Self::walk), entering a node's children only when `visit`
     /// returns true for it.
-    pub fn walk_pruned(&self, visit: impl FnMut(Node, [Len; 4]) -> bool) {
+    pub fn walk_pruned(&self, mut visit: impl FnMut(Node, [Len; 4]) -> bool) {
+        if self.frame(0).hidden { return; }
+        self.walk_below(0, [0, 0], |n, r| if visit(n, r) { WalkStep::Enter } else { WalkStep::Skip });
+    }
+
+    /// [`walk_from_pruned`](Self::walk_from_pruned) where `visit` may also
+    /// end its node's parent's walk ([`WalkStep::Rest`]): the node and every
+    /// later sibling are passed over. For a parent whose later children
+    /// move together ([`shifts_together`](Self::shifts_together)), a
+    /// reader that sees one of them move by an amount and none after it
+    /// changed can take them all as moved by that amount.
+    pub fn walk_from_steps(&self, node: Node, origin: [Len; 2], visit: impl FnMut(Node, [Len; 4]) -> WalkStep) {
+        if !self.contains(node) || self.hidden_at(node.slot()) { return; }
+        self.walk_below(node.slot, origin, visit);
+    }
+
+    /// [`walk_pruned`](Self::walk_pruned) with [`WalkStep`]s.
+    pub fn walk_steps(&self, visit: impl FnMut(Node, [Len; 4]) -> WalkStep) {
         if self.frame(0).hidden { return; }
         self.walk_below(0, [0, 0], visit);
     }
 
-    fn walk_below(&self, start: u32, start_origin: [Len; 2], mut visit: impl FnMut(Node, [Len; 4]) -> bool) {
+    /// Whether a stretch of `node`'s children whose sizes stand all move by
+    /// the same amount whatever comes before them: a stack, unwrapped, not
+    /// mirrored, that spaces its children by its gap alone, with no child
+    /// placed freely; and the same across, where its own size across
+    /// stands.
+    pub fn shifts_together(&self, node: Node) -> bool {
+        if !self.contains(node) { return false; }
+        let s = node.slot();
+        let Some(stack) = self.stack(s) else { return false };
+        stack.wrap.is_none() && !stack.frame.flipped[0] && !stack.frame.flipped[1]
+            && matches!(stack.arrange, Arrange::Start | Arrange::Center | Arrange::End)
+            && self.summary(s).free == 0
+    }
+
+    /// How many shown children `node` lays out in its flow (kept for a
+    /// wide container, else counted).
+    pub fn shown_count(&self, node: Node) -> usize {
+        if !self.contains(node) { return 0; }
+        self.summary(node.slot()).count as usize
+    }
+
+    fn walk_below(&self, start: u32, start_origin: [Len; 2], mut visit: impl FnMut(Node, [Len; 4]) -> WalkStep) {
         // The walk's position: each open stack's slot, its content origin,
         // its content box as children fill it (never negative) and as they
         // are placed in it (negative when padding exceeds its size), where
@@ -2766,7 +2875,7 @@ impl Tree {
             let s = at as usize;
             let size = if path.is_empty() { self.size_at(s) } else {
                 let room = path.last().map_or(self.window, |open| open.room);
-                core::array::from_fn(|axis| if self.kept[axis].get(s) { self.sizes[axis][self.kept[axis].rank(s)] } else { self.derived_length(s, axis, room[axis]) })
+                core::array::from_fn(|axis| if self.kept[axis].get(s) { self.kept[axis].length(s) } else { self.derived_length(s, axis, room[axis]) })
             };
             let origin = match path.last_mut() {
                 None => start_origin,
@@ -2806,7 +2915,11 @@ impl Tree {
                     origin
                 }
             };
-            let enter = visit(Node { slot: at, generation: self.generation[s] }, [origin[0], origin[0] + size[0], origin[1], origin[1] + size[1]]);
+            let step = visit(Node { slot: at, generation: self.generation[s] }, [origin[0], origin[0] + size[0], origin[1], origin[1] + size[1]]);
+            if step == WalkStep::Rest && let Some(open) = path.last_mut() && open.places.is_empty() {
+                open.child = NONE;
+            }
+            let enter = step == WalkStep::Enter;
             let any = enter && (self.shown(s).next().is_some() || self.free_shown(s).next().is_some());
             if let Some(grid) = self.grid(s).filter(|_| any) {
                 let padding = grid.frame.padding;
@@ -3152,7 +3265,7 @@ impl engine::Graph for Tree {
 
     fn previous(&self, s: u32, axis: Axis) -> Option<Len> {
         let s = s as usize;
-        self.kept[axis].get(s).then(|| self.sizes[axis][self.kept[axis].rank(s)])
+        self.kept[axis].length_of(s)
     }
 
     fn current(&self, s: u32, axis: Axis) -> Len {

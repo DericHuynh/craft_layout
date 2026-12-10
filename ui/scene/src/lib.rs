@@ -192,6 +192,10 @@ pub trait Grammar: Sync + 'static {
     /// Whether the scene lays out with craft_flat wherever it carries the
     /// tree (craft_layout where an element uses what craft_flat lacks).
     fn flat(&self) -> bool { false }
+    /// Whether a long stack's later children that move together are left
+    /// out of [`Scene::bounds`] and reported as one stretch instead
+    /// ([`SceneStats::take_shifted`]): for a reader that follows them.
+    fn shifts(&self) -> bool { false }
     /// Why the language keeps an element from craft_flat beyond its
     /// parameters (`params`), if it does.
     fn refused(&self, style: &Self::Style, content: Option<&Self::Content>, resolved: &Self::Inherited, params: &LayoutParams) -> Option<alloc::string::String> {
@@ -212,10 +216,13 @@ pub struct Node<G: Grammar> {
     pub parent: Option<El>,
     /// What it measures, if anything.
     pub content: Option<G::Content>,
+    /// How many times it was moved: a move within its list changes no
+    /// parent, and the layout places it again by this.
+    pub moves: u32,
 }
 
 impl<G: Grammar> Clone for Node<G> {
-    fn clone(&self) -> Self { Node { parent: self.parent, content: self.content.clone() } }
+    fn clone(&self) -> Self { Node { parent: self.parent, content: self.content.clone(), moves: self.moves } }
 }
 
 /// Layout parameters lent by a style, or made for it: boxed, as they are
@@ -335,6 +342,20 @@ impl SceneStats {
     pub fn grid_geometry(&self, el: El) -> Option<craft_layout::GridGeometry> { let st = self.0.borrow(); if st.stale { None } else { st.tree.grid_geometry(el) } }
     /// The cell grid child `el` was placed in, `[column, row]`.
     pub fn grid_cell(&self, el: El) -> Option<[u32; 2]> { let st = self.0.borrow(); if st.stale { None } else { st.tree.grid_cell(el) } }
+    /// The stretches of siblings the layout moved at once since the last
+    /// call: each first child and how far it and every later sibling
+    /// moved. [`Scene::bounds`] holds their rectangles less such moves:
+    /// add [`Self::shift_of`].
+    pub fn take_shifted(&self) -> Vec<(El, Xy<Lu>)> {
+        self.0.borrow_mut().flat.as_mut().map(|f| f.take_shifted().into_iter().map(|(el, d)| (el, Xy::new(Lu::from_units(d[0]), Lu::from_units(d[1])))).collect()).unwrap_or_default()
+    }
+    /// What `el`'s rectangle in [`Scene::bounds`] lacks (its stretch's
+    /// moves).
+    pub fn shift_of(&self, el: El) -> Xy<Lu> {
+        let st = self.0.borrow();
+        let d = st.flat.as_ref().map_or([0, 0], |f| f.shift_of(el));
+        Xy::new(Lu::from_units(d[0]), Lu::from_units(d[1]))
+    }
     /// The layout tree as SVG, as of the last run.
     pub fn svg(&self) -> alloc::string::String { self.0.borrow_mut().tree.svg() }
 }
@@ -359,7 +380,7 @@ macro_rules! scene_for {
                 let nodes = cx.keyed::<El, Node<G>>();
                 let styles = cx.keyed::<El, G::Style>();
                 let children = cx.keyed::<El, Vec<El>>();
-                cx.insert(nodes, ROOT, Node { parent: None, content: None });
+                cx.insert(nodes, ROOT, Node { parent: None, content: None, moves: 0 });
                 cx.insert(styles, ROOT, style);
                 cx.insert(children, ROOT, Vec::new());
                 let root_input = cx.input(root_value);
@@ -423,7 +444,7 @@ macro_rules! scene_for {
                 debug_assert!(cx.get(self.nodes, &el).is_none(), "{el:?} is not in the scene");
                 if cx[self.next] <= el.0 { cx[self.next] = el.0 + 1; }
                 cx.transaction(|cx| {
-                    cx.insert(self.nodes, el, Node { parent: Some(parent), content });
+                    cx.insert(self.nodes, el, Node { parent: Some(parent), content, moves: 0 });
                     cx.insert(self.styles, el, style);
                     cx.insert(self.children, el, Vec::with_capacity(children));
                     let list = cx.get_mut(self.children, &parent).unwrap();
@@ -454,7 +475,12 @@ macro_rules! scene_for {
                     list.retain(|&c| c != el);
                     let list = cx.get_mut(self.children, &parent).unwrap();
                     list.insert(index.min(list.len()), el);
-                    if old != parent { cx.get_mut(self.nodes, &el).unwrap().parent = Some(parent); }
+                    // Its node is written even where its parent stands: a
+                    // move within a list is an edit of the element moved
+                    // (the layout places it again), not only of the list.
+                    let node = cx.get_mut(self.nodes, &el).unwrap();
+                    node.parent = Some(parent);
+                    node.moves = node.moves.wrapping_add(1);
                 });
             }
 
@@ -667,6 +693,7 @@ macro_rules! scene_for {
                 Some(self.g.params(self.cx.get(self.styles, &el)?, node.content.as_ref(), inherited::<G>(self.cx, self.resolved, el)?))
             }
             fn parent(&self, el: El) -> Option<El> { self.cx.get(self.nodes, &el)?.parent }
+            fn moves(&self, el: El) -> u32 { self.cx.get(self.nodes, &el).map_or(0, |n| n.moves) }
             fn children(&self, el: El) -> &[El] { self.cx.get(self.children, &el).map_or(&[], |c| c.as_slice()) }
             fn has_content(&self, el: El) -> bool { self.cx.get(self.nodes, &el).is_some_and(|n| n.content.is_some()) }
             fn measure(&self, el: El, wrap: Option<Lu>) -> Xy<Lu> {
@@ -769,7 +796,7 @@ macro_rules! scene_for {
                     if f.uncarried.is_empty() {
                         // Every rectangle when the adapter's run published last.
                         let all = !f.published;
-                        f.solve(window, scale.map(|s| s.get().units()), all, |el, rect| if out.set(el, rect) { run.published += 1; });
+                        f.solve(window, scale.map(|s| s.get().units()), all, g.shifts(), |el, rect| if out.set(el, rect) { run.published += 1; });
                         f.published = true;
                         st.fresh = false;
                         st.stale = true;

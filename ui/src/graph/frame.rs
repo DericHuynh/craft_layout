@@ -2812,9 +2812,9 @@ impl Graph {
         let runs = self.tree.take_runs();
         let mut spilled: Vec<(El, (i32, i32))> = Vec::new();
         for (first, count, by) in runs {
-            if !self.shift_run(first, count as usize, by, &mut spilled) {
+            if !self.shift_run(first, count.map(|n| n as usize), by, &mut spilled) {
                 let mut at = Some(first);
-                for _ in 0..count {
+                for _ in 0..count.map_or(usize::MAX, |n| n as usize) {
                     let Some(el) = at else { break };
                     spilled.push((el, by));
                     at = self.tree.next_sibling(el);
@@ -2994,7 +2994,7 @@ impl Graph {
     /// a place of its own, their runs shift at once (`Run::shift`), and
     /// only rows in view are read; rows not plain go into `spilled`.
     /// False, having changed nothing, where it does not apply.
-    fn shift_run(&mut self, first: El, count: usize, by: (i32, i32), spilled: &mut Vec<(El, (i32, i32))>) -> bool {
+    fn shift_run(&mut self, first: El, count: Option<usize>, by: (i32, i32), spilled: &mut Vec<(El, (i32, i32))>) -> bool {
         if by.0 != 0 || self.full_repaint || !self.compositor.layers.is_empty() || !self.compositor.dormant.is_empty() || !framed() {
             return false;
         }
@@ -3021,16 +3021,20 @@ impl Graph {
         let runs = index.runs.borrow().clone();
         let Some(r0) = runs.iter().position(|r| Rc::ptr_eq(r, &run)) else { return false };
         let mut parts: Vec<(usize, usize, usize)> = Vec::new();
-        let (mut left, mut k) = (count, k0);
+        // `None`: to the last child.
+        let to_end = count.is_none();
+        let (mut left, mut k) = (count.unwrap_or(usize::MAX), k0);
+        let mut count = 0;
         for (r, run) in runs.iter().enumerate().skip(r0) {
             if left == 0 { break; }
             let len = run.rows.borrow().children.len();
             let take = left.min(len.saturating_sub(k));
             if take > 0 { parts.push((r, k, k + take)); }
             left -= take;
+            count += take;
             k = 0;
         }
-        if left != 0 {
+        if !to_end && left != 0 {
             return false;
         }
         #[cfg(debug_assertions)]
@@ -3042,6 +3046,7 @@ impl Graph {
                     at = self.tree.next_sibling(child);
                 }
             }
+            if to_end { debug_assert_eq!(at, None, "a run to the end reaches the last child"); }
         }
         let frame = (self.frame + 1) as u32;
         let mut shown = IRect::default();

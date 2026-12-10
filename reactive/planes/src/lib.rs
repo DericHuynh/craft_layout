@@ -73,6 +73,7 @@ mod par;
 #[cfg(feature = "std")]
 mod shared;
 mod measured;
+pub mod runs;
 pub use measured::Measured;
 #[cfg(feature = "std")]
 pub use shared::{SharedCx, Writer};

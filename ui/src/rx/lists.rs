@@ -55,7 +55,7 @@ pub struct EntryRow<'a, 'c, 'b, K, V> {
     pub cx: &'a mut Sub<'c, 'b>,
     pub item: &'c Entry<'b, K, V>,
     /// Where the row stands among those shown, from 0 ([`Row::index`]).
-    pub index: Input<'c, usize>,
+    pub index: super::regions::RowIndex<'c>,
     /// Its coming and going, when the list animates rows ([`Row::presence`]).
     pub presence: Presence<'c>,
 }

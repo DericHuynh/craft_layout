@@ -186,6 +186,10 @@ impl Grammar for Params {
 
     fn flat(&self) -> bool { true }
 
+    /// A long list's rows moved alike are shifted by runs: the store and
+    /// paint take the shifts (`Live::bounds_changes`).
+    fn shifts(&self) -> bool { true }
+
     /// Why craft_flat cannot carry it beyond its parameters (what the store
     /// keeps outside them): gap rules a grid paints from its tracks, text
     /// that fits its room.
@@ -325,10 +329,12 @@ impl Live {
         self.relinked = true;
         let me = Some(sid(el)).filter(|&s| self.has(s));
         // From the end: rows mount and move before what ends their list.
+        // Found from both ends at once: a row at either end of a long list
+        // is found at once.
         let at = tree.next_sibling(el).map(sid).filter(|&b| self.has(b)).and_then(|b| {
             self.cx.get(self.scene.children, &p).and_then(|list| {
-                let at = list.iter().rposition(|&x| x == b)?;
-                Some(if me.is_some_and(|me| list[..at].contains(&me)) { at - 1 } else { at })
+                let at = index_in(list, b)?;
+                Some(if me.is_some_and(|me| index_in(list, me).is_some_and(|i| i < at)) { at - 1 } else { at })
             })
         }).unwrap_or(usize::MAX);
         match me {
@@ -381,12 +387,21 @@ impl Live {
     /// The rectangles that changed since the last pass (laid out now),
     /// each from its parent's corner as the scene keeps it: the store keeps
     /// them so, and a subtree that moved is its root's change alone.
-    fn bounds_changes(&mut self) -> Vec<(craft_scene::El, XyRect)> {
+    /// With them, the rows the layout shifted together: each first and
+    /// how far it and every later sibling moved (the scene's bounds hold
+    /// theirs less such shifts, `SceneStats::shift_of`).
+    fn bounds_changes(&mut self) -> (Vec<(craft_scene::El, XyRect)>, Vec<(craft_scene::El, super::elements::Off)>) {
         let (keys, now) = self.cx.changed_since(self.scene.bounds, self.since);
         self.since = now;
         let keys = keys.unwrap_or_else(|| self.all());
-        let (cx, scene) = (&self.cx, self.scene);
-        keys.into_iter().filter(|s| self.has(*s)).filter_map(|s| Some((s, scene.local_bounds_of(cx, s)?))).collect()
+        let (cx, scene, stats) = (&self.cx, self.scene, &self.stats);
+        let rects = keys.into_iter().filter(|s| self.has(*s)).filter_map(|s| {
+            let rect = scene.local_bounds_of(cx, s)?;
+            let d = stats.shift_of(s);
+            Some((s, if d.x == Lu::ZERO && d.y == Lu::ZERO { rect } else { XyRect::new([rect.x[0] + d.x, rect.x[1] + d.x], [rect.y[0] + d.y, rect.y[1] + d.y]) }))
+        }).collect();
+        let shifted = stats.take_shifted().into_iter().filter(|(s, _)| self.has(*s)).map(|(s, d)| (s, super::elements::Off(d.x, d.y))).collect();
+        (rects, shifted)
     }
 }
 
@@ -444,7 +459,7 @@ pub(crate) fn uninstall() {
 
 /// A layout pass by the scene: its families read as the store's edits
 /// left them, and the rectangles that changed. `None` without a store.
-pub(crate) fn pass(window: Xy<Lu>) -> Option<Vec<(El, XyRect)>> {
+pub(crate) fn pass(window: Xy<Lu>) -> Option<super::Laid> {
     ensure()?;
     let (scale, defaults) = super::with(|g| (g.pixel_scale, g.layout_defaults))?;
     // The styles the edits changed, resolved: the store takes its copies
@@ -458,13 +473,13 @@ pub(crate) fn pass(window: Xy<Lu>) -> Option<Vec<(El, XyRect)>> {
     // An edit that found the scene busy: built again, read whole.
     if STALE.with(|s| s.get()) { ensure()?; with_live(|l| { l.inputs(window, scale, defaults); l.resolved_changes() }); }
     check_resolved();
-    let rects = with_live(Live::bounds_changes)?;
+    let (rects, shifted) = with_live(Live::bounds_changes)?;
     // The scene has laid out the removals so far: their slots may be
     // numbers of new elements.
-    let rects = super::with(|g| { g.tree.release_retired(); store_els(g, rects) })?;
+    let laid = super::with(|g| { g.tree.release_retired(); (store_els(g, rects), store_els(g, shifted)) })?;
     #[cfg(feature = "std")]
     report();
-    Some(rects)
+    Some(laid)
 }
 
 /// The store's elements of `pairs`' scene elements.
@@ -535,4 +550,15 @@ pub(crate) fn grid_geometry(el: El) -> Option<craft_layout::GridGeometry> {
 /// scene's last layout says.
 pub(crate) fn grid_cell(el: El) -> Option<[u32; 2]> {
     with_live(|l| { let s = sid(el); if l.has(s) { l.stats.grid_cell(s) } else { None } }).flatten()
+}
+
+/// Where `el` is in `list`, searched from both ends at once: O(its
+/// distance from the nearer end).
+fn index_in(list: &[craft_scene::El], el: craft_scene::El) -> Option<usize> {
+    let n = list.len();
+    for k in 0..n.div_ceil(2) {
+        if list[k] == el { return Some(k); }
+        if list[n - 1 - k] == el { return Some(n - 1 - k); }
+    }
+    None
 }

@@ -86,7 +86,34 @@ pub(crate) struct Elements {
     /// pixels, keeping their sizes, and nothing else since `take_moved`:
     /// `(first, count, by)`. They are not in `moved` or `carried`: paint
     /// moves a run at once (`frame::Run`).
-    runs: Vec<(El, u32, (i32, i32))>,
+    runs: Vec<(El, Option<u32>, (i32, i32))>,
+    /// Shifts shared by runs of a long list's rows (as the scene shifts
+    /// them, `SceneStats::take_shifted`): a row's rectangle is its entry in
+    /// `rects` plus its run's shift, so that moving every row after one
+    /// costs a few runs, not the rows.
+    shifts: craft_planes::runs::SlotRuns<Off>,
+    /// What each run's members reach, as of its stamp (`runs_reach`).
+    run_reach: core::cell::RefCell<Vec<RunReach>>,
+}
+
+/// What a run's members reach from their parent's corner, less the run's
+/// shift: the farthest right and bottom, and the members whose own
+/// children overflow them (a reach looks into those).
+#[derive(Default)]
+struct RunReach {
+    stamp: u32,
+    far: Option<(Lu, Lu)>,
+    over: Vec<u32>,
+}
+
+/// A shift in layout units, as runs keep it.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub(crate) struct Off(pub(crate) Lu, pub(crate) Lu);
+impl core::ops::Add for Off { type Output = Off; fn add(self, o: Off) -> Off { Off(self.0 + o.0, self.1 + o.1) } }
+impl core::ops::Sub for Off { type Output = Off; fn sub(self, o: Off) -> Off { Off(self.0 - o.0, self.1 - o.1) } }
+
+fn moved_by(rect: XyRect, by: Off) -> XyRect {
+    XyRect::new([rect.x[0] + by.0, rect.x[1] + by.0], [rect.y[0] + by.1, rect.y[1] + by.1])
 }
 
 /// Siblings moved alike are a run from this many on.
@@ -95,7 +122,7 @@ pub(crate) const RUN_FROM: usize = 16;
 impl Elements {
     /// A tree of one element, the root, with `params` and `node`.
     pub(crate) fn new(params: LayoutParams, node: Node) -> Self {
-        let mut tree = Elements { slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), absolute: Default::default(), epoch: core::cell::Cell::new(1), free: Vec::new(), retired: Vec::new(), moved: Vec::new(), changes: Vec::new(), taken: 0, carried: Vec::new(), runs: Vec::new() };
+        let mut tree = Elements { slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), absolute: Default::default(), epoch: core::cell::Cell::new(1), free: Vec::new(), retired: Vec::new(), moved: Vec::new(), changes: Vec::new(), taken: 0, carried: Vec::new(), runs: Vec::new(), shifts: Default::default(), run_reach: Default::default() };
         let hidden = params.node.disabled;
         tree.slots.push(Slot { generation: 0, parent: NONE, first: NONE, last: NONE, next: NONE, prev: NONE, params: Some(super::scene::shared(params)), hidden, published: false });
         tree.nodes.push(Some(node));
@@ -186,7 +213,7 @@ impl Elements {
         // Most reads are of children of a parent read already.
         let parent = Slot::link(self.slots[i as usize].parent);
         if let Some(rect) = match parent { None => Some(XyRect::default()), Some(p) => at(absolute, p) } {
-            let rect = place(self.rects[i as usize], if parent.is_some() { (rect.x[0], rect.y[0]) } else { (Lu::ZERO, Lu::ZERO) });
+            let rect = place(self.rect_of(i), if parent.is_some() { (rect.x[0], rect.y[0]) } else { (Lu::ZERO, Lu::ZERO) });
             absolute[i as usize] = (epoch, rect);
             return rect;
         }
@@ -204,7 +231,7 @@ impl Elements {
         }
         let mut rect = XyRect::default();
         for &k in chain.iter().rev() {
-            rect = place(self.rects[k as usize], corner);
+            rect = place(self.rect_of(k), corner);
             absolute[k as usize] = (epoch, rect);
             corner = (rect.x[0], rect.y[0]);
         }
@@ -214,7 +241,14 @@ impl Elements {
     /// `el`'s rectangle from its parent's corner, where `layout` has one.
     pub(crate) fn local_rect(&self, el: El) -> Option<XyRect> {
         let slot = self.slot(el)?;
-        (slot.published && !slot.hidden).then(|| self.rects[el.index as usize])
+        (slot.published && !slot.hidden).then(|| self.rect_of(el.index))
+    }
+
+    /// Slot `i`'s rectangle from its parent's corner: its entry plus its
+    /// run's shift.
+    fn rect_of(&self, i: u32) -> XyRect {
+        let rect = self.rects[i as usize];
+        if self.shifts.is_empty() { rect } else { moved_by(rect, self.shifts.shift_of(i)) }
     }
 
     /// Window rectangles read before are stale.
@@ -289,6 +323,7 @@ impl Elements {
         self.detach(el);
         let mut stack = alloc::vec![el.index];
         while let Some(index) = stack.pop() {
+            if self.shifts.has(index) { self.shifts.fold(index, |_, _| {}); }
             let slot = &mut self.slots[index as usize];
             let mut child = slot.first;
             slot.params = None;
@@ -325,6 +360,7 @@ impl Elements {
         }
         let disabled = params.node.disabled;
         self.slots[el.index as usize].params = Some(params);
+        self.touch(el.index);
         if old.node.disabled != disabled {
             let above = self.parent(el).and_then(|parent| self.slot(parent)).is_some_and(|slot| slot.hidden);
             self.set_hidden(el, above);
@@ -352,9 +388,15 @@ impl Elements {
     /// keeps its rectangles when its root moves; where the root moved by
     /// whole device pixels, paint moves what it keeps of the subtree with
     /// it (`carried`), else its descendants are noted moved too.
-    pub(crate) fn publish(&mut self, rects: Vec<(El, XyRect)>) -> BatchLayoutStats {
+    pub(crate) fn publish(&mut self, rects: Vec<(El, XyRect)>, shifted: Vec<(El, Off)>) -> BatchLayoutStats {
         let computed = rects.len();
-        if computed > 0 { self.moved_any(); }
+        if computed > 0 || !shifted.is_empty() { self.moved_any(); }
+        // Rows shifted together first: the rectangles that follow are as
+        // the shifts leave them (a row the scene published again, in the
+        // run a shift began in, is then as it was).
+        for (first, by) in shifted {
+            self.shift_from(first, by);
+        }
         let mut below = Vec::new();
         // Each rectangle's carry, where it is one a run may take: by whole
         // device pixels, its size kept, its first change since taken.
@@ -381,7 +423,7 @@ impl Elements {
                 end += 1;
             }
             if end - k >= RUN_FROM {
-                self.runs.push((rects[k].0, (end - k) as u32, by));
+                self.runs.push((rects[k].0, Some((end - k) as u32), by));
                 for flag in &mut in_run[k..end] { *flag = true; }
             }
             k = end;
@@ -390,7 +432,9 @@ impl Elements {
             if in_run[k] {
                 // Written without noting it moved: counted as changed, so
                 // that another change before it is taken is not a carry.
-                self.rects[el.index as usize] = rect;
+                let shift = self.shifts.shift_of(el.index);
+                self.rects[el.index as usize] = moved_by(rect, Off::default() - shift);
+                self.touch(el.index);
                 self.count_change(el);
                 continue;
             }
@@ -406,6 +450,87 @@ impl Elements {
             self.write_rect(el, rect);
         }
         BatchLayoutStats { computed, ..BatchLayoutStats::default() }
+    }
+
+    /// Slot `i`'s base, or what its overflow reads (its children, its
+    /// parameters), changed: its run's reach and its parent's are stale.
+    fn touch(&mut self, i: u32) {
+        if self.shifts.is_empty() { return; }
+        self.shifts.touch(i);
+        let p = self.slots[i as usize].parent;
+        if p != NONE { self.shifts.touch(p); }
+    }
+
+    /// What `parent`'s children reach, where it keeps them in runs: the
+    /// farthest right and bottom of those laid out, from its corner, and
+    /// those whose own children overflow them. O(runs) once each run's
+    /// reach is kept.
+    pub(crate) fn runs_reach(&self, parent: El) -> Option<(Option<(Lu, Lu)>, Vec<El>)> {
+        self.slot(parent)?;
+        let runs = self.shifts.runs_of(parent.index)?;
+        let mut cache = self.run_reach.borrow_mut();
+        let (mut far, mut over): (Option<(Lu, Lu)>, Vec<El>) = (None, Vec::new());
+        for (r, stamp, shift, members) in runs {
+            let r = r as usize;
+            if cache.len() <= r { cache.resize_with(r + 1, RunReach::default); }
+            if cache[r].stamp != stamp || stamp == 0 {
+                let mut reach = RunReach { stamp, far: None, over: Vec::new() };
+                for &m in members {
+                    let slot = &self.slots[m as usize];
+                    if !slot.published || slot.hidden || slot.params.is_none() { continue; }
+                    let rect = self.rects[m as usize];
+                    reach.far = Some(reach.far.map_or((rect.x[1], rect.y[1]), |(x, y)| (x.max(rect.x[1]), y.max(rect.y[1]))));
+                    let el = El { index: m, generation: slot.generation };
+                    if self.overflowing(el) != [false; 2] { reach.over.push(m); }
+                }
+                cache[r] = reach;
+            }
+            let reach = &cache[r];
+            if let Some((x, y)) = reach.far {
+                let (x, y) = (x + shift.0, y + shift.1);
+                far = Some(far.map_or((x, y), |(fx, fy)| (fx.max(x), fy.max(y))));
+            }
+            over.extend(reach.over.iter().map(|&m| El { index: m, generation: self.slots[m as usize].generation }));
+        }
+        Some((far, over))
+    }
+
+    /// Moves `first` and every sibling after it by `by` (the scene's
+    /// shift): by runs where the parent keeps its rows in runs (built at
+    /// the first such shift), handed to paint as one run to the end.
+    fn shift_from(&mut self, first: El, by: Off) {
+        let Some(parent) = self.parent(first) else { return };
+        let p = parent.index;
+        if !self.shifts.has(p) {
+            let children: Vec<u32> = self.children(parent).map(|c| c.index).collect();
+            let rects = &mut self.rects;
+            self.shifts.build(p, &children, |c, s| rects[c as usize] = moved_by(rects[c as usize], s));
+        }
+        let rects = &mut self.rects;
+        if !self.shifts.shift_from(first.index, by, |c, s| rects[c as usize] = moved_by(rects[c as usize], s)) {
+            debug_assert!(false, "a parent's rows are in its runs once built");
+            let children: Vec<u32> = self.children(parent).map(|c| c.index).collect();
+            let rects = &mut self.rects;
+            self.shifts.build(p, &children, |c, s| rects[c as usize] = moved_by(rects[c as usize], s));
+            let rects = &mut self.rects;
+            self.shifts.shift_from(first.index, by, |c, s| rects[c as usize] = moved_by(rects[c as usize], s));
+        }
+        let px = super::frame::whole_px((by.0, by.1));
+        match px {
+            Some(px) => self.runs.push((first, None, px)),
+            None => {
+                // Not by whole pixels: each row moved as any other.
+                let mut below = Vec::new();
+                let mut at = Some(first);
+                while let Some(el) = at {
+                    if self.slot(el).is_some_and(|slot| slot.published) {
+                        self.note_moved(el);
+                        self.note_below(el, &mut below);
+                    }
+                    at = self.next_sibling(el);
+                }
+            }
+        }
     }
 
     /// Notes `el`'s descendants as moved for paint (`stack`: scratch).
@@ -448,7 +573,7 @@ impl Elements {
     }
 
     /// The runs of siblings moved alike since the last call (`runs`).
-    pub(crate) fn take_runs(&mut self) -> Vec<(El, u32, (i32, i32))> {
+    pub(crate) fn take_runs(&mut self) -> Vec<(El, Option<u32>, (i32, i32))> {
         core::mem::take(&mut self.runs)
     }
 
@@ -477,11 +602,28 @@ impl Elements {
         slot.prev = prev;
         if prev == NONE { self.slots[p as usize].first = i; } else { self.slots[prev as usize].next = i; }
         if next == NONE { self.slots[p as usize].last = i; } else { self.slots[next as usize].prev = i; }
+        self.touch(p);
+        if self.shifts.has(p) {
+            // Into its new siblings' runs, its rectangle kept.
+            if self.shifts.insert(p, i, Slot::link(prev)) {
+                let shift = self.shifts.shift_of(i);
+                self.rects[i as usize] = moved_by(self.rects[i as usize], Off::default() - shift);
+            } else {
+                let rects = &mut self.rects;
+                self.shifts.fold(p, |c, s| rects[c as usize] = moved_by(rects[c as usize], s));
+            }
+        }
     }
 
     /// Unlinks `el` from its parent.
     fn detach(&mut self, el: El) {
         self.moved_any();
+        if !self.shifts.is_empty() {
+            let rects = &mut self.rects;
+            self.shifts.remove(el.index, |c, s| rects[c as usize] = moved_by(rects[c as usize], s));
+            let p = self.slots[el.index as usize].parent;
+            if p != NONE { self.touch(p); }
+        }
         let slot = &self.slots[el.index as usize];
         let (p, prev, next) = (slot.parent, slot.prev, slot.next);
         if prev == NONE { self.slots[p as usize].first = next; } else { self.slots[prev as usize].next = next; }
@@ -500,7 +642,10 @@ impl Elements {
             let slot = &mut self.slots[index as usize];
             let Some(params) = &slot.params else { continue };
             let hidden = above || params.node.disabled;
+            let was = slot.hidden;
             slot.hidden = hidden;
+            if was != hidden { self.touch(index); }
+            let slot = &self.slots[index as usize];
             let mut child = slot.first;
             while child != NONE {
                 stack.push((child, hidden));
@@ -536,11 +681,14 @@ impl Elements {
         if self.slot(el).is_none() {
             return;
         }
-        let slot = &mut self.slots[el.index as usize];
-        let at = &mut self.rects[el.index as usize];
-        if !slot.published || !same_bits(at, &rect) {
+        let i = el.index;
+        let shift = self.shifts.shift_of(i);
+        let now = moved_by(self.rects[i as usize], shift);
+        let slot = &mut self.slots[i as usize];
+        if !slot.published || !same_bits(&now, &rect) {
             slot.published = true;
-            *at = rect;
+            self.rects[i as usize] = moved_by(rect, Off::default() - shift);
+            self.touch(i);
             self.note_moved(el);
         }
     }
@@ -548,7 +696,7 @@ impl Elements {
     /// `el`'s last rectangle from its parent's corner, hidden or not.
     pub(crate) fn output_rect(&self, el: El) -> Option<XyRect> {
         let slot = self.slot(el)?;
-        slot.published.then(|| self.rects[el.index as usize])
+        slot.published.then(|| self.rect_of(el.index))
     }
 }
 

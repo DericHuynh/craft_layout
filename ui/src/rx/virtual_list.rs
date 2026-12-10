@@ -300,7 +300,7 @@ fn region<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, source: Sourc
                             let place = sub.handler(move |cx, at: &usize| cx.set(index, *at));
                             let (k1, k2) = (key.clone(), key.clone());
                             with_contexts(contexts.clone(), || with_part_owner(owner, || with_id_scope(ids, || {
-                                let view = row(Row { cx: &mut *sub, item, index, presence: Presence::IN });
+                                let view = row(Row { cx: &mut *sub, item, index: index.into(), presence: Presence::IN });
                                 // The element the layout measures; it keeps the
                                 // row mounted while it holds focus.
                                 let view: View<'_> = div()

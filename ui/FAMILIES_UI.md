@@ -306,12 +306,53 @@ snapped; it was 6.1M and 11.6M). Three changes did it:
   extent and ink grow by the runs' bounds. A row not plain (clip, effect,
   rotation, z-order, non-local segment) goes the old way.
 
-What is still linear is upstream of paint: craft_flat solves every later
-sibling (`walk_below`), the scene compares every later sibling's bounds
-(`bounds_changes` 44M at 5,000), and the store's `publish` reads one
-rectangle a row to find the runs (3.8M). The whole op is 70.6M at 5,000
-(76.5M before). Offsets as sums (§4.3) through craft_flat and the scene
-would take those out too.
+**P: the whole op (2026-12-10).** insert_top no longer grows with the
+list anywhere. At 2 reps it is 15.2M at 1,000 rows and 19.1M at 5,000
+(it was 24.1M and 70.6M). The difference is vectors growing by doubling
+(`RawVec` growth and the zeroing of a resize), which happens a few times
+over a list's life, not per op: without it the op is 10.4M and 10.9M.
+Each layer that walked the later siblings now moves them by runs of about
+√n (at least 64) with a shared shift (`craft_planes::runs::SlotRuns`):
+
+- The scene's craft_flat walk stops at the first later sibling that only
+  moves (`WalkStep::Rest`): known, not open, its parent's size across the
+  axis standing, no open child to its left, a move of whole device
+  pixels along the stack's axis, a stack whose children shift together
+  (`Tree::shifts_together`). It adds the move to the runs after it and
+  re-publishes the few members of its own run. The scene's bounds hold
+  each rectangle less its run's shift (`SceneStats::shift_of`), and the
+  layout rule reports each shift once (`SceneStats::take_shifted`). A
+  grammar asks for this (`Grammar::shifts`); craft_ui does.
+- The store keeps the same runs over its own child lists (`Elements::
+  shifts`): a rectangle is its entry plus its run's shift. A scene shift
+  moves the runs and goes to paint as one run to the last child
+  (`take_runs`, count `None`), which `shift_run` takes as it takes the
+  store's own runs.
+- A scroller's reach (`scroll_max`) reads, for a parent kept in runs,
+  each run's farthest corner and the members whose children overflow
+  them, kept per run until its stamp moves (`Elements::runs_reach`).
+  Debug builds check it against the row-by-row reach.
+- craft_flat rechecks whether a slot keeps its lengths only where a
+  declaration changed (a relinked parent's children read only their own
+  declaration and their parent's), and keeps the lengths in blocks of
+  4,096 slots (`Kept`), so a slot that starts or stops keeping one moves
+  its block's lengths, not every length.
+- The scene's `apply` places an added or moved element before its next
+  sibling, the last of a list's first, so the list is in order without
+  comparing it whole. A move within a list counts in the element's
+  `Node::moves`. Debug builds compare the lists whole. The list scans
+  (`index_in`, and `Live::link`) search from both ends at once.
+- A delta region keeps its rows' places in runs too (`RowPlaces`). A
+  row's index is a cell computed when read, from its run's version
+  (`RowIndex`): placing a row bumps the versions of the runs after it,
+  and an index nobody reads costs nothing. The rows that finished leaving
+  are listed as they land, not found by a scan.
+
+What stays linear in list length is memory traffic of constant size per
+row: inserting into a `Vec` of children (the scene's lists) moves the
+rest by `memmove`, a few hundred instructions at 5,000 rows. A row
+inserted in the middle of a long list is also found by a scan from the
+nearer end.
 
 **R: one step.** `for_each_in` over a selection or a group reads the keys
 that changed (`Order`: `changed_since` on the selection's ranks), mounts a

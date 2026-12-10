@@ -23,6 +23,9 @@ mod compositor;
 mod elements;
 pub(crate) mod scene;
 pub(crate) use elements::{ElView, Elements};
+/// A layout pass's result: the rectangles that changed, and the rows
+/// shifted together (`Elements::publish`).
+pub(crate) type Laid = (Vec<(El, craft_layout::XyRect)>, Vec<(El, elements::Off)>);
 mod frame;
 mod focus;
 mod a11y;
@@ -2916,7 +2919,15 @@ impl Graph {
         // The padding and border after the last child: the scrollport is
         // the padding box, so the content scrolls fully clear of the border.
         let end = (data.style.padding[1] + data.style.border[1].max(0.0), data.style.padding[2] + data.style.border[2].max(0.0));
+        #[cfg(debug_assertions)]
+        let (r0, b0) = (right, bottom);
         self.reach(el, end, &mut right, &mut bottom);
+        #[cfg(debug_assertions)]
+        {
+            let (mut r1, mut b1) = (r0, b0);
+            self.reach_every(el, end, &mut r1, &mut b1);
+            debug_assert!((r1 - right).abs() <= 1e-3 && (b1 - bottom).abs() <= 1e-3, "a list's reach by runs is its rows': {right},{bottom} vs {r1},{b1}");
+        }
         (right - own.x, bottom - own.y)
     }
 
@@ -2926,14 +2937,37 @@ impl Graph {
     /// its scroller whose items run past it still scrolls). Only a child
     /// whose content overflows it (`facts().overflowing`) is looked into.
     fn reach(&self, el: El, end: (f32, f32), right: &mut f32, bottom: &mut f32) {
-        for child in self.children(el) {
-            let Some(rect) = self.layout_rect(child) else { continue };
-            *right = right.max(rect.right() + end.0);
-            *bottom = bottom.max(rect.bottom() + end.1);
+        use crate::math::px;
+        let into = |child: El, right: &mut f32, bottom: &mut f32| {
             let clips = self.data(child).is_none_or(|data| data.style.clip || data.scroll().is_some());
-            if !clips && self.tree.overflowing(child) != [false; 2] {
-                self.reach(child, end, right, bottom);
+            if !clips { self.reach(child, end, right, bottom); }
+        };
+        // A long list's rows, by their runs' reach (`Elements::runs_reach`).
+        if let Some((far, over)) = self.tree.runs_reach(el) {
+            if let (Some((x, y)), Some(own)) = (far, self.tree.layout(el)) {
+                *right = right.max(px(own.x[0] + x) + end.0);
+                *bottom = bottom.max(px(own.y[0] + y) + end.1);
             }
+            for child in over { into(child, right, bottom); }
+            return;
+        }
+        for child in self.children(el) {
+            let Some(rect) = self.tree.layout(child) else { continue };
+            *right = right.max(px(rect.x[1]) + end.0);
+            *bottom = bottom.max(px(rect.y[1]) + end.1);
+            if self.tree.overflowing(child) != [false; 2] { into(child, right, bottom); }
+        }
+    }
+
+    /// `reach` row by row, for checks.
+    #[cfg(debug_assertions)]
+    fn reach_every(&self, el: El, end: (f32, f32), right: &mut f32, bottom: &mut f32) {
+        for child in self.children(el) {
+            let Some(rect) = self.tree.layout(child) else { continue };
+            *right = right.max(crate::math::px(rect.x[1]) + end.0);
+            *bottom = bottom.max(crate::math::px(rect.y[1]) + end.1);
+            let clips = self.data(child).is_none_or(|data| data.style.clip || data.scroll().is_some());
+            if !clips && self.tree.overflowing(child) != [false; 2] { self.reach_every(child, end, right, bottom); }
         }
     }
 
@@ -3025,15 +3059,15 @@ impl Graph {
     /// A pass the scene laid out: its rectangles taken, and the pass
     /// ended. `None` (the scene was busy, which the frame never leaves it):
     /// the layout stays due.
-    pub(crate) fn pass_scene(&mut self, rects: Option<Vec<(El, craft_layout::XyRect)>>) {
-        let Some(rects) = rects else {
+    pub(crate) fn pass_scene(&mut self, laid: Option<Laid>) {
+        let Some((rects, shifted)) = laid else {
             self.layout_dirty = true;
             return;
         };
-        if !rects.is_empty() {
+        if !rects.is_empty() || !shifted.is_empty() {
             self.geometry_epoch += 1;
         }
-        let stats = self.tree.publish(rects);
+        let stats = self.tree.publish(rects, shifted);
         self.pass_end(Ok(stats));
     }
 
