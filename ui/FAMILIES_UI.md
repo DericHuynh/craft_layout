@@ -1,6 +1,7 @@
 # craft_ui on families: components, regions, elements and paint
 
-Status: G, S and L built; P and R begun (§8 says where each stands).
+Status: G, S and L built; P and R begun; one layout engine and one
+element record (§8 says where each stands).
 Proposed 2026-12-09. It follows
 `reactive/FAMILIES.md` (the engine as task families over a block-sparse
 relation; §3.6 leaves open "whether component families take the row's
@@ -298,3 +299,31 @@ part. An element is kept three times (the store's `Node`, the scene's
 an empty element. Template rows (per-site families) cut the rows' rules;
 the 3× needs one element record, read by the scene's families in place of
 the store's copy.
+
+**One engine, one record (2026-12-09, later).** The scene on craft_flat
+is craft_ui's only layout: the store's craft_layout solve, craft_flat on
+the store and the `CRAFT_LAYOUT` switch are gone, and the store keeps no
+solver records (a pass that found the scene busy would leave the layout
+due; none does in the suite). The element's derived record is held once:
+resolved styles are interned (`scene::Resolved`, one per distinct value,
+so a list's rows share their sites' values), the store keeps the scene's
+shared `LayoutParams` instead of its own table, the scene keeps an
+element's own style inline, and bound text marks its origin in the
+`Node`. Template rows share what a site holds the same in every row
+(`rx/template.rs`): its base style, its condition styles and the style
+its rule computes. Bytes per element (`tests/memory.rs`):
+
+| | before | after |
+|---|---|---|
+| empty div | 905 | 757 |
+| inbox row | 50,770 | 39,450 |
+| settings row | 43,120 | 28,700 |
+
+The inbox row is now near the store engine's 37.9 KB; the 3× gate (~26.5
+KB, a third of the 79.4 KB measured before params were shared) is not
+met. What a row still holds is mostly its own: its
+texts (shaped runs, lines, text parts: ~7 KB), its rules and their
+closures, and one entry per element in each of the store's `Node`s, the
+scene's collections and projections and craft_flat's tree. The next cut
+is per-site families proper: a site's rule as one closure called with
+the row's key, not a closure per row.

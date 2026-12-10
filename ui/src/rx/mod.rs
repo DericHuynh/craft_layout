@@ -87,6 +87,7 @@ pub use for_each::{ForEach, ForEachIn, for_each, for_each_in};
 mod lists;
 mod shared;
 mod mount;
+mod template;
 mod bind;
 mod layout;
 pub use layout::CaretPlaces;

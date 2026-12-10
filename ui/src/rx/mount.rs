@@ -207,7 +207,9 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                     .collect();
                 graph::send(Command::Layers(el, layers));
             }
-            let conditions: Vec<StyleRefinement> = conditions.into_iter().map(|(_, r)| r).collect();
+            // A template's sites hold these once, whichever row they are
+            // in (`template`).
+            let conditions = super::template::conditions(conditions.into_iter().map(|(_, r)| r).collect());
             // Whether its style follows the window's theme: it uses a token
             // (a subtree theme is built over the window's, so it follows too).
             let themed = base.uses_theme() || !reactive.is_empty();
@@ -223,12 +225,12 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             } else if let Some((props, motion)) = transition {
                 // The whole style in the rule, eased last: while easing it
                 // reads the clock, so it runs again each frame until it lands.
-                let base: &'b StyleRefinement = cx.alloc(base);
+                let base = super::template::style(base);
                 let moving: &'b RefCell<Option<crate::motion::Transition>> = cx.alloc(RefCell::new(None));
                 let clock = clock();
                 cx.rule_effect(move |cx| {
                     if themed { super::env::track(cx, super::env::Env::Theme); }
-                    let refined = reactive.iter().fold(base.clone(), |style, f| f(cx, style));
+                    let refined = reactive.iter().fold((*base).clone(), |style, f| f(cx, style));
                     let mut style = resolve(&refined);
                     let theme = theme_now();
                     let bits = holding.map_or(0, |cell| cx[cell]);
@@ -241,7 +243,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                     style
                 }, move |_, style| graph::send(Command::Style(el, Box::new(style))));
             } else {
-                let base: &'b StyleRefinement = cx.alloc(base);
+                let base = super::template::style(base);
                 // With no reactive style, the first run gives the style it
                 // was made with (no condition holds yet): nothing to send.
                 let made_with = core::cell::Cell::new(reactive.is_empty());
@@ -249,7 +251,8 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                     // Resolved under the theme in the apply: its version is
                     // part of the result, so a new theme applies.
                     let theme = if themed { super::env::track(cx, super::env::Env::Theme) } else { 0 };
-                    let refined = reactive.iter().fold(base.clone(), |style, f| f(cx, style));
+                    // Shared with the equal style another row's site made.
+                    let refined = if reactive.is_empty() { base.clone() } else { super::template::style(reactive.iter().fold((*base).clone(), |style, f| f(cx, style))) };
                     let bits = holding.map_or(0, |cell| cx[cell]);
                     (refined, bits, theme)
                 }, move |_, (refined, bits, _)| {
