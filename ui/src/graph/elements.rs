@@ -56,8 +56,16 @@ pub(crate) struct Elements {
     slots: Vec<Slot>,
     /// Each element's graph data, by slot.
     nodes: Vec<Option<Node>>,
-    /// Each element's last solved absolute rectangle, by slot.
+    /// Each element's last solved rectangle from its parent's corner (the
+    /// root's in window coordinates), by slot, as the scene lays it out: a
+    /// subtree that moves keeps its own.
     rects: Vec<XyRect>,
+    /// Each element's window rectangle as last read (`layout`), with the
+    /// epoch it was read in; valid while that is `epoch`.
+    absolute: core::cell::RefCell<Vec<(u32, XyRect)>>,
+    /// Bumped by each change of a rectangle or a link: the window
+    /// rectangles read before are stale.
+    epoch: core::cell::Cell<u32>,
     free: Vec<u32>,
     /// Slots freed since the last layout pass: reused once the scene, whose
     /// elements are numbered by slot, has laid their removal out
@@ -75,7 +83,7 @@ pub(crate) struct Elements {
 impl Elements {
     /// A tree of one element, the root, with `params` and `node`.
     pub(crate) fn new(params: LayoutParams, node: Node) -> Self {
-        let mut tree = Elements { slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), free: Vec::new(), retired: Vec::new(), moved: Vec::new(), carried: Vec::new() };
+        let mut tree = Elements { slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), absolute: Default::default(), epoch: core::cell::Cell::new(1), free: Vec::new(), retired: Vec::new(), moved: Vec::new(), carried: Vec::new() };
         let hidden = params.node.disabled;
         tree.slots.push(Slot { generation: 0, parent: NONE, first: NONE, last: NONE, next: NONE, prev: NONE, params: Some(super::scene::shared(params)), hidden, published: false });
         tree.nodes.push(Some(node));
@@ -147,7 +155,41 @@ impl Elements {
     /// first solve, and while it or an ancestor is disabled.
     pub(crate) fn layout(&self, el: El) -> Option<XyRect> {
         let slot = self.slot(el)?;
-        (slot.published && !slot.hidden).then(|| self.rects[el.index as usize])
+        (slot.published && !slot.hidden).then(|| self.window_rect(el.index))
+    }
+
+    /// Slot `i`'s window rectangle: its own from its parent's corner, plus
+    /// that corner. Read once an epoch: a walk reads each ancestor's once.
+    fn window_rect(&self, i: u32) -> XyRect {
+        let epoch = self.epoch.get();
+        let mut absolute = self.absolute.borrow_mut();
+        if absolute.len() < self.rects.len() { absolute.resize(self.rects.len(), (0, XyRect::default())); }
+        // Up to the nearest ancestor read this epoch (or past the root).
+        let mut chain: alloc::vec::Vec<u32> = alloc::vec::Vec::new();
+        let mut at = i;
+        let mut corner = (Lu::ZERO, Lu::ZERO);
+        loop {
+            let (stamp, rect) = absolute[at as usize];
+            if stamp == epoch { corner = (rect.x[0], rect.y[0]); break; }
+            chain.push(at);
+            match Slot::link(self.slots[at as usize].parent) {
+                Some(parent) => at = parent,
+                None => break,
+            }
+        }
+        let mut rect = XyRect::default();
+        for &at in chain.iter().rev() {
+            let local = self.rects[at as usize];
+            rect = XyRect::new([local.x[0] + corner.0, local.x[1] + corner.0], [local.y[0] + corner.1, local.y[1] + corner.1]);
+            absolute[at as usize] = (epoch, rect);
+            corner = (rect.x[0], rect.y[0]);
+        }
+        if chain.is_empty() { absolute[i as usize].1 } else { rect }
+    }
+
+    /// Window rectangles read before are stale.
+    fn moved_any(&self) {
+        self.epoch.set(self.epoch.get().wrapping_add(1).max(1));
     }
 
     /// How many slots it has, live or free: at least its element count.
@@ -275,21 +317,23 @@ impl Elements {
         }
     }
 
-    /// Takes the rectangles the scene's pass laid out: the elements whose
-    /// rectangle changed. A subtree the scene left out moved
-    /// with its root: each such root moves its descendants by as much,
-    /// ancestors first, so a descendant reported too ends where reported.
-    pub(crate) fn publish(&mut self, mut rects: Vec<(El, XyRect)>) -> BatchLayoutStats {
+    /// Takes the rectangles the scene's pass laid out (each from its
+    /// parent's corner): the elements whose rectangle changed. A subtree
+    /// keeps its rectangles when its root moves; where the root moved by
+    /// whole device pixels, paint moves what it keeps of the subtree with
+    /// it (`carried`), else its descendants are noted moved too.
+    pub(crate) fn publish(&mut self, rects: Vec<(El, XyRect)>) -> BatchLayoutStats {
         let computed = rects.len();
-        rects.sort_by_cached_key(|(el, _)| self.depth(*el));
+        if computed > 0 { self.moved_any(); }
         let mut below = Vec::new();
         for (el, rect) in rects {
             if let Some(old) = self.output_rect(el) {
                 let by = (rect.x[0] - old.x[0], rect.y[0] - old.y[0]);
                 if by != (Lu::ZERO, Lu::ZERO) {
-                    let whole = super::frame::whole_px(by);
-                    self.move_below(el, by, whole.is_none(), &mut below);
-                    if let Some(px) = whole { self.carried.push((el, px)); }
+                    match super::frame::whole_px(by) {
+                        Some(px) => self.carried.push((el, px)),
+                        None => self.note_below(el, &mut below),
+                    }
                 }
             }
             self.write_rect(el, rect);
@@ -297,17 +341,8 @@ impl Elements {
         BatchLayoutStats { computed, ..BatchLayoutStats::default() }
     }
 
-    /// How many ancestors `el` has.
-    fn depth(&self, el: El) -> u32 {
-        let mut d = 0;
-        let mut at = self.parent(el);
-        while let Some(p) = at { d += 1; at = self.parent(p); }
-        d
-    }
-
-    /// Moves `el`'s descendants' rectangles by `by` (`stack`: scratch),
-    /// noting them as moved for paint when `note`.
-    fn move_below(&mut self, el: El, by: (Lu, Lu), note: bool, stack: &mut Vec<u32>) {
+    /// Notes `el`'s descendants as moved for paint (`stack`: scratch).
+    fn note_below(&mut self, el: El, stack: &mut Vec<u32>) {
         // By slot links: every slot reached is a live descendant.
         let Some(first) = self.slot(el).and_then(|slot| Slot::link(slot.first)) else { return };
         stack.clear();
@@ -316,12 +351,7 @@ impl Elements {
             let slot = &self.slots[i as usize];
             if let Some(next) = Slot::link(slot.next) { stack.push(next); }
             if let Some(first) = Slot::link(slot.first) { stack.push(first); }
-            if slot.published {
-                let generation = slot.generation;
-                let at = &mut self.rects[i as usize];
-                *at = XyRect::new([at.x[0] + by.0, at.x[1] + by.0], [at.y[0] + by.1, at.y[1] + by.1]);
-                if note { self.moved.push(El { index: i, generation }); }
-            }
+            if slot.published { self.moved.push(El { index: i, generation: slot.generation }); }
         }
     }
 
@@ -339,6 +369,7 @@ impl Elements {
 
     /// Links detached `el` under `parent`, before `before` or last.
     fn attach(&mut self, el: El, parent: El, before: Option<El>) {
+        self.moved_any();
         let (i, p) = (el.index, parent.index);
         let next = before.map_or(NONE, |before| before.index);
         let prev = if next == NONE { self.slots[p as usize].last } else { self.slots[next as usize].prev };
@@ -352,6 +383,7 @@ impl Elements {
 
     /// Unlinks `el` from its parent.
     fn detach(&mut self, el: El) {
+        self.moved_any();
         let slot = &self.slots[el.index as usize];
         let (p, prev, next) = (slot.parent, slot.prev, slot.next);
         if prev == NONE { self.slots[p as usize].first = next; } else { self.slots[prev as usize].next = next; }
@@ -415,7 +447,7 @@ impl Elements {
         }
     }
 
-    /// `el`'s last rectangle, hidden or not.
+    /// `el`'s last rectangle from its parent's corner, hidden or not.
     pub(crate) fn output_rect(&self, el: El) -> Option<XyRect> {
         let slot = self.slot(el)?;
         slot.published.then(|| self.rects[el.index as usize])

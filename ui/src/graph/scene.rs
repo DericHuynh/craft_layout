@@ -378,14 +378,15 @@ impl Live {
         keys.into_iter().filter(|s| self.has(*s)).filter_map(|s| Some((s, cx.get(scene.resolved, &s)?.clone()))).collect()
     }
 
-    /// The rectangles that changed since the last pass (laid out now).
+    /// The rectangles that changed since the last pass (laid out now),
+    /// each from its parent's corner as the scene keeps it: the store keeps
+    /// them so, and a subtree that moved is its root's change alone.
     fn bounds_changes(&mut self) -> Vec<(craft_scene::El, XyRect)> {
         let (keys, now) = self.cx.changed_since(self.scene.bounds, self.since);
         self.since = now;
         let keys = keys.unwrap_or_else(|| self.all());
         let (cx, scene) = (&self.cx, self.scene);
-        let mut corners = Default::default();
-        keys.into_iter().filter(|s| self.has(*s)).filter_map(|s| Some((s, scene.bounds_with(cx, s, &mut corners)?))).collect()
+        keys.into_iter().filter(|s| self.has(*s)).filter_map(|s| Some((s, scene.local_bounds_of(cx, s)?))).collect()
     }
 }
 
