@@ -282,16 +282,36 @@ only when the carry is its one change since the last frame
 → 14.2M → 11.6M; the store's `publish` 25.2M → 3.0M; the whole op 102M →
 76.5M. At 1,000 rows paint is 6.1M.
 
-The gate (paint work proportional to rows in view) is not met: paint is
-6.1M at 1,000 rows and 11.6M at 5,000. Every carried row is still
-visited (its `at`, about 280 instructions with the checks around it), and
-the parent's child index is rebuilt from all its children. The linear
-work starts upstream of paint: the store receives one rectangle per later
-sibling (`bounds_changes` 44M at 5,000, craft_flat's `walk_below` 19M of
-it), so paint is handed one carried row per later sibling. Meeting the
-gate needs §4.3's offsets as sums through craft_flat, the scene's bounds,
-the store and the child index: an insert then changes one offset, and
-paint reads only the rows in view.
+**P: runs (2026-12-10).** The gate is met for paint: insert_top's
+`paint_frame` is 4.85M at 1,000 rows and 4.94M at 5,000 (2 reps, edges
+snapped; it was 6.1M and 11.6M). Three changes did it:
+
+- Frames' corners and what is left of them are computed in `f64` from
+  layout units (`corner_of`, `framed_bounds`), so a rectangle moved by
+  whole device pixels keeps its remainders bit for bit wherever the scale
+  multiplies exactly (1, 1.25, 1.5, 2, 2.25). A row moved so needs only
+  its size checked, not its segment's key.
+- The store reports siblings moved alike as one run (`Elements::runs`):
+  at least 16 consecutive siblings, each moved by the same whole device
+  pixels, its size kept, and nothing else changed since paint last took
+  the moves. Run rows go into neither `moved` nor `carried`.
+- A parent's child index is kept in runs of about 64 children
+  (`frame::Run`), each with a shift that its children's offsets add
+  (`Node::at` = own + run's). It follows children as they come, go and
+  change extent (`index_insert`, `index_remove`, `index_note`) and is
+  rebuilt only when their order changes. `Graph::shift_run` adds a store
+  run's move to each whole index run it covers and moves the few rows of
+  a partial run one by one. It reads only the rows the canvas shows,
+  before and after, to damage them and mark them painted. The parent's
+  extent and ink grow by the runs' bounds. A row not plain (clip, effect,
+  rotation, z-order, non-local segment) goes the old way.
+
+What is still linear is upstream of paint: craft_flat solves every later
+sibling (`walk_below`), the scene compares every later sibling's bounds
+(`bounds_changes` 44M at 5,000), and the store's `publish` reads one
+rectangle a row to find the runs (3.8M). The whole op is 70.6M at 5,000
+(76.5M before). Offsets as sums (§4.3) through craft_flat and the scene
+would take those out too.
 
 **R: one step.** `for_each_in` over a selection or a group reads the keys
 that changed (`Order`: `changed_since` on the selection's ranks), mounts a

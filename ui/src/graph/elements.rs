@@ -73,19 +73,29 @@ pub(crate) struct Elements {
     retired: Vec<u32>,
     /// The elements whose rectangle changed since `take_moved`.
     moved: Vec<El>,
-    /// How many times each slot went into `moved` since it was taken.
-    changes: Vec<u8>,
+    /// How many times each slot changed since `moved` was taken, as of
+    /// the take it counts from (`taken`).
+    changes: Vec<(u32, u8)>,
+    taken: u32,
     /// Elements among `moved` whose subtree moved with them by whole device
     /// pixels, and by how many: their descendants' rectangles moved too but
     /// are not in `moved`, since what paint keeps of them is in their
     /// parents' frames (`frame::offset_px`), which moved with them.
     carried: Vec<(El, (i32, i32))>,
+    /// Runs of siblings that moved together by the same whole device
+    /// pixels, keeping their sizes, and nothing else since `take_moved`:
+    /// `(first, count, by)`. They are not in `moved` or `carried`: paint
+    /// moves a run at once (`frame::Run`).
+    runs: Vec<(El, u32, (i32, i32))>,
 }
+
+/// Siblings moved alike are a run from this many on.
+pub(crate) const RUN_FROM: usize = 16;
 
 impl Elements {
     /// A tree of one element, the root, with `params` and `node`.
     pub(crate) fn new(params: LayoutParams, node: Node) -> Self {
-        let mut tree = Elements { slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), absolute: Default::default(), epoch: core::cell::Cell::new(1), free: Vec::new(), retired: Vec::new(), moved: Vec::new(), changes: Vec::new(), carried: Vec::new() };
+        let mut tree = Elements { slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), absolute: Default::default(), epoch: core::cell::Cell::new(1), free: Vec::new(), retired: Vec::new(), moved: Vec::new(), changes: Vec::new(), taken: 0, carried: Vec::new(), runs: Vec::new() };
         let hidden = params.node.disabled;
         tree.slots.push(Slot { generation: 0, parent: NONE, first: NONE, last: NONE, next: NONE, prev: NONE, params: Some(super::scene::shared(params)), hidden, published: false });
         tree.nodes.push(Some(node));
@@ -346,7 +356,44 @@ impl Elements {
         let computed = rects.len();
         if computed > 0 { self.moved_any(); }
         let mut below = Vec::new();
-        for (el, rect) in rects {
+        // Each rectangle's carry, where it is one a run may take: by whole
+        // device pixels, its size kept, its first change since taken.
+        let mut alike: Vec<Option<(i32, i32)>> = Vec::with_capacity(rects.len());
+        for &(el, rect) in &rects {
+            let mut carry = None;
+            if let Some(old) = self.output_rect(el) {
+                let by = (rect.x[0] - old.x[0], rect.y[0] - old.y[0]);
+                if by != (Lu::ZERO, Lu::ZERO) {
+                    carry = super::frame::whole_px(by).filter(|_| {
+                        rect.x[1] - rect.x[0] == old.x[1] - old.x[0] && rect.y[1] - rect.y[0] == old.y[1] - old.y[0] && self.changed(el) == 0
+                    });
+                }
+            }
+            alike.push(carry);
+        }
+        // Runs: consecutive siblings, in order, carried alike.
+        let mut in_run = alloc::vec![false; rects.len()];
+        let mut k = 0;
+        while k < rects.len() {
+            let Some(by) = alike[k] else { k += 1; continue };
+            let mut end = k + 1;
+            while end < rects.len() && alike[end] == Some(by) && self.next_sibling(rects[end - 1].0) == Some(rects[end].0) {
+                end += 1;
+            }
+            if end - k >= RUN_FROM {
+                self.runs.push((rects[k].0, (end - k) as u32, by));
+                for flag in &mut in_run[k..end] { *flag = true; }
+            }
+            k = end;
+        }
+        for (k, (el, rect)) in rects.into_iter().enumerate() {
+            if in_run[k] {
+                // Written without noting it moved: counted as changed, so
+                // that another change before it is taken is not a carry.
+                self.rects[el.index as usize] = rect;
+                self.count_change(el);
+                continue;
+            }
             if let Some(old) = self.output_rect(el) {
                 let by = (rect.x[0] - old.x[0], rect.y[0] - old.y[0]);
                 if by != (Lu::ZERO, Lu::ZERO) {
@@ -378,23 +425,38 @@ impl Elements {
     /// The elements whose rectangle changed, or appeared, since the last
     /// call, possibly repeated.
     pub(crate) fn take_moved(&mut self) -> Vec<El> {
-        let moved = core::mem::take(&mut self.moved);
-        for el in &moved { if let Some(c) = self.changes.get_mut(el.index as usize) { *c = 0; } }
-        moved
+        self.taken = self.taken.wrapping_add(1);
+        core::mem::take(&mut self.moved)
     }
 
     fn note_moved(&mut self, el: El) {
-        let i = el.index as usize;
-        if self.changes.len() <= i { self.changes.resize(i + 1, 0); }
-        self.changes[i] = self.changes[i].saturating_add(1);
+        self.count_change(el);
         self.moved.push(el);
+    }
+
+    fn count_change(&mut self, el: El) {
+        let i = el.index as usize;
+        if self.changes.len() <= i { self.changes.resize(i + 1, (0, 0)); }
+        let taken = self.taken;
+        let c = &mut self.changes[i];
+        *c = if c.0 == taken { (taken, c.1.saturating_add(1)) } else { (taken, 1) };
+    }
+
+    /// How many times `el` changed since `moved` was taken.
+    fn changed(&self, el: El) -> u8 {
+        self.changes.get(el.index as usize).map_or(0, |&(at, n)| if at == self.taken { n } else { 0 })
+    }
+
+    /// The runs of siblings moved alike since the last call (`runs`).
+    pub(crate) fn take_runs(&mut self) -> Vec<(El, u32, (i32, i32))> {
+        core::mem::take(&mut self.runs)
     }
 
     /// Whether `el`'s one change since `take_moved` is its carry (its
     /// rectangle moved once, by whole device pixels, and nothing above it
     /// moved it otherwise).
     pub(crate) fn carried_alone(&self, el: El) -> bool {
-        self.changes.get(el.index as usize) == Some(&1)
+        self.changed(el) == 1
     }
 
     /// The elements among `take_moved`'s that carried their subtree

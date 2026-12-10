@@ -608,10 +608,17 @@ pub(crate) struct Node {
     /// extent and ink were last stored: those are in its own frame (its
     /// corner, `frame::origin_px`), and this many device pixels from its
     /// parent's. A move by whole device pixels changes only this.
+    /// Less its run's shift while its parent keeps an index of its
+    /// children (`run`): `at()` is the sum.
     at: Cell<(i32, i32)>,
-    /// Its children by extent, for walks over many children; rebuilt after
-    /// a child's extent, the children or their order change.
-    index: Cell<Option<Rc<frame::ChildIndex>>>,
+    /// The run of its parent's child index it is in (`frame::Run`), and
+    /// where in it, last seen: rows slid together move by their run.
+    pub(crate) run: core::cell::RefCell<Option<Rc<frame::Run>>>,
+    pub(crate) run_at: Cell<u32>,
+    /// Its children by extent, for walks over many children: kept as
+    /// children come, go, and change extent; rebuilt after their order
+    /// changes.
+    pub(crate) index: Cell<Option<Rc<frame::ChildIndex>>>,
     /// Text content, for text elements (its box reused, `pool`).
     text_part: Option<pool::Pooled<TextPart>>,
     /// Everything else an element may set, stored only once it sets any
@@ -864,13 +871,37 @@ impl Node {
     /// Its extent in its parent's frame (`at` on from its own).
     #[inline]
     pub(crate) fn extent_in(&self) -> IRect {
-        frame::moved_rect(self.extent.get(), self.at.get())
+        frame::moved_rect(self.extent.get(), self.at())
     }
 
     /// Its ink in its parent's frame.
     #[inline]
     pub(crate) fn ink_in(&self) -> IRect {
-        frame::moved_rect(self.ink.get(), self.at.get())
+        frame::moved_rect(self.ink.get(), self.at())
+    }
+
+    /// Its corner less its parent's, in device pixels, as paint last
+    /// placed it (`at`, and its run's shift).
+    #[inline]
+    pub(crate) fn at(&self) -> (i32, i32) {
+        let own = self.at.get();
+        match &*self.run.borrow() {
+            Some(run) => { let by = run.shift.get(); (own.0 + by.0, own.1 + by.1) }
+            None => own,
+        }
+    }
+
+    /// Sets `at()`.
+    #[inline]
+    pub(crate) fn set_at(&self, at: (i32, i32)) {
+        let by = self.run.borrow().as_ref().map_or((0, 0), |run| run.shift.get());
+        self.at.set((at.0 - by.0, at.1 - by.1));
+    }
+
+    /// `at()` less its run's shift.
+    #[inline]
+    pub(crate) fn own_at(&self) -> (i32, i32) {
+        self.at.get()
     }
 
     #[inline]
@@ -1061,6 +1092,8 @@ impl Node {
             ink: Cell::new(IRect::default()),
             segment: frame::Segment::default(),
             at: Cell::new((0, 0)),
+            run: core::cell::RefCell::new(None),
+            run_at: Cell::new(0),
             index: Cell::new(None),
             text_part: None,
             extra: None,
@@ -1827,7 +1860,7 @@ impl Graph {
             let at = before.and_then(|before| list.iter().position(|&x| x == before)).unwrap_or(list.len());
             list.insert(at, el);
         }
-        self.drop_index(parent);
+        self.index_insert(el);
         if kind == NodeKind::Text && shape_text {
             self.refresh_text(el, true);
         }
@@ -2075,9 +2108,7 @@ impl Graph {
         }
         // The canvas still shows the subtree: repaint where it was.
         self.damage_removed(el);
-        if let Some(parent) = parent {
-            self.drop_index(parent);
-        }
+        self.index_remove(el);
         self.release_focus(el);
         let mut watchers = 0;
         if !self.themed.is_empty() {

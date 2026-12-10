@@ -1053,7 +1053,7 @@ impl Graph {
         }
         // Its operations land at its segment's origin.
         let (ox, oy) = data.segment.origin;
-        let (ox, oy) = (ox + data.at.get().0, oy + data.at.get().1);
+        let (ox, oy) = (ox + data.at().0, oy + data.at().1);
         let rect = IRect { x0: edges[0] as i32 + ox, y0: edges[1] as i32 + oy, x1: edges[2] as i32 + ox, y1: edges[3] as i32 + oy };
         Some((*color, shifted(&rect, place.shift)))
     }
