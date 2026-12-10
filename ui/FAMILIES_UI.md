@@ -353,4 +353,18 @@ cuts: shared text blocks, per-site element columns, repeated subtrees.
 Shared text blocks (`TextSystem::shared`): an element's laid-out text is
 shared with the element that lately showed the same words in the same
 format (a row's labels and buttons), most recent first; text with styled
-runs is its own. Inbox list row: `row` 40,430, `template` 38,330.
+runs is its own. Inbox list row: `row` 40,430, `template` 38,330;
+37,930 with a row's members held without room to grow. Handlers are
+shared per site too (above).
+
+What a template row holds, measured live after the mount
+(`MEMORY_PEAK=1 MEMORY_LIST_N=2000`, dhat; vectors at their grown
+capacity, ~24% over the elements' count): the scene's collections,
+projections, links and flat solve, ~9.7 KB; the store's records (`Node`
+192 B, its link slot and rectangle), ~8.6 KB; craft_planes's slot records,
+binding members and their last values, ~8.5 KB; craft_flat's tree and kept
+facts, ~4.1 KB; texts, ~3.7 KB. Rules are no longer the cost: a row's
+elements are, held three times over (the store, the scene, craft_flat),
+each with its own links. The next cut is one element record whose links
+the scene and craft_flat read (`F4`), not more sharing of what a site
+computes.

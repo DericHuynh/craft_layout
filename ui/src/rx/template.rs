@@ -422,6 +422,8 @@ pub(super) fn rows<'b, K: Ord + Clone + 'static, V: 'static>(source: Keyed<'b, K
                     let mut members = Vec::new();
                     let mut tops = Vec::new();
                     instantiate(cx, sites, parent, row, &mut members, Some(&mut tops));
+                    // Held as long as the row: no room to grow.
+                    let (members, tops) = (members.into_boxed_slice(), tops.into_boxed_slice());
                     cx.on_cleanup(move |cx| {
                         for member in members { cx.dispose(member); }
                         for el in tops { graph::send(Command::Remove(el)); }

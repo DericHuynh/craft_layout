@@ -312,6 +312,10 @@ fn mounted_list(n: usize, template: bool) -> isize {
     });
     let _ = app.frame();
     TRACK.store(0, Ordering::Relaxed);
+    // `MEMORY_PEAK=1`: a large block now, so a heap profiler's peak is
+    // here, the rows mounted (its bytes at the peak are what they hold,
+    // and the block).
+    if std::env::var_os("MEMORY_PEAK").is_some() { std::hint::black_box(vec![1u8; 256 << 20]); }
     let after = live();
     drop(app);
     after - before
