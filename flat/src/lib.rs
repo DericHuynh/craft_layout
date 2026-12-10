@@ -961,6 +961,11 @@ pub struct Tree {
     rekeep: Vec<u32>,
     /// Slots freed since the last solve: they keep no length (`keep`).
     freed: Vec<u32>,
+    /// Whether its user numbers the nodes (`numbered`): each node made goes
+    /// in the slot named (`number_next`), and freed slots are not listed.
+    numbered: bool,
+    /// The slot the next node made goes in.
+    next_slot: Option<u32>,
     /// What the shown children of a wide container declare (`WIDE` or more
     /// children), so a solve after an edit need not read every one: made
     /// when first asked, then kept exact by every edit.
@@ -1088,10 +1093,35 @@ impl Tree {
             texts: Vec::new(), free_texts: Vec::new(), measures: Vec::new(), words: Vec::new(),
             items: Vec::new(), item_table: Table::new(Item::default()), frame_ids: Vec::new(), frame_table: Table::new(Frame::DEFAULT), decl_frames: Default::default(), shape: 1, facts: core::cell::RefCell::new(Vec::new()),
             kept: [Plane::default(), Plane::default()], sizes: [Vec::new(), Vec::new()], contents: Default::default(), min_contents: Default::default(), pure_mins: core::cell::RefCell::new(Vec::new()), length_reads: core::cell::Cell::new(0), window: [0; 2],
-            solved: false, dirty: Vec::new(), reframed: Vec::new(), relinked: Vec::new(), rekeep: Vec::new(), freed: Vec::new(), wide: Default::default(), wraps_seen: Default::default(), kids_buf: Default::default(), share_buf: Default::default(), scratch: Default::default(), reached: Vec::new(),
+            solved: false, dirty: Vec::new(), reframed: Vec::new(), relinked: Vec::new(), rekeep: Vec::new(), freed: Vec::new(), numbered: false, next_slot: None, wide: Default::default(), wraps_seen: Default::default(), kids_buf: Default::default(), share_buf: Default::default(), scratch: Default::default(), reached: Vec::new(),
         };
         let root = tree.make(root.into(), &[]);
         (tree, root)
+    }
+
+    /// Its nodes are numbered by its user from now on: each node made goes
+    /// in the slot `number_next` names, one free (the user's own numbers,
+    /// so that no table maps its elements to slots and back). The root is
+    /// slot 0.
+    pub fn numbered(&mut self) { self.numbered = true; }
+
+    /// The next node added goes in slot `slot` (free: never used, or its
+    /// node removed). For a numbered tree, before each add.
+    pub fn number_next(&mut self, slot: u32) { self.next_slot = Some(slot); }
+
+    /// Takes free slot `s` for a node: past the end, the slots up to it
+    /// made free.
+    fn claim(&mut self, s: u32) {
+        let s = s as usize;
+        while self.kind.len() <= s {
+            self.parent.push(NONE);
+            self.last.push(NONE);
+            self.next.push(NONE);
+            self.kind.push(Kind::Free);
+            self.payload.push(0);
+            self.generation.push(0);
+        }
+        assert!(self.kind[s] == Kind::Free, "slot {s} is free");
     }
 
     /// The root.
@@ -1136,7 +1166,9 @@ impl Tree {
                 (Kind::Text, at)
             }
         };
-        let slot = match self.free.pop() {
+        let numbered = self.next_slot.take().inspect(|&s| self.claim(s));
+        assert!(numbered.is_some() || !self.numbered || self.kind.is_empty(), "a numbered tree's node is numbered (`number_next`)");
+        let slot = match numbered.or_else(|| self.free.pop()) {
             Some(slot) => {
                 let s = slot as usize;
                 self.generation[s] = self.generation[s].wrapping_add(1);
@@ -1342,6 +1374,7 @@ impl Tree {
 
     fn add_with(&mut self, parent: Node, before: Option<Node>, spec: Spec, words: &[Len]) -> Option<Node> {
         if !self.contains(parent) || !self.container(parent.slot()) || !self.is_child(before, parent) {
+            self.next_slot = None;
             return None;
         }
         let node = self.make(spec, words);
@@ -1371,7 +1404,7 @@ impl Tree {
             self.set_item(slot, Item::default());
             (self.kind[s], self.last[s], self.next[s], self.parent[s]) = (Kind::Free, NONE, NONE, NONE);
             self.refresh_frame(s);
-            self.free.push(slot);
+            if !self.numbered { self.free.push(slot); }
             if self.solved { self.freed.push(slot); }
         }
         true

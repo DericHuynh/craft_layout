@@ -91,11 +91,6 @@ pub(crate) struct Flat {
     /// Specs lately made (`Specs`).
     specs: Specs,
     tree: Tree,
-    /// Each element's node, by the element's number (elements are numbered
-    /// densely from the root's).
-    nodes: Vec<Option<FlatNode>>,
-    /// Each node's element, by the node's slot.
-    els: Vec<Option<El>>,
     /// Elements craft_flat cannot carry, with the reason.
     pub(crate) uncarried: BTreeMap<El, String>,
     /// The measured texts' keys (`View::measurer`): a text is measured
@@ -129,8 +124,10 @@ impl Flat {
         let mut uncarried = BTreeMap::new();
         let mut specs = Specs::default();
         let spec = spec(view, root, view.facts(root), &mut specs).map(|(s, _)| s).unwrap_or_else(|reason| { uncarried.insert(root, reason); placeholder() });
-        let (tree, node) = Tree::new(spec);
-        let mut flat = Flat { specs, tree, nodes: Vec::new(), els: Vec::new(), uncarried, keys: Vec::new(), published: false, free: alloc::collections::BTreeSet::new(), corners: Vec::new(), placed: Vec::new(), now: Vec::new(), was: Vec::new(), shown: Vec::new(), open: Vec::new() };
+        let (mut tree, node) = Tree::new(spec);
+        // Its nodes are the scene's elements: element `e` in slot `e`.
+        tree.numbered();
+        let mut flat = Flat { specs, tree, uncarried, keys: Vec::new(), published: false, free: alloc::collections::BTreeSet::new(), corners: Vec::new(), placed: Vec::new(), now: Vec::new(), was: Vec::new(), shown: Vec::new(), open: Vec::new() };
         if view.params(root).is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { flat.free.insert(root); }
         flat.map(root, node);
         flat.add_below(view, root);
@@ -138,16 +135,12 @@ impl Flat {
     }
 
     fn node(&self, el: El) -> Option<FlatNode> {
-        self.nodes.get(el.0 as usize).copied().flatten().filter(|n| self.tree.contains(*n))
+        self.tree.node_at(el.0 as usize)
     }
 
     fn map(&mut self, el: El, node: FlatNode) {
         let s = node.slot();
-        if self.els.len() <= s { self.els.resize(s + 1, None); }
-        let e = el.0 as usize;
-        if self.nodes.len() <= e { self.nodes.resize(e + 1, None); }
-        self.nodes[e] = Some(node);
-        self.els[s] = Some(el);
+        debug_assert_eq!(s, el.0 as usize, "element {el:?} in its own slot");
         if let Some(p) = self.placed.get_mut(s) { *p = false; }
     }
 
@@ -177,11 +170,8 @@ impl Flat {
     /// Forgets the elements whose nodes went (with a removal).
     fn forget_gone(&mut self) {
         let tree = &self.tree;
-        for (e, n) in self.nodes.iter_mut().enumerate() {
-            if n.is_some_and(|n| !tree.contains(n)) {
-                *n = None;
-                if let Some(k) = self.keys.get_mut(e) { *k = None; }
-            }
+        for (e, k) in self.keys.iter_mut().enumerate() {
+            if k.is_some() && tree.node_at(e).is_none() { *k = None; }
         }
     }
 
@@ -202,6 +192,7 @@ impl Flat {
 
     fn add(&mut self, view: &impl View, el: El, parent: FlatNode, before: Option<FlatNode>) {
         let (spec, shape) = self.declared(view, el);
+        self.tree.number_next(el.0);
         let node = match (spec.decl, shape) {
             (Decl::Text(text), Some(Shape::Steps(steps))) => self.tree.add_shaped(parent, before, text, spec.item, &steps),
             (Decl::Text(text), Some(Shape::Measured(measure, key))) => {
@@ -394,7 +385,7 @@ impl Flat {
             }
             Some(starts)
         }).flatten();
-        let slots = self.els.len().max(self.corners.len());
+        let slots = self.tree.slots().max(self.corners.len());
         for v in [&mut self.now, &mut self.was, &mut self.shown] { if v.len() < slots { v.resize(slots, [0, 0]); } }
         if self.corners.len() < slots { self.corners.resize(slots, [0, 0]); }
         if self.placed.len() < slots { self.placed.resize(slots, false); }
@@ -434,7 +425,7 @@ impl Flat {
         for (n, origin) in starts {
             seed(self, n);
             let tree = &self.tree;
-            let (els, corners, placed, now, was, shown, open) = (&self.els, &mut self.corners, &mut self.placed, &mut self.now, &mut self.was, &mut self.shown, &self.open);
+            let (corners, placed, now, was, shown, open) = (&mut self.corners, &mut self.placed, &mut self.now, &mut self.was, &mut self.shown, &self.open);
             let visit = |node: FlatNode, r: [Len; 4]| -> bool {
                 let s = node.slot();
                 let parent = tree.parent(node).map(|p| p.slot());
@@ -448,10 +439,11 @@ impl Flat {
                 placed[s] = true;
                 let r = r.map(snap);
                 shown[s] = [r[0], r[2]];
-                if let Some(Some(el)) = els.get(s) {
-                    // Published from its parent's published corner.
+                {
+                    // Published from its parent's published corner (the
+                    // node in slot `s` is element `s`).
                     let local = [r[0] - ps[0], r[1] - ps[0], r[2] - ps[1], r[3] - ps[1]];
-                    each(*el, Xy::new([Lu::from_units(local[0]), Lu::from_units(local[1])], [Lu::from_units(local[2]), Lu::from_units(local[3])]));
+                    each(El(s as u32), Xy::new([Lu::from_units(local[0]), Lu::from_units(local[1])], [Lu::from_units(local[2]), Lu::from_units(local[3])]));
                 }
                 // Below a node only moved, by whole device pixels, nothing
                 // moved from it: its children keep their rectangles.
