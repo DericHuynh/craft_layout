@@ -163,3 +163,46 @@ fn bindings_deliver_once_after_all_rounds() {
         assert_eq!(log.borrow()[&0], [103, 1113], "one delivery: the settled value");
     });
 }
+
+/// Shared computes (`share`, `bind_shared`): many bindings of one closure,
+/// each given its target (a template's site and its rows), deliver what a
+/// binding with its own compute would, through writes, unbinding and
+/// `unshare` while bindings remain.
+#[test]
+fn shared_computes_deliver_what_own_computes_do() {
+    for seed in 1..=(if cfg!(miri) { 2u64 } else { 30 }) {
+        let mut next = rng(seed.wrapping_mul(0x2545_f491_4f6c_dd1d));
+        let by_own: Log = Rc::default();
+        let by_shared: Log = Rc::default();
+        root(|cx| {
+            // A row's entry: an input per key.
+            let entries: Vec<_> = (0..8).map(|i| cx.input(i as u64 * 3)).collect();
+            let theme = cx.input(1u64);
+            let family = cx.bindings(deliver);
+            let entries2 = entries.clone();
+            let shared = cx.share(family, move |cx, t: &Target| cx[entries2[t.id as usize % 8]] * cx[theme] + t.id as u64);
+            let mut bound = Vec::new();
+            let mut unshared = false;
+            for round in 0..(if cfg!(miri) { 10 } else { 150 }) {
+                match next() % 6 {
+                    0 | 1 if !unshared => {
+                        let id = (next() % 1000) as u32 + 100 * round;
+                        let e = entries[id as usize % 8];
+                        let own = family.bind(cx, Target { id, log: by_own.clone() }, move |cx| cx[e] * cx[theme] + id as u64);
+                        let sh = cx.bind_shared(shared, Target { id, log: by_shared.clone() });
+                        bound.push((own, sh));
+                    }
+                    2 if !bound.is_empty() => {
+                        let (own, sh) = bound.swap_remove((next() % bound.len() as u64) as usize);
+                        family.unbind(cx, own);
+                        cx.dispose(sh);
+                    }
+                    3 if !unshared && round > 50 => { cx.unshare(shared); unshared = true; }
+                    4 => { let t = cx[theme]; cx[theme] = t % 3 + 1; }
+                    _ => { let i = (next() % 8) as usize; cx[entries[i]] = next() % 50; }
+                }
+                assert_eq!(*by_shared.borrow(), *by_own.borrow(), "seed {seed}, round {round}");
+            }
+        });
+    }
+}

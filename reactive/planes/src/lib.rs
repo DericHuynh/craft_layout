@@ -50,7 +50,7 @@ pub use project::{Collection, Draft, Entry};
 mod inspect;
 pub use inspect::{Trace, Mismatch, Census, DEFAULT_ROUND_LIMIT};
 mod bindings;
-pub use bindings::{Bindings, Binding};
+pub use bindings::{Bindings, Binding, SharedCompute};
 mod app;
 pub use app::{App, Lens, lens};
 mod log;
