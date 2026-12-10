@@ -1097,7 +1097,9 @@ pub(crate) struct Graph {
     /// (`Node::stale`), and the geometry they were last checked against.
     /// With each: how far outside the demand it was (device pixels) and the
     /// scroll travel then; it cannot come near before travelling that far.
-    pub(crate) stale: Vec<(El, i64, i64)>,
+    /// Soonest due first (`frame::Stale`): a frame checks only those the
+    /// travel since reached, not every one waiting.
+    pub(crate) stale: frame::Stale,
     pub(crate) stale_epoch: u64,
     /// Device pixels scrolled in all, by any container (and a jump when the
     /// viewport changes): what bounds how far a waiting element moved.
@@ -1630,7 +1632,7 @@ pub(crate) fn install(width: f32, height: f32) {
         ids: Vec::new(),
         styles: Styles::default(),
         layer_lists: LayerLists::default(),
-        stale: Vec::new(),
+        stale: frame::Stale::default(),
         stale_epoch: 0,
         scroll_travel: 0,
         scroll_epoch: 1,

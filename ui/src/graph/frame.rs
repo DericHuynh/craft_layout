@@ -123,6 +123,42 @@ pub(crate) struct SegmentBody {
     pub clip: Option<(Bounds, [f32; 4])>,
 }
 
+/// The elements waiting to be built (`Graph::stale`), soonest due first:
+/// each is due once the scroll travel reaches the travel when it was
+/// checked plus its distance then.
+#[derive(Default)]
+pub(crate) struct Stale {
+    heap: alloc::collections::BinaryHeap<core::cmp::Reverse<(i64, El)>>,
+    /// Its length after the last compaction.
+    kept: usize,
+}
+
+impl Stale {
+    /// `el`, `distance` device pixels away at travel `at`.
+    pub(crate) fn push(&mut self, el: El, distance: i64, at: i64) {
+        self.heap.push(core::cmp::Reverse((at.saturating_add(distance), el)));
+    }
+
+    /// One waiting element that travel `travel` may have brought near,
+    /// taken; `None` when none is due.
+    fn due(&mut self, travel: i64) -> Option<El> {
+        let &core::cmp::Reverse((due, _)) = self.heap.peek()?;
+        if due > travel { return None; }
+        self.heap.pop().map(|core::cmp::Reverse((_, el))| el)
+    }
+
+    /// Drops the entries of elements no longer waiting (`live` false),
+    /// once the entries have doubled since the last time: in all, a
+    /// constant per entry.
+    fn compact(&mut self, live: impl Fn(El) -> bool) {
+        if self.heap.len() <= 2 * self.kept.max(64) { return; }
+        self.heap.retain(|core::cmp::Reverse((_, el))| live(*el));
+        self.kept = self.heap.len();
+    }
+
+    pub(crate) fn is_empty(&self) -> bool { self.heap.is_empty() }
+}
+
 /// What a segment's content reads from the element's ancestors.
 #[derive(Clone, Debug)]
 pub(crate) struct Inherited {
@@ -2200,7 +2236,7 @@ impl Graph {
             self.drop_index(parent);
         }
         if let Some(distance) = stale.filter(|_| newly_stale) {
-            self.stale.push((el, distance, self.scroll_travel));
+            self.stale.push(el, distance, self.scroll_travel);
         }
         (extent, ink)
     }
@@ -2459,21 +2495,23 @@ impl Graph {
         let mut memo = ContextMemo::default();
         let mut keep = Vec::new();
         let travel = self.scroll_travel;
-        for (el, distance, at) in core::mem::take(&mut self.stale) {
+        // Only those the travel since reached: the others cannot have come
+        // near.
+        while let Some(el) = self.stale.due(travel) {
             let Some(data) = self.data(el) else { continue };
             if !data.stale { continue; }
-            // It cannot have moved further than the scrolling since.
-            if travel.saturating_sub(at) < distance {
-                keep.push((el, distance, at));
-                continue;
-            }
             let (_, place, layer) = self.context_memo(el, &mut memo);
             match self.data(el).and_then(|data| self.cull_distance(el, data, &place, layer)) {
-                Some(distance) => keep.push((el, distance, travel)),
+                Some(distance) => keep.push((el, distance)),
                 None => self.invalidate_with(el, dirty::OWN),
             }
         }
-        self.stale = keep;
+        for (el, distance) in keep { self.stale.push(el, distance, travel); }
+        // Entries of elements built or gone since (skipped when due) go
+        // when they have come to outnumber the rest.
+        let mut stale = core::mem::take(&mut self.stale);
+        stale.compact(|el| self.data(el).is_some_and(|data| data.stale));
+        self.stale = stale;
     }
 
     pub(crate) fn paint_frame(&mut self) -> Frame {

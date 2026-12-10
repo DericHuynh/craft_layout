@@ -168,6 +168,9 @@ fn case(n: usize, rounds: usize, reps: usize) {
         let s = store.clone();
         let start = std::time::Instant::now();
         let mut app = WebApp::rx(1280.0, 800.0, move |cx| inbox(cx, &s));
+        // `BC_SCALE=<devicePixelRatio>`: edges snapped to device pixels, as
+        // the browser host sets them.
+        if let Some(scale) = std::env::var("BC_SCALE").ok().and_then(|v| v.parse::<f32>().ok()) { app.set_pixel_scale(scale); }
         // `BC_CHECK=1`: each incremental frame against a full repaint.
         if std::env::var("BC_CHECK").is_ok() { app.check_frames(); }
         now += 16.0;
