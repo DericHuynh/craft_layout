@@ -140,8 +140,13 @@ pub type StaticRoot = craft_planes::Fresh<'static, 'static, 'static>;
 pub struct El(pub(crate) u32);
 
 impl El {
-    /// The element's number (unique in its scene, never reused).
+    /// The element's number: unique among the scene's elements. One the
+    /// scene numbers (`add`, `insert`) is never reused; a caller numbering
+    /// its own (`insert_as`, by its slots) reuses a number only once the
+    /// scene has laid out the removal of the element that had it.
     pub fn index(self) -> u32 { self.0 }
+    /// Element number `index`, for `insert_as`.
+    pub const fn from_index(index: u32) -> El { El(index) }
 }
 
 /// A style language: what an element states, what it inherits, and how
@@ -404,9 +409,19 @@ macro_rules! scene_for {
             }
 
             fn insert_with(&self, cx: &mut Cx, parent: El, index: usize, style: G::Style, content: Option<G::Content>, children: usize) -> El {
-                assert!(cx.get(self.nodes, &parent).is_some(), "the parent is in the scene");
                 let el = El(cx[self.next]);
-                cx[self.next] += 1;
+                self.insert_as(cx, el, parent, index, style, content, children);
+                el
+            }
+
+            /// Adds element `el`, numbered by the caller (its store's slot),
+            /// as child `index` of `parent`, with room for `children`
+            /// children. Its number is not in the scene, and has not been
+            /// since the scene last laid out (`El::index`).
+            pub fn insert_as(&self, cx: &mut Cx, el: El, parent: El, index: usize, style: G::Style, content: Option<G::Content>, children: usize) {
+                assert!(cx.get(self.nodes, &parent).is_some(), "the parent is in the scene");
+                debug_assert!(cx.get(self.nodes, &el).is_none(), "{el:?} is not in the scene");
+                if cx[self.next] <= el.0 { cx[self.next] = el.0 + 1; }
                 cx.transaction(|cx| {
                     cx.insert(self.nodes, el, Node { parent: Some(parent), content });
                     cx.insert(self.styles, el, style);
@@ -414,7 +429,6 @@ macro_rules! scene_for {
                     let list = cx.get_mut(self.children, &parent).unwrap();
                     list.insert(index.min(list.len()), el);
                 });
-                el
             }
 
             /// Sets `el`'s own style.

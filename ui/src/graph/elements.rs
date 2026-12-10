@@ -59,6 +59,10 @@ pub(crate) struct Elements {
     /// Each element's last solved absolute rectangle, by slot.
     rects: Vec<XyRect>,
     free: Vec<u32>,
+    /// Slots freed since the last layout pass: reused once the scene, whose
+    /// elements are numbered by slot, has laid their removal out
+    /// (`release_retired`).
+    retired: Vec<u32>,
     /// The elements whose rectangle changed since `take_moved`.
     moved: Vec<El>,
     /// Elements among `moved` whose subtree moved with them by whole device
@@ -71,7 +75,7 @@ pub(crate) struct Elements {
 impl Elements {
     /// A tree of one element, the root, with `params` and `node`.
     pub(crate) fn new(params: LayoutParams, node: Node) -> Self {
-        let mut tree = Elements { slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), free: Vec::new(), moved: Vec::new(), carried: Vec::new() };
+        let mut tree = Elements { slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), free: Vec::new(), retired: Vec::new(), moved: Vec::new(), carried: Vec::new() };
         let hidden = params.node.disabled;
         tree.slots.push(Slot { generation: 0, parent: NONE, first: NONE, last: NONE, next: NONE, prev: NONE, params: Some(super::scene::shared(params)), hidden, published: false });
         tree.nodes.push(Some(node));
@@ -217,13 +221,24 @@ impl Elements {
             let mut child = slot.first;
             slot.params = None;
             self.nodes[index as usize] = None;
-            self.free.push(index);
+            self.retired.push(index);
             while child != NONE {
                 stack.push(child);
                 child = self.slots[child as usize].next;
             }
         }
         true
+    }
+
+    /// The slots freed before the last layout pass may be reused.
+    pub(crate) fn release_retired(&mut self) {
+        self.free.append(&mut self.retired);
+    }
+
+    /// The element in slot `index`, if one is.
+    pub(crate) fn at(&self, index: u32) -> Option<El> {
+        let slot = self.slots.get(index as usize)?;
+        slot.params.is_some().then_some(El { index, generation: slot.generation })
     }
 
     /// Keeps `el`'s layout parameters as the scene resolved them
