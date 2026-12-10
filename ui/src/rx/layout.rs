@@ -96,6 +96,53 @@ crate::local::window_local! {
     static FRAME: core::cell::Cell<u64> = core::cell::Cell::new(1);
     /// Which outputs the rule measures again, and when (`Pending`).
     static PENDING: RefCell<Pending> = RefCell::new(Pending::new());
+    /// Rows windowed regions measure, by region (`measurer`): each row's
+    /// element and the height last told, and the region's handler.
+    static MEASURES: RefCell<alloc::collections::BTreeMap<u32, Measures>> = RefCell::new(alloc::collections::BTreeMap::new());
+}
+
+/// A windowed region's rows, measured once a pass (`sync_layout`): the
+/// heights that changed go to its handler in one batch, not a cell per row.
+struct Measures {
+    handler: crate::rx::HandlerId<Vec<(u64, f32)>>,
+    rows: alloc::collections::BTreeMap<u64, (El, Option<f32>)>,
+}
+
+/// A region's measurer: `on` hears, once a pass, the rows whose heights
+/// the layout changed (`(row, height)`). Its key, to add and drop rows.
+pub(super) fn measurer<'b>(cx: &mut Ui<'b>, on: impl Fn(&mut Ui<'b>, &Vec<(u64, f32)>) + 'b) -> u32 {
+    let key = new_key();
+    let id = cx.handler(on);
+    // SAFETY: dropped in the scope's cleanup; a stale handler does nothing.
+    let handler: crate::rx::HandlerId<Vec<(u64, f32)>> = unsafe { crate::rx::erase(id) };
+    MEASURES.with(|m| m.borrow_mut().insert(key, Measures { handler, rows: alloc::collections::BTreeMap::new() }));
+    cx.on_cleanup(move |_| MEASURES.with(|m| { m.borrow_mut().remove(&key); }));
+    key
+}
+
+/// Measures `row` of region `key` by `el`'s height from the next pass on.
+pub(super) fn measure_row(key: u32, row: u64, el: El) {
+    MEASURES.with(|m| if let Some(m) = m.borrow_mut().get_mut(&key) { m.rows.insert(row, (el, None)); });
+}
+
+/// No longer measures `row` of region `key`.
+pub(super) fn unmeasure_row(key: u32, row: u64) {
+    MEASURES.with(|m| if let Some(m) = m.borrow_mut().get_mut(&key) { m.rows.remove(&row); });
+}
+
+/// The rows whose heights changed, per region's handler.
+fn measured() -> Vec<(crate::rx::HandlerId<Vec<(u64, f32)>>, Vec<(u64, f32)>)> {
+    MEASURES.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.is_empty() { return Vec::new(); }
+        graph::with(|g| m.values_mut().filter_map(|region| {
+            let changed: Vec<(u64, f32)> = region.rows.iter_mut().filter_map(|(&row, (el, last))| {
+                let h = g.bounds(*el)?.height;
+                (*last != Some(h)).then(|| { *last = Some(h); (row, h) })
+            }).collect();
+            (!changed.is_empty()).then_some((region.handler, changed))
+        }).collect()).unwrap_or_default()
+    })
 }
 
 /// What the layout rule measures again when it runs. An output whose value
@@ -151,6 +198,7 @@ pub(super) fn uninstall() {
     KEYS.with(|k| k.borrow_mut().clear());
     WRITERS.with(|w| w.borrow_mut().clear());
     SCROLLS.with(|s| s.borrow_mut().clear());
+    MEASURES.with(|m| m.borrow_mut().clear());
 }
 
 fn layout() -> Layout { LAYOUT.with(|l| l.get()).expect("the root is running") }
@@ -397,7 +445,9 @@ pub(crate) fn sync_layout() -> bool {
     PENDING.with(|p| p.borrow_mut().take_state_changes());
     let scrolled = sync_scroll();
     let Some(l) = LAYOUT.with(|l| l.get()) else { return scrolled };
-    let changed = with_root(|cx| {
+    let heights = measured();
+    if !heights.is_empty() { with_root(|cx| cx.transaction(|cx| for (id, rows) in &heights { cx.call(*id, rows); })); }
+    let changed = !heights.is_empty() | with_root(|cx| {
         cx.transaction(|cx| cx[l.tree] += 1);
         let since = SINCE.with(|s| s.get());
         let (keys, now) = cx.changed_since(l.outputs, since);

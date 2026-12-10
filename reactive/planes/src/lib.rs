@@ -72,6 +72,8 @@ mod level_cuts;
 mod par;
 #[cfg(feature = "std")]
 mod shared;
+mod measured;
+pub use measured::Measured;
 #[cfg(feature = "std")]
 pub use shared::{SharedCx, Writer};
 #[cfg(feature = "std")]

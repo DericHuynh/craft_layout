@@ -83,7 +83,7 @@ mod actions;
 mod context;
 pub(crate) mod regions;
 mod for_each;
-pub use for_each::{ForEach, ForEachIn, for_each, for_each_in};
+pub use for_each::{ForEach, ForEachIn, VirtualIn, for_each, for_each_in};
 mod lists;
 mod shared;
 mod mount;
@@ -112,7 +112,7 @@ pub(crate) mod virtual_list;
 pub(crate) mod switch;
 pub use switch::{Switch, SwitchItem, switch};
 
-pub use virtual_list::{Align, KeyedVirtualList, ListHandle, top};
+pub use virtual_list::{Align, KeyedVirtualList, ListHandle, Tops, top};
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;

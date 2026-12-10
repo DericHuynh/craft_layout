@@ -84,7 +84,8 @@ impl<'b, K: Ord + Clone + PartialEq + 'static> ForEach<'b, K, K> {
     /// scroll offset and a handle to scroll and focus rows.
     pub fn virtualized(self, cx: &mut Ui<'b>, estimate: f32, row: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, K>) -> View<'c> + 'b) -> KeyedVirtualList<'b, K> {
         let items = self.items;
-        virtual_list::virtual_list_by(cx, move |cx| items(cx).into_iter().map(|(k, _)| k).collect(), estimate, row)
+        let keys = virtual_list::Source::Keys(Box::new(move |cx| items(cx).into_iter().map(|(k, _)| k).collect()));
+        virtual_list::windowed(cx, keys, estimate, Box::new(row))
     }
 }
 
@@ -139,6 +140,21 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> ForEachIn<'b, K, V> {
         }
     }
 
+    /// A windowed list ([`KeyedVirtualList`]): only the rows near its
+    /// viewport mount, each `estimate` tall until measured. Over a
+    /// selection or a group it follows the keys that changed: an entry
+    /// coming, going or moving is O(log n) in the list's length. Give the
+    /// list a height. (`empty` and `presence` do not apply.)
+    pub fn virtualized(self, estimate: f32) -> VirtualIn<'b, K, V> { VirtualIn { list: self, estimate } }
+
+    /// The keys it shows, as a windowed list reads them.
+    fn window_source(order: Option<(Box<dyn super::lists::Order<'b, K> + 'b>, Box<dyn super::lists::Order<'b, K> + 'b>)>, keys: Box<dyn Fn(&Ctx<'b>) -> Vec<K> + 'b>) -> virtual_list::Source<'b, K> {
+        match order {
+            Some((order, _)) => virtual_list::Source::Order(order),
+            None => virtual_list::Source::Keys(keys),
+        }
+    }
+
     /// The list, each row built by `row`.
     pub fn row(self, row: impl for<'a, 'c> Fn(EntryRow<'a, 'c, 'b, K, V>) -> View<'c> + 'b) -> View<'b> {
         let ForEachIn { source, keys, order, empty, presence } = self;
@@ -162,5 +178,30 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> ForEachIn<'b, K, V> {
             let entry: &Entry<'b, K, V> = cx.alloc(Entry::new(source, key));
             row(EntryRow { cx, item: entry, index, presence })
         })
+    }
+}
+
+/// A windowed list of entries being built ([`ForEachIn::virtualized`]).
+pub struct VirtualIn<'b, K: 'static, V: 'static> {
+    list: ForEachIn<'b, K, V>,
+    estimate: f32,
+}
+
+impl<'b, K: Ord + Clone + 'static, V: 'static> VirtualIn<'b, K, V> {
+    /// Each mounted row built by `row`.
+    pub fn row(self, cx: &mut Ui<'b>, row: impl for<'a, 'c> Fn(EntryRow<'a, 'c, 'b, K, V>) -> View<'c> + 'b) -> KeyedVirtualList<'b, K> {
+        let ForEachIn { source, keys, order, .. } = self.list;
+        let entry_row: super::regions::RowFn<'b, K> = Box::new(move |Row { cx, item, index, presence }| {
+            let key = cx.untracked(item).clone();
+            let entry: &Entry<'b, K, V> = cx.alloc(Entry::new(source, key));
+            row(EntryRow { cx, item: entry, index, presence })
+        });
+        virtual_list::windowed(cx, ForEachIn::<K, V>::window_source(order, keys), self.estimate, entry_row)
+    }
+    /// Each mounted row one template's ([`ForEachIn::template`]): `build`
+    /// runs once, and a mounted row costs its elements and its key.
+    pub fn template(self, cx: &mut Ui<'b>, build: impl for<'c> Fn(super::template::Template<'c, 'b, K, V>) -> View<'c> + 'b) -> KeyedVirtualList<'b, K> {
+        let ForEachIn { source, keys, order, .. } = self.list;
+        virtual_list::windowed_template(cx, ForEachIn::<K, V>::window_source(order, keys), source, self.estimate, Box::new(build))
     }
 }

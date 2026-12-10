@@ -213,7 +213,10 @@
 //! | `virtual_list(cx, count, est, row)` | `for_each(move \|cx\| 0..count(cx)).virtualized(cx, est, row)` |
 //!
 //! New: `.empty(view)`, and `.presence(motion)` for rows that ease in and
-//! out (`Row::presence`).
+//! out (`Row::presence`). A collection or a selection is windowed with
+//! `for_each_in(shown).virtualized(est).row(cx, row)` (or `.template(cx,
+//! build)`): it follows the keys that changed, so an entry coming, going or
+//! moving costs the same in a list of a hundred rows or a million.
 //!
 //! ## Branches are `show(..).then(..)`
 //!

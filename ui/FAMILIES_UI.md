@@ -384,3 +384,40 @@ stays: its census (`__element_census`) finds its fields set on nearly
 every element of a list (the segment's locality on all, its body and
 footprint on 62%), so moving any out of line saves bytes on few elements
 while adding an indirection on all.
+
+**Windowed lists, first class (V, 2026-12-10).** A windowed list keeps
+every row it shows as a key and a height in one tree
+(`craft_planes::Measured`: a treap over the rows' order, each node its
+subtree's count and height), so a row's top is a prefix sum read in
+O(log n), and so are which rows meet the viewport (`meeting`, the same
+rows `virtual_window::window` gives over the same tops), a key's place,
+and inserting, removing, moving or resizing a row. The list is a region
+of the graph (`rx::virtual_list`), not a component over cells:
+
+- *Keys in.* Over a selection or a group (`for_each_in(shown)
+  .virtualized(est).row(cx, ..)` or `.template(cx, ..)`) it reads the keys
+  that changed (`Order::changed`) and puts each before the key after it,
+  as a delta region does; over plain keys (`for_each(..).virtualized`) it
+  keeps what the new list shares with the old at its start and end and
+  replaces only the rows between. Rows whose keys left go with the change,
+  before their rules can read an entry that went.
+- *Window out.* Mounting is the difference between the window before and
+  now; each mounted row's index is its place in the tree.
+- *Heights from layout.* The layout measures the mounted rows once a pass
+  and hands a list the heights that changed in one batch
+  (`layout::measurer`, from `sync_layout`): no bounds cell and no effects
+  per row. The pipeline's passes settle a window (mount, measure, mount
+  the rows the measured heights bring in) within a frame.
+- *The reader's place.* A change of keys or heights holds the row at the
+  viewport's top (or its bottom, `anchor_end`) and moves the offset by as
+  much as its top moved, in the same update (`anchored_offset`'s rule).
+- *Focus.* A row holding focus stays mounted out of flow at its top when
+  it leaves the window; `ListHandle::focus` scrolls to a key and focuses
+  its row once mounted.
+
+Costs (`tests/virtual_rows.rs`, `costs_by_length`, a selection sorted by
+rank, template rows; ms per change): 10,000 entries, scroll 0.42, insert
+above the reader 0.14, move 0.06, remove 0.13; 100,000 entries, scroll
+0.56, insert 0.18, move 0.09, remove 0.14; 96 elements either way.
+Mounting reads each key once (8 ms and 74 ms, the collection's own
+inserts included).

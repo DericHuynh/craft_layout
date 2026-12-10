@@ -1,176 +1,424 @@
-//! A scrolling list that mounts only the rows near its viewport, on the
-//! new API: its offset, its viewport's height and its rows' measured
-//! heights are cells, and the window and the anchoring are rules over them.
+//! Windowed lists, first class: a list keeps every row it shows as a key
+//! and a height in one tree (`craft_planes::Measured`, FAMILIES_UI.md
+//! §4.3), and mounts only the rows meeting its viewport.
 //!
-//! The rows to mount come from `virtual_window::window` (verified: exactly
-//! the rows meeting the viewport widened by half a viewport each way).
-//! Unmeasured rows take the estimate; each mounted row's height is a bounds
-//! cell. When measured heights move the rows above the viewport,
-//! `virtual_window::anchored_offset` (verified) moves the offset by as
-//! much, so the first visible row stays where the reader sees it.
+//! - **Keys in.** A list over a selection or a group reads the keys that
+//!   changed (`Order::changed`), each put before the key after it: an
+//!   insert, a removal, a move or a resort of one entry is O(log n), not a
+//!   pass over the list. A list over plain keys (`for_each(..)`) takes the
+//!   new list whole, each key keeping its measured height.
+//! - **Window out.** Which rows show is the tree's `meeting` (the rows
+//!   meeting the viewport widened by half a viewport each way, as
+//!   `virtual_window::window`, verified, says over the same tops): O(log n).
+//!   Mounting is the difference between the window before and now; a row
+//!   comes and goes with its key, so it keeps its state while it shows.
+//! - **Heights from layout.** The layout measures the mounted rows once a
+//!   pass and tells the list the heights that changed in one batch
+//!   (`layout::measurer`): no cell or effect per row. Unmeasured rows take
+//!   the estimate.
+//! - **The reader's place.** When rows above the one the reader sees
+//!   change (are measured, inserted, removed), the offset moves by as much
+//!   as its top did (`anchored_offset`'s rule), in the same update.
+//! - **Out of view, still there.** A row holding focus stays mounted out
+//!   of flow at its place when it leaves the window; focusing or scrolling
+//!   to a key mounts its row.
+//!
+//! Rows may be templates (`for_each_in(..).virtualized(cx, h).template(..)`):
+//! a mounted row then costs its elements and its key.
 
 #[allow(unused_imports)]
-use crate::style::tailwind::*;
-use super::{Ctx, Element, Row, Ui, View, div, keyed};
+use super::*;
+use super::lists::Order;
+use super::regions::{Presence, RowFn};
+use crate::paint::Bounds;
 use crate::style::{Styled, px};
-use crate::virtual_window::{UNIT, anchored_offset, window};
-use alloc::vec::Vec;
-use crate::rx::{Derived, Input};
+use crate::virtual_window::UNIT;
+use alloc::collections::BTreeSet;
+use core::cell::Cell;
+use craft_planes::Measured;
 
 fn units(pixels: f32) -> i64 {
     let v = crate::math::round(pixels * UNIT as f32);
     if v.is_nan() { 0 } else { (v as i64).clamp(0, 1 << 40) }
 }
 
+fn pixels(units: i64) -> f32 { units as f32 / UNIT as f32 }
+
+/// What a list shows, in order: a selection or group kept per changed key,
+/// or plain keys taken whole.
+pub(crate) enum Source<'b, K: 'static> {
+    Order(Box<dyn Order<'b, K> + 'b>),
+    Keys(Box<dyn Fn(&Ctx<'b>) -> Vec<K> + 'b>),
+}
+
+/// A windowed list's state: every row it shows as a key and a height, its
+/// scroll offset and viewport, and what holds rows out of the window.
+pub(crate) struct Window<'b, K: 'static> {
+    tree: RefCell<Measured<K>>,
+    /// Moves on whenever the tree changes: rules reading the tree read it.
+    stamp: Input<'b, u64>,
+    offset: Input<'b, (f32, f32)>,
+    viewport: Derived<'b, Bounds>,
+    estimate: i64,
+    anchor_end: Cell<bool>,
+    /// A row asked to take focus (`ListHandle::focus`).
+    want: Input<'b, Option<K>>,
+    /// The row holding focus: kept mounted when it leaves the window.
+    pinned: Input<'b, Option<K>>,
+}
+
+/// What keeps the reader's place while rows change.
+enum Hold<K> {
+    /// Nothing: at the start, it stays there.
+    Stay,
+    /// At the end of a list anchored there: it stays at the end.
+    End,
+    /// This row's top was here, the offset there.
+    Row(K, i64, i64),
+}
+
+impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
+    fn new(cx: &mut Ui<'b>, estimate: f32) -> &'b Self {
+        let window = Window {
+            tree: RefCell::new(Measured::new()),
+            stamp: cx.input(0),
+            offset: cx.input((0.0f32, 0.0f32)),
+            viewport: cx.bounds_cell(),
+            estimate: units(estimate),
+            anchor_end: Cell::new(false),
+            want: cx.input(None),
+            pinned: cx.input(None),
+        };
+        cx.alloc(window)
+    }
+
+    /// `f` of the tree, following its changes in a rule.
+    fn read<'c, R>(&self, cx: &Ctx<'c>, f: impl FnOnce(&Measured<K>) -> R) -> R where 'b: 'c {
+        let _ = cx[self.stamp];
+        f(&self.tree.borrow())
+    }
+
+    /// The offset and the viewport's height, in units.
+    fn view<'c>(&self, cx: &Ctx<'c>) -> (i64, i64) where 'b: 'c { (units(cx[self.offset].1), units(cx[self.viewport].height)) }
+
+    /// The rows to mount: those meeting the viewport widened by half of it
+    /// each way.
+    fn shown<'c>(&self, cx: &Ctx<'c>) -> (usize, usize) where 'b: 'c {
+        let (at, height) = self.view(cx);
+        self.read(cx, |t| t.meeting(at - height / 2, at + height + height / 2))
+    }
+
+    /// Before the rows change: the row the reader sees and where.
+    fn hold(&self, cx: &Ctx<'b>) -> Hold<K> {
+        let (at, height) = self.view(cx);
+        let t = self.tree.borrow();
+        let end = self.anchor_end.get();
+        if !end && at == 0 { return Hold::Stay; }
+        if end && at + height >= t.total() { return Hold::End; }
+        let (first, last) = t.meeting(at, at + height);
+        let i = if end { last.saturating_sub(1).max(first) } else { first };
+        match t.key_at(i) {
+            Some(key) => Hold::Row(key.clone(), t.top_at(i), at),
+            None => Hold::Stay,
+        }
+    }
+
+    /// After: the offset moved by as much as the held row's top did
+    /// (`virtual_window::anchored_offset`), and the tree's readers told.
+    fn restore(&self, cx: &mut Ctx<'b>, hold: Hold<K>) {
+        let (at, height) = self.view(cx);
+        let next = {
+            let t = self.tree.borrow();
+            let max = (t.total() - height).max(0);
+            match hold {
+                Hold::Stay => None,
+                Hold::End => Some(max),
+                Hold::Row(key, old, was) => t.top_of(&key).map(|new| (was + (new - old)).clamp(0, max)),
+            }
+        };
+        if let Some(next) = next && next != at { cx[self.offset].1 = pixels(next); }
+        cx[self.stamp] += 1;
+    }
+
+    /// The list is now `keys`: each keeps its height, a new one takes the
+    /// estimate. What it shares with the list before at its start and its
+    /// end stays; only the rows between are taken out and put in (an
+    /// append, a prepend or an edit in place touches the rows it changed).
+    fn take_keys(&self, cx: &mut Ctx<'b>, keys: &[K]) {
+        let hold = self.hold(cx);
+        {
+            let mut t = self.tree.borrow_mut();
+            let old = t.all();
+            let same = |a: &[K], b: &[K]| a.iter().zip(b).take_while(|(x, y)| x == y).count();
+            let start = same(&old, keys);
+            let end = old[start..].iter().rev().zip(keys[start..].iter().rev()).take_while(|(x, y)| x == y).count();
+            let heights: BTreeMap<K, i64> = old[start..old.len() - end].iter().map(|k| (k.clone(), t.height(k).unwrap_or(self.estimate))).collect();
+            for key in &old[start..old.len() - end] { t.remove(key); }
+            let before = keys.get(keys.len() - end);
+            for key in &keys[start..keys.len() - end] {
+                let h = heights.get(key).copied().or_else(|| t.height(key)).unwrap_or(self.estimate);
+                t.insert(key.clone(), h, before);
+            }
+        }
+        self.restore(cx, hold);
+    }
+
+    /// The keys `order` changed since `since`, each put before the key
+    /// after it (or taken out).
+    fn take_changes(&self, cx: &mut Ctx<'b>, order: &dyn Order<'b, K>, since: &Cell<u64>) {
+        let (changed, count) = order.changed(cx, since.get());
+        since.set(count);
+        let Some(changed) = changed else {
+            let keys = order.keys(cx);
+            return self.take_keys(cx, &keys);
+        };
+        if changed.is_empty() { return; }
+        let hold = self.hold(cx);
+        {
+            let mut t = self.tree.borrow_mut();
+            let mut shown = Vec::new();
+            let mut next: BTreeMap<K, Option<K>> = BTreeMap::new();
+            for key in changed {
+                match order.next(cx, &key) {
+                    Some(after) => { next.insert(key.clone(), after); shown.push(key); }
+                    None => { t.remove(&key); }
+                }
+            }
+            // Last first: the key after each is in place when it is placed.
+            order.sort(cx, &mut shown);
+            for key in shown.iter().rev() {
+                let h = t.height(key).unwrap_or(self.estimate);
+                t.insert(key.clone(), h, next.get(key).and_then(|k| k.as_ref()));
+            }
+        }
+        self.restore(cx, hold);
+    }
+
+    /// Heights the layout measured, by key.
+    fn take_heights(&self, cx: &mut Ctx<'b>, heights: impl IntoIterator<Item = (K, f32)>) {
+        let hold = self.hold(cx);
+        {
+            let mut t = self.tree.borrow_mut();
+            for (key, h) in heights { t.set(&key, units(h)); }
+        }
+        self.restore(cx, hold);
+    }
+}
+
+/// A mounted row: its scope, its index's handler, its top elements, where
+/// it stands and its measuring id.
+struct Mounted {
+    child: Child<'static>,
+    place: crate::rx::HandlerId<usize>,
+    tops: Vec<El>,
+    at: usize,
+    id: u64,
+}
+
+/// The region of a windowed list: the rows `window` says show, mounted by
+/// `row` (wrapped in an element the layout measures), in order.
+fn region<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, source: Source<'b, K>, row: RowFn<'b, K>) -> View<'b> {
+    View(Inner::Keyed(Box::new(move |cx: &mut Ui<'b>, parent: El, anchor: El| {
+        let this = cx.this();
+        let ids = ID_SCOPE.with(|s| s.get());
+        let owner = PART_OWNER.with(|o| o.get());
+        let contexts = CONTEXTS.with(|c| c.borrow().clone());
+        let row = cx.alloc(row);
+        let rows: &'b RefCell<BTreeMap<K, Mounted>> = cx.alloc(RefCell::new(BTreeMap::new()));
+        let by_id: &'b RefCell<BTreeMap<u64, K>> = cx.alloc(RefCell::new(BTreeMap::new()));
+        let next_id: &'b Cell<u64> = cx.alloc(Cell::new(0));
+        // The heights in, a batch a pass.
+        let measure = super::layout::measurer(cx, move |cx, batch: &Vec<(u64, f32)>| {
+            let heights: Vec<(K, f32)> = { let by_id = by_id.borrow(); batch.iter().filter_map(|(id, h)| Some((by_id.get(id)?.clone(), *h))).collect() };
+            window.take_heights(cx, heights);
+        });
+        // Rows whose keys left the list go with the change, before any of
+        // their rules runs again (they may read an entry that went).
+        let drop_gone = move |cx: &mut Ctx<'b>| {
+            let gone: Vec<K> = { let t = window.tree.borrow(); rows.borrow().keys().filter(|k| !t.contains(k)).cloned().collect() };
+            for key in gone {
+                let Some(row) = ({ let r = rows.borrow_mut().remove(&key); r }) else { continue };
+                by_id.borrow_mut().remove(&row.id);
+                super::layout::unmeasure_row(measure, row.id);
+                cx.dispose(unsafe { erase::<_, Child<'b>>(row.child) });
+            }
+        };
+        // The keys in.
+        match source {
+            Source::Order(order) => {
+                let order: &'b dyn Order<'b, K> = &**cx.alloc(order);
+                let since: &'b Cell<u64> = cx.alloc(Cell::new(0));
+                cx.rule_effect(move |cx| order.stamp(cx), move |cx, _| { window.take_changes(cx, order, since); drop_gone(cx); });
+            }
+            Source::Keys(keys) => {
+                let keys = cx.alloc(keys);
+                cx.rule_effect(move |cx| keys(cx), move |cx, keys| { window.take_keys(cx, &keys); drop_gone(cx); });
+            }
+        }
+        // Where the focused row goes while out of the window: its top.
+        let pinned_place: Derived<'b, Option<(K, f32)>> = cx.derive(move |cx| {
+            let key = cx[window.pinned].clone()?;
+            let (a, b) = window.shown(cx);
+            let i = window.read(cx, |t| t.index_of(&key))?;
+            (i < a || i >= b).then(|| (key, pixels(window.read(cx, |t| t.top_at(i)))))
+        });
+        // The rows out.
+        cx.rule_effect(move |cx| {
+            let (a, b) = window.shown(cx);
+            let keys = window.read(cx, |t| t.keys(a, b));
+            (keys, cx[pinned_place].as_ref().map(|(k, _)| k.clone()), cx[window.stamp], cx[window.want].clone())
+        }, move |cx, (mut keys, pinned, _, want)| {
+            if let Some(pinned) = pinned { keys.push(pinned); }
+            let wanted: BTreeSet<&K> = keys.iter().collect();
+            let gone: Vec<K> = rows.borrow().keys().filter(|k| !wanted.contains(k)).cloned().collect();
+            for key in gone {
+                let Some(row) = ({ let r = rows.borrow_mut().remove(&key); r }) else { continue };
+                by_id.borrow_mut().remove(&row.id);
+                super::layout::unmeasure_row(measure, row.id);
+                cx.dispose(unsafe { erase::<_, Child<'b>>(row.child) });
+            }
+            // Last first: each row goes before the next one's first top.
+            let mut before_el = anchor;
+            for key in keys.iter().rev() {
+                let existing = rows.borrow().get(key).map(|row| row.tops.clone());
+                match existing {
+                    Some(tops) => {
+                        let Some(&last) = tops.last() else { continue };
+                        if graph::with(|g| g.next_sibling(last)).flatten() != Some(before_el) {
+                            graph::with(|g| { let mut next = Some(before_el); for &el in tops.iter().rev() { g.move_before(el, next); next = Some(el); } });
+                        }
+                        before_el = tops[0];
+                    }
+                    None => {
+                        let at = window.tree.borrow().index_of(key).unwrap_or(0);
+                        let before = graph::with(|g| g.prev_sibling(before_el)).flatten();
+                        let (child, place) = scope_raw(cx, this, |scoped| {
+                            // SAFETY: as in `Sub::deref`.
+                            let sub = unsafe { &mut *(scoped as *mut _ as *mut Sub<'_, 'b>) };
+                            let item = sub.input(key.clone());
+                            let index = sub.input(at);
+                            let place = sub.handler(move |cx, at: &usize| cx.set(index, *at));
+                            let (k1, k2) = (key.clone(), key.clone());
+                            with_contexts(contexts.clone(), || with_part_owner(owner, || with_id_scope(ids, || {
+                                let view = row(Row { cx: &mut *sub, item, index, presence: Presence::IN });
+                                // The element the layout measures; it keeps the
+                                // row mounted while it holds focus.
+                                let view: View<'_> = div()
+                                    .on(crate::rx::FocusWithin, move |cx, &on| {
+                                        let cx = cx;
+                                        if on { if cx[window.pinned].as_ref() != Some(&k1) { cx[window.pinned] = Some(k1.clone()); } }
+                                        else if cx[window.pinned].as_ref() == Some(&k1) { cx[window.pinned] = None; }
+                                    })
+                                    .style_with(move |cx, s| match &cx[pinned_place] {
+                                        Some((k, top)) if *k == k2 => {
+                                            use crate::view::arrange::{ItemBuilder, OverlayItem};
+                                            let mut s = s;
+                                            s.refine(&OverlayItem::out_of_flow().left(px(0.0)).right(px(0.0)).top(px(*top)).into_spec().base);
+                                            s
+                                        }
+                                        _ => s,
+                                    })
+                                    .child(view).into();
+                                with_insert(Some((parent, before_el)), || mount_view(sub, view, parent));
+                            })));
+                            // SAFETY: kept with the row's scope.
+                            unsafe { erase::<_, crate::rx::HandlerId<usize>>(place) }
+                        });
+                        let child: Child<'static> = unsafe { erase(child) };
+                        let tops: Vec<El> = graph::with(|g| {
+                            let mut tops = Vec::new();
+                            let mut at = g.prev_sibling(before_el);
+                            while let Some(el) = at && Some(el) != before {
+                                tops.push(el);
+                                at = g.prev_sibling(el);
+                            }
+                            tops.reverse();
+                            tops
+                        }).unwrap_or_default();
+                        let id = next_id.get();
+                        next_id.set(id + 1);
+                        if let Some(&el) = tops.first() {
+                            super::layout::measure_row(measure, id, el);
+                            before_el = el;
+                        }
+                        by_id.borrow_mut().insert(id, key.clone());
+                        rows.borrow_mut().insert(key.clone(), Mounted { child, place, tops, at, id });
+                    }
+                }
+            }
+            // Each mounted row's place in the whole list.
+            let calls: Vec<(crate::rx::HandlerId<usize>, usize)> = {
+                let t = window.tree.borrow();
+                rows.borrow_mut().iter_mut().filter_map(|(key, row)| {
+                    let i = t.index_of(key)?;
+                    (row.at != i).then(|| { row.at = i; (row.place, i) })
+                }).collect()
+            };
+            for (place, i) in calls { cx.call(local(place), &i); }
+            // A row asked to take focus, once it is mounted.
+            if let Some(key) = want && let Some(el) = rows.borrow().get(&key).and_then(|row| row.tops.first().copied()) {
+                crate::view::ElementRef(el).focus_within();
+                cx[window.want] = None;
+            }
+        });
+    })))
+}
+
+/// The list's scrolling container around `region`: room for the rows
+/// before and after the window, so the content is the whole list's height.
+fn container<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, region: View<'b>) -> KeyedVirtualList<'b, K> {
+    let room = move |cx: &Ctx<'b>| {
+        let (a, b) = window.shown(cx);
+        window.read(cx, |t| (t.top_at(a), t.total() - t.top_at(b)))
+    };
+    let container = div().scroll_offset(window.offset).bounds(window.viewport)
+        .child(div().style_with(move |cx, s| s.h(px(pixels(room(cx).0)))))
+        .child(region)
+        .child(div().style_with(move |cx, s| s.h(px(pixels(room(cx).1)))));
+    KeyedVirtualList { container, offset: window.offset, window }
+}
+
+/// A windowed list over `source`, each row built by `row`.
+pub(crate) fn windowed<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, source: Source<'b, K>, estimate: f32, row: RowFn<'b, K>) -> KeyedVirtualList<'b, K> {
+    let window = Window::new(cx, estimate);
+    container(window, region(window, source, row))
+}
+
+/// A windowed list over `source`, its rows a template's.
+pub(crate) fn windowed_template<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, source: Source<'b, K>, entries: Keyed<'b, K, V>, estimate: f32, build: super::template::Build<'b, K, V>) -> KeyedVirtualList<'b, K> {
+    let window = Window::new(cx, estimate);
+    container(window, super::template::rows(entries, build, move |row| region(window, source, row)))
+}
 
 /// Row `index`'s top in pixels in a list's content, from its
 /// [`KeyedVirtualList::tops`]: `cx[list.offset] = (0.0, top(cx, tops, 600))`
 /// scrolls to it (sheet row 35).
-pub fn top<'b, 'c>(cx: &Ctx<'c>, tops: Derived<'b, Vec<i64>>, index: usize) -> f32 where 'b: 'c {
-    let t = &cx[tops];
-    t[index.min(t.len() - 1)] as f32 / UNIT as f32
+pub fn top<'b, 'c>(cx: &Ctx<'c>, tops: Tops<'b>, index: usize) -> f32 where 'b: 'c {
+    pixels(tops.0.top_at(outer(cx), index))
 }
 
-/// A vertical list of rows keyed by `K`, in the order `keys` gives, each
-/// about `estimate` pixels tall, mounting only the rows near its viewport.
-/// Unlike [`virtual_list`], a row is its key's: sorting, inserting or
-/// removing rows moves the mounted rows with their keys, so a row keeps its
-/// state and focus (sheet rows 33 and 34), and measured heights stay with
-/// their rows. When rows are inserted above, or rows above change height,
-/// the first visible row stays where the reader sees it (anchored by its
-/// key). Give it a height.
-pub(crate) fn virtual_list_by<'b, K: Ord + Clone + 'static>(
-    cx: &mut Ui<'b>,
-    keys: impl Fn(&Ctx<'b>) -> Vec<K> + 'b,
-    estimate: f32,
-    row: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, K>) -> View<'c> + 'b,
-) -> KeyedVirtualList<'b, K> {
-    use alloc::collections::BTreeMap;
-    let offset = cx.input((0.0f32, 0.0f32));
-    let viewport = cx.bounds_cell();
-    let heights: Input<'b, BTreeMap<K, f32>> = cx.input(BTreeMap::new());
-    let keys = cx.derive(keys);
-    let tops = cx.derive(move |cx| {
-        let h = &cx[heights];
-        let mut tops = Vec::with_capacity(cx[keys].len() + 1);
-        let mut at = 0i64;
-        tops.push(0);
-        for k in &cx[keys] {
-            at = (at + units(h.get(k).copied().unwrap_or(estimate))).min(1 << 50);
-            tops.push(at);
-        }
-        tops
-    });
-    let shown = cx.derive(move |cx| {
-        let height = units(cx[viewport].height);
-        window(&cx[tops], units(cx[offset].1), height, height / 2)
-    });
-    // Anchoring by key: the row at the viewport's top keeps its place on
-    // screen through inserts above it, removals, sorts and new heights.
-    // The anchor is the first row showing, or with `anchor_end` the last
-    // (a timeline: what grows above the newest message moves the older
-    // ones up, as a chat does).
-    let anchor_end: &'b core::cell::Cell<bool> = cx.alloc(core::cell::Cell::new(false));
-    let previous = cx.alloc(core::cell::RefCell::new(None::<(Vec<K>, Vec<i64>)>));
-    cx.effect(move |cx| (cx[keys].clone(), cx[tops].clone()), move |cx, (new_keys, new_tops)| {
-        let old = previous.borrow_mut().replace((new_keys.clone(), new_tops.clone()));
-        let Some((old_keys, old_tops)) = old else { return };
-        let at = units(cx[offset].1);
-        let height = units(cx[viewport].height);
-        let old_end = old_tops[old_tops.len() - 1];
-        let max = (new_tops[new_tops.len() - 1] - height).max(0);
-        let end = anchor_end.get();
-        // At the very start (or, anchored at the end, at the very end)
-        // the list stays there.
-        if !end && at == 0 { return; }
-        if end && at + height >= old_end {
-            if max != at { cx[offset].1 = max as f32 / UNIT as f32; }
-            return;
-        }
-        let (first, last) = window(&old_tops, at, height, 0);
-        let anchor = if end { last.saturating_sub(1).max(first) } else { first };
-        let Some(key) = old_keys.get(anchor) else { return };
-        let Some(now) = new_keys.iter().position(|k| k == key) else { return };
-        let next = anchored_offset(&old_tops, &new_tops, anchor, now, at, max);
-        if next != at { cx[offset].1 = next as f32 / UNIT as f32; }
-    });
-    // The row holding focus stays mounted when it leaves the window (a
-    // cell being edited, a row a screen reader is on): out of flow, at its
-    // place in the content, so it keeps its state, its focus and its
-    // accessible identity (sheet rows 33, 47 and 48).
-    let pinned: Input<'b, Option<K>> = cx.input(None);
-    // A row asked to take focus (`ListHandle::focus`): it does when it
-    // mounts, or at once if it is mounted.
-    let want: Input<'b, Option<K>> = cx.input(None);
-    let pinned_place = cx.derive(move |cx| {
-        let key = cx[pinned].clone()?;
-        let (a, b) = cx[shown];
-        let i = cx[keys].iter().position(|k| *k == key)?;
-        (i < a || i >= b).then(|| (key, cx[tops][i] as f32 / UNIT as f32))
-    });
-    let row = cx.alloc(row);
-    let rows = keyed(move |cx| {
-        let (a, b) = cx[shown];
-        let mut rows: Vec<(K, K)> = cx[keys][a..b].iter().map(|k| (k.clone(), k.clone())).collect();
-        if let Some((k, _)) = &cx[pinned_place] { rows.push((k.clone(), k.clone())); }
-        rows
-    }, move |r| {
-        let key = r.cx[r.item].clone();
-        let size = r.cx.bounds_cell();
-        let k1 = key.clone();
-        r.cx.effect(move |cx| cx[size].height, move |cx, h| {
-            if h > 0.0 && cx[heights].get(&k1) != Some(&h) { cx[heights].insert(k1.clone(), h); }
-        });
-        // Its place in the whole list, not the window: kept by the row
-        // (only the window's rows exist).
-        let index = r.cx.input(0usize);
-        let k0 = key.clone();
-        r.cx.effect(move |cx| cx[keys].iter().position(|k| *k == k0).unwrap_or(0), move |cx, at| cx.set(index, at));
-        let view = row(Row { cx: &mut *r.cx, item: r.item, index, presence: super::regions::Presence::IN });
-        let (k2, k3, k4) = (key.clone(), key.clone(), key);
-        let slot = r.cx.node_ref();
-        r.cx.effect(move |cx| cx[want].as_ref() == Some(&k4) && cx[slot].is_some(), move |cx, go| {
-            if !go { return; }
-            let cx = cx;
-            cx[want] = None;
-            if let Some(el) = cx[slot] { el.focus_within(); }
-        });
-        div().bounds(size).node_ref(slot)
-            .on(crate::rx::FocusWithin, move |cx, &on| {
-                let cx = cx;
-                if on { if cx[pinned].as_ref() != Some(&k2) { cx[pinned] = Some(k2.clone()); } }
-                else if cx[pinned].as_ref() == Some(&k2) { cx[pinned] = None; }
-            })
-            .style_with(move |cx, s| match &cx[pinned_place] {
-                Some((k, top)) if *k == k3 => {
-                    use crate::view::arrange::{ItemBuilder, OverlayItem};
-                    let mut s = s;
-                    s.refine(&OverlayItem::out_of_flow().left(px(0.0)).right(px(0.0)).top(px(*top)).into_spec().base);
-                    s
-                }
-                _ => s,
-            })
-            .child(view).into()
-    });
-    let container = div().scroll_offset(offset).bounds(viewport)
-        .child(div().style_with(move |cx, s| s.h(px(cx[tops][cx[shown].0] as f32 / UNIT as f32))))
-        .child(rows)
-        .child(div().style_with(move |cx, s| { let t = &cx[tops]; s.h(px((t[t.len() - 1] - t[cx[shown].1]) as f32 / UNIT as f32)) }));
-    KeyedVirtualList { container, offset, tops, keys, viewport, anchor_end, want }
+/// A list's rows' tops, to read in rules and handlers ([`top`]).
+#[derive(Clone, Copy)]
+pub struct Tops<'b>(&'b dyn TopAt<'b>);
+
+trait TopAt<'b> {
+    fn top_at(&self, cx: &Ctx<'b>, index: usize) -> i64;
 }
 
-/// A list built by [`ForEach::virtualized`](super::ForEach::virtualized): its container, to style and give
-/// an id, and the queries and moves a timeline or a grid needs (sheet
-/// row 35): which rows show, where a row is, and scrolling to one.
+impl<'b, K: Ord + Clone + 'static> TopAt<'b> for Window<'b, K> {
+    fn top_at(&self, cx: &Ctx<'b>, index: usize) -> i64 { self.read(cx, |t| t.top_at(index)) }
+}
+
+/// A windowed list ([`ForEach::virtualized`](super::ForEach::virtualized),
+/// [`ForEachIn::virtualized`](super::ForEachIn::virtualized)): its
+/// container, to style and give an id, and the queries and moves a
+/// timeline or a grid needs (sheet row 35): which rows show, where a row
+/// is, and scrolling to one.
 pub struct KeyedVirtualList<'b, K: 'static> {
     container: Element<'b>,
     /// Its scroll offset: written as it scrolls; write it to scroll.
     pub offset: Input<'b, (f32, f32)>,
-    tops: Derived<'b, Vec<i64>>,
-    keys: Derived<'b, Vec<K>>,
-    viewport: crate::rx::Derived<'b, crate::paint::Bounds>,
-    anchor_end: &'b core::cell::Cell<bool>,
-    want: Input<'b, Option<K>>,
+    window: &'b Window<'b, K>,
 }
 
 /// Where a scrolled-to row lands.
@@ -189,15 +437,15 @@ impl<'b, K: Ord + Clone + 'static> KeyedVirtualList<'b, K> {
     /// Keeps the last row showing in place instead of the first (a chat
     /// timeline): content growing or arriving above it pushes what is
     /// above up, and a list scrolled to its end stays at its end.
-    pub fn anchor_end(self) -> Self { self.anchor_end.set(true); self }
+    pub fn anchor_end(self) -> Self { self.window.anchor_end.set(true); self }
     /// Row `index`'s top in the list's content, from measured heights and
     /// the estimate: `cx[list.offset] = (0.0, list.top_of(cx, 600))` scrolls
     /// to it (sheet row 35).
-    pub fn top_of(&self, cx: &Ctx<'b>, index: usize) -> f32 { top(cx, self.tops, index) }
+    pub fn top_of(&self, cx: &Ctx<'b>, index: usize) -> f32 { pixels(self.window.top_at(cx, index)) }
     /// The rows' tops, to read positions from handlers after the list is built.
-    pub fn tops(&self) -> Derived<'b, Vec<i64>> { self.tops }
+    pub fn tops(&self) -> Tops<'b> { Tops(self.window) }
     /// A handle to query and move the list from handlers after it is built.
-    pub fn handle(&self) -> ListHandle<'b, K> { ListHandle { offset: self.offset, tops: self.tops, keys: self.keys, viewport: self.viewport, want: self.want } }
+    pub fn handle(&self) -> ListHandle<'b, K> { ListHandle { window: self.window } }
 }
 
 impl<K: 'static> Styled for KeyedVirtualList<'_, K> {
@@ -208,13 +456,9 @@ impl<'b, K: 'static> From<KeyedVirtualList<'b, K>> for View<'b> {
     fn from(list: KeyedVirtualList<'b, K>) -> View<'b> { list.container.into() }
 }
 
-/// A keyed list's queries and moves, usable from any handler or rule.
+/// A windowed list's queries and moves, usable from any handler or rule.
 pub struct ListHandle<'b, K: 'static> {
-    offset: Input<'b, (f32, f32)>,
-    tops: Derived<'b, Vec<i64>>,
-    keys: Derived<'b, Vec<K>>,
-    viewport: crate::rx::Derived<'b, crate::paint::Bounds>,
-    want: Input<'b, Option<K>>,
+    window: &'b Window<'b, K>,
 }
 
 impl<K> Clone for ListHandle<'_, K> {
@@ -226,34 +470,40 @@ impl<'b, K: Ord + Clone + 'static> ListHandle<'b, K> {
     /// The rows that show, wholly or in part: `start..end` in list order.
     /// Reactive: a rule reading it follows scrolling and new rows.
     pub fn visible(&self, cx: &Ctx<'b>) -> core::ops::Range<usize> {
-        let (a, b) = window(&cx[self.tops], units(cx[self.offset].1), units(cx[self.viewport].height), 0);
+        let (at, height) = self.window.view(cx);
+        let (a, b) = self.window.read(cx, |t| t.meeting(at, at + height));
         a..b
     }
     /// The keys of the rows that show.
-    pub fn visible_keys(&self, cx: &Ctx<'b>) -> Vec<K> { cx[self.keys][self.visible(cx)].to_vec() }
+    pub fn visible_keys(&self, cx: &Ctx<'b>) -> Vec<K> {
+        let v = self.visible(cx);
+        self.window.read(cx, |t| t.keys(v.start, v.end))
+    }
+    /// How many rows the list has.
+    pub fn len(&self, cx: &Ctx<'b>) -> usize { self.window.read(cx, |t| t.len()) }
+    /// Whether it has none.
+    pub fn is_empty(&self, cx: &Ctx<'b>) -> bool { self.len(cx) == 0 }
     /// Where `key`'s row is in the list order, if it is in the list.
-    pub fn index_of(&self, cx: &Ctx<'b>, key: &K) -> Option<usize> { cx[self.keys].iter().position(|k| k == key) }
+    pub fn index_of(&self, cx: &Ctx<'b>, key: &K) -> Option<usize> { self.window.read(cx, |t| t.index_of(key)) }
     /// Whether the viewport is at the end of the list (a timeline following
     /// its newest message).
     pub fn at_end(&self, cx: &Ctx<'b>) -> bool {
-        let t = &cx[self.tops];
-        units(cx[self.offset].1) + units(cx[self.viewport].height) >= t[t.len() - 1]
+        let (at, height) = self.window.view(cx);
+        at + height >= self.window.read(cx, |t| t.total())
     }
     /// Scrolls so that `key`'s row shows, placed by `align`; whether it is
     /// in the list. Rows not yet measured take the estimate, and anchoring
     /// keeps the row in place as they are.
     pub fn scroll_to(&self, cx: &mut Ctx<'b>, key: &K, align: Align) -> bool {
-        let Some(i) = self.index_of(cx, key) else { return false };
-        let t = &cx[self.tops];
-        let (top, bottom, end) = (t[i], t[i + 1], t[t.len() - 1]);
-        let height = units(cx[self.viewport].height);
-        let at = units(cx[self.offset].1);
+        let Some((top, h, end)) = self.window.read(cx, |t| Some((t.top_of(key)?, t.height(key)?, t.total()))) else { return false };
+        let bottom = top + h;
+        let (at, height) = self.window.view(cx);
         let next = match align {
             Align::Start => top,
             Align::End => bottom - height,
             Align::Nearest => if top < at { top } else if bottom > at + height { bottom - height } else { at },
         }.clamp(0, (end - height).max(0));
-        if next != at { cx[self.offset].1 = next as f32 / UNIT as f32; }
+        if next != at { cx[self.window.offset].1 = pixels(next); }
         true
     }
     /// Moves focus to `key`'s row (its first focusable element), scrolling
@@ -261,14 +511,14 @@ impl<'b, K: Ord + Clone + 'static> ListHandle<'b, K> {
     /// virtual list (sheet rows 47 and 48). Whether it is in the list.
     pub fn focus(&self, cx: &mut Ctx<'b>, key: &K) -> bool {
         if !self.scroll_to(cx, key, Align::Nearest) { return false; }
-        cx[self.want] = Some(key.clone());
+        cx[self.window.want] = Some(key.clone());
         true
     }
     /// Scrolls to the end: the newest row of a timeline.
     pub fn scroll_to_end(&self, cx: &mut Ctx<'b>) {
-        let t = &cx[self.tops];
-        let next = (t[t.len() - 1] - units(cx[self.viewport].height)).max(0);
-        if next != units(cx[self.offset].1) { cx[self.offset].1 = next as f32 / UNIT as f32; }
+        let (at, height) = self.window.view(cx);
+        let next = (self.window.read(cx, |t| t.total()) - height).max(0);
+        if next != at { cx[self.window.offset].1 = pixels(next); }
     }
 }
 
