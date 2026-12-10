@@ -2506,6 +2506,14 @@ impl Graph {
     }
 
 
+    /// Elements' layout rules and text styles, resolved with caches shared
+    /// across the calls: a sweep over every element (the scene's style
+    /// check) resolves each ancestor once, not once per descendant.
+    pub(crate) fn style_resolver(&self) -> impl FnMut(El) -> (crate::style::LayoutDefaults, ResolvedText) + '_ {
+        let (mut rules, mut text) = (hashbrown::HashMap::new(), hashbrown::HashMap::new());
+        move |el| (attribute::resolve::<RustVec, _, _>(&Rules(self), &mut rules, el).rules, attribute::resolve::<RustVec, _, _>(&TextStyle(self), &mut text, el))
+    }
+
     pub(crate) fn resolved_text(&self, el: El) -> ResolvedText {
         let resolved = attribute::resolve::<RustVec, _, _>(&TextStyle(self), &mut hashbrown::HashMap::new(), el);
         #[cfg(debug_assertions)]

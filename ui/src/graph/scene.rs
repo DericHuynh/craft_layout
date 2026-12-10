@@ -493,12 +493,14 @@ fn check_resolved() {
         if !*ON.get_or_init(|| std::env::var("CRAFT_SCENE_STYLE").as_deref() == Ok("check")) { return; }
         let Some(pairs) = with_live(|l| l.all().into_iter().map(|s| (s, l.scene.style_of(&l.cx, s).cloned())).collect::<Vec<_>>()) else { return };
         super::with(|g| {
+            let mut resolve = g.style_resolver();
             for (s, resolved) in pairs {
                 let Some(el) = g.tree.at(s.index()) else { continue };
                 if !g.tree.contains(el) || g.data(el).is_none() { continue; }
                 let Some(resolved) = resolved else { panic!("the scene resolved no style for {el:?}") };
-                assert_eq!(resolved.layout_rules(), g.layout_rules(el), "the scene's layout rules for {el:?} differ from the store's");
-                assert_eq!(resolved.text, g.resolved_text(el), "the scene's text style for {el:?} differs from the store's");
+                let (rules, text) = resolve(el);
+                assert_eq!(resolved.layout_rules(), rules, "the scene's layout rules for {el:?} differ from the store's");
+                assert_eq!(resolved.text, text, "the scene's text style for {el:?} differs from the store's");
                 assert_eq!(Some(&*resolved.params), g.tree.params(el), "the scene's layout parameters for {el:?} differ from the store's");
                 assert_eq!(resolved.floor, g.floor_of(el), "the scene's content floor for {el:?} differs from the store's");
             }

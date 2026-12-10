@@ -191,18 +191,23 @@ mod tests {
     fn superellipse_support_matches_its_curve() {
         for n in [1.0f32, 1.5, 3.0, 4.0, 7.0] {
             let shape = Shape::new([0.0, 0.0, 120.0, 80.0], [30.0, 10.0, 25.0, 0.0]).with_corners(n);
+            // The outline, sampled: on every grid line (every 0.4 px, the
+            // edges included) the points inside are one run (the shape is
+            // convex), so its two ends are where a direction reaches
+            // furthest along the line.
+            let mut ends = alloc::vec::Vec::new();
+            let mut run = |points: &mut dyn Iterator<Item = (f32, f32)>| {
+                let inside: alloc::vec::Vec<(f32, f32)> = points.filter(|&(x, y)| shape.contains(x, y)).collect();
+                ends.extend(inside.first().copied());
+                ends.extend(inside.last().copied());
+            };
+            for j in (0..=800).step_by(4) { run(&mut (0..=1200).map(|i| (i as f32 * 0.1, j as f32 * 0.1))); }
+            for i in (0..=1200).step_by(4) { run(&mut (0..=800).map(|j| (i as f32 * 0.1, j as f32 * 0.1))); }
             for k in 0..32 {
                 let t = core::f32::consts::TAU * k as f32 / 32.0;
                 let (dx, dy) = (libm::cosf(t), libm::sinf(t));
                 // The largest p · d over points on the outline, sampled.
-                let mut most = f32::NEG_INFINITY;
-                for i in 0..=1200 {
-                    for j in 0..=800 {
-                        if (i % 4 != 0 && j % 4 != 0) && !(i == 0 || j == 0 || i == 1200 || j == 800) { continue; }
-                        let (x, y) = (i as f32 * 0.1, j as f32 * 0.1);
-                        if shape.contains(x, y) { most = most.max(x * dx + y * dy); }
-                    }
-                }
+                let most = ends.iter().fold(f32::NEG_INFINITY, |most, &(x, y)| most.max(x * dx + y * dy));
                 let h = shape.support(dx, dy);
                 assert!((h - most).abs() < 0.2, "n {n}, direction {t}: support {h} vs sampled {most}");
                 let (bx, by) = shape.boundary(dx, dy);

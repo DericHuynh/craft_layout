@@ -135,12 +135,17 @@ fn live() -> isize {
     LIVE.load(Ordering::Relaxed)
 }
 
+/// The larger of the two counts an element's bytes are measured between
+/// (the smaller is half): the bytes grow linearly, so their difference over
+/// the difference in count is an element's.
+const LARGE: usize = 2000;
+
 /// Live bytes after mounting, laying out and painting `n` elements built
 /// by `item`, each a child of one column.
 fn mounted(n: usize, item: for<'x> fn(&mut Ui<'x>, usize) -> View<'x>) -> isize {
     let before = live();
     let blocks = COUNT.load(Ordering::Relaxed);
-    TRACK.store(usize::from(n == 4000), Ordering::Relaxed);
+    TRACK.store(usize::from(n == LARGE), Ordering::Relaxed);
     let mut app = Harness::measured(800.0, 600.0, move |cx| {
         let mut column = column();
         for i in 0..n {
@@ -150,7 +155,7 @@ fn mounted(n: usize, item: for<'x> fn(&mut Ui<'x>, usize) -> View<'x>) -> isize 
     });
     let _ = app.frame();
     TRACK.store(0, Ordering::Relaxed);
-    if n == 4000 {
+    if n == LARGE {
         big_report(n);
         println!("  live allocations per element: {:.2}", (COUNT.load(Ordering::Relaxed) - blocks) as f64 / n as f64);
         let classes: Vec<String> = (0..13).filter_map(|c| {
@@ -172,7 +177,7 @@ fn mounted(n: usize, item: for<'x> fn(&mut Ui<'x>, usize) -> View<'x>) -> isize 
 fn per_element(name: &str, item: for<'x> fn(&mut Ui<'x>, usize) -> View<'x>) -> f64 {
     // `MEMORY_ONLY=<part of a name>`: that kind alone (for a heap profiler).
     if std::env::var("MEMORY_ONLY").is_ok_and(|only| !name.contains(&only)) { return 0.0; }
-    let (small, large) = (2000, 4000);
+    let (small, large) = (LARGE / 2, LARGE);
     // Warm caches (fonts, shaping) so they count as fixed.
     let _ = mounted(10, item);
     let count = COUNT.load(Ordering::Relaxed);
@@ -330,8 +335,8 @@ fn list_costs() {
         // `MEMORY_LIST_N=<n>`: n rows alone (for a heap profiler).
         if let Some(n) = std::env::var("MEMORY_LIST_N").ok().and_then(|n| n.parse().ok()) { let _ = mounted_list(n, template); continue; }
         let _ = mounted_list(10, template);
-        let (a, b) = (mounted_list(1000, template), mounted_list(2000, template));
-        println!("{name}: {:.1} bytes per row", (b - a) as f64 / 1000.0);
+        let (a, b) = (mounted_list(500, template), mounted_list(1000, template));
+        println!("{name}: {:.1} bytes per row", (b - a) as f64 / 500.0);
     }
 }
 
