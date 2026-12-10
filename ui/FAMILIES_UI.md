@@ -347,3 +347,8 @@ small part: what a row holds is now its elements' records (the store's
 the scene's collections and projections, ~4.5 KB), its texts (~6.5 KB)
 and the engine's slot records and members (~5.5 KB). Those are the next
 cuts: shared text blocks, per-site element columns, repeated subtrees.
+
+Shared text blocks (`TextSystem::shared`): an element's laid-out text is
+shared with the element that lately showed the same words in the same
+format (a row's labels and buttons), most recent first; text with styled
+runs is its own. Inbox list row: `row` 40,430, `template` 38,330.

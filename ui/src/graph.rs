@@ -625,7 +625,9 @@ pub(crate) struct TextPart {
     /// Its runs with styles of their own (`Text::spans`), colors
     /// resolved; boxed, since few texts have any.
     spans: Option<Box<Vec<crate::text::TextSpan>>>,
-    block: Watched<Option<TextBlock>, { class::TEXT }>,
+    /// Shared with every element showing the same words the same way
+    /// (`TextSystem::shared`).
+    block: Watched<Option<Rc<TextBlock>>, { class::TEXT }>,
     text_style: Watched<ResolvedText, { class::TEXT }>,
     /// Which laying out of its text this is, unique to it: it changes
     /// whenever its size at some width may (its block or text style).
@@ -891,7 +893,7 @@ impl Node {
     }
 
     pub(crate) fn block(&self) -> Option<&TextBlock> {
-        self.text_part.as_ref().and_then(|part| part.block.as_ref())
+        self.text_part.as_ref().and_then(|part| part.block.as_deref())
     }
 
     /// Its text's size, wrapped at `wrap` or on one line: what layout
@@ -2577,8 +2579,8 @@ impl Graph {
         let Some(data) = self.tree.context(el) else { return };
         let isolates = data.text_part.as_ref().map_or(&[][..], |part| &part.isolates[..]);
         let block = match resolved.transform {
-            Transform::None => self.text.layout_rich(data.text(), format, isolates, data.text_spans()),
-            transform => self.text.layout(&transform_text(data.text(), transform), format),
+            Transform::None => self.text.shared(data.text(), format, isolates, data.text_spans()),
+            transform => self.text.shared(&transform_text(data.text(), transform), format, &[], &[]),
         };
         if let Some(data) = self.data_mut(el) {
             let part = data.text_part_mut();

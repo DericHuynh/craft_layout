@@ -484,14 +484,19 @@ pub(crate) struct TextSystem {
     asked: Vec<String>,
     /// Characters already asked of the fallback source.
     asked_chars: alloc::collections::BTreeSet<char>,
+    /// The blocks lately laid out, most recent first (`shared`).
+    blocks: Vec<(Box<str>, TextFormat, Box<[(u32, u32)]>, Rc<TextBlock>)>,
 }
+
+/// Blocks kept to share, at most: more than a list row's texts.
+const BLOCKS_KEPT: usize = 48;
 
 const SHAPE_CACHE_LIMIT: usize = 16_384;
 
 impl TextSystem {
     pub(crate) fn new() -> Self {
         #[allow(unused_mut)]
-        let mut system = Self { faces: Vec::new(), shaped: HashMap::new(), shaped_count: 0, outlines: HashMap::new(), ink: Vec::new(), asked: Vec::new(), asked_chars: alloc::collections::BTreeSet::new() };
+        let mut system = Self { faces: Vec::new(), shaped: HashMap::new(), shaped_count: 0, outlines: HashMap::new(), ink: Vec::new(), asked: Vec::new(), asked_chars: alloc::collections::BTreeSet::new(), blocks: Vec::new() };
         #[cfg(feature = "font-inter")]
         system.add_font(INTER);
         system
@@ -515,12 +520,15 @@ impl TextSystem {
         let family = name(skrifa::string::StringId::TYPOGRAPHIC_FAMILY_NAME).or_else(|| name(skrifa::string::StringId::FAMILY_NAME)).unwrap_or_default().to_lowercase();
         let mono = font.post().is_ok_and(|post| post.is_fixed_pitch() != 0) || family.contains("mono");
         self.faces.push(Face { font, data: shaper_data, upem, weight_axis, weight, italic, family, mono, width_axis, opsz_axis, instances: Vec::new() });
+        // A block laid out before may choose this face now.
+        self.blocks.clear();
         true
     }
 
     pub(crate) fn clear_caches(&mut self) {
         self.shaped.clear();
         self.shaped_count = 0;
+        self.blocks.clear();
         self.outlines.clear();
         self.ink.clear();
     }
@@ -846,6 +854,23 @@ impl TextSystem {
     }
 
     /// Shape `text` for a node.
+    /// `text` laid out, shared with the element that lately showed the same
+    /// words with the same format and isolates (a list's rows: their
+    /// labels and buttons say the same, laid out once). Text with styled
+    /// runs is its own.
+    pub(crate) fn shared(&mut self, text: &str, format: TextFormat, isolates: &[(u32, u32)], spans: &[TextSpan]) -> Rc<TextBlock> {
+        if !spans.is_empty() { return Rc::new(self.layout_rich(text, format, isolates, spans)); }
+        if let Some(i) = self.blocks.iter().position(|(t, f, iso, _)| &**t == text && *f == format && **iso == *isolates) {
+            let found = self.blocks[i].3.clone();
+            if i > 0 { self.blocks[..=i].rotate_right(1); }
+            return found;
+        }
+        let block = Rc::new(self.layout_rich(text, format, isolates, &[]));
+        if self.blocks.len() == BLOCKS_KEPT { self.blocks.pop(); }
+        self.blocks.insert(0, (text.into(), format, isolates.into(), block.clone()));
+        block
+    }
+
     pub(crate) fn layout(&mut self, text: &str, format: TextFormat) -> TextBlock {
         self.layout_isolated(text, format, &[])
     }
