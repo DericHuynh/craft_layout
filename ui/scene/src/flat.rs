@@ -33,9 +33,15 @@ pub(crate) trait View {
     fn live(&self, el: El) -> bool;
     fn params(&self, el: El) -> Option<Lent<'_>>;
     fn parent(&self, el: El) -> Option<El>;
-    /// How many times it was moved (`Node::moves`).
-    fn moves(&self, _el: El) -> u32 { 0 }
-    fn children(&self, el: El) -> &[El];
+    fn first_child(&self, el: El) -> Option<El>;
+    fn next_sibling(&self, el: El) -> Option<El>;
+    fn prev_sibling(&self, el: El) -> Option<El>;
+    /// Its depth (the root's 0).
+    fn depth(&self, el: El) -> u32;
+    /// Its children, in order.
+    fn children(&self, el: El) -> impl Iterator<Item = El> + '_ {
+        core::iter::successors(self.first_child(el), move |&c| self.next_sibling(c))
+    }
     /// Whether it has content to measure.
     fn has_content(&self, el: El) -> bool;
     /// Its content's size wrapped at `wrap`.
@@ -59,7 +65,7 @@ pub(crate) trait View {
             refused: self.refused(el, params.as_deref().unwrap_or(&LayoutParams::DEFAULT)),
             parent_free: false,
             measurer: if text { self.measurer(el) } else { None },
-            params, parent, children: self.children(el).len(), content: self.has_content(el), wraps: self.wraps(el),
+            params, parent, children: self.children(el).take(2).count(), content: self.has_content(el), wraps: self.wraps(el),
         }
     }
 }
@@ -134,11 +140,8 @@ pub(crate) struct Flat {
     /// Stretches moved since taken (`take_shifted`): each first child and
     /// how far it and every later sibling moved, published.
     shifted: Vec<(El, [Len; 2])>,
-    /// Each element's move count as last placed (`View::moves`), by
-    /// element.
-    moves: Vec<u32>,
-    /// Depths found by `apply`, kept between runs.
-    depths: crate::Depths,
+    /// By element, whether `apply` is to place it (scratch).
+    pending: Vec<bool>,
 }
 
 /// Two lengths that add: a corner's shift.
@@ -167,7 +170,7 @@ impl Flat {
         let (mut tree, node) = Tree::new(spec);
         // Its nodes are the scene's elements: element `e` in slot `e`.
         tree.numbered();
-        let mut flat = Flat { specs, tree, uncarried, keys: Vec::new(), published: false, free: alloc::collections::BTreeSet::new(), corners: Vec::new(), placed: Vec::new(), now: Vec::new(), was: Vec::new(), shown: Vec::new(), open: Vec::new(), marked: Vec::new(), open_left: Vec::new(), sizes: Vec::new(), steady: Vec::new(), runs: Default::default(), shifted: Vec::new(), moves: Vec::new(), depths: Default::default() };
+        let mut flat = Flat { specs, tree, uncarried, keys: Vec::new(), published: false, free: alloc::collections::BTreeSet::new(), corners: Vec::new(), placed: Vec::new(), now: Vec::new(), was: Vec::new(), shown: Vec::new(), open: Vec::new(), marked: Vec::new(), open_left: Vec::new(), sizes: Vec::new(), steady: Vec::new(), runs: Default::default(), shifted: Vec::new(), pending: Vec::new() };
         if view.params(root).is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { flat.free.insert(root); }
         flat.map(root, node);
         flat.add_below(view, root);
@@ -220,14 +223,19 @@ impl Flat {
         // In preorder, each list in order: elements are numbered so, and
         // the scene finds each one's entries after the last one's.
         let Some(root) = self.node(el) else { return };
-        let mut stack: Vec<(El, FlatNode)> = view.children(el).iter().rev().map(|&c| (c, root)).collect();
+        let mut stack: Vec<(El, FlatNode)> = Vec::new();
+        let at = stack.len();
+        stack.extend(view.children(el).map(|c| (c, root)));
+        stack[at..].reverse();
         while let Some((c, pn)) = stack.pop() {
             if self.node(c).is_none() { self.add(view, c, pn, None); }
             let Some(cn) = self.node(c) else { continue };
             // Moved here from elsewhere this run (so touched): declared,
             // with what is below it, in its own turn.
             if self.tree.parent(cn) != Some(pn) { continue; }
-            stack.extend(view.children(c).iter().rev().map(|&k| (k, cn)));
+            let at = stack.len();
+            stack.extend(view.children(c).map(|k| (k, cn)));
+            stack[at..].reverse();
         }
     }
 
@@ -288,16 +296,6 @@ impl Flat {
     /// The stretches moved since the last call: each first child and how
     /// far it and its later siblings moved (published units). Their
     /// rectangles in `bounds` are less those moves (`shift_of`).
-    fn moves_of(&self, el: El) -> u32 {
-        self.moves.get(el.0 as usize).copied().unwrap_or(0)
-    }
-
-    fn set_moves(&mut self, el: El, moves: u32) {
-        let e = el.0 as usize;
-        if self.moves.len() <= e { if moves == 0 { return; } self.moves.resize(e + 1, 0); }
-        self.moves[e] = moves;
-    }
-
     pub(crate) fn take_shifted(&mut self) -> Vec<(El, [Len; 2])> {
         core::mem::take(&mut self.shifted)
     }
@@ -320,9 +318,10 @@ impl Flat {
     }
 
     /// Applies a run's edits: `touched`, the elements whose inputs,
-    /// resolved style or child list changed. `false`: the root changed
-    /// kind, and the tree is to be built again.
-    pub(crate) fn apply(&mut self, view: &impl View, mut touched: Vec<El>) -> bool {
+    /// resolved style or links changed, of which `relinked` were relinked
+    /// (added, moved, or a parent whose children changed). `false`: the
+    /// root changed kind, and the tree is to be built again.
+    pub(crate) fn apply(&mut self, view: &impl View, mut touched: Vec<El>, relinked: &[El]) -> bool {
         touched.sort_unstable();
         touched.dedup();
         let mut removed = false;
@@ -351,94 +350,76 @@ impl Flat {
         }
         again.sort_unstable();
         again.dedup();
-        // Every change to a list is an edit of the elements it adds, moves
-        // or removes (the scene writes each one's node; a move within a
-        // list counts in its `moves`), and the others keep their order:
-        // placing each added or moved element before its next sibling,
-        // from the last of a list's to the first, puts the list in order
-        // (each one's next sibling stands where it goes by then). A new
-        // node goes in before its next sibling where that one stands (a
-        // row inserted above others): its parent's list needs no move (a
-        // move relinks the parent, which the solve then lays out from all
-        // its children).
-        let needs_place = |this: &Self, el: El, parent: El| -> bool {
-            let Some(pn) = this.node(parent) else { return false };
-            match this.node(el) {
-                None => true,
-                Some(n) => this.tree.parent(n) != Some(pn) || this.moves_of(el) != view.moves(el),
-            }
+        // To place: each relinked element (added, or moved: its parent's
+        // list or another), and each whose node is missing or under
+        // another parent. The others keep their order in their lists:
+        // placing each run of placed siblings, from its last to its first,
+        // before the next sibling that stays puts every list in order
+        // (`ui/OWNERSHIP.md`, O2: no list is read whole, no index sought).
+        let mut pending = core::mem::take(&mut self.pending);
+        let mut marked: Vec<El> = Vec::new();
+        let mut mark = |pending: &mut Vec<bool>, el: El| {
+            let i = el.0 as usize;
+            if pending.len() <= i { pending.resize(i + 1, false); }
+            if !pending[i] { pending[i] = true; marked.push(el); }
         };
-        let mut depths = core::mem::take(&mut self.depths);
-        depths.start();
-        // By depth (parents first), then each list's places from its end.
-        let mut again: Vec<(u32, u32, core::cmp::Reverse<usize>, El, Option<usize>)> = again.into_iter().map(|el| {
-            let depth = depths.of(el, |e| Some(view.parent(e))).unwrap_or(0);
-            match view.parent(el) {
-                Some(parent) if needs_place(self, el, parent) => {
-                    // (Not found in its list, where the scene is in error:
-                    // the list is read whole.)
-                    let at = index_in(view.children(parent), el).or(Some(usize::MAX));
-                    (depth, parent.0, core::cmp::Reverse(at.unwrap_or(0)), el, at)
-                }
-                Some(parent) => (depth, parent.0, core::cmp::Reverse(usize::MAX), el, None),
-                None => (depth, u32::MAX, core::cmp::Reverse(0), el, None),
-            }
-        }).collect();
-        self.depths = depths;
+        for &el in relinked {
+            if view.live(el) && view.parent(el).is_some() { mark(&mut pending, el); }
+        }
+        for &el in &again {
+            let Some(parent) = view.parent(el) else { continue };
+            let pn = self.node(parent);
+            if self.node(el).is_none_or(|n| pn.is_some() && self.tree.parent(n) != pn) { mark(&mut pending, el); }
+        }
+        // Relinked elements not touched otherwise are declared too (their
+        // parent's layout may make them free items).
+        let is = |pending: &Vec<bool>, el: El| pending.get(el.0 as usize).copied().unwrap_or(false);
+        again.extend(marked.iter().copied());
+        // Parents first.
+        let mut again: Vec<(u32, El)> = again.into_iter().map(|el| (view.depth(el), el)).collect();
         again.sort_unstable();
-        // Lists whose order is to be read whole: where an element's next
-        // sibling has no node to go before.
+        again.dedup();
+        // Lists to be read whole: where a run's next sibling has no node
+        // under the parent's.
         let mut parents: Vec<El> = Vec::new();
-        for &(_, _, _, el, at) in &again {
+        let mut run: Vec<El> = Vec::new();
+        for &(_, el) in &again {
             let Some(parent) = view.parent(el) else {
-                if let Some(n) = self.node(el) && !self.set(view, el, n) { return false; }
+                if let Some(n) = self.node(el) && !self.set(view, el, n) { self.clear_pending(pending, &marked); return false; }
                 continue;
             };
+            if !is(&pending, el) {
+                if let Some(n) = self.node(el) { self.set(view, el, n); }
+                continue;
+            }
             let Some(pn) = self.node(parent) else { continue };
-            // Where it goes: before its next sibling's node (`None`: last).
-            let next = at.map(|i| view.children(parent).get(i.wrapping_add(1)).copied());
-            let before = next.flatten().and_then(|next| self.node(next));
-            if at == Some(usize::MAX) || (next.flatten().is_some() && before.is_none()) { parents.push(parent); }
-            match self.node(el) {
-                Some(n) if self.tree.parent(n) == Some(pn) => {
-                    self.set(view, el, n);
-                    // Moved within its list: before its next sibling (its
-                    // node read again: one of a new kind is built anew).
-                    if next.is_some() && let Some(n) = self.node(el) {
-                        self.set_moves(el, view.moves(el));
-                        if self.tree.next_sibling(n) != before {
-                            if !self.runs.is_empty() { self.fold_runs(pn.slot() as u32); }
-                            self.tree.move_to(n, pn, before);
-                        }
-                    }
-                }
-                Some(n) => {
-                    self.set_moves(el, view.moves(el));
-                    if !self.runs.is_empty() { self.out_of_runs(n.slot() as u32); self.fold_runs(pn.slot() as u32); }
-                    if !self.tree.move_to(n, pn, before) {
-                        self.out_of_runs_below(n);
-                        self.tree.remove(n);
-                        self.forget_gone();
-                        self.add(view, el, pn, before);
-                        self.add_below(view, el);
-                    } else {
-                        self.set(view, el, n);
-                    }
-                }
-                None => {
-                    self.set_moves(el, view.moves(el));
-                    self.add(view, el, pn, before);
-                    self.add_below(view, el);
-                }
+            // Its run of placed siblings, whole: from the first, to the
+            // sibling after the last.
+            let mut first = el;
+            while let Some(p) = view.prev_sibling(first) && is(&pending, p) { first = p; }
+            run.clear();
+            let mut at = Some(first);
+            while let Some(c) = at && is(&pending, c) { run.push(c); at = view.next_sibling(c); }
+            // The next sibling that stays and has a node (one with none is
+            // not in craft_flat's list).
+            let mut next = at;
+            while let Some(c) = next && self.node(c).is_none() { next = view.next_sibling(c); }
+            let mut before = next.and_then(|c| self.node(c));
+            if before.is_some_and(|b| self.tree.parent(b) != Some(pn)) { parents.push(parent); before = None; }
+            for &c in run.iter().rev() {
+                pending[c.0 as usize] = false;
+                self.place(view, c, pn, before);
+                before = self.node(c).or(before);
             }
         }
+        self.clear_pending(pending, &marked);
         // Children in the scene's order, where an element's place was not
         // found by its next sibling (else checked, in debug builds).
         #[cfg(debug_assertions)]
-        for &el in &touched {
+        for &(_, el) in &again {
             if !view.live(el) || parents.contains(&el) { continue; }
             let Some(pn) = self.node(el) else { continue };
-            let want: Vec<FlatNode> = view.children(el).iter().filter_map(|&c| self.node(c)).collect();
+            let want: Vec<FlatNode> = view.children(el).filter_map(|c| self.node(c)).collect();
             let have: Vec<FlatNode> = self.tree.children(pn).collect();
             debug_assert!(want == have, "{el:?}'s children are in the scene's order");
         }
@@ -446,7 +427,7 @@ impl Flat {
         parents.dedup();
         for p in parents {
             let Some(pn) = self.node(p) else { continue };
-            let want: Vec<FlatNode> = view.children(p).iter().filter_map(|&c| self.node(c)).collect();
+            let want: Vec<FlatNode> = view.children(p).filter_map(|c| self.node(c)).collect();
             let have: Vec<FlatNode> = self.tree.children(pn).collect();
             if want != have {
                 // The fewest moves: what stands in order stays.
@@ -455,6 +436,43 @@ impl Flat {
             }
         }
         true
+    }
+
+    /// The pending marks cleared, the scratch kept.
+    fn clear_pending(&mut self, mut pending: Vec<bool>, marked: &[El]) {
+        for el in marked { pending[el.0 as usize] = false; }
+        self.pending = pending;
+    }
+
+    /// Puts `el` under `pn` before `before` (`None`: last): declared again
+    /// where it has a node, added with its subtree where not.
+    fn place(&mut self, view: &impl View, el: El, pn: FlatNode, before: Option<FlatNode>) {
+        match self.node(el) {
+            Some(n) if self.tree.parent(n) == Some(pn) => {
+                self.set(view, el, n);
+                // (Its node read again: one of a new kind is built anew.)
+                if let Some(n) = self.node(el) && self.tree.next_sibling(n) != before && Some(n) != before {
+                    if !self.runs.is_empty() { self.fold_runs(pn.slot() as u32); }
+                    self.tree.move_to(n, pn, before);
+                }
+            }
+            Some(n) => {
+                if !self.runs.is_empty() { self.out_of_runs(n.slot() as u32); self.fold_runs(pn.slot() as u32); }
+                if !self.tree.move_to(n, pn, before) {
+                    self.out_of_runs_below(n);
+                    self.tree.remove(n);
+                    self.forget_gone();
+                    self.add(view, el, pn, before);
+                    self.add_below(view, el);
+                } else {
+                    self.set(view, el, n);
+                }
+            }
+            None => {
+                self.add(view, el, pn, before);
+                self.add_below(view, el);
+            }
+        }
     }
 
     /// Declares `el`'s node `n` again: in place where its kind stands, else
@@ -733,7 +751,7 @@ fn spec(view: &impl View, el: El, facts: Facts<'_>, specs: &mut Specs) -> Result
         changed = true;
     }
     if facts.parent_free && !params.item.free_placement {
-        let lone_root_child = parent.is_some_and(|p| view.parent(p).is_none() && view.children(p).len() == 1);
+        let lone_root_child = parent.is_some_and(|p| view.parent(p).is_none() && view.children(p).take(2).count() == 1);
         if !lone_root_child {
             if params.item.margin != LayoutParams::DEFAULT.item.margin { return Err("margins in a free layout".into()); }
             params.to_mut().item.free_placement = true;
@@ -785,14 +803,4 @@ fn spec(view: &impl View, el: El, facts: Facts<'_>, specs: &mut Specs) -> Result
 /// A column: what holds an element craft_flat cannot carry.
 fn placeholder() -> Spec { craft_flat::Stack::DEFAULT.into() }
 
-/// Where `el` is in `list`, searched from both ends at once: O(its
-/// distance from the nearer end) (a row inserted at the top or the bottom
-/// of a long list).
-fn index_in(list: &[El], el: El) -> Option<usize> {
-    let n = list.len();
-    for k in 0..n.div_ceil(2) {
-        if list[k] == el { return Some(k); }
-        if list[n - 1 - k] == el { return Some(n - 1 - k); }
-    }
-    None
-}
+

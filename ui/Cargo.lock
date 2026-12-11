@@ -104,8 +104,13 @@ dependencies = [
  "craft_flat",
  "craft_layout",
  "craft_planes",
+ "craft_space",
  "rand",
 ]
+
+[[package]]
+name = "craft_space"
+version = "0.1.0"
 
 [[package]]
 name = "craft_ui"

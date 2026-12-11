@@ -167,7 +167,9 @@ impl Space {
     /// A new slot, alone (no parent, no children), depth 0: a freed one
     /// first, its generation bumped.
     pub fn make(&self) -> u32 {
-        let s = match self.free.borrow_mut().pop() {
+        // (A freed slot made again by number, `make_at`, stays listed: skipped.)
+        let popped = { let mut free = self.free.borrow_mut(); loop { match free.pop() { Some(s) if self.alive.get(s as usize) => continue, f => break f } } };
+        let s = match popped {
             Some(s) => {
                 self.generations.set(s as usize, self.generations.get(s as usize).wrapping_add(1));
                 s
@@ -193,6 +195,7 @@ impl Space {
     /// mirroring another's numbering. Slots below it not yet made are made
     /// free.
     pub fn make_at(&self, s: u32) {
+        let again = s < self.len.get();
         while self.len.get() <= s {
             let t = self.len.get();
             self.len.set(t + 1);
@@ -204,12 +207,9 @@ impl Space {
             if t != s { self.free.borrow_mut().push(t); }
         }
         debug_assert!(!self.alive.get(s as usize), "slot {s} is not live");
-        let mut free = self.free.borrow_mut();
-        if let Some(i) = free.iter().rposition(|&f| f == s) {
-            free.swap_remove(i);
-            self.generations.set(s as usize, self.generations.get(s as usize).wrapping_add(1));
-        }
-        drop(free);
+        // Made before (freed, or made free below a later one): a new
+        // generation. It stays in the free list, which `make` skips.
+        if again { self.generations.set(s as usize, self.generations.get(s as usize).wrapping_add(1)); }
         self.links.set(s as usize, Link::NONE);
         self.depths.set(s as usize, 0);
         self.alive.set(s as usize, true);

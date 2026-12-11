@@ -20,6 +20,7 @@ parallel = ["craft_planes/std"]
 craft_layout = { path = "../..", default-features = false }
 craft_planes = { path = "../../reactive/planes" }
 craft_flat = { path = "../../flat", features = ["layout"] }
+craft_space = { path = "../../space" }
 
 [dev-dependencies]
 rand = "0.9"

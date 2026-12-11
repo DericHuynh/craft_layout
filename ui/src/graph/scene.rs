@@ -311,7 +311,7 @@ impl Live {
             while let Some((el, p)) = stack.pop() {
                 let kids: Vec<El> = tree.children(el).collect();
                 let s = sid(el);
-                scene.insert_as(cx, s, p, usize::MAX, styled(tree, el, g.viewport), Some(measured(tree, el)), kids.len());
+                scene.insert_as(cx, s, p, None, styled(tree, el, g.viewport), Some(measured(tree, el)));
                 stack.extend(kids.into_iter().rev().map(|c| (c, s)));
             }
         });
@@ -328,18 +328,12 @@ impl Live {
         if !self.has(p) { STALE.with(|s| s.set(true)); return }
         self.relinked = true;
         let me = Some(sid(el)).filter(|&s| self.has(s));
-        // From the end: rows mount and move before what ends their list.
-        // Found from both ends at once: a row at either end of a long list
-        // is found at once.
-        let at = tree.next_sibling(el).map(sid).filter(|&b| self.has(b)).and_then(|b| {
-            self.cx.get(self.scene.children, &p).and_then(|list| {
-                let at = index_in(list, b)?;
-                Some(if me.is_some_and(|me| index_in(list, me).is_some_and(|i| i < at)) { at - 1 } else { at })
-            })
-        }).unwrap_or(usize::MAX);
+        // Before its next sibling, as the store has it (the space's links:
+        // no list searched).
+        let before = tree.next_sibling(el).map(sid).filter(|&b| self.has(b) && self.scene.parent(&self.cx, b) == Some(p));
         match me {
-            Some(s) => self.scene.move_to(&mut self.cx, s, p, at),
-            None => self.scene.insert_as(&mut self.cx, sid(el), p, at, styled(tree, el, self.viewport), Some(measured(tree, el)), 0),
+            Some(s) => self.scene.move_before(&mut self.cx, s, p, before),
+            None => self.scene.insert_as(&mut self.cx, sid(el), p, before, styled(tree, el, self.viewport), Some(measured(tree, el))),
         }
     }
 
@@ -552,13 +546,3 @@ pub(crate) fn grid_cell(el: El) -> Option<[u32; 2]> {
     with_live(|l| { let s = sid(el); if l.has(s) { l.stats.grid_cell(s) } else { None } }).flatten()
 }
 
-/// Where `el` is in `list`, searched from both ends at once: O(its
-/// distance from the nearer end).
-fn index_in(list: &[craft_scene::El], el: craft_scene::El) -> Option<usize> {
-    let n = list.len();
-    for k in 0..n.div_ceil(2) {
-        if list[k] == el { return Some(k); }
-        if list[n - 1 - k] == el { return Some(n - 1 - k); }
-    }
-    None
-}

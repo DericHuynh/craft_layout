@@ -283,7 +283,7 @@ fn rebuilt(cx: &mut Cx, scene: Scene<Toy>) -> Scene<Toy> {
     let mut map = BTreeMap::from([(ROOT, ROOT)]);
     for &el in &order[1..] {
         let node = cx.get(scene.nodes, &el).unwrap().clone();
-        let parent = map[&node.parent.unwrap()];
+        let parent = map[&scene.parent(cx, el).unwrap()];
         map.insert(el, fresh.add(cx, parent, cx.get(scene.styles, &el).unwrap().clone(), node.content));
     }
     fresh
@@ -339,7 +339,7 @@ fn check(cx: &mut Cx, scene: Scene<Toy>, seed: u64, step: usize) {
     let mut map = BTreeMap::from([(ROOT, ROOT)]);
     for &el in &order[1..] {
         let node = cx.get(scene.nodes, &el).unwrap().clone();
-        let parent = map[&node.parent.unwrap()];
+        let parent = map[&scene.parent(cx, el).unwrap()];
         map.insert(el, fresh.add(cx, parent, cx.get(scene.styles, &el).unwrap().clone(), node.content));
     }
     for &el in &order {
