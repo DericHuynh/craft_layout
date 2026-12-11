@@ -52,6 +52,10 @@ required-features = ["std"]
 name = "parallel"
 required-features = ["std"]
 
+[[test]]
+name = "scatter"
+required-features = ["std"]
+
 [[example]]
 name = "parallel"
 required-features = ["std"]

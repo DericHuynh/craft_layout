@@ -196,21 +196,117 @@ impl Pool {
     /// it computes from values it read: `f` reads no cell (a context is
     /// not `Sync`, so `f` cannot hold one).
     pub fn map<T: Sync, R: Send>(&self, items: &[T], least: usize, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
-        let least = least.max(1);
-        let runs = (items.len() / least).min(self.threads * 4);
-        if self.threads < 2 || runs < 2 {
+        let runs = self.runs(items.len(), least);
+        if runs < 2 {
             return items.iter().map(f).collect();
         }
         let per = items.len().div_ceil(runs);
-        let mut out: Vec<Option<R>> = Vec::with_capacity(items.len());
-        out.resize_with(items.len(), || None);
+        let mut out: Vec<R> = Vec::with_capacity(items.len());
         let f = &f;
         self.pool.scope(|s| {
-            for (ins, outs) in items.chunks(per).zip(out.chunks_mut(per)) {
-                s.spawn(move |_| for (i, o) in ins.iter().zip(outs) { *o = Some(f(i)); });
+            // The spare capacity in runs of `per`, as `items` is: run `k`
+            // writes every place of its part (the zip is as long as both).
+            for (ins, outs) in items.chunks(per).zip(out.spare_capacity_mut()[..items.len()].chunks_mut(per)) {
+                s.spawn(move |_| for (i, o) in ins.iter().zip(outs) { o.write(f(i)); });
             }
         });
-        out.into_iter().map(|r| r.expect("each item mapped")).collect()
+        // SAFETY: the parts are `items.len()` places in all, each written
+        // by its run, and the scope returned: every run ended. A run that
+        // panicked made the scope panic before this (what the others
+        // wrote then leaks, never read).
+        unsafe { out.set_len(items.len()) };
+        out
+    }
+
+    /// How many runs `n` items of at least `least` each make on this pool:
+    /// below two, they are done on the calling thread.
+    fn runs(&self, n: usize, least: usize) -> usize {
+        if self.threads < 2 { return 1; }
+        (n / least.max(1)).min(self.threads * 4)
+    }
+
+    /// `f(slot, &mut out[slot])` for each of `slots`, which go up strictly,
+    /// in runs over the pool: `out` cut where a run's slots begin
+    /// (`split_at_mut`), so each run holds the part its slots are in. No
+    /// unsafe code: slots that do not go up, or past `out`, panic.
+    ///
+    /// For a level of a slot column (a tree's depth, gathered in slot
+    /// order) written in place: no values gathered and written after.
+    pub fn each_sorted<T: Send>(&self, slots: &[u32], out: &mut [T], least: usize, f: impl Fn(u32, &mut T) + Sync) {
+        let runs = self.runs(slots.len(), least);
+        if runs < 2 {
+            for &s in slots { f(s, &mut out[s as usize]); }
+            return;
+        }
+        let per = slots.len().div_ceil(runs);
+        let f = &f;
+        self.pool.scope(|sc| {
+            let mut rest = out;
+            // Where `rest` starts in `out`.
+            let mut at = 0usize;
+            for run in slots.chunks(per) {
+                let first = run[0] as usize;
+                let end = run[run.len() - 1] as usize + 1;
+                let skip = first.checked_sub(at).expect("slots go up");
+                let (_, tail) = core::mem::take(&mut rest).split_at_mut(skip);
+                let (part, tail) = tail.split_at_mut(end.checked_sub(first).expect("slots go up"));
+                rest = tail;
+                at = end;
+                sc.spawn(move |_| for &s in run { f(s, &mut part[(s as usize).checked_sub(first).expect("slots go up")]); });
+            }
+        });
+    }
+
+    /// `f(slot, &mut out[slot])` for each of `slots`, in any order, in runs
+    /// over the pool: each run writes through `out`'s address. Each slot is
+    /// checked to be in `out`.
+    ///
+    /// # Safety
+    ///
+    /// `slots` are pairwise distinct. Then no two runs, nor two calls of
+    /// one run, are handed the same place: the runs are a partition of
+    /// `slots`' positions, and distinct positions hold distinct slots
+    /// (`verus/scatter.rs`, `distinct_runs_disjoint`). A slot twice would
+    /// hand two threads one `&mut`.
+    pub unsafe fn each_distinct<T: Send>(&self, slots: &[u32], out: &mut [T], least: usize, f: impl Fn(u32, &mut T) + Sync) {
+        let runs = self.runs(slots.len(), least);
+        let len = out.len();
+        if runs < 2 {
+            for &s in slots { f(s, &mut out[s as usize]); }
+            return;
+        }
+        let per = slots.len().div_ceil(runs);
+        let base = Places(out.as_mut_ptr());
+        let f = &f;
+        self.pool.scope(|sc| {
+            for run in slots.chunks(per) {
+                sc.spawn(move |_| {
+                    let base = base;
+                    for &s in run {
+                        assert!((s as usize) < len, "slot {s} past the column ({len})");
+                        // SAFETY: in `out` (checked); `out` is borrowed
+                        // mutably for the whole call, and no other run nor
+                        // call is handed `s` (the caller's distinct slots).
+                        f(s, unsafe { &mut *base.0.add(s as usize) });
+                    }
+                });
+            }
+        });
+    }
+
+    /// [`Pool::each_distinct`] with its condition checked first (a bit per
+    /// place of `out`): `false`, doing nothing, where a slot repeats or is
+    /// past `out`.
+    pub fn each_distinct_checked<T: Send>(&self, slots: &[u32], out: &mut [T], least: usize, f: impl Fn(u32, &mut T) + Sync) -> bool {
+        let mut seen = alloc::vec![0u64; out.len().div_ceil(64)];
+        for &s in slots {
+            let (w, b) = (s as usize / 64, 1u64 << (s % 64));
+            if s as usize >= out.len() || seen[w] & b != 0 { return false; }
+            seen[w] |= b;
+        }
+        // SAFETY: each slot was seen once (the bits above).
+        unsafe { self.each_distinct(slots, out, least, f) };
+        true
     }
 
     /// A pool of `threads` threads for the process, made at first use: one
@@ -223,6 +319,15 @@ impl Pool {
     }
 }
 
+
+/// A column's address, handed to the runs of [`Pool::each_distinct`].
+struct Places<T>(*mut T);
+impl<T> Clone for Places<T> { fn clone(&self) -> Self { *self } }
+impl<T> Copy for Places<T> {}
+// SAFETY: a run reaches only the places of its own slots through it (see
+// `each_distinct`), of a `T: Send` column borrowed mutably by the call.
+unsafe impl<T: Send> Send for Places<T> {}
+unsafe impl<T: Send> Sync for Places<T> {}
 
 /// A run's cursor, alone on its cache line.
 #[repr(align(64))]

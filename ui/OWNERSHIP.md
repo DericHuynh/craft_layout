@@ -462,3 +462,96 @@ With the three, a row costs its data plus ~5–10 bytes: ~300 for this
 app. Below that is the data's own: the collection's and selection's
 entries (~40 bytes: a sorted index, keys, readers and sources words, a
 change log), dense by slot, and what the app stores (its strings).
+
+## 10. Parallelism across the graph
+
+What runs on several threads today, what would, and how a level of a slot
+column is written from several threads at once.
+
+### 10.1 Today
+
+Only style resolution splits: a level's values (`Grammar::step`) are
+computed with `Pool::map` and written into the `resolved` projection on one
+thread. At 5,000 rows (`bench_compare`, 4 cores) `CRAFT_THREADS=4` against
+`=1` gives mount 1,005 ms against 1,063 (−5%) and leaves every other op
+level. That matches the profile: of a 2,000-row run (6.5 G instructions),
+`step` is 8.1%, layout is 32% (`Flat::solve` 24%: `propagate_in` 14%,
+`solve_all` 10%), so a perfect split of `step` saves at most ~6%.
+
+### 10.2 Writing a level in place
+
+A level of a column (a tree depth, or any set of slots computed from what
+the levels above left) is written by `f(slot, &mut out[slot])`. Three ways
+were weighed (`craft_planes::Pool`, `tests/scatter.rs`):
+
+- **`each_sorted`, `split_at_mut`.** Slots strictly ascending (a level from
+  resolve's `(depth, El)` queue is). The runs cut `out` in order: run `k`
+  takes `out[first(k)..end(k)]`, one `split_at_mut` past the last run's
+  end and one at its own. Safe code; slots out of order or past `out`
+  panic, never alias.
+- **`get_disjoint_mut`.** Takes a const `N` of indices or ranges and checks
+  them pairwise (O(N²)). A level's size is not known at compile time, so it
+  cannot hand out per-slot places. With `N` = runs it amounts to the
+  `split_at_mut` chain above, plus the overlap check and a fixed number of
+  runs, so it was not used.
+- **`each_distinct`, unsafe.** Any order, slots only pairwise distinct:
+  each run writes through `out`'s address. Bounds are checked per slot.
+  Distinctness is the caller's obligation, proved where the slots come
+  from or checked by `each_distinct_checked` (a bit per place). The Verus
+  model `reactive/planes/verus/scatter.rs` (13 obligations) proves that
+  runs partition the positions, that distinct slots are never handed out
+  twice (within a run or across runs), that ascending slots are distinct,
+  and that ascending slots cut `out` in order. The partition is also what
+  makes `Pool::map`'s `set_len` sound: it now writes into its output's
+  spare capacity, with no `Option` per item and no second pass.
+
+Times, ms (best of 15; 1 M-slot column of `u64`; "rounds" is xorshift
+rounds of work per slot):
+
+| level | rounds | threads | gather + write | each_sorted | each_distinct | shuffled | shuffled, checked |
+|---|---|---|---|---|---|---|---|
+| every slot | 1 | 1 | 1.64 | 1.03 | 1.03 | 5.91 | 6.44 |
+| every slot | 1 | 4 | 1.45 | 0.41 | 0.40 | 4.38 | 6.49 |
+| every slot | 8 | 4 | 2.87 | 1.65 | 1.65 | 2.09 | 3.70 |
+| every slot | 64 | 4 | 25.0 | 23.1 | 23.5 | 23.7 | 25.3 |
+| every 7th | 1 | 4 | 0.56 | 0.17 | 0.23 | 0.68 | 0.87 |
+| every 7th | 8 | 4 | 0.79 | 0.32 | 0.31 | 0.36 | 0.55 |
+
+- In place beats gather-then-write wherever the work per slot is small
+  (2–3.5× on 4 threads): the sequential write after the gather is what
+  stopped the gather from scaling.
+- The unsafe path buys nothing over `split_at_mut` for sorted slots. Its
+  only use is slots that cannot be sorted cheaply, and there the scattered
+  stores cost more than the threads gain until the work per slot is
+  large. A level should be gathered in slot order, and written with
+  `each_sorted`.
+
+### 10.3 Where it would pay: layout
+
+Layout is the stage worth splitting, and three things stop it today:
+
+1. **`craft_flat::Tree` is `!Sync`.** `fold` and `broadcast` read through
+   `RefCell`/`Cell` caches (`facts`, `pure_mins`, `min_contents`,
+   `kids_buf`, `share_buf`). They would move to per-run scratch, or become
+   columns filled before the level runs.
+2. **The engine's tables are shared.** `Members` is one open-addressed
+   table per axis: two slots' inserts touch the same `order` and may probe
+   the same places. In a solve of most of the tree (direct placement, slot
+   = place) they are a dense column plus an order list. The writes of a
+   level could go through `each_sorted`, with the order list appended
+   after.
+3. **The passes are a worklist, not levels.** Up the folds, `up` is already
+   sorted deepest first (a counting sort by depth), so a level is a run of
+   `up`. Its folds read only deeper (settled) slots and each writes its own
+   `fit`/`folded`/`raised`: a level of `each_sorted` once `up`'s runs are
+   sorted by slot. Down the broadcasts, a parent's children are given
+   their lengths together, and different parents' children are disjoint:
+   the same, by depth.
+
+The order: make `fold`/`broadcast` `Sync` (1), then direct-placed
+`Members` as a slot column (2), then levels (3) in `solve_all` first (a
+mount: the whole tree, every level wide), then `propagate_in` where a level
+is wider than `CRAFT_PAR_LEAST`. A list's rows are one wide level each
+(1,000 rows: 1,000 folds of the same shape), which is where 4 threads would
+show. Expected at most: layout's 32% of mount at ~3× on 4 cores, about
+−20% of mount wall time.
