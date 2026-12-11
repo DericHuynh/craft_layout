@@ -1,0 +1,290 @@
+# The element tree owned by the graph: one record, columns, stages
+
+Status: design, proposed 2026-12-11. It is the "change of ownership" that
+`reactive/FAMILIES.md` §3.10 and U4 wait on, and the next step after
+`FAMILIES_UI.md` §8 (G, S, L, P built; F4 gave the store, the scene and
+craft_flat one element number). Numbers are from today's code (999217a):
+`tests/memory.rs` under dhat at its peak (2,000 template inbox rows, 25
+elements a row), and callgrind on `bench_compare` (the inbox app, release,
+edges snapped, 1,000 rows), unless they say otherwise.
+
+## 1. The change
+
+Today an element is kept by three owners, each with its own links, its own
+copy of the layout facts it needs and its own change tracking, kept in
+step by writing through and publishing back:
+
+1. **the store** (`graph::Elements` in craft_ui's thread-local `Graph`):
+   links, the shared layout parameters, rectangles, the paint record
+   (`Node`), moved lists and runs;
+2. **the scene** (`craft_scene::Scene`, five keyed families in the `Cx`):
+   `nodes` (parent, content), `styles`, `children` (a `Vec` per parent),
+   `resolved` and `bounds` (projections with change logs), and the layout
+   rule's glue (`scene/flat.rs`: specs, keys, corners, sizes, scratch);
+3. **craft_flat's tree** (`Tree`, inside the layout rule): links again,
+   kinds, declarations, items, kept lengths, facts.
+
+The change: **one element space, owned by the graph, whose attributes are
+columns indexed by the element's slot, and whose stages (style, layout
+declaration, layout, paint) are families with an inner scheduler that read
+and write those columns.** Nothing is mirrored. A structural edge (fold,
+broadcast down, scan) is read off the one link column, as FAMILIES.md §3.2
+says it should be. The store, the scene's collections and craft_flat's
+links go; what stays of each is the part only it computes.
+
+## 2. Where an element is kept today
+
+### 2.1 Bytes
+
+A template inbox row, by holder, at the heap's peak after mounting (dhat,
+bytes as allocated, vectors at their grown capacity):
+
+| Holder | Bytes a row | A element | What |
+|---|---:|---:|---|
+| store (`Graph`, `Elements`) | 14,388 | 576 | `Option<Node>` 224 B each (7,340 a row with growth), the command queue's capacity (2,622), text parts (1,408), slots, rectangles, runs |
+| scene (`Scene`, layout glue) | 11,032 | 441 | layout glue's columns (2,175), resolve's output (2,097), the bounds log (1,311), keyed indexes (`Sorted<El>`, 1,082), child lists (1,049 + 666), flat keys (800), styles, resolved log, nodes |
+| craft_flat (`Tree`) | 5,891 | 236 | frames (2,228: the frame table grows ~16 entries a row, see §8), solve scratch (997), links and kinds (655), folds, kept lengths |
+| binding members | 4,764 | 191 | last values of bound text (3,408), the row's template instance |
+| text | 3,622 | 145 | shaped runs, paragraphs, shared blocks |
+| engine | 1,488 | 60 | change logs (`LogCol`, 590), reconcile, marks |
+| style | 986 | 39 | the style rule's member values |
+| **all** | **42,312** | **1,692** | (38,862 live after the peak, `list_costs`) |
+
+The element's *structural* record (store, scene and craft_flat together)
+is 1,254 bytes of the 1,692. Of it:
+
+- **links three times**: the store's `Slot` (parent, first, last, next,
+  prev), the scene's `nodes.parent` plus a `Vec<El>` of children per
+  parent, craft_flat's `parent`, `last`, `next`;
+- **rectangles four times**: craft_flat's kept lengths, the glue's
+  `corners` and `sizes` (plus `now`, `was`, `shown` scratch by slot), the
+  scene's `bounds` projection, the store's `rects` (and its window-rect
+  cache), each `Lu`/`Len` an `i64`, a rectangle 32 bytes;
+- **declarations three times**: the store's `Arc<LayoutParams>` (1,128 B,
+  shared), the glue's spec and measure keys, craft_flat's kind, payload,
+  frame id, item id;
+- **change tracking three times**: the store's `moved`, `changes`,
+  `carried`, `runs`; each keyed family's readers and sources words and its
+  change log (`LogCol`: 16 B a change, 8 B a slot); craft_flat's `dirty`,
+  `reframed`, `added`, `relinked`;
+- **a key index per family**: each of the scene's five families finds an
+  element by binary search in a `Sorted<El>`, although `El` is a dense slot
+  since F4.
+
+### 2.2 Instructions
+
+`filter` toggles a filter twice: 667 rows (about 16,700 elements) unmount,
+then mount again. At 1,000 rows it is **1.51G instructions** (122 ms; it was
+115 ms at 9fef889, so this is not a regression of this week's work):
+
+| Where | Ir | Share | Kind of work |
+|---|---:|---:|---|
+| craft_flat `solve_edits` | 401M | 27% | of it: `memmove` 149M (kept lengths' blocks shifting as slots start keeping one), the layout proper (`propagate_in`) 102M, sorting dirty lists 27M, size memo 24M |
+| scene layout glue `Flat::apply` | 207M | 14% | mirroring the scene into craft_flat: adding nodes (61M), declaring (45M), sorting the change lists (57M), keyed lookups |
+| store `create_styled` | 234M | 16% | `Elements::add` (75M, of it 59M writing through to the scene), `set_style` (159M, of it 65M interning styles, 40M writing through) |
+| keyed lookups everywhere | 155M | 10% | `Sorted<El>::get` 108M, `Cx::get` on `Keyed<El, Node>` 30M, `get_or_insert` 17M |
+| depth of an element | 62M | 4% | `Depths::of`: a `BTreeMap` built per run, walking parents |
+| the rest of mounting | ~200M | 13% | scopes, rules, bindings, `format!` in the app |
+| change logs, publishing | ~50M | 3% | `out_write_changed`, `note_whole`, `changed_since` |
+
+About 90,000 instructions per element mounted or unmounted, of which
+laying it out is ~6,000 (`propagate_in`). Most of the rest is one owner
+telling another what changed, and finding an element by key.
+
+## 3. The model: an element space and its columns
+
+### 3.1 The space
+
+An **element space** `E` is a dense key space: slots `0..n`, each with a
+generation (an `El` is slot and generation, as the store's is today and
+`verus/slots.rs` models). Slots are freed and reused as one; there is no
+second numbering to keep in step, so the store's `retired` list (a slot
+held until the scene has laid its removal out) goes.
+
+### 3.2 Columns
+
+Each attribute is a column: a `Vec` by slot in chunks that double
+(FAMILIES.md §3.1: a value never moves, the waste at most what is used),
+with a changed bit per slot. Input columns are written by mounting and
+bindings; derived columns by a stage.
+
+| Column | Type | Bytes | Written by | Read by | Replaces |
+|---|---|---:|---|---|---|
+| `links` | parent, first, last, next, prev: `u32` × 5 | 20 | mount, unmount, moves | every stage, walks | store `Slot` links, scene `nodes.parent` and `children`, craft_flat `parent`/`last`/`next` |
+| `depth` | `u16` | 2 | with `links` | resolve's levels, layout's order | `Depths` (62M in filter) |
+| `kind`, flags | `u8` × 2 | 2 | mount | layout, paint, a11y | store `Node::kind`, craft_flat `kind` |
+| `own` | `Arc<Own>`, interned | 8 | bindings (style) | resolve | scene `styles` |
+| `content` | text part id | 4 | bindings (text) | decl, measure, paint | scene `nodes.content`, store text part pointer |
+| `state` | `u32` | 4 | events | resolve (conditions), rules | store `Node::state` |
+| `resolved` | `Resolved`, interned | 8 | resolve stage | decl, paint, text | scene `resolved` projection and its log |
+| `decl` | `u32`: one interned craft_flat declaration (kind, payload, frame, item) | 4 | decl stage (a map over `resolved`) | layout | store `params`, glue specs and keys, craft_flat `payload`/`frame_ids`/`items` |
+| `lengths` | kept lengths, `i64` × 2, dense | 16 | layout stage | layout | `Kept` blocks (and the 149M `memmove`) |
+| `rect` | local corner and size, `i64` × 4, plus run | 36 | layout stage | paint, hit testing, rules | glue `corners`/`sizes`, scene `bounds`, store `rects` |
+| paint | segment, extent, ink, offset, run, index | ~150 | paint stage | the frame | the rest of store `Node` |
+
+What is not here stays where it is: text layout (`TextSystem`, shared
+blocks), `Extra` (few elements set it), handlers, the app's scopes and
+rules, craft_flat's declaration tables and its solve's scratch.
+
+### 3.3 Stages are families with an inner scheduler
+
+A stage is a derived family over `E`: its sources are columns, its output
+a column, its task a batch over the slots marked dirty, which writes its
+output and marks what changed. The engine knows its edges by shape, and
+none is stored per element:
+
+| Stage | Output | Reads | Edge shapes |
+|---|---|---|---|
+| resolve | `resolved` | `own`, `state`, parent's `resolved` | pointwise; broadcast down (a changed value dirties its children) |
+| decl | `decl` | `resolved`, `content`, parent's `decl` (free layout) | pointwise |
+| layout | `lengths`, `rect` | `decl`, `links`, text measures | fold (up), broadcast (down), scan (siblings, in runs of about √n) |
+| paint | paint record | `rect`, `resolved`, `content` | pointwise; fold (extent, ink) |
+
+craft_flat stays the layout stage's scheduler (FAMILIES.md §3.10: "a
+specialized scheduler for the layout stratum"), but over the space. It is
+already generic over `engine::Graph` (parent, fold, broadcast by slot);
+`Tree` implements it with its own links, and the space implements it with
+the one `links` column and the `decl` column. craft_flat keeps what only it
+has: declaration tables, text records, facts and pure min-contents, and
+its solve's scratch.
+
+### 3.4 Changes
+
+A stage's run gives the slots whose output changed (`Draft::changed`,
+today's projection delta), in one list. Each consumer gets that list,
+not a log replayed per family. Writes to input columns set a changed bit
+and push the slot once; the next stage reads the dirty words. The change
+logs (`LogCol`), the store's `moved`/`changes` and craft_flat's own dirty
+lists become one changed list per column per round.
+
+### 3.5 Rules that read the tree
+
+A rule that reads a member (`bounds(el)`, a caret place, a scroll range,
+an element's state) depends on that member: an edge from the reader to
+`(rect, el)`, made as any read is, so it runs again only when that
+rectangle changes. Today every geometry read depends on one input, `tree`,
+bumped whenever layout's epoch moves, and only the equality cutoff stops
+the cascade (the departure from minimal runs noted in the fidelity
+review). Members get reader words only in the columns rules read (`rect`,
+`state`, scroll, caret), in chunks, so a column nobody reads costs
+nothing for them.
+
+## 4. Ownership and borrowing
+
+**Where the space lives.** In the `Cx`, as one family record of a new
+kind (a space) whose column storage the record owns, as a `KeyedCol` owns
+its values. Its owner (craft_ui) gets `&mut` access to the columns between
+rule runs (`cx.space_mut(space)`), the same discipline `KeyedCol` keeps
+with `UnsafeCell` today, checked in debug builds by a borrow flag. Rules
+read members through `&Cx` and get edges; stages run as the space's
+producer when a read finds it stale (today's `on_round` seam and
+`ensure_layout`, made the producer's ordinary pull).
+
+**What `Graph` keeps.** Window state: focus, pointer, overlays, the
+compositor, damage, a11y ids, the theme. `graph::with` stops holding
+element data; `Live` (the scene glue's thread-local) goes.
+
+**craft_scene** becomes the stages' library over a space (resolve, decl,
+layout, its `Grammar`), not a store of its own. Its keyed collections and
+projections, `Scene::insert_as`, `apply` and `Live`'s write-through go.
+Its tests move to a space built in the test.
+
+**Writes.** Mounting writes `links`, `kind`, `own`, `content` directly,
+not through a store and then a scene transaction. A binding's delivery
+writes its attribute's column (U1 made it a direct set already; the
+target becomes a column, not `Node`'s field).
+
+## 5. What it buys
+
+Projections, each to be measured at its step (§7).
+
+**Memory.** The structural record from 1,254 bytes an element to about
+300 (the columns of §3.2, about 254 bytes, with a fifth for chunk slack),
+the paint record included. An inbox template row from 42 KB at peak (38.9 KB
+live) to about **17–21 KB**: the 3× gate of R (~13 KB) is then a matter of
+text and binding members, not structure.
+
+**Instructions.** In filter's 1.51G, the work that exists only to keep
+owners in step or to find a key: the kept lengths' `memmove` (149M),
+keyed lookups (155M), `Depths` (62M), the mirror in `Flat::apply` (about
+165M of its 207M; declaring stays, as the decl stage), the store's
+write-through (about 100M), logs (about 25M). About **650M, 43%**; filter
+from ~122 ms toward ~70 ms at 1,000 rows, mount and unmount alike. The
+layout proper is unchanged; reading dense columns in place of
+`Kept::at` (two popcounts a read) and keyed lookups makes it cheaper, not
+yet measured.
+
+**And more.**
+
+- *Minimal runs for geometry readers* (§3.5): the coarse `tree` input
+  goes.
+- *The audit covers layout*: recomputing a stage from scratch and
+  comparing its column is one statement with rule 1 for rules (FRAMEWORK
+  §15.1), which the audit cannot check today, the layout being outside the
+  graph.
+- *Parallel stages*: resolve and layout's broadcast run a depth level at a
+  time over dense columns (`split_at_mut` by slot ranges), with no keyed
+  family to contend on; resolve already runs levels on the pool through
+  the keyed families.
+- *No retirement, one generation*: a freed element is gone from every
+  column at once.
+- *Paint for a GPU*: `rect` and the segments are already per-slot arrays,
+  the shape of instance buffers.
+- *Less code*: the store (`elements.rs`, 829 lines), the write-through
+  (`graph/scene.rs`, 564), most of the glue (`scene/flat.rs`, 794) and the
+  scene's collections go; the stages stay.
+
+## 6. Risks and open questions
+
+- **Borrowing.** Bindings deliver inside a flush, with the `Cx` borrowed;
+  they must write columns without the keyed machinery's per-write cost
+  and without aliasing a stage that is running. The space's owner access
+  is allowed only outside rule runs, as `KeyedCol`'s writes are; the
+  layout stage runs inside the producer's run, where it is the only
+  writer. To prove out first (O1), with a debug borrow flag.
+- **Brands and modes.** The space is `Local` (the UI writes on one
+  thread); parallel stages read it through slices, not through `Shared`.
+- **craft_flat's tree is also its own user's.** craft_flat's tests and
+  parity runs keep `Tree`; the space is a second implementation of
+  `engine::Graph`. Two implementations to keep equal: the parity tests run
+  both.
+- **A large change.** Each step below keeps the UI suite and
+  `check_frames` green, and the scene's keyed families can be backed by
+  columns one at a time, since `El` is the slot already (F4).
+- **Chunked columns.** A chunk lookup is a leading-zeros count and a shift;
+  if that shows on the hot paths, one `Vec` per column grown by doubling
+  is the fallback (values move then; nothing holds a reference across a
+  growth outside a stage).
+
+## 7. Steps, each measured before the next
+
+| # | Step | Gate |
+|---|---|---|
+| O0 | Quick wins without the ownership change: kept lengths dense by slot (`Kept` → two `Vec<Len>` and the presence words); an element's depth kept with its links instead of `Depths`; why the frame table grows per row (§8) | filter −10% or more (149M + 62M at stake); memory per row not up more than 0.4 KB |
+| O1 | craft_planes: the space (dense slots, generations), columns with changed bits and per-round changed lists, owner access between runs, per-member read edges for chosen columns | a member read ≤ 3 instructions; craft_planes' profile workloads within 1%; `verus/slots.rs`'s model reused for handles |
+| O2 | One structure: the `links` and `depth` columns. The store's `Slot` links, the scene's `nodes.parent` and `children`, craft_flat's links all read from it (`engine::Graph` over the space) | `Flat::apply`'s adds and sorts out of the profile; no `Vec<El>` of children; filter −25% cumulative |
+| O3 | The scene's families as columns: `own`, `state`, `resolved`; the resolve stage over depth levels | `Sorted<El>` out of the profiles; resolve's output log gone |
+| O4 | The `decl` column: one interned craft_flat declaration per distinct parameters; craft_flat's per-node kind, payload, frame and item ids, the store's `params`, the glue's specs and keys go | mark_10pct and theme switches no slower |
+| O5 | One rectangle: the `rect` column (local, with runs); the glue's corners and sizes, the scene's `bounds`, the store's `rects` go; geometry readers depend on `rect` members, the `tree` input goes; the audit recomputes layout | insert_top no slower (15.2M / 19.1M); resize faster; the audit green on the UI suite |
+| O6 | The paint record as the space's paint columns; `Elements` and `Live` gone; `Graph` holds window state | an inbox template row ≤ 21 KB; filter −40% cumulative |
+| O7 | Proofs: the links' invariants (a list per parent, depth = parent's + 1) and `SlotRuns`' law (base + shift = position under insert, remove and `shift_from`) in Verus | in `check.sh` |
+
+Order: O0 stands alone and pays at once. O1 before anything that uses a
+column. O2 before O3–O5, since every stage reads the links. O5 after O4
+(layout reads `decl`). O6 last: paint reads every other column.
+
+## 8. Found while measuring
+
+- **Kept lengths' blocks move on every new slot.** `Kept::flip` inserts
+  into a block of up to 4,096 lengths (32 KB), so mounting many elements
+  moves each block's tail once per element: 149M of filter's 1.51G. It
+  replaced one packed vector, which moved everything; a dense column
+  moves nothing. O0.
+- **craft_flat's frame table grows with rows.** `Tree::make` adds about 16
+  frames a row (136 bytes each, 2.2 KB a row), so frames that should be
+  shared by a template's rows intern as distinct. To find out which field
+  differs. O0.
+- **Resize may have slowed.** `bench_compare` at 1,000 rows, one run each:
+  16.3 ms at 9fef889, 20.7 ms at 4cd4dc0, 23.5 ms now. These timings are
+  noisy (mount varied 184–305 ms across the same runs); to check under
+  callgrind before O5, which changes what resize runs.

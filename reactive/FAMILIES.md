@@ -1,6 +1,6 @@
 # The engine as one construct: task families over a block-sparse relation
 
-Status: accepted direction (2026-12-05), §8 decided; step 0 measured (§7a); steps 1, 1b, 1c, 2, 3, 4, 5 and 6 done (§7); U1 done, U2 done (layout pulled on demand, 2026-12-10), U3 in part, U4 waits on the ownership change §3.10 describes. Follows PIPELINES.md §3f (consumers as
+Status: accepted direction (2026-12-05), §8 decided; step 0 measured (§7a); steps 1, 1b, 1c, 2, 3, 4, 5 and 6 done (§7); U1 done, U2 done (layout pulled on demand, 2026-12-10), U3 in part, U4 waits on the ownership change §3.10 describes, designed in `ui/OWNERSHIP.md` (2026-12-11). Follows PIPELINES.md §3f (consumers as
 folds) and DESIGN_LOG 70–71 (change actions). The public API (`cx.input`,
 `derive`, `keyed`, `family`, `project`, chains, effects, scopes, tasks)
 stays; this redesigns what is under it.

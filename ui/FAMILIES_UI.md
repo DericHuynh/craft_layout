@@ -1,7 +1,8 @@
 # craft_ui on families: components, regions, elements and paint
 
 Status: G, S and L built; P and R begun; one layout engine and one
-element record (§8 says where each stands).
+element record (§8 says where each stands). Next: the element tree owned by the
+graph, one record in columns (`OWNERSHIP.md`).
 Proposed 2026-12-09. It follows
 `reactive/FAMILIES.md` (the engine as task families over a block-sparse
 relation; §3.6 leaves open "whether component families take the row's
