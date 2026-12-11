@@ -358,17 +358,28 @@ bounds), not the readers or layout, so it waits on the paint record (O6).
 Not done: the `rect` column; the glue's corners, the scene's `bounds` and
 the store's `rects` stay.
 
-**O6, not done; one piece (2026-12-11).** Paint's per-frame context memo
-(what each ancestor passes down) is dense by slot, not a hash map: resize
-at 1,000 rows 366.2M → 361.0M (−1.4%; with O5, the resize O5's gate asked
-for, a little), filter unchanged (3.255G → 3.260G over three runs). The
-step itself (the paint record as the space's columns, `Elements` and
-`Live` gone, `Graph` holding window state) is not done, and its gates
-(a row ≤ 21 KB, filter −40% cumulative; now −27%) are not met. What it
-would take, from the profiles: resize is paint's recompute (the context
-memo 69M, the culling queue's heap 33M, frame origins and bounds 60M);
-filter is mounting (`mount_view` 364M, `create_styled` 236M) and
-craft_flat's `solve_edits` (240M), which the store and the glue feed.
+**O6, not done; three pieces (2026-12-11).** Paint's per-frame context
+memo is dense by slot, not a hash map (resize at 1,000 rows 366.2M →
+361.0M, filter unchanged). Flat's walk keeps what a child reads of its
+parent on a stack of the ancestors (the walk is in preorder), not in
+three arrays by slot; the space's relink log drops what all its readers
+(resolve, layout) have read. An inbox template row 36,987 → 34,741 bytes.
+The gates (a row ≤ 21 KB, filter −40% cumulative; filter is at −27%) are
+not met, and the step itself (the paint record as the space's columns,
+`Elements` and `Live` gone, `Graph` holding window state) is not done.
+
+Where a template row's 34.7 KB is (`tests/memory.rs`, `MEMORY_SITES=1
+MEMORY_SMALL=1`, every block attributed, 300 rows): the layout's state
+(craft_flat's tree and the glue: 9.2 KB), mounting (the store's `Node`s,
+224 bytes each, and `create_styled`: 9.1 KB), the scene glue and its
+families (`graph::scene`, the texts' shaping included: 6.1 KB), template
+instances (3.9 KB), the text records (1.4 KB). What is left is not slack
+but the layers themselves: each element is held by the store, by the
+scene's four keyed families, by craft_flat's tree and by the glue, each
+with its own rectangle or lengths. The gate needs those to be one record
+(§3): the rectangle one column (O5's `rect`), craft_flat reading the
+space's links and the `decl` column instead of keeping its own nodes, and
+the scene's families columns of the space, not keyed collections.
 
 Order: O0 stands alone and pays at once. O1 before anything that uses a
 column. O2 before O3–O5, since every stage reads the links. O5 after O4
