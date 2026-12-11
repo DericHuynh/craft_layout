@@ -191,32 +191,64 @@ impl Inherited {
 
 /// What each element passes to its children while a frame paints: inherited
 /// values, place and layer (`Graph::context_memo`).
-/// Dense by slot (an element's generation checked), the slots set listed
-/// for `clear`: a frame's lookups are a table read, not a hash.
-#[derive(Default)]
+/// An index by slot into the entries set (an element's generation
+/// checked): a frame's lookups are a table read, not a hash. The index is
+/// four bytes a slot, kept between memos (a memo's dropping empties what
+/// it set and gives it back), so a new memo writes no table the size of
+/// the tree.
 pub(crate) struct ContextMemo {
-    by_slot: Vec<Option<(El, (Inherited, Place, Option<usize>))>>,
-    set: Vec<u32>,
+    index: Vec<u32>,
+    entries: Vec<(El, (Inherited, Place, Option<usize>))>,
+}
+
+crate::local::ui_local! {
+    static MEMO_INDEX: core::cell::Cell<Vec<u32>> = core::cell::Cell::new(Vec::new());
 }
 
 impl ContextMemo {
+    /// A memo with the kept index, if no other memo holds it.
+    pub(crate) fn new() -> Self {
+        ContextMemo { index: MEMO_INDEX.with(|i| i.take()), entries: Vec::new() }
+    }
+
     #[inline]
     pub(crate) fn get(&self, el: &El) -> Option<&(Inherited, Place, Option<usize>)> {
-        match self.by_slot.get(el.slot_index()) {
-            Some(Some((at, entry))) if at == el => Some(entry),
+        let at = *self.index.get(el.slot_index())?;
+        match self.entries.get(at.wrapping_sub(1) as usize) {
+            Some((e, entry)) if e == el => Some(entry),
             _ => None,
         }
     }
 
     pub(crate) fn insert(&mut self, el: El, entry: (Inherited, Place, Option<usize>)) {
         let i = el.slot_index();
-        if self.by_slot.len() <= i { self.by_slot.resize_with(i + 1, || None); }
-        if self.by_slot[i].is_none() { self.set.push(i as u32); }
-        self.by_slot[i] = Some((el, entry));
+        if self.index.len() <= i { self.index.resize(i + 1, 0); }
+        match self.index[i] {
+            0 => { self.entries.push((el, entry)); self.index[i] = self.entries.len() as u32; }
+            at => self.entries[at as usize - 1] = (el, entry),
+        }
     }
 
     pub(crate) fn clear(&mut self) {
-        for i in self.set.drain(..) { self.by_slot[i as usize] = None; }
+        for (el, _) in self.entries.drain(..) { self.index[el.slot_index()] = 0; }
+    }
+}
+
+impl Default for ContextMemo {
+    fn default() -> Self { ContextMemo::new() }
+}
+
+impl Drop for ContextMemo {
+    fn drop(&mut self) {
+        self.clear();
+        let index = core::mem::take(&mut self.index);
+        if index.capacity() == 0 { return; }
+        let give = |i: &core::cell::Cell<Vec<u32>>| { let kept = i.take(); i.set(if kept.capacity() >= index.capacity() { kept } else { index }); };
+        // (At a thread's end the kept index may be gone first.)
+        #[cfg(feature = "std")]
+        let _ = MEMO_INDEX.try_with(give);
+        #[cfg(not(feature = "std"))]
+        MEMO_INDEX.with(give);
     }
 }
 

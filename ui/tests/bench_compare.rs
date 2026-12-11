@@ -173,7 +173,8 @@ fn case(n: usize, rounds: usize, reps: usize) {
         for (i, &k) in keys.iter().enumerate() { store.insert(k, msg(i)); }
         let s = store.clone();
         let start = std::time::Instant::now();
-        let mut app = WebApp::rx(1280.0, 800.0, move |cx| inbox(cx, &s));
+        // `BC_MEASURED=1`: without the inspector's records (`WebApp::measured`).
+        let mut app = if std::env::var("BC_MEASURED").is_ok() { WebApp::measured(1280.0, 800.0, move |cx| inbox(cx, &s)) } else { WebApp::rx(1280.0, 800.0, move |cx| inbox(cx, &s)) };
         // `BC_SCALE=<devicePixelRatio>`: edges snapped to device pixels, as
         // the browser host sets them.
         if let Some(scale) = std::env::var("BC_SCALE").ok().and_then(|v| v.parse::<f32>().ok()) { app.set_pixel_scale(scale); }

@@ -438,6 +438,14 @@ impl WebApp {
         Self::with_harness(Harness::rx(width, height, app))
     }
 
+    /// [`rx`](Self::rx) without the inspector's records (where each element
+    /// was built, its style layers), as [`Harness::measured`]: what an
+    /// element costs an app, for measuring.
+    #[doc(hidden)]
+    pub fn measured(width: f32, height: f32, app: impl for<'b> FnOnce(&mut crate::rx::Ui<'b>) -> crate::rx::View<'b>) -> Self {
+        Self::with_harness(Harness::measured(width, height, app))
+    }
+
     fn with_harness(harness: Harness) -> Self {
         Self {
             harness,
