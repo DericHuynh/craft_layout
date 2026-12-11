@@ -838,9 +838,11 @@ struct Measured {
 
 /// A measure's last answers: (wrap, width, height) each; the entry the next
 /// new answer takes (`turn`); its size unbounded and its widest unbreakable
-/// run, once measured.
+/// run, once measured (`UNKNOWN` before: a length is never negative).
 #[derive(Clone, Copy)]
-struct Answers { seen: [(Len, Len, Len); 3], turn: u8, unbounded: Option<(Len, Len)>, min_width: Option<Len> }
+struct Answers { seen: [(Len, Len, Len); 3], turn: u8, unbounded: (Len, Len), min_width: Len }
+
+const UNKNOWN: Len = -1;
 
 const UNBOUNDED: Len = -1;
 const NO_WRAP: Len = -2;
@@ -848,7 +850,7 @@ const NO_WRAP: Len = -2;
 impl Measured {
     fn new(measure: Measurer) -> Measured {
         let any_thread = measure.any_thread();
-        Measured { measure, any_thread, answers: Lock::new(Answers { seen: [(NO_WRAP, 0, 0); 3], turn: 0, unbounded: None, min_width: None }) }
+        Measured { measure, any_thread, answers: Lock::new(Answers { seen: [(NO_WRAP, 0, 0); 3], turn: 0, unbounded: (UNKNOWN, UNKNOWN), min_width: UNKNOWN }) }
     }
 
     /// Whether this thread may not measure it: a worker, and the measure
@@ -864,7 +866,7 @@ impl Measured {
         let key = wrap.map_or(UNBOUNDED, |w| w.max(0));
         let answers = self.answers.get();
         // No narrower than its unbounded width: as unbounded.
-        if let Some((w, h)) = answers.unbounded && (key == UNBOUNDED || key >= w) {
+        if let (w, h) = answers.unbounded && w != UNKNOWN && (key == UNBOUNDED || key >= w) {
             debug_assert!(key == UNBOUNDED || !self.any_thread && sync::on_worker() || self.measure.measure(Some(key)) == (w, h), "a text wrapped at {key}, no narrower than its width {w}, measures as unbounded");
             return (w, h);
         }
@@ -872,7 +874,7 @@ impl Measured {
         if self.refused() { return (0, 0); }
         if key == UNBOUNDED {
             let size = self.measure.measure(None);
-            self.answers.with(|a| a.unbounded = Some(size));
+            self.answers.with(|a| a.unbounded = size);
             return size;
         }
         let (w, h) = self.measure.measure(wrap.map(|w| w.max(0)));
@@ -884,11 +886,12 @@ impl Measured {
     }
 
     fn min_width(&self) -> Len {
-        if let Some(w) = self.answers.get().min_width { return w; }
+        let known = self.answers.get().min_width;
+        if known != UNKNOWN { return known; }
         if self.refused() { return 0; }
         let w = self.measure.min_width();
         debug_assert_eq!(w, self.measure.measure(Some(0)).0, "a text's widest run is its width wrapped at nothing");
-        self.answers.with(|a| a.min_width = Some(w));
+        self.answers.with(|a| a.min_width = w);
         w
     }
 }

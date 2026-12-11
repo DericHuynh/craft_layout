@@ -225,6 +225,8 @@ impl Grammar for Params {
         // (`edits`, the key) moves with its block and its style.
         let text = super::peek(|g| g.tree.context(content.el).map(|node| (node.shared_block(), node.text_style()))).flatten();
         let measure: craft_flat::Measurer = match text {
+            // A plain text's block measures it as it is: no measure made.
+            Some((Some(block), style)) if wraps && plain(&style) => block,
             Some((block, style)) => alloc::sync::Arc::new(TextMeasure { block, style, wraps }),
             None => alloc::sync::Arc::new(UiMeasure(*content, wraps)),
         };
@@ -239,6 +241,25 @@ impl Grammar for Params {
 /// Whether an element's text wraps: unless it is text that does not.
 fn wraps(resolved: &Resolved) -> bool {
     !(resolved.params.measure.text != craft_layout::TextContent::None && resolved.text.no_wrap)
+}
+
+/// Whether a text's style changes nothing of its block's size: it neither
+/// fits its box, nor is clamped, nor keeps to one line.
+fn plain(style: &crate::style::ResolvedText) -> bool {
+    !style.fit && !style.ellipsis && style.line_clamp == 0 && !style.no_wrap
+}
+
+/// A plain text's block, measured as it is (`plain`): its size at a wrap,
+/// and its longest word.
+impl craft_flat::Measure for crate::text::TextBlock {
+    fn measure(&self, wrap: Option<craft_flat::Len>) -> (craft_flat::Len, craft_flat::Len) {
+        let size = super::text_size_of(Some(self), crate::style::ResolvedText::default(), wrap.map(Lu::from_units), true);
+        (size.x.units(), size.y.units())
+    }
+
+    fn min_width(&self) -> craft_flat::Len {
+        super::text_min_width_of(Some(self), crate::style::ResolvedText::default(), true).units()
+    }
 }
 
 /// A text's block and style, as they were when its measure was made, and
