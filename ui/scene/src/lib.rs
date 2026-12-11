@@ -127,6 +127,7 @@ impl El {
     pub fn index(self) -> u32 { self.0 }
     /// Element number `index`, for `insert_as`.
     pub const fn from_index(index: u32) -> El { El(index) }
+    fn number(el: &El) -> u32 { el.0 }
 }
 
 /// A style language: what an element states, what it inherits, and how
@@ -389,8 +390,9 @@ macro_rules! scene_for {
 
             fn build(cx: &mut Cx, grammar: G, style: G::Style, root_value: G::Inherited, window: Xy<Lu>, space: Rc<Space>, owns: bool) -> (Self, SceneStats) {
                 let grammar = Rc::new(grammar);
-                let nodes = cx.keyed::<El, Node<G>>();
-                let styles = cx.keyed::<El, G::Style>();
+                // Keyed by element number: a dense index, no search.
+                let nodes = cx.keyed_dense::<El, Node<G>>(El::number);
+                let styles = cx.keyed_dense::<El, G::Style>(El::number);
                 cx.insert(nodes, ROOT, Node { content: None });
                 cx.insert(styles, ROOT, style);
                 let root_input = cx.input(root_value);
@@ -407,7 +409,7 @@ macro_rules! scene_for {
                     let since = core::cell::Cell::new(0u64);
                     let visited = visited.clone();
                     let space = space.clone();
-                    cx.project(move |cx: &Cx, out: &mut Draft<'_, El, G::Inherited, Local, B>| {
+                    cx.project_dense(El::number, move |cx: &Cx, out: &mut Draft<'_, El, G::Inherited, Local, B>| {
                         visited.set(resolve(cx, out, &*g, nodes, styles, &space, links, root_input, &last_root, &since));
                     })
                 };
@@ -416,7 +418,7 @@ macro_rules! scene_for {
                     let g = grammar.clone();
                     let state = state.clone();
                     let space = space.clone();
-                    cx.project(move |cx: &Cx, out: &mut Draft<'_, El, XyRect, Local, B>| {
+                    cx.project_dense(El::number, move |cx: &Cx, out: &mut Draft<'_, El, XyRect, Local, B>| {
                         layout(cx, out, &*g, nodes, styles, &space, links, resolved, window, scale, &mut state.borrow_mut())
                     })
                 };
@@ -774,7 +776,7 @@ macro_rules! scene_for {
             // resolved value (craft_flat's tree cuts off an edit that
             // changes nothing it declares).
             let changed_styles = match (out.changed(cx, resolved), out.changed(cx, styles)) {
-                (Some(mut a), Some(b)) => { a.extend(b); a.sort_unstable(); a.dedup(); Some(a) }
+                (Some(mut a), Some(b)) => { a.extend(b); Some(a) }
                 _ => None,
             };
             // Elements relinked (and the parents they left or joined), from

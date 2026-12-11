@@ -99,13 +99,18 @@ impl Link {
 #[derive(Default)]
 pub struct Log {
     count: Cell<u64>,
+    entries: RefCell<Entries>,
+}
+
+#[derive(Default)]
+struct Entries {
     /// (count, slot), in count order; one stands where it is its slot's
     /// latest (`at`).
-    changes: RefCell<Vec<(u64, u32)>>,
+    changes: Vec<(u64, u32)>,
     /// Each slot's latest change count (0: none).
-    at: RefCell<Vec<u64>>,
+    at: Vec<u64>,
     /// Slots changed at least once.
-    live: Cell<usize>,
+    live: usize,
 }
 
 impl Log {
@@ -116,18 +121,21 @@ impl Log {
     pub fn note(&self, s: u32) {
         let n = self.count.get() + 1;
         self.count.set(n);
-        let (mut at, mut changes) = (self.at.borrow_mut(), self.changes.borrow_mut());
-        if at.len() <= s as usize { at.resize(s as usize + 1, 0); }
-        if at[s as usize] == 0 { self.live.set(self.live.get() + 1); }
-        at[s as usize] = n;
+        let mut e = self.entries.borrow_mut();
+        let Entries { changes, at, live } = &mut *e;
+        let i = s as usize;
+        if at.len() <= i { at.resize(i + 1, 0); }
+        if at[i] == 0 { *live += 1; }
+        at[i] = n;
         changes.push((n, s));
-        if changes.len() > 2 * self.live.get() + 64 { changes.retain(|&(n, s)| at[s as usize] == n); }
+        if changes.len() > 2 * *live + 64 { changes.retain(|&(n, s)| at[s as usize] == n); }
     }
 
     /// The slots changed since `since` (a count `now` gave), each once, in
     /// the order they last changed; and the count now.
     pub fn changed_since(&self, since: u64) -> (Vec<u32>, u64) {
-        let (changes, at) = (self.changes.borrow(), self.at.borrow());
+        let e = self.entries.borrow();
+        let (changes, at) = (&e.changes, &e.at);
         let from = changes.partition_point(|&(n, _)| n < since);
         (changes[from..].iter().filter(|&&(n, s)| at[s as usize] == n).map(|&(_, s)| s).collect(), self.now())
     }

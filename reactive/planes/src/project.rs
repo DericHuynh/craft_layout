@@ -194,16 +194,26 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// or filtered entry by entry, `chain.collect` does only the changed
     /// entries.
     pub fn project<K: Ord + Clone + Shares<M> + Outlives<B>, V: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &mut Draft<'_, K, V, M, B>) + Holds<M> + Outlives<B>>(&mut self, rule: F) -> Projection<K, V, B> {
-        let o = self.new_output::<K, V>();
+        self.project_in(Sorted::new(), rule)
+    }
+
+    /// [`Self::project`], its keys numbered densely by `number` (as
+    /// [`Cx::keyed_dense`]'s).
+    pub fn project_dense<K: Ord + Clone + Shares<M> + Outlives<B>, V: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &mut Draft<'_, K, V, M, B>) + Holds<M> + Outlives<B>>(&mut self, number: fn(&K) -> u32, rule: F) -> Projection<K, V, B> {
+        self.project_in(Sorted::dense(number), rule)
+    }
+
+    fn project_in<K: Ord + Clone + Shares<M> + Outlives<B>, V: PartialEq + Shares<M> + Outlives<B>, F: Fn(&Cx<M, B>, &mut Draft<'_, K, V, M, B>) + Holds<M> + Outlives<B>>(&mut self, index: Sorted<K>, rule: F) -> Projection<K, V, B> {
+        let o = self.new_output::<K, V>(index);
         let col = Box::new((ProjectCol { out: o, rule: Some(rule), unit: Chunks::new(), seen: UnsafeCell::new(Vec::new()) }, PhantomData::<fn() -> (K, V)>));
         col.0.unit.push(MaybeUninit::uninit());
         self.new_producer(o, col)
     }
 
     /// A projection's collection: a family of its own.
-    fn new_output<K: Ord + Clone, V>(&mut self) -> u32 {
+    fn new_output<K: Ord + Clone, V>(&mut self, index: Sorted<K>) -> u32 {
         self.before_write();
-        let col = Box::new(KeyedCol::<K, V>(UnsafeCell::new(KeyedData { index: Sorted::new(), keys: Vec::new(), vals: Vec::new() })));
+        let col = Box::new(KeyedCol::<K, V>(UnsafeCell::new(KeyedData { index, keys: Vec::new(), vals: Vec::new() })));
         let f = self.new_fam(Kind::Keyed, col);
         self.g.get_mut().fams[f as usize].produced = true;
         f
@@ -269,7 +279,7 @@ impl<K: Ord + Clone, V, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where S: Stag
     /// that key's item changes. Composes: a projection's own chains.
     pub fn collect(self, cx: &mut Cx<M, B>) -> Projection<K, S::Out, B> where S::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> {
         let src = fam_of(self.c.id);
-        let o = cx.new_output::<K, S::Out>();
+        let o = cx.new_output::<K, S::Out>(Sorted::new());
         let col = Box::new(CollectCol::<K, V, S> { src, from: self.from, out: o, stage: self.s, deltas: UnsafeCell::new(Vec::new()), noted: UnsafeCell::new(Plane::default()), dead: false, unit: Chunks::new(), _kv: PhantomData });
         col.unit.push(MaybeUninit::uninit());
         let p = cx.new_producer(o, col);

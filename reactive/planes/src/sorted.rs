@@ -67,6 +67,10 @@ pub(crate) struct Sorted<K> {
     /// atomic because lookups take `&self` (relaxed: plain loads and
     /// stores).
     hint: core::sync::atomic::AtomicU32,
+    /// Keys that are their own dense numbers (`dense`): each key's slot by
+    /// its number, plus one (0: none), and no blocks.
+    direct: Option<fn(&K) -> u32>,
+    table: Vec<u32>,
 }
 
 /// A block's index and a place in it, as one `hint` word (a place is at
@@ -78,7 +82,14 @@ impl<K> Sorted<K> {
     /// Every key with its slot, in order (the oracle's).
     #[cfg(feature = "oracle")]
     pub(crate) fn entries(&self) -> impl Iterator<Item = (&K, u32)> { self.blocks.iter().flat_map(|b| b.keys.iter().zip(b.slots.iter().copied())) }
-    pub(crate) const fn new() -> Self { Sorted { blocks: Vec::new(), fences: Vec::new(), hint: core::sync::atomic::AtomicU32::new(0) } }
+    pub(crate) const fn new() -> Self { Sorted { blocks: Vec::new(), fences: Vec::new(), hint: core::sync::atomic::AtomicU32::new(0), direct: None, table: Vec::new() } }
+
+    /// An index of keys numbered densely by `number` (one key a number):
+    /// a slot is found by its key's number, a table's entry.
+    pub(crate) const fn dense(number: fn(&K) -> u32) -> Self { Sorted { blocks: Vec::new(), fences: Vec::new(), hint: core::sync::atomic::AtomicU32::new(0), direct: Some(number), table: Vec::new() } }
+
+    /// The same index, emptied (dense where it was).
+    pub(crate) fn emptied(&self) -> Self { Sorted { direct: self.direct, ..Sorted::new() } }
 
     /// `key`'s block and place, where the last lookup's or the next one
     /// holds it.
@@ -100,6 +111,7 @@ impl<K: Ord + Clone> Sorted<K> {
     /// `key`'s slot.
     #[inline]
     pub(crate) fn get(&self, key: &K) -> Option<u32> {
+        if let Some(number) = self.direct { return self.table.get(number(key) as usize).and_then(|&s| s.checked_sub(1)); }
         if let Some((b, i)) = self.guess(key) {
             self.hint.store(hint(b, i), core::sync::atomic::Ordering::Relaxed);
             return Some(self.blocks[b].slots[i]);
@@ -115,6 +127,14 @@ impl<K: Ord + Clone> Sorted<K> {
 
     /// `key`'s slot, made by `make` if it has none; whether it was made.
     pub(crate) fn get_or_insert(&mut self, key: K, make: impl FnOnce() -> u32) -> (u32, bool) {
+        if let Some(number) = self.direct {
+            let n = number(&key) as usize;
+            if self.table.len() <= n { self.table.resize(n + 1, 0); }
+            if self.table[n] != 0 { return (self.table[n] - 1, false); }
+            let s = make();
+            self.table[n] = s + 1;
+            return (s, true);
+        }
         if self.blocks.is_empty() {
             let s = make();
             self.fences.push(key.clone());
@@ -154,6 +174,12 @@ impl<K: Ord + Clone> Sorted<K> {
 
     /// Takes `key` off; its slot, if it had one. An emptied block goes.
     pub(crate) fn remove(&mut self, key: &K) -> Option<u32> {
+        if let Some(number) = self.direct {
+            let e = self.table.get_mut(number(key) as usize)?;
+            let s = e.checked_sub(1)?;
+            *e = 0;
+            return Some(s);
+        }
         let b = place(&self.fences, key);
         let block = self.blocks.get_mut(b)?;
         let i = place(&block.keys, key);
@@ -172,6 +198,24 @@ impl<K: Ord + Clone> Sorted<K> {
 mod tests {
     use super::*;
     use alloc::collections::BTreeMap;
+
+    /// The dense index, against a `BTreeMap`.
+    #[test]
+    fn dense_as_a_btree_map() {
+        let mut seed = 0x2545f4914f6cdd1du64;
+        let mut next = || { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; seed };
+        let mut sorted: Sorted<u32> = Sorted::dense(|k| *k);
+        let mut model: BTreeMap<u32, u32> = BTreeMap::new();
+        let mut made = 0u32;
+        for _ in 0..20_000 {
+            let k = (next() % 500) as u32;
+            match next() % 3 {
+                0 => { let got = sorted.get_or_insert(k, || { made += 1; made }); let want = match model.get(&k) { Some(&s) => (s, false), None => { model.insert(k, made); (made, true) } }; assert_eq!(got, want); }
+                1 => assert_eq!(sorted.remove(&k), model.remove(&k)),
+                _ => assert_eq!(sorted.get(&k), model.get(&k).copied()),
+            }
+        }
+    }
 
     /// Against a `BTreeMap`: random, rising and falling keys, lookups of
     /// keys there and not.

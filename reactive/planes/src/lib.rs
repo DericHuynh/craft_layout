@@ -3174,14 +3174,25 @@ impl<M: Mode, B: Brand, K: KeyOracle, V> Ops<M, B> for KeyedCol<K, V> {
         let d = self.0.get_mut();
         d.vals.clear();
         d.keys.clear();
-        d.index = Sorted::new();
+        d.index = d.index.emptied();
     }
 }
 
 impl<M: Mode, B: Brand> Cx<M, B> {
     /// A new collection.
     pub fn keyed<K: Ord + Clone + Shares<M> + Outlives<B>, V: Shares<M> + Outlives<B>>(&mut self) -> Keyed<K, V, B> {
-        let col = Box::new(KeyedCol::<K, V>(UnsafeCell::new(KeyedData { index: Sorted::new(), keys: Vec::new(), vals: Vec::new() })));
+        self.keyed_in(Sorted::new())
+    }
+
+    /// A new collection whose keys are numbered densely by `number` (one
+    /// key a number, the numbers small: an element's slot): a key's entry
+    /// is found by its number, not searched for.
+    pub fn keyed_dense<K: Ord + Clone + Shares<M> + Outlives<B>, V: Shares<M> + Outlives<B>>(&mut self, number: fn(&K) -> u32) -> Keyed<K, V, B> {
+        self.keyed_in(Sorted::dense(number))
+    }
+
+    fn keyed_in<K: Ord + Clone + Shares<M> + Outlives<B>, V: Shares<M> + Outlives<B>>(&mut self, index: Sorted<K>) -> Keyed<K, V, B> {
+        let col = Box::new(KeyedCol::<K, V>(UnsafeCell::new(KeyedData { index, keys: Vec::new(), vals: Vec::new() })));
         let fam = self.new_fam(Kind::Keyed, col);
         Keyed::at(id(fam, WHOLE), self.g.get_mut().root)
     }

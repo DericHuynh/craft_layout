@@ -32,6 +32,9 @@ impl El {
 /// scene: `ui/OWNERSHIP.md`, O2).
 #[derive(Clone)]
 struct Slot {
+    /// The space's generation of its slot, copied: a handle's check reads
+    /// the store's record alone.
+    generation: u32,
     /// Its parameters; `None` for a free slot.
     params: Option<Arc<LayoutParams>>,
     /// Hidden: it or an ancestor is disabled (it has no rectangle then).
@@ -118,7 +121,7 @@ impl Elements {
         debug_assert_eq!(root, 0, "the root is the first slot");
         let mut tree = Elements { space, slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), absolute: Default::default(), epoch: core::cell::Cell::new(1), retired: Vec::new(), moved: Vec::new(), changes: Vec::new(), taken: 0, carried: Vec::new(), runs: Vec::new(), shifts: Default::default(), run_reach: Default::default() };
         let hidden = params.node.disabled;
-        tree.slots.push(Slot { params: Some(super::scene::shared(params)), hidden, published: false });
+        tree.slots.push(Slot { generation: 0, params: Some(super::scene::shared(params)), hidden, published: false });
         tree.nodes.push(Some(node));
         tree.rects.push(XyRect::default());
         tree
@@ -126,19 +129,21 @@ impl Elements {
 
     /// The root element.
     pub(crate) fn root(&self) -> El {
-        El { index: 0, generation: self.space.generation(0) }
+        El { index: 0, generation: self.slots[0].generation }
     }
 
     /// The space of its links, shared with the scene.
     pub(crate) fn space(&self) -> &alloc::rc::Rc<craft_space::Space> { &self.space }
 
+    #[inline]
     fn slot(&self, el: El) -> Option<&Slot> {
-        self.slots.get(el.index as usize).filter(|slot| slot.params.is_some() && self.space.generation(el.index) == el.generation)
+        self.slots.get(el.index as usize).filter(|slot| slot.generation == el.generation && slot.params.is_some())
     }
 
+    #[inline]
     fn el(&self, index: Option<u32>) -> Option<El> {
         let index = index?;
-        Some(El { index, generation: self.space.generation(index) })
+        Some(El { index, generation: self.slots[index as usize].generation })
     }
 
     /// Whether `el` is in the tree.
@@ -146,26 +151,31 @@ impl Elements {
         self.slot(el).is_some()
     }
 
+    #[inline]
     pub(crate) fn parent(&self, el: El) -> Option<El> {
         self.slot(el)?;
         self.el(self.space.parent(el.index))
     }
 
+    #[inline]
     pub(crate) fn first_child(&self, el: El) -> Option<El> {
         self.slot(el)?;
         self.el(self.space.first_child(el.index))
     }
 
+    #[inline]
     pub(crate) fn last_child(&self, el: El) -> Option<El> {
         self.slot(el)?;
         self.el(self.space.last_child(el.index))
     }
 
+    #[inline]
     pub(crate) fn next_sibling(&self, el: El) -> Option<El> {
         self.slot(el)?;
         self.el(self.space.next_sibling(el.index))
     }
 
+    #[inline]
     pub(crate) fn prev_sibling(&self, el: El) -> Option<El> {
         self.slot(el)?;
         self.el(self.space.prev_sibling(el.index))
@@ -272,9 +282,10 @@ impl Elements {
     pub(crate) fn add(&mut self, parent: El, before: Option<El>, params: LayoutParams, node: Node) -> Option<El> {
         let parent_hidden = self.slot(parent)?.hidden;
         let hidden = parent_hidden || params.node.disabled;
-        let slot = Slot { params: Some(super::scene::shared(params)), hidden, published: false };
+        let slot = Slot { generation: 0, params: Some(super::scene::shared(params)), hidden, published: false };
         // A freed slot first (its generation bumped by the space).
         let index = self.space.make();
+        let slot = Slot { generation: self.space.generation(index), ..slot };
         if index as usize == self.slots.len() {
             self.slots.push(slot);
             self.nodes.push(Some(node));
@@ -343,7 +354,7 @@ impl Elements {
     /// The element in slot `index`, if one is.
     pub(crate) fn at(&self, index: u32) -> Option<El> {
         let slot = self.slots.get(index as usize)?;
-        slot.params.is_some().then_some(El { index, generation: self.space.generation(index) })
+        slot.params.is_some().then_some(El { index, generation: slot.generation })
     }
 
     /// Keeps `el`'s layout parameters as the scene resolved them
@@ -477,7 +488,7 @@ impl Elements {
                     if !slot.published || slot.hidden || slot.params.is_none() { continue; }
                     let rect = self.rects[m as usize];
                     reach.far = Some(reach.far.map_or((rect.x[1], rect.y[1]), |(x, y)| (x.max(rect.x[1]), y.max(rect.y[1]))));
-                    let el = El { index: m, generation: self.space.generation(m) };
+                    let el = El { index: m, generation: self.slots[m as usize].generation };
                     if self.overflowing(el) != [false; 2] { reach.over.push(m); }
                 }
                 cache[r] = reach;
@@ -487,7 +498,7 @@ impl Elements {
                 let (x, y) = (x + shift.0, y + shift.1);
                 far = Some(far.map_or((x, y), |(fx, fy)| (fx.max(x), fy.max(y))));
             }
-            over.extend(reach.over.iter().map(|&m| El { index: m, generation: self.space.generation(m) }));
+            over.extend(reach.over.iter().map(|&m| El { index: m, generation: self.slots[m as usize].generation }));
         }
         Some((far, over))
     }
@@ -539,7 +550,7 @@ impl Elements {
         while let Some(i) = stack.pop() {
             if let Some(next) = self.space.next_sibling(i) { stack.push(next); }
             if let Some(first) = self.space.first_child(i) { stack.push(first); }
-            if self.slots[i as usize].published { let el = El { index: i, generation: self.space.generation(i) }; self.note_moved(el); }
+            if self.slots[i as usize].published { let el = El { index: i, generation: self.slots[i as usize].generation }; self.note_moved(el); }
         }
     }
 

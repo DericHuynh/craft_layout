@@ -288,6 +288,32 @@ gate's three instructions are not met literally (a chunk lookup is a
 leading-zero count, a shift and two loads); the profiles of O2 are the
 real gate. Tested against a plain model (40 seeds × 400 random edits).
 
+**O2, done (2026-12-11).** One link structure: the store (`Elements`)
+writes a `craft_space::Space` and keeps no links or generations of its
+own beyond a copy of each slot's generation; the scene is built over the
+same space (`Scene::shared`) and keeps no child lists and no parents in
+its nodes; its rules read the space's relink log (`Scene::links` stamps
+each edit for them). craft_ui's write-through passes the next sibling, no
+index searched for. craft_flat's mirror (`Flat::apply`) places each run
+of relinked siblings before the next sibling that stays: no list read
+whole, no index, and its depths are the space's (`Depths` is gone);
+nodes `add` declared in a run are not declared again (`set` had doubled
+them), and its lists are deduplicated by stamps and ordered by depth by
+counting, not sorted. Not done as written: craft_flat's `Tree` keeps its
+own links (a ring), maintained by the mirror's edits; reading the space
+from inside craft_flat would take its removals and summaries off its own
+links, for little left in the profile (`Tree::remove` 7M). Filter at
+1,000 rows: 1.28G → 1.24G (O2 alone), `Flat::apply` 185M → 131M.
+
+**O3, the index part, done (2026-12-11).** craft_planes' collections and
+projections take a dense index (`Cx::keyed_dense`, `Cx::project_dense`:
+a key's slot by its number, a table entry, no search), which the scene's
+`nodes`, `styles`, `resolved` and `bounds` use: `Sorted<El>::get` went
+from 94M self to 15M (a table read each). With O2, filter 1.51G → 1.112G
+(**−26.4% cumulative**, O2's −25% gate met). Not done: the families are
+still craft_planes collections (a value by slot behind a key table), not
+columns of the space, and resolve keeps its output log.
+
 Order: O0 stands alone and pays at once. O1 before anything that uses a
 column. O2 before O3–O5, since every stage reads the links. O5 after O4
 (layout reads `decl`). O6 last: paint reads every other column.

@@ -142,6 +142,14 @@ pub(crate) struct Flat {
     shifted: Vec<(El, [Len; 2])>,
     /// By element, whether `apply` is to place it (scratch).
     pending: Vec<bool>,
+    /// `apply`'s runs, counted; and by slot, the run that last declared
+    /// its node (a node `add` declared in this run is current: `set`
+    /// passes it by).
+    run: u32,
+    declared_in: Vec<u32>,
+    /// `dedup`'s stamps, by element, and its last.
+    seen: Vec<u32>,
+    stamp: u32,
 }
 
 /// Two lengths that add: a corner's shift.
@@ -170,7 +178,7 @@ impl Flat {
         let (mut tree, node) = Tree::new(spec);
         // Its nodes are the scene's elements: element `e` in slot `e`.
         tree.numbered();
-        let mut flat = Flat { specs, tree, uncarried, keys: Vec::new(), published: false, free: alloc::collections::BTreeSet::new(), corners: Vec::new(), placed: Vec::new(), now: Vec::new(), was: Vec::new(), shown: Vec::new(), open: Vec::new(), marked: Vec::new(), open_left: Vec::new(), sizes: Vec::new(), steady: Vec::new(), runs: Default::default(), shifted: Vec::new(), pending: Vec::new() };
+        let mut flat = Flat { specs, tree, uncarried, keys: Vec::new(), published: false, free: alloc::collections::BTreeSet::new(), corners: Vec::new(), placed: Vec::new(), now: Vec::new(), was: Vec::new(), shown: Vec::new(), open: Vec::new(), marked: Vec::new(), open_left: Vec::new(), sizes: Vec::new(), steady: Vec::new(), runs: Default::default(), shifted: Vec::new(), pending: Vec::new(), run: 1, declared_in: Vec::new(), seen: Vec::new(), stamp: 0 };
         if view.params(root).is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { flat.free.insert(root); }
         flat.map(root, node);
         flat.add_below(view, root);
@@ -241,6 +249,9 @@ impl Flat {
 
     fn add(&mut self, view: &impl View, el: El, parent: FlatNode, before: Option<FlatNode>) {
         let (spec, shape) = self.declared(view, el);
+        let e = el.0 as usize;
+        if self.declared_in.len() <= e { self.declared_in.resize(e + 1, 0); }
+        self.declared_in[e] = self.run;
         self.tree.number_next(el.0);
         let node = match (spec.decl, shape) {
             (Decl::Text(text), Some(Shape::Steps(steps))) => self.tree.add_shaped(parent, before, text, spec.item, &steps),
@@ -322,8 +333,8 @@ impl Flat {
     /// (added, moved, or a parent whose children changed). `false`: the
     /// root changed kind, and the tree is to be built again.
     pub(crate) fn apply(&mut self, view: &impl View, mut touched: Vec<El>, relinked: &[El]) -> bool {
-        touched.sort_unstable();
-        touched.dedup();
+        self.run = self.run.wrapping_add(1).max(1);
+        self.dedup(&mut touched);
         let mut removed = false;
         for &el in &touched {
             if !view.live(el) && !self.runs.is_empty() { self.out_of_runs(el.0); }
@@ -348,8 +359,7 @@ impl Flat {
             // Free now, or until now (its children free items still).
             if self.free.contains(&el) || view.params(el).is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { again.extend(view.children(el)); }
         }
-        again.sort_unstable();
-        again.dedup();
+        self.dedup(&mut again);
         // To place: each relinked element (added, or moved: its parent's
         // list or another), and each whose node is missing or under
         // another parent. The others keep their order in their lists:
@@ -375,10 +385,15 @@ impl Flat {
         // parent's layout may make them free items).
         let is = |pending: &Vec<bool>, el: El| pending.get(el.0 as usize).copied().unwrap_or(false);
         again.extend(marked.iter().copied());
-        // Parents first.
-        let mut again: Vec<(u32, El)> = again.into_iter().map(|el| (view.depth(el), el)).collect();
-        again.sort_unstable();
-        again.dedup();
+        self.dedup(&mut again);
+        // Parents first: by depth, counted (no sort).
+        let depths: Vec<u32> = again.iter().map(|&el| view.depth(el)).collect();
+        let mut at = alloc::vec![0usize; depths.iter().max().map_or(0, |&d| d as usize + 2)];
+        for &d in &depths { at[d as usize + 1] += 1; }
+        for d in 1..at.len() { at[d] += at[d - 1]; }
+        let mut by_depth: Vec<(u32, El)> = alloc::vec![(0, crate::ROOT); again.len()];
+        for (&el, &d) in again.iter().zip(&depths) { by_depth[at[d as usize]] = (d, el); at[d as usize] += 1; }
+        let again = by_depth;
         // Lists to be read whole: where a run's next sibling has no node
         // under the parent's.
         let mut parents: Vec<El> = Vec::new();
@@ -438,6 +453,18 @@ impl Flat {
         true
     }
 
+    /// `els` without repeats, in their first order (by `apply`'s run's
+    /// stamps, not a sort).
+    fn dedup(&mut self, els: &mut Vec<El>) {
+        self.stamp = self.stamp.wrapping_add(1).max(1);
+        let (seen, stamp) = (&mut self.seen, self.stamp);
+        els.retain(|el| {
+            let i = el.0 as usize;
+            if seen.len() <= i { seen.resize(i + 1, 0); }
+            core::mem::replace(&mut seen[i], stamp) != stamp
+        });
+    }
+
     /// The pending marks cleared, the scratch kept.
     fn clear_pending(&mut self, mut pending: Vec<bool>, marked: &[El]) {
         for el in marked { pending[el.0 as usize] = false; }
@@ -478,6 +505,8 @@ impl Flat {
     /// Declares `el`'s node `n` again: in place where its kind stands, else
     /// built again with its subtree. `false`: the root changed kind.
     fn set(&mut self, view: &impl View, el: El, n: FlatNode) -> bool {
+        // Declared by `add` in this run: as its inputs stand.
+        if self.declared_in.get(el.0 as usize) == Some(&self.run) { return true; }
         let (spec, shape) = self.declared(view, el);
         let same_kind = matches!((self.tree.decl(n), spec.decl), (Decl::Stack(_), Decl::Stack(_)) | (Decl::Grid(_), Decl::Grid(_)) | (Decl::Leaf(_), Decl::Leaf(_)) | (Decl::Text(_), Decl::Text(_)));
         if same_kind {
