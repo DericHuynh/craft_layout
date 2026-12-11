@@ -119,11 +119,10 @@ pub(crate) struct Flat {
     corners: Vec<[craft_flat::Len; 2]>,
     /// Whether a walk placed the slot's node since it was mapped.
     placed: Vec<bool>,
-    /// A walk's scratch, by slot: each node's corner now and before, and
-    /// its published (snapped) corner.
-    now: Vec<[craft_flat::Len; 2]>,
-    was: Vec<[craft_flat::Len; 2]>,
-    shown: Vec<[craft_flat::Len; 2]>,
+    /// A walk's scratch: the ancestors of the node it is at (the walk is
+    /// in preorder), each with its corner now and before, and its
+    /// published (snapped) corner; what a child reads of its parent.
+    above: Vec<(u32, [[craft_flat::Len; 2]; 3])>,
     /// The slots a solve laid out or resized, and their ancestors: a walk
     /// enters these; below any other node only moved, which a reader of
     /// rectangles relative to their parents need not hear of.
@@ -182,7 +181,7 @@ impl Flat {
         let (mut tree, node) = Tree::new(spec);
         // Its nodes are the scene's elements: element `e` in slot `e`.
         tree.numbered();
-        let mut flat = Flat { specs, tree, uncarried, keys: Vec::new(), published: false, free: alloc::collections::BTreeSet::new(), corners: Vec::new(), placed: Vec::new(), now: Vec::new(), was: Vec::new(), shown: Vec::new(), open: Vec::new(), marked: Vec::new(), open_left: Vec::new(), sizes: Vec::new(), steady: Vec::new(), runs: Default::default(), shifted: Vec::new(), pending: Vec::new(), run: 1, declared_in: Vec::new(), seen: Vec::new(), stamp: 0 };
+        let mut flat = Flat { specs, tree, uncarried, keys: Vec::new(), published: false, free: alloc::collections::BTreeSet::new(), corners: Vec::new(), placed: Vec::new(), above: Vec::new(), open: Vec::new(), marked: Vec::new(), open_left: Vec::new(), sizes: Vec::new(), steady: Vec::new(), runs: Default::default(), shifted: Vec::new(), pending: Vec::new(), run: 1, declared_in: Vec::new(), seen: Vec::new(), stamp: 0 };
         if view.params(root).is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { flat.free.insert(root); }
         flat.map(root, node);
         flat.add_below(view, root);
@@ -599,7 +598,6 @@ impl Flat {
             Some(starts)
         }).flatten();
         let slots = self.tree.slots().max(self.corners.len());
-        for v in [&mut self.now, &mut self.was, &mut self.shown] { if v.len() < slots { v.resize(slots, [0, 0]); } }
         if self.corners.len() < slots { self.corners.resize(slots, [0, 0]); }
         if self.placed.len() < slots { self.placed.resize(slots, false); }
         // The nodes a walk enters: what was laid out or resized, and the
@@ -635,12 +633,10 @@ impl Flat {
         // Seeds a start's parent: its corner, which stands (no change
         // reached it), now as before.
         let seed = |flat: &mut Flat, n: FlatNode| {
+            flat.above.clear();
             if let Some(p) = flat.tree.parent(n) {
                 let c = flat.corner(p).unwrap_or([0, 0]);
-                let ps = p.slot();
-                flat.now[ps] = c;
-                flat.was[ps] = c;
-                flat.shown[ps] = [snap(c[0]), snap(c[1])];
+                flat.above.push((p.slot() as u32, [c, c, [snap(c[0]), snap(c[1])]]));
             }
         };
         let starts = match starts {
@@ -650,13 +646,15 @@ impl Flat {
         for (n, origin) in starts {
             seed(self, n);
             let tree = &self.tree;
-            let (corners, placed, now, was, shown, open) = (&mut self.corners, &mut self.placed, &mut self.now, &mut self.was, &mut self.shown, &self.open);
+            let (corners, placed, above, open) = (&mut self.corners, &mut self.placed, &mut self.above, &self.open);
             let (open_left, sizes, steady, runs, shifted) = (&mut self.open_left, &mut self.sizes, &mut self.steady, &mut self.runs, &mut self.shifted);
             let mut visit = |node: FlatNode, r: [Len; 4]| -> WalkStep {
                 let s = node.slot();
                 let parent_node = tree.parent(node);
                 let parent = parent_node.map(|p| p.slot());
-                let (pn, pw, ps) = match parent { Some(p) => (now[p], was[p], shown[p]), None => ([0, 0], [0, 0], [0, 0]) };
+                // Its parent is the nearest ancestor walked (preorder).
+                if let Some(p) = parent { while above.last().is_some_and(|&(a, _)| a as usize != p) { above.pop(); } } else { above.clear(); }
+                let (pn, pw, ps) = match above.last() { Some(&(_, [n, w, s])) if parent.is_some() => (n, w, s), _ => ([0, 0], [0, 0], [0, 0]) };
                 let here = [r[0], r[2]];
                 let known = placed[s];
                 let by = runs.shift_of(s as u32).0;
@@ -704,8 +702,6 @@ impl Flat {
                         }
                     }
                 }
-                now[s] = here;
-                was[s] = before;
                 corners[s] = [local[0] - by[0], local[1] - by[1]];
                 placed[s] = true;
                 // Whether its size across its own stack stands (its
@@ -713,7 +709,7 @@ impl Flat {
                 steady[s] = known && match tree.decl(node) { Decl::Stack(stack) => sizes[s][1 - stack.axis] == size[1 - stack.axis], _ => false };
                 sizes[s] = size;
                 let r = r.map(snap);
-                shown[s] = [r[0], r[2]];
+                above.push((s as u32, [here, before, [r[0], r[2]]]));
                 {
                     // Published from its parent's published corner (the
                     // node in slot `s` is element `s`), less its run's

@@ -647,7 +647,7 @@ macro_rules! scene_for {
             // Elements relinked since the last run (each with the parent it
             // left or joined), from the space's log; the stamp tracked.
             let _ = cx[links];
-            let (relinked, now) = space.relinked().changed_since(since.replace(0));
+            let (relinked, now) = space.relinked().changed_since_as(0, since.replace(0));
             since.set(now);
             let changed = match (out.changed(cx, nodes), out.changed(cx, styles)) {
                 (Some(mut a), Some(b)) => { a.extend(b); a.extend(relinked.into_iter().map(El)); Some(a) }
@@ -793,7 +793,7 @@ macro_rules! scene_for {
             // the space's log; the stamp tracked. (`None`: from scratch, as
             // on the first run.)
             let _ = cx[links];
-            let (relinked, now) = space.relinked().changed_since(st.since);
+            let (relinked, now) = space.relinked().changed_since_as(1, st.since);
             let changed_lists = (st.since != 0).then(|| relinked.into_iter().map(El).collect::<Vec<El>>());
             st.since = now;
             // What craft_flat's tree takes in: every element changed.

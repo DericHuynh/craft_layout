@@ -24,7 +24,7 @@ fn class(size: usize) -> Option<usize> {
 const SLOTS: usize = 4096;
 static BIG: [AtomicUsize; SLOTS * 2] = [const { AtomicUsize::new(0) }; SLOTS * 2];
 static TRACK: AtomicUsize = AtomicUsize::new(0);
-const BIG_FROM: usize = 8192;
+const BIG_FROM: usize = if option_env!("MEMORY_SMALL").is_some() { 1 } else { 8192 };
 
 thread_local! {
     static INSIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -38,6 +38,15 @@ fn site() -> String {
     for line in trace.lines() {
         let line = line.trim();
         if let Some(name) = line.split_once(": ").map(|(_, name)| name) {
+            if std::env::var_os("MEMORY_RAW").is_some() && !name.starts_with("memory::") && !name.contains("backtrace") && !name.contains("GlobalAlloc") && !name.starts_with("__rust") && !name.starts_with("std::") && !name.contains("Counting") {
+                frames.push(name.split("::h").next().unwrap_or(name).chars().take(110).collect());
+                if frames.len() == 7 { break; }
+                continue;
+            }
+            if std::env::var_os("MEMORY_TYPES").is_some() && (name.contains("RawVec<") || name.contains("hashbrown") ) && name.contains("craft_") && frames.is_empty() {
+                frames.push(name.split("::h").next().unwrap_or(name).chars().take(150).collect());
+                continue;
+            }
             if (name.starts_with("craft_layout::") || name.starts_with("craft_ui::") || name.starts_with("craft_scene::") || name.starts_with("craft_planes::") || name.starts_with("craft_flat::")) && !name.contains("alloc") {
                 frames.push(name.split("::h").next().unwrap_or(name).to_string());
                 if frames.len() == 4 {
@@ -284,7 +293,7 @@ enum Rows { Each, Template, Windowed, None }
 
 fn mounted_list(n: usize, rows: Rows) -> isize {
     let before = live();
-    TRACK.store(usize::from(n == 4000), Ordering::Relaxed);
+    TRACK.store(if std::env::var_os("MEMORY_SITES").is_some() { 2 } else { usize::from(n == 4000) }, Ordering::Relaxed);
     let mut app = Harness::measured(800.0, 600.0, move |cx| {
         let msgs = cx.keyed::<u32, Msg>();
         for i in 0..n as u32 {
@@ -323,6 +332,14 @@ fn mounted_list(n: usize, rows: Rows) -> isize {
     });
     let _ = app.frame();
     TRACK.store(0, Ordering::Relaxed);
+    if std::env::var_os("MEMORY_SITES").is_some() {
+        let sites = SITES.lock().unwrap().clone();
+        let mut by: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
+        for (_, size, site) in &sites { let e = by.entry(site.clone()).or_default(); e.0 += size; e.1 += 1; }
+        let mut by: Vec<_> = by.into_iter().collect();
+        by.sort_by(|a, b| b.1.0.cmp(&a.1.0));
+        for (site, (size, count)) in by.iter().take(45) { println!("{:9.1} x{:<6.1} {site}", *size as f64 / n as f64, *count as f64 / n as f64); }
+    }
     // `MEMORY_PEAK=1`: a large block now, so a heap profiler's peak is
     // here, the rows mounted (its bytes at the peak are what they hold,
     // and the block).
@@ -365,4 +382,11 @@ fn element_costs() {
         let (on, wifi) = (cx.input(i % 2 == 0), cx.input(false));
         row().child(label(Text::data(&format!("setting {i}")))).child(Checkbox::new(on).label(Text::fixed("on"))).child(Switch::new(wifi).label(Text::fixed("wifi"))).into()
     });
+}
+
+#[test]
+fn template_sites() {
+    if std::env::var_os("MEMORY_SITES").is_none() { return; }
+    let n = std::env::var("MEMORY_SITES_N").ok().and_then(|n| n.parse().ok()).unwrap_or(2000);
+    let _ = mounted_list(n, Rows::Template);
 }

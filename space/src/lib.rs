@@ -111,6 +111,9 @@ struct Entries {
     at: Vec<u64>,
     /// Slots changed at least once.
     live: usize,
+    /// Where each reader that reads as one (`changed_since_as`) read up
+    /// to: what all of them read is dropped.
+    readers: Vec<u64>,
 }
 
 impl Log {
@@ -122,7 +125,7 @@ impl Log {
         let n = self.count.get() + 1;
         self.count.set(n);
         let mut e = self.entries.borrow_mut();
-        let Entries { changes, at, live } = &mut *e;
+        let Entries { changes, at, live, .. } = &mut *e;
         let i = s as usize;
         if at.len() <= i { at.resize(i + 1, 0); }
         if at[i] == 0 { *live += 1; }
@@ -138,6 +141,26 @@ impl Log {
         let (changes, at) = (&e.changes, &e.at);
         let from = changes.partition_point(|&(n, _)| n < since);
         (changes[from..].iter().filter(|&&(n, s)| at[s as usize] == n).map(|&(_, s)| s).collect(), self.now())
+    }
+
+    /// `changed_since`, by reader `reader` (a small number its owner
+    /// picks): once every such reader has read past a change, it is dropped.
+    /// A reader asking from 0 reads from scratch (it must not need the
+    /// changes then).
+    pub fn changed_since_as(&self, reader: usize, since: u64) -> (Vec<u32>, u64) {
+        let out = self.changed_since(since);
+        let mut e = self.entries.borrow_mut();
+        if e.readers.len() <= reader { e.readers.resize(reader + 1, 0); }
+        e.readers[reader] = out.1;
+        let floor = e.readers.iter().copied().min().unwrap_or(0);
+        let upto = e.changes.partition_point(|&(n, _)| n < floor);
+        if upto > 0 {
+            let Entries { changes, at, live, .. } = &mut *e;
+            for &(n, s) in &changes[..upto] { if at[s as usize] == n { at[s as usize] = 0; *live -= 1; } }
+            changes.drain(..upto);
+            if changes.capacity() > 4 * changes.len() + 64 { changes.shrink_to(2 * changes.len() + 16); }
+        }
+        out
     }
 
     /// Whether anything changed since `since`.
