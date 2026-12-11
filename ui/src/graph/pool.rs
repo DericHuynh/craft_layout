@@ -7,7 +7,6 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::cell::RefCell;
-use core::ops::{Deref, DerefMut};
 
 /// A type with a pool of spare boxes.
 pub(crate) trait Recycle: Default + 'static {
@@ -19,16 +18,34 @@ pub(crate) trait Recycle: Default + 'static {
 /// Spare boxes kept per type, at most: past it, they are freed.
 const KEEP: usize = 1 << 16;
 
-/// A box from its type's pool, back to it when dropped.
+/// A box from its type's pool, or none: back to the pool when dropped.
+/// One pointer, as an `Option<Box<T>>` is.
 pub(crate) struct Pooled<T: Recycle>(Option<Box<T>>);
 
-impl<T: Recycle> Default for Pooled<T> {
+impl<T: Recycle> Pooled<T> {
+    /// No box.
     #[inline]
-    fn default() -> Self {
-        let mut spare = None;
-        T::pool(|pool| spare = pool.pop());
-        // A spare is empty (`T::default()`), as it was put back.
-        Pooled(Some(spare.unwrap_or_default()))
+    pub(crate) const fn none() -> Self { Pooled(None) }
+
+    #[inline]
+    pub(crate) fn is_some(&self) -> bool { self.0.is_some() }
+
+    /// The value, if boxed.
+    #[inline(always)]
+    pub(crate) fn get(&self) -> Option<&T> { self.0.as_deref() }
+
+    #[inline(always)]
+    pub(crate) fn get_mut(&mut self) -> Option<&mut T> { self.0.as_deref_mut() }
+
+    /// The value, boxed first (a spare from the pool, empty as it was put
+    /// back, or a new one) if none is.
+    #[inline]
+    pub(crate) fn get_or_default(&mut self) -> &mut T {
+        self.0.get_or_insert_with(|| {
+            let mut spare = None;
+            T::pool(|pool| spare = pool.pop());
+            spare.unwrap_or_default()
+        })
     }
 }
 
@@ -41,17 +58,6 @@ impl<T: Recycle> Drop for Pooled<T> {
         let mut boxed = Some(boxed);
         T::pool(|pool| if pool.len() < KEEP { pool.push(boxed.take().expect("once")) });
     }
-}
-
-impl<T: Recycle> Deref for Pooled<T> {
-    type Target = T;
-    #[inline(always)]
-    fn deref(&self) -> &T { self.0.as_deref().expect("a pooled box holds its value until dropped") }
-}
-
-impl<T: Recycle> DerefMut for Pooled<T> {
-    #[inline(always)]
-    fn deref_mut(&mut self) -> &mut T { self.0.as_deref_mut().expect("a pooled box holds its value until dropped") }
 }
 
 /// Gives `$ty` a pool (a thread's own).

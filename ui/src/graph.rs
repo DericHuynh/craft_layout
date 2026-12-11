@@ -616,17 +616,27 @@ pub(crate) struct Node {
     at: Cell<(i32, i32)>,
     /// The run of its parent's child index it is in (`frame::Run`), and
     /// where in it, last seen: rows slid together move by their run.
-    pub(crate) run: core::cell::RefCell<Option<Rc<frame::Run>>>,
-    pub(crate) run_at: Cell<u32>,
+    /// Its children by extent (`Aux::index`). Boxed and made the first
+    /// time either is set: few elements are a long list's rows or parents.
+    aux: core::cell::OnceCell<alloc::boxed::Box<Aux>>,
+    /// Text content, for text elements (its box reused, `pool`).
+    text_part: pool::Pooled<TextPart>,
+    /// Everything else an element may set, stored only once it sets any
+    /// (its box reused, `pool`).
+    extra: pool::Pooled<Extra>,
+}
+
+/// What only a long list's rows and their parents keep (`Node::aux`).
+#[derive(Default)]
+pub(crate) struct Aux {
+    /// The run of its parent's child index it is in (`frame::Run`), and
+    /// where in it, last seen: rows slid together move by their run.
+    run: core::cell::RefCell<Option<Rc<frame::Run>>>,
+    run_at: Cell<u32>,
     /// Its children by extent, for walks over many children: kept as
     /// children come, go, and change extent; rebuilt after their order
     /// changes.
-    pub(crate) index: Cell<Option<Rc<frame::ChildIndex>>>,
-    /// Text content, for text elements (its box reused, `pool`).
-    text_part: Option<pool::Pooled<TextPart>>,
-    /// Everything else an element may set, stored only once it sets any
-    /// (its box reused, `pool`).
-    extra: Option<pool::Pooled<Extra>>,
+    index: Cell<Option<Rc<frame::ChildIndex>>>,
 }
 
 /// A text element's content: its text, and the text shaped with its
@@ -731,9 +741,7 @@ impl Graph {
             note("node.segment body", node.segment.has_body());
             note("node.segment local", node.segment.local.is_some());
             note("node.segment drawn", node.segment.drawn != IRect::default());
-            let index = node.index.take();
-            note("node.child index", index.is_some());
-            node.index.set(index);
+            note("node.child index", node.child_index().is_some());
             note("node.state", node.state != 0);
             note("node.focusable", node.focusable);
             note("node.skip_tab", node.skip_tab);
@@ -743,12 +751,12 @@ impl Graph {
             note("node.stale", node.stale);
             note("node.z_children", node.z_children > 0);
             note("node.sets_text", *node.sets_text);
-            if let Some(part) = &node.text_part {
+            if let Some(part) = node.text_part.get() {
                 note("text.spans", part.spans.is_some());
                 note("text.isolates", !part.isolates.is_empty());
                 note("text.block", part.block.is_some());
             }
-            if let Some(extra) = &node.extra {
+            if let Some(extra) = node.extra.get() {
                 note("extra.handlers", extra.handlers.is_some());
                 note("extra.opened_by", extra.opened_by.is_some());
                 note("extra.group", extra.group.is_some());
@@ -888,16 +896,55 @@ impl Node {
     #[inline]
     pub(crate) fn at(&self) -> (i32, i32) {
         let own = self.at.get();
-        match &*self.run.borrow() {
-            Some(run) => { let by = run.shift.get(); (own.0 + by.0, own.1 + by.1) }
+        match self.shift() {
+            Some(by) => (own.0 + by.0, own.1 + by.1),
             None => own,
         }
+    }
+
+    /// Its run's shift, if it is in a run.
+    #[inline]
+    fn shift(&self) -> Option<(i32, i32)> {
+        self.aux.get()?.run.borrow().as_ref().map(|run| run.shift.get())
+    }
+
+    /// The run of its parent's child index it is in, last seen.
+    pub(crate) fn run(&self) -> Option<Rc<frame::Run>> {
+        self.aux.get()?.run.borrow().clone()
+    }
+
+    pub(crate) fn set_run(&self, run: Option<Rc<frame::Run>>) {
+        if run.is_none() && self.aux.get().is_none() { return; }
+        *self.aux.get_or_init(Default::default).run.borrow_mut() = run;
+    }
+
+    /// Where in its run it is, last seen.
+    pub(crate) fn run_at(&self) -> u32 {
+        self.aux.get().map_or(0, |aux| aux.run_at.get())
+    }
+
+    pub(crate) fn set_run_at(&self, at: u32) {
+        if at == 0 && self.aux.get().is_none() { return; }
+        self.aux.get_or_init(Default::default).run_at.set(at);
+    }
+
+    /// Its children by extent, if kept.
+    pub(crate) fn child_index(&self) -> Option<Rc<frame::ChildIndex>> {
+        let aux = self.aux.get()?;
+        let index = aux.index.take();
+        aux.index.set(index.clone());
+        index
+    }
+
+    pub(crate) fn set_child_index(&self, index: Option<Rc<frame::ChildIndex>>) {
+        if index.is_none() && self.aux.get().is_none() { return; }
+        self.aux.get_or_init(Default::default).index.set(index);
     }
 
     /// Sets `at()`.
     #[inline]
     pub(crate) fn set_at(&self, at: (i32, i32)) {
-        let by = self.run.borrow().as_ref().map_or((0, 0), |run| run.shift.get());
+        let by = self.shift().unwrap_or((0, 0));
         self.at.set((at.0 - by.0, at.1 - by.1));
     }
 
@@ -909,52 +956,52 @@ impl Node {
 
     #[inline]
     pub(crate) fn extra(&self) -> Option<&Extra> {
-        self.extra.as_deref()
+        self.extra.get()
     }
 
     /// The element's `Extra`, made when it first sets anything in it.
     #[inline]
     pub(crate) fn extra_mut(&mut self) -> &mut Extra {
-        self.extra.get_or_insert_with(Default::default)
+        self.extra.get_or_default()
     }
 
     /// The element's `Extra` for a write that sets something (`set`), made
     /// if needed; for a write that clears, the one it has, if any.
     #[inline]
     fn extra_for(&mut self, set: bool) -> Option<&mut Extra> {
-        if set { Some(self.extra_mut()) } else { self.extra.as_deref_mut() }
+        if set { Some(self.extra_mut()) } else { self.extra.get_mut() }
     }
 
     #[inline]
     fn text_part_mut(&mut self) -> &mut TextPart {
-        self.text_part.get_or_insert_with(Default::default)
+        self.text_part.get_or_default()
     }
 
     /// The element's text ("" without any).
     #[inline]
     pub(crate) fn text(&self) -> &str {
-        self.text_part.as_ref().map_or("", |part| part.text.as_str())
+        self.text_part.get().map_or("", |part| part.text.as_str())
     }
 
     /// The text's runs with styles of their own (none for a plain text).
     #[inline]
     pub(crate) fn text_spans(&self) -> &[crate::text::TextSpan] {
-        self.text_part.as_ref().and_then(|part| part.spans.as_deref()).map_or(&[], |spans| &spans[..])
+        self.text_part.get().and_then(|part| part.spans.as_deref()).map_or(&[], |spans| &spans[..])
     }
 
     #[inline]
     /// Its text's generation (`TextPart::generation`; 0 without a text).
     pub(crate) fn text_generation(&self) -> u64 {
-        self.text_part.as_ref().map_or(0, |part| part.generation)
+        self.text_part.get().map_or(0, |part| part.generation)
     }
 
     /// Its text's block, shared: what a measure on another thread reads.
     pub(crate) fn shared_block(&self) -> Option<alloc::sync::Arc<TextBlock>> {
-        self.text_part.as_ref().and_then(|part| (*part.block).clone())
+        self.text_part.get().and_then(|part| (*part.block).clone())
     }
 
     pub(crate) fn block(&self) -> Option<&TextBlock> {
-        self.text_part.as_ref().and_then(|part| part.block.as_deref())
+        self.text_part.get().and_then(|part| part.block.as_deref())
     }
 
     /// Its text's size, wrapped at `wrap` or on one line: what layout
@@ -992,7 +1039,7 @@ impl Node {
 
     #[inline]
     pub(crate) fn text_style(&self) -> ResolvedText {
-        self.text_part.as_ref().map_or_else(ResolvedText::default, |part| *part.text_style)
+        self.text_part.get().map_or_else(ResolvedText::default, |part| *part.text_style)
     }
 
     #[inline]
@@ -1079,11 +1126,9 @@ impl Node {
             ink: Cell::new(IRect::default()),
             segment: frame::Segment::default(),
             at: Cell::new((0, 0)),
-            run: core::cell::RefCell::new(None),
-            run_at: Cell::new(0),
-            index: Cell::new(None),
-            text_part: None,
-            extra: None,
+            aux: core::cell::OnceCell::new(),
+            text_part: pool::Pooled::none(),
+            extra: pool::Pooled::none(),
         }
     }
 }
@@ -2396,7 +2441,7 @@ impl Graph {
 
     pub(crate) fn set_isolates(&mut self, el: El, isolates: Vec<(u32, u32)>) {
         let Some(data) = self.data_mut(el) else { return };
-        if data.text_part.as_ref().map_or(isolates.is_empty(), |part| part.isolates == isolates) {
+        if data.text_part.get().map_or(isolates.is_empty(), |part| part.isolates == isolates) {
             return;
         }
         data.text_part_mut().isolates = isolates;
@@ -2628,7 +2673,7 @@ impl Graph {
         // The text is read in place: the tree and the text system are
         // separate fields.
         let Some(data) = self.tree.context(el) else { return };
-        let isolates = data.text_part.as_ref().map_or(&[][..], |part| &part.isolates[..]);
+        let isolates = data.text_part.get().map_or(&[][..], |part| &part.isolates[..]);
         let block = match resolved.transform {
             Transform::None => self.text.shared(data.text(), format, isolates, data.text_spans()),
             transform => self.text.shared(&transform_text(data.text(), transform), format, &[], &[]),

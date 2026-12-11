@@ -167,20 +167,29 @@ impl Log {
     pub fn changed(&self, since: u64) -> bool { self.count.get() >= since }
 }
 
-/// A value per slot (`fill` where none was written), and a log of the
-/// slots whose value changed: one owner writes it, its readers read it in
-/// place and ask the log what changed since they last read.
+/// A value per slot (`fill` where none was written), and, if made
+/// `logged`, a log of the slots whose value changed: one owner writes it,
+/// its readers read it in place and ask the log what changed since they
+/// last read. A column whose readers follow changes another way keeps no
+/// log (sixteen bytes a change, kept until read).
 pub struct Column<T: Copy> {
     values: Chunks<T>,
     /// Slots whose chunk is made.
     len: Cell<usize>,
     fill: T,
+    logs: bool,
     changed: Log,
 }
 
 impl<T: Copy + PartialEq> Column<T> {
+    /// A column without a log.
     pub fn new(fill: T) -> Column<T> {
-        Column { values: Chunks::default(), len: Cell::new(0), fill, changed: Log::default() }
+        Column { values: Chunks::default(), len: Cell::new(0), fill, logs: false, changed: Log::default() }
+    }
+
+    /// A column whose changes are logged (`changed`).
+    pub fn logged(fill: T) -> Column<T> {
+        Column { logs: true, ..Column::new(fill) }
     }
 
     /// Slot `s`'s value.
@@ -200,11 +209,11 @@ impl<T: Copy + PartialEq> Column<T> {
         let cell = self.values.cell(i);
         if cell.get() == v { return false; }
         cell.set(v);
-        self.changed.note(s);
+        if self.logs { self.changed.note(s); }
         true
     }
 
-    /// The log of slots whose value changed.
+    /// The log of slots whose value changed (empty unless `logged`).
     pub fn changed(&self) -> &Log { &self.changed }
 
     /// Bytes its chunks take.

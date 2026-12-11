@@ -2499,7 +2499,7 @@ impl Graph {
     /// order changed.
     pub(crate) fn drop_index(&self, el: El) {
         if let Some(data) = self.data(el) {
-            drop(data.index.take());
+            data.set_child_index(None);
         }
     }
 
@@ -3062,8 +3062,7 @@ impl Graph {
         if pdata.style.gap_rules.iter().any(Option::is_some) || rotates(pdata) || !Graph::visible(pdata) {
             return false;
         }
-        let Some(index) = pdata.index.take() else { return false };
-        pdata.index.set(Some(index.clone()));
+        let Some(index) = pdata.child_index() else { return false };
         let Some(fdata) = self.data(first) else { return false };
         let Some((run, k0)) = index.find(first, fdata) else { return false };
         let (_, place, layer) = self.context_at(parent);
@@ -4006,9 +4005,9 @@ impl ChildIndex {
                 for child in chunk {
                     let Some(data) = child.context() else { continue };
                     let at = data.at();
-                    *data.run.borrow_mut() = Some(run.clone());
+                    data.set_run(Some(run.clone()));
                     data.at.set(at);
-                    data.run_at.set(rows.children.len() as u32);
+                    data.set_run_at(rows.children.len() as u32);
                     let span = Rows::span(data);
                     rows.children.push(child.id());
                     rows.tops.push(span.0);
@@ -4050,11 +4049,11 @@ impl ChildIndex {
 
     /// Where `el` is: its run and its place in it, if it is in this index.
     fn find(&self, el: El, data: &Node) -> Option<(Rc<Run>, usize)> {
-        let run = data.run.borrow().clone()?;
+        let run = data.run()?;
         if run.owner != self.id {
             return None;
         }
-        let at = data.run_at.get() as usize;
+        let at = data.run_at() as usize;
         let rows = run.rows.borrow();
         let k = if rows.children.get(at) == Some(&el) { at } else { rows.children.iter().position(|&c| c == el)? };
         drop(rows);
@@ -4067,8 +4066,7 @@ impl Graph {
     fn index_of_parent(&self, el: El) -> Option<(El, Rc<ChildIndex>)> {
         let parent = self.parent(el)?;
         let data = self.data(parent)?;
-        let index = data.index.take();
-        data.index.set(index.clone());
+        let index = data.child_index();
         Some((parent, index?))
     }
 
@@ -4106,7 +4104,7 @@ impl Graph {
             return;
         };
         let at = data.at();
-        *data.run.borrow_mut() = Some(run.clone());
+        data.set_run(Some(run.clone()));
         data.set_at(at);
         let span = Rows::span(data);
         {
@@ -4138,7 +4136,7 @@ impl Graph {
             return;
         };
         let at = data.at();
-        *data.run.borrow_mut() = None;
+        data.set_run(None);
         data.at.set(at);
         let empty = {
             let mut rows = run.rows.borrow_mut();
@@ -4160,7 +4158,7 @@ impl Graph {
         let rows = run.rows.borrow();
         for (k, &child) in rows.children.iter().enumerate().skip(from) {
             if let Some(data) = self.data(child) {
-                data.run_at.set(k as u32);
+                data.set_run_at(k as u32);
             }
         }
     }
@@ -4182,8 +4180,8 @@ impl Graph {
             back.bottom_max = rows.bottom_max;
             for (k, &child) in back.children.iter().enumerate() {
                 if let Some(data) = self.data(child) {
-                    *data.run.borrow_mut() = Some(half.clone());
-                    data.run_at.set(k as u32);
+                    data.set_run(Some(half.clone()));
+                    data.set_run_at(k as u32);
                 }
             }
         }
@@ -4200,8 +4198,7 @@ fn children_meeting<'a>(tree: &'a Elements, el: ElView<'a>, data: &Node, rows: (
     out.clear();
     // A kept index: only the children in the window, without listing them
     // all first.
-    if let Some(index) = data.index.take() {
-        data.index.set(Some(index.clone()));
+    if let Some(index) = data.child_index() {
         index.meeting(tree, rows, out);
         return;
     }
@@ -4219,7 +4216,7 @@ fn children_meeting<'a>(tree: &'a Elements, el: ElView<'a>, data: &Node, rows: (
         return;
     }
     let index = Rc::new(ChildIndex::build(out, linked));
-    data.index.set(Some(index.clone()));
+    data.set_child_index(Some(index.clone()));
     out.clear();
     index.meeting(tree, rows, out);
 }
