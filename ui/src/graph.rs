@@ -644,12 +644,9 @@ pub(crate) struct Aux {
 #[derive(Default)]
 pub(crate) struct TextPart {
     pub text: Watched<ElementText, { class::TEXT }>,
-    /// Byte ranges of inserted values (a message's arguments) that bidi
-    /// isolates (`strings::isolate`).
-    isolates: Vec<(u32, u32)>,
-    /// Its runs with styles of their own (`Text::spans`), colors
-    /// resolved; boxed, since few texts have any.
-    spans: Option<Box<Vec<crate::text::TextSpan>>>,
+    /// Its inserted values and styled runs: boxed, since few texts have
+    /// any (`None` when both are empty).
+    rare: Option<Box<RareText>>,
     /// Shared with every element showing the same words the same way
     /// (`TextSystem::shared`).
     block: Watched<Option<alloc::sync::Arc<TextBlock>>, { class::TEXT }>,
@@ -657,6 +654,27 @@ pub(crate) struct TextPart {
     /// Which laying out of its text this is, unique to it: it changes
     /// whenever its size at some width may (its block or text style).
     generation: u64,
+}
+
+/// What few texts have (`TextPart::rare`).
+#[derive(Default)]
+struct RareText {
+    /// Byte ranges of inserted values (a message's arguments) that bidi
+    /// isolates (`strings::isolate`).
+    isolates: Vec<(u32, u32)>,
+    /// Its runs with styles of their own (`Text::spans`), colors resolved.
+    spans: Vec<crate::text::TextSpan>,
+}
+
+impl TextPart {
+    fn isolates(&self) -> &[(u32, u32)] { self.rare.as_ref().map_or(&[], |r| &r.isolates[..]) }
+    fn spans(&self) -> &[crate::text::TextSpan] { self.rare.as_ref().map_or(&[], |r| &r.spans[..]) }
+
+    /// Changes its rarer parts, unboxed again once both are empty.
+    fn edit_rare(&mut self, edit: impl FnOnce(&mut RareText)) {
+        edit(self.rare.get_or_insert_with(Default::default));
+        if self.rare.as_ref().is_some_and(|r| r.isolates.is_empty() && r.spans.is_empty()) { self.rare = None; }
+    }
 }
 
 pool::recycle!(TextPart, TEXT_PARTS);
@@ -739,7 +757,7 @@ impl Graph {
             note("node.text_part", node.text_part.is_some());
             note("node.extra", node.extra.is_some());
             note("node.segment body", node.segment.has_body());
-            note("node.segment local", node.segment.local.is_some());
+            note("node.segment local", node.segment.local().is_some());
             note("node.segment drawn", node.segment.drawn != IRect::default());
             note("node.child index", node.child_index().is_some());
             note("node.state", node.state != 0);
@@ -752,8 +770,8 @@ impl Graph {
             note("node.z_children", node.z_children > 0);
             note("node.sets_text", *node.sets_text);
             if let Some(part) = node.text_part.get() {
-                note("text.spans", part.spans.is_some());
-                note("text.isolates", !part.isolates.is_empty());
+                note("text.spans", !part.spans().is_empty());
+                note("text.isolates", !part.isolates().is_empty());
                 note("text.block", part.block.is_some());
             }
             if let Some(extra) = node.extra.get() {
@@ -986,7 +1004,7 @@ impl Node {
     /// The text's runs with styles of their own (none for a plain text).
     #[inline]
     pub(crate) fn text_spans(&self) -> &[crate::text::TextSpan] {
-        self.text_part.get().and_then(|part| part.spans.as_deref()).map_or(&[], |spans| &spans[..])
+        self.text_part.get().map_or(&[], TextPart::spans)
     }
 
     #[inline]
@@ -2432,7 +2450,7 @@ impl Graph {
         if data.text_spans() == &spans[..] {
             return;
         }
-        data.text_part_mut().spans = (!spans.is_empty()).then(|| Box::new(spans));
+        data.text_part_mut().edit_rare(|rare| rare.spans = spans);
         // Shaped again (a run's weight changes its glyphs), and painted
         // again either way (its color does not).
         self.refresh_text(el, true);
@@ -2441,10 +2459,10 @@ impl Graph {
 
     pub(crate) fn set_isolates(&mut self, el: El, isolates: Vec<(u32, u32)>) {
         let Some(data) = self.data_mut(el) else { return };
-        if data.text_part.get().map_or(isolates.is_empty(), |part| part.isolates == isolates) {
+        if data.text_part.get().map_or(isolates.is_empty(), |part| part.isolates() == &isolates[..]) {
             return;
         }
-        data.text_part_mut().isolates = isolates;
+        data.text_part_mut().edit_rare(|rare| rare.isolates = isolates);
         self.refresh_text(el, true);
     }
 
@@ -2673,7 +2691,7 @@ impl Graph {
         // The text is read in place: the tree and the text system are
         // separate fields.
         let Some(data) = self.tree.context(el) else { return };
-        let isolates = data.text_part.get().map_or(&[][..], |part| &part.isolates[..]);
+        let isolates = data.text_part.get().map_or(&[][..], TextPart::isolates);
         let block = match resolved.transform {
             Transform::None => self.text.shared(data.text(), format, isolates, data.text_spans()),
             transform => self.text.shared(&transform_text(data.text(), transform), format, &[], &[]),

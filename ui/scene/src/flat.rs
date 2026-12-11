@@ -107,7 +107,8 @@ pub(crate) struct Flat {
     pub(crate) uncarried: BTreeMap<El, String>,
     /// The measured texts' keys (`View::measurer`): a text is measured
     /// again where its key changed.
-    keys: Vec<Option<u64>>,
+    /// `NO_KEY` where none (a key is a counter's value, never that).
+    keys: Vec<u64>,
     /// Whether the last run's rectangles were craft_flat's.
     pub(crate) published: bool,
     /// Elements declared with a free layout: their children are free
@@ -159,6 +160,9 @@ pub(crate) struct Flat {
 
 use crate::rects::Shift as Two;
 
+/// What `Flat::keys` holds where no text is measured.
+const NO_KEY: u64 = u64::MAX;
+
 /// Stacks with this many children from on keep them in runs.
 const RUNS_FROM: usize = 32;
 
@@ -204,19 +208,20 @@ impl Flat {
         Some(c)
     }
 
-    fn key(&self, el: El) -> Option<u64> { self.keys.get(el.0 as usize).copied().flatten() }
+    fn key(&self, el: El) -> Option<u64> { self.keys.get(el.0 as usize).copied().filter(|&k| k != NO_KEY) }
 
     fn set_key(&mut self, el: El, key: Option<u64>) {
         let e = el.0 as usize;
-        if self.keys.len() <= e { if key.is_none() { return; } self.keys.resize(e + 1, None); }
-        self.keys[e] = key;
+        if self.keys.len() <= e { if key.is_none() { return; } self.keys.resize(e + 1, NO_KEY); }
+        debug_assert!(key != Some(NO_KEY), "a key is never NO_KEY");
+        self.keys[e] = key.unwrap_or(NO_KEY);
     }
 
     /// Forgets the elements whose nodes went (with a removal).
     fn forget_gone(&mut self) {
         let tree = &self.tree;
         for (e, k) in self.keys.iter_mut().enumerate() {
-            if k.is_some() && tree.node_at(e).is_none() { *k = None; }
+            if *k != NO_KEY && tree.node_at(e).is_none() { *k = NO_KEY; }
         }
     }
 

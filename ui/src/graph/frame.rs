@@ -61,8 +61,9 @@ pub(crate) struct Segment {
     /// Where its operations land, in device pixels of its content space.
     pub origin: (i32, i32),
     /// For a local segment: its remainders, size and scale (`f32` bits),
-    /// what besides its inputs its operations read.
-    pub local: Option<[u32; 5]>,
+    /// what besides its inputs its operations read (`local()`; all zero
+    /// for none: a scale is never 0).
+    local: [u32; 5],
     /// The union of the footprints.
     pub drawn: IRect,
     /// The element's bounds.
@@ -75,6 +76,17 @@ pub(crate) struct Segment {
 }
 
 impl Segment {
+    /// For a local segment, its key: remainders, size and scale.
+    #[inline]
+    pub(crate) fn local(&self) -> Option<[u32; 5]> {
+        (self.local[4] != 0).then_some(self.local)
+    }
+
+    pub(crate) fn set_local(&mut self, local: Option<[u32; 5]>) {
+        debug_assert!(local.is_none_or(|key| key[4] != 0), "a scale is never 0");
+        self.local = local.unwrap_or_default();
+    }
+
     /// Whether it keeps a body: it paints something.
     pub(crate) fn has_body(&self) -> bool {
         self.body.is_some()
@@ -1760,7 +1772,7 @@ pub(crate) fn compute_segment_at(tree: &Elements, text: &mut TextSystem, el: El,
     if !body.ops.is_empty() || body.clip.is_some() {
         segment.body = Some(Box::new(body));
     }
-    segment.local = local;
+    segment.set_local(local);
     segment.translate(origin.0, origin.1);
     segment
 }
@@ -2269,7 +2281,7 @@ impl Graph {
             return None;
         }
         let old = &data.segment;
-        let key = old.local?;
+        let key = old.local()?;
         let absolute = raw?;
         let (_, origin, fresh) = localized(&absolute, self.scale);
         if fresh != Some(key) {
@@ -2993,10 +3005,10 @@ impl Graph {
             let mut moved_any = false;
             for &(_, el, by) in rows {
                 let Some(data) = self.data(el) else { continue };
-                if data.queued != 0 || clips(data) || data.effect_root || rotates(data) || data.z_children > 0 || data.segment.local.is_none() && !data.stale { continue; }
+                if data.queued != 0 || clips(data) || data.effect_root || rotates(data) || data.z_children > 0 || data.segment.local().is_none() && !data.stale { continue; }
                 // A built segment is reused only where its remainders and
                 // size are as before (`moved_segment`'s test).
-                if !data.stale && !if exact { same_size(&self.tree, el, data.segment.local) } else { localized(&match raw_bounds(&self.tree, el) { Some(b) => b, None => continue }, self.scale).2 == data.segment.local } { continue; }
+                if !data.stale && !if exact { same_size(&self.tree, el, data.segment.local()) } else { localized(&match raw_bounds(&self.tree, el) { Some(b) => b, None => continue }, self.scale).2 == data.segment.local() } { continue; }
                 // What it keeps is from its corner: moved by whole device
                 // pixels, only `at` changes.
                 let was = data.at();
@@ -3965,7 +3977,7 @@ impl Rows {
     /// `slide` moves a row: no clip, effect, rotation or z-order of its
     /// own, and its segment local (or waiting).
     fn plain(data: &Node) -> bool {
-        !clips(data) && !data.effect_root && !rotates(data) && data.z_children == 0 && (data.segment.local.is_some() || data.stale)
+        !clips(data) && !data.effect_root && !rotates(data) && data.z_children == 0 && (data.segment.local().is_some() || data.stale)
     }
 
     fn set_plain(&mut self, k: usize, plain: bool) {
