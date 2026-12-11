@@ -288,3 +288,49 @@ column. O2 before O3–O5, since every stage reads the links. O5 after O4
   16.3 ms at 9fef889, 20.7 ms at 4cd4dc0, 23.5 ms now. These timings are
   noisy (mount varied 184–305 ms across the same runs); to check under
   callgrind before O5, which changes what resize runs.
+
+## 9. Three hundred bytes a row?
+
+Measured 2026-12-11 (`tests/memory.rs`, `list_costs`, the inbox list;
+`MEMORY_LIST_SIZES=1` for the bytes from a 10-row base at 1,000–20,000
+rows, growth included; dhat at 20,000 rows):
+
+| What a row costs | Bytes a row |
+|---|---:|
+| every row mounted, template (25 elements) | 38,862 |
+| every row mounted, each its own rules | 41,214 |
+| windowed template list (600 px shown), data included | 375–423 |
+| the data alone (collection and selection, no rows) | 290–324 |
+
+So a row's 300 bytes is already about what the app's data takes: its
+`Msg` (four strings and the struct, ~266 bytes) and the collection's and
+selection's entries (~40). A windowed list adds ~100 bytes a row over the
+data, nearly all of it the height tree (`Measured` nodes, 79 bytes with
+growth, the insert's records 20).
+
+Mounted rows cannot get there. At 25 elements a row, 300 bytes is 12 an
+element, and the `links` column alone is 20; the columns of §3.2 put the
+floor of a mounted row near 3 KB before its texts' layouts (~3.6 KB).
+Getting to 300 means a row off screen is no elements at all:
+
+1. **Rows are keys until shown, by default.** A template list inside a
+   scroller mounts only the rows its viewport and a margin show, without
+   the app asking (`virtualized` made the default for templates). What
+   needs an off-screen row works on keys: focus keeps its row (as V
+   does), scrolling to a key, find in page over the data, accessibility
+   by list size and position, Tab mounting the next row.
+2. **Exact heights without elements.** A template's structure is fixed,
+   so a row's height is a function of its condition bits and its texts'
+   line counts at the row's width: rows with the same of both have the
+   same height. Measure each row's texts once (shaping, then drop the
+   layout), keep its height class; lay out one row per class. The
+   scrollbar is then exact, not estimated and corrected.
+3. **Heights by rank, not in a tree of keys.** The selection keeps the
+   order already; the list needs only each rank's height: a `u16` class or
+   `u32` height per row in runs of about √n with block sums (the
+   `SlotRuns` construct), ~4–6 bytes a row in place of ~100.
+
+With the three, a row costs its data plus ~5–10 bytes: ~300 for this
+app. Below that is the data's own: the collection's and selection's
+entries (~40 bytes: a sorted index, keys, readers and sources words, a
+change log), dense by slot, and what the app stores (its strings).

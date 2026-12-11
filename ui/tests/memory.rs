@@ -278,7 +278,11 @@ struct Msg { sender: String, subject: String, preview: String, time: String, unr
 
 /// Bytes per row of `n` inbox rows over a keyed collection, each built on
 /// its own (`row`) or one template they share (`template`).
-fn mounted_list(n: usize, template: bool) -> isize {
+/// How a list's rows are mounted (`mounted_list`).
+#[derive(Clone, Copy, PartialEq)]
+enum Rows { Each, Template, Windowed, None }
+
+fn mounted_list(n: usize, rows: Rows) -> isize {
     let before = live();
     TRACK.store(usize::from(n == 4000), Ordering::Relaxed);
     let mut app = Harness::measured(800.0, 600.0, move |cx| {
@@ -308,10 +312,12 @@ fn mounted_list(n: usize, template: bool) -> isize {
                     .child(row().gap_2().child(button("Reply")).child(button("Archive")).child(button("Star"))))
                 .into()
         }}; }
-        let list = if template {
-            for_each_in(shown).template(move |Template { item, .. }| message_row!(item))
-        } else {
-            for_each_in(shown).row(move |EntryRow { item, .. }| message_row!(item))
+        let list = match rows {
+            Rows::Template => for_each_in(shown).template(move |Template { item, .. }| message_row!(item)),
+            Rows::Each => for_each_in(shown).row(move |EntryRow { item, .. }| message_row!(item)),
+            Rows::Windowed => for_each_in(shown).virtualized(120.0).template(cx, move |Template { item, .. }| message_row!(item)).h(px(600.0)).into(),
+            // The data alone: the collection and its selection, read once.
+            Rows::None => { let count = cx.derive(move |cx| shown.len(cx)); text(move |cx| Text::data(format!("{}", cx[count]))).into() }
         };
         column().child(list).into()
     });
@@ -329,13 +335,16 @@ fn mounted_list(n: usize, template: bool) -> isize {
 /// Inbox rows of a list: each its own rules, or its template's.
 #[test]
 fn list_costs() {
-    for template in [false, true] {
-        let name = if template { "inbox list row (template)" } else { "inbox list row (row)" };
+    for (rows, name) in [(Rows::Each, "inbox list row (row)"), (Rows::Template, "inbox list row (template)"), (Rows::Windowed, "inbox list row (windowed template, 600 px shown)"), (Rows::None, "inbox data alone (collection and selection, no rows)")] {
         if std::env::var("MEMORY_ONLY").is_ok_and(|only| !name.contains(&only)) { continue; }
         // `MEMORY_LIST_N=<n>`: n rows alone (for a heap profiler).
-        if let Some(n) = std::env::var("MEMORY_LIST_N").ok().and_then(|n| n.parse().ok()) { let _ = mounted_list(n, template); continue; }
-        let _ = mounted_list(10, template);
-        let (a, b) = (mounted_list(500, template), mounted_list(1000, template));
+        if let Some(n) = std::env::var("MEMORY_LIST_N").ok().and_then(|n| n.parse().ok()) { let _ = mounted_list(n, rows); continue; }
+        let _ = mounted_list(10, rows);
+        if std::env::var_os("MEMORY_LIST_SIZES").is_some() && matches!(rows, Rows::Windowed | Rows::None) {
+            let base = mounted_list(10, rows);
+            for n in [1000usize, 3000, 6000, 10000, 20000] { println!("  {name} n={n}: {:.1} bytes per row over 10 rows", (mounted_list(n, rows) - base) as f64 / (n - 10) as f64); }
+        }
+        let (a, b) = if rows == Rows::Each || rows == Rows::Template { (mounted_list(500, rows), mounted_list(1000, rows)) } else { (mounted_list(5000, rows), mounted_list(5500, rows)) };
         println!("{name}: {:.1} bytes per row", (b - a) as f64 / 500.0);
     }
 }
