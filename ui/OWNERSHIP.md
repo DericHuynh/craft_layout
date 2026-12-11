@@ -341,6 +341,23 @@ built from source (0.2026, Rust 1.100.1): every model verifies but
 `shipped.rs`, which that version rejects (a prophetic value in a spec
 function's body), unchanged here.
 
+**O5, the readers' part, done (2026-12-11); the gate's resize not met.**
+Geometry readers (bounds, scroll ranges, conditions that are not local)
+each read a member of their own (`geom`, by output key), not the coarse
+`tree` input: when the layout's epochs move, the round hook measures each
+reader and moves on only the members whose measure changed, so a reader
+whose element did not move does not run. Only caret places still read
+`tree`. The audit (`--features audit`, `CRAFT_AUDIT=1`) recomputes every
+rule after a settled frame, these readers included: a reader whose member
+was not moved would hold a stale value and fail it; the UI suite is green
+with it, as with `CRAFT_SCENE_STYLE=check`. insert_top no slower (19.35M →
+19.34M at 1,000 rows, 28.43M → 28.16M at 10,000). Resize unchanged
+(365.4M → 366.0M at 1,000, 3.668G → 3.677G at 10,000): its cost is paint's
+recompute (the culling heap 33M, the context memo 74M, frame origins and
+bounds), not the readers or layout, so it waits on the paint record (O6).
+Not done: the `rect` column; the glue's corners, the scene's `bounds` and
+the store's `rects` stay.
+
 Order: O0 stands alone and pays at once. O1 before anything that uses a
 column. O2 before O3–O5, since every stage reads the links. O5 after O4
 (layout reads `decl`). O6 last: paint reads every other column.

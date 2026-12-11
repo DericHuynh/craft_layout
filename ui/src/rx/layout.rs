@@ -70,8 +70,13 @@ impl CaretPlaces {
 /// The root's layout family.
 #[derive(Clone, Copy)]
 struct Layout {
-    /// Moves on when anything laid out moved (bounds, offsets, structure).
+    /// Moves on when anything laid out moved (bounds, offsets, structure):
+    /// what caret places read (`places_cell`).
     tree: Input<'static, u64>,
+    /// Per geometry output, by key, moves on when what it measures changed
+    /// (`round` measures them when the layout moved): an output reads its
+    /// own member, not the whole layout.
+    geom: Keyed<'static, u32, u64>,
     /// Per element, moves on when its state word changed: what its local
     /// conditions read.
     states: Keyed<'static, El, u64>,
@@ -103,6 +108,9 @@ crate::local::window_local! {
     static MOVED: core::cell::Cell<bool> = core::cell::Cell::new(false);
     /// How many local outputs read each element's state stamp.
     static STATE_READERS: RefCell<alloc::collections::BTreeMap<El, u32>> = RefCell::new(alloc::collections::BTreeMap::new());
+    /// The geometry outputs, by key: the element, what it asks, and what
+    /// it measured last (by its rule or by `round`).
+    static READERS: RefCell<alloc::collections::BTreeMap<u32, (El, Track, Option<Out>)>> = RefCell::new(alloc::collections::BTreeMap::new());
     /// Rows windowed regions measure, by region (`measurer`): each row's
     /// element and the height last told, and the region's handler.
     static MEASURES: RefCell<alloc::collections::BTreeMap<u32, Measures>> = RefCell::new(alloc::collections::BTreeMap::new());
@@ -158,7 +166,8 @@ pub(super) fn install(root: &mut Ctx<'static>) {
     let states: Keyed<'static, El, u64> = root.keyed();
     let all_states: Input<'static, u64> = root.input(0);
     let tracked: Keyed<'static, u32, (El, Track)> = root.keyed();
-    LAYOUT.with(|l| l.set(Some(Layout { tree, states, all_states, tracked })));
+    let geom: Keyed<'static, u32, u64> = root.keyed();
+    LAYOUT.with(|l| l.set(Some(Layout { tree, geom, states, all_states, tracked })));
     SEEN.with(|s| s.set(((0, 0), 0, 0)));
     root.on_round(round);
 }
@@ -170,6 +179,7 @@ pub(super) fn uninstall() {
     SCROLLS.with(|s| s.borrow_mut().clear());
     MEASURES.with(|m| m.borrow_mut().clear());
     STATE_READERS.with(|r| r.borrow_mut().clear());
+    READERS.with(|r| r.borrow_mut().clear());
 }
 
 fn layout() -> Layout { LAYOUT.with(|l| l.get()).expect("the root is running") }
@@ -219,7 +229,16 @@ fn round(cx: &mut Ctx<'static>) {
     // (Other elements' states and preferences too: what a condition that
     // is not local reads.)
     let now = graph::with(|g| (g.condition_epoch(), g.scroll_epoch ^ g.passes << 32, crate::condition::pref_epoch())).unwrap_or_default();
-    if SEEN.with(|s| s.replace(now)) != now { cx[l.tree] += 1; moved = true; }
+    if SEEN.with(|s| s.replace(now)) != now {
+        cx[l.tree] += 1;
+        moved = true;
+        // Each geometry output whose measure changed: its member moves on.
+        let changed: Vec<u32> = READERS.with(|r| super::context::layout_stratum(|| r.borrow_mut().iter_mut().filter_map(|(&key, (el, track, last))| {
+            let now = measure(*el, track);
+            (last.as_ref() != Some(&now)).then(|| { *last = Some(now); key })
+        }).collect()));
+        for key in changed { if let Some(n) = cx.get_mut(l.geom, &key) { *n += 1; } }
+    }
     if moved | !scrolls.is_empty() | !heights.is_empty() { MOVED.with(|m| m.set(true)); }
 }
 
@@ -268,20 +287,23 @@ fn new_key() -> u32 { NEXT.with(|n| { let k = n.get(); n.set(k + 1); k }) }
 
 /// A rule of output `key`, through `pick`, `fallback` while no element is
 /// tracked under it: the layout as it is when read. A local condition
-/// reads its element's state stamp; any other output reads the tree's
-/// revision and brings the layout up to date before it measures.
+/// reads its element's state stamp; any other output reads its own
+/// geometry member (moved by `round` when its measure changed) and brings
+/// the layout up to date before it measures.
 fn output_cell<'b, T: PartialEq + 'b>(cx: &mut Ui<'b>, key: u32, pick: fn(&Out) -> Option<T>, fallback: T) -> Derived<'b, T> where T: Clone {
-    let Layout { tree, states, all_states, tracked } = layout();
+    let Layout { geom, states, all_states, tracked, .. } = layout();
     cx.derive(move |cx| {
         let Some((el, track)) = cx.get(tracked, &key).cloned() else { return fallback.clone() };
-        if local(&track) {
+        let is_local = local(&track);
+        if is_local {
             let _ = cx.get(states, &el);
             let _ = cx[all_states];
         } else {
-            let _ = cx[tree];
+            let _ = cx.get(geom, &key);
             ensure_layout();
         }
         let out = super::context::layout_stratum(|| measure(el, &track));
+        if !is_local { READERS.with(|r| if let Some(r) = r.borrow_mut().get_mut(&key) { r.2 = Some(out.clone()); }); }
         pick(&out).unwrap_or_else(|| fallback.clone())
     })
 }
@@ -337,7 +359,7 @@ pub(super) fn key_of<T>(cell: Derived<'_, T>) -> u32 {
 /// Asks the layout for `track` of `el` as output `key`, until `cx`'s scope
 /// ends.
 pub(super) fn track<'b>(cx: &mut Ui<'b>, key: u32, el: El, track: Track) {
-    let Layout { tracked, states, .. } = layout();
+    let Layout { tracked, states, geom, .. } = layout();
     if local(&track) {
         // The element's state stamp, while a local output reads it.
         let first = STATE_READERS.with(|r| { let mut r = r.borrow_mut(); let n = r.entry(el).or_insert(0); *n += 1; *n == 1 });
@@ -350,7 +372,13 @@ pub(super) fn track<'b>(cx: &mut Ui<'b>, key: u32, el: El, track: Track) {
     if !local(&track) {
         // A geometry reader: the round hook lays out for it.
         GEOMETRY_READERS.with(|n| n.set(n.get() + 1));
-        cx.on_cleanup(|_| GEOMETRY_READERS.with(|n| n.set(n.get() - 1)));
+        READERS.with(|r| r.borrow_mut().insert(key, (el, track.clone(), None)));
+        cx.insert(geom, key, 0);
+        cx.on_cleanup(move |cx| {
+            GEOMETRY_READERS.with(|n| n.set(n.get() - 1));
+            READERS.with(|r| { r.borrow_mut().remove(&key); });
+            cx.remove(geom, &key);
+        });
     }
     cx.insert(tracked, key, (el, track));
     cx.on_cleanup(move |cx| { cx.remove(tracked, &key); });
