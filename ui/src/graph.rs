@@ -25,7 +25,7 @@ pub(crate) mod scene;
 pub(crate) use elements::{ElView, Elements};
 /// A layout pass's result: the rectangles that changed, and the rows
 /// shifted together (`Elements::publish`).
-pub(crate) type Laid = (Vec<(El, craft_layout::XyRect)>, Vec<(El, elements::Off)>);
+pub(crate) type Laid = (Vec<(El, (Option<craft_layout::XyRect>, craft_layout::XyRect))>, Vec<(El, elements::Off)>);
 mod frame;
 mod focus;
 mod a11y;
@@ -3051,7 +3051,7 @@ impl Graph {
         if !rects.is_empty() || !shifted.is_empty() {
             self.geometry_epoch += 1;
         }
-        let stats = self.tree.publish(rects, shifted);
+        let stats = self.tree.publish(rects.into_iter().map(|(el, (old, new))| (el, old, new)).collect(), shifted);
         self.pass_end(Ok(stats));
     }
 

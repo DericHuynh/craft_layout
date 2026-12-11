@@ -60,6 +60,8 @@ pub use craft_space::{Column, Space};
 
 mod adapter;
 mod flat;
+mod rects;
+pub use rects::{Rects, Shift, shifted};
 use adapter::{At, SceneTree};
 use craft_planes::{Brand, Draft, Dynamic, Input, Keyed, Local, Projection};
 
@@ -303,8 +305,9 @@ impl<G: Grammar, B: Brand> Copy for Scene<G, B> {}
 pub struct Shared {
     space: Rc<Space>,
     /// Each slot's rectangle from its parent's corner, as the last layout
-    /// left it (`None`: not laid out), and the log of those that changed.
-    rects: Rc<Column<Option<XyRect>>>,
+    /// left it (`None`: not laid out): a base in a column, with the log of
+    /// those that changed, and its run's shift.
+    rects: Rc<Rects>,
     /// Whether the scene owns its space (else its caller links and frees
     /// slots, and the scene's edits find them linked).
     owns: bool,
@@ -409,7 +412,7 @@ macro_rules! scene_for {
             pub fn new(cx: &mut Cx, grammar: G, style: G::Style, root_value: G::Inherited, window: Xy<Lu>) -> (Self, SceneStats) {
                 let space = Rc::new(Space::new());
                 space.make_at(ROOT.0);
-                Self::build(cx, grammar, style, root_value, window, space, true)
+                Self::build(cx, grammar, style, root_value, window, space, Rc::new(Rects::new()), true)
             }
 
             /// A scene over `space`, shared with its caller, which links,
@@ -417,12 +420,16 @@ macro_rules! scene_for {
             /// the scene's edits ([`Self::insert_as`], [`Self::move_before`],
             /// [`Self::remove_all`]) find them as the caller left them, and
             /// take or drop the elements' inputs.
-            pub fn shared(cx: &mut Cx, grammar: G, style: G::Style, root_value: G::Inherited, window: Xy<Lu>, space: Rc<Space>) -> (Self, SceneStats) {
+            /// Its rectangles are written to `rects`, shared with the caller
+            /// too (any runs it holds let go first).
+            pub fn shared(cx: &mut Cx, grammar: G, style: G::Style, root_value: G::Inherited, window: Xy<Lu>, space: Rc<Space>, rects: Rc<Rects>) -> (Self, SceneStats) {
                 assert!(space.alive(ROOT.0), "the space has the root");
-                Self::build(cx, grammar, style, root_value, window, space, false)
+                rects.fold_all();
+                Self::build(cx, grammar, style, root_value, window, space, rects, false)
             }
 
-            fn build(cx: &mut Cx, grammar: G, style: G::Style, root_value: G::Inherited, window: Xy<Lu>, space: Rc<Space>, owns: bool) -> (Self, SceneStats) {
+            #[allow(clippy::too_many_arguments)]
+            fn build(cx: &mut Cx, grammar: G, style: G::Style, root_value: G::Inherited, window: Xy<Lu>, space: Rc<Space>, rects: Rc<Rects>, owns: bool) -> (Self, SceneStats) {
                 let grammar = Rc::new(grammar);
                 // Keyed by element number: a dense index, no search.
                 let nodes = cx.keyed_dense::<El, Node<G>>(El::number);
@@ -448,25 +455,24 @@ macro_rules! scene_for {
                     })
                 };
 
-                let rects = Rc::new(Column::new(None::<XyRect>));
                 let bounds = {
                     let g = grammar.clone();
                     let state = state.clone();
                     let space = space.clone();
                     let rects = rects.clone();
                     cx.project_dense(El::number, move |cx: &Cx, out: &mut Draft<'_, El, u32, Local, B>| {
-                        let before = rects.changed().now();
+                        let before = rects.column().changed().now();
                         layout(cx, out, &*g, nodes, styles, &space, &rects, links, resolved, window, scale, &mut state.borrow_mut());
                         // Each rectangle that changed: its version moves on
                         // (gone with it where it is gone).
                         if !owns {
-                            if rects.changed().now() != before { let n = out.get(&ROOT).copied().unwrap_or(0).wrapping_add(1); out.insert(ROOT, n); }
+                            if rects.column().changed().now() != before { let n = out.get(&ROOT).copied().unwrap_or(0).wrapping_add(1); out.insert(ROOT, n); }
                             return;
                         }
-                        let (changed, _) = rects.changed().changed_since(before);
+                        let (changed, _) = rects.column().changed().changed_since(before);
                         for s in changed {
                             let el = El(s);
-                            if rects.get(s).is_some() {
+                            if rects.base(s).is_some() {
                                 let n = out.get(&el).copied().unwrap_or(0).wrapping_add(1);
                                 out.insert(el, n);
                             } else {
@@ -485,10 +491,10 @@ macro_rules! scene_for {
             /// The space of its links.
             pub fn space<'a>(&self, cx: &'a Cx) -> &'a Rc<Space> { &cx[self.space].space }
 
-            /// The rectangles' column (each from its parent's corner), as the
-            /// last layout left it: [`Self::lay_out`] first to bring it up to
-            /// date. Its log says which changed.
-            pub fn rects<'a>(&self, cx: &'a Cx) -> &'a Rc<Column<Option<XyRect>>> { &cx[self.space].rects }
+            /// The rectangles (each from its parent's corner), as the last
+            /// layout left them: [`Self::lay_out`] first to bring them up to
+            /// date. Their column's log says which changed.
+            pub fn rects<'a>(&self, cx: &'a Cx) -> &'a Rc<Rects> { &cx[self.space].rects }
 
             /// Brings layout up to date (tracking the root's rectangle).
             pub fn lay_out(&self, cx: &Cx) { let _ = cx.get(self.bounds, &ROOT); }
@@ -829,7 +835,7 @@ macro_rules! scene_for {
         /// incremental solve, and the rectangles that moved published.
         #[allow(clippy::too_many_arguments)]
         fn layout<G: Grammar>(
-            cx: &Cx, out: &mut Draft<'_, El, u32, Local, B>, g: &G, nodes: Keyed<El, Node<G>, B>, styles: Keyed<El, G::Style, B>, space: &Space, rects: &Column<Option<XyRect>>, links: Input<u64, B>, resolved: Projection<El, G::Inherited, B>,
+            cx: &Cx, out: &mut Draft<'_, El, u32, Local, B>, g: &G, nodes: Keyed<El, Node<G>, B>, styles: Keyed<El, G::Style, B>, space: &Space, rects: &Rc<Rects>, links: Input<u64, B>, resolved: Projection<El, G::Inherited, B>,
             window: Input<Xy<Lu>, B>, scale: Input<Option<PixelScale>, B>, st: &mut LayoutState,
         ) {
             let window = cx[window];
@@ -871,12 +877,12 @@ macro_rules! scene_for {
                     // From scratch: every rectangle published again (in
                     // place); those of elements gone, cleared.
                     for s in 0..space.len() as u32 {
-                        if rects.get(s).is_some() && (!space.alive(s) || cx.get(nodes, &El(s)).is_none()) { rects.set(s, None); }
+                        if rects.base(s).is_some() && (!space.alive(s) || cx.get(nodes, &El(s)).is_none()) { rects.put(s, None, Shift::default()); }
                     }
                 } else if let Some(changed_nodes) = &changed_nodes {
                     // A removed element's rectangle goes with it (each of a
                     // removed subtree's elements is a changed node).
-                    for el in changed_nodes { if cx.get(nodes, el).is_none() { rects.set(el.0, None); } }
+                    for el in changed_nodes { if cx.get(nodes, el).is_none() { rects.put(el.0, None, Shift::default()); } }
                 }
                 // craft_flat, where the grammar asks for it and it carries
                 // the tree: its rectangles, every one (a run of the adapter
@@ -888,12 +894,12 @@ macro_rules! scene_for {
                         (Some(f), Some(touched)) if !first => f.apply(&view, touched, changed_lists.as_deref().unwrap_or(&[])),
                         _ => false,
                     };
-                    if !built { st.flat = Some(flat::Flat::build(&view, ROOT)); }
+                    if !built { rects.fold_all(); st.flat = Some(flat::Flat::build(&view, ROOT, rects.clone())); }
                     let f = st.flat.as_mut().expect("built");
                     if f.uncarried.is_empty() {
                         // Every rectangle when the adapter's run published last.
                         let all = !f.published;
-                        f.solve(window, scale.map(|s| s.get().units()), all, g.shifts(), |el, rect| if rects.set(el.0, Some(rect)) { run.published += 1; });
+                        run.published += f.solve(window, scale.map(|s| s.get().units()), all, g.shifts());
                         f.published = true;
                         st.fresh = false;
                         st.stale = true;
@@ -923,7 +929,7 @@ macro_rules! scene_for {
                     // Removals first: a removed element's subtree goes with it.
                     for el in &changed_nodes {
                         if cx.get(nodes, el).is_some() || !st.tree.live(*el) { continue; }
-                        for gone in st.tree.remove(*el) { rects.set(gone.0, None); }
+                        for gone in st.tree.remove(*el) { rects.put(gone.0, None, Shift::default()); }
                     }
                     // Child lists, from the top down: new elements attach
                     // (with their subtrees), moved ones go to their place.
@@ -974,9 +980,11 @@ macro_rules! scene_for {
                     Some(rect) => {
                         let corner = space.parent(el.0).and_then(|p| tree.rect(El(p))).map_or([Lu::ZERO, Lu::ZERO], |r| [r.x[0], r.y[0]]);
                         let local = Xy::new([rect.x[0] - corner[0], rect.x[1] - corner[0]], [rect.y[0] - corner[1], rect.y[1] - corner[1]]);
-                        if rects.set(el.0, Some(local)) { run.published += 1; }
+                        // (Less its run's shift, where craft_flat left runs.)
+                        let shift = rects.shift_of(el.0);
+                        if rects.put(el.0, Some(shifted(local, Shift::default() - shift)), shift) { run.published += 1; }
                     }
-                    None => { rects.set(el.0, None); }
+                    None => { rects.put(el.0, None, Shift::default()); }
                 };
                 // A moved element's children are placed from its corner.
                 for el in st.tree.take_moved() {

@@ -297,8 +297,6 @@ struct Live {
     scene: UiScene,
     /// What the layout rule knows beyond rectangles (a grid's tracks).
     stats: craft_scene::SceneStats,
-    /// The bounds log's count the last pass read up to.
-    since: u64,
     /// The resolved styles' log count the last pass read up to.
     resolved_since: u64,
     /// The window's size, in logical pixels, as an element's own style
@@ -333,7 +331,7 @@ impl Live {
         let mut cx = craft_scene::Cx::new();
         let window = Xy::new(crate::math::lu(g.viewport.x), crate::math::lu(g.viewport.y));
         // Over the store's space: the store links, the scene reads.
-        let (scene, stats) = UiScene::shared(&mut cx, Params, styled(tree, root, g.viewport), Resolved::above_root(g.layout_defaults), window, tree.space().clone());
+        let (scene, stats) = UiScene::shared(&mut cx, Params, styled(tree, root, g.viewport), Resolved::above_root(g.layout_defaults), window, tree.space().clone(), tree.rects().clone());
         debug_assert_eq!(sid(root), scene.root(), "the store's root is its first slot");
         let mut stack: Vec<(El, craft_scene::El)> = tree.children(root).collect::<Vec<_>>().into_iter().rev().map(|c| (c, scene.root())).collect();
         cx.transaction(|cx| {
@@ -344,7 +342,7 @@ impl Live {
                 stack.extend(kids.into_iter().rev().map(|c| (c, s)));
             }
         });
-        Live { cx, scene, stats, since: 0, resolved_since: 0, viewport: g.viewport, relinked: true, gone: Vec::new() }
+        Live { cx, scene, stats, resolved_since: 0, viewport: g.viewport, relinked: true, gone: Vec::new() }
     }
 
     /// Puts `el` where the store has it: under its parent, before its next
@@ -408,27 +406,27 @@ impl Live {
     }
 
     /// The rectangles that changed since the last pass (laid out now),
-    /// each from its parent's corner as the scene keeps it: the store keeps
-    /// them so, and a subtree that moved is its root's change alone.
-    /// With them, the rows the layout shifted together: each first and
-    /// how far it and every later sibling moved (the scene's bounds hold
-    /// theirs less such shifts, `SceneStats::shift_of`).
-    fn bounds_changes(&mut self) -> (Vec<(craft_scene::El, XyRect)>, Vec<(craft_scene::El, super::elements::Off)>) {
-        // Laid out, then the rectangles that changed, from the column (its
-        // one reader: the log keeps no more than this has not read).
+    /// each from its parent's corner as the scene keeps it, with what it
+    /// was: a subtree that moved is its root's change alone. With them,
+    /// the rows the layout shifted together: each first and how far it and
+    /// every later sibling moved (by their runs' shifts).
+    fn bounds_changes(&mut self) -> (Vec<(craft_scene::El, (Option<XyRect>, XyRect))>, Vec<(craft_scene::El, super::elements::Off)>) {
         self.scene.lay_out(&self.cx);
-        let column = self.scene.rects(&self.cx).clone();
-        let (keys, now) = column.changed().changed_since_as(0, self.since);
-        let keys: Vec<craft_scene::El> = if self.since == 0 { self.all() } else { keys.into_iter().map(craft_scene::El::from_index).collect() };
-        self.since = now;
-        let stats = &self.stats;
-        let rects = keys.into_iter().filter(|s| self.has(*s)).filter_map(|s| {
-            let rect = column.get(s.index())?;
-            let d = stats.shift_of(s);
-            Some((s, if d.x == Lu::ZERO && d.y == Lu::ZERO { rect } else { XyRect::new([rect.x[0] + d.x, rect.x[1] + d.x], [rect.y[0] + d.y, rect.y[1] + d.y]) }))
+        let rects = self.scene.rects(&self.cx).clone();
+        let befores = rects.take_befores();
+        // Each slot once, with what it was before them all, in the order
+        // first written (the walk's: siblings in order).
+        let mut order: Vec<usize> = (0..befores.len()).collect();
+        order.sort_by_key(|&k| (befores[k].0, k));
+        order.dedup_by_key(|k| befores[*k].0);
+        order.sort_unstable();
+        let changed = order.into_iter().map(|k| befores[k]).filter_map(|(s, old)| {
+            let el = craft_scene::El::from_index(s);
+            if !self.has(el) { return None; }
+            Some((el, (old, rects.get(s)?)))
         }).collect();
-        let shifted = stats.take_shifted().into_iter().filter(|(s, _)| self.has(*s)).map(|(s, d)| (s, super::elements::Off(d.x, d.y))).collect();
-        (rects, shifted)
+        let shifted = self.stats.take_shifted().into_iter().filter(|(s, _)| self.has(*s)).map(|(s, d)| (s, super::elements::Off(d.x, d.y))).collect();
+        (changed, shifted)
     }
 }
 

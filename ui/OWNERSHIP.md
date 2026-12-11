@@ -395,6 +395,22 @@ window-rectangle cache) read from the column and the glue's runs, the
 carries paint needs found by the glue's walk (it has each corner before
 and after), not by the store comparing old and new.
 
+**The rewrite, stage 2: one rectangle record (2026-12-11).** The column
+and the runs are one record, `craft_scene::Rects`: each slot's base in
+the column, the runs of a long list's rows with their shifts
+(`SlotRuns`, the glue's, no longer mirrored by the store), and, for a
+reader that follows changes, each rectangle written with what it was
+(`take_befores`). The glue keeps base + shift = rectangle under every
+runs edit (a row joining or leaving a run moves its base by the shift),
+and a row moved alone within a shifted run is rebased with it, so what
+it was reads as the shift left it. The store keeps no rectangles, no
+shift runs and no window-rectangle table: it reads `Rects` (a window
+rectangle is its own plus its parent's corner, from a fixed table of a
+thousand corners read lately), and its carries come from the befores.
+A template row 35,802 → 34,275 bytes; the bench at 5,000 rows (measured
+mode, one thread) unchanged within noise (mount 747/710 ms against
+712/712, resize 98/93 against 94/96, filter 356/355 against 347/364).
+
 Order: O0 stands alone and pays at once. O1 before anything that uses a
 column. O2 before O3–O5, since every stage reads the links. O5 after O4
 (layout reads `decl`). O6 last: paint reads every other column.

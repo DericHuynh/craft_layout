@@ -338,7 +338,7 @@ fn mounted_list(n: usize, rows: Rows) -> isize {
         for (_, size, site) in &sites { let e = by.entry(site.clone()).or_default(); e.0 += size; e.1 += 1; }
         let mut by: Vec<_> = by.into_iter().collect();
         by.sort_by(|a, b| b.1.0.cmp(&a.1.0));
-        for (site, (size, count)) in by.iter().take(45) { println!("{:9.1} x{:<6.1} {site}", *size as f64 / n as f64, *count as f64 / n as f64); }
+        for (site, (size, count)) in by.iter().take(std::env::var("MEMORY_TOP").ok().and_then(|n| n.parse().ok()).unwrap_or(45)) { println!("{:9.1} x{:<6.1} {site}", *size as f64 / n as f64, *count as f64 / n as f64); }
     }
     // `MEMORY_PEAK=1`: a large block now, so a heap profiler's peak is
     // here, the rows mounted (its bytes at the peak are what they hold,

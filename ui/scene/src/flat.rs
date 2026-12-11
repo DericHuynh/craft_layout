@@ -139,7 +139,9 @@ pub(crate) struct Flat {
     /// The children of long stacks in runs (`craft_planes::runs`): a
     /// child's corner (`corners`) and published rectangle add its run's
     /// shift, so a stretch of siblings moves at once.
-    runs: craft_planes::runs::SlotRuns<Two>,
+    /// The runs are the rectangles' (`Rects`): a run's shift is added to
+    /// its members' published bases as to their corners.
+    rects: Rc<crate::Rects>,
     /// Stretches moved since taken (`take_shifted`): each first child and
     /// how far it and every later sibling moved, published.
     shifted: Vec<(El, [Len; 2])>,
@@ -155,33 +157,21 @@ pub(crate) struct Flat {
     stamp: u32,
 }
 
-/// Two lengths that add: a corner's shift.
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
-pub(crate) struct Two(pub [Len; 2]);
-
-impl core::ops::Add for Two {
-    type Output = Two;
-    fn add(self, o: Two) -> Two { Two([self.0[0] + o.0[0], self.0[1] + o.0[1]]) }
-}
-
-impl core::ops::Sub for Two {
-    type Output = Two;
-    fn sub(self, o: Two) -> Two { Two([self.0[0] - o.0[0], self.0[1] - o.0[1]]) }
-}
+use crate::rects::Shift as Two;
 
 /// Stacks with this many children from on keep them in runs.
 const RUNS_FROM: usize = 32;
 
 impl Flat {
     /// A tree built from the scene, down from `root`.
-    pub(crate) fn build(view: &impl View, root: El) -> Flat {
+    pub(crate) fn build(view: &impl View, root: El, rects: Rc<crate::Rects>) -> Flat {
         let mut uncarried = BTreeMap::new();
         let mut specs = Specs::default();
         let spec = spec(view, root, view.facts(root), &mut specs).map(|(s, _)| s).unwrap_or_else(|reason| { uncarried.insert(root, reason); placeholder() });
         let (mut tree, node) = Tree::new(spec);
         // Its nodes are the scene's elements: element `e` in slot `e`.
         tree.numbered();
-        let mut flat = Flat { specs, tree, uncarried, keys: Vec::new(), published: false, free: alloc::collections::BTreeSet::new(), corners: Vec::new(), placed: Vec::new(), above: Vec::new(), open: Vec::new(), marked: Vec::new(), open_left: Vec::new(), sizes: Vec::new(), steady: Vec::new(), runs: Default::default(), shifted: Vec::new(), pending: Vec::new(), run: 1, declared_in: Vec::new(), seen: Vec::new(), stamp: 0 };
+        let mut flat = Flat { specs, tree, uncarried, keys: Vec::new(), published: false, free: alloc::collections::BTreeSet::new(), corners: Vec::new(), placed: Vec::new(), above: Vec::new(), open: Vec::new(), marked: Vec::new(), open_left: Vec::new(), sizes: Vec::new(), steady: Vec::new(), rects, shifted: Vec::new(), pending: Vec::new(), run: 1, declared_in: Vec::new(), seen: Vec::new(), stamp: 0 };
         if view.params(root).is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { flat.free.insert(root); }
         flat.map(root, node);
         flat.add_below(view, root);
@@ -207,7 +197,7 @@ impl Flat {
             let s = m.slot();
             if !self.placed.get(s).copied().unwrap_or(false) { return None; }
             let k = self.corners[s];
-            let by = self.runs.shift_of(s as u32).0;
+            let by = self.rects.shift_of(s as u32).0;
             c = [c[0] + k[0] + by[0], c[1] + k[1] + by[1]];
             at = self.tree.parent(m);
         }
@@ -275,25 +265,34 @@ impl Flat {
     fn into_runs(&mut self, node: FlatNode) {
         let Some(p) = self.tree.parent(node) else { return };
         let ps = p.slot() as u32;
-        if !self.runs.has(ps) { return; }
+        if !self.rects.runs().has(ps) { return; }
         // By its next sibling: found at once (its previous one is found
         // by walking from the first).
         let next = self.tree.next_sibling(node).map(|n| n.slot() as u32);
-        if !self.runs.insert_before(ps, node.slot() as u32, next) { self.fold_runs(ps); }
+        let s = node.slot() as u32;
+        let into = self.rects.runs_mut().insert_before(ps, s, next);
+        if into {
+            // Its rectangle stands: its base less the shift it joined.
+            let by = self.rects.shift_of(s);
+            self.rects.rebase(s, Two::default() - by);
+            if let Some(k) = self.corners.get_mut(s as usize) { k[0] -= by.0[0]; k[1] -= by.0[1]; }
+        } else {
+            self.fold_runs(ps);
+        }
     }
 
     /// `slot` leaves its parent's runs (unlinked, moved, or reslotted),
     /// and its own children's runs go.
     fn out_of_runs(&mut self, slot: u32) {
-        let corners = &mut self.corners;
-        self.runs.remove(slot, |c, by| if let Some(k) = corners.get_mut(c as usize) { k[0] += by.0[0]; k[1] += by.0[1]; });
+        let (corners, rects) = (&mut self.corners, &*self.rects);
+        rects.runs_mut().remove(slot, |c, by| { rects.rebase(c, by); if let Some(k) = corners.get_mut(c as usize) { k[0] += by.0[0]; k[1] += by.0[1]; } });
         self.fold_runs(slot);
     }
 
     /// `n` and its subtree leave every run (about to go, to be built
     /// again).
     fn out_of_runs_below(&mut self, n: FlatNode) {
-        if self.runs.is_empty() { return; }
+        if self.rects.runs().is_empty() { return; }
         let mut stack = alloc::vec![n];
         while let Some(m) = stack.pop() {
             self.out_of_runs(m.slot() as u32);
@@ -303,8 +302,8 @@ impl Flat {
 
     /// `parent`'s runs go, their shifts into its children's corners.
     fn fold_runs(&mut self, parent: u32) {
-        let corners = &mut self.corners;
-        self.runs.fold(parent, |c, by| if let Some(k) = corners.get_mut(c as usize) { k[0] += by.0[0]; k[1] += by.0[1]; });
+        let (corners, rects) = (&mut self.corners, &*self.rects);
+        rects.runs_mut().fold(parent, |c, by| { rects.rebase(c, by); if let Some(k) = corners.get_mut(c as usize) { k[0] += by.0[0]; k[1] += by.0[1]; } });
     }
 
     /// The stretches moved since the last call: each first child and how
@@ -316,7 +315,7 @@ impl Flat {
 
     /// What `el`'s rectangle in `bounds` lacks: its run's shift.
     pub(crate) fn shift_of(&self, el: El) -> [Len; 2] {
-        self.runs.shift_of(el.0).0
+        self.rects.shift_of(el.0).0
     }
 
     fn declared(&mut self, view: &impl View, el: El) -> (Spec, Option<Shape>) {
@@ -340,7 +339,7 @@ impl Flat {
         self.dedup(&mut touched);
         let mut removed = false;
         for &el in &touched {
-            if !view.live(el) && !self.runs.is_empty() { self.out_of_runs(el.0); }
+            if !view.live(el) && !self.rects.runs().is_empty() { self.out_of_runs(el.0); }
         }
         for &el in &touched {
             if view.live(el) { continue; }
@@ -482,12 +481,12 @@ impl Flat {
                 self.set(view, el, n);
                 // (Its node read again: one of a new kind is built anew.)
                 if let Some(n) = self.node(el) && self.tree.next_sibling(n) != before && Some(n) != before {
-                    if !self.runs.is_empty() { self.fold_runs(pn.slot() as u32); }
+                    if !self.rects.runs().is_empty() { self.fold_runs(pn.slot() as u32); }
                     self.tree.move_to(n, pn, before);
                 }
             }
             Some(n) => {
-                if !self.runs.is_empty() { self.out_of_runs(n.slot() as u32); self.fold_runs(pn.slot() as u32); }
+                if !self.rects.runs().is_empty() { self.out_of_runs(n.slot() as u32); self.fold_runs(pn.slot() as u32); }
                 if !self.tree.move_to(n, pn, before) {
                     self.out_of_runs_below(n);
                     self.tree.remove(n);
@@ -548,7 +547,10 @@ impl Flat {
     /// every element's when `all` (or the solve was of the whole tree),
     /// else those below the parents of what the solve laid out or changed
     /// (`Tree::reached`: elsewhere every place stands).
-    pub(crate) fn solve(&mut self, window: Xy<Lu>, scale: Option<Len>, all: bool, shifts: bool, mut each: impl FnMut(El, XyRect)) {
+    /// Publishes them to the rectangles (`Rects::put`): how many changed.
+    pub(crate) fn solve(&mut self, window: Xy<Lu>, scale: Option<Len>, all: bool, shifts: bool) -> usize {
+        let mut published = 0;
+        let rects = self.rects.clone();
         let mut changed = Vec::new();
         #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
         {
@@ -563,7 +565,7 @@ impl Flat {
         // reached.
         // (Nothing laid out and nothing changed: nothing moved. A solve of
         // the whole tree reports every slot changed.)
-        if !all && reached.is_empty() && changed.is_empty() { return; }
+        if !all && reached.is_empty() && changed.is_empty() { return 0; }
         let starts: Option<Vec<(FlatNode, [Len; 2])>> = (!all).then(|| {
             let mut tops: Vec<usize> = Vec::with_capacity(changed.len() + reached.len());
             // A slot whose size changed moves its siblings: its parent's
@@ -652,7 +654,13 @@ impl Flat {
             seed(self, n);
             let tree = &self.tree;
             let (corners, placed, above, open) = (&mut self.corners, &mut self.placed, &mut self.above, &self.open);
-            let (open_left, sizes, steady, runs, shifted) = (&mut self.open_left, &mut self.sizes, &mut self.steady, &mut self.runs, &mut self.shifted);
+            let mut runs_held = rects.runs_mut();
+            let runs = &mut *runs_held;
+            let (open_left, sizes, steady, shifted) = (&mut self.open_left, &mut self.sizes, &mut self.steady, &mut self.shifted);
+            let published = &mut published;
+            // Writes slot `c`'s base (its run's shift `by`), its run's stamp
+            // moved where it changed.
+            let mut each = |runs: &mut craft_planes::runs::SlotRuns<Two>, c: u32, base: XyRect, by: Two| if rects.put(c, Some(base), by) { runs.touch(c); *published += 1; };
             let mut visit = |node: FlatNode, r: [Len; 4]| -> WalkStep {
                 let s = node.slot();
                 let parent_node = tree.parent(node);
@@ -686,7 +694,10 @@ impl Flat {
                                 let kids: Vec<u32> = tree.children(pnode).map(|c| c.slot() as u32).collect();
                                 runs.build(p as u32, &kids, |_, _| {});
                             }
-                            let moved_alone = |corners: &mut Vec<[Len; 2]>, c: u32, by: Two| { let k = &mut corners[c as usize]; k[0] += by.0[0]; k[1] += by.0[1]; };
+                            // A member of `s`'s own run moved alone: its base
+                            // with it, so what it was is as the shift left it
+                            // (as for the members of the runs after).
+                            let moved_alone = |corners: &mut Vec<[Len; 2]>, c: u32, by: Two| { let k = &mut corners[c as usize]; k[0] += by.0[0]; k[1] += by.0[1]; rects.rebase(c, by); };
                             let mut partial: Vec<u32> = Vec::new();
                             if runs.shift_from(s as u32, Two(d), |c, by| { moved_alone(corners, c, by); partial.push(c); }) {
                                 shifted.push((El(s as u32), d));
@@ -700,7 +711,8 @@ impl Flat {
                                     let snapped = [snap(pn[0] + k[0] + runs.shift_of(c).0[0]) - ps[0], snap(pn[1] + k[1] + runs.shift_of(c).0[1]) - ps[1]];
                                     let own = [snapped[0] - runs.shift_of(c).0[0], snapped[1] - runs.shift_of(c).0[1]];
                                     let far = [snap(pn[0] + k[0] + runs.shift_of(c).0[0] + sz[0]) - ps[0] - runs.shift_of(c).0[0], snap(pn[1] + k[1] + runs.shift_of(c).0[1] + sz[1]) - ps[1] - runs.shift_of(c).0[1]];
-                                    each(El(c), Xy::new([Lu::from_units(own[0]), Lu::from_units(far[0])], [Lu::from_units(own[1]), Lu::from_units(far[1])]));
+                                    let by = runs.shift_of(c);
+                                    each(runs, c, Xy::new([Lu::from_units(own[0]), Lu::from_units(far[0])], [Lu::from_units(own[1]), Lu::from_units(far[1])]), by);
                                 }
                                 return WalkStep::Rest;
                             }
@@ -720,7 +732,7 @@ impl Flat {
                     // node in slot `s` is element `s`), less its run's
                     // shift.
                     let local = [r[0] - ps[0] - by[0], r[1] - ps[0] - by[0], r[2] - ps[1] - by[1], r[3] - ps[1] - by[1]];
-                    each(El(s as u32), Xy::new([Lu::from_units(local[0]), Lu::from_units(local[1])], [Lu::from_units(local[2]), Lu::from_units(local[3])]));
+                    each(runs, s as u32, Xy::new([Lu::from_units(local[0]), Lu::from_units(local[1])], [Lu::from_units(local[2]), Lu::from_units(local[3])]), Two(by));
                 }
                 // Below a node only moved, by whole device pixels, nothing
                 // moved from it: its children keep their rectangles.
@@ -730,6 +742,7 @@ impl Flat {
             };
             if whole { tree.walk_steps(&mut visit) } else { tree.walk_from_steps(n, origin, &mut visit) }
         }
+        published
     }
 }
 

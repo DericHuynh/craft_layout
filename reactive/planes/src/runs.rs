@@ -55,6 +55,11 @@ impl<V: Copy + Default + PartialEq + Add<Output = V> + Sub<Output = V>> SlotRuns
         self.lists.contains_key(&parent)
     }
 
+    /// The parents whose children are held in runs.
+    pub fn parents(&self) -> Vec<u32> {
+        self.lists.keys().copied().collect()
+    }
+
     /// Whether any parent's are.
     pub fn is_empty(&self) -> bool {
         self.lists.is_empty()
