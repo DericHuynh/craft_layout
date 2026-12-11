@@ -358,6 +358,18 @@ bounds), not the readers or layout, so it waits on the paint record (O6).
 Not done: the `rect` column; the glue's corners, the scene's `bounds` and
 the store's `rects` stay.
 
+**O6, not done; one piece (2026-12-11).** Paint's per-frame context memo
+(what each ancestor passes down) is dense by slot, not a hash map: resize
+at 1,000 rows 366.2M → 361.0M (−1.4%; with O5, the resize O5's gate asked
+for, a little), filter unchanged (3.255G → 3.260G over three runs). The
+step itself (the paint record as the space's columns, `Elements` and
+`Live` gone, `Graph` holding window state) is not done, and its gates
+(a row ≤ 21 KB, filter −40% cumulative; now −27%) are not met. What it
+would take, from the profiles: resize is paint's recompute (the context
+memo 69M, the culling queue's heap 33M, frame origins and bounds 60M);
+filter is mounting (`mount_view` 364M, `create_styled` 236M) and
+craft_flat's `solve_edits` (240M), which the store and the glue feed.
+
 Order: O0 stands alone and pays at once. O1 before anything that uses a
 column. O2 before O3–O5, since every stage reads the links. O5 after O4
 (layout reads `decl`). O6 last: paint reads every other column.

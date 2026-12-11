@@ -191,7 +191,34 @@ impl Inherited {
 
 /// What each element passes to its children while a frame paints: inherited
 /// values, place and layer (`Graph::context_memo`).
-pub(crate) type ContextMemo = hashbrown::HashMap<El, (Inherited, Place, Option<usize>)>;
+/// Dense by slot (an element's generation checked), the slots set listed
+/// for `clear`: a frame's lookups are a table read, not a hash.
+#[derive(Default)]
+pub(crate) struct ContextMemo {
+    by_slot: Vec<Option<(El, (Inherited, Place, Option<usize>))>>,
+    set: Vec<u32>,
+}
+
+impl ContextMemo {
+    #[inline]
+    pub(crate) fn get(&self, el: &El) -> Option<&(Inherited, Place, Option<usize>)> {
+        match self.by_slot.get(el.slot_index()) {
+            Some(Some((at, entry))) if at == el => Some(entry),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn insert(&mut self, el: El, entry: (Inherited, Place, Option<usize>)) {
+        let i = el.slot_index();
+        if self.by_slot.len() <= i { self.by_slot.resize_with(i + 1, || None); }
+        if self.by_slot[i].is_none() { self.set.push(i as u32); }
+        self.by_slot[i] = Some((el, entry));
+    }
+
+    pub(crate) fn clear(&mut self) {
+        for i in self.set.drain(..) { self.by_slot[i as usize] = None; }
+    }
+}
 
 /// Where a content space lands on the canvas.
 #[derive(Clone, Debug, PartialEq)]
