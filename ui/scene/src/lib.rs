@@ -106,25 +106,45 @@ pub(crate) fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync)
 
 /// Elements' depths, each found by a walk up that stops at the first
 /// element whose depth is known: siblings and cousins share their walks.
+/// Dense by element and kept between runs (`start` forgets the last run's).
 #[derive(Default)]
-pub(crate) struct Depths { known: BTreeMap<El, u32>, path: Vec<El> }
+pub(crate) struct Depths { known: Vec<u32>, set: Vec<u32>, path: Vec<El> }
 
 impl Depths {
+    const UNKNOWN: u32 = u32::MAX;
+
+    /// Forgets the depths found before: a run's start.
+    pub(crate) fn start(&mut self) {
+        for &s in &self.set { self.known[s as usize] = Self::UNKNOWN; }
+        self.set.clear();
+    }
+
+    fn known(&self, el: El) -> Option<u32> {
+        self.known.get(el.0 as usize).copied().filter(|&d| d != Self::UNKNOWN)
+    }
+
+    fn note(&mut self, el: El, d: u32) {
+        let i = el.0 as usize;
+        if self.known.len() <= i { self.known.resize(i + 1, Self::UNKNOWN); }
+        if self.known[i] == Self::UNKNOWN { self.set.push(el.0); }
+        self.known[i] = d;
+    }
+
     /// `el`'s depth, by `parent` (`None`: not in the tree; `Some(None)`:
     /// the root).
     pub(crate) fn of(&mut self, el: El, parent: impl Fn(El) -> Option<Option<El>>) -> Option<u32> {
         self.path.clear();
         let mut at = el;
         let mut d = loop {
-            if let Some(&d) = self.known.get(&at) { break d; }
+            if let Some(d) = self.known(at) { break d; }
             self.path.push(at);
             match parent(at)? {
-                None => { self.path.pop(); self.known.insert(at, 0); break 0; }
+                None => { self.path.pop(); self.note(at, 0); break 0; }
                 Some(p) => at = p,
             }
         };
-        while let Some(e) = self.path.pop() { d += 1; self.known.insert(e, d); }
-        self.known.get(&el).copied()
+        while let Some(e) = self.path.pop() { d += 1; self.note(e, d); }
+        self.known(el)
     }
 }
 
@@ -316,6 +336,8 @@ struct LayoutState {
     /// Whether `tree` was left behind while craft_flat carried the scene:
     /// it is built from scratch when next needed.
     stale: bool,
+    /// Depths found by a run, kept between runs.
+    depths: Depths,
 }
 
 /// A look at the layout rule's state, for tests and diagnostics.
@@ -388,14 +410,15 @@ macro_rules! scene_for {
                 let scale = cx.input(None::<PixelScale>);
                 let next = cx.input(1u32);
 
-                let state = Rc::new(RefCell::new(LayoutState { tree: SceneTree::new(LayoutParams::DEFAULT, None), fresh: true, last: LayoutRun::default(), runs: 0, scale: None, flat: None, stale: false }));
+                let state = Rc::new(RefCell::new(LayoutState { tree: SceneTree::new(LayoutParams::DEFAULT, None), fresh: true, last: LayoutRun::default(), runs: 0, scale: None, flat: None, stale: false, depths: Depths::default() }));
                 let visited = Rc::new(core::cell::Cell::new(0));
                 let resolved = {
                     let g = grammar.clone();
                     let last_root = RefCell::new(None::<G::Inherited>);
+                    let depths = RefCell::new(Depths::default());
                     let visited = visited.clone();
                     cx.project(move |cx: &Cx, out: &mut Draft<'_, El, G::Inherited, Local, B>| {
-                        visited.set(resolve(cx, out, &*g, nodes, styles, children, root_input, &last_root));
+                        visited.set(resolve(cx, out, &*g, nodes, styles, children, root_input, &last_root, &depths));
                     })
                 };
 
@@ -603,7 +626,7 @@ macro_rules! scene_for {
         /// values stop changing.
         fn resolve<G: Grammar>(
             cx: &Cx, out: &mut Draft<'_, El, G::Inherited, Local, B>, g: &G, nodes: Keyed<El, Node<G>, B>, styles: Keyed<El, G::Style, B>, children: Keyed<El, Vec<El>, B>, root_value: Input<G::Inherited, B>,
-            last_root: &RefCell<Option<G::Inherited>>,
+            last_root: &RefCell<Option<G::Inherited>>, depths: &RefCell<Depths>,
         ) -> usize {
             let root_now = cx[root_value].clone();
             if !G::INHERITS {
@@ -628,7 +651,8 @@ macro_rules! scene_for {
                 if full {
                     queue.insert((0u32, ROOT));
                 } else {
-                    let mut depths = Depths::default();
+                    let mut depths = depths.borrow_mut();
+                    depths.start();
                     for el in changed.unwrap() {
                         match depths.of(el, |e| cx.get(nodes, &e).map(|n| n.parent)) {
                             Some(d) => { queue.insert((d, el)); }
@@ -830,7 +854,8 @@ macro_rules! scene_for {
                     }
                     // Child lists, from the top down: new elements attach
                     // (with their subtrees), moved ones go to their place.
-                    let mut depths = Depths::default();
+                    let depths = &mut st.depths;
+                    depths.start();
                     let mut lists: Vec<(u32, El)> = changed_lists.iter().filter(|p| cx.get(children, p).is_some()).filter_map(|p| Some((depths.of(*p, |e| cx.get(nodes, &e).map(|n| n.parent))?, *p))).collect();
                     lists.sort_unstable();
                     for (_, p) in lists {

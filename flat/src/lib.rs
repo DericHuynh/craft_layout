@@ -690,20 +690,16 @@ impl Plane {
     }
 }
 
-/// Which slots keep a solved length along one axis, and the lengths,
-/// packed by slot in blocks of `KEPT_BLOCK` words (64 slots each): a slot
-/// that starts or stops keeping one moves its own block's lengths alone,
-/// not the tree's.
+/// Which slots keep a solved length along one axis, and the lengths, by
+/// slot: a slot that starts or stops keeping one moves nothing.
 #[derive(Default)]
 struct Kept {
     words: Vec<u64>,
-    /// Set bits before each word, within its block.
-    before: Vec<u16>,
-    /// Each block's lengths, in slot order.
-    blocks: Vec<Vec<Len>>,
+    /// Each slot's length, where it keeps one (stale elsewhere).
+    lengths: Vec<Len>,
+    /// How many slots keep one.
+    count: usize,
 }
-
-const KEPT_BLOCK: usize = 64;
 
 impl Kept {
     /// Kept lengths from `kept` (slots in increasing order, with lengths),
@@ -713,88 +709,60 @@ impl Kept {
         out.cover(n);
         for (s, length) in kept {
             out.words[s / 64] |= 1 << (s % 64);
-            out.blocks[s / 64 / KEPT_BLOCK].push(length);
+            out.lengths[s] = length;
+            out.count += 1;
         }
-        for b in 0..out.blocks.len() { out.recount(b); }
         out
     }
 
     /// Whether it has room for `n` slots.
     fn covers(&self, n: usize) -> bool {
-        self.words.len() >= n.div_ceil(64)
+        self.lengths.len() >= n
     }
 
     /// Room for `n` slots (none kept past the old room).
     fn cover(&mut self, n: usize) {
-        let words = n.div_ceil(64);
-        let had = self.words.len();
-        if had >= words { return; }
-        self.words.resize(words, 0);
-        self.before.resize(words, 0);
-        self.blocks.resize_with(words.div_ceil(KEPT_BLOCK), Vec::new);
-        // The new words of a block begun before count its old ones.
-        if had % KEPT_BLOCK != 0 { self.recount(had / KEPT_BLOCK); }
-    }
-
-    /// Counts block `b`'s bits before each of its words.
-    fn recount(&mut self, b: usize) {
-        let mut total = 0u16;
-        for w in b * KEPT_BLOCK..((b + 1) * KEPT_BLOCK).min(self.words.len()) {
-            self.before[w] = total;
-            total += self.words[w].count_ones() as u16;
-        }
+        if self.lengths.len() >= n { return; }
+        self.words.resize(n.div_ceil(64), 0);
+        self.lengths.resize(n, 0);
     }
 
     fn get(&self, i: usize) -> bool {
         self.words.get(i / 64).is_some_and(|word| word >> (i % 64) & 1 != 0)
     }
 
-    /// Where slot `i`'s length is in its block, kept or not.
-    fn at(&self, i: usize) -> usize {
-        let word = i / 64;
-        let below = self.words[word] & ((1u64 << (i % 64)) - 1);
-        self.before[word] as usize + below.count_ones() as usize
-    }
-
     /// Slot `i`'s kept length; it keeps one.
     fn length(&self, i: usize) -> Len {
-        self.blocks[i / 64 / KEPT_BLOCK][self.at(i)]
+        debug_assert!(self.get(i), "slot {i} keeps a length");
+        self.lengths[i]
     }
 
     /// Slot `i`'s kept length, if it keeps one.
     fn length_of(&self, i: usize) -> Option<Len> {
-        self.get(i).then(|| self.length(i))
+        self.get(i).then(|| self.lengths[i])
     }
 
     /// Writes slot `i`'s length, where it keeps one.
     fn write(&mut self, i: usize, length: Len) {
-        if self.get(i) {
-            let at = self.at(i);
-            self.blocks[i / 64 / KEPT_BLOCK][at] = length;
-        }
+        if self.get(i) { self.lengths[i] = length; }
     }
 
     /// Slot `i` starts (with `length`) or stops keeping a length.
     fn flip(&mut self, i: usize, on: bool, length: Len) {
         if self.get(i) == on { if on { self.write(i, length); } return; }
-        let (word, b) = (i / 64, i / 64 / KEPT_BLOCK);
-        let at = self.at(i);
         if on {
-            self.words[word] |= 1 << (i % 64);
-            self.blocks[b].insert(at, length);
+            self.words[i / 64] |= 1 << (i % 64);
+            self.lengths[i] = length;
+            self.count += 1;
         } else {
-            self.words[word] &= !(1 << (i % 64));
-            self.blocks[b].remove(at);
-        }
-        let end = ((b + 1) * KEPT_BLOCK).min(self.words.len());
-        for w in word + 1..end {
-            self.before[w] = if on { self.before[w] + 1 } else { self.before[w] - 1 };
+            self.words[i / 64] &= !(1 << (i % 64));
+            self.count -= 1;
         }
     }
 
     /// How many slots keep a length.
     fn count(&self) -> usize {
-        self.blocks.iter().map(Vec::len).sum()
+        self.count
     }
 }
 

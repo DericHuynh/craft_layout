@@ -269,6 +269,13 @@ yet measured.
 | O6 | The paint record as the space's paint columns; `Elements` and `Live` gone; `Graph` holds window state | an inbox template row ≤ 21 KB; filter −40% cumulative |
 | O7 | Proofs: the links' invariants (a list per parent, depth = parent's + 1) and `SlotRuns`' law (base + shift = position under insert, remove and `shift_from`) in Verus | in `check.sh` |
 
+**O0, done (2026-12-11).** Kept lengths dense by slot (presence words and
+one `Vec<Len>`), depths cached by element and kept between runs (a dense
+`Vec`, the last run's entries forgotten at the next's start). Filter at
+1,000 rows 1.51G → 1.28G instructions (−15%): craft_flat's `solve_edits`
+401M → 240M, the mirror (`Flat::apply`) 207M → 185M, resolve's depths
+41M → 21M.
+
 Order: O0 stands alone and pays at once. O1 before anything that uses a
 column. O2 before O3–O5, since every stage reads the links. O5 after O4
 (layout reads `decl`). O6 last: paint reads every other column.
@@ -280,10 +287,12 @@ column. O2 before O3–O5, since every stage reads the links. O5 after O4
   moves each block's tail once per element: 149M of filter's 1.51G. It
   replaced one packed vector, which moved everything; a dense column
   moves nothing. O0.
-- **craft_flat's frame table grows with rows.** `Tree::make` adds about 16
-  frames a row (136 bytes each, 2.2 KB a row), so frames that should be
-  shared by a template's rows intern as distinct. To find out which field
-  differs. O0.
+- **Not the frame table: the text measures.** The 2.2 KB a row dhat put
+  on `RawVec<Frame>` is craft_flat's per-text measure cache (`Measured`:
+  the measure and its last three answers, 136 bytes, the size of a
+  `Frame`, so the two growth functions share one symbol). No interning
+  table passed 64 entries over 400 rows. About ten texts a row hold one
+  each.
 - **Resize may have slowed.** `bench_compare` at 1,000 rows, one run each:
   16.3 ms at 9fef889, 20.7 ms at 4cd4dc0, 23.5 ms now. These timings are
   noisy (mount varied 184–305 ms across the same runs); to check under

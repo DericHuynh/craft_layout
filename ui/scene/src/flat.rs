@@ -137,6 +137,8 @@ pub(crate) struct Flat {
     /// Each element's move count as last placed (`View::moves`), by
     /// element.
     moves: Vec<u32>,
+    /// Depths found by `apply`, kept between runs.
+    depths: crate::Depths,
 }
 
 /// Two lengths that add: a corner's shift.
@@ -165,7 +167,7 @@ impl Flat {
         let (mut tree, node) = Tree::new(spec);
         // Its nodes are the scene's elements: element `e` in slot `e`.
         tree.numbered();
-        let mut flat = Flat { specs, tree, uncarried, keys: Vec::new(), published: false, free: alloc::collections::BTreeSet::new(), corners: Vec::new(), placed: Vec::new(), now: Vec::new(), was: Vec::new(), shown: Vec::new(), open: Vec::new(), marked: Vec::new(), open_left: Vec::new(), sizes: Vec::new(), steady: Vec::new(), runs: Default::default(), shifted: Vec::new(), moves: Vec::new() };
+        let mut flat = Flat { specs, tree, uncarried, keys: Vec::new(), published: false, free: alloc::collections::BTreeSet::new(), corners: Vec::new(), placed: Vec::new(), now: Vec::new(), was: Vec::new(), shown: Vec::new(), open: Vec::new(), marked: Vec::new(), open_left: Vec::new(), sizes: Vec::new(), steady: Vec::new(), runs: Default::default(), shifted: Vec::new(), moves: Vec::new(), depths: Default::default() };
         if view.params(root).is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { flat.free.insert(root); }
         flat.map(root, node);
         flat.add_below(view, root);
@@ -366,7 +368,8 @@ impl Flat {
                 Some(n) => this.tree.parent(n) != Some(pn) || this.moves_of(el) != view.moves(el),
             }
         };
-        let mut depths = crate::Depths::default();
+        let mut depths = core::mem::take(&mut self.depths);
+        depths.start();
         // By depth (parents first), then each list's places from its end.
         let mut again: Vec<(u32, u32, core::cmp::Reverse<usize>, El, Option<usize>)> = again.into_iter().map(|el| {
             let depth = depths.of(el, |e| Some(view.parent(e))).unwrap_or(0);
@@ -381,6 +384,7 @@ impl Flat {
                 None => (depth, u32::MAX, core::cmp::Reverse(0), el, None),
             }
         }).collect();
+        self.depths = depths;
         again.sort_unstable();
         // Lists whose order is to be read whole: where an element's next
         // sibling has no node to go before.
