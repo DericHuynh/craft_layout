@@ -51,7 +51,7 @@ pub(crate) trait View {
     fn measure_next(&self, _el: El, _wrap: Lu) -> Option<(Xy<Lu>, Option<Lu>)> { None }
     /// Its content measured as a solve asks, and the key that changes
     /// with its sizes (`Grammar::measurer`), if it is measured so.
-    fn measurer(&self, _el: El) -> Option<(Rc<dyn craft_flat::Measure>, u64)> { None }
+    fn measurer(&self, _el: El) -> Option<(craft_flat::Measurer, u64)> { None }
     /// Whether its content wraps.
     fn wraps(&self, el: El) -> bool;
     /// Why the style language keeps it from craft_flat, if it does.
@@ -75,7 +75,7 @@ pub(crate) trait View {
 /// the key that changes with its sizes).
 pub(crate) enum Shape {
     Steps(Vec<Shaped>),
-    Measured(Rc<dyn craft_flat::Measure>, u64),
+    Measured(craft_flat::Measurer, u64),
 }
 
 /// An element's facts a spec is made from (`View::facts`).
@@ -91,7 +91,7 @@ pub(crate) struct Facts<'a> {
     /// [`Flat::declared`] (a parent is declared before its children).
     pub parent_free: bool,
     /// Where it is a text: its measure (`View::measurer`).
-    pub measurer: Option<(Rc<dyn craft_flat::Measure>, u64)>,
+    pub measurer: Option<(craft_flat::Measurer, u64)>,
     pub parent: Option<El>,
     pub children: usize,
     pub content: bool,
@@ -550,6 +550,11 @@ impl Flat {
     /// (`Tree::reached`: elsewhere every place stands).
     pub(crate) fn solve(&mut self, window: Xy<Lu>, scale: Option<Len>, all: bool, shifts: bool, mut each: impl FnMut(El, XyRect)) {
         let mut changed = Vec::new();
+        #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+        {
+            let (split, least) = crate::flat_split().map_or((None, 1), |(s, least)| (Some(s), least));
+            self.tree.set_split(split, least);
+        }
         self.tree.solve_changes([window.x.units(), window.y.units()], &mut changed);
         let reached = self.tree.reached();
         // `None`: the whole tree. Else the parents of what moved in size or

@@ -14,7 +14,7 @@ publish = false
 oracle = ["craft_planes/oracle"]
 # Pointwise work (resolving a level of elements) split over craft_planes'
 # pool of threads.
-parallel = ["craft_planes/std"]
+parallel = ["craft_planes/std", "craft_flat/std"]
 
 [dependencies]
 craft_layout = { path = "../..", default-features = false }

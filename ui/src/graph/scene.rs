@@ -218,10 +218,17 @@ impl Grammar for Params {
         super::peek(|g| g.tree.context(content.el).and_then(|node| node.text_size_next(wrap))).flatten()
     }
 
-    fn measurer(&self, content: &Measured, resolved: &Resolved) -> Option<(alloc::rc::Rc<dyn craft_flat::Measure>, u64)> {
+    fn measurer(&self, content: &Measured, resolved: &Resolved) -> Option<(craft_flat::Measurer, u64)> {
         // (A text that fits its room is refused: `refused`.)
         let wraps = wraps(resolved);
-        Some((alloc::rc::Rc::new(UiMeasure(*content, wraps)), content.edits ^ (u64::from(wraps) << 63)))
+        // The text as it is now, for any thread to measure: its generation
+        // (`edits`, the key) moves with its block and its style.
+        let text = super::peek(|g| g.tree.context(content.el).map(|node| (node.shared_block(), node.text_style()))).flatten();
+        let measure: craft_flat::Measurer = match text {
+            Some((block, style)) => alloc::sync::Arc::new(TextMeasure { block, style, wraps }),
+            None => alloc::sync::Arc::new(UiMeasure(*content, wraps)),
+        };
+        Some((measure, content.edits ^ (u64::from(wraps) << 63)))
     }
 
     fn min_width(&self, content: &Measured, _: &Resolved) -> Lu {
@@ -234,8 +241,23 @@ fn wraps(resolved: &Resolved) -> bool {
     !(resolved.params.measure.text != craft_layout::TextContent::None && resolved.text.no_wrap)
 }
 
+/// A text's block and style, as they were when its measure was made, and
+/// whether it wraps: measured on whichever thread a solve asks it on.
+struct TextMeasure { block: Option<alloc::sync::Arc<crate::text::TextBlock>>, style: crate::style::ResolvedText, wraps: bool }
+
+impl craft_flat::Measure for TextMeasure {
+    fn measure(&self, wrap: Option<craft_flat::Len>) -> (craft_flat::Len, craft_flat::Len) {
+        let size = super::text_size_of(self.block.as_deref(), self.style, if self.wraps { wrap.map(Lu::from_units) } else { None }, true);
+        (size.x.units(), size.y.units())
+    }
+
+    fn min_width(&self) -> craft_flat::Len {
+        super::text_min_width_of(self.block.as_deref(), self.style, true).units()
+    }
+}
+
 /// A text measured by the graph as craft_flat's solve asks, and whether it
-/// wraps.
+/// wraps: where the graph could not be read when the measure was made.
 struct UiMeasure(Measured, bool);
 
 impl craft_flat::Measure for UiMeasure {
@@ -247,6 +269,9 @@ impl craft_flat::Measure for UiMeasure {
     fn min_width(&self) -> craft_flat::Len {
         Params.min_width(&self.0, &Resolved::above_root(crate::style::LayoutDefaults::default())).units()
     }
+
+    /// The text is the graph's, kept in this thread's state.
+    fn any_thread(&self) -> bool { false }
 }
 
 type UiScene = Scene<Params>;

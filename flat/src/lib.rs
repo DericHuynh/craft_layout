@@ -21,11 +21,16 @@
 //! Lengths are in units of 1/65536 px, as `craft_layout`'s `Lu`.
 #![no_std]
 extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 pub mod engine;
+mod sync;
+pub use sync::Split;
+pub use sync::Lock;
 #[cfg(feature = "layout")]
 pub mod layout_params;
 
@@ -812,56 +817,78 @@ pub trait Measure {
     fn measure(&self, wrap: Option<Len>) -> (Len, Len);
     /// Its widest unbreakable run: its width wrapped at nothing.
     fn min_width(&self) -> Len { self.measure(Some(0)).0 }
+    /// Whether any thread may measure it: `false` for a measure that reads
+    /// what only the solve's own thread holds (a text kept in a thread's
+    /// state). A solve on several threads measures such a text on its own
+    /// thread, or where a worker would, runs that rule again there.
+    fn any_thread(&self) -> bool { true }
 }
+
+/// A text's measure, shared with the threads a solve runs on.
+pub type Measurer = alloc::sync::Arc<dyn Measure + Send + Sync>;
 
 /// A measured text's measure, and its last answers: (wrap, width,
 /// height), the wrap `UNBOUNDED` for `None` and `NO_WRAP` where none.
 struct Measured {
-    measure: alloc::rc::Rc<dyn Measure>,
-    seen: core::cell::Cell<[(Len, Len, Len); 3]>,
-    /// Its size unbounded, once measured.
-    unbounded: core::cell::Cell<Option<(Len, Len)>>,
-    /// Its widest unbreakable run, once measured.
-    min_width: core::cell::Cell<Option<Len>>,
-    /// The entry the next new answer takes.
-    turn: core::cell::Cell<u8>,
+    measure: Measurer,
+    /// Whether any thread may measure it (`Measure::any_thread`).
+    any_thread: bool,
+    answers: Lock<Answers>,
 }
+
+/// A measure's last answers: (wrap, width, height) each; the entry the next
+/// new answer takes (`turn`); its size unbounded and its widest unbreakable
+/// run, once measured.
+#[derive(Clone, Copy)]
+struct Answers { seen: [(Len, Len, Len); 3], turn: u8, unbounded: Option<(Len, Len)>, min_width: Option<Len> }
 
 const UNBOUNDED: Len = -1;
 const NO_WRAP: Len = -2;
 
 impl Measured {
-    fn new(measure: alloc::rc::Rc<dyn Measure>) -> Measured {
-        Measured { measure, seen: core::cell::Cell::new([(NO_WRAP, 0, 0); 3]), turn: core::cell::Cell::new(0), unbounded: core::cell::Cell::new(None), min_width: core::cell::Cell::new(None) }
+    fn new(measure: Measurer) -> Measured {
+        let any_thread = measure.any_thread();
+        Measured { measure, any_thread, answers: Lock::new(Answers { seen: [(NO_WRAP, 0, 0); 3], turn: 0, unbounded: None, min_width: None }) }
+    }
+
+    /// Whether this thread may not measure it: a worker, and the measure
+    /// bound to the solve's thread. Marks the rule as missed.
+    fn refused(&self) -> bool {
+        let refused = !self.any_thread && sync::on_worker();
+        if refused { sync::miss(); }
+
+        refused
     }
 
     fn size(&self, wrap: Option<Len>) -> (Len, Len) {
         let key = wrap.map_or(UNBOUNDED, |w| w.max(0));
+        let answers = self.answers.get();
         // No narrower than its unbounded width: as unbounded.
-        if let Some((w, h)) = self.unbounded.get() && (key == UNBOUNDED || key >= w) {
-            debug_assert!(key == UNBOUNDED || self.measure.measure(Some(key)) == (w, h), "a text wrapped at {key}, no narrower than its width {w}, measures as unbounded");
+        if let Some((w, h)) = answers.unbounded && (key == UNBOUNDED || key >= w) {
+            debug_assert!(key == UNBOUNDED || !self.any_thread && sync::on_worker() || self.measure.measure(Some(key)) == (w, h), "a text wrapped at {key}, no narrower than its width {w}, measures as unbounded");
             return (w, h);
         }
-        let mut seen = self.seen.get();
-        if let Some(&(_, w, h)) = seen.iter().find(|e| e.0 == key) { return (w, h); }
+        if let Some(&(_, w, h)) = answers.seen.iter().find(|e| e.0 == key) { return (w, h); }
+        if self.refused() { return (0, 0); }
         if key == UNBOUNDED {
             let size = self.measure.measure(None);
-            self.unbounded.set(Some(size));
+            self.answers.with(|a| a.unbounded = Some(size));
             return size;
         }
         let (w, h) = self.measure.measure(wrap.map(|w| w.max(0)));
-        let turn = self.turn.get();
-        seen[turn as usize] = (key, w, h);
-        self.seen.set(seen);
-        self.turn.set((turn + 1) % 3);
+        self.answers.with(|a| {
+            a.seen[a.turn as usize] = (key, w, h);
+            a.turn = (a.turn + 1) % 3;
+        });
         (w, h)
     }
 
     fn min_width(&self) -> Len {
-        if let Some(w) = self.min_width.get() { return w; }
+        if let Some(w) = self.answers.get().min_width { return w; }
+        if self.refused() { return 0; }
         let w = self.measure.min_width();
         debug_assert_eq!(w, self.measure.measure(Some(0)).0, "a text's widest run is its width wrapped at nothing");
-        self.min_width.set(Some(w));
+        self.answers.with(|a| a.min_width = Some(w));
         w
     }
 }
@@ -925,6 +952,53 @@ pub enum WalkStep {
 #[doc(hidden)]
 pub static WIDE: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(16);
 
+/// What a share fills and drops, kept for the next.
+type ShareBuf = (Vec<(usize, Option<Len>, Option<Len>)>, Vec<(Len, Len, Len)>);
+
+#[cfg(feature = "std")]
+std::thread_local! {
+    /// A thread's lists a broadcast or a share fills and drops.
+    static KIDS: core::cell::Cell<Vec<u32>> = const { core::cell::Cell::new(Vec::new()) };
+    static SHARE: core::cell::Cell<ShareBuf> = const { core::cell::Cell::new((Vec::new(), Vec::new())) };
+}
+
+/// Min-content lengths by slot and axis, read and kept by whichever thread
+/// folds (a slot's by the thread folding it): a length a slot, and the
+/// slots kept (`set`, for clearing in what they hold).
+#[derive(Default)]
+struct Mins { vals: [Vec<core::sync::atomic::AtomicI64>; 2], set: Vec<core::sync::atomic::AtomicU64> }
+
+impl Mins {
+    #[inline]
+    fn get(&self, s: u32, axis: Axis) -> Option<Len> {
+        self.vals[axis].get(s as usize).map(|v| v.load(core::sync::atomic::Ordering::Relaxed)).filter(|&v| v != SlotLens::UNSET)
+    }
+    /// The set ones marked in a bitmap (bit `2s + axis`), not listed under
+    /// a lock: threads folding apart insert at once.
+    fn insert(&self, s: u32, axis: Axis, v: Len) {
+        let Some(at) = self.vals[axis].get(s as usize) else { return };
+        if at.swap(v, core::sync::atomic::Ordering::Relaxed) == SlotLens::UNSET {
+            let bit = 2 * s as usize + axis;
+            self.set[bit / 64].fetch_or(1 << (bit % 64), core::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    fn grow(&mut self) {
+        for vals in &mut self.vals { vals.push(core::sync::atomic::AtomicI64::new(SlotLens::UNSET)); }
+        let bits = 2 * self.vals[0].len();
+        if self.set.len() * 64 < bits { self.set.push(core::sync::atomic::AtomicU64::new(0)); }
+    }
+    fn clear(&mut self) {
+        for (w, word) in self.set.iter_mut().enumerate() {
+            let mut bits = core::mem::take(word.get_mut());
+            while bits != 0 {
+                let bit = w * 64 + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                *self.vals[bit % 2][bit / 2].get_mut() = SlotLens::UNSET;
+            }
+        }
+    }
+}
+
 /// Lengths by slot, few or many: dense, with the slots set listed, so a
 /// lookup indexes and a clearing costs what was set.
 #[derive(Default)]
@@ -986,7 +1060,7 @@ pub struct Tree {
     /// By slot, facts its declarations and links alone decide, read when
     /// first asked at the tree's shape: `shape << 6` and, per fact
     /// ([`Fact`]), a bit for known and one for its value.
-    facts: core::cell::RefCell<Vec<u64>>,
+    facts: Vec<core::sync::atomic::AtomicU64>,
     item_table: Table<Item>,
     /// Along each axis, which slots keep a solved length, and the lengths,
     /// packed by slot.
@@ -997,14 +1071,16 @@ pub struct Tree {
     /// The min-content lengths read in this solve, by slot and axis: each
     /// folded with its node, or read from the kept lengths where its
     /// subtree did not change ([`Bound::MinContent`]).
-    min_contents: core::cell::RefCell<[SlotLens; 2]>,
+    min_contents: Mins,
+    /// The min-content tables of the hypothetical layouts in progress
+    /// (`hypothetical`), innermost last: their own, the solve's set aside.
+    /// Only the solve's thread lays one out.
+    hypotheticals: Lock<Vec<[SlotLens; 2]>>,
+    in_hypothetical: core::sync::atomic::AtomicUsize,
     /// The min-content lengths that read no solved length (its subtree's
     /// declarations and texts alone), by slot and axis (`NO_MIN`: none):
     /// kept across solves, each dropped with an edit in its subtree.
-    pure_mins: core::cell::RefCell<Vec<[Len; 2]>>,
-    /// Counts the solved lengths a min-content read (where none were, it
-    /// is pure).
-    length_reads: core::cell::Cell<u64>,
+    pure_mins: Vec<[core::sync::atomic::AtomicI64; 2]>,
     /// The window of the last solve.
     window: [Len; 2],
     /// Whether a solve has published the kept lengths.
@@ -1038,19 +1114,29 @@ pub struct Tree {
     /// What the shown children of a wide container declare (`WIDE` or more
     /// children), so a solve after an edit need not read every one: made
     /// when first asked, then kept exact by every edit.
-    wide: core::cell::RefCell<BTreeMap<u32, Summary>>,
+    wide: Lock<BTreeMap<u32, Summary>>,
+    /// By slot, whether `wide` holds its summary: read without the lock,
+    /// which only wide containers' summaries take.
+    is_wide: Vec<core::sync::atomic::AtomicBool>,
     /// How many interned stacks were looked at for a wrap, and whether one
     /// wraps (`any_wrap`; the table only grows).
-    wraps_seen: core::cell::Cell<(usize, bool)>,
+    wraps_seen: core::sync::atomic::AtomicUsize,
+    any_wrap: core::sync::atomic::AtomicBool,
     /// Lists a broadcast or a share fills and drops, kept for the next
     /// (taken while in use: a call within one makes its own).
-    kids_buf: core::cell::Cell<Vec<u32>>,
-    share_buf: core::cell::Cell<(Vec<(usize, Option<Len>, Option<Len>)>, Vec<(Len, Len, Len)>)>,
+    #[cfg(not(feature = "std"))]
+    kids_buf: Lock<Vec<u32>>,
+    #[cfg(not(feature = "std"))]
+    share_buf: Lock<ShareBuf>,
     /// The engine's tables, kept from one incremental solve to the next (an
     /// edit's are small; a full solve's are dropped).
     scratch: Option<alloc::boxed::Box<engine::Scratch>>,
     /// The slots the last incremental solve laid out (`reached`).
     reached: Vec<u32>,
+    /// The threads a solve splits its wide levels over, and the fewest
+    /// slots a run of one takes (`set_split`).
+    #[cfg(feature = "std")]
+    split: Option<(alloc::sync::Arc<dyn Split>, usize)>,
 }
 
 /// A box that fits `others` and the `fractions` of itself (each child's
@@ -1160,9 +1246,16 @@ impl Tree {
             parent: Vec::new(), last: Vec::new(), next: Vec::new(), kind: Vec::new(), payload: Vec::new(), generation: Vec::new(), free: Vec::new(),
             stacks: Table::new(Stack::DEFAULT), leaves: Table::new(Leaf::DEFAULT), text_table: Table::new(Text::DEFAULT), grids: Table::new(Grid::DEFAULT),
             texts: Vec::new(), free_texts: Vec::new(), measures: Vec::new(), words: Vec::new(),
-            items: Vec::new(), item_table: Table::new(Item::default()), frame_ids: Vec::new(), frame_table: Table::new(Frame::DEFAULT), decl_frames: Default::default(), shape: 1, facts: core::cell::RefCell::new(Vec::new()),
-            kept: [Kept::default(), Kept::default()], contents: Default::default(), min_contents: Default::default(), pure_mins: core::cell::RefCell::new(Vec::new()), length_reads: core::cell::Cell::new(0), window: [0; 2],
-            solved: false, dirty: Vec::new(), reframed: Vec::new(), added: Vec::new(), relinked: Vec::new(), rekeep: Vec::new(), freed: Vec::new(), numbered: false, next_slot: None, wide: Default::default(), wraps_seen: Default::default(), kids_buf: Default::default(), share_buf: Default::default(), scratch: Default::default(), reached: Vec::new(),
+            items: Vec::new(), item_table: Table::new(Item::default()), frame_ids: Vec::new(), frame_table: Table::new(Frame::DEFAULT), decl_frames: Default::default(), shape: 1, facts: Vec::new(),
+            kept: [Kept::default(), Kept::default()], contents: Default::default(), min_contents: Default::default(), hypotheticals: Default::default(), in_hypothetical: Default::default(), pure_mins: Vec::new(), window: [0; 2],
+            solved: false, dirty: Vec::new(), reframed: Vec::new(), added: Vec::new(), relinked: Vec::new(), rekeep: Vec::new(), freed: Vec::new(), numbered: false, next_slot: None, wide: Default::default(), is_wide: Vec::new(), wraps_seen: Default::default(), any_wrap: Default::default(),
+            #[cfg(not(feature = "std"))]
+            kids_buf: Default::default(),
+            #[cfg(not(feature = "std"))]
+            share_buf: Default::default(),
+            scratch: Default::default(), reached: Vec::new(),
+            #[cfg(feature = "std")]
+            split: sync::default_split(),
         };
         let root = tree.make(root.into(), &[]);
         (tree, root)
@@ -1187,10 +1280,74 @@ impl Tree {
             self.last.push(NONE);
             self.next.push(NONE);
             self.kind.push(Kind::Free);
+            self.grow_caches();
             self.payload.push(0);
             self.generation.push(0);
         }
         assert!(self.kind[s] == Kind::Free, "slot {s} is free");
+    }
+
+    /// Solves on `split`'s threads: a level of `least` slots or more (a
+    /// depth of what a solve lays out, its folds or its broadcasts) split
+    /// in runs of at least `least` (`None`: on the calling thread alone).
+    /// A text whose measure is bound to the solve's thread
+    /// (`Measure::any_thread`) is measured on it.
+    #[cfg(feature = "std")]
+    pub fn set_split(&mut self, split: Option<alloc::sync::Arc<dyn Split>>, least: usize) {
+        self.split = split.map(|s| (s, least.max(1)));
+    }
+
+    /// A slot's caches, for a slot made.
+    fn grow_caches(&mut self) {
+        self.facts.push(Default::default());
+        self.is_wide.push(Default::default());
+        self.pure_mins.push([core::sync::atomic::AtomicI64::new(NO_MIN), core::sync::atomic::AtomicI64::new(NO_MIN)]);
+        self.min_contents.grow();
+    }
+
+    /// Slot `s`'s min-content along `axis` folded in this solve (or in the
+    /// hypothetical layout in progress).
+    #[inline]
+    fn min_got(&self, s: u32, axis: Axis) -> Option<Len> {
+        if self.in_hypothetical.load(core::sync::atomic::Ordering::Relaxed) > 0 {
+            return self.hypotheticals.with(|h| h.last().and_then(|m| m[axis].get(s)));
+        }
+        self.min_contents.get(s, axis)
+    }
+
+    fn min_keep(&self, s: u32, axis: Axis, v: Len) {
+        if self.in_hypothetical.load(core::sync::atomic::Ordering::Relaxed) > 0 {
+            return self.hypotheticals.with(|h| if let Some(m) = h.last_mut() { m[axis].insert(s, v) });
+        }
+        self.min_contents.insert(s, axis, v)
+    }
+
+    fn take_kids(&self) -> Vec<u32> {
+        #[cfg(feature = "std")]
+        { KIDS.take() }
+        #[cfg(not(feature = "std"))]
+        { self.kids_buf.take() }
+    }
+
+    fn put_kids(&self, kids: Vec<u32>) {
+        #[cfg(feature = "std")]
+        KIDS.set(kids);
+        #[cfg(not(feature = "std"))]
+        self.kids_buf.set(kids);
+    }
+
+    fn take_share(&self) -> ShareBuf {
+        #[cfg(feature = "std")]
+        { SHARE.take() }
+        #[cfg(not(feature = "std"))]
+        { self.share_buf.take() }
+    }
+
+    fn put_share(&self, share: ShareBuf) {
+        #[cfg(feature = "std")]
+        SHARE.set(share);
+        #[cfg(not(feature = "std"))]
+        self.share_buf.set(share);
     }
 
     /// The root.
@@ -1263,6 +1420,7 @@ impl Tree {
                 self.last.push(NONE);
                 self.next.push(NONE);
                 self.kind.push(kind);
+                self.grow_caches();
                 self.payload.push(payload);
                 self.generation.push(0);
                 (self.kind.len() - 1) as u32
@@ -1348,7 +1506,8 @@ impl Tree {
     /// Container slot `s`'s summary: kept, or counted (and kept, if it is
     /// wide).
     fn summary(&self, s: usize) -> Summary {
-        if let Some(&summary) = self.wide.borrow().get(&(s as u32)) { return summary; }
+        use core::sync::atomic::Ordering::{Acquire, Release};
+        if self.is_wide.get(s).is_some_and(|w| w.load(Acquire)) && let Some(summary) = self.wide.with(|w| w.get(&(s as u32)).copied()) { return summary; }
         let mut summary = Summary::default();
         let mut children = 0;
         for c in self.child_slots(s) {
@@ -1356,7 +1515,10 @@ impl Tree {
             children += 1;
         }
         if children >= WIDE.load(core::sync::atomic::Ordering::Relaxed) {
-            self.wide.borrow_mut().insert(s as u32, summary);
+            if !sync::missed() {
+                self.wide.with(|w| w.insert(s as u32, summary));
+                if let Some(w) = self.is_wide.get(s) { w.store(true, Release); }
+            }
         }
         summary
     }
@@ -1425,7 +1587,7 @@ impl Tree {
     /// A new text measured by its caller as a solve asks ([`Measure`]),
     /// under `parent`, as [`add`](Self::add). Its `line` and `space` are
     /// not read.
-    pub fn add_measured(&mut self, parent: Node, before: Option<Node>, text: Text, item: Item, measure: alloc::rc::Rc<dyn Measure>) -> Option<Node> {
+    pub fn add_measured(&mut self, parent: Node, before: Option<Node>, text: Text, item: Item, measure: Measurer) -> Option<Node> {
         let node = self.add_with(parent, before, Spec { decl: Decl::Text(text), item }, &[])?;
         self.measures[self.payload[node.slot()] as usize] = Some(Measured::new(measure));
         Some(node)
@@ -1434,7 +1596,7 @@ impl Tree {
     /// Gives text `node` a new measure ([`Measure`]), measured from then
     /// on: its size may have changed at any width. `false` when it is not
     /// a text.
-    pub fn set_measure(&mut self, node: Node, measure: alloc::rc::Rc<dyn Measure>) -> bool {
+    pub fn set_measure(&mut self, node: Node, measure: Measurer) -> bool {
         if !self.contains(node) || self.kind[node.slot()] != Kind::Text {
             return false;
         }
@@ -1485,6 +1647,7 @@ impl Tree {
             }
             if self.kind[s] == Kind::Text { self.free_texts.push(self.payload[s]); self.measures[self.payload[s] as usize] = None; }
             self.wide.get_mut().remove(&slot);
+            if let Some(w) = self.is_wide.get_mut(slot as usize) { *w.get_mut() = false; }
             self.set_item(slot, Item::default());
             (self.kind[s], self.last[s], self.next[s], self.parent[s]) = (Kind::Free, NONE, NONE, NONE);
             self.refresh_frame(s);
@@ -1757,19 +1920,20 @@ impl Tree {
     /// Slot `s`'s `fact`, if read at the tree's shape.
     #[inline]
     fn fact(&self, s: usize, fact: Fact) -> Option<bool> {
-        let e = *self.facts.borrow().get(s)?;
+        let e = self.facts.get(s)?.load(core::sync::atomic::Ordering::Relaxed);
         let bit = 2 * fact as u64;
         (e >> 6 == self.shape && e >> bit & 1 == 1).then_some(e >> (bit + 1) & 1 == 1)
     }
 
     /// Keeps slot `s`'s `fact`, `v`, at the tree's shape; gives it back.
     fn keep_fact(&self, s: usize, fact: Fact, v: bool) -> bool {
-        let mut facts = self.facts.borrow_mut();
-        if facts.len() <= s { facts.resize(s + 1, 0); }
-        let e = &mut facts[s];
-        if *e >> 6 != self.shape { *e = self.shape << 6; }
+        // A fact reads the declarations and links alone, so whichever
+        // thread keeps it keeps the same (a race loses a bit, read again).
+        let Some(cell) = self.facts.get(s) else { return v };
+        let mut e = cell.load(core::sync::atomic::Ordering::Relaxed);
+        if e >> 6 != self.shape { e = self.shape << 6; }
         let bit = 2 * fact as u64;
-        *e = *e & !(3 << bit) | 1 << bit | (v as u64) << (bit + 1);
+        cell.store(e & !(3 << bit) | 1 << bit | (v as u64) << (bit + 1), core::sync::atomic::Ordering::Relaxed);
         v
     }
 
@@ -1849,10 +2013,14 @@ impl Tree {
     /// Whether a stack declared in this tree, now or before, wraps.
     fn any_wrap(&self) -> bool {
         let n = self.stacks.list.len();
-        let (seen, any) = self.wraps_seen.get();
-        if seen == n { return any; }
-        let any = any || self.stacks.list[seen..].iter().any(|stack| stack.wrap.is_some());
-        self.wraps_seen.set((n, any));
+        use core::sync::atomic::Ordering::{Acquire, Relaxed, Release};
+        // Read without a lock: the table only grows and a wrap once seen
+        // stays, so threads that look again find the same.
+        let seen = self.wraps_seen.load(Acquire);
+        if seen == n { return self.any_wrap.load(Relaxed); }
+        let any = self.any_wrap.load(Relaxed) || self.stacks.list[seen.min(n)..].iter().any(|stack| stack.wrap.is_some());
+        if any { self.any_wrap.store(true, Relaxed); }
+        self.wraps_seen.fetch_max(n, Release);
         any
     }
 
@@ -2074,7 +2242,7 @@ impl Tree {
     /// Lays out what the edits since the last solve can change: the engine
     /// ([`engine::propagate`]) over this tree's links and its kinds' rules.
     fn solve_edits(&mut self, changed: Option<&mut Vec<u32>>, before: [Len; 2]) -> usize {
-        for m in self.min_contents.get_mut() { m.clear(); }
+        self.min_contents.clear();
         let mut dirty = core::mem::take(&mut self.dirty);
         for &slot in &dirty { self.drop_pure_mins(slot); }
         dirty.retain(|&slot| self.kind[slot as usize] != Kind::Free && (slot == 0 || self.parent[slot as usize] != NONE));
@@ -2129,8 +2297,9 @@ impl Tree {
         // the lengths are kept follows down (`followers_changed`).
         let olds = changed.as_ref().map(|_| {
             let window = core::mem::replace(&mut self.window, before);
-            let mut seen = engine::Members::new();
-            let mut memo = [engine::Members::new(), engine::Members::new()];
+            let laid = scratch.lengths[0].len() + scratch.lengths[1].len();
+            let mut seen = engine::Members::for_slots(self.kind.len(), laid);
+            let mut memo = [engine::Members::for_slots(self.kind.len(), laid), engine::Members::for_slots(self.kind.len(), laid)];
             let mut olds = Vec::new();
             for slot in scratch.lengths[0].keys().chain(scratch.lengths[1].keys()) {
                 let s = slot as usize;
@@ -2164,7 +2333,7 @@ impl Tree {
         // child's keeping reads its own declaration and its parent's (the
         // children added or moved are reframed), so only a reframed slot's
         // children are read again.
-        let mut recheck = engine::Members::new();
+        let mut recheck = engine::Members::for_slots(self.kind.len(), 0);
         for &slot in self.reframed.iter().chain(&self.relinked) {
             if (slot as usize) >= self.kind.len() { continue; }
             recheck.insert(slot, 0);
@@ -2211,8 +2380,8 @@ impl Tree {
     /// declaration is unchanged: an edited one is reported apart) and its
     /// kept lengths, which no solve changed (it would be laid out).
     fn followers_changed(&self, olds: Vec<(u32, [Len; 2])>, laid: &engine::Members, changed: &mut Vec<u32>) {
+        let mut memo = [engine::Members::for_slots(self.kind.len(), olds.len()), engine::Members::for_slots(self.kind.len(), olds.len())];
         let mut stack = olds;
-        let mut memo = [engine::Members::new(), engine::Members::new()];
         while let Some((slot, old)) = stack.pop() {
             let s = slot as usize;
             let new = self.size_memo(s, &mut memo);
@@ -2289,9 +2458,13 @@ impl Tree {
         }
         // Else each touched slot's, the other axis's as it stood where only
         // one was laid out, and the columns rebuilt.
-        let sized: Vec<(u32, [Len; 2])> = touched().map(|slot| {
-            let old = self.size_at(slot as usize);
-            (slot, core::array::from_fn(|axis| new[axis].get(slot).unwrap_or(old[axis])))
+        let mut memo = [engine::Members::for_slots(n, 0), engine::Members::for_slots(n, 0)];
+        let sized: Vec<(u32, [Len; 2])> = touched().map(|slot| match [new[0].get(slot), new[1].get(slot)] {
+            [Some(x), Some(y)] => (slot, [x, y]),
+            now => {
+                let old = self.size_memo(slot as usize, &mut memo);
+                (slot, core::array::from_fn(|axis| now[axis].unwrap_or(old[axis])))
+            }
         }).collect();
         // A laid out slot's parent reads it in whether it keeps a length
         // (`derived`: a box fitting no shown child). Its children read
@@ -2385,28 +2558,25 @@ impl Tree {
     fn min_content(&self, s: usize, axis: Axis) -> Len {
         // The fold's, from this solve's lengths; else read from those kept,
         // not kept, as they may not be solved yet.
-        if let Some(v) = self.pure_mins.borrow().get(s).map(|m| m[axis]).filter(|&v| v != NO_MIN) { return v; }
-        if let Some(v) = self.min_contents.borrow()[axis].get(s as u32) {
-            self.length_reads.set(self.length_reads.get() + 1);
+        use core::sync::atomic::Ordering::Relaxed;
+        if let Some(v) = self.pure_mins.get(s).map(|m| m[axis].load(Relaxed)).filter(|&v| v != NO_MIN) { return v; }
+        if let Some(v) = self.min_got(s as u32, axis) {
+            sync::count_read();
             return v;
         }
-        let reads = self.length_reads.get();
+        // Pure where this thread read no solved length meanwhile.
+        let reads = sync::reads();
         let v = self.min_content_with(s, axis, None, None);
-        if self.length_reads.get() == reads {
-            let mut pure = self.pure_mins.borrow_mut();
-            if pure.len() <= s { pure.resize(s + 1, [NO_MIN; 2]); }
-            pure[s][axis] = v;
-        }
+        if sync::reads() == reads && !sync::missed() && let Some(m) = self.pure_mins.get(s) { m[axis].store(v, Relaxed); }
         v
     }
 
     /// Drops the pure min-contents an edit to `slot` can change: its own
     /// and its ancestors'.
     fn drop_pure_mins(&mut self, slot: u32) {
-        let pure = self.pure_mins.get_mut();
         let mut at = slot;
         while at != NONE {
-            if let Some(m) = pure.get_mut(at as usize) { *m = [NO_MIN; 2]; }
+            if let Some(m) = self.pure_mins.get_mut(at as usize) { *m = [core::sync::atomic::AtomicI64::new(NO_MIN), core::sync::atomic::AtomicI64::new(NO_MIN)]; }
             at = self.parent.get(at as usize).copied().unwrap_or(NONE);
         }
     }
@@ -2417,7 +2587,7 @@ impl Tree {
     fn min_content_with(&self, s: usize, axis: Axis, child: Option<&dyn Fn(u32) -> Len>, live: Option<(&dyn Fn(u32, Axis) -> Len, &dyn Fn(u32, Axis) -> Len)>) -> Len {
         // Its own length and its children's contents across, this solve's
         // where a fold reads them, else those kept.
-        let read = || self.length_reads.set(self.length_reads.get() + 1);
+        let read = sync::count_read;
         if child.is_some() || live.is_some() { read(); }
         let own_across = |axis: Axis| { read(); live.map_or_else(|| self.length_at(s, axis), |(other, _)| other(s as u32, axis)) };
         let content_across = |c: u32, axis: Axis| { read(); live.map_or_else(|| self.read_content(c as usize, axis, self.length_at(c as usize, axis)), |(_, content_of)| content_of(c, axis)) };
@@ -2605,7 +2775,7 @@ impl Tree {
         let mut candidates: Vec<u32> = sized.iter().map(|&(slot, _)| slot).chain(recheck.keys()).filter(|&slot| (slot as usize) < n).collect();
         candidates.sort_unstable();
         candidates.dedup();
-        let mut inside = engine::Members::with_capacity(sized.len());
+        let mut inside = engine::Members::for_slots(n, sized.len());
         let mut flips: Vec<(u32, bool)> = Vec::new();
         for axis in 0..2 {
             inside.clear();
@@ -2643,7 +2813,7 @@ impl Tree {
                 }
                 continue;
             }
-            let mut inside = engine::Members::with_capacity(sized.len());
+            let mut inside = engine::Members::for_slots(n, sized.len());
             for &(slot, size) in sized { inside.insert(slot, size[axis]); }
             let mut lengths = Vec::new();
             for s in 0..n {
@@ -2666,8 +2836,8 @@ impl Tree {
 
     /// Lays the whole tree out in `window`.
     fn solve_all(&mut self, window: [Len; 2]) -> usize {
-        for m in self.min_contents.get_mut() { m.clear(); }
-        self.pure_mins.get_mut().clear();
+        self.min_contents.clear();
+        for m in &mut self.pure_mins { *m = [core::sync::atomic::AtomicI64::new(NO_MIN), core::sync::atomic::AtomicI64::new(NO_MIN)]; }
         let n = self.kind.len();
         self.window = window;
         self.dirty = Vec::new();
@@ -3055,7 +3225,7 @@ impl Tree {
         let mut taken = 0;
         // Each one that shares: its own size (none where it fills), and
         // where constrained, the least and most it takes and its weight.
-        let (mut sharing, mut active) = self.share_buf.take();
+        let (mut sharing, mut active) = self.take_share();
         sharing.clear();
         active.clear();
         let mut weight: Len = 0;
@@ -3119,7 +3289,7 @@ impl Tree {
             let fill = unit.map_or(fill, |unit| nearest_even(fill * unit, PX));
             shares[k] = Some(self.clamp_at(c as usize, axis, own.unwrap_or(fill), fill, fractions_of));
         }
-        self.share_buf.set((sharing, active));
+        self.put_share((sharing, active));
         shares
     }
 
@@ -3163,9 +3333,14 @@ impl Tree {
         let order = self.preorder(c);
         // Its min-contents are the hypothetical's, at lengths of its own:
         // kept apart, so the solve does not read them as its own.
-        let solve = core::mem::take(&mut *self.min_contents.borrow_mut());
+        // On a worker, the solve's table cannot be set aside: its own thread
+        // lays it out.
+        if sync::on_worker() { sync::miss(); return 0; }
+        self.hypotheticals.with(|h| h.push(Default::default()));
+        self.in_hypothetical.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         let length = engine::propagate(&sub, &order).lengths[axis].get(c).unwrap_or(0);
-        *self.min_contents.borrow_mut() = solve;
+        self.in_hypothetical.fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
+        self.hypotheticals.with(|h| h.pop());
         length
     }
 
@@ -3217,6 +3392,14 @@ impl Tree {
 /// The tree's kinds as the engine's rules: their links, which lengths they
 /// keep, and their equations.
 impl engine::Graph for Tree {
+    #[cfg(feature = "std")]
+    fn split(&self) -> Option<(&dyn Split, usize)> { self.split.as_ref().map(|(s, least)| (&**s, *least)) }
+
+    fn bound(&self, s: u32, _axis: Axis) -> bool {
+        let s = s as usize;
+        self.kind[s] == Kind::Text && self.measures.get(self.payload[s] as usize).is_some_and(|m| m.as_ref().is_some_and(|m| !m.any_thread))
+    }
+
     fn slots(&self) -> usize { self.kind.len() }
 
     fn parent(&self, s: u32) -> Option<u32> {
@@ -3258,7 +3441,7 @@ impl engine::Graph for Tree {
         // Its min-content, where a bound reads it: folded with it.
         if self.frame(i).min_content_bounded(axis) {
             let v = self.min_content_with(i, axis, Some(child), Some((other, content_of)));
-            self.min_contents.borrow_mut()[axis].insert(s, v);
+            if !sync::missed() { self.min_keep(s, axis, v); }
         }
         // From a ratio: the other axis's length, not the content.
         if let Size::Aspect(ratio) = self.frame(i).size[axis] {
@@ -3395,7 +3578,7 @@ impl engine::Graph for Tree {
         let main = stack.axis;
         // Collected where shared out (along the axis, or by lines);
         // across, each is given the room alone.
-        let mut children = self.kids_buf.take();
+        let mut children = self.take_kids();
         children.clear();
         if axis == main || stack.wrap.is_some() { children.extend(self.shown(i)); }
         let count = if axis == main || stack.wrap.is_some() { children.len() } else { self.shown(i).count() };
@@ -3455,7 +3638,7 @@ impl engine::Graph for Tree {
                     out(c, length);
                 }
             }
-            self.kids_buf.set(children);
+            self.put_kids(children);
             return;
         }
         let asks = |c: u32| self.contribution_with(c as usize, axis, || child(c));
@@ -3465,7 +3648,7 @@ impl engine::Graph for Tree {
         } else {
             for c in self.shown(i) { out(c, given(c, None, room)); }
         }
-        self.kids_buf.set(children);
+        self.put_kids(children);
     }
 
     fn root(&self, axis: Axis, content: Len) -> Len {
@@ -3711,3 +3894,6 @@ impl engine::Graph for Sub<'_> {
     fn keeps_content(&self, s: u32, axis: Axis) -> bool { engine::Graph::keeps_content(self.tree, s, axis) }
     fn content(&self, s: u32, axis: Axis) -> Len { engine::Graph::content(self.tree, s, axis) }
 }
+
+// A tree is read by the threads a solve runs on (`Split`).
+const _: fn() = || { fn shared<T: Send + Sync>() {} shared::<Tree>(); };

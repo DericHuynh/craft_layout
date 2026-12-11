@@ -17,7 +17,11 @@
 
 use alloc::vec::Vec;
 
+use core::sync::atomic::{AtomicI64, AtomicU32, Ordering::Relaxed};
+
 use crate::{Axis, Len};
+#[cfg(feature = "std")]
+use crate::sync;
 
 /// Slots to lengths, for what a propagation touches: a power-of-two table,
 /// so a read or write takes constant time and the table grows with what is
@@ -32,14 +36,20 @@ use crate::{Axis, Len};
 /// holds a few slots of a large tree. Slots come in runs and strides (a
 /// list's rows, each so many slots apart): placed by their low bits in a
 /// small table, they would pile into long runs of probes.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct Members {
-    keys: Vec<u32>,
-    values: Vec<Len>,
+    /// Atomics, read and written relaxed: plain loads and stores, so a
+    /// direct table's slots can be written from several threads at once,
+    /// each its own ([`Members::put`]), without unsafe code.
+    keys: Vec<AtomicU32>,
+    values: Vec<AtomicI64>,
     /// The places written, in the order first written: iteration, clearing.
     order: Vec<u32>,
-    /// Whether a slot is its place.
+    /// Whether a slot is its place. Its key is then the table's stamp
+    /// (`stamp`) where it holds a length: emptied by a new stamp, not by
+    /// writing every key.
     direct: bool,
+    stamp: u32,
     /// The slots of the tree solved (every slot is below): 0 where not
     /// known, and the table never direct.
     universe: usize,
@@ -47,13 +57,26 @@ pub struct Members {
 
 const EMPTY: u32 = u32::MAX;
 
+fn empties(n: usize) -> Vec<AtomicU32> { (0..n).map(|_| AtomicU32::new(EMPTY)).collect() }
+fn unstamped(n: usize) -> Vec<AtomicU32> { (0..n).map(|_| AtomicU32::new(0)).collect() }
+fn zeros(n: usize) -> Vec<AtomicI64> { (0..n).map(|_| AtomicI64::new(0)).collect() }
+
 impl Members {
     pub fn new() -> Self { Members::default() }
 
     /// Room for `n` slots without growing (hashed).
     pub fn with_capacity(n: usize) -> Self {
         let capacity = (n * 2).next_power_of_two().max(16);
-        Members { keys: alloc::vec![EMPTY; capacity], values: alloc::vec![0; capacity], order: Vec::with_capacity(n), direct: false, universe: 0 }
+        Members { keys: empties(capacity), values: zeros(capacity), order: Vec::with_capacity(n), direct: false, stamp: 1, universe: 0 }
+    }
+
+    /// Room for `n` of a tree's `universe` slots: placed directly where
+    /// they are enough of it, else hashed (and placed directly once they
+    /// grow so).
+    pub fn for_slots(universe: usize, n: usize) -> Self {
+        let mut m = Members { universe, ..Members::default() };
+        m.reserve(n);
+        m
     }
 
     /// Whether `n` slots of the universe are enough of it to place them
@@ -74,6 +97,10 @@ impl Members {
 
     /// Its table's size.
     pub fn capacity(&self) -> usize { self.keys.len() }
+
+    /// Whether every slot below `n` is its own place: [`put`](Self::put)
+    /// can write any of them.
+    pub fn direct_for(&self, n: usize) -> bool { self.direct && self.keys.len() >= n }
 
     /// Makes room for `n` slots without growing (emptied).
     pub fn reserve(&mut self, n: usize) {
@@ -103,10 +130,19 @@ impl Members {
 
     /// Empties it, keeping its table.
     pub fn clear(&mut self) {
+        if self.direct {
+            self.stamp = self.stamp.wrapping_add(1);
+            if self.stamp == 0 {
+                for k in &mut self.keys { *k.get_mut() = 0; }
+                self.stamp = 1;
+            }
+            self.order.clear();
+            return;
+        }
         if self.order.len() * 4 >= self.keys.len() {
-            self.keys.fill(EMPTY);
+            for k in &mut self.keys { *k.get_mut() = EMPTY; }
         } else {
-            for &at in &self.order { self.keys[at as usize] = EMPTY; }
+            for &at in &self.order { *self.keys[at as usize].get_mut() = EMPTY; }
         }
         self.order.clear();
     }
@@ -120,16 +156,19 @@ impl Members {
     }
 
     #[inline]
+    fn key(&self, at: usize) -> u32 { self.keys[at].load(Relaxed) }
+
+    #[inline]
     fn find(&self, s: u32) -> Option<usize> {
         if self.direct {
             let at = s as usize;
-            return (at < self.keys.len() && self.keys[at] == s).then_some(at);
+            return (at < self.keys.len() && self.key(at) == self.stamp).then_some(at);
         }
         if self.keys.is_empty() { return None; }
         let mask = self.keys.len() - 1;
         let mut at = self.place(s);
         loop {
-            let key = self.keys[at];
+            let key = self.key(at);
             if key == s { return Some(at); }
             if key == EMPTY { return None; }
             at = (at + 1) & mask;
@@ -138,7 +177,7 @@ impl Members {
 
     #[inline]
     pub fn get(&self, s: u32) -> Option<Len> {
-        self.find(s).map(|at| self.values[at])
+        self.find(s).map(|at| self.values[at].load(Relaxed))
     }
 
     #[inline]
@@ -150,9 +189,9 @@ impl Members {
         if self.direct {
             let at = s as usize;
             if at >= self.keys.len() { self.grow_direct(at + 1); }
-            if self.keys[at] == s { return Some(core::mem::replace(&mut self.values[at], value)); }
-            self.keys[at] = s;
-            self.values[at] = value;
+            if *self.keys[at].get_mut() == self.stamp { return Some(core::mem::replace(self.values[at].get_mut(), value)); }
+            *self.keys[at].get_mut() = self.stamp;
+            *self.values[at].get_mut() = value;
             self.order.push(s);
             return None;
         }
@@ -164,17 +203,33 @@ impl Members {
         let mask = self.keys.len() - 1;
         let mut at = self.place(s);
         loop {
-            let key = self.keys[at];
-            if key == s { return Some(core::mem::replace(&mut self.values[at], value)); }
+            let key = *self.keys[at].get_mut();
+            if key == s { return Some(core::mem::replace(self.values[at].get_mut(), value)); }
             if key == EMPTY {
-                self.keys[at] = s;
-                self.values[at] = value;
+                *self.keys[at].get_mut() = s;
+                *self.values[at].get_mut() = value;
                 self.order.push(at as u32);
                 return None;
             }
             at = (at + 1) & mask;
         }
     }
+
+    /// Writes `s`'s length in a direct table through a shared reference:
+    /// `true` where `s` had none, and then the caller lists it
+    /// ([`adopt`](Self::adopt)) once the writes are done. Threads may
+    /// write at once, each slots no other writes or reads meanwhile (a
+    /// subtree of its own): each slot is then written by one thread.
+    #[inline]
+    pub fn put(&self, s: u32, value: Len) -> bool {
+        debug_assert!(self.direct, "a direct table");
+        let at = s as usize;
+        self.values[at].store(value, Relaxed);
+        self.keys[at].swap(self.stamp, Relaxed) != self.stamp
+    }
+
+    /// Lists slots [`put`](Self::put) wrote first.
+    pub fn adopt(&mut self, slots: &[u32]) { self.order.extend_from_slice(slots); }
 
     fn grow(&mut self) {
         let capacity = (self.keys.len() * 2).max(16);
@@ -185,28 +240,39 @@ impl Members {
     fn rehash(&mut self, capacity: usize) {
         let capacity = capacity.next_power_of_two().max(16);
         let universe = self.universe;
-        let old = core::mem::replace(self, Members { keys: alloc::vec![EMPTY; capacity], values: alloc::vec![0; capacity], order: Vec::with_capacity(capacity / 2), direct: false, universe });
-        for &at in &old.order { self.insert(old.keys[at as usize], old.values[at as usize]); }
+        let old = core::mem::replace(self, Members { keys: empties(capacity), values: zeros(capacity), order: Vec::with_capacity(capacity / 2), direct: false, stamp: 1, universe });
+        for (s, v) in old.iter() { self.insert(s, v); }
     }
 
     /// Placed directly, in a table above every slot below `at_least`.
     fn grow_direct(&mut self, at_least: usize) {
         let capacity = at_least.max(self.universe).next_power_of_two().max(16);
         let universe = self.universe;
-        let old = core::mem::replace(self, Members { keys: alloc::vec![EMPTY; capacity], values: alloc::vec![0; capacity], order: Vec::with_capacity(capacity / 4), direct: true, universe });
-        for &at in &old.order { self.insert(old.keys[at as usize], old.values[at as usize]); }
+        let old = core::mem::replace(self, Members { keys: unstamped(capacity), values: zeros(capacity), order: Vec::with_capacity(capacity / 4), direct: true, stamp: 1, universe });
+        for (s, v) in old.iter() { self.insert(s, v); }
     }
 
     /// The slots, in the order first written.
-    pub fn keys(&self) -> impl Iterator<Item = u32> + '_ { self.order.iter().map(|&at| self.keys[at as usize]) }
+    pub fn keys(&self) -> impl Iterator<Item = u32> + '_ { self.order.iter().map(|&at| self.slot_at(at as usize)) }
+
+    /// The slot at place `at` (its own, in a direct table).
+    #[inline]
+    fn slot_at(&self, at: usize) -> u32 { if self.direct { at as u32 } else { self.key(at) } }
 
     /// The slots and their lengths, in the order first written.
-    pub fn iter(&self) -> impl Iterator<Item = (u32, Len)> + '_ { self.order.iter().map(|&at| (self.keys[at as usize], self.values[at as usize])) }
+    pub fn iter(&self) -> impl Iterator<Item = (u32, Len)> + '_ { self.order.iter().map(|&at| (self.slot_at(at as usize), self.values[at as usize].load(Relaxed))) }
 }
 
 /// A tree as the engine reads it: its links, which members are kept, and
 /// its rules.
-pub trait Graph {
+pub trait Graph: Sync {
+    /// The threads a propagation may split a level over, and the fewest
+    /// slots a run of one takes (`None`: on the calling thread alone).
+    #[cfg(feature = "std")]
+    fn split(&self) -> Option<(&dyn crate::Split, usize)> { None }
+    /// Whether `s`'s rules along `axis` run on the propagation's own thread
+    /// (they read what only it may: a measure bound to it).
+    fn bound(&self, s: u32, axis: Axis) -> bool { let _ = (s, axis); false }
     /// The root slot: where the broadcast starts.
     fn top(&self) -> u32 { 0 }
     /// How many slots it has (every slot is below): 0 where not known.
@@ -308,7 +374,15 @@ pub struct Scratch {
     raised: Members,
     tops: Vec<u32>,
     done: Members,
-    queue: Vec<(u32, bool, Option<Len>)>,
+    /// Down the broadcast edges: each slot with its "room changed" bit,
+    /// its member before the pass and its depth.
+    queue: Vec<(u32, bool, Option<Len>, u32)>,
+    /// By slot, the root of the subtree a slot is folded in (`fork`).
+    owner: Vec<u32>,
+    /// The slots at the fork and below, by their roots (`fork`).
+    grouped: Vec<u32>,
+    group_start: Vec<usize>,
+    frontier: Vec<(u32, bool, Option<Len>, u32)>,
     givens: Vec<(u32, Len)>,
     changes: Vec<(u32, Len, Len)>,
 }
@@ -368,6 +442,13 @@ impl Scratch {
         for &s in slots { self.relinked.insert(s, 0); }
     }
 }
+
+/// Levels split over threads, and rules that missed there (run again on
+/// the propagation's thread): for tests.
+#[doc(hidden)]
+pub static SPLIT_LEVELS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+#[doc(hidden)]
+pub static SPLIT_MISSES: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
 /// [`propagate_in`] in tables of its own.
 pub fn propagate(graph: &impl Graph, stale: &[u32]) -> Propagated {
@@ -433,8 +514,9 @@ fn changes_of(graph: &impl Graph, axis: Axis, s: u32, first_kid: &Members, next_
 /// folds change, then down the broadcast edges from the highest folded,
 /// into `scratch.lengths[axis]` (the other axis's read across); the
 /// members it changed appended to `scratch.changed`.
+#[cfg_attr(not(feature = "std"), allow(unused_variables, unused_mut))]
 fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
-    let Scratch { lengths, contents: both_contents, changed, edited, relinked, seeds: seed_set, pending, depth, path, found, start, up, first_kid, next_kid, fit, folded, raised, tops, done, queue, givens, changes, .. } = scratch;
+    let Scratch { lengths, contents: both_contents, changed, edited, relinked, seeds: seed_set, pending, depth, path, found, start, up, first_kid, next_kid, fit, folded, raised, tops, done, queue, givens, changes, owner, grouped, group_start, frontier, .. } = scratch;
     let [x, y] = lengths;
     let (new, across) = if axis == 0 { (x, &*y) } else { (y, &*x) };
     let [cx, cy] = both_contents;
@@ -466,7 +548,7 @@ fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
         }
     }
     seeds.clear();
-    for m in [&mut *fit, &mut *folded, &mut *done] { m.reserve(found.len()); }
+    for m in [&mut *fit, &mut *folded, &mut *done, &mut *raised] { m.reserve(found.len()); }
     new.make_room(found.len());
     // Deepest first: a counting sort by depth.
     let deepest = found.iter().map(|&s| depth.get(s).unwrap()).max().unwrap_or(0) as usize;
@@ -485,22 +567,27 @@ fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
     // child of it raised (its fold moved, or it changed what its parent
     // reads of it); it raises its parent likewise. Where nothing raises,
     // the walk stops: the folds above stand.
+    let (first_kid, next_kid, seed_set, edited, relinked) = (&*first_kid, &*next_kid, &*seed_set, &*edited, &*relinked);
     let before = |new: &Members, c: u32| new.get(c).unwrap_or_else(|| graph.current(c, axis));
     // What a parent reads of child `c` where this pass did not fold it: its
     // content where it keeps one, else its member.
     let content_of = |new: &Members, contents: &Members, c: u32| if graph.keeps_content(c, axis) { contents.get(c).unwrap_or_else(|| graph.content(c, axis)) } else { before(new, c) };
     // Along the other axis: a content where kept, else the member.
     let content_across = |c: u32, a: Axis| if graph.keeps_content(c, a) { contents_across.get(c).unwrap_or_else(|| graph.content(c, a)) } else { across.get(c).unwrap_or_else(|| graph.current(c, a)) };
-    for &s in up.iter() {
+    // Slot `s` on the way up, from what the levels below it left (it reads
+    // its children's folds and raises, nothing of its own level): `None`
+    // where it is not folded again, else its fold where it is sized by its
+    // content, and whether it raises its parent. Writes nothing.
+    let fold_one = |s: u32, new: &Members, contents: &Members, fit: &Members, raised: &Members, changes: &mut Vec<(u32, Len, Len)>| -> Option<(Option<Len>, bool)> {
         let mut kid = first_kid.get(s);
         let mut raised_under = false;
         while let Some(c) = kid {
             if raised.contains(c as u32) { raised_under = true; break; }
             kid = next_kid.get(c as u32);
         }
-        if !seed_set.contains(s) && !raised_under { continue; }
-        folded.insert(s, 0);
+        if !seed_set.contains(s) && !raised_under { return None; }
         let mut moved = false;
+        let mut folded_to = None;
         if graph.sized_by_content(s, axis) {
             let again = if edited.contains(s) { None } else {
                 changes_of(graph, axis, s, first_kid, next_kid, new, fit, contents, changes);
@@ -508,19 +595,119 @@ fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
             };
             let content = again.unwrap_or_else(|| {
                 let read = |c: u32, a: Axis| {
-                    let map = if a == axis { &*new } else { across };
+                    let map = if a == axis { new } else { across };
                     map.get(c).unwrap_or_else(|| graph.current(c, a))
                 };
                 let child = |c: u32| fit.get(c).unwrap_or_else(|| content_of(new, contents, c));
                 let content = |c: u32, a: Axis| if a == axis { child(c) } else { content_across(c, a) };
                 graph.fold(s, axis, &read, &content, &child)
             });
-            fit.insert(s, content);
+            folded_to = Some(content);
             // Read only where it decides: a seed parent is folded anyway.
             moved = graph.parent(s).is_some_and(|p| !seed_set.contains(p)) && content != content_of(new, contents, s);
         }
-        if moved || (edited.contains(s) && graph.reshaped(s)) || graph.parent(s).is_some_and(|p| graph.reads_folds(p)) {
-            raised.insert(s, 0);
+        let raises = moved || (edited.contains(s) && graph.reshaped(s)) || graph.parent(s).is_some_and(|p| graph.reads_folds(p));
+        Some((folded_to, raises))
+    };
+    // `up`'s buckets, deepest first: bucket `b` (depth `deepest - b`) ends
+    // at `start[b]`.
+    let buckets = start.len().saturating_sub(1);
+    let bucket = |b: usize| (if b == 0 { 0 } else { start[b - 1] })..start[b];
+    // The fork, where the graph splits: the shallowest bucket of at least
+    // `2 * least` slots (two runs' worth, and two a thread). Its slots'
+    // subtrees are disjoint (a slot has one parent), so each is folded and
+    // given out on one thread, start to end, writing its own slots (the
+    // tables direct: each slot its place). Above the fork, on this thread.
+    #[cfg(feature = "std")]
+    let split = graph.split().filter(|(split, _)| split.threads() > 1);
+    #[cfg(feature = "std")]
+    let fork = split.and_then(|(split, least)| {
+        let n = graph.slots();
+        if !(n > 0 && [&*new, &*fit, &*folded, &*raised, &*done].iter().all(|m| m.direct_for(n))) { return None; }
+        let wide = (2 * least.max(1)).max(2 * split.threads());
+        (0..buckets).rev().find(|&b| bucket(b).len() >= wide).map(|b| (split, least, b))
+    });
+    #[cfg(not(feature = "std"))]
+    let fork: Option<((), usize, usize)> = None;
+    let mut above = 0;
+    #[cfg(feature = "std")]
+    if let Some((split, least, f)) = fork {
+        SPLIT_LEVELS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        let roots = &up[bucket(f)];
+        // Each slot at the fork or below by its root, grouped (a counting
+        // sort, stable: deepest first within a root).
+        owner.clear();
+        owner.resize(graph.slots(), u32::MAX);
+        for (i, &r) in roots.iter().enumerate() { owner[r as usize] = i as u32; }
+        for b in (0..f).rev() {
+            for &s in &up[bucket(b)] { owner[s as usize] = owner[graph.parent(s).unwrap() as usize]; }
+        }
+        group_start.clear();
+        group_start.resize(roots.len() + 1, 0);
+        for &s in &up[..start[f]] { group_start[owner[s as usize] as usize + 1] += 1; }
+        for i in 1..group_start.len() { group_start[i] += group_start[i - 1]; }
+        grouped.clear();
+        grouped.resize(start[f], 0);
+        {
+            let mut at = group_start.clone();
+            for &s in &up[..start[f]] { let o = owner[s as usize] as usize; grouped[at[o]] = s; at[o] += 1; }
+        }
+        let runs = (roots.len() / least.max(1)).clamp(1, split.threads() * 4);
+        let per = roots.len().div_ceil(runs);
+        // Each run's slots written first (to list in the tables), and where
+        // a root's slots were left to this thread (a rule that missed: the
+        // rest of its root's, in order).
+        let outs: Vec<crate::sync::Lock<([Vec<u32>; 3], Vec<core::ops::Range<usize>>)>> = (0..runs).map(|_| Default::default()).collect();
+        {
+            let (new, contents, fit, folded, raised, grouped, group_start) = (&*new, &*contents, &*fit, &*folded, &*raised, &*grouped, &*group_start);
+            split.run(runs, &|k| {
+                let mut changes = Vec::new();
+                let mut firsts: [Vec<u32>; 3] = Default::default();
+                let mut left = Vec::new();
+                for r in (k * per).min(roots.len())..((k + 1) * per).min(roots.len()) {
+                    let end = group_start[r + 1];
+                    for i in group_start[r]..end {
+                        let s = grouped[i];
+                        let (out, missed) = sync::as_worker(|| if graph.bound(s, axis) { sync::miss(); None } else { fold_one(s, new, contents, fit, raised, &mut changes) });
+                        if missed { left.push(i..end); break; }
+                        if let Some((content, raises)) = out {
+                            if folded.put(s, 0) { firsts[0].push(s); }
+                            if let Some(content) = content && fit.put(s, content) { firsts[1].push(s); }
+                            if raises && raised.put(s, 0) { firsts[2].push(s); }
+                        }
+                    }
+                }
+                outs[k].set((firsts, left));
+            });
+        }
+        let mut left = Vec::new();
+        for out in outs {
+            let ([f0, f1, f2], l) = out.into_inner();
+            folded.adopt(&f0);
+            fit.adopt(&f1);
+            raised.adopt(&f2);
+            left.extend(l);
+        }
+        for range in left {
+            SPLIT_MISSES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            for i in range {
+                let s = grouped[i];
+                if let Some((content, raises)) = fold_one(s, new, contents, fit, raised, changes) {
+                    folded.insert(s, 0);
+                    if let Some(content) = content { fit.insert(s, content); }
+                    if raises { raised.insert(s, 0); }
+                }
+            }
+        }
+        above = f + 1;
+    }
+    for b in above..buckets {
+        for &s in &up[bucket(b)] {
+            if let Some((content, raises)) = fold_one(s, new, contents, fit, raised, changes) {
+                folded.insert(s, 0);
+                if let Some(content) = content { fit.insert(s, content); }
+                if raises { raised.insert(s, 0); }
+            }
         }
     }
     // The tops: folded slots whose parents were not (or the root). Their
@@ -531,6 +718,66 @@ fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
         if folded.contains(s) && graph.parent(s).is_none_or(|p| !folded.contains(p)) { tops.push(s); }
     }
     let top = graph.top();
+    // What `s` gives its children, its member set (`new`): (child, length)
+    // each, into `givens`. Only the children that changed, where the graph
+    // can tell. Its member stood when it did not change since the last
+    // solve (the bit: a virtual member's earlier value cannot be read
+    // back) nor since the last pass. Writes nothing.
+    let give = |s: u32, room_changed: bool, earlier: Option<Len>, new: &Members, fit: &Members, changes: &mut Vec<(u32, Len, Len)>, givens: &mut Vec<(u32, Len)>| {
+        let own = new.get(s).unwrap();
+        givens.clear();
+        let partial = !edited.contains(s) && {
+            changes_of(graph, axis, s, first_kid, next_kid, new, fit, contents, changes);
+            let stood = !room_changed && own == earlier.unwrap_or_else(|| graph.current(s, axis));
+            graph.broadcast_changed(s, axis, own, stood, changes, &mut |c, given| givens.push((c, given)))
+        };
+        if !partial {
+            givens.clear();
+            let child = |c: u32| fit.get(c).unwrap_or_else(|| content_of(new, contents, c));
+            let read = |c: u32, a: Axis| {
+                let map = if a == axis { new } else { across };
+                map.get(c).unwrap_or_else(|| graph.current(c, a))
+            };
+            let content = |c: u32, a: Axis| if a == axis { child(c) } else { content_across(c, a) };
+            graph.broadcast(s, axis, own, &read, &content, &child, &mut |c, given| givens.push((c, given)));
+        }
+    };
+    // Whether child `c`, given `given` by a parent whose room changed or
+    // not, is kept: `Some(differs)` where it changed (a kept member against
+    // what was kept: cutoff; a virtual one when what it follows changed;
+    // or one that became kept or stopped being), and is queued to give its
+    // own; its member before (`earlier`).
+    let keeps = |c: u32, given: Len, room_changed: bool, earlier: Option<Len>| -> Option<bool> {
+        let previous = graph.previous(c, axis);
+        let kept = graph.kept(c, axis);
+        let differs = edited.contains(c) || kept != previous.is_some() || match previous {
+            Some(old) => given != old,
+            None => room_changed && graph.follows(c, axis),
+        };
+        (folded.contains(c) || differs || earlier.is_some_and(|v| v != given)).then_some(differs)
+    };
+    // Down from `queue`'s slots, each given out and its children queued,
+    // until it is empty; a slot at `fork_depth` left in `frontier`.
+    let walk = |queue: &mut Vec<(u32, bool, Option<Len>, u32)>, frontier: &mut Vec<(u32, bool, Option<Len>, u32)>, fork_depth: Option<u32>, new: &mut Members, done: &mut Members, changed: &mut Vec<(u32, Len)>, changes: &mut Vec<(u32, Len, Len)>, givens: &mut Vec<(u32, Len)>| {
+        while let Some((s, room_changed, earlier, d)) = queue.pop() {
+            if Some(d) == fork_depth { frontier.push((s, room_changed, earlier, d)); continue; }
+            done.insert(s, 0);
+            give(s, room_changed, earlier, new, fit, changes, givens);
+            for &(c, given) in givens.iter() {
+                let earlier = new.get(c);
+                if let Some(differs) = keeps(c, given, room_changed, earlier) {
+                    new.insert(c, given);
+                    if earlier != Some(given) { changed.push((c, given)); }
+                    queue.push((c, differs, earlier, d + 1));
+                }
+            }
+        }
+    };
+    // Where the way up split at no fork below a top (few slots folded, as
+    // after a new window), the way down finds its own: the shallowest
+    // depth below the top with at least as many slots to give out.
+    #[cfg(feature = "std")]
+    let down_split = fork.map(|(split, least, _)| (split, least)).or(split);
     for &t in tops.iter() {
         if done.contains(t) { continue; }
         let earlier = new.get(t);
@@ -541,53 +788,87 @@ fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
             new.insert(t, graph.current(t, axis));
         }
         // Down the broadcast edges, each with its "room changed" bit and its
-        // member before this pass.
+        // member before this pass. Its room changed where its declaration
+        // did (not where only its children did). Each with its member before
+        // this pass where it was in this one (else read when asked: as it
+        // stood). At the fork depth (from above it), left for the threads.
+        let t_depth = depth.get(t).unwrap_or(0) as u32;
+        #[cfg(feature = "std")]
+        let mut fork_depth = fork.map(|(_, _, f)| (deepest - f) as u32).filter(|&d| d > t_depth);
+        #[cfg(not(feature = "std"))]
+        let fork_depth: Option<u32> = None;
+        #[cfg(feature = "std")]
+        let deepen = fork_depth.is_none() && down_split.is_some();
+        #[cfg(feature = "std")]
+        if deepen { fork_depth = Some(t_depth + 1); }
         queue.clear();
-        // Its room changed where its declaration did (not where only its
-        // children did).
-        queue.push((t, edited.contains(t) && !relinked.contains(t), earlier));
-        // Each with its member before this pass where it was in this one
-        // (else read when asked: as it stood).
-        while let Some((s, room_changed, earlier)) = queue.pop() {
-            done.insert(s, 0);
-            let own = new.get(s).unwrap();
-            givens.clear();
-            // Only the children that changed, where the graph can tell. Its
-            // member stood when it did not change since the last solve (the
-            // bit: a virtual member's earlier value cannot be read back) nor
-            // since the last pass.
-            let partial = !edited.contains(s) && {
-                changes_of(graph, axis, s, first_kid, next_kid, new, fit, contents, changes);
-                let stood = !room_changed && own == earlier.unwrap_or_else(|| graph.current(s, axis));
-                graph.broadcast_changed(s, axis, own, stood, changes, &mut |c, given| givens.push((c, given)))
-            };
-            if !partial {
-                givens.clear();
-                let child = |c: u32| fit.get(c).unwrap_or_else(|| content_of(new, contents, c));
-                let read = |c: u32, a: Axis| {
-                    let map = if a == axis { &*new } else { across };
-                    map.get(c).unwrap_or_else(|| graph.current(c, a))
-                };
-                let content = |c: u32, a: Axis| if a == axis { child(c) } else { content_across(c, a) };
-                graph.broadcast(s, axis, own, &read, &content, &child, &mut |c, given| givens.push((c, given)));
+        frontier.clear();
+        queue.push((t, edited.contains(t) && !relinked.contains(t), earlier, t_depth));
+        loop {
+            walk(queue, frontier, fork_depth, new, done, changed, changes, givens);
+            #[cfg(feature = "std")]
+            if deepen && !frontier.is_empty() && down_split.is_some_and(|(split, least)| frontier.len() < (2 * least.max(1)).max(2 * split.threads())) {
+                fork_depth = fork_depth.map(|d| d + 1);
+                queue.extend(frontier.drain(..).rev());
+                continue;
             }
-            for &(c, given) in givens.iter() {
-                // Changed: a kept member against what was kept (cutoff); a
-                // virtual one when what it follows changed; or one that
-                // became kept or stopped being.
-                let previous = graph.previous(c, axis);
-                let kept = graph.kept(c, axis);
-                let differs = edited.contains(c) || kept != previous.is_some() || match previous {
-                    Some(old) => given != old,
-                    None => room_changed && graph.follows(c, axis),
-                };
-                let earlier = new.get(c);
-                if folded.contains(c) || differs || earlier.is_some_and(|v| v != given) {
-                    new.insert(c, given);
-                    if earlier != Some(given) { changed.push((c, given)); }
-                    queue.push((c, differs, earlier));
-                }
+            break;
+        }
+        // Tables placed directly, for the threads to write.
+        #[cfg(feature = "std")]
+        if deepen && !frontier.is_empty() {
+            let n = graph.slots();
+            for m in [&mut *new, &mut *done] { m.make_room(n); }
+            if !(new.direct_for(n) && done.direct_for(n)) {
+                queue.extend(frontier.drain(..).rev());
+                walk(queue, frontier, None, new, done, changed, changes, givens);
             }
+        }
+        #[cfg(feature = "std")]
+        if let Some((split, least)) = down_split.filter(|_| !frontier.is_empty()) {
+            SPLIT_LEVELS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            // The frontier's subtrees, each given out on one thread, start to
+            // end; what a rule that missed left, here after.
+            let runs = (frontier.len() / least.max(1)).clamp(1, split.threads() * 4);
+            let per = frontier.len().div_ceil(runs);
+            type Down = ([Vec<u32>; 2], Vec<(u32, Len)>, Vec<(u32, bool, Option<Len>, u32)>);
+            let outs: Vec<crate::sync::Lock<Down>> = (0..runs).map(|_| Default::default()).collect();
+            {
+                let (new, fit, done, frontier) = (&*new, &*fit, &*done, &*frontier);
+                split.run(runs, &|k| {
+                    let (mut changes, mut givens, mut stack) = (Vec::new(), Vec::new(), Vec::new());
+                    let mut firsts: [Vec<u32>; 2] = Default::default();
+                    let (mut changed, mut left) = (Vec::new(), Vec::new());
+                    for &item in &frontier[(k * per).min(frontier.len())..((k + 1) * per).min(frontier.len())] {
+                        if !left.is_empty() { left.push(item); continue; }
+                        stack.push(item);
+                        while let Some(e @ (s, room_changed, _, d)) = stack.pop() {
+                            let ((), missed) = sync::as_worker(|| give(s, room_changed, e.2, new, fit, &mut changes, &mut givens));
+                            if missed { left.push(e); left.append(&mut stack); break; }
+                            if done.put(s, 0) { firsts[0].push(s); }
+                            for &(c, given) in givens.iter() {
+                                let earlier = new.get(c);
+                                if let Some(differs) = keeps(c, given, room_changed, earlier) {
+                                    if new.put(c, given) { firsts[1].push(c); }
+                                    if earlier != Some(given) { changed.push((c, given)); }
+                                    stack.push((c, differs, earlier, d + 1));
+                                }
+                            }
+                        }
+                    }
+                    outs[k].set((firsts, changed, left));
+                });
+            }
+            queue.clear();
+            for out in outs {
+                let ([f0, f1], c, l) = out.into_inner();
+                done.adopt(&f0);
+                new.adopt(&f1);
+                changed.extend(c);
+                queue.extend(l);
+            }
+            if !queue.is_empty() { SPLIT_MISSES.fetch_add(1, core::sync::atomic::Ordering::Relaxed); }
+            walk(queue, frontier, None, new, done, changed, changes, givens);
         }
     }
     // The contents folded of the slots that keep one, for the passes and

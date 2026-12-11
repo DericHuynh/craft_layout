@@ -11,11 +11,15 @@ craft_layout = { path = "..", default-features = false, optional = true }
 
 [features]
 layout = ["dep:craft_layout"]
+# Solves on several threads (`Tree::set_split`): a worker thread's marks.
+std = []
 
 [dev-dependencies]
-craft_flat = { path = ".", features = ["layout"] }
+craft_flat = { path = ".", features = ["layout", "std"] }
 craft_layout = { path = "..", default-features = false }
 rand = "0.9"
+# A pool for timing split solves (`tests/split.rs`).
+rayon-core = "1.13"
 # web-platform-tests through the conformance translation (tests/wpt.rs).
 roxmltree = "0.21"
 craft_css = { path = "../css" }

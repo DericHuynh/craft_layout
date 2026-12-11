@@ -17,6 +17,7 @@ pub(crate) fn tests_format() -> TextFormat {
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use alloc::rc::Rc;
+use alloc::sync::Arc;
 use core::cell::RefCell;
 use harfrust::{FontRef, ShapeOptions, ShapePlan, ShaperData, ShaperInstance, UnicodeBuffer};
 use hashbrown::HashMap;
@@ -474,7 +475,7 @@ impl Shaped {
 /// The fonts and caches. One per UI.
 pub(crate) struct TextSystem {
     faces: Vec<Face>,
-    shaped: HashMap<(FontKey, bool, u32), HashMap<Box<str>, Rc<Shaped>>>,
+    shaped: HashMap<(FontKey, bool, u32), HashMap<Box<str>, Arc<Shaped>>>,
     shaped_count: usize,
     outlines: HashMap<(FontKey, u32), Rc<[f32]>>,
     /// Each font instance's glyph ink boxes, by glyph id, from the
@@ -485,7 +486,7 @@ pub(crate) struct TextSystem {
     /// Characters already asked of the fallback source.
     asked_chars: alloc::collections::BTreeSet<char>,
     /// The blocks lately laid out, most recent first (`shared`).
-    blocks: Vec<(Box<str>, TextFormat, Box<[(u32, u32)]>, Rc<TextBlock>)>,
+    blocks: Vec<(Box<str>, TextFormat, Box<[(u32, u32)]>, Arc<TextBlock>)>,
 }
 
 /// Blocks kept to share, at most: more than a list row's texts.
@@ -720,7 +721,7 @@ impl TextSystem {
     /// level runs (Unicode's algorithm, `unicode_bidi`), and each glyph
     /// keeps its level, so lines break in logical order and `visual_xs`
     /// reorders each line for display.
-    fn shape(&mut self, font: FontKey, text: &str, format: &TextFormat, isolates: &[(u32, u32)], runs: &[(u32, u32, FontKey)]) -> Rc<Shaped> {
+    fn shape(&mut self, font: FontKey, text: &str, format: &TextFormat, isolates: &[(u32, u32)], runs: &[(u32, u32, FontKey)]) -> Arc<Shaped> {
         let (rtl, features) = (format.rtl, format.features);
         // Isolates change the levels and runs the fonts, so they are part
         // of the key.
@@ -847,7 +848,7 @@ impl TextSystem {
             }
             breaks.push(Break { next, end });
         }
-        let shaped = Rc::new(Shaped { ids, advances, dx, dy, breaks, clusters, levels, fonts });
+        let shaped = Arc::new(Shaped { ids, advances, dx, dy, breaks, clusters, levels, fonts });
         self.shaped.entry((font, rtl, features)).or_default().insert(key.into(), shaped.clone());
         self.shaped_count += 1;
         shaped
@@ -858,14 +859,14 @@ impl TextSystem {
     /// words with the same format and isolates (a list's rows: their
     /// labels and buttons say the same, laid out once). Text with styled
     /// runs is its own.
-    pub(crate) fn shared(&mut self, text: &str, format: TextFormat, isolates: &[(u32, u32)], spans: &[TextSpan]) -> Rc<TextBlock> {
-        if !spans.is_empty() { return Rc::new(self.layout_rich(text, format, isolates, spans)); }
+    pub(crate) fn shared(&mut self, text: &str, format: TextFormat, isolates: &[(u32, u32)], spans: &[TextSpan]) -> Arc<TextBlock> {
+        if !spans.is_empty() { return Arc::new(self.layout_rich(text, format, isolates, spans)); }
         if let Some(i) = self.blocks.iter().position(|(t, f, iso, _)| &**t == text && *f == format && **iso == *isolates) {
             let found = self.blocks[i].3.clone();
             if i > 0 { self.blocks[..=i].rotate_right(1); }
             return found;
         }
-        let block = Rc::new(self.layout_rich(text, format, isolates, &[]));
+        let block = Arc::new(self.layout_rich(text, format, isolates, &[]));
         if self.blocks.len() == BLOCKS_KEPT { self.blocks.pop(); }
         self.blocks.insert(0, (text.into(), format, isolates.into(), block.clone()));
         block
@@ -940,7 +941,7 @@ impl TextSystem {
             .collect();
         let width = paragraphs.iter().map(Paragraph::width).fold(0.0, f32::max);
         let metrics = self.face(font).1.metrics;
-        TextBlock { format, font: Some(font), paragraphs, width, metrics, lines: RefCell::new(None), shaped_wrap: RefCell::new(None) }
+        TextBlock { format, font: Some(font), paragraphs, width, metrics, lines: craft_flat::Lock::new(None), shaped_wrap: craft_flat::Lock::new(None) }
     }
 
     /// The ellipsis glyph and its advance at `size`, for truncation.
@@ -1053,7 +1054,7 @@ impl OutlinePen for EmPen {
 
 /// One paragraph of a node's text at its size.
 struct Paragraph {
-    shaped: Rc<Shaped>,
+    shaped: Arc<Shaped>,
     /// Where the paragraph's text starts in the block's text, in bytes, and
     /// how long it is.
     base: usize,
@@ -1223,9 +1224,11 @@ pub(crate) struct TextBlock {
     #[allow(dead_code)]
     pub width: f32,
     metrics: VMetrics,
-    lines: RefCell<Option<(u32, Rc<[Line]>)>>,
+    /// Locked, not borrowed: a layout on several threads measures it
+    /// (`graph::scene::UiMeasure`).
+    lines: craft_flat::Lock<Option<(u32, Arc<[Line]>)>>,
     /// The wrap width balanced or pretty lines chose, by box width and mode.
-    shaped_wrap: RefCell<Option<(u32, TextWrap, f32)>>,
+    shaped_wrap: craft_flat::Lock<Option<(u32, TextWrap, f32)>>,
 }
 
 /// How wrapping text chooses its lines (CSS `text-wrap`).
@@ -1285,18 +1288,37 @@ impl GlyphPlanes {
 
 impl TextBlock {
     fn empty(format: TextFormat) -> Self {
-        Self { format, font: None, paragraphs: Vec::new(), width: 0.0, metrics: VMetrics::default(), lines: RefCell::new(None), shaped_wrap: RefCell::new(None) }
+        Self { format, font: None, paragraphs: Vec::new(), width: 0.0, metrics: VMetrics::default(), lines: craft_flat::Lock::new(None), shaped_wrap: craft_flat::Lock::new(None) }
     }
 
     /// The lines for `wrap` (no wrapping when `None`), greedy at the break
     /// opportunities; a word wider than the line overflows it, whole.
-    pub(crate) fn lines(&self, wrap: Option<f32>) -> Rc<[Line]> {
+    pub(crate) fn lines(&self, wrap: Option<f32>) -> Arc<[Line]> {
         let key = wrap.map_or(u32::MAX, f32::to_bits);
-        if let Some((cached, lines)) = &*self.lines.borrow()
-            && *cached == key
+        if let Some((cached, lines)) = self.lines.with(|l| l.clone())
+            && cached == key
         {
-            return lines.clone();
+            return lines;
         }
+        let lines: Arc<[Line]> = self.break_lines(wrap).into();
+        self.lines.set(Some((key, lines.clone())));
+        lines
+    }
+
+    /// [`measure`](Self::measure) without the block's kept lines: for a
+    /// measure on any thread, which keeps its own answers (a block is
+    /// shared by elements, and threads would take turns at its cache).
+    pub(crate) fn measure_apart(&self, wrap: Option<f32>) -> (f32, f32) {
+        if self.paragraphs.is_empty() {
+            return (0.0, self.format.line_height);
+        }
+        let lines = self.break_lines(wrap);
+        let width = lines.iter().map(|line| line.width).fold(0.0, f32::max);
+        (width, lines.len() as f32 * self.format.line_height)
+    }
+
+    /// The lines for `wrap`, broken again.
+    fn break_lines(&self, wrap: Option<f32>) -> Vec<Line> {
         let mut lines = Vec::new();
         for (index, paragraph) in self.paragraphs.iter().enumerate() {
             let count = paragraph.shaped.len() as u32;
@@ -1346,8 +1368,6 @@ impl TextBlock {
         if lines.is_empty() {
             lines.push(Line { paragraph: 0, start: 0, end: 0, width: 0.0, shape: None });
         }
-        let lines: Rc<[Line]> = lines.into();
-        *self.lines.borrow_mut() = Some((key, lines.clone()));
         lines
     }
 
@@ -1407,7 +1427,7 @@ impl TextBlock {
     /// a later row holds it, so words split only where no row would. As
     /// `lines_within`, a device pixel of slack keeps the breaks of a snapped
     /// box.
-    pub(crate) fn shaped_lines(&self, rows: &[ShapedRow], width: f32, scale: f32) -> Rc<[Line]> {
+    pub(crate) fn shaped_lines(&self, rows: &[ShapedRow], width: f32, scale: f32) -> Arc<[Line]> {
         let slack = 0.01 + 1.0 / scale.max(1.0e-3);
         let mut lines = Vec::new();
         let mut taken = 0usize;
@@ -1445,11 +1465,11 @@ impl TextBlock {
     /// and below them; the first row when no start keeps them all inside.
     /// Starting later never moves a line up, so the search stops at the
     /// first start that runs past the shape.
-    pub(crate) fn centred_shaped_lines(&self, rows: &[ShapedRow], width: f32, scale: f32) -> Rc<[Line]> {
+    pub(crate) fn centred_shaped_lines(&self, rows: &[ShapedRow], width: f32, scale: f32) -> Arc<[Line]> {
         let (Some(first), Some(last)) = (rows.first().map(|r| r.row), rows.last().map(|r| r.row)) else {
             return self.shaped_lines(rows, width, scale);
         };
-        let mut best: Option<(u32, Rc<[Line]>)> = None;
+        let mut best: Option<(u32, Arc<[Line]>)> = None;
         for k in 0..rows.len() {
             let lines = self.shaped_lines(&rows[k..], width, scale);
             let (Some(top), Some(bottom)) = (lines.first().and_then(|l| l.shape), lines.last().and_then(|l| l.shape)) else { break };
@@ -1466,20 +1486,20 @@ impl TextBlock {
     /// the width layout wrapped at: wrapping at `width` plus that pixel
     /// keeps the lines layout measured, so rounding cannot add a break.
     /// Painting, carets and hit testing all use it, so they agree.
-    pub(crate) fn lines_within(&self, width: f32, scale: f32) -> Rc<[Line]> {
+    pub(crate) fn lines_within(&self, width: f32, scale: f32) -> Arc<[Line]> {
         self.lines(Some(width + 1.0 / scale.max(1.0e-3)))
     }
 
     /// The lines for a box `width` wide, chosen by `wrap`. Balanced and
     /// pretty lines keep the greedy line count, so the box's height is the
     /// same; only where lines break moves.
-    pub(crate) fn wrapped_lines(&self, width: f32, scale: f32, wrap: TextWrap) -> Rc<[Line]> {
+    pub(crate) fn wrapped_lines(&self, width: f32, scale: f32, wrap: TextWrap) -> Arc<[Line]> {
         let greedy = self.lines_within(width, scale);
         if wrap == TextWrap::Greedy || greedy.len() < 2 {
             return greedy;
         }
         let key = width.to_bits();
-        if let Some((k, mode, chosen)) = *self.shaped_wrap.borrow()
+        if let Some((k, mode, chosen)) = self.shaped_wrap.get()
             && k == key
             && mode == wrap
         {
@@ -1488,7 +1508,7 @@ impl TextBlock {
         let count = greedy.len();
         let last_ok = |lines: &[Line], w: f32| lines.last().is_some_and(|l| l.width >= w / 3.0);
         if wrap == TextWrap::Pretty && last_ok(&greedy, width) {
-            *self.shaped_wrap.borrow_mut() = Some((key, wrap, width));
+            self.shaped_wrap.set(Some((key, wrap, width)));
             return greedy;
         }
         // The narrowest wrap with the same line count (lines never break
@@ -1509,7 +1529,7 @@ impl TextBlock {
             }
             chosen = lo;
         }
-        *self.shaped_wrap.borrow_mut() = Some((key, wrap, chosen));
+        self.shaped_wrap.set(Some((key, wrap, chosen)));
         self.lines_within(chosen, scale)
     }
 
@@ -1537,7 +1557,7 @@ impl TextBlock {
         Some((head, tail))
     }
 
-    fn wrapped(&self, wrap: Option<(f32, f32)>) -> Rc<[Line]> {
+    fn wrapped(&self, wrap: Option<(f32, f32)>) -> Arc<[Line]> {
         match wrap {
             Some((width, scale)) => self.lines_within(width, scale),
             None => self.lines(None),

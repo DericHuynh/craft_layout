@@ -183,6 +183,17 @@ impl Pool {
     /// How many threads.
     pub fn threads(&self) -> usize { self.threads }
 
+    /// `f(k)` for each `k` of `0..runs`, over the pool's threads (each run a
+    /// task), returning once every one has: work another crate splits
+    /// itself (craft_flat's levels). A run's panic is the call's.
+    pub fn run(&self, runs: usize, f: &(dyn Fn(usize) + Sync)) {
+        if self.threads < 2 || runs < 2 {
+            for k in 0..runs { f(k); }
+            return;
+        }
+        self.pool.scope(|s| for k in 0..runs { s.spawn(move |_| f(k)); });
+    }
+
     /// The process's pool of `threads` threads, made at first use (the one
     /// `settle_on(threads)` settles on).
     pub fn of(threads: usize) -> &'static Pool { Pool::shared(threads) }

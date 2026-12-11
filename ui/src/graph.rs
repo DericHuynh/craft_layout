@@ -642,7 +642,7 @@ pub(crate) struct TextPart {
     spans: Option<Box<Vec<crate::text::TextSpan>>>,
     /// Shared with every element showing the same words the same way
     /// (`TextSystem::shared`).
-    block: Watched<Option<Rc<TextBlock>>, { class::TEXT }>,
+    block: Watched<Option<alloc::sync::Arc<TextBlock>>, { class::TEXT }>,
     text_style: Watched<ResolvedText, { class::TEXT }>,
     /// Which laying out of its text this is, unique to it: it changes
     /// whenever its size at some width may (its block or text style).
@@ -948,6 +948,11 @@ impl Node {
         self.text_part.as_ref().map_or(0, |part| part.generation)
     }
 
+    /// Its text's block, shared: what a measure on another thread reads.
+    pub(crate) fn shared_block(&self) -> Option<alloc::sync::Arc<TextBlock>> {
+        self.text_part.as_ref().and_then(|part| (*part.block).clone())
+    }
+
     pub(crate) fn block(&self) -> Option<&TextBlock> {
         self.text_part.as_ref().and_then(|part| part.block.as_deref())
     }
@@ -955,20 +960,7 @@ impl Node {
     /// Its text's size, wrapped at `wrap` or on one line: what layout
     /// measures it by.
     pub(crate) fn text_size(&self, wrap: Option<craft_layout::Lu>) -> Xy<craft_layout::Lu> {
-        let Some(block) = self.block() else { return Xy::new(craft_layout::Lu::ZERO, craft_layout::Lu::ZERO) };
-        // `text_fit`: one line, as wide as the box allows, its height
-        // shrunk with the font.
-        if self.text_style().fit {
-            let (width, height) = block.measure(None);
-            return match wrap {
-                Some(limit) if width > crate::math::px(limit) && width > 0.0 => Xy::new(limit, crate::math::lu(height * (crate::math::px(limit) / width).max(0.05))),
-                _ => Xy::new(crate::math::lu(width), crate::math::lu(height)),
-            };
-        }
-        let (width, height) = block.measure(wrap.map(crate::math::px));
-        // A clamp shows at most its lines.
-        let shown = self.text_style().shown_lines(libm::roundf(height / block.format.line_height) as usize).0;
-        Xy::new(crate::math::lu(width), if shown == 0 { crate::math::lu(height) } else { crate::math::lu(shown as f32 * block.format.line_height) })
+        text_size_of(self.block(), self.text_style(), wrap, false)
     }
 
     /// [`text_size`](Self::text_size) at `wrap`, and the least wider wrap
@@ -995,15 +987,7 @@ impl Node {
     /// Its text's min-content width: a line that does not wrap stays
     /// whole, and wrapping text keeps its longest word (CSS's min-content).
     pub(crate) fn text_min_width(&self) -> craft_layout::Lu {
-        let Some(block) = self.block() else { return craft_layout::Lu::ZERO };
-        if self.text_style().fit {
-            // A fitting text shrinks to whatever room it gets.
-            craft_layout::Lu::ZERO
-        } else if self.text_style().no_wrap {
-            crate::math::lu(block.measure(None).0)
-        } else {
-            crate::math::lu(block.min_content_width())
-        }
+        text_min_width_of(self.block(), self.text_style(), false)
     }
 
     #[inline]
@@ -3776,4 +3760,40 @@ pub(crate) struct Tools {
     pub(crate) made_at: hashbrown::HashMap<El, &'static core::panic::Location<'static>>,
     /// The work done since it was last read (`Harness::work`).
     pub(crate) work: Work,
+}
+
+/// A text's size, its block and style as they are: wrapped at `wrap` or on
+/// one line. What layout measures it by, on whichever thread (`apart`:
+/// not through the block's kept lines, shared with other elements).
+pub(crate) fn text_size_of(block: Option<&TextBlock>, style: ResolvedText, wrap: Option<craft_layout::Lu>, apart: bool) -> Xy<craft_layout::Lu> {
+    let Some(block) = block else { return Xy::new(craft_layout::Lu::ZERO, craft_layout::Lu::ZERO) };
+    let measure = |wrap: Option<f32>| if apart { block.measure_apart(wrap) } else { block.measure(wrap) };
+    // `text_fit`: one line, as wide as the box allows, its height
+    // shrunk with the font.
+    if style.fit {
+        let (width, height) = measure(None);
+        return match wrap {
+            Some(limit) if width > crate::math::px(limit) && width > 0.0 => Xy::new(limit, crate::math::lu(height * (crate::math::px(limit) / width).max(0.05))),
+            _ => Xy::new(crate::math::lu(width), crate::math::lu(height)),
+        };
+    }
+    let (width, height) = measure(wrap.map(crate::math::px));
+    // A clamp shows at most its lines.
+    let shown = style.shown_lines(libm::roundf(height / block.format.line_height) as usize).0;
+    Xy::new(crate::math::lu(width), if shown == 0 { crate::math::lu(height) } else { crate::math::lu(shown as f32 * block.format.line_height) })
+}
+
+/// A text's min-content width, its block and style as they are: a line
+/// that does not wrap stays whole, and wrapping text keeps its longest word
+/// (CSS's min-content).
+pub(crate) fn text_min_width_of(block: Option<&TextBlock>, style: ResolvedText, apart: bool) -> craft_layout::Lu {
+    let Some(block) = block else { return craft_layout::Lu::ZERO };
+    if style.fit {
+        // A fitting text shrinks to whatever room it gets.
+        craft_layout::Lu::ZERO
+    } else if style.no_wrap {
+        crate::math::lu(if apart { block.measure_apart(None) } else { block.measure(None) }.0)
+    } else {
+        crate::math::lu(block.min_content_width())
+    }
 }

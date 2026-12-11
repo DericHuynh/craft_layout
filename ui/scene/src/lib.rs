@@ -108,6 +108,22 @@ pub(crate) fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync)
     items.iter().map(f).collect()
 }
 
+/// The pool layout splits its wide levels over (`set_threads`), and the
+/// fewest slots a run takes: `None` on this thread alone.
+#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+pub(crate) fn flat_split() -> Option<(alloc::sync::Arc<dyn craft_flat::Split>, usize)> {
+    struct OnPool(&'static craft_planes::Pool);
+    impl craft_flat::Split for OnPool {
+        fn threads(&self) -> usize { self.0.threads() }
+        fn run(&self, runs: usize, f: &(dyn Fn(usize) + Sync)) { self.0.run(runs, f) }
+    }
+    let n = match THREADS.load(core::sync::atomic::Ordering::Relaxed) {
+        0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
+        n => n,
+    };
+    (n > 1).then(|| (alloc::sync::Arc::new(OnPool(craft_planes::Pool::of(n))) as alloc::sync::Arc<dyn craft_flat::Split>, LEAST.load(core::sync::atomic::Ordering::Relaxed)))
+}
+
 /// The local context of brand `B` a scene lives in: craft_planes'
 /// [`Dynamic`] (its tests) or [`StaticRoot`] (craft_ui's root).
 pub type Cx<B = Dynamic> = craft_planes::Cx<Local, B>;
@@ -168,7 +184,7 @@ pub trait Grammar: Sync + 'static {
     /// alone (no staircase made), with a key that changes when its sizes
     /// may: where the language can measure apart from the scene. `None`
     /// (the default): measured by its staircase.
-    fn measurer(&self, _content: &Self::Content, _resolved: &Self::Inherited) -> Option<(Rc<dyn craft_flat::Measure>, u64)> { None }
+    fn measurer(&self, _content: &Self::Content, _resolved: &Self::Inherited) -> Option<(craft_flat::Measurer, u64)> { None }
 
     /// Whether the scene lays out with craft_flat wherever it carries the
     /// tree (craft_layout where an element uses what craft_flat lacks).
@@ -770,7 +786,7 @@ macro_rules! scene_for {
             fn measure(&self, el: El, wrap: Option<Lu>) -> Xy<Lu> {
                 self.cx.get(self.nodes, &el).and_then(|node| Some(self.g.measure(node.content.as_ref()?, inherited::<G>(self.cx, self.resolved, el)?, wrap))).unwrap_or(Xy::new(Lu::ZERO, Lu::ZERO))
             }
-            fn measurer(&self, el: El) -> Option<(Rc<dyn craft_flat::Measure>, u64)> {
+            fn measurer(&self, el: El) -> Option<(craft_flat::Measurer, u64)> {
                 let node = self.cx.get(self.nodes, &el)?;
                 self.g.measurer(node.content.as_ref()?, inherited::<G>(self.cx, self.resolved, el)?)
             }

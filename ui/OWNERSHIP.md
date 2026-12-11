@@ -465,12 +465,12 @@ change log), dense by slot, and what the app stores (its strings).
 
 ## 10. Parallelism across the graph
 
-What runs on several threads today, what would, and how a level of a slot
-column is written from several threads at once.
+What runs on several threads, how a level of a slot column is written
+from several threads at once, and how layout splits its passes.
 
-### 10.1 Today
+### 10.1 Before: style alone
 
-Only style resolution splits: a level's values (`Grammar::step`) are
+Only style resolution split: a level's values (`Grammar::step`) are
 computed with `Pool::map` and written into the `resolved` projection on one
 thread. At 5,000 rows (`bench_compare`, 4 cores) `CRAFT_THREADS=4` against
 `=1` gives mount 1,005 ms against 1,063 (−5%) and leaves every other op
@@ -526,7 +526,99 @@ rounds of work per slot):
   large. A level should be gathered in slot order, and written with
   `each_sorted`.
 
-### 10.3 Where it would pay: layout
+### 10.3 Layout on several threads
+
+Layout was the stage worth splitting. Three things stopped it, and all
+three are done.
+
+1. **`craft_flat::Tree` is `Sync`** (a compile-time assertion at the end
+   of `lib.rs`). Its caches are atomics, read and written relaxed:
+   - `facts` and `pure_mins` hold a slot's value per slot.
+   - `min_contents` holds a value per slot plus a bitmap of the slots set,
+     so clearing it costs only what was set. The first version listed the
+     set slots under a lock; at mount every text took that lock, and the
+     up phase did not scale at all (38 ms on 4 threads against 37 on one).
+   - The lists that `broadcast` and `share` fill are thread-locals.
+   - `wide` is per-slot flags, plus a map behind a `Lock` that is read
+     only where a slot's flag is set.
+
+   A measure is `Arc<dyn Measure + Send + Sync>`, and says whether it may
+   run off the solving thread (`any_thread`). craft_ui's measure takes a
+   snapshot of a text's block and style (`TextMeasure`, blocks in `Arc`s),
+   so it runs on any thread. Where a rule cannot run on a worker (a
+   thread-bound measure, a hypothetical layout, `Graph::bound`), the worker
+   records a miss and hands its remaining work back, in order, to the
+   solving thread. That work is then done as one thread would do it.
+2. **Direct-placed `Members` are a slot column.** Keys and values are
+   atomics. A direct table stores a stamp in its keys, so clearing it is
+   O(1). `Members::put` writes one slot through `&self`, and the solving
+   thread lists the first writes afterwards (`adopt`). The tables a
+   worker writes (`new`, `done`, `fit`, `folded`, `raised`) are placed
+   directly before a split.
+3. **The passes split by subtree, not by level.** A level-synchronous
+   split (one `Pool` run per depth, results written back on the solving
+   thread) made mount slower: 1,235 ms against ~1,000. The cost was one
+   barrier per level, and write-backs that moved every slot's cache line
+   between cores. Instead, each pass splits at a *fork*:
+   - **Up.** The fork is the shallowest depth of `up` with at least
+     `max(2·least, 2·threads)` slots. Each worker folds whole subtrees
+     under fork slots from the bottom up. The subtrees are disjoint (a
+     slot has one parent), so every slot is written by one thread. Above
+     the fork, the solving thread folds as before.
+   - **Down.** The solving thread gives out down to the fork depth and
+     leaves the slots there as a frontier. Workers then give out each
+     frontier subtree, start to end. Where the way up found no fork (a
+     new window: few slots folded), the way down finds its own: it moves
+     the frontier one depth down from the top, then the next, until it
+     holds that many slots.
+
+   `CRAFT_THREADS` picks the pool for both style and layout. The fewest
+   slots per run is craft_scene's `LEAST` (64). `CRAFT_FLAT_SPLIT=<n>`
+   splits every new `Tree` on `n` scoped threads, so the craft_flat suite
+   can run split (`tests/split.rs` checks that a split solve matches a
+   one-thread solve through edits, a narrower window and a solve from
+   scratch).
+
+The bookkeeping around a solve was hashed tables growing one slot at a
+time. It now uses tables sized for the slots they will hold
+(`Members::for_slots`), and an old size is read only where one axis was
+not laid out. That helps on one thread as well. At 5,000 rows it took
+`filter`'s solve from 107 to 68 ms on 4 threads.
+
+Solve times, ms (`bench_compare`, 5,000 rows, 4 cores; the solve alone,
+from `Flat::solve`):
+
+| solve | slots changed | 1 thread | 4 threads |
+|---|---|---|---|
+| mount | 125,106 | 81–89 | 51 |
+| filter | 79,175 | 86–87 | 66–73 |
+| resize | 40,026 | 36–40 | 25 |
+
+`split_times` in craft_flat: a list solved from scratch, best of 7.
+
+| rows | 1 thread | 2 | 4 |
+|---|---|---|---|
+| 5,000 | 10.7 | 12.9 | 9.7 |
+| 50,000 | 117 | 116 | 103 |
+
+Where these solves take their time on 4 threads:
+
+- **The split phases scale.** Up runs ~3.3× faster on 4 threads and down
+  ~3.2× (50,000 rows: up 18.3 → 5.7 ms, down 48 → 15).
+- **The rest is sequential, and most of it is inherent.**
+  - The list node's own fold and broadcast over its 50,000 children:
+    shares and offsets are prefix sums.
+  - The setup of each pass: walking seeds to their depths, the counting
+    sort, and grouping slots by their fork root. This is ~22 ms at 50,000
+    rows, and it could be split by a later change.
+- **In craft_ui the wall-time gain is small.** Mount is ~1,000 ms, and its
+  solve is now ~50 ms of that. CRAFT_THREADS=4 against =1 gives mount −3
+  to −8% and filter −3%. The other operations change by less than the
+  run-to-run noise (±10% on this machine). The rest of mount is
+  sequential on the scene side (`Flat::add`/`build`/`declared`/`apply`)
+  and in craft_ui's own build. That is where further gains are.
+
+### 10.4 What was planned (kept for the record)
 
 Layout is the stage worth splitting, and three things stop it today:
 
