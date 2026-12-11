@@ -411,6 +411,21 @@ A template row 35,802 → 34,275 bytes; the bench at 5,000 rows (measured
 mode, one thread) unchanged within noise (mount 747/710 ms against
 712/712, resize 98/93 against 94/96, filter 356/355 against 347/364).
 
+**O3, done (2026-12-11): the scene's families are columns.** craft_scene
+keeps no `Cx`, no keyed collections and no projections: a scene is its
+grammar, the shared space and rectangles (`Rects`), and three columns by
+slot (each element's own style, its content, its resolved values), with
+the slots whose inputs changed in lists taken once per stage (§3.4), not
+logs replayed per reader. Resolve runs over the dirty slots by depth and
+hands its owner the slots whose resolved values changed
+(`take_resolved_changes`): resolve's output log, the `bounds` projection
+and `Sorted<El>` are gone. craft_ui's glue (`Live`) reads and writes the
+columns directly. A template row 34,275 → 31,569 bytes. Filter at 1,000
+rows 0.983G → 0.871G instructions: **−42% cumulative** from 1.51G (O6's
+filter gate, −40%, met). The bench at 5,000 rows (measured mode, one
+thread): mount 684/674 → 584/593 ms, filter 343/340 → 299/295, mark_10pct
+20.7/19.6 → 18.9/17.4, the rest within noise.
+
 Order: O0 stands alone and pays at once. O1 before anything that uses a
 column. O2 before O3–O5, since every stage reads the links. O5 after O4
 (layout reads `decl`). O6 last: paint reads every other column.

@@ -313,11 +313,6 @@ impl Flat {
         core::mem::take(&mut self.shifted)
     }
 
-    /// What `el`'s rectangle in `bounds` lacks: its run's shift.
-    pub(crate) fn shift_of(&self, el: El) -> [Len; 2] {
-        self.rects.shift_of(el.0).0
-    }
-
     fn declared(&mut self, view: &impl View, el: El) -> (Spec, Option<Shape>) {
         let mut facts = view.facts(el);
         // Its parent, declared before it, as declared.

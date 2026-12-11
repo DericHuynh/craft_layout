@@ -1,37 +1,27 @@
-//! craft_ui's element store on craft_planes: style resolution and layout
-//! as keys of the one reactive graph (FAMILIES.md §3.10, U2).
+//! craft_ui's style resolution and layout as stages over an element space
+//! (`ui/OWNERSHIP.md`, §3 and O3): the elements' links are a
+//! [`craft_space::Space`], their own styles, contents and resolved styles
+//! columns by slot, their rectangles a column too ([`Rects`]), and each
+//! stage reads the slots its sources changed and writes its own column.
 //!
-//! Today craft_ui keeps two incremental engines: the reactive root (cells,
-//! rules) and the element graph (`ui::graph::Graph`: a layout tree with its
-//! own dirty flags, inherited-attribute caches as hash maps, stale lists and
-//! epochs), joined by a frame pipeline that loops up to 64 passes and copies
-//! layout's outputs back into cells (`sync_bounds`). Here they are one
-//! graph, owned by one `Cx`:
-//!
-//! - **Element inputs** are collections: [`Scene::nodes`] (each element's
-//!   content) and [`Scene::styles`] (its own style); an edit writes one
-//!   entry, and the engine records which keys changed. The tree's links
-//!   (parent, children in order, depth) are a [`craft_space::Space`]
-//!   (`ui/OWNERSHIP.md`, O2), which may be shared with the scene's caller;
-//!   its log says which elements were relinked, and [`Scene::links`]
-//!   stamps each edit for the rules that read them.
-//! - **Inherited style** ([`Scene::resolved`]) is a projection keyed by
-//!   element: `value(n) = step(value(parent(n)), style(n))`, the equation of
-//!   `ui/src/style/attribute.rs`. Its rule takes the elements changed since
-//!   its last run (`Draft::changed`) and walks down from them in depth
-//!   order, going below an element only when its value changed: the cutoff
-//!   of `attribute::edited`, with the engine's change log in place of the
-//!   hand-kept cache and `forget_below`. A reader of one element's style
-//!   runs again only when that element's resolved value changes.
-//! - **Layout** ([`Scene::bounds`]) is a projection too: its rule keeps the
-//!   scene as a craft_layout `TreeAdapter` (`adapter.rs`) as its state (as
-//!   a projection owns its `Draft`), applies the elements, styles and child
-//!   lists changed since its last run with the adapter's `register_*` calls,
-//!   solves incrementally (`solve_layout_incremental`, craft_ui's own path),
-//!   and publishes the rectangles that moved. Reading
-//!   `bounds_of(el)` in any rule brings layout up to date first, on demand;
-//!   that rule runs again only when that element's rectangle changes. No
-//!   `solve` phase, no `sync_bounds`, no write-back cell.
+//! - **Inputs** are columns written by the scene's owner between runs: an
+//!   element's own style ([`Scene::set_style`]) and its content
+//!   ([`Scene::set_content`]); each write lists the slot for the stages
+//!   once. The links (parent, children in order, depth) are the space's,
+//!   which may be shared with the caller; its log says which elements were
+//!   relinked.
+//! - **Resolve** keeps the inherited style: `value(n) = step(value(parent(n)),
+//!   style(n))`, the equation of `ui/src/style/attribute.rs`. It takes the
+//!   elements changed since its last run and walks down from them in depth
+//!   order, a level at a time, going below an element only when its value
+//!   changed; the slots whose value changed are listed for layout and for
+//!   the owner ([`Scene::take_resolved_changes`]).
+//! - **Layout** keeps craft_flat's tree (craft_layout's, `adapter.rs`, where
+//!   an element uses what craft_flat lacks), applies the elements, styles
+//!   and child lists changed since its last run, solves incrementally and
+//!   writes the rectangles that moved ([`Rects`]), each from its parent's
+//!   corner. Reading a rectangle ([`Scene::bounds_of`]) brings both stages
+//!   up to date first, on demand.
 //!
 //! The style language is the caller's ([`Grammar`]): craft_ui instantiates
 //! it with its `StyleRefinement`, `ResolvedText` and layout rules; the
@@ -41,19 +31,16 @@
 //!
 //! Every derived value here is a function of the inputs: a scene edited
 //! step by step equals the scene built from scratch from the same inputs
-//! (`tests/scene.rs`, `incremental_equals_from_scratch`), rule 1 of the
-//! engine stated for style and layout together.
+//! (`tests/scene.rs`, `incremental_equals_from_scratch`).
 
 #![no_std]
 extern crate alloc;
 #[cfg(feature = "parallel")]
 extern crate std;
 
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeSet;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
-use core::cell::RefCell;
-use core::marker::PhantomData;
 
 use craft_layout::{LayoutParams, Lu, PixelScale, TreeAdapter, Xy, XyRect};
 pub use craft_space::{Column, Space};
@@ -63,7 +50,7 @@ mod flat;
 mod rects;
 pub use rects::{Rects, Shift, shifted};
 use adapter::{At, SceneTree};
-use craft_planes::{Brand, Draft, Dynamic, Input, Keyed, Local, Projection};
+
 
 /// Threads for pointwise work (`par_map`): 0, one per core.
 #[cfg(feature = "parallel")]
@@ -126,13 +113,6 @@ pub(crate) fn flat_split() -> Option<(alloc::sync::Arc<dyn craft_flat::Split>, u
     (n > 1).then(|| (alloc::sync::Arc::new(OnPool(craft_planes::Pool::of(n))) as alloc::sync::Arc<dyn craft_flat::Split>, LEAST.load(core::sync::atomic::Ordering::Relaxed)))
 }
 
-/// The local context of brand `B` a scene lives in: craft_planes'
-/// [`Dynamic`] (its tests) or [`StaticRoot`] (craft_ui's root).
-pub type Cx<B = Dynamic> = craft_planes::Cx<Local, B>;
-
-/// craft_ui's root brand: one fresh context, cast to `'static` once.
-pub type StaticRoot = craft_planes::Fresh<'static, 'static, 'static>;
-
 /// An element: a key of every element collection and projection.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct El(pub(crate) u32);
@@ -145,7 +125,6 @@ impl El {
     pub fn index(self) -> u32 { self.0 }
     /// Element number `index`, for `insert_as`.
     pub const fn from_index(index: u32) -> El { El(index) }
-    fn number(el: &El) -> u32 { el.0 }
 }
 
 /// A style language: what an element states, what it inherits, and how
@@ -218,15 +197,6 @@ pub trait Grammar: Sync + 'static {
     }
 }
 
-/// An element's inputs (its links are the scene's space).
-pub struct Node<G: Grammar> {
-    /// What it measures, if anything.
-    pub content: Option<G::Content>,
-}
-
-impl<G: Grammar> Clone for Node<G> {
-    fn clone(&self) -> Self { Node { content: self.content.clone() } }
-}
 
 /// Layout parameters lent by a style, or made for it: boxed, as they are
 /// large and passed along (a `Cow` of them is as large borrowing as
@@ -259,62 +229,90 @@ impl From<LayoutParams> for Lent<'_> {
 }
 
 /// A tree of elements, its resolved styles and its layout, in one graph.
-/// Handles, and the space of its links: the values live in the `Cx`.
-pub struct Scene<G: Grammar, B: Brand = Dynamic> {
-    /// Each element's content.
-    pub nodes: Keyed<El, Node<G>, B>,
-    /// Each element's own style (apart from its node: a style edit is no
-    /// structural change).
-    pub styles: Keyed<El, G::Style, B>,
-    /// The tree's links: each element's parent, children in order and
-    /// depth, by its number (`Scene::space`).
-    space: Input<Shared, B>,
-    /// Stamped at each edit of the links: the rules read it, and the
-    /// space's log for what changed.
-    pub links: Input<u64, B>,
-    /// What the root inherits (craft_ui: the window's theme and rules).
-    pub root_value: Input<G::Inherited, B>,
-    /// The window's size.
-    pub window: Input<Xy<Lu>, B>,
-    /// The device pixels per logical pixel rectangles snap to (`None`:
-    /// no snapping); a change lays everything out again.
-    pub scale: Input<Option<PixelScale>, B>,
-    /// Each element's resolved (inherited) style.
-    pub resolved: Projection<El, G::Inherited, B>,
-    /// The layout rule: per element laid out, a version that moves on when
-    /// its rectangle changed, what a reader of the rectangle tracks. The
-    /// rectangles themselves are a column of the space's slots
-    /// (`Shared::rects`), kept once: [`Self::bounds_of`] and
-    /// [`Self::local_bounds_of`] read the version, then the column. Over a
-    /// shared space ([`Self::shared`]) only the root's is kept, moved on
-    /// when any rectangle changed: its caller reads the column and its log,
-    /// and keeps its readers' edges itself.
-    pub bounds: Projection<El, u32, B>,
-    next: Input<u32, B>,
-    _g: PhantomData<fn() -> G>,
+/// Slots listed once each for a stage (a list, and a mark by slot).
+#[derive(Default)]
+struct Listed {
+    list: Vec<u32>,
+    marked: Vec<bool>,
 }
 
-impl<G: Grammar, B: Brand> Clone for Scene<G, B> {
-    fn clone(&self) -> Self { *self }
+impl Listed {
+    fn push(&mut self, s: u32) {
+        let i = s as usize;
+        if self.marked.len() <= i { self.marked.resize(i + 1, false); }
+        if !self.marked[i] { self.marked[i] = true; self.list.push(s); }
+    }
+    fn is_empty(&self) -> bool { self.list.is_empty() }
+    fn take(&mut self) -> Vec<u32> {
+        for &s in &self.list { self.marked[s as usize] = false; }
+        core::mem::take(&mut self.list)
+    }
 }
-impl<G: Grammar, B: Brand> Copy for Scene<G, B> {}
 
-/// A scene's space, as its context holds it: the same space is the same
-/// value.
-#[derive(Clone)]
-pub struct Shared {
+/// A value by slot (`None`: not one of the scene's elements).
+struct Col<T>(Vec<Option<T>>);
+
+impl<T> Default for Col<T> {
+    fn default() -> Self { Col(Vec::new()) }
+}
+
+impl<T> Col<T> {
+    #[inline]
+    fn get(&self, s: u32) -> Option<&T> { self.0.get(s as usize)?.as_ref() }
+    fn set(&mut self, s: u32, v: Option<T>) {
+        let i = s as usize;
+        if self.0.len() <= i { if v.is_none() { return; } self.0.resize_with(i + 1, || None); }
+        self.0[i] = v;
+    }
+    fn get_mut(&mut self, s: u32) -> Option<&mut T> { self.0.get_mut(s as usize)?.as_mut() }
+    fn take(&mut self, s: u32) -> Option<T> { self.0.get_mut(s as usize)?.take() }
+}
+
+/// A tree of elements, its resolved styles and its layout: columns of a
+/// space (see the crate).
+pub struct Scene<G: Grammar> {
+    g: G,
     space: Rc<Space>,
-    /// Each slot's rectangle from its parent's corner, as the last layout
-    /// left it (`None`: not laid out): a base in a column, with the log of
-    /// those that changed, and its run's shift.
+    /// Each slot's rectangle from its parent's corner (a base and its
+    /// run's shift), as the last layout left it.
     rects: Rc<Rects>,
     /// Whether the scene owns its space (else its caller links and frees
     /// slots, and the scene's edits find them linked).
     owns: bool,
-}
-
-impl PartialEq for Shared {
-    fn eq(&self, other: &Self) -> bool { Rc::ptr_eq(&self.space, &other.space) && Rc::ptr_eq(&self.rects, &other.rects) && self.owns == other.owns }
+    /// Each element's own style: the column that says which slots are
+    /// elements.
+    styles: Col<G::Style>,
+    /// Each element's content, where it has one.
+    contents: Col<G::Content>,
+    /// Each element's resolved style (the root's alone when nothing is
+    /// inherited).
+    resolved: Col<G::Inherited>,
+    /// What the root inherits (craft_ui: the window's theme and rules).
+    root_value: G::Inherited,
+    /// The window's size.
+    window: Xy<Lu>,
+    /// The device pixels per logical pixel rectangles snap to (`None`: no
+    /// snapping); a change lays everything out again.
+    scale: Option<PixelScale>,
+    /// Elements whose own style changed (or came, or went), for resolve.
+    restyled: Listed,
+    /// The root value changed: resolve runs over the whole tree.
+    rerooted: bool,
+    /// The space's relink log's count resolve read up to.
+    resolve_since: u64,
+    /// For layout: elements added, removed or whose content changed; and
+    /// those whose own or resolved style changed.
+    nodes_changed: Listed,
+    styles_changed: Listed,
+    /// Slots whose resolved style changed, for the owner.
+    resolved_out: Listed,
+    /// Something layout reads changed since it ran.
+    stale: bool,
+    /// The next number `add` gives.
+    next: u32,
+    layout: LayoutState,
+    /// How many elements the style stage's last run computed.
+    computed: usize,
 }
 
 /// The root element of every scene.
@@ -334,7 +332,7 @@ pub struct LayoutRun {
     pub published: usize,
 }
 
-/// The layout rule's state: the tree it owns, and each element's node.
+/// The layout stage's state: the trees it keeps.
 struct LayoutState {
     tree: SceneTree,
     /// The tree is to be built from scratch on the next run.
@@ -347,695 +345,658 @@ struct LayoutState {
     /// Whether `tree` was left behind while craft_flat carried the scene:
     /// it is built from scratch when next needed.
     stale: bool,
-    /// The space's relink log's count this rule read up to.
+    /// The space's relink log's count this stage read up to.
     since: u64,
 }
 
-/// A look at the layout rule's state, for tests and diagnostics.
-#[derive(Clone)]
-pub struct SceneStats(Rc<RefCell<LayoutState>>, Rc<core::cell::Cell<usize>>);
+impl<G: Grammar> Scene<G> {
+    /// A scene of one element, the root, styled `style`, inheriting
+    /// `root_value`, laid out in `window`; its links in a space of its own.
+    pub fn new(grammar: G, style: G::Style, root_value: G::Inherited, window: Xy<Lu>) -> Self {
+        let space = Rc::new(Space::new());
+        space.make_at(ROOT.0);
+        Self::build(grammar, style, root_value, window, space, Rc::new(Rects::new()), true)
+    }
 
-impl SceneStats {
-    /// How many times the layout rule has run.
-    pub fn layout_runs(&self) -> usize { self.0.borrow().runs }
+    /// A scene over `space`, shared with its caller, which links, moves,
+    /// detaches and frees its slots (slot `ROOT` the root's): the scene's
+    /// edits ([`Self::insert_as`], [`Self::move_before`],
+    /// [`Self::remove_all`]) find them as the caller left them, and take or
+    /// drop the elements' columns. Its rectangles are written to `rects`,
+    /// shared with the caller too (any runs it holds let go first).
+    pub fn shared(grammar: G, style: G::Style, root_value: G::Inherited, window: Xy<Lu>, space: Rc<Space>, rects: Rc<Rects>) -> Self {
+        assert!(space.alive(ROOT.0), "the space has the root");
+        rects.fold_all();
+        Self::build(grammar, style, root_value, window, space, rects, false)
+    }
+
+    fn build(grammar: G, style: G::Style, root_value: G::Inherited, window: Xy<Lu>, space: Rc<Space>, rects: Rc<Rects>, owns: bool) -> Self {
+        let mut scene = Scene {
+            g: grammar, space, rects, owns, styles: Col::default(), contents: Col::default(), resolved: Col::default(), root_value, window, scale: None,
+            restyled: Listed::default(), rerooted: true, resolve_since: 0, nodes_changed: Listed::default(), styles_changed: Listed::default(), resolved_out: Listed::default(),
+            stale: true, next: 1,
+            layout: LayoutState { tree: SceneTree::new(LayoutParams::DEFAULT, None), fresh: true, last: LayoutRun::default(), runs: 0, scale: None, flat: None, stale: false, since: 0 },
+            computed: 0,
+        };
+        scene.styles.set(ROOT.0, Some(style));
+        scene.restyled.push(ROOT.0);
+        scene.nodes_changed.push(ROOT.0);
+        scene
+    }
+
+    /// The root element.
+    pub fn root(&self) -> El { ROOT }
+
+    /// The space of its links.
+    pub fn space(&self) -> &Rc<Space> { &self.space }
+
+    /// The rectangles (each from its parent's corner), as the last layout
+    /// left them: [`Self::lay_out`] first to bring them up to date.
+    pub fn rects(&self) -> &Rc<Rects> { &self.rects }
+
+    /// The grammar.
+    pub fn grammar(&self) -> &G { &self.g }
+
+    /// Whether `el` is one of its elements.
+    pub fn has(&self, el: El) -> bool { self.styles.get(el.0).is_some() }
+
+    /// Its elements, by number.
+    pub fn elements(&self) -> impl Iterator<Item = El> + '_ {
+        self.styles.0.iter().enumerate().filter(|(_, s)| s.is_some()).map(|(i, _)| El(i as u32))
+    }
+
+    /// How many elements it has.
+    pub fn len(&self) -> usize { self.styles.0.iter().filter(|s| s.is_some()).count() }
+
+    /// Whether it has no element (it always has its root).
+    pub fn is_empty(&self) -> bool { self.len() == 0 }
+
+    /// `el`'s own style.
+    pub fn style(&self, el: El) -> Option<&G::Style> { self.styles.get(el.0) }
+
+    /// `el`'s content.
+    pub fn content(&self, el: El) -> Option<&G::Content> { self.contents.get(el.0) }
+
+    /// What the root inherits.
+    pub fn root_value(&self) -> &G::Inherited { &self.root_value }
+
+    /// The window's size.
+    pub fn window(&self) -> Xy<Lu> { self.window }
+
+    /// Sets what the root inherits.
+    pub fn set_root_value(&mut self, value: G::Inherited) {
+        if self.root_value == value { return; }
+        self.root_value = value;
+        self.rerooted = true;
+        self.stale = true;
+    }
+
+    /// Sets the window's size.
+    pub fn set_window(&mut self, window: Xy<Lu>) {
+        if self.window == window { return; }
+        self.window = window;
+        self.stale = true;
+    }
+
+    /// Sets the device pixels per logical pixel rectangles snap to.
+    pub fn set_scale(&mut self, scale: Option<PixelScale>) {
+        if self.scale == scale { return; }
+        self.scale = scale;
+        self.stale = true;
+    }
+
+    /// `el`'s parent (`None`: the root, or detached).
+    pub fn parent(&self, el: El) -> Option<El> { self.space.parent(el.0).map(El) }
+
+    /// `el`'s children, in order.
+    pub fn children(&self, el: El) -> Vec<El> { self.space.children(el.0).map(El).collect() }
+
+    /// Adds an element as the last child of `parent`.
+    pub fn add(&mut self, parent: El, style: G::Style, content: Option<G::Content>) -> El {
+        self.insert(parent, usize::MAX, style, content)
+    }
+
+    /// Adds an element as child `index` of `parent`.
+    pub fn insert(&mut self, parent: El, index: usize, style: G::Style, content: Option<G::Content>) -> El {
+        let el = El(self.next);
+        let before = self.space.children(parent.0).nth(index).map(El);
+        self.insert_as(el, parent, before, style, content);
+        el
+    }
+
+    /// Adds element `el`, numbered by the caller (its store's slot), under
+    /// `parent` before `before` (`None`: last). Its number is not in the
+    /// scene, and has not been since the scene last laid out
+    /// (`El::index`). In a shared space, the caller has linked it so.
+    pub fn insert_as(&mut self, el: El, parent: El, before: Option<El>, style: G::Style, content: Option<G::Content>) {
+        assert!(self.has(parent), "the parent is in the scene");
+        debug_assert!(!self.has(el), "{el:?} is not in the scene");
+        if self.next <= el.0 { self.next = el.0 + 1; }
+        if self.owns {
+            if !self.space.alive(el.0) { self.space.make_at(el.0); }
+            self.space.move_to(el.0, parent.0, before.map(|b| b.0));
+        } else {
+            debug_assert_eq!(self.space.parent(el.0), Some(parent.0), "the caller linked {el:?}");
+        }
+        self.styles.set(el.0, Some(style));
+        self.contents.set(el.0, content);
+        self.restyled.push(el.0);
+        self.nodes_changed.push(el.0);
+        self.stale = true;
+    }
+
+    /// Sets `el`'s own style.
+    pub fn set_style(&mut self, el: El, style: G::Style) {
+        match self.styles.get_mut(el.0) {
+            Some(s) if *s != style => *s = style,
+            _ => return,
+        }
+        self.restyled.push(el.0);
+        self.styles_changed.push(el.0);
+        self.stale = true;
+    }
+
+    /// Sets `el`'s content.
+    pub fn set_content(&mut self, el: El, content: Option<G::Content>) {
+        if !self.has(el) || self.contents.get(el.0) == content.as_ref() { return; }
+        self.contents.set(el.0, content);
+        self.nodes_changed.push(el.0);
+        self.stale = true;
+    }
+
+    /// Moves `el` to be child `index` of `parent` (not into its own
+    /// subtree), counted without it.
+    pub fn move_to(&mut self, el: El, parent: El, index: usize) {
+        let before = self.space.children(parent.0).filter(|&c| c != el.0).nth(index).map(El);
+        self.move_before(el, parent, before);
+    }
+
+    /// Moves `el` under `parent` before `before` (`None`: last); not into
+    /// its own subtree. In a shared space, the caller has moved it so.
+    pub fn move_before(&mut self, el: El, parent: El, before: Option<El>) {
+        assert!(el != ROOT, "the root stays");
+        if self.owns {
+            assert!(!self.is_below(parent, el), "an element moves outside its own subtree");
+            self.space.move_to(el.0, parent.0, before.map(|b| b.0));
+        }
+        self.stale = true;
+    }
+
+    /// Removes `el` and its subtree.
+    pub fn remove(&mut self, el: El) { self.remove_all(&[el]); }
+
+    /// Removes each of `els` and its subtree. An element already gone
+    /// (below one removed before it) is skipped. In a shared space, the
+    /// caller has detached each of `els` (its subtree still below it) and
+    /// frees their slots.
+    pub fn remove_all(&mut self, els: &[El]) {
+        if els.is_empty() { return; }
+        let space = self.space.clone();
+        let mut below: Vec<u32> = Vec::new();
+        let listed: BTreeSet<u32> = els.iter().map(|e| e.0).collect();
+        for &el in els {
+            assert!(el != ROOT, "the root stays");
+            if !self.has(el) { continue; }
+            // Below another of `els`: goes with it.
+            if core::iter::successors(space.parent(el.0), |&p| space.parent(p)).any(|p| listed.contains(&p)) { continue; }
+            if self.owns { space.detach(el.0); }
+            let from = below.len();
+            below.push(el.0);
+            let mut k = from;
+            while k < below.len() { let s = below[k]; below.extend(space.children(s)); k += 1; }
+        }
+        for &s in &below {
+            self.styles.take(s);
+            self.contents.take(s);
+            self.restyled.push(s);
+            self.nodes_changed.push(s);
+        }
+        self.stale = true;
+        if self.owns {
+            // Children before parents: each detached and childless.
+            for &s in below.iter().rev() { space.detach(s); space.free(s); }
+        }
+    }
+
+    /// Whether `n` is `e` or lies below it.
+    pub fn is_below(&self, mut n: El, e: El) -> bool {
+        loop {
+            if n == e { return true; }
+            match self.space.parent(n.0) { Some(p) => n = El(p), None => return false }
+        }
+    }
+
+    /// `el`'s resolved style, brought up to date first.
+    pub fn style_of(&mut self, el: El) -> Option<&G::Inherited> {
+        self.resolve();
+        self.resolved_of(el)
+    }
+
+    /// `el`'s resolved style as the last resolve left it: its own, or the
+    /// root's when nothing is inherited.
+    pub fn resolved_of(&self, el: El) -> Option<&G::Inherited> {
+        if !self.has(el) { return None; }
+        self.resolved.get(if G::INHERITS { el.0 } else { ROOT.0 })
+    }
+
+    /// The elements whose resolved style changed since the last call (it
+    /// brings resolve up to date first), each once.
+    pub fn take_resolved_changes(&mut self) -> Vec<El> {
+        self.resolve();
+        self.resolved_out.take().into_iter().map(El).collect()
+    }
+
+    /// `el`'s rectangle in window coordinates; brings layout up to date
+    /// first.
+    pub fn bounds_of(&mut self, el: El) -> Option<XyRect> {
+        self.lay_out();
+        let mut rect = self.rects.get(el.0)?;
+        if !self.has(el) { return None; }
+        let mut at = self.space.parent(el.0);
+        while let Some(p) = at {
+            let corner = self.rects.get(p)?;
+            rect = Xy::new([rect.x[0] + corner.x[0], rect.x[1] + corner.x[0]], [rect.y[0] + corner.y[0], rect.y[1] + corner.y[0]]);
+            at = self.space.parent(p);
+        }
+        Some(rect)
+    }
+
+    /// `el`'s rectangle from its parent's corner (the root's in window
+    /// coordinates): a subtree that moves keeps its own. Brings layout up
+    /// to date first.
+    pub fn local_bounds_of(&mut self, el: El) -> Option<XyRect> {
+        self.lay_out();
+        if !self.has(el) { return None; }
+        self.rects.get(el.0)
+    }
+
+    /// The elements in tree order (preorder), from the links.
+    pub fn preorder(&self) -> Vec<El> {
+        let mut out = Vec::new();
+        let mut stack = alloc::vec![ROOT.0];
+        while let Some(el) = stack.pop() {
+            out.push(El(el));
+            stack.extend(self.space.children_rev(el));
+        }
+        out
+    }
+
+    /// How many times the layout stage has run.
+    pub fn layout_runs(&self) -> usize { self.layout.runs }
     /// What its last run did.
-    pub fn last_run(&self) -> LayoutRun { self.0.borrow().last }
+    pub fn last_run(&self) -> LayoutRun { self.layout.last }
     #[doc(hidden)]
-    pub fn flat_describe(&self, el: El) -> Option<alloc::string::String> { self.0.borrow().flat.as_ref()?.describe(el) }
+    pub fn flat_describe(&self, el: El) -> Option<alloc::string::String> { self.layout.flat.as_ref()?.describe(el) }
     /// Whether craft_flat laid the last run out (else craft_layout did).
-    pub fn flat_laid_out(&self) -> bool { self.0.borrow().flat.as_ref().is_some_and(|f| f.published) }
+    pub fn flat_laid_out(&self) -> bool { self.layout.flat.as_ref().is_some_and(|f| f.published) }
     /// Why craft_flat cannot carry the elements it cannot, as of the last
     /// run (empty while it carries the scene or is not asked for).
-    pub fn flat_uncarried(&self) -> Vec<(El, alloc::string::String)> { self.0.borrow().flat.as_ref().map(|f| f.uncarried.iter().map(|(e, r)| (*e, r.clone())).collect()).unwrap_or_default() }
-    /// How many elements the style rule's last run computed.
-    pub fn styles_computed(&self) -> usize { self.1.get() }
+    pub fn flat_uncarried(&self) -> Vec<(El, alloc::string::String)> { self.layout.flat.as_ref().map(|f| f.uncarried.iter().map(|(e, r)| (*e, r.clone())).collect()).unwrap_or_default() }
+    /// How many elements the style stage's last run computed.
+    pub fn styles_computed(&self) -> usize { self.computed }
     /// What the last layout says about `el`: overflow and its wrap line.
-    pub fn layout_facts(&self, el: El) -> Option<craft_layout::LayoutFacts> { let st = self.0.borrow(); if st.stale { None } else { st.tree.facts(el) } }
+    pub fn layout_facts(&self, el: El) -> Option<craft_layout::LayoutFacts> { if self.layout.stale { None } else { self.layout.tree.facts(el) } }
     /// The grid `el` lays its children out in, as of the last layout.
-    pub fn grid_geometry(&self, el: El) -> Option<craft_layout::GridGeometry> { let st = self.0.borrow(); if st.stale { None } else { st.tree.grid_geometry(el) } }
+    pub fn grid_geometry(&self, el: El) -> Option<craft_layout::GridGeometry> { if self.layout.stale { None } else { self.layout.tree.grid_geometry(el) } }
     /// The cell grid child `el` was placed in, `[column, row]`.
-    pub fn grid_cell(&self, el: El) -> Option<[u32; 2]> { let st = self.0.borrow(); if st.stale { None } else { st.tree.grid_cell(el) } }
+    pub fn grid_cell(&self, el: El) -> Option<[u32; 2]> { if self.layout.stale { None } else { self.layout.tree.grid_cell(el) } }
     /// The stretches of siblings the layout moved at once since the last
     /// call: each first child and how far it and every later sibling
-    /// moved. [`Scene::bounds`] holds their rectangles less such moves:
-    /// add [`Self::shift_of`].
-    pub fn take_shifted(&self) -> Vec<(El, Xy<Lu>)> {
-        self.0.borrow_mut().flat.as_mut().map(|f| f.take_shifted().into_iter().map(|(el, d)| (el, Xy::new(Lu::from_units(d[0]), Lu::from_units(d[1])))).collect()).unwrap_or_default()
-    }
-    /// What `el`'s rectangle in [`Scene::bounds`] lacks (its stretch's
-    /// moves).
-    pub fn shift_of(&self, el: El) -> Xy<Lu> {
-        let st = self.0.borrow();
-        let d = st.flat.as_ref().map_or([0, 0], |f| f.shift_of(el));
-        Xy::new(Lu::from_units(d[0]), Lu::from_units(d[1]))
+    /// moved (by their runs' shifts, [`Rects`]).
+    pub fn take_shifted(&mut self) -> Vec<(El, Xy<Lu>)> {
+        self.layout.flat.as_mut().map(|f| f.take_shifted().into_iter().map(|(el, d)| (el, Xy::new(Lu::from_units(d[0]), Lu::from_units(d[1])))).collect()).unwrap_or_default()
     }
     /// The layout tree as SVG, as of the last run.
-    pub fn svg(&self) -> alloc::string::String { self.0.borrow_mut().tree.svg() }
-}
+    pub fn svg(&mut self) -> alloc::string::String { self.layout.tree.svg() }
 
-
-
-/// The scene's operations for one brand (craft_planes' bounds on what a
-/// rule may hold name the brand: `Outlives<B>` holds for `'static` values
-/// under each concrete brand, not under a generic one).
-macro_rules! scene_for {
-    ($m:ident, $brand:ty) => {
-    mod $m {
-        #[allow(unused_imports)]
-        use super::*;
-        type B = $brand;
-        type Cx = craft_planes::Cx<Local, B>;
-        impl<G: Grammar> Scene<G, B> {
-            /// A scene of one element, the root, styled `style`, inheriting
-            /// `root_value`, laid out in `window`; its links in a space of
-            /// its own.
-            pub fn new(cx: &mut Cx, grammar: G, style: G::Style, root_value: G::Inherited, window: Xy<Lu>) -> (Self, SceneStats) {
-                let space = Rc::new(Space::new());
-                space.make_at(ROOT.0);
-                Self::build(cx, grammar, style, root_value, window, space, Rc::new(Rects::new()), true)
-            }
-
-            /// A scene over `space`, shared with its caller, which links,
-            /// moves, detaches and frees its slots (slot `ROOT` the root's):
-            /// the scene's edits ([`Self::insert_as`], [`Self::move_before`],
-            /// [`Self::remove_all`]) find them as the caller left them, and
-            /// take or drop the elements' inputs.
-            /// Its rectangles are written to `rects`, shared with the caller
-            /// too (any runs it holds let go first).
-            pub fn shared(cx: &mut Cx, grammar: G, style: G::Style, root_value: G::Inherited, window: Xy<Lu>, space: Rc<Space>, rects: Rc<Rects>) -> (Self, SceneStats) {
-                assert!(space.alive(ROOT.0), "the space has the root");
-                rects.fold_all();
-                Self::build(cx, grammar, style, root_value, window, space, rects, false)
-            }
-
-            #[allow(clippy::too_many_arguments)]
-            fn build(cx: &mut Cx, grammar: G, style: G::Style, root_value: G::Inherited, window: Xy<Lu>, space: Rc<Space>, rects: Rc<Rects>, owns: bool) -> (Self, SceneStats) {
-                let grammar = Rc::new(grammar);
-                // Keyed by element number: a dense index, no search.
-                let nodes = cx.keyed_dense::<El, Node<G>>(El::number);
-                let styles = cx.keyed_dense::<El, G::Style>(El::number);
-                cx.insert(nodes, ROOT, Node { content: None });
-                cx.insert(styles, ROOT, style);
-                let root_input = cx.input(root_value);
-                let window = cx.input(window);
-                let scale = cx.input(None::<PixelScale>);
-                let next = cx.input(1u32);
-                let links = cx.input(0u64);
-
-                let state = Rc::new(RefCell::new(LayoutState { tree: SceneTree::new(LayoutParams::DEFAULT, None), fresh: true, last: LayoutRun::default(), runs: 0, scale: None, flat: None, stale: false, since: 0 }));
-                let visited = Rc::new(core::cell::Cell::new(0));
-                let resolved = {
-                    let g = grammar.clone();
-                    let last_root = RefCell::new(None::<G::Inherited>);
-                    let since = core::cell::Cell::new(0u64);
-                    let visited = visited.clone();
-                    let space = space.clone();
-                    cx.project_dense(El::number, move |cx: &Cx, out: &mut Draft<'_, El, G::Inherited, Local, B>| {
-                        visited.set(resolve(cx, out, &*g, nodes, styles, &space, links, root_input, &last_root, &since));
-                    })
-                };
-
-                let bounds = {
-                    let g = grammar.clone();
-                    let state = state.clone();
-                    let space = space.clone();
-                    let rects = rects.clone();
-                    cx.project_dense(El::number, move |cx: &Cx, out: &mut Draft<'_, El, u32, Local, B>| {
-                        let before = rects.column().changed().now();
-                        layout(cx, out, &*g, nodes, styles, &space, &rects, links, resolved, window, scale, &mut state.borrow_mut());
-                        // Each rectangle that changed: its version moves on
-                        // (gone with it where it is gone).
-                        if !owns {
-                            if rects.column().changed().now() != before { let n = out.get(&ROOT).copied().unwrap_or(0).wrapping_add(1); out.insert(ROOT, n); }
-                            return;
-                        }
-                        let (changed, _) = rects.column().changed().changed_since(before);
-                        for s in changed {
-                            let el = El(s);
-                            if rects.base(s).is_some() {
-                                let n = out.get(&el).copied().unwrap_or(0).wrapping_add(1);
-                                out.insert(el, n);
-                            } else {
-                                out.remove(&el);
-                            }
-                        }
-                    })
-                };
-                let space = cx.input(Shared { space, rects, owns });
-                (Scene { nodes, styles, space, links, root_value: root_input, window, scale, resolved, bounds, next, _g: PhantomData }, SceneStats(state, visited))
-            }
-
-            /// The root element.
-            pub fn root(&self) -> El { ROOT }
-
-            /// The space of its links.
-            pub fn space<'a>(&self, cx: &'a Cx) -> &'a Rc<Space> { &cx[self.space].space }
-
-            /// The rectangles (each from its parent's corner), as the last
-            /// layout left them: [`Self::lay_out`] first to bring them up to
-            /// date. Their column's log says which changed.
-            pub fn rects<'a>(&self, cx: &'a Cx) -> &'a Rc<Rects> { &cx[self.space].rects }
-
-            /// Brings layout up to date (tracking the root's rectangle).
-            pub fn lay_out(&self, cx: &Cx) { let _ = cx.get(self.bounds, &ROOT); }
-
-            fn owns(&self, cx: &Cx) -> bool { cx[self.space].owns }
-
-            /// `el`'s parent (`None`: the root, or detached).
-            pub fn parent(&self, cx: &Cx, el: El) -> Option<El> { self.space(cx).parent(el.0).map(El) }
-
-            /// `el`'s children, in order.
-            pub fn children(&self, cx: &Cx, el: El) -> Vec<El> { self.space(cx).children(el.0).map(El).collect() }
-
-            /// Adds an element as the last child of `parent`.
-            pub fn add(&self, cx: &mut Cx, parent: El, style: G::Style, content: Option<G::Content>) -> El {
-                self.insert(cx, parent, usize::MAX, style, content)
-            }
-
-            /// Adds an element as the last child of `parent` (`children`:
-            /// how many it will have; kept for callers that know).
-            pub fn add_expecting(&self, cx: &mut Cx, parent: El, style: G::Style, content: Option<G::Content>, children: usize) -> El {
-                let _ = children;
-                self.insert(cx, parent, usize::MAX, style, content)
-            }
-
-            /// Adds an element as child `index` of `parent`.
-            pub fn insert(&self, cx: &mut Cx, parent: El, index: usize, style: G::Style, content: Option<G::Content>) -> El {
-                let el = El(cx[self.next]);
-                let before = self.space(cx).children(parent.0).nth(index).map(El);
-                self.insert_as(cx, el, parent, before, style, content);
-                el
-            }
-
-            /// Adds element `el`, numbered by the caller (its store's slot),
-            /// under `parent` before `before` (`None`: last). Its number is
-            /// not in the scene, and has not been since the scene last laid
-            /// out (`El::index`). In a shared space, the caller has linked
-            /// it so.
-            pub fn insert_as(&self, cx: &mut Cx, el: El, parent: El, before: Option<El>, style: G::Style, content: Option<G::Content>) {
-                assert!(cx.get(self.nodes, &parent).is_some(), "the parent is in the scene");
-                debug_assert!(cx.get(self.nodes, &el).is_none(), "{el:?} is not in the scene");
-                if cx[self.next] <= el.0 { cx[self.next] = el.0 + 1; }
-                let space = self.space(cx).clone();
-                if self.owns(cx) {
-                    if !space.alive(el.0) { space.make_at(el.0); }
-                    space.move_to(el.0, parent.0, before.map(|b| b.0));
-                } else {
-                    debug_assert_eq!(space.parent(el.0), Some(parent.0), "the caller linked {el:?}");
-                }
-                cx.transaction(|cx| {
-                    cx.insert(self.nodes, el, Node { content });
-                    cx.insert(self.styles, el, style);
-                    cx[self.links] += 1;
-                });
-            }
-
-            /// Sets `el`'s own style.
-            pub fn set_style(&self, cx: &mut Cx, el: El, style: G::Style) {
-                if cx.get(self.nodes, &el).is_none() || cx.get(self.styles, &el) == Some(&style) { return; }
-                cx.insert(self.styles, el, style);
-            }
-
-            /// Sets `el`'s content.
-            pub fn set_content(&self, cx: &mut Cx, el: El, content: Option<G::Content>) {
-                if let Some(node) = cx.get(self.nodes, &el) && node.content == content { return; }
-                if let Some(node) = cx.get_mut(self.nodes, &el) { node.content = content; }
-            }
-
-            /// Moves `el` to be child `index` of `parent` (not into its own
-            /// subtree), counted without it.
-            pub fn move_to(&self, cx: &mut Cx, el: El, parent: El, index: usize) {
-                let before = self.space(cx).children(parent.0).filter(|&c| c != el.0).nth(index).map(El);
-                self.move_before(cx, el, parent, before);
-            }
-
-            /// Moves `el` under `parent` before `before` (`None`: last); not
-            /// into its own subtree. In a shared space, the caller has
-            /// moved it so.
-            pub fn move_before(&self, cx: &mut Cx, el: El, parent: El, before: Option<El>) {
-                assert!(el != ROOT, "the root stays");
-                if self.owns(cx) {
-                    assert!(!self.is_below(cx, parent, el), "an element moves outside its own subtree");
-                    self.space(cx).move_to(el.0, parent.0, before.map(|b| b.0));
-                }
-                cx[self.links] += 1;
-            }
-
-            /// Removes `el` and its subtree.
-            pub fn remove(&self, cx: &mut Cx, el: El) { self.remove_all(cx, &[el]); }
-
-            /// Removes each of `els` and its subtree. An element already
-            /// gone (below one removed before it) is skipped. In a shared
-            /// space, the caller has detached each of `els` (its subtree
-            /// still below it) and frees their slots.
-            pub fn remove_all(&self, cx: &mut Cx, els: &[El]) {
-                if els.is_empty() { return; }
-                let (space, owns) = (self.space(cx).clone(), self.owns(cx));
-                let mut below: Vec<u32> = Vec::new();
-                let listed: BTreeSet<u32> = els.iter().map(|e| e.0).collect();
-                for &el in els {
-                    assert!(el != ROOT, "the root stays");
-                    if cx.get(self.nodes, &el).is_none() { continue; }
-                    // Below another of `els`: goes with it.
-                    if core::iter::successors(space.parent(el.0), |&p| space.parent(p)).any(|p| listed.contains(&p)) { continue; }
-                    if owns { space.detach(el.0); }
-                    let from = below.len();
-                    below.push(el.0);
-                    let mut k = from;
-                    while k < below.len() { let s = below[k]; below.extend(space.children(s)); k += 1; }
-                }
-                cx.transaction(|cx| {
-                    for &s in &below {
-                        cx.remove(self.nodes, &El(s));
-                        cx.remove(self.styles, &El(s));
-                    }
-                    cx[self.links] += 1;
-                });
-                if owns {
-                    // Children before parents: each detached and childless.
-                    for &s in below.iter().rev() { space.detach(s); space.free(s); }
-                }
-            }
-
-            /// Whether `n` is `e` or lies below it.
-            pub fn is_below(&self, cx: &Cx, mut n: El, e: El) -> bool {
-                loop {
-                    if n == e { return true; }
-                    match self.space(cx).parent(n.0) { Some(p) => n = El(p), None => return false }
-                }
-            }
-
-            /// `el`'s resolved style (tracking that element alone).
-            pub fn style_of<'a>(&self, cx: &'a Cx, el: El) -> Option<&'a G::Inherited> {
-                if !G::INHERITS && cx.get(self.nodes, &el).is_none() { return None; }
-                inherited::<G>(cx, self.resolved, el)
-            }
-
-            /// `el`'s rectangle in window coordinates (tracking it and its
-            /// ancestors); brings layout up to date first.
-            pub fn bounds_of(&self, cx: &Cx, el: El) -> Option<XyRect> {
-                let mut rect = self.local_bounds_of(cx, el)?;
-                let mut at = self.parent(cx, el);
-                while let Some(p) = at {
-                    let corner = self.local_bounds_of(cx, p)?;
-                    rect = Xy::new([rect.x[0] + corner.x[0], rect.x[1] + corner.x[0]], [rect.y[0] + corner.y[0], rect.y[1] + corner.y[0]]);
-                    at = self.parent(cx, p);
-                }
-                Some(rect)
-            }
-
-            /// [`Self::bounds_of`] for many elements: `corners` keeps each
-            /// ancestor's corner in window coordinates as it is read, so
-            /// siblings read their parent's once.
-            pub fn bounds_with(&self, cx: &Cx, el: El, corners: &mut BTreeMap<El, Option<(Lu, Lu)>>) -> Option<XyRect> {
-                let rect = self.local_bounds_of(cx, el)?;
-                let (x, y) = match self.parent(cx, el) {
-                    Some(p) => self.corner_with(cx, p, corners)?,
-                    None => (Lu::ZERO, Lu::ZERO),
-                };
-                Some(Xy::new([rect.x[0] + x, rect.x[1] + x], [rect.y[0] + y, rect.y[1] + y]))
-            }
-
-            fn corner_with(&self, cx: &Cx, el: El, corners: &mut BTreeMap<El, Option<(Lu, Lu)>>) -> Option<(Lu, Lu)> {
-                if let Some(&corner) = corners.get(&el) { return corner; }
-                let corner = self.bounds_with(cx, el, corners).map(|r| (r.x[0], r.y[0]));
-                corners.insert(el, corner);
-                corner
-            }
-
-            /// `el`'s rectangle from its parent's corner (the root's in
-            /// window coordinates), as `bounds` keeps it: a subtree that
-            /// moves keeps its own (tracking that element alone).
-            pub fn local_bounds_of(&self, cx: &Cx, el: El) -> Option<XyRect> {
-                if self.owns(cx) { cx.get(self.bounds, &el)?; } else { self.lay_out(cx); }
-                self.rects(cx).get(el.0)
-            }
-
-            /// The elements in tree order (preorder), from the inputs.
-            pub fn preorder(&self, cx: &Cx) -> Vec<El> {
-                let space = self.space(cx);
-                let mut out = Vec::new();
-                let mut stack = alloc::vec![ROOT.0];
-                while let Some(el) = stack.pop() {
-                    out.push(El(el));
-                    stack.extend(space.children_rev(el));
-                }
-                out
-            }
-        }
-
-        /// `el`'s resolved value: its own, or the root's when nothing is
-        /// inherited.
-        fn inherited<'a, G: Grammar>(cx: &'a Cx, resolved: Projection<El, G::Inherited, B>, el: El) -> Option<&'a G::Inherited> {
-            cx.get(resolved, if G::INHERITS { &el } else { &ROOT })
-        }
-
-        /// The inherited style's rule: `value(n) = step(value(parent), style(n))`,
-        /// redone from the elements changed since its last run, down to where
-        /// values stop changing.
-        fn resolve<G: Grammar>(
-            cx: &Cx, out: &mut Draft<'_, El, G::Inherited, Local, B>, g: &G, nodes: Keyed<El, Node<G>, B>, styles: Keyed<El, G::Style, B>, space: &Space, links: Input<u64, B>, root_value: Input<G::Inherited, B>,
-            last_root: &RefCell<Option<G::Inherited>>, since: &core::cell::Cell<u64>,
-        ) -> usize {
-            let root_now = cx[root_value].clone();
-            if !G::INHERITS {
-                // One value, the root's, read for every element.
-                let Some(style) = cx.get(styles, &ROOT) else { return 0 };
-                let value = g.step(&root_now, style);
-                if out.get(&ROOT) != Some(&value) { out.insert(ROOT, value); }
-                return 1;
-            }
-            // Elements relinked since the last run (each with the parent it
-            // left or joined), from the space's log; the stamp tracked.
-            let _ = cx[links];
-            let (relinked, now) = space.relinked().changed_since_as(0, since.replace(0));
-            since.set(now);
-            let changed = match (out.changed(cx, nodes), out.changed(cx, styles)) {
-                (Some(mut a), Some(b)) => { a.extend(b); a.extend(relinked.into_iter().map(El)); Some(a) }
-                _ => None,
-            };
-            let mut last = last_root.borrow_mut();
-            let full = changed.is_none() || last.as_ref() != Some(&root_now);
-            *last = Some(root_now.clone());
-            cx.untrack(|cx| {
-                let mut queue = BTreeSet::new();
-                if full {
-                    queue.insert((0u32, ROOT));
-                } else {
-                    for el in changed.unwrap() {
-                        if cx.get(nodes, &el).is_some() { queue.insert((space.depth(el.0), el)); } else { out.remove(&el); }
-                    }
-                }
-                let mut seen = full.then(BTreeSet::new);
-                let mut visited = 0;
-                // A level at a time (parents settled before their children):
-                // its values computed together, on the pool when many.
-                let mut level: Vec<El> = Vec::new();
-                while let Some(&(d, _)) = queue.first() {
-                    level.clear();
-                    while let Some(&(e, el)) = queue.first() && e == d { queue.pop_first(); level.push(el); }
-                    let mut gone = Vec::new();
-                    let mut work: Vec<(El, &G::Style, &G::Inherited, Option<&G::Inherited>)> = Vec::with_capacity(level.len());
-                    for &el in &level {
-                        let (Some(node), Some(style)) = (cx.get(nodes, &el), cx.get(styles, &el)) else { gone.push(el); continue };
-                        let _ = node;
-                        let passed = match space.parent(el.0) {
-                            None => &root_now,
-                            Some(p) => match out.get(&El(p)) { Some(v) => v, None => continue },
-                        };
-                        work.push((el, style, passed, out.get(&el)));
-                    }
-                    visited += work.len();
-                    // The new value of each, `None` where it is the same.
-                    let values: Vec<Option<G::Inherited>> = crate::par_map(&work, |&(_, style, passed, old)| {
-                        let value = g.step(passed, style);
-                        (old != Some(&value)).then_some(value)
-                    });
-                    let els: Vec<El> = work.iter().map(|w| w.0).collect();
-                    drop(work);
-                    for el in gone { out.remove(&el); }
-                    for (el, value) in els.into_iter().zip(values) {
-                        let changed = value.is_some();
-                        if let Some(value) = value { out.insert(el, value); }
-                        if let Some(seen) = &mut seen { seen.insert(el); }
-                        if changed || full {
-                            for c in space.children(el.0) { queue.insert((d + 1, El(c))); }
-                        }
-                    }
-                }
-                // A whole pass: what it did not reach is gone.
-                if let Some(seen) = seen {
-                    let gone: Vec<El> = out.iter().map(|(k, _)| *k).filter(|k| !seen.contains(k)).collect();
-                    for el in gone { out.remove(&el); }
-                }
-                visited
-            })
-        }
-
-        /// The scene as the craft_flat engine reads it.
-        struct SceneView<'a, G: Grammar> {
-            cx: &'a Cx, g: &'a G, nodes: Keyed<El, Node<G>, B>, styles: Keyed<El, G::Style, B>, space: &'a Space, resolved: Projection<El, G::Inherited, B>,
-        }
-
-        impl<G: Grammar> flat::View for SceneView<'_, G> {
-            fn live(&self, el: El) -> bool { self.cx.get(self.nodes, &el).is_some() }
-            fn params(&self, el: El) -> Option<Lent<'_>> {
-                let node = self.cx.get(self.nodes, &el)?;
-                Some(self.g.params(self.cx.get(self.styles, &el)?, node.content.as_ref(), inherited::<G>(self.cx, self.resolved, el)?))
-            }
-            fn parent(&self, el: El) -> Option<El> { self.space.parent(el.0).map(El) }
-            fn first_child(&self, el: El) -> Option<El> { self.space.first_child(el.0).map(El) }
-            fn next_sibling(&self, el: El) -> Option<El> { self.space.next_sibling(el.0).map(El) }
-            fn prev_sibling(&self, el: El) -> Option<El> { self.space.prev_sibling(el.0).map(El) }
-            fn depth(&self, el: El) -> u32 { self.space.depth(el.0) }
-            fn has_content(&self, el: El) -> bool { self.cx.get(self.nodes, &el).is_some_and(|n| n.content.is_some()) }
-            fn measure(&self, el: El, wrap: Option<Lu>) -> Xy<Lu> {
-                self.cx.get(self.nodes, &el).and_then(|node| Some(self.g.measure(node.content.as_ref()?, inherited::<G>(self.cx, self.resolved, el)?, wrap))).unwrap_or(Xy::new(Lu::ZERO, Lu::ZERO))
-            }
-            fn measurer(&self, el: El) -> Option<(craft_flat::Measurer, u64)> {
-                let node = self.cx.get(self.nodes, &el)?;
-                self.g.measurer(node.content.as_ref()?, inherited::<G>(self.cx, self.resolved, el)?)
-            }
-            fn measure_next(&self, el: El, wrap: Lu) -> Option<(Xy<Lu>, Option<Lu>)> {
-                let node = self.cx.get(self.nodes, &el)?;
-                self.g.measure_next(node.content.as_ref()?, inherited::<G>(self.cx, self.resolved, el)?, wrap)
-            }
-            fn wraps(&self, el: El) -> bool {
-                self.cx.get(self.nodes, &el).and_then(|node| Some(self.g.wraps(node.content.as_ref()?, inherited::<G>(self.cx, self.resolved, el)?))).unwrap_or(true)
-            }
-            fn facts(&self, el: El) -> flat::Facts<'_> {
-                let children = flat::View::children(self, el).take(2).count();
-                let parent = flat::View::parent(self, el);
-                let (Some(node), Some(style), Some(resolved)) = (self.cx.get(self.nodes, &el), self.cx.get(self.styles, &el), inherited::<G>(self.cx, self.resolved, el)) else {
-                    return flat::Facts { shared: None, params: None, refused: None, parent_free: false, measurer: None, parent, children, content: false, wraps: true };
-                };
-                let content = node.content.as_ref();
-                let params = self.g.params(style, content, resolved);
-                let text = params.measure.text != craft_layout::TextContent::None;
-                flat::Facts {
-                    shared: self.g.shared_params(resolved),
-                    refused: self.g.refused(style, content, resolved, &params),
-                    parent_free: false,
-                    measurer: if text { content.and_then(|c| self.g.measurer(c, resolved)) } else { None },
-                    params: Some(params),
-                    parent,
-                    children,
-                    content: content.is_some(),
-                    wraps: content.is_none_or(|c| self.g.wraps(c, resolved)),
-                }
-            }
-            fn refused(&self, el: El, params: &LayoutParams) -> Option<alloc::string::String> {
-                let node = self.cx.get(self.nodes, &el)?;
-                self.g.refused(self.cx.get(self.styles, &el)?, node.content.as_ref(), inherited::<G>(self.cx, self.resolved, el)?, params)
-            }
-        }
-
-        /// The layout rule: the edits since its last run applied to the tree
-        /// it keeps (reported to the solver as they are applied), an
-        /// incremental solve, and the rectangles that moved published.
-        #[allow(clippy::too_many_arguments)]
-        fn layout<G: Grammar>(
-            cx: &Cx, out: &mut Draft<'_, El, u32, Local, B>, g: &G, nodes: Keyed<El, Node<G>, B>, styles: Keyed<El, G::Style, B>, space: &Space, rects: &Rc<Rects>, links: Input<u64, B>, resolved: Projection<El, G::Inherited, B>,
-            window: Input<Xy<Lu>, B>, scale: Input<Option<PixelScale>, B>, st: &mut LayoutState,
-        ) {
-            let window = cx[window];
-            let scale = cx[scale];
-            let rescaled = st.scale != scale;
-            st.scale = scale;
-            let changed_nodes = out.changed(cx, nodes);
-            // Styles as layout reads them: an element's own and its
-            // resolved value (craft_flat's tree cuts off an edit that
-            // changes nothing it declares).
-            let changed_styles = match (out.changed(cx, resolved), out.changed(cx, styles)) {
-                (Some(mut a), Some(b)) => { a.extend(b); Some(a) }
-                _ => None,
-            };
-            // Elements relinked (and the parents they left or joined), from
-            // the space's log; the stamp tracked. (`None`: from scratch, as
-            // on the first run.)
-            let _ = cx[links];
-            let (relinked, now) = space.relinked().changed_since_as(1, st.since);
-            let changed_lists = (st.since != 0).then(|| relinked.into_iter().map(El).collect::<Vec<El>>());
-            st.since = now;
-            // What craft_flat's tree takes in: every element changed.
-            let touched: Option<Vec<El>> = match (&changed_nodes, &changed_styles, &changed_lists) {
-                (Some(a), Some(b), Some(c)) => Some(a.iter().chain(b).chain(c).copied().collect()),
-                _ => None,
-            };
-            st.runs += 1;
-            let mut run = LayoutRun::default();
-            cx.untrack(|cx| {
-                let params_of = |el: El| -> Option<LayoutParams> {
-                    let node = cx.get(nodes, &el)?;
-                    Some(g.params(cx.get(styles, &el)?, node.content.as_ref(), inherited::<G>(cx, resolved, el)?).into_owned())
-                };
-                // Without inheritance a changed value is the root's, so
-                // every element's.
-                let shared = !G::INHERITS && changed_styles.as_ref().is_some_and(|c| !c.is_empty());
-                let first = shared || rescaled || st.fresh || changed_nodes.is_none() || changed_styles.is_none() || changed_lists.is_none();
-                if first {
-                    // From scratch: every rectangle published again (in
-                    // place); those of elements gone, cleared.
-                    for s in 0..space.len() as u32 {
-                        if rects.base(s).is_some() && (!space.alive(s) || cx.get(nodes, &El(s)).is_none()) { rects.put(s, None, Shift::default()); }
-                    }
-                } else if let Some(changed_nodes) = &changed_nodes {
-                    // A removed element's rectangle goes with it (each of a
-                    // removed subtree's elements is a changed node).
-                    for el in changed_nodes { if cx.get(nodes, el).is_none() { rects.put(el.0, None, Shift::default()); } }
-                }
-                // craft_flat, where the grammar asks for it and it carries
-                // the tree: its rectangles, every one (a run of the adapter
-                // before it may have left others). craft_layout's tree is
-                // then left behind, built again when next needed.
-                if g.flat() {
-                    let view = SceneView { cx, g, nodes, styles, space, resolved };
-                    let built = match (&mut st.flat, touched) {
-                        (Some(f), Some(touched)) if !first => f.apply(&view, touched, changed_lists.as_deref().unwrap_or(&[])),
-                        _ => false,
-                    };
-                    if !built { rects.fold_all(); st.flat = Some(flat::Flat::build(&view, ROOT, rects.clone())); }
-                    let f = st.flat.as_mut().expect("built");
-                    if f.uncarried.is_empty() {
-                        // Every rectangle when the adapter's run published last.
-                        let all = !f.published;
-                        run.published += f.solve(window, scale.map(|s| s.get().units()), all, g.shifts());
-                        f.published = true;
-                        st.fresh = false;
-                        st.stale = true;
-                        st.last = run;
-                        return;
-                    }
-                } else {
-                    st.flat = None;
-                }
-                // Elements whose shown state may have changed (a `disabled`
-                // edit): their subtrees' entries are looked at again.
-                let mut rehide: Vec<El> = Vec::new();
-                // Parents whose children changed: each child is published
-                // again from its (new) parent's corner.
-                let mut relinked: Vec<El> = Vec::new();
-                if first || st.stale {
-                    // From scratch: a fresh tree, built down from the root.
-                    st.tree = SceneTree::new(params_of(ROOT).unwrap_or(LayoutParams::DEFAULT), scale);
-                    st.fresh = false;
-                    // Behind craft_flat's runs, every rectangle is
-                    // published again below (`after_flat`), else here.
-                    if st.stale && st.flat.as_ref().is_none_or(|f| !f.published) { rehide.push(ROOT); }
-                    st.stale = false;
-                    for (i, c) in space.children(ROOT.0).enumerate() { build(cx, g, nodes, styles, space, resolved, st, El(c), ROOT, At::Index(i), &mut run); }
-                } else {
-                    let (changed_nodes, changed_styles, changed_lists) = (changed_nodes.unwrap(), changed_styles.unwrap(), changed_lists.unwrap());
-                    // Removals first: a removed element's subtree goes with it.
-                    for el in &changed_nodes {
-                        if cx.get(nodes, el).is_some() || !st.tree.live(*el) { continue; }
-                        for gone in st.tree.remove(*el) { rects.put(gone.0, None, Shift::default()); }
-                    }
-                    // Child lists, from the top down: new elements attach
-                    // (with their subtrees), moved ones go to their place.
-                    let mut lists: Vec<(u32, El)> = changed_lists.iter().filter(|p| cx.get(nodes, p).is_some()).map(|p| (space.depth(p.0), *p)).collect();
-                    lists.sort_unstable();
-                    lists.dedup();
-                    for (_, p) in lists {
-                        if !st.tree.live(p) { continue; }
-                        relinked.push(p);
-                        // The fewest edits: the children standing in order
-                        // stay; the rest (new, from elsewhere or out of
-                        // place) go before their successor, the last first.
-                        // (A build may take live elements from this list
-                        // into its subtree: places name a sibling, not an
-                        // index.)
-                        let want: Vec<El> = space.children(p.0).map(El).collect();
-                        let have = st.tree.children_of(p);
-                        if have == want { continue; }
-                        let mut reordered = false;
-                        for (c, before) in crate::reorder(&have, &want) {
-                            if st.tree.live(c) { st.tree.place(c, p, At::Before(before)); reordered = true; } else { build(cx, g, nodes, styles, space, resolved, st, c, p, At::Before(before), &mut run); }
-                        }
-                        if reordered { run.reordered += 1; }
-                    }
-                    // Parameters and content of what is left.
-                    let mut touched = BTreeSet::new();
-                    for el in changed_nodes.iter().chain(&changed_styles) {
-                        if st.tree.live(*el) { touched.insert(*el); }
-                    }
-                    for el in touched {
-                        let Some(params) = params_of(el) else { continue };
-                        let before = st.tree.node_layout_params(el).node.disabled;
-                        st.tree.set_params(el, params);
-                        if before != params.node.disabled { rehide.push(el); }
-                        if cx.get(nodes, &el).is_some_and(|n| n.content.is_some()) { st.tree.content_changed(el); }
-                        run.updated += 1;
-                    }
-                }
-                let after_flat = st.flat.as_mut().is_some_and(|f| core::mem::replace(&mut f.published, false));
-                st.tree.solve(window, &mut |el, wrap| {
-                    let measured = cx.get(nodes, &el).and_then(|node| Some(g.measure(node.content.as_ref()?, inherited::<G>(cx, resolved, el)?, wrap)));
-                    measured.unwrap_or(Xy::new(Lu::ZERO, Lu::ZERO))
-                }, &mut |el| {
-                    cx.get(nodes, &el).and_then(|node| Some(g.min_width(node.content.as_ref()?, inherited::<G>(cx, resolved, el)?))).unwrap_or(Lu::ZERO)
-                });
-                // From its parent's corner, as `bounds` keeps rectangles.
-                let publish = |tree: &SceneTree, el: El, _out: &mut (), run: &mut LayoutRun| match tree.rect(el) {
-                    Some(rect) => {
-                        let corner = space.parent(el.0).and_then(|p| tree.rect(El(p))).map_or([Lu::ZERO, Lu::ZERO], |r| [r.x[0], r.y[0]]);
-                        let local = Xy::new([rect.x[0] - corner[0], rect.x[1] - corner[0]], [rect.y[0] - corner[1], rect.y[1] - corner[1]]);
-                        // (Less its run's shift, where craft_flat left runs.)
-                        let shift = rects.shift_of(el.0);
-                        if rects.put(el.0, Some(shifted(local, Shift::default() - shift)), shift) { run.published += 1; }
-                    }
-                    None => { rects.put(el.0, None, Shift::default()); }
-                };
-                // A moved element's children are placed from its corner.
-                for el in st.tree.take_moved() {
-                    publish(&st.tree, el, &mut (), &mut run);
-                    for c in st.tree.children_of(el) { publish(&st.tree, c, &mut (), &mut run); }
-                }
-                for p in relinked {
-                    for c in st.tree.children_of(p) { publish(&st.tree, c, &mut (), &mut run); }
-                }
-                // After craft_flat's runs: every rectangle, the adapter's.
-                if after_flat { rehide.push(ROOT); }
-                for top in rehide {
-                    let mut stack = alloc::vec![top];
-                    while let Some(el) = stack.pop() {
-                        publish(&st.tree, el, &mut (), &mut run);
-                        stack.extend(st.tree.children_of(el));
-                    }
-                }
-            });
-            st.last = run;
-        }
-
-        /// Adds `el` and its subtree as child `index` of `parent`, in the
-        /// listed order.
-        #[allow(clippy::too_many_arguments)]
-        fn build<G: Grammar>(
-            cx: &Cx, g: &G, nodes: Keyed<El, Node<G>, B>, styles: Keyed<El, G::Style, B>, space: &Space, resolved: Projection<El, G::Inherited, B>, st: &mut LayoutState, el: El, parent: El, at: At,
-            run: &mut LayoutRun,
-        ) {
-            let mut stack = alloc::vec![(el, parent, at)];
-            while let Some((el, parent, at)) = stack.pop() {
-                let (Some(node), Some(style), Some(value)) = (cx.get(nodes, &el), cx.get(styles, &el), inherited::<G>(cx, resolved, el)) else { continue };
-                let params = g.params(style, node.content.as_ref(), value).into_owned();
-                if st.tree.live(el) {
-                    st.tree.set_params(el, params);
-                    st.tree.place(el, parent, at);
-                } else {
-                    st.tree.attach(el, parent, at, params);
-                }
-                run.added += 1;
-                let kids: Vec<u32> = space.children(el.0).collect();
-                for (i, &c) in kids.iter().enumerate().rev() { stack.push((El(c), el, At::Index(i))); }
-            }
-        }
-
+    /// Brings the resolved styles up to date.
+    pub fn resolve(&mut self) {
+        let relinked = self.space.relinked().now() != self.resolve_since;
+        if !self.rerooted && self.restyled.is_empty() && !relinked { return; }
+        self.computed = resolve(self);
     }
-    };
+
+    /// Brings layout up to date (and the resolved styles first).
+    pub fn lay_out(&mut self) {
+        self.resolve();
+        let relinked = self.space.relinked().now() != self.layout.since;
+        if !self.stale && !relinked && self.nodes_changed.is_empty() && self.styles_changed.is_empty() { return; }
+        self.stale = false;
+        layout(self);
+    }
 }
 
-scene_for!(dynamic, Dynamic);
-scene_for!(static_root, StaticRoot);
+/// The inherited style's stage: `value(n) = step(value(parent), style(n))`,
+/// redone from the elements changed since its last run, down to where
+/// values stop changing. How many it computed.
+fn resolve<G: Grammar>(scene: &mut Scene<G>) -> usize {
+    let root_now = scene.root_value.clone();
+    let full = core::mem::replace(&mut scene.rerooted, false);
+    let restyled = scene.restyled.take();
+    // Elements relinked since the last run (each with the parent it left
+    // or joined), from the space's log.
+    let (relinked, now) = scene.space.relinked().changed_since_as(0, scene.resolve_since);
+    scene.resolve_since = now;
+    let space = scene.space.clone();
+    if !G::INHERITS {
+        // One value, the root's, read for every element.
+        let Some(style) = scene.styles.get(ROOT.0) else { return 0 };
+        let value = scene.g.step(&root_now, style);
+        if scene.resolved.get(ROOT.0) != Some(&value) {
+            scene.resolved.set(ROOT.0, Some(value));
+            scene.styles_changed.push(ROOT.0);
+            scene.resolved_out.push(ROOT.0);
+        }
+        for s in restyled.into_iter().chain(relinked) { if s != ROOT.0 { scene.styles_changed.push(s); } }
+        return 1;
+    }
+    let mut queue = BTreeSet::new();
+    if full {
+        queue.insert((0u32, ROOT));
+    } else {
+        for s in restyled.into_iter().chain(relinked) {
+            if scene.has(El(s)) { queue.insert((space.depth(s), El(s))); } else if scene.resolved.take(s).is_some() { scene.resolved_out.push(s); }
+        }
+    }
+    let mut seen = full.then(|| alloc::vec![false; scene.styles.0.len()]);
+    let mut visited = 0;
+    // A level at a time (parents settled before their children): its
+    // values computed together, on the pool when many.
+    let mut level: Vec<El> = Vec::new();
+    while let Some(&(d, _)) = queue.first() {
+        level.clear();
+        while let Some(&(e, el)) = queue.first() && e == d { queue.pop_first(); level.push(el); }
+        let mut gone = Vec::new();
+        let values: Vec<(El, Option<G::Inherited>)> = {
+            let mut work: Vec<(El, &G::Style, &G::Inherited, Option<&G::Inherited>)> = Vec::with_capacity(level.len());
+            for &el in &level {
+                let Some(style) = scene.styles.get(el.0) else { gone.push(el); continue };
+                let passed = match space.parent(el.0) {
+                    None => &root_now,
+                    Some(p) => match scene.resolved.get(p) { Some(v) => v, None => continue },
+                };
+                work.push((el, style, passed, scene.resolved.get(el.0)));
+            }
+            visited += work.len();
+            // The new value of each, `None` where it is the same.
+            let g = &scene.g;
+            let values = crate::par_map(&work, |&(_, style, passed, old)| {
+                let value = g.step(passed, style);
+                (old != Some(&value)).then_some(value)
+            });
+            work.iter().map(|w| w.0).zip(values).collect()
+        };
+        for el in gone { if scene.resolved.take(el.0).is_some() { scene.resolved_out.push(el.0); } }
+        for (el, value) in values {
+            let changed = value.is_some();
+            if let Some(value) = value {
+                scene.resolved.set(el.0, Some(value));
+                scene.styles_changed.push(el.0);
+                scene.resolved_out.push(el.0);
+            }
+            if let Some(seen) = &mut seen { seen[el.0 as usize] = true; }
+            if changed || full {
+                for c in space.children(el.0) { queue.insert((d + 1, El(c))); }
+            }
+        }
+    }
+    // A whole pass: what it did not reach is gone.
+    if let Some(seen) = seen {
+        for s in 0..scene.resolved.0.len() {
+            if scene.resolved.0[s].is_some() && !seen.get(s).copied().unwrap_or(false) {
+                scene.resolved.0[s] = None;
+                scene.resolved_out.push(s as u32);
+            }
+        }
+    }
+    visited
+}
+
+/// `el`'s resolved value: its own, or the root's when nothing is inherited.
+fn inherited<G: Grammar>(resolved: &Col<G::Inherited>, el: El) -> Option<&G::Inherited> {
+    resolved.get(if G::INHERITS { el.0 } else { ROOT.0 })
+}
+
+/// The scene as the craft_flat engine reads it.
+struct SceneView<'a, G: Grammar> {
+    g: &'a G, styles: &'a Col<G::Style>, contents: &'a Col<G::Content>, space: &'a Space, resolved: &'a Col<G::Inherited>,
+}
+
+impl<G: Grammar> flat::View for SceneView<'_, G> {
+    fn live(&self, el: El) -> bool { self.styles.get(el.0).is_some() }
+    fn params(&self, el: El) -> Option<Lent<'_>> {
+        Some(self.g.params(self.styles.get(el.0)?, self.contents.get(el.0), inherited::<G>(self.resolved, el)?))
+    }
+    fn parent(&self, el: El) -> Option<El> { self.space.parent(el.0).map(El) }
+    fn first_child(&self, el: El) -> Option<El> { self.space.first_child(el.0).map(El) }
+    fn next_sibling(&self, el: El) -> Option<El> { self.space.next_sibling(el.0).map(El) }
+    fn prev_sibling(&self, el: El) -> Option<El> { self.space.prev_sibling(el.0).map(El) }
+    fn depth(&self, el: El) -> u32 { self.space.depth(el.0) }
+    fn has_content(&self, el: El) -> bool { self.live(el) && self.contents.get(el.0).is_some() }
+    fn measure(&self, el: El, wrap: Option<Lu>) -> Xy<Lu> {
+        (|| Some(self.g.measure(self.contents.get(el.0)?, inherited::<G>(self.resolved, el)?, wrap)))().unwrap_or(Xy::new(Lu::ZERO, Lu::ZERO))
+    }
+    fn measurer(&self, el: El) -> Option<(craft_flat::Measurer, u64)> {
+        self.g.measurer(self.contents.get(el.0)?, inherited::<G>(self.resolved, el)?)
+    }
+    fn measure_next(&self, el: El, wrap: Lu) -> Option<(Xy<Lu>, Option<Lu>)> {
+        self.g.measure_next(self.contents.get(el.0)?, inherited::<G>(self.resolved, el)?, wrap)
+    }
+    fn wraps(&self, el: El) -> bool {
+        (|| Some(self.g.wraps(self.contents.get(el.0)?, inherited::<G>(self.resolved, el)?)))().unwrap_or(true)
+    }
+    fn facts(&self, el: El) -> flat::Facts<'_> {
+        let children = flat::View::children(self, el).take(2).count();
+        let parent = flat::View::parent(self, el);
+        let (Some(style), Some(resolved)) = (self.styles.get(el.0), inherited::<G>(self.resolved, el)) else {
+            return flat::Facts { shared: None, params: None, refused: None, parent_free: false, measurer: None, parent, children, content: false, wraps: true };
+        };
+        let content = self.contents.get(el.0);
+        let params = self.g.params(style, content, resolved);
+        let text = params.measure.text != craft_layout::TextContent::None;
+        flat::Facts {
+            shared: self.g.shared_params(resolved),
+            refused: self.g.refused(style, content, resolved, &params),
+            parent_free: false,
+            measurer: if text { content.and_then(|c| self.g.measurer(c, resolved)) } else { None },
+            params: Some(params),
+            parent,
+            children,
+            content: content.is_some(),
+            wraps: content.is_none_or(|c| self.g.wraps(c, resolved)),
+        }
+    }
+    fn refused(&self, el: El, params: &LayoutParams) -> Option<alloc::string::String> {
+        self.g.refused(self.styles.get(el.0)?, self.contents.get(el.0), inherited::<G>(self.resolved, el)?, params)
+    }
+}
+
+/// The layout stage: the edits since its last run applied to the trees it
+/// keeps (reported to the solver as they are applied), an incremental
+/// solve, and the rectangles that moved written.
+fn layout<G: Grammar>(scene: &mut Scene<G>) {
+    let Scene { g, space, rects, styles, contents, resolved, window, scale, nodes_changed, styles_changed, layout: st, .. } = scene;
+    let (g, space, rects, styles, contents, resolved, window, scale) = (&*g, &**space, &*rects, &*styles, &*contents, &*resolved, *window, *scale);
+    let rescaled = st.scale != scale;
+    st.scale = scale;
+    let changed_nodes: Vec<El> = nodes_changed.take().into_iter().map(El).collect();
+    // Styles as layout reads them: an element's own and its resolved
+    // value (craft_flat's tree cuts off an edit that changes nothing it
+    // declares).
+    let changed_styles: Vec<El> = styles_changed.take().into_iter().map(El).collect();
+    // Elements relinked (and the parents they left or joined), from the
+    // space's log.
+    let (relinked, now) = space.relinked().changed_since_as(1, st.since);
+    let changed_lists: Vec<El> = relinked.into_iter().map(El).collect();
+    let fresh_log = st.since == 0;
+    st.since = now;
+    st.runs += 1;
+    let live = |el: &El| styles.get(el.0).is_some();
+    let mut run = LayoutRun::default();
+    let params_of = |el: El| -> Option<LayoutParams> {
+        Some(g.params(styles.get(el.0)?, contents.get(el.0), inherited::<G>(resolved, el)?).into_owned())
+    };
+    // Without inheritance a changed value is the root's, so every
+    // element's.
+    let shared = !G::INHERITS && !changed_styles.is_empty();
+    let first = shared || rescaled || st.fresh || fresh_log;
+    if first {
+        // From scratch: every rectangle published again (in place); those
+        // of elements gone, cleared.
+        for s in 0..space.len() as u32 {
+            if rects.base(s).is_some() && (!space.alive(s) || styles.get(s).is_none()) { rects.put(s, None, Shift::default()); }
+        }
+    } else {
+        // A removed element's rectangle goes with it (each of a removed
+        // subtree's elements is a changed node).
+        for el in &changed_nodes { if !live(el) { rects.put(el.0, None, Shift::default()); } }
+    }
+    // craft_flat, where the grammar asks for it and it carries the tree:
+    // its rectangles, every one (a run of the adapter before it may have
+    // left others). craft_layout's tree is then left behind, built again
+    // when next needed.
+    if g.flat() {
+        let view = SceneView { g, styles, contents, space, resolved };
+        let built = match &mut st.flat {
+            Some(f) if !first => {
+                let touched: Vec<El> = changed_nodes.iter().chain(&changed_styles).chain(&changed_lists).copied().collect();
+                f.apply(&view, touched, &changed_lists)
+            }
+            _ => false,
+        };
+        if !built { rects.fold_all(); st.flat = Some(flat::Flat::build(&view, ROOT, rects.clone())); }
+        let f = st.flat.as_mut().expect("built");
+        if f.uncarried.is_empty() {
+            // Every rectangle when the adapter's run published last.
+            let all = !f.published;
+            run.published += f.solve(window, scale.map(|s| s.get().units()), all, g.shifts());
+            f.published = true;
+            st.fresh = false;
+            st.stale = true;
+            st.last = run;
+            return;
+        }
+    } else {
+        st.flat = None;
+    }
+    // Elements whose shown state may have changed (a `disabled` edit):
+    // their subtrees' entries are looked at again.
+    let mut rehide: Vec<El> = Vec::new();
+    // Parents whose children changed: each child is published again from
+    // its (new) parent's corner.
+    let mut relinked: Vec<El> = Vec::new();
+    if first || st.stale {
+        // From scratch: a fresh tree, built down from the root.
+        st.tree = SceneTree::new(params_of(ROOT).unwrap_or(LayoutParams::DEFAULT), scale);
+        st.fresh = false;
+        // Behind craft_flat's runs, every rectangle is published again
+        // below (`after_flat`), else here.
+        if st.stale && st.flat.as_ref().is_none_or(|f| !f.published) { rehide.push(ROOT); }
+        st.stale = false;
+        for (i, c) in space.children(ROOT.0).enumerate() { build(g, styles, contents, space, resolved, st, El(c), ROOT, At::Index(i), &mut run); }
+    } else {
+        // Removals first: a removed element's subtree goes with it.
+        for el in &changed_nodes {
+            if live(el) || !st.tree.live(*el) { continue; }
+            for gone in st.tree.remove(*el) { rects.put(gone.0, None, Shift::default()); }
+        }
+        // Child lists, from the top down: new elements attach (with their
+        // subtrees), moved ones go to their place.
+        let mut lists: Vec<(u32, El)> = changed_lists.iter().filter(|p| live(p)).map(|p| (space.depth(p.0), *p)).collect();
+        lists.sort_unstable();
+        lists.dedup();
+        for (_, p) in lists {
+            if !st.tree.live(p) { continue; }
+            relinked.push(p);
+            // The fewest edits: the children standing in order stay; the
+            // rest (new, from elsewhere or out of place) go before their
+            // successor, the last first. (A build may take live elements
+            // from this list into its subtree: places name a sibling, not
+            // an index.)
+            let want: Vec<El> = space.children(p.0).map(El).collect();
+            let have = st.tree.children_of(p);
+            if have == want { continue; }
+            let mut reordered = false;
+            for (c, before) in crate::reorder(&have, &want) {
+                if st.tree.live(c) { st.tree.place(c, p, At::Before(before)); reordered = true; } else { build(g, styles, contents, space, resolved, st, c, p, At::Before(before), &mut run); }
+            }
+            if reordered { run.reordered += 1; }
+        }
+        // Parameters and content of what is left.
+        let mut touched = BTreeSet::new();
+        for el in changed_nodes.iter().chain(&changed_styles) {
+            if st.tree.live(*el) { touched.insert(*el); }
+        }
+        for el in touched {
+            let Some(params) = params_of(el) else { continue };
+            let before = st.tree.node_layout_params(el).node.disabled;
+            st.tree.set_params(el, params);
+            if before != params.node.disabled { rehide.push(el); }
+            if contents.get(el.0).is_some() { st.tree.content_changed(el); }
+            run.updated += 1;
+        }
+    }
+    let after_flat = st.flat.as_mut().is_some_and(|f| core::mem::replace(&mut f.published, false));
+    st.tree.solve(window, &mut |el, wrap| {
+        (|| Some(g.measure(contents.get(el.0)?, inherited::<G>(resolved, el)?, wrap)))().unwrap_or(Xy::new(Lu::ZERO, Lu::ZERO))
+    }, &mut |el| {
+        (|| Some(g.min_width(contents.get(el.0)?, inherited::<G>(resolved, el)?)))().unwrap_or(Lu::ZERO)
+    });
+    // From its parent's corner, as the rectangles are kept.
+    let publish = |tree: &SceneTree, el: El, run: &mut LayoutRun| match tree.rect(el) {
+        Some(rect) => {
+            let corner = space.parent(el.0).and_then(|p| tree.rect(El(p))).map_or([Lu::ZERO, Lu::ZERO], |r| [r.x[0], r.y[0]]);
+            let local = Xy::new([rect.x[0] - corner[0], rect.x[1] - corner[0]], [rect.y[0] - corner[1], rect.y[1] - corner[1]]);
+            // (Less its run's shift, where craft_flat left runs.)
+            let shift = rects.shift_of(el.0);
+            if rects.put(el.0, Some(shifted(local, Shift::default() - shift)), shift) { run.published += 1; }
+        }
+        None => { rects.put(el.0, None, Shift::default()); }
+    };
+    // A moved element's children are placed from its corner.
+    for el in st.tree.take_moved() {
+        publish(&st.tree, el, &mut run);
+        for c in st.tree.children_of(el) { publish(&st.tree, c, &mut run); }
+    }
+    for p in relinked {
+        for c in st.tree.children_of(p) { publish(&st.tree, c, &mut run); }
+    }
+    // After craft_flat's runs: every rectangle, the adapter's.
+    if after_flat { rehide.push(ROOT); }
+    for top in rehide {
+        let mut stack = alloc::vec![top];
+        while let Some(el) = stack.pop() {
+            publish(&st.tree, el, &mut run);
+            stack.extend(st.tree.children_of(el));
+        }
+    }
+    st.last = run;
+}
+
+/// Adds `el` and its subtree as child `index` of `parent`, in the listed
+/// order.
+#[allow(clippy::too_many_arguments)]
+fn build<G: Grammar>(
+    g: &G, styles: &Col<G::Style>, contents: &Col<G::Content>, space: &Space, resolved: &Col<G::Inherited>, st: &mut LayoutState, el: El, parent: El, at: At,
+    run: &mut LayoutRun,
+) {
+    let mut stack = alloc::vec![(el, parent, at)];
+    while let Some((el, parent, at)) = stack.pop() {
+        let (Some(style), Some(value)) = (styles.get(el.0), inherited::<G>(resolved, el)) else { continue };
+        let params = g.params(style, contents.get(el.0), value).into_owned();
+        if st.tree.live(el) {
+            st.tree.set_params(el, params);
+            st.tree.place(el, parent, at);
+        } else {
+            st.tree.attach(el, parent, at, params);
+        }
+        run.added += 1;
+        let kids: Vec<u32> = space.children(el.0).collect();
+        for (i, &c) in kids.iter().enumerate().rev() { stack.push((El(c), el, At::Index(i))); }
+    }
+}
+
+
 
 /// The moves that make the list `have` read `want` (the same elements,
 /// `have` perhaps with others the moves leave be): each moved element and
