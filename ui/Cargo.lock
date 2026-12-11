@@ -121,6 +121,7 @@ dependencies = [
  "craft_macros",
  "craft_planes",
  "craft_scene",
+ "craft_space",
  "craft_ui",
  "fixed_decimal",
  "harfrust",

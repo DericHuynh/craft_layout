@@ -43,6 +43,7 @@ craft_flat = { path = "../flat", features = ["layout"] }
 # The element tree, styles and layout as keys of the reactive graph
 # (`scene/README.md`): mirrored and checked while the move is under way.
 craft_scene = { path = "scene" }
+craft_space = { path = "../space" }
 # `#[open_enum]`, `#[messages]`, `#[name(..)]`.
 craft_macros = { path = "../reactive/macros" }
 slotmap = { version = "1.0", default-features = false }

@@ -27,17 +27,11 @@ impl El {
     pub(crate) fn slot_index(self) -> usize { self.index as usize }
 }
 
-/// No link.
-const NONE: u32 = u32::MAX;
-
+/// An element's record beside its links (which are the space's: its
+/// parent, children in order, depth and generation, shared with the
+/// scene: `ui/OWNERSHIP.md`, O2).
 #[derive(Clone)]
 struct Slot {
-    generation: u32,
-    parent: u32,
-    first: u32,
-    last: u32,
-    next: u32,
-    prev: u32,
     /// Its parameters; `None` for a free slot.
     params: Option<Arc<LayoutParams>>,
     /// Hidden: it or an ancestor is disabled (it has no rectangle then).
@@ -46,13 +40,11 @@ struct Slot {
     published: bool,
 }
 
-impl Slot {
-    fn link(link: u32) -> Option<u32> {
-        (link != NONE).then_some(link)
-    }
-}
-
 pub(crate) struct Elements {
+    /// The tree's links, generations and free slots, shared with the
+    /// scene (`Scene::shared`). A removed subtree stays linked below its
+    /// detached root until `release_retired`.
+    space: alloc::rc::Rc<craft_space::Space>,
     slots: Vec<Slot>,
     /// Each element's graph data, by slot.
     nodes: Vec<Option<Node>>,
@@ -66,7 +58,6 @@ pub(crate) struct Elements {
     /// Bumped by each change of a rectangle or a link: the window
     /// rectangles read before are stale.
     epoch: core::cell::Cell<u32>,
-    free: Vec<u32>,
     /// Slots freed since the last layout pass: reused once the scene, whose
     /// elements are numbered by slot, has laid their removal out
     /// (`release_retired`).
@@ -122,9 +113,12 @@ pub(crate) const RUN_FROM: usize = 16;
 impl Elements {
     /// A tree of one element, the root, with `params` and `node`.
     pub(crate) fn new(params: LayoutParams, node: Node) -> Self {
-        let mut tree = Elements { slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), absolute: Default::default(), epoch: core::cell::Cell::new(1), free: Vec::new(), retired: Vec::new(), moved: Vec::new(), changes: Vec::new(), taken: 0, carried: Vec::new(), runs: Vec::new(), shifts: Default::default(), run_reach: Default::default() };
+        let space = alloc::rc::Rc::new(craft_space::Space::new());
+        let root = space.make();
+        debug_assert_eq!(root, 0, "the root is the first slot");
+        let mut tree = Elements { space, slots: Vec::new(), nodes: Vec::new(), rects: Vec::new(), absolute: Default::default(), epoch: core::cell::Cell::new(1), retired: Vec::new(), moved: Vec::new(), changes: Vec::new(), taken: 0, carried: Vec::new(), runs: Vec::new(), shifts: Default::default(), run_reach: Default::default() };
         let hidden = params.node.disabled;
-        tree.slots.push(Slot { generation: 0, parent: NONE, first: NONE, last: NONE, next: NONE, prev: NONE, params: Some(super::scene::shared(params)), hidden, published: false });
+        tree.slots.push(Slot { params: Some(super::scene::shared(params)), hidden, published: false });
         tree.nodes.push(Some(node));
         tree.rects.push(XyRect::default());
         tree
@@ -132,16 +126,19 @@ impl Elements {
 
     /// The root element.
     pub(crate) fn root(&self) -> El {
-        El { index: 0, generation: self.slots[0].generation }
+        El { index: 0, generation: self.space.generation(0) }
     }
+
+    /// The space of its links, shared with the scene.
+    pub(crate) fn space(&self) -> &alloc::rc::Rc<craft_space::Space> { &self.space }
 
     fn slot(&self, el: El) -> Option<&Slot> {
-        self.slots.get(el.index as usize).filter(|slot| slot.generation == el.generation && slot.params.is_some())
+        self.slots.get(el.index as usize).filter(|slot| slot.params.is_some() && self.space.generation(el.index) == el.generation)
     }
 
-    fn el(&self, index: u32) -> Option<El> {
-        let slot = self.slots.get(Slot::link(index)? as usize)?;
-        Some(El { index, generation: slot.generation })
+    fn el(&self, index: Option<u32>) -> Option<El> {
+        let index = index?;
+        Some(El { index, generation: self.space.generation(index) })
     }
 
     /// Whether `el` is in the tree.
@@ -150,23 +147,28 @@ impl Elements {
     }
 
     pub(crate) fn parent(&self, el: El) -> Option<El> {
-        self.el(self.slot(el)?.parent)
+        self.slot(el)?;
+        self.el(self.space.parent(el.index))
     }
 
     pub(crate) fn first_child(&self, el: El) -> Option<El> {
-        self.el(self.slot(el)?.first)
+        self.slot(el)?;
+        self.el(self.space.first_child(el.index))
     }
 
     pub(crate) fn last_child(&self, el: El) -> Option<El> {
-        self.el(self.slot(el)?.last)
+        self.slot(el)?;
+        self.el(self.space.last_child(el.index))
     }
 
     pub(crate) fn next_sibling(&self, el: El) -> Option<El> {
-        self.el(self.slot(el)?.next)
+        self.slot(el)?;
+        self.el(self.space.next_sibling(el.index))
     }
 
     pub(crate) fn prev_sibling(&self, el: El) -> Option<El> {
-        self.el(self.slot(el)?.prev)
+        self.slot(el)?;
+        self.el(self.space.prev_sibling(el.index))
     }
 
     /// `el`'s children, in order.
@@ -211,7 +213,7 @@ impl Elements {
         let place = |local: XyRect, corner: (Lu, Lu)| XyRect::new([local.x[0] + corner.0, local.x[1] + corner.0], [local.y[0] + corner.1, local.y[1] + corner.1]);
         if let Some(rect) = at(absolute, i) { return rect; }
         // Most reads are of children of a parent read already.
-        let parent = Slot::link(self.slots[i as usize].parent);
+        let parent = self.space.parent(i);
         if let Some(rect) = match parent { None => Some(XyRect::default()), Some(p) => at(absolute, p) } {
             let rect = place(self.rect_of(i), if parent.is_some() { (rect.x[0], rect.y[0]) } else { (Lu::ZERO, Lu::ZERO) });
             absolute[i as usize] = (epoch, rect);
@@ -224,7 +226,7 @@ impl Elements {
         loop {
             if let Some(rect) = at(absolute, k) { corner = (rect.x[0], rect.y[0]); break; }
             chain.push(k);
-            match Slot::link(self.slots[k as usize].parent) {
+            match self.space.parent(k) {
                 Some(parent) => k = parent,
                 None => break,
             }
@@ -270,22 +272,18 @@ impl Elements {
     pub(crate) fn add(&mut self, parent: El, before: Option<El>, params: LayoutParams, node: Node) -> Option<El> {
         let parent_hidden = self.slot(parent)?.hidden;
         let hidden = parent_hidden || params.node.disabled;
-        let slot = Slot { generation: 0, parent: NONE, first: NONE, last: NONE, next: NONE, prev: NONE, params: Some(super::scene::shared(params)), hidden, published: false };
-        let index = match self.free.pop() {
-            Some(index) => {
-                let generation = self.slots[index as usize].generation.wrapping_add(1);
-                self.slots[index as usize] = Slot { generation, ..slot };
-                self.nodes[index as usize] = Some(node);
-                index
-            }
-            None => {
-                self.slots.push(slot);
-                self.nodes.push(Some(node));
-                self.rects.push(XyRect::default());
-                (self.slots.len() - 1) as u32
-            }
-        };
-        let el = El { index, generation: self.slots[index as usize].generation };
+        let slot = Slot { params: Some(super::scene::shared(params)), hidden, published: false };
+        // A freed slot first (its generation bumped by the space).
+        let index = self.space.make();
+        if index as usize == self.slots.len() {
+            self.slots.push(slot);
+            self.nodes.push(Some(node));
+            self.rects.push(XyRect::default());
+        } else {
+            self.slots[index as usize] = slot;
+            self.nodes[index as usize] = Some(node);
+        }
+        let el = El { index, generation: self.space.generation(index) };
         self.attach(el, parent, before.filter(|&b| self.parent(b) == Some(parent)));
         super::scene::linked(self, el);
         Some(el)
@@ -324,28 +322,28 @@ impl Elements {
         let mut stack = alloc::vec![el.index];
         while let Some(index) = stack.pop() {
             if self.shifts.has(index) { self.shifts.fold(index, |_, _| {}); }
-            let slot = &mut self.slots[index as usize];
-            let mut child = slot.first;
-            slot.params = None;
+            self.slots[index as usize].params = None;
             self.nodes[index as usize] = None;
             self.retired.push(index);
-            while child != NONE {
-                stack.push(child);
-                child = self.slots[child as usize].next;
-            }
+            stack.extend(self.space.children(index));
         }
         true
     }
 
-    /// The slots freed before the last layout pass may be reused.
+    /// The slots freed before the last layout pass may be reused: each
+    /// unlinked and freed in the space, descendants first (each retired
+    /// after its parent).
     pub(crate) fn release_retired(&mut self) {
-        self.free.append(&mut self.retired);
+        for s in self.retired.drain(..).rev() {
+            self.space.detach(s);
+            self.space.free(s);
+        }
     }
 
     /// The element in slot `index`, if one is.
     pub(crate) fn at(&self, index: u32) -> Option<El> {
         let slot = self.slots.get(index as usize)?;
-        slot.params.is_some().then_some(El { index, generation: slot.generation })
+        slot.params.is_some().then_some(El { index, generation: self.space.generation(index) })
     }
 
     /// Keeps `el`'s layout parameters as the scene resolved them
@@ -457,8 +455,7 @@ impl Elements {
     fn touch(&mut self, i: u32) {
         if self.shifts.is_empty() { return; }
         self.shifts.touch(i);
-        let p = self.slots[i as usize].parent;
-        if p != NONE { self.shifts.touch(p); }
+        if let Some(p) = self.space.parent(i) { self.shifts.touch(p); }
     }
 
     /// What `parent`'s children reach, where it keeps them in runs: the
@@ -480,7 +477,7 @@ impl Elements {
                     if !slot.published || slot.hidden || slot.params.is_none() { continue; }
                     let rect = self.rects[m as usize];
                     reach.far = Some(reach.far.map_or((rect.x[1], rect.y[1]), |(x, y)| (x.max(rect.x[1]), y.max(rect.y[1]))));
-                    let el = El { index: m, generation: slot.generation };
+                    let el = El { index: m, generation: self.space.generation(m) };
                     if self.overflowing(el) != [false; 2] { reach.over.push(m); }
                 }
                 cache[r] = reach;
@@ -490,7 +487,7 @@ impl Elements {
                 let (x, y) = (x + shift.0, y + shift.1);
                 far = Some(far.map_or((x, y), |(fx, fy)| (fx.max(x), fy.max(y))));
             }
-            over.extend(reach.over.iter().map(|&m| El { index: m, generation: self.slots[m as usize].generation }));
+            over.extend(reach.over.iter().map(|&m| El { index: m, generation: self.space.generation(m) }));
         }
         Some((far, over))
     }
@@ -536,14 +533,13 @@ impl Elements {
     /// Notes `el`'s descendants as moved for paint (`stack`: scratch).
     fn note_below(&mut self, el: El, stack: &mut Vec<u32>) {
         // By slot links: every slot reached is a live descendant.
-        let Some(first) = self.slot(el).and_then(|slot| Slot::link(slot.first)) else { return };
+        let Some(first) = self.slot(el).and(self.space.first_child(el.index)) else { return };
         stack.clear();
         stack.push(first);
         while let Some(i) = stack.pop() {
-            let slot = &self.slots[i as usize];
-            if let Some(next) = Slot::link(slot.next) { stack.push(next); }
-            if let Some(first) = Slot::link(slot.first) { stack.push(first); }
-            if slot.published { let el = El { index: i, generation: slot.generation }; self.note_moved(el); }
+            if let Some(next) = self.space.next_sibling(i) { stack.push(next); }
+            if let Some(first) = self.space.first_child(i) { stack.push(first); }
+            if self.slots[i as usize].published { let el = El { index: i, generation: self.space.generation(i) }; self.note_moved(el); }
         }
     }
 
@@ -594,18 +590,12 @@ impl Elements {
     fn attach(&mut self, el: El, parent: El, before: Option<El>) {
         self.moved_any();
         let (i, p) = (el.index, parent.index);
-        let next = before.map_or(NONE, |before| before.index);
-        let prev = if next == NONE { self.slots[p as usize].last } else { self.slots[next as usize].prev };
-        let slot = &mut self.slots[i as usize];
-        slot.parent = p;
-        slot.next = next;
-        slot.prev = prev;
-        if prev == NONE { self.slots[p as usize].first = i; } else { self.slots[prev as usize].next = i; }
-        if next == NONE { self.slots[p as usize].last = i; } else { self.slots[next as usize].prev = i; }
+        self.space.attach(i, p, before.map(|b| b.index));
+        let prev = self.space.prev_sibling(i);
         self.touch(p);
         if self.shifts.has(p) {
             // Into its new siblings' runs, its rectangle kept.
-            if self.shifts.insert(p, i, Slot::link(prev)) {
+            if self.shifts.insert(p, i, prev) {
                 let shift = self.shifts.shift_of(i);
                 self.rects[i as usize] = moved_by(self.rects[i as usize], Off::default() - shift);
             } else {
@@ -621,17 +611,9 @@ impl Elements {
         if !self.shifts.is_empty() {
             let rects = &mut self.rects;
             self.shifts.remove(el.index, |c, s| rects[c as usize] = moved_by(rects[c as usize], s));
-            let p = self.slots[el.index as usize].parent;
-            if p != NONE { self.touch(p); }
+            if let Some(p) = self.space.parent(el.index) { self.touch(p); }
         }
-        let slot = &self.slots[el.index as usize];
-        let (p, prev, next) = (slot.parent, slot.prev, slot.next);
-        if prev == NONE { self.slots[p as usize].first = next; } else { self.slots[prev as usize].next = next; }
-        if next == NONE { self.slots[p as usize].last = prev; } else { self.slots[next as usize].prev = prev; }
-        let slot = &mut self.slots[el.index as usize];
-        slot.parent = NONE;
-        slot.prev = NONE;
-        slot.next = NONE;
+        self.space.detach(el.index);
     }
 
     /// Marks `el`'s subtree hidden as its own parameters and `above` (an
@@ -645,12 +627,7 @@ impl Elements {
             let was = slot.hidden;
             slot.hidden = hidden;
             if was != hidden { self.touch(index); }
-            let slot = &self.slots[index as usize];
-            let mut child = slot.first;
-            while child != NONE {
-                stack.push((child, hidden));
-                child = self.slots[child as usize].next;
-            }
+            stack.extend(self.space.children(index).map(|c| (c, hidden)));
         }
     }
 

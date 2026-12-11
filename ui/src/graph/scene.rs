@@ -304,7 +304,8 @@ impl Live {
         let root = tree.root();
         let mut cx = craft_scene::Cx::new();
         let window = Xy::new(crate::math::lu(g.viewport.x), crate::math::lu(g.viewport.y));
-        let (scene, stats) = UiScene::new(&mut cx, Params, styled(tree, root, g.viewport), Resolved::above_root(g.layout_defaults), window);
+        // Over the store's space: the store links, the scene reads.
+        let (scene, stats) = UiScene::shared(&mut cx, Params, styled(tree, root, g.viewport), Resolved::above_root(g.layout_defaults), window, tree.space().clone());
         debug_assert_eq!(sid(root), scene.root(), "the store's root is its first slot");
         let mut stack: Vec<(El, craft_scene::El)> = tree.children(root).collect::<Vec<_>>().into_iter().rev().map(|c| (c, scene.root())).collect();
         cx.transaction(|cx| {
