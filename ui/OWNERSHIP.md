@@ -325,6 +325,22 @@ keeps its per-node kind, payload, frame and item ids, the store its
 `params`; there is no `decl` column of the space (O6 would hold it). Theme
 switches have no bench op; the suite's theme tests pass.
 
+**O7, done (2026-12-11).** Two Verus models in `reactive/planes/verus`,
+run by `check.sh`. `links.rs`: the space's links as maps with each parent's
+children as a ghost sequence; `make`, `free`, `detach` and `attach` (its
+subtree's depths moved, the parent outside the subtree), with the pointer
+writes as `craft_space` makes them, keep a list per parent (each child
+once in its parent's sequence, `first`/`last`/`next`/`prev` that
+sequence's links, a detached slot without siblings) and depth = parent's
++ 1. `runs.rs`: `SlotRuns` over sequences of runs; `shift_from` (a whole
+run's shift, or its own run's bases from the member on), `insert` (the
+holder's base, value less shift), `remove` (shift folded into the base)
+and `split` keep base + shift = value, members distinct. Models, not the
+code as written (`sorted.rs` is the code as written). Checked with Verus
+built from source (0.2026, Rust 1.100.1): every model verifies but
+`shipped.rs`, which that version rejects (a prophetic value in a spec
+function's body), unchanged here.
+
 Order: O0 stands alone and pays at once. O1 before anything that uses a
 column. O2 before O3–O5, since every stage reads the links. O5 after O4
 (layout reads `decl`). O6 last: paint reads every other column.
