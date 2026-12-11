@@ -1,0 +1,12 @@
+[package]
+name = "craft_space"
+version = "0.1.0"
+edition = "2024"
+description = "An element space: dense slots with generations, a tree's links and depths, and logs of what changed (ui/OWNERSHIP.md)"
+license = "MIT"
+publish = false
+
+[dependencies]
+
+[dev-dependencies]
+rand = "0.9"
