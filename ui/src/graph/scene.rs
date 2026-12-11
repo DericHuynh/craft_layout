@@ -186,6 +186,9 @@ impl Grammar for Params {
 
     fn flat(&self) -> bool { true }
 
+    /// Interned (`shared`): craft_flat's glue finds a declaration by it.
+    fn shared_params(&self, resolved: &Resolved) -> Option<alloc::sync::Arc<LayoutParams>> { Some(resolved.params.clone()) }
+
     /// A long list's rows moved alike are shifted by runs: the store and
     /// paint take the shifts (`Live::bounds_changes`).
     fn shifts(&self) -> bool { true }

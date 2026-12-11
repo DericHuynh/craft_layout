@@ -314,6 +314,17 @@ from 94M self to 15M (a table read each). With O2, filter 1.51G → 1.112G
 still craft_planes collections (a value by slot behind a key table), not
 columns of the space, and resolve keeps its output log.
 
+**O4, scoped, done (2026-12-11).** craft_flat's declarations are found by
+the identity of the parameters the store shares (`Grammar::shared_params`,
+an `Arc` the resolve stage already hands out per distinct style): a node
+whose parameters did not change takes the declaration interned for that
+`Arc` (`Specs::of_shared`, a pointer compare over the 64 kept), not one
+built and compared from the parameters. mark_10pct at 1,000 rows 80.09M →
+78.98M (no slower: the gate), filter 1.112G → 1.104G. Not done: craft_flat
+keeps its per-node kind, payload, frame and item ids, the store its
+`params`; there is no `decl` column of the space (O6 would hold it). Theme
+switches have no bench op; the suite's theme tests pass.
+
 Order: O0 stands alone and pays at once. O1 before anything that uses a
 column. O2 before O3–O5, since every stage reads the links. O5 after O4
 (layout reads `decl`). O6 last: paint reads every other column.

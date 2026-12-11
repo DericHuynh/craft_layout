@@ -62,6 +62,7 @@ pub(crate) trait View {
         let parent = self.parent(el);
         let text = params.as_ref().is_some_and(|p| p.measure.text != TextContent::None);
         Facts {
+            shared: None,
             refused: self.refused(el, params.as_deref().unwrap_or(&LayoutParams::DEFAULT)),
             parent_free: false,
             measurer: if text { self.measurer(el) } else { None },
@@ -80,6 +81,9 @@ pub(crate) enum Shape {
 /// An element's facts a spec is made from (`View::facts`).
 pub(crate) struct Facts<'a> {
     pub params: Option<Lent<'a>>,
+    /// Its parameters as one shared record, where the language shares
+    /// them (`Grammar::shared_params`).
+    pub shared: Option<alloc::sync::Arc<LayoutParams>>,
     /// Why the language keeps it from craft_flat, as declared
     /// (`View::refused` of its own parameters).
     pub refused: Option<String>,
@@ -737,6 +741,11 @@ impl Flat {
 struct Specs {
     recent: Vec<(LayoutParams, Content, bool, Spec)>,
     next: usize,
+    /// The declarations of shared parameter records, found by the record's
+    /// identity (`of_shared`): the records held, so an identity names one
+    /// record while it is kept.
+    shared: Vec<(alloc::sync::Arc<LayoutParams>, Content, bool, Spec)>,
+    shared_next: usize,
 }
 
 impl Specs {
@@ -746,6 +755,22 @@ impl Specs {
 
     /// `spec_of(params, content, children)`, which reads of the children
     /// only whether there are none.
+    /// `of`, for a shared parameter record: found by its identity.
+    fn of_shared(&mut self, params: &alloc::sync::Arc<LayoutParams>, content: Content, children: usize) -> Result<Spec, String> {
+        let bare = children == 0;
+        if let Some(&(.., spec)) = self.shared.iter().find(|(p, c, b, _)| *c == content && *b == bare && alloc::sync::Arc::ptr_eq(p, params)) {
+            debug_assert_eq!(Ok(spec), spec_of(params, content, children), "a kept spec is the one made");
+            return Ok(spec);
+        }
+        let spec = self.of(params, content, children)?;
+        let entry = (params.clone(), content, bare, spec);
+        if self.shared.len() < Self::KEPT_SHARED { self.shared.push(entry) } else { self.shared[self.shared_next] = entry; self.shared_next = (self.shared_next + 1) % Self::KEPT_SHARED; }
+        Ok(spec)
+    }
+
+    /// Shared records kept: as many as a scene's distinct ones, about.
+    const KEPT_SHARED: usize = 64;
+
     fn of(&mut self, params: &LayoutParams, content: Content, children: usize) -> Result<Spec, String> {
         let bare = children == 0;
         if let Some(&(.., spec)) = self.recent.iter().find(|(p, c, b, _)| *c == content && *b == bare && p == params) {
@@ -792,7 +817,15 @@ fn spec(view: &impl View, el: El, facts: Facts<'_>, specs: &mut Specs) -> Result
     if let Some(reason) = refused { return Err(reason); }
     let text = params.measure.text != TextContent::None;
     if text && children > 0 { return Err("text with children".into()); }
-    let spec = specs.of(&params, if text { Content::Measured } else { Content::None }, children)?;
+    let content = if text { Content::Measured } else { Content::None };
+    // By the shared record's identity, where the parameters are it as lent.
+    let spec = match &facts.shared {
+        Some(shared) if !changed => {
+            debug_assert!(**shared == *params, "{el:?}'s shared parameters are the ones lent");
+            specs.of_shared(shared, content, children)?
+        }
+        _ => specs.of(&params, content, children)?,
+    };
     if !text { return Ok((spec, None)); }
     if !facts.content { return Err("text without content".into()) }
     // Measured as the solve asks, where the language can.

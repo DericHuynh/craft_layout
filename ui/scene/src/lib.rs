@@ -173,6 +173,15 @@ pub trait Grammar: Sync + 'static {
     /// Whether the scene lays out with craft_flat wherever it carries the
     /// tree (craft_layout where an element uses what craft_flat lacks).
     fn flat(&self) -> bool { false }
+
+    /// The layout parameters `params` lends for `resolved`, where they are
+    /// one shared record (craft_ui's are interned): craft_flat's glue then
+    /// finds an element's declaration by that record's identity
+    /// (`ui/OWNERSHIP.md`, O4), not by comparing parameters.
+    fn shared_params(&self, resolved: &Self::Inherited) -> Option<alloc::sync::Arc<LayoutParams>> {
+        let _ = resolved;
+        None
+    }
     /// Whether a long stack's later children that move together are left
     /// out of [`Scene::bounds`] and reported as one stretch instead
     /// ([`SceneStats::take_shifted`]): for a reader that follows them.
@@ -737,12 +746,13 @@ macro_rules! scene_for {
                 let children = flat::View::children(self, el).take(2).count();
                 let parent = flat::View::parent(self, el);
                 let (Some(node), Some(style), Some(resolved)) = (self.cx.get(self.nodes, &el), self.cx.get(self.styles, &el), inherited::<G>(self.cx, self.resolved, el)) else {
-                    return flat::Facts { params: None, refused: None, parent_free: false, measurer: None, parent, children, content: false, wraps: true };
+                    return flat::Facts { shared: None, params: None, refused: None, parent_free: false, measurer: None, parent, children, content: false, wraps: true };
                 };
                 let content = node.content.as_ref();
                 let params = self.g.params(style, content, resolved);
                 let text = params.measure.text != craft_layout::TextContent::None;
                 flat::Facts {
+                    shared: self.g.shared_params(resolved),
                     refused: self.g.refused(style, content, resolved, &params),
                     parent_free: false,
                     measurer: if text { content.and_then(|c| self.g.measurer(c, resolved)) } else { None },
