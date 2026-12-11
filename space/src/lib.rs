@@ -167,6 +167,50 @@ impl Log {
     pub fn changed(&self, since: u64) -> bool { self.count.get() >= since }
 }
 
+/// A value per slot (`fill` where none was written), and a log of the
+/// slots whose value changed: one owner writes it, its readers read it in
+/// place and ask the log what changed since they last read.
+pub struct Column<T: Copy> {
+    values: Chunks<T>,
+    /// Slots whose chunk is made.
+    len: Cell<usize>,
+    fill: T,
+    changed: Log,
+}
+
+impl<T: Copy + PartialEq> Column<T> {
+    pub fn new(fill: T) -> Column<T> {
+        Column { values: Chunks::default(), len: Cell::new(0), fill, changed: Log::default() }
+    }
+
+    /// Slot `s`'s value.
+    #[inline(always)]
+    pub fn get(&self, s: u32) -> T {
+        match self.values.try_cell(s as usize) { Some(c) => c.get(), None => self.fill }
+    }
+
+    /// Writes slot `s`'s value; whether it changed (then it is logged).
+    pub fn set(&self, s: u32, v: T) -> bool {
+        let i = s as usize;
+        if self.values.try_cell(i).is_none() {
+            if v == self.fill { return false; }
+            self.values.make(i, self.fill);
+            self.len.set(self.len.get().max(i + 1));
+        }
+        let cell = self.values.cell(i);
+        if cell.get() == v { return false; }
+        cell.set(v);
+        self.changed.note(s);
+        true
+    }
+
+    /// The log of slots whose value changed.
+    pub fn changed(&self) -> &Log { &self.changed }
+
+    /// Bytes its chunks take.
+    pub fn bytes(&self) -> usize { self.values.bytes() }
+}
+
 /// A tree's slots, links and depths.
 pub struct Space {
     links: Chunks<Link>,

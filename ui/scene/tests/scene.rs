@@ -351,7 +351,7 @@ fn check(cx: &mut Cx, scene: Scene<Toy>, seed: u64, step: usize) {
     assert_eq!(cx.__oracle(), Vec::<String>::new(), "seed {seed} step {step}: the engine's invariants");
     // Nothing left of removed elements.
     assert_eq!(cx.len(scene.resolved), order.len(), "seed {seed} step {step}: resolved entries");
-    assert_eq!(cx.len(scene.bounds), order.len(), "seed {seed} step {step}: bounds entries");
+    { scene.lay_out(cx); let rects = scene.rects(cx); assert_eq!((0..scene.space(cx).len() as u32).filter(|&s| rects.get(s).is_some()).count(), order.len(), "seed {seed} step {step}: bounds entries"); }
 }
 
 /// One edit in a long list costs what it reaches: one style computed, one

@@ -389,12 +389,16 @@ impl Live {
     /// how far it and every later sibling moved (the scene's bounds hold
     /// theirs less such shifts, `SceneStats::shift_of`).
     fn bounds_changes(&mut self) -> (Vec<(craft_scene::El, XyRect)>, Vec<(craft_scene::El, super::elements::Off)>) {
-        let (keys, now) = self.cx.changed_since(self.scene.bounds, self.since);
+        // Laid out, then the rectangles that changed, from the column (its
+        // one reader: the log keeps no more than this has not read).
+        self.scene.lay_out(&self.cx);
+        let column = self.scene.rects(&self.cx).clone();
+        let (keys, now) = column.changed().changed_since_as(0, self.since);
+        let keys: Vec<craft_scene::El> = if self.since == 0 { self.all() } else { keys.into_iter().map(craft_scene::El::from_index).collect() };
         self.since = now;
-        let keys = keys.unwrap_or_else(|| self.all());
-        let (cx, scene, stats) = (&self.cx, self.scene, &self.stats);
+        let stats = &self.stats;
         let rects = keys.into_iter().filter(|s| self.has(*s)).filter_map(|s| {
-            let rect = scene.local_bounds_of(cx, s)?;
+            let rect = column.get(s.index())?;
             let d = stats.shift_of(s);
             Some((s, if d.x == Lu::ZERO && d.y == Lu::ZERO { rect } else { XyRect::new([rect.x[0] + d.x, rect.x[1] + d.x], [rect.y[0] + d.y, rect.y[1] + d.y]) }))
         }).collect();

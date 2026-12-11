@@ -381,6 +381,20 @@ with its own rectangle or lengths. The gate needs those to be one record
 space's links and the `decl` column instead of keeping its own nodes, and
 the scene's families columns of the space, not keyed collections.
 
+**The rewrite, stage 1: the rectangle column (2026-12-11).** craft_space
+has a `Column<T>` (a value per slot in chunks, and a log of the slots
+whose value changed). The scene's layout writes each rectangle there once
+(`Scene::rects`); its `bounds` projection keeps a version per element
+(what a reader of one rectangle tracks), or, over a shared space (craft_ui,
+whose readers keep their own edges), the root's alone; craft_ui's glue
+reads the column's log and the rectangles in place. Measured: a template
+row 34,741 → 34,804 bytes, filter 1.104G → 1.101G, neither gate moved: a
+dense member costs what a column slot does. What it is for is stage 2:
+the store's own copy (`Elements::rects`, its mirrored shift runs and its
+window-rectangle cache) read from the column and the glue's runs, the
+carries paint needs found by the glue's walk (it has each corner before
+and after), not by the store comparing old and new.
+
 Order: O0 stands alone and pays at once. O1 before anything that uses a
 column. O2 before O3–O5, since every stage reads the links. O5 after O4
 (layout reads `decl`). O6 last: paint reads every other column.
