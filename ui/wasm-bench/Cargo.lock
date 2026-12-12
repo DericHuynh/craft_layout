@@ -70,6 +70,7 @@ name = "craft_flat"
 version = "0.1.0"
 dependencies = [
  "craft_layout",
+ "craft_space",
 ]
 
 [[package]]
@@ -103,7 +104,12 @@ dependencies = [
  "craft_flat",
  "craft_layout",
  "craft_planes",
+ "craft_space",
 ]
+
+[[package]]
+name = "craft_space"
+version = "0.1.0"
 
 [[package]]
 name = "craft_ui"
@@ -114,6 +120,7 @@ dependencies = [
  "craft_macros",
  "craft_planes",
  "craft_scene",
+ "craft_space",
  "fixed_decimal",
  "harfrust",
  "hashbrown",

@@ -3954,4 +3954,5 @@ impl engine::Graph for Sub<'_> {
 }
 
 // A tree is read by the threads a solve runs on (`Split`).
+#[cfg(feature = "std")]
 const _: fn() = || { fn shared<T: Send + Sync>() {} shared::<Tree>(); };

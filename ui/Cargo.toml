@@ -16,7 +16,7 @@ default = ["std", "font-inter"]
 # (`WebApp::check_frames`) and run-time CPU detection in craft_layout.
 # Without it the crate is `no_std` + `alloc` for single-threaded targets
 # such as `wasm32-unknown-unknown`.
-std = ["craft_layout/std", "slotmap/std", "harfrust/std", "skrifa/std", "craft_planes/std", "craft_scene/parallel"]
+std = ["craft_layout/std", "slotmap/std", "harfrust/std", "skrifa/std", "craft_planes/std", "craft_scene/parallel", "craft_space/std"]
 # Bundle Inter (variable weight, Latin subset, 122 KB) as the default font.
 # Without it, add fonts with `text::add_font` before rendering text.
 font-inter = []
@@ -43,7 +43,7 @@ craft_flat = { path = "../flat", features = ["layout"] }
 # The element tree, styles and layout as keys of the reactive graph
 # (`scene/README.md`): mirrored and checked while the move is under way.
 craft_scene = { path = "scene" }
-craft_space = { path = "../space" }
+craft_space = { path = "../space", default-features = false }
 # `#[open_enum]`, `#[messages]`, `#[name(..)]`.
 craft_macros = { path = "../reactive/macros" }
 slotmap = { version = "1.0", default-features = false }

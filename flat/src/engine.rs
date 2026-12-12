@@ -265,7 +265,18 @@ impl Members {
 
 /// A tree as the engine reads it: its links, which members are kept, and
 /// its rules.
-pub trait Graph: Sync {
+/// `Sync` where a level may split over threads (`std`); single-threaded
+/// targets need nothing.
+#[cfg(feature = "std")]
+pub trait Shared: Sync {}
+#[cfg(feature = "std")]
+impl<T: Sync + ?Sized> Shared for T {}
+#[cfg(not(feature = "std"))]
+pub trait Shared {}
+#[cfg(not(feature = "std"))]
+impl<T: ?Sized> Shared for T {}
+
+pub trait Graph: Shared {
     /// The threads a propagation may split a level over, and the fewest
     /// slots a run of one takes (`None`: on the calling thread alone).
     #[cfg(feature = "std")]
