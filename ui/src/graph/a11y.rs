@@ -3,7 +3,7 @@
 #[allow(unused_imports)]
 use super::*;
 
-impl Graph {
+impl Graph<'_> {
     /// The accessibility tree: every shown element with meaning, in tree
     /// order, under its nearest exposed ancestor (see `crate::a11y`).
     pub(crate) fn accessibility(&mut self) -> Vec<crate::a11y::A11yNode> {

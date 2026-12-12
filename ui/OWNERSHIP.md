@@ -536,9 +536,15 @@ frame) and `CRAFT_SCENE_STYLE=check` pass.
 What the split gives up: a rule reads element data through the graph's
 API (bounds, ranges), whose members are chosen there; a new kind of
 element read takes a column of members and a place in `Touched`. Handles
-are checked by the space's generations, not by a brand. Not done: the
-store's columns leaving `Graph` (§4's "`Graph` keeps window state"): 168
-sites read `self.tree`; it is a relocation, not a change any measure here sees.
+are checked by the space's generations, not by a brand.
+
+**Columns out of `Graph`.** The window's state is `WindowState`; its
+element columns (`Elements`) are owned beside it, each in its own
+window-local cell. `Graph<'a>` is a view made per access (`graph::with`,
+`peek`): the state and the columns lent together, with `Deref` to the
+state, so the column fields and the state's fields borrow apart
+(`self.tree` and `self.win.text` at once). Instructions at 1,000 rows
+against the commit before: edit +0.8%, mark_10pct +0.25%.
 
 Order: O0 stands alone and pays at once. O1 before anything that uses a
 column. O2 before O3–O5, since every stage reads the links. O5 after O4

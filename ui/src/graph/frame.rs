@@ -2026,7 +2026,7 @@ pub(crate) struct Candidate {
     pub layer: Option<u16>,
 }
 
-impl Graph {
+impl Graph<'_> {
     /// What `el` inherits and where it lands, from its ancestors' current
     /// state, and the layer it paints in (`crate::layer_routing::owner`,
     /// which `damage_goes_where_it_paints` proves is the one layer whose
@@ -2210,9 +2210,9 @@ impl Graph {
             if let Some(bounds) = at.raw { waiting.bounds = px_bounds(&bounds, 0.0, self.scale, 1); }
             waiting
         } else if let Some(moved) = self.moved_segment(el, data, at.raw, scratch) {
-            self.tools.work.reused += 1;
+            self.win.tools.work.reused += 1;
             moved
-        } else { compute_segment_at(&self.tree, &mut self.text, el, data, inherited, self.scale, || at.raw) };
+        } else { compute_segment_at(&self.tree, &mut self.win.text, el, data, inherited, self.win.scale, || at.raw) };
         scratch.pieces.clear();
         // Its old segment, from its corner now (it moved by whole pixels
         // since it was stored when `at` differs).
@@ -2226,7 +2226,7 @@ impl Graph {
         };
         if !scratch.full {
             let own = own_place(&mine, data, at.layout, self.scale);
-            damage_change(old, &segment, &own, &mut self.text, self.scale, &mut scratch.units, &mut scratch.pieces);
+            damage_change(old, &segment, &own, &mut self.win.text, self.win.scale, &mut scratch.units, &mut scratch.pieces);
         }
         let clipping = clips(data);
         // Its extent holds where it can be hit: its bounds, grown by its
@@ -2240,7 +2240,7 @@ impl Graph {
         };
         for &rect in &scratch.pieces {
             if !damage::is_empty(&rect) {
-                self.candidates.push(Candidate { rect, el, layer: layer.map(|i| i as u16) });
+                self.win.candidates.push(Candidate { rect, el, layer: layer.map(|i| i as u16) });
             }
         }
         // Inside a dormant scroll layer: the same diff in its space, so its
@@ -2250,8 +2250,8 @@ impl Graph {
         {
             scratch.pieces.clear();
             let own = own_place(&moved_by(dplace.clone(), at.offset), data, at.layout, self.scale);
-            damage_change(old, &segment, &own, &mut self.text, self.scale, &mut scratch.units, &mut scratch.pieces);
-            if let Some(layer) = self.compositor.dormant.get_mut(*d) {
+            damage_change(old, &segment, &own, &mut self.win.text, self.win.scale, &mut scratch.units, &mut scratch.pieces);
+            if let Some(layer) = self.win.compositor.dormant.get_mut(*d) {
                 for &rect in &scratch.pieces {
                     if !damage::is_empty(&rect) {
                         damage::add_damage::<crate::memory::Heap>(&mut layer.damage, rect);
@@ -2377,7 +2377,7 @@ impl Graph {
         // Its parent's index follows its extent and whether it is plain.
         self.index_note(el);
         if let Some(distance) = stale.filter(|_| newly_stale) {
-            self.stale.push(el, distance, self.scroll_travel);
+            self.win.stale.push(el, distance, self.win.scroll_travel);
         }
         (moved_rect(extent, offset), moved_rect(ink, offset))
     }
@@ -2808,8 +2808,8 @@ impl Graph {
         for _ in 0..8 {
             let mut visit = CollectWalk {
                 tree: &self.tree,
-                text: &mut self.text,
-                scale: self.scale,
+                text: &mut self.win.text,
+                scale: self.win.scale,
                 canvas,
                 rects: &rects,
                 shapes: Vec::new(),
@@ -3274,7 +3274,7 @@ impl Graph {
             if !Graph::visible(data) {
                 return None;
             }
-            let segment = compute_segment(&graph.tree, &mut graph.text, el, data, inherited, graph.scale);
+            let segment = compute_segment(&graph.tree, &mut graph.win.text, el, data, inherited, graph.win.scale);
             let mut children = Vec::new();
             Graph::paint_order(&graph.tree, el, data, &mut children);
             // Its segment is from its corner.
@@ -3339,12 +3339,12 @@ impl Graph {
 }
 
 /// The element tree for `extent::grow`, growing extents or inks.
-struct GrowTree<'a> {
-    graph: &'a Graph,
+struct GrowTree<'a, 'w> {
+    graph: &'a Graph<'w>,
     ink: bool,
 }
 
-impl GrowTree<'_> {
+impl GrowTree<'_, '_> {
     /// In its own frame.
     fn rect_of(&self, data: &Node) -> IRect {
         if self.ink { data.ink.get() } else { data.extent.get() }
@@ -3356,7 +3356,7 @@ impl GrowTree<'_> {
     }
 }
 
-impl crate::extent::Grow for GrowTree<'_> {
+impl crate::extent::Grow for GrowTree<'_, '_> {
     type Id = El;
 
     fn parent_of(&self, n: El) -> Option<El> {
@@ -4073,7 +4073,7 @@ impl ChildIndex {
     }
 }
 
-impl Graph {
+impl Graph<'_> {
     /// `el`'s parent's child index, if it keeps one.
     fn index_of_parent(&self, el: El) -> Option<(El, Rc<ChildIndex>)> {
         let parent = self.parent(el)?;

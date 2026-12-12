@@ -356,9 +356,9 @@ fn forget_subtree<V, C: Cache<El, V>>(graph: &Graph, cache: &mut C, e: El) {
 /// Layout rules (`style::LayoutDefaults`) as an inherited attribute
 /// (`style::attribute`): each element's from its parent's record and its own
 /// style (`Graph::resolve_rules`).
-struct Rules<'g>(&'g Graph);
+struct Rules<'g, 'w>(&'g Graph<'w>);
 
-impl Inherit for Rules<'_> {
+impl Inherit for Rules<'_, '_> {
     type Id = El;
     type Value = RulesNode;
 
@@ -385,9 +385,9 @@ impl Inherit for Rules<'_> {
 
 /// The inherited text style (`style::ResolvedText`) as an inherited
 /// attribute: each element's text style over its parent's.
-struct TextStyle<'g>(&'g Graph);
+struct TextStyle<'g, 'w>(&'g Graph<'w>);
 
-impl Inherit for TextStyle<'_> {
+impl Inherit for TextStyle<'_, '_> {
     type Id = El;
     type Value = ResolvedText;
 
@@ -736,7 +736,7 @@ pub fn __element_census() -> Option<String> {
     with(|graph| graph.element_census())
 }
 
-impl Graph {
+impl Graph<'_> {
     fn element_census(&self) -> String {
         use alloc::collections::{BTreeMap, BTreeSet};
         use alloc::format;
@@ -1151,8 +1151,29 @@ impl Node {
     }
 }
 
-pub(crate) struct Graph {
-    tree: Elements,
+/// The window as the frame's stages see it: its state, and the element
+/// columns lent beside it (`ui/OWNERSHIP.md` §4: the columns are their
+/// owner's, `COLUMNS`, not the window's). Reads of window state go through
+/// to `WindowState`.
+pub(crate) struct Graph<'a> {
+    win: &'a mut WindowState,
+    tree: &'a mut Elements,
+}
+
+impl core::ops::Deref for Graph<'_> {
+    type Target = WindowState;
+    #[inline]
+    fn deref(&self) -> &WindowState { self.win }
+}
+
+impl core::ops::DerefMut for Graph<'_> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut WindowState { self.win }
+}
+
+/// What a window keeps besides its element columns: pointer, focus,
+/// overlays, text system, damage, frame bookkeeping.
+pub(crate) struct WindowState {
     /// The elements holding sticky (`Style::sticky`): where they show
     /// follows their scroller's offset and the layout.
     sticky: Vec<El>,
@@ -1284,8 +1305,8 @@ impl crate::routing::Key for El {
 /// each element's bounds and extent in its content space, `places` holding
 /// the shift of the element being searched (scroll containers move their
 /// children by their rounded scroll shift, as painting does).
-struct HitSearch<'a> {
-    graph: &'a Graph,
+struct HitSearch<'a, 'w> {
+    graph: &'a Graph<'w>,
     x: i32,
     y: i32,
     /// The shift and the rotations around the element being searched. Under
@@ -1298,7 +1319,7 @@ struct HitSearch<'a> {
     lists: Vec<Vec<El>>,
 }
 
-impl HitSearch<'_> {
+impl HitSearch<'_, '_> {
     /// Whether `r`, in content space at `place`, holds the pixel: under a
     /// rotation, the pixel's center mapped back into content space.
     fn holds_at(&self, r: &IRect, ((dx, dy), matrix): ((i32, i32), Option<frame::Mat>)) -> bool {
@@ -1340,7 +1361,7 @@ impl HitSearch<'_> {
     }
 }
 
-impl crate::hit::Hit for HitSearch<'_> {
+impl crate::hit::Hit for HitSearch<'_, '_> {
     type Id = El;
 
     fn shows_at(&self, el: El) -> bool {
@@ -1474,8 +1495,26 @@ fn reads_viewport(style: &Style) -> bool {
 }
 
 crate::local::window_local! {
-    static GRAPH: RefCell<Option<Graph>> = RefCell::new(None);
+    static GRAPH: RefCell<Option<WindowState>> = RefCell::new(None);
 }
+
+crate::local::window_local! {
+    /// The window's element columns (`Elements`): owned here, lent to the
+    /// window's stages beside its state (`Graph`).
+    static COLUMNS: RefCell<Option<Elements>> = RefCell::new(None);
+}
+
+/// `f` on the window lent with its columns; `None` when either is missing
+/// or busy.
+fn lend<R>(f: impl FnOnce(&mut Graph<'_>) -> R) -> Option<R> {
+    GRAPH.with(|win| COLUMNS.with(|tree| {
+        let mut win = win.try_borrow_mut().ok()?;
+        let mut tree = tree.try_borrow_mut().ok()?;
+        let mut graph = Graph { win: win.as_mut()?, tree: tree.as_mut()? };
+        Some(f(&mut graph))
+    }))
+}
+
 
 // Graph mutations waiting for the graph (`send`).
 crate::local::window_local! {
@@ -1494,25 +1533,19 @@ crate::local::window_local! {
 /// before and after `f`, so `f` sees every mutation sent before it.
 pub(crate) fn with<R>(f: impl FnOnce(&mut Graph) -> R) -> Option<R> {
     debug_assert!(!crate::rx::in_rule(), "a rule reached the window (graph::with): a rule reads cells only; read the window through a cell the frame writes (bounds, caret places), reactive/FAMILIES.md 3.9");
-    let result = GRAPH.with(|cell| {
-        let mut guard = cell.try_borrow_mut().ok()?;
-        let graph = guard.as_mut()?;
+    lend(|graph| {
         graph.apply_commands();
         let result = f(graph);
         graph.apply_commands();
-        Some(result)
-    });
-    result
+        result
+    })
 }
 
 
 /// The graph as it stands, its queued commands left queued: for what reads
 /// it while another store is busy (the scene's layout measuring text).
 pub(crate) fn peek<R>(f: impl FnOnce(&mut Graph) -> R) -> Option<R> {
-    GRAPH.with(|cell| {
-        let mut guard = cell.try_borrow_mut().ok()?;
-        Some(f(guard.as_mut()?))
-    })
+    lend(f)
 }
 
 /// A mutation of the element graph from view code: bindings, cleanups and
@@ -1565,13 +1598,10 @@ crate::local::window_local! {
 /// Sets attribute `attr` of `el` now, or as soon as the graph is free.
 pub(crate) fn set(el: El, attr: Attr) {
     let mut attr = Some(attr);
-    let set = GRAPH.with(|cell| {
-        let Ok(mut guard) = cell.try_borrow_mut() else { return false };
-        let Some(graph) = guard.as_mut() else { return false };
+    let set = lend(|graph| {
         graph.apply_commands();
         graph.set_attr(el, attr.take().expect("not set yet"));
-        true
-    });
+    }).is_some();
     if !set && let Some(attr) = attr { PENDING.with(|p| p.borrow_mut().push((el, attr))); }
 }
 
@@ -1584,7 +1614,7 @@ pub(crate) fn send(command: Command) {
     let _ = with(|_| ());
 }
 
-impl Graph {
+impl Graph<'_> {
     fn apply_commands(&mut self) {
         // Attributes set while the graph was busy, first: they were set
         // before anything queued now.
@@ -1600,7 +1630,7 @@ impl Graph {
                 Command::Remove(el) => self.remove(el),
                 Command::FocusScope(el, trap) => {
                     let visible = self.focus.focused.and_then(|focused| self.data(focused)).is_some_and(|data| data.state & FOCUS_VISIBLE != 0);
-                    self.focus.modals.push((el, self.focus.focused, visible, trap));
+                    self.win.focus.modals.push((el, self.win.focus.focused, visible, trap));
                     self.focus.modal_focus = Some((el, visible));
                 }
                 Command::Layers(el, layers) => {
@@ -1695,13 +1725,13 @@ pub(crate) fn install(width: f32, height: f32) {
     let viewport = Xy::new(width, height);
     // Keep the fonts and shaping caches across graphs.
     let previous = GRAPH.with(|cell| cell.try_borrow_mut().ok().and_then(|mut slot| slot.take()));
+    drop(COLUMNS.with(|cell| cell.try_borrow_mut().ok().and_then(|mut slot| slot.take())));
     let text = previous.map(|graph| graph.text).or_else(|| SPARE_TEXT.with(|spare| spare.borrow_mut().take())).unwrap_or_else(TextSystem::new);
     let body_style = Arc::new(Style::default());
     let body_params = layout_params(&body_style, None, &ParamsContext { kind: NodeKind::Body, viewport, hidden: false, no_wrap: false, parent_fit: [false; 2], parent_floor: crate::style::ContentFloor::None, defaults: crate::style::LayoutDefaults::CRAFT, scroll: [false; 2] });
-    let tree = Elements::new(body_params, Node::new(NodeKind::Body, body_style));
+    let mut tree = Elements::new(body_params, Node::new(NodeKind::Body, body_style));
     let body = tree.root();
-    let mut graph = Graph {
-        tree,
+    let mut win = WindowState {
         has_watchers: 0,
         text,
         body,
@@ -1754,6 +1784,7 @@ pub(crate) fn install(width: f32, height: f32) {
         clips_cut: CLIPS_CUT.with(core::cell::Cell::get),
         compositor: compositor::Compositor::new(),
     };
+    let mut graph = Graph { win: &mut win, tree: &mut tree };
     // The overlay layer: a window-sized absolute layer above everything,
     // which lets pointer events through except where its content is.
     if let Some(overlay) = graph.create(NodeKind::Box, body, None) {
@@ -1766,8 +1797,10 @@ pub(crate) fn install(width: f32, height: f32) {
         graph.overlay = overlay;
     }
     graph.take_pending_fonts();
-    let replaced = GRAPH.with(|cell| cell.try_borrow_mut().ok().map(|mut slot| slot.replace(graph)));
+    let replaced = GRAPH.with(|cell| cell.try_borrow_mut().ok().map(|mut slot| slot.replace(win)));
+    let replaced_tree = COLUMNS.with(|cell| cell.try_borrow_mut().ok().map(|mut slot| slot.replace(tree)));
     drop(replaced);
+    drop(replaced_tree);
 }
 
 /// Remove the graph. Its text system stays for the next one.
@@ -1775,11 +1808,11 @@ pub(crate) fn uninstall() {
     // Taken out first and dropped after the borrow ends: dropping elements
     // can run code that reads the graph.
     let graph = GRAPH.with(|cell| cell.try_borrow_mut().ok().and_then(|mut slot| slot.take()));
-    if let Some(graph) = graph {
-        let Graph { text, tree, .. } = graph;
+    let tree = COLUMNS.with(|cell| cell.try_borrow_mut().ok().and_then(|mut slot| slot.take()));
+    if let Some(WindowState { text, .. }) = graph {
         SPARE_TEXT.with(|spare| *spare.borrow_mut() = Some(text));
-        drop(tree);
     }
+    drop(tree);
 }
 
 crate::local::ui_local! {
@@ -1827,7 +1860,7 @@ crate::local::ui_local! {
     static PENDING_FONTS: RefCell<Vec<&'static [u8]>> = RefCell::new(Vec::new());
 }
 
-impl Graph {
+impl Graph<'_> {
     /// A font arrived: shape every text again, so text set in a fallback
     /// (or in nothing) takes it, and lay out what moves. Each reshaped text
     /// notes a text change, which `invalidation::flags_for` (verified)
@@ -2203,7 +2236,7 @@ impl Graph {
             }
             // The removed subtree's own reading orders go with it.
             let tree = &self.tree;
-            self.a11y.reading.retain(|&key, _| tree.contains(key));
+            self.win.a11y.reading.retain(|&key, _| tree.contains(key));
         }
         if let Some(parent) = parent {
             self.repaint_rules(parent);
@@ -2214,8 +2247,8 @@ impl Graph {
             self.refresh_has_above(parent);
         }
         let live = |tree: &Elements, el: &El| tree.contains(*el);
-        self.pointer.hovered.retain(|el| live(&self.tree, el));
-        self.pointer.pressed.retain(|el| live(&self.tree, el));
+        self.win.pointer.hovered.retain(|el| live(&self.tree, el));
+        self.win.pointer.pressed.retain(|el| live(&self.tree, el));
         if self.focus.focused.is_some_and(|el| !live(&self.tree, &el)) {
             self.focus.focused = None;
             // The removed subtree held the focus: its ancestors no longer do.
@@ -2223,7 +2256,7 @@ impl Graph {
                 self.set_focus_within(parent, false);
             }
         }
-        for registry in [&mut self.scrolled, &mut self.overlays.anchored, &mut self.overlays.dismissable, &mut self.overlays.screen_sized] {
+        for registry in [&mut self.win.scrolled, &mut self.win.overlays.anchored, &mut self.win.overlays.dismissable, &mut self.win.overlays.screen_sized] {
             registry.retain(|el| live(&self.tree, el));
         }
         self.layout_dirty = true;
@@ -2701,8 +2734,8 @@ impl Graph {
         let Some(data) = self.tree.context(el) else { return };
         let isolates = data.text_part.get().map_or(&[][..], TextPart::isolates);
         let block = match resolved.transform {
-            Transform::None => self.text.shared(data.text(), format, isolates, data.text_spans()),
-            transform => self.text.shared(&transform_text(data.text(), transform), format, &[], &[]),
+            Transform::None => self.win.text.shared(data.text(), format, isolates, data.text_spans()),
+            transform => self.win.text.shared(&transform_text(data.text(), transform), format, &[], &[]),
         };
         if let Some(data) = self.data_mut(el) {
             let part = data.text_part_mut();
@@ -3042,7 +3075,7 @@ impl Graph {
     pub(crate) fn resize(&mut self, width: f32, height: f32) {
         if self.viewport != Xy::new(width, height) { self.scroll_epoch += 1; self.scroll_travel += i64::MAX / 4; { let t = &mut self.tree.touched; t.all = t.watched; } }
         self.viewport = Xy::new(width, height);
-        scene::viewport(&mut self.tree, self.viewport);
+        scene::viewport(&mut self.tree, self.win.viewport);
         // Screen lengths are the only parameters that read the window; the
         // solver re-evaluates whatever the new window size reaches.
         let screen_sized = self.overlays.screen_sized.clone();
@@ -3726,7 +3759,7 @@ pub(crate) enum AfterLayout {
     Reveal(El),
 }
 
-impl Graph {
+impl Graph<'_> {
     /// Ask for `request` after the next layout. A newer request of the
     /// same kind for the same element replaces the older; reveals keep only
     /// the last (focus moved on).
@@ -3762,7 +3795,7 @@ impl Graph {
     }
 }
 
-impl Graph {
+impl Graph<'_> {
     /// What conditions read changes with: the state bits and the layout.
     pub(crate) fn condition_epoch(&self) -> (u64, u64) {
         (self.state_epoch, self.geometry_epoch)

@@ -88,7 +88,7 @@ fn scene_units(scene: &Scene) -> Vec<Drawn> {
     out
 }
 
-impl Graph {
+impl Graph<'_> {
     /// A fresh paint of every element, ignoring the cached segments.
     pub(crate) fn full_paint(&mut self) -> FullPaint {
         let roots = self.flatten_effects();
@@ -105,7 +105,7 @@ impl Graph {
         if !Graph::visible(data) {
             return;
         }
-        let segment = compute_segment(&self.tree, &mut self.text, el, data, inherited, self.scale);
+        let segment = compute_segment(&self.tree, &mut self.win.text, el, data, inherited, self.win.scale);
         let mut scene = Scene::default();
         // Where its operations land: at its origin (`Segment::landing`),
         // under its place's shift, folded as `Scene::resolved` folds it.
@@ -128,7 +128,7 @@ impl Graph {
         // `scene` holds this segment's units in order, as drawn.
         for ((op, glyph, _), unit) in scene_units(&scene).into_iter().zip(&units) {
             // Units with no footprint draw nothing, but the replay holds them.
-            let footprint = place.device(segment.unit_footprint(*unit, &mut self.text, self.scale));
+            let footprint = place.device(segment.unit_footprint(*unit, &mut self.win.text, self.win.scale));
             let (opaque, color) = segment.unit_opaque(*unit);
             paint.units.push(ModelUnit { op, glyph, clips: resolved_clips.clone(), footprint, opaque: place.device_opaque(opaque), color });
         }

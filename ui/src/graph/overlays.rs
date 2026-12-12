@@ -3,7 +3,7 @@
 #[allow(unused_imports)]
 use super::*;
 
-impl Graph {
+impl Graph<'_> {
     pub(crate) fn set_anchor(&mut self, el: El, anchor: Option<AnchorSpec>) {
         if let Some(data) = self.data_mut(el) {
             if let Some(extra) = data.extra_for(anchor.is_some()) {

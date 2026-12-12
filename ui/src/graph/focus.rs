@@ -3,7 +3,7 @@
 #[allow(unused_imports)]
 use super::*;
 
-impl Graph {
+impl Graph<'_> {
     /// Whether it takes focus: focusable and not disabled (a disabled
     /// control takes no focus, as in HTML).
     pub(crate) fn takes_focus(data: &Node) -> bool {

@@ -485,7 +485,7 @@ fn flat(data: &Node) -> bool {
     !frame::rotates(data) && data.style.opacity >= 1.0 && Graph::visible(data)
 }
 
-impl Graph {
+impl Graph<'_> {
     /// The index of `el`'s scroll layer when `el` is a composited scroll
     /// container.
     pub(crate) fn layer_of_container(&self, el: El) -> Option<usize> {
@@ -582,7 +582,7 @@ impl Graph {
     /// effect layer for a while.
     pub(crate) fn note_fading(&mut self, el: El) {
         if self.compositing {
-            self.compositor.fade_until(el, self.frame + 1 + LINGER);
+            self.win.compositor.fade_until(el, self.win.frame + 1 + LINGER);
         }
     }
 
