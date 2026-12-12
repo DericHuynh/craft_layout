@@ -91,7 +91,7 @@ mod template;
 pub use template::{Item, Template};
 pub(crate) use template::{InRow, Row as TemplateRow};
 mod bind;
-mod layout;
+pub(crate) mod layout;
 pub use layout::CaretPlaces;
 pub(crate) use layout::{new_frame, sync_layout};
 pub use root::*;

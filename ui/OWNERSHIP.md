@@ -499,8 +499,17 @@ value, only its readers.
   reader runs again (one input).
 - **What it replaced.** O5's members per output, which the round hook
   re-measured, every one, whenever layout moved at all: O(readers) per
-  frame. Conditions that are not local still do that (they read other
-  elements', any of them), as do caret places (`tree`).
+  frame. That path is gone (no `tree` input, no `geom` members, no
+  re-measure loop).
+- **Conditions and carets.** A condition that is not local notes what
+  each of its terms read while it is measured (`layout::note`): a group
+  its chain and the group's state member, a peer the children lists of
+  its ancestors (`kids`, listed when a child comes, goes or moves) and the
+  peer's state member, a layout fact its chain and subtree, a container
+  query its chain, a preference the preferences input. Its rule then
+  reads those members. State words are a dense member per slot, touched
+  when the word changes. Caret places read their element's chain and
+  subtree; a text laid out again lists its slot.
 
 Measured (`tests/geometry_readers.rs`: a list whose every row reads its
 bounds; ms per edit, release, against the commit before):
@@ -517,7 +526,9 @@ bounds; ms per edit, release, against the commit before):
 An edit that moves no reader costs the same with any number of readers;
 one that moves them all costs what their rules do. With no reader (the
 bench app) nothing is listed: filter, select, mark_10pct and resize at
-1,000 rows are within 0.7% in instructions. The test checks every reader
+1,000 rows are within 0.7% in instructions (with conditions and carets
+moved too: mark_10pct −0.3%, edit +2.9%, the last all in libc's memcpy at
+the same call count). The test checks every reader
 after each kind of edit, and fails if `touch` is skipped; the UI suite,
 its audit build (`CRAFT_AUDIT=1`: every rule recomputed after a settled
 frame) and `CRAFT_SCENE_STYLE=check` pass.

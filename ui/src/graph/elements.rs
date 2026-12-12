@@ -111,6 +111,8 @@ pub(crate) struct Touched {
     pub(crate) watched: bool,
     pub(crate) slots: Vec<u32>,
     pub(crate) shifted: Vec<u32>,
+    /// Parents whose children came, went or moved (what peers read).
+    pub(crate) kids: Vec<u32>,
     pub(crate) all: bool,
 }
 
@@ -129,10 +131,15 @@ impl Touched {
         if self.shifted.len() < Self::LISTED { self.shifted.push(parent) } else { self.all = true; self.shifted = Vec::new(); }
     }
 
+    pub(crate) fn note_kids(&mut self, parent: u32) {
+        if !self.watched || self.all { return; }
+        if self.kids.len() < Self::LISTED { self.kids.push(parent) } else { self.all = true; self.kids = Vec::new(); }
+    }
+
     /// What was listed since the last take; the lists emptied.
-    pub(crate) fn take(&mut self) -> (Vec<u32>, Vec<u32>, bool) {
+    pub(crate) fn take(&mut self) -> (Vec<u32>, Vec<u32>, Vec<u32>, bool) {
         let all = core::mem::replace(&mut self.all, false);
-        (core::mem::take(&mut self.slots), core::mem::take(&mut self.shifted), all)
+        (core::mem::take(&mut self.slots), core::mem::take(&mut self.shifted), core::mem::take(&mut self.kids), all)
     }
 }
 
@@ -340,6 +347,7 @@ impl Elements {
         let el = El { index, generation: self.space.generation(index) };
         self.attach(el, parent, before.filter(|&b| self.parent(b) == Some(parent)));
         self.touched.note(el.index);
+        self.touched.note_kids(parent.index);
         super::scene::linked(self, el);
         Some(el)
     }
@@ -360,6 +368,8 @@ impl Elements {
         if self.parent(el) == Some(parent) && self.next_sibling(el) == before {
             return true;
         }
+        if let Some(old) = self.parent(el) { self.touched.note_kids(old.index); }
+        self.touched.note_kids(parent.index);
         self.detach(el);
         self.attach(el, parent, before);
         let hidden = self.slot(parent).is_some_and(|slot| slot.hidden);
@@ -373,6 +383,7 @@ impl Elements {
     /// is the root.
     pub(crate) fn remove(&mut self, el: El) -> bool {
         if self.parent(el).is_none() { return false; }
+        if let Some(old) = self.parent(el) { self.touched.note_kids(old.index); }
         super::scene::unlinked(self, el);
         self.detach(el);
         let mut stack = alloc::vec![el.index];

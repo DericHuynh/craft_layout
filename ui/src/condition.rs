@@ -243,16 +243,23 @@ impl Expr {
 impl Kind {
     fn holds(&self, el: crate::graph::El, own: u64) -> bool {
         use crate::graph;
+        use crate::rx::layout::{note, Read};
+        let slot = |el: crate::graph::El| el.slot_index() as u32;
+        // What each term reads is noted (`note`): the output's rule reads
+        // those members, so it runs again when one of them is touched.
         let state_of = |el: Option<crate::graph::El>| {
+            if let Some(el) = el { note(Read::State(slot(el))); }
             el.and_then(|el| graph::with(|graph| graph.state_word(el))).unwrap_or(0)
         };
         match *self {
             Kind::Own(bit) => own as u32 & bit != 0,
             Kind::OwnEnabled(bit) => own as u32 & bit != 0 && own as u32 & crate::graph::DISABLED == 0,
             Kind::Has(bit) => (own >> 32) as u32 & bit != 0,
-            Kind::Group(name, bit) => state_of(graph::with(|graph| graph.group_of(el, name)).flatten()) as u32 & bit != 0,
-            Kind::Peer(name, bit) => state_of(graph::with(|graph| graph.peer_of(el, name)).flatten()) as u32 & bit != 0,
+            Kind::Group(name, bit) => { note(Read::Chain(slot(el))); state_of(graph::with(|graph| graph.group_of(el, name)).flatten()) as u32 & bit != 0 }
+            Kind::Peer(name, bit) => { note(Read::Peers(slot(el))); state_of(graph::with(|graph| graph.peer_of(el, name)).flatten()) as u32 & bit != 0 }
             Kind::Fact(fact) => {
+                note(Read::Chain(slot(el)));
+                note(Read::Subtree(slot(el)));
                 let word = graph::with(|graph| graph.facts_word(el)).unwrap_or(0);
                 let bit = |at: u32| word >> at & 1 == 1;
                 let line = (word >> 32) as u32;
@@ -264,8 +271,9 @@ impl Kind {
                     Fact::Line(n) => bit(4) && line == n,
                 }
             }
-            Kind::Pref(name) => PREFS.with(|prefs| prefs.borrow().iter().find(|pref| pref.name == name).is_some_and(|pref| pref.on.get())),
+            Kind::Pref(name) => { note(Read::Prefs); PREFS.with(|prefs| prefs.borrow().iter().find(|pref| pref.name == name).is_some_and(|pref| pref.on.get())) }
             Kind::Container { name, horizontal, below, px } => {
+                note(Read::Chain(slot(el)));
                 let container = graph::with(|graph| graph.container_of(el, name)).flatten();
                 let bounds = container.and_then(|c| graph::with(|graph| graph.bounds(c)).flatten());
                 bounds.is_some_and(|bounds| {

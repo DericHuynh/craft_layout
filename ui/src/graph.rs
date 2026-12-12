@@ -2694,6 +2694,8 @@ impl Graph {
             return;
         }
         let no_wrap_changed = data.text_style().no_wrap != resolved.no_wrap;
+        // Its text laid out again: what reads its carets runs again.
+        self.tree.touched.note(el.slot_index() as u32);
         // The text is read in place: the tree and the text system are
         // separate fields.
         let Some(data) = self.tree.context(el) else { return };
