@@ -448,6 +448,22 @@ impl Place {
 /// Every pixel, before any clip.
 pub(crate) const UNCLIPPED: IRect = IRect { x0: i32::MIN / 4, y0: i32::MIN / 4, x1: i32::MAX / 4, y1: i32::MAX / 4 };
 
+/// `rects` less `holes`.
+fn less(rects: Vec<IRect>, holes: &[IRect]) -> Vec<IRect> {
+    let mut rects = rects;
+    let mut part = Vec::new();
+    for hole in holes {
+        let mut next = Vec::with_capacity(rects.len());
+        for piece in rects {
+            part.clear();
+            damage::subtract::<crate::memory::Heap>(&piece, hole, &mut part);
+            next.extend(part.iter().copied().filter(|p| !damage::is_empty(p)));
+        }
+        rects = next;
+    }
+    rects
+}
+
 /// `r` moved by `shift` (see `space::shifted`, verified).
 fn shifted(r: IRect, (dx, dy): (i32, i32)) -> IRect {
     crate::space::shifted(&crate::space::bounded(&r), dx, dy)
@@ -2018,10 +2034,33 @@ fn diff_damage(old: &Segment, new: &Segment, place: &Place, text: &mut TextSyste
     }
 }
 
+/// Pixels a frame copies on the canvas before its passes: those `src`
+/// holds land `by` device pixels on, at `dst()`. All of a frame's moves
+/// read the canvas as the last frame left it (a renderer copies through a
+/// scratch texture), and their destinations are disjoint. Translation
+/// acting on the canvas (FAMILIES_UI.md §4.4): what lies there is the last
+/// frame's paint of rows that only moved, so it is this frame's paint of
+/// them (`proofs/repaint.rs`, `moved_repaint_is_full_repaint`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PixelMove {
+    pub src: IRect,
+    pub by: (i32, i32),
+}
+
+impl PixelMove {
+    /// Where the pixels land.
+    pub fn dst(&self) -> IRect {
+        shifted(self.src, self.by)
+    }
+}
+
 /// A frame for the canvas: the damage it repaints and, for each damage
 /// rectangle, the operations it replays there, in paint order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Frame {
+    /// Pixels to move first (`PixelMove`); empty unless
+    /// `debug::set_pixel_moves` is on.
+    pub moves: Vec<PixelMove>,
     /// Device-pixel rectangles. The frame clears each to the background and
     /// replays its pass inside it; the canvas keeps every other pixel.
     pub damage: Vec<IRect>,
@@ -2796,7 +2835,9 @@ impl Graph<'_> {
         // still timing out need the next ones.)
         let frame = self.frame;
         self.paint_dirty = self.compositor.needs_frames(frame);
-        Frame { damage, passes, full, layers, retired, composited: self.compositing, composite }
+        // A full frame repaints everything: nothing to move.
+        let moves = if full { self.moves.clear(); Vec::new() } else { core::mem::take(&mut self.moves) };
+        Frame { moves, damage, passes, full, layers, retired, composited: self.compositing, composite }
     }
 
     /// The passes for `damage` over the scope's elements: each rectangle's
@@ -3163,6 +3204,25 @@ impl Graph<'_> {
             if to_end { debug_assert_eq!(at, None, "a run to the end reaches the last child"); }
         }
         let frame = (self.frame + 1) as u32;
+        // Moving pixels: the other children's ink where the move reads or
+        // lands (`move_run`), before any row moves.
+        let moving = self.pixel_moves && !self.compositing && self.data(parent).is_some_and(|data| data.z_children == 0);
+        let mut others: Vec<IRect> = Vec::new();
+        if moving {
+            for (r, run) in runs.iter().enumerate() {
+                let rows = run.rows.borrow();
+                let dy = run.shift.get().1;
+                let near = |top: i32, bottom: i32| meets(top, bottom, dy) || meets(top, bottom, dy.saturating_add(by.1));
+                if !near(rows.top_min, rows.bottom_max) { continue; }
+                for k in 0..rows.children.len() {
+                    if !near(rows.tops[k], rows.bottoms[k]) { continue; }
+                    let moves = rows.plain[k] && parts.iter().any(|&(pr, lo, hi)| pr == r && lo <= k && k < hi);
+                    if !moves && let Some(data) = self.data(rows.children[k]) && Graph::visible(data) {
+                        others.push(data.ink_in());
+                    }
+                }
+            }
+        }
         let mut shown = IRect::default();
         let (mut low, mut high) = (i32::MAX, i32::MIN);
         let mut seen: Vec<El> = Vec::new();
@@ -3219,6 +3279,8 @@ impl Graph<'_> {
                 }
             }
         }
+        // Where the rows showed (each was there, `by` back).
+        let was = shown;
         for el in seen {
             if let Some(data) = self.data(el) && Graph::visible(data) {
                 shown = damage::union(&shown, &data.ink_in());
@@ -3226,7 +3288,13 @@ impl Graph<'_> {
             if let Some(data) = self.data_mut(el) { data.painted = frame; }
         }
         self.tools.work.reused += count as u64;
-        if !damage::is_empty(&shown) { self.add_layer_damage(None, inner.device(shown)); }
+        if !damage::is_empty(&shown) {
+            if moving {
+                self.move_run(parent, &inner, was, shown, by, &others);
+            } else {
+                self.add_layer_damage(None, inner.device(shown));
+            }
+        }
         // The parent's extent and ink reach as far as its rows now do
         // (within its own, across; a clip's hold its bounds already).
         if !clipping && low < high {
@@ -3249,6 +3317,125 @@ impl Graph<'_> {
         }
         self.paint_dirty = true;
         true
+    }
+
+    /// Damage for rows of `parent` that moved by `by` whole device pixels
+    /// and nothing else, which showed within `was` and show within
+    /// `shown` (both in its children's space, `inner`'s): where it can,
+    /// the canvas moves their pixels (`PixelMove`) and only what the move
+    /// cannot bring is damaged. `others` holds the ink of `parent`'s other
+    /// children near them.
+    ///
+    /// Each pixel the move lands on (outside the damage) then has, in the
+    /// new frame, the old frame's stack one move back with every unit
+    /// moved: `proofs/repaint.rs`'s `solid_backdrop_moves`, whose premises
+    /// are what is checked here:
+    /// - below the children, one solid opaque color where the move reads
+    ///   and lands, and nothing painted after them there
+    ///   (`BackdropWalk`, from `parent`'s whole-pixel place);
+    /// - the moved rows' units the same, moved by `by` (they changed in
+    ///   nothing else: `Elements::take_runs`), and the renderer moves whole
+    ///   pixels exactly (COMPOSITOR.md §2);
+    /// - no other child paints where the move reads or lands: its ink
+    ///   `x` (what it shows that the damage does not repaint lies in it)
+    ///   and `x + by` are cut from the destination;
+    /// - no clip changes the pixels it reads or lands on: both lie in the
+    ///   interior of the clips around the rows.
+    fn move_run(&mut self, parent: El, inner: &Place, was: IRect, shown: IRect, by: (i32, i32), others: &[IRect]) {
+        let all = inner.device(shown);
+        let others: Vec<IRect> = others.iter().map(|&other| shifted(other, inner.shift)).collect();
+        let lands = if inner.matrix.is_some() { None } else { self.move_pixels(parent, inner, shifted(was, inner.shift), by, &others) };
+        let Some(lands) = lands else {
+            self.add_layer_damage(None, all);
+            return;
+        };
+        for r in less(vec![all], &lands) {
+            self.add_layer_damage(None, r);
+        }
+    }
+
+    /// `el` scrolled: its content moved `by` device pixels, all of it
+    /// (`scroll_shift`). With pixel moves on and nothing in it that stays
+    /// put (sticky), its pixels in its scrollport move and only what comes
+    /// into view is damaged (`move_pixels`). False, having noted nothing,
+    /// where that does not apply.
+    pub(crate) fn move_scrolled(&mut self, el: El, by: (i32, i32)) -> bool {
+        if !self.pixel_moves || self.compositing || self.full_repaint || !framed() || by == (0, 0) {
+            return false;
+        }
+        if self.sticky.iter().any(|&s| self.is_below(s, el)) {
+            return false;
+        }
+        let (_, place, layer) = self.context_at(el);
+        if layer.is_some() || place.matrix.is_some() {
+            return false;
+        }
+        let Some(data) = self.data(el) else { return false };
+        if !Graph::visible(data) || rotates(data) {
+            return false;
+        }
+        // Where its children show, as the scroll left it.
+        let inner = child_place(&self.tree, el, data, &place, self.scale);
+        let port = damage::intersection(&inner.interior, &self.viewport_px());
+        let Some(lands) = self.move_pixels(el, &inner, port, by, &[]) else { return false };
+        // Its clip region less what moved in: what comes into view.
+        for r in less(vec![inner.clip], &lands) {
+            self.add_layer_damage(None, r);
+        }
+        true
+    }
+
+    /// Move the canvas's pixels of `parent`'s children within `was`
+    /// (device pixels) by `by`, where `proofs/repaint.rs`'s
+    /// `solid_backdrop_moves` holds (see `move_run`): what lies below them
+    /// there is one solid opaque color, nothing painted after them reaches
+    /// there, neither does what the destinations leave out (`others`, and
+    /// each moved by `by`), and both ends lie inside the clips around the
+    /// children (`inner.interior`). The destinations, or `None` having
+    /// moved nothing.
+    ///
+    /// The damage noted so far is where the canvas is not the last frame's
+    /// paint: where it lies inside what moves, it moves too (translation
+    /// acts on the damage as on the pixels).
+    fn move_pixels(&mut self, parent: El, inner: &Place, was: IRect, by: (i32, i32), others: &[IRect]) -> Option<Vec<IRect>> {
+        let canvas = self.viewport_px();
+        let interior = damage::intersection(&inner.interior, &canvas);
+        let back = shifted(interior, (-by.0, -by.1));
+        let src = damage::intersection(&damage::intersection(&was, &interior), &back);
+        if by == (0, 0) || damage::is_empty(&src) || inner.matrix.is_some() {
+            return None;
+        }
+        let dst = shifted(src, by);
+        // One solid opaque color behind the children, nothing after them.
+        let port = damage::union(&src, &dst);
+        let mut scope = WalkScope::flat(self.body);
+        scope.cut.push(parent);
+        let solid = {
+            let mut visit = BackdropWalk::new(&self.tree, self.scale, port, parent, rgba8(self.background), &scope, canvas);
+            if let Some(root) = self.tree.view(scope.start) {
+                crate::walk::walk::<crate::memory::Heap, _>(&mut visit, root);
+            }
+            let (color, clean) = visit.result();
+            clean && color.is_some_and(|c| c & 0xff == 0xff)
+        };
+        if !solid {
+            return None;
+        }
+        let holes: Vec<IRect> = others.iter().flat_map(|&other| [other, shifted(other, by)]).collect();
+        let lands = less(vec![dst], &holes);
+        // Destinations stay disjoint, and few.
+        const PIECES: usize = 8;
+        if lands.is_empty() || lands.len() > PIECES || lands.iter().any(|d| self.moves.iter().any(|m| damage::intersects(&m.dst(), d))) {
+            return None;
+        }
+        let carried: Vec<IRect> = self.damage.iter().map(|d| damage::intersection(d, &src)).filter(|d| !damage::is_empty(d)).map(|d| shifted(d, by)).collect();
+        for d in carried {
+            self.add_layer_damage(None, d);
+        }
+        for d in &lands {
+            self.moves.push(PixelMove { src: shifted(*d, (-by.0, -by.1)), by });
+        }
+        Some(lands)
     }
 
     /// Whether `el` is strictly below `ancestor`.

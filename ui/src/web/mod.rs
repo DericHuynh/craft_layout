@@ -519,24 +519,11 @@ impl WebApp {
         // Shifts travel as whole device pixels (`op::SHIFT`): the canvas
         // moves pixels exactly, as a composited layer does.
         let frame = graph::with(|graph| graph.paint_frame())?;
+        // The wire carries no pixel moves (`Frame::moves`): the 2D canvas
+        // draws shifts folded into coordinates, which a whole-pixel move
+        // does not keep exactly, so its host leaves them off.
         #[cfg(feature = "std")]
-        if let Some(previous) = &mut self.checked {
-            let scale = graph::with(|graph| graph.scale).unwrap_or(1.0);
-            let resolved = frame.clone().resolved(scale);
-            let result = graph::with(|graph| {
-                let after = graph.full_paint();
-                let result = match previous.as_ref() {
-                    Some(before) => graph::check_frame(graph, before, &after, &resolved),
-                    None if resolved.full => graph::check_frame(graph, &after, &after, &resolved),
-                    None => Err("the first checked frame must repaint everything".into()),
-                };
-                *previous = Some(after);
-                result
-            });
-            if let Some(Err(error)) = result {
-                panic!("an incremental frame differs from a full repaint: {error}");
-            }
-        }
+        self.check(&frame);
         let background = graph::with(|graph| graph.background)?;
         self.frame.clear();
         encode_frame(&frame, background, &mut self.frame, &mut self.icons);
@@ -583,8 +570,31 @@ impl WebApp {
             return None;
         }
         let frame = graph::with(|graph| graph.paint_frame())?;
+        #[cfg(feature = "std")]
+        self.check(&frame);
         let background = graph::with(|graph| graph.background)?;
         Some((frame, background))
+    }
+
+    /// With `check_frames` on: `frame` against a fresh full paint.
+    #[cfg(feature = "std")]
+    fn check(&mut self, frame: &crate::graph::Frame) {
+        let Some(previous) = &mut self.checked else { return };
+        let scale = graph::with(|graph| graph.scale).unwrap_or(1.0);
+        let resolved = frame.clone().resolved(scale);
+        let result = graph::with(|graph| {
+            let after = graph.full_paint();
+            let result = match previous.as_ref() {
+                Some(before) => graph::check_frame(graph, before, &after, &resolved),
+                None if resolved.full => graph::check_frame(graph, &after, &after, &resolved),
+                None => Err("the first checked frame must repaint everything".into()),
+            };
+            *previous = Some(after);
+            result
+        });
+        if let Some(Err(error)) = result {
+            panic!("an incremental frame differs from a full repaint: {error}");
+        }
     }
 
     pub fn repaint_all(&mut self) {

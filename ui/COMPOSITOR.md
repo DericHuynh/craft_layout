@@ -351,6 +351,88 @@ paints in exactly one layer, and its damage goes to that layer, whatever
 the nesting: scroll layers inside scroll layers, an effect root that is
 also a scroll container.
 
+## 11. Pixel moves (2026-12-12)
+
+Compositing keeps a scroll container's content apart so that scrolling
+moves it instead of repainting it. Rows that move inside a list (a row
+inserted above them, a row above them growing) got no such treatment:
+flat, the engine kept their paint records (FAMILIES_UI.md §4.4) but
+repainted their pixels; composited, it re-rastered every tile the layer
+holds ahead of the view, two to three times the flat cost. Pixel moves give
+translation the same standing on the canvas as in paint: a frame may copy
+pixels before its passes.
+
+**The construct.** A frame is `Frame { moves, damage, passes }`. Each
+`PixelMove { src, by }` copies the pixels `src` holds to `src + by`; every
+move reads the canvas as the last frame left it, and destinations are
+disjoint. Then the passes repaint the damage as before. `proofs/repaint.rs`
+proves, for every painting function the renderer may have:
+
+- `moved_repaint_is_full_repaint`: if outside the damage each pixel a move
+  lands on has, in the new frame, the old frame's stack one move back with
+  each unit moved (`corresponds`), and every other pixel the same stack as
+  before, the canvas equals a full repaint. A unit moved by whole device
+  pixels paints each pixel as the unit did one move back (`translates`):
+  the renderer premise of §2, which `PaintOp::Shift` gives the GPU.
+- `solid_backdrop_moves`: that premise holds where both frames are a
+  background part ending in one solid opaque color, the moved units, and a
+  foreground part painting nothing there.
+
+The engine checks exactly the second theorem's premises before moving
+(`Graph::move_pixels`): the solid opaque color behind the children where
+the move reads and lands, and nothing painted after them there
+(`BackdropWalk`, as for a scroll layer's backdrop); the moved rows changed
+in nothing but their offset (`Elements::take_runs`); every other child's
+ink `x` and `x + by` cut from the destination (whatever the damage will
+not repaint of it lies in `x`); both ends inside the clips' interiors. The
+damage noted so far moves with the pixels it lies in (translation acts on
+the damage as on the canvas). `WebApp::check_frames` checks the first
+theorem's premise on every frame, pixel cell by pixel cell, comparing each
+unit with its partner by what it draws before its shift, its shift moved
+by the move, and its clips (moved with it, or leaving both pixels alone).
+
+**Where.** Two places move pixels, both flat (compositing off):
+
+- a run of rows shifted at once (`shift_run`): the destination is their old
+  ink moved, inside their parent's clip; what it leaves (the strip they
+  uncover or move into, and the rows that changed) is damaged;
+- a scroll container scrolled (`move_scrolled`): its whole scrollport
+  moves; only what comes into view is damaged (the blit scroll of a flat
+  browser, kept exact).
+
+A scroll container's offset limit changing without its content moving (its
+content grew at offset 0) no longer repaints its scrollport: paint reads
+the scroll only as its device shift (`scroll_shift`), which did not change.
+
+**Renderers.** `craft_ui_gpu` copies through a scratch texture
+(`Renderer::move_pixels`), sources first, in the frame's submission. The
+2D canvas wire carries no moves (shifts are folded into coordinates
+there, which a whole-pixel copy does not keep exactly), so
+`debug::set_pixel_moves` stays off by default and off with compositing.
+`gpu/tests/pixel_moves.rs` compares moved frames with a full repaint pixel
+for pixel on a GPU; `tests/pixel_moves.rs` runs the inbox under the frame
+checker at three scales.
+
+**Measured** (the inbox, 1280 × 800 at scale 1, pixels repainted per
+frame; `tests/pixel_moves.rs`):
+
+| frame (three rounds) | before | moves off | moves on |
+|---|---:|---:|---:|
+| a row's preview grows, rows below shift | 659k–756k | 375k–494k | 155k–251k |
+| a row inserted at the top | 661k–756k | 661k–756k | 135k–285k |
+| the list scrolled 120 px | 659k–756k | 659k–756k | 127k–129k |
+| star, mark 10%, select, remove | unchanged | unchanged | unchanged |
+
+"Before" is the parent commit; "moves off" has only the scroll-limit fix
+(the grown row's frame no longer repaints the scrollport). At scale 2
+the insert goes from 2.64M–3.02M to 0.54M–1.14M px, the scroll from
+2.64M–3.02M to 0.51M. What stays repainted is the row that changed and the
+strip the move uncovers.
+
+At fractional scales rows' edges fall between pixels and the damage widens
+around them to the canvas (`Graph::widened`), moves or not: the next thing
+to fix for phones.
+
 ## F. Phone measurement (2026-12-01)
 
 The phone bench (the craft_ui Phone Bench artifact: the gallery with a

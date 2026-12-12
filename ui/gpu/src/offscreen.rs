@@ -97,7 +97,7 @@ impl Gpu {
             }
         } else {
             let passes: Vec<(IRect, &craft_ui::render::Scene)> = frame.damage.iter().copied().zip(frame.passes.iter()).collect();
-            self.renderer.render(&self.device, &self.queue, &target.texture, &passes, background, scale, &mut glyph);
+            self.renderer.render_frame(&self.device, &self.queue, &target.texture, &frame.moves, &passes, background, scale, &mut glyph);
             self.compositor.stats = Default::default();
         }
     }

@@ -4,7 +4,7 @@
 //! the GPU renderer draws text with. `craft_ui_gpu`, `craft_ui_desktop` and
 //! the software renderer (`soft`) are built on it; an app does not need it.
 
-pub use crate::graph::{Composite, Frame, LayerFrame, LayerTransform};
+pub use crate::graph::{Composite, Frame, LayerFrame, LayerTransform, PixelMove};
 pub use crate::paint::{Backend, Open, PaintOp, PathCommand, Scene, corner_radii, to_svg, within_corners, within_shape};
 
 /// Damage: the window's changed area as a short list of rectangles.

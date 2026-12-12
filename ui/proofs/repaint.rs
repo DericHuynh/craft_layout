@@ -16,6 +16,17 @@
 //!   rectangles, where every pixel outside them has the same stack in both
 //!   frames, yield exactly the canvas a full repaint of the new frame
 //!   yields, at every pixel.
+//! - `moved_repaint_is_full_repaint`: translation acting on the canvas.
+//!   Before the passes a frame may move pixels: each pixel a move lands on
+//!   takes the value the canvas had `(dx, dy)` back, all moves reading the
+//!   canvas as it was. Outside the passes, a pixel a move lands on needs, in
+//!   the new frame, the old frame's stack one move back with each unit
+//!   moved (`corresponds`; `translates` is the renderer's whole-pixel shift
+//!   premise, COMPOSITOR.md §2); every other pixel the same stack as before.
+//!   Then the canvas equals a full repaint. `solid_backdrop_moves` gives
+//!   that premise from what craft_ui checks before moving a run of rows:
+//!   one solid opaque color behind them, the rows moved unit for unit, and
+//!   nothing else painting where the move reads or lands.
 //! - `pass_selection`: a pass may replay any selection of the new frame's
 //!   units that keeps every unit meeting its rectangle, starting at the
 //!   last unit painting all of the rectangle opaquely.
@@ -380,6 +391,284 @@ pub proof fn incremental_repaint_is_full_repaint(
         assert(!damaged(passes, x, y) ==> stack(old, x, y) == stack(new, x, y));
         passes_pixel(apply, prev, old, new, passes, bg, x, y);
     }
+}
+
+// Pixel moves: translation acting on the canvas.
+
+/// Unit `b` is unit `a` moved by `(dx, dy)` whole device pixels: at every
+/// pixel it covers, paints opaquely and paints exactly what `a` does one
+/// move back, whatever lies below. This is the renderer premise of
+/// COMPOSITOR.md §2 (`PaintOp::Shift`: a pixel's value depends only on its
+/// place relative to the operation), stated for one pair of units.
+pub open spec fn translates(apply: Apply, a: Op, b: Op, dx: int, dy: int) -> bool {
+    &&& b.color == a.color
+    &&& forall|x: int, y: int| #[trigger] contains(b.footprint, x, y) == contains(a.footprint, x - dx, y - dy)
+    &&& forall|x: int, y: int| #[trigger] contains(b.opaque, x, y) == contains(a.opaque, x - dx, y - dy)
+    &&& forall|p: int, x: int, y: int| #[trigger] apply(b.paint, p, x, y) == apply(a.paint, p, x - dx, y - dy)
+}
+
+/// Stack `b` at `(x, y)` shows what stack `a` shows at `(x - dx, y - dy)`,
+/// unit by unit: the same base, and each covering unit painting at `(x, y)`
+/// as its partner does one move back.
+pub open spec fn corresponds(apply: Apply, a: Stack, b: Stack, dx: int, dy: int, x: int, y: int) -> bool {
+    &&& a.base == b.base
+    &&& a.over.len() == b.over.len()
+    &&& forall|i: int, p: int| 0 <= i < a.over.len() ==> #[trigger] apply(b.over[i].paint, p, x, y) == apply(a.over[i].paint, p, x - dx, y - dy)
+}
+
+proof fn paint_over_corresponds(apply: Apply, a: Seq<Op>, b: Seq<Op>, from: int, dx: int, dy: int, x: int, y: int)
+    requires
+        a.len() == b.len(),
+        forall|i: int, p: int| 0 <= i < a.len() ==> #[trigger] apply(b[i].paint, p, x, y) == apply(a[i].paint, p, x - dx, y - dy),
+    ensures paint_over(apply, b, from, x, y) == paint_over(apply, a, from, x - dx, y - dy),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        let (ra, rb) = (a.drop_last(), b.drop_last());
+        assert forall|i: int, p: int| 0 <= i < ra.len() implies #[trigger] apply(rb[i].paint, p, x, y) == apply(ra[i].paint, p, x - dx, y - dy) by {
+            assert(ra[i] == a[i] && rb[i] == b[i]);
+        }
+        paint_over_corresponds(apply, ra, rb, from, dx, dy, x, y);
+        let below = paint_over(apply, ra, from, x - dx, y - dy);
+        assert(apply(b[b.len() - 1].paint, below, x, y) == apply(a[a.len() - 1].paint, below, x - dx, y - dy));
+    }
+}
+
+/// Corresponding stacks show the same color, the second one move on.
+pub proof fn corresponding_stacks_show_alike(apply: Apply, a: Stack, b: Stack, bg: int, dx: int, dy: int, x: int, y: int)
+    requires corresponds(apply, a, b, dx, dy, x, y),
+    ensures shown(apply, b, bg, x, y) == shown(apply, a, bg, x - dx, y - dy),
+{
+    let from = match a.base { Some(c) => c, None => bg };
+    paint_over_corresponds(apply, a.over, b.over, from, dx, dy, x, y);
+}
+
+/// A copy of the canvas's pixels: those that `src` held land `(dx, dy)` on.
+pub struct Move {
+    pub dst: IRect,
+    pub dx: int,
+    pub dy: int,
+}
+
+/// The move a pixel takes its value from, if any (a later one wins).
+pub open spec fn move_at(moves: Seq<Move>, x: int, y: int) -> Option<Move>
+    decreases moves.len()
+{
+    if moves.len() == 0 {
+        None
+    } else if contains(moves.last().dst, x, y) {
+        Some(moves.last())
+    } else {
+        move_at(moves.drop_last(), x, y)
+    }
+}
+
+/// The canvas after the moves, from `prev`: every move reads `prev`, so
+/// they apply at once (the renderer copies through a texture of its own).
+pub open spec fn moved(prev: spec_fn(int, int) -> int, moves: Seq<Move>, x: int, y: int) -> int {
+    match move_at(moves, x, y) {
+        Some(m) => prev(x - m.dx, y - m.dy),
+        None => prev(x, y),
+    }
+}
+
+/// The moved canvas as a canvas.
+pub open spec fn moved_canvas(prev: spec_fn(int, int) -> int, moves: Seq<Move>) -> spec_fn(int, int) -> int {
+    |x: int, y: int| moved(prev, moves, x, y)
+}
+
+/// The passes over any canvas showing the new frame wherever they do not
+/// repaint yield a full repaint of the new frame.
+proof fn passes_over(apply: Apply, base: spec_fn(int, int) -> int, new: Seq<Op>, passes: Seq<Pass>, bg: int, x: int, y: int)
+    requires
+        all_honest(apply, new),
+        forall|i: int| 0 <= i < passes.len() ==> all_honest(apply, #[trigger] passes[i].ops),
+        !damaged(passes, x, y) ==> base(x, y) == render(apply, new, bg, x, y),
+        forall|i: int| 0 <= i < passes.len() && #[trigger] contains(passes[i].rect, x, y) ==> stack(passes[i].ops, x, y) == stack(new, x, y),
+    ensures repainted(apply, base, passes, bg, x, y) == render(apply, new, bg, x, y),
+    decreases passes.len(),
+{
+    render_is_shown(apply, new, bg, x, y);
+    if passes.len() == 0 {
+        assert(!damaged(passes, x, y));
+    } else if contains(passes.last().rect, x, y) {
+        let i = passes.len() - 1;
+        assert(contains(passes[i].rect, x, y));
+        assert(all_honest(apply, passes[i].ops));
+        render_is_shown(apply, passes[i].ops, bg, x, y);
+    } else {
+        let rest = passes.drop_last();
+        assert forall|i: int| 0 <= i < rest.len() implies all_honest(apply, #[trigger] rest[i].ops) by {
+            assert(rest[i] == passes[i]);
+        }
+        assert forall|i: int| 0 <= i < rest.len() && #[trigger] contains(rest[i].rect, x, y) implies stack(rest[i].ops, x, y) == stack(new, x, y) by {
+            assert(rest[i] == passes[i]);
+        }
+        if damaged(passes, x, y) {
+            let i = choose|i: int| 0 <= i < passes.len() && #[trigger] contains(passes[i].rect, x, y);
+            assert(i < passes.len() - 1);
+            assert(contains(rest[i].rect, x, y));
+            assert(damaged(rest, x, y));
+        }
+        passes_over(apply, base, new, rest, bg, x, y);
+    }
+}
+
+/// Moves, then passes. The canvas shows the old frame. Outside the passes'
+/// rectangles, a pixel no move lands on has the same stack in both frames,
+/// and a pixel move `m` lands on has, in the new frame, the stack the old
+/// frame has one move back, unit for unit moved by `m`
+/// (`corresponds`). Inside each pass's rectangle its replay has the new
+/// frame's stack. Then every pixel equals a full repaint of the new frame.
+///
+/// With no moves this is `incremental_repaint_is_full_repaint`; a move
+/// takes pixels out of the damage that a translation of what they show
+/// would otherwise put in it.
+pub proof fn moved_repaint_is_full_repaint(
+    apply: Apply,
+    prev: spec_fn(int, int) -> int,
+    old: Seq<Op>,
+    new: Seq<Op>,
+    moves: Seq<Move>,
+    passes: Seq<Pass>,
+    bg: int,
+)
+    requires
+        all_honest(apply, old),
+        all_honest(apply, new),
+        forall|i: int| 0 <= i < passes.len() ==> all_honest(apply, #[trigger] passes[i].ops),
+        forall|x: int, y: int| #[trigger] prev(x, y) == render(apply, old, bg, x, y),
+        forall|x: int, y: int| !damaged(passes, x, y) && #[trigger] move_at(moves, x, y).is_none() ==> stack(old, x, y) == stack(new, x, y),
+        forall|x: int, y: int| !damaged(passes, x, y) && #[trigger] move_at(moves, x, y).is_some() ==> {
+            let m = move_at(moves, x, y).unwrap();
+            corresponds(apply, stack(old, x - m.dx, y - m.dy), stack(new, x, y), m.dx, m.dy, x, y)
+        },
+        forall|i: int, x: int, y: int|
+            0 <= i < passes.len() && #[trigger] contains(passes[i].rect, x, y) ==> stack(passes[i].ops, x, y) == stack(new, x, y),
+    ensures forall|x: int, y: int| #[trigger] repainted(apply, moved_canvas(prev, moves), passes, bg, x, y) == render(apply, new, bg, x, y),
+{
+    let base = moved_canvas(prev, moves);
+    assert forall|x: int, y: int| #[trigger] repainted(apply, base, passes, bg, x, y) == render(apply, new, bg, x, y) by {
+        if !damaged(passes, x, y) {
+            render_is_shown(apply, new, bg, x, y);
+            match move_at(moves, x, y) {
+                Some(m) => {
+                    assert(prev(x - m.dx, y - m.dy) == render(apply, old, bg, x - m.dx, y - m.dy));
+                    render_is_shown(apply, old, bg, x - m.dx, y - m.dy);
+                    corresponding_stacks_show_alike(apply, stack(old, x - m.dx, y - m.dy), stack(new, x, y), bg, m.dx, m.dy, x, y);
+                }
+                None => {
+                    assert(prev(x, y) == render(apply, old, bg, x, y));
+                    render_is_shown(apply, old, bg, x, y);
+                }
+            }
+        }
+        passes_over(apply, base, new, passes, bg, x, y);
+    }
+}
+
+/// The stack after `ops` from stack `s`.
+pub open spec fn stack_from(s: Stack, ops: Seq<Op>, x: int, y: int) -> Stack
+    decreases ops.len()
+{
+    if ops.len() == 0 { s } else { step(stack_from(s, ops.drop_last(), x, y), ops.last(), x, y) }
+}
+
+proof fn stack_concat(a: Seq<Op>, b: Seq<Op>, x: int, y: int)
+    ensures stack(a + b, x, y) == stack_from(stack(a, x, y), b, x, y),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        stack_concat(a, b.drop_last(), x, y);
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        assert((a + b).last() == b.last());
+    }
+}
+
+/// Units missing a pixel leave its stack alone.
+proof fn stack_from_missing(s: Stack, ops: Seq<Op>, x: int, y: int)
+    requires forall|i: int| 0 <= i < ops.len() ==> !contains(#[trigger] ops[i].footprint, x, y),
+    ensures stack_from(s, ops, x, y) == s,
+    decreases ops.len(),
+{
+    if ops.len() > 0 {
+        let rest = ops.drop_last();
+        assert forall|i: int| 0 <= i < rest.len() implies !contains(#[trigger] rest[i].footprint, x, y) by { assert(rest[i] == ops[i]); }
+        stack_from_missing(s, rest, x, y);
+        assert(!contains(ops[ops.len() - 1].footprint, x, y));
+    }
+}
+
+/// Units moved one for one, from corresponding stacks, keep them
+/// corresponding.
+proof fn moved_units_correspond(apply: Apply, sa: Stack, sb: Stack, a: Seq<Op>, b: Seq<Op>, dx: int, dy: int, x: int, y: int)
+    requires
+        corresponds(apply, sa, sb, dx, dy, x, y),
+        a.len() == b.len(),
+        forall|i: int| 0 <= i < a.len() ==> translates(apply, #[trigger] a[i], b[i], dx, dy),
+    ensures corresponds(apply, stack_from(sa, a, x - dx, y - dy), stack_from(sb, b, x, y), dx, dy, x, y),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        let (ra, rb) = (a.drop_last(), b.drop_last());
+        assert forall|i: int| 0 <= i < ra.len() implies translates(apply, #[trigger] ra[i], rb[i], dx, dy) by {
+            assert(ra[i] == a[i] && rb[i] == b[i]);
+        }
+        moved_units_correspond(apply, sa, sb, ra, rb, dx, dy, x, y);
+        let (u, v) = (a[a.len() - 1], b[b.len() - 1]);
+        assert(translates(apply, u, v, dx, dy));
+        assert(contains(v.footprint, x, y) == contains(u.footprint, x - dx, y - dy));
+        assert(contains(v.opaque, x, y) == contains(u.opaque, x - dx, y - dy));
+        let (pa, pb) = (stack_from(sa, ra, x - dx, y - dy), stack_from(sb, rb, x, y));
+        if contains(v.footprint, x, y) && !contains(v.opaque, x, y) {
+            let (na, nb) = (pa.over.push(u), pb.over.push(v));
+            assert forall|i: int, p: int| 0 <= i < na.len() implies #[trigger] apply(nb[i].paint, p, x, y) == apply(na[i].paint, p, x - dx, y - dy) by {
+                if i < pa.over.len() {
+                    assert(na[i] == pa.over[i] && nb[i] == pb.over[i]);
+                } else {
+                    assert(na[i] == u && nb[i] == v);
+                    assert(apply(v.paint, p, x, y) == apply(u.paint, p, x - dx, y - dy));
+                }
+            }
+        }
+    }
+}
+
+/// Where a move may take pixels out of the damage. Both frames are a
+/// background part, the moved units and a foreground part: the old frame
+/// `pre ++ s ++ post`, the new one `pre2 ++ s2 ++ post2`, each unit of `s2`
+/// its partner in `s` moved by `(dx, dy)`. At `(x, y)` in the new frame and
+/// one move back in the old, the background parts end in the same solid
+/// opaque color with nothing over it, and the foreground parts paint
+/// nothing. Then the stacks correspond. This is what craft_ui checks before
+/// it moves a run of rows (`Graph::move_run`): the solid color behind their
+/// parent's children (`frame::BackdropWalk`), the moved rows and nothing
+/// painted after them, nor any other child, where the move lands or reads.
+pub proof fn solid_backdrop_moves(
+    apply: Apply,
+    pre: Seq<Op>, s: Seq<Op>, post: Seq<Op>,
+    pre2: Seq<Op>, s2: Seq<Op>, post2: Seq<Op>,
+    color: int, dx: int, dy: int, x: int, y: int,
+)
+    requires
+        stack(pre, x - dx, y - dy) == (Stack { base: Some(color), over: Seq::empty() }),
+        stack(pre2, x, y) == (Stack { base: Some(color), over: Seq::empty() }),
+        s.len() == s2.len(),
+        forall|i: int| 0 <= i < s.len() ==> translates(apply, #[trigger] s[i], s2[i], dx, dy),
+        forall|i: int| 0 <= i < post.len() ==> !contains(#[trigger] post[i].footprint, x - dx, y - dy),
+        forall|i: int| 0 <= i < post2.len() ==> !contains(#[trigger] post2[i].footprint, x, y),
+    ensures corresponds(apply, stack(pre + s + post, x - dx, y - dy), stack(pre2 + s2 + post2, x, y), dx, dy, x, y),
+{
+    let base = Stack { base: Some(color), over: Seq::empty() };
+    moved_units_correspond(apply, base, base, s, s2, dx, dy, x, y);
+    stack_concat(pre, s, x - dx, y - dy);
+    stack_concat(pre2, s2, x, y);
+    stack_concat(pre + s, post, x - dx, y - dy);
+    stack_concat(pre2 + s2, post2, x, y);
+    stack_from_missing(stack(pre + s, x - dx, y - dy), post, x - dx, y - dy);
+    stack_from_missing(stack(pre2 + s2, x, y), post2, x, y);
 }
 
 // Selecting a pass's units.

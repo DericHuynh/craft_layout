@@ -184,6 +184,9 @@ pub struct Renderer {
     pub stats: Stats,
     /// Each job's stats in the last batch.
     pub job_stats: Vec<Stats>,
+    /// What pixel moves copy through (`move_pixels`), as large as the
+    /// largest target moved in.
+    scratch: Option<wgpu::Texture>,
 }
 
 /// One target a batch draws: `passes` (device rectangles in its space and
@@ -278,6 +281,7 @@ impl Renderer {
             align: u64::from(device.limits().min_storage_buffer_offset_alignment).max(16),
             stats: Stats::default(),
             job_stats: Vec::new(),
+            scratch: None,
         }
     }
 
@@ -291,6 +295,58 @@ impl Renderer {
         glyph: &mut dyn FnMut(FontKey, u32) -> Vec<f32>,
     ) {
         self.render_at(device, queue, target, (0, 0), passes, background, dpr, glyph);
+    }
+
+    /// A frame of the canvas: its pixel moves (`Frame::moves`), then its
+    /// passes, in one submission.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_frame(
+        &mut self, device: &wgpu::Device, queue: &wgpu::Queue, target: &wgpu::Texture, moves: &[craft_ui::render::PixelMove], passes: &[(IRect, &Scene)], background: Rgba, dpr: f32,
+        glyph: &mut dyn FnMut(FontKey, u32) -> Vec<f32>,
+    ) {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("craft_ui frame") });
+        self.move_pixels(device, &mut encoder, target, moves);
+        let jobs = [Job { target, origin: (0, 0), passes: passes.to_vec(), background, clear: true }];
+        self.record(device, &mut encoder, &jobs, dpr, glyph);
+        self.submit(queue, encoder);
+    }
+
+    /// Copy each move's source to its destination in `target`. Every move
+    /// reads `target` as it was: the sources go into a scratch texture
+    /// first, then each comes back `by` on. Whole texels, so exact.
+    pub fn move_pixels(&mut self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, target: &wgpu::Texture, moves: &[craft_ui::render::PixelMove]) {
+        let (width, height) = (target.width() as i32, target.height() as i32);
+        let whole = IRect { x0: 0, y0: 0, x1: width, y1: height };
+        // Inside the target at both ends (the engine keeps them so).
+        let moves: Vec<(IRect, (i32, i32))> = moves
+            .iter()
+            .filter_map(|m| {
+                let back = IRect { x0: whole.x0 - m.by.0, y0: whole.y0 - m.by.1, x1: whole.x1 - m.by.0, y1: whole.y1 - m.by.1 };
+                let src = craft_ui::render::damage::intersection(&craft_ui::render::damage::intersection(&m.src, &whole), &back);
+                (!craft_ui::render::damage::is_empty(&src)).then_some((src, m.by))
+            })
+            .collect();
+        if moves.is_empty() {
+            return;
+        }
+        if self.scratch.as_ref().is_none_or(|t| t.width() < target.width() || t.height() < target.height()) {
+            let (w, h) = self.scratch.as_ref().map_or((0, 0), |t| (t.width(), t.height()));
+            self.scratch = Some(frame_texture(device, w.max(target.width()), h.max(target.height()), "craft_ui pixel moves"));
+        }
+        let scratch = self.scratch.as_ref().expect("made above");
+        let copy = |encoder: &mut wgpu::CommandEncoder, from: &wgpu::Texture, to: &wgpu::Texture, r: IRect, (dx, dy): (i32, i32)| {
+            encoder.copy_texture_to_texture(
+                wgpu::TexelCopyTextureInfo { texture: from, mip_level: 0, origin: wgpu::Origin3d { x: r.x0 as u32, y: r.y0 as u32, z: 0 }, aspect: wgpu::TextureAspect::All },
+                wgpu::TexelCopyTextureInfo { texture: to, mip_level: 0, origin: wgpu::Origin3d { x: (r.x0 + dx) as u32, y: (r.y0 + dy) as u32, z: 0 }, aspect: wgpu::TextureAspect::All },
+                wgpu::Extent3d { width: (r.x1 - r.x0) as u32, height: (r.y1 - r.y0) as u32, depth_or_array_layers: 1 },
+            );
+        };
+        for &(src, _) in &moves {
+            copy(encoder, target, scratch, src, (0, 0));
+        }
+        for &(src, by) in &moves {
+            copy(encoder, scratch, target, src, by);
+        }
     }
 
     /// `render` into a target holding device pixels `origin` to `origin +

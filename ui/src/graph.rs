@@ -37,12 +37,43 @@ use crate::memory::RustVec;
 use crate::style::attribute::{self, Cache, Inherit};
 use inputs::Watched;
 pub(crate) use inputs::Change;
-pub use frame::Frame;
+pub use frame::{Frame, PixelMove};
 pub use compositor::{Composite, LayerFrame, LayerTransform};
 
 crate::local::ui_local! {
     static COMPOSITING: core::cell::Cell<bool> = core::cell::Cell::new(false);
     static CLIPS_CUT: core::cell::Cell<bool> = core::cell::Cell::new(false);
+    static PIXEL_MOVES: core::cell::Cell<bool> = core::cell::Cell::new(pixel_moves_by_default());
+}
+
+/// `CRAFT_PIXEL_MOVES` set (a std build): pixel moves on from the start, so
+/// a test suite runs with them (its frame checks then check the moves).
+fn pixel_moves_by_default() -> bool {
+    #[cfg(feature = "std")]
+    {
+        std::env::var_os("CRAFT_PIXEL_MOVES").is_some()
+    }
+    #[cfg(not(feature = "std"))]
+    {
+        false
+    }
+}
+
+/// Let frames move pixels (`Frame::moves`): rows that only moved by whole
+/// device pixels over one solid color are copied on the canvas, not
+/// repainted (`proofs/repaint.rs`, `moved_repaint_is_full_repaint`). For a
+/// renderer that applies the moves before the passes and draws whole-pixel
+/// shifts exactly (`craft_ui_gpu`); not the 2D canvas, whose wire
+/// (`WebApp::frame`) carries no moves. Off by default, and while
+/// compositing.
+pub fn set_pixel_moves(on: bool) {
+    PIXEL_MOVES.with(|cell| cell.set(on));
+    with(|graph| {
+        if graph.pixel_moves != on {
+            graph.pixel_moves = on;
+            graph.invalidate_all();
+        }
+    });
 }
 
 /// The renderer antialiases a shape its clip cuts differently from the
@@ -1278,6 +1309,10 @@ pub(crate) struct WindowState {
     pub(crate) compositing: bool,
     /// The renderer's clips cut shapes inexactly (`set_clips_cut`).
     pub(crate) clips_cut: bool,
+    /// Frames may move pixels (`set_pixel_moves`).
+    pub(crate) pixel_moves: bool,
+    /// This frame's pixel moves so far (`Graph::move_run`).
+    pub(crate) moves: Vec<frame::PixelMove>,
     /// The compositor's layers and what it keeps between frames.
     compositor: compositor::Compositor,
     /// Where the pointer is and what it holds: hovered and pressed paths, its position, a drag.
@@ -1782,6 +1817,8 @@ pub(crate) fn install(width: f32, height: f32) {
         painted_theme: None,
         compositing: COMPOSITING.with(core::cell::Cell::get),
         clips_cut: CLIPS_CUT.with(core::cell::Cell::get),
+        pixel_moves: PIXEL_MOVES.with(core::cell::Cell::get),
+        moves: Vec::new(),
         compositor: compositor::Compositor::new(),
     };
     let mut graph = Graph { win: &mut win, tree: &mut tree };
@@ -2542,6 +2579,9 @@ impl Graph<'_> {
     /// does.
     pub(crate) fn scroll_to(&mut self, el: El, offset: (f32, f32)) {
         let max = self.scroll_max(el);
+        let scale = self.scale;
+        // Paint reads the scroll only as its content's device shift.
+        let shift_before = self.data(el).map(|data| frame::scroll_shift(data, scale));
         if let Some(data) = self.data_mut(el)
             && let Some(state) = data.scroll()
         {
@@ -2562,9 +2602,21 @@ impl Graph<'_> {
                 let moved = (offset.0 - before.0).abs() + (offset.1 - before.1).abs();
                 self.scroll_travel += (moved * self.scale) as i64 + 2;
             }
+            let shift_after = self.data(el).map(|data| frame::scroll_shift(data, scale));
             if self.layer_of_container(el).is_some() {
                 // Composited: its layer lands elsewhere this frame (the
                 // compositor composites it whole); nothing repaints.
+                let _ = change.classes();
+                self.paint_dirty = true;
+                self.geometry_epoch += 1;
+            } else if offset == before && shift_after == shift_before {
+                // Only its limit changed (its content grew or shrank), and
+                // not where its content lands: nothing it paints changed.
+                let _ = change.classes();
+            } else if let (Some(was), Some(now)) = (shift_before, shift_after)
+                && self.move_scrolled(el, (was.0 - now.0, was.1 - now.1))
+            {
+                // Its content moved on the canvas, as a layer's would.
                 let _ = change.classes();
                 self.paint_dirty = true;
                 self.geometry_epoch += 1;

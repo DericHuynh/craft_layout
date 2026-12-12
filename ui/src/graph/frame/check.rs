@@ -29,6 +29,13 @@ pub(crate) struct ModelUnit {
     /// Where it paints `color` whatever lies below.
     pub opaque: IRect,
     pub color: u32,
+    /// The device shift it is drawn at (`PaintOp::Shift`), and what it
+    /// draws before that shift: a unit moved by whole device pixels keeps
+    /// `local` and adds the move to `shift`.
+    pub shift: (i32, i32),
+    pub local: (PaintOp, Option<(u32, u32, u32)>),
+    /// Its clips as drawn, each with the shift it is drawn at.
+    pub chain: Rc<[((i32, i32), PaintOp)]>,
 }
 
 /// A fresh full paint: every element's segment computed anew, and the
@@ -121,16 +128,29 @@ impl Graph<'_> {
         // The clips as the resolved frame draws them.
         let resolved_clips: Rc<[PaintOp]> = Scene { ops: place.clips.to_vec(), glyphs: Default::default() }.resolved(self.scale).ops.into();
         scene.ops.push(PaintOp::Shift { x: mine.shift.0, y: mine.shift.1 });
+        let mut local = Scene::default();
         for index in 0..segment.ops.len() {
             super::append_op(&mut scene, &segment, index, at);
+            super::append_op(&mut local, &segment, index, at);
         }
         let scene = scene.resolved(self.scale);
+        let chain = clip_chain(&place.clips);
         // `scene` holds this segment's units in order, as drawn.
-        for ((op, glyph, _), unit) in scene_units(&scene).into_iter().zip(&units) {
+        for (((op, glyph, _), (local_op, local_glyph, _)), unit) in scene_units(&scene).into_iter().zip(scene_units(&local)).zip(&units) {
             // Units with no footprint draw nothing, but the replay holds them.
             let footprint = place.device(segment.unit_footprint(*unit, &mut self.win.text, self.win.scale));
             let (opaque, color) = segment.unit_opaque(*unit);
-            paint.units.push(ModelUnit { op, glyph, clips: resolved_clips.clone(), footprint, opaque: place.device_opaque(opaque), color });
+            paint.units.push(ModelUnit {
+                op,
+                glyph,
+                clips: resolved_clips.clone(),
+                footprint,
+                opaque: place.device_opaque(opaque),
+                color,
+                shift: mine.shift,
+                local: (local_op, local_glyph),
+                chain: chain.clone(),
+            });
         }
         let next_inherited = inherited.child(data);
         let next = child_place(&self.tree, el, data, parent, self.scale);
@@ -193,6 +213,86 @@ impl Graph<'_> {
             self.full_paint_node(child, &next_inherited, &next, paint);
         }
     }
+}
+
+/// Clips as drawn (`Place::clips`: each after the shift it is drawn at),
+/// each with that shift.
+fn clip_chain(clips: &[PaintOp]) -> Rc<[((i32, i32), PaintOp)]> {
+    let mut shift = (0, 0);
+    let mut out = Vec::new();
+    for op in clips {
+        match *op {
+            PaintOp::Shift { x, y } => shift = (x, y),
+            ref op => out.push((shift, op.clone())),
+        }
+    }
+    out.into()
+}
+
+/// Whether unit `b` at `(x, y)` paints as unit `a` does `by` back: the
+/// renderer premise `translates` of `proofs/repaint.rs` at one pixel. Both
+/// draw the same before their shifts, `b`'s shift is `a`'s moved by `by`,
+/// and each clip around them either moved with them or changes neither
+/// pixel (both lie in its interior).
+fn translates(a: &ModelUnit, b: &ModelUnit, by: (i32, i32), (x, y): (i32, i32), scale: f32) -> bool {
+    let unaffected = |(shift, op): &((i32, i32), PaintOp), (x, y): (i32, i32)| match op {
+        PaintOp::PushClip { bounds, radius, .. } => contains(&super::shifted(super::clip_interior(bounds, radius, scale), *shift), x, y),
+        _ => false,
+    };
+    a.local == b.local
+        && a.color == b.color
+        && (b.shift.0, b.shift.1) == (a.shift.0 + by.0, a.shift.1 + by.1)
+        && a.chain.len() == b.chain.len()
+        && a.chain.iter().zip(b.chain.iter()).all(|(ca, cb)| {
+            ca.1 == cb.1 && ((cb.0.0, cb.0.1) == (ca.0.0 + by.0, ca.0.1 + by.1) || (cb.0 == ca.0 && unaffected(cb, (x, y)) && unaffected(ca, (x - by.0, y - by.1))))
+        })
+}
+
+/// Within `piece`, outside the damage, where move `by` lands: every cell
+/// the units' edges cut it into has, in the new frame, the old frame's
+/// stack `by` back with each unit moved (`corresponds` in
+/// `proofs/repaint.rs`).
+fn check_moved_cells(old: &[ModelUnit], new: &[ModelUnit], piece: &IRect, by: (i32, i32), scale: f32) -> Result<(), String> {
+    let back = super::shifted(*piece, (-by.0, -by.1));
+    let old: Vec<ModelUnit> = old.iter().filter(|u| damage::intersects(&u.footprint, &back)).cloned().collect();
+    let new: Vec<ModelUnit> = new.iter().filter(|u| damage::intersects(&u.footprint, piece)).cloned().collect();
+    let (mut xs, mut ys) = (vec![piece.x0, piece.x1], vec![piece.y0, piece.y1]);
+    let mut edges = |rect: IRect| {
+        xs.extend([rect.x0, rect.x1].into_iter().filter(|&x| piece.x0 < x && x < piece.x1));
+        ys.extend([rect.y0, rect.y1].into_iter().filter(|&y| piece.y0 < y && y < piece.y1));
+    };
+    for unit in &new {
+        edges(unit.footprint);
+        edges(unit.opaque);
+    }
+    for unit in &old {
+        edges(super::shifted(unit.footprint, by));
+        edges(super::shifted(unit.opaque, by));
+    }
+    // Clip interiors bound where a static clip leaves a unit alone.
+    for unit in old.iter().chain(&new) {
+        for (shift, op) in unit.chain.iter() {
+            if let PaintOp::PushClip { bounds, radius, .. } = op {
+                let inside = super::shifted(super::clip_interior(bounds, radius, scale), *shift);
+                edges(inside);
+                edges(super::shifted(inside, by));
+            }
+        }
+    }
+    xs.sort_unstable();
+    xs.dedup();
+    ys.sort_unstable();
+    ys.dedup();
+    for &y in &ys[..ys.len() - 1] {
+        for &x in &xs[..xs.len() - 1] {
+            let (a, b) = (stack(&old, x - by.0, y - by.1), stack(&new, x, y));
+            let alike = a.0 == b.0 && a.1.len() == b.1.len() && a.1.iter().zip(&b.1).all(|(ua, ub)| translates(ua, ub, by, (x, y), scale));
+            if !alike {
+                return Err(format!("pixel ({x}, {y}) a move by {by:?} lands on, outside the damage, is not the old one moved: {a:?} vs {b:?}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn contains(r: &IRect, x: i32, y: i32) -> bool {
@@ -292,24 +392,48 @@ pub(crate) fn check_frame(graph: &Graph, before: &FullPaint, after: &FullPaint, 
     let (old, new) = (&before.units, &after.units);
     let shows = |units: &[ModelUnit]| -> Vec<ModelUnit> { units.iter().filter(|unit| !damage::is_empty(&unit.footprint)).cloned().collect() };
     let (old_shown, new_shown) = (shows(old), shows(new));
+    // `rects` less `holes`.
+    let less = |rects: Vec<IRect>, holes: &mut dyn Iterator<Item = IRect>| -> Vec<IRect> {
+        let mut rects = rects;
+        let mut pieces = Vec::new();
+        for hole in holes {
+            let mut next = Vec::new();
+            for piece in rects {
+                pieces.clear();
+                damage::subtract::<crate::memory::Heap>(&piece, &hole, &mut pieces);
+                next.extend(pieces.iter().copied().filter(|piece| !damage::is_empty(piece)));
+            }
+            rects = next;
+        }
+        rects
+    };
+    if frame.full && !frame.moves.is_empty() {
+        return Err(format!("a full frame moves pixels: {:?}", frame.moves));
+    }
+    // The moves read and land on the canvas, and land apart.
+    let canvas = graph.viewport_px();
+    for (i, m) in frame.moves.iter().enumerate() {
+        if !damage::includes_rect(&canvas, &m.src) || !damage::includes_rect(&canvas, &m.dst()) {
+            return Err(format!("move {m:?} reaches off the canvas {canvas:?}"));
+        }
+        if let Some(n) = frame.moves[..i].iter().find(|n| damage::intersects(&n.dst(), &m.dst())) {
+            return Err(format!("moves {n:?} and {m:?} land on the same pixels"));
+        }
+    }
     if !frame.full {
         let (old_free, new_free) = unmatched(&old_shown, &new_shown);
         let free = old_shown.iter().zip(&old_free).chain(new_shown.iter().zip(&new_free)).filter(|(_, free)| **free).map(|(unit, _)| unit.footprint);
-        let mut pieces = Vec::new();
         for footprint in free {
-            // The footprint outside the damage.
-            let mut outside = vec![footprint];
-            for rect in &frame.damage {
-                let mut next = Vec::new();
-                for piece in outside {
-                    pieces.clear();
-                    damage::subtract::<crate::memory::Heap>(&piece, rect, &mut pieces);
-                    next.extend(pieces.iter().copied().filter(|piece| !damage::is_empty(piece)));
-                }
-                outside = next;
-            }
+            // The footprint outside the damage and every move's landing.
+            let outside = less(vec![footprint], &mut frame.damage.iter().copied().chain(frame.moves.iter().map(|m| m.dst())));
             for piece in outside {
                 check_cells(&old_shown, &new_shown, &piece)?;
+            }
+        }
+        // Where a move lands, outside the damage: the old frame moved.
+        for m in &frame.moves {
+            for piece in less(vec![m.dst()], &mut frame.damage.iter().copied()) {
+                check_moved_cells(&old_shown, &new_shown, &piece, m.by, graph.scale)?;
             }
         }
     }

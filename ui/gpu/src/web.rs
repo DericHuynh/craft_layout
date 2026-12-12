@@ -268,7 +268,7 @@ impl Gpu {
         } else {
             self.compositor.stats = Default::default();
             let passes: Vec<(IRect, &Scene)> = frame.damage.iter().copied().zip(frame.passes.iter()).collect();
-            self.renderer.render(&self.device, &self.queue, &self.target, &passes, background, scale, &mut outline);
+            self.renderer.render_frame(&self.device, &self.queue, &self.target, &frame.moves, &passes, background, scale, &mut outline);
         }
         let t_acquire = now_ms();
         let surface_texture = match self.surface.get_current_texture() {

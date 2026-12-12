@@ -2,7 +2,7 @@
 //! what a frame did (`Work`), where elements were made (`record_sites`),
 //! warnings the engine logged, and toggles for the compositor.
 
-pub use crate::graph::{Work, record_sites, set_clips_cut, set_compositing};
+pub use crate::graph::{Work, record_sites, set_clips_cut, set_compositing, set_pixel_moves};
 pub use crate::log::take_warnings;
 
 /// Records which condition layers apply to each element, for
