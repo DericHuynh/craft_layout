@@ -28,6 +28,7 @@ dependencies = [
  "craft_css",
  "craft_flat",
  "craft_layout",
+ "craft_space",
  "rand",
  "rayon-core",
  "roxmltree",
@@ -40,6 +41,10 @@ dependencies = [
  "arrayvec",
  "libm",
 ]
+
+[[package]]
+name = "craft_space"
+version = "0.1.0"
 
 [[package]]
 name = "crossbeam-deque"

@@ -21,6 +21,7 @@
 //! Lengths are in units of 1/65536 px, as `craft_layout`'s `Lu`.
 #![no_std]
 extern crate alloc;
+use craft_space::Paged;
 #[cfg(feature = "std")]
 extern crate std;
 
@@ -1040,11 +1041,11 @@ pub struct Tree {
     text_table: Table<Text>,
     grids: Table<Grid>,
     /// Text nodes' records, by payload; freed ones listed.
-    texts: Vec<TextNode>,
+    texts: Paged<TextNode>,
     free_texts: Vec<u32>,
     /// The measured texts' measures ([`Measure`]), by text record: where
     /// one is, it gives the text's size (its words and steps are not read).
-    measures: Vec<Option<Measured>>,
+    measures: Paged<Option<Measured>>,
     /// The texts' words (widths, units of 1/65536 px): their content, from
     /// which lines are broken when a solve asks, nothing derived kept.
     words: Vec<u32>,
@@ -1248,7 +1249,7 @@ impl Tree {
         let mut tree = Tree {
             parent: Vec::new(), last: Vec::new(), next: Vec::new(), kind: Vec::new(), payload: Vec::new(), generation: Vec::new(), free: Vec::new(),
             stacks: Table::new(Stack::DEFAULT), leaves: Table::new(Leaf::DEFAULT), text_table: Table::new(Text::DEFAULT), grids: Table::new(Grid::DEFAULT),
-            texts: Vec::new(), free_texts: Vec::new(), measures: Vec::new(), words: Vec::new(),
+            texts: Paged::new(), free_texts: Vec::new(), measures: Paged::new(), words: Vec::new(),
             items: Vec::new(), item_table: Table::new(Item::default()), frame_ids: Vec::new(), frame_table: Table::new(Frame::DEFAULT), decl_frames: Default::default(), shape: 1, facts: Vec::new(),
             kept: [Kept::default(), Kept::default()], contents: Default::default(), min_contents: Default::default(), hypotheticals: Default::default(), in_hypothetical: Default::default(), pure_mins: Vec::new(), window: [0; 2],
             solved: false, dirty: Vec::new(), reframed: Vec::new(), added: Vec::new(), relinked: Vec::new(), rekeep: Vec::new(), freed: Vec::new(), numbered: false, next_slot: None, wide: Default::default(), is_wide: Vec::new(), wraps_seen: Default::default(), any_wrap: Default::default(),

@@ -108,7 +108,7 @@ pub(crate) struct Flat {
     /// The measured texts' keys (`View::measurer`): a text is measured
     /// again where its key changed.
     /// `NO_KEY` where none (a key is a counter's value, never that).
-    keys: Vec<u64>,
+    keys: craft_space::Paged<u64>,
     /// Whether the last run's rectangles were craft_flat's.
     pub(crate) published: bool,
     /// Elements declared with a free layout: their children are free
@@ -117,7 +117,7 @@ pub(crate) struct Flat {
     /// Each node's corner (x, y) as the last walk placed it, by slot, from
     /// its parent's corner (the root's from the window's): a subtree a walk
     /// skips keeps its own. Where a walk of a subtree alone starts.
-    corners: Vec<[craft_flat::Len; 2]>,
+    corners: craft_space::Paged<[craft_flat::Len; 2]>,
     /// Whether a walk placed the slot's node since it was mapped.
     placed: Vec<bool>,
     /// A walk's scratch: the ancestors of the node it is at (the walk is
@@ -135,7 +135,7 @@ pub(crate) struct Flat {
     open_left: Vec<u32>,
     /// Each node's size as the last walk placed it, by slot; and whether
     /// it stood across its own stack's axis in this walk.
-    sizes: Vec<[Len; 2]>,
+    sizes: craft_space::Paged<[Len; 2]>,
     steady: Vec<bool>,
     /// The children of long stacks in runs (`craft_planes::runs`): a
     /// child's corner (`corners`) and published rectangle add its run's
@@ -175,7 +175,7 @@ impl Flat {
         let (mut tree, node) = Tree::new(spec);
         // Its nodes are the scene's elements: element `e` in slot `e`.
         tree.numbered();
-        let mut flat = Flat { specs, tree, uncarried, keys: Vec::new(), published: false, free: alloc::collections::BTreeSet::new(), corners: Vec::new(), placed: Vec::new(), above: Vec::new(), open: Vec::new(), marked: Vec::new(), open_left: Vec::new(), sizes: Vec::new(), steady: Vec::new(), rects, shifted: Vec::new(), pending: Vec::new(), run: 1, declared_in: Vec::new(), seen: Vec::new(), stamp: 0 };
+        let mut flat = Flat { specs, tree, uncarried, keys: craft_space::Paged::new(), published: false, free: alloc::collections::BTreeSet::new(), corners: craft_space::Paged::new(), placed: Vec::new(), above: Vec::new(), open: Vec::new(), marked: Vec::new(), open_left: Vec::new(), sizes: craft_space::Paged::new(), steady: Vec::new(), rects, shifted: Vec::new(), pending: Vec::new(), run: 1, declared_in: Vec::new(), seen: Vec::new(), stamp: 0 };
         if view.params(root).is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { flat.free.insert(root); }
         flat.map(root, node);
         flat.add_below(view, root);
@@ -697,7 +697,7 @@ impl Flat {
                             // A member of `s`'s own run moved alone: its base
                             // with it, so what it was is as the shift left it
                             // (as for the members of the runs after).
-                            let moved_alone = |corners: &mut Vec<[Len; 2]>, c: u32, by: Two| { let k = &mut corners[c as usize]; k[0] += by.0[0]; k[1] += by.0[1]; rects.rebase(c, by); };
+                            let moved_alone = |corners: &mut craft_space::Paged<[Len; 2]>, c: u32, by: Two| { let k = &mut corners[c as usize]; k[0] += by.0[0]; k[1] += by.0[1]; rects.rebase(c, by); };
                             let mut partial: Vec<u32> = Vec::new();
                             if runs.shift_from(s as u32, Two(d), |c, by| { moved_alone(corners, c, by); partial.push(c); }) {
                                 shifted.push((El(s as u32), d));

@@ -48,7 +48,7 @@ pub(crate) struct Elements {
     space: alloc::rc::Rc<craft_space::Space>,
     slots: Vec<Slot>,
     /// Each element's graph data, by slot.
-    nodes: Vec<Option<Node>>,
+    nodes: craft_space::Paged<Option<Node>>,
     /// Each element's last solved rectangle from its parent's corner (the
     /// root's in window coordinates), as the scene lays it out: a base in a
     /// column and its run's shift (`craft_scene::Rects`), shared with the
@@ -128,7 +128,7 @@ impl Elements {
         debug_assert_eq!(root, 0, "the root is the first slot");
         let rects = alloc::rc::Rc::new(craft_scene::Rects::new());
         rects.track();
-        let mut tree = Elements { space, rects, corners: core::cell::RefCell::new(alloc::vec![(u32::MAX, 0, Lu::ZERO, Lu::ZERO); CORNERS]), epoch: core::cell::Cell::new(1), slots: Vec::new(), nodes: Vec::new(), retired: Vec::new(), moved: Vec::new(), changes: Vec::new(), taken: 0, carried: Vec::new(), runs: Vec::new(), run_reach: Default::default(), scene: None, scene_lent: false, scene_stale: false };
+        let mut tree = Elements { space, rects, corners: core::cell::RefCell::new(alloc::vec![(u32::MAX, 0, Lu::ZERO, Lu::ZERO); CORNERS]), epoch: core::cell::Cell::new(1), slots: Vec::new(), nodes: craft_space::Paged::new(), retired: Vec::new(), moved: Vec::new(), changes: Vec::new(), taken: 0, carried: Vec::new(), runs: Vec::new(), run_reach: Default::default(), scene: None, scene_lent: false, scene_stale: false };
         let hidden = params.node.disabled;
         tree.slots.push(Slot { generation: 0, params: Some(super::scene::shared(params)), hidden });
         tree.nodes.push(Some(node));
@@ -203,11 +203,13 @@ impl Elements {
     }
 
     /// `el`'s graph data.
+    #[inline]
     pub(crate) fn context(&self, el: El) -> Option<&Node> {
         self.slot(el)?;
         self.nodes.get(el.index as usize)?.as_ref()
     }
 
+    #[inline]
     pub(crate) fn context_mut(&mut self, el: El) -> Option<&mut Node> {
         self.slot(el)?;
         self.nodes.get_mut(el.index as usize)?.as_mut()

@@ -504,8 +504,131 @@ impl Space {
 #[cfg(feature = "std")]
 const _: () = { const fn sync<T: Sync + Send>() {} sync::<Space>() };
 
+/// A vector in fixed pages of [`PAGE`] values: it grows a page at a time,
+/// so what it keeps unused is less than a page, and nothing it holds ever
+/// moves (a `Vec` keeps up to as much again as it holds, and copies all of
+/// it as it doubles). For a store's per-slot records.
+pub struct Paged<T> {
+    pages: Vec<Vec<T>>,
+    len: usize,
+}
+
+/// Values in each of a [`Paged`]'s pages.
+pub const PAGE: usize = 1 << PAGE_BITS;
+const PAGE_BITS: u32 = 10;
+
+impl<T> Default for Paged<T> {
+    fn default() -> Self { Paged::new() }
+}
+
+impl<T> Paged<T> {
+    pub const fn new() -> Self { Paged { pages: Vec::new(), len: 0 } }
+
+    #[inline]
+    pub fn len(&self) -> usize { self.len }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool { self.len == 0 }
+
+    /// The first page grows as a `Vec` does, up to a page (a small store
+    /// keeps a small one); every later page is made whole.
+    pub fn push(&mut self, value: T) {
+        if self.len % PAGE == 0 { self.pages.push(if self.len == 0 { Vec::new() } else { Vec::with_capacity(PAGE) }); }
+        let page = self.pages.last_mut().expect("a page");
+        if page.len() == page.capacity() { page.reserve_exact(page.capacity().max(4).min(PAGE - page.len())); }
+        page.push(value);
+        self.len += 1;
+    }
+
+    #[inline]
+    pub fn get(&self, i: usize) -> Option<&T> {
+        self.pages.get(i >> PAGE_BITS)?.get(i & (PAGE - 1))
+    }
+
+    #[inline]
+    pub fn get_mut(&mut self, i: usize) -> Option<&mut T> {
+        self.pages.get_mut(i >> PAGE_BITS)?.get_mut(i & (PAGE - 1))
+    }
+
+    /// Grows it to `n` values with `fill`'s (shrinks it with `truncate`).
+    pub fn resize_with(&mut self, n: usize, mut fill: impl FnMut() -> T) {
+        while self.len < n { self.push(fill()); }
+        self.truncate(n);
+    }
+
+    pub fn truncate(&mut self, n: usize) {
+        while self.len > n {
+            let page = self.pages.last_mut().expect("a page");
+            page.pop();
+            self.len -= 1;
+            if page.is_empty() { self.pages.pop(); }
+        }
+    }
+
+    pub fn clear(&mut self) { self.pages.clear(); self.len = 0; }
+
+    pub fn iter(&self) -> impl Iterator<Item = &T> + '_ { self.pages.iter().flatten() }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> + '_ { self.pages.iter_mut().flatten() }
+}
+
+impl<T: Clone> Paged<T> {
+    pub fn resize(&mut self, n: usize, value: T) { self.resize_with(n, || value.clone()) }
+}
+
+impl<T> core::ops::Index<usize> for Paged<T> {
+    type Output = T;
+    #[inline]
+    fn index(&self, i: usize) -> &T {
+        &self.pages[i >> PAGE_BITS][i & (PAGE - 1)]
+    }
+}
+
+impl<T> core::ops::IndexMut<usize> for Paged<T> {
+    #[inline]
+    fn index_mut(&mut self, i: usize) -> &mut T {
+        &mut self.pages[i >> PAGE_BITS][i & (PAGE - 1)]
+    }
+}
+
+impl<'a, T> IntoIterator for &'a Paged<T> {
+    type Item = &'a T;
+    type IntoIter = core::iter::Flatten<core::slice::Iter<'a, Vec<T>>>;
+    fn into_iter(self) -> Self::IntoIter { self.pages.iter().flatten() }
+}
+
+impl<'a, T> IntoIterator for &'a mut Paged<T> {
+    type Item = &'a mut T;
+    type IntoIter = core::iter::Flatten<core::slice::IterMut<'a, Vec<T>>>;
+    fn into_iter(self) -> Self::IntoIter { self.pages.iter_mut().flatten() }
+}
+
+impl<T> FromIterator<T> for Paged<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        let mut paged = Paged::new();
+        for value in iter { paged.push(value); }
+        paged
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn paged_against_a_vec() {
+        let mut paged = super::Paged::new();
+        let mut model = Vec::new();
+        for n in [3usize, 1500, 2048, 2049, 700, 0, 5000] {
+            while model.len() < n { let v = model.len() as u64 * 7; model.push(v); paged.push(v); }
+            paged.truncate(n); model.truncate(n);
+            assert_eq!(paged.len(), model.len());
+            for (i, v) in model.iter().enumerate() { assert_eq!(paged[i], *v); }
+            assert!(paged.iter().eq(model.iter()));
+            assert!(paged.get(n).is_none());
+            assert!(paged.pages.iter().all(|p| p.capacity() <= super::PAGE));
+        }
+        paged.resize(10, 1); assert_eq!(paged.len(), 10); paged[9] = 2; assert_eq!(paged[9], 2);
+    }
+
     extern crate std;
     use super::*;
     use alloc::collections::BTreeMap;

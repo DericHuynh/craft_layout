@@ -250,10 +250,10 @@ impl Listed {
 }
 
 /// A value by slot (`None`: not one of the scene's elements).
-struct Col<T>(Vec<Option<T>>);
+struct Col<T>(craft_space::Paged<Option<T>>);
 
 impl<T> Default for Col<T> {
-    fn default() -> Self { Col(Vec::new()) }
+    fn default() -> Self { Col(craft_space::Paged::new()) }
 }
 
 impl<T> Col<T> {

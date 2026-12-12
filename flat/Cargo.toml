@@ -8,11 +8,13 @@ publish = false
 [dependencies]
 # `layout_params`: declarations as craft_layout's parameters and back.
 craft_layout = { path = "..", default-features = false, optional = true }
+# `Paged`: per-node records in fixed pages.
+craft_space = { path = "../space", default-features = false }
 
 [features]
 layout = ["dep:craft_layout"]
 # Solves on several threads (`Tree::set_split`): a worker thread's marks.
-std = []
+std = ["craft_space/std"]
 
 [dev-dependencies]
 craft_flat = { path = ".", features = ["layout", "std"] }

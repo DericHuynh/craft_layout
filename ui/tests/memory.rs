@@ -361,8 +361,10 @@ fn list_costs() {
             let base = mounted_list(10, rows);
             for n in [1000usize, 3000, 6000, 10000, 20000] { println!("  {name} n={n}: {:.1} bytes per row over 10 rows", (mounted_list(n, rows) - base) as f64 / (n - 10) as f64); }
         }
-        let (a, b) = if rows == Rows::Each || rows == Rows::Template { (mounted_list(500, rows), mounted_list(1000, rows)) } else { (mounted_list(5000, rows), mounted_list(5500, rows)) };
-        println!("{name}: {:.1} bytes per row", (b - a) as f64 / 500.0);
+        let pair = |v: &str, d: usize| std::env::var(v).ok().and_then(|n| n.parse().ok()).unwrap_or(d);
+        let (na, nb) = (pair("MEMORY_LIST_A", 500), pair("MEMORY_LIST_B", 1000));
+        let (a, b) = if rows == Rows::Each || rows == Rows::Template { (mounted_list(na, rows), mounted_list(nb, rows)) } else { (mounted_list(5000, rows), mounted_list(5500, rows)) };
+        println!("{name}: {:.1} bytes per row", (b - a) as f64 / if rows == Rows::Each || rows == Rows::Template { (nb - na) as f64 } else { 500.0 });
     }
 }
 
