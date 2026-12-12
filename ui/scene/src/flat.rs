@@ -153,6 +153,8 @@ pub(crate) struct Flat {
     /// passes it by).
     run: u32,
     declared_in: Vec<u32>,
+    /// By element, the run of `apply` that was told it moved (`Scene::moved`).
+    moved_in: Vec<u32>,
     /// `dedup`'s stamps, by element, and its last.
     seen: Vec<u32>,
     stamp: u32,
@@ -168,14 +170,18 @@ const RUNS_FROM: usize = 32;
 
 impl Flat {
     /// A tree built from the scene, down from `root`.
-    pub(crate) fn build(view: &impl View, root: El, rects: Rc<crate::Rects>) -> Flat {
+    pub(crate) fn build(view: &impl View, root: El, rects: Rc<crate::Rects>, space: alloc::sync::Arc<craft_space::Space>) -> Flat {
         let mut uncarried = BTreeMap::new();
         let mut specs = Specs::default();
         let spec = spec(view, root, view.facts(root), &mut specs).map(|(s, _)| s).unwrap_or_else(|reason| { uncarried.insert(root, reason); placeholder() });
         let (mut tree, node) = Tree::new(spec);
         // Its nodes are the scene's elements: element `e` in slot `e`.
         tree.numbered();
-        let mut flat = Flat { specs, tree, uncarried, keys: craft_space::Paged::new(), published: false, free: alloc::collections::BTreeSet::new(), corners: craft_space::Paged::new(), placed: Vec::new(), above: Vec::new(), open: Vec::new(), marked: Vec::new(), open_left: Vec::new(), sizes: craft_space::Paged::new(), steady: Vec::new(), rects, shifted: Vec::new(), pending: Vec::new(), run: 1, declared_in: Vec::new(), seen: Vec::new(), stamp: 0 };
+        // Its links are the space's (`ui/OWNERSHIP.md` §3.3): no list of
+        // its own to keep in the scene's order.
+        debug_assert_eq!(root, crate::ROOT, "the root in slot 0");
+        tree.share_links(space);
+        let mut flat = Flat { specs, tree, uncarried, keys: craft_space::Paged::new(), published: false, free: alloc::collections::BTreeSet::new(), corners: craft_space::Paged::new(), placed: Vec::new(), above: Vec::new(), open: Vec::new(), marked: Vec::new(), open_left: Vec::new(), sizes: craft_space::Paged::new(), steady: Vec::new(), rects, shifted: Vec::new(), pending: Vec::new(), run: 1, declared_in: Vec::new(), moved_in: Vec::new(), seen: Vec::new(), stamp: 0 };
         if view.params(root).is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { flat.free.insert(root); }
         flat.map(root, node);
         flat.add_below(view, root);
@@ -334,8 +340,13 @@ impl Flat {
     /// resolved style or links changed, of which `relinked` were relinked
     /// (added, moved, or a parent whose children changed). `false`: the
     /// root changed kind, and the tree is to be built again.
-    pub(crate) fn apply(&mut self, view: &impl View, mut touched: Vec<El>, relinked: &[El]) -> bool {
+    pub(crate) fn apply(&mut self, view: &impl View, mut touched: Vec<El>, relinked: &[El], moved: &[El]) -> bool {
         self.run = self.run.wrapping_add(1).max(1);
+        for el in moved {
+            let i = el.0 as usize;
+            if self.moved_in.len() <= i { self.moved_in.resize(i + 1, 0); }
+            self.moved_in[i] = self.run;
+        }
         self.dedup(&mut touched);
         let mut removed = false;
         for &el in &touched {
@@ -480,9 +491,19 @@ impl Flat {
             Some(n) if self.tree.parent(n) == Some(pn) => {
                 self.set(view, el, n);
                 // (Its node read again: one of a new kind is built anew.)
-                if let Some(n) = self.node(el) && self.tree.next_sibling(n) != before && Some(n) != before {
-                    if !self.rects.runs().is_empty() { self.fold_runs(pn.slot() as u32); }
-                    self.tree.move_to(n, pn, before);
+                if let Some(n) = self.node(el) {
+                    if self.tree.shares_links() {
+                        // In the space's order already: told it moved, if
+                        // it did (not added in this run, nor listed only
+                        // as a parent whose children changed).
+                        if self.moved_in.get(el.0 as usize) == Some(&self.run) && self.declared_in.get(el.0 as usize) != Some(&self.run) {
+                            if !self.rects.runs().is_empty() { self.fold_runs(pn.slot() as u32); }
+                            self.tree.relinked(n);
+                        }
+                    } else if self.tree.next_sibling(n) != before && Some(n) != before {
+                        if !self.rects.runs().is_empty() { self.fold_runs(pn.slot() as u32); }
+                        self.tree.move_to(n, pn, before);
+                    }
                 }
             }
             Some(n) => {

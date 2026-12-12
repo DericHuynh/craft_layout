@@ -40,6 +40,7 @@ extern crate std;
 
 use alloc::collections::BTreeSet;
 use alloc::rc::Rc;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use craft_layout::{LayoutParams, Lu, PixelScale, TreeAdapter, Xy, XyRect};
@@ -272,7 +273,7 @@ impl<T> Col<T> {
 /// space (see the crate).
 pub struct Scene<G: Grammar> {
     g: G,
-    space: Rc<Space>,
+    space: Arc<Space>,
     /// Each slot's rectangle from its parent's corner (a base and its
     /// run's shift), as the last layout left it.
     rects: Rc<Rects>,
@@ -303,6 +304,9 @@ pub struct Scene<G: Grammar> {
     /// For layout: elements added, removed or whose content changed; and
     /// those whose own or resolved style changed.
     nodes_changed: Listed,
+    /// Elements moved (`move_before`) since the last layout: what craft_flat,
+    /// reading the space's links, is told moved among its siblings.
+    moved: Listed,
     styles_changed: Listed,
     /// Slots whose resolved style changed, for the owner.
     resolved_out: Listed,
@@ -353,7 +357,7 @@ impl<G: Grammar> Scene<G> {
     /// A scene of one element, the root, styled `style`, inheriting
     /// `root_value`, laid out in `window`; its links in a space of its own.
     pub fn new(grammar: G, style: G::Style, root_value: G::Inherited, window: Xy<Lu>) -> Self {
-        let space = Rc::new(Space::new());
+        let space = Arc::new(Space::new());
         space.make_at(ROOT.0);
         Self::build(grammar, style, root_value, window, space, Rc::new(Rects::new()), true)
     }
@@ -364,16 +368,16 @@ impl<G: Grammar> Scene<G> {
     /// [`Self::remove_all`]) find them as the caller left them, and take or
     /// drop the elements' columns. Its rectangles are written to `rects`,
     /// shared with the caller too (any runs it holds let go first).
-    pub fn shared(grammar: G, style: G::Style, root_value: G::Inherited, window: Xy<Lu>, space: Rc<Space>, rects: Rc<Rects>) -> Self {
+    pub fn shared(grammar: G, style: G::Style, root_value: G::Inherited, window: Xy<Lu>, space: Arc<Space>, rects: Rc<Rects>) -> Self {
         assert!(space.alive(ROOT.0), "the space has the root");
         rects.fold_all();
         Self::build(grammar, style, root_value, window, space, rects, false)
     }
 
-    fn build(grammar: G, style: G::Style, root_value: G::Inherited, window: Xy<Lu>, space: Rc<Space>, rects: Rc<Rects>, owns: bool) -> Self {
+    fn build(grammar: G, style: G::Style, root_value: G::Inherited, window: Xy<Lu>, space: Arc<Space>, rects: Rc<Rects>, owns: bool) -> Self {
         let mut scene = Scene {
             g: grammar, space, rects, owns, styles: Col::default(), contents: Col::default(), resolved: Col::default(), root_value, window, scale: None,
-            restyled: Listed::default(), rerooted: true, resolve_since: 0, nodes_changed: Listed::default(), styles_changed: Listed::default(), resolved_out: Listed::default(),
+            restyled: Listed::default(), rerooted: true, resolve_since: 0, nodes_changed: Listed::default(), moved: Listed::default(), styles_changed: Listed::default(), resolved_out: Listed::default(),
             stale: true, next: 1,
             layout: LayoutState { tree: SceneTree::new(LayoutParams::DEFAULT, None), fresh: true, last: LayoutRun::default(), runs: 0, scale: None, flat: None, stale: false, since: 0 },
             computed: 0,
@@ -388,7 +392,7 @@ impl<G: Grammar> Scene<G> {
     pub fn root(&self) -> El { ROOT }
 
     /// The space of its links.
-    pub fn space(&self) -> &Rc<Space> { &self.space }
+    pub fn space(&self) -> &Arc<Space> { &self.space }
 
     /// The rectangles (each from its parent's corner), as the last layout
     /// left them: [`Self::lay_out`] first to bring them up to date.
@@ -519,6 +523,7 @@ impl<G: Grammar> Scene<G> {
             assert!(!self.is_below(parent, el), "an element moves outside its own subtree");
             self.space.move_to(el.0, parent.0, before.map(|b| b.0));
         }
+        self.moved.push(el.0);
         self.stale = true;
     }
 
@@ -815,11 +820,13 @@ impl<G: Grammar> flat::View for SceneView<'_, G> {
 /// keeps (reported to the solver as they are applied), an incremental
 /// solve, and the rectangles that moved written.
 fn layout<G: Grammar>(scene: &mut Scene<G>) {
-    let Scene { g, space, rects, styles, contents, resolved, window, scale, nodes_changed, styles_changed, layout: st, .. } = scene;
+    let Scene { g, space, rects, styles, contents, resolved, window, scale, nodes_changed, moved, styles_changed, layout: st, .. } = scene;
+    let space_arc = space.clone();
     let (g, space, rects, styles, contents, resolved, window, scale) = (&*g, &**space, &*rects, &*styles, &*contents, &*resolved, *window, *scale);
     let rescaled = st.scale != scale;
     st.scale = scale;
     let changed_nodes: Vec<El> = nodes_changed.take().into_iter().map(El).collect();
+    let moved: Vec<El> = moved.take().into_iter().map(El).collect();
     // Styles as layout reads them: an element's own and its resolved
     // value (craft_flat's tree cuts off an edit that changes nothing it
     // declares).
@@ -860,11 +867,11 @@ fn layout<G: Grammar>(scene: &mut Scene<G>) {
         let built = match &mut st.flat {
             Some(f) if !first => {
                 let touched: Vec<El> = changed_nodes.iter().chain(&changed_styles).chain(&changed_lists).copied().collect();
-                f.apply(&view, touched, &changed_lists)
+                f.apply(&view, touched, &changed_lists, &moved)
             }
             _ => false,
         };
-        if !built { rects.fold_all(); st.flat = Some(flat::Flat::build(&view, ROOT, rects.clone())); }
+        if !built { rects.fold_all(); st.flat = Some(flat::Flat::build(&view, ROOT, rects.clone(), space_arc.clone())); }
         let f = st.flat.as_mut().expect("built");
         if f.uncarried.is_empty() {
             // Every rectangle when the adapter's run published last.

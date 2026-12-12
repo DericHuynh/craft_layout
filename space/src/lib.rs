@@ -411,6 +411,15 @@ impl Space {
     #[inline(always)]
     pub fn link(&self, s: u32) -> Link { self.links.get(s as usize) }
 
+    /// Slot `s`'s first child, next and previous sibling, each read alone
+    /// (`NONE` for none): for a walk that steps one link at a time.
+    #[inline(always)]
+    pub fn first_raw(&self, s: u32) -> u32 { self.links.cell(s as usize).0[1].load(Relaxed) }
+    #[inline(always)]
+    pub fn next_raw(&self, s: u32) -> u32 { self.links.cell(s as usize).0[3].load(Relaxed) }
+    #[inline(always)]
+    pub fn prev_raw(&self, s: u32) -> u32 { self.links.cell(s as usize).0[4].load(Relaxed) }
+
     #[inline(always)]
     fn some(link: u32) -> Option<u32> { (link != NONE).then_some(link) }
 

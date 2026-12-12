@@ -1032,6 +1032,10 @@ pub struct Tree {
     /// last's `next` the first: appending and prepending take no walk.
     last: Vec<u32>,
     next: Vec<u32>,
+    /// Links read from its user's space instead (`share_links`): the
+    /// children's order is the space's, `last` and `next` stay empty, and
+    /// `parent` is where it last counted each node (its summaries').
+    shared: Option<alloc::sync::Arc<craft_space::Space>>,
     kind: Vec<Kind>,
     payload: Vec<u32>,
     generation: Vec<u32>,
@@ -1247,7 +1251,7 @@ impl Tree {
     /// A tree of one node, the root.
     pub fn new(root: impl Into<Spec>) -> (Tree, Node) {
         let mut tree = Tree {
-            parent: Vec::new(), last: Vec::new(), next: Vec::new(), kind: Vec::new(), payload: Vec::new(), generation: Vec::new(), free: Vec::new(),
+            parent: Vec::new(), last: Vec::new(), next: Vec::new(), shared: None, kind: Vec::new(), payload: Vec::new(), generation: Vec::new(), free: Vec::new(),
             stacks: Table::new(Stack::DEFAULT), leaves: Table::new(Leaf::DEFAULT), text_table: Table::new(Text::DEFAULT), grids: Table::new(Grid::DEFAULT),
             texts: Paged::new(), free_texts: Vec::new(), measures: Paged::new(), words: Vec::new(),
             items: Vec::new(), item_table: Table::new(Item::default()), frame_ids: Vec::new(), frame_table: Table::new(Frame::DEFAULT), decl_frames: Default::default(), shape: 1, facts: Vec::new(),
@@ -1281,8 +1285,7 @@ impl Tree {
         let s = s as usize;
         while self.kind.len() <= s {
             self.parent.push(NONE);
-            self.last.push(NONE);
-            self.next.push(NONE);
+            if self.shared.is_none() { self.last.push(NONE); self.next.push(NONE); }
             self.kind.push(Kind::Free);
             self.grow_caches();
             self.payload.push(0);
@@ -1380,6 +1383,7 @@ impl Tree {
     /// from the first child on: as far as `node` is from it.
     pub fn prev_sibling(&self, node: Node) -> Option<Node> {
         if !self.contains(node) || node.slot == 0 { return None; }
+        if let Some(space) = &self.shared { return self.handle(self.carried_back(space, space.prev_raw(node.slot))); }
         let mut at = self.first_of(self.parent[node.slot as usize] as usize);
         if at == node.slot { return None; }
         while at != NONE {
@@ -1416,13 +1420,13 @@ impl Tree {
             Some(slot) => {
                 let s = slot as usize;
                 self.generation[s] = self.generation[s].wrapping_add(1);
-                (self.parent[s], self.last[s], self.next[s], self.kind[s], self.payload[s]) = (NONE, NONE, NONE, kind, payload);
+                (self.parent[s], self.kind[s], self.payload[s]) = (NONE, kind, payload);
+                self.unring(s);
                 slot
             }
             None => {
                 self.parent.push(NONE);
-                self.last.push(NONE);
-                self.next.push(NONE);
+                if self.shared.is_none() { self.last.push(NONE); self.next.push(NONE); }
                 self.kind.push(kind);
                 self.grow_caches();
                 self.payload.push(payload);
@@ -1453,6 +1457,8 @@ impl Tree {
         self.shape += 1;
         self.parent[slot as usize] = parent;
         self.summarize(parent, slot, 1);
+        // Shared links: placed by the space's user already.
+        if self.shared.is_some() { return; }
         let last = self.last[parent as usize];
         if last == NONE {
             self.next[slot as usize] = slot;
@@ -1473,20 +1479,67 @@ impl Tree {
     }
 
     /// Slot `s`'s first child, or `NONE`.
+    #[inline]
     fn first_of(&self, s: usize) -> u32 {
+        if let Some(space) = &self.shared { return if self.container(s) { self.carried(space, space.first_raw(s as u32)) } else { NONE }; }
         let last = self.last[s];
         if last == NONE { NONE } else { self.next[last as usize] }
     }
 
     /// The child after `c` in its parent, or `NONE`.
+    #[inline]
     fn after(&self, c: u32) -> u32 {
+        if let Some(space) = &self.shared { return self.carried(space, space.next_raw(c)); }
         if self.last[self.parent[c as usize] as usize] == c { NONE } else { self.next[c as usize] }
     }
+
+    /// Over shared links, `c` or the first sibling after it that has a
+    /// node (a child that has none is not carried: in the space, not here).
+    #[inline]
+    fn carried(&self, space: &craft_space::Space, mut c: u32) -> u32 {
+        while c != NONE && self.kind.get(c as usize).is_none_or(|&k| k == Kind::Free) { c = space.next_raw(c); }
+        c
+    }
+
+    /// Over shared links, `c` or the first sibling before it that has a node.
+    fn carried_back(&self, space: &craft_space::Space, mut c: u32) -> u32 {
+        while c != NONE && self.kind.get(c as usize).is_none_or(|&k| k == Kind::Free) { c = space.prev_raw(c); }
+        c
+    }
+
+    /// Slot `s` out of the ring (its own links), where it keeps one.
+    fn unring(&mut self, s: usize) {
+        if self.shared.is_none() { (self.last[s], self.next[s]) = (NONE, NONE); }
+    }
+
+    /// Reads its links from `space` from now on: its user links each node
+    /// there (a numbered tree, slot for slot, the root slot 0), before
+    /// telling it of the change (`add`, `move_to`, `remove`, `relinked`).
+    /// Children the space has and it does not (no node) are passed over.
+    /// Only on a tree of its root alone.
+    pub fn share_links(&mut self, space: alloc::sync::Arc<craft_space::Space>) {
+        assert!(self.numbered && self.kind.iter().filter(|&&k| k != Kind::Free).count() == 1, "a numbered tree of its root alone");
+        self.last = Vec::new();
+        self.next = Vec::new();
+        self.shared = Some(space);
+    }
+
+    /// Over shared links: `node` moved among its siblings (its parent the
+    /// same), as `move_to` would have moved it.
+    pub fn relinked(&mut self, node: Node) {
+        if !self.contains(node) || node.slot == 0 { return; }
+        self.relink(self.parent[node.slot()]);
+        self.mark(node.slot);
+    }
+
+    /// Whether its links are its user's space's (`share_links`).
+    pub fn shares_links(&self) -> bool { self.shared.is_some() }
 
     /// Unlinks `slot` from its parent.
     fn detach(&mut self, slot: u32) {
         self.shape += 1;
         self.summarize(self.parent[slot as usize], slot, -1);
+        if self.shared.is_some() { self.parent[slot as usize] = NONE; return; }
         let parent = self.parent[slot as usize] as usize;
         if self.next[slot as usize] == slot {
             self.last[parent] = NONE;
@@ -1653,7 +1706,8 @@ impl Tree {
             self.wide.get_mut().remove(&slot);
             if let Some(w) = self.is_wide.get_mut(slot as usize) { *w.get_mut() = false; }
             self.set_item(slot, Item::default());
-            (self.kind[s], self.last[s], self.next[s], self.parent[s]) = (Kind::Free, NONE, NONE, NONE);
+            (self.kind[s], self.parent[s]) = (Kind::Free, NONE);
+            self.unring(s);
             self.refresh_frame(s);
             if !self.numbered { self.free.push(slot); }
             if self.solved { self.freed.push(slot); }

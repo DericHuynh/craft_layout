@@ -45,7 +45,7 @@ pub(crate) struct Elements {
     /// The tree's links, generations and free slots, shared with the
     /// scene (`Scene::shared`). A removed subtree stays linked below its
     /// detached root until `release_retired`.
-    space: alloc::rc::Rc<craft_space::Space>,
+    space: alloc::sync::Arc<craft_space::Space>,
     slots: Vec<Slot>,
     /// Each element's graph data, by slot.
     nodes: craft_space::Paged<Option<Node>>,
@@ -169,7 +169,7 @@ pub(crate) const RUN_FROM: usize = 16;
 impl Elements {
     /// A tree of one element, the root, with `params` and `node`.
     pub(crate) fn new(params: LayoutParams, node: Node) -> Self {
-        let space = alloc::rc::Rc::new(craft_space::Space::new());
+        let space = alloc::sync::Arc::new(craft_space::Space::new());
         let root = space.make();
         debug_assert_eq!(root, 0, "the root is the first slot");
         let rects = alloc::rc::Rc::new(craft_scene::Rects::new());
@@ -187,7 +187,7 @@ impl Elements {
     }
 
     /// The space of its links, shared with the scene.
-    pub(crate) fn space(&self) -> &alloc::rc::Rc<craft_space::Space> { &self.space }
+    pub(crate) fn space(&self) -> &alloc::sync::Arc<craft_space::Space> { &self.space }
 
     /// Its rectangles, shared with the scene.
     pub(crate) fn rects(&self) -> &alloc::rc::Rc<craft_scene::Rects> { &self.rects }

@@ -468,6 +468,30 @@ folded into the rectangle record, and the store's node split into the
 space's paint columns. `Elements` remains the owner of the paint record
 and of the scene; `Graph` still holds it.
 
+**craft_flat reading the space's links (A2, 2026-12-12).** A numbered
+`Tree` can `share_links` with its user's space: the children's order is
+the space's (`first_of`, `after`, `prev_sibling` read it, one atomic field
+a step), its own `last` and `next` arrays go, and its `parent` column stays
+(where it last counted each node, for its summaries). A child the space
+has and craft_flat does not (no node) is passed over. Its user edits the
+space first and then tells it (`add`, `move_to`, `remove`); a move among
+siblings, which the space has already made, is told by `relinked`. The
+glue does that for the elements the scene lists as moved (`Scene::moved`,
+filled by `move_before`). The space's own log also lists added nodes and
+parents whose children changed, and telling craft_flat those moved
+relinked a whole list on an insert (8× the instructions; found and fixed
+before commit). `flat/tests/shared.rs` makes the same random edits to a
+tree on its own links and one on shared links and compares every
+rectangle, child list and nodes-laid-out count.
+
+Measured at 500/1,000 rows: −273 bytes a row (24,822 → 24,549),
+template rows −259 (22,837 → 22,578): 8 bytes a node. Instructions at
+1,000 rows against the commit before: remove +6.8% (a sibling step
+through the space's chunks costs more than the ring's one array read; it
+walks the list on a relink), edit +1.6%, mark_10pct +0.5%, select +0.3%,
+filter and resize level, insert_top +5.9% (all of it in libc's memcpy
+at the same call count).
+
 **O4's `decl` column, assessed (2026-12-12).** In craft_flat a node's
 kind, payload, frame and item ids are 13 bytes; one interned id would make
 them 4, but a text's payload is its own record (no two texts share one),
