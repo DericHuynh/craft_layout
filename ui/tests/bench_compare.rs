@@ -312,7 +312,7 @@ fn case(n: usize, rounds: usize, reps: usize) {
 }
 
 #[test]
-#[ignore]
+#[ignore = "a benchmark: run with --release --ignored --nocapture"]
 fn bench_compare() {
     // `BC_N=5000 BC_ROUNDS=1 BC_REPS=2` for a profile.
     let var = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<usize>().ok());

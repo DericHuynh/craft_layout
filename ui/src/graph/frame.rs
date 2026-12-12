@@ -43,7 +43,7 @@ use craft_layout::{Lu, XyRect};
 #[cfg(feature = "std")]
 mod check;
 #[cfg(feature = "std")]
-pub(crate) use check::{FullPaint, check_frame};
+pub(crate) use check::{FullPaint, check_flashes, check_frame};
 
 /// An element's own paint operations and where they can paint, in device
 /// pixels of its content space. Only an element that paints keeps its
@@ -2379,8 +2379,14 @@ impl Graph<'_> {
                 self.win.candidates.push(Candidate { rect, el, layer: layer.map(|i| i as u16) });
             }
         }
-        if repainted {
-            self.win.flash_paint.push(el);
+        if scratch.flash {
+            let damaged = if layer.is_none() { scratch.pieces.iter().fold(IRect::default(), |all, piece| if damage::is_empty(&all) { *piece } else if damage::is_empty(piece) { all } else { damage::union(&all, piece) }) } else { IRect::default() };
+            if repainted {
+                self.win.flash_paint.push((el, damaged));
+            } else if !damage::is_empty(&damaged) && self.in_flash_scope(el) {
+                // Damaged where it moved from, its paint the same.
+                self.win.flash_shown.push((el, damaged));
+            }
         }
         // Inside a dormant scroll layer: the same diff in its space, so its
         // kept tiles stay true (`compositor`).
@@ -2613,6 +2619,9 @@ impl Graph<'_> {
         } else if clips(data) {
             shown = own_place(&entered(data, &place), data, layout_bounds(&self.tree, el), self.scale).device(data.segment.bounds);
         }
+        if layer.is_none() && !damage::is_empty(&shown) && self.flash_active() && self.in_flash_scope(el) {
+            self.flash_shown.push((el, shown));
+        }
         self.add_layer_damage(layer, shown);
         self.damage_dormant_shown(el, flags);
     }
@@ -2666,7 +2675,7 @@ impl Graph<'_> {
     pub(crate) fn damage_removed(&mut self, el: El) {
         // Update flashes: where it showed repaints, though it is gone by
         // the frame.
-        if self.flash_active() && self.in_flash_scope(el) && let Some(rect) = self.flash_rect(el, self.viewport_px()) {
+        if self.flash_active() && self.in_flash_scope(el) && let Some(rect) = self.flash_ink_rect(el, self.viewport_px(), true) {
             self.flash_removed.push(rect);
         }
         self.damage_shown(el, dirty::FORCE);
@@ -2997,9 +3006,39 @@ impl Graph<'_> {
     /// above it and the canvas; `None` when nothing of it shows (hidden,
     /// scrolled away, empty).
     fn flash_rect(&self, el: El, canvas: IRect) -> Option<IRect> {
+        self.flash_cut(el, canvas, None)
+    }
+
+    /// `flash_rect` grown by what `el` draws (`subtree`: and everything
+    /// under it), which can reach past its bounds (a shadow, a path's
+    /// arcs): all a repaint of it touches. In a composited layer, where
+    /// the ink is in the layer's space, its bounds alone.
+    fn flash_ink_rect(&self, el: El, canvas: IRect, subtree: bool) -> Option<IRect> {
+        let ink = match self.context_at(el) {
+            // A clip holds its subtree to its bounds: its own ink and
+            // those are all it shows.
+            (_, place, None) => self.data(el).map(|data| if subtree && !clips(data) {
+                place.device(data.ink_in())
+            } else {
+                own_place(&entered(data, &place), data, layout_bounds(&self.tree, el), self.scale).device(data.segment.drawn)
+            }),
+            _ => None,
+        };
+        self.flash_cut(el, canvas, ink.filter(|ink| !damage::is_empty(ink)))
+    }
+
+    /// `el`'s bounds on the canvas, with `ink` (canvas device pixels), cut
+    /// by the clips above it and the canvas.
+    fn flash_cut(&self, el: El, canvas: IRect, ink: Option<IRect>) -> Option<IRect> {
         let scale = self.scale;
         let device = |b: Bounds| IRect { x0: (b.x * scale).floor() as i32, y0: (b.y * scale).floor() as i32, x1: ((b.x + b.width) * scale).ceil() as i32, y1: ((b.y + b.height) * scale).ceil() as i32 };
-        let mut rect = damage::intersection(&device(self.bounds(el)?), &canvas);
+        let own = device(self.bounds(el)?);
+        let own = match ink {
+            Some(ink) if !damage::is_empty(&own) => damage::union(&own, &ink),
+            Some(ink) => ink,
+            None => own,
+        };
+        let mut rect = damage::intersection(&own, &canvas);
         let mut at = Some(el);
         while let Some(x) = at {
             let data = self.data(x)?;
@@ -3018,6 +3057,7 @@ impl Graph<'_> {
     fn record_flashes(&mut self, full: bool, canvas: IRect) {
         let mut moved = core::mem::take(&mut self.flash_layout);
         let mut painted = core::mem::take(&mut self.flash_paint);
+        let mut shown = core::mem::take(&mut self.flash_shown);
         let removed = core::mem::take(&mut self.flash_removed);
         if !self.flash_active() {
             self.flash_tracked.clear();
@@ -3034,15 +3074,46 @@ impl Graph<'_> {
                 updates.extend(outer.into_iter().filter_map(|el| self.flash_rect(el, canvas)).map(|rect| super::Update { rect, kind: super::UpdateKind::Full, el: 0 }));
             }
         }
-        for (els, kind) in [(&mut painted, super::UpdateKind::Paint), (&mut moved, super::UpdateKind::Layout)] {
-            els.sort_unstable();
-            els.dedup();
-            for &el in els.iter() {
-                if !self.in_flash_scope(el) { continue; }
-                if let Some(rect) = self.flash_rect(el, canvas) {
-                    updates.push(super::Update { rect, kind, el: el.id() });
-                    self.flash_tracked.insert(el, (rect, FLASH_FOLLOWED));
-                }
+        // Painted: what each damaged with its ink now, the union of an
+        // element's entries.
+        painted.sort_unstable_by_key(|&(el, _)| el);
+        let mut painted_at: Vec<(El, IRect)> = Vec::with_capacity(painted.len());
+        for (el, rect) in painted {
+            match painted_at.last_mut() {
+                Some((last, all)) if *last == el => if !damage::is_empty(&rect) { *all = if damage::is_empty(all) { rect } else { damage::union(all, &rect) } },
+                _ => painted_at.push((el, rect)),
+            }
+        }
+        moved.sort_unstable();
+        moved.dedup();
+        // Where moved elements were goes with their layout flash; an
+        // element that only showed anew or hid (no own repaint, no move)
+        // flashes as a repaint.
+        shown.sort_unstable_by_key(|&(el, _)| el);
+        let mut shown_at: Vec<(El, IRect)> = Vec::with_capacity(shown.len());
+        for (el, rect) in shown {
+            match shown_at.last_mut() {
+                Some((last, all)) if *last == el => *all = damage::union(all, &rect),
+                _ => shown_at.push((el, rect)),
+            }
+        }
+        let shown_of = |el: El| shown_at.binary_search_by_key(&el, |&(e, _)| e).ok().map_or(IRect::default(), |i| shown_at[i].1);
+        let only_shown: Vec<(El, IRect)> = shown_at.iter().copied().filter(|&(el, _)| moved.binary_search(&el).is_err() && painted_at.binary_search_by_key(&el, |&(e, _)| e).is_err()).collect();
+        let moved: Vec<(El, IRect)> = moved.into_iter().map(|el| (el, shown_of(el))).collect();
+        let entries = painted_at.into_iter().chain(only_shown).map(|(el, rect)| (el, rect, super::UpdateKind::Paint)).chain(moved.into_iter().map(|(el, rect)| (el, rect, super::UpdateKind::Layout)));
+        for (el, damaged, kind) in entries {
+            if !self.in_flash_scope(el) { continue; }
+            // The flash covers what repainted; it follows the bounds.
+            let rect = self.flash_ink_rect(el, canvas, kind == super::UpdateKind::Layout);
+            let rect = match rect {
+                _ if damage::is_empty(&damaged) => rect,
+                Some(rect) => Some(damage::union(&rect, &damage::intersection(&damaged, &canvas))),
+                None => Some(damage::intersection(&damaged, &canvas)).filter(|r| !damage::is_empty(r)),
+            };
+            if let Some(rect) = rect {
+                updates.push(super::Update { rect, kind, el: el.id() });
+                let followed = self.flash_rect(el, canvas).unwrap_or(rect);
+                self.flash_tracked.insert(el, (followed, FLASH_FOLLOWED));
             }
         }
         // The elements flashed lately that are elsewhere now: their

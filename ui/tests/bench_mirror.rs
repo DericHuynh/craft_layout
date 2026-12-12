@@ -37,7 +37,7 @@ fn list<'b>(cx: &mut Ui<'b>, n: usize, paragraphs: bool, target_value: HostCell<
 }
 
 #[test]
-#[ignore]
+#[ignore = "a benchmark: run with --release --ignored --nocapture"]
 fn bench_mirror() {
     let var = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
     let op = var("BM_OP", "update");

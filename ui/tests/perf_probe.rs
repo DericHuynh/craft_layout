@@ -97,7 +97,7 @@ fn list_scenario(scen: &str, n: usize, rows: u32) {
 }
 
 #[test]
-#[ignore]
+#[ignore = "a callgrind workload: run under valgrind with --ignored"]
 fn cg() {
     let scen = std::env::var("CG_SCEN").unwrap();
     let n: usize = std::env::var("CG_N").unwrap().parse().unwrap();

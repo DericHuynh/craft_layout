@@ -590,6 +590,12 @@ impl WebApp {
                 None if resolved.full => graph::check_frame(graph, &after, &after, &resolved),
                 None => Err("the first checked frame must repaint everything".into()),
             };
+            // With update flashes on: they cover every change.
+            let flashes = graph::take_last_updates();
+            let result = match (result, previous.as_ref()) {
+                (Ok(()), Some(before)) if graph.flash_active() => graph::check_flashes(before, &after, &resolved, &flashes).map_err(|e| format!("flashes: {e}")),
+                (result, _) => result,
+            };
             *previous = Some(after);
             result
         });

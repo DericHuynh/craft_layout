@@ -80,7 +80,14 @@ fn event(app: &mut WebApp, rng: &mut Rng) -> String {
 }
 
 fn fuzz(seed: u64, steps: usize, composited: bool) {
+    fuzz_with(seed, steps, composited, false);
+}
+
+/// `flashes`: update flashes on for the window, and the checker also
+/// checks that they cover every pixel that changed.
+fn fuzz_with(seed: u64, steps: usize, composited: bool, flashes: bool) {
     craft_ui::debug::set_compositing(composited);
+    craft_ui::debug::set_flash_updates(flashes);
     let mut app = WebApp::rx(WIDTH, HEIGHT, gallery);
     app.check_frames();
     app.frame(0.0);
@@ -99,16 +106,19 @@ fn fuzz(seed: u64, steps: usize, composited: bool) {
                 now += ms;
                 app.harness().advance(ms);
                 app.frame(now);
+                craft_ui::debug::take_updates();
             }
         }));
         if let Err(cause) = result {
             craft_ui::debug::set_compositing(false);
+            craft_ui::debug::set_flash_updates(false);
             let cause = cause.downcast_ref::<String>().cloned().or_else(|| cause.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
             let last: Vec<_> = trail.iter().rev().take(12).rev().cloned().collect();
-            panic!("seed {seed}, page {page:?}, compositing {composited}, after {} events (last: {last:?}): {cause}", trail.len());
+            panic!("seed {seed}, page {page:?}, compositing {composited}, flashes {flashes}, after {} events (last: {last:?}): {cause}", trail.len());
         }
     }
     craft_ui::debug::set_compositing(false);
+    craft_ui::debug::set_flash_updates(false);
 }
 
 fn settings() -> (u64, usize) {
@@ -126,6 +136,14 @@ fn random_input_on_every_page_matches_a_full_repaint() {
 fn random_input_on_every_page_matches_a_full_repaint_composited() {
     let (seed, steps) = settings();
     fuzz(seed ^ 0x9e37_79b9_7f4a_7c15, steps, true);
+}
+
+/// Update flashes cover every repaint: under the same random input, every
+/// canvas pixel a frame changes lies under a flash it recorded.
+#[test]
+fn update_flashes_cover_every_change() {
+    let (seed, steps) = settings();
+    fuzz_with(seed ^ 0xf1a5, steps, false, true);
 }
 
 /// Seeds that found bugs, kept as they ran (200 events a page):

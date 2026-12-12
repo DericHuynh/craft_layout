@@ -234,7 +234,7 @@ fn row99_a_wrong_reference_names_itself_and_where_it_was_made() {
 /// time is the machine's: `cargo test --release --test feedback_tooling
 /// -- --ignored row86`.
 #[test]
-#[ignore]
+#[ignore = "runs Cargo and times the machine: run with --release --ignored row86"]
 fn row86_an_edit_rebuilds_within_budget() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let file = dir.join("tests/feedback_design.rs");

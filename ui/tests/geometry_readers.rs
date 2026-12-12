@@ -73,7 +73,7 @@ fn every_reader_follows_what_moved_it() {
 
 /// What a frame costs with `GEOMETRY_N` readers (default 2,000), per edit.
 #[test]
-#[ignore]
+#[ignore = "a timing: run with --release --ignored --nocapture"]
 fn timing() {
     let n: u32 = std::env::var("GEOMETRY_N").ok().and_then(|v| v.parse().ok()).unwrap_or(2000);
     let mut app = app(n);

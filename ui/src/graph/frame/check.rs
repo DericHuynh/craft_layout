@@ -489,6 +489,53 @@ pub(crate) fn check_frame(graph: &Graph, before: &FullPaint, after: &FullPaint, 
     Ok(())
 }
 
+/// With update flashes on: every canvas pixel whose stack
+/// changed lies under a flash this frame recorded (`flashes`, not counting
+/// `Track`, which follows an old flash), and a full frame flashes the
+/// canvas. Composited layers are left out: their flashes are in canvas
+/// space and their pixels in their own.
+pub(crate) fn check_flashes(before: &FullPaint, after: &FullPaint, frame: &Frame, flashes: &[crate::graph::Update]) -> Result<(), String> {
+    use crate::graph::UpdateKind;
+    if frame.full {
+        return if flashes.iter().any(|f| f.kind == UpdateKind::Full) { Ok(()) } else { Err(format!("a full frame records no full flash: {flashes:?}")) };
+    }
+    let canvas_units = |paint: &FullPaint| -> Vec<ModelUnit> {
+        let units = paint.scoped.as_ref().map_or(&paint.units, |scoped| &scoped.root);
+        units.iter().filter(|unit| !damage::is_empty(&unit.footprint)).cloned().collect()
+    };
+    let (old, new) = (canvas_units(before), canvas_units(after));
+    let (old_free, new_free) = unmatched(&old, &new);
+    let lit: Vec<IRect> = flashes.iter().filter(|f| f.kind != UpdateKind::Track).map(|f| f.rect).collect();
+    let free = old.iter().zip(&old_free).chain(new.iter().zip(&new_free)).filter(|(_, free)| **free).map(|(unit, _)| unit.footprint);
+    for piece in free {
+        let (mut xs, mut ys) = (vec![piece.x0, piece.x1], vec![piece.y0, piece.y1]);
+        for unit in old.iter().chain(&new).filter(|unit| damage::intersects(&unit.footprint, &piece)) {
+            for rect in [unit.footprint, unit.opaque] {
+                xs.extend([rect.x0, rect.x1].into_iter().filter(|&x| piece.x0 < x && x < piece.x1));
+                ys.extend([rect.y0, rect.y1].into_iter().filter(|&y| piece.y0 < y && y < piece.y1));
+            }
+        }
+        for rect in &lit {
+            xs.extend([rect.x0, rect.x1].into_iter().filter(|&x| piece.x0 < x && x < piece.x1));
+            ys.extend([rect.y0, rect.y1].into_iter().filter(|&y| piece.y0 < y && y < piece.y1));
+        }
+        xs.sort_unstable();
+        xs.dedup();
+        ys.sort_unstable();
+        ys.dedup();
+        for &y in &ys[..ys.len() - 1] {
+            for &x in &xs[..xs.len() - 1] {
+                if lit.iter().any(|rect| contains(rect, x, y)) || stack(&old, x, y) == stack(&new, x, y) {
+                    continue;
+                }
+                let ops = |units: &[ModelUnit]| -> Vec<(PaintOp, IRect)> { stack(units, x, y).1.iter().map(|unit| (unit.op.clone(), unit.footprint)).collect() };
+                return Err(format!("pixel ({x}, {y}) changed but no flash covers it: {:?} then {:?} (flashes {flashes:?})", ops(&old), ops(&new)));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The units of one layer (the canvas, or a composited layer in its own
 /// space): outside `damage` and the moves' landings, `old` and `new` show
 /// the same; each pass replays, in order, what `new` needs in its

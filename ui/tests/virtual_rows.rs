@@ -165,7 +165,7 @@ fn measured_heights_replace_the_estimate() {
 /// mounting reads every key once; scrolling, inserting, moving and
 /// removing touch the rows they change.
 #[test]
-#[ignore]
+#[ignore = "a cost table by list length: run with --release --ignored --nocapture"]
 fn costs_by_length() {
     for n in [10_000u32, 100_000] {
         let t0 = std::time::Instant::now();

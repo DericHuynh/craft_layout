@@ -701,7 +701,7 @@ impl Graph<'_> {
                     let ink = place.device(data.ink_in());
                     if !damage::is_empty(&ink) {
                         damage::add_damage::<crate::memory::Heap>(&mut self.compositor.layers[i].damage, ink);
-                        if flash { self.flash_paint.push(el); }
+                        if flash { self.flash_paint.push((el, IRect::default())); }
                     }
                 }
                 continue;
@@ -711,7 +711,7 @@ impl Graph<'_> {
                 damage::add_damage::<crate::memory::Heap>(&mut self.damage, rect);
                 // Update flashes: the canvas repaints it, into or out of
                 // its layer.
-                if flash { self.flash_paint.push(el); }
+                if flash { self.flash_paint.push((el, rect)); }
             }
         }
     }

@@ -122,11 +122,18 @@ only for its props.
 - [ ] **Compositor proofs.** Layer enter, leave, sleep and wake keep the
   canvas equal to a full repaint. Check: a Verus theorem, or a checked
   model, plus the checker on composited gallery runs.
-- [ ] **Update flashes cover every repaint.** A test that every frame that
+- [x] **Update flashes cover every repaint.** A test that every frame that
   damages pixels records a flash (the native probe from this session,
-  made a test over the gallery).
-- [ ] **No leftover debug.** No `eprintln`, no `DBG` markers, no ignored
-  tests without a reason. Check: grep in CI.
+  made a test over the gallery). Done: with flashes on, the frame checker
+  also checks that every canvas pixel a frame changes lies under a flash
+  it recorded (`check_flashes`), under the gallery fuzz's random input
+  (`update_flashes_cover_every_change`). It found flashes at bounds, not
+  ink (shadows, focus rings, paths), none for scrolls, and none where a
+  moved element was.
+- [x] **No leftover debug.** No `eprintln`, no `DBG` markers, no ignored
+  tests without a reason. Check: `tests/no_leftover_debug.rs` greps the
+  sources (prints only where listed) and every `#[ignore]` says why; it
+  runs in the normal suite, so in CI once there is one (§6).
 
 ## 4. Maintainability (5 → 10)
 

@@ -46,15 +46,17 @@ crate::local::ui_local! {
     static PIXEL_MOVES: core::cell::Cell<bool> = core::cell::Cell::new(pixel_moves_by_default());
     static FLASH_UPDATES: core::cell::Cell<bool> = core::cell::Cell::new(false);
     static UPDATES: core::cell::RefCell<Vec<Update>> = core::cell::RefCell::new(Vec::new());
+    static LAST_UPDATES: core::cell::RefCell<Vec<Update>> = core::cell::RefCell::new(Vec::new());
 }
 
 /// What an update flash shows (`take_updates`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UpdateKind {
-    /// The element repainted: the rectangle is around what it repainted.
+    /// The element repainted: the rectangle is around what it repainted,
+    /// its old ink and its new (a shadow, a focus ring past its bounds).
     Paint,
-    /// Layout moved or resized the element: the rectangle is its subtree's
-    /// ink where it is now.
+    /// Layout moved or resized the element, or it scrolled: the rectangle
+    /// is its subtree's ink where it is now and where it was.
     Layout,
     /// The frame repainted the whole canvas (a theme, a resize, transforms
     /// coming or going): the rectangle is the canvas.
@@ -102,8 +104,15 @@ pub fn take_updates() -> Vec<Update> {
     UPDATES.with(|u| core::mem::take(&mut *u.borrow_mut()))
 }
 
-pub(crate) fn record_updates(updates: impl IntoIterator<Item = Update>) {
-    UPDATES.with(|u| u.borrow_mut().extend(updates));
+pub(crate) fn record_updates(updates: Vec<Update>) {
+    UPDATES.with(|u| u.borrow_mut().extend(updates.iter().copied()));
+    LAST_UPDATES.with(|u| *u.borrow_mut() = updates);
+}
+
+/// The updates the last frame recorded, left for `take_updates` (the
+/// frame checker's flash premise, `frame::check_flashes`).
+pub(crate) fn take_last_updates() -> Vec<Update> {
+    LAST_UPDATES.with(|u| core::mem::take(&mut *u.borrow_mut()))
 }
 
 /// `CRAFT_PIXEL_MOVES` set (a std build): pixel moves on from the start, so
@@ -166,7 +175,7 @@ pub fn set_compositing(on: bool) {
     });
 }
 #[cfg(feature = "std")]
-pub(crate) use frame::{FullPaint, check_frame};
+pub(crate) use frame::{FullPaint, check_flashes, check_frame};
 use crate::damage::IRect;
 use crate::open_enum;
 
@@ -1376,11 +1385,16 @@ pub(crate) struct WindowState {
     /// With update flashes on: the elements layout moved or resized this
     /// frame (`take_moved`), for `paint_frame` to record.
     flash_layout: Vec<El>,
-    /// Elements whose paint changed this frame, while flashes are on.
-    flash_paint: Vec<El>,
+    /// Elements whose paint changed this frame, while flashes are on,
+    /// each with what it damaged on the canvas (its old and new ink where
+    /// they differ; empty when not known, in a layer's space).
+    flash_paint: Vec<(El, IRect)>,
     /// Where elements removed since the last frame showed, while flashes
     /// are on.
     flash_removed: Vec<IRect>,
+    /// What damage of an element's whole showing (`damage_shown`: where it
+    /// was, as it moves or hides) took on the canvas, while flashes are on.
+    flash_shown: Vec<(El, IRect)>,
     /// Elements flashed lately, where each showed at the last frame and
     /// for how many more frames it is followed (`UpdateKind::Track`).
     flash_tracked: alloc::collections::BTreeMap<El, (IRect, u16)>,
@@ -1917,6 +1931,7 @@ pub(crate) fn install(width: f32, height: f32) {
         flash_layout: Vec::new(),
         flash_paint: Vec::new(),
         flash_removed: Vec::new(),
+        flash_shown: Vec::new(),
         flash_tracked: alloc::collections::BTreeMap::new(),
         kept: alloc::collections::BTreeMap::new(),
         flash_scopes: alloc::collections::BTreeMap::new(),
@@ -2803,6 +2818,10 @@ impl Graph<'_> {
                 self.scroll_epoch += 1;
                 let moved = (offset.0 - before.0).abs() + (offset.1 - before.1).abs();
                 self.scroll_travel += (moved * self.scale) as i64 + 2;
+                // Update flashes: its content moved.
+                if self.flash_active() {
+                    self.flash_layout.push(el);
+                }
             }
             let shift_after = self.data(el).map(|data| frame::scroll_shift(data, scale));
             if self.layer_of_container(el).is_some() {

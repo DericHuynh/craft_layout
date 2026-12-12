@@ -49,7 +49,8 @@ fn flashes_cover_what_repainted_and_only_while_on() {
 }
 
 /// A box that grows pushes what follows down: layout flashes mark what
-/// moved, where it is now; a full repaint flashes the canvas.
+/// moved, where it was and where it is now; a full repaint flashes the
+/// canvas.
 #[test]
 fn layout_moves_and_full_repaints_flash_as_such() {
     let tall = HostCell::new(40.0f32);
@@ -68,7 +69,7 @@ fn layout_moves_and_full_repaints_flash_as_such() {
     app.frame(16.0);
     let updates = debug::take_updates();
     let layout: Vec<_> = updates.iter().filter(|u| u.kind == debug::UpdateKind::Layout).collect();
-    assert!(layout.iter().any(|u| u.rect.y0 == 100 && u.rect.y1 == 130), "the row below moved to 100..130: {updates:?}");
+    assert!(layout.iter().any(|u| u.rect.y0 == 40 && u.rect.y1 == 130), "the row below moved from 40..70 to 100..130: {updates:?}");
     assert!(updates.iter().all(|u| u.kind != debug::UpdateKind::Full), "{updates:?}");
     app.repaint_all();
     app.frame(32.0);
