@@ -77,3 +77,90 @@ fn layout_moves_and_full_repaints_flash_as_such() {
     assert!(updates.iter().any(|u| u.kind == debug::UpdateKind::Full && u.rect.x1 == 300 && u.rect.y1 == 300), "{updates:?}");
     debug::set_flash_updates(false);
 }
+
+/// Composited, a scroll container paints to a layer of its own (the GPU
+/// renderer's way): what changes in it still flashes, where it shows.
+#[test]
+fn updates_in_composited_layers_flash() {
+    debug::set_clips_cut(true);
+    debug::set_compositing(true);
+    let count = HostCell::new(0u32);
+    let c = count.clone();
+    let mut app = WebApp::rx(300.0, 300.0, move |cx| {
+        let n = cx.derive(move |cx| c.get(cx));
+        rx::column().size_full()
+            .child(rx::column().size_full().overflow_y_scroll().bg(rgb(0xf5f5f5))
+                .child(rx::div().h(px(50.0)))
+                .child(rx::div().h(px(30.0)).child(text(move |cx| Text::data(format!("Count {}", cx[n])))))
+                .children((0..30).map(|i| rx::div().h(px(40.0)).child(Text::data(format!("Row {i}"))))))
+            .into()
+    });
+    for i in 0..4 { app.frame(i as f64 * 16.0); }
+    debug::set_flash_updates(true);
+    debug::take_updates();
+    count.set(1);
+    app.frame(100.0);
+    let updates = debug::take_updates();
+    let paint: Vec<_> = updates.iter().filter(|u| u.kind == debug::UpdateKind::Paint).collect();
+    assert!(!paint.is_empty(), "the count in the scroll layer flashes: {updates:?}");
+    assert!(paint.iter().all(|u| u.rect.y0 >= 50 && u.rect.y1 <= 80), "only the count's row: {updates:?}");
+    debug::set_flash_updates(false);
+    debug::set_compositing(false);
+    debug::set_clips_cut(false);
+}
+
+/// `Element::flash_updates` scopes flashes to a subtree: on for a
+/// component, only it flashes (the window's switch off); inside an app-wide
+/// scope, `flash_updates(false)` takes a part out; elements mounted later
+/// under a scope are in it.
+#[test]
+fn flash_scopes_hold_for_their_subtree() {
+    let count = HostCell::new(0u32);
+    let scope = HostCell::new(0u8); // 0: the component; 1: the app minus the component
+    let more = HostCell::new(false);
+    let (c, s, m) = (count.clone(), scope.clone(), more.clone());
+    let mut app = WebApp::rx(300.0, 300.0, move |cx| {
+        let n = cx.derive(move |cx| c.get(cx));
+        let which = cx.derive(move |cx| s.get(cx));
+        let shown = cx.derive(move |cx| m.get(cx));
+        rx::column()
+            .flash_updates_with(move |cx| cx[which] == 1)
+            // Outside the component: 0..40.
+            .child(rx::div().h(px(40.0)).child(text(move |cx| Text::data(format!("Out {}", cx[n])))))
+            // The component: 40..80.
+            .child(rx::div().h(px(40.0)).flash_updates_with(move |cx| cx[which] == 0).child(text(move |cx| Text::data(format!("In {}", cx[n])))))
+            // Mounted later, under the root: 80..120.
+            .child(rx::show(move |cx| cx[shown]).then(move |_| rx::div().h(px(40.0)).child(text(move |cx| Text::data(format!("Late {}", cx[n])))).into()))
+            .into()
+    });
+    app.frame(0.0);
+    debug::take_updates();
+    let next = core::cell::Cell::new(0u32);
+    let painted = |app: &mut WebApp, now: f64| -> Vec<(i32, i32)> {
+        next.set(next.get() + 1);
+        count.set(next.get());
+        app.frame(now);
+        debug::take_updates().into_iter().filter(|u| u.kind == debug::UpdateKind::Paint).map(|u| (u.rect.y0, u.rect.y1)).collect()
+    };
+    // The component alone.
+    let rows = painted(&mut app, 16.0);
+    assert!(!rows.is_empty() && rows.iter().all(|&(y0, y1)| y0 >= 40 && y1 <= 80), "only the component: {rows:?}");
+    // The app, the component taken out.
+    scope.set(1);
+    app.frame(32.0);
+    debug::take_updates();
+    let rows = painted(&mut app, 48.0);
+    assert!(rows.iter().any(|&(_, y1)| y1 <= 40), "outside flashes: {rows:?}");
+    assert!(rows.iter().all(|&(y0, y1)| y1 <= 40 || y0 >= 80), "the component is out: {rows:?}");
+    // Mounted later under the app's scope: in it.
+    more.set(true);
+    app.frame(64.0);
+    debug::take_updates();
+    let rows = painted(&mut app, 80.0);
+    assert!(rows.iter().any(|&(y0, _)| y0 >= 80), "the late row flashes: {rows:?}");
+    // Neither the switch nor a scope: nothing.
+    scope.set(2);
+    app.frame(96.0);
+    debug::take_updates();
+    assert!(painted(&mut app, 112.0).is_empty());
+}

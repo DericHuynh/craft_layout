@@ -72,7 +72,10 @@ pub struct Update {
 /// Record, each frame, what changed on the canvas (`take_updates`): the
 /// elements that repainted, those layout moved or resized, and frames that
 /// repainted everything, for a host to flash them as a devtools
-/// "highlight updates" mode does. Off by default: off, nothing is recorded.
+/// "highlight updates" mode does. This is the window-wide default; an
+/// element's `rx::Element::flash_updates` turns them on or off for its
+/// subtree, whatever this says. Off by default: with this off and no
+/// element asking, nothing is recorded.
 pub fn set_flash_updates(on: bool) {
     FLASH_UPDATES.with(|cell| cell.set(on));
     if !on {
@@ -1365,6 +1368,15 @@ pub(crate) struct WindowState {
     /// With update flashes on: the elements layout moved or resized this
     /// frame (`take_moved`), for `paint_frame` to record.
     flash_layout: Vec<El>,
+    /// Elements whose paint changed this frame, while flashes are on.
+    flash_paint: Vec<El>,
+    /// Where elements removed since the last frame showed, while flashes
+    /// are on.
+    flash_removed: Vec<IRect>,
+    /// Elements that set update flashes for their subtree
+    /// (`rx::Element::flash_updates`): the nearest one up the tree decides,
+    /// and with none, `set_flash_updates` does.
+    flash_scopes: alloc::collections::BTreeMap<El, bool>,
     /// Frames painted.
     frame: u64,
     /// The next frame repaints everything.
@@ -1889,6 +1901,9 @@ pub(crate) fn install(width: f32, height: f32) {
         damage: Vec::new(),
         candidates: Vec::new(),
         flash_layout: Vec::new(),
+        flash_paint: Vec::new(),
+        flash_removed: Vec::new(),
+        flash_scopes: alloc::collections::BTreeMap::new(),
         frame: 0,
         full_repaint: true,
         scale: 1.0,
@@ -2325,6 +2340,18 @@ impl Graph<'_> {
         self.damage_removed(el);
         self.index_remove(el);
         self.release_focus(el);
+        if !self.flash_scopes.is_empty() {
+            // The few flash scopes in the removed subtree go with it.
+            let gone: Vec<El> = self.flash_scopes.keys().copied().filter(|&scope| {
+                let mut at = Some(scope);
+                while let Some(x) = at {
+                    if x == el { return true; }
+                    at = self.parent(x);
+                }
+                false
+            }).collect();
+            for scope in gone { self.flash_scopes.remove(&scope); }
+        }
         let mut watchers = 0;
         if !self.themed.is_empty() {
             let mut stack = alloc::vec![el];

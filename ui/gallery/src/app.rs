@@ -112,12 +112,14 @@ fn shell<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
         env::set(env::Pref(Density::Comfortable), !on);
     });
     // Update flashes: each element that repaints gets an outline that
-    // fades, colored by how often it repainted lately, as devtools
-    // highlight the components that rendered. The page draws them
-    // (`craft_updates` in craft-canvas.js); this records them. Starts as
-    // the page set it (`?flash`).
+    // fades, colored by how often it repainted lately, and each that layout
+    // moved a dashed one, as devtools highlight the components that
+    // rendered. The page draws them (`craft_updates` in craft-canvas.js);
+    // the app's root records them for everything under it, pages, popovers
+    // and pages mounted later alike (`flash_updates_with` below). Starts as
+    // the page set it (`?flash`), which the toggle then takes over from.
     let flash = cx.input(craft_ui::debug::flash_updates());
-    cx.effect(move |cx| cx[flash], |_, on| craft_ui::debug::set_flash_updates(on));
+    cx.effect(move |cx| cx[flash], |_, _| craft_ui::debug::set_flash_updates(false));
     // Notifications pushed from any page show in one corner.
     let toasts = rx::components::Toasts::new(cx);
     // The tasks outlive the Tasks page: they stay while you browse, and the
@@ -141,6 +143,7 @@ fn shell<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
         .items_stretch()
         .bg(colors().muted)
         .bounds(size)
+        .flash_updates_with(move |cx| cx[flash])
         .style_with(move |cx, s| if cx[narrow] { s.flex_col() } else { s })
         .child(sidebar(page, visited, dark, compact, flash, tasks, narrow))
         .item(rx::div().id(Ids::Content).min_w_0().min_h_0().scroll_y().child(rx::div().p_8().max_w(px(1100.0)).style_with(move |cx, s| if cx[narrow] { s.p_4() } else { s }).child(content)), |it| it.flex_1())

@@ -2308,6 +2308,8 @@ impl Graph<'_> {
         let subtree = subtree || (data.below_waits && !culled);
         let deferred = if culled { self.waits_below(el) } else { None };
         let below_waits = deferred.is_some() || (!subtree && data.below_waits);
+        // Its segment is its old one moved (layout moved it, nothing else).
+        let mut reused = false;
         let segment = if culled {
             // Its bounds, which its extent covers, and nothing drawn.
             let mut waiting = Segment::default();
@@ -2318,6 +2320,7 @@ impl Graph<'_> {
             waiting
         } else if let Some(moved) = self.moved_segment(el, data, at.raw, scratch) {
             self.win.tools.work.reused += 1;
+            reused = true;
             moved
         } else { compute_segment_at(&self.tree, &mut self.win.text, el, data, inherited, self.win.scale, || at.raw) };
         scratch.pieces.clear();
@@ -2343,6 +2346,9 @@ impl Graph<'_> {
             let own = own_place(&mine, data, at.layout, self.scale);
             damage_change(old, &segment, &own, &mut self.win.text, self.win.scale, &mut scratch.units, &mut scratch.pieces);
         }
+        // Update flashes: its paint changed (not only moved by layout,
+        // which `take_moved` notes; not waiting to be built).
+        let repainted = scratch.flash && !reused && !culled && if scratch.full { *old != segment } else { !scratch.pieces.is_empty() };
         let clipping = clips(data);
         // Its extent holds where it can be hit: its bounds, grown by its
         // hit slop (`hit::bounded`).
@@ -2357,6 +2363,9 @@ impl Graph<'_> {
             if !damage::is_empty(&rect) {
                 self.win.candidates.push(Candidate { rect, el, layer: layer.map(|i| i as u16) });
             }
+        }
+        if repainted {
+            self.win.flash_paint.push(el);
         }
         // Inside a dormant scroll layer: the same diff in its space, so its
         // kept tiles stay true (`compositor`).
@@ -2640,6 +2649,11 @@ impl Graph<'_> {
 
     /// Damage where `el`'s subtree shows, before it goes.
     pub(crate) fn damage_removed(&mut self, el: El) {
+        // Update flashes: where it showed repaints, though it is gone by
+        // the frame.
+        if self.flash_active() && self.in_flash_scope(el) && let Some(rect) = self.flash_rect(el, self.viewport_px()) {
+            self.flash_removed.push(rect);
+        }
         self.damage_shown(el, dirty::FORCE);
         self.paint_dirty = true;
     }
@@ -2853,7 +2867,7 @@ impl Graph<'_> {
             self.full_repaint = true;
         }
         self.frame += 1;
-        let mut scratch = Scratch::default();
+        let mut scratch = Scratch { flash: self.flash_active(), ..Scratch::default() };
         let canvas = self.viewport_px();
         let full = core::mem::take(&mut self.full_repaint);
         // Concentric corners follow the layout just solved.
@@ -2897,20 +2911,6 @@ impl Graph<'_> {
             }
         } else {
             let candidates = core::mem::take(&mut self.candidates);
-            if super::flash_updates() {
-                // Each element that repainted on the canvas itself, around
-                // its pieces (candidates of one element come together).
-                let mut updates: Vec<(El, IRect)> = Vec::new();
-                for c in candidates.iter().filter(|c| c.layer.is_none()) {
-                    let rect = damage::intersection(&c.rect, &canvas);
-                    if damage::is_empty(&rect) { continue; }
-                    match updates.last_mut() {
-                        Some((el, r)) if *el == c.el => *r = damage::union(r, &rect),
-                        _ => updates.push((c.el, rect)),
-                    }
-                }
-                super::record_updates(updates.into_iter().map(|(_, rect)| super::Update { rect, kind: super::UpdateKind::Paint }));
-            }
             for index in core::iter::once(None).chain((0..self.compositor.layers.len()).map(Some)) {
                 let tag = index.map(|i| i as u16);
                 let mine: Vec<Candidate> = candidates.iter().filter(|c| c.layer == tag).cloned().collect();
@@ -2949,28 +2949,83 @@ impl Graph<'_> {
         Frame { moves, damage, passes, full, layers, retired, composited: self.compositing, composite }
     }
 
-    /// With update flashes on: this frame's layout moves, each its
-    /// subtree's ink where it is now on the canvas, and a full repaint as
-    /// the canvas (`super::set_flash_updates`).
+    /// Update flashes are on for the window or under some element.
+    pub(crate) fn flash_active(&self) -> bool {
+        super::flash_updates() || self.flash_scopes.values().any(|&on| on)
+    }
+
+    /// Set (`Some`) or clear `el`'s update flashes for its subtree
+    /// (`rx::Element::flash_updates`).
+    pub(crate) fn set_flash_scope(&mut self, el: El, on: Option<bool>) {
+        match on {
+            Some(on) => { self.flash_scopes.insert(el, on); }
+            None => { self.flash_scopes.remove(&el); }
+        }
+    }
+
+    /// Whether `el`'s updates flash: the nearest element up from it that
+    /// says, else the window's switch. A portal's content (a popover, a
+    /// menu) goes on up from where it was opened.
+    fn in_flash_scope(&self, el: El) -> bool {
+        if !self.flash_scopes.is_empty() {
+            let mut at = Some(el);
+            while let Some(x) = at {
+                if let Some(&on) = self.flash_scopes.get(&x) { return on; }
+                at = self.data(x).and_then(|data| data.extra()).and_then(|extra| extra.opened_by).or_else(|| self.parent(x));
+            }
+        }
+        super::flash_updates()
+    }
+
+    /// Where `el` shows on the canvas, in device pixels: its bounds through
+    /// scrolls and transforms (as hit testing finds it), cut by the clips
+    /// above it and the canvas; `None` when nothing of it shows (hidden,
+    /// scrolled away, empty).
+    fn flash_rect(&self, el: El, canvas: IRect) -> Option<IRect> {
+        let scale = self.scale;
+        let device = |b: Bounds| IRect { x0: (b.x * scale).floor() as i32, y0: (b.y * scale).floor() as i32, x1: ((b.x + b.width) * scale).ceil() as i32, y1: ((b.y + b.height) * scale).ceil() as i32 };
+        let mut rect = damage::intersection(&device(self.bounds(el)?), &canvas);
+        let mut at = Some(el);
+        while let Some(x) = at {
+            let data = self.data(x)?;
+            if !Graph::visible(data) { return None; }
+            if x != el && clips(data) && let Some(b) = self.bounds(x) {
+                rect = damage::intersection(&rect, &device(b));
+            }
+            at = self.parent(x);
+        }
+        (!damage::is_empty(&rect)).then_some(rect)
+    }
+
+    /// With update flashes on: this frame's repainted elements and layout
+    /// moves, each where it shows now, and a full repaint as the canvas
+    /// (`super::set_flash_updates`, `rx::Element::flash_updates`).
     fn record_flashes(&mut self, full: bool, canvas: IRect) {
-        let moved = core::mem::take(&mut self.flash_layout);
-        if !super::flash_updates() {
+        let mut moved = core::mem::take(&mut self.flash_layout);
+        let mut painted = core::mem::take(&mut self.flash_paint);
+        let removed = core::mem::take(&mut self.flash_removed);
+        if !self.flash_active() {
             return;
         }
-        let mut updates = Vec::new();
+        let mut updates: Vec<_> = removed.into_iter().map(|rect| super::Update { rect, kind: super::UpdateKind::Paint }).collect();
         if full {
-            updates.push(super::Update { rect: canvas, kind: super::UpdateKind::Full });
+            // A full repaint repainted all of each flashing scope: the
+            // canvas for the window's switch, else the outermost scopes on.
+            if self.in_flash_scope(self.body) {
+                updates.push(super::Update { rect: canvas, kind: super::UpdateKind::Full });
+            } else {
+                let outer: Vec<El> = self.flash_scopes.iter().filter(|&(&el, &on)| on && !self.parent(el).is_some_and(|p| self.in_flash_scope(p))).map(|(&el, _)| el).collect();
+                updates.extend(outer.into_iter().filter_map(|el| self.flash_rect(el, canvas)).map(|rect| super::Update { rect, kind: super::UpdateKind::Full }));
+            }
         }
-        for el in moved {
-            // Hidden, or inside a hidden one: its ink is empty, and it is
-            // skipped below.
-            if self.data(el).is_none_or(|data| !Graph::visible(data)) { continue; }
-            let (_, place, layer) = self.context_at(el);
-            if layer.is_some() { continue; }
-            let Some(data) = self.data(el) else { continue };
-            let rect = damage::intersection(&place.device(data.ink_in()), &canvas);
-            if !damage::is_empty(&rect) {
-                updates.push(super::Update { rect, kind: super::UpdateKind::Layout });
+        for (els, kind) in [(&mut painted, super::UpdateKind::Paint), (&mut moved, super::UpdateKind::Layout)] {
+            els.sort_unstable();
+            els.dedup();
+            for &el in els.iter() {
+                if !self.in_flash_scope(el) { continue; }
+                if let Some(rect) = self.flash_rect(el, canvas) {
+                    updates.push(super::Update { rect, kind });
+                }
             }
         }
         super::record_updates(updates);
@@ -3103,7 +3158,7 @@ impl Graph<'_> {
         // (`shift_run`), else row by row as any other carry.
         let runs = self.tree.take_runs();
         let mut spilled: Vec<(El, (i32, i32))> = Vec::new();
-        let flash = super::flash_updates();
+        let flash = self.flash_active();
         for (first, count, by) in runs {
             if flash {
                 // Rows a run moved, for the update flashes (a few hundred
@@ -3142,7 +3197,11 @@ impl Graph<'_> {
         let mut moved = self.tree.take_moved();
         moved.extend(spilled_moved);
         if flash {
-            self.flash_layout.extend(moved.iter().copied().chain(carried.iter().map(|&(el, _)| el)));
+            self.flash_layout.extend(moved.iter().copied());
+        }
+        // Carried rows, slid or not, for the update flashes.
+        if flash {
+            self.flash_layout.extend(carried.iter().map(|&(el, _)| el));
         }
         let slid = self.slide(&carried, &once);
         // Marked by index: the moves and the carried test each in O(1).
@@ -4717,6 +4776,8 @@ struct Scratch {
     lists: Vec<Vec<El>>,
     units: (Vec<Unit>, Vec<Unit>),
     pieces: Vec<IRect>,
+    /// Update flashes are on somewhere: visits note what repainted.
+    flash: bool,
 }
 
 /// The rectangles of `mask` that `rect` meets.

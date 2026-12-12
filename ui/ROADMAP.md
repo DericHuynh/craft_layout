@@ -1,0 +1,186 @@
+# Roadmap to 10/10
+
+An evaluation of craft_ui as of 2026-12-12, and the work that would take
+each area to 10/10. Scores are judgments drawn from what was built,
+measured and debugged in this repository; the checklist under each area is
+the goal. Tick an item only when its stated check passes.
+
+| Area | Now | Main gap |
+| --- | --- | --- |
+| Architecture | 9 | Two element records; overlapping move mechanisms |
+| Performance | 8 windowed, 4 mount-all | Lists that mount every row; mount cost; no budget in CI |
+| Correctness | 9 | Gallery not under the checker; compositor unproved |
+| Maintainability | 5 | 4–5k-line files; documentation sprawl |
+| API and developer experience | 6 | View/Element split; incomplete helpers; no built-in devtools |
+| Build and tooling | 5 | Pinned nightly; broken build without GPU; 9.8 MB wasm; slow suites |
+| Platform coverage | 7 | Desktop parity; accessibility and RTL gates |
+
+Order: performance cliff and budget (§2), then A4 and the module splits
+(§1, §4), then the API (§5), then build and tooling (§6), then devtools and
+fuzzing (§3, §5).
+
+## 1. Architecture (9 → 10)
+
+One reactive graph from state through style, layout and paint is the
+strongest part. What is left is finishing and removing.
+
+- [ ] **A4: one element record.** `Elements` and the `Graph` paint
+  columns stop repeating what the store holds; `Graph` keeps window state
+  only. Check: no per-element field lives in two places (grep the record
+  types); suites green.
+- [ ] **A3: corners and sizes in the rectangle record.** Glue folded in.
+  Check: the rectangle record is the only geometry store; suites green.
+- [ ] **A5: declaration column (O4).** Check: shared declarations stored
+  once per site; memory bench shows the drop.
+- [ ] **One move mechanism.** Carries, runs, spills and slides become one,
+  with the Verus theorem (moves then passes equal a full repaint) covering
+  it. Check: `take_moved` has one path; proof checks; frame checker green
+  on the move tests and gallery.
+- [ ] **R4: per-row sharing.** Template rows share layout and paint
+  records. Check: per-row memory at 5,000 rows measured and recorded in
+  PERFORMANCE.md, below the target set in §2.
+- [ ] **A7: ownership as built** written down (the §4 design record).
+- [ ] **Parallelism decided (Q, A6).** Either 3× at 4 threads on every bench
+  operation, or the pool removed from the passes it does not speed up.
+  Check: the bench table for 1 and 4 threads in PERFORMANCE.md.
+
+## 2. Performance (8 windowed, 4 mount-all → 10)
+
+The route to most of this section: **every view is a template** (T1–T6
+below). Today only `for_each_in(..).template` rows share structure; any
+view that holds an id, a transition, a nested `show` or list, a scroll
+container, a canvas or a component falls back to mounting each element
+on its own. Making the template path general, and the only path, gives
+every repeated structure (list rows, cards, table cells, components used
+twice) one copy of its structure, styles and rules, with each use paying
+only for its props.
+
+- [ ] **T1: nested regions in a template.** `show`, `for_each` and keyed
+  regions inside a template become sites whose branches are templates of
+  their own; each use holds which branch it shows and its own rows.
+- [ ] **T2: components as templates.** A component (a function of props
+  to a view) compiles once per definition; each use is a key, and its
+  props are that key's input cells. Rules take props through the key
+  instead of capturing them, so one compiled rule serves every use.
+- [ ] **T3: per-use parts as members.** Ids (made from the key under the
+  site's name), transitions, bounds and node refs, overlays and anchors,
+  scroll offsets, canvas painters and flash scopes become family members
+  per use instead of reasons not to share.
+- [ ] **T4: static parts once.** What reads no props and no cells (the
+  fixed 95% of most components) is computed once per definition: resolved
+  style, text shaping (F3, done), and the subtree's layout and paint
+  segments when its constraints are equal (F5: shared subtrees, placed by
+  translation).
+- [ ] **T5: one path.** The per-element mount path goes; every view
+  compiles. Check: `mount.rs` mounts only through sites; suites green.
+- [ ] **T6: measured.** Per use of a typical card or row: memory, mount
+  time and update time, before and after, recorded in PERFORMANCE.md;
+  target of ≥ 90% of the per-element cost shared.
+
+- [ ] **Fast mount-all lists.** Filter, mark, insert and remove on 1,000
+  mounted rows under 5 ms (now about 36 ms for filter). Either:
+  - [ ] lists in a scroll container whose height is bounded virtualize by
+    themselves, or
+  - [ ] mount-all lists get the same row reuse and bulk paths as windowed
+    ones.
+- [ ] **Mount cost.** Mounting 1,000 rows under 5 ms; per-row memory under
+  4 KB (earlier measured around 24 KB before sharing).
+- [ ] **Performance budget in CI.** A callgrind gate on filter, mark,
+  insert_top, remove, mount and one-frame edits, failing on a regression
+  over 5%. Check: the gate fails on a deliberate slowdown.
+- [ ] **Windowed operations stay under 1 ms** at 5,000 rows (done; held by
+  the gate).
+- [ ] **Frame cost of the gallery pages.** Every action in the screenshot
+  tour (task #63) repaints only what changed: no full repaint except theme
+  and transform changes, no layout flash outside what moved. Check: the
+  tour's `flashStats` per step, written down; anything extra fixed.
+- [ ] **Startup.** Time from wasm load to first frame measured and under
+  100 ms for the gallery.
+
+## 3. Correctness (9 → 10)
+
+- [ ] **Gallery under the frame checker in the normal suite.** Every page
+  visited and driven with the checker on (the page tests do this; keep them
+  in the default run and CI).
+- [ ] **Gallery fuzz test.** Random inputs through the testing API on every
+  page, the frame checker on, compositing on and off, a fixed seed in CI
+  and a long run on demand.
+- [ ] **Compositor proofs.** Layer enter, leave, sleep and wake keep the
+  canvas equal to a full repaint. Check: a Verus theorem, or a checked
+  model, plus the checker on composited gallery runs.
+- [ ] **Update flashes cover every repaint.** A test that every frame that
+  damages pixels records a flash (the native probe from this session,
+  made a test over the gallery).
+- [ ] **No leftover debug.** No `eprintln`, no `DBG` markers, no ignored
+  tests without a reason. Check: grep in CI.
+
+## 4. Maintainability (5 → 10)
+
+- [ ] **Split `graph/frame.rs` (4,806 lines)** into stage modules: moves,
+  recompute, occlusion, emit, layers, flashes. Each under about 800 lines,
+  its invariants written at its top.
+- [ ] **Split `graph.rs` (4,085 lines)**: window state, element data, tree
+  edits, ids and lookups, focus, a11y.
+- [ ] **Split `graph/compositor.rs` (1,364 lines)** into choice and
+  bookkeeping.
+- [ ] **Remove the compiler dumps** (`view.long-type-*.txt`) from the repo
+  root, and ignore them in `.gitignore`.
+- [ ] **One current architecture document.** Merge ARCHITECTURE,
+  FRAMEWORK, REDESIGN, FAMILIES_UI, PLANES, STORAGE, GEOMETRY, LAYOUT,
+  PARALLEL, PARITY, COMPOSITOR and OWNERSHIP into an up-to-date
+  ARCHITECTURE.md with a short page per subsystem; move superseded designs
+  (store vs scene, CRAFT_SCENE oracle) to `docs/history/`.
+- [ ] **Contributor guide.** How to build, the three suite modes, the frame
+  checker, how to add a test, how to read a failing frame.
+
+## 5. API and developer experience (6 → 10)
+
+- [ ] **One element type.** `View` and `Element` become one, or `View`
+  turns private: any element takes any style helper, and lists and
+  components are elements too (`KeyedVirtualList` gets `flex_1`). `.item(..,
+  |it| ..)` becomes ordinary styling on the child.
+- [ ] **Complete style helpers, generated from one table.** Margins
+  (`m_*`, `mt`, `mx`, …), padding, sizing, gaps, colors, borders, all
+  present on every element type. Check: a test that lists the table and
+  calls each helper.
+- [ ] **A supported way to write fixed text** in tests and prototypes
+  without `#![allow(deprecated)]`.
+- [ ] **Errors that name the element.** A missing target, a panic in a
+  rule or effect, or a bad style report where the element was made
+  (`made_at`) and its id path.
+- [ ] **Built-in devtools.** One switch for an overlay with the update
+  flashes (done: `flash_updates` scopes), an element inspector, the style
+  layers, and a reactive graph view (who read what, what ran this frame).
+- [ ] **Work through FRICTION.md and FEEDBACK.md.** Every open entry fixed
+  or answered.
+- [ ] **API reference complete.** Every public item documented, with an
+  example for each builder; `cargo doc` without warnings.
+- [ ] **Examples.** A small set (counter, todo, form, data table, canvas
+  editor) each under 150 lines, built in CI.
+
+## 6. Build and tooling (5 → 10)
+
+- [ ] **Stable toolchain.** List the nightly features in use; replace or
+  gate each; build and test on stable in CI.
+- [ ] **The gallery builds without GPU.** Fix `std` coming in through
+  `icu_provider` (it clashes with `panic_impl`).
+- [ ] **Wasm under 3 MB** (now 9.8 MB): strip unused ICU data, make the
+  bundled font optional, put debug tools (inspector, flashes, checker)
+  behind a feature, run wasm-opt. Check: size recorded per build.
+- [ ] **Faster suites.** Share one build across the normal, check and audit
+  modes; run check and audit on a sample per commit and in full nightly.
+  Target: under 10 minutes per commit.
+- [ ] **CI.** Normal, check, audit, flat (std and no_std), gallery, wasm
+  build, size and bench gates on every push.
+
+## 7. Platform coverage (7 → 10)
+
+- [ ] **Desktop renderer at parity** with web, tested with the same frame
+  checks.
+- [ ] **Accessibility gate.** Every interactive element has a role and a
+  name; focus order matches reading order; contrast (done). Check: a
+  gallery test like the contrast test.
+- [ ] **Right-to-left and input methods** across the gallery pages, not
+  only in unit tests.
+- [ ] **Screenshot tour** through the testing API on every page (task #63),
+  run in CI with images kept as artifacts.

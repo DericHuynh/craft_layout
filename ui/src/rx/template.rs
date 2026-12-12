@@ -241,7 +241,7 @@ fn shareable(view: &View<'_>) -> bool {
                 && !matches!(e.text, Some(super::element::TextRule::Borrowed(_)))
                 && e.overlay.as_ref().is_none_or(|o| o.anchor.is_none() && o.anchor_point.is_none() && o.dismiss.is_none())
                 && e.scrolling.is_none()
-                && e.drawing.as_ref().is_none_or(|d| d.canvas.is_none())
+                && e.drawing.as_ref().is_none_or(|d| d.canvas.is_none() && d.flash.is_none())
                 && e.children.iter().all(shareable)
         }
         _ => false,

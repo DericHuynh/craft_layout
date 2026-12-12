@@ -193,7 +193,7 @@ pub(crate) struct Scrolling<'b> {
     pub(crate) scroll_range: Option<Derived<'b, (f32, f32)>>,
 }
 
-/// What it draws besides its box: an icon, an image, a canvas painter, styled text runs. An element has this part only when one of its builders set
+/// What it draws besides its box: an icon, an image, a canvas painter, styled text runs, update flashes over its subtree. An element has this part only when one of its builders set
 /// it.
 #[derive(Default)]
 pub(crate) struct Drawing<'b> {
@@ -203,6 +203,8 @@ pub(crate) struct Drawing<'b> {
     pub(crate) image: Option<crate::image::ImageId>,
     /// Paints the element from cells it reads (its size, the clock).
     pub(crate) canvas: Option<Box<dyn Fn(&Ctx<'b>, &mut crate::paint::Canvas, crate::paint::Bounds) + 'b>>,
+    /// Whether updates in its subtree flash (`flash_updates`).
+    pub(crate) flash: Option<Box<dyn Fn(&Ctx<'b>) -> bool + 'b>>,
 }
 
 impl<'b> Element<'b> {
@@ -568,6 +570,18 @@ impl<'b> Element<'b> {
     pub fn bounds_in_content<'a: 'b>(mut self, cell: Derived<'a, crate::paint::Bounds>) -> Self { self.bounds = Some(Box::new((cell.within(), true))); self }
     /// Fills `slot` with this element while it is mounted ([`Ui::node_ref`]).
     pub fn node_ref<'a: 'b>(mut self, slot: Input<'a, Option<crate::view::ElementRef>>) -> Self { self.node_ref = Some(slot.within()); self }
+    /// Flash what updates in its subtree, as a devtools "highlight updates"
+    /// mode does: each element under it that repaints, or that layout moves
+    /// or resizes, is recorded where it shows (`debug::take_updates`), and
+    /// a host draws them (the web canvas's overlay). It holds for every
+    /// element under it, those mounted later included, down to one that
+    /// says otherwise: on the app's root it covers the app, on a component
+    /// only that component, and `flash_updates(false)` inside takes a part
+    /// out. Elements under none follow `debug::set_flash_updates`.
+    pub fn flash_updates(self, on: bool) -> Self { self.flash_updates_with(move |_| on) }
+    /// `flash_updates`, following `f`: a settings toggle can turn it on and
+    /// off.
+    pub fn flash_updates_with(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.drawing_part().flash = Some(Box::new(f)); self }
     /// Whether Tab stops at it, following `f` (a group's one stop).
     pub fn tab_stop(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.tab_stop = Some(Box::new(f)); self }
     /// Its role for assistive technology (`Role::Button`, …).

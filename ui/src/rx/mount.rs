@@ -141,7 +141,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             let Semantics { role, label, label_message, description, live, href, value, value_text, label_rule } = semantics.map(|p| *p).unwrap_or_default();
             let Overlay { anchor, anchor_point, modal, dismiss, inert } = overlay.map(|p| *p).unwrap_or_default();
             let Scrolling { scroll, scroll_offset, scroll_range } = scrolling.map(|p| *p).unwrap_or_default();
-            let Drawing { icon, image, canvas } = drawing.map(|p| *p).unwrap_or_default();
+            let Drawing { icon, image, canvas, flash } = drawing.map(|p| *p).unwrap_or_default();
             // Its style from the start (its own, before reactive styles and
             // conditions), so the graph works out its layout and text once.
             let layout = crate::style::scoped_layout();
@@ -333,6 +333,10 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                 if let Some(cell) = scroll_range {
                     super::layout::track(cx, super::layout::key_of(cell), el, super::layout::Track::Range);
                 }
+            }
+            if let Some(f) = flash {
+                // Removing the element drops its scope with it.
+                cx.rule_effect(move |cx| f(cx), move |_, on| { graph::with(|graph| graph.set_flash_scope(el, Some(on))); });
             }
             if let Some(slot) = node_ref {
                 cx[slot] = Some(crate::view::ElementRef(el));

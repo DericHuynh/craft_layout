@@ -669,7 +669,7 @@ impl Graph<'_> {
         for layer in &gone {
             let shows = layer.is_scroll() || self.data(layer.el).is_some_and(|data| data.style.opacity > 0.0 && Graph::visible(data));
             if shows {
-                root_damage.push(layer.footprint());
+                root_damage.push((layer.footprint(), layer.el));
             }
             if layer.is_effect() {
                 self.set_effect_root(layer.el, false);
@@ -681,7 +681,7 @@ impl Graph<'_> {
             let layer = &chosen[i];
             let showed = layer.is_scroll() || self.data(layer.el).is_some_and(|data| data.segment.shown_opacity > 0.0);
             if showed {
-                root_damage.push(layer.footprint());
+                root_damage.push((layer.footprint(), layer.el));
             }
             if layer.is_effect() {
                 let el = layer.el;
@@ -690,10 +690,14 @@ impl Graph<'_> {
         }
         self.compositor.layers = chosen;
         let canvas = self.viewport_px();
-        for rect in root_damage {
+        let flash = self.flash_active();
+        for (rect, el) in root_damage {
             let rect = damage::intersection(&rect, &canvas);
             if !damage::is_empty(&rect) {
                 damage::add_damage::<crate::memory::Heap>(&mut self.damage, rect);
+                // Update flashes: the canvas repaints it, into or out of
+                // its layer.
+                if flash { self.flash_paint.push(el); }
             }
         }
     }
