@@ -1,14 +1,16 @@
 //! The element tree in the reactive graph (`scene/README.md`, step 3;
 //! FAMILIES_UI.md, stage L): the element store's links, own styles and
-//! text, kept in a [`craft_scene::Scene`] with a context of its own beside
-//! the store, so layout is a projection over element families.
+//! text, kept in a [`craft_scene::Scene`]: columns over the store's space,
+//! owned by the store (`Elements::scene`), so layout is stages over element
+//! columns.
 //!
 //! The store writes each edit through as it makes it (`linked`,
 //! `unlinked`, `restyled`, `content`): an element added or moved is put
 //! under its parent before its next sibling, a removed one goes with its
 //! subtree, a changed own style or text is set. Nothing is queued: a pass
-//! reads the scene's families as they stand (`pass`). The scene's
-//! context is its own, so a write never waits for the UI's root.
+//! borrows the scene out of the store (laying out measures texts there)
+//! and reads its columns as they stand (`pass`); an edit made while it is
+//! lent marks it to be built again.
 //!
 //! The scene is craft_ui's only layout: it lays out with craft_flat, and
 //! with craft_layout inside the scene where an element uses what
@@ -16,7 +18,7 @@
 
 use super::{El, Elements, Graph};
 use crate::alloc_prelude::*;
-use core::cell::{Cell, RefCell};
+use core::cell::RefCell;
 use craft_layout::{LayoutParams, Lu, Xy, XyRect};
 use craft_scene::{Grammar, Scene};
 
@@ -303,16 +305,9 @@ type UiScene = Scene<Params>;
 /// two layouts.
 fn sid(el: El) -> craft_scene::El { craft_scene::El::from_index(el.slot_index() as u32) }
 
-crate::local::window_local! {
-    /// The scene, once a pass has built it.
-    static LIVE: RefCell<Option<Live>> = RefCell::new(None);
-    /// An edit found the scene busy (a pass reading it): the next pass
-    /// builds it again from the store.
-    static STALE: Cell<bool> = Cell::new(false);
-}
-
-/// The scene beside the store: its columns over the store's space.
-struct Live {
+/// The scene beside the store: its columns over the store's space. The
+/// store owns it (`Elements::scene`) and lends it to each pass.
+pub(crate) struct Live {
     scene: UiScene,
     /// The window's size, in logical pixels, as an element's own style
     /// reads it (`super::Own::viewport`).
@@ -325,6 +320,9 @@ struct Live {
     /// together (`Scene::remove_all`), one rewrite of a list for the many
     /// rows a filter drops, before anything reads the lists.
     gone: Vec<craft_scene::El>,
+    /// An edit it could not place (a parent it lacks): the next pass
+    /// builds it again from the store.
+    stale: bool,
 }
 
 /// `el`'s own style as the scene takes it.
@@ -354,7 +352,7 @@ impl Live {
             scene.insert_as(s, p, None, styled(tree, el, g.viewport), Some(measured(tree, el)));
             stack.extend(kids.into_iter().rev().map(|c| (c, s)));
         }
-        Live { scene, viewport: g.viewport, relinked: true, gone: Vec::new() }
+        Live { scene, viewport: g.viewport, relinked: true, gone: Vec::new(), stale: false }
     }
 
     /// Puts `el` where the store has it: under its parent, before its next
@@ -364,7 +362,7 @@ impl Live {
         self.flush_gone();
         let Some(parent) = tree.parent(el) else { return };
         let p = sid(parent);
-        if !self.has(p) { STALE.with(|s| s.set(true)); return }
+        if !self.has(p) { self.stale = true; return }
         self.relinked = true;
         let me = Some(sid(el)).filter(|&s| self.has(s));
         // Before its next sibling, as the store has it (the space's links:
@@ -436,56 +434,62 @@ impl Live {
     }
 }
 
-/// An edit through to the scene, if there is one; one finding it busy
-/// leaves it to be built again.
-fn edit(f: impl FnOnce(&mut Live)) {
-    LIVE.with(|l| match l.try_borrow_mut() {
-        Ok(mut l) => if let Some(live) = l.as_mut() { f(live) },
-        Err(_) => STALE.with(|s| s.set(true)),
-    });
+/// An edit through to the store's scene, if it has one; one finding it
+/// lent to a pass leaves it to be built again.
+fn edit(tree: &mut Elements, f: impl FnOnce(&mut Live, &Elements)) {
+    let Some(mut live) = tree.scene.take() else {
+        if tree.scene_lent { tree.scene_stale = true; }
+        return;
+    };
+    f(&mut live, tree);
+    tree.scene = Some(live);
 }
 
 /// The store put `el` (new, or moved with its subtree) where it now is.
-pub(crate) fn linked(tree: &Elements, el: El) { edit(|l| l.link(tree, el)); }
+pub(crate) fn linked(tree: &mut Elements, el: El) { edit(tree, |l, tree| l.link(tree, el)); }
 
 /// The store removed `el` and its subtree.
-pub(crate) fn unlinked(el: El) { edit(|l| l.unlink(el)); }
+pub(crate) fn unlinked(tree: &mut Elements, el: El) { edit(tree, |l, _| l.unlink(el)); }
 
 /// `el`'s own style (its style, kind, scroll axes, anchor) changed.
-pub(crate) fn restyled(tree: &Elements, el: El) {
-    edit(|l| { let s = sid(el); if l.has(s) { let st = styled(tree, el, l.viewport); l.scene.set_style(s, st); } });
+pub(crate) fn restyled(tree: &mut Elements, el: El) {
+    edit(tree, |l, tree| { let s = sid(el); if l.has(s) { let st = styled(tree, el, l.viewport); l.scene.set_style(s, st); } });
 }
 
 /// `el`'s text changed.
-pub(crate) fn content(tree: &Elements, el: El) {
-    edit(|l| { let s = sid(el); if l.has(s) { l.scene.set_content(s, Some(measured(tree, el))); } });
+pub(crate) fn content(tree: &mut Elements, el: El) {
+    edit(tree, |l, tree| { let s = sid(el); if l.has(s) { l.scene.set_content(s, Some(measured(tree, el))); } });
 }
 
 /// The window's size, for the own styles that read it: set before they
 /// are restyled.
-pub(crate) fn viewport(size: Xy<f32>) { edit(|l| l.viewport = size); }
+pub(crate) fn viewport(tree: &mut Elements, size: Xy<f32>) { edit(tree, |l, _| l.viewport = size); }
 
 /// The scene, built from the store where it is missing or stale.
 fn ensure() -> Option<()> {
-    let stale = STALE.with(|s| s.replace(false));
-    let missing = LIVE.with(|l| l.borrow().is_none());
-    if stale || missing {
-        let live = super::with(|g| Live::build(g))?;
-        LIVE.with(|l| *l.borrow_mut() = Some(live));
-    }
-    Some(())
+    super::with(|g| {
+        let tree = &g.tree;
+        if tree.scene_stale || tree.scene.as_ref().is_none_or(|l| l.stale) {
+            let live = Live::build(g);
+            g.tree.scene = Some(alloc::boxed::Box::new(live));
+            g.tree.scene_stale = false;
+        }
+    })
 }
 
+/// `f` on the store's scene, lent out of the store's borrow (laying out
+/// measures texts in the store); `None` without one.
 fn with_live<R>(f: impl FnOnce(&mut Live) -> R) -> Option<R> {
-    LIVE.with(|l| { let mut l = l.try_borrow_mut().ok()?; let l = l.as_mut()?; l.flush_gone(); Some(f(l)) })
+    let mut live = super::with(|g| { let live = g.tree.scene.take()?; g.tree.scene_lent = true; Some(live) }).flatten()?;
+    live.flush_gone();
+    let out = f(&mut live);
+    super::with(|g| { g.tree.scene = Some(live); g.tree.scene_lent = false; });
+    Some(out)
 }
 
-/// Forgets the scene: its root is ending, or a new store starts.
-pub(crate) fn uninstall() {
-    // (Its context goes after the borrow: dropping rules may reach back.)
-    let live = LIVE.with(|l| l.try_borrow_mut().ok().and_then(|mut l| l.take()));
-    drop(live);
-    STALE.with(|s| s.set(false));
+/// Whether an edit missed the scene since it was built.
+fn stale() -> bool {
+    super::with(|g| g.tree.scene_stale || g.tree.scene.as_ref().is_some_and(|l| l.stale)).unwrap_or(false)
 }
 
 /// A layout pass by the scene: its families read as the store's edits
@@ -502,7 +506,7 @@ pub(crate) fn pass(window: Xy<Lu>) -> Option<super::Laid> {
         super::with(|g| { let changed = store_els(g, changed); g.take_resolved(changed) });
     }
     // An edit that found the scene busy: built again, read whole.
-    if STALE.with(|s| s.get()) { ensure()?; with_live(|l| { l.inputs(window, scale, defaults); l.resolved_changes() }); }
+    if stale() { ensure()?; with_live(|l| { l.inputs(window, scale, defaults); l.resolved_changes() }); }
     check_resolved();
     let (rects, shifted) = with_live(Live::bounds_changes)?;
     // The scene has laid out the removals so far: their slots may be
@@ -573,13 +577,13 @@ fn report() {
 
 /// The grid `el` lays its children out in, as the scene's last layout
 /// says (where the scene lays the store out).
-pub(crate) fn grid_geometry(el: El) -> Option<craft_layout::GridGeometry> {
-    with_live(|l| { let s = sid(el); if l.has(s) { l.scene.grid_geometry(s) } else { None } }).flatten()
+pub(crate) fn grid_geometry(tree: &Elements, el: El) -> Option<craft_layout::GridGeometry> {
+    tree.scene.as_ref().and_then(|l| { let s = sid(el); if l.has(s) { l.scene.grid_geometry(s) } else { None } })
 }
 
 /// The cell grid child `el` was placed in, `[column, row]`, as the
 /// scene's last layout says.
-pub(crate) fn grid_cell(el: El) -> Option<[u32; 2]> {
-    with_live(|l| { let s = sid(el); if l.has(s) { l.scene.grid_cell(s) } else { None } }).flatten()
+pub(crate) fn grid_cell(tree: &Elements, el: El) -> Option<[u32; 2]> {
+    tree.scene.as_ref().and_then(|l| { let s = sid(el); if l.has(s) { l.scene.grid_cell(s) } else { None } })
 }
 

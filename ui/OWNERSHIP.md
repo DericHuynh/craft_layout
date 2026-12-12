@@ -426,6 +426,65 @@ filter gate, −40%, met). The bench at 5,000 rows (measured mode, one
 thread): mount 684/674 → 584/593 ms, filter 343/340 → 299/295, mark_10pct
 20.7/19.6 → 18.9/17.4, the rest within noise.
 
+**O6, the record shrunk and `Live` gone (2026-12-12).** What each
+element keeps, measured site by site (`tests/memory.rs`, `MEMORY_SITES`):
+
+- The store's node, 224 → 176 bytes: a long list's row fields (its run,
+  its place in it, its child index) are boxed on first use, as few
+  elements are rows or parents of a long list; a pooled box (`Extra`,
+  `TextPart`) is one pointer; a segment's local key keeps a sentinel for
+  none.
+- A text: `Text` 112 → 40 bytes (inserted values, runs, a message's
+  arguments and tooltip boxed together, as few texts have any); a text
+  part boxes its inserted values with its spans; a plain text (no fit,
+  clamp, ellipsis or single line) is measured by its shared block itself,
+  so no measure is made per text; craft_flat's kept answers and the
+  glue's text keys use sentinels, not options.
+- A craft_space column keeps a change log only when made `logged`; the
+  rectangle record's readers take its befores, so it keeps none (it had
+  kept sixteen bytes a change, never read).
+
+The scene glue's thread-local (`Live` in a window-local cell, and its
+`STALE` flag) is gone: the store owns its scene (`Elements::scene`), edits
+reach it there, and a pass borrows it out of the store for the stage runs
+(laying out measures texts in the store); an edit made while it is lent
+marks it stale, as one that found it busy did.
+
+A template row 31,569 → 26,639 bytes. The bench at 5,000 rows (measured
+mode, one thread) no slower: mount 558/577 → 552/553 ms, filter 286/294 →
+281/287, resize 87/89 → 86/87, the rest within noise.
+
+**Where O6 stands.** Met: filter −42% (the gate's −40%, with O3). Not met:
+the row's 21 KB (26.6 KB). What is left in a row, by owner: the store's
+nodes and slots (~6 KB: the paint record, 176 bytes an element), craft_flat's
+tree (~6 KB: links, declarations, facts and min-content caches, ~75 bytes
+a node, and its text records), shaped text (~3 KB: glyphs, inherent to
+distinct texts), template bindings (~3 KB), the glue's per-slot state
+(~1.5 KB: corners, sizes and walk marks, 64 bytes a slot), the scene's
+columns and the rectangle record (~2 KB). Reaching 21 KB takes the step
+as §3 states it, one record: craft_flat reading the space's links and a
+declaration column instead of its own nodes, the glue's corners and sizes
+folded into the rectangle record, and the store's node split into the
+space's paint columns. `Elements` remains the owner of the paint record
+and of the scene; `Graph` still holds it.
+
+**O4's `decl` column, assessed (2026-12-12).** In craft_flat a node's
+kind, payload, frame and item ids are 13 bytes; one interned id would make
+them 4, but a text's payload is its own record (no two texts share one),
+so only non-text nodes would share: about 130 bytes a row, against an
+indirection on the solve's hottest reads (`kind`, `frame`), where O4's
+gate is "no slower". Not done; it belongs with craft_flat reading the
+space (above), where the node's own arrays go as a whole.
+
+**§4 as built.** The space and the scene's columns are not in the `Cx`:
+`craft_space` is its own crate (O1), and since O3 the scene owns its
+columns, borrowed through `&Scene`/`&mut Scene`, with no brand. Geometry
+readers keep their own members (O5), so no rule reads the scene through
+the `Cx`. What a brand checked statically (a handle used only with its
+own context) is now a slot number checked by the space's generations.
+Whether to brand `Scene` and `El` again, or to place the columns in the
+`Cx` as §4 has it, is open.
+
 Order: O0 stands alone and pays at once. O1 before anything that uses a
 column. O2 before O3–O5, since every stage reads the links. O5 after O4
 (layout reads `decl`). O6 last: paint reads every other column.

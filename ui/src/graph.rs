@@ -1698,8 +1698,6 @@ pub(crate) fn install(width: f32, height: f32) {
     let text = previous.map(|graph| graph.text).or_else(|| SPARE_TEXT.with(|spare| spare.borrow_mut().take())).unwrap_or_else(TextSystem::new);
     let body_style = Arc::new(Style::default());
     let body_params = layout_params(&body_style, None, &ParamsContext { kind: NodeKind::Body, viewport, hidden: false, no_wrap: false, parent_fit: [false; 2], parent_floor: crate::style::ContentFloor::None, defaults: crate::style::LayoutDefaults::CRAFT, scroll: [false; 2] });
-    // A new store: the last one's scene goes.
-    scene::uninstall();
     let tree = Elements::new(body_params, Node::new(NodeKind::Body, body_style));
     let body = tree.root();
     let mut graph = Graph {
@@ -3034,7 +3032,7 @@ impl Graph {
     pub(crate) fn resize(&mut self, width: f32, height: f32) {
         if self.viewport != Xy::new(width, height) { self.scroll_epoch += 1; self.scroll_travel += i64::MAX / 4; }
         self.viewport = Xy::new(width, height);
-        scene::viewport(self.viewport);
+        scene::viewport(&mut self.tree, self.viewport);
         // Screen lengths are the only parameters that read the window; the
         // solver re-evaluates whatever the new window size reaches.
         let screen_sized = self.overlays.screen_sized.clone();

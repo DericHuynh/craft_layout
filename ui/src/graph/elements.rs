@@ -84,6 +84,14 @@ pub(crate) struct Elements {
     runs: Vec<(El, Option<u32>, (i32, i32))>,
     /// What each run's members reach, as of its stamp (`runs_reach`).
     run_reach: core::cell::RefCell<Vec<RunReach>>,
+    /// The scene over this store's space (`scene::Live`), once a pass has
+    /// built it: edits are made through to it here, and a pass borrows it
+    /// (`scene::with_live`), as laying out measures texts in the store.
+    pub(super) scene: Option<alloc::boxed::Box<super::scene::Live>>,
+    /// Whether a pass has the scene: an edit then cannot reach it, and the
+    /// next pass builds it again (`scene_stale`).
+    pub(super) scene_lent: bool,
+    pub(super) scene_stale: bool,
 }
 
 /// What a run's members reach from their parent's corner, less the run's
@@ -120,7 +128,7 @@ impl Elements {
         debug_assert_eq!(root, 0, "the root is the first slot");
         let rects = alloc::rc::Rc::new(craft_scene::Rects::new());
         rects.track();
-        let mut tree = Elements { space, rects, corners: core::cell::RefCell::new(alloc::vec![(u32::MAX, 0, Lu::ZERO, Lu::ZERO); CORNERS]), epoch: core::cell::Cell::new(1), slots: Vec::new(), nodes: Vec::new(), retired: Vec::new(), moved: Vec::new(), changes: Vec::new(), taken: 0, carried: Vec::new(), runs: Vec::new(), run_reach: Default::default() };
+        let mut tree = Elements { space, rects, corners: core::cell::RefCell::new(alloc::vec![(u32::MAX, 0, Lu::ZERO, Lu::ZERO); CORNERS]), epoch: core::cell::Cell::new(1), slots: Vec::new(), nodes: Vec::new(), retired: Vec::new(), moved: Vec::new(), changes: Vec::new(), taken: 0, carried: Vec::new(), runs: Vec::new(), run_reach: Default::default(), scene: None, scene_lent: false, scene_stale: false };
         let hidden = params.node.disabled;
         tree.slots.push(Slot { generation: 0, params: Some(super::scene::shared(params)), hidden });
         tree.nodes.push(Some(node));
@@ -322,7 +330,7 @@ impl Elements {
     /// is the root.
     pub(crate) fn remove(&mut self, el: El) -> bool {
         if self.parent(el).is_none() { return false; }
-        super::scene::unlinked(el);
+        super::scene::unlinked(self, el);
         self.detach(el);
         let mut stack = alloc::vec![el.index];
         while let Some(index) = stack.pop() {
@@ -614,13 +622,13 @@ impl Elements {
     /// Where grid `el`'s tracks are after the last layout.
     pub(crate) fn grid_geometry(&self, el: El) -> Option<craft_layout::GridGeometry> {
         self.slot(el)?;
-        super::scene::grid_geometry(el)
+        super::scene::grid_geometry(self, el)
     }
 
     /// The cell grid child `el` was placed in, `[column, row]`.
     pub(crate) fn grid_cell(&self, el: El) -> Option<[u32; 2]> {
         self.slot(el)?;
-        super::scene::grid_cell(el)
+        super::scene::grid_cell(self, el)
     }
 
     /// What the layout says about `el`: overflow and its wrap line.

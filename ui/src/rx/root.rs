@@ -300,7 +300,6 @@ pub(crate) fn drop_root() {
     QUEUED.with(|q| q.borrow_mut().clear());
     super::bind::uninstall();
     super::layout::uninstall();
-    crate::graph::scene::uninstall();
     drop(root);
 }
 
