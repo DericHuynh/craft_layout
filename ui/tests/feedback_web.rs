@@ -3,7 +3,6 @@
 //! applies to craft_ui, which draws its own UI to a canvas (no DOM, no
 //! server rendering). `FEEDBACK.md` lists every row, with those out of
 //! scope and why.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::rx::components::{Button, Switch};
 use craft_ui::prelude::*;
@@ -29,10 +28,10 @@ fn row100_a_settings_panel_in_familiar_utility_names() {
         let name = cx.input(String::from("Ada"));
         let status = cx.input(String::new());
         column().id(Ids::Panel).p_6().gap_4().rounded_xl().border_1().shadow_md().max_w(px(420.0))
-            .child(label(Text::fixed("Settings")).text_xl().font_semibold())
-            .child(TextInput::new(name).label(Text::fixed("Display name")))
-            .child(Switch::new(dark).label(Text::fixed("Dark mode")))
-            .child(Button::new(Text::fixed("Save")).primary().id(Ids::Save).on_click(move |cx| { let cx = cx; cx[status] = save_settings(cx[dark], &cx[name]); }))
+            .child(label(Text::untranslated("Settings")).text_xl().font_semibold())
+            .child(TextInput::new(name).label(Text::untranslated("Display name")))
+            .child(Switch::new(dark).label(Text::untranslated("Dark mode")))
+            .child(Button::new(Text::untranslated("Save")).primary().id(Ids::Save).on_click(move |cx| { let cx = cx; cx[status] = save_settings(cx[dark], &cx[name]); }))
             .child(text(move |cx| Text::data(cx[status].clone())).id(Ids::Status).text_sm())
             .into()
     });
@@ -58,8 +57,8 @@ impl Recipe<looks::Button> for Brand {
 #[test]
 fn row105_the_inspector_says_where_the_final_color_came_from() {
     let app = Harness::rx(500.0, 200.0, |_| env::refine(env::Looks::<looks::Button>::KEY, Brand, |_| row().gap_2()
-        .child(Button::new(Text::fixed("Plain")).id(Ids::Plain))
-        .child(Button::new(Text::fixed("Special")).id(Ids::Special).bg(rgb(0xb91c1c)))
+        .child(Button::new(Text::untranslated("Plain")).id(Ids::Plain))
+        .child(Button::new(Text::untranslated("Special")).id(Ids::Special).bg(rgb(0xb91c1c)))
         ));
     let plain = app.inspect(Ids::Plain);
     let special = app.inspect(Ids::Special);
@@ -113,7 +112,7 @@ fn row107_newer_queries_cancel_older_ones_and_stale_answers_never_land() {
         let s = s.clone();
         let results = cx.resource(move |cx| cx[query].clone(), move |q| Request { server: s.clone(), query: q, done: false });
         column()
-            .child(TextInput::new(query).label(Text::fixed("Search")).id(Ids::Query))
+            .child(TextInput::new(query).label(Text::untranslated("Search")).id(Ids::Query))
             .child(text(move |cx| Text::data(cx[results.value].clone().unwrap_or_default())).id(Ids::Result))
             .into()
     });
@@ -152,7 +151,7 @@ fn row101_the_ui_and_the_server_share_one_domain_type() {
     let mut app = Harness::rx(400.0, 200.0, |cx| {
         let input = cx.input(String::new());
         column()
-            .child(TextInput::new(input).label(Text::fixed("Order")).id(Ids::Query))
+            .child(TextInput::new(input).label(Text::untranslated("Order")).id(Ids::Query))
             .child(text(move |cx| Text::data(match OrderId::parse(&cx[input]) { Ok(id) => server_lookup(id), Err(e) => e })).id(Ids::Result))
             .into()
     });

@@ -679,10 +679,9 @@ new.
 
 **Two sanctioned escape hatches.** Text that is not the app's own
 (user content, server-provided copy) is `Text::data`; English not worth a
-message yet (tests, examples, prototypes) is `Text::fixed`, which warns at
-compile time wherever it is used (decided 2026-12-04; suppressed with
-`#[allow(deprecated)]` on an item, a module or a test file) and which the
-identity check also reports wherever it reaches a shipped screen. Plain
+message yet (tests, examples, prototypes) is `Text::untranslated` (first `Text::fixed`, deprecated so it warned at
+compile time, decided 2026-12-04; renamed so the name says it and no
+`#[allow(deprecated)]` is needed), which the identity check reports wherever it reaches a shipped screen. Plain
 `&str` stays refused (3.2).
 
 ## 4. Use cases the new structure opens
@@ -804,7 +803,7 @@ framework is never half-moved:
 5. **`Text`** (3.2): with the identity test switched from scanning pages
    to checking types. *5a done 2026-12-04:* `rx::Text` (a message, kept
    with its key; `Text::data` for the user's or a server's words;
-   `Text::fixed` for English written in place, `#[deprecated]` so every
+   `Text::untranslated` for English written in place, `#[deprecated]` so every
    use warns until allowed). The 66 builders that took `&str` take
    `impl Into<Text>`; `label(..)` takes `Text`; `&str` and `String` are no
    longer views (a message child is `label(M::Save)`; a blanket view for
@@ -814,13 +813,13 @@ framework is never half-moved:
    `icon_only` (its previous and next buttons gained names). Callers were
    converted from the compiler's own error spans: the gallery passes
    messages where it passed `&t(M::X)` and has no fixed text; tests,
-   examples and the tracker app use `Text::fixed` with a file-level allow.
+   examples and the tracker app use `Text::untranslated` with a file-level allow.
    *5b done 2026-12-04:* components keep the `Text` rather than its words
    (a message label is found by its key; `aria_label` records a message's
    key), the `.message(..)` builders folded into `new`/`.label`/`.tab`
    (a button takes its tooltip from its message), `Caption` is gone, and
    elements record where their words came from, so
-   `Harness::fixed_texts()` lists `Text::fixed` on screen and the
+   `Harness::untranslated_texts()` lists `Text::untranslated` on screen and the
    gallery's identity test asserts none ships.
    *5c done 2026-12-04:* the rest of 3.2. `text(rule)` takes a rule
    returning `impl Into<Text>` (a message, `Text::data`, runs), run again

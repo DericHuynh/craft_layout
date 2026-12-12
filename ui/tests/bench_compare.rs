@@ -5,7 +5,6 @@
 //! filter to unread and back, resize, unmount. Medians in ms.
 //!
 //! `cargo test --release --test bench_compare -- --ignored --nocapture`.
-#![allow(deprecated)]
 
 use craft_ui::prelude::*;
 use craft_ui::rx::{NamedAction, Shared, View, run_action};

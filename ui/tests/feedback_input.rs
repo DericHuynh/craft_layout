@@ -2,7 +2,6 @@
 //! rows 41 to 59), each its row's "Suggested test" run headlessly; rows
 //! 42, 44, 46, 50 and 56 are in `developer_feedback.rs`. `FEEDBACK.md`
 //! lists every row.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::a11y::Role;
 use craft_ui::rx::components::Button;
@@ -127,9 +126,9 @@ fn row47_names_in_any_script_find_a_font() {
     craft_ui::env::set(craft_ui::env::FontSource, Some(craft_ui::text::system_font_source));
     craft_ui::env::set(craft_ui::env::FallbackSource, Some(craft_ui::text::system_fallback_source));
     let app = Harness::rx(600.0, 200.0, |_| column()
-        .child(label(Text::fixed("李小龍")).id(Ids::Row(0)))
-        .child(label(Text::fixed("محمد علي")).id(Ids::Row(1)))
-        .child(label(Text::fixed("⌀ 12 mm")).id(Ids::Row(2)))
+        .child(label(Text::untranslated("李小龍")).id(Ids::Row(0)))
+        .child(label(Text::untranslated("محمد علي")).id(Ids::Row(1)))
+        .child(label(Text::untranslated("⌀ 12 mm")).id(Ids::Row(2)))
         .into());
     let scene = app.paint();
     let missing = (0..scene.glyphs.len()).filter(|&i| scene.glyphs.get(i).id == 0).count();
@@ -193,8 +192,8 @@ fn row49_the_field_itself_carries_its_name_and_hint() {
         let email = cx.input(String::new());
         let city = cx.input(String::new());
         column().gap_3()
-            .child(Field::new(Text::fixed("Email"), TextInput::new(email).placeholder(Text::fixed("name@example.com"))).description(Text::fixed("We never share it")).id(Ids::Panel))
-            .child(TextInput::new(city).label(Text::fixed("City")).placeholder(Text::fixed("e.g. Lisbon")))
+            .child(Field::new(Text::untranslated("Email"), TextInput::new(email).placeholder(Text::untranslated("name@example.com"))).description(Text::untranslated("We never share it")).id(Ids::Panel))
+            .child(TextInput::new(city).label(Text::untranslated("City")).placeholder(Text::untranslated("e.g. Lisbon")))
             .into()
     });
     let inputs: Vec<_> = app.accessibility().into_iter().filter(|n| n.role == Role::TextInput).collect();
@@ -287,7 +286,7 @@ fn row52_a_focused_cell_scrolled_away_keeps_focus_and_takes_typing() {
 fn row54_a_diagonal_drag_scrolls_the_code_block_not_the_list() {
     let mut web = WebApp::rx(400.0, 400.0, |_| column().id(Ids::List).h(px(400.0)).overflow_y_scroll()
         .children((0..10u32).map(|i| column().h(px(80.0)).child(Text::data(format!("Message {i}")))))
-        .child(column().id(Ids::Panel).h(px(120.0)).overflow_x_scroll().child(column().w(px(1600.0)).child(Text::fixed("fn main() { let a_very_long_line_of_code = 1; }"))))
+        .child(column().id(Ids::Panel).h(px(120.0)).overflow_x_scroll().child(column().w(px(1600.0)).child(Text::untranslated("fn main() { let a_very_long_line_of_code = 1; }"))))
         .children((10..20u32).map(|i| column().h(px(80.0)).child(Text::data(format!("Message {i}")))))
         .into());
     web.frame(0.0);
@@ -340,7 +339,7 @@ fn row53_a_launcher_search_is_heard_without_looking() {
                     _ => return,
                 }
                 event.stop_propagation();
-            }).child(TextInput::new(query).label(Text::fixed("Search files")).id(Ids::Field)))
+            }).child(TextInput::new(query).label(Text::untranslated("Search files")).id(Ids::Field)))
             .child(text(move |cx| Text::data(match results(cx).len() { 0 if cx[query].is_empty() => String::new(), 0 => String::from("No results"), 1 => String::from("1 result"), n => format!("{n} results") })).live())
             .child(text(move |cx| Text::data({ let r = results(cx); r.get(cx[selected]).map_or(String::new(), |f| format!("{f}, {} of {}", cx[selected] + 1, r.len())) })).live())
             .into()
@@ -369,13 +368,13 @@ fn row53_a_launcher_search_is_heard_without_looking() {
 fn row55_right_from_save_lands_beside_it() {
     let mut app = Harness::rx(700.0, 500.0, |_| craft_ui::rx::row().arrow_navigation().size_full().p(px(20.0)).gap(Axes::BOTH, px(200.0))
         .child(column().gap(Axes::BOTH, px(40.0))
-            .child(Button::new(Text::fixed("Volume")).id(Ids::Save(0)))
-            .child(Button::new(Text::fixed("Brightness")).id(Ids::Save(1)))
-            .child(Button::new(Text::fixed("Language")).id(Ids::Save(2)))
-            .child(Button::new(Text::fixed("Save")).id(Ids::Save(3))))
+            .child(Button::new(Text::untranslated("Volume")).id(Ids::Save(0)))
+            .child(Button::new(Text::untranslated("Brightness")).id(Ids::Save(1)))
+            .child(Button::new(Text::untranslated("Language")).id(Ids::Save(2)))
+            .child(Button::new(Text::untranslated("Save")).id(Ids::Save(3))))
         .child(column().justify_between().h(px(248.0))
-            .child(Button::new(Text::fixed("Confirm")).id(Ids::Save(4)))
-            .child(Button::new(Text::fixed("Cancel")).id(Ids::Save(5))))
+            .child(Button::new(Text::untranslated("Confirm")).id(Ids::Save(4)))
+            .child(Button::new(Text::untranslated("Cancel")).id(Ids::Save(5))))
         .into());
     let now = |app: &Harness| app.accessibility().into_iter().find(|n| n.focused).map(|n| n.name).unwrap_or_default();
     app.click(Ids::Save(3));
@@ -410,8 +409,8 @@ fn row57_a_partial_negative_and_a_decimal_comma_in_german() {
         let s = s.clone();
         cx.effect(move |cx| cx[amount], move |_, v| s.set(v));
         column().gap_2()
-            .child(NumberInput::new(amount).label(Text::fixed("Amount")).id(Ids::Field))
-            .child(Button::new(Text::fixed("Next")).id(Ids::Other))
+            .child(NumberInput::new(amount).label(Text::untranslated("Amount")).id(Ids::Field))
+            .child(Button::new(Text::untranslated("Next")).id(Ids::Other))
             .into()
     });
     app.click(Role::TextInput.labeled("Amount"));
@@ -452,10 +451,10 @@ fn row59_two_shortcuts_one_command_and_a_menu_bar() {
         let (r1, r2) = (r.clone(), r.clone());
         column().on(Edit::Redo, move |_, _| r1.set(r1.get() + 1))
             .child(MenuBar::new()
-                .menu(Text::fixed("File"), |m| m.item(Text::fixed("New"), |_| {}).item(Text::fixed("Open"), |_| {}))
-                .menu(Text::fixed("Edit"), move |m| m.item(Text::fixed("Undo"), |_| {}).item(Text::fixed("Redo"), move |_| r2.set(r2.get() + 1)))
-                .menu(Text::fixed("View"), |m| m.item(Text::fixed("Zoom in"), |_| {})))
-            .child(Button::new(Text::fixed("Canvas")).id(Ids::Other))
+                .menu(Text::untranslated("File"), |m| m.item(Text::untranslated("New"), |_| {}).item(Text::untranslated("Open"), |_| {}))
+                .menu(Text::untranslated("Edit"), move |m| m.item(Text::untranslated("Undo"), |_| {}).item(Text::untranslated("Redo"), move |_| r2.set(r2.get() + 1)))
+                .menu(Text::untranslated("View"), |m| m.item(Text::untranslated("Zoom in"), |_| {})))
+            .child(Button::new(Text::untranslated("Canvas")).id(Ids::Other))
             .into()
     });
     app.click(Ids::Other);

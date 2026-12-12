@@ -2,7 +2,6 @@
 //! (sheet rows 17 to 29), each its row's "Suggested test" run headlessly;
 //! rows 22 and 24 are in `developer_feedback.rs`. `FEEDBACK.md` lists
 //! every row.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::rx::components::{Button, DropdownMenu};
 use craft_ui::prelude::*;
@@ -24,7 +23,7 @@ fn row17_mute_and_its_indicator_without_an_event_type() {
     let mut app = Harness::rx(300.0, 200.0, |cx| {
         let muted = cx.input(false);
         row().gap_2()
-            .child(Button::new(Text::fixed("Mute")).id(Ids::Mute).selected(move |cx| cx[muted]).on_click(move |cx| cx[muted] = !cx[muted]))
+            .child(Button::new(Text::untranslated("Mute")).id(Ids::Mute).selected(move |cx| cx[muted]).on_click(move |cx| cx[muted] = !cx[muted]))
             .child(text(move |cx| Text::data(String::from(if cx[muted] { "Muted" } else { "Sound on" }))).id(Ids::Indicator))
             .into()
     });
@@ -133,7 +132,7 @@ fn row20_a_row_edited_into_another_sort_position_keeps_its_identity() {
             let opened = row.cx.input(0u32);
             rx::row().id(Ids::Row(id))
                 .child(TextInput::new(records[id as usize]).id(Ids::Field(id)))
-                .child(Button::new(Text::fixed("+")).id(Ids::Count(id)).label_with(move |cx| Text::data(format!("{}", cx[opened]))).on_click(move |cx| cx[opened] += 1))
+                .child(Button::new(Text::untranslated("+")).id(Ids::Count(id)).label_with(move |cx| Text::data(format!("{}", cx[opened]))).on_click(move |cx| cx[opened] += 1))
                 .into()
         })).into()
     });
@@ -218,7 +217,7 @@ fn row23_editing_a_field_while_its_save_is_in_flight_is_safe() {
         let status = cx.input(String::from("idle"));
         column()
             .child(TextInput::new(value).id(Ids::Field0))
-            .child(Button::new(Text::fixed("Save")).id(Ids::Save).on_click(move |cx| {
+            .child(Button::new(Text::untranslated("Save")).id(Ids::Save).on_click(move |cx| {
                 let snapshot = cx[value].clone();
                 cx[status] = format!("saving {snapshot}");
                 cx.task(async move { craft_ui::tasks::sleep(300.0).await; snapshot }, move |cx, saved| {
@@ -256,7 +255,7 @@ fn row25_a_result_from_deep_in_the_tree_shows_in_a_sibling_panel() {
         if depth > 0 { return column().p(px(2.0)).child(keypad(depth - 1)).into(); }
         view(|cx| {
             let out = env::get(cx, Shared).expect("provided at the top").0;
-            Button::new(Text::fixed("Compute")).id(Ids::Run).on_click(move |cx| {
+            Button::new(Text::untranslated("Compute")).id(Ids::Run).on_click(move |cx| {
                 let out = out.clone();
                 cx.task(async { craft_ui::tasks::sleep(50.0).await; (1..=20u64).product::<u64>() }, move |_, v| out.set(Some(v)));
             })
@@ -307,7 +306,7 @@ fn row27_a_blocking_service_on_a_worker_leaves_the_ui_responsive() {
         let draft = cx.input(String::new());
         cx.task(on_worker(|| { std::thread::sleep(std::time::Duration::from_secs(1)); String::from("service answered") }), move |cx, v| cx[result] = v);
         column()
-            .child(DropdownMenu::new().trigger(Button::new(Text::fixed("Menu")).id(Ids::Menu)).menu(|m| m.item(Text::fixed("Open"), |_| {})).id(Ids::Item))
+            .child(DropdownMenu::new().trigger(Button::new(Text::untranslated("Menu")).id(Ids::Menu)).menu(|m| m.item(Text::untranslated("Open"), |_| {})).id(Ids::Item))
             .child(TextInput::new(draft).id(Ids::Field0))
             .child(text(move |cx| Text::data(format!("{}|{}", cx[result], cx[draft]))).id(Ids::Status))
             .into()
@@ -386,7 +385,7 @@ fn row29_a_command_runs_without_a_window_and_from_the_toolbar() {
     let mut app = Harness::rx(400.0, 200.0, |cx| {
         let doc = cx.input(Doc { text: String::from("toolbar text"), words: 2 });
         column()
-            .child(Button::new(Text::fixed("Uppercase")).id(Ids::Run).on_click(move |cx| uppercase(&mut cx[doc])))
+            .child(Button::new(Text::untranslated("Uppercase")).id(Ids::Run).on_click(move |cx| uppercase(&mut cx[doc])))
             .child(text(move |cx| Text::data(cx[doc].text.clone())).id(Ids::Result))
             .into()
     });

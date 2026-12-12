@@ -318,13 +318,12 @@ mod tests {
 
     /// GPUI's `test_searchable_group_keeps_matched_rows`.
     #[test]
-    #[allow(deprecated)]
     fn a_search_keeps_sections_with_matches_or_a_matching_title() {
         let label = |s: &&str| String::from(*s);
         let groups = [
-            ListSection::titled(Text::fixed("Fruits"), ["Apple", "Banana"]),
-            ListSection::titled(Text::fixed("Berries"), ["Blueberry", "Cranberry"]),
-            ListSection::titled(Text::fixed("Nuts"), ["Almond"]),
+            ListSection::titled(Text::untranslated("Fruits"), ["Apple", "Banana"]),
+            ListSection::titled(Text::untranslated("Berries"), ["Blueberry", "Cranberry"]),
+            ListSection::titled(Text::untranslated("Nuts"), ["Almond"]),
         ];
         let found = search(&groups, "cran", label);
         assert_eq!(found.len(), 1);

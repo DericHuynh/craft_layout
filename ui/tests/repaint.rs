@@ -9,7 +9,6 @@
 //! diffs), solid fills resized and moved (only the strips outside both
 //! interiors repaint), changes under an opaque cover (occluded), scrolling,
 //! reorders, clips, inherited styles and hover.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::components::IconName;
 use craft_ui::prelude::{Key, linear_gradient};
@@ -80,9 +79,9 @@ fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
         .child(
             row().items_center()
                 .gap_2()
-                .child(Button::new(Text::fixed("")).id(Ids::Dec).icon(IconName::Minus).outline().on_click(move |cx| cx[pressed] -= 1))
+                .child(Button::new(Text::untranslated("")).id(Ids::Dec).icon(IconName::Minus).outline().on_click(move |cx| cx[pressed] -= 1))
                 .child(column().id(Ids::Count).w_16().text_center().text_xl().font_bold().child(text(move |cx| Text::data(format!("{}", cx[count])))))
-                .child(Button::new(Text::fixed("Add")).id(Ids::Inc).primary().on_click(move |cx| cx[pressed] += 1)),
+                .child(Button::new(Text::untranslated("Add")).id(Ids::Inc).primary().on_click(move |cx| cx[pressed] += 1)),
         )
         .child(
             column()
@@ -93,7 +92,7 @@ fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
                 .style_with(move |cx, s| if cx[wide] { s.w_full() } else { s.w_64() })
                 .child(text(move |cx| Text::data(format!("Accent {} wide {}", cx[accent], cx[wide]))).text_sm()),
         )
-        .child(show(move |cx| !cx[hidden]).then(|_| column().id(Ids::Panel).p_2().bg(rgb(0xfef3c7)).child(Text::fixed("A panel that comes and goes")).into()))
+        .child(show(move |cx| !cx[hidden]).then(|_| column().id(Ids::Panel).p_2().bg(rgb(0xfef3c7)).child(Text::untranslated("A panel that comes and goes")).into()))
         .child(
             column()
                 .id(Ids::Layers)
@@ -115,7 +114,7 @@ fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
                     if cx[tinted] { s.text_color(rgb(0xdc2626)) } else { s.text_color(rgb(0x111827)) }
                 })
                 .child(rx::icon(IconName::Star))
-                .child(Text::fixed("Inherits color and opacity")),
+                .child(Text::untranslated("Inherits color and opacity")),
         )
         .child(
             column()
@@ -155,7 +154,7 @@ fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
                         .gap_2()
                         .when(craft_ui::a11y::State::Hover, |s| s.bg(rgb(0xf4f4f5)))
                         .item(column().child(text(move |cx| Text::data(cx[item].1.clone()))), |it| it.flex_1())
-                        .child(Tag::new(Text::fixed("tag")).info())
+                        .child(Tag::new(Text::untranslated("tag")).info())
                         .into()
                 })),
         )
@@ -555,7 +554,7 @@ fn frames_repaint_only_what_shows_a_change() {
                     .child(column().size_6().style_with(move |cx, s| s.bg(rgb(LAYER_COLORS[cx[ticker].rem_euclid(4) as usize]))))
                     .child(column().w_full().h_full().bg(rgb(0x334155)).place(At::overlay(|at| at.top(px(0.0)).left(px(0.0))))))
             .child(column().h_8().bg(rgb(0x16a34a)).style_with(move |cx, s| s.w(px(cx[width]))))
-            .child(column().p_4().rounded_lg().bg(rgb(0xf4f4f5)).child(Button::new(Text::fixed("Hover me")).id(Ids::B).outline()))
+            .child(column().p_4().rounded_lg().bg(rgb(0xf4f4f5)).child(Button::new(Text::untranslated("Hover me")).id(Ids::B).outline()))
             .child(text(move |cx| Text::data(format!("Total: {}", cx[label]))))
             .into()
     });
@@ -731,7 +730,7 @@ fn every_command<'b>(cx: &mut Ui<'b>, step: HostCell<i32>) -> View<'b> {
                 .style_with(move |cx, s| s.bg(linear_gradient(30.0 + 15.0 * cx[step] as f32, rgb(0x2563eb), rgb(0xdb2777)))),
         )
         .child(column().w_24().h_6().border_t_2().border_l_4().bg(rgb(0xf1f5f9)))
-        .child(button().p_1().rounded_md().style_with(move |cx, s| if cx[step] >= 3 { s.ring(2.0, rgb(0x2563eb)) } else { s }).child(Text::fixed("Focus me")))
+        .child(button().p_1().rounded_md().style_with(move |cx, s| if cx[step] >= 3 { s.ring(2.0, rgb(0x2563eb)) } else { s }).child(Text::untranslated("Focus me")))
         .child(rx::icon(IconName::Star))
         // An image (`IMAGE` on the wire).
         .child(div().w_8().h_8().image(craft_ui::image::add(2, 1, vec![255, 0, 0, 255, 0, 0, 255, 128])))
@@ -1133,8 +1132,8 @@ fn pages_switched_between_frames_repaint_exactly() {
                     .child(text(move |_| Text::data(format!("Page {this}"))));
                 let first = rx::div().p_4().h(px(120.0)).child(text(move |_| Text::data(format!("Head {this}"))));
                 let tiles = rx::grid().gap_4().bounds(size).style_with(move |cx, s| s.grid_cols(if cx[size].width > 300.0 { 2 } else { 1 }))
-                    .child(rx::div().p_4().h(px(80.0)).rounded_xl().shadow_sm().bg(rgb(0xffffff)).child(text(|_| Text::fixed("A"))))
-                    .child(rx::div().p_4().h(px(80.0)).rounded_xl().shadow_sm().bg(rgb(0xffffff)).child(text(|_| Text::fixed("B"))));
+                    .child(rx::div().p_4().h(px(80.0)).rounded_xl().shadow_sm().bg(rgb(0xffffff)).child(text(|_| Text::untranslated("A"))))
+                    .child(rx::div().p_4().h(px(80.0)).rounded_xl().shadow_sm().bg(rgb(0xffffff)).child(text(|_| Text::untranslated("B"))));
                 rx::div().gap_4().child(first).child(tiles).child(card).into()
             });
             content = content.child(rx::div().style_with(move |cx, s| if cx[page] == this { s } else { s.hidden() }).child(shown));
@@ -1166,7 +1165,7 @@ fn moved_and_resized_boxes_repaint_their_children_exactly() {
         let n = cx.derive(move |cx| c.get(cx));
         rx::column().p_4().child(
             rx::row().justify_between().items_center().h(px(40.0)).px_3().border_1().rounded_lg()
-                .child(text(|_| Text::fixed("Tickets")))
+                .child(text(|_| Text::untranslated("Tickets")))
                 .child(rx::div().px_2().child(text(move |cx| Text::data(format!("{} of 10000", cx[n]))))),
         ).into()
     });

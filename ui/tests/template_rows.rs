@@ -1,6 +1,5 @@
 //! Template rows (`for_each_in(..).template`): one view every row shares,
 //! its rules and handlers run as the row they are for.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test.
 
 use craft_ui::prelude::*;
 

@@ -3,7 +3,6 @@
 //!
 //! Harnesses share the thread's runtime, so each is read right after it is
 //! mounted.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::prelude::*;
 
@@ -99,8 +98,8 @@ fn a_middle_ellipsis_keeps_the_start_and_the_end() {
 
 #[test]
 fn fitting_text_shrinks_to_its_box() {
-    let big = show(400.0, move |_| column().text_3xl().text_fit().child(Text::fixed("1,234,567")));
-    let small = show(80.0, move |_| column().text_3xl().text_fit().child(Text::fixed("1,234,567")));
+    let big = show(400.0, move |_| column().text_3xl().text_fit().child(Text::untranslated("1,234,567")));
+    let small = show(80.0, move |_| column().text_3xl().text_fit().child(Text::untranslated("1,234,567")));
     assert_eq!(small.rows.len(), 1, "one line");
     assert!(small.rows[0].1 <= small.bounds.x + small.bounds.width + 1.0, "glyphs stay in the 80 px box: {:?} in {:?}", small.rows, small.bounds);
     assert!(small.bounds.height < big.bounds.height, "the line shrank with the font");

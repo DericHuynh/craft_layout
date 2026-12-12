@@ -2,7 +2,6 @@
 //! through `Host::send`, every input has a text form, and a session
 //! recorded in one host replays in another.
 
-#![allow(deprecated)]
 use craft_ui::input::{Host, Input, Recorder, replay};
 use craft_ui::prelude::*;
 use craft_ui::rx::components::TextInput;

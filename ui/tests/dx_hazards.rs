@@ -1,7 +1,6 @@
 //! What the API makes impossible or harmless: each hazard a reactive UI
 //! commonly hits, and what happens here. (Using a handle after its scope is
 //! gone does not compile: a handle borrows its scope, `&'b Input<..>`.)
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::rx::button;
 use craft_ui::prelude::*;
@@ -60,7 +59,7 @@ fn repeated_keys_keep_their_own_rows() {
                 let item = row.item;
                 text(move |cx| Text::data(cx[item].to_string())).into()
             })))
-            .child(button().id(Ids::Add).on(Click, move |cx, _| cx[items] = vec![2, 1, 1, 1]).child(Text::fixed("go")))
+            .child(button().id(Ids::Add).on(Click, move |cx, _| cx[items] = vec![2, 1, 1, 1]).child(Text::untranslated("go")))
             .into()
     });
     assert_eq!(h.text(Ids::L), "1 1 2");
@@ -103,7 +102,7 @@ fn a_task_ends_with_its_component() {
                 });
                 column().into()
             }))
-            .child(button().id(Ids::Hide).on(Click, move |cx, _| cx[shown] = false).child(Text::fixed("hide")))
+            .child(button().id(Ids::Hide).on(Click, move |cx, _| cx[shown] = false).child(Text::untranslated("hide")))
             .into()
     });
     h.advance(10.0);
@@ -126,7 +125,7 @@ fn a_handlers_writes_land_together() {
             cx[a] = 2;
             s2.borrow_mut().push((cx[a], -1));
             cx[b] = cx[a] * 10;
-        }).child(Text::fixed("go")).into()
+        }).child(Text::untranslated("go")).into()
     });
     h.click(Ids::Add);
     assert_eq!(*seen.borrow(), [(1, 1), (2, -1), (2, 20)], "the handler read its own write; the effect saw both writes, once");

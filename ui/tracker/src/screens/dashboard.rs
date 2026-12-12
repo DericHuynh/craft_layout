@@ -1,6 +1,5 @@
 //! The dashboard: counts, progress per project, my open issues, and what
 //! changed recently.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use crate::model::{Priority, Route, Status, Store, go};
 use crate::Ids;
@@ -46,9 +45,9 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
     column()
         .gap_6()
         .child(column().style(card()).gap_2().id(Ids::Activity)
-            .child(row().child(label(Text::fixed("Activity")).font_semibold()).child(spacer())
-                .child(Button::new(Text::fixed("Retry")).ghost().compact().id(Ids::Retry).on_click(move |cx| cx[attempts] += 1)))
-            .child(show(move |cx| activity.loading(cx)).then(|_| label(Text::fixed("Loading…")).text_sm().text_color(ColorToken::MutedForeground).into()))
+            .child(row().child(label(Text::untranslated("Activity")).font_semibold()).child(spacer())
+                .child(Button::new(Text::untranslated("Retry")).ghost().compact().id(Ids::Retry).on_click(move |cx| cx[attempts] += 1)))
+            .child(show(move |cx| activity.loading(cx)).then(|_| label(Text::untranslated("Loading…")).text_sm().text_color(ColorToken::MutedForeground).into()))
             .child(text(move |cx| craft_ui::rx::Text::data(match activity.loaded(cx) { Some(Err(e)) => e.clone(), _ => String::new() })).text_sm().text_color(ColorToken::Danger))
             .child(for_each(move |cx| match activity.loaded(cx) { Some(Ok(lines)) => lines.clone(), _ => Vec::new() }).key(|line| line.clone()).row(|Row { cx, item, .. }| label(Text::data(cx[item].clone())).text_sm().into())))
         .child(grid().grid_cols(4).gap_4()
@@ -58,7 +57,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
             .child(stat(3, "Unassigned", unassigned)))
         .child(grid().grid_cols(2).gap_6()
             .child(column().style(card()).gap_3()
-                .child(label(Text::fixed("Projects")).font_semibold())
+                .child(label(Text::untranslated("Projects")).font_semibold())
                 .child(for_each_in(store.projects).row(move |EntryRow { cx, item, .. }| {
                     let project = *item.key();
                     let progress = cx.derive(move |cx| {
@@ -72,7 +71,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
                         .into()
                 })))
             .child(column().style(card()).gap_2()
-                .child(label(Text::fixed("My open issues")).font_semibold())
+                .child(label(Text::untranslated("My open issues")).font_semibold())
                 .child(for_each_in(mine).row(move |EntryRow { cx, item, .. }| {
                     let id = *item.key();
                     row().id(Ids::MyIssue(id)).gap_2().items_center().px_2().py_1().rounded_md()
@@ -83,7 +82,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
                         .into()
                 }))))
         .child(column().style(card()).gap_2()
-            .child(label(Text::fixed("Recently updated")).font_semibold())
+            .child(label(Text::untranslated("Recently updated")).font_semibold())
             .child(for_each_in(recent).row(move |EntryRow { cx: _, item, .. }| {
                 let id = *item.key();
                 row().id(Ids::Recent(id)).gap_2().on(Click, move |cx, _| go(cx, store, Route::Issue(id)))

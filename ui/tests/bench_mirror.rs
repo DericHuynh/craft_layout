@@ -1,7 +1,6 @@
 //! `wasm-bench`'s list and operations, natively: for profiling what the
 //! browser benchmark times (`BM_OP=update BM_N=1000 BM_REPS=10`, run
 //! under callgrind; `BM_REPS=0` measures the mount alone).
-#![allow(deprecated)]
 
 use craft_ui::events::{Modifiers, MouseButton};
 use craft_ui::prelude::*;

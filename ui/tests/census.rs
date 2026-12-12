@@ -2,7 +2,6 @@
 //! made them. Cells whose rules share a type run the same code: a list's
 //! rows, a component's instances. Each group is a candidate column family.
 //! `cargo test --release --test census -- --ignored --nocapture`
-#![allow(deprecated)] // English written in place (`Text::fixed`): a measurement.
 
 use craft_ui::prelude::*;
 use craft_ui::rx::components::{Button, Checkbox, Switch};
@@ -42,8 +41,8 @@ fn list(n: u32) -> Harness {
                 row()
                     .id(Ids::Row(id))
                     .child(text(move |cx| Text::data(format!("{} {}", cx[item].title, cx[clicks]))))
-                    .child(Button::new(Text::fixed("+")).id(Ids::Bump(id)).on_click(move |cx| cx[clicks] += 1))
-                    .child(Button::new(Text::fixed("done")).id(Ids::Done(id)).on_click(move |cx| cx[item].done = true))
+                    .child(Button::new(Text::untranslated("+")).id(Ids::Bump(id)).on_click(move |cx| cx[clicks] += 1))
+                    .child(Button::new(Text::untranslated("done")).id(Ids::Done(id)).on_click(move |cx| cx[item].done = true))
                     .into()
             }))
             .into()
@@ -59,8 +58,8 @@ fn form(n: u32) -> Harness {
             let wifi = cx.input(false);
             col = col.child(row().id(Ids::Field(i))
                 .child(label(Text::data(&format!("setting {i}"))))
-                .child(Checkbox::new(on).label(Text::fixed("on")))
-                .child(Switch::new(wifi).label(Text::fixed("wifi"))));
+                .child(Checkbox::new(on).label(Text::untranslated("on")))
+                .child(Switch::new(wifi).label(Text::untranslated("wifi"))));
         }
         col.into()
     })

@@ -1,5 +1,4 @@
 //! The board: a column per status, cards moved left and right.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use crate::model::{Route, Status, Store, go};
 use crate::Ids;
@@ -35,8 +34,8 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
                         .child(row().gap_1()
                             .child(text(move |cx| craft_ui::rx::Text::data(format!("#{id} · {}", cx[item].priority))).text_xs().text_color(ColorToken::MutedForeground))
                             .child(spacer())
-                            .child(Button::new(Text::fixed("←")).ghost().compact().id(Ids::Left(id)).disabled(move |cx| cx[item].status.previous().is_none()).on_click(move |cx| if let Some(s) = cx[item].status.previous() { cx[item].status = s }))
-                            .child(Button::new(Text::fixed("→")).ghost().compact().id(Ids::Right(id)).disabled(move |cx| cx[item].status.next().is_none()).on_click(move |cx| if let Some(s) = cx[item].status.next() { cx[item].status = s })))
+                            .child(Button::new(Text::untranslated("←")).ghost().compact().id(Ids::Left(id)).disabled(move |cx| cx[item].status.previous().is_none()).on_click(move |cx| if let Some(s) = cx[item].status.previous() { cx[item].status = s }))
+                            .child(Button::new(Text::untranslated("→")).ghost().compact().id(Ids::Right(id)).disabled(move |cx| cx[item].status.next().is_none()).on_click(move |cx| if let Some(s) = cx[item].status.next() { cx[item].status = s })))
                         .into()
                 })),
             |it| it.flex_1(),

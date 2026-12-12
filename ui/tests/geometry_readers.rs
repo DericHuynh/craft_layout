@@ -3,7 +3,6 @@
 //! of a list reads its own bounds; edits that move some rows, all of them,
 //! or none must leave each reader's value what the layout says, and the
 //! timing test reports what a frame costs with that many readers.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::prelude::*;
 use craft_ui::rx::{self, components::Button, div, for_each, text};
@@ -27,10 +26,10 @@ fn app(n: u32) -> Harness {
         let offset = cx.input((0.0f32, 0.0f32));
         div()
             .child(div().id(Ids::Count).child(text(move |cx| Text::data(format!("{}", cx[count])))))
-            .child(Button::new(Text::fixed("bump")).id(Ids::Bump).on_click(move |cx| cx[count] += 1))
-            .child(Button::new(Text::fixed("grow")).id(Ids::Grow).on_click(move |cx| cx[tall] += 5.0))
-            .child(Button::new(Text::fixed("insert")).id(Ids::Insert).on_click(move |cx| { let first = cx[rows][0]; cx[rows].insert(0, first + 100_000); }))
-            .child(Button::new(Text::fixed("wide")).id(Ids::Wide).on_click(move |cx| cx[wide] += 10.0))
+            .child(Button::new(Text::untranslated("bump")).id(Ids::Bump).on_click(move |cx| cx[count] += 1))
+            .child(Button::new(Text::untranslated("grow")).id(Ids::Grow).on_click(move |cx| cx[tall] += 5.0))
+            .child(Button::new(Text::untranslated("insert")).id(Ids::Insert).on_click(move |cx| { let first = cx[rows][0]; cx[rows].insert(0, first + 100_000); }))
+            .child(Button::new(Text::untranslated("wide")).id(Ids::Wide).on_click(move |cx| cx[wide] += 10.0))
             .child(div().id(Ids::List).h(px(VIEW)).style_with(move |cx, s| s.w(px(cx[wide]))).scroll_offset(offset)
                 .child(for_each(move |cx| cx[rows].clone()).key(|i| *i).row(move |row| {
                     let i = row.cx[row.item];

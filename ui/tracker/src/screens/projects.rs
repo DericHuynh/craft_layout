@@ -1,5 +1,4 @@
 //! Projects: the list, and a dialog that creates one, with validation.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use crate::model::{Project, Status, Store, next_key};
 use crate::Ids;
@@ -23,8 +22,8 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>, toasts: &'b Toasts<'b>)
     column()
         .gap_4()
         .child(row().items_center()
-            .item(label(Text::fixed("Projects")).text_xl().font_bold(), |it| it.flex_1())
-            .child(Button::new(Text::fixed("New project")).primary().id(Ids::NewProject).on_click(move |cx| cx[creating] = true)))
+            .item(label(Text::untranslated("Projects")).text_xl().font_bold(), |it| it.flex_1())
+            .child(Button::new(Text::untranslated("New project")).primary().id(Ids::NewProject).on_click(move |cx| cx[creating] = true)))
         .child(for_each_in(store.projects).row(move |EntryRow { cx, item, .. }| {
             let project = *item.key();
             let open = cx.derive(move |cx| cx.iter(store.issues).filter(|(_, i)| i.project == project && i.status != Status::Done).count());
@@ -37,18 +36,18 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>, toasts: &'b Toasts<'b>)
                 .into()
         }))
         .child(Dialog::new(creating)
-            .title(Text::fixed("New project"))
+            .title(Text::untranslated("New project"))
             .content(move |_| {
                 column().gap_3()
-                    .child(Field::new(Text::fixed("Name"), TextInput::new(name)).id(Ids::ProjectName))
-                    .child(Field::new(Text::fixed("Key"), TextInput::new(key).placeholder(Text::fixed("ABC"))).description(Text::fixed("Three capital letters, used in issue ids")).id(Ids::ProjectKey))
+                    .child(Field::new(Text::untranslated("Name"), TextInput::new(name)).id(Ids::ProjectName))
+                    .child(Field::new(Text::untranslated("Key"), TextInput::new(key).placeholder(Text::untranslated("ABC"))).description(Text::untranslated("Three capital letters, used in issue ids")).id(Ids::ProjectKey))
                     .child(text(move |cx| craft_ui::rx::Text::data(cx[problem].unwrap_or_default().to_string())).id(Ids::ProjectError).text_sm().text_color(ColorToken::Danger))
                     .into()
             })
             .footer(move |_| {
                 row().gap_2().justify_end()
-                    .child(Button::new(Text::fixed("Cancel")).ghost().on_click(move |cx| cx[creating] = false))
-                    .child(Button::new(Text::fixed("Create")).primary().id(Ids::CreateProject).disabled(move |cx| cx[problem].is_some()).on_click(move |cx| {
+                    .child(Button::new(Text::untranslated("Cancel")).ghost().on_click(move |cx| cx[creating] = false))
+                    .child(Button::new(Text::untranslated("Create")).primary().id(Ids::CreateProject).disabled(move |cx| cx[problem].is_some()).on_click(move |cx| {
                         let id = next_key(cx, store.projects);
                         let project = Project { name: cx[name].trim().into(), key: cx[key].trim().into(), description: String::new() };
                         let message = format!("Created {}", project.name);

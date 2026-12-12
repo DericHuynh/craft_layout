@@ -24,15 +24,13 @@ use crate::rx::{Input};
 ///
 /// ```compile_fail
 /// use craft_ui::rx::{Text, components::Button};
-/// # #[allow(deprecated)]
-/// let _ = Button::new(Text::fixed("Save")).with_size("large");
+/// let _ = Button::new(Text::untranslated("Save")).with_size("large");
 /// ```
 ///
 /// ```
 /// use craft_ui::rx::{Text, components::Button};
 /// use craft_ui::components::Size;
-/// # #[allow(deprecated)]
-/// let _ = Button::new(Text::fixed("Save")).with_size(Size::Large);
+/// let _ = Button::new(Text::untranslated("Save")).with_size(Size::Large);
 /// ```
 pub struct Button<'b> {
     label: Option<crate::rx::Text>,

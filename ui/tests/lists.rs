@@ -3,7 +3,6 @@
 //! place). The same app (open tasks as rows, each with its own click
 //! count, a "Done" that edits the task where it is kept, and an "Add")
 //! passes the same checks (`check`) both ways.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::rx::components::Button;
 use craft_ui::prelude::*;
@@ -26,8 +25,8 @@ fn task_row<'c>(cx: &mut Ui<'c>, id: u32, title: impl Fn(&Ctx<'c>) -> String + '
     row()
         .id(Ids::Row(id))
         .child(text(move |cx| Text::data(format!("{} {}", title(cx), cx[clicks]))))
-        .child(Button::new(Text::fixed("+")).id(Ids::Bump(id)).on_click(move |cx| cx[clicks] += 1))
-        .child(Button::new(Text::fixed("Done")).id(Ids::Done(id)).on_click(move |cx| done(cx)))
+        .child(Button::new(Text::untranslated("+")).id(Ids::Bump(id)).on_click(move |cx| cx[clicks] += 1))
+        .child(Button::new(Text::untranslated("Done")).id(Ids::Done(id)).on_click(move |cx| done(cx)))
         .into()
 }
 
@@ -48,7 +47,7 @@ fn each_with_a_closure() {
     check(Harness::rx(400.0, 400.0, |cx| {
         let tasks = cx.input(starting());
         column()
-            .child(Button::new(Text::fixed("Add")).id(Ids::Add).on_click(move |cx| { let id = cx[tasks].len() as u32 + 1; cx[tasks].push(task(id, "New")) }))
+            .child(Button::new(Text::untranslated("Add")).id(Ids::Add).on_click(move |cx| { let id = cx[tasks].len() as u32 + 1; cx[tasks].push(task(id, "New")) }))
             .child(for_each(move |cx| cx[tasks].iter().filter(|t| !t.done).cloned().collect::<Vec<_>>()).key(|t| t.id).row(move |Row { cx, item, .. }| {
                     let id = cx[item].id;
                     task_row(cx, id, move |cx| cx[item].title.clone(), move |cx| if let Some(t) = cx[tasks].iter_mut().find(|t| t.id == id) { t.done = true })
@@ -66,7 +65,7 @@ fn each_of_a_filtered_collection() {
         // The open tasks, following the collection per key.
         let open = cx.filter(tasks, |_, t| !t.done);
         column()
-            .child(Button::new(Text::fixed("Add")).id(Ids::Add).on_click(move |cx| { let id = cx.len(tasks) as u32 + 1; cx.insert(tasks, id, task(id, "New")); }))
+            .child(Button::new(Text::untranslated("Add")).id(Ids::Add).on_click(move |cx| { let id = cx.len(tasks) as u32 + 1; cx.insert(tasks, id, task(id, "New")); }))
             .child(for_each_in(open).row(|EntryRow { cx, item, .. }| {
                 let id = *item.key();
                 // Through the filter, the row writes its task.
@@ -99,7 +98,7 @@ fn each_takes_a_range() {
     let mut app = Harness::rx(300.0, 300.0, move |cx| {
         let n = cx.input(2u32);
         column()
-            .child(Button::new(Text::fixed("More")).id(Ids::More).on_click(move |cx| cx[n] += 1))
+            .child(Button::new(Text::untranslated("More")).id(Ids::More).on_click(move |cx| cx[n] += 1))
             .child(for_each(move |cx| 0..cx[n]).key(|i| *i).row(|Row { cx, item, .. }| label(Text::data(format!("row {}", cx[item]))).id(Ids::Range(cx[item])).into()))
             .into()
     });
@@ -138,9 +137,9 @@ fn select_filters_and_orders() {
                 row()
                     .id(Ids::Row(id))
                     .child(text(move |cx| Text::data({ r.set(r.get() + 1); cx[item].title.clone() })))
-                    .child(Button::new(Text::fixed("up")).id(Ids::Bump(id)).on_click(move |cx| cx[item].rank -= 100))
-                    .child(Button::new(Text::fixed("edit")).id(Ids::Done(id)).on_click(move |cx| cx[item].title.push('!')))
-                    .child(Button::new(Text::fixed("x")).id(Ids::Range(id)).on_click(move |cx| cx[item].done = true))
+                    .child(Button::new(Text::untranslated("up")).id(Ids::Bump(id)).on_click(move |cx| cx[item].rank -= 100))
+                    .child(Button::new(Text::untranslated("edit")).id(Ids::Done(id)).on_click(move |cx| cx[item].title.push('!')))
+                    .child(Button::new(Text::untranslated("x")).id(Ids::Range(id)).on_click(move |cx| cx[item].done = true))
                     .into()
             }))
             .into()
@@ -237,7 +236,7 @@ fn queries_compose_filter_and_sort_either_way() {
         let by_size_then_name = cx.sort_by(by_name, |_, i| i.size);
         let names = cx.reader_with(move |cx, keys: Vec<u32>| keys.iter().map(|k| cx.get(items, k).unwrap().name).collect::<String>());
         column()
-            .child(Button::new(Text::fixed("More")).id(Ids::More).on_click(move |cx| { cx.insert(items, 2, Item { name: "b", size: 1, open: true }); cx.insert(items, 1, Item { name: "a", size: 0, open: true }); }))
+            .child(Button::new(Text::untranslated("More")).id(Ids::More).on_click(move |cx| { cx.insert(items, 2, Item { name: "b", size: 1, open: true }); cx.insert(items, 1, Item { name: "a", size: 0, open: true }); }))
             .children((
                 row().id(Ids::Range(1)).child(text(move |cx| Text::data(names(cx, open_by_size.keys(cx))))),
                 row().id(Ids::Range(2)).child(text(move |cx| Text::data(names(cx, by_size_open.keys(cx))))),
@@ -280,7 +279,7 @@ fn collection_operations_follow_their_entries() {
         let names = cx.join(issues, people, |i| i.who);
         let titles = cx.reader_with(move |cx, keys: Vec<u32>| keys.iter().map(|k| cx.get(issues, k).unwrap().title).collect::<String>());
         column()
-            .child(Button::new(Text::fixed("Edit")).id(Ids::More).on_click(move |cx| {
+            .child(Button::new(Text::untranslated("Edit")).id(Ids::More).on_click(move |cx| {
                 cx.insert(issues, 2, Issue { title: "b", status: 0, points: 1, who: 1 });
                 cx.remove(issues, &4);
                 cx[page] = 1;
@@ -320,8 +319,8 @@ fn text_of_shows_words_borrowed_from_a_cell() {
         let note = cx.model(Note { title: "Draft".into(), done: false });
         column()
             .child(text_of(move |cx| &cx[note.title]).id(Ids::Range(1)))
-            .child(Button::new(Text::fixed("Rename")).id(Ids::More).on_click(move |cx| cx[note.title].push_str(" 2")))
-            .child(Button::new(Text::fixed("Finish")).id(Ids::Add).on_click(move |cx| cx[note.done] = true))
+            .child(Button::new(Text::untranslated("Rename")).id(Ids::More).on_click(move |cx| cx[note.title].push_str(" 2")))
+            .child(Button::new(Text::untranslated("Finish")).id(Ids::Add).on_click(move |cx| cx[note.done] = true))
             .into()
     });
     assert_eq!(app.text(Ids::Range(1)), "Draft");

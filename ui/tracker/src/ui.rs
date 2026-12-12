@@ -1,5 +1,4 @@
 //! The shell: the sidebar and the top bar.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use crate::model::{Route, Status, Store, back, go};
 use crate::{Ids, Screen};
@@ -34,14 +33,14 @@ pub fn sidebar<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> Element<'b> {
         .gap_1()
         .border_r_1()
         .border_color(Sides::ALL, ColorToken::Border)
-        .child(row().items_center().gap_2().px_3().py_3().child(label(Text::fixed("Tracker")).text_lg().font_bold()))
+        .child(row().items_center().gap_2().px_3().py_3().child(label(Text::untranslated("Tracker")).text_lg().font_bold()))
         .child(entry("Dashboard", Screen::Dashboard, Route::Dashboard, None))
         .child(entry("Issues", Screen::Issues, Route::Issues, Some(open)))
         .child(entry("Board", Screen::Board, Route::Board, None))
         .child(entry("Projects", Screen::Projects, Route::Projects, None))
         .child(entry("Settings", Screen::Settings, Route::Settings, None))
         .child(spacer())
-        .child(row().items_center().gap_2().px_3().child(Avatar::new().name(Text::fixed("Ada Lovelace"))).child(label(Text::fixed("Ada Lovelace")).text_sm()))
+        .child(row().items_center().gap_2().px_3().child(Avatar::new().name(Text::untranslated("Ada Lovelace"))).child(label(Text::untranslated("Ada Lovelace")).text_sm()))
 }
 
 pub fn topbar<'b>(store: &'b Store<'b>, creating: &'b Input<'static, bool>) -> Element<'b> {
@@ -52,7 +51,7 @@ pub fn topbar<'b>(store: &'b Store<'b>, creating: &'b Input<'static, bool>) -> E
         .items_center()
         .border_b_1()
         .border_color(Sides::ALL, ColorToken::Border)
-        .child(Button::new(Text::fixed("←")).ghost().compact().id(Ids::Back).disabled(move |cx| cx[store.history].is_empty()).on_click(move |cx| back(cx, store)))
+        .child(Button::new(Text::untranslated("←")).ghost().compact().id(Ids::Back).disabled(move |cx| cx[store.history].is_empty()).on_click(move |cx| back(cx, store)))
         .item(text(move |cx| craft_ui::rx::Text::data(match cx[store.route] {
             Route::Dashboard => "Dashboard".to_string(),
             Route::Issues => "Issues".to_string(),
@@ -61,5 +60,5 @@ pub fn topbar<'b>(store: &'b Store<'b>, creating: &'b Input<'static, bool>) -> E
             Route::Projects => "Projects".to_string(),
             Route::Settings => "Settings".to_string(),
         })).id(Ids::Title).text_lg().font_semibold(), |it| it.flex_1())
-        .child(Button::new(Text::fixed("New issue")).primary().id(Ids::NewIssue).on_click(move |cx| cx[creating] = true))
+        .child(Button::new(Text::untranslated("New issue")).primary().id(Ids::NewIssue).on_click(move |cx| cx[creating] = true))
 }

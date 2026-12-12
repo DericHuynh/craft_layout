@@ -1,4 +1,3 @@
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 use craft_ui::prelude::*;
 use craft_ui::rx;
 use craft_ui::rx::components::Button;
@@ -46,7 +45,7 @@ fn keyed_lists_keep_rows_and_follow_order() {
                 let todo = row.item;
                 text(move |cx| Text::data(format!("{}{}", cx[todo].title, if cx[todo].done { "!" } else { "" }))).into()
             }))
-            .child(Button::new(Text::fixed("edit")).id(Ids::Retry).on_click(move |cx| {
+            .child(Button::new(Text::untranslated("edit")).id(Ids::Retry).on_click(move |cx| {
                 let todos = &mut cx[state];
                 todos.reverse();
                 todos[0].done = true;
@@ -75,9 +74,9 @@ fn loading_holds_until_async_values_land() {
         let (value, pending) = (user.value, user.pending);
         column()
             .child(show(move |cx| cx[value].is_some()).then(move |_| text(move |cx| Text::data(cx[value].clone().unwrap_or_default())).id(Ids::Name).into()))
-            .child(show(move |cx| cx[value].is_none()).then(|_| label(Text::fixed("loading...")).id(Ids::Spinner).into()))
+            .child(show(move |cx| cx[value].is_none()).then(|_| label(Text::untranslated("loading...")).id(Ids::Spinner).into()))
             .child(text(move |cx| Text::data(String::from(if cx[pending] { "refreshing" } else { "idle" }))).id(Ids::Pending))
-            .child(Button::new(Text::fixed("next")).id(Ids::Box).on_click(move |cx| cx[id] = 2))
+            .child(Button::new(Text::untranslated("next")).id(Ids::Box).on_click(move |cx| cx[id] = 2))
             .into()
     });
     assert!(harness.exists("loading..."));
@@ -105,7 +104,7 @@ fn errors_show_and_retry() {
             .child(show(move |cx| cx[result].is_err()).then(move |_| {
                 row().items_center()
                     .child(text(move |cx| Text::data(format!("error: {}", cx[result].clone().err().unwrap_or_default()))))
-                    .child(Button::new(Text::fixed("retry")).id(Ids::Retry).on_click(move |cx| cx[fail] = false))
+                    .child(Button::new(Text::untranslated("retry")).id(Ids::Retry).on_click(move |cx| cx[fail] = false))
                     .into()
             }))
             .child(show(move |cx| cx[result].is_ok()).then(move |_| text(move |cx| Text::data(cx[result].clone().unwrap_or_default())).into()))
@@ -122,7 +121,7 @@ fn portals_anchor_to_their_trigger() {
         let anchor = cx.node_ref();
         column()
             .p_8()
-            .child(rx::button().id(Ids::Trigger).w(px(80.)).h(px(30.)).node_ref(anchor).child(Text::fixed("open")))
+            .child(rx::button().id(Ids::Trigger).w(px(80.)).h(px(30.)).node_ref(anchor).child(Text::untranslated("open")))
             .child(portal(column().id(Ids::Menu).w(px(120.)).h(px(60.)).bg(colors().popover).place(At::anchored(anchor, Placement::BottomStart).gap(px(4.0)))))
             .into()
     });

@@ -2,7 +2,6 @@
 //! (sheet rows 60 to 70), each its row's "Suggested test" run headlessly
 //! through the calls a host makes. `FEEDBACK.md` lists every row,
 //! including those out of scope here.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::a11y::Role;
 use craft_ui::events::{DragData, MouseButton};
@@ -58,11 +57,11 @@ fn row61_closing_with_unsaved_changes_asks_and_cancel_keeps_the_document() {
         });
         column()
             .child(text(move |cx| Text::data(String::from(if cx[dirty] { "report.md (unsaved)" } else { "report.md" }))).id(Ids::Docs))
-            .child(Dialog::new(properties).title(Text::fixed("Properties")).content(|_| column().child(Text::fixed("Size: 2 KB")).into()))
-            .child(Dialog::new(asking).title(Text::fixed("Save changes to report.md?"))
+            .child(Dialog::new(properties).title(Text::untranslated("Properties")).content(|_| column().child(Text::untranslated("Size: 2 KB")).into()))
+            .child(Dialog::new(asking).title(Text::untranslated("Save changes to report.md?"))
                 .footer(move |_| row().gap_2()
-                    .child(Button::new(Text::fixed("Cancel")).on_click(move |cx| cx[asking] = false))
-                    .child(Button::new(Text::fixed("Save")).primary().on_click(move |cx| { let cx = cx; cx[dirty] = false; cx[asking] = false; }))
+                    .child(Button::new(Text::untranslated("Cancel")).on_click(move |cx| cx[asking] = false))
+                    .child(Button::new(Text::untranslated("Save")).primary().on_click(move |cx| { let cx = cx; cx[dirty] = false; cx[asking] = false; }))
                     .into()))
             .into()
     });
@@ -115,7 +114,7 @@ fn row63_a_file_browser_with_a_context_menu_clipboard_and_drag_data() {
         let p2 = path.clone();
         ContextMenu::new().id(Ids::File(i as u32))
             .child(column().h(px(28.0)).child(Text::data(*name)).drag_data(move |_| DragData::Files(vec![p2.clone()])))
-            .menu(move |m| { let path = path.clone(); m.item(Text::fixed("Copy path"), move |_| craft_ui::platform::copy(&path)) })
+            .menu(move |m| { let path = path.clone(); m.item(Text::untranslated("Copy path"), move |_| craft_ui::platform::copy(&path)) })
     })).into());
     app.right_click("plan.md");
     app.click("Copy path");
@@ -164,7 +163,7 @@ fn row66_an_editor_opened_closed_and_reopened_by_its_host() {
     for round in 0..3 {
         let mut web = WebApp::rx(400.0, 300.0, |cx| {
             let gain = cx.input(String::from("0.5"));
-            column().child(TextInput::new(gain).label(Text::fixed("Gain")).id(Ids::Editor)).child(text(move |cx| Text::data(cx[gain].clone())).id(Ids::Status)).into()
+            column().child(TextInput::new(gain).label(Text::untranslated("Gain")).id(Ids::Editor)).child(text(move |cx| Text::data(cx[gain].clone())).id(Ids::Status)).into()
         });
         web.frame(0.0);
         web.resize(640.0, 360.0);
@@ -185,8 +184,8 @@ fn row66_an_editor_opened_closed_and_reopened_by_its_host() {
 fn row69_a_draft_survives_fold_split_and_density_changes() {
     let mut web = WebApp::rx(800.0, 600.0, |cx| {
         let draft = cx.input(String::new());
-        column().size_full().child(column().child(Text::fixed("Conversation")))
-            .child(TextInput::new(draft).label(Text::fixed("Message")).id(Ids::Draft))
+        column().size_full().child(column().child(Text::untranslated("Conversation")))
+            .child(TextInput::new(draft).label(Text::untranslated("Message")).id(Ids::Draft))
             .child(text(move |cx| Text::data(cx[draft].clone())).id(Ids::Status))
             .into()
     });

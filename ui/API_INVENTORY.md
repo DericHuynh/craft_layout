@@ -96,7 +96,7 @@ Items: 237 struct, 233 function, 122 enum, 43 trait, 24 constant, 13 type_alias,
 - **enum** `Wakeup` — variants: Frame, At, Idle
 - **function** `animation_time` — () *(also: `craft_ui::prelude::animation_time`)*
 - **function** `settle` — () *(also: `craft_ui::prelude::settle`)*
-- **struct** `Harness` — methods (39): rx, element, is_focused, computed_style, exists, bounds, fixed_texts, texts, text_contrasts, text_inks, text, try_text, hover, click, right_click, drag, drag_by, scroll, type_text, press_shortcut, press, press_with, resize, next_wakeup, advance, paint, paint_shifted, background, frame, svg, save_svg, inspect, work, drop_files, announcements, accessibility, semantics, within, element_count; implements: Drop, Host *(also: `craft_ui::prelude::Harness`)*
+- **struct** `Harness` — methods (39): rx, element, is_focused, computed_style, exists, bounds, untranslated_texts, texts, text_contrasts, text_inks, text, try_text, hover, click, right_click, drag, drag_by, scroll, type_text, press_shortcut, press, press_with, resize, next_wakeup, advance, paint, paint_shifted, background, frame, svg, save_svg, inspect, work, drop_files, announcements, accessibility, semantics, within, element_count; implements: Drop, Host *(also: `craft_ui::prelude::Harness`)*
 - **struct** `RoleTarget` — implements: From
 - **struct** `Within` — methods (4): exists, bounds, click, hover
 
@@ -536,7 +536,7 @@ Items: 237 struct, 233 function, 122 enum, 43 trait, 24 constant, 13 type_alias,
 - **struct** `Sub` — implements: Deref, DerefMut *(also: `craft_ui::prelude::Sub`)*
 - **struct** `Switch` — methods (9): case, case_or_default, content_case, content_or_default, content_match, child, item, unmount_hidden, id; implements: From, IntoView, Styled *(also: `craft_ui::prelude::switch::Switch`)*
 - **struct** `SwitchItem` — methods (1): on; implements: Aligns, Grows, ItemOps, Margins, Orders *(also: `craft_ui::prelude::SwitchItem`, `craft_ui::prelude::switch::SwitchItem`)*
-- **struct** `Text` — methods (9): data, fixed, part, spans, style_arg, words, into_words, is_fixed, element; implements: Deref, From, IntoView *(also: `craft_ui::prelude::Text`)*
+- **struct** `Text` — methods (9): data, untranslated, part, spans, style_arg, words, into_words, is_untranslated, element; implements: Deref, From, IntoView *(also: `craft_ui::prelude::Text`)*
 - **struct** `Typed` — implements: On *(also: `craft_ui::prelude::Typed`)*
 - **struct** `Ui` — methods (25): keyed, filter, sort_by, first, select, shared, derive, selector, effect, emit, on_close_request, on_open, handler, resource, on_settled, optimistic, action, loading, catch, task, node_ref, bounds_cell, animated, animated_with, animated_from; implements: Deref, DerefMut, Index, IndexMut *(also: `craft_ui::prelude::Ui`)*
 - **struct** `View` — methods (1): empty; implements: From, IntoView *(also: `craft_ui::prelude::View`)*

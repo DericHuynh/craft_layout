@@ -4,7 +4,6 @@
 //! and changes to what a filter or a sort reads; the rows' indices too.
 //! Template rows (`template`) and those built per row of a template are
 //! checked the same way.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test.
 
 use craft_ui::prelude::*;
 use craft_ui::rx::components::Button;
@@ -49,14 +48,14 @@ fn run_sized(seed: u64, steps: usize, grouped: bool, rows: Rows, size: (u32, u32
         } else if rows == Rows::Fallback {
             // A component: built per row.
             for_each_in(sorted).template(|Template { item, .. }| column().child(text(move |cx| Text::data(format!("D {}:{}", item.key(), cx[item]))))
-                .child(Button::new(Text::fixed("x")).on_click(move |cx| { let _ = item.key(); let _ = cx; })).into())
+                .child(Button::new(Text::untranslated("x")).on_click(move |cx| { let _ = item.key(); let _ = cx; })).into())
         } else if grouped {
             for_each_in(groups.group(true)).row(|EntryRow { cx: _, item, index, .. }| text(move |cx| Text::data(format!("D {} {}:{}", cx[index], item.key(), cx[item]))).into())
         } else {
             for_each_in(sorted).row(|EntryRow { cx: _, item, index, .. }| text(move |cx| Text::data(format!("D {} {}:{}", cx[index], item.key(), cx[item]))).into())
         };
         column()
-            .child(Button::new(Text::fixed("Step")).id(Ids::Step).on_click(move |cx| {
+            .child(Button::new(Text::untranslated("Step")).id(Ids::Step).on_click(move |cx| {
                 let mut s = cx[rng];
                 let r = xorshift(&mut s);
                 cx[rng] = s;

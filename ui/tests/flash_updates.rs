@@ -1,6 +1,5 @@
 //! Update flashes (`debug::set_flash_updates`): each frame records the
 //! elements that repainted, around what they repainted, and nothing else.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test.
 
 use craft_ui::debug;
 use craft_ui::prelude::*;
@@ -15,7 +14,7 @@ fn flashes_cover_what_repainted_and_only_while_on() {
         let n = cx.derive(move |cx| c.get(cx));
         rx::column()
             // Never changes: never flashes.
-            .child(rx::div().h(px(40.0)).child(text(|_| Text::fixed("Static"))))
+            .child(rx::div().h(px(40.0)).child(text(|_| Text::untranslated("Static"))))
             .child(rx::div().h(px(60.0)))
             // Changes with the count, 100 px down.
             .child(rx::div().h(px(40.0)).child(text(move |cx| Text::data(format!("Count {}", cx[n])))))
@@ -59,7 +58,7 @@ fn layout_moves_and_full_repaints_flash_as_such() {
         let h = cx.derive(move |cx| t.get(cx));
         rx::column()
             .child(rx::div().bg(rgb(0xe0e7ff)).style_with(move |cx, s| s.h(px(cx[h]))))
-            .child(rx::div().h(px(30.0)).bg(rgb(0xfef3c7)).child(text(|_| Text::fixed("Below"))))
+            .child(rx::div().h(px(30.0)).bg(rgb(0xfef3c7)).child(text(|_| Text::untranslated("Below"))))
             .into()
     });
     app.frame(0.0);
@@ -244,7 +243,7 @@ fn a_swapped_element_lays_out_once_with_its_style() {
             .child(rx::div().bounds(seen)
                 .child(rx::show(move |cx| cx[on]).then(move |_| rx::div().bg(rgb(0xe0e7ff)).style_with(move |cx, s| s.h(px(cx[tall]))).into()))
                 .child(rx::show(move |cx| !cx[on]).then(move |_| rx::div().bg(rgb(0xfef3c7)).style_with(move |cx, s| s.h(px(cx[tall]))).into())))
-            .child(rx::div().h(px(30.0)).bg(rgb(0xdcfce7)).child(text(|_| Text::fixed("Below"))))
+            .child(rx::div().h(px(30.0)).bg(rgb(0xdcfce7)).child(text(|_| Text::untranslated("Below"))))
             .into()
     });
     app.frame(0.0);

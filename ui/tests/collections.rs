@@ -1,7 +1,6 @@
 //! Dynamic children: `.child(for_each(items).key(key).row(row))` over any iterator, rows that
 //! keep their state while their key stays, and edits written to the list
 //! the items come from.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::rx::components::Button;
 use craft_ui::prelude::*;
@@ -19,7 +18,7 @@ fn a_range_gives_a_row_per_number() {
     let mut app = Harness::rx(300.0, 300.0, |cx| {
         let n = cx.input(2u32);
         column()
-            .child(Button::new(Text::fixed("More")).id(Ids::More).on_click(move |cx| cx[n] += 1))
+            .child(Button::new(Text::untranslated("More")).id(Ids::More).on_click(move |cx| cx[n] += 1))
             .child(for_each(move |cx| 0..cx[n]).key(|i| *i).row(|Row { cx, item, .. }| label(Text::data(&format!("row {}", cx[item]))).id(Ids::Row(cx[item])).into()))
             .into()
     });
@@ -45,9 +44,9 @@ fn rows_keep_their_state_and_edits_go_to_the_list() {
                     row()
                         .id(Ids::Row(id))
                         .child(text(move |cx| Text::data(format!("{} {}", cx[item].title, cx[clicks]))))
-                        .child(Button::new(Text::fixed("+")).id(Ids::Bump(id)).on_click(move |cx| cx[clicks] += 1))
+                        .child(Button::new(Text::untranslated("+")).id(Ids::Bump(id)).on_click(move |cx| cx[clicks] += 1))
                         // An edit goes to the list, not to the row's copy.
-                        .child(Button::new(Text::fixed("Done")).id(Ids::Done(id)).on_click(move |cx| {
+                        .child(Button::new(Text::untranslated("Done")).id(Ids::Done(id)).on_click(move |cx| {
                             if let Some(t) = cx[tasks].iter_mut().find(|t| t.id == id) { t.done = true; }
                         }))
                         .into()

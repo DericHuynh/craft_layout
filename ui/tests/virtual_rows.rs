@@ -2,7 +2,6 @@
 //! the keys that changed go into the list's tree of rows and heights, the
 //! window mounts what meets the viewport, and the rows' order, values and
 //! indices follow the selection as the whole list does.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test.
 
 use craft_ui::prelude::*;
 use craft_ui::rx::components::Button;
@@ -47,7 +46,7 @@ fn follows(seed: u64, template: bool, grouped: bool) {
             }).h(px(1000.0)).into(),
         };
         column()
-            .child(Button::new(Text::fixed("Step")).id(Ids::Step).on_click(move |cx| {
+            .child(Button::new(Text::untranslated("Step")).id(Ids::Step).on_click(move |cx| {
                 let mut s = cx[rng];
                 let r = xorshift(&mut s);
                 cx[rng] = s;
@@ -110,15 +109,15 @@ fn a_hundred_thousand_entries_in_a_window() {
         }).id(Ids::List).h(px(480.0));
         let handle = list.handle();
         column()
-            .child(Button::new(Text::fixed("Top")).id(Ids::Top).on_click(move |cx| {
+            .child(Button::new(Text::untranslated("Top")).id(Ids::Top).on_click(move |cx| {
                 // A new entry ranked first: above everything shown.
                 let k = cx[next];
                 cx[next] += 1;
                 cx.insert(items, k, -(k as i64));
             }))
-            .child(Button::new(Text::fixed("Remove")).id(Ids::Remove).on_click(move |cx| { cx.remove(items, &10); }))
-            .child(Button::new(Text::fixed("Move")).id(Ids::Move).on_click(move |cx| { if let Some(v) = cx.get_mut(items, &99_999) { *v = -10_000_000; } }))
-            .child(Button::new(Text::fixed("Find")).id(Ids::Find).on_click(move |cx| { handle.scroll_to(cx, &77_777, craft_ui::rx::Align::Start); }))
+            .child(Button::new(Text::untranslated("Remove")).id(Ids::Remove).on_click(move |cx| { cx.remove(items, &10); }))
+            .child(Button::new(Text::untranslated("Move")).id(Ids::Move).on_click(move |cx| { if let Some(v) = cx.get_mut(items, &99_999) { *v = -10_000_000; } }))
+            .child(Button::new(Text::untranslated("Find")).id(Ids::Find).on_click(move |cx| { handle.scroll_to(cx, &77_777, craft_ui::rx::Align::Start); }))
             .child(text(move |cx| Text::data({ let v = handle.visible(cx); format!("shown {}..{} of {}", v.start, v.end, handle.len(cx)) })).id(Ids::Full))
             .child(list)
             .into()
@@ -179,9 +178,9 @@ fn costs_by_length() {
                 text(move |cx| Text::data(format!("item {}", item.key()))).h(px(24.0)).into()
             }).id(Ids::List).h(px(480.0));
             column()
-                .child(Button::new(Text::fixed("Top")).id(Ids::Top).on_click(move |cx| { let k = cx[next]; cx[next] += 1; cx.insert(items, k, -(k as i64)); }))
-                .child(Button::new(Text::fixed("Move")).id(Ids::Move).on_click(move |cx| { let k = cx[next] % 1000; if let Some(v) = cx.get_mut(items, &k) { *v = -*v - 1; } cx[next] += 1; }))
-                .child(Button::new(Text::fixed("Remove")).id(Ids::Remove).on_click(move |cx| { let k = 500 + cx[next] % 1000; cx.remove(items, &k); cx[next] += 1; }))
+                .child(Button::new(Text::untranslated("Top")).id(Ids::Top).on_click(move |cx| { let k = cx[next]; cx[next] += 1; cx.insert(items, k, -(k as i64)); }))
+                .child(Button::new(Text::untranslated("Move")).id(Ids::Move).on_click(move |cx| { let k = cx[next] % 1000; if let Some(v) = cx.get_mut(items, &k) { *v = -*v - 1; } cx[next] += 1; }))
+                .child(Button::new(Text::untranslated("Remove")).id(Ids::Remove).on_click(move |cx| { let k = 500 + cx[next] % 1000; cx.remove(items, &k); cx[next] += 1; }))
                 .child(list)
                 .into()
         });

@@ -1,6 +1,5 @@
 //! The workbook's second sheet, "Design tests": eight scenarios that
 //! exercise several rows at once, each run headlessly here.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::a11y::Role;
 use craft_ui::rx::components::{Button, Dialog, NumberInput, Popover};
@@ -78,8 +77,8 @@ fn a_reading_position_stable_timeline() {
         }).anchor_end().id(Ids::List).h(px(400.0));
         let handle = list.handle();
         craft_ui::rx::row().size_full()
-            .child(column().w(px(240.0)).child(Text::fixed("Rooms")).style_with(|cx, s| { let _ = cx; s }).id(Ids::Panel))
-            .item(column().child(list).child(TextInput::new(draft).label(Text::fixed("Reply")).id(Ids::Draft)).child(Button::new(Text::fixed("Latest")).id(Ids::Toggle).on_click(move |cx| handle.scroll_to_end(cx))), |it| it.flex_1())
+            .child(column().w(px(240.0)).child(Text::untranslated("Rooms")).style_with(|cx, s| { let _ = cx; s }).id(Ids::Panel))
+            .item(column().child(list).child(TextInput::new(draft).label(Text::untranslated("Reply")).id(Ids::Draft)).child(Button::new(Text::untranslated("Latest")).id(Ids::Toggle).on_click(move |cx| handle.scroll_to_end(cx))), |it| it.flex_1())
             .into()
     });
     app.click(Ids::Toggle);
@@ -143,10 +142,10 @@ fn a_nested_input_surface() {
         cx.effect(move |cx| cx[draft].ends_with('@'), move |cx, at| if at { cx[mention] = true });
         column().id(Ids::List).h(px(400.0)).overflow_y_scroll()
             .children((0..5).map(|i| column().h(px(60.0)).child(Text::data(format!("Message {i}")))))
-            .child(column().id(Ids::Code).h(px(60.0)).overflow_x_scroll().child(column().w(px(1500.0)).child(Text::fixed("let code = 1;"))))
-            .child(Popover::new().open(mention).trigger(TextInput::new(draft).label(Text::fixed("Message")).id(Ids::Draft))
-                .content(move |_| column().id(Ids::Mention).child(Button::new(Text::fixed("Details…")).on_click(move |cx| cx[modal] = true)).into()))
-            .child(Dialog::new(modal).title(Text::fixed("Details")).content(|_| column().id(Ids::Modal).child(Text::fixed("Who is mentioned")).into()))
+            .child(column().id(Ids::Code).h(px(60.0)).overflow_x_scroll().child(column().w(px(1500.0)).child(Text::untranslated("let code = 1;"))))
+            .child(Popover::new().open(mention).trigger(TextInput::new(draft).label(Text::untranslated("Message")).id(Ids::Draft))
+                .content(move |_| column().id(Ids::Mention).child(Button::new(Text::untranslated("Details…")).on_click(move |cx| cx[modal] = true)).into()))
+            .child(Dialog::new(modal).title(Text::untranslated("Details")).content(|_| column().id(Ids::Modal).child(Text::untranslated("Who is mentioned")).into()))
             .children((5..15).map(|i| column().h(px(60.0)).child(Text::data(format!("Message {i}")))))
             .into()
     });
@@ -240,7 +239,7 @@ fn a_background_search() {
             let query = cx.input(String::new());
             let s = s.clone();
             let results = cx.resource(move |cx| cx[query].clone(), move |q| Request { server: s.clone(), query: q, done: false });
-            column().id(Ids::Panel).child(TextInput::new(query).label(Text::fixed("Search")).id(Ids::Query)).child(text(move |cx| Text::data(cx[results.value].clone().unwrap_or_default())).id(Ids::Result)).into()
+            column().id(Ids::Panel).child(TextInput::new(query).label(Text::untranslated("Search")).id(Ids::Query)).child(text(move |cx| Text::data(cx[results.value].clone().unwrap_or_default())).id(Ids::Result)).into()
         })).into()
     });
     app.click(Ids::Query);
@@ -272,8 +271,8 @@ fn split_button<'b>(cx: &mut Ui<'b>, runs: Rc<Cell<u32>>, id: Ids) -> View<'b> {
     let more = cx.input(false);
     let r = runs.clone();
     craft_ui::rx::row().id(id)
-        .child(Button::new(Text::fixed("Send")).primary().on_click(move |_| r.set(r.get() + 1)))
-        .child(Popover::new().open(more).trigger(Button::new(Text::fixed("More")).primary().dropdown_caret()).content(|_| column().child(Text::fixed("Schedule send")).into()))
+        .child(Button::new(Text::untranslated("Send")).primary().on_click(move |_| r.set(r.get() + 1)))
+        .child(Popover::new().open(more).trigger(Button::new(Text::untranslated("More")).primary().dropdown_caret()).content(|_| column().child(Text::untranslated("Schedule send")).into()))
         .into()
 }
 
@@ -317,9 +316,9 @@ fn a_desktop_document_lifecycle() {
         cx.on_close_request(move |cx| { let cx = cx; if cx[docs].iter().any(|d| d.1) { cx[asking] = true; false } else { true } });
         column()
             .child(text(move |cx| Text::data(cx[docs].iter().map(|d| if d.1 { format!("{} •", d.0) } else { d.0.clone() }).collect::<Vec<_>>().join(", "))).id(Ids::Docs))
-            .child(Button::new(Text::fixed("About")).on_click(move |cx| cx[about] = true))
-            .child(Dialog::new(about).title(Text::fixed("About")).content(|_| column().child(Text::fixed("craft")).into()))
-            .child(Dialog::new(asking).title(Text::fixed("Save changes?")).footer(move |_| row().child(Button::new(Text::fixed("Cancel")).on_click(move |cx| cx[asking] = false)).into()))
+            .child(Button::new(Text::untranslated("About")).on_click(move |cx| cx[about] = true))
+            .child(Dialog::new(about).title(Text::untranslated("About")).content(|_| column().child(Text::untranslated("craft")).into()))
+            .child(Dialog::new(asking).title(Text::untranslated("Save changes?")).footer(move |_| row().child(Button::new(Text::untranslated("Cancel")).on_click(move |cx| cx[asking] = false)).into()))
             .into()
     });
     assert!(window::open(OpenRequest::File(String::from("/Users/ada/plan.md"))));

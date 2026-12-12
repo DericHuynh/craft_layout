@@ -1,6 +1,5 @@
 //! `for_each` (REDESIGN 3.3): one list builder, by position or by key,
 //! with an empty state and rows that ease in and out.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test.
 
 use craft_ui::prelude::*;
 
@@ -12,7 +11,7 @@ fn list<'b>(cx: &mut Ui<'b>, presence: bool) -> View<'b> {
     let items = cx.input(vec![1u32, 2, 3]);
     let mut list = for_each(move |cx| cx[items].clone())
         .key(|n| *n)
-        .empty(|_| label(Text::fixed("Nothing here")).id(Ids::Empty).into());
+        .empty(|_| label(Text::untranslated("Nothing here")).id(Ids::Empty).into());
     if presence { list = list.presence(Motion::Normal); }
     column()
         .child(column().id(Ids::Add).w(px(40.0)).h(px(20.0)).on(Click, move |cx, _| { let n = cx[items].len() as u32 + 1; cx[items].push(n) }))
@@ -30,9 +29,9 @@ fn an_empty_list_shows_its_empty_state() {
         let items = cx.input(Vec::<u32>::new());
         column()
             .child(column().id(Ids::Add).w(px(40.0)).h(px(20.0)).on(Click, move |cx, _| cx[items].push(7)))
-            .child(for_each(move |cx| cx[items].clone()).empty(|_| label(Text::fixed("Nothing here")).id(Ids::Empty).into()).row(|Row { cx, item, .. }| {
+            .child(for_each(move |cx| cx[items].clone()).empty(|_| label(Text::untranslated("Nothing here")).id(Ids::Empty).into()).row(|Row { cx, item, .. }| {
                 let n = *cx.untracked(item);
-                label(Text::fixed("row")).id(Ids::Item(n)).into()
+                label(Text::untranslated("row")).id(Ids::Item(n)).into()
             }))
             .into()
     });

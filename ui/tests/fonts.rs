@@ -1,7 +1,6 @@
 //! Phase I, fonts: families and stacks (`font_family`, `font`,
 //! `font_mono`), platform fonts through a font source, and OpenType
 //! features (`tabular_nums`, `slashed_zero`).
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::prelude::*;
 use craft_ui::text::FontFeature;
@@ -34,8 +33,8 @@ fn tabular_figures_are_one_width() {
 fn features_inherit_and_turn_off_below() {
     // Set on a parent, read by the text two levels down.
     let app = Harness::rx(400.0, 100.0, |_| column().items_start().font_feature(FontFeature::TabularNums)
-        .child(column().child(column().id(Ids::A).child(Text::fixed("1111"))))
-        .child(column().child(column().id(Ids::B).child(Text::fixed("0000"))))
+        .child(column().child(column().id(Ids::A).child(Text::untranslated("1111"))))
+        .child(column().child(column().id(Ids::B).child(Text::untranslated("0000"))))
         .into());
     let (ones, zeros) = (app.bounds(Ids::A).width, app.bounds(Ids::B).width);
     assert!((ones - zeros).abs() < 0.01, "inherited tabular figures: {ones} vs {zeros}");
@@ -57,12 +56,12 @@ fn stacks_fall_through_to_platform_fonts() {
     };
     let mono: &'static str = Box::leak(format!("No Such Font, {mono}").into_boxed_str());
     let app = Harness::rx(800.0, 200.0, move |_| column().items_start()
-        .child(column().id(Ids::A).font_family(mono).child(Text::fixed("iiii")))
-        .child(column().id(Ids::B).font_family(mono).child(Text::fixed("WWWW")))
+        .child(column().id(Ids::A).font_family(mono).child(Text::untranslated("iiii")))
+        .child(column().id(Ids::B).font_family(mono).child(Text::untranslated("WWWW")))
         .into());
     let (i, w) = (app.bounds(Ids::A).width, app.bounds(Ids::B).width);
     assert!((i - w).abs() < 0.01, "monospaced: {i} vs {w}");
-    let app = Harness::rx(800.0, 200.0, |_| column().items_start().child(column().id(Ids::A).child(Text::fixed("iiii"))).child(column().id(Ids::B).child(Text::fixed("WWWW"))).into());
+    let app = Harness::rx(800.0, 200.0, |_| column().items_start().child(column().id(Ids::A).child(Text::untranslated("iiii"))).child(column().id(Ids::B).child(Text::untranslated("WWWW"))).into());
     assert!(app.bounds(Ids::B).width > app.bounds(Ids::A).width * 1.5, "Inter is proportional");
 }
 
@@ -77,7 +76,7 @@ pub enum NoteMsg {
 /// characters (U+2068, U+2069) to show, read aloud or copy.
 #[test]
 fn inserted_values_are_isolated_without_isolation_characters() {
-    let colon = Harness::rx(200.0, 100.0, |_| column().child(Text::fixed(":")).into()).paint().glyphs.get(0).id;
+    let colon = Harness::rx(200.0, 100.0, |_| column().child(Text::untranslated(":")).into()).paint().glyphs.get(0).id;
     let app = Harness::rx(600.0, 100.0, |_| column().items_start().child(label(NoteMsg::Replied("שלום".into())).id(Ids::A)).into());
     let text = app.text(Ids::A);
     assert_eq!(text, "שלום: 5 new");

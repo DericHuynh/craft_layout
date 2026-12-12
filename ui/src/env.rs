@@ -9,7 +9,6 @@
 //! /// How dense the app's lists are.
 //! struct Density;
 //! impl EnvKey for Density { type Value = u8; fn default() -> u8 { 1 } }
-//! # #[allow(deprecated)]
 //! let app = Harness::rx(300.0, 200.0, |_| column()
 //!     .child(text(|cx| Text::data(env::get(cx, Density).to_string())))
 //!     .child(env::provide(Density, 3, |_| text(|cx| Text::data(env::get(cx, Density).to_string()))))

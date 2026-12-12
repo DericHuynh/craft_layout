@@ -1,7 +1,6 @@
 //! Styling from shared values: theme tokens named directly (resolved when
 //! the style applies, so they follow the theme), reusable styles built with
 //! `style()`, and labels from owned text.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::prelude::*;
 use craft_ui::rx::style;
@@ -84,7 +83,7 @@ fn focus_and_computed_style_are_answers() {
     use craft_ui::style::Background;
     let mut app = Harness::rx(300.0, 100.0, |_| {
         row()
-            .child(Button::new(Text::fixed("A")).id(Field::A))
+            .child(Button::new(Text::untranslated("A")).id(Field::A))
             .child(column().id(Field::B).focusable().w(px(40.0)).h(px(20.0)).bg(rgb(0x0000ff)).when(State::Focus, |s| s.bg(rgb(0xff0000))))
             .into()
     });

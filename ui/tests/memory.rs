@@ -382,7 +382,7 @@ fn element_costs() {
     per_element("inbox row", inbox_row);
     per_element("settings row (label, checkbox, switch)", |cx, i| {
         let (on, wifi) = (cx.input(i % 2 == 0), cx.input(false));
-        row().child(label(Text::data(&format!("setting {i}")))).child(Checkbox::new(on).label(Text::fixed("on"))).child(Switch::new(wifi).label(Text::fixed("wifi"))).into()
+        row().child(label(Text::data(&format!("setting {i}")))).child(Checkbox::new(on).label(Text::untranslated("on"))).child(Switch::new(wifi).label(Text::untranslated("wifi"))).into()
     });
 }
 

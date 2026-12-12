@@ -11,7 +11,7 @@
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use super::super::{El, Graph};
-use super::{Frame, Inherited, Place, Segment, child_place, clips, compute_segment};
+use super::{Frame, Inherited, Place, Segment, WalkScope, child_place, clips, compute_segment};
 use crate::damage::{self, IRect};
 use crate::paint::{PaintOp, Scene};
 use alloc::rc::Rc;
@@ -46,6 +46,20 @@ pub(crate) struct FullPaint {
     /// The first element whose extent does not cover what the walk's
     /// completeness theorem needs (`crate::walk::covers`), if any.
     pub uncovered: Option<String>,
+    /// With composited layers: what each layer's walk paints
+    /// (`WalkScope`), the canvas's (the root layer's) first, then each
+    /// layer's in its own space, by the id its tiles are kept under.
+    pub scoped: Option<Scoped>,
+    /// The tiles each layer held after the frame this paint checked (by
+    /// layer id): only their pixels show, and a tile held anew starts
+    /// clear.
+    pub tiles: Vec<(u32, Vec<(i32, i32)>)>,
+}
+
+/// The units each layer paints, as `FullPaint::scoped` holds them.
+pub(crate) struct Scoped {
+    pub root: Vec<ModelUnit>,
+    pub layers: Vec<(u32, Vec<ModelUnit>)>,
 }
 
 fn strip_range(op: &PaintOp) -> PaintOp {
@@ -98,18 +112,66 @@ fn scene_units(scene: &Scene) -> Vec<Drawn> {
 impl Graph<'_> {
     /// A fresh paint of every element, ignoring the cached segments.
     pub(crate) fn full_paint(&mut self) -> FullPaint {
-        let roots = self.flatten_effects();
-        let mut paint = FullPaint { segments: Vec::new(), units: Vec::new(), uncovered: None };
+        // Effect roots paint flat unless a layer composites them: with
+        // layers, segments are as the compositor keeps them, and the
+        // scoped walks below check what each layer paints.
+        let roots = if self.compositor.layers.is_empty() { self.flatten_effects() } else { Vec::new() };
+        let mut paint = FullPaint { segments: Vec::new(), units: Vec::new(), uncovered: None, scoped: None, tiles: Vec::new() };
         let body = self.body;
         let place = Place::root(self.viewport_px());
-        self.full_paint_node(body, &Inherited::root(), &place, &mut paint);
+        self.full_paint_node(body, &Inherited::root(), &place, &mut paint, None);
         self.restore_effects(roots);
+        if !self.compositor.layers.is_empty() {
+            let root = self.scoped_units(&self.scope_of(None));
+            let layers = (0..self.compositor.layers.len()).map(|i| (self.compositor.layers[i].id, self.scoped_units(&self.scope_of(Some(i))))).collect();
+            paint.scoped = Some(Scoped { root, layers });
+        }
         paint
     }
 
-    fn full_paint_node(&mut self, el: El, inherited: &Inherited, place: &Place, paint: &mut FullPaint) {
+    /// The units `scope`'s walk paints, from its first place: what the
+    /// frame's passes for that layer replay.
+    fn scoped_units(&mut self, scope: &WalkScope) -> Vec<ModelUnit> {
+        // What its start inherits, from the body down.
+        let mut inherited = Inherited::root();
+        let mut path = Vec::new();
+        let mut at = self.parent(scope.start);
+        while let Some(el) = at {
+            path.push(el);
+            at = self.parent(el);
+        }
+        for &el in path.iter().rev() {
+            if let Some(data) = self.data(el) {
+                inherited = inherited.child(data);
+            }
+        }
+        let mut paint = FullPaint { segments: Vec::new(), units: Vec::new(), uncovered: None, scoped: None, tiles: Vec::new() };
+        let place = scope.first_place(self.viewport_px());
+        self.full_paint_node(scope.start, &inherited, &place, &mut paint, Some(scope));
+        paint.units
+    }
+
+    /// `el`'s units and its subtree's into `paint`, from `place`. With a
+    /// scope, only what that layer paints (`WalkScope`'s `hides`, `opens`
+    /// and `cuts`), and nothing but the units (the segments and extents
+    /// are checked once, by the flat walk).
+    fn full_paint_node(&mut self, el: El, inherited: &Inherited, place: &Place, paint: &mut FullPaint, scope: Option<&WalkScope>) {
+        if scope.is_some_and(|scope| scope.hides(el)) {
+            return;
+        }
         let Some(data) = self.tree.context(el) else { return };
         if !Graph::visible(data) {
+            return;
+        }
+        // A scroll layer's start: its own units are the layer's around;
+        // its children paint here from the place given.
+        if scope.is_some_and(|scope| scope.opens(el)) {
+            let next_inherited = inherited.child(data);
+            let mut children = Vec::new();
+            Graph::paint_order(&self.tree, el, data, &mut children);
+            for child in children {
+                self.full_paint_node(child, &next_inherited, place, paint, scope);
+            }
             return;
         }
         let segment = compute_segment(&self.tree, &mut self.win.text, el, data, inherited, self.win.scale);
@@ -165,10 +227,10 @@ impl Graph<'_> {
         let unvisited = data.below_waits || self.parent(el).and_then(|p| self.data(p)).is_some_and(|p| p.below_waits);
         // What waits never shows: it is built before it comes near.
         let waiting = data.stale || self.parent(el).and_then(|p| self.data(p)).is_some_and(|p| p.below_waits);
-        if waiting && paint.uncovered.is_none() && Graph::visible(data) && damage::intersects(&place.device(segment.drawn), &self.viewport_px()) {
+        if scope.is_none() && waiting && paint.uncovered.is_none() && Graph::visible(data) && damage::intersects(&place.device(segment.drawn), &self.viewport_px()) {
             paint.uncovered = Some(format!("{el:?} waits unbuilt but shows: drawn {:?}", place.device(segment.drawn)));
         }
-        if paint.uncovered.is_none() && !unvisited {
+        if scope.is_none() && paint.uncovered.is_none() && !unvisited {
             if !damage::includes_rect(&extent, &place.device(segment.drawn)) {
                 paint.uncovered = Some(format!("{el:?}: extent {extent:?} misses its drawn {:?}", place.device(segment.drawn)));
             }
@@ -217,9 +279,14 @@ impl Graph<'_> {
                 }
             }
         }
-        paint.segments.push((el, segment));
+        if scope.is_some_and(|scope| scope.cuts(el)) {
+            return;
+        }
+        if scope.is_none() {
+            paint.segments.push((el, segment));
+        }
         for child in children {
-            self.full_paint_node(child, &next_inherited, &next, paint);
+            self.full_paint_node(child, &next_inherited, &next, paint, scope);
         }
     }
 }
@@ -390,16 +457,48 @@ pub(crate) fn check_frame(graph: &Graph, before: &FullPaint, after: &FullPaint, 
         }
         let cached = graph.data(*el).map(|data| &data.segment);
         if cached != Some(fresh) {
-            return Err(format!("stale segment for {el:?}: cached {cached:?}, fresh {fresh:?}"));
+            let effect = graph.data(*el).is_some_and(|data| data.effect_root);
+            return Err(format!("stale segment for {el:?} (effect root {effect}, {} layers, framed {}): cached {cached:?}, fresh {fresh:?}", graph.compositor.layers.len(), super::framed()));
         }
     }
     if let Some(uncovered) = &after.uncovered {
         return Err(format!("extents do not cover: {uncovered}"));
     }
+    // With layers, each layer's walk is checked on its own: the canvas
+    // against what the root layer paints, each layer in its space against
+    // what it painted last frame (nothing, as it enters).
+    let canvas_units = |paint: &'_ FullPaint| -> Vec<ModelUnit> { paint.scoped.as_ref().map_or_else(|| paint.units.clone(), |scoped| scoped.root.clone()) };
+    check_units(graph, &canvas_units(before), &canvas_units(after), &frame.damage, &frame.passes, &frame.moves, frame.full, None).map_err(|e| format!("canvas: {e}"))?;
+    let empty = Vec::new();
+    let layer_units = |paint: &'_ FullPaint, id: u32| -> Option<Vec<ModelUnit>> { paint.scoped.as_ref()?.layers.iter().find(|(lid, _)| *lid == id).map(|(_, units)| units.clone()) };
+    for layer in &frame.layers {
+        let Some(new) = layer_units(after, layer.id) else { return Err(format!("layer {} has a frame but no walk", layer.id)) };
+        let old = layer_units(before, layer.id).unwrap_or_else(|| empty.clone());
+        let passes: Vec<Scene> = layer.passes.iter().map(|pass| pass.resolved(graph.scale)).collect();
+        let held = before.tiles.iter().find(|(id, _)| *id == layer.id).map_or(&[][..], |(_, tiles)| &tiles[..]);
+        check_units(graph, &old, &new, &layer.damage, &passes, &[], false, Some((held, &layer.tiles))).map_err(|e| {
+            let el = graph.compositor.layers.iter().find(|l| l.id == layer.id).map(|l| l.el);
+            format!("layer {} (root {el:?}, {} units before, {} after, damage {:?}, tiles {:?} then {:?}): {e}", layer.id, old.len(), new.len(), layer.damage, held, layer.tiles)
+        })?;
+    }
+    if let Some(scoped) = &after.scoped
+        && let Some((id, _)) = scoped.layers.iter().find(|(id, _)| !frame.layers.iter().any(|l| l.id == *id))
+    {
+        return Err(format!("layer {id} paints but has no frame"));
+    }
+    Ok(())
+}
+
+/// The units of one layer (the canvas, or a composited layer in its own
+/// space): outside `damage` and the moves' landings, `old` and `new` show
+/// the same; each pass replays, in order, what `new` needs in its
+/// rectangle.
+fn check_units(graph: &Graph, old: &[ModelUnit], new: &[ModelUnit], damage_rects: &[IRect], passes: &[Scene], moves: &[super::PixelMove], full: bool, tiles: Option<(&[(i32, i32)], &[(i32, i32)])>) -> Result<(), String> {
+    struct View<'a> { damage: &'a [IRect], passes: &'a [Scene], moves: &'a [super::PixelMove], full: bool }
+    let frame = View { damage: damage_rects, passes, moves, full };
     if frame.passes.len() != frame.damage.len() {
         return Err(format!("{} passes for {} damage rectangles", frame.passes.len(), frame.damage.len()));
     }
-    let (old, new) = (&before.units, &after.units);
     let shows = |units: &[ModelUnit]| -> Vec<ModelUnit> { units.iter().filter(|unit| !damage::is_empty(&unit.footprint)).cloned().collect() };
     let (old_shown, new_shown) = (shows(old), shows(new));
     // `rects` less `holes`.
@@ -437,17 +536,37 @@ pub(crate) fn check_frame(graph: &Graph, before: &FullPaint, after: &FullPaint, 
             // The footprint outside the damage and every move's landing.
             let outside = less(vec![footprint], &mut frame.damage.iter().copied().chain(frame.moves.iter().map(|m| m.dst())));
             for piece in outside {
-                check_cells(&old_shown, &new_shown, &piece)?;
+                match tiles {
+                    None => check_cells(&old_shown, &new_shown, &piece)?,
+                    // A layer: only the pixels of tiles it kept.
+                    Some((held, now)) => {
+                        for tile in now.iter().filter(|t| held.contains(t)).map(|&t| tile_rect(t)) {
+                            let part = damage::intersection(&piece, &tile);
+                            if !damage::is_empty(&part) {
+                                check_cells(&old_shown, &new_shown, &part)?;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // A tile held anew starts clear: outside the damage, nothing in
+        // it paints.
+        if let Some((held, now)) = tiles {
+            for tile in now.iter().filter(|t| !held.contains(t)).map(|&t| tile_rect(t)) {
+                for piece in less(vec![tile], &mut frame.damage.iter().copied()) {
+                    check_cells(&[], &new_shown, &piece).map_err(|e| format!("new tile {tile:?}: {e}"))?;
+                }
             }
         }
         // Where a move lands, outside the damage: the old frame moved.
-        for m in &frame.moves {
+        for m in frame.moves {
             for piece in less(vec![m.dst()], &mut frame.damage.iter().copied()) {
                 check_moved_cells(&old_shown, &new_shown, &piece, m.by, graph.scale)?;
             }
         }
     }
-    for (rect, pass) in frame.damage.iter().zip(&frame.passes) {
+    for (rect, pass) in frame.damage.iter().zip(frame.passes) {
         let replayed: Vec<Drawn> = scene_units(pass);
         let drawn = |unit: &ModelUnit| (unit.op.clone(), unit.glyph, unit.clips.clone());
         let start = new.iter().rposition(|unit| damage::includes_rect(&unit.opaque, rect) && !damage::is_empty(&unit.opaque)).unwrap_or(0);
@@ -461,6 +580,12 @@ pub(crate) fn check_frame(graph: &Graph, before: &FullPaint, after: &FullPaint, 
         }
     }
     Ok(())
+}
+
+/// A layer tile's pixels, in the layer's space.
+fn tile_rect((x, y): (i32, i32)) -> IRect {
+    let t = crate::tiles::TILE;
+    IRect { x0: x * t, y0: y * t, x1: (x + 1) * t, y1: (y + 1) * t }
 }
 
 /// Within `piece`, outside the damage, compare the stacks of every cell the

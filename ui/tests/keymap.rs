@@ -1,6 +1,5 @@
 //! Actions and the keymap (`STYLING.md` §4.8): shortcuts run actions, menus
 //! show what the keymap binds, and the kit's own keys can be rebound.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::rx::components::{Button, Dialog, DropdownMenu};
 use craft_ui::keymap::{self, KitAction};
@@ -26,8 +25,8 @@ fn page(log: Rc<RefCell<Vec<&'static str>>>) -> impl for<'b> FnOnce(&mut Ui<'b>)
     move |_| {
         column()
             .on(Edit::Rename, move |_, _| log.borrow_mut().push("rename"))
-            .child(Button::new(Text::fixed("Field")).id(Ids::Field))
-            .child(DropdownMenu::new().trigger(Button::new(Text::fixed("Actions"))).menu(|menu| menu.action_item(Text::fixed("Rename"), Edit::Rename)))
+            .child(Button::new(Text::untranslated("Field")).id(Ids::Field))
+            .child(DropdownMenu::new().trigger(Button::new(Text::untranslated("Actions"))).menu(|menu| menu.action_item(Text::untranslated("Rename"), Edit::Rename)))
             .into()
     }
 }
@@ -66,9 +65,9 @@ fn a_subtree_binds_its_own_keys() {
             .on(Edit::Rename, move |_, _| a.borrow_mut().push("rename"))
             .on(Panel::Save, move |_, _| b.borrow_mut().push("save"))
             .on(Panel::Run, move |_, _| c.borrow_mut().push("run"))
-            .child(column().shortcut(shortcut!("f5"), Panel::Save).child(Button::new(Text::fixed("Editor")))
-                .child(column().shortcut(shortcut!("f5"), Panel::Run).child(Button::new(Text::fixed("Console")))))
-            .child(Button::new(Text::fixed("Outside")))
+            .child(column().shortcut(shortcut!("f5"), Panel::Save).child(Button::new(Text::untranslated("Editor")))
+                .child(column().shortcut(shortcut!("f5"), Panel::Run).child(Button::new(Text::untranslated("Console")))))
+            .child(Button::new(Text::untranslated("Outside")))
             .into()
     });
     app.click("Editor");
@@ -91,7 +90,7 @@ fn an_action_names_and_disables_every_way_in() {
     enum Doc { Save }
     impl Action for Doc {}
     impl NamedAction for Doc {
-        fn label(&self) -> Text { Text::fixed("Save") }
+        fn label(&self) -> Text { Text::untranslated("Save") }
     }
     keymap::reset();
     keymap::bind(shortcut!("f9"), Doc::Save);
@@ -105,8 +104,8 @@ fn an_action_names_and_disables_every_way_in() {
             .on(Doc::Save, move |_, _| l.borrow_mut().push("save"))
             .children((
                 Button::of(Doc::Save).id(Ids::Field),
-                Button::new(Text::fixed("Edit")).on_click(move |cx| cx[dirty] = true),
-                DropdownMenu::new().trigger(Button::new(Text::fixed("File"))).menu(|menu| menu.action_of(Doc::Save)),
+                Button::new(Text::untranslated("Edit")).on_click(move |cx| cx[dirty] = true),
+                DropdownMenu::new().trigger(Button::new(Text::untranslated("File"))).menu(|menu| menu.action_of(Doc::Save)),
             ))
             .into()
     });
@@ -134,8 +133,8 @@ fn a_button_runs_its_action_through_the_nearest_handler() {
     let (outer, inner) = (log.clone(), log.clone());
     let mut app = Harness::rx(400.0, 300.0, move |_| column()
         .on(Edit::Rename, move |_, _| outer.borrow_mut().push("outer"))
-        .child(Button::new(Text::fixed("Rename")).action(Edit::Rename))
-        .child(column().on(Edit::Rename, move |_, _| inner.borrow_mut().push("inner")).child(Button::new(Text::fixed("Inner")).action(Edit::Rename)))
+        .child(Button::new(Text::untranslated("Rename")).action(Edit::Rename))
+        .child(column().on(Edit::Rename, move |_, _| inner.borrow_mut().push("inner")).child(Button::new(Text::untranslated("Inner")).action(Edit::Rename)))
         .into());
     app.click("Rename");
     app.click("Inner");
@@ -176,7 +175,7 @@ fn rebinding_dismiss_changes_what_closes_a_dialog() {
     keymap::reset();
     let mut app = Harness::rx(600.0, 400.0, |cx| {
         let open = cx.input(true);
-        Dialog::new(open).title(Text::fixed("Edit")).content(|_| column().child(Text::fixed("Body")).into()).into()
+        Dialog::new(open).title(Text::untranslated("Edit")).content(|_| column().child(Text::untranslated("Body")).into()).into()
     });
     keymap::rebind(KitAction::Dismiss, [shortcut!("q")]);
     app.press(Key::Escape);
@@ -193,8 +192,8 @@ fn rebinding_the_arrows_moves_through_a_menu() {
     keymap::rebind(KitAction::Down, [shortcut!("j")]);
     let mut app = Harness::rx(400.0, 300.0, |_| {
         DropdownMenu::new()
-            .trigger(Button::new(Text::fixed("Open")))
-            .menu(|menu| menu.item(Text::fixed("One"), |_| {}).item(Text::fixed("Two"), |_| {}))
+            .trigger(Button::new(Text::untranslated("Open")))
+            .menu(|menu| menu.item(Text::untranslated("One"), |_| {}).item(Text::untranslated("Two"), |_| {}))
             .into()
     });
     app.click("Open");

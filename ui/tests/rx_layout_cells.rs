@@ -3,7 +3,6 @@
 //! offset is a cell the frame writes as the content scrolls and the app
 //! writes to scroll it. Scroll-to-item is a write; anchoring a list when
 //! items are prepended is a rule over measured positions.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::prelude::*;
 use craft_ui::rx::{self, components::Button, div, text};
@@ -32,8 +31,8 @@ fn the_offset_cell_follows_scrolling_and_writing_it_scrolls_clamped() {
             .child(div().id(Ids::Offset).child(text(move |cx| Text::data(format!("{}", cx[offset].1)))))
             // Scroll-to-item (sheet row 35) is a write of the item's place
             // in the content.
-            .child(Button::new(Text::fixed("Jump to 60")).id(Ids::Jump).on_click(move |cx| cx[offset] = (0.0, cx[target].y)))
-            .child(Button::new(Text::fixed("Far")).id(Ids::Far).on_click(move |cx| cx[offset] = (0.0, 1.0e6)))
+            .child(Button::new(Text::untranslated("Jump to 60")).id(Ids::Jump).on_click(move |cx| cx[offset] = (0.0, cx[target].y)))
+            .child(Button::new(Text::untranslated("Far")).id(Ids::Far).on_click(move |cx| cx[offset] = (0.0, 1.0e6)))
             
     })).into());
     assert_eq!(app.text(Ids::Offset), "0");
@@ -79,7 +78,7 @@ fn prepending_keeps_the_anchored_row_in_place() {
                     if i == 30 { el = el.bounds_in_content(anchor); }
                     el.into()
                 })))
-            .child(Button::new(Text::fixed("Load older")).id(Ids::Older).on_click(move |cx| {
+            .child(Button::new(Text::untranslated("Load older")).id(Ids::Older).on_click(move |cx| {
                 let first = cx[messages][0];
                 let older: Vec<u32> = (first.saturating_sub(5)..first).collect();
                 cx[messages].splice(0..0, older);
@@ -112,8 +111,8 @@ fn a_layout_reads_its_size_as_a_cell() {
         let wide = cx.derive(move |cx| cx[size].width >= 400.0);
         div().id(Card::Card).w_full().bounds(size)
             .style_with(move |cx, s| if cx[wide] { s.flex_row() } else { s })
-            .child(div().w(px(100.0)).h(px(40.0)).child(rx::label(Text::fixed("Avatar"))))
-            .child(div().w(px(100.0)).h(px(40.0)).child(rx::label(Text::fixed("Name"))))
+            .child(div().w(px(100.0)).h(px(40.0)).child(rx::label(Text::untranslated("Avatar"))))
+            .child(div().w(px(100.0)).h(px(40.0)).child(rx::label(Text::untranslated("Name"))))
             .child(div().id(Card::Mode).child(text(move |cx| Text::data(String::from(if cx[wide] { "wide" } else { "narrow" })))))
             
     })).into());

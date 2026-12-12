@@ -1,7 +1,6 @@
 //! A text field of several lines (`TextInput::multiline`), after the kit's
 //! `Textarea`.
 
-#![allow(deprecated)]
 use craft_ui::prelude::*;
 use craft_ui::rx::components::TextInput;
 use std::cell::Cell;

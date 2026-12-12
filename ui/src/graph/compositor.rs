@@ -691,7 +691,21 @@ impl Graph<'_> {
         self.compositor.layers = chosen;
         let canvas = self.viewport_px();
         let flash = self.flash_active();
+        let mut memo = frame::ContextMemo::new();
         for (rect, el) in root_damage {
+            // Inside another layer (a scroll container in a scrolled page):
+            // that layer held its pixels, or holds them now, in its space.
+            let enclosing = self.parent(el).map(|parent| self.passed_down(parent, &mut memo)).and_then(|(_, place, layer)| Some((layer?, place)));
+            if let Some((i, place)) = enclosing {
+                if let Some(data) = self.data(el) {
+                    let ink = place.device(data.ink_in());
+                    if !damage::is_empty(&ink) {
+                        damage::add_damage::<crate::memory::Heap>(&mut self.compositor.layers[i].damage, ink);
+                        if flash { self.flash_paint.push(el); }
+                    }
+                }
+                continue;
+            }
             let rect = damage::intersection(&rect, &canvas);
             if !damage::is_empty(&rect) {
                 damage::add_damage::<crate::memory::Heap>(&mut self.damage, rect);

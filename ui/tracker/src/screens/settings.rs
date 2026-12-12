@@ -1,5 +1,4 @@
 //! Settings: theme, density and accent color.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use crate::model::Store;
 use crate::{Density, Ids};
@@ -18,9 +17,9 @@ pub fn screen<'b>(cx: &mut Ui<'b>, _store: &'b Store<'b>) -> View<'b> {
     column()
         .gap_6()
         .max_w(px(560.0))
-        .child(label(Text::fixed("Settings")).text_xl().font_bold())
-        .child(row().items_center().child(column().child(label(Text::fixed("Dark mode")).font_semibold()).child(label(Text::fixed("Follow the theme's dark colors")).text_sm().text_color(ColorToken::MutedForeground))).child(spacer()).child(Switch::new(Binding::split(|cx| dark(cx), |_, on| env::set(env::Theme, if on { Theme::dark() } else { Theme::light() }.into()))).accessibility_label(Text::fixed("Dark mode")).id(Ids::DarkMode)))
-        .child(row().items_center().child(column().child(label(Text::fixed("Compact rows")).font_semibold()).child(label(Text::fixed("Tighter lists")).text_sm().text_color(ColorToken::MutedForeground))).child(spacer()).child(Switch::new(Binding::split(|cx| pref(cx, Density::Compact), |_, on| env::set(env::Pref(Density::Compact), on))).accessibility_label(Text::fixed("Compact rows")).id(Ids::Compact)))
-        .child(column().gap_2().child(label(Text::fixed("Accent")).font_semibold()).child(accents))
+        .child(label(Text::untranslated("Settings")).text_xl().font_bold())
+        .child(row().items_center().child(column().child(label(Text::untranslated("Dark mode")).font_semibold()).child(label(Text::untranslated("Follow the theme's dark colors")).text_sm().text_color(ColorToken::MutedForeground))).child(spacer()).child(Switch::new(Binding::split(|cx| dark(cx), |_, on| env::set(env::Theme, if on { Theme::dark() } else { Theme::light() }.into()))).accessibility_label(Text::untranslated("Dark mode")).id(Ids::DarkMode)))
+        .child(row().items_center().child(column().child(label(Text::untranslated("Compact rows")).font_semibold()).child(label(Text::untranslated("Tighter lists")).text_sm().text_color(ColorToken::MutedForeground))).child(spacer()).child(Switch::new(Binding::split(|cx| pref(cx, Density::Compact), |_, on| env::set(env::Pref(Density::Compact), on))).accessibility_label(Text::untranslated("Compact rows")).id(Ids::Compact)))
+        .child(column().gap_2().child(label(Text::untranslated("Accent")).font_semibold()).child(accents))
         .into()
 }

@@ -1,6 +1,5 @@
 //! The new API's virtual list: a window of mounted rows over cells (its
 //! offset, its viewport, its measured heights).
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::prelude::*;
 use craft_ui::rx::{self, components::Button, div, text};
@@ -20,7 +19,7 @@ fn ten_thousand_rows_mount_a_window_and_jump_to_a_row() {
         }).id(Ids::List).h(px(300.0));
         let (offset, tops) = (list.offset, list.tops());
         div()
-            .child(Button::new(Text::fixed("jump")).id(Ids::Jump).on_click(move |cx| cx[offset] = (0.0, rx::top(cx, tops, 6000))))
+            .child(Button::new(Text::untranslated("jump")).id(Ids::Jump).on_click(move |cx| cx[offset] = (0.0, rx::top(cx, tops, 6000))))
             .child(div().id(Ids::Offset).child(text(move |cx| Text::data(format!("{}", cx[offset].1)))))
             .child(list)
             

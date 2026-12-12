@@ -8,7 +8,6 @@
 //! A value the test changes from outside the app is a [`HostCell`]; a value
 //! it reads back is shown under an id (`Value`) or mirrored into a shared
 //! cell by an effect.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::a11y::Role;
 use craft_ui::rx::components::Popover;
@@ -56,7 +55,7 @@ fn row31_a_flexible_child_between_fixed_and_content_sized_siblings() {
     let mut app = Harness::rx(300.0, 400.0, |_| {
         let key = |k: &'static str| button().w(px(60.0)).h(px(40.0)).child(Text::data(k));
         column().size_full()
-            .child(row().id(Ids::Header).h(px(40.0)).child(Text::fixed("Calculator")))
+            .child(row().id(Ids::Header).h(px(40.0)).child(Text::untranslated("Calculator")))
             .item(column().id(Ids::Plot).bg(rgb(0xdbeafe)), |it| it.flex_1())
             .child(column().id(Ids::Keypad).child(row().child(key("7")).child(key("8")).child(key("9"))).child(row().child(key("4")).child(key("5")).child(key("6"))))
             .into()
@@ -78,10 +77,10 @@ fn row32_a_content_sized_popup_does_not_jump_after_it_opens() {
     let mut app = Harness::rx(500.0, 400.0, |cx| {
         let open = cx.input(false);
         column().p(px(20.0))
-            .child(button().id(Ids::Open).child(Text::fixed("Options")).on(Click, move |cx, _| cx[open] = true))
+            .child(button().id(Ids::Open).child(Text::untranslated("Options")).on(Click, move |cx, _| cx[open] = true))
             .child(show(move |cx| cx[open]).then(|_| portal(column().id(Ids::Menu).p(px(8.0)).bg(rgb(0xffffff))
-                .child(Text::fixed("An unusually long first option label that sets the width"))
-                .child(Text::fixed("Short")))))
+                .child(Text::untranslated("An unusually long first option label that sets the width"))
+                .child(Text::untranslated("Short")))))
             .into()
     });
     app.click(Ids::Open);
@@ -159,7 +158,7 @@ fn row24_a_conditional_panel_does_not_shift_its_siblings_state() {
     let shown = HostCell::new(false);
     let s = shown.clone();
     let mut app = Harness::rx(400.0, 300.0, move |_| column()
-        .child(show(move |cx| s.get(cx)).then(|_| column().child(Text::fixed("Panel")).into()))
+        .child(show(move |cx| s.get(cx)).then(|_| column().child(Text::untranslated("Panel")).into()))
         .child(view(|cx| counter(cx, 0)))
         .child(view(|cx| counter(cx, 1)))
         .into());
@@ -204,7 +203,7 @@ fn field(initial: &str, beside: bool) -> WebApp {
     let mut web = WebApp::rx(400.0, 200.0, move |cx| {
         let value = cx.input(initial);
         let mut r = row().child(TextInput::new(value).id(Ids::Field));
-        if beside { r = r.child(button().id(Ids::Other).child(Text::fixed("Next"))); }
+        if beside { r = r.child(button().id(Ids::Other).child(Text::untranslated("Next"))); }
         column().child(r).child(text(move |cx| Text::data(cx[value].clone())).id(Ids::Value)).into()
     });
     web.frame(0.0);
@@ -264,7 +263,7 @@ fn row56_escape_closes_the_menu_and_the_draft_continues() {
         cx.effect(move |cx| cx[value].ends_with('@'), move |cx, at| if at { cx[open] = true });
         column()
             .child(Popover::new().open(open).trigger(TextInput::new(value).id(Ids::Field))
-                .content(|_| column().id(Ids::Menu).child(Text::fixed("@ada")).child(Text::fixed("@grace")).into()))
+                .content(|_| column().id(Ids::Menu).child(Text::untranslated("@ada")).child(Text::untranslated("@grace")).into()))
             .child(text(move |cx| Text::data(format!("{}|{}", cx[value], cx[open]))).id(Ids::Value))
             .into()
     });
@@ -308,7 +307,7 @@ fn row88_controls_are_found_by_role_and_name() {
     let saved = Rc::new(Cell::new(false));
     let s = saved.clone();
     let mut app = Harness::rx(400.0, 200.0, move |_| row()
-        .child(button().id(Ids::Save).child(Text::fixed("Save")).on(Click, move |_, _| s.set(true)))
+        .child(button().id(Ids::Save).child(Text::untranslated("Save")).on(Click, move |_, _| s.set(true)))
         .child(button().id(Ids::Other).w(px(24.0)).h(px(24.0)))
         .into());
     app.click(Role::Button.labeled("Save"));
@@ -322,10 +321,10 @@ fn row88_controls_are_found_by_role_and_name() {
 #[test]
 fn row50_static_content_is_exposed_in_reading_order() {
     let app = Harness::rx(400.0, 300.0, |_| column()
-        .child(label(Text::fixed("Welcome")).text_xl())
-        .child(Text::fixed("Your trial ends in three days."))
-        .child(button().child(Text::fixed("Upgrade")))
-        .child(Text::fixed("Questions? Write to support."))
+        .child(label(Text::untranslated("Welcome")).text_xl())
+        .child(Text::untranslated("Your trial ends in three days."))
+        .child(button().child(Text::untranslated("Upgrade")))
+        .child(Text::untranslated("Questions? Write to support."))
         .into());
     let names: Vec<String> = app.accessibility().into_iter().map(|n| n.name).filter(|n| !n.is_empty()).collect();
     let order = ["Welcome", "Your trial ends in three days.", "Upgrade", "Questions? Write to support."];
@@ -339,7 +338,7 @@ fn row50_static_content_is_exposed_in_reading_order() {
 #[test]
 fn row83_the_inspector_names_the_clipping_ancestor() {
     let app = Harness::rx(400.0, 300.0, |_| column().id(Ids::Panel).w(px(100.0)).h(px(40.0)).overflow_hidden()
-        .child(column().id(Ids::Anchored).w(px(300.0)).h(px(20.0)).child(Text::fixed("Clipped content that runs past its panel"))).into());
+        .child(column().id(Ids::Anchored).w(px(300.0)).h(px(20.0)).child(Text::untranslated("Clipped content that runs past its panel"))).into());
     let report = app.inspect(Ids::Anchored);
     assert!(report.contains("Panel") && report.contains("clip true"), "the report shows the clipping ancestor: {report}");
 }

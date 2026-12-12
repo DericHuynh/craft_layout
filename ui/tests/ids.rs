@@ -1,7 +1,6 @@
 //! Element ids as keys (`STYLING.md` §4.9, `ID_EXAMPLES.md` version B):
 //! paths of typed names, id scopes, kit parts under their owner, and the
 //! duplicate check.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::rx::components::{Button, Dialog, DropdownMenu};
 use craft_ui::prelude::*;
@@ -30,8 +29,8 @@ impl Names<kind::Id> for Detail {}
 fn an_id_scope_prefixes_every_id_inside() {
     let mut app = Harness::rx(400.0, 300.0, |_| {
         column()
-            .child(id_scope(Page::Issues, column().child(Button::new(Text::fixed("New")).id(Issues::NewIssue)).child(column().id(Issues::Row(42)).child(Text::fixed("Row 42")))))
-            .child(id_scope(Page::Settings, column().id(Issues::Row(42)).child(Text::fixed("Same key, other page"))))
+            .child(id_scope(Page::Issues, column().child(Button::new(Text::untranslated("New")).id(Issues::NewIssue)).child(column().id(Issues::Row(42)).child(Text::untranslated("Row 42")))))
+            .child(id_scope(Page::Settings, column().id(Issues::Row(42)).child(Text::untranslated("Same key, other page"))))
             .into()
     });
     assert!(app.exists(Id::new(Page::Issues).child(Issues::NewIssue)));
@@ -44,7 +43,7 @@ fn an_id_scope_prefixes_every_id_inside() {
 
 #[test]
 fn id_scopes_nest() {
-    let app = Harness::rx(300.0, 200.0, |_| id_scope(Page::Issues, id_scope(Detail::Dialog, column().id(Issues::Row(1)).child(Text::fixed("x")))));
+    let app = Harness::rx(300.0, 200.0, |_| id_scope(Page::Issues, id_scope(Detail::Dialog, column().id(Issues::Row(1)).child(Text::untranslated("x")))));
     assert!(app.exists(Id::new(Page::Issues).child(Detail::Dialog).child(Issues::Row(1))));
 }
 
@@ -52,7 +51,7 @@ fn id_scopes_nest() {
 fn a_dialogs_parts_are_named_under_its_id_though_it_mounts_in_the_overlay() {
     let mut app = Harness::rx(600.0, 400.0, |cx| {
         let open = cx.input(true);
-        id_scope(Page::Issues, Dialog::new(open).id(Detail::Dialog).title(Text::fixed("Edit")).content(|_| column().child(Text::fixed("Body")).into()))
+        id_scope(Page::Issues, Dialog::new(open).id(Detail::Dialog).title(Text::untranslated("Edit")).content(|_| column().child(Text::untranslated("Body")).into()))
     });
     let close = Id::new(Page::Issues).child(Detail::Dialog).child(Part::Close);
     assert!(app.exists(close), "the close button is <dialog id> / Part::Close");
@@ -68,7 +67,7 @@ fn parts_of_an_unnamed_component_follow_the_nearest_named_ancestor() {
     let mut app = Harness::rx(400.0, 300.0, |_| {
         column()
             .id(Issues::Row(7))
-            .child(DropdownMenu::new().trigger(Button::new(Text::fixed("Actions"))).menu(|menu| menu.item(Text::fixed("Rename"), |_| {})))
+            .child(DropdownMenu::new().trigger(Button::new(Text::untranslated("Actions"))).menu(|menu| menu.item(Text::untranslated("Rename"), |_| {})))
             .into()
     });
     app.click("Actions");
@@ -88,7 +87,7 @@ fn delegation_matches_on_typed_segments() {
 #[test]
 fn two_live_elements_with_one_id_are_reported() {
     let _ = craft_ui::debug::take_warnings();
-    let _app = Harness::rx(300.0, 200.0, |_| column().child(column().id(Issues::Row(1)).child(Text::fixed("a"))).child(column().id(Issues::Row(1)).child(Text::fixed("b"))).into());
+    let _app = Harness::rx(300.0, 200.0, |_| column().child(column().id(Issues::Row(1)).child(Text::untranslated("a"))).child(column().id(Issues::Row(1)).child(Text::untranslated("b"))).into());
     let warnings = craft_ui::debug::take_warnings();
     assert!(warnings.iter().any(|w| w.contains("duplicate id Issues::Row(1)")), "{warnings:?}");
 }
@@ -97,7 +96,7 @@ fn two_live_elements_with_one_id_are_reported() {
 fn a_removed_element_frees_its_id() {
     let shown = HostCell::new(true);
     let s = shown.clone();
-    let mut app = Harness::rx(300.0, 200.0, move |_| show(move |cx| s.get(cx)).then(|_| column().id(Issues::Row(3)).child(Text::fixed("here")).into()).into());
+    let mut app = Harness::rx(300.0, 200.0, move |_| show(move |cx| s.get(cx)).then(|_| column().id(Issues::Row(3)).child(Text::untranslated("here")).into()).into());
     assert!(app.exists(Issues::Row(3)));
     shown.set(false);
     app.advance(0.0);
@@ -110,7 +109,7 @@ fn a_removed_element_frees_its_id() {
 
 #[test]
 fn scripts_name_ids_by_their_text_form() {
-    let app = Harness::rx(300.0, 200.0, |_| id_scope(Page::Issues, column().id(Issues::Row(5)).child(Text::fixed("five"))));
+    let app = Harness::rx(300.0, 200.0, |_| id_scope(Page::Issues, column().id(Issues::Row(5)).child(Text::untranslated("five"))));
     assert!(app.exists("#Page::Issues / Issues::Row(5)"));
     assert_eq!(Id::new(Page::Issues).child(Issues::Row(5)).to_string(), "Page::Issues / Issues::Row(5)");
 }

@@ -3,7 +3,6 @@
 //! a router whose pages use the app's state and take parameters,
 //! selections that follow cells, inputs bound to records and settings, and
 //! data shared across windows.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::keymap::{self, Action};
 use craft_ui::rx::components::{Badge, Button, Select, Switch};
@@ -39,7 +38,7 @@ fn a_primary_shortcut_fires_with_this_platforms_modifier() {
 /// A badge's count wider than its circle ("99+") grows it into a pill.
 #[test]
 fn a_long_badge_count_is_not_clipped() {
-    let app = Harness::rx(300.0, 100.0, |_| row().p_4().child(label(Text::fixed("Issues"))).child(Badge::new().count(|_| 192)).into());
+    let app = Harness::rx(300.0, 100.0, |_| row().p_4().child(label(Text::untranslated("Issues"))).child(Badge::new().count(|_| 192)).into());
     // The text's box, as the inspector reports it: `x,y WxH`.
     let report = app.inspect("99+");
     let size = report.lines().find_map(|l| l.trim().strip_prefix("bounds ")).and_then(|b| b.split(' ').nth(1)).unwrap_or_default();
@@ -51,8 +50,8 @@ fn a_long_badge_count_is_not_clipped() {
 #[test]
 fn a_growing_column_keeps_its_lines() {
     let app = Harness::rx(600.0, 300.0, |_| {
-        column().child(row().id(Ids::Row).p_4().child(label(Text::fixed("KEY")))
-            .item(column().id(Ids::Col).child(label(Text::fixed("first line"))).child(label(Text::fixed("second line"))), |it| it.flex_1()))
+        column().child(row().id(Ids::Row).p_4().child(label(Text::untranslated("KEY")))
+            .item(column().id(Ids::Col).child(label(Text::untranslated("first line"))).child(label(Text::untranslated("second line"))), |it| it.flex_1()))
             .into()
     });
     assert_eq!(app.bounds(Ids::Col).height, 40.0, "both lines");
@@ -70,8 +69,8 @@ fn a_router_page_uses_app_state_and_follows_its_parameter() {
         let route = cx.input(Route::Home);
         let visits = cx.input(0u32);
         column()
-            .child(Button::new(Text::fixed("1")).id(Ids::Go(1)).on_click(move |cx| cx[route] = Route::Item(1)))
-            .child(Button::new(Text::fixed("2")).id(Ids::Go(2)).on_click(move |cx| cx[route] = Route::Item(2)))
+            .child(Button::new(Text::untranslated("1")).id(Ids::Go(1)).on_click(move |cx| cx[route] = Route::Item(1)))
+            .child(Button::new(Text::untranslated("2")).id(Ids::Go(2)).on_click(move |cx| cx[route] = Route::Item(2)))
             .child(switch(move |cx| cx[route])
                 .content_or_default(Route::Home, move |_| text(move |cx| Text::data(format!("home {}", cx[visits]))).id(Ids::Page).into())
                 .content_match(|r: &Route| match r { Route::Item(id) => Some(*id), _ => None }, move |cx, id| {
@@ -116,7 +115,7 @@ fn selections_follow_cells_and_inputs_bind_to_records() {
             .child(TextInput::new(title).id(Ids::Field))
             .child(Select::new(Binding::split(move |cx| Some(cx[one].status), move |cx, s| if let Some(s) = s { cx[one].status = s })).items([0u8, 1, 2]).id(Ids::Status))
             .child(text(move |cx| Text::data(format!("{} / {}", cx[one].title, cx[one].status))).id(Ids::Title))
-            .child(Switch::new(Binding::split(|cx| dark(cx), |_, on| env::set(env::Theme, if on { Theme::dark() } else { Theme::light() }.into()))).accessibility_label(Text::fixed("Dark")).id(Ids::Dark))
+            .child(Switch::new(Binding::split(|cx| dark(cx), |_, on| env::set(env::Theme, if on { Theme::dark() } else { Theme::light() }.into()))).accessibility_label(Text::untranslated("Dark")).id(Ids::Dark))
             .into()
     });
     app.click(Ids::Query).type_text("write");
@@ -146,7 +145,7 @@ fn windows_share_a_collection() {
         column().child(for_each_in(open).row(|EntryRow { cx: _, item, .. }| {
             let id = *item.key();
             row().child(text(move |cx| Text::data(cx[item].title.clone())).id(Ids::Name(id)))
-                .child(Button::new(Text::fixed("Done")).id(Ids::Done(id)).on_click(move |cx| cx[item].done = true))
+                .child(Button::new(Text::untranslated("Done")).id(Ids::Done(id)).on_click(move |cx| cx[item].done = true))
                 .into()
         })).into()
     } }
@@ -206,7 +205,7 @@ fn the_smaller_conveniences() {
             .child(div().id(More::Bar).w(px(200.0)).child(craft_ui::rx::components::Progress::fraction(|_| Some(0.5))))
             .child(text(move |cx| Text::data(match fetch.loaded(cx) { Some(n) => n.to_string(), None => "loading".into() })).id(More::Load))
             .child(div().bg(ColorToken::Card).border_color(Sides::ALL, ColorToken::Destructive))
-            .child(craft_ui::rx::components::Tag::new(Text::fixed("x")).with_variant(craft_ui::components::TagVariant::Danger))
+            .child(craft_ui::rx::components::Tag::new(Text::untranslated("x")).with_variant(craft_ui::components::TagVariant::Danger))
             .into()
     });
     assert_eq!(app.text(More::Pick), "Grace", "the id shows as its name");

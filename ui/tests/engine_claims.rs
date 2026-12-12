@@ -1,7 +1,6 @@
 //! Claims about how craft_ui avoids the layout, styling and binding
 //! problems web engines are known for, each checked against the framework
 //! rather than taken on faith.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::prelude::*;
 use craft_ui::web::WebApp;
@@ -182,7 +181,7 @@ fn edges_snap_to_device_pixels_at_fractional_scales() {
 /// re-laid out when a web font "arrives" (no font-swap layout shift).
 #[test]
 fn text_has_its_final_size_on_the_first_frame() {
-    let mut app = Harness::rx(400.0, 300.0, |_| column().child(column().id(Ids::T).child(Text::fixed("Hello, world"))).into());
+    let mut app = Harness::rx(400.0, 300.0, |_| column().child(column().id(Ids::T).child(Text::untranslated("Hello, world"))).into());
     let first = app.bounds(Ids::T);
     assert!(first.width > 0.0 && first.height > 0.0);
     app.advance(5000.0);
@@ -209,7 +208,7 @@ fn hover_restyles_only_the_hovered_element() {
 /// Switching the theme repaints everything once.
 #[test]
 fn a_theme_switch_repaints_the_whole_canvas() {
-    let mut app = Harness::rx(200.0, 100.0, |_| column().id(Ids::A).child(Text::fixed("text")).into());
+    let mut app = Harness::rx(200.0, 100.0, |_| column().id(Ids::A).child(Text::untranslated("text")).into());
     app.frame();
     env::set(env::Theme, Theme::dark().into());
     assert!(app.frame().full);
@@ -234,7 +233,7 @@ fn sizes_include_padding_and_border() {
 fn a_long_word_stays_whole_unless_its_item_says_min_w_0() {
     for squeeze in [false, true] {
         let app = Harness::rx(400.0, 300.0, move |_| {
-            let t = column().id(Ids::T).child(Text::fixed("Supercalifragilisticexpialidocious"));
+            let t = column().id(Ids::T).child(Text::untranslated("Supercalifragilisticexpialidocious"));
             let t = if squeeze { t.min_w_0().overflow_hidden() } else { t };
             row().items_center().id(Ids::Row).w(px(100.0)).child(t).child(column().id(Ids::B).w_4().h_4()).into()
         });
@@ -252,8 +251,8 @@ fn a_long_word_stays_whole_unless_its_item_says_min_w_0() {
 fn text_in_a_row_wraps_to_fit() {
     let app = Harness::rx(400.0, 300.0, |_| {
         row().items_center().id(Ids::Row).w(px(100.0))
-            .child(column().id(Ids::A).child(Text::fixed("alpha beta gamma")))
-            .child(column().id(Ids::B).child(Text::fixed("delta epsilon zeta"))).into()
+            .child(column().id(Ids::A).child(Text::untranslated("alpha beta gamma")))
+            .child(column().id(Ids::B).child(Text::untranslated("delta epsilon zeta"))).into()
     });
     let (a, b, row) = (app.bounds(Ids::A), app.bounds(Ids::B), app.bounds(Ids::Row));
     assert!(a.x + a.width <= b.x + 0.01 && b.x + b.width <= row.x + row.width + 0.01, "{a:?} {b:?} in {row:?}");
@@ -265,7 +264,7 @@ fn text_in_a_row_wraps_to_fit() {
 #[test]
 fn items_that_fit_keep_their_widths() {
     let app = Harness::rx(400.0, 300.0, |_| {
-        row().items_center().w(px(300.0)).child(column().id(Ids::A).w_8().h_4()).child(column().id(Ids::T).child(Text::fixed("short"))).child(column().id(Ids::C).w_16().h_4()).into()
+        row().items_center().w(px(300.0)).child(column().id(Ids::A).w_8().h_4()).child(column().id(Ids::T).child(Text::untranslated("short"))).child(column().id(Ids::C).w_16().h_4()).into()
     });
     assert_eq!(app.bounds(Ids::A).width, 32.0);
     assert_eq!(app.bounds(Ids::C).width, 64.0);
@@ -280,8 +279,8 @@ fn stretch_still_equalizes_widths_in_a_content_sized_column() {
     let app = Harness::rx(400.0, 300.0, |_| {
         row().items_center().child(
             column().id(Ids::Menu).items_stretch()
-                .child(column().id(Ids::One).bg(rgb(0xff0000)).child(Text::fixed("A")))
-                .child(column().id(Ids::Two).bg(rgb(0x00ff00)).child(Text::fixed("Much longer item"))),
+                .child(column().id(Ids::One).bg(rgb(0xff0000)).child(Text::untranslated("A")))
+                .child(column().id(Ids::Two).bg(rgb(0x00ff00)).child(Text::untranslated("Much longer item"))),
         ).into()
     });
     let (one, two, menu) = (app.bounds(Ids::One), app.bounds(Ids::Two), app.bounds(Ids::Menu));
@@ -315,7 +314,7 @@ fn rings(app: &Harness) -> usize {
 /// (focus-visible).
 #[test]
 fn keyboard_focus_shows_a_ring_and_pointer_focus_does_not() {
-    let mut app = Harness::rx(400.0, 300.0, |_| column().child(craft_ui::rx::button().id(Ids::B).w_16().h_8().child(Text::fixed("Go"))).into());
+    let mut app = Harness::rx(400.0, 300.0, |_| column().child(craft_ui::rx::button().id(Ids::B).w_16().h_8().child(Text::untranslated("Go"))).into());
     assert_eq!(rings(&app), 0);
     app.press(Key::Tab);
     assert_eq!(rings(&app), 1, "keyboard focus shows a ring");
@@ -500,7 +499,7 @@ fn a_container_query_follows_the_element_s_width() {
 /// The inspector describes the element under a point and its ancestors.
 #[test]
 fn the_inspector_describes_an_element() {
-    let mut app = Harness::rx(300.0, 200.0, |_| column().id(Ids::Page).p_4().child(craft_ui::rx::button().id(Ids::Go).w_16().h_8().bg(rgb(0x2563eb)).child(Text::fixed("Go"))).into());
+    let mut app = Harness::rx(300.0, 200.0, |_| column().id(Ids::Page).p_4().child(craft_ui::rx::button().id(Ids::Go).w_16().h_8().bg(rgb(0x2563eb)).child(Text::untranslated("Go"))).into());
     app.hover(Ids::Go);
     let report = app.inspect(Ids::Go);
     for needle in ["Ids::Go", "Ids::Page", "bounds", "layout size", "style display", "hover true", "role button"] {

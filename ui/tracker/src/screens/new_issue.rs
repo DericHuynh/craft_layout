@@ -1,5 +1,4 @@
 //! The "New issue" dialog, reachable from anywhere.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use crate::model::{Issue, Priority, Route, Status, Store, go, next_key};
 use crate::Ids;
@@ -13,20 +12,20 @@ pub fn dialog<'b>(store: &'b Store<'b>, open: &'b Input<'static, bool>, toasts: 
         let title = cx.input(String::new());
         let project = cx.input(None::<u32>);
         Dialog::new(open)
-            .title(Text::fixed("New issue"))
+            .title(Text::untranslated("New issue"))
             .content(move |_| {
                 column().gap_3()
-                    .child(Field::new(Text::fixed("Title"), TextInput::new(title).placeholder(Text::fixed("What needs doing?"))).id(Ids::NewTitle))
+                    .child(Field::new(Text::untranslated("Title"), TextInput::new(title).placeholder(Text::untranslated("What needs doing?"))).id(Ids::NewTitle))
                     .child(Select::labeled(project, move |cx, id| Text::data(cx.get(store.projects, id).map(|p| p.name.clone()).unwrap_or_default()))
                         .items_with(move |cx| cx.keys(store.projects).copied().collect())
-                        .placeholder(Text::fixed("Project"))
+                        .placeholder(Text::untranslated("Project"))
                         .id(Ids::NewProjectPick))
                     .into()
             })
             .footer(move |_| {
                 row().gap_2().justify_end()
-                    .child(Button::new(Text::fixed("Cancel")).ghost().on_click(move |cx| cx[open] = false))
-                    .child(Button::new(Text::fixed("Create")).primary().id(Ids::CreateIssue)
+                    .child(Button::new(Text::untranslated("Cancel")).ghost().on_click(move |cx| cx[open] = false))
+                    .child(Button::new(Text::untranslated("Create")).primary().id(Ids::CreateIssue)
                         .disabled(move |cx| cx[title].trim().is_empty() || cx[project].is_none())
                         .on_click(move |cx| {
                             let Some(project_id) = cx[project] else { return };

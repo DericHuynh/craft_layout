@@ -6,7 +6,7 @@
 //! every other pixel the old one (`proofs/repaint.rs`,
 //! `moved_repaint_is_full_repaint`). The inbox of `bench_compare.rs`, at
 //! three scales.
-#![allow(deprecated, dead_code)]
+#![allow(dead_code)]
 
 use craft_ui::prelude::*;
 use craft_ui::rx::{NamedAction, Shared, View, run_action};

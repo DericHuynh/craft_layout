@@ -115,9 +115,10 @@ only for its props.
 - [ ] **Gallery under the frame checker in the normal suite.** Every page
   visited and driven with the checker on (the page tests do this; keep them
   in the default run and CI).
-- [ ] **Gallery fuzz test.** Random inputs through the testing API on every
+- [x] **Gallery fuzz test.** Random inputs through the testing API on every
   page, the frame checker on, compositing on and off, a fixed seed in CI
-  and a long run on demand.
+  and a long run on demand (`gallery/tests/fuzz.rs`; `FUZZ_SEED`,
+  `FUZZ_STEPS`; seeds that found bugs are pinned).
 - [ ] **Compositor proofs.** Layer enter, leave, sleep and wake keep the
   canvas equal to a full repaint. Check: a Verus theorem, or a checked
   model, plus the checker on composited gallery runs.
@@ -156,8 +157,10 @@ only for its props.
   (`m_*`, `mt`, `mx`, …), padding, sizing, gaps, colors, borders, all
   present on every element type. Check: a test that lists the table and
   calls each helper.
-- [ ] **A supported way to write fixed text** in tests and prototypes
-  without `#![allow(deprecated)]`.
+- [x] **A supported way to write fixed text** in tests and prototypes
+  without `#![allow(deprecated)]`: `Text::untranslated("..")`, which the
+  identity check (`Harness::untranslated_texts`) still reports on a
+  shipped screen.
 - [ ] **Errors that name the element.** A missing target, a panic in a
   rule or effect, or a bad style report where the element was made
   (`made_at`) and its id path.

@@ -1,5 +1,4 @@
 //! A cell, a derived cell, an effect, GPUI-style styling and `show`.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 use craft_ui::rx::button;
 use craft_ui::prelude::*;
 use craft_ui::theme::colors;
@@ -46,7 +45,7 @@ fn counter<'b>(cx: &mut Ui<'b>, initial: i32) -> View<'b> {
         .border_color(Sides::ALL, colors().border)
         .bg(colors().background)
         .shadow_md()
-        .child(label(Text::fixed("Counter")).text_lg().font_semibold())
+        .child(label(Text::untranslated("Counter")).text_lg().font_semibold())
         .child(
             row().items_center()
                 .gap_3()
@@ -55,8 +54,8 @@ fn counter<'b>(cx: &mut Ui<'b>, initial: i32) -> View<'b> {
                 .child(step("+", Ids::Inc, 1)),
         )
         .child(text(move |cx| Text::data(format!("doubled: {}", cx[doubled]))).text_color(colors().muted_foreground))
-        .child(show(move |cx| cx[count] >= 3).then(|_| column().w_fit().px_2().py_0p5().rounded_full().bg(colors().success).text_color(colors().success_foreground).text_xs().child(Text::fixed("High score!")).into()))
-        .child(show(move |cx| cx[count] < 3).then(|_| label(Text::fixed("Click + three times")).text_xs().text_color(colors().muted_foreground).into()))
+        .child(show(move |cx| cx[count] >= 3).then(|_| column().w_fit().px_2().py_0p5().rounded_full().bg(colors().success).text_color(colors().success_foreground).text_xs().child(Text::untranslated("High score!")).into()))
+        .child(show(move |cx| cx[count] < 3).then(|_| label(Text::untranslated("Click + three times")).text_xs().text_color(colors().muted_foreground).into()))
         .into()
 }
 

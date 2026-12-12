@@ -13,7 +13,6 @@
 //! a resize, which repaints everything, also rebuilds those caches.
 //!
 //! Run: `cargo run --release` (`-- --quick` for fewer samples).
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use std::hint::black_box;
 use std::time::{Duration, Instant};
@@ -71,7 +70,7 @@ mod craft {
             .border_color(Sides::ALL, rgb(0xe5e5e5))
             .bg(rgb(0xffffff))
             .shadow_md()
-            .child(div().h_7().text_lg().font_semibold().child(label(Text::fixed("Counter"))))
+            .child(div().h_7().text_lg().font_semibold().child(label(Text::untranslated("Counter"))))
             .child(
                 row().items_center()
                     .gap_3()
@@ -85,7 +84,7 @@ mod craft {
                             .rounded_md()
                             .bg(rgb(0xf4f4f5))
                             .when(State::Hover, |s| s.bg(rgb(0xe4e4e7)))
-                            .child(label(Text::fixed("-")))
+                            .child(label(Text::untranslated("-")))
                             .on(Click, move |_, _| TARGET.with(|target| target.borrow().as_ref().expect("mounted").update(|c| *c -= 1))),
                     )
                     .child(div().w_12().text_2xl().font_bold().child(text(move |cx| Text::data(count.get(cx).to_string())).id(Ids::Count)))
@@ -99,7 +98,7 @@ mod craft {
                             .rounded_md()
                             .bg(rgb(0xf4f4f5))
                             .when(State::Hover, |s| s.bg(rgb(0xe4e4e7)))
-                            .child(label(Text::fixed("+")))
+                            .child(label(Text::untranslated("+")))
                             .on(Click, move |_, _| bump()),
                     ),
             )
@@ -120,7 +119,7 @@ mod craft {
                         .rounded_md()
                         .bg(rgb(0x18181b))
                         .text_color(rgb(0xffffff))
-                        .child(label(Text::fixed("Bump")))
+                        .child(label(Text::untranslated("Bump")))
                         .on(Click, move |_, _| bump()),
                 ),
             )
@@ -150,7 +149,7 @@ mod craft {
             .border_color(Sides::ALL, rgb(0xe5e5e5))
             .item(div().child(label(Text::data(&format!("Item {i}")))), |it| it.flex_1())
             .child(value_text)
-            .child(div().px_2().rounded_md().bg(rgb(0xf4f4f5)).child(label(Text::fixed("tag"))))
+            .child(div().px_2().rounded_md().bg(rgb(0xf4f4f5)).child(label(Text::untranslated("tag"))))
     }
 }
 

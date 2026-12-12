@@ -8,7 +8,6 @@
 //! ```
 //!
 //! `craft_ui`'s `tests/field_trial.rs` asserts the same checks.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::prelude::Bounds;
 use craft_ui::prelude::*;
@@ -61,7 +60,7 @@ fn avatars<'b>(_: &mut Ui<'b>) -> View<'b> {
         .bg(rgb(0x8b5cf6)).text_color(rgb(0xffffff)).child(label(craft_ui::rx::Text::data(name)).id(D::Initials(i)).font_bold());
     row().p(px(16.0)).gap(Axes::BOTH, px(16.0)).items_center().bg(rgb(0xffffff))
         .child(column().w(px(48.0)).h(px(48.0)).rounded_full().avoid_corners().items_center().justify_center().bg(rgb(0x0ea5e9))
-            .child(label(craft_ui::rx::Text::fixed("JD")).text_color(rgb(0xffffff)).font_bold()))
+            .child(label(craft_ui::rx::Text::untranslated("JD")).text_color(rgb(0xffffff)).font_bold()))
         .child(avatar(0, "JD"))
         .child(avatar(1, "+128"))
         .child(avatar(2, "W"))

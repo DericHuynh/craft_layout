@@ -203,10 +203,10 @@ impl Graph<'_> {
 
     /// Every visible element, in tree order.
     /// Every visible text run, in reading order.
-    /// The texts on screen written in place (`Text::fixed`), not messages.
-    pub(crate) fn fixed_texts(&self) -> Vec<String> {
+    /// The texts on screen written in place (`Text::untranslated`), not messages.
+    pub(crate) fn untranslated_texts(&self) -> Vec<String> {
         use crate::rx::words::TextOrigin;
-        self.all().into_iter().filter_map(|el| self.data(el).filter(|data| data.kind == NodeKind::Text && data.text_origin == Some(TextOrigin::Fixed)).map(|data| String::from(data.text()))).collect()
+        self.all().into_iter().filter_map(|el| self.data(el).filter(|data| data.kind == NodeKind::Text && data.text_origin == Some(TextOrigin::Untranslated)).map(|data| String::from(data.text()))).collect()
     }
 
     pub(crate) fn texts(&self) -> Vec<String> {

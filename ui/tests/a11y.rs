@@ -1,5 +1,4 @@
 //! The accessibility tree assistive technology sees through the web host.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::a11y::Role;
 use craft_ui::components::IconName;
@@ -31,15 +30,15 @@ fn the_tree_names_roles_and_follows_focus() {
     let mut web = WebApp::rx(400.0, 300.0, |cx| {
         let count = cx.input(0);
         column()
-            .child(column().role(Role::Heading(1)).child(Text::fixed("Settings")))
-            .child(column().child(Text::fixed("Plain words")))
-            .child(rx::button().id(Ids::Save).w_16().h_8().on(Click, move |cx, _| cx[count] += 1).child(Text::fixed("Save")))
-            .child(rx::button().id(Ids::Close).size_8().aria_label(Text::fixed("Close")).child(Text::fixed("×")))
-            .child(column().id(Ids::Docs).child(Link::new(Text::fixed("Docs")).href(craft_ui::url::Url::from_static("https://example.com"))))
+            .child(column().role(Role::Heading(1)).child(Text::untranslated("Settings")))
+            .child(column().child(Text::untranslated("Plain words")))
+            .child(rx::button().id(Ids::Save).w_16().h_8().on(Click, move |cx, _| cx[count] += 1).child(Text::untranslated("Save")))
+            .child(rx::button().id(Ids::Close).size_8().aria_label(Text::untranslated("Close")).child(Text::untranslated("×")))
+            .child(column().id(Ids::Docs).child(Link::new(Text::untranslated("Docs")).href(craft_ui::url::Url::from_static("https://example.com"))))
             .child(text(move |cx| Text::data(format!("saved {}", cx[count]))))
             // A region away from the origin, a button in it: the mirror
             // nests the button's element in the region's.
-            .child(column().role(Role::Region).aria_label(Text::fixed("Panel")).p_4().child(rx::button().w_16().h_8().child(Text::fixed("Inner"))))
+            .child(column().role(Role::Region).aria_label(Text::untranslated("Panel")).p_4().child(rx::button().w_16().h_8().child(Text::untranslated("Inner"))))
             .into()
     });
     web.frame(0.0);
@@ -75,7 +74,7 @@ fn the_tree_names_roles_and_follows_focus() {
 fn hidden_elements_are_not_exposed() {
     let shown = HostCell::new(true);
     let s = shown.clone();
-    let app = Harness::rx(200.0, 100.0, move |_| column().child(show(move |cx| s.get(cx)).then(|_| column().child(Text::fixed("Secret")).into())).into());
+    let app = Harness::rx(200.0, 100.0, move |_| column().child(show(move |cx| s.get(cx)).then(|_| column().child(Text::untranslated("Secret")).into())).into());
     assert!(app.accessibility().iter().any(|n| n.name == "Secret"));
     shown.set(false);
     settle();
@@ -86,8 +85,8 @@ fn hidden_elements_are_not_exposed() {
 fn icon_only_buttons_have_names() {
     let mut web = WebApp::rx(300.0, 200.0, |_| {
         column()
-            .child(Button::new(Text::fixed("")).id(Ids::Prev).icon(IconName::ChevronLeft))
-            .child(Button::new(Text::fixed("")).id(Ids::Del).icon(IconName::Close).tooltip(Text::fixed("Remove item")))
+            .child(Button::new(Text::untranslated("")).id(Ids::Prev).icon(IconName::ChevronLeft))
+            .child(Button::new(Text::untranslated("")).id(Ids::Del).icon(IconName::Close).tooltip(Text::untranslated("Remove item")))
             .into()
     });
     web.frame(0.0);
@@ -107,7 +106,7 @@ fn a_popover_menu_works_from_the_keyboard() {
         let open = cx.input(false);
         row().items_center()
             .child(
-                Popover::new().id(Ids::Menu).open(open).trigger(Button::new(Text::fixed("Actions")).id(Ids::Open)).content(move |_| {
+                Popover::new().id(Ids::Menu).open(open).trigger(Button::new(Text::untranslated("Actions")).id(Ids::Open)).content(move |_| {
                     column()
                         .children(["Rename", "Delete"].into_iter().map(move |label| {
                             rx::button().child(Text::data(label)).on(Click, move |cx, _| {
@@ -118,7 +117,7 @@ fn a_popover_menu_works_from_the_keyboard() {
                         .into()
                 }),
             )
-            .child(Button::new(Text::fixed("After")).id(Ids::After))
+            .child(Button::new(Text::untranslated("After")).id(Ids::After))
             .child(text(move |cx| Text::data(String::from(cx[chosen]))).id(Ids::Docs))
             .into()
     });
@@ -158,7 +157,7 @@ fn a_popover_menu_closes_on_outside_and_trigger_presses() {
         // The menu opens below its trigger; the other box is clear of it.
         row().items_center()
             .justify_between()
-            .child(Popover::new().id(Ids::Menu).trigger(Button::new(Text::fixed("Actions")).id(Ids::Open)).content(|_| column().child(Text::fixed("Rename")).into()))
+            .child(Popover::new().id(Ids::Menu).trigger(Button::new(Text::untranslated("Actions")).id(Ids::Open)).content(|_| column().child(Text::untranslated("Rename")).into()))
             .child(column().id(Ids::Elsewhere).size_16())
             .into()
     });

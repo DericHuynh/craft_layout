@@ -21,17 +21,17 @@
 //!     .into());
 //! ```
 //!
-//! `Text::fixed("..")` is for tests, examples and prototypes: it is
-//! deprecated, so each use warns until allowed (`#![allow(deprecated)]` in
-//! a test file). Components keep the `Text`, so a message label is found by
+//! `Text::untranslated("..")` is for tests, examples and prototypes (it
+//! was `Text::fixed`, deprecated so each use warned; the name now says it,
+//! and no `#![allow(deprecated)]` is needed). Components keep the `Text`, so a message label is found by
 //! its key and a button takes its tooltip from its message: the `.message`
 //! builders are gone (`Button::message(m)` is `Button::new(m)`,
 //! `Tag::message(m)` is `Tag::new(m)`, `.message(m)` on a toggle, checkbox
 //! or switch is `.label(m)`, `message_tab` is `tab`), and `Caption` is
 //! `Text` (`Caption::message(m)` is `m`). A button with no words yet is
 //! `Button::blank()`, an icon button `Button::icon_only(icon, message)`.
-//! `Harness::fixed_texts()` lists the `Text::fixed` words on screen: an
-//! app's identity test asserts it is empty.
+//! `Harness::untranslated_texts()` lists the `Text::untranslated` words
+//! on screen: an app's identity test asserts it is empty.
 //!
 //! ## One text: `label` for words, `text` for a rule
 //!
@@ -239,12 +239,11 @@
 //!
 //! ```
 //! use craft_ui::prelude::*;
-//! # #[allow(deprecated)]
 //! let _ = Harness::rx(200.0, 100.0, |cx| {
 //!     let picked = cx.input(None::<u32>);
 //!     column().child(show(move |cx| cx[picked]).then(|Row { cx, item, .. }| {
 //!         text(move |cx| Text::data(format!("#{}", cx[item]))).into()
-//!     }).otherwise(|_| label(Text::fixed("Nothing picked")).into())).into()
+//!     }).otherwise(|_| label(Text::untranslated("Nothing picked")).into())).into()
 //! });
 //! ```
 //!
@@ -304,8 +303,7 @@
 //! fn card<'b>(body: impl IntoView<'b>) -> Element<'b> {
 //!     column().p_4().rounded_lg().child(body)
 //! }
-//! # #[allow(deprecated)]
-//! let _ = Harness::rx(200.0, 100.0, |_| card(label(Text::fixed("Hello"))).into());
+//! let _ = Harness::rx(200.0, 100.0, |_| card(label(Text::untranslated("Hello"))).into());
 //! ```
 //!
 //! An app's own type that was a child through `From<T> for View` also

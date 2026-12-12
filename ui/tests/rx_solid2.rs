@@ -1,6 +1,5 @@
 //! Solid 2.0's newer primitives on `craft_ui::rx`: a row's index, `repeat`,
 //! the `errored` boundary, `on_settled`, and actions with optimistic values.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::rx::components::Button;
 use craft_ui::prelude::*;
@@ -63,7 +62,7 @@ fn repeat_makes_rows_by_position() {
     let (c, b) = (count.clone(), built.clone());
     let mut app = Harness::rx(300.0, 300.0, move |_| {
         let (c, b) = (c.clone(), b.clone());
-        row().child(for_each(move |cx| 0..c.get(cx)).row(move |r| { let i = *r.cx.untracked(r.item); b.set(b.get() + 1); label(Text::fixed("*")).id(Ids::Star(i)).into() })).into()
+        row().child(for_each(move |cx| 0..c.get(cx)).row(move |r| { let i = *r.cx.untracked(r.item); b.set(b.get() + 1); label(Text::untranslated("*")).id(Ids::Star(i)).into() })).into()
     });
     assert!(app.exists(Ids::Star(2)) && !app.exists(Ids::Star(3)));
     assert_eq!(built.get(), 3);
@@ -88,7 +87,7 @@ fn errored_shows_a_failure_and_recovers() {
         });
         column().child(show(move |cx| cx[result.value].clone().unwrap_or(Ok(String::from("…")))).then(|Row { item, .. }| text(move |cx| Text::data(cx[item].clone())).id(Ids::Shown).into()).otherwise(move |Row { item, .. }| column()
                 .child(text(move |cx| Text::data(format!("failed: {}", cx[item]))).id(Ids::Fail))
-                .child(Button::new(Text::fixed("retry")).id(Ids::Retry).on_click(move |cx| cx[attempt] += 1))
+                .child(Button::new(Text::untranslated("retry")).id(Ids::Retry).on_click(move |cx| cx[attempt] += 1))
                 .into())).into()
     });
     assert_eq!(app.text(Ids::Shown), "…");
@@ -133,7 +132,7 @@ fn an_action_shows_its_optimistic_value_until_the_reload_lands() {
         cx.effect(move |cx| cx[shown].len(), move |_, n| log.borrow_mut().push(n));
         column()
             .child(text(move |cx| Text::data(cx[shown].len().to_string())).id(Ids::Count))
-            .child(Button::new(Text::fixed("add")).id(Ids::Add).on_click(move |cx| {
+            .child(Button::new(Text::untranslated("add")).id(Ids::Add).on_click(move |cx| {
                 let srv = srv.clone();
                 cx.action(move |cx| {
                     let mut next = cx[shown].clone();

@@ -7,7 +7,6 @@
 //! CG_SCEN=hover CG_N=40 valgrind --tool=callgrind --callgrind-out-file=/dev/null \
 //!     target/release/deps/perf_probe-* --ignored --exact cg
 //! ```
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 use craft_ui::events::{Modifiers, MouseButton};
 use craft_ui::prelude::Key;
 use craft_ui::rx::button;
@@ -20,14 +19,14 @@ use craft_ui::web::WebApp;
 fn list<'b>(cx: &mut Ui<'b>, n: usize) -> View<'b> {
     column()
         .child(row().h_10().px_2().items_center().child(
-            button().w_24().h_8().rounded_md().bg(rgb(0x18181b)).text_color(rgb(0xffffff)).child(label(Text::fixed("Bump"))).on(Click, move |_, _| {}),
+            button().w_24().h_8().rounded_md().bg(rgb(0x18181b)).text_color(rgb(0xffffff)).child(label(Text::untranslated("Bump"))).on(Click, move |_, _| {}),
         ))
         .child(column().children((0..n).map(|i| {
             let own = cx.input(0);
             row().items_center().gap_2().px_3().py_1().border_b_1().border_color(Sides::ALL, rgb(0xe5e5e5))
                 .item(column().child(label(Text::data(&format!("Item {i}")))), |it| it.flex_1())
                 .child(text(move |cx| Text::data(format!("{}", cx[own]))))
-                .child(column().px_2().rounded_md().bg(rgb(0xf4f4f5)).child(label(Text::fixed("tag"))))
+                .child(column().px_2().rounded_md().bg(rgb(0xf4f4f5)).child(label(Text::untranslated("tag"))))
                 .h_8()
         }).collect::<Vec<_>>()))
         .into()

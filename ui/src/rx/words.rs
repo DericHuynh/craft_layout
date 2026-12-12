@@ -1,9 +1,9 @@
 //! [`Text`]: everything a person reads, as one type. A message (`M::Save`,
 //! translated and recorded by its key), the user's or a server's words
-//! ([`Text::data`]), English written in place ([`Text::fixed`], which
-//! warns), a message's other text ([`Text::part`]), or runs of these in
+//! ([`Text::data`]), English written in place
+//! ([`Text::untranslated`], reported by the identity check), a message's other text ([`Text::part`]), or runs of these in
 //! styles of their own ([`span`], [`Text::spans`]). A plain `&str` is not
-//! text: a literal is a message, data, or fixed, and the type says which.
+//! text: a literal is a message, data, or untranslated, and the type says which.
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
@@ -55,7 +55,7 @@ enum Source {
     /// The user's or a server's words: not the app's to translate.
     Data,
     /// English written in place, not yet a message.
-    Fixed,
+    Untranslated,
     /// Runs joined ([`Text::spans`]): where the least translated run came
     /// from.
     Joined(TextOrigin),
@@ -66,7 +66,7 @@ enum Source {
 pub(crate) enum TextOrigin {
     Message,
     Data,
-    Fixed,
+    Untranslated,
 }
 
 impl core::ops::Deref for Text {
@@ -93,11 +93,11 @@ impl Text {
     pub fn data(words: impl Into<String>) -> Self { Text::new(words.into(), More::default(), Source::Data) }
 
     /// English written in place, not a message: for tests, examples and
-    /// prototypes. It warns wherever it is used, so it does not ship by
-    /// accident; where English is meant, allow it on the item, module or
-    /// test file (`#![allow(deprecated)]`).
-    #[deprecated(note = "fixed text is not translated: write a message (`#[messages]`), or `Text::data` for the user's words; where English is meant (tests, examples, prototypes), allow it with `#[allow(deprecated)]`")]
-    pub fn fixed(english: &'static str) -> Self { Text::new(english, More::default(), Source::Fixed) }
+    /// prototypes. The name says what it is at every use, and the identity
+    /// check reports it wherever it reaches a shipped screen
+    /// (`Harness::untranslated_texts`): write a message (`#[messages]`)
+    /// before it ships, or `Text::data` for the user's words.
+    pub fn untranslated(english: &'static str) -> Self { Text::new(english, More::default(), Source::Untranslated) }
 
     /// One of a message's other texts ([`MessagePart`](crate::strings::MessagePart):
     /// its tooltip, its access key), recorded with the message's key; `None`
@@ -175,12 +175,12 @@ impl Text {
 
     /// Where its words came from.
     pub(crate) fn origin(&self) -> TextOrigin {
-        match self.source { Source::Message { .. } => TextOrigin::Message, Source::Data => TextOrigin::Data, Source::Fixed => TextOrigin::Fixed, Source::Joined(origin) => origin }
+        match self.source { Source::Message { .. } => TextOrigin::Message, Source::Data => TextOrigin::Data, Source::Untranslated => TextOrigin::Untranslated, Source::Joined(origin) => origin }
     }
 
-    /// Whether it is English written in place ([`Text::fixed`]), or has a
+    /// Whether it is English written in place ([`Text::untranslated`]), or has a
     /// run that is: what the identity check reports on a shipped screen.
-    pub fn is_fixed(&self) -> bool { self.origin() == TextOrigin::Fixed }
+    pub fn is_untranslated(&self) -> bool { self.origin() == TextOrigin::Untranslated }
 
     /// An element showing it: a message recorded by its key, so tests and
     /// scripts find it by the message in any language.

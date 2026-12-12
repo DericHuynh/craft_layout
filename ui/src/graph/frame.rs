@@ -850,7 +850,8 @@ pub(crate) fn offset_in(tree: &Elements, el: El, frame: (i32, i32)) -> (i32, i32
 }
 
 /// `by`, a move of a rectangle in layout units, in whole device pixels:
-/// `None` unless it is whole (within `localized`'s 1/1024) and frames are
+/// `None` unless it is whole (exactly, where `exact_scale`; else within
+/// `localized`'s 1/1024) and frames are
 /// the elements' corners, so that a subtree moved by it keeps what paint
 /// holds of it below its root.
 pub(crate) fn whole_px(by: (craft_layout::Lu, craft_layout::Lu)) -> Option<(i32, i32)> {
@@ -858,7 +859,16 @@ pub(crate) fn whole_px(by: (craft_layout::Lu, craft_layout::Lu)) -> Option<(i32,
         return None;
     }
     let scale = FRAME_SCALE.with(core::cell::Cell::get);
+    // Exactly whole where the scale multiplies layout units exactly: a
+    // subtree carried keeps what is left of each corner, so a move a unit
+    // short of a pixel (rounding in a flex share) is not one.
+    let exact = exact_scale(scale);
     let whole = |v: craft_layout::Lu| -> Option<i32> {
+        if exact {
+            let d = device_f64(v, scale);
+            let r = libm::round(d);
+            return (d == r && r.abs() < 1.0e9).then_some(r as i32);
+        }
         let d = crate::math::px(v) * scale;
         let r = crate::math::round(d);
         ((d - r).abs() < 1.0 / 1024.0 && r.abs() < 1.0e9).then_some(r as i32)
@@ -2208,7 +2218,7 @@ impl Graph<'_> {
     }
 
     /// What `node` passes to its children, memoized for the frame.
-    fn passed_down(&self, node: El, memo: &mut ContextMemo) -> (Inherited, Place, Option<usize>) {
+    pub(crate) fn passed_down(&self, node: El, memo: &mut ContextMemo) -> (Inherited, Place, Option<usize>) {
         if let Some(found) = memo.get(&node) {
             return found.clone();
         }

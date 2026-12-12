@@ -39,8 +39,8 @@ fn every_page_shows_only_messages() {
                 literals.push(format!("{page:?}: {text:?}"));
             }
         }
-        // By type: no English written in place (`Text::fixed`) ships.
-        for text in app.harness().fixed_texts() {
+        // By type: no English written in place (`Text::untranslated`) ships.
+        for text in app.harness().untranslated_texts() {
             literals.push(format!("{page:?}: fixed {text:?}"));
         }
     }

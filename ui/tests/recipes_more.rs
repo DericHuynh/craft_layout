@@ -1,6 +1,5 @@
 //! The last Phase D recipes: Avatar, DescriptionList, Skeleton and Label,
 //! each restyled per subtree like every other kit look.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::rx::components::{Avatar, DescriptionList, Label, skeleton};
 use craft_ui::looks::{self, AvatarKind, AvatarOptions, DescriptionListOptions, DescriptionListPart, LabelPart};
@@ -49,15 +48,15 @@ fn check<R: craft_ui::recipe::Styleable + 'static>(make: for<'b> fn(&mut Ui<'b>)
 }
 
 #[test]
-fn avatar_takes_its_recipe() { check::<looks::Avatar>(|_| Avatar::new().name(Text::fixed("Ada Lovelace")).into()); }
+fn avatar_takes_its_recipe() { check::<looks::Avatar>(|_| Avatar::new().name(Text::untranslated("Ada Lovelace")).into()); }
 
 #[test]
 fn description_list_takes_its_recipe() {
-    check::<looks::DescriptionList>(|_| DescriptionList::new().bordered(false).columns(1).item(Text::fixed("Name"), Text::fixed("Ada"), 1).into());
+    check::<looks::DescriptionList>(|_| DescriptionList::new().bordered(false).columns(1).item(Text::untranslated("Name"), Text::untranslated("Ada"), 1).into());
 }
 
 #[test]
 fn skeleton_takes_its_recipe() { check::<looks::Skeleton>(|_| skeleton().into()); }
 
 #[test]
-fn label_takes_its_recipe() { check::<looks::Label>(|_| Label::new(Text::fixed("Name")).into()); }
+fn label_takes_its_recipe() { check::<looks::Label>(|_| Label::new(Text::untranslated("Name")).into()); }

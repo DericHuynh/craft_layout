@@ -2622,6 +2622,19 @@ impl Graph<'_> {
                     let change = data.style.set_as(shared.clone(), class::INHERITED);
                     let _ = change.classes();
                 }
+                // Its segment stays (the compositor applies the opacity),
+                // but the opacity it shows at follows: a later layer choice
+                // reads it as what the canvas showed.
+                let (mut opacity, mut visible) = (1.0, true);
+                for a in self.chain(el) {
+                    if let Some(above) = self.data(a) {
+                        if !above.effect_root { opacity *= above.style.opacity; }
+                        visible &= Graph::visible(above);
+                    }
+                }
+                if let Some(data) = self.data_mut(el) {
+                    data.segment.shown_opacity = if visible && Graph::visible(data) { opacity * data.style.opacity } else { 0.0 };
+                }
                 self.paint_dirty = true;
                 return;
             }
@@ -3634,7 +3647,6 @@ impl Graph<'_> {
 }
 
 #[cfg(test)]
-#[allow(deprecated)] // English written in place (`Text::fixed`) in tests.
 mod tests {
 
     /// The ids this file names.
@@ -3661,7 +3673,7 @@ mod tests {
         column()
             .p_2()
             .gap_2()
-            .child(column().id(Ids::Title).h_8().child(crate::rx::Text::fixed("Rows")))
+            .child(column().id(Ids::Title).h_8().child(crate::rx::Text::untranslated("Rows")))
             .child(
                 column()
                     .id(Ids::List)
@@ -3797,7 +3809,7 @@ mod tests {
             m.update(|c| *c += 1);
             column()
                 .children((0..50).map(|i| column().id(Ids::D(i as u32)).on(crate::rx::Click, move |cx, _| cx[n] = i).child(text(move |cx| crate::rx::Text::data(alloc::format!("{}", cx[n]))))))
-                .child(show(move |cx| cx[n] > 1).then(|_| column().child(crate::rx::Text::fixed("shown")).into()))
+                .child(show(move |cx| cx[n] > 1).then(|_| column().child(crate::rx::Text::untranslated("shown")).into()))
                 .into()
         });
         assert!(h.element_count() > 100);

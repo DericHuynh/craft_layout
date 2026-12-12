@@ -2,7 +2,6 @@
 //! follows a key. Shared children are re-placed, never remounted; a case's
 //! own children show only in it; cases stay mounted, hidden, unless
 //! `unmount_hidden`.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::prelude::*;
 use craft_ui::rx;
@@ -102,7 +101,7 @@ fn content_cases_keep_their_state() {
     let page = HostCell::new(Page::Home);
     let p = page.clone();
     let mut app = Harness::rx(400.0, 400.0, move |_| {
-        switch(move |cx| p.get(cx)).content_case(Page::Home, |_| label(Text::fixed("home")).into()).content_case(Page::Counter, |cx| counter(cx)).content_case(Page::About, |_| label(Text::fixed("about")).into()).into()
+        switch(move |cx| p.get(cx)).content_case(Page::Home, |_| label(Text::untranslated("home")).into()).content_case(Page::Counter, |cx| counter(cx)).content_case(Page::About, |_| label(Text::untranslated("about")).into()).into()
     });
     assert!(app.exists("home") && !app.exists("about"));
     page.set(Page::Counter);
@@ -119,7 +118,7 @@ fn unmount_hidden_builds_a_case_again() {
     let page = HostCell::new(Page::Counter);
     let p = page.clone();
     let mut app = Harness::rx(400.0, 400.0, move |_| {
-        switch(move |cx| p.get(cx)).content_case(Page::Home, |_| label(Text::fixed("home")).into()).content_case(Page::Counter, |cx| counter(cx)).content_case(Page::About, |_| View::empty())
+        switch(move |cx| p.get(cx)).content_case(Page::Home, |_| label(Text::untranslated("home")).into()).content_case(Page::Counter, |cx| counter(cx)).content_case(Page::About, |_| View::empty())
             .unmount_hidden()
             .into()
     });
@@ -176,7 +175,7 @@ fn cases_from_code() {
     let n = HostCell::new(2usize);
     let n_in = n.clone();
     let app = Harness::rx(400.0, 400.0, move |_| {
-        let mut s = switch(move |cx| n_in.get(cx)).content_or_default(0, |_| label(Text::fixed("none")).into());
+        let mut s = switch(move |cx| n_in.get(cx)).content_or_default(0, |_| label(Text::untranslated("none")).into());
         for i in 1..4usize {
             s = s.content_case(i, move |_| label(Text::data(&format!("page {i}"))).into());
         }

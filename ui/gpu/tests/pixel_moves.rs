@@ -5,7 +5,6 @@
 //! moved pixel shows the old frame's stack moved, `proofs/repaint.rs`) is
 //! checked in `craft_ui`'s `tests/pixel_moves.rs`; this checks the
 //! renderer's premise, that whole-pixel copies equal a repaint.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::web::WebApp;
 use craft_ui_gallery::Page;

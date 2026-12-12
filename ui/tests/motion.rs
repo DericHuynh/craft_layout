@@ -2,7 +2,6 @@
 //! (gpui-component 0.9.1, `dialog/dialog.rs`): presence keeps a closing
 //! dialog mounted while its entrance plays backwards, inert, and reduced
 //! motion or a zero duration shows and removes it in one frame.
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::components::DialogEntrance;
 use craft_ui::rx::components::{AlertDialog, Button, Dialog, DropdownMenu};
@@ -78,7 +77,7 @@ fn page(dialog: impl for<'b> FnOnce(Input<'b, bool>) -> View<'b> + 'static) -> P
 }
 
 fn dialog<'b>(open: Input<'b, bool>, entrance: DialogEntrance) -> View<'b> {
-    Dialog::new(open).id(Ids::Dialog).title(Text::fixed("Entrance")).entrance(entrance).content(|_| column().child(Text::fixed("body")).into()).into()
+    Dialog::new(open).id(Ids::Dialog).title(Text::untranslated("Entrance")).entrance(entrance).content(|_| column().child(Text::untranslated("body")).into()).into()
 }
 
 fn top(app: &Harness) -> f32 {
@@ -215,7 +214,7 @@ fn closing_the_top_dialog_leaves_the_one_below_mounted() {
                 .child(view(move |cx| {
                     let cell = cx.input(false);
                     cx.effect(move |cx| host.get(cx), move |cx, on| cx[cell] = on);
-                    column().child(text(move |cx| Text::data(format!("{}", cx[cell]))).id(Ids::LowerState)).child(Dialog::new(cell).id(Ids::Lower).title(Text::fixed("First")))
+                    column().child(text(move |cx| Text::data(format!("{}", cx[cell]))).id(Ids::LowerState)).child(Dialog::new(cell).id(Ids::Lower).title(Text::untranslated("First")))
                 }))
                 .child(dialog(open, DialogEntrance::SlideDown))
                 .into()
@@ -242,7 +241,7 @@ fn closing_dialog_does_not_block_input_beneath_it() {
     motion_on();
     let duration = Motion::Dialog.ms();
     {
-        let mut p = page(|open| Dialog::new(open).id(Ids::Dialog).title(Text::fixed("Closing")).backdrop_keeps_open().into());
+        let mut p = page(|open| Dialog::new(open).id(Ids::Dialog).title(Text::untranslated("Closing")).backdrop_keeps_open().into());
         p.set(true);
         p.app.advance(duration);
         let point = (100.0, 40.0);
@@ -262,7 +261,7 @@ fn alert_dialog_uses_the_same_entrance() {
     for entrance in ENTRANCES {
         motion_on();
         {
-            let mut p = page(move |open| AlertDialog::new(open).id(Ids::Dialog).title(Text::fixed("Alert")).entrance(entrance).into());
+            let mut p = page(move |open| AlertDialog::new(open).id(Ids::Dialog).title(Text::untranslated("Alert")).entrance(entrance).into());
             p.set(true);
             p.app.advance(0.0);
             assert!(opacity(&p.app) < 1.0 || entrance == DialogEntrance::None, "{entrance:?} enters");
@@ -328,9 +327,9 @@ fn exiting_content_rejects_clicks_focus_and_text_input() {
                     .child(text(move |cx| Text::data(cx[value].clone())).id(Ids::Value))
                     .child(Dialog::new(open)
                         .id(Ids::Dialog)
-                        .title(Text::fixed("Form"))
+                        .title(Text::untranslated("Form"))
                         .content(move |_| TextInput::new(value).id(Ids::Field).into())
-                        .footer(move |_| { let counted = counted.clone(); Button::new(Text::fixed("Custom action")).id(Ids::Custom).on_click(move |_| counted.set(counted.get() + 1)).into() }))
+                        .footer(move |_| { let counted = counted.clone(); Button::new(Text::untranslated("Custom action")).id(Ids::Custom).on_click(move |_| counted.set(counted.get() + 1)).into() }))
                     
             })
         });
@@ -363,7 +362,7 @@ fn a_menu_fades_out_and_is_inert_while_it_leaves() {
     {
         let chosen = Rc::new(Cell::new(0));
         let counted = chosen.clone();
-        let mut app = Harness::rx(400.0, 300.0, move |_| DropdownMenu::new().trigger(Button::new(Text::fixed("Open"))).menu(move |menu| { let counted = counted.clone(); menu.item(Text::fixed("One"), move |_| counted.set(counted.get() + 1)) }).into());
+        let mut app = Harness::rx(400.0, 300.0, move |_| DropdownMenu::new().trigger(Button::new(Text::untranslated("Open"))).menu(move |menu| { let counted = counted.clone(); menu.item(Text::untranslated("One"), move |_| counted.set(counted.get() + 1)) }).into());
         app.click("Open");
         app.advance(Motion::Fast.ms());
         app.press(Key::Escape);
@@ -393,7 +392,7 @@ fn a_sheet_slides_from_its_edge() {
     motion_on();
     let duration = Motion::Dialog.ms();
     {
-        let mut p = page(|open| craft_ui::rx::components::Sheet::new(open).id(Ids::Dialog).title(Text::fixed("Filters")).into());
+        let mut p = page(|open| craft_ui::rx::components::Sheet::new(open).id(Ids::Dialog).title(Text::untranslated("Filters")).into());
         p.set(true);
         p.app.advance(0.0);
         let start = p.app.bounds(Ids::Dialog).x;
@@ -452,7 +451,7 @@ fn toasts_fade_in_and_out() {
         let host = push.clone();
         let mut app = Harness::rx(600.0, 400.0, move |cx| {
             let list = Toasts::new(cx);
-            cx.effect(move |cx| host.get(cx), move |cx, n| if n > 0 { list.push(cx, Notification::info(Text::fixed("Saved")).autohide(Some(1000.0))); });
+            cx.effect(move |cx| host.get(cx), move |cx, n| if n > 0 { list.push(cx, Notification::info(Text::untranslated("Saved")).autohide(Some(1000.0))); });
             toaster(list)
         });
         push.set(1);

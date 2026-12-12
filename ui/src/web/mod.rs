@@ -583,7 +583,8 @@ impl WebApp {
         let scale = graph::with(|graph| graph.scale).unwrap_or(1.0);
         let resolved = frame.clone().resolved(scale);
         let result = graph::with(|graph| {
-            let after = graph.full_paint();
+            let mut after = graph.full_paint();
+            after.tiles = resolved.layers.iter().map(|layer| (layer.id, layer.tiles.clone())).collect();
             let result = match previous.as_ref() {
                 Some(before) => graph::check_frame(graph, before, &after, &resolved),
                 None if resolved.full => graph::check_frame(graph, &after, &after, &resolved),
@@ -718,7 +719,6 @@ impl WebApp {
 }
 
 #[cfg(test)]
-#[allow(deprecated)] // English written in place (`Text::fixed`) in tests.
 mod tests {
 
     /// The ids this file names.
@@ -765,7 +765,7 @@ mod tests {
                     column()
                         .text_sm()
                         .when(i % 2 == 1, |div| div.text_center().font_semibold())
-                        .child(crate::rx::Text::fixed("Kerning: AVA Wave. Ligatures: office, fluffy. Wrapped at break opportunities, placed in runs."))
+                        .child(crate::rx::Text::untranslated("Kerning: AVA Wave. Ligatures: office, fluffy. Wrapped at break opportunities, placed in runs."))
                 }))
                 .into()
         });
@@ -782,7 +782,7 @@ mod tests {
 
     #[test]
     fn glyph_outlines_are_available_for_encoded_glyphs() {
-        let mut app = WebApp::rx(200.0, 100.0, |_| column().child(crate::rx::Text::fixed("Hi")).into());
+        let mut app = WebApp::rx(200.0, 100.0, |_| column().child(crate::rx::Text::untranslated("Hi")).into());
         let frame = app.frame(0.0).unwrap().to_vec();
         let at = frame.iter().position(|&word| word == op::GLYPHS).unwrap();
         let (font, count, glyph) = (frame[at + 1], frame[at + 6], frame[at + 7]);

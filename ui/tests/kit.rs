@@ -6,7 +6,6 @@
 //! On the new API (`craft_ui::rx`): a value the test reads back is shared
 //! with the app as an `Rc<Cell<..>>` its handlers write, or shown under an
 //! id; a value the test changes from outside is a [`HostCell`].
-#![allow(deprecated)] // English written in place (`Text::fixed`): a test or example.
 
 use craft_ui::a11y::Role;
 use craft_ui::components::IconName;
@@ -124,7 +123,7 @@ mod checkbox {
                     bump(&t);
                     c.set(value);
                     cx[on] = value;
-                })).id(Ids::Check).label(Text::fixed("Accept terms")).disabled(move |_| disabled))
+                })).id(Ids::Check).label(Text::untranslated("Accept terms")).disabled(move |_| disabled))
                 .into()
         });
         Choice { checked, toggles, parent, app }
@@ -134,7 +133,7 @@ mod checkbox {
     fn an_explicit_accessibility_label_replaces_the_visible_one() {
         let app = Harness::rx(300.0, 100.0, |cx| {
             let (a, b) = (cx.input(false), cx.input(false));
-            column().child(Checkbox::new(a).id(Ids::A).label(Text::fixed("Wi-Fi"))).child(Checkbox::new(b).id(Ids::B).label(Text::fixed("Wi-Fi")).accessibility_label(Text::fixed("Toggle Wi-Fi"))).into()
+            column().child(Checkbox::new(a).id(Ids::A).label(Text::untranslated("Wi-Fi"))).child(Checkbox::new(b).id(Ids::B).label(Text::untranslated("Wi-Fi")).accessibility_label(Text::untranslated("Toggle Wi-Fi"))).into()
         });
         let names: Vec<String> = app.accessibility().into_iter().filter(|node| node.role == Role::Checkbox).map(|node| node.name).collect();
         assert_eq!(names, ["Wi-Fi", "Toggle Wi-Fi"]);
@@ -171,7 +170,7 @@ mod checkbox {
 
     #[test]
     fn facade_prepaints_label_and_custom_content_through_the_base_slot() {
-        let app = Harness::rx(300.0, 100.0, |cx| { let on = cx.input(false); Checkbox::new(on).id(Ids::C).label(Text::fixed("Remember me")).into() });
+        let app = Harness::rx(300.0, 100.0, |cx| { let on = cx.input(false); Checkbox::new(on).id(Ids::C).label(Text::untranslated("Remember me")).into() });
         let label = app.bounds("Remember me");
         let control = app.bounds(Ids::C);
         assert!(label.x > control.x && label.width > 0.0, "the label follows the box");
@@ -200,7 +199,7 @@ mod switch {
             div()
                 .p_4()
                 .on(Click, move |_, _| bump(&p))
-                .child(Switch::new(on).id(Ids::Wifi).label(Text::fixed("Wi-Fi")).disabled(move |_| disabled))
+                .child(Switch::new(on).id(Ids::Wifi).label(Text::untranslated("Wi-Fi")).disabled(move |_| disabled))
                 .into()
         });
         Choice { checked, toggles, parent, app }
@@ -208,7 +207,7 @@ mod switch {
 
     #[test]
     fn an_explicit_accessibility_label_replaces_the_visible_one() {
-        let app = Harness::rx(300.0, 100.0, |cx| { let on = cx.input(false); Switch::new(on).id(Ids::Wifi).label(Text::fixed("Wi-Fi")).accessibility_label(Text::fixed("Toggle Wi-Fi")).into() });
+        let app = Harness::rx(300.0, 100.0, |cx| { let on = cx.input(false); Switch::new(on).id(Ids::Wifi).label(Text::untranslated("Wi-Fi")).accessibility_label(Text::untranslated("Toggle Wi-Fi")).into() });
         assert_eq!(node(&app, Role::Switch).name, "Toggle Wi-Fi");
     }
 
@@ -255,7 +254,7 @@ mod switch {
 
     #[test]
     fn long_labels_preserve_track_size_in_narrow_containers() {
-        let app = Harness::rx(160.0, 100.0, |cx| { let on = cx.input(false); div().w(px(120.0)).child(Switch::new(on).id(Ids::S).label(Text::fixed("A very long label that has to wrap somewhere"))).into() });
+        let app = Harness::rx(160.0, 100.0, |cx| { let on = cx.input(false); div().w(px(120.0)).child(Switch::new(on).id(Ids::S).label(Text::untranslated("A very long label that has to wrap somewhere"))).into() });
         let track = app.accessibility().into_iter().find(|node| node.role == Role::Switch).unwrap();
         assert!(track.bounds.width <= 120.0);
         let ops = format!("{:?}", app.paint().ops);
@@ -264,7 +263,7 @@ mod switch {
 
     #[test]
     fn label_prepaints_with_the_base_switch_content() {
-        let app = Harness::rx(300.0, 100.0, |cx| { let on = cx.input(false); Switch::new(on).id(Ids::S).label(Text::fixed("Airplane mode")).into() });
+        let app = Harness::rx(300.0, 100.0, |cx| { let on = cx.input(false); Switch::new(on).id(Ids::S).label(Text::untranslated("Airplane mode")).into() });
         assert!(app.bounds("Airplane mode").x > app.bounds(Ids::S).x);
     }
 }
@@ -279,14 +278,14 @@ mod radio {
 
     #[test]
     fn an_explicit_accessibility_label_replaces_the_visible_one() {
-        let app = Harness::rx(300.0, 100.0, |_| Radio::new(|_| false).id(Ids::R).label(Text::fixed("Small")).accessibility_label(Text::fixed("Small size")).into());
+        let app = Harness::rx(300.0, 100.0, |_| Radio::new(|_| false).id(Ids::R).label(Text::untranslated("Small")).accessibility_label(Text::untranslated("Small size")).into());
         assert_eq!(node(&app, Role::Radio).name, "Small size");
     }
 
     fn group(disabled: bool, horizontal: bool) -> Harness {
         Harness::rx(300.0, 200.0, move |cx| {
             let size = cx.input(Some(0usize));
-            let mut g = RadioGroup::new(size).id(Ids::Size).option(0, Text::fixed("Small")).option(1, Text::fixed("Medium")).option(2, Text::fixed("Large")).disabled(move |_| disabled);
+            let mut g = RadioGroup::new(size).id(Ids::Size).option(0, Text::untranslated("Small")).option(1, Text::untranslated("Medium")).option(2, Text::untranslated("Large")).disabled(move |_| disabled);
             if horizontal { g = g.horizontal(); }
             column().child(g).child(text(move |cx| Text::data(format!("{:?}", cx[size]))).id(Ids::Value)).into()
         })
@@ -390,7 +389,7 @@ mod alert {
 
     #[test]
     fn alerts_are_announced_with_their_title_and_message() {
-        let app = Harness::rx(400.0, 200.0, |_| column().child(Alert::new(craft_ui::components::AlertVariant::Warning, Text::fixed("Your trial ends in 3 days.")).title(Text::fixed("Heads up"))).into());
+        let app = Harness::rx(400.0, 200.0, |_| column().child(Alert::new(craft_ui::components::AlertVariant::Warning, Text::untranslated("Your trial ends in 3 days.")).title(Text::untranslated("Heads up"))).into());
         assert!(app.exists("Heads up") && app.exists("Your trial ends in 3 days."));
         assert_eq!(node(&app, Role::Alert).role, Role::Alert);
         assert!(format!("{:?}", app.paint().ops).contains(IconName::TriangleAlert.path()));
@@ -409,7 +408,7 @@ mod checkbox_base {
     fn indeterminate_activation_becomes_checked() {
         let reported = Rc::new(Cell::new(None::<bool>));
         let r = reported.clone();
-        let mut app = Harness::rx(300.0, 100.0, move |_| Checkbox::new(Binding::split(|_| false, move |_, on| r.set(Some(on)))).id(Ids::All).label(Text::fixed("Select all")).indeterminate(|_| true).into());
+        let mut app = Harness::rx(300.0, 100.0, move |_| Checkbox::new(Binding::split(|_| false, move |_, on| r.set(Some(on)))).id(Ids::All).label(Text::untranslated("Select all")).indeterminate(|_| true).into());
         assert_eq!(node(&app, Role::Checkbox).checked, Some(false), "mixed is not reported as checked");
         assert!(format!("{:?}", app.paint().ops).contains(IconName::Minus.path()));
         app.click("Select all");
@@ -420,9 +419,9 @@ mod checkbox_base {
     fn accessibility_exposes_role_label_and_all_toggle_states() {
         let app = Harness::rx(300.0, 200.0, |_| {
             column()
-                .child(Checkbox::new(Binding::split(|_| false, |_, _| {})).id(Ids::A).label(Text::fixed("Off")))
-                .child(Checkbox::new(Binding::split(|_| true, |_, _| {})).id(Ids::B).label(Text::fixed("On")))
-                .child(Checkbox::new(Binding::split(|_| false, |_, _| {})).id(Ids::C).label(Text::fixed("Disabled")).disabled(|_| true))
+                .child(Checkbox::new(Binding::split(|_| false, |_, _| {})).id(Ids::A).label(Text::untranslated("Off")))
+                .child(Checkbox::new(Binding::split(|_| true, |_, _| {})).id(Ids::B).label(Text::untranslated("On")))
+                .child(Checkbox::new(Binding::split(|_| false, |_, _| {})).id(Ids::C).label(Text::untranslated("Disabled")).disabled(|_| true))
                 .into()
         });
         let boxes = nodes(&app, Role::Checkbox);
@@ -433,7 +432,7 @@ mod checkbox_base {
     #[test]
     fn controlled_state_and_styling_are_application_owned() {
         // A setter that ignores the click: it stays.
-        let mut app = Harness::rx(300.0, 100.0, |_| Checkbox::new(Binding::split(|_| true, |_, _| {})).id(Ids::C).label(Text::fixed("Controlled")).into());
+        let mut app = Harness::rx(300.0, 100.0, |_| Checkbox::new(Binding::split(|_| true, |_, _| {})).id(Ids::C).label(Text::untranslated("Controlled")).into());
         app.click("Controlled");
         assert_eq!(node(&app, Role::Checkbox).checked, Some(true));
     }
@@ -458,7 +457,7 @@ mod progress_base {
 
     #[test]
     fn progress_projects_its_accessible_name() {
-        let app = Harness::rx(300.0, 100.0, |_| Progress::new(|_| Some(10.0)).label(Text::fixed("Uploading")).into());
+        let app = Harness::rx(300.0, 100.0, |_| Progress::new(|_| Some(10.0)).label(Text::untranslated("Uploading")).into());
         assert_eq!(node(&app, Role::ProgressBar).name, "Uploading");
     }
 
@@ -497,7 +496,7 @@ mod tabs {
             let first = cx.alloc(Cell::new(true));
             cx.effect(move |cx| cx[selected], move |_, _| if !first.replace(false) { bump(&c) });
             column()
-                .child(TabBar::new(selected).id(Ids::Tabs).tab(0, Text::fixed("Account")).tab(1, Text::fixed("Password")).disabled_tab(2, Text::fixed("Billing")).tab(3, Text::fixed("Team")))
+                .child(TabBar::new(selected).id(Ids::Tabs).tab(0, Text::untranslated("Account")).tab(1, Text::untranslated("Password")).disabled_tab(2, Text::untranslated("Billing")).tab(3, Text::untranslated("Team")))
                 .child(text(move |cx| Text::data(format!("{}", cx[selected]))).id(Ids::Value))
                 .into()
         });
@@ -507,13 +506,13 @@ mod tabs {
     // gpui-component: tab/tab.rs
     #[test]
     fn a11y_label_defaults_to_visible_label() {
-        let app = Harness::rx(400.0, 100.0, |cx| { let s = cx.input(0); TabBar::new(s).id(Ids::T).tab(0, Text::fixed("General")).into() });
+        let app = Harness::rx(400.0, 100.0, |cx| { let s = cx.input(0); TabBar::new(s).id(Ids::T).tab(0, Text::untranslated("General")).into() });
         assert_eq!(node(&app, Role::Tab).name, "General");
     }
 
     #[test]
     fn explicit_a11y_label_overrides_visible_label() {
-        let app = Harness::rx(400.0, 100.0, |cx| { let s = cx.input(0); TabBar::new(s).id(Ids::T).icon_tab(0, IconName::Settings, Text::fixed("Settings")).into() });
+        let app = Harness::rx(400.0, 100.0, |cx| { let s = cx.input(0); TabBar::new(s).id(Ids::T).icon_tab(0, IconName::Settings, Text::untranslated("Settings")).into() });
         assert_eq!(node(&app, Role::Tab).name, "Settings");
     }
 
@@ -531,7 +530,7 @@ mod tabs {
 
     #[test]
     fn a_bar_without_a_model_keeps_its_own_selection() {
-        let mut app = Harness::rx(600.0, 100.0, |cx| { let s = cx.input("a"); TabBar::new(s).tab("a", Text::fixed("A")).tab("b", Text::fixed("B")).into() });
+        let mut app = Harness::rx(600.0, 100.0, |cx| { let s = cx.input("a"); TabBar::new(s).tab("a", Text::untranslated("A")).tab("b", Text::untranslated("B")).into() });
         app.click("B");
         let selected: Vec<_> = nodes(&app, Role::Tab).into_iter().map(|tab| tab.selected).collect();
         assert_eq!(selected, [Some(false), Some(true)]);
@@ -547,7 +546,7 @@ mod tabs {
 
     #[test]
     fn prefix_content_and_suffix_keep_their_order() {
-        let app = Harness::rx(600.0, 100.0, |cx| { let s = cx.input(0); TabBar::new(s).id(Ids::T).prefix(Text::fixed("Before")).tab(0, Text::fixed("Tab")).suffix(Text::fixed("After")).into() });
+        let app = Harness::rx(600.0, 100.0, |cx| { let s = cx.input(0); TabBar::new(s).id(Ids::T).prefix(Text::untranslated("Before")).tab(0, Text::untranslated("Tab")).suffix(Text::untranslated("After")).into() });
         let (before, tab, after) = (app.bounds("Before"), app.bounds("Tab"), app.bounds("After"));
         assert!(before.x < tab.x && tab.x < after.x);
     }
@@ -555,7 +554,7 @@ mod tabs {
     // gpui-base: tabs.rs
     #[test]
     fn tabs_exposes_tab_list_role() {
-        let app = Harness::rx(400.0, 100.0, |cx| { let s = cx.input(0); TabBar::new(s).id(Ids::T).tab(0, Text::fixed("One")).into() });
+        let app = Harness::rx(400.0, 100.0, |cx| { let s = cx.input(0); TabBar::new(s).id(Ids::T).tab(0, Text::untranslated("One")).into() });
         assert_eq!(nodes(&app, Role::TabList).len(), 1);
     }
 
@@ -588,8 +587,8 @@ mod radio_group {
         let mut app = Harness::rx(300.0, 200.0, |cx| {
             let size = cx.input(Some(1usize));
             column()
-                .child(RadioGroup::new(size).vertical().id(Ids::Size).option(0, Text::fixed("Small")).option(1, Text::fixed("Medium")).option(2, Text::fixed("Large")))
-                .child(Button::new(Text::fixed("After")).id(Ids::After))
+                .child(RadioGroup::new(size).vertical().id(Ids::Size).option(0, Text::untranslated("Small")).option(1, Text::untranslated("Medium")).option(2, Text::untranslated("Large")))
+                .child(Button::new(Text::untranslated("After")).id(Ids::After))
                 .child(text(move |cx| Text::data(format!("{:?}", cx[size]))).id(Ids::Value))
                 .into()
         });
@@ -607,8 +606,8 @@ mod radio_group {
         let clicks = counter();
         let (c1, c2) = (clicks.clone(), clicks.clone());
         let mut app = Harness::rx(300.0, 200.0, move |_| column()
-            .child(Radio::new(|_| true).id(Ids::A).label(Text::fixed("Checked")).on_click(move |_| bump(&c1)))
-            .child(Radio::new(|_| false).id(Ids::B).label(Text::fixed("Disabled")).disabled(|_| true).on_click(move |_| bump(&c2)))
+            .child(Radio::new(|_| true).id(Ids::A).label(Text::untranslated("Checked")).on_click(move |_| bump(&c1)))
+            .child(Radio::new(|_| false).id(Ids::B).label(Text::untranslated("Disabled")).disabled(|_| true).on_click(move |_| bump(&c2)))
             .into());
         app.click("Checked");
         app.click("Disabled");
@@ -619,7 +618,7 @@ mod radio_group {
     fn pointer_and_keyboard_activation_fire_once() {
         let clicks = counter();
         let c = clicks.clone();
-        let mut app = Harness::rx(300.0, 100.0, move |_| Radio::new(|_| false).id(Ids::A).label(Text::fixed("Pick")).on_click(move |_| bump(&c)).into());
+        let mut app = Harness::rx(300.0, 100.0, move |_| Radio::new(|_| false).id(Ids::A).label(Text::untranslated("Pick")).on_click(move |_| bump(&c)).into());
         app.click("Pick");
         app.press(Key::Enter);
         app.press(Key::Space);
@@ -650,9 +649,9 @@ mod accordion {
             Accordion::new(open)
                 .multiple(multiple)
                 .w(px(240.0))
-                .section(Section::First, Text::fixed("First"), |_| div().id(Ids::FirstContent).h(px(40.0)).into())
-                .section(Section::Second, Text::fixed("Second"), |_| div().id(Ids::SecondContent).h(px(60.0)).into())
-                .disabled_section(Section::Third, Text::fixed("Third"))
+                .section(Section::First, Text::untranslated("First"), |_| div().id(Ids::FirstContent).h(px(40.0)).into())
+                .section(Section::Second, Text::untranslated("Second"), |_| div().id(Ids::SecondContent).h(px(60.0)).into())
+                .disabled_section(Section::Third, Text::untranslated("Third"))
                 .into()
         });
         (toggle, app)
@@ -705,7 +704,7 @@ mod accordion {
     fn content_is_only_rendered_while_open() {
         let mut app = Harness::rx(300.0, 200.0, |cx| {
             let open = cx.input(false);
-            Collapsible::new(open).trigger(Button::new(Text::fixed("More")).id(Ids::More).on_click(move |cx| cx[open] = !cx[open])).content(|_| div().id(Ids::MoreContent).h(px(30.0)).into()).into()
+            Collapsible::new(open).trigger(Button::new(Text::untranslated("More")).id(Ids::More).on_click(move |cx| cx[open] = !cx[open])).content(|_| div().id(Ids::MoreContent).h(px(30.0)).into()).into()
         });
         assert!(!app.exists(Ids::MoreContent));
         app.click("More");
@@ -732,7 +731,7 @@ mod navigation {
     // gpui-base: pagination.rs
     #[test]
     fn exposes_a_named_navigation_landmark() {
-        let app = Harness::rx(600.0, 100.0, |cx| { let page = cx.input(1usize); Pagination::new(page, 5).id(Ids::P).label(Text::fixed("Search results pages")).into() });
+        let app = Harness::rx(600.0, 100.0, |cx| { let page = cx.input(1usize); Pagination::new(page, 5).id(Ids::P).label(Text::untranslated("Search results pages")).into() });
         assert_eq!(node(&app, Role::Navigation).name, "Search results pages");
     }
 
@@ -777,7 +776,7 @@ mod navigation {
     fn breadcrumb_steps_are_links_but_the_last() {
         let went = Rc::new(core::cell::RefCell::new(""));
         let (w1, w2) = (went.clone(), went.clone());
-        let mut app = Harness::rx(500.0, 100.0, move |_| Breadcrumb::new().step(Text::fixed("Home"), move |_| *w1.borrow_mut() = "home").step(Text::fixed("Library"), move |_| *w2.borrow_mut() = "library").current(Text::fixed("Data")).into());
+        let mut app = Harness::rx(500.0, 100.0, move |_| Breadcrumb::new().step(Text::untranslated("Home"), move |_| *w1.borrow_mut() = "home").step(Text::untranslated("Library"), move |_| *w2.borrow_mut() = "library").current(Text::untranslated("Data")).into());
         let links: Vec<String> = nodes(&app, Role::Link).into_iter().map(|link| link.name).collect();
         assert_eq!(links, ["Home", "Library"]);
         app.click("Data");
@@ -794,7 +793,7 @@ mod display {
     #[test]
     fn description_items_fill_their_span_of_the_row() {
         let app = Harness::rx(600.0, 300.0, |_| {
-            DescriptionList::new().columns(3).bordered(false).w(px(600.0)).item(Text::fixed("Name"), Text::fixed("Ada"), 1).item(Text::fixed("Email"), Text::fixed("ada@example.com"), 2).item(Text::fixed("Address"), Text::fixed("1 Analytical Way"), 3).into()
+            DescriptionList::new().columns(3).bordered(false).w(px(600.0)).item(Text::untranslated("Name"), Text::untranslated("Ada"), 1).item(Text::untranslated("Email"), Text::untranslated("ada@example.com"), 2).item(Text::untranslated("Address"), Text::untranslated("1 Analytical Way"), 3).into()
         });
         let (name, email, address) = (app.bounds("Name"), app.bounds("Email"), app.bounds("Address"));
         assert_eq!(name.y, email.y, "the first two share a row");
@@ -806,7 +805,7 @@ mod display {
     /// each filling its line, and values keep their words whole.
     #[test]
     fn description_items_wrap_where_they_do_not_fit() {
-        let app = Harness::rx(325.0, 300.0, |_| DescriptionList::new().columns(2).item(Text::fixed("Name"), Text::fixed("Ada Lovelace"), 1).item(Text::fixed("Role"), Text::fixed("Administrator"), 1).into());
+        let app = Harness::rx(325.0, 300.0, |_| DescriptionList::new().columns(2).item(Text::untranslated("Name"), Text::untranslated("Ada Lovelace"), 1).item(Text::untranslated("Role"), Text::untranslated("Administrator"), 1).into());
         let (name, role, value) = (app.bounds("Name"), app.bounds("Role"), app.bounds("Ada Lovelace"));
         assert!(role.y > name.y, "Role wraps under Name: {name:?} {role:?}");
         assert_eq!(value.height, 20.0, "the value fits on one line once its cell fills the row: {value:?}");
@@ -815,7 +814,7 @@ mod display {
     // gpui-component: empty.rs
     #[test]
     fn test_empty_builder() {
-        let app = Harness::rx(400.0, 300.0, |_| Empty::new().title(Text::fixed("Replaced title")).description(Text::fixed("Replaced description")).media(craft_ui::rx::icon(IconName::Inbox)).title(Text::fixed("Title")).description(Text::fixed("Description")).action(Button::new(Text::fixed("Action")).id(Ids::B)).into());
+        let app = Harness::rx(400.0, 300.0, |_| Empty::new().title(Text::untranslated("Replaced title")).description(Text::untranslated("Replaced description")).media(craft_ui::rx::icon(IconName::Inbox)).title(Text::untranslated("Title")).description(Text::untranslated("Description")).action(Button::new(Text::untranslated("Action")).id(Ids::B)).into());
         assert!(app.exists("Title") && app.exists("Description") && app.exists("Action"));
         assert!(!app.exists("Replaced title") && !app.exists("Replaced description"), "a later setter replaces an earlier one");
         assert!(app.bounds("Title").y < app.bounds("Description").y && app.bounds("Description").y < app.bounds("Action").y);
@@ -823,7 +822,7 @@ mod display {
 
     #[test]
     fn media_keeps_intrinsic_width_and_slot_alignment() {
-        let app = Harness::rx(400.0, 300.0, |_| Empty::new().media(div().id(Ids::Media).size_10()).title(Text::fixed("Nothing here")).into());
+        let app = Harness::rx(400.0, 300.0, |_| Empty::new().media(div().id(Ids::Media).size_10()).title(Text::untranslated("Nothing here")).into());
         let (media, title) = (app.bounds(Ids::Media), app.bounds("Nothing here"));
         assert_eq!(media.width, 40.0);
         assert!(((media.x + media.width / 2.0) - (title.x + title.width / 2.0)).abs() < 1.0, "centered on the title");
@@ -831,7 +830,7 @@ mod display {
 
     #[test]
     fn group_box_titles_a_group() {
-        let app = Harness::rx(400.0, 300.0, |_| GroupBox::new().title(Text::fixed("Notifications")).with_variant(craft_ui::components::GroupBoxVariant::Outline).child(Text::fixed("Email")).into());
+        let app = Harness::rx(400.0, 300.0, |_| GroupBox::new().title(Text::untranslated("Notifications")).with_variant(craft_ui::components::GroupBoxVariant::Outline).child(Text::untranslated("Email")).into());
         assert!(app.bounds("Notifications").y < app.bounds("Email").y);
         assert_eq!(nodes(&app, Role::Group).len(), 1);
     }
@@ -874,8 +873,8 @@ mod dialog {
             column()
                 .p_4()
                 .gap_2()
-                .child(Button::new(Text::fixed("Open")).id(Ids::Open).on_click(move |cx| cx[cell] = true))
-                .child(Button::new(Text::fixed("Beneath")).id(Ids::Beneath).on_click(move |_| bump(&b)))
+                .child(Button::new(Text::untranslated("Open")).id(Ids::Open).on_click(move |cx| cx[cell] = true))
+                .child(Button::new(Text::untranslated("Beneath")).id(Ids::Beneath).on_click(move |_| bump(&b)))
                 .child(text(move |cx| Text::data(format!("{}", cx[cell]))).id(Ids::Value))
                 .child(dialog(cx, cell))
                 .into()
@@ -885,13 +884,13 @@ mod dialog {
 
     fn simple<'b>(_: &mut Ui<'b>, open: Input<'b, bool>) -> View<'b> {
         Dialog::new(open).id(Ids::D)
-            .title(Text::fixed("Edit profile"))
-            .description(Text::fixed("Make changes to your profile."))
+            .title(Text::untranslated("Edit profile"))
+            .description(Text::untranslated("Make changes to your profile."))
             .content(|cx| {
                 let name = cx.input(String::new());
-                column().gap_2().child(TextInput::new(name).id(Ids::Name).placeholder(Text::fixed("Name"))).into()
+                column().gap_2().child(TextInput::new(name).id(Ids::Name).placeholder(Text::untranslated("Name"))).into()
             })
-            .footer(move |_| Button::new(Text::fixed("Save")).id(Ids::Save).on_click(move |cx| cx[open] = false).into())
+            .footer(move |_| Button::new(Text::untranslated("Save")).id(Ids::Save).on_click(move |cx| cx[open] = false).into())
             .into()
     }
 
@@ -920,7 +919,7 @@ mod dialog {
         let (r, a) = (requests.clone(), allow.clone());
         let mut p = page(move |_, open| {
             Dialog::new(open).id(Ids::D)
-                .title(Text::fixed("Unsaved changes"))
+                .title(Text::untranslated("Unsaved changes"))
                 .on_close_request(move |_, reason| {
                     r.borrow_mut().push(reason);
                     a.get()
@@ -940,7 +939,7 @@ mod dialog {
     fn trigger_opens_shared_handle_and_reports_reason() {
         let reasons = Rc::new(RefCell::new(Vec::new()));
         let r = reasons.clone();
-        let mut p = page(move |_, open| Dialog::new(open).id(Ids::D).title(Text::fixed("T")).on_close_request(move |_, reason| {
+        let mut p = page(move |_, open| Dialog::new(open).id(Ids::D).title(Text::untranslated("T")).on_close_request(move |_, reason| {
             r.borrow_mut().push(reason);
             true
         }).into());
@@ -973,7 +972,7 @@ mod dialog {
 
     #[test]
     fn the_popup_is_centered_by_default() {
-        let mut p = page(|_, open| Dialog::new(open).id(Ids::D).title(Text::fixed("Centered")).width(px(400.0)).centered().into());
+        let mut p = page(|_, open| Dialog::new(open).id(Ids::D).title(Text::untranslated("Centered")).width(px(400.0)).centered().into());
         p.set(true);
         let panel = p.app.bounds(Ids::D);
         assert!((panel.x + panel.width / 2.0 - 400.0).abs() < 1.0, "{panel:?}");
@@ -983,7 +982,7 @@ mod dialog {
     // gpui-component: dialog/dialog.rs
     #[test]
     fn a_dialog_larger_than_the_window_stays_inside_it() {
-        let mut p = page(|_, open| Dialog::new(open).id(Ids::D).title(Text::fixed("Wide")).width(px(1400.0)).into());
+        let mut p = page(|_, open| Dialog::new(open).id(Ids::D).title(Text::untranslated("Wide")).width(px(1400.0)).into());
         p.set(true);
         let panel = p.app.bounds(Ids::D);
         assert!(panel.x >= 0.0 && panel.x + panel.width <= 800.0, "{panel:?}");
@@ -994,8 +993,8 @@ mod dialog {
         let mut p = page(|cx, open| {
             let second = cx.input(false);
             column()
-                .child(Dialog::new(open).id(Ids::First).title(Text::fixed("First")).content(move |_| Button::new(Text::fixed("More")).id(Ids::More).on_click(move |cx| cx[second] = true).into()))
-                .child(Dialog::new(second).id(Ids::Second).title(Text::fixed("Second")))
+                .child(Dialog::new(open).id(Ids::First).title(Text::untranslated("First")).content(move |_| Button::new(Text::untranslated("More")).id(Ids::More).on_click(move |cx| cx[second] = true).into()))
+                .child(Dialog::new(second).id(Ids::Second).title(Text::untranslated("Second")))
                 .child(text(move |cx| Text::data(format!("{}", cx[second]))).id(Ids::SecondContent))
                 .into()
         });
@@ -1015,10 +1014,10 @@ mod dialog {
     fn enter_in_a_field_submits_and_on_a_button_clicks_it() {
         let log = Rc::new(std::cell::RefCell::new(Vec::new()));
         let (a, b) = (log.clone(), log.clone());
-        let mut p = page(move |_, open| Dialog::new(open).id(Ids::D).title(Text::fixed("Rename"))
+        let mut p = page(move |_, open| Dialog::new(open).id(Ids::D).title(Text::untranslated("Rename"))
             .on_submit(move |_| a.borrow_mut().push("submit"))
             .content(|cx| { let name = cx.input(String::new()); TextInput::new(name).id(Ids::Name).into() })
-            .footer(move |_| { let b = b.clone(); Button::new(Text::fixed("Cancel")).id(Ids::Save).on_click(move |_| b.borrow_mut().push("cancel")).into() })
+            .footer(move |_| { let b = b.clone(); Button::new(Text::untranslated("Cancel")).id(Ids::Save).on_click(move |_| b.borrow_mut().push("cancel")).into() })
             .into());
         p.set(true);
         p.app.click(Ids::Name);
@@ -1078,9 +1077,9 @@ mod dialog {
         let c = confirmed.clone();
         let mut p = page(move |_, open| {
             AlertDialog::new(open).id(Ids::Delete)
-                .title(Text::fixed("Delete project?"))
-                .description(Text::fixed("This can't be undone."))
-                .ok_text(Text::fixed("Delete"))
+                .title(Text::untranslated("Delete project?"))
+                .description(Text::untranslated("This can't be undone."))
+                .ok_text(Text::untranslated("Delete"))
                 .danger()
                 .on_ok(move |_| {
                     c.set(true);
@@ -1105,7 +1104,7 @@ mod dialog {
     // gpui-component: dialog/alert_dialog.rs
     #[test]
     fn the_direct_builders_match_button_props() {
-        let mut p = page(|_, open| AlertDialog::new(open).id(Ids::A).title(Text::fixed("Sure?")).ok_text(Text::fixed("Yes")).no_cancel().into());
+        let mut p = page(|_, open| AlertDialog::new(open).id(Ids::A).title(Text::untranslated("Sure?")).ok_text(Text::untranslated("Yes")).no_cancel().into());
         p.set(true);
         assert!(p.app.exists("Yes") && !p.app.exists("Cancel"));
         p.app.click("Yes");
@@ -1116,7 +1115,7 @@ mod dialog {
     fn escape_cancels_an_alert_but_its_backdrop_does_not() {
         let cancelled = counter();
         let c = cancelled.clone();
-        let mut p = page(move |_, open| AlertDialog::new(open).id(Ids::A).title(Text::fixed("Delete?")).on_cancel(move |_| bump(&c)).into());
+        let mut p = page(move |_, open| AlertDialog::new(open).id(Ids::A).title(Text::untranslated("Delete?")).on_cancel(move |_| bump(&c)).into());
         p.set(true);
         p.app.click((5.0, 5.0));
         assert!(p.is_open(), "a press on the backdrop leaves the question open");
@@ -1124,7 +1123,7 @@ mod dialog {
         assert!(!p.is_open(), "Escape closes it");
         assert_eq!(cancelled.get(), 1, "as Cancel would: on_cancel ran");
 
-        let mut p = page(|_, open| AlertDialog::new(open).id(Ids::A).title(Text::fixed("Delete?")).keyboard(false).into());
+        let mut p = page(|_, open| AlertDialog::new(open).id(Ids::A).title(Text::untranslated("Delete?")).keyboard(false).into());
         p.set(true);
         p.app.press(Key::Escape);
         assert!(p.is_open(), "keyboard(false): Escape does nothing");
@@ -1135,7 +1134,7 @@ mod dialog {
     fn overlay_close_requests_then_notifies() {
         let reasons = Rc::new(RefCell::new(Vec::new()));
         let r = reasons.clone();
-        let mut p = page(move |_, open| Sheet::new(open).id(Ids::S).title(Text::fixed("Filters")).on_close_request(move |_, reason| {
+        let mut p = page(move |_, open| Sheet::new(open).id(Ids::S).title(Text::untranslated("Filters")).on_close_request(move |_, reason| {
             r.borrow_mut().push(reason);
             true
         }).into());
@@ -1163,7 +1162,7 @@ mod dialog {
 
     #[test]
     fn escape_uses_the_same_close_order_and_registers_focus_trap() {
-        let mut p = page(|_, open| Sheet::new(open).id(Ids::S).title(Text::fixed("Filters")).content(|cx| { let on = cx.input(false); Checkbox::new(on).id(Ids::C).label(Text::fixed("Only open")).into() }).into());
+        let mut p = page(|_, open| Sheet::new(open).id(Ids::S).title(Text::untranslated("Filters")).content(|cx| { let on = cx.input(false); Checkbox::new(on).id(Ids::C).label(Text::untranslated("Only open")).into() }).into());
         p.app.click("Open");
         assert_eq!(focused(&p.app).as_deref(), Some("Only open"));
         p.app.press(Key::Tab);
@@ -1196,14 +1195,14 @@ mod menu {
                 .p_4()
                 .child(
                     DropdownMenu::new().id(Ids::Actions)
-                        .trigger(Button::new(Text::fixed("Actions")).id(Ids::ActionsTrigger).outline())
+                        .trigger(Button::new(Text::untranslated("Actions")).id(Ids::ActionsTrigger).outline())
                         .menu(move |menu| {
-                            menu.label(Text::fixed("Edit"))
-                                .entry(MenuItem::new(Text::fixed("Rename")).icon(IconName::Pencil).shortcut(craft_ui::shortcut!("f2")).on_click(move |_| l1.borrow_mut().push("rename")))
-                                .entry(MenuItem::new(Text::fixed("Duplicate")).disabled(true).on_click(move |_| l2.borrow_mut().push("duplicate")))
+                            menu.label(Text::untranslated("Edit"))
+                                .entry(MenuItem::new(Text::untranslated("Rename")).icon(IconName::Pencil).shortcut(craft_ui::shortcut!("f2")).on_click(move |_| l1.borrow_mut().push("rename")))
+                                .entry(MenuItem::new(Text::untranslated("Duplicate")).disabled(true).on_click(move |_| l2.borrow_mut().push("duplicate")))
                                 .separator()
-                                .check_item(Text::fixed("Word wrap"), move |cx| cx[wrap], move |cx| cx[wrap] = !cx[wrap])
-                                .entry(MenuItem::new(Text::fixed("⌫")).accessibility_label(Text::fixed("Delete")).on_click(move |_| l3.borrow_mut().push("delete")))
+                                .check_item(Text::untranslated("Word wrap"), move |cx| cx[wrap], move |cx| cx[wrap] = !cx[wrap])
+                                .entry(MenuItem::new(Text::untranslated("⌫")).accessibility_label(Text::untranslated("Delete")).on_click(move |_| l3.borrow_mut().push("delete")))
                         }),
                 )
                 .child(text(move |cx| Text::data(format!("{}", cx[wrap]))).id(Ids::Value))
@@ -1307,7 +1306,7 @@ mod menu {
     fn context_menu_opens_at_the_pointer() {
         let log: Log = Rc::new(RefCell::new(Vec::new()));
         let l = log.clone();
-        let mut app = Harness::rx(600.0, 400.0, move |_| ContextMenu::new().id(Ids::Canvas).menu(move |menu| menu.item(Text::fixed("Paste"), move |_| l.borrow_mut().push("paste"))).child(div().id(Ids::Area).size(Axes::BOTH, px(300.0)).bg(craft_ui::theme::colors().muted)).into());
+        let mut app = Harness::rx(600.0, 400.0, move |_| ContextMenu::new().id(Ids::Canvas).menu(move |menu| menu.item(Text::untranslated("Paste"), move |_| l.borrow_mut().push("paste"))).child(div().id(Ids::Area).size(Axes::BOTH, px(300.0)).bg(craft_ui::theme::colors().muted)).into());
         app.right_click((120.0, 80.0));
         let menu = app.bounds(Id::new(Ids::Canvas).child(Part::Content));
         assert_eq!((menu.x, menu.y), (120.0, 80.0));
@@ -1335,8 +1334,8 @@ mod select {
             let value = cx.input(initial);
             cx.effect(move |cx| o.get(cx), move |cx, set| if let Some(v) = set { cx[value] = v });
             column().p_4().gap_2()
-                .child(configure(Select::new(value).id(Ids::Fruit).items(FRUIT.to_vec()).placeholder(Text::fixed("Pick a fruit"))))
-                .child(Button::new(Text::fixed("After")).id(Ids::After))
+                .child(configure(Select::new(value).id(Ids::Fruit).items(FRUIT.to_vec()).placeholder(Text::untranslated("Pick a fruit"))))
+                .child(Button::new(Text::untranslated("After")).id(Ids::After))
                 .child(text(move |cx| Text::data(format!("{:?}", cx[value]))).id(Ids::Value))
                 .into()
         });
@@ -1449,7 +1448,7 @@ mod select {
     // gpui-component: select.rs
     #[test]
     fn an_explicit_accessibility_label_does_not_replace_the_placeholder() {
-        let (_, app) = select(None, |s| s.accessibility_label(Text::fixed("Favorite fruit")));
+        let (_, app) = select(None, |s| s.accessibility_label(Text::untranslated("Favorite fruit")));
         assert_eq!(node(&app, Role::Combobox).name, "Favorite fruit");
         assert!(app.exists("Pick a fruit"));
     }
@@ -1571,7 +1570,7 @@ mod notification {
             d.attach(cx, toasts);
             column()
                 .p_4()
-                .child(Button::new(Text::fixed("Save")).id(Ids::Save).on_click(move |cx| { toasts.push(cx, Notification::success(Text::fixed("Your changes were saved.")).title(Text::fixed("Saved"))); }))
+                .child(Button::new(Text::untranslated("Save")).id(Ids::Save).on_click(move |cx| { toasts.push(cx, Notification::success(Text::untranslated("Your changes were saved.")).title(Text::untranslated("Saved"))); }))
                 .child(text(move |cx| Text::data(format!("{}", toasts.len(cx)))).id(Ids::Value))
                 .child(toaster(toasts))
                 .into()
@@ -1582,10 +1581,10 @@ mod notification {
     // gpui-component: notification.rs
     #[test]
     fn test_notification_builder() {
-        let n = Notification::warning(Text::fixed("Disk almost full")).title(Text::fixed("Storage")).id(Toast::Disk).autohide(None);
+        let n = Notification::warning(Text::untranslated("Disk almost full")).title(Text::untranslated("Storage")).id(Toast::Disk).autohide(None);
         assert_eq!(n.kind(), AlertVariant::Warning);
-        assert_eq!(n, Notification::warning(Text::fixed("Disk almost full")).autohide(None).id(Toast::Disk).title(Text::fixed("Storage")), "setters commute");
-        assert_ne!(n, Notification::warning(Text::fixed("Disk almost full")).title(Text::fixed("Storage")).id(Toast::Disk), "autohide is 5 s by default");
+        assert_eq!(n, Notification::warning(Text::untranslated("Disk almost full")).autohide(None).id(Toast::Disk).title(Text::untranslated("Storage")), "setters commute");
+        assert_ne!(n, Notification::warning(Text::untranslated("Disk almost full")).title(Text::untranslated("Storage")).id(Toast::Disk), "autohide is 5 s by default");
     }
 
     #[test]
@@ -1640,9 +1639,9 @@ mod notification {
     #[test]
     fn close_with_id_and_element_id_removes_only_matching_key() {
         let (list, mut app) = app();
-        list.send(Op::Push(Notification::info(Text::fixed("Syncing 1 of 3")).id(Toast::Sync).autohide(None)));
-        list.send(Op::Push(Notification::info(Text::fixed("Other"))));
-        list.send(Op::Push(Notification::info(Text::fixed("Syncing 2 of 3")).id(Toast::Sync).autohide(None)));
+        list.send(Op::Push(Notification::info(Text::untranslated("Syncing 1 of 3")).id(Toast::Sync).autohide(None)));
+        list.send(Op::Push(Notification::info(Text::untranslated("Other"))));
+        list.send(Op::Push(Notification::info(Text::untranslated("Syncing 2 of 3")).id(Toast::Sync).autohide(None)));
         app.advance(0.0);
         assert!(!app.exists("Syncing 1 of 3") && app.exists("Syncing 2 of 3") && app.exists("Other"), "the same id replaces");
         list.send(Op::DismissNamed(Toast::Sync));
@@ -1655,7 +1654,7 @@ mod notification {
     #[test]
     fn close_by_type_with_no_match_is_noop() {
         let (list, mut app) = app();
-        list.send(Op::Push(Notification::info(Text::fixed("Here")).autohide(None)));
+        list.send(Op::Push(Notification::info(Text::untranslated("Here")).autohide(None)));
         list.send(Op::DismissNamed(Toast::Missing));
         app.advance(1000.0);
         assert_eq!(count(&app), 1);
@@ -1677,9 +1676,9 @@ mod overlay_layout {
             let open = cx.input(true);
             let name = cx.input(String::from("Ada"));
             Dialog::new(open).id(Ids::D)
-                .title(Text::fixed("Edit"))
+                .title(Text::untranslated("Edit"))
                 .content(move |_| column().child(TextInput::new(name).id(Ids::Field)).into())
-                .footer(|_| Button::new(Text::fixed("OK")).id(Ids::Ok).into())
+                .footer(|_| Button::new(Text::untranslated("OK")).id(Ids::Ok).into())
                 .into()
         });
         let (field, ok) = (app.bounds(Ids::Field), app.bounds(Ids::Ok));
@@ -1694,9 +1693,9 @@ mod overlay_layout {
             let open = cx.input(true);
             let toasts = Toasts::new(cx);
             d.attach(cx, toasts);
-            column().child(Sheet::new(open).id(Ids::S).title(Text::fixed("Sheet"))).child(text(move |cx| Text::data(format!("{}", toasts.len(cx)))).id(Ids::Value)).child(toaster(toasts)).into()
+            column().child(Sheet::new(open).id(Ids::S).title(Text::untranslated("Sheet"))).child(text(move |cx| Text::data(format!("{}", toasts.len(cx)))).id(Ids::Value)).child(toaster(toasts)).into()
         });
-        driver.send(Op::Push(Notification::info(Text::fixed("Hello")).autohide(None)));
+        driver.send(Op::Push(Notification::info(Text::untranslated("Hello")).autohide(None)));
         app.advance(500.0);
         let close = app.bounds(Id::new(Part::Toaster).child(ToastId::Auto(1)).child(Part::Close));
         app.click((close.x + close.width / 2.0, close.y + close.height / 2.0));
@@ -1724,7 +1723,7 @@ mod link {
         let log = Rc::new(RefCell::new(Vec::new()));
         craft_ui::env::set(craft_ui::env::Platform, Some(std::rc::Rc::new(Spy(log.clone()))));
         let clicks = log.clone();
-        let mut app = Harness::rx(300.0, 100.0, move |_| Link::new(Text::fixed("Docs")).href(craft_ui::url::Url::from_static("https://example.com/docs")).on_click(move |_| clicks.borrow_mut().push(String::from("click"))).into());
+        let mut app = Harness::rx(300.0, 100.0, move |_| Link::new(Text::untranslated("Docs")).href(craft_ui::url::Url::from_static("https://example.com/docs")).on_click(move |_| clicks.borrow_mut().push(String::from("click"))).into());
         app.click("Docs");
         assert_eq!(*log.borrow(), ["open https://example.com/docs", "click"], "opened once, before the activation callback");
         craft_ui::env::set(craft_ui::env::Platform, None);
@@ -1733,7 +1732,7 @@ mod link {
     #[test]
     fn enter_and_space_each_activate_once() {
         craft_ui::env::set(craft_ui::env::Platform, None);
-        let mut app = Harness::rx(300.0, 100.0, |_| Link::new(Text::fixed("Docs")).href(craft_ui::url::Url::from_static("https://example.com")).into());
+        let mut app = Harness::rx(300.0, 100.0, |_| Link::new(Text::untranslated("Docs")).href(craft_ui::url::Url::from_static("https://example.com")).into());
         app.press(Key::Tab);
         app.press(Key::Enter);
         assert_eq!(take_open_requests(), ["https://example.com"]);
@@ -1767,7 +1766,7 @@ mod link {
     #[test]
     fn href_without_strategy_never_opens_externally() {
         craft_ui::env::set(craft_ui::env::Platform, None);
-        let mut app = Harness::rx(300.0, 100.0, |_| Link::new(Text::fixed("Docs")).href(craft_ui::url::Url::from_static("https://example.com")).into());
+        let mut app = Harness::rx(300.0, 100.0, |_| Link::new(Text::untranslated("Docs")).href(craft_ui::url::Url::from_static("https://example.com")).into());
         app.click("Docs");
         assert_eq!(take_open_requests(), ["https://example.com"], "without a host platform the request waits in the queue");
         assert!(take_open_requests().is_empty(), "and is handed out once");
@@ -1797,8 +1796,8 @@ mod focus_within {
     fn a_hidden_row_action_shows_while_focus_is_inside() {
         let mut app = Harness::rx(400.0, 200.0, |_| {
             column()
-                .child(row().group(Row::Row).child(div().id(Within::Reveal).opacity(0.0).when(State::group(Row::Row, State::Hover), |s| s.opacity(1.0)).when(State::group(Row::Row, State::FocusWithin), |s| s.opacity(1.0)).child(Button::new(Text::fixed("Delete")).id(Within::Action))))
-                .child(Button::new(Text::fixed("Elsewhere")).id(Within::Other))
+                .child(row().group(Row::Row).child(div().id(Within::Reveal).opacity(0.0).when(State::group(Row::Row, State::Hover), |s| s.opacity(1.0)).when(State::group(Row::Row, State::FocusWithin), |s| s.opacity(1.0)).child(Button::new(Text::untranslated("Delete")).id(Within::Action))))
+                .child(Button::new(Text::untranslated("Elsewhere")).id(Within::Other))
                 .into()
         });
         let opacity = |app: &Harness| app.inspect(Within::Reveal).lines().find(|line| line.contains("style display")).is_some_and(|line| line.ends_with("opacity 1"));
@@ -1817,12 +1816,12 @@ mod focus_within {
 fn toolbar(build: impl for<'b> FnOnce(Toolbar<'b>) -> Toolbar<'b> + 'static) -> Harness {
     let mut app = Harness::rx(500.0, 300.0, move |_| {
         column().p_4().gap_2()
-            .child(Button::new(Text::fixed("Before")).id(Ids::Before))
-            .child(build(Toolbar::new().label(Text::fixed("Formatting")).id(Ids::Bar)
-                .child(Button::new(Text::fixed("First")).id(Ids::First))
-                .child(Button::new(Text::fixed("Second")).id(Ids::Second))
-                .child(Button::new(Text::fixed("Third")).id(Ids::Third))))
-            .child(Button::new(Text::fixed("After")).id(Ids::After))
+            .child(Button::new(Text::untranslated("Before")).id(Ids::Before))
+            .child(build(Toolbar::new().label(Text::untranslated("Formatting")).id(Ids::Bar)
+                .child(Button::new(Text::untranslated("First")).id(Ids::First))
+                .child(Button::new(Text::untranslated("Second")).id(Ids::Second))
+                .child(Button::new(Text::untranslated("Third")).id(Ids::Third))))
+            .child(Button::new(Text::untranslated("After")).id(Ids::After))
             .into()
     });
     app.click(Ids::First);
@@ -1866,9 +1865,9 @@ mod toolbar {
     fn arrow_keys_wrap_inside_the_toolbar_among_many_page_stops() {
         let mut app = Harness::rx(800.0, 600.0, |_| {
             let mut page = column().gap_1();
-            for _ in 0..60 { page = page.child(Button::new(Text::fixed("page"))); }
-            page = page.child(Toolbar::new().child(Button::new(Text::fixed("First")).id(Ids::First)).child(Button::new(Text::fixed("Second"))));
-            for _ in 0..60 { page = page.child(Button::new(Text::fixed("page"))); }
+            for _ in 0..60 { page = page.child(Button::new(Text::untranslated("page"))); }
+            page = page.child(Toolbar::new().child(Button::new(Text::untranslated("First")).id(Ids::First)).child(Button::new(Text::untranslated("Second"))));
+            for _ in 0..60 { page = page.child(Button::new(Text::untranslated("page"))); }
             page.into()
         });
         app.click(Ids::First);
@@ -1898,9 +1897,9 @@ mod toolbar {
     fn arrow_keys_reach_items_that_are_not_tab_stops() {
         let mut app = Harness::rx(500.0, 300.0, |_| {
             Toolbar::new()
-                .child(Button::new(Text::fixed("First")).id(Ids::First))
-                .child(div().role(Role::Button).aria_label(Text::fixed("Quiet")).focusable().tab_stop(|_| false).size_4())
-                .child(Button::new(Text::fixed("Third")))
+                .child(Button::new(Text::untranslated("First")).id(Ids::First))
+                .child(div().role(Role::Button).aria_label(Text::untranslated("Quiet")).focusable().tab_stop(|_| false).size_4())
+                .child(Button::new(Text::untranslated("Third")))
                 .into()
         });
         app.click(Ids::First);
@@ -1912,7 +1911,7 @@ mod toolbar {
 
     #[test]
     fn toolbar_with_a_single_item_keeps_focus_on_it() {
-        let mut app = Harness::rx(500.0, 300.0, |_| Toolbar::new().child(Button::new(Text::fixed("Only")).id(Ids::First)).into());
+        let mut app = Harness::rx(500.0, 300.0, |_| Toolbar::new().child(Button::new(Text::untranslated("Only")).id(Ids::First)).into());
         app.click(Ids::First);
         for key in [Key::Right, Key::Left, Key::Right] { app.press(key); }
         assert_eq!(focused(&app).as_deref(), Some("Only"));
@@ -1929,7 +1928,7 @@ mod toolbar {
     #[test]
     fn group_exposes_group_role_and_accessible_name() {
         let app = Harness::rx(500.0, 300.0, |_| {
-            Toolbar::new().child(ToolbarGroup::new(Text::fixed("History")).child(Button::new(Text::fixed("Undo"))).child(Button::new(Text::fixed("Redo")))).into()
+            Toolbar::new().child(ToolbarGroup::new(Text::untranslated("History")).child(Button::new(Text::untranslated("Undo"))).child(Button::new(Text::untranslated("Redo")))).into()
         });
         let group = node(&app, Role::Group);
         assert_eq!(group.name, "History");
@@ -1974,7 +1973,7 @@ mod toolbar {
     fn a_field_keeps_its_arrow_keys() {
         let mut app = Harness::rx(500.0, 300.0, |cx| {
             let text = cx.input(String::from("abc"));
-            Toolbar::new().child(Button::new(Text::fixed("Bold")).id(Ids::First)).child(craft_ui::rx::components::TextInput::new(text).label(Text::fixed("Find")).id(Ids::Field)).into()
+            Toolbar::new().child(Button::new(Text::untranslated("Bold")).id(Ids::First)).child(craft_ui::rx::components::TextInput::new(text).label(Text::untranslated("Find")).id(Ids::Field)).into()
         });
         app.click(Ids::Field);
         app.press(Key::Left);
@@ -1987,7 +1986,7 @@ mod toolbar {
         let mut app = Harness::rx(500.0, 300.0, |cx| {
             let (bold, italic) = (cx.input(false), cx.input(true));
             column()
-                .child(Toolbar::new().label(Text::fixed("Text style")).child(Toggle::new(bold).label(Text::fixed("Bold")).id(Ids::A)).child(Toggle::new(italic).label(Text::fixed("Italic")).id(Ids::B)))
+                .child(Toolbar::new().label(Text::untranslated("Text style")).child(Toggle::new(bold).label(Text::untranslated("Bold")).id(Ids::A)).child(Toggle::new(italic).label(Text::untranslated("Italic")).id(Ids::B)))
                 .child(text(move |cx| Text::data(format!("{} {}", cx[bold], cx[italic]))).id(Ids::Value))
                 .into()
         });
@@ -2010,7 +2009,7 @@ mod status_bar {
 
     #[test]
     fn items_pin_to_each_end() {
-        let app = bar(|b| b.left(label(Text::fixed("Ln 1, Col 1")).id(Ids::A)).right(label(Text::fixed("UTF-8")).id(Ids::B)));
+        let app = bar(|b| b.left(label(Text::untranslated("Ln 1, Col 1")).id(Ids::A)).right(label(Text::untranslated("UTF-8")).id(Ids::B)));
         let (bar, left, right) = (app.bounds(Ids::Bar), app.bounds(Ids::A), app.bounds(Ids::B));
         assert!(left.x < bar.x + 20.0, "left at the start: {left:?}");
         assert!((right.right() - bar.right()).abs() < 20.0, "right at the end: {right:?} in {bar:?}");
@@ -2018,13 +2017,13 @@ mod status_bar {
 
     #[test]
     fn the_center_follows_the_pinned_ends() {
-        let app = bar(|b| b.left(label(Text::fixed("L"))).right(label(Text::fixed("R"))).child(label(Text::fixed("middle")).id(Ids::C)));
+        let app = bar(|b| b.left(label(Text::untranslated("L"))).right(label(Text::untranslated("R"))).child(label(Text::untranslated("middle")).id(Ids::C)));
         let (edges, mid) = (app.bounds(Ids::Bar), app.bounds(Ids::C));
         assert!(((mid.x + mid.width / 2.0) - (edges.x + edges.width / 2.0)).abs() < 12.0, "centered between both ends: {mid:?}");
-        let app = bar(|b| b.left(label(Text::fixed("L"))).child(label(Text::fixed("middle")).id(Ids::C)));
+        let app = bar(|b| b.left(label(Text::untranslated("L"))).child(label(Text::untranslated("middle")).id(Ids::C)));
         let (edges, mid) = (app.bounds(Ids::Bar), app.bounds(Ids::C));
         assert!((mid.right() - edges.right()).abs() < 20.0, "at the end with only a left: {mid:?}");
-        let app = bar(|b| b.child(label(Text::fixed("middle")).id(Ids::C)));
+        let app = bar(|b| b.child(label(Text::untranslated("middle")).id(Ids::C)));
         let (edges, mid) = (app.bounds(Ids::Bar), app.bounds(Ids::C));
         assert!(mid.x < edges.x + 20.0, "at the start alone: {mid:?}");
     }
@@ -2036,7 +2035,7 @@ fn rating(start: usize, build: impl for<'b> FnOnce(Rating<'b>) -> Rating<'b> + '
     Harness::rx(400.0, 200.0, move |cx| {
         let value = cx.input(start);
         column().p_4()
-            .child(build(Rating::new(value).label(Text::fixed("Your rating")).id(Ids::Volume)))
+            .child(build(Rating::new(value).label(Text::untranslated("Your rating")).id(Ids::Volume)))
             .child(text(move |cx| Text::data(cx[value].to_string())).id(Ids::Value))
             .into()
     })
@@ -2111,7 +2110,7 @@ fn stepper(build: impl for<'b> FnOnce(Stepper<'b>) -> Stepper<'b> + 'static) -> 
     Harness::rx(700.0, 300.0, move |cx| {
         let current = cx.input(1usize);
         column().p_4()
-            .child(build(Stepper::new(current).id(Ids::Tabs).steps([Step::new(Text::fixed("Account")).description(Text::fixed("Your details")), Step::new(Text::fixed("Plan")), Step::new(Text::fixed("Pay"))])))
+            .child(build(Stepper::new(current).id(Ids::Tabs).steps([Step::new(Text::untranslated("Account")).description(Text::untranslated("Your details")), Step::new(Text::untranslated("Plan")), Step::new(Text::untranslated("Pay"))])))
             .child(text(move |cx| Text::data(cx[current].to_string())).id(Ids::Value))
             .into()
     })
@@ -2146,7 +2145,7 @@ mod stepper {
         let mut app = Harness::rx(700.0, 300.0, |cx| {
             let current = cx.input(0usize);
             column()
-                .child(Stepper::new(current).step(Step::new(Text::fixed("One"))).step(Step::new(Text::fixed("Two")).disabled()))
+                .child(Stepper::new(current).step(Step::new(Text::untranslated("One"))).step(Step::new(Text::untranslated("Two")).disabled()))
                 .child(text(move |cx| Text::data(cx[current].to_string())).id(Ids::Value))
                 .into()
         });
@@ -2161,7 +2160,7 @@ mod stepper {
         let app = Harness::rx(330.0, 300.0, |cx| {
             let current = cx.input(1usize);
             column().p_4()
-                .child(Stepper::new(current).id(Ids::Tabs).steps([Step::new(Text::fixed("Account")).description(Text::fixed("Your details")), Step::new(Text::fixed("Plan")), Step::new(Text::fixed("Payment")), Step::new(Text::fixed("Confirm"))]))
+                .child(Stepper::new(current).id(Ids::Tabs).steps([Step::new(Text::untranslated("Account")).description(Text::untranslated("Your details")), Step::new(Text::untranslated("Plan")), Step::new(Text::untranslated("Payment")), Step::new(Text::untranslated("Confirm"))]))
                 .into()
         });
         let bar = app.bounds(Ids::Tabs);
@@ -2177,7 +2176,7 @@ mod stepper {
         let mut web = craft_ui::web::WebApp::rx(240.0, 300.0, |cx| {
             let current = cx.input(1usize);
             column().p_4()
-                .child(Stepper::new(current).id(Ids::Tabs).steps([Step::new(Text::fixed("Account")).description(Text::fixed("Your details")), Step::new(Text::fixed("Plan")), Step::new(Text::fixed("Payment")), Step::new(Text::fixed("Confirm"))]))
+                .child(Stepper::new(current).id(Ids::Tabs).steps([Step::new(Text::untranslated("Account")).description(Text::untranslated("Your details")), Step::new(Text::untranslated("Plan")), Step::new(Text::untranslated("Payment")), Step::new(Text::untranslated("Confirm"))]))
                 .into()
         });
         web.frame(0.0);
@@ -2209,7 +2208,7 @@ fn otp(build: impl for<'b> FnOnce(OtpInput<'b>) -> OtpInput<'b> + 'static) -> (R
         let code = cx.input(String::new());
         let d = d.clone();
         column().p_4()
-            .child(build(OtpInput::new(code).length(4).label(Text::fixed("Code")).id(Ids::Field).on_complete(move |_, _| bump(&d))))
+            .child(build(OtpInput::new(code).length(4).label(Text::untranslated("Code")).id(Ids::Field).on_complete(move |_, _| bump(&d))))
             .child(text(move |cx| Text::data(cx[code].clone())).id(Ids::Value))
             .into()
     });
@@ -2259,7 +2258,7 @@ mod otp_input {
         for composed in [false, true] {
             let mut web = craft_ui::web::WebApp::rx(500.0, 200.0, |cx| {
                 let code = cx.input(String::new());
-                column().p_4().child(OtpInput::new(code).length(4).label(Text::fixed("Code")).id(Ids::Field)).child(text(move |cx| Text::data(cx[code].clone())).id(Ids::Value)).into()
+                column().p_4().child(OtpInput::new(code).length(4).label(Text::untranslated("Code")).id(Ids::Field)).child(text(move |cx| Text::data(cx[code].clone())).id(Ids::Value)).into()
             });
             web.frame(16.0);
             web.harness().click(Ids::Field);
@@ -2322,10 +2321,10 @@ mod list {
             let c = confirmed.clone();
             let mut list = List::new(selected)
                 .sections(|_| vec![
-                    ListSection::titled(Text::fixed("Systems"), ["Rust", "Go", "Zig"]),
-                    ListSection::titled(Text::fixed("Scripting"), ["Ruby", "Python"]),
+                    ListSection::titled(Text::untranslated("Systems"), ["Rust", "Go", "Zig"]),
+                    ListSection::titled(Text::untranslated("Scripting"), ["Ruby", "Python"]),
                 ])
-                .label(Text::fixed("Languages"))
+                .label(Text::untranslated("Languages"))
                 .on_confirm(move |_, item| c.borrow_mut().push(item))
                 .id(Ids::Languages);
             if searchable { list = list.searchable(); }
@@ -2397,7 +2396,7 @@ mod tree {
     use super::*;
     use std::collections::BTreeSet;
 
-    fn item(key: &'static str) -> TreeItem<&'static str> { TreeItem::new(key, Text::fixed(key)) }
+    fn item(key: &'static str) -> TreeItem<&'static str> { TreeItem::new(key, Text::untranslated(key)) }
 
     fn files(open: Rc<std::cell::RefCell<BTreeSet<&'static str>>>, confirmed: Rc<std::cell::RefCell<Vec<&'static str>>>) -> Harness {
         Harness::rx(300.0, 400.0, move |cx| {
@@ -2410,8 +2409,8 @@ mod tree {
                     item("src").child(item("lib.rs")).child(item("ui").child(item("view.rs"))),
                     item("locked").child(item("secret.rs")).disabled(true),
                     item("README"),
-                ]).expanded(expanded).label(Text::fixed("Files")).on_confirm(move |_, k| c.borrow_mut().push(k)).id(Ids::Files))
-                .child(Button::new(Text::fixed("Reveal")).id(Ids::Reveal).on_click(move |cx| cx[selected] = Some("view.rs")))
+                ]).expanded(expanded).label(Text::untranslated("Files")).on_confirm(move |_, k| c.borrow_mut().push(k)).id(Ids::Files))
+                .child(Button::new(Text::untranslated("Reveal")).id(Ids::Reveal).on_click(move |cx| cx[selected] = Some("view.rs")))
                 .child(text(move |cx| Text::data(cx[selected].unwrap_or("none"))).id(Ids::Value))
                 .into()
         })
@@ -2505,8 +2504,8 @@ mod combobox {
             let value = cx.input(initial.clone());
             cx.effect(move |cx| o.get(cx), move |cx, set| if let Some(v) = set { cx[value] = v });
             column().p_4().gap_2()
-                .child(Select::new(value).id(Ids::Fruit).items(FRAMEWORKS.to_vec()).searchable(searchable).clearable().placeholder(Text::fixed("Select frameworks")))
-                .child(Button::new(Text::fixed("After")).id(Ids::After))
+                .child(Select::new(value).id(Ids::Fruit).items(FRAMEWORKS.to_vec()).searchable(searchable).clearable().placeholder(Text::untranslated("Select frameworks")))
+                .child(Button::new(Text::untranslated("After")).id(Ids::After))
                 .child(text(move |cx| Text::data(format!("{:?}", cx[value]))).id(Ids::Value))
                 .into()
         });
@@ -2611,26 +2610,26 @@ mod command {
             let (l, l2, l3, l4) = (log.clone(), log.clone(), log.clone(), log.clone());
             let palette = if all_disabled {
                 CommandPalette::new(open).commands([
-                    Command::new(Text::fixed("Calendar"), |_| {}).disabled(),
-                    Command::new(Text::fixed("Calculator"), |_| {}).disabled(),
+                    Command::new(Text::untranslated("Calendar"), |_| {}).disabled(),
+                    Command::new(Text::untranslated("Calculator"), |_| {}).disabled(),
                 ])
             } else {
                 CommandPalette::new(open)
-                    .group(Text::fixed("Suggestions"), [
-                        Command::action(Text::fixed("Calendar"), Go::Calendar),
-                        Command::new(Text::fixed("Search Emoji"), move |_| l.borrow_mut().push("emoji")).keywords([Text::fixed("smiley")]),
-                        Command::new(Text::fixed("Calculator"), move |_| l2.borrow_mut().push("calculator")).disabled(),
+                    .group(Text::untranslated("Suggestions"), [
+                        Command::action(Text::untranslated("Calendar"), Go::Calendar),
+                        Command::new(Text::untranslated("Search Emoji"), move |_| l.borrow_mut().push("emoji")).keywords([Text::untranslated("smiley")]),
+                        Command::new(Text::untranslated("Calculator"), move |_| l2.borrow_mut().push("calculator")).disabled(),
                     ])
-                    .group(Text::fixed("Settings"), [
-                        Command::new(Text::fixed("Profile"), move |_| l3.borrow_mut().push("profile")),
-                        Command::new(Text::fixed("Billing"), move |_| l4.borrow_mut().push("billing")),
-                        Command::new(Text::fixed("Dark theme"), move |cx| cx[dark] = !cx[dark]).checked(move |cx| cx[dark]),
+                    .group(Text::untranslated("Settings"), [
+                        Command::new(Text::untranslated("Profile"), move |_| l3.borrow_mut().push("profile")),
+                        Command::new(Text::untranslated("Billing"), move |_| l4.borrow_mut().push("billing")),
+                        Command::new(Text::untranslated("Dark theme"), move |cx| cx[dark] = !cx[dark]).checked(move |cx| cx[dark]),
                     ])
             };
             let calendar = log.clone();
             column()
                 .on(Go::Calendar, move |_, _| calendar.borrow_mut().push("calendar"))
-                .child(Button::new(Text::fixed("Commands")).id(Ids::Palette).on_click(move |cx| cx[open] = true))
+                .child(Button::new(Text::untranslated("Commands")).id(Ids::Palette).on_click(move |cx| cx[open] = true))
                 .child(palette)
                 .into()
         })
@@ -2745,18 +2744,18 @@ mod sidebar {
             let collapsed = cx.input(false);
             let item = |label: &'static str, icon: IconName, this: Page| {
                 let c = clicks.clone();
-                SidebarItem::new(Text::fixed(label)).icon(icon).active(move |cx| cx[page] == this).on_click(move |cx| { cx[page] = this; c.borrow_mut().push(label) })
+                SidebarItem::new(Text::untranslated(label)).icon(icon).active(move |cx| cx[page] == this).on_click(move |cx| { cx[page] = this; c.borrow_mut().push(label) })
             };
             row()
-                .child(Sidebar::new().label(Text::fixed("Mail")).id(Ids::Nav).collapsed(move |cx| cx[collapsed])
-                    .group(SidebarGroup::new(Text::fixed("Mailboxes"))
+                .child(Sidebar::new().label(Text::untranslated("Mail")).id(Ids::Nav).collapsed(move |cx| cx[collapsed])
+                    .group(SidebarGroup::new(Text::untranslated("Mailboxes"))
                         .child(item("Inbox", IconName::Inbox, Page::Inbox).suffix(text(|_| Text::data("12"))))
-                        .child(SidebarItem::new(Text::fixed("Folders")).icon(IconName::Folder).children([
+                        .child(SidebarItem::new(Text::untranslated("Folders")).icon(IconName::Folder).children([
                             item("Drafts", IconName::File, Page::Drafts),
                             item("Sent", IconName::Send, Page::Sent),
                         ]))
                         .child(item("Archive", IconName::Trash, Page::Archive).disabled())))
-                .child(Button::new(Text::fixed("Collapse")).id(Ids::Collapse).on_click(move |cx| cx[collapsed] = !cx[collapsed]))
+                .child(Button::new(Text::untranslated("Collapse")).id(Ids::Collapse).on_click(move |cx| cx[collapsed] = !cx[collapsed]))
                 .into()
         })
     }
@@ -2831,8 +2830,8 @@ mod title_bar {
         craft_ui::env::set(craft_ui::env::Platform, None);
         Harness::rx(600.0, 200.0, |_| {
             column().child(TitleBar::new().id(Ids::Bar)
-                .child(text(|_| Text::fixed("Untitled")))
-                .child(Button::new(Text::fixed("Search")).id(Ids::Search))).into()
+                .child(text(|_| Text::untranslated("Untitled")))
+                .child(Button::new(Text::untranslated("Search")).id(Ids::Search))).into()
         })
     }
 
@@ -2877,7 +2876,7 @@ mod title_bar {
             fn window_controls(&self) -> WindowControls { WindowControls::System { inset: 80.0 } }
         }
         craft_ui::env::set(craft_ui::env::Platform, Some(std::rc::Rc::new(Mac)));
-        let app = Harness::rx(600.0, 200.0, |_| column().child(TitleBar::new().child(text(|_| Text::fixed("Untitled")))).into());
+        let app = Harness::rx(600.0, 200.0, |_| column().child(TitleBar::new().child(text(|_| Text::untranslated("Untitled")))).into());
         craft_ui::env::set(craft_ui::env::Platform, None);
         assert!(!app.exists(Role::Button.named(craft_ui::strings::KitMessage::CloseWindow)), "no buttons of its own");
         assert!(app.bounds("Untitled").x >= 80.0, "its content starts after the system's buttons");
@@ -3013,7 +3012,7 @@ mod settings {
     use super::*;
 
     fn item<'b>(label: &'static str, keyword: &'static str) -> SettingsItem<'b> {
-        SettingsItem::new(Text::fixed(label), div().w(px(40.0)).h(px(20.0))).keywords([Text::fixed(keyword)])
+        SettingsItem::new(Text::untranslated(label), div().w(px(40.0)).h(px(20.0))).keywords([Text::untranslated(keyword)])
     }
 
     fn settings(dismissed: Rc<Cell<u32>>, tall: bool) -> Harness {
@@ -3023,14 +3022,14 @@ mod settings {
             let filler = |n: usize| (0..n).map(|k| item(["Spacing", "Ligatures", "Cursor", "Gutter", "Wrap", "Tabs"][k % 6], "unrelated"));
             column().size_full()
                 .on(KeyDown, move |_, event| if event.key == Key::Escape { d.set(d.get() + 1) })
-                .child(Settings::new().selected(page).label(Text::fixed("Preferences"))
-                    .page(SettingsPage::new(Text::fixed("General")).group(SettingsGroup::new().item(item("Language", "language"))))
-                    .page(SettingsPage::new(Text::fixed("Appearance")).groups([
+                .child(Settings::new().selected(page).label(Text::untranslated("Preferences"))
+                    .page(SettingsPage::new(Text::untranslated("General")).group(SettingsGroup::new().item(item("Language", "language"))))
+                    .page(SettingsPage::new(Text::untranslated("Appearance")).groups([
                         SettingsGroup::new().item(item("Density", "unrelated")).items(filler(if tall { 6 } else { 0 })),
-                        SettingsGroup::new().title(Text::fixed("Colors")).item(item("Accent", "theme colors")).items(filler(if tall { 6 } else { 0 })),
-                        SettingsGroup::new().title(Text::fixed("Fonts")).items([item("Size", "unrelated"), item("Family", "theme font")]).items(filler(if tall { 6 } else { 0 })),
+                        SettingsGroup::new().title(Text::untranslated("Colors")).item(item("Accent", "theme colors")).items(filler(if tall { 6 } else { 0 })),
+                        SettingsGroup::new().title(Text::untranslated("Fonts")).items([item("Size", "unrelated"), item("Family", "theme font")]).items(filler(if tall { 6 } else { 0 })),
                     ]))
-                    .page(SettingsPage::new(Text::fixed("Editor")).group(SettingsGroup::new().item(item("Indent", "theme editor")))))
+                    .page(SettingsPage::new(Text::untranslated("Editor")).group(SettingsGroup::new().item(item("Indent", "theme editor")))))
                 .child(text(move |cx| Text::data(cx[page].to_string())).id(Ids::Value))
                 .into()
         })
@@ -3234,7 +3233,7 @@ mod time_field {
         Harness::rx(400.0, 200.0, move |cx| {
             let value = cx.input(None::<Time>);
             column().p_4()
-                .child(div().w(px(240.0)).child(TimeField::new(value).hour_cycle(cycle).precision(precision).label(Text::fixed("Start")).id(Ids::Field)))
+                .child(div().w(px(240.0)).child(TimeField::new(value).hour_cycle(cycle).precision(precision).label(Text::untranslated("Start")).id(Ids::Field)))
                 .child(text(move |cx| Text::data(format!("{:?}", cx[value].map(|t| (t.hour, t.minute, t.second))))).id(Ids::Value))
                 .into()
         })
@@ -3422,8 +3421,8 @@ mod carousel {
             let index = cx.input(0usize);
             cx.effect(move |cx| s.get(cx), move |cx, to| if let Some(to) = to { cx[index] = to });
             let (c, o) = (changes.clone(), outer.clone());
-            let mut carousel = Carousel::new(index).label(Text::fixed("Photos")).on_change(move |_, i| c.borrow_mut().push(i));
-            for name in ["One", "Two", "Three"] { carousel = carousel.slide(div().size_full().child(label(Text::fixed(name)))); }
+            let mut carousel = Carousel::new(index).label(Text::untranslated("Photos")).on_change(move |_, i| c.borrow_mut().push(i));
+            for name in ["One", "Two", "Three"] { carousel = carousel.slide(div().size_full().child(label(Text::untranslated(name)))); }
             if vertical { carousel = carousel.vertical(); }
             if looping { carousel = carousel.looping(); }
             column().on(KeyDown, move |_, _| o.set(o.get() + 1))
@@ -3540,10 +3539,10 @@ mod table {
             for p in PEOPLE { cx.insert(people, p.id, p); }
             let a = activated.clone();
             column().size_full()
-                .child(div().h(px(300.0)).child(Table::new(people).label(Text::fixed("People")).selected(selected)
-                    .column(|c| c.text(Text::fixed("Name"), |_, p: &Person| Text::data(p.name)).sort_by_key(|p: &Person| p.name).width(px(40.0)).width_range(px(80.0), px(1200.0)))
-                    .column(|c| c.text(Text::fixed("Age"), |_, p: &Person| Text::data(p.age.to_string())).sort_by_key(|p: &Person| p.age).align(Align::End).width(px(300.0)).width_range(px(20.0), px(120.0)))
-                    .column(|c| c.view(Text::fixed("Badge"), |_, p| text(move |cx| Text::data(if cx[p].age > 60 { "senior" } else { "" })).into()))
+                .child(div().h(px(300.0)).child(Table::new(people).label(Text::untranslated("People")).selected(selected)
+                    .column(|c| c.text(Text::untranslated("Name"), |_, p: &Person| Text::data(p.name)).sort_by_key(|p: &Person| p.name).width(px(40.0)).width_range(px(80.0), px(1200.0)))
+                    .column(|c| c.text(Text::untranslated("Age"), |_, p: &Person| Text::data(p.age.to_string())).sort_by_key(|p: &Person| p.age).align(Align::End).width(px(300.0)).width_range(px(20.0), px(120.0)))
+                    .column(|c| c.view(Text::untranslated("Badge"), |_, p| text(move |cx| Text::data(if cx[p].age > 60 { "senior" } else { "" })).into()))
                     .on_activate(move |cx, id| a.borrow_mut().push(cx.get(people, id).map_or("", |p| p.name)))))
                 .child(text(move |cx| Text::data(format!("{:?}", cx[selected]))).id(Ids::Value))
                 .into()
@@ -3567,11 +3566,11 @@ mod table {
             for p in PEOPLE { cx.insert(people, p.id, p); }
             let young = cx.filter(people, |_, p| p.age < 80);
             column().size_full()
-                .child(Button::new(Text::fixed("Older")).on_click(move |cx| { let mut p = cx.get(people, &2).unwrap().clone(); p.age += 1; cx.insert(people, 2, p); }))
-                .child(Button::new(Text::fixed("Retire")).on_click(move |cx| { let mut p = cx.get(people, &3).unwrap().clone(); p.age = 90; cx.insert(people, 3, p); }))
+                .child(Button::new(Text::untranslated("Older")).on_click(move |cx| { let mut p = cx.get(people, &2).unwrap().clone(); p.age += 1; cx.insert(people, 2, p); }))
+                .child(Button::new(Text::untranslated("Retire")).on_click(move |cx| { let mut p = cx.get(people, &3).unwrap().clone(); p.age = 90; cx.insert(people, 3, p); }))
                 .child(div().h(px(300.0)).child(Table::new(young)
-                    .column(|c| c.text(Text::fixed("Name"), |_, p: &Person| Text::data(p.name)))
-                    .column(|c| c.text(Text::fixed("Age"), move |_, p: &Person| { counted.set(counted.get() + 1); Text::data(p.age.to_string()) }))))
+                    .column(|c| c.text(Text::untranslated("Name"), |_, p: &Person| Text::data(p.name)))
+                    .column(|c| c.text(Text::untranslated("Age"), move |_, p: &Person| { counted.set(counted.get() + 1); Text::data(p.age.to_string()) }))))
                 .into()
         });
         assert_eq!(names(&app), ["Ada", "Linus"]);
@@ -3652,7 +3651,7 @@ mod chart {
     type Make = for<'a, 'b> fn(&'a mut Ui<'b>) -> Chart<'b, (&'static str, f32)>;
 
     fn chart(make: Make) -> Harness {
-        Harness::rx(500.0, 400.0, move |cx| column().child(div().w(px(400.0)).h(px(240.0)).child(make(cx).label(Text::fixed("Sales")).id(Ids::Area))).into())
+        Harness::rx(500.0, 400.0, move |cx| column().child(div().w(px(400.0)).h(px(240.0)).child(make(cx).label(Text::untranslated("Sales")).id(Ids::Area))).into())
     }
 
     fn bars<'b>(_: &mut Ui<'b>) -> Chart<'b, (&'static str, f32)> { Chart::bar(|_| MONTHS.to_vec(), |_, r: &(&str, f32)| Text::data(r.0), |r| r.1) }
@@ -3666,8 +3665,8 @@ mod chart {
             for (i, m) in MONTHS.into_iter().enumerate() { cx.insert(months, i as u32, m); }
             let big = cx.filter(months, |_, m| m.1 > 20.0);
             column()
-                .child(Button::new(Text::fixed("Grow")).on_click(move |cx| { cx.insert(months, 0, ("Jan", 50.0)); }))
-                .child(div().w(px(400.0)).h(px(240.0)).child(Chart::bar(rows(big), |_, r| Text::data(r.0), |r| r.1).label(Text::fixed("Sales")).id(Ids::Area)))
+                .child(Button::new(Text::untranslated("Grow")).on_click(move |cx| { cx.insert(months, 0, ("Jan", 50.0)); }))
+                .child(div().w(px(400.0)).h(px(240.0)).child(Chart::bar(rows(big), |_, r| Text::data(r.0), |r| r.1).label(Text::untranslated("Sales")).id(Ids::Area)))
                 .into()
         });
         // The first band's row, as its tooltip reads it.
@@ -3766,7 +3765,7 @@ mod chart_more {
     fn a_candlestick_reads_each_day_and_paints_up_and_down_days() {
         const DAYS: [(&str, [f32; 4]); 3] = [("Mon", [100.0, 110.0, 95.0, 108.0]), ("Tue", [108.0, 112.0, 101.0, 102.0]), ("Wed", [102.0, 120.0, 100.0, 118.0])];
         let mut app = Harness::rx(500.0, 400.0, |_| column().child(div().w(px(400.0)).h(px(240.0)).child(
-            Chart::candlestick(|_| DAYS.to_vec(), |_, d: &(&str, [f32; 4])| Text::data(d.0), |d| d.1).label(Text::fixed("Prices")).id(Ids::Area))).into());
+            Chart::candlestick(|_| DAYS.to_vec(), |_, d: &(&str, [f32; 4])| Text::data(d.0), |d| d.1).label(Text::untranslated("Prices")).id(Ids::Area))).into());
         assert_eq!(node(&app, Role::Image).value_text.as_deref(), Some("Mon 108, Tue 102, and Wed 118"), "each day's close");
         let b = app.bounds(Ids::Area);
         app.hover(Target::Point(b.x + 44.0 + 116.0 * 1.5, b.y + 100.0));
@@ -3778,7 +3777,7 @@ mod chart_more {
     fn a_radar_reads_the_spoke_nearest_the_pointer() {
         const SKILLS: [(&str, f32); 4] = [("Speed", 80.0), ("Power", 60.0), ("Range", 40.0), ("Armor", 90.0)];
         let mut app = Harness::rx(500.0, 400.0, |_| column().child(div().w(px(300.0)).h(px(300.0)).child(
-            Chart::radar(|_| SKILLS.to_vec(), |_, s: &(&str, f32)| Text::data(s.0), |s| s.1).label(Text::fixed("Skills")).id(Ids::Area))).into());
+            Chart::radar(|_| SKILLS.to_vec(), |_, s: &(&str, f32)| Text::data(s.0), |s| s.1).label(Text::untranslated("Skills")).id(Ids::Area))).into());
         let b = app.bounds(Ids::Area);
         let (cx, cy) = (b.x + 150.0, b.y + 150.0 - 0.0);
         // The first spoke points up, the second right.
@@ -3791,7 +3790,7 @@ mod chart_more {
     #[test]
     fn a_sankey_reads_its_flows_and_a_node_under_the_pointer() {
         let mut app = Harness::rx(600.0, 400.0, |_| column().child(div().w(px(500.0)).h(px(240.0)).child(
-            Sankey::new(|_| vec![("Visits", "Signups", 30.0f32), ("Visits", "Bounced", 70.0), ("Signups", "Paid", 12.0)], |_, n: &&str| Text::data(*n)).label(Text::fixed("Funnel")).id(Ids::Area))).into());
+            Sankey::new(|_| vec![("Visits", "Signups", 30.0f32), ("Visits", "Bounced", 70.0), ("Signups", "Paid", 12.0)], |_, n: &&str| Text::data(*n)).label(Text::untranslated("Funnel")).id(Ids::Area))).into());
         let image = node(&app, Role::Image);
         assert_eq!(image.name, "Funnel");
         assert_eq!(image.value_text.as_deref(), Some("Visits → Signups 30, Visits → Bounced 70, and Signups → Paid 12"));

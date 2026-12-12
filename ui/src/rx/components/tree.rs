@@ -233,8 +233,7 @@ controls! {
 mod tests {
     use super::*;
 
-    #[allow(deprecated)]
-    fn item(key: &'static str) -> TreeItem<&'static str> { TreeItem::new(key, Text::fixed(key)) }
+    fn item(key: &'static str) -> TreeItem<&'static str> { TreeItem::new(key, Text::untranslated(key)) }
 
     /// GPUI's `state_flattens_expanded_items_and_resets_selection`.
     #[test]
