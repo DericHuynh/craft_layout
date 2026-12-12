@@ -33,6 +33,12 @@
 //   craft_script() -> bytes (the line in craft_text_buffer), craft_locale(code)
 //                                         the page gets window.craftScript)
 //   craft_pref(code, on)                  (optional: platform preferences)
+//   craft_updates() -> count, craft_updates_ptr() -> [x0, y0, x1, y1] i32s
+//                                         (optional: devtools; the elements
+//                                         that repainted since the last call
+//                                         while flashing is on, drawn as
+//                                         fading outlines over the canvas)
+//   craft_flash_updates(on), craft_flashing() -> 1 when on
 //   craft_inspect(x, y) -> bytes          (optional: devtools; the page gets
 //                                         `craftInspect(x, y)`, and Alt+Shift
 //                                         click logs the element under it)
@@ -602,6 +608,9 @@ export async function run(canvas, source, options = {}) {
   // A tool locale for scripts and layout checks: `?locale=identity|pseudo`.
   const locale = { identity: 1, pseudo: 2 }[new URLSearchParams(location.search).get('locale')];
   if (locale && k.craft_locale) k.craft_locale(locale);
+  // `?flash`: update flashes on from the start (before the app starts, so
+  // a toggle for them starts on too).
+  if (new URLSearchParams(location.search).has('flash') && k.craft_flash_updates) k.craft_flash_updates(true);
   k.craft_start(width, height);
   snap();
   // The user's reduced-motion setting, now and when it changes.
@@ -610,6 +619,64 @@ export async function run(canvas, source, options = {}) {
     k.craft_set_reduced_motion(query.matches);
     query.addEventListener?.('change', (e) => k.craft_set_reduced_motion(e.matches));
   }
+
+  // Update flashes (`craft_updates`): as browser devtools highlight the
+  // components that rendered, each element that repainted gets an outline
+  // over the canvas that fades out, colored by how often it repainted
+  // lately (blue for once, through green and yellow, to red for every
+  // frame). Drawn on a canvas of its own over the app's, so the app's
+  // frames, which repaint only what changed, are untouched.
+  const flashes = new Map();
+  let overlay = null;
+  const FLASH_MS = 700;
+  const FLASH_COLORS = ['#37afa9', '#63b19e', '#80b393', '#97b488', '#abb67d', '#beb771', '#cfb965', '#dfba57', '#efbb49', '#febc38'];
+  const collectFlashes = (now) => {
+    if (!k.craft_updates) return;
+    const n = k.craft_updates();
+    if (n === 0) return;
+    const r = new Int32Array(k.memory.buffer, k.craft_updates_ptr(), n * 4);
+    for (let i = 0; i < n; i++) {
+      const [x0, y0, x1, y1] = [r[4 * i], r[4 * i + 1], r[4 * i + 2], r[4 * i + 3]];
+      const key = `${x0},${y0},${x1},${y1}`;
+      const was = flashes.get(key);
+      // Repainting again while still shown counts up the color.
+      const count = was ? Math.min(was.count + 1, FLASH_COLORS.length) : 1;
+      flashes.set(key, { x0, y0, x1, y1, at: now, count });
+    }
+  };
+  const drawFlashes = (now) => {
+    if (flashes.size === 0 && !overlay) return;
+    if (!overlay) {
+      overlay = document.createElement('canvas');
+      overlay.setAttribute('aria-hidden', 'true');
+      Object.assign(overlay.style, { position: 'fixed', pointerEvents: 'none', zIndex: 2147483647 });
+      document.body.appendChild(overlay);
+    }
+    const box = canvas.getBoundingClientRect();
+    Object.assign(overlay.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
+    if (overlay.width !== canvas.width) overlay.width = canvas.width;
+    if (overlay.height !== canvas.height) overlay.height = canvas.height;
+    const o = overlay.getContext('2d');
+    o.clearRect(0, 0, overlay.width, overlay.height);
+    const line = Math.max(1, Math.round(2 * dpr));
+    o.lineWidth = line;
+    for (const [key, f] of flashes) {
+      const age = now - f.at;
+      if (age >= FLASH_MS) { flashes.delete(key); continue; }
+      const color = FLASH_COLORS[f.count - 1];
+      const alpha = 1 - age / FLASH_MS;
+      const [w, h] = [f.x1 - f.x0, f.y1 - f.y0];
+      o.globalAlpha = 0.18 * alpha;
+      o.fillStyle = color;
+      o.fillRect(f.x0, f.y0, w, h);
+      o.globalAlpha = alpha;
+      o.strokeStyle = color;
+      o.strokeRect(f.x0 + line / 2, f.y0 + line / 2, Math.max(0, w - line), Math.max(0, h - line));
+    }
+    o.globalAlpha = 1;
+    if (flashes.size === 0) { overlay.remove(); overlay = null; }
+  };
+  const flashUpdates = (on) => { if (k.craft_flash_updates) k.craft_flash_updates(on); };
 
   // Draw the frame for `now` if anything changed, or a whole one with
   // `force`. Returns whether a frame was drawn.
@@ -630,6 +697,8 @@ export async function run(canvas, source, options = {}) {
     }
     if (drew) frames += 1;
     canvas.style.cursor = k.craft_cursor() ? 'pointer' : 'default';
+    collectFlashes(now);
+    drawFlashes(now);
     if (drew) {
       syncEditing();
       syncA11y(now);
@@ -675,7 +744,7 @@ export async function run(canvas, source, options = {}) {
   // requestVideoFrameCallback): the elements showing it repaint.
   const setImageSource = (id, source) => { external.set(id, source); if (k.craft_image_changed) k.craft_image_changed(id); };
   const imageChanged = (id) => { if (k.craft_image_changed) k.craft_image_changed(id); };
-  return { exports: k, frames: () => frames, tick, capture, setImageSource, imageChanged, renderer: gpu ? 'webgpu' : '2d', hostWork: () => hostWork.splice(0) };
+  return { exports: k, frames: () => frames, tick, capture, setImageSource, imageChanged, flashUpdates, renderer: gpu ? 'webgpu' : '2d', hostWork: () => hostWork.splice(0) };
 }
 
 const A11Y_TAGS = { button: 'button', link: 'a', heading: 'h', text: 'span', textbox: 'input', checkbox: 'input' };

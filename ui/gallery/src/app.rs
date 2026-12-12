@@ -1,5 +1,5 @@
 //! The shell: a sidebar of pages, the theme switch, the density setting,
-//! and the page that is showing.
+//! the update flashes switch, and the page that is showing.
 
 use crate::pages::{self, Density, Task};
 use alloc::vec::Vec;
@@ -13,6 +13,7 @@ use craft_ui::rx;
 enum Ids {
     Theme,
     Density,
+    Flash,
     Content,
 }
 
@@ -25,6 +26,7 @@ pub enum ShellMsg {
     #[text("Pattern gallery")] PatternGallery,
     #[text("Dark theme")] DarkTheme,
     #[text("Compact rows")] CompactRows,
+    #[text("Flash updates")] FlashUpdates,
     #[text("{0}")] Count(usize),
 }
 
@@ -109,6 +111,13 @@ fn shell<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
         env::set(env::Pref(Density::Compact), on);
         env::set(env::Pref(Density::Comfortable), !on);
     });
+    // Update flashes: each element that repaints gets an outline that
+    // fades, colored by how often it repainted lately, as devtools
+    // highlight the components that rendered. The page draws them
+    // (`craft_updates` in craft-canvas.js); this records them. Starts as
+    // the page set it (`?flash`).
+    let flash = cx.input(craft_ui::debug::flash_updates());
+    cx.effect(move |cx| cx[flash], |_, on| craft_ui::debug::set_flash_updates(on));
     // Notifications pushed from any page show in one corner.
     let toasts = rx::components::Toasts::new(cx);
     // The tasks outlive the Tasks page: they stay while you browse, and the
@@ -133,7 +142,7 @@ fn shell<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
         .bg(colors().muted)
         .bounds(size)
         .style_with(move |cx, s| if cx[narrow] { s.flex_col() } else { s })
-        .child(sidebar(page, visited, dark, compact, tasks, narrow))
+        .child(sidebar(page, visited, dark, compact, flash, tasks, narrow))
         .item(rx::div().id(Ids::Content).min_w_0().min_h_0().scroll_y().child(rx::div().p_8().max_w(px(1100.0)).style_with(move |cx, s| if cx[narrow] { s.p_4() } else { s }).child(content)), |it| it.flex_1())
         .child(rx::components::toaster(toasts))
         .into()
@@ -176,7 +185,7 @@ fn nav<'c>(page: rx::Input<'c, Page>, visited: rx::Input<'c, Vec<Page>>, tasks: 
     list
 }
 
-fn sidebar<'b>(page: rx::Input<'b, Page>, visited: rx::Input<'b, Vec<Page>>, dark: rx::Input<'b, bool>, compact: rx::Input<'b, bool>, tasks: rx::Input<'b, Vec<Task>>, narrow: rx::Derived<'b, bool>) -> rx::Element<'b> {
+fn sidebar<'b>(page: rx::Input<'b, Page>, visited: rx::Input<'b, Vec<Page>>, dark: rx::Input<'b, bool>, compact: rx::Input<'b, bool>, flash: rx::Input<'b, bool>, tasks: rx::Input<'b, Vec<Task>>, narrow: rx::Derived<'b, bool>) -> rx::Element<'b> {
     use rx::components::{Separator, Toggle};
     let wide_only = move |cx: &rx::Ctx<'b>, s: StyleRefinement| if cx[narrow] { s.hidden() } else { s };
     rx::div()
@@ -207,7 +216,8 @@ fn sidebar<'b>(page: rx::Input<'b, Page>, visited: rx::Input<'b, Vec<Page>>, dar
                 .pt_3()
                 .style_with(move |cx, s| if cx[narrow] { s.flex_row().pt_0() } else { s })
                 .child(setting(ShellMsg::DarkTheme, Toggle::new(dark).id(Ids::Theme).icon(IconName::Moon), narrow))
-                .child(setting(ShellMsg::CompactRows, Toggle::new(compact).id(Ids::Density).icon(IconName::Menu), narrow)),
+                .child(setting(ShellMsg::CompactRows, Toggle::new(compact).id(Ids::Density).icon(IconName::Menu), narrow))
+                .child(setting(ShellMsg::FlashUpdates, Toggle::new(flash).id(Ids::Flash).icon(IconName::Eye), narrow)),
         )
         .child(rx::show(move |cx| cx[narrow]).then(move |_| nav(page.within(), visited.within(), tasks.within(), narrow.within()).into()))
 }

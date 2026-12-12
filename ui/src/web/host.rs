@@ -19,6 +19,7 @@ struct Host {
     a11y: String,
     text: Vec<u8>,
     ime: [f32; 4],
+    updates: Vec<i32>,
 }
 
 crate::local::window_local! {
@@ -289,6 +290,33 @@ pub fn ime_ptr() -> *const f32 {
     with_host(|host| host.ime.as_ptr())
 }
 
+/// The rectangles of elements that repainted since the last call, while
+/// `debug::set_flash_updates` is on: how many, as `[x0, y0, x1, y1]` device
+/// pixels each at [`updates_ptr`].
+pub fn updates() -> usize {
+    with_host(|host| {
+        host.updates.clear();
+        for r in crate::debug::take_updates() {
+            host.updates.extend([r.x0, r.y0, r.x1, r.y1]);
+        }
+        host.updates.len() / 4
+    })
+}
+
+pub fn updates_ptr() -> *const i32 {
+    with_host(|host| host.updates.as_ptr())
+}
+
+/// Turn the update flashes on or off (`debug::set_flash_updates`).
+pub fn flash_updates(on: bool) {
+    crate::debug::set_flash_updates(on);
+}
+
+/// Whether update flashes are on, as the app or the page last set them.
+pub fn flashing() -> u32 {
+    crate::debug::flash_updates() as u32
+}
+
 /// Repaint everything at the next frame.
 pub fn repaint_all() {
     with_app(WebApp::repaint_all);
@@ -515,6 +543,22 @@ macro_rules! export_app {
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_ime_ptr() -> *const f32 {
                 h::ime_ptr()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_updates() -> usize {
+                h::updates()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_updates_ptr() -> *const i32 {
+                h::updates_ptr()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_flash_updates(on: bool) {
+                h::flash_updates(on)
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_flashing() -> u32 {
+                h::flashing()
             }
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_repaint_all() {

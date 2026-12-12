@@ -44,6 +44,34 @@ crate::local::ui_local! {
     static COMPOSITING: core::cell::Cell<bool> = core::cell::Cell::new(false);
     static CLIPS_CUT: core::cell::Cell<bool> = core::cell::Cell::new(false);
     static PIXEL_MOVES: core::cell::Cell<bool> = core::cell::Cell::new(pixel_moves_by_default());
+    static FLASH_UPDATES: core::cell::Cell<bool> = core::cell::Cell::new(false);
+    static UPDATES: core::cell::RefCell<Vec<crate::damage::IRect>> = core::cell::RefCell::new(Vec::new());
+}
+
+/// Record, each frame, the device-pixel rectangles of the elements whose
+/// paint changed (`take_updates`), for a host to flash them as a devtools
+/// "highlight updates" mode does. Off by default: off, nothing is recorded.
+pub fn set_flash_updates(on: bool) {
+    FLASH_UPDATES.with(|cell| cell.set(on));
+    if !on {
+        UPDATES.with(|u| u.borrow_mut().clear());
+    }
+}
+
+/// Whether frames record their updates (`set_flash_updates`).
+pub fn flash_updates() -> bool {
+    FLASH_UPDATES.with(core::cell::Cell::get)
+}
+
+/// The rectangles recorded since the last call (`set_flash_updates`), in
+/// device pixels of the canvas: per frame, one per element that repainted,
+/// around what it repainted.
+pub fn take_updates() -> Vec<crate::damage::IRect> {
+    UPDATES.with(|u| core::mem::take(&mut *u.borrow_mut()))
+}
+
+pub(crate) fn record_updates(rects: impl IntoIterator<Item = crate::damage::IRect>) {
+    UPDATES.with(|u| u.borrow_mut().extend(rects));
 }
 
 /// `CRAFT_PIXEL_MOVES` set (a std build): pixel moves on from the start, so

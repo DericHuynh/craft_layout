@@ -2889,6 +2889,20 @@ impl Graph<'_> {
             }
         } else {
             let candidates = core::mem::take(&mut self.candidates);
+            if super::flash_updates() {
+                // Each element that repainted on the canvas itself, around
+                // its pieces (candidates of one element come together).
+                let mut updates: Vec<(El, IRect)> = Vec::new();
+                for c in candidates.iter().filter(|c| c.layer.is_none()) {
+                    let rect = damage::intersection(&c.rect, &canvas);
+                    if damage::is_empty(&rect) { continue; }
+                    match updates.last_mut() {
+                        Some((el, r)) if *el == c.el => *r = damage::union(r, &rect),
+                        _ => updates.push((c.el, rect)),
+                    }
+                }
+                super::record_updates(updates.into_iter().map(|(_, r)| r));
+            }
             for index in core::iter::once(None).chain((0..self.compositor.layers.len()).map(Some)) {
                 let tag = index.map(|i| i as u16);
                 let mine: Vec<Candidate> = candidates.iter().filter(|c| c.layer == tag).cloned().collect();
