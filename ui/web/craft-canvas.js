@@ -639,6 +639,11 @@ export async function run(canvas, source, options = {}) {
   const HEAT = ['#37afa9', '#63b19e', '#80b393', '#97b488', '#abb67d', '#beb771', '#cfb965', '#dfba57', '#efbb49', '#febc38'];
   const LAYOUT = '#a855f7';
   const FULL = '#ef4444';
+  // Totals since the last `flashStats()`, for tools that audit what each
+  // interaction repaints and lays out.
+  const blankStats = () => ({ frames: 0, paint: 0, paintArea: 0, layout: 0, layoutArea: 0, full: 0 });
+  let stats = blankStats();
+  const flashStats = () => { const s = stats; stats = blankStats(); return s; };
   const collectFlashes = (now) => {
     if (!k.craft_updates) return;
     const n = k.craft_updates();
@@ -646,6 +651,8 @@ export async function run(canvas, source, options = {}) {
     const r = new Int32Array(k.memory.buffer, k.craft_updates_ptr(), n * 5);
     for (let i = 0; i < n; i++) {
       const [x0, y0, x1, y1, kind] = r.subarray(5 * i, 5 * i + 5);
+      const area = (x1 - x0) * (y1 - y0);
+      if (kind === 0) { stats.paint += 1; stats.paintArea += area; } else if (kind === 1) { stats.layout += 1; stats.layoutArea += area; } else { stats.full += 1; }
       const key = `${kind}:${x0},${y0},${x1},${y1}`;
       const was = flashes.get(key);
       // Again while still shown counts up (repaints change color).
@@ -756,7 +763,7 @@ export async function run(canvas, source, options = {}) {
       // benchmarks.
       options.onFrame?.(performance.now() - t, drew);
     }
-    if (drew) frames += 1;
+    if (drew) { frames += 1; stats.frames += 1; }
     canvas.style.cursor = k.craft_cursor() ? 'pointer' : 'default';
     collectFlashes(now);
     drawFlashes(now);
@@ -805,7 +812,7 @@ export async function run(canvas, source, options = {}) {
   // requestVideoFrameCallback): the elements showing it repaint.
   const setImageSource = (id, source) => { external.set(id, source); if (k.craft_image_changed) k.craft_image_changed(id); };
   const imageChanged = (id) => { if (k.craft_image_changed) k.craft_image_changed(id); };
-  return { exports: k, frames: () => frames, tick, capture, setImageSource, imageChanged, flashUpdates, renderer: gpu ? 'webgpu' : '2d', hostWork: () => hostWork.splice(0) };
+  return { exports: k, frames: () => frames, tick, capture, setImageSource, imageChanged, flashUpdates, flashStats, renderer: gpu ? 'webgpu' : '2d', hostWork: () => hostWork.splice(0) };
 }
 
 const A11Y_TAGS = { button: 'button', link: 'a', heading: 'h', text: 'span', textbox: 'input', checkbox: 'input' };
