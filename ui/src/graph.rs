@@ -1605,6 +1605,10 @@ pub(crate) fn peek<R>(f: impl FnOnce(&mut Graph) -> R) -> Option<R> {
 /// flush) waits for the borrow to end instead of failing.
 pub(crate) enum Command {
     Style(El, Box<Style>),
+    /// A style interned already (`Graph::intern_style`).
+    SharedStyle(El, Arc<Style>),
+    /// Layers interned already (`Graph::intern_layers`).
+    SharedLayers(El, Layers),
     Canvas(El, Option<Rc<Vec<CanvasOp>>>),
     Anchor(El, Option<AnchorSpec>),
     Remove(El),
@@ -1676,6 +1680,8 @@ impl Graph<'_> {
         while let Some(command) = COMMANDS.with(|commands| commands.borrow_mut().pop_front()) {
             match command {
                 Command::Style(el, style) => self.set_style(el, *style),
+                Command::SharedStyle(el, style) => self.set_style_shared(el, style),
+                Command::SharedLayers(el, layers) => if let Some(data) = self.data_mut(el) { data.extra_mut().layers = Some(layers); },
                 Command::Canvas(el, canvas) => self.set_canvas(el, canvas),
                 Command::Anchor(el, anchor) => self.set_anchor(el, anchor),
                 Command::Remove(el) => self.remove(el),
@@ -1969,11 +1975,28 @@ impl Graph<'_> {
     /// [`create`](Self::create), then its style at once: a text element is
     /// shaped once, with its own style, not first with the default one.
     pub(crate) fn create_styled(&mut self, kind: NodeKind, parent: El, before: Option<El>, style: Style) -> Option<El> {
+        let shared = self.styles.intern(style);
+        self.create_shared(kind, parent, before, shared)
+    }
+
+    /// [`create_styled`](Self::create_styled) with a style interned
+    /// already ([`intern_style`](Self::intern_style)): a template site's,
+    /// the same for each of its rows.
+    pub(crate) fn create_shared(&mut self, kind: NodeKind, parent: El, before: Option<El>, style: Arc<Style>) -> Option<El> {
         let restyles_text = style.text != crate::style::TextStyle::default();
         let el = self.create_inner(kind, parent, before, !restyles_text)?;
-        self.set_style(el, style);
+        self.set_style_shared(el, style);
         Some(el)
     }
+
+    /// `style`, shared with an equal one an element holds.
+    pub(crate) fn intern_style(&mut self, style: Style) -> Arc<Style> { self.styles.intern(style) }
+
+    /// The inspector's layers, shared with an equal list an element holds.
+    pub(crate) fn intern_layers(&mut self, layers: Vec<(String, Vec<&'static str>)>) -> Layers { self.layer_lists.intern(layers) }
+
+    /// The default style, interned.
+    pub(crate) fn default_style(&mut self) -> Arc<Style> { self.styles.default_style() }
 
     fn create_inner(&mut self, kind: NodeKind, parent: El, before: Option<El>, shape_text: bool) -> Option<El> {
         let style = self.styles.default_style();
@@ -2406,6 +2429,12 @@ impl Graph<'_> {
         // an equal one held from before (another allocation) is no change
         // either.
         let shared = self.styles.intern(style);
+        self.set_style_shared(el, shared);
+    }
+
+    /// [`set_style`](Self::set_style) with a style interned already
+    /// ([`intern_style`](Self::intern_style)).
+    pub(crate) fn set_style_shared(&mut self, el: El, shared: Arc<Style>) {
         if self.data(el).is_some_and(|data| Arc::ptr_eq(&data.style, &shared) || **data.style == *shared) {
             return;
         }

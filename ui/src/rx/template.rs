@@ -192,7 +192,11 @@ pub(super) struct Site<'b> {
     kind: NodeKind,
     made_at: &'static core::panic::Location<'static>,
     /// Made with this style (else plain: its rule styles it).
-    made: Option<Style>,
+    /// Interned once (`Graph::intern_style`): each row's element holds it.
+    made: Option<alloc::sync::Arc<Style>>,
+    /// The inspector's layers, where they are recorded: each row's
+    /// element holds them.
+    layers: Option<crate::graph::Layers>,
     image: Option<crate::image::ImageId>,
     live: bool,
     arrows: bool,
@@ -252,7 +256,7 @@ fn compile<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, view: View<'b>, out
 
 fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::element::Element<'b>) -> Site<'b> {
     use super::element::{Drawing, Overlay, Semantics};
-    let super::element::Element { kind, made_at, text, transition: _, arrangement: _, app_states, part: _, conditions, names, style: base, reactive, id: _, handlers, focusable, tab_stop, bounds: _, node_ref: _, recipe: _, arrows, flags, semantics, overlay, scrolling: _, drawing, children } = element;
+    let super::element::Element { kind, made_at, text, transition: _, arrangement: _, app_states, part: _, conditions, names, style: base, reactive, id: _, handlers, focusable, tab_stop, bounds: _, node_ref: _, recipe, arrows, flags, semantics, overlay, scrolling: _, drawing, children } = element;
     let Semantics { role, label, label_message, description, live, href, value, value_text, label_rule } = semantics.map(|p| *p).unwrap_or_default();
     let Overlay { modal, inert, .. } = overlay.map(|p| *p).unwrap_or_default();
     let Drawing { icon, image, .. } = drawing.map(|p| *p).unwrap_or_default();
@@ -277,6 +281,13 @@ fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::elemen
         conditions.insert(0, (crate::condition::Condition::from(crate::a11y::State::FocusVisible), ring));
     }
     conditions.sort_by_key(|(c, _)| super::element::layer_rank(c));
+    // The inspector's layers, as a row's element mounted alone has them
+    // (`mount::layer_list`, its reactive styles as one rule), once for
+    // every row.
+    let layers = crate::condition::recording_layers().then(|| {
+        let list = super::mount::layer_list(made_at, recipe.as_deref(), &base, reactive.len().min(1), &conditions);
+        graph::peek(|graph| graph.intern_layers(list.clone())).unwrap_or_else(|| list.into())
+    });
     let tests = (!conditions.is_empty()).then(|| {
         let has = conditions.iter().any(|(c, _)| c.terms().iter().any(|k| matches!(k, crate::condition::Kind::Has(_))));
         (conditions.iter().map(|(c, _)| c.clone()).collect::<Rc<[_]>>(), has)
@@ -290,19 +301,19 @@ fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::elemen
         refinement.apply(&mut style, &theme);
         style
     };
-    let made = reactive.is_empty().then(|| resolve(&base));
+    let made = reactive.is_empty().then(|| super::bind::shared_style(resolve(&base)));
     let (themed, style) = if reactive.is_empty() && tests.is_none() {
         (themed.then(|| Rc::new(base)), None)
     } else {
         let made_with = reactive.is_empty();
         let rule = super::mount::style_rule(super::template::style(base), reactive, None, themed);
-        let resolves = StyleSite { layout, theme: own_theme.clone(), conditions };
+        let resolves = StyleSite { layout, theme: own_theme.clone(), conditions, resolved: Default::default() };
         let site = cx.site(table, rows, true, move |cx, target: &StyleAt| {
             let (refined, _, theme) = rule(cx);
             (refined, target.holding.map_or(0, |cell| cx[cell]), theme)
-        }, move |_, target: &mut StyleAt, (refined, bits, _): &StyleValue| {
+        }, move |_, target: &mut StyleAt, (refined, bits, theme): &StyleValue| {
             if core::mem::replace(&mut target.made_with, false) && *bits == 0 { return; }
-            graph::send(Command::Style(target.el, Box::new(resolves.resolve(refined, *bits))));
+            graph::send(Command::SharedStyle(target.el, resolves.resolve_shared(refined, *bits, *theme)));
         });
         (None, Some((site, made_with)))
     };
@@ -333,7 +344,7 @@ fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::elemen
     });
     let mut sites = Vec::new();
     for child in children { compile(cx, table, rows, child, &mut sites); }
-    Site { kind, made_at, made, image, live, arrows, names, text, own_theme, tests, themed, layout, style, focusable, modal, icon, semantics, binds, handlers, children: sites }
+    Site { kind, made_at, made, layers, image, live, arrows, names, text, own_theme, tests, themed, layout, style, focusable, modal, icon, semantics, binds, handlers, children: sites }
 }
 
 /// Makes `sites`' elements under `parent` for row `row`: elements and
@@ -342,7 +353,7 @@ fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::elemen
 fn instantiate<'b, 'c>(cx: &mut Ui<'c>, sites: &[Site<'b>], parent: El, row: Row, tops: Option<&mut Vec<El>>) {
     let mut tops = tops;
     for site in sites {
-        let made = match &site.made { Some(style) => super::mount::create_styled(site.kind, parent, style.clone()), None => super::mount::create(site.kind, parent) };
+        let made = match &site.made { Some(style) => super::mount::create_shared(site.kind, parent, style.clone()), None => super::mount::create(site.kind, parent) };
         let Some(el) = made else { continue };
         if let Some(tops) = tops.as_deref_mut() { tops.push(el); }
         if let Some(image) = site.image { graph::with(|graph| graph.set_image(el, Some(image))); }
@@ -350,6 +361,7 @@ fn instantiate<'b, 'c>(cx: &mut Ui<'c>, sites: &[Site<'b>], parent: El, row: Row
             graph::with(|graph| if let Some(data) = graph.data_mut(el) { let extra = data.extra_mut(); extra.live = site.live; extra.arrows = site.arrows; });
         }
         if graph::recording_sites() { graph::with(|graph| graph.tools.made_at.insert(el, site.made_at)); }
+        if let Some(layers) = &site.layers { graph::send(Command::SharedLayers(el, layers.clone())); }
         if let Some(text) = site.text { cx.put_member(text, row.slot, TextAt { el, had: (false, false) }); }
         if site.names.iter().any(Option::is_some) {
             graph::with(|graph| if let Some(data) = graph.data_mut(el) {
@@ -418,7 +430,7 @@ pub(super) fn rows<'b, K: Ord + Clone + 'static, V: 'static>(source: Keyed<'b, K
         // of; the table and its sites end with this scope, after its rows.
         let table: Table<'b> = cx.0.row_table();
         let view = build(Template { item: Item { source, rows, fixed: None }, _within: core::marker::PhantomData });
-        if !crate::condition::recording_layers() && shareable(&view) {
+        if shareable(&view) {
             let mut sites = Vec::new();
             compile(cx, table, rows.table, view, &mut sites);
             let sites: &'b [Site<'b>] = &**cx.alloc(sites);

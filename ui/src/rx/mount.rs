@@ -19,15 +19,26 @@ pub(super) fn with_insert<R>(at: Option<(El, El)>, f: impl FnOnce() -> R) -> R {
 }
 
 pub(super) fn create(kind: NodeKind, parent: El) -> Option<El> {
-    create_styled(kind, parent, Style::default())
+    create_with(kind, parent, |graph| graph.default_style())
 }
 
 /// A new element with its first style.
 pub(super) fn create_styled(kind: NodeKind, parent: El, style: Style) -> Option<El> {
+    create_with(kind, parent, |graph| graph.intern_style(style))
+}
+
+/// A new element with its first style, interned already
+/// (`Graph::intern_style`): a template site's.
+pub(super) fn create_shared(kind: NodeKind, parent: El, style: alloc::sync::Arc<Style>) -> Option<El> {
+    create_with(kind, parent, |_| style)
+}
+
+fn create_with(kind: NodeKind, parent: El, style: impl FnOnce(&mut crate::graph::Graph) -> alloc::sync::Arc<Style>) -> Option<El> {
     let before = INSERT.with(|i| i.get()).filter(|&(p, _)| p == parent).map(|(_, marker)| marker);
     let opener = OPENER.with(|o| o.get());
     graph::with(|graph| {
-        let el = graph.create_styled(kind, parent, before, style)?;
+        let style = style(graph);
+        let el = graph.create_shared(kind, parent, before, style)?;
         // A portal's top element: it goes on to where it was opened.
         if let Some(opener) = opener && graph.overlay == parent { graph.data_mut(el)?.extra_mut().opened_by = Some(opener); }
         Some(el)
@@ -82,6 +93,30 @@ pub(super) fn style_rule<'b>(base: Rc<StyleRefinement>, reactive: Vec<Box<dyn Fn
         let bits = holding.map_or(0, |cell| cx[cell]);
         (refined, bits, theme)
     })
+}
+
+/// The inspector's layers of an element: its recipe's look and what its
+/// builder set over it (and where), its reactive styles, then its
+/// condition styles; what each sets.
+pub(super) fn layer_list(made_at: &'static core::panic::Location<'static>, recipe: Option<&(Option<crate::recipe::LookSource>, StyleRefinement, StyleRefinement)>, base: &StyleRefinement, reactive: usize, conditions: &[(crate::condition::Condition, StyleRefinement)]) -> Vec<(String, Vec<&'static str>)> {
+    let site = alloc::format!("{}:{}", made_at.file(), made_at.line());
+    let base_layers: Vec<(String, Vec<&'static str>)> = match recipe {
+        // The recipe's look, then what the element's own builder set over
+        // it, and where.
+        Some((source, look, _after)) => {
+            let name = match source {
+                Some(crate::recipe::LookSource::Provided(c)) => alloc::format!("recipe (provided) for {c}"),
+                Some(crate::recipe::LookSource::Kit(c)) => alloc::format!("recipe (kit) for {c}"),
+                None => String::from("recipe"),
+            };
+            alloc::vec![(name, look.set_fields()), (alloc::format!("inline at {site}"), base.fields_over(look))]
+        }
+        None => alloc::vec![(alloc::format!("inline at {site}"), base.set_fields())],
+    };
+    base_layers.into_iter()
+        .chain((0..reactive).map(|n| (alloc::format!("reactive {}", n + 1), Vec::new())))
+        .chain(conditions.iter().map(|(c, r)| (alloc::format!("when {}", c.describe()), r.set_fields())))
+        .collect()
 }
 
 /// One step of [`mount_view`]: `view` itself; what is under it goes on
@@ -197,27 +232,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             };
             // The inspector's layers: what each style layer sets.
             if crate::condition::recording_layers() {
-                let site = alloc::format!("{}:{}", made_at.file(), made_at.line());
-                let base_layers: Vec<(String, Vec<&'static str>)> = match &recipe {
-                    // The recipe's look, then what the element's own
-                    // builder set over it, and where.
-                    Some(r) => {
-                        let (source, look, after) = &**r;
-                        let name = match source {
-                            Some(crate::recipe::LookSource::Provided(c)) => alloc::format!("recipe (provided) for {c}"),
-                            Some(crate::recipe::LookSource::Kit(c)) => alloc::format!("recipe (kit) for {c}"),
-                            None => String::from("recipe"),
-                        };
-                        let _ = after;
-                        alloc::vec![(name, look.set_fields()), (alloc::format!("inline at {site}"), base.fields_over(look))]
-                    }
-                    None => alloc::vec![(alloc::format!("inline at {site}"), base.set_fields())],
-                };
-                let layers = base_layers.into_iter()
-                    .chain((0..reactive.len()).map(|n| (alloc::format!("reactive {}", n + 1), Vec::new())))
-                    .chain(conditions.iter().map(|(c, r)| (alloc::format!("when {}", c.describe()), r.set_fields())))
-                    .collect();
-                graph::send(Command::Layers(el, layers));
+                graph::send(Command::Layers(el, layer_list(made_at, recipe.as_deref(), &base, reactive.len(), &conditions)));
             }
             // A template's sites hold these once, whichever row they are
             // in (`template`).
@@ -258,7 +273,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                 // A member of the style family. With no reactive style, the
                 // first run gives the style it was made with (no condition
                 // holds yet): nothing to send.
-                let site = Rc::new(super::bind::StyleSite { layout, theme: own_theme.clone(), conditions });
+                let site = Rc::new(super::bind::StyleSite { layout, theme: own_theme.clone(), conditions, resolved: Default::default() });
                 let target = super::bind::StyleTarget { el, site, holding: None, made_with: reactive.is_empty() };
                 cx.bind(families.style, target, style_rule(super::template::style(base), reactive, holding, themed));
             }

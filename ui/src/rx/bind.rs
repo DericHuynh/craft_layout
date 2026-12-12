@@ -61,6 +61,22 @@ pub(super) struct StyleSite {
     pub(super) layout: Option<crate::style::ScopeRules>,
     pub(super) theme: Option<crate::theme::RxTheme>,
     pub(super) conditions: Rc<[StyleRefinement]>,
+    /// The styles lately resolved, most recent first, by what they were
+    /// resolved from: a refinement (shared, `template::style`, and held
+    /// here, so its address is not reused), the conditions holding and the
+    /// theme's version. A site's rows take a few of them, the same ones.
+    pub(super) resolved: core::cell::RefCell<Vec<(Rc<StyleRefinement>, u64, u64, alloc::sync::Arc<Style>)>>,
+}
+
+/// The styles a site keeps resolved.
+const RESOLVED_KEPT: usize = 8;
+
+/// `style`, interned by the window's graph where it can be (shared with
+/// an equal one an element holds), else alone.
+pub(super) fn shared_style(style: Style) -> alloc::sync::Arc<Style> {
+    let mut style = Some(style);
+    crate::graph::peek(|graph| graph.intern_style(style.take().unwrap_or_default()))
+        .unwrap_or_else(|| alloc::sync::Arc::new(style.take().unwrap_or_default()))
 }
 
 impl StyleSite {
@@ -75,6 +91,23 @@ impl StyleSite {
             if bits >> i & 1 == 1 { refinement.apply(&mut style, &theme); }
         }
         style
+    }
+
+    /// [`resolve`](Self::resolve), shared: the same style for each row
+    /// that resolves it from the same refinement, conditions and theme
+    /// version (the theme is read only where it is tracked, so its
+    /// version is part of what the rule gives).
+    pub(super) fn resolve_shared(&self, refined: &Rc<StyleRefinement>, bits: u64, theme: u64) -> alloc::sync::Arc<Style> {
+        let mut kept = self.resolved.borrow_mut();
+        if let Some(i) = kept.iter().position(|(r, b, t, _)| Rc::ptr_eq(r, refined) && *b == bits && *t == theme) {
+            let found = kept[i].3.clone();
+            if i > 0 { kept[..=i].rotate_right(1); }
+            return found;
+        }
+        let shared = shared_style(self.resolve(refined, bits));
+        if kept.len() == RESOLVED_KEPT { kept.pop(); }
+        kept.insert(0, (refined.clone(), bits, theme, shared.clone()));
+        shared
     }
 }
 
