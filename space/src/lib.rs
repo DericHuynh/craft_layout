@@ -4,9 +4,12 @@
 //! One `Space` is the one record of a tree's structure that its users share
 //! (craft_ui's store, the scene's rules, craft_flat's solve): each reads it
 //! in place, none keeps a copy. It is written and read through `&Space`:
-//! its values sit in chunks that double and never move, each value a
-//! `Cell`, so a reader holds no borrow that a writer could trip over, and a
-//! read is an index (no borrow flag, no `unsafe`).
+//! its values sit in chunks that double and never move, each value an
+//! atomic read and written relaxed, so a reader holds no borrow that a
+//! writer could trip over, a read is an index (no borrow flag, no
+//! `unsafe`), and with `std` a solve's threads read it at once (`Space` is
+//! `Sync`; one thread writes, between the reads). A [`Column`] keeps plain
+//! cells: one thread's.
 //!
 //! Links are a list per parent: first and last child, next and previous
 //! sibling, so inserting before any sibling, appending and removing are
@@ -15,10 +18,91 @@
 #![no_std]
 
 extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
-use core::cell::{Cell, OnceCell, RefCell};
+use core::cell::Cell;
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+
+/// A chunk made once: shared by threads with `std`.
+#[cfg(feature = "std")]
+type Once<T> = std::sync::OnceLock<T>;
+#[cfg(not(feature = "std"))]
+type Once<T> = core::cell::OnceCell<T>;
+
+/// A value changed under a lock with `std` (threads may share its owner),
+/// a `RefCell` without.
+#[cfg(feature = "std")]
+#[derive(Default)]
+struct Guard<T>(std::sync::Mutex<T>);
+#[cfg(feature = "std")]
+impl<T> Guard<T> {
+    fn new(v: T) -> Self { Guard(std::sync::Mutex::new(v)) }
+    #[inline]
+    fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> R { f(&mut self.0.lock().unwrap_or_else(|e| e.into_inner())) }
+}
+#[cfg(not(feature = "std"))]
+#[derive(Default)]
+struct Guard<T>(core::cell::RefCell<T>);
+#[cfg(not(feature = "std"))]
+impl<T> Guard<T> {
+    fn new(v: T) -> Self { Guard(core::cell::RefCell::new(v)) }
+    #[inline]
+    fn with<R>(&self, f: impl FnOnce(&mut T) -> R) -> R { f(&mut self.0.borrow_mut()) }
+}
+
+/// A cell holding a `T`: a plain `Cell`, or an atomic one (`Space`'s).
+pub trait CellOf<T: Copy> {
+    fn of(v: T) -> Self;
+    fn get(&self) -> T;
+    fn set(&self, v: T);
+}
+
+impl<T: Copy> CellOf<T> for Cell<T> {
+    #[inline(always)]
+    fn of(v: T) -> Self { Cell::new(v) }
+    #[inline(always)]
+    fn get(&self) -> T { Cell::get(self) }
+    #[inline(always)]
+    fn set(&self, v: T) { Cell::set(self, v) }
+}
+
+impl CellOf<u32> for AtomicU32 {
+    #[inline(always)]
+    fn of(v: u32) -> Self { AtomicU32::new(v) }
+    #[inline(always)]
+    fn get(&self) -> u32 { self.load(Relaxed) }
+    #[inline(always)]
+    fn set(&self, v: u32) { self.store(v, Relaxed) }
+}
+
+impl CellOf<bool> for AtomicBool {
+    #[inline(always)]
+    fn of(v: bool) -> Self { AtomicBool::new(v) }
+    #[inline(always)]
+    fn get(&self) -> bool { self.load(Relaxed) }
+    #[inline(always)]
+    fn set(&self, v: bool) { self.store(v, Relaxed) }
+}
+
+/// A slot's links, each atomic.
+pub struct LinkCell([AtomicU32; 5]);
+
+impl CellOf<Link> for LinkCell {
+    #[inline(always)]
+    fn of(l: Link) -> Self { LinkCell([l.parent, l.first, l.last, l.next, l.prev].map(AtomicU32::new)) }
+    #[inline(always)]
+    fn get(&self) -> Link {
+        let [parent, first, last, next, prev] = [0, 1, 2, 3, 4].map(|i| self.0[i].load(Relaxed));
+        Link { parent, first, last, next, prev }
+    }
+    #[inline(always)]
+    fn set(&self, l: Link) {
+        for (a, v) in self.0.iter().zip([l.parent, l.first, l.last, l.next, l.prev]) { a.store(v, Relaxed); }
+    }
+}
 
 /// No link.
 pub const NONE: u32 = u32::MAX;
@@ -30,12 +114,13 @@ const CHUNKS: usize = 27;
 
 /// Values by slot in chunks of 64, 128, 256, … slots: a value never moves,
 /// and a chunk is made when its first slot is.
-pub struct Chunks<T> {
-    chunks: [OnceCell<Box<[Cell<T>]>>; CHUNKS],
+pub struct Chunks<T, C = Cell<T>> {
+    chunks: [Once<Box<[C]>>; CHUNKS],
+    of: core::marker::PhantomData<fn() -> T>,
 }
 
-impl<T: Copy> Default for Chunks<T> {
-    fn default() -> Self { Chunks { chunks: [const { OnceCell::new() }; CHUNKS] } }
+impl<T: Copy, C: CellOf<T>> Default for Chunks<T, C> {
+    fn default() -> Self { Chunks { chunks: [const { Once::new() }; CHUNKS], of: core::marker::PhantomData } }
 }
 
 /// Slot `i`'s chunk and its place in it.
@@ -46,17 +131,17 @@ fn locate(i: usize) -> (usize, usize) {
     (c, i - FIRST * ((1 << c) - 1))
 }
 
-impl<T: Copy> Chunks<T> {
+impl<T: Copy, C: CellOf<T>> Chunks<T, C> {
     /// Slot `i`'s cell; its chunk is made.
     #[inline(always)]
-    pub fn cell(&self, i: usize) -> &Cell<T> {
+    pub fn cell(&self, i: usize) -> &C {
         let (c, at) = locate(i);
         &self.chunks[c].get().expect("a slot made")[at]
     }
 
     /// Slot `i`'s cell, if its chunk is made.
     #[inline(always)]
-    pub fn try_cell(&self, i: usize) -> Option<&Cell<T>> {
+    pub fn try_cell(&self, i: usize) -> Option<&C> {
         let (c, at) = locate(i);
         self.chunks[c].get().map(|chunk| &chunk[at])
     }
@@ -70,12 +155,12 @@ impl<T: Copy> Chunks<T> {
     /// Makes slot `i`'s chunk, its values `fill`.
     pub fn make(&self, i: usize, fill: T) {
         let (c, _) = locate(i);
-        self.chunks[c].get_or_init(|| (0..FIRST << c).map(|_| Cell::new(fill)).collect());
+        self.chunks[c].get_or_init(|| (0..FIRST << c).map(|_| C::of(fill)).collect());
     }
 
     /// Bytes its chunks take.
     pub fn bytes(&self) -> usize {
-        self.chunks.iter().filter_map(|c| c.get()).map(|c| c.len() * core::mem::size_of::<T>()).sum()
+        self.chunks.iter().filter_map(|c| c.get()).map(|c| c.len() * core::mem::size_of::<C>()).sum()
     }
 }
 
@@ -98,8 +183,8 @@ impl Link {
 /// Compacted to the standing changes when they are under half.
 #[derive(Default)]
 pub struct Log {
-    count: Cell<u64>,
-    entries: RefCell<Entries>,
+    count: AtomicU64,
+    entries: Guard<Entries>,
 }
 
 #[derive(Default)]
@@ -118,29 +203,32 @@ struct Entries {
 
 impl Log {
     /// The count now: changes noted after it are later.
-    pub fn now(&self) -> u64 { self.count.get() + 1 }
+    pub fn now(&self) -> u64 { self.count.load(Relaxed) + 1 }
 
     /// Notes a change of slot `s`.
     pub fn note(&self, s: u32) {
-        let n = self.count.get() + 1;
-        self.count.set(n);
-        let mut e = self.entries.borrow_mut();
-        let Entries { changes, at, live, .. } = &mut *e;
-        let i = s as usize;
-        if at.len() <= i { at.resize(i + 1, 0); }
-        if at[i] == 0 { *live += 1; }
-        at[i] = n;
-        changes.push((n, s));
-        if changes.len() > 2 * *live + 64 { changes.retain(|&(n, s)| at[s as usize] == n); }
+        let n = self.count.load(Relaxed) + 1;
+        self.count.store(n, Relaxed);
+        self.entries.with(|e| {
+            let Entries { changes, at, live, .. } = e;
+            let i = s as usize;
+            if at.len() <= i { at.resize(i + 1, 0); }
+            if at[i] == 0 { *live += 1; }
+            at[i] = n;
+            changes.push((n, s));
+            if changes.len() > 2 * *live + 64 { changes.retain(|&(n, s)| at[s as usize] == n); }
+        });
     }
 
     /// The slots changed since `since` (a count `now` gave), each once, in
     /// the order they last changed; and the count now.
     pub fn changed_since(&self, since: u64) -> (Vec<u32>, u64) {
-        let e = self.entries.borrow();
-        let (changes, at) = (&e.changes, &e.at);
-        let from = changes.partition_point(|&(n, _)| n < since);
-        (changes[from..].iter().filter(|&&(n, s)| at[s as usize] == n).map(|&(_, s)| s).collect(), self.now())
+        let slots = self.entries.with(|e| {
+            let (changes, at) = (&e.changes, &e.at);
+            let from = changes.partition_point(|&(n, _)| n < since);
+            changes[from..].iter().filter(|&&(n, s)| at[s as usize] == n).map(|&(_, s)| s).collect()
+        });
+        (slots, self.now())
     }
 
     /// `changed_since`, by reader `reader` (a small number its owner
@@ -149,22 +237,23 @@ impl Log {
     /// changes then).
     pub fn changed_since_as(&self, reader: usize, since: u64) -> (Vec<u32>, u64) {
         let out = self.changed_since(since);
-        let mut e = self.entries.borrow_mut();
-        if e.readers.len() <= reader { e.readers.resize(reader + 1, 0); }
-        e.readers[reader] = out.1;
-        let floor = e.readers.iter().copied().min().unwrap_or(0);
-        let upto = e.changes.partition_point(|&(n, _)| n < floor);
-        if upto > 0 {
-            let Entries { changes, at, live, .. } = &mut *e;
-            for &(n, s) in &changes[..upto] { if at[s as usize] == n { at[s as usize] = 0; *live -= 1; } }
-            changes.drain(..upto);
-            if changes.capacity() > 4 * changes.len() + 64 { changes.shrink_to(2 * changes.len() + 16); }
-        }
+        self.entries.with(|e| {
+            if e.readers.len() <= reader { e.readers.resize(reader + 1, 0); }
+            e.readers[reader] = out.1;
+            let floor = e.readers.iter().copied().min().unwrap_or(0);
+            let upto = e.changes.partition_point(|&(n, _)| n < floor);
+            if upto > 0 {
+                let Entries { changes, at, live, .. } = e;
+                for &(n, s) in &changes[..upto] { if at[s as usize] == n { at[s as usize] = 0; *live -= 1; } }
+                changes.drain(..upto);
+                if changes.capacity() > 4 * changes.len() + 64 { changes.shrink_to(2 * changes.len() + 16); }
+            }
+        });
         out
     }
 
     /// Whether anything changed since `since`.
-    pub fn changed(&self, since: u64) -> bool { self.count.get() >= since }
+    pub fn changed(&self, since: u64) -> bool { self.count.load(Relaxed) >= since }
 }
 
 /// A value per slot (`fill` where none was written), and, if made
@@ -222,13 +311,13 @@ impl<T: Copy + PartialEq> Column<T> {
 
 /// A tree's slots, links and depths.
 pub struct Space {
-    links: Chunks<Link>,
-    depths: Chunks<u32>,
-    generations: Chunks<u32>,
-    alive: Chunks<bool>,
+    links: Chunks<Link, LinkCell>,
+    depths: Chunks<u32, AtomicU32>,
+    generations: Chunks<u32, AtomicU32>,
+    alive: Chunks<bool, AtomicBool>,
     /// Slots made (live or free).
-    len: Cell<u32>,
-    free: RefCell<Vec<u32>>,
+    len: AtomicU32,
+    free: Guard<Vec<u32>>,
     /// Slots added, moved, freed, and parents whose children changed.
     relinked: Log,
 }
@@ -239,28 +328,28 @@ impl Default for Space {
 
 impl Space {
     pub fn new() -> Space {
-        Space { links: Chunks::default(), depths: Chunks::default(), generations: Chunks::default(), alive: Chunks::default(), len: Cell::new(0), free: RefCell::new(Vec::new()), relinked: Log::default() }
+        Space { links: Chunks::default(), depths: Chunks::default(), generations: Chunks::default(), alive: Chunks::default(), len: AtomicU32::new(0), free: Guard::new(Vec::new()), relinked: Log::default() }
     }
 
     /// Slots made so far (every live slot is below).
     #[inline(always)]
-    pub fn len(&self) -> usize { self.len.get() as usize }
+    pub fn len(&self) -> usize { self.len.load(Relaxed) as usize }
 
-    pub fn is_empty(&self) -> bool { self.len.get() == 0 }
+    pub fn is_empty(&self) -> bool { self.len.load(Relaxed) == 0 }
 
     /// A new slot, alone (no parent, no children), depth 0: a freed one
     /// first, its generation bumped.
     pub fn make(&self) -> u32 {
         // (A freed slot made again by number, `make_at`, stays listed: skipped.)
-        let popped = { let mut free = self.free.borrow_mut(); loop { match free.pop() { Some(s) if self.alive.get(s as usize) => continue, f => break f } } };
+        let popped = self.free.with(|free| loop { match free.pop() { Some(s) if self.alive.get(s as usize) => continue, f => break f } });
         let s = match popped {
             Some(s) => {
                 self.generations.set(s as usize, self.generations.get(s as usize).wrapping_add(1));
                 s
             }
             None => {
-                let s = self.len.get();
-                self.len.set(s + 1);
+                let s = self.len.load(Relaxed);
+                self.len.store(s + 1, Relaxed);
                 self.links.make(s as usize, Link::NONE);
                 self.depths.make(s as usize, 0);
                 self.generations.make(s as usize, 0);
@@ -279,16 +368,16 @@ impl Space {
     /// mirroring another's numbering. Slots below it not yet made are made
     /// free.
     pub fn make_at(&self, s: u32) {
-        let again = s < self.len.get();
-        while self.len.get() <= s {
-            let t = self.len.get();
-            self.len.set(t + 1);
+        let again = s < self.len.load(Relaxed);
+        while self.len.load(Relaxed) <= s {
+            let t = self.len.load(Relaxed);
+            self.len.store(t + 1, Relaxed);
             self.links.make(t as usize, Link::NONE);
             self.depths.make(t as usize, 0);
             self.generations.make(t as usize, 0);
             self.alive.make(t as usize, false);
             self.alive.set(t as usize, false);
-            if t != s { self.free.borrow_mut().push(t); }
+            if t != s { self.free.with(|free| free.push(t)); }
         }
         debug_assert!(!self.alive.get(s as usize), "slot {s} is not live");
         // Made before (freed, or made free below a later one): a new
@@ -306,7 +395,7 @@ impl Space {
         let l = self.link(s);
         debug_assert!(l.parent == NONE && l.first == NONE, "slot {s} is detached and childless");
         self.alive.set(s as usize, false);
-        self.free.borrow_mut().push(s);
+        self.free.with(|free| free.push(s));
         self.relinked.note(s);
     }
 
@@ -407,9 +496,13 @@ impl Space {
 
     /// Bytes its columns take.
     pub fn bytes(&self) -> usize {
-        self.links.bytes() + self.depths.bytes() + self.generations.bytes() + self.alive.bytes() + self.free.borrow().capacity() * 4
+        self.links.bytes() + self.depths.bytes() + self.generations.bytes() + self.alive.bytes() + self.free.with(|free| free.capacity()) * 4
     }
 }
+
+/// A solve's threads read the space at once.
+#[cfg(feature = "std")]
+const _: () = { const fn sync<T: Sync + Send>() {} sync::<Space>() };
 
 #[cfg(test)]
 mod tests {

@@ -10,3 +10,8 @@ publish = false
 
 [dev-dependencies]
 rand = "0.9"
+
+[features]
+default = ["std"]
+# A `Space` shared by threads (`Sync`): chunks made once under a lock.
+std = []
