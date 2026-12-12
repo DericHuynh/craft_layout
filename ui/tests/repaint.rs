@@ -655,6 +655,63 @@ fn long_lists_repaint_exactly() {
     }
 }
 
+/// Rows far below what shows wait with their subtrees unvisited (paint
+/// builds what comes near): edited, restyled, resized and moved while far,
+/// then scrolled to by long and short steps, they repaint exactly.
+#[test]
+fn far_rows_build_when_they_come_near() {
+    let rows = HostCell::new((0..600u32).map(|i| (i, format!("Row {i}"))).collect::<Vec<_>>());
+    let marked = HostCell::new(Vec::<u32>::new());
+    let tall = HostCell::new(500u32);
+    let (r, m, t) = (rows.clone(), marked.clone(), tall.clone());
+    let mut app = WebApp::rx(420.0, 600.0, move |cx| {
+        let tall = cx.derive(move |cx| t.get(cx));
+        let marked = cx.derive(move |cx| m.get(cx));
+        column()
+            .p_2()
+            .child(column().id(Ids::Long).h(px(560.0)).overflow_y_scroll().border_1().child(for_each(move |cx| r.get(cx).into_iter().map(|row| (row.0, row))).pairs().row(move |row| {
+                let item = row.item;
+                let id = row.cx[item].0;
+                rx::row().items_center()
+                    .style_with(move |cx, s| if cx[tall] == id { s.h_12() } else { s.h_6() })
+                    .px_2()
+                    .border_b_1()
+                    .item(column().child(text(move |cx| Text::data(cx[item].1.clone()))), |it| it.flex_1())
+                    .child(column().w_8().h_3().style_with(move |cx, s| if cx[marked].contains(&id) { s.bg(rgb(0xdc2626)) } else { s.bg(rgb(0x2563eb)) }))
+                    .into()
+            })))
+            .into()
+    });
+    app.check_frames();
+    let mut rng = Rng(0xfa12);
+    let mut now = 0.0;
+    let mut next = 10_000;
+    for _ in 0..200 {
+        match rng.below(9) {
+            0 => {
+                let at = rng.below(600) as usize;
+                rows.update(|rows| if let Some(row) = rows.get_mut(at) { row.1.push('+'); });
+            }
+            1 => {
+                let at = rng.below(600) as usize;
+                next += 1;
+                rows.update(|rows| rows.insert(at.min(rows.len()), (next, format!("New {next}"))));
+            }
+            2 => {
+                let at = rng.below(600) as usize;
+                rows.update(|rows| if at < rows.len() { rows.remove(at); });
+            }
+            3 => marked.update(|m| m.push(rng.below(600) as u32)),
+            4 => tall.set(rng.below(600) as u32),
+            5 | 6 => app.wheel(200.0, 300.0, 0.0, rng.below(4000) as f32 - 1600.0, Default::default()),
+            7 => app.wheel(200.0, 300.0, 0.0, rng.below(200) as f32 - 100.0, Default::default()),
+            _ => app.pointer_move(20.0 + rng.below(380) as f32, 20.0 + rng.below(560) as f32, Default::default()),
+        }
+        now += 16.0;
+        app.frame(now);
+    }
+}
+
 /// A UI drawing every command the frame format has: gradients, shadows,
 /// dashed and uneven borders, rings, glyphs, every path command, icons and
 /// clips.

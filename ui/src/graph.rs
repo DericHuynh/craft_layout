@@ -621,6 +621,9 @@ pub(crate) struct Node {
     /// Its segment was not built: it lies far outside what the frame shows
     /// (`FRAMEWORK.md` §12, `frame::culled`); built when it comes near.
     pub(crate) stale: bool,
+    /// Its children were not visited when it last was: they wait with it
+    /// (`frame::waits_below`), unbuilt, and its next visit builds them.
+    pub(crate) below_waits: bool,
     // Paint inputs (`inputs::Watched`): every write is noted.
     /// Whether the style sets any text property; painting passes the
     /// inherited text style through unchanged otherwise.
@@ -814,6 +817,7 @@ impl Graph<'_> {
             note("node.effect_root", node.effect_root);
             note("node.rtl", node.rtl);
             note("node.stale", node.stale);
+            note("node.below_waits", node.below_waits);
             note("node.z_children", node.z_children > 0);
             note("node.sets_text", *node.sets_text);
             if let Some(part) = node.text_part.get() {
@@ -1180,6 +1184,7 @@ impl Node {
             floor: crate::style::ContentFloor::None,
             rtl: false,
             stale: false,
+            below_waits: false,
             sets_text: Watched::new(false),
             z_children: 0,
             id: None,

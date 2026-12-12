@@ -2284,6 +2284,11 @@ impl Graph<'_> {
         // Far outside what the frame shows, its segment waits (`culled`).
         let distance = self.cull_distance_at(at.raw, el, data, &mine, layer);
         let culled = distance.is_some();
+        // Waiting with children never built: a visit that builds it builds
+        // them. Waiting, its descendants may wait with it, unvisited.
+        let subtree = subtree || (data.below_waits && !culled);
+        let deferred = if culled { self.waits_below(el) } else { None };
+        let below_waits = deferred.is_some() || (!subtree && data.below_waits);
         let segment = if culled {
             // Its bounds, which its extent covers, and nothing drawn.
             let mut waiting = Segment::default();
@@ -2348,9 +2353,20 @@ impl Graph<'_> {
         };
         let mut children = scratch.lists.pop().unwrap_or_default();
         children.clear();
-        children.extend(self.children(el));
+        match deferred {
+            // Its descendants wait unvisited: none is queued (each would
+            // wait), and those with children build them when visited.
+            Some(below) => for d in below {
+                let has_children = self.tree.first_child(d).is_some();
+                if let Some(data) = self.data_mut(d) {
+                    data.queued = 0;
+                    data.below_waits = has_children;
+                }
+            },
+            None => children.extend(self.children(el)),
+        }
         let offset = at.offset;
-        Some(Recompute { el, segment, stale: distance, extent, ink, clipping, inherited: next_inherited, place: next_place, layer: next_layer, dormant: next_dormant, children, next: 0, subtree, offset })
+        Some(Recompute { el, segment, stale: distance, extent, ink, clipping, inherited: next_inherited, place: next_place, layer: next_layer, dormant: next_dormant, children, next: 0, subtree, offset, below_waits })
     }
 
     /// `el`'s segment when only layout moved it since it was built (`dirty::
@@ -2437,7 +2453,7 @@ impl Graph<'_> {
     /// segment, extent and ink. Returns the extent and the ink, in its
     /// parent's frame.
     fn close_recompute(&mut self, done: Recompute, scratch: &mut Scratch) -> (IRect, IRect) {
-        let Recompute { el, segment, stale, extent, ink, children, offset, .. } = done;
+        let Recompute { el, segment, stale, extent, ink, children, offset, below_waits, .. } = done;
         scratch.lists.push(children);
         // Rotated: its subtree's extent and ink, through the rotation, in
         // its parent's content space.
@@ -2450,6 +2466,7 @@ impl Graph<'_> {
         let newly_stale = stale.is_some() && self.data(el).is_some_and(|data| !data.stale);
         if let Some(data) = self.data_mut(el) {
             data.stale = stale.is_some();
+            data.below_waits = below_waits;
             data.segment = segment;
             data.queued &= !(dirty::OWN | dirty::SUBTREE | dirty::MOVED);
             data.painted = frame as u32;
@@ -2721,6 +2738,46 @@ impl Graph<'_> {
             return None;
         }
         Some(gap as i64)
+    }
+
+    /// The descendants of `el`, whose segment waits, if they may all wait
+    /// with it unvisited: none drew anything as of the last frame (no old
+    /// pixels to damage), and each lies within its layout rectangle and
+    /// draws nothing past its own (`cull_distance_at`'s tests), under no
+    /// transform, scroll offset or layer of its own. Each would wait too
+    /// (it is at least as far from the demand), and `el`'s extent, its
+    /// bounds grown, holds theirs; it comes near first.
+    fn waits_below(&self, el: El) -> Option<Vec<El>> {
+        let outer = self.tree.layout(el)?;
+        let mut below = Vec::new();
+        let mut stack: Vec<El> = self.tree.children(el).collect();
+        if stack.is_empty() { return None; }
+        // A larger subtree is visited (the test would cost about as much).
+        const MOST: usize = 4096;
+        while let Some(d) = stack.pop() {
+            if below.len() == MOST { return None; }
+            let data = self.data(d)?;
+            if !damage::is_empty(&data.ink.get()) || !damage::is_empty(&data.segment.drawn) || data.effect_root || data.scroll().is_some() || rotates(data) {
+                return None;
+            }
+            let style = &data.style;
+            if style.transform.is_some() || style.sticky.is_some() || !style.shadows.is_empty() || style.outline.iter().any(|&w| w > 0.0) {
+                return None;
+            }
+            // Laid out where `el` is (none hidden: a hidden one draws
+            // nothing, nor does what is under it).
+            if let Some(r) = self.tree.layout(d)
+                && (r.x[0] < outer.x[0] || r.x[1] > outer.x[1] || r.y[0] < outer.y[0] || r.y[1] > outer.y[1])
+            {
+                return None;
+            }
+            below.push(d);
+            stack.extend(self.tree.children(d));
+        }
+        if self.compositor.layers.iter().any(|l| below.contains(&l.el)) || self.compositor.dormant.iter().any(|l| below.contains(&l.el)) {
+            return None;
+        }
+        Some(below)
     }
 
     /// Build the segments of waiting elements that came near (a scroll or
@@ -4509,6 +4566,8 @@ struct Recompute {
     children: Vec<El>,
     next: usize,
     subtree: bool,
+    /// Its children wait unbuilt (`Node::below_waits`).
+    below_waits: bool,
     /// Its corner less its parent's (`offset_px`): what it keeps is from
     /// its corner, its children's rectangles from theirs moved by theirs.
     offset: (i32, i32),

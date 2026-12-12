@@ -159,7 +159,16 @@ impl Graph<'_> {
         // `covers`, in device pixels: the extent holds the element's drawn
         // rectangle and every showing child's extent.
         let extent = parent.device(data.extent_in());
-        if paint.uncovered.is_none() {
+        // Under a waiting subtree, unvisited (`waits_below`), it has no
+        // extent yet: its root's, which holds its bounds, stands for it,
+        // and it lies outside every damage rectangle until built.
+        let unvisited = data.below_waits || self.parent(el).and_then(|p| self.data(p)).is_some_and(|p| p.below_waits);
+        // What waits never shows: it is built before it comes near.
+        let waiting = data.stale || self.parent(el).and_then(|p| self.data(p)).is_some_and(|p| p.below_waits);
+        if waiting && paint.uncovered.is_none() && Graph::visible(data) && damage::intersects(&place.device(segment.drawn), &self.viewport_px()) {
+            paint.uncovered = Some(format!("{el:?} waits unbuilt but shows: drawn {:?}", place.device(segment.drawn)));
+        }
+        if paint.uncovered.is_none() && !unvisited {
             if !damage::includes_rect(&extent, &place.device(segment.drawn)) {
                 paint.uncovered = Some(format!("{el:?}: extent {extent:?} misses its drawn {:?}", place.device(segment.drawn)));
             }
@@ -375,7 +384,8 @@ pub(crate) fn check_frame(graph: &Graph, before: &FullPaint, after: &FullPaint, 
     for (el, fresh) in &after.segments {
         // A segment that waits (demand-driven paint) is checked when it is
         // built; until then it lies outside every damage rectangle.
-        if graph.data(*el).is_some_and(|data| data.stale) {
+        // So does one under a waiting subtree, unvisited (`waits_below`).
+        if graph.data(*el).is_some_and(|data| data.stale) || graph.parent(*el).and_then(|p| graph.data(p)).is_some_and(|data| data.below_waits) {
             continue;
         }
         let cached = graph.data(*el).map(|data| &data.segment);

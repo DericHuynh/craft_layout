@@ -1040,6 +1040,7 @@ Outputs are the scene, hit testing, accessibility and the layout values the app 
 
 - An undemanded attribute that becomes dirty is *marked stale* instead of recomputed. It is recomputed when an output reads it, as in Adapton's demanded computation graph.
 - **Paint is demand-driven by the viewport.** `seg(n)` for a node whose `A(n) · ext(n)` lies outside every scrollport, plus a margin, is not built; a scroll that brings it into view demands it. A 10,000-row list then builds about 30 segments, not 10,000.
+  A waiting node's subtree waits with it, unvisited (`frame::waits_below`), when nothing in it drew as of the last frame and every descendant lies inside the node's layout rectangle and draws nothing past its own (no transform, sticky offset, shadow, outline, rotation, scroll offset or layer): each descendant is then at least as far from the demand, and the node's extent, its bounds grown, holds theirs. The node is marked (`below_waits`), and whichever visit builds it builds its children. Mounting or filtering in many rows then visits each row's top, not its every element; the frame checker requires that nothing waiting shows on the canvas.
 - **Layout is demanded by sizes.** A row's height contributes to the list's scroll extent, so it is demanded even off-screen, but its *internal* layout is not, unless its height depends on it (§12.2).
 
 ### 12.2 Relayout boundaries, derived
