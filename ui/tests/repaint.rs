@@ -1108,3 +1108,74 @@ fn reused_rows_repaint_exactly_and_say_their_keys() {
         assert_eq!(shown, want, "step {step}: the rows say their keys, in order");
     }
 }
+
+/// Pages kept mounted and hidden by style, switched back and forth between
+/// frames (the gallery's shell): the page hidden at the end leaves no
+/// pixels behind.
+#[test]
+fn pages_switched_between_frames_repaint_exactly() {
+    let page = HostCell::new(0u32);
+    let visited = HostCell::new(vec![0u32]);
+    let (p, v) = (page.clone(), visited.clone());
+    let mut app = WebApp::rx(600.0, 400.0, move |cx| {
+        let page = cx.derive(move |cx| p.get(cx));
+        let visited = cx.derive(move |cx| v.get(cx));
+        let mut content = rx::div();
+        for this in 0..3u32 {
+            // Mounted when first visited, as the gallery's pages are. A
+            // card below others: hidden, its box goes to the page's corner,
+            // away from where it showed.
+            let shown = rx::show(move |cx| cx[visited].contains(&this)).then(move |Row { cx, .. }| {
+                // A container query: columns by the grid's own width (none
+                // once hidden), as the gallery's dashboard has.
+                let size = cx.bounds_cell();
+                let card = rx::div().p_4().rounded_xl().border_1().shadow_sm().bg(rgb(0xffffff)).h(px(200.0 + 40.0 * this as f32))
+                    .child(text(move |_| Text::data(format!("Page {this}"))));
+                let first = rx::div().p_4().h(px(120.0)).child(text(move |_| Text::data(format!("Head {this}"))));
+                let tiles = rx::grid().gap_4().bounds(size).style_with(move |cx, s| s.grid_cols(if cx[size].width > 300.0 { 2 } else { 1 }))
+                    .child(rx::div().p_4().h(px(80.0)).rounded_xl().shadow_sm().bg(rgb(0xffffff)).child(text(|_| Text::fixed("A"))))
+                    .child(rx::div().p_4().h(px(80.0)).rounded_xl().shadow_sm().bg(rgb(0xffffff)).child(text(|_| Text::fixed("B"))));
+                rx::div().gap_4().child(first).child(tiles).child(card).into()
+            });
+            content = content.child(rx::div().style_with(move |cx, s| if cx[page] == this { s } else { s.hidden() }).child(shown));
+        }
+        rx::row().size_full().bg(rgb(0xf4f4f5)).child(rx::div().w(px(100.0))).item(rx::div().min_h_0().scroll_y().child(content), |it| it.flex_1()).into()
+    });
+    app.check_frames();
+    app.frame(0.0);
+    let mut now = 0.0;
+    for seq in [&[1u32][..], &[1, 0, 1], &[2, 0], &[0], &[2, 1, 2], &[0, 0], &[1, 2, 1, 0, 2]] {
+        for &to in seq {
+            page.set(to);
+            visited.update(|v| if !v.contains(&to) { v.push(to) });
+            app.harness().advance(0.0);
+        }
+        now += 16.0;
+        app.frame(now);
+    }
+}
+
+/// A box that both moves and resizes (a count right-aligned in its row,
+/// growing and shrinking) carries its children: their old pixels go from
+/// where they were.
+#[test]
+fn moved_and_resized_boxes_repaint_their_children_exactly() {
+    let n = HostCell::new(5u32);
+    let c = n.clone();
+    let mut app = WebApp::rx(500.0, 200.0, move |cx| {
+        let n = cx.derive(move |cx| c.get(cx));
+        rx::column().p_4().child(
+            rx::row().justify_between().items_center().h(px(40.0)).px_3().border_1().rounded_lg()
+                .child(text(|_| Text::fixed("Tickets")))
+                .child(rx::div().px_2().child(text(move |cx| Text::data(format!("{} of 10000", cx[n]))))),
+        ).into()
+    });
+    app.check_frames();
+    app.frame(0.0);
+    let mut now = 0.0;
+    for v in [1667u32, 4, 10000, 77, 1, 123456, 9] {
+        n.set(v);
+        now += 16.0;
+        app.frame(now);
+    }
+}

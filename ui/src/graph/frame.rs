@@ -2321,6 +2321,14 @@ impl Graph<'_> {
             moved
         } else { compute_segment_at(&self.tree, &mut self.win.text, el, data, inherited, self.win.scale, || at.raw) };
         scratch.pieces.clear();
+        // Hidden now: what its subtree drew goes, where it drew it. Below
+        // it, layout puts the hidden elements anywhere (the hidden box's
+        // corner), so their own diffs damage where they are now, not
+        // where they showed: its ink, from its place as of the last frame,
+        // covers every old pixel of the subtree.
+        if !scratch.full && !Graph::visible(data) && !damage::is_empty(&data.ink.get()) {
+            scratch.pieces.push(place.device(data.ink_in()));
+        }
         // Its old segment, from its corner now (it moved by whole pixels
         // since it was stored when `at` differs).
         let was = data.at();
@@ -2901,7 +2909,7 @@ impl Graph<'_> {
                         _ => updates.push((c.el, rect)),
                     }
                 }
-                super::record_updates(updates.into_iter().map(|(_, r)| r));
+                super::record_updates(updates.into_iter().map(|(_, rect)| super::Update { rect, kind: super::UpdateKind::Paint }));
             }
             for index in core::iter::once(None).chain((0..self.compositor.layers.len()).map(Some)) {
                 let tag = index.map(|i| i as u16);
@@ -2937,7 +2945,35 @@ impl Graph<'_> {
         self.paint_dirty = self.compositor.needs_frames(frame);
         // A full frame repaints everything: nothing to move.
         let moves = if full { self.moves.clear(); Vec::new() } else { core::mem::take(&mut self.moves) };
+        self.record_flashes(full, canvas);
         Frame { moves, damage, passes, full, layers, retired, composited: self.compositing, composite }
+    }
+
+    /// With update flashes on: this frame's layout moves, each its
+    /// subtree's ink where it is now on the canvas, and a full repaint as
+    /// the canvas (`super::set_flash_updates`).
+    fn record_flashes(&mut self, full: bool, canvas: IRect) {
+        let moved = core::mem::take(&mut self.flash_layout);
+        if !super::flash_updates() {
+            return;
+        }
+        let mut updates = Vec::new();
+        if full {
+            updates.push(super::Update { rect: canvas, kind: super::UpdateKind::Full });
+        }
+        for el in moved {
+            // Hidden, or inside a hidden one: its ink is empty, and it is
+            // skipped below.
+            if self.data(el).is_none_or(|data| !Graph::visible(data)) { continue; }
+            let (_, place, layer) = self.context_at(el);
+            if layer.is_some() { continue; }
+            let Some(data) = self.data(el) else { continue };
+            let rect = damage::intersection(&place.device(data.ink_in()), &canvas);
+            if !damage::is_empty(&rect) {
+                updates.push(super::Update { rect, kind: super::UpdateKind::Layout });
+            }
+        }
+        super::record_updates(updates);
     }
 
     /// The passes for `damage` over the scope's elements: each rectangle's
@@ -3067,7 +3103,18 @@ impl Graph<'_> {
         // (`shift_run`), else row by row as any other carry.
         let runs = self.tree.take_runs();
         let mut spilled: Vec<(El, (i32, i32))> = Vec::new();
+        let flash = super::flash_updates();
         for (first, count, by) in runs {
+            if flash {
+                // Rows a run moved, for the update flashes (a few hundred
+                // at most: those past the canvas show nothing).
+                let mut at = Some(first);
+                for _ in 0..count.map_or(512, |n| (n as usize).min(512)) {
+                    let Some(el) = at else { break };
+                    self.flash_layout.push(el);
+                    at = self.tree.next_sibling(el);
+                }
+            }
             if !self.shift_run(first, count.map(|n| n as usize), by, &mut spilled) {
                 let mut at = Some(first);
                 for _ in 0..count.map_or(usize::MAX, |n| n as usize) {
@@ -3094,6 +3141,9 @@ impl Graph<'_> {
         };
         let mut moved = self.tree.take_moved();
         moved.extend(spilled_moved);
+        if flash {
+            self.flash_layout.extend(moved.iter().copied().chain(carried.iter().map(|&(el, _)| el)));
+        }
         let slid = self.slide(&carried, &once);
         // Marked by index: the moves and the carried test each in O(1).
         let mark: Vec<bool> = if slid.is_empty() { Vec::new() } else {
@@ -3111,7 +3161,14 @@ impl Graph<'_> {
             // region holds what its children show.
             let flags = crate::invalidation::flags_for(crate::invalidation::class::LAYOUT);
             let region = self.data(el).is_some_and(clips);
-            self.invalidate_with(el, (if region { flags } else { flags & !dirty::REGION }) | dirty::MOVED);
+            // Its corner moved (and its size changed, or it would have
+            // carried): its descendants moved with it, each at its offset
+            // from it as before, so none is queued, and their old pixels
+            // are where it was. Its extent, as of the frame, goes
+            // (`dirty::FORCE`), as a carry's does.
+            let corner = self.tree.first_child(el).is_some() && self.data(el).is_some_and(|data| data.painted != 0 && data.at() != offset_px(&self.tree, el));
+            let force = if corner { dirty::FORCE } else { 0 };
+            self.invalidate_with(el, (if region { flags } else { flags & !dirty::REGION }) | dirty::MOVED | force);
             // Gap rules follow the children.
             if let Some(parent) = self.parent(el)
                 && self.data(parent).is_some_and(|data| data.style.gap_rules.iter().any(Option::is_some))

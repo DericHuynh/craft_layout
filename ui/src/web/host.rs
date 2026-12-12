@@ -290,16 +290,19 @@ pub fn ime_ptr() -> *const f32 {
     with_host(|host| host.ime.as_ptr())
 }
 
-/// The rectangles of elements that repainted since the last call, while
-/// `debug::set_flash_updates` is on: how many, as `[x0, y0, x1, y1]` device
-/// pixels each at [`updates_ptr`].
+/// The updates since the last call, while `debug::set_flash_updates` is
+/// on: how many, as `[x0, y0, x1, y1, kind]` each at [`updates_ptr`]
+/// (device pixels; kind 0 repainted, 1 layout moved or resized it, 2 the
+/// frame repainted the whole canvas).
 pub fn updates() -> usize {
+    use crate::debug::UpdateKind;
     with_host(|host| {
         host.updates.clear();
-        for r in crate::debug::take_updates() {
-            host.updates.extend([r.x0, r.y0, r.x1, r.y1]);
+        for u in crate::debug::take_updates() {
+            let kind = match u.kind { UpdateKind::Paint => 0, UpdateKind::Layout => 1, UpdateKind::Full => 2 };
+            host.updates.extend([u.rect.x0, u.rect.y0, u.rect.x1, u.rect.y1, kind]);
         }
-        host.updates.len() / 4
+        host.updates.len() / 5
     })
 }
 

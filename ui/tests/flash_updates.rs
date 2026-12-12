@@ -35,7 +35,9 @@ fn flashes_cover_what_repainted_and_only_while_on() {
     app.frame(32.0);
     let updates = debug::take_updates();
     assert!(!updates.is_empty(), "the count's change is recorded");
-    for r in &updates {
+    for u in &updates {
+        let r = &u.rect;
+        if u.kind != debug::UpdateKind::Paint { continue; }
         assert!(r.x0 < r.x1 && r.y0 < r.y1, "{r:?} is not empty");
         assert!(r.y0 >= 100 && r.y1 <= 140, "{r:?} is the count's row, not the static text");
         assert!(r.x0 >= 0 && r.x1 <= 300, "{r:?} is on the canvas");
@@ -44,5 +46,34 @@ fn flashes_cover_what_repainted_and_only_while_on() {
     assert!(debug::take_updates().is_empty());
     app.frame(48.0);
     assert!(debug::take_updates().is_empty(), "a frame with no change records nothing");
+    debug::set_flash_updates(false);
+}
+
+/// A box that grows pushes what follows down: layout flashes mark what
+/// moved, where it is now; a full repaint flashes the canvas.
+#[test]
+fn layout_moves_and_full_repaints_flash_as_such() {
+    let tall = HostCell::new(40.0f32);
+    let t = tall.clone();
+    let mut app = WebApp::rx(300.0, 300.0, move |cx| {
+        let h = cx.derive(move |cx| t.get(cx));
+        rx::column()
+            .child(rx::div().bg(rgb(0xe0e7ff)).style_with(move |cx, s| s.h(px(cx[h]))))
+            .child(rx::div().h(px(30.0)).bg(rgb(0xfef3c7)).child(text(|_| Text::fixed("Below"))))
+            .into()
+    });
+    app.frame(0.0);
+    debug::set_flash_updates(true);
+    debug::take_updates();
+    tall.set(100.0);
+    app.frame(16.0);
+    let updates = debug::take_updates();
+    let layout: Vec<_> = updates.iter().filter(|u| u.kind == debug::UpdateKind::Layout).collect();
+    assert!(layout.iter().any(|u| u.rect.y0 == 100 && u.rect.y1 == 130), "the row below moved to 100..130: {updates:?}");
+    assert!(updates.iter().all(|u| u.kind != debug::UpdateKind::Full), "{updates:?}");
+    app.repaint_all();
+    app.frame(32.0);
+    let updates = debug::take_updates();
+    assert!(updates.iter().any(|u| u.kind == debug::UpdateKind::Full && u.rect.x1 == 300 && u.rect.y1 == 300), "{updates:?}");
     debug::set_flash_updates(false);
 }

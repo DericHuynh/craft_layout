@@ -45,11 +45,33 @@ crate::local::ui_local! {
     static CLIPS_CUT: core::cell::Cell<bool> = core::cell::Cell::new(false);
     static PIXEL_MOVES: core::cell::Cell<bool> = core::cell::Cell::new(pixel_moves_by_default());
     static FLASH_UPDATES: core::cell::Cell<bool> = core::cell::Cell::new(false);
-    static UPDATES: core::cell::RefCell<Vec<crate::damage::IRect>> = core::cell::RefCell::new(Vec::new());
+    static UPDATES: core::cell::RefCell<Vec<Update>> = core::cell::RefCell::new(Vec::new());
 }
 
-/// Record, each frame, the device-pixel rectangles of the elements whose
-/// paint changed (`take_updates`), for a host to flash them as a devtools
+/// What an update flash shows (`take_updates`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateKind {
+    /// The element repainted: the rectangle is around what it repainted.
+    Paint,
+    /// Layout moved or resized the element: the rectangle is its subtree's
+    /// ink where it is now.
+    Layout,
+    /// The frame repainted the whole canvas (a theme, a resize, transforms
+    /// coming or going): the rectangle is the canvas.
+    Full,
+}
+
+/// One flash: a device-pixel rectangle of the canvas and what happened
+/// there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Update {
+    pub rect: crate::damage::IRect,
+    pub kind: UpdateKind,
+}
+
+/// Record, each frame, what changed on the canvas (`take_updates`): the
+/// elements that repainted, those layout moved or resized, and frames that
+/// repainted everything, for a host to flash them as a devtools
 /// "highlight updates" mode does. Off by default: off, nothing is recorded.
 pub fn set_flash_updates(on: bool) {
     FLASH_UPDATES.with(|cell| cell.set(on));
@@ -63,15 +85,14 @@ pub fn flash_updates() -> bool {
     FLASH_UPDATES.with(core::cell::Cell::get)
 }
 
-/// The rectangles recorded since the last call (`set_flash_updates`), in
-/// device pixels of the canvas: per frame, one per element that repainted,
-/// around what it repainted.
-pub fn take_updates() -> Vec<crate::damage::IRect> {
+/// The updates recorded since the last call (`set_flash_updates`), in
+/// device pixels of the canvas, frame by frame.
+pub fn take_updates() -> Vec<Update> {
     UPDATES.with(|u| core::mem::take(&mut *u.borrow_mut()))
 }
 
-pub(crate) fn record_updates(rects: impl IntoIterator<Item = crate::damage::IRect>) {
-    UPDATES.with(|u| u.borrow_mut().extend(rects));
+pub(crate) fn record_updates(updates: impl IntoIterator<Item = Update>) {
+    UPDATES.with(|u| u.borrow_mut().extend(updates));
 }
 
 /// `CRAFT_PIXEL_MOVES` set (a std build): pixel moves on from the start, so
@@ -1341,6 +1362,9 @@ pub(crate) struct WindowState {
     /// Damage from segment diffs, which unchanged opaque fills painted later
     /// can cover.
     candidates: Vec<frame::Candidate>,
+    /// With update flashes on: the elements layout moved or resized this
+    /// frame (`take_moved`), for `paint_frame` to record.
+    flash_layout: Vec<El>,
     /// Frames painted.
     frame: u64,
     /// The next frame repaints everything.
@@ -1864,6 +1888,7 @@ pub(crate) fn install(width: f32, height: f32) {
         dirty: Vec::new(),
         damage: Vec::new(),
         candidates: Vec::new(),
+        flash_layout: Vec::new(),
         frame: 0,
         full_repaint: true,
         scale: 1.0,
