@@ -143,7 +143,13 @@ pub(crate) fn shared(params: LayoutParams) -> alloc::sync::Arc<LayoutParams> {
 
 /// `own`, shared with an equal one lately taken.
 fn owned(own: super::Own) -> alloc::sync::Arc<super::Own> {
-    OWNS.with(|kept| share(&mut kept.borrow_mut(), own, |o, v| **o == *v, alloc::sync::Arc::new))
+    // Styles are interned (`Styles::intern`), and a kept one is alive, so an
+    // equal style is the same one: compared by address, a miss costs only
+    // a new record, where comparing whole styles cost each lookup up to
+    // `KEPT` style comparisons.
+    OWNS.with(|kept| share(&mut kept.borrow_mut(), own, |o, v| {
+        o.kind == v.kind && o.scroll == v.scroll && o.anchor == v.anchor && o.viewport == v.viewport && alloc::sync::Arc::ptr_eq(&o.style, &v.style)
+    }, alloc::sync::Arc::new))
 }
 
 /// `values` resolved, shared with an equal value lately made.
@@ -420,11 +426,8 @@ impl Live {
         let befores = rects.take_befores();
         // Each slot once, with what it was before them all, in the order
         // first written (the walk's: siblings in order).
-        let mut order: Vec<usize> = (0..befores.len()).collect();
-        order.sort_by_key(|&k| (befores[k].0, k));
-        order.dedup_by_key(|k| befores[*k].0);
-        order.sort_unstable();
-        let changed = order.into_iter().map(|k| befores[k]).filter_map(|(s, old)| {
+        let mut seen = hashbrown::HashSet::with_capacity(befores.len());
+        let changed = befores.iter().copied().filter(|(s, _)| seen.insert(*s)).filter_map(|(s, old)| {
             let el = craft_scene::El::from_index(s);
             if !self.has(el) { return None; }
             Some((el, (old, rects.get(s)?)))

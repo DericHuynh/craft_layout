@@ -567,6 +567,22 @@ fn fingerprint(style: &Style) -> u64 {
         style.sticky.is_some(), style.layout.is_some(), style.grid_areas.is_some(), style.outline_color.is_some()];
     h.write_u32(flags.iter().fold(0u32, |acc, &f| (acc << 1) | f as u32));
     h.write_usize(style.shadows.len());
+    // Text and color: the fields that tell a template row's text spans and
+    // their states apart (bold or not, one color or another), so a bucket
+    // holds styles that are likely equal rather than every span's.
+    let rgba = |h: &mut dyn Hasher, c: Option<crate::style::Rgba>| match c {
+        Some(c) => for x in [c.r, c.g, c.b, c.a] { num(h, x) },
+        None => h.write_u8(0xff),
+    };
+    let text = &style.text;
+    for x in [text.size, text.tracking, text.stretch] { num(&mut h, x.unwrap_or(f32::INFINITY)); }
+    h.write_u32(text.weight.map_or(u32::MAX, u32::from));
+    h.write_u32(text.font.map_or(u32::MAX, u32::from));
+    h.write_u8(text.italic.map_or(2, u8::from) | text.no_wrap.map_or(2, u8::from) << 2 | text.ellipsis.map_or(2, u8::from) << 4);
+    rgba(&mut h, text.color);
+    if let Some(crate::style::Background::Solid(c)) = &style.bg { rgba(&mut h, Some(*c)); }
+    for c in style.border_color { rgba(&mut h, c); }
+    rgba(&mut h, style.outline_color);
     discriminant(&style.display).hash(&mut h);
     discriminant(&style.direction).hash(&mut h);
     discriminant(&style.position).hash(&mut h);

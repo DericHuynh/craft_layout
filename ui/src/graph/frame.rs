@@ -2510,6 +2510,16 @@ impl Graph<'_> {
         if !self.data(el).is_some_and(Graph::visible) {
             return;
         }
+        // Nothing drawn as of the last frame (made since, as a mounting
+        // row's elements are): its ink covers its subtree's footprints, so
+        // every rectangle below is empty and the walk to its place is
+        // skipped. Effect layers below are left to the walk (their
+        // pixels are theirs).
+        if self.data(el).is_some_and(|data| crate::damage::is_empty(&data.ink.get()) && crate::damage::is_empty(&data.segment.bounds) && crate::damage::is_empty(&data.segment.drawn))
+            && (self.tree.first_child(el).is_none() || self.compositor.effect_roots().next().is_none())
+        {
+            return;
+        }
         let (_, place, layer) = match self.damage_memo.take() {
             Some(mut memo) => {
                 let context = self.context_memo(el, &mut memo);

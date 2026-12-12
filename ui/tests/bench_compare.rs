@@ -191,8 +191,10 @@ fn case(n: usize, rounds: usize, reps: usize) {
             xs[1].push(frame!(1, &mut app));
             run_action(Act::Next);
             xs[2].push(frame!(2, &mut app));
-            for k in 0..n / 10 {
-                let i = (k * 10 + r) % keys.len();
+            // `BC_MARK=<k>`: mark k rows, spread over the list, instead of n/10.
+            let marks = std::env::var("BC_MARK").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(n / 10);
+            for k in 0..marks {
+                let i = (k * (keys.len() / marks.max(1)) + r) % keys.len();
                 store.update(&keys[i], |m| m.unread = !m.unread);
             }
             xs[3].push(frame!(3, &mut app));

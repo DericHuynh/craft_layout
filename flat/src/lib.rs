@@ -2307,9 +2307,14 @@ impl Tree {
         // A node bounded by its min-content reads its whole subtree's,
         // which no member carries: an edit below it lays it out again.
         let edited = dirty.len();
+        // Ancestors walked already: the walk from one is the same each time,
+        // so it stops there (the walks cost the nodes above the edits once,
+        // not once per edit below them).
+        let mut walked = engine::Members::with_capacity(edited);
         for k in 0..edited {
             let mut at = self.parent[dirty[k] as usize];
             while at != NONE {
+                if walked.insert(at, 0).is_some() { break; }
                 let frame = self.frame(at as usize);
                 // Its parent reads that bound in its own fold.
                 if frame.min_content_bounded(0) || frame.min_content_bounded(1) {
@@ -2412,9 +2417,14 @@ impl Tree {
         dirty.clear();
         self.dirty = dirty;
         self.reached.clear();
-        self.reached.extend(scratch.lengths[0].keys().chain(scratch.lengths[1].keys()).chain(scratch.contents[0].keys()).chain(scratch.contents[1].keys()));
-        self.reached.sort_unstable();
-        self.reached.dedup();
+        // The union of the four tables' keys, each table's once: a key is
+        // taken from the first table that has it (lookups, no sort).
+        let [l0, l1] = &scratch.lengths;
+        let [c0, c1] = &scratch.contents;
+        self.reached.extend(l0.keys());
+        self.reached.extend(l1.keys().filter(|&s| !l0.contains(s)));
+        self.reached.extend(c0.keys().filter(|&s| !l0.contains(s) && !l1.contains(s)));
+        self.reached.extend(c1.keys().filter(|&s| !l0.contains(s) && !l1.contains(s) && !c0.contains(s)));
         for axis in 0..2 { for (slot, content) in scratch.contents[axis].iter() { self.contents[axis].insert(slot, content); } }
         let laid_out = self.keep_lengths(&scratch.lengths, recheck);
         if let (Some(changed), Some((olds, laid)), Some(reframed)) = (changed, olds, reframed) {
@@ -2538,7 +2548,7 @@ impl Tree {
     }
 
     /// The slots the last solve laid out (a length or a kept content
-    /// computed), sorted, if it was incremental; nothing after a solve of
+    /// computed), each once, if it was incremental; nothing after a solve of
     /// the whole tree (the first, or from scratch). A child's place
     /// reads more than its siblings' sizes (a wrap breaks lines at what
     /// each asks for, a grid's content columns at their contents): below

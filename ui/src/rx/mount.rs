@@ -188,7 +188,6 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             // Its hover, focus and pressed styles come after its other
             // conditions, which they override.
             conditions.sort_by_key(|(c, _)| super::element::layer_rank(c));
-            let layer_names: Vec<String> = conditions.iter().map(|(c, _)| alloc::format!("when {}", c.describe())).collect();
             // Which conditions hold, a bit each: an output of the layout
             // family, from the graph's state.
             let holding: Option<Derived<'b, u64>> = if conditions.is_empty() { None } else {
@@ -216,7 +215,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                 };
                 let layers = base_layers.into_iter()
                     .chain((0..reactive.len()).map(|n| (alloc::format!("reactive {}", n + 1), Vec::new())))
-                    .chain(conditions.iter().zip(&layer_names).map(|((_, r), name)| (name.clone(), r.set_fields())))
+                    .chain(conditions.iter().map(|(c, r)| (alloc::format!("when {}", c.describe()), r.set_fields())))
                     .collect();
                 graph::send(Command::Layers(el, layers));
             }
