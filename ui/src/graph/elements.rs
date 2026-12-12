@@ -88,6 +88,9 @@ pub(crate) struct Elements {
     /// built it: edits are made through to it here, and a pass borrows it
     /// (`scene::with_live`), as laying out measures texts in the store.
     pub(super) scene: Option<alloc::boxed::Box<super::scene::Live>>,
+    /// The slots whose geometry may have moved, for the rules that read
+    /// it (`Touched`).
+    pub(crate) touched: Touched,
     /// Whether a pass has the scene: an edit then cannot reach it, and the
     /// next pass builds it again (`scene_stale`).
     pub(super) scene_lent: bool,
@@ -97,6 +100,42 @@ pub(crate) struct Elements {
 /// What a run's members reach from their parent's corner, less the run's
 /// shift: the farthest right and bottom, and the members whose own
 /// children overflow them (a reach looks into those).
+/// What the stages changed that a rule reading geometry depends on: the
+/// slots whose rectangle, style, scroll offset or place moved, and the
+/// parents of runs of children a shift moved together (`ui/OWNERSHIP.md`
+/// §4, the split: the columns are the owner's, the edges the graph's).
+/// Listed only while some rule reads geometry (`watched`); past `LISTED`
+/// slots, `all`.
+#[derive(Default)]
+pub(crate) struct Touched {
+    pub(crate) watched: bool,
+    pub(crate) slots: Vec<u32>,
+    pub(crate) shifted: Vec<u32>,
+    pub(crate) all: bool,
+}
+
+impl Touched {
+    /// Slots listed past this many: every reader runs again instead.
+    const LISTED: usize = 1 << 14;
+
+    #[inline]
+    pub(crate) fn note(&mut self, s: u32) {
+        if !self.watched || self.all { return; }
+        if self.slots.len() < Self::LISTED { self.slots.push(s) } else { self.all = true; self.slots = Vec::new(); }
+    }
+
+    pub(crate) fn note_shift(&mut self, parent: u32) {
+        if !self.watched || self.all { return; }
+        if self.shifted.len() < Self::LISTED { self.shifted.push(parent) } else { self.all = true; self.shifted = Vec::new(); }
+    }
+
+    /// What was listed since the last take; the lists emptied.
+    pub(crate) fn take(&mut self) -> (Vec<u32>, Vec<u32>, bool) {
+        let all = core::mem::replace(&mut self.all, false);
+        (core::mem::take(&mut self.slots), core::mem::take(&mut self.shifted), all)
+    }
+}
+
 #[derive(Default)]
 struct RunReach {
     stamp: u32,
@@ -128,7 +167,7 @@ impl Elements {
         debug_assert_eq!(root, 0, "the root is the first slot");
         let rects = alloc::rc::Rc::new(craft_scene::Rects::new());
         rects.track();
-        let mut tree = Elements { space, rects, corners: core::cell::RefCell::new(alloc::vec![(u32::MAX, 0, Lu::ZERO, Lu::ZERO); CORNERS]), epoch: core::cell::Cell::new(1), slots: Vec::new(), nodes: craft_space::Paged::new(), retired: Vec::new(), moved: Vec::new(), changes: Vec::new(), taken: 0, carried: Vec::new(), runs: Vec::new(), run_reach: Default::default(), scene: None, scene_lent: false, scene_stale: false };
+        let mut tree = Elements { space, rects, corners: core::cell::RefCell::new(alloc::vec![(u32::MAX, 0, Lu::ZERO, Lu::ZERO); CORNERS]), epoch: core::cell::Cell::new(1), slots: Vec::new(), nodes: craft_space::Paged::new(), retired: Vec::new(), moved: Vec::new(), changes: Vec::new(), taken: 0, carried: Vec::new(), runs: Vec::new(), run_reach: Default::default(), scene: None, scene_lent: false, scene_stale: false, touched: Touched::default() };
         let hidden = params.node.disabled;
         tree.slots.push(Slot { generation: 0, params: Some(super::scene::shared(params)), hidden });
         tree.nodes.push(Some(node));
@@ -300,6 +339,7 @@ impl Elements {
         }
         let el = El { index, generation: self.space.generation(index) };
         self.attach(el, parent, before.filter(|&b| self.parent(b) == Some(parent)));
+        self.touched.note(el.index);
         super::scene::linked(self, el);
         Some(el)
     }
@@ -324,6 +364,7 @@ impl Elements {
         self.attach(el, parent, before);
         let hidden = self.slot(parent).is_some_and(|slot| slot.hidden);
         self.set_hidden(el, hidden);
+        self.touched.note(el.index);
         super::scene::linked(self, el);
         true
     }

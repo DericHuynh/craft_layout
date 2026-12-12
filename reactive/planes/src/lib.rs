@@ -3331,6 +3331,21 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         (s, true)
     }
 
+    /// Wakes the rules that read each of `keys` in `c`, whatever its value
+    /// (none, for a source whose values live outside the graph: an owner's
+    /// columns, whose stage tells what it changed). A rule reading a key
+    /// took a member then (`get`, a missing key's ghost), so only keys some
+    /// rule read are found; any other costs a lookup.
+    pub fn touch<K: Ord + Clone, V, H: Under<B>>(&mut self, c: Keyed<K, V, H>, keys: impl IntoIterator<Item = K>) {
+        self.before_write();
+        let f = fam_of(c.of(self));
+        let col = self.keyed_ref::<K, V>(f);
+        for key in keys {
+            if let Some(s) = col.index.get(&key) { self.changed(id(f, s)); }
+        }
+        self.after_write();
+    }
+
     /// `key`'s value to change in place.
     pub fn get_mut<'a, K: Ord + Clone + 'a, V: 'a, H: Under<B>>(&'a mut self, c: Keyed<K, V, H>, key: &K) -> Option<&'a mut V> {
         self.before_write();

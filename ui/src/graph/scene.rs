@@ -503,15 +503,32 @@ pub(crate) fn pass(window: Xy<Lu>) -> Option<super::Laid> {
     let (changed, relinked) = with_live(|l| { l.inputs(window, scale, defaults); (l.resolved_changes(), core::mem::take(&mut l.relinked)) })?;
     if relinked { super::with(|g| g.geometry_changed()); }
     if !changed.is_empty() {
-        super::with(|g| { let changed = store_els(g, changed); g.take_resolved(changed) });
+        super::with(|g| {
+            let changed = store_els(g, changed);
+            for (el, _) in &changed { g.touched().note(el.slot_index() as u32); }
+            g.take_resolved(changed)
+        });
     }
     // An edit that found the scene busy: built again, read whole.
-    if stale() { ensure()?; with_live(|l| { l.inputs(window, scale, defaults); l.resolved_changes() }); }
+    if stale() {
+        ensure()?;
+        with_live(|l| { l.inputs(window, scale, defaults); l.resolved_changes() });
+        super::with(|g| { let t = g.touched(); t.all = t.watched; });
+    }
     check_resolved();
     let (rects, shifted) = with_live(Live::bounds_changes)?;
     // The scene has laid out the removals so far: their slots may be
     // numbers of new elements.
-    let laid = super::with(|g| { g.tree.release_retired(); (store_els(g, rects), store_els(g, shifted)) })?;
+    let laid = super::with(|g| {
+        g.tree.release_retired();
+        let laid: super::Laid = (store_els(g, rects), store_els(g, shifted));
+        // What geometry's readers hear of (`Touched`).
+        if g.touched().watched {
+            for (el, _) in &laid.0 { g.touched().note(el.slot_index() as u32); }
+            for (el, _) in &laid.1 { if let Some(p) = g.tree.parent(*el) { g.touched().note_shift(p.slot_index() as u32); } }
+        }
+        laid
+    })?;
     #[cfg(feature = "std")]
     report();
     Some(laid)

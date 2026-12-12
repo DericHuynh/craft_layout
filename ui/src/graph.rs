@@ -2306,6 +2306,12 @@ impl Graph {
         self.data(el).is_some_and(|data| data.style.concentric != 0)
     }
 
+    /// What the stages changed that geometry's readers depend on.
+    pub(crate) fn touched(&mut self) -> &mut elements::Touched { &mut self.tree.touched }
+
+    /// The element in slot `index`, if one is.
+    pub(crate) fn el_at(&self, index: u32) -> Option<El> { self.tree.at(index) }
+
     pub(crate) fn set_style(&mut self, el: El, style: Style) {
         if self.data(el).is_none() {
             return;
@@ -2317,6 +2323,7 @@ impl Graph {
         if self.data(el).is_some_and(|data| Arc::ptr_eq(&data.style, &shared) || **data.style == *shared) {
             return;
         }
+        self.tree.touched.note(el.slot_index() as u32);
         let style = &*shared;
         // Only its opacity, translation, scale or rotation changed (a fade,
         // a slide, a zoom or a turn): it may composite as an effect layer, and while it does,
@@ -2517,6 +2524,7 @@ impl Graph {
                 }
             });
             if offset != before {
+                self.tree.touched.note(el.slot_index() as u32);
                 self.scroll_epoch += 1;
                 let moved = (offset.0 - before.0).abs() + (offset.1 - before.1).abs();
                 self.scroll_travel += (moved * self.scale) as i64 + 2;
@@ -3030,7 +3038,7 @@ impl Graph {
     /// The signal of `el`'s layout facts (`facts_word`), kept after each
     /// layout with its bounds.
     pub(crate) fn resize(&mut self, width: f32, height: f32) {
-        if self.viewport != Xy::new(width, height) { self.scroll_epoch += 1; self.scroll_travel += i64::MAX / 4; }
+        if self.viewport != Xy::new(width, height) { self.scroll_epoch += 1; self.scroll_travel += i64::MAX / 4; { let t = &mut self.tree.touched; t.all = t.watched; } }
         self.viewport = Xy::new(width, height);
         scene::viewport(&mut self.tree, self.viewport);
         // Screen lengths are the only parameters that read the window; the

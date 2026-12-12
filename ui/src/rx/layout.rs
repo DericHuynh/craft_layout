@@ -84,6 +84,17 @@ struct Layout {
     all_states: Input<'static, u64>,
     /// The outputs asked for, by key: the element and what it asks.
     tracked: Keyed<'static, u32, (El, Track)>,
+    /// By slot, a member per element some output's geometry depends on
+    /// (its own, its ancestors'): no values, the store's columns hold
+    /// them; the round hook touches the slots the stages changed
+    /// (`Touched`), so an output runs again when what it read moved
+    /// (`ui/OWNERSHIP.md` §4, the split).
+    slots: Keyed<'static, u32, ()>,
+    /// By slot, a member per element whose subtree's geometry an output
+    /// depends on (a scroll range reads its content's reach).
+    subtree: Keyed<'static, u32, ()>,
+    /// Moves on when more changed than the store listed.
+    all_geometry: Input<'static, u64>,
 }
 
 crate::local::window_local! {
@@ -111,6 +122,11 @@ crate::local::window_local! {
     /// The geometry outputs, by key: the element, what it asks, and what
     /// it measured last (by its rule or by `round`).
     static READERS: RefCell<alloc::collections::BTreeMap<u32, (El, Track, Option<Out>)>> = RefCell::new(alloc::collections::BTreeMap::new());
+    /// The children of each parent whose `slots` member some output read:
+    /// a run's shift under the parent moves them without a write each.
+    static CHAIN_KIDS: RefCell<alloc::collections::BTreeMap<u32, alloc::collections::BTreeSet<u32>>> = RefCell::new(alloc::collections::BTreeMap::new());
+    /// Outputs reading a subtree's geometry (`subtree`).
+    static SUBTREE_READERS: core::cell::Cell<usize> = core::cell::Cell::new(0);
     /// Rows windowed regions measure, by region (`measurer`): each row's
     /// element and the height last told, and the region's handler.
     static MEASURES: RefCell<alloc::collections::BTreeMap<u32, Measures>> = RefCell::new(alloc::collections::BTreeMap::new());
@@ -167,7 +183,10 @@ pub(super) fn install(root: &mut Ctx<'static>) {
     let all_states: Input<'static, u64> = root.input(0);
     let tracked: Keyed<'static, u32, (El, Track)> = root.keyed();
     let geom: Keyed<'static, u32, u64> = root.keyed();
-    LAYOUT.with(|l| l.set(Some(Layout { tree, geom, states, all_states, tracked })));
+    let slots: Keyed<'static, u32, ()> = root.keyed_dense(|&s| s);
+    let subtree: Keyed<'static, u32, ()> = root.keyed_dense(|&s| s);
+    let all_geometry: Input<'static, u64> = root.input(0);
+    LAYOUT.with(|l| l.set(Some(Layout { tree, geom, states, all_states, tracked, slots, subtree, all_geometry })));
     SEEN.with(|s| s.set(((0, 0), 0, 0)));
     root.on_round(round);
 }
@@ -180,6 +199,8 @@ pub(super) fn uninstall() {
     MEASURES.with(|m| m.borrow_mut().clear());
     STATE_READERS.with(|r| r.borrow_mut().clear());
     READERS.with(|r| r.borrow_mut().clear());
+    CHAIN_KIDS.with(|k| k.borrow_mut().clear());
+    SUBTREE_READERS.with(|n| n.set(0));
 }
 
 fn layout() -> Layout { LAYOUT.with(|l| l.get()).expect("the root is running") }
@@ -239,7 +260,49 @@ fn round(cx: &mut Ctx<'static>) {
         }).collect()));
         for key in changed { if let Some(n) = cx.get_mut(l.geom, &key) { *n += 1; } }
     }
+    // What the stages changed: the outputs that read those slots.
+    if let Some((slots, shifted, all)) = graph::with(|g| g.touched().take()) {
+        if all { cx[l.all_geometry] += 1; moved = true; }
+        else if !slots.is_empty() || !shifted.is_empty() {
+            touch_geometry(cx, &l, slots, shifted);
+            moved = true;
+        }
+    }
     if moved | !scrolls.is_empty() | !heights.is_empty() { MOVED.with(|m| m.set(true)); }
+}
+
+/// Wakes the outputs that read `slots` (or a child of a parent in
+/// `shifted`), and those reading the subtree of any ancestor of them.
+fn touch_geometry(cx: &mut Ctx<'static>, l: &Layout, mut slots: Vec<u32>, shifted: Vec<u32>) {
+    if !shifted.is_empty() {
+        CHAIN_KIDS.with(|k| {
+            let k = k.borrow();
+            for p in &shifted { if let Some(kids) = k.get(p) { slots.extend(kids.iter().copied()); } }
+        });
+    }
+    let up: Vec<u32> = if SUBTREE_READERS.with(|n| n.get()) > 0 {
+        let mut up = alloc::collections::BTreeSet::new();
+        graph::with(|g| for &s in slots.iter().chain(&shifted) {
+            let mut at = g.el_at(s);
+            while let Some(el) = at { if !up.insert(el.slot_index() as u32) { break; } at = g.parent(el); }
+        });
+        up.into_iter().collect()
+    } else { Vec::new() };
+    cx.touch(l.slots, slots);
+    if !up.is_empty() { cx.touch(l.subtree, up); }
+}
+
+/// Reads the members `el`'s window geometry depends on: its own slot and
+/// its ancestors' (their rectangles, scroll offsets and transforms place
+/// it), each child and parent pair kept for a run's shift.
+fn read_chain<M: craft_planes::Mode, B: craft_planes::Brand>(cx: &craft_planes::Cx<M, B>, l: &Layout, el: El) where Brand<'static>: craft_planes::Under<B> {
+    let _ = cx[l.all_geometry];
+    let chain: Vec<u32> = super::context::layout_stratum(|| graph::with(|g| core::iter::successors(Some(el), |&e| g.parent(e)).map(|e| e.slot_index() as u32).collect()).unwrap_or_default());
+    for &s in &chain { let _ = cx.get(l.slots, &s); }
+    CHAIN_KIDS.with(|k| {
+        let mut k = k.borrow_mut();
+        for pair in chain.windows(2) { k.entry(pair[1]).or_default().insert(pair[0]); }
+    });
 }
 
 /// What the layout says for one output.
@@ -291,13 +354,18 @@ fn new_key() -> u32 { NEXT.with(|n| { let k = n.get(); n.set(k + 1); k }) }
 /// geometry member (moved by `round` when its measure changed) and brings
 /// the layout up to date before it measures.
 fn output_cell<'b, T: PartialEq + 'b>(cx: &mut Ui<'b>, key: u32, pick: fn(&Out) -> Option<T>, fallback: T) -> Derived<'b, T> where T: Clone {
-    let Layout { geom, states, all_states, tracked, .. } = layout();
+    let l = layout();
+    let Layout { geom, states, all_states, tracked, .. } = l;
     cx.derive(move |cx| {
         let Some((el, track)) = cx.get(tracked, &key).cloned() else { return fallback.clone() };
         let is_local = local(&track);
         if is_local {
             let _ = cx.get(states, &el);
             let _ = cx[all_states];
+        } else if by_slots(&track) {
+            ensure_layout();
+            read_chain(cx, &l, el);
+            if matches!(track, Track::Range) { let _ = cx.get(l.subtree, &(el.slot_index() as u32)); }
         } else {
             let _ = cx.get(geom, &key);
             ensure_layout();
@@ -307,6 +375,11 @@ fn output_cell<'b, T: PartialEq + 'b>(cx: &mut Ui<'b>, key: u32, pick: fn(&Out) 
         pick(&out).unwrap_or_else(|| fallback.clone())
     })
 }
+
+/// Whether `track`'s output reads members of the slots it depends on
+/// (bounds and ranges), not the layout's whole measure (conditions that
+/// are not local: they read other elements, any of them).
+fn by_slots(track: &Track) -> bool { matches!(track, Track::Bounds(_) | Track::Range) }
 
 /// Whether `track` follows its element's state word alone.
 fn local(track: &Track) -> bool { matches!(track, Track::Conditions(tests) if tests.iter().all(|c| c.local())) }
@@ -370,14 +443,25 @@ pub(super) fn track<'b>(cx: &mut Ui<'b>, key: u32, el: El, track: Track) {
         });
     }
     if !local(&track) {
-        // A geometry reader: the round hook lays out for it.
+        // A geometry reader: the round hook lays out for it, and the store
+        // lists what moves (`Touched`).
         GEOMETRY_READERS.with(|n| n.set(n.get() + 1));
-        READERS.with(|r| r.borrow_mut().insert(key, (el, track.clone(), None)));
-        cx.insert(geom, key, 0);
+        graph::with(|g| g.touched().watched = true);
+        let subtree = matches!(track, Track::Range);
+        if subtree { SUBTREE_READERS.with(|n| n.set(n.get() + 1)); }
+        if !by_slots(&track) {
+            READERS.with(|r| r.borrow_mut().insert(key, (el, track.clone(), None)));
+            cx.insert(geom, key, 0);
+        }
+        let slotted = by_slots(&track);
         cx.on_cleanup(move |cx| {
-            GEOMETRY_READERS.with(|n| n.set(n.get() - 1));
-            READERS.with(|r| { r.borrow_mut().remove(&key); });
-            cx.remove(geom, &key);
+            let left = GEOMETRY_READERS.with(|n| { n.set(n.get() - 1); n.get() });
+            if left == 0 { graph::with(|g| { g.touched().watched = false; g.touched().take(); }); }
+            if subtree { SUBTREE_READERS.with(|n| n.set(n.get() - 1)); }
+            if !slotted {
+                READERS.with(|r| { r.borrow_mut().remove(&key); });
+                cx.remove(geom, &key);
+            }
         });
     }
     cx.insert(tracked, key, (el, track));

@@ -826,3 +826,26 @@ fn keys_and_len_follow_members_not_values() {
         assert_eq!(runs.get(), 4);
     });
 }
+
+/// A source whose values live outside the graph: rules read its keys (no
+/// value: each takes a member), and `touch` wakes the readers of the keys
+/// it names alone.
+#[test]
+fn touched_keys_wake_their_readers() {
+    let (runs, r) = counter();
+    craft_planes::root(|cx| {
+        let src: craft_planes::Keyed<u32, ()> = cx.keyed_dense(|&k| k);
+        let outside = Rc::new(Cell::new(1u32));
+        let o = outside.clone();
+        let rule = cx.derive(move |cx| { r.set(r.get() + 1); let _ = cx.get(src, &5); let _ = cx.get(src, &7); o.get() });
+        assert_eq!(cx[rule], 1);
+        assert_eq!(runs.get(), 1);
+        outside.set(2);
+        cx.touch(src, [6u32, 100]);
+        assert_eq!(cx[rule], 1, "keys it did not read: not run");
+        assert_eq!(runs.get(), 1);
+        cx.touch(src, [7u32]);
+        assert_eq!(cx[rule], 2);
+        assert_eq!(runs.get(), 2);
+    });
+}

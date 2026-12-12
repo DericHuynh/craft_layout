@@ -476,14 +476,58 @@ indirection on the solve's hottest reads (`kind`, `frame`), where O4's
 gate is "no slower". Not done; it belongs with craft_flat reading the
 space (above), where the node's own arrays go as a whole.
 
-**§4 as built.** The space and the scene's columns are not in the `Cx`:
-`craft_space` is its own crate (O1), and since O3 the scene owns its
-columns, borrowed through `&Scene`/`&mut Scene`, with no brand. Geometry
-readers keep their own members (O5), so no rule reads the scene through
-the `Cx`. What a brand checked statically (a handle used only with its
-own context) is now a slot number checked by the space's generations.
-Whether to brand `Scene` and `El` again, or to place the columns in the
-`Cx` as §4 has it, is open.
+**§4 as built: the split (2026-12-12).** The columns stay out of the
+`Cx`; the edges go in. The store owns the space and its columns (plain
+fields, borrowed `&`/`&mut`: the borrow checker checks them, no
+`UnsafeCell`, and a stage may split them across threads), and the graph
+keeps, per column that rules read, a member per slot some rule read: no
+value, only its readers.
+
+- **Reads.** A rule reading an element's window bounds or scroll range
+  reads the members of the slots its value depends on: its own and its
+  ancestors' (their rectangles, scroll offsets and paint-time transforms
+  place it), and for a range its subtree's. A member is made by the read
+  (craft_planes' missing-key read, `Cx::get` on a key with no value), so
+  a slot nobody reads has none.
+- **Changes.** The store lists what its stages changed while any rule
+  reads geometry (`elements::Touched`): the slots whose rectangle the
+  layout wrote, whose style the resolve stage changed, that were linked or
+  moved or scrolled, and the parents of runs a shift moved together (their
+  read children woken, since a shift writes no row). The root's round hook
+  hands the lists to `Cx::touch`, which wakes the readers of those members
+  alone; past 16,384 slots, or a window resize or rebuilt scene, every
+  reader runs again (one input).
+- **What it replaced.** O5's members per output, which the round hook
+  re-measured, every one, whenever layout moved at all: O(readers) per
+  frame. Conditions that are not local still do that (they read other
+  elements', any of them), as do caret places (`tree`).
+
+Measured (`tests/geometry_readers.rs`: a list whose every row reads its
+bounds; ms per edit, release, against the commit before):
+
+| readers | edit | before | split |
+|---:|---|---:|---:|
+| 500 | a text outside the list (nothing moves) | 0.37 | 0.056 |
+| 2,000 | the same | 1.36 | 0.06 |
+| 500 | a middle row grows (the rows below move) | 4.2 | 3.8 |
+| 2,000 | the same | 18.5 | 18.2 |
+| 2,000 | a row inserted on top (every row moves) | 34.8 | 33.5 |
+| 2,000 | the list widened (every row resizes) | 46.0 | 43.2 |
+
+An edit that moves no reader costs the same with any number of readers;
+one that moves them all costs what their rules do. With no reader (the
+bench app) nothing is listed: filter, select, mark_10pct and resize at
+1,000 rows are within 0.7% in instructions. The test checks every reader
+after each kind of edit, and fails if `touch` is skipped; the UI suite,
+its audit build (`CRAFT_AUDIT=1`: every rule recomputed after a settled
+frame) and `CRAFT_SCENE_STYLE=check` pass.
+
+What the split gives up: a rule reads element data through the graph's
+API (bounds, ranges), whose members are chosen there; a new kind of
+element read takes a column of members and a place in `Touched`. Handles
+are checked by the space's generations, not by a brand. Not done: the
+store's columns leaving `Graph` (§4's "`Graph` keeps window state"): 168
+sites read `self.tree`; it is a relocation, not a change any measure here sees.
 
 Order: O0 stands alone and pays at once. O1 before anything that uses a
 column. O2 before O3–O5, since every stage reads the links. O5 after O4
