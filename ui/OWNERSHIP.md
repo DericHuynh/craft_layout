@@ -515,6 +515,17 @@ writes, rows ended and reused, and the table's scope ended.
 Measured at 500/1,000 rows: template rows −3,404 bytes a row (22,578 →
 19,174), −15%.
 
+**A culled element's segment keeps only its bounds (R4 step 2,
+2026-12-12).** A long list's elements are mostly culled (`frame::culled`:
+83% in the inbox list), and a culled element's segment is its bounds and
+nothing drawn. `Segment` now holds its bounds and a boxed `SegmentHead`
+(origin, local key, drawn rectangle, shown opacity, body), made when the
+segment is first written; reads see an empty head until then. Its extent,
+ink and place stay in the node: a culled element's extent covers its
+bounds for hit testing and damage. `Node` 176 → 128 bytes. Template rows
+19,174 → 17,997 bytes (−1,177), rows of their own 24,549 → 23,363; a
+painted element costs a box more (the windowed list is level).
+
 **O4's `decl` column, assessed (2026-12-12).** In craft_flat a node's
 kind, payload, frame and item ids are 13 bytes; one interned id would make
 them 4, but a text's payload is its own record (no two texts share one),

@@ -56,8 +56,52 @@ pub(crate) use check::{FullPaint, check_frame};
 /// are in content space, moved by `origin` exactly. So an element moved by
 /// whole device pixels has the same operations, and its rectangles move by
 /// an integer add (`translate`).
-#[derive(Clone, Debug, Default, PartialEq)]
+///
+/// A segment not built (a culled element's, waiting: `frame::culled`)
+/// keeps only its bounds; the rest (`SegmentHead`) is boxed, made when the
+/// segment is first written, and reads see an empty head until then.
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Segment {
+    /// The element's bounds.
+    pub bounds: IRect,
+    head: Option<Box<SegmentHead>>,
+}
+
+impl PartialEq for Segment {
+    fn eq(&self, other: &Segment) -> bool { self.bounds == other.bounds && **self == **other }
+}
+
+impl core::ops::Deref for Segment {
+    type Target = SegmentHead;
+
+    #[inline]
+    fn deref(&self) -> &SegmentHead {
+        match &self.head {
+            Some(head) => head,
+            None => &EMPTY_HEAD,
+        }
+    }
+}
+
+impl core::ops::DerefMut for Segment {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut SegmentHead {
+        self.head.get_or_insert_with(Default::default)
+    }
+}
+
+// A segment's head before it is built: nothing drawn, nothing kept.
+static EMPTY_HEAD: SegmentHead = SegmentHead {
+    origin: (0, 0),
+    local: [0; 5],
+    drawn: IRect { x0: 0, y0: 0, x1: 0, y1: 0 },
+    shown_opacity: 0.0,
+    body: None,
+};
+
+/// What a built segment keeps beside its bounds.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct SegmentHead {
     /// Where its operations land, in device pixels of its content space.
     pub origin: (i32, i32),
     /// For a local segment: its remainders, size and scale (`f32` bits),
@@ -66,8 +110,6 @@ pub(crate) struct Segment {
     local: [u32; 5],
     /// The union of the footprints.
     pub drawn: IRect,
-    /// The element's bounds.
-    pub bounds: IRect,
     /// The opacity it shows at, its ancestors' included (0 when it or an
     /// ancestor is hidden, or it was never painted): at 0 it and its
     /// subtree change no pixel.
@@ -75,7 +117,7 @@ pub(crate) struct Segment {
     body: Option<Box<SegmentBody>>,
 }
 
-impl Segment {
+impl SegmentHead {
     /// For a local segment, its key: remainders, size and scale.
     #[inline]
     pub(crate) fn local(&self) -> Option<[u32; 5]> {
@@ -93,7 +135,7 @@ impl Segment {
     }
 }
 
-impl core::ops::Deref for Segment {
+impl core::ops::Deref for SegmentHead {
     type Target = SegmentBody;
 
     #[inline]
@@ -1848,9 +1890,11 @@ impl Segment {
         let shift = |r: &mut IRect| *r = IRect { x0: r.x0.saturating_add(dx), y0: r.y0.saturating_add(dy), x1: r.x1.saturating_add(dx), y1: r.y1.saturating_add(dy) };
         let moved = |r: &mut IRect| if !damage::is_empty(r) { shift(r) };
         shift(&mut self.bounds);
-        moved(&mut self.drawn);
-        self.origin = (self.origin.0.saturating_add(dx), self.origin.1.saturating_add(dy));
-        if let Some(body) = &mut self.body {
+        // Not built: only its bounds (its origin lands nothing).
+        let Some(head) = self.head.as_deref_mut() else { return };
+        moved(&mut head.drawn);
+        head.origin = (head.origin.0.saturating_add(dx), head.origin.1.saturating_add(dy));
+        if let Some(body) = &mut head.body {
             body.footprints.iter_mut().for_each(moved);
             body.opaque.iter_mut().for_each(|(r, _)| moved(r));
             body.flat.iter_mut().for_each(|pair| pair.iter_mut().for_each(moved));
