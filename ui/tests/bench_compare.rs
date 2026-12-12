@@ -4,12 +4,55 @@
 //! move the selection, mark 10% read, insert at the top, remove one,
 //! filter to unread and back, resize, unmount. Medians in ms.
 //!
+//! Also printed: `EXTRA` (a frame with nothing to do, a wheel step over the
+//! list and the frames after it, the pointer moving between rows), `MEM`
+//! (bytes live after mount, at peak, after the ops and after unmount, from a
+//! counting allocator, and the process's resident set) and `COLD` (the first
+//! window in the process). `compare-zgui` is the same app in zgui, printing
+//! the same lines.
+//!
 //! `cargo test --release --test bench_compare -- --ignored --nocapture`.
+//! `BENCH_ROWS=own|virtual`, `BC_N`, `BC_ROUNDS`, `BC_REPS`, `BC_MARK`,
+//! `BC_CHECK`, `BC_VERIFY` (frames per scroll), `CRAFT_THREADS`.
 
 use craft_ui::prelude::*;
 use craft_ui::rx::{NamedAction, Shared, View, run_action};
 use craft_ui::style::rgb;
 use craft_ui::web::WebApp;
+
+// Bytes live and the high-water mark, for the `MEM` line (the same
+// counting allocator as the zgui port in `compare-zgui`).
+struct Counting;
+static LIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static PEAK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+unsafe impl std::alloc::GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        let p = unsafe { std::alloc::System.alloc(layout) };
+        if !p.is_null() { let now = LIVE.fetch_add(layout.size(), Relaxed) + layout.size(); PEAK.fetch_max(now, Relaxed); }
+        p
+    }
+    unsafe fn dealloc(&self, p: *mut u8, layout: std::alloc::Layout) {
+        unsafe { std::alloc::System.dealloc(p, layout) };
+        LIVE.fetch_sub(layout.size(), Relaxed);
+    }
+    unsafe fn realloc(&self, p: *mut u8, layout: std::alloc::Layout, new: usize) -> *mut u8 {
+        let q = unsafe { std::alloc::System.realloc(p, layout, new) };
+        if !q.is_null() {
+            if new >= layout.size() { let now = LIVE.fetch_add(new - layout.size(), Relaxed) + new - layout.size(); PEAK.fetch_max(now, Relaxed); }
+            else { LIVE.fetch_sub(layout.size() - new, Relaxed); }
+        }
+        q
+    }
+}
+
+#[global_allocator]
+static ALLOC: Counting = Counting;
+use std::sync::atomic::Ordering::Relaxed;
+
+fn rss_kib() -> usize {
+    std::fs::read_to_string("/proc/self/statm").ok().and_then(|s| s.split_whitespace().nth(1).and_then(|v| v.parse::<usize>().ok())).map_or(0, |pages| pages * 4)
+}
 
 #[derive(Clone, PartialEq, Debug)]
 struct Msg {
@@ -169,7 +212,11 @@ fn op<const K: usize>(app: &mut WebApp, now: f64) -> f64 {
 fn case(n: usize, rounds: usize, reps: usize) {
     let mut t: Vec<Vec<f64>> = vec![vec![]; OPS.len()];
     let mut now = 0.0;
+    let (mut live_mount, mut peak_mount, mut live_ops, mut live_unmount, mut rss) = (vec![], vec![], vec![], vec![], vec![]);
+    let mut ex: [Vec<f64>; 3] = [vec![], vec![], vec![]];
     for _ in 0..rounds {
+        let base = LIVE.load(Relaxed);
+        PEAK.store(base, Relaxed);
         let store: Shared<u32, Msg> = Shared::new();
         // Keys in display order: a new message gets a smaller key (the top).
         let mut keys: Vec<u32> = (0..n as u32).map(|i| 1_000_000 + i).collect();
@@ -186,6 +233,9 @@ fn case(n: usize, rounds: usize, reps: usize) {
         now += 16.0;
         let _ = app.frame(now);
         t[0].push(ms(start));
+        live_mount.push(LIVE.load(Relaxed) as f64 - base as f64);
+        peak_mount.push(PEAK.load(Relaxed) as f64 - base as f64);
+        rss.push(rss_kib() as f64);
         macro_rules! frame { ($k:literal, $app:expr) => {{ now += 16.0; op::<$k>($app, now) }} }
         let mut top = 999_999u32;
         let mut xs: Vec<Vec<f64>> = vec![vec![]; OPS.len()];
@@ -217,12 +267,48 @@ fn case(n: usize, rounds: usize, reps: usize) {
             xs[7].push(frame!(7, &mut app));
         }
         for k in 1..8 { t[k].push(median(std::mem::take(&mut xs[k]))); }
+        // Input with no model write: a frame with nothing to do, a wheel
+        // step over the list (down and back), the pointer moving between
+        // rows (hit testing; the rows have no hover style).
+        for r in 0..reps.max(5) {
+            now += 16.0;
+            let s = std::time::Instant::now();
+            let _ = app.frame(now);
+            ex[0].push(ms(s));
+            // Then frames until one has nothing to draw (an animated
+            // scroll's tail), as the zgui port runs its clock until quiet.
+            let quiet = |app: &mut WebApp, now: &mut f64| -> usize {
+                let mut frames = 0;
+                loop {
+                    *now += 16.0;
+                    frames += 1;
+                    if app.frame(*now).is_none() || frames > 240 { return frames; }
+                }
+            };
+            let s = std::time::Instant::now();
+            app.wheel(800.0, 500.0, 0.0, if r & 1 == 0 { 120.0 } else { -120.0 }, Default::default());
+            let f1 = quiet(&mut app, &mut now);
+            ex[1].push(ms(s));
+            let s = std::time::Instant::now();
+            app.pointer_move(800.0, 300.0 + (r % 10) as f32 * 37.0, Default::default());
+            let f2 = quiet(&mut app, &mut now);
+            ex[2].push(ms(s));
+            if std::env::var("BC_VERIFY").is_ok() { println!("  scroll frames {f1}, hover frames {f2}"); }
+        }
+        live_ops.push(LIVE.load(Relaxed) as f64 - base as f64);
         let s = std::time::Instant::now();
         drop(app);
         t[8].push(ms(s));
+        drop(store);
+        live_unmount.push(LIVE.load(Relaxed) as f64 - base as f64);
     }
     let cells: Vec<String> = OPS.iter().zip(&t).map(|(op, v)| format!("{op} {:.3}", median(v.clone()))).collect();
     println!("craft_ui n={n}\t{}", cells.join("\t"));
+    println!("EXTRA craft_ui n={n}\tidle {:.3}\tscroll {:.3}\thover {:.3}", median(ex[0].clone()), median(ex[1].clone()), median(ex[2].clone()));
+    println!(
+        "MEM craft_ui n={n}\tlive_mount={:.0}\tpeak_mount={:.0}\tlive_after_ops={:.0}\tlive_after_unmount={:.0}\trss_kib={:.0}",
+        median(live_mount), median(peak_mount), median(live_ops), median(live_unmount), median(rss)
+    );
 }
 
 #[test]
@@ -231,6 +317,18 @@ fn bench_compare() {
     // `BC_N=5000 BC_ROUNDS=1 BC_REPS=2` for a profile.
     let var = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<usize>().ok());
     let ns = var("BC_N").map_or(vec![1000, 5000], |n| vec![n]);
+    // Warm, as the zgui port does: fonts and other once-only state made
+    // before any measured round.
+    let start = std::time::Instant::now();
+    {
+        let store: Shared<u32, Msg> = Shared::new();
+        store.insert(1, msg(1));
+        let s = store.clone();
+        let mut app = WebApp::rx(1280.0, 800.0, move |cx| inbox(cx, &s));
+        let _ = app.frame(16.0);
+        println!("COLD craft_ui\tfirst_window {:.3}", ms(start));
+    }
+    println!("COLD craft_ui\tfirst_window_and_close {:.3}\trss_kib {}", ms(start), rss_kib());
     for n in ns {
         let (rounds, reps) = if n > 1000 { (3, 5) } else { (5, 15) };
         case(n, var("BC_ROUNDS").unwrap_or(rounds), var("BC_REPS").unwrap_or(reps));

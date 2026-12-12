@@ -1,0 +1,28 @@
+[package]
+name = "compare_zgui"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# The inbox of craft_ui's `tests/bench_compare.rs` in zgui (zortax/zgui),
+# timed and measured the same way. Kept out of craft_ui's build: zgui brings
+# Stylo, wgpu and about 600 crates.
+[workspace]
+
+[dependencies]
+zgui = { git = "https://github.com/zortax/zgui", rev = "cf90477a923e216ef79acfc05522fa16a2ba3ded" }
+zgui-platform-headless = { git = "https://github.com/zortax/zgui", rev = "cf90477a923e216ef79acfc05522fa16a2ba3ded" }
+zgui-layout = { git = "https://github.com/zortax/zgui", rev = "cf90477a923e216ef79acfc05522fa16a2ba3ded" }
+zgui-ui = { git = "https://github.com/zortax/zgui", rev = "cf90477a923e216ef79acfc05522fa16a2ba3ded" }
+zgui-profile = { git = "https://github.com/zortax/zgui", rev = "cf90477a923e216ef79acfc05522fa16a2ba3ded" }
+
+[features]
+# Work counters per op in `BC_VERIFY` runs (they cost time: off for timing).
+counters = ["zgui-profile/counters"]
+
+# zgui's own patched fontique (family resolution cached), as zgui builds.
+[patch.crates-io]
+fontique = { git = "https://github.com/zortax/zgui", rev = "cf90477a923e216ef79acfc05522fa16a2ba3ded" }
+
+[profile.release]
+debug = 0
