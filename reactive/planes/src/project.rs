@@ -141,7 +141,9 @@ impl<M: Mode, B: Brand, K: Ord + Clone, V: PartialEq, F: Fn(&Cx<M, B>, &mut Draf
 
 /// `collect` in key order: the chain's items, entry by entry (the noted
 /// entries since it ran; all of them when a cell the stages read changed).
-struct CollectCol<K, V, S> { src: u32, from: Id, out: u32, stage: S, deltas: UnsafeCell<Vec<u32>>, noted: UnsafeCell<Plane>, dead: bool, unit: Chunks<MaybeUninit<()>>, _kv: PhantomData<fn() -> (K, V)> }
+/// `slots`: each source slot's output slot, as last found (checked by
+/// key before use): a full run writes its entries without a lookup each.
+struct CollectCol<K, V, S> { src: u32, from: Id, out: u32, stage: S, deltas: UnsafeCell<Vec<u32>>, noted: UnsafeCell<Plane>, slots: UnsafeCell<Vec<u32>>, dead: bool, unit: Chunks<MaybeUninit<()>>, _kv: PhantomData<fn() -> (K, V)> }
 
 impl<M: Mode, B: Brand, K: Ord + Clone, V, S: Stage<M, B, K, V>> Ops<M, B> for CollectCol<K, V, S> where S::Out: Clone + PartialEq {
     fn vals(&self) -> *const () { &self.unit as *const _ as *const () }
@@ -163,11 +165,20 @@ impl<M: Mode, B: Brand, K: Ord + Clone, V, S: Stage<M, B, K, V>> Ops<M, B> for C
             deltas.clear();
             let present = cx.g().fams[self.src as usize].marks.plane(PRESENT);
             let mut seen = Plane::default();
+            let slots = unsafe { &mut *self.slots.get() };
+            if slots.len() < col.vals.len() { slots.resize(col.vals.len(), u32::MAX); }
             for (s, v) in col.vals.iter().enumerate() {
                 if !present.contains(s as u32) { continue; }
                 let key = &col.keys[s];
                 if let Some(t) = self.stage.apply(cx, key, unsafe { v.assume_init_ref() }, |t| t.clone()) {
-                    if let Some(o) = cx.out_write(self.out, key, Some(t)) { seen.insert(o); }
+                    let o = {
+                        let out = cx.keyed_col::<K, S::Out>(self.out);
+                        let o = slots[s];
+                        (out.keys.get(o as usize) == Some(key)).then_some(o)
+                    };
+                    let o = o.unwrap_or_else(|| { let o = cx.keyed_slot::<K, S::Out>(self.out, key.clone()).0; slots[s] = o; o });
+                    cx.out_write_slot::<K, S::Out>(self.out, o, Some(t));
+                    seen.insert(o);
                 }
             }
             cx.out_keep::<K, S::Out>(self.out, &seen);
@@ -243,6 +254,13 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             Some(_) => self.keyed_slot::<K, V>(f, key.clone()).0,
             None => match col.index.get(key) { Some(s) => s, None => return (None, false) },
         };
+        self.out_write_slot::<K, V>(f, s, v)
+    }
+
+    /// [`out_write_changed`](Self::out_write_changed) at `s`, the slot
+    /// of the key written.
+    pub(crate) fn out_write_slot<K: Ord + Clone, V: PartialEq>(&self, f: u32, s: u32, v: Option<V>) -> (Option<u32>, bool) {
+        let col = self.keyed_col::<K, V>(f);
         let had = self.gr().fams[f as usize].marks.get(PRESENT, s);
         if !had && v.is_none() { return (Some(s), false); }
         if let (true, Some(v)) = (had, &v) { if unsafe { col.vals[s as usize].assume_init_ref() } == v { return (Some(s), false); } }
@@ -266,8 +284,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         let n = self.keyed_ref::<K, V>(f).keys.len() as u32;
         for s in 0..n {
             if keep.contains(s) || !self.gr().fams[f as usize].marks.get(PRESENT, s) { continue; }
-            let key = self.keyed_ref::<K, V>(f).keys[s as usize].clone();
-            self.out_write::<K, V>(f, &key, None);
+            self.out_write_slot::<K, V>(f, s, None);
         }
     }
 }
@@ -280,7 +297,7 @@ impl<K: Ord + Clone, V, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where S: Stag
     pub fn collect(self, cx: &mut Cx<M, B>) -> Projection<K, S::Out, B> where S::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> {
         let src = fam_of(self.c.id);
         let o = cx.new_output::<K, S::Out>(Sorted::new());
-        let col = Box::new(CollectCol::<K, V, S> { src, from: self.from, out: o, stage: self.s, deltas: UnsafeCell::new(Vec::new()), noted: UnsafeCell::new(Plane::default()), dead: false, unit: Chunks::new(), _kv: PhantomData });
+        let col = Box::new(CollectCol::<K, V, S> { src, from: self.from, out: o, stage: self.s, deltas: UnsafeCell::new(Vec::new()), noted: UnsafeCell::new(Plane::default()), slots: UnsafeCell::new(Vec::new()), dead: false, unit: Chunks::new(), _kv: PhantomData });
         col.unit.push(MaybeUninit::uninit());
         let p = cx.new_producer(o, col);
         // A sink of its source: noted on its writes; a sum for the marks

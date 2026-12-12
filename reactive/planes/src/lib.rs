@@ -3413,6 +3413,24 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// The collection's entries in slot order.
+    /// The keys of `c`, in order (`iter` goes by slot): read from its
+    /// index, which keeps them sorted, without a sort.
+    pub fn keys_in_order<C: Collection<B>>(&self, c: C) -> Vec<C::K> where C::K: Ord + Clone {
+        let f = c.fam_in(self);
+        if C::PRODUCED { self.fetch(project::producer(f)); }
+        self.read_whole(f);
+        let col = self.keyed_ref::<C::K, C::V>(f);
+        let present = self.gr().fams[f as usize].marks.plane(PRESENT);
+        match col.index.in_order() {
+            Some(entries) => entries.filter(|&(_, s)| present.contains(s)).map(|(k, _)| k.clone()).collect(),
+            None => {
+                let mut keys: Vec<C::K> = col.keys.iter().enumerate().filter(|&(s, _)| present.contains(s as u32)).map(|(_, k)| k.clone()).collect();
+                keys.sort_unstable();
+                keys
+            }
+        }
+    }
+
     pub fn iter<'a, C: Collection<B>>(&'a self, c: C) -> impl Iterator<Item = (&'a C::K, &'a C::V)> where C::K: Ord + Clone + 'a, C::V: 'a {
         let f = c.fam_in(self);
         if C::PRODUCED { self.fetch(project::producer(f)); }

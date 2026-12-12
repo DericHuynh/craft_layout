@@ -1054,3 +1054,57 @@ fn rows_moved_by_whole_pixels_keep_their_segments() {
         assert!(work.reused >= 15 && work.painted >= 1 && work.painted < work.reused, "scale {scale}: {work:?}");
     }
 }
+
+/// A windowed list of template rows: a filter flipped, a sort reversed, a
+/// mark and scrolls reuse the mounted rows for other keys (`Cx::rekey_row`).
+/// Each frame equals a full repaint, and the rows show, in order, a run of
+/// the keys the list holds, each its own value.
+#[test]
+fn reused_rows_repaint_exactly_and_say_their_keys() {
+    let value = |k: u32| ((k * 7) % 10) as i32;
+    let cut = HostCell::new(0i32);
+    let desc = HostCell::new(false);
+    let marked = HostCell::new(Vec::<u32>::new());
+    let (c, d, m) = (cut.clone(), desc.clone(), marked.clone());
+    let mut app = WebApp::rx(420.0, 600.0, move |cx| {
+        let items = cx.keyed::<u32, i32>();
+        for k in 0..400u32 { cx.insert(items, k, value(k)); }
+        let cut = cx.derive(move |cx| c.get(cx));
+        let desc = cx.derive(move |cx| d.get(cx));
+        let marked = cx.derive(move |cx| m.get(cx));
+        let kept = cx.filter(items, move |cx, v| *v >= cx[cut]);
+        let sorted = cx.sort_by(kept, move |cx, v| if cx[desc] { -*v } else { *v });
+        let list = for_each_in(sorted).virtualized(24.0).template(cx, move |Template { item, .. }| {
+            rx::row().h(px(24.0)).px_2().items_center().border_b_1()
+                .style_with(move |cx, s| if cx[marked].contains(&item.key()) { s.bg(rgb(0xfee2e2)) } else if cx[item] % 2 == 0 { s.bg(rgb(0xeff6ff)) } else { s })
+                .child(text(move |cx| Text::data(format!("R {}:{}", item.key(), cx[item]))))
+                .into()
+        }).id(Ids::Long).h(px(560.0));
+        column().p_2().child(list).into()
+    });
+    app.check_frames();
+    let mut rng = Rng(0x5eed);
+    let mut now = 0.0;
+    for step in 0..160 {
+        match rng.below(6) {
+            0 => cut.set(rng.below(8) as i32),
+            1 => desc.update(|d| *d = !*d),
+            2 => marked.update(|m| m.push(rng.below(400) as u32)),
+            3 => app.wheel(200.0, 300.0, 0.0, rng.below(6000) as f32 - 2000.0, Default::default()),
+            _ => app.wheel(200.0, 300.0, 0.0, rng.below(120) as f32 - 60.0, Default::default()),
+        }
+        now += 16.0;
+        app.frame(now);
+        // The keys in the list's order: kept by the cut, by value (or its
+        // negation), then key.
+        let (c, d) = (cut.peek(), desc.peek());
+        let mut keys: Vec<u32> = (0..400u32).filter(|&k| value(k) >= c).collect();
+        keys.sort_by_key(|&k| (if d { -value(k) } else { value(k) }, k));
+        let shown: Vec<String> = app.harness().texts().into_iter().filter(|t| t.starts_with("R ")).collect();
+        assert!(!shown.is_empty() || keys.is_empty(), "step {step}: rows show");
+        let first: u32 = shown[0][2..].split(':').next().unwrap().parse().unwrap();
+        let at = keys.iter().position(|&k| k == first).unwrap_or_else(|| panic!("step {step}: {first} is not in the list"));
+        let want: Vec<String> = keys[at..].iter().take(shown.len()).map(|&k| format!("R {k}:{}", value(k))).collect();
+        assert_eq!(shown, want, "step {step}: the rows say their keys, in order");
+    }
+}

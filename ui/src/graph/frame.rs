@@ -1993,6 +1993,10 @@ fn damage_change(old: &Segment, new: &Segment, place: &Place, text: &mut TextSys
     }
 }
 
+/// Changed units beyond which a segment's damage is its changed ops whole
+/// (`diff_damage`).
+const WHOLE_OPS: usize = 24;
+
 fn diff_damage(old: &Segment, new: &Segment, place: &Place, text: &mut TextSystem, scale: f32, scratch: &mut (Vec<Unit>, Vec<Unit>), out: &mut Vec<IRect>) {
     use crate::plan::{Side, common_ends, cover_all, paired_middle};
     let (a, b) = scratch;
@@ -2019,6 +2023,21 @@ fn diff_damage(old: &Segment, new: &Segment, place: &Place, text: &mut TextSyste
     }
     let (prefix, suffix) = common_ends(&front, &back, a.len(), b.len());
     let (a_end, b_end) = (a.len() - suffix, b.len() - suffix);
+    // Much of it changed (other words): each op the changed units are of,
+    // whole, instead of a footprint a glyph. A run's footprint holds its
+    // glyphs', so this covers every pixel the pairing would.
+    if a_end - prefix + b_end - prefix > WHOLE_OPS {
+        for (segment, units) in [(old, &a[prefix..a_end]), (new, &b[prefix..b_end])] {
+            let mut last = u32::MAX;
+            for unit in units {
+                if unit.op == last { continue; }
+                last = unit.op;
+                let footprint = segment.footprints[unit.op as usize];
+                if !damage::is_empty(&footprint) { out.push(place.device(footprint)); }
+            }
+        }
+        return;
+    }
     let mut side = |segment: &Segment, unit: Unit| {
         let (opaque, color) = segment.unit_opaque(unit);
         Side { footprint: place.device(segment.unit_footprint(unit, text, scale)), opaque: place.device_opaque(opaque), color }
@@ -3050,8 +3069,15 @@ impl Graph<'_> {
         carried.extend(spilled);
         // Rows that slid together under one parent: moved in place, the
         // parent damaged once (`slide`). Only those whose one change since
-        // the last frame is that carry: `at` then moves by it exactly.
-        let once: Vec<bool> = if carried.len() < 16 { Vec::new() } else { carried.iter().map(|(el, _)| self.tree.carried_alone(*el)).collect() };
+        // the last frame is that carry: `at` then moves by it exactly. A
+        // row carried twice (a scene shift counts no change of a row; a
+        // pass's carries stay while another takes the moves) moved twice,
+        // and is not slid.
+        let once: Vec<bool> = if carried.len() < 16 { Vec::new() } else {
+            let mut seen = vec![0u8; carried.iter().map(|(el, _)| el.slot_index() + 1).max().unwrap_or(0)];
+            for (el, _) in &carried { seen[el.slot_index()] = seen[el.slot_index()].saturating_add(1); }
+            carried.iter().map(|(el, _)| seen[el.slot_index()] == 1 && self.tree.carried_alone(*el)).collect()
+        };
         let mut moved = self.tree.take_moved();
         moved.extend(spilled_moved);
         let slid = self.slide(&carried, &once);
@@ -4155,8 +4181,21 @@ impl CollectWalk<'_> {
         if damage::is_empty(&shape) || meeting(self.rects, all_of(self.rects), &shape) == 0 {
             return;
         }
-        self.sane &= crate::plan::bounded_rect(&shape);
+        let bounded = crate::plan::bounded_rect(&shape);
+        self.sane &= bounded;
+        if bounded && self.settled(&shape) {
+            return;
+        }
         self.shapes.push(crate::plan::Shape { shape, flat0: flat[0], flat1: flat[1] });
+    }
+
+    /// Whether every rectangle already cuts `shape`, and any shape inside
+    /// it, as `plan::safe` asks: apart from it, or holding it with the
+    /// pixel around it. Such a shape cannot grow these rectangles; if they
+    /// grow for another, `widened` collects again against the new ones.
+    fn settled(&self, shape: &IRect) -> bool {
+        let room = crate::plan::spare(shape, &self.canvas);
+        self.rects.iter().all(|r| !damage::intersects(r, shape) || damage::includes_rect(r, &room))
     }
 }
 
@@ -4164,7 +4203,15 @@ impl<'a> crate::walk::Walk for CollectWalk<'a> {
     type Id = ElView<'a>;
 
     fn hits(&self, el: ElView<'a>) -> bool {
-        !self.scope.hides(el.id()) && (self.scope.opens(el.id()) || hits_in(&self.places, self.rects, el))
+        if self.scope.hides(el.id()) { return false; }
+        if self.scope.opens(el.id()) { return true; }
+        let (Some(place), Some(data)) = (self.places.last(), el.context()) else { return false };
+        if !Graph::visible(data) { return false; }
+        let extent = place.device(data.extent_in());
+        if meeting(self.rects, all_of(self.rects), &extent) == 0 { return false; }
+        // Its whole subtree settled (inside each rectangle it meets, with a
+        // pixel to spare): no shape in it can widen them.
+        !(crate::plan::bounded_rect(&extent) && self.settled(&extent))
     }
 
     fn enter(&mut self, el: ElView<'a>) {
@@ -4191,6 +4238,11 @@ impl<'a> crate::walk::Walk for CollectWalk<'a> {
                 }
                 match *op {
                     PaintOp::Glyphs { start, end, .. } => {
+                        // The run's footprint holds each glyph's: settled
+                        // whole, no glyph of it needs measuring.
+                        if crate::plan::bounded_rect(&shape) && self.settled(&shape) {
+                            continue;
+                        }
                         for g in start..end {
                             let glyph = place.device(segment.unit_footprint(Unit { op: i as u32, glyph: g }, self.text, self.scale));
                             self.push(glyph, [IRect::default(); 2]);

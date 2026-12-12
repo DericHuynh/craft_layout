@@ -469,7 +469,7 @@ pub fn bounded_rect(r: &IRect) -> bool {
     requires bounded(*s),
     ensures forall|x: int, y: int| #[trigger] contains(out, x, y) == (near(*s, x, y) && contains(*canvas, x, y)),
     no_unwind))]
-fn spare(s: &IRect, canvas: &IRect) -> IRect {
+pub(crate) fn spare(s: &IRect, canvas: &IRect) -> IRect {
     intersection(&IRect { x0: s.x0 - 1, y0: s.y0 - 1, x1: s.x1 + 1, y1: s.y1 + 1 }, canvas)
 }
 

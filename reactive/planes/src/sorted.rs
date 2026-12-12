@@ -82,6 +82,11 @@ impl<K> Sorted<K> {
     /// Every key with its slot, in order (the oracle's).
     #[cfg(feature = "oracle")]
     pub(crate) fn entries(&self) -> impl Iterator<Item = (&K, u32)> { self.blocks.iter().flat_map(|b| b.keys.iter().zip(b.slots.iter().copied())) }
+    /// Every key with its slot, in order; `None` for a dense index, whose
+    /// table goes by number.
+    pub(crate) fn in_order(&self) -> Option<impl Iterator<Item = (&K, u32)>> {
+        self.direct.is_none().then(|| self.blocks.iter().flat_map(|b| b.keys.iter().zip(b.slots.iter().copied())))
+    }
     pub(crate) const fn new() -> Self { Sorted { blocks: Vec::new(), fences: Vec::new(), hint: core::sync::atomic::AtomicU32::new(0), direct: None, table: Vec::new() } }
 
     /// An index of keys numbered densely by `number` (one key a number):
@@ -123,6 +128,28 @@ impl<K: Ord + Clone> Sorted<K> {
         let found = unsafe { block.keys.get_unchecked(i) } == key;
         if found { self.hint.store(hint(b, i), core::sync::atomic::Ordering::Relaxed); }
         found.then(|| block.slots[i])
+    }
+
+    /// The index of `pairs`, rising by key with no key twice: filled
+    /// block after block, no search.
+    pub(crate) fn from_sorted(pairs: impl IntoIterator<Item = (K, u32)>) -> Self {
+        let mut out = Sorted::new();
+        let mut block: Block<K> = Block { keys: Vec::with_capacity(BLOCK), slots: Vec::with_capacity(BLOCK) };
+        for (key, slot) in pairs {
+            if block.keys.len() == BLOCK {
+                let full = core::mem::replace(&mut block, Block { keys: Vec::with_capacity(BLOCK), slots: Vec::with_capacity(BLOCK) });
+                out.fences.push(full.keys.last().expect("a full block").clone());
+                out.blocks.push(full);
+            }
+            debug_assert!(block.keys.last().or(out.fences.last()).is_none_or(|last| *last < key), "keys rising");
+            block.keys.push(key);
+            block.slots.push(slot);
+        }
+        if let Some(last) = block.keys.last() {
+            out.fences.push(last.clone());
+            out.blocks.push(block);
+        }
+        out
     }
 
     /// `key`'s slot, made by `make` if it has none; whether it was made.

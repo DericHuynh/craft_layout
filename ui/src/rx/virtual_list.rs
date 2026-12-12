@@ -6,7 +6,9 @@
 //!   changed (`Order::changed`), each put before the key after it: an
 //!   insert, a removal, a move or a resort of one entry is O(log n), not a
 //!   pass over the list. A list over plain keys (`for_each(..)`) takes the
-//!   new list whole, each key keeping its measured height.
+//!   new list whole, each key keeping its measured height. A change to a
+//!   good share of the rows at once (a filter flipped, a resort) builds
+//!   the tree again in one linear pass (`Measured::rebuild`) instead.
 //! - **Window out.** Which rows show is the tree's `meeting` (the rows
 //!   meeting the viewport widened by half a viewport each way, as
 //!   `virtual_window::window`, verified, says over the same tops): O(log n).
@@ -24,7 +26,11 @@
 //!   to a key mounts its row.
 //!
 //! Rows may be templates (`for_each_in(..).virtualized(cx, h).template(..)`):
-//! a mounted row then costs its elements and its key.
+//! a mounted row then costs its elements and its key. A template row whose
+//! key leaves the window is reused for a key that comes in (its row slot
+//! takes the new key, `Cx::rekey_row`, and its members run again): a
+//! filter, a sort or a scroll changes what the mounted rows say, and no
+//! row ends or is built while the window holds as many rows.
 
 #[allow(unused_imports)]
 use super::*;
@@ -36,6 +42,11 @@ use crate::virtual_window::UNIT;
 use alloc::collections::BTreeSet;
 use core::cell::Cell;
 use craft_planes::Measured;
+
+/// A change to at least one row in `BULK` rebuilds the window's tree of
+/// rows in one pass (`Measured::rebuild`) instead of a split and a merge a
+/// row.
+const BULK: usize = 16;
 
 fn units(pixels: f32) -> i64 {
     let v = crate::math::round(pixels * UNIT as f32);
@@ -152,6 +163,12 @@ impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
             let same = |a: &[K], b: &[K]| a.iter().zip(b).take_while(|(x, y)| x == y).count();
             let start = same(&old, keys);
             let end = old[start..].iter().rev().zip(keys[start..].iter().rev()).take_while(|(x, y)| x == y).count();
+            // Much between them changed: one pass over the whole order.
+            if (old.len().max(keys.len()) - start - end) * BULK >= old.len() {
+                t.rebuild(keys, self.estimate);
+                drop(t);
+                return self.restore(cx, hold);
+            }
             let heights: BTreeMap<K, i64> = old[start..old.len() - end].iter().map(|k| (k.clone(), t.height(k).unwrap_or(self.estimate))).collect();
             for key in &old[start..old.len() - end] { t.remove(key); }
             let before = keys.get(keys.len() - end);
@@ -173,6 +190,15 @@ impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
             return self.take_keys(cx, &keys);
         };
         if changed.is_empty() { return; }
+        // Many changed (a filter flipped, a sort reversed): the whole
+        // order, built in one pass, costs less than a split and a merge
+        // for each.
+        if changed.len() * BULK >= self.tree.borrow().len() {
+            let keys = order.keys(cx);
+            let hold = self.hold(cx);
+            self.tree.borrow_mut().rebuild(&keys, self.estimate);
+            return self.restore(cx, hold);
+        }
         let hold = self.hold(cx);
         {
             let mut t = self.tree.borrow_mut();
@@ -207,24 +233,30 @@ impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
 
 /// A mounted row: its scope, its index's handler, its top elements, where
 /// it stands and its measuring id.
-struct Mounted {
+struct Mounted<K: 'static> {
     child: Child<'static>,
     place: crate::rx::HandlerId<usize>,
+    /// Its key, as its row reads it: set when the row is reused for
+    /// another key.
+    item: Input<'static, K>,
     tops: Vec<El>,
     at: usize,
     id: u64,
 }
 
 /// The region of a windowed list: the rows `window` says show, mounted by
-/// `row` (wrapped in an element the layout measures), in order.
-fn region<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, source: Source<'b, K>, row: RowFn<'b, K>) -> View<'b> {
+/// `row` (wrapped in an element the layout measures), in order. With
+/// `rekey` (a template's rows), a row whose key leaves the window is
+/// reused for a key that comes into it: its elements stay and its values
+/// follow the new key, instead of one row ending and another being built.
+fn region<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, source: Source<'b, K>, row: RowFn<'b, K>, rekey: Option<&'b dyn super::template::Rekey<'b, K>>) -> View<'b> {
     View(Inner::Keyed(Box::new(move |cx: &mut Ui<'b>, parent: El, anchor: El| {
         let this = cx.this();
         let ids = ID_SCOPE.with(|s| s.get());
         let owner = PART_OWNER.with(|o| o.get());
         let contexts = CONTEXTS.with(|c| c.borrow().clone());
         let row = cx.alloc(row);
-        let rows: &'b RefCell<BTreeMap<K, Mounted>> = cx.alloc(RefCell::new(BTreeMap::new()));
+        let rows: &'b RefCell<BTreeMap<K, Mounted<K>>> = cx.alloc(RefCell::new(BTreeMap::new()));
         let by_id: &'b RefCell<BTreeMap<u64, K>> = cx.alloc(RefCell::new(BTreeMap::new()));
         let next_id: &'b Cell<u64> = cx.alloc(Cell::new(0));
         // The heights in, a batch a round.
@@ -232,10 +264,40 @@ fn region<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, source: Sourc
             let heights: Vec<(K, f32)> = { let by_id = by_id.borrow(); batch.iter().filter_map(|(id, h)| Some((by_id.get(id)?.clone(), *h))).collect() };
             window.take_heights(cx, heights);
         });
+        // Rows of keys `gone` taken for keys of `wanted` not mounted, as
+        // far as they go (not the focused row); the keys of the rest.
+        let reuse = move |cx: &mut Ctx<'b>, gone: Vec<K>, wanted: &[K]| -> Vec<K> {
+            let Some(rekey) = rekey else { return gone };
+            if gone.is_empty() { return gone; }
+            let pinned = cx[window.pinned].clone();
+            let fresh: Vec<K> = { let r = rows.borrow(); wanted.iter().filter(|k| !r.contains_key(k)).cloned().collect() };
+            let mut fresh = fresh.into_iter();
+            let mut left = Vec::new();
+            for old in gone {
+                if pinned.as_ref() == Some(&old) { left.push(old); continue; }
+                let Some(new) = fresh.next() else { left.push(old); continue };
+                if !rekey.rekey(cx, &old, new.clone()) { left.push(old); continue; }
+                let Some(row) = ({ let r = rows.borrow_mut().remove(&old); r }) else { continue };
+                // SAFETY: the row's scope, and the input, are alive.
+                let item: Input<'b, K> = unsafe { erase(row.item) };
+                cx[item] = new.clone();
+                by_id.borrow_mut().insert(row.id, new.clone());
+                // Measured again: its height is the new key's.
+                if let Some(&el) = row.tops.first() { super::layout::measure_row(measure, row.id, el); }
+                rows.borrow_mut().insert(new, row);
+            }
+            left
+        };
         // Rows whose keys left the list go with the change, before any of
-        // their rules runs again (they may read an entry that went).
+        // their rules runs again (they may read an entry that went): reused
+        // for the keys the window now shows, else ended.
         let drop_gone = move |cx: &mut Ctx<'b>| {
             let gone: Vec<K> = { let t = window.tree.borrow(); rows.borrow().keys().filter(|k| !t.contains(k)).cloned().collect() };
+            let gone = if gone.is_empty() || rekey.is_none() { gone } else {
+                let (a, b) = window.shown(cx);
+                let wanted = window.read(cx, |t| t.keys(a, b));
+                reuse(cx, gone, &wanted)
+            };
             for key in gone {
                 let Some(row) = ({ let r = rows.borrow_mut().remove(&key); r }) else { continue };
                 by_id.borrow_mut().remove(&row.id);
@@ -269,8 +331,8 @@ fn region<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, source: Sourc
             (keys, cx[pinned_place].as_ref().map(|(k, _)| k.clone()), cx[window.stamp], cx[window.want].clone())
         }, move |cx, (mut keys, pinned, _, want)| {
             if let Some(pinned) = pinned { keys.push(pinned); }
-            let wanted: BTreeSet<&K> = keys.iter().collect();
-            let gone: Vec<K> = rows.borrow().keys().filter(|k| !wanted.contains(k)).cloned().collect();
+            let gone: Vec<K> = { let wanted: BTreeSet<&K> = keys.iter().collect(); rows.borrow().keys().filter(|k| !wanted.contains(k)).cloned().collect() };
+            let gone = reuse(cx, gone, &keys);
             for key in gone {
                 let Some(row) = ({ let r = rows.borrow_mut().remove(&key); r }) else { continue };
                 by_id.borrow_mut().remove(&row.id);
@@ -292,13 +354,13 @@ fn region<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, source: Sourc
                     None => {
                         let at = window.tree.borrow().index_of(key).unwrap_or(0);
                         let before = graph::with(|g| g.prev_sibling(before_el)).flatten();
-                        let (child, place) = scope_raw(cx, this, |scoped| {
+                        let (child, (place, row_item)) = scope_raw(cx, this, |scoped| {
                             // SAFETY: as in `Sub::deref`.
                             let sub = unsafe { &mut *(scoped as *mut _ as *mut Sub<'_, 'b>) };
                             let item = sub.input(key.clone());
                             let index = sub.input(at);
                             let place = sub.handler(move |cx, at: &usize| cx.set(index, *at));
-                            let (k1, k2) = (key.clone(), key.clone());
+
                             with_contexts(contexts.clone(), || with_part_owner(owner, || with_id_scope(ids, || {
                                 let view = row(Row { cx: &mut *sub, item, index: index.into(), presence: Presence::IN });
                                 // The element the layout measures; it keeps the
@@ -306,11 +368,12 @@ fn region<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, source: Sourc
                                 let view: View<'_> = div()
                                     .on(crate::rx::FocusWithin, move |cx, &on| {
                                         let cx = cx;
-                                        if on { if cx[window.pinned].as_ref() != Some(&k1) { cx[window.pinned] = Some(k1.clone()); } }
-                                        else if cx[window.pinned].as_ref() == Some(&k1) { cx[window.pinned] = None; }
+                                        let key = cx[item].clone();
+                                        if on { if cx[window.pinned].as_ref() != Some(&key) { cx[window.pinned] = Some(key); } }
+                                        else if cx[window.pinned].as_ref() == Some(&key) { cx[window.pinned] = None; }
                                     })
                                     .style_with(move |cx, s| match &cx[pinned_place] {
-                                        Some((k, top)) if *k == k2 => {
+                                        Some((k, top)) if *k == cx[item] => {
                                             use crate::view::arrange::{ItemBuilder, OverlayItem};
                                             let mut s = s;
                                             s.refine(&OverlayItem::out_of_flow().left(px(0.0)).right(px(0.0)).top(px(*top)).into_spec().base);
@@ -322,7 +385,7 @@ fn region<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, source: Sourc
                                 with_insert(Some((parent, before_el)), || mount_view(sub, view, parent));
                             })));
                             // SAFETY: kept with the row's scope.
-                            unsafe { erase::<_, crate::rx::HandlerId<usize>>(place) }
+                            unsafe { (erase::<_, crate::rx::HandlerId<usize>>(place), erase::<_, Input<'static, K>>(item)) }
                         });
                         let child: Child<'static> = unsafe { erase(child) };
                         let tops: Vec<El> = graph::with(|g| {
@@ -342,7 +405,7 @@ fn region<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, source: Sourc
                             before_el = el;
                         }
                         by_id.borrow_mut().insert(id, key.clone());
-                        rows.borrow_mut().insert(key.clone(), Mounted { child, place, tops, at, id });
+                        rows.borrow_mut().insert(key.clone(), Mounted { child, place, item: row_item, tops, at, id });
                     }
                 }
             }
@@ -381,13 +444,13 @@ fn container<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, region: Vi
 /// A windowed list over `source`, each row built by `row`.
 pub(crate) fn windowed<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, source: Source<'b, K>, estimate: f32, row: RowFn<'b, K>) -> KeyedVirtualList<'b, K> {
     let window = Window::new(cx, estimate);
-    container(window, region(window, source, row))
+    container(window, region(window, source, row, None))
 }
 
 /// A windowed list over `source`, its rows a template's.
 pub(crate) fn windowed_template<'b, K: Ord + Clone + 'static, V: 'static>(cx: &mut Ui<'b>, source: Source<'b, K>, entries: Keyed<'b, K, V>, estimate: f32, build: super::template::Build<'b, K, V>) -> KeyedVirtualList<'b, K> {
     let window = Window::new(cx, estimate);
-    container(window, super::template::rows(entries, build, move |row| region(window, source, row)))
+    container(window, super::template::rows(entries, build, move |row, rekey| region(window, source, row, rekey)))
 }
 
 /// Row `index`'s top in pixels in a list's content, from its

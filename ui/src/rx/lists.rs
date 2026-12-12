@@ -80,15 +80,29 @@ pub struct Selection<'b, K: 'static, V: 'static, S: 'static = ()> {
 impl<'b, K: Ord + Clone + 'static, V: 'static, S: Ord + Clone + 'static> Selection<'b, K, V, S> {
     /// Its order, caught up with the entries whose rank changed.
     fn sorted<'c, R>(&self, cx: &Ctx<'c>, read: impl FnOnce(&BTreeSet<(S, K)>) -> R) -> R where 'b: 'c {
-        let mut order = self.order.borrow_mut();
-        order.catch_up(cx, self.ranks, |sorted, key, old, new| {
+        self.catch_up(cx, false);
+        read(&self.order.borrow().state)
+    }
+    /// Its order caught up; with `defer`, a change to many entries only
+    /// marks it to build again when next read whole.
+    fn catch_up<'c>(&self, cx: &Ctx<'c>, defer: bool) where 'b: 'c {
+        self.order.borrow_mut().catch_up_or(cx, self.ranks, |sorted, key, old, new| {
             if let Some(old) = old { sorted.remove(&(old.clone(), key.clone())); }
             if let Some(new) = new { sorted.insert((new.clone(), key.clone())); }
-        });
-        read(&order.state)
+        }, Some(|last: &BTreeMap<K, S>| last.iter().map(|(k, s)| (s.clone(), k.clone())).collect()), defer);
     }
+    /// Whether its order is its keys' (a rank with one value: a type of
+    /// no size has one value, and so every rank is equal).
+    fn by_key() -> bool { core::mem::size_of::<S>() == 0 }
     /// Its keys, in its order (following what it reads, in a rule).
-    pub fn keys<'c>(&self, cx: &Ctx<'c>) -> Vec<K> where 'b: 'c { self.sorted(cx, |s| s.iter().map(|(_, k)| k.clone()).collect()) }
+    pub fn keys<'c>(&self, cx: &Ctx<'c>) -> Vec<K> where 'b: 'c {
+        if Self::by_key() {
+            // In key order: read from its entries, no order kept.
+            self.catch_up(cx, true);
+            return cx.keys_in_order(self.ranks);
+        }
+        self.sorted(cx, |s| s.iter().map(|(_, k)| k.clone()).collect())
+    }
     /// How many entries it keeps.
     pub fn len<'c>(&self, cx: &Ctx<'c>) -> usize where 'b: 'c { self.sorted(cx, |s| s.len()) }
     /// Whether it keeps none.
@@ -114,6 +128,10 @@ impl<'b, K, V> Slice<'b, K, V> {
     }
 }
 
+/// A change to one entry in `WHOLE` or more builds a tally's state anew
+/// ([`Tally::catch_up_or`]).
+const WHOLE: usize = 8;
+
 /// Per-entry contributions to a whole (a sorted order, a count, a sum,
 /// groups), caught up per changed entry: each changed key's old and new
 /// contribution, applied to `state`.
@@ -121,13 +139,33 @@ struct Tally<K, C, St> {
     since: u64,
     last: BTreeMap<K, C>,
     state: St,
+    /// `last` and `state` behind: built whole when next read.
+    stale: bool,
 }
 
 impl<K: Ord + Clone + 'static, C: Clone + 'static, St: Default> Tally<K, C, St> {
-    fn new() -> Self { Tally { since: 0, last: BTreeMap::new(), state: St::default() } }
-    fn catch_up<'b, 'c>(&mut self, cx: &Ctx<'c>, contributions: Projection<'b, K, C>, mut apply: impl FnMut(&mut St, &K, Option<&C>, Option<&C>)) where 'b: 'c {
+    fn new() -> Self { Tally { since: 0, last: BTreeMap::new(), state: St::default(), stale: false } }
+    fn catch_up<'b, 'c>(&mut self, cx: &Ctx<'c>, contributions: Projection<'b, K, C>, apply: impl FnMut(&mut St, &K, Option<&C>, Option<&C>)) where 'b: 'c {
+        self.catch_up_or(cx, contributions, apply, None::<fn(&BTreeMap<K, C>) -> St>, false)
+    }
+
+    /// As `catch_up`; with `whole`, a change to many entries (one in
+    /// `WHOLE` or more) builds the state from every contribution at once
+    /// instead of applying each, or with `defer` leaves it stale, to build
+    /// when next caught up without.
+    fn catch_up_or<'b, 'c>(&mut self, cx: &Ctx<'c>, contributions: Projection<'b, K, C>, mut apply: impl FnMut(&mut St, &K, Option<&C>, Option<&C>), whole: Option<impl FnOnce(&BTreeMap<K, C>) -> St>, defer: bool) where 'b: 'c {
         let (changed, now) = cx.changed_since(contributions, self.since);
         self.since = now;
+        let changed = match (changed, whole) {
+            (changed, Some(whole)) if self.stale || changed.as_ref().is_some_and(|keys| keys.len() * WHOLE >= self.last.len().max(1)) => {
+                if defer { self.stale = true; return; }
+                self.stale = false;
+                self.last = cx.iter(contributions).map(|(k, c)| (k.clone(), c.clone())).collect();
+                self.state = whole(&self.last);
+                return;
+            }
+            (changed, _) => changed,
+        };
         match changed {
             Some(keys) => for key in keys {
                 let old = self.last.remove(&key);
@@ -260,7 +298,7 @@ pub trait Order<'b, K> {
 impl<'s: 'b, 'b, K: Ord + Clone + 'static, V: 'static, S: Ord + Clone + 'static> Order<'b, K> for &'s Selection<'s, K, V, S> {
     fn stamp(&self, cx: &Ctx<'b>) -> u64 { cx.changed_since(self.ranks, u64::MAX).1 }
     fn changed(&self, cx: &Ctx<'b>, since: u64) -> (Option<Vec<K>>, u64) {
-        self.sorted(cx, |_| ());
+        self.catch_up(cx, true);
         cx.changed_since(self.ranks, since)
     }
     fn next(&self, cx: &Ctx<'b>, key: &K) -> Option<Option<K>> {

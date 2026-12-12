@@ -125,6 +125,11 @@ impl<K: Clone> Rows<K> {
         self.keys.borrow_mut()[row.slot as usize] = None;
     }
 
+    /// The slot of the row of `key`.
+    fn slot_of(&self, key: &K) -> Option<u32> where K: PartialEq {
+        self.keys.borrow().iter().position(|k| k.as_ref() == Some(key)).map(|s| s as u32)
+    }
+
     fn key(&self, slot: u32) -> K {
         self.keys.borrow()[slot as usize].clone().expect("a template row read after it went")
     }
@@ -421,9 +426,34 @@ fn instantiate<'b, 'c>(cx: &mut Ui<'c>, sites: &[Site<'b>], parent: El, row: Row
     }
 }
 
+/// A template's rows, to give a row another key ([`rows`]).
+pub(super) trait Rekey<'b, K> {
+    /// The row of `old` is now `new`'s: its elements stay, its members run
+    /// again for `new`'s entry. Whether there was such a row.
+    fn rekey(&self, cx: &mut Ctx<'b>, old: &K, new: K) -> bool;
+}
+
+struct Rekeys<'b, K: 'static, V: 'static> {
+    rows: &'b Rows<K>,
+    table: Table<'b>,
+    source: Keyed<'b, K, V>,
+}
+
+impl<'b, K: Ord + Clone + 'static, V: 'static> Rekey<'b, K> for Rekeys<'b, K, V> {
+    fn rekey(&self, cx: &mut Ctx<'b>, old: &K, new: K) -> bool {
+        let Some(slot) = self.rows.slot_of(old) else { return false };
+        let source = self.source;
+        let row = self.rows.insert(slot, new.clone());
+        cx.rekey_row(self.table, row.slot, |cx| { let _ = cx.get(source, &new); });
+        true
+    }
+}
+
 /// A list's rows from `build`: built once, its sites shared by every row,
-/// when every element of it can be a site; else built for each row.
-pub(super) fn rows<'b, K: Ord + Clone + 'static, V: 'static>(source: Keyed<'b, K, V>, build: Build<'b, K, V>, list: impl FnOnce(super::regions::RowFn<'b, K>) -> View<'b> + 'b) -> View<'b> {
+/// when every element of it can be a site; else built for each row. The
+/// list is given a way to reuse a row for another key when its rows are
+/// shared ones.
+pub(super) fn rows<'b, K: Ord + Clone + 'static, V: 'static>(source: Keyed<'b, K, V>, build: Build<'b, K, V>, list: impl FnOnce(super::regions::RowFn<'b, K>, Option<&'b dyn Rekey<'b, K>>) -> View<'b> + 'b) -> View<'b> {
     View(Inner::Component(Box::new(move |cx: &mut Ui<'b>| {
         let rows: &'b Rows<K> = cx.alloc(Rows::new());
         // The rows' table: a row is a slot, its one edge the entry it is
@@ -434,6 +464,7 @@ pub(super) fn rows<'b, K: Ord + Clone + 'static, V: 'static>(source: Keyed<'b, K
             let mut sites = Vec::new();
             compile(cx, table, rows.table, view, &mut sites);
             let sites: &'b [Site<'b>] = &**cx.alloc(sites);
+            let rekeys: &'b dyn Rekey<'b, K> = cx.alloc(Rekeys { rows, table, source });
             return list(Box::new(move |super::regions::Row { cx, item, .. }| {
                 let key = cx.untracked(item).clone();
                 View(Inner::Placed(Box::new(move |cx: &mut Ui<'_>, parent: El| {
@@ -450,7 +481,7 @@ pub(super) fn rows<'b, K: Ord + Clone + 'static, V: 'static>(source: Keyed<'b, K
                         rows.remove(row);
                     });
                 })))
-            }));
+            }), Some(rekeys));
         }
         drop(view);
         let build: &'b Build<'b, K, V> = cx.alloc(build);
@@ -463,6 +494,6 @@ pub(super) fn rows<'b, K: Ord + Clone + 'static, V: 'static>(source: Keyed<'b, K
                 rows.remove(row);
             });
             build(Template { item: Item { source: source.within(), rows, fixed: Some(row.slot) }, _within: core::marker::PhantomData })
-        }))
+        }), None)
     })))
 }

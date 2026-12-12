@@ -12,8 +12,8 @@
 //! Heights are integers (fixed-point pixels, as `virtual_window`'s tops):
 //! sums are exact, so a top read twice is the same top.
 
-use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
+use crate::sorted::Sorted;
 
 const NIL: u32 = u32::MAX;
 
@@ -36,7 +36,7 @@ pub struct Measured<K> {
     nodes: Vec<Node<K>>,
     free: Vec<u32>,
     root: u32,
-    at: BTreeMap<K, u32>,
+    at: Sorted<K>,
     seed: u64,
 }
 
@@ -45,7 +45,7 @@ impl<K: Ord + Clone> Default for Measured<K> {
 }
 
 impl<K: Ord + Clone> Measured<K> {
-    pub fn new() -> Self { Measured { nodes: Vec::new(), free: Vec::new(), root: NIL, at: BTreeMap::new(), seed: 0x9e37_79b9_7f4a_7c15 } }
+    pub fn new() -> Self { Measured { nodes: Vec::new(), free: Vec::new(), root: NIL, at: Sorted::new(), seed: 0x9e37_79b9_7f4a_7c15 } }
 
     /// How many rows.
     pub fn len(&self) -> usize { self.size(self.root) as usize }
@@ -53,29 +53,92 @@ impl<K: Ord + Clone> Measured<K> {
     /// Every row's height.
     pub fn total(&self) -> i64 { self.sum(self.root) }
     /// Whether `key` is a row.
-    pub fn contains(&self, key: &K) -> bool { self.at.contains_key(key) }
+    pub fn contains(&self, key: &K) -> bool { self.at.get(key).is_some() }
     /// `key`'s height.
-    pub fn height(&self, key: &K) -> Option<i64> { self.at.get(key).map(|&x| self.nodes[x as usize].h) }
+    pub fn height(&self, key: &K) -> Option<i64> { self.at.get(key).map(|x| self.nodes[x as usize].h) }
 
     /// Empties it.
     pub fn clear(&mut self) {
         self.nodes.clear();
         self.free.clear();
-        self.at.clear();
+        self.at = Sorted::new();
         self.root = NIL;
     }
 
     /// `key` as a row of height `h`, before `before`'s row (last when
     /// `None`, or when `before` is not a row). A row already there moves.
     pub fn insert(&mut self, key: K, h: i64, before: Option<&K>) {
-        if self.at.contains_key(&key) { self.remove(&key); }
+        if self.contains(&key) { self.remove(&key); }
         let at = before.and_then(|b| self.index_of(b)).unwrap_or(self.len());
         let x = self.alloc(key.clone(), h);
-        self.at.insert(key, x);
+        self.at.get_or_insert(key, || x);
         let (a, b) = self.split(self.root, at as u32);
         let m = self.merge(a, x);
         self.root = self.merge(m, b);
         self.orphan_root();
+    }
+
+    /// The rows become `keys`, in that order: a key already a row keeps
+    /// its height, a new one is `h` tall, a row not among them goes. O(n)
+    /// in the rows (a linear build, no split or merge per row): for a
+    /// change that touches a good share of them. `keys` holds no repeats.
+    pub fn rebuild(&mut self, keys: &[K], h: i64) {
+        // The keys by key, merged with the map's (no lookup a key): a key
+        // in both keeps its node, one only new gets a node, one only old
+        // goes. The map is then built whole from the merged run.
+        let mut by_key: Vec<u32> = (0..keys.len() as u32).collect();
+        by_key.sort_by(|&a, &b| keys[a as usize].cmp(&keys[b as usize]));
+        let old_at = core::mem::replace(&mut self.at, Sorted::new());
+        let mut old = old_at.in_order().expect("keyed by key, not dense").peekable();
+        let mut xs = alloc::vec![NIL; keys.len()];
+        let mut at = Vec::with_capacity(keys.len());
+        for &i in &by_key {
+            let key = &keys[i as usize];
+            while let Some(&(k, _)) = old.peek() && k < key {
+                let (_, x) = old.next().expect("peeked");
+                self.nodes[x as usize].key = None;
+                self.free.push(x);
+            }
+            let x = match old.peek() {
+                Some(&(k, _)) if k == key => old.next().expect("peeked").1,
+                _ => self.alloc(key.clone(), h),
+            };
+            debug_assert!(at.last().is_none_or(|(k, _): &(K, u32)| k < key), "a key twice");
+            xs[i as usize] = x;
+            at.push((key.clone(), x));
+        }
+        for (_, x) in old {
+            self.nodes[x as usize].key = None;
+            self.free.push(x);
+        }
+        self.at = Sorted::from_sorted(at);
+        self.root = self.build(&xs);
+    }
+
+    /// The treap of nodes `xs`, in that order, by their priorities: the
+    /// Cartesian tree, built with a stack (each node pushed and popped
+    /// once). A node leaves the stack with its subtree whole, and is
+    /// counted and summed then.
+    fn build(&mut self, xs: &[u32]) -> u32 {
+        let mut spine: Vec<u32> = Vec::new();
+        for &x in xs {
+            let mut last = NIL;
+            while let Some(&top) = spine.last() {
+                if self.nodes[top as usize].prio >= self.nodes[x as usize].prio { break; }
+                spine.pop();
+                self.pull(top);
+                last = top;
+            }
+            let node = &mut self.nodes[x as usize];
+            node.l = last;
+            node.r = NIL;
+            if let Some(&top) = spine.last() { self.nodes[top as usize].r = x; }
+            spine.push(x);
+        }
+        let root = spine.first().copied().unwrap_or(NIL);
+        while let Some(top) = spine.pop() { self.pull(top); }
+        if root != NIL { self.nodes[root as usize].p = NIL; }
+        root
     }
 
     /// `key` as the last row, height `h` (a row already there moves).
@@ -98,7 +161,7 @@ impl<K: Ord + Clone> Measured<K> {
 
     /// Sets `key`'s height; whether it is a row.
     pub fn set(&mut self, key: &K, h: i64) -> bool {
-        let Some(&x) = self.at.get(key) else { return false };
+        let Some(x) = self.at.get(key) else { return false };
         if self.nodes[x as usize].h == h { return true; }
         self.nodes[x as usize].h = h;
         let mut y = x;
@@ -112,11 +175,11 @@ impl<K: Ord + Clone> Measured<K> {
     }
 
     /// Where `key`'s row is, from 0.
-    pub fn index_of(&self, key: &K) -> Option<usize> { self.at.get(key).map(|&x| self.place(x) as usize) }
+    pub fn index_of(&self, key: &K) -> Option<usize> { self.at.get(key).map(|x| self.place(x) as usize) }
 
     /// `key`'s top: the heights of the rows before it.
     pub fn top_of(&self, key: &K) -> Option<i64> {
-        let mut x = *self.at.get(key)?;
+        let mut x = self.at.get(key)?;
         let mut top = self.sum(self.nodes[x as usize].l);
         loop {
             let p = self.nodes[x as usize].p;
@@ -389,6 +452,39 @@ mod tests {
                 let b = a + (next() as usize) % 10;
                 assert_eq!(m.keys(a, b), model[a..b.min(model.len())].iter().map(|(k, _)| *k).collect::<Vec<_>>());
             }
+        }
+    }
+
+    #[test]
+    fn rebuilds_in_any_order() {
+        let mut m = Measured::new();
+        let mut seed = 11u64;
+        let mut next = || { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; seed };
+        let mut model: Vec<(u32, i64)> = Vec::new();
+        for round in 0..200 {
+            // Some keys kept (in a shuffled order), some new, the rest gone.
+            let mut keys: Vec<u32> = model.iter().map(|(k, _)| *k).filter(|_| next() % 3 != 0).collect();
+            for _ in 0..(next() % 40) { let k = (next() % 300) as u32; if !keys.contains(&k) { keys.push(k); } }
+            for i in (1..keys.len()).rev() { let j = (next() as usize) % (i + 1); keys.swap(i, j); }
+            let h = (round % 7) as i64 * 5;
+            let old: alloc::collections::BTreeMap<u32, i64> = model.iter().cloned().collect();
+            model = keys.iter().map(|k| (*k, old.get(k).copied().unwrap_or(h))).collect();
+            m.rebuild(&keys, h);
+            if next() % 2 == 0 && !model.is_empty() {
+                let at = (next() as usize) % model.len();
+                let k = 1000 + round as u32;
+                m.insert(k, 3, Some(&model[at].0));
+                model.insert(at, (k, 3));
+            }
+            assert_eq!(m.len(), model.len());
+            assert_eq!(m.all(), model.iter().map(|(k, _)| *k).collect::<Vec<_>>());
+            let t = tops(&model);
+            for (i, (k, h)) in model.iter().enumerate() {
+                assert_eq!(m.index_of(k), Some(i));
+                assert_eq!(m.top_of(k), Some(t[i]));
+                assert_eq!(m.height(k), Some(*h));
+            }
+            assert_eq!(m.total(), t[model.len()]);
         }
     }
 

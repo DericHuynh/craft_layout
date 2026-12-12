@@ -125,7 +125,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> ForEachIn<'b, K, V> {
         let build: super::template::Build<'b, K, V> = Box::new(build);
         match order {
             Some((order, other)) => {
-                let rows = super::template::rows(source, build, move |row| super::regions::delta_region(order, row, presence));
+                let rows = super::template::rows(source, build, move |row, _| super::regions::delta_region(order, row, presence));
                 match empty {
                     None => rows,
                     Some(empty) => View(Inner::Many(alloc::vec![rows, show(move |cx| other.is_empty(cx)).then(move |row| empty(row.cx)).into()])),
@@ -135,7 +135,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> ForEachIn<'b, K, V> {
                 let mut list = for_each(keys).key(|k: &K| k.clone());
                 list.empty = empty;
                 list.presence = presence;
-                super::template::rows(source, build, move |row| list.row(row))
+                super::template::rows(source, build, move |row, _| list.row(row))
             }
         }
     }

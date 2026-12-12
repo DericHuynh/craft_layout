@@ -126,12 +126,16 @@ fn inbox<'b>(cx: &mut Ui<'b>, store: &Shared<u32, Msg>) -> View<'b> {
     }}; }
     // `BENCH_ROWS=own`: each row built on its own (`row`), not one
     // template every row shares (`template`).
-    let list = if std::env::var("BENCH_ROWS").is_ok_and(|r| r == "own") {
-        for_each_in(shown).row(move |EntryRow { cx: _, item, .. }| { let id = *item.key(); message_row!(item, id) })
+    // `BENCH_ROWS=virtual`: a windowed list, only the rows near the
+    // viewport mounted.
+    let rows = std::env::var("BENCH_ROWS").unwrap_or_default();
+    let list = if rows == "own" {
+        column().min_h_0().overflow_y_scroll().child(for_each_in(shown).row(move |EntryRow { cx: _, item, .. }| { let id = *item.key(); message_row!(item, id) }))
+    } else if rows == "virtual" {
+        column().min_h_0().child(for_each_in(shown).virtualized(130.0).template(cx, move |Template { item, .. }| message_row!(item, item.key())).h_full())
     } else {
-        for_each_in(shown).template(move |Template { item, .. }| message_row!(item, item.key()))
+        column().min_h_0().overflow_y_scroll().child(for_each_in(shown).template(move |Template { item, .. }| message_row!(item, item.key())))
     };
-    let list = column().min_h_0().overflow_y_scroll().child(list);
     let main = column().min_w_0().min_h_0().child(chips).child(stats).item(list, |it| it.flex_1());
     column().w_full().h_full()
         .on(Act::Next, move |cx, _| {

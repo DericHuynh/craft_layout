@@ -233,6 +233,25 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         })
     }
 
+    /// Row `row` of `table` now reads what `reads` reads (another entry: a
+    /// windowed list's row reused for another key). Its edge follows, and
+    /// every member of the row runs again, as when its entry changes; its
+    /// targets stay.
+    pub fn rekey_row(&mut self, table: RowTable<B>, row: u32, reads: impl FnOnce(&Self)) {
+        B::check(table.stamp, self.root_id());
+        self.transaction(|cx| {
+            let x = id(table.fam, row);
+            let g = cx.g();
+            let start = g.reads.len();
+            let outer = (core::mem::replace(&mut g.running, x), core::mem::replace(&mut g.running_from, start));
+            reads(cx);
+            let g = cx.g();
+            (g.running, g.running_from) = outer;
+            cx.reconcile(x, start);
+            Self::fan_out(cx.g.get_mut(), table.fam, row);
+        })
+    }
+
     /// Ends row `row` of `table`: its members in every site, and its edge.
     pub fn end_row(&mut self, table: RowTable<B>, row: u32) {
         B::check(table.stamp, self.root_id());
