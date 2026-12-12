@@ -206,3 +206,65 @@ fn shared_computes_deliver_what_own_computes_do() {
         });
     }
 }
+
+/// Row tables (`row_table`, `site`, `add_row`, `put_member`, `end_row`): a
+/// row's members, placed at its slot in each site, deliver what bindings
+/// with their own computes do, through writes to the rows' entries (read
+/// through the table's one edge per row), writes the members read of
+/// their own, rows ended and their slots reused, and the table's scope
+/// ended. A site that keeps no value delivers each run: its deliveries,
+/// equal neighbours merged, are the own bindings'.
+#[test]
+fn row_tables_deliver_what_own_computes_do() {
+    for seed in 1..=(if cfg!(miri) { 2u64 } else { 30 }) {
+        let mut next = rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let by_own: Log = Rc::default();
+        let by_kept: Log = Rc::default();
+        let by_each: Log = Rc::default();
+        root(|cx| {
+            let entries: Vec<_> = (0..8).map(|i| cx.input(i as u64 * 3)).collect();
+            let theme = cx.input(1u64);
+            let family = cx.bindings(deliver);
+            let (scope, (table, kept, each)) = cx.scope(|cx| {
+                let table = cx.row_table();
+                let e1 = entries.clone();
+                let kept = cx.site(table, true, move |cx, _row, t: &Target| cx[e1[t.id as usize % 8]] * cx[theme] + t.id as u64, |cx, t, v| deliver(cx, t, v));
+                let e2 = entries.clone();
+                let each = cx.site(table, false, move |cx, _row, t: &Target| cx[e2[t.id as usize % 8]] + 2 * t.id as u64, |cx, t, v| deliver(cx, t, v));
+                (table, kept, each)
+            });
+            let mut rows = Vec::new();
+            for round in 0..(if cfg!(miri) { 10 } else { 150 }) {
+                match next() % 6 {
+                    0 | 1 => {
+                        let id = (next() % 1000) as u32 + 1000 * round;
+                        let e = entries[id as usize % 8];
+                        let own = family.bind(cx, Target { id, log: by_own.clone() }, move |cx| cx[e] * cx[theme] + id as u64);
+                        let own2 = family.bind(cx, Target { id: id + 500_000, log: by_own.clone() }, move |cx| cx[e] + 2 * id as u64);
+                        let row = cx.add_row(table, |cx| { let _ = cx[e]; });
+                        assert!(!rows.iter().any(|r: &(u32, _, _)| r.0 == row), "a live row's slot given again");
+                        cx.put_member(kept, row, Target { id, log: by_kept.clone() });
+                        cx.put_member(each, row, Target { id, log: by_each.clone() });
+                        rows.push((row, own, own2));
+                    }
+                    2 if !rows.is_empty() => {
+                        let (row, own, own2) = rows.swap_remove((next() % rows.len() as u64) as usize);
+                        family.unbind(cx, own);
+                        family.unbind(cx, own2);
+                        cx.end_row(table, row);
+                    }
+                    3 => { let t = cx[theme]; cx[theme] = t % 3 + 1; }
+                    _ => { let i = (next() % 8) as usize; cx[entries[i]] = next() % 50; }
+                }
+                let own = by_own.borrow();
+                assert_eq!(*by_kept.borrow(), own.iter().filter(|e| *e.0 < 500_000).map(|(k, v)| (*k, v.clone())).collect::<BTreeMap<_, _>>(), "seed {seed}, round {round}");
+                let mut each = by_each.borrow().clone();
+                for v in each.values_mut() { v.dedup(); }
+                assert_eq!(each, own.iter().filter(|e| *e.0 >= 500_000).map(|(k, v)| (*k - 500_000, v.clone())).collect::<BTreeMap<_, _>>(), "seed {seed}, round {round}");
+            }
+            cx.dispose(scope);
+            // Ended with its scope: a row ended late does nothing.
+            if let Some(&(row, ..)) = rows.first() { cx.end_row(table, row); }
+        });
+    }
+}

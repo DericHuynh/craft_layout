@@ -7,8 +7,6 @@ use super::*;
 use craft_planes::Bindings;
 
 type Family<T, D> = Bindings<T, At<D>, Brand<'static>>;
-/// A compute a template's site shares among its rows' members.
-pub(super) type Shared<'b, T, D> = craft_planes::SharedCompute<T, At<D>, Brand<'b>>;
 
 /// A binding's target, and the contexts it was built under: its family
 /// enters them around its compute (`around`), so a compute is the
@@ -80,6 +78,19 @@ impl StyleSite {
     }
 }
 
+/// A template site's styled element: which of its conditions hold, and
+/// whether it was made with the style its rule first gives (the site's
+/// `StyleSite` is held once, by its delivery).
+pub(super) struct StyleAt {
+    pub(super) el: El,
+    pub(super) holding: Option<Derived<'static, u64>>,
+    pub(super) made_with: bool,
+}
+
+/// A template's row table, and a site of it.
+pub(super) type Table<'b> = craft_planes::RowTable<Brand<'b>>;
+pub(super) type SiteOf<'b, T, D> = craft_planes::Site<T, D, Brand<'b>>;
+
 /// A styled element: its site, which of its conditions hold (an output of
 /// the layout family), and whether it was made with the style the rule
 /// first gives (nothing to send then).
@@ -127,15 +138,27 @@ pub(super) fn families() -> Families { FAMILIES.with(|f| f.get()).expect("the ro
 /// A built text: its words, its runs' colors, its message key.
 fn deliver_text(_: &mut Ctx<'static>, at: &mut At<TextTarget>, (text, _): &(super::Text, u64)) {
     let target = &mut at.to;
-    let el = target.el;
+    send_text(target.el, target.own.as_ref(), &mut target.had, text);
+}
+
+/// A template site's text: its element and what it last sent (the
+/// subtree's theme is the site's).
+pub(super) struct TextAt {
+    pub(super) el: El,
+    pub(super) had: (bool, bool),
+}
+
+/// Sends `text` to `el`: its words, its runs' colors under `own` (else the
+/// current theme), its message key; `had` what it last sent.
+pub(super) fn send_text(el: El, own: Option<&crate::theme::RxTheme>, had: &mut (bool, bool), text: &super::Text) {
     graph::set(el, graph::Attr::Text(ElementText::Owned(text.shown())));
-    let (had_runs, had_key) = target.had;
+    let (had_runs, had_key) = *had;
     if !text.runs().is_empty() || had_runs {
-        let theme = target.own.as_ref().map_or_else(crate::theme::current_theme, |t| t.now());
+        let theme = own.map_or_else(crate::theme::current_theme, |t| t.now());
         graph::set(el, graph::Attr::TextSpans(text.runs().iter().map(|run| run.resolve(&theme)).collect()));
     }
     let (key, origin) = (text.key(), text.origin());
-    target.had = (!text.runs().is_empty(), key.is_some());
+    *had = (!text.runs().is_empty(), key.is_some());
     graph::with(|graph| if let Some(data) = graph.data_mut(el) {
         if key.is_some() || had_key {
             data.extra_mut().semantics.get_or_insert_with(Default::default).label_message = key;
@@ -152,23 +175,29 @@ impl<'b> Ui<'b> {
         self.0.bind_boxed(family.within(), At { to: target, contexts: super::context::captured(), row: super::template::Row::NONE }, compute);
     }
 
-    /// `compute` shared by the members of `family` that a template's site
-    /// binds, one per row: it reads the row being run (`template::Item`).
-    pub(super) fn share<T: PartialEq + 'static, D: 'static>(&mut self, family: Family<T, D>, compute: impl Fn(&Ctx<'b>) -> T + 'b) -> Shared<'b, T, D> {
-        self.0.share(family.within(), move |cx, _: &At<D>| compute(cx))
+    /// A site of template rows `table` (`rows` its id for `Item`): its
+    /// compute runs as its row's, under the contexts of this scope;
+    /// `deliver` sends a value (each run, unless `keep`).
+    pub(super) fn site<T: PartialEq + 'static, D: 'static>(&mut self, table: Table<'b>, rows: u32, keep: bool, compute: impl Fn(&Ctx<'b>, &D) -> T + 'b, deliver: impl Fn(&mut Ctx<'b>, &mut D, &T) + 'b) -> SiteOf<'b, T, D> {
+        let contexts = super::context::captured();
+        self.0.site(table, keep, move |cx, slot, at: &D| {
+            let _rule = super::context::RuleRunning::enter();
+            super::template::in_row(super::template::Row::new(rows, slot), || if contexts.is_empty() { compute(cx, at) } else { super::context::with_contexts(contexts.clone(), || compute(cx, at)) })
+        }, deliver)
     }
 
-    /// The same, reading the member's target.
-    pub(super) fn share_at<T: PartialEq + 'static, D: 'static>(&mut self, family: Family<T, D>, compute: impl Fn(&Ctx<'b>, &D) -> T + 'b) -> Shared<'b, T, D> {
-        self.0.share(family.within(), move |cx, at: &At<D>| compute(cx, &at.to))
+    /// A new row of `table`, its edge what `reads` reads (its entry).
+    pub(super) fn add_row(&mut self, table: Table<'_>, reads: impl FnOnce(&Ctx<'b>)) -> u32 {
+        // SAFETY: made by an enclosing scope (the template's), which ends
+        // after its rows.
+        let table: Table<'b> = unsafe { erase(table) };
+        self.0.add_row(table, reads)
     }
 
-    /// A member of `shared` for `target` in `row`, made under the contexts
-    /// of this scope; not the scope's: the row's owner disposes it.
-    pub(super) fn bind_shared<T: PartialEq + 'static, D: 'static>(&mut self, shared: Shared<'_, T, D>, target: D, row: super::template::Row) -> craft_planes::Binding<Brand<'b>> {
-        // SAFETY: made by an enclosing scope (the template's region), which
-        // unshares it when it ends, after its rows.
-        let shared: Shared<'b, T, D> = unsafe { erase(shared) };
-        self.0.bind_shared(shared, At { to: target, contexts: super::context::captured(), row })
+    /// Row `row`'s member of `site`: `target`.
+    pub(super) fn put_member<T: PartialEq + 'static, D: 'static>(&mut self, site: SiteOf<'_, T, D>, row: u32, target: D) {
+        // SAFETY: as `add_row`.
+        let site: SiteOf<'b, T, D> = unsafe { erase(site) };
+        self.0.put_member(site, row, target)
     }
 }

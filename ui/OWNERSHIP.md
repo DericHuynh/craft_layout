@@ -492,6 +492,29 @@ walks the list on a relink), edit +1.6%, mark_10pct +0.5%, select +0.3%,
 filter and resize level, insert_top +5.9% (all of it in libc's memcpy
 at the same call count).
 
+**Template bindings as families keyed by row (R4 step 1, 2026-12-12).**
+A template's rows are a row table in craft_planes (`rows.rs`): a row is a
+slot, the same in every site family of the table, and its one edge is
+to the entry it is of (`add_row`). A site is one binding family whose
+compute, delivery and what it resolves against (its `StyleSite`, its
+subtree's theme, the contexts it was built under) are held once; a row's
+member is its target at the row's slot (`put_member`), and its value only
+where the site keeps one (a text's delivery compares, so a text keeps
+none: its run's value goes straight to its delivery). A change to a row's
+entry raises the table's slot, which raises the row's slot in each site
+(`Kind::Fan`, `fan_out`; as dirty, since a member leaves the row's edge
+out of its own sources and so cannot check it). A row ends whole
+(`end_row`); the table reuses its slot once buried. Gone: the per-row list
+of bindings, each member's rule and contexts, each member's edge to its
+entry (an overflow reader list per entry, an overflow source list per
+styled member), and the shared computes' bookkeeping.
+`tests/bindings.rs` (`row_tables_deliver_what_own_computes_do`) checks a
+table's members against bindings with their own computes through random
+writes, rows ended and reused, and the table's scope ended.
+
+Measured at 500/1,000 rows: template rows −3,404 bytes a row (22,578 →
+19,174), −15%.
+
 **O4's `decl` column, assessed (2026-12-12).** In craft_flat a node's
 kind, payload, frame and item ids are 13 bytes; one interned id would make
 them 4, but a text's payload is its own record (no two texts share one),

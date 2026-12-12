@@ -521,14 +521,15 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// Drops what disposed cells and families held, once no flush runs (no
     /// closure of theirs is on the stack); their slots are free to reuse.
-    fn bury(&mut self) {
+    pub(crate) fn bury(&mut self) {
         let g = self.g.get_mut();
         let cells = core::mem::take(&mut g.sc.graveyard);
         for &(x, present) in &cells {
             let fam = &mut g.fams[fam_of(x) as usize];
             // SAFETY: the column lives with the graph; the slot is dead.
             unsafe { (*fam.ops).free(slot_of(x), present) };
-            fam.free.push(slot_of(x));
+            // A site family's slots are its row table's to place.
+            if !fam.placed { fam.free.push(slot_of(x)); }
         }
         let fams = core::mem::take(&mut g.sc.graveyard_fams);
         for (f, present) in &fams {

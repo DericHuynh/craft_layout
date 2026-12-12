@@ -51,6 +51,8 @@ mod inspect;
 pub use inspect::{Trace, Mismatch, Census, DEFAULT_ROUND_LIMIT};
 mod bindings;
 pub use bindings::{Bindings, Binding, SharedCompute};
+mod rows;
+pub use rows::{RowTable, Site};
 mod app;
 pub use app::{App, Lens, lens};
 mod log;
@@ -450,7 +452,7 @@ impl<T: PartialEq> Packed<T> {
 // ---------------------------------------------------------------- families
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind { Input, State, Keyed, Derived, Effect, Member, #[cfg_attr(not(feature = "std"), allow(dead_code))] Async, Whole, Sum, Project, Aspect }
+enum Kind { Input, State, Keyed, Derived, Effect, Member, #[cfg_attr(not(feature = "std"), allow(dead_code))] Async, Whole, Sum, Project, Aspect, Fan }
 
 /// What a family's typed column does, seen by the graph.
 trait Ops<M: Mode, B: Brand> {
@@ -565,6 +567,12 @@ struct Fam<M: Mode, B: Brand> {
     members: u32,
     /// Queued with the graph's effect families.
     queued: bool,
+    /// A row table's (`Kind::Fan`): the site families its rows' slots
+    /// stand for (`rows.rs`). A raise of row `r` raises slot `r` of each.
+    fan_to: Vec<u32>,
+    /// A site family's slots are placed by its row table (`rows.rs`): a
+    /// freed one is not reused by another binding.
+    placed: bool,
     /// A projection's collection: the next family's slot 0 writes it, and
     /// its proxy reads that producer (checked through it, the producer's
     /// writes raise it before a reader walks past).
@@ -589,7 +597,7 @@ impl<M: Mode, B: Brand> Fam<M, B> {
             kind, marks: Marks::default(),
             readers: Col::new(), readers_over: Vec::new(), sources: Col::new(), sources_over: Vec::new(), sources_free: Vec::new(),
             readers_free: Vec::new(), free: Vec::new(), reused: false, transient: false,
-            notify: Vec::new(), proxy: NO_PROXY, members: NO_PROXY, queued: false, produced: false, made: Col::new(), ops, vals,
+            notify: Vec::new(), proxy: NO_PROXY, members: NO_PROXY, queued: false, fan_to: Vec::new(), placed: false, produced: false, made: Col::new(), ops, vals,
         }
     }
     fn slot(&mut self) {
@@ -1425,6 +1433,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     fn raise(g: &mut Graph<M, B>, f: u32, s: u32, dirty: bool) -> bool {
         let fam = &mut g.fams[f as usize];
         let kind = fam.kind;
+        if kind == Kind::Fan { Self::fan_out(g, f, s); return false; }
         let (b, bit) = fam.marks.block(s);
         if b[DIRTY] & bit != 0 { return false; }
         let was_check = b[CHECK] & bit != 0;
@@ -1452,6 +1461,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             let (rf, rs) = (fam_of(w), slot_of(w));
             let fam = &mut g.fams[rf as usize];
             let kind = fam.kind;
+            if kind == Kind::Fan { Self::fan_out(g, rf, rs); if !g.work.is_empty() { self.propagate(); } return; }
             let has_readers = fam.readers[rs as usize] != NONE;
             let (b, bit) = fam.marks.block(rs);
             if kind == Kind::Sum { b[GENERAL] |= bit; }
@@ -1499,6 +1509,11 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             if bits == 0 { continue; }
             let fam = &mut g.fams[rf as usize];
             let kind = fam.kind;
+            if kind == Kind::Fan {
+                let mut b = bits;
+                while b != 0 { Self::fan_out(g, rf, (w as u32) << 6 | b.trailing_zeros()); b &= b - 1; }
+                continue;
+            }
             let block = &mut fam.marks.blocks[w];
             let new = bits & !block[DIRTY];
             if new == 0 { continue; }
@@ -1517,6 +1532,20 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 b &= b - 1;
                 if fam.readers[s as usize] != NONE { g.work.push(id(rf, s)); }
             }
+        }
+    }
+
+    /// Row `s` of row table `f` read what changed (or may have): slot `s`
+    /// of each of its site families dirty, whatever the raise (a site's
+    /// member does not keep the row's reads among its sources, so it
+    /// cannot check them: it runs again).
+    #[inline(never)]
+    fn fan_out(g: &mut Graph<M, B>, f: u32, s: u32) {
+        for k in 0..g.fams[f as usize].fan_to.len() {
+            let t = g.fams[f as usize].fan_to[k];
+            let fam = &g.fams[t as usize];
+            if s as usize >= fam.readers.len() || fam.marks.get(DEAD, s) { continue; }
+            Self::raise(g, t, s, true);
         }
     }
 

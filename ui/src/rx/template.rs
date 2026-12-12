@@ -14,7 +14,7 @@
 use crate::alloc_prelude::*;
 #[allow(unused_imports)]
 use super::*;
-use super::bind::{Shared, StyleSite, StyleTarget, StyleValue, TextTarget};
+use super::bind::{SiteOf, StyleAt, StyleSite, StyleValue, Table, TextAt};
 use crate::style::StyleRefinement;
 
 /// Values kept to share, at most: more than a row's styled sites.
@@ -66,6 +66,7 @@ pub(crate) struct Row { table: u32, slot: u32 }
 
 impl Row {
     pub(crate) const NONE: Row = Row { table: 0, slot: 0 };
+    pub(super) fn new(table: u32, slot: u32) -> Row { Row { table, slot } }
 }
 
 crate::local::ui_local! {
@@ -99,32 +100,29 @@ impl Drop for InRow {
     fn drop(&mut self) { CURRENT.with(|c| c.set(self.0)); }
 }
 
-/// The keys of a template's rows, by slot.
+/// The keys of a template's rows, by slot (its row table's: the engine
+/// gives a row its slot, the same in every site of the template).
 pub(crate) struct Rows<K> {
     table: u32,
     keys: RefCell<Vec<Option<K>>>,
-    free: RefCell<Vec<u32>>,
 }
 
 impl<K: Clone> Rows<K> {
     fn new() -> Self {
         let table = TABLES.with(|t| { t.set(t.get() + 1); t.get() });
-        Rows { table, keys: RefCell::new(Vec::new()), free: RefCell::new(Vec::new()) }
+        Rows { table, keys: RefCell::new(Vec::new()) }
     }
 
-    /// A slot for a row of `key`.
-    fn insert(&self, key: K) -> Row {
+    /// Row `slot` is `key`'s.
+    fn insert(&self, slot: u32, key: K) -> Row {
         let mut keys = self.keys.borrow_mut();
-        let slot = match self.free.borrow_mut().pop() {
-            Some(slot) => { keys[slot as usize] = Some(key); slot }
-            None => { keys.push(Some(key)); keys.len() as u32 - 1 }
-        };
+        if keys.len() <= slot as usize { keys.resize_with(slot as usize + 1, || None); }
+        keys[slot as usize] = Some(key);
         Row { table: self.table, slot }
     }
 
     fn remove(&self, row: Row) {
         self.keys.borrow_mut()[row.slot as usize] = None;
-        self.free.borrow_mut().push(row.slot);
     }
 
     fn key(&self, slot: u32) -> K {
@@ -181,15 +179,12 @@ pub struct Template<'c, 'b, K: 'static, V: 'static> {
 /// A template's builder.
 pub(super) type Build<'b, K, V> = Box<dyn for<'c> Fn(Template<'c, 'b, K, V>) -> View<'c> + 'b>;
 
-/// A property bound per row.
+/// A property bound per row: a site whose members' targets are their
+/// elements (what it sets is the site's delivery).
 enum Bind<'b> {
-    TabStop(Shared<'b, bool, El>),
-    Value(Shared<'b, Option<[f32; 3]>, El>),
-    Label(Shared<'b, super::Text, El>),
-    ValueText(Shared<'b, super::Text, El>),
-    Inert(Shared<'b, bool, El>),
-    StateBit(u32, Shared<'b, bool, (El, u32)>),
-    State(crate::a11y::State, Shared<'b, bool, (El, crate::a11y::State)>),
+    Flag(SiteOf<'b, bool, El>),
+    Value(SiteOf<'b, Option<[f32; 3]>, El>),
+    Text(SiteOf<'b, super::Text, El>),
 }
 
 /// A template's element: what each row's element of it is made with.
@@ -202,7 +197,7 @@ pub(super) struct Site<'b> {
     live: bool,
     arrows: bool,
     names: [Option<crate::name::NameId>; 3],
-    text: Option<Shared<'b, (super::Text, u64), TextTarget>>,
+    text: Option<SiteOf<'b, super::Text, TextAt>>,
     own_theme: Option<crate::theme::RxTheme>,
     /// Its conditions' tests, and whether one is a `has`.
     tests: Option<(Rc<[crate::condition::Condition]>, bool)>,
@@ -210,9 +205,9 @@ pub(super) struct Site<'b> {
     /// changes.
     themed: Option<Rc<StyleRefinement>>,
     layout: Option<crate::style::ScopeRules>,
-    /// Its style rule, what it resolves against, and whether a row's
-    /// element is made with the style it first gives.
-    style: Option<(Shared<'b, StyleValue, StyleTarget>, Rc<StyleSite>, bool)>,
+    /// Its style rule (what it resolves against held by its delivery),
+    /// and whether a row's element is made with the style it first gives.
+    style: Option<(SiteOf<'b, StyleValue, StyleAt>, bool)>,
     focusable: bool,
     modal: Option<bool>,
     icon: Option<(&'static str, Option<&'static str>, f32, bool)>,
@@ -244,17 +239,18 @@ fn shareable(view: &View<'_>) -> bool {
     }
 }
 
-/// `view`'s sites, their rules shared in `cx`'s scope.
-fn compile<'b>(cx: &mut Ui<'b>, view: View<'b>, out: &mut Vec<Site<'b>>) {
+/// `view`'s sites, their rules sites of row table `table` (`rows` its id)
+/// in `cx`'s scope.
+fn compile<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, view: View<'b>, out: &mut Vec<Site<'b>>) {
     match view.0 {
         Inner::Empty => {}
-        Inner::Many(views) => for view in views { compile(cx, view, out) },
-        Inner::Element(element) => out.push(site(cx, *element)),
+        Inner::Many(views) => for view in views { compile(cx, table, rows, view, out) },
+        Inner::Element(element) => out.push(site(cx, table, rows, *element)),
         _ => unreachable!("a shareable view"),
     }
 }
 
-fn site<'b>(cx: &mut Ui<'b>, element: super::element::Element<'b>) -> Site<'b> {
+fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::element::Element<'b>) -> Site<'b> {
     use super::element::{Drawing, Overlay, Semantics};
     let super::element::Element { kind, made_at, text, transition: _, arrangement: _, app_states, part: _, conditions, names, style: base, reactive, id: _, handlers, focusable, tab_stop, bounds: _, node_ref: _, recipe: _, arrows, flags, semantics, overlay, scrolling: _, drawing, children } = element;
     let Semantics { role, label, label_message, description, live, href, value, value_text, label_rule } = semantics.map(|p| *p).unwrap_or_default();
@@ -262,13 +258,17 @@ fn site<'b>(cx: &mut Ui<'b>, element: super::element::Element<'b>) -> Site<'b> {
     let Drawing { icon, image, .. } = drawing.map(|p| *p).unwrap_or_default();
     let layout = crate::style::scoped_layout();
     let own_theme = subtree_theme();
-    let families = super::bind::families();
+    // A text's delivery compares (the element keeps its words): a text
+    // site keeps no copy of its value.
     let text = match text {
-        Some(super::element::TextRule::Built(f)) => Some(cx.share(families.text, move |cx| {
-            let text = f(cx);
-            let theme = if text.runs().is_empty() { 0 } else { super::env::track(cx, super::env::Env::Theme) };
-            (text, theme)
-        })),
+        Some(super::element::TextRule::Built(f)) => {
+            let own = own_theme.clone();
+            Some(cx.site(table, rows, false, move |cx, _: &TextAt| {
+                let text = f(cx);
+                if !text.runs().is_empty() { super::env::track(cx, super::env::Env::Theme); }
+                text
+            }, move |_, at: &mut TextAt, text: &super::Text| super::bind::send_text(at.el, own.as_ref(), &mut at.had, text)))
+        }
         _ => None,
     };
     let mut conditions: Vec<_> = conditions.into_iter().map(|(c, s)| (c.in_subtree(), s)).collect();
@@ -296,20 +296,35 @@ fn site<'b>(cx: &mut Ui<'b>, element: super::element::Element<'b>) -> Site<'b> {
     } else {
         let made_with = reactive.is_empty();
         let rule = super::mount::style_rule(super::template::style(base), reactive, None, themed);
-        let shared = cx.share_at(families.style, move |cx, target: &StyleTarget| {
+        let resolves = StyleSite { layout, theme: own_theme.clone(), conditions };
+        let site = cx.site(table, rows, true, move |cx, target: &StyleAt| {
             let (refined, _, theme) = rule(cx);
             (refined, target.holding.map_or(0, |cell| cx[cell]), theme)
+        }, move |_, target: &mut StyleAt, (refined, bits, _): &StyleValue| {
+            if core::mem::replace(&mut target.made_with, false) && *bits == 0 { return; }
+            graph::send(Command::Style(target.el, Box::new(resolves.resolve(refined, *bits))));
         });
-        (None, Some((shared, Rc::new(StyleSite { layout, theme: own_theme.clone(), conditions }), made_with)))
+        (None, Some((site, made_with)))
     };
     let mut binds = Vec::new();
-    if let Some(f) = tab_stop { binds.push(Bind::TabStop(cx.share(families.tab_stop, f))); }
-    if let Some(f) = value { binds.push(Bind::Value(cx.share(families.value, f))); }
-    if let Some(f) = label_rule { binds.push(Bind::Label(cx.share(families.label, f))); }
-    if let Some(f) = value_text { binds.push(Bind::ValueText(cx.share(families.value_text, f))); }
-    if let Some(f) = inert { binds.push(Bind::Inert(cx.share(families.inert, f))); }
-    for (bit, f) in app_states { binds.push(Bind::StateBit(bit, cx.share(families.state_bit, f))); }
-    for (state, f) in flags { binds.push(Bind::State(state, cx.share(families.state, f))); }
+    fn flag<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, f: impl Fn(&Ctx<'b>) -> bool + 'b, set: impl Fn(bool) -> graph::Attr + 'b) -> Bind<'b> {
+        Bind::Flag(cx.site(table, rows, true, move |cx, _: &El| f(cx), move |_, el: &mut El, on: &bool| graph::set(*el, set(*on))))
+    }
+    fn words<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, f: impl Fn(&Ctx<'b>) -> super::Text + 'b, set: fn(El, &super::Text)) -> Bind<'b> {
+        Bind::Text(cx.site(table, rows, true, move |cx, _: &El| f(cx), move |_, el: &mut El, text: &super::Text| set(*el, text)))
+    }
+    if let Some(f) = tab_stop { binds.push(flag(cx, table, rows, f, graph::Attr::TabStop)); }
+    if let Some(f) = value { binds.push(Bind::Value(cx.site(table, rows, true, move |cx, _: &El| f(cx), |_, el: &mut El, v: &Option<[f32; 3]>| graph::set(*el, graph::Attr::Value(*v))))); }
+    if let Some(f) = label_rule {
+        binds.push(words(cx, table, rows, f, |el, text| {
+            let key = text.message_parts().map(|(key, _)| key);
+            graph::set(el, graph::Attr::Label(ElementText::Owned(text.clone().into_words()), key));
+        }));
+    }
+    if let Some(f) = value_text { binds.push(words(cx, table, rows, f, |el, text| graph::set(el, graph::Attr::ValueText(ElementText::Owned(text.clone().into_words()))))); }
+    if let Some(f) = inert { binds.push(flag(cx, table, rows, f, graph::Attr::Inert)); }
+    for (bit, f) in app_states { binds.push(flag(cx, table, rows, f, move |on| graph::Attr::StateBit(bit, on))); }
+    for (state, f) in flags { binds.push(flag(cx, table, rows, f, move |on| graph::Attr::State(state, on))); }
     let semantics = (role.is_some() || label.is_some() || href.is_some() || description.is_some()).then_some((role, label, label_message, href, description));
     let handlers = (!handlers.is_empty()).then(|| {
         let mut bound = crate::events::Handlers::default();
@@ -317,16 +332,14 @@ fn site<'b>(cx: &mut Ui<'b>, element: super::element::Element<'b>) -> Site<'b> {
         Rc::new(bound)
     });
     let mut sites = Vec::new();
-    for child in children { compile(cx, child, &mut sites); }
+    for child in children { compile(cx, table, rows, child, &mut sites); }
     Site { kind, made_at, made, image, live, arrows, names, text, own_theme, tests, themed, layout, style, focusable, modal, icon, semantics, binds, handlers, children: sites }
 }
 
-/// What a row holds: its members, to dispose when it goes.
-type Members<'c> = Vec<craft_planes::Binding<Brand<'c>>>;
-
 /// Makes `sites`' elements under `parent` for row `row`: elements and
-/// their members, and the conditions' outputs (in `cx`'s scope).
-fn instantiate<'b, 'c>(cx: &mut Ui<'c>, sites: &[Site<'b>], parent: El, row: Row, members: &mut Members<'c>, tops: Option<&mut Vec<El>>) {
+/// their members (at the row's slot of each site), and the conditions'
+/// outputs (in `cx`'s scope).
+fn instantiate<'b, 'c>(cx: &mut Ui<'c>, sites: &[Site<'b>], parent: El, row: Row, tops: Option<&mut Vec<El>>) {
     let mut tops = tops;
     for site in sites {
         let made = match &site.made { Some(style) => super::mount::create_styled(site.kind, parent, style.clone()), None => super::mount::create(site.kind, parent) };
@@ -337,11 +350,7 @@ fn instantiate<'b, 'c>(cx: &mut Ui<'c>, sites: &[Site<'b>], parent: El, row: Row
             graph::with(|graph| if let Some(data) = graph.data_mut(el) { let extra = data.extra_mut(); extra.live = site.live; extra.arrows = site.arrows; });
         }
         if graph::recording_sites() { graph::with(|graph| graph.tools.made_at.insert(el, site.made_at)); }
-        let families = super::bind::families();
-        let _ = families;
-        if let Some(text) = site.text {
-            members.push(cx.bind_shared(text, TextTarget { el, own: site.own_theme.clone(), had: (false, false) }, row));
-        }
+        if let Some(text) = site.text { cx.put_member(text, row.slot, TextAt { el, had: (false, false) }); }
         if site.names.iter().any(Option::is_some) {
             graph::with(|graph| if let Some(data) = graph.data_mut(el) {
                 let extra = data.extra_mut();
@@ -357,11 +366,11 @@ fn instantiate<'b, 'c>(cx: &mut Ui<'c>, sites: &[Site<'b>], parent: El, row: Row
             let themed = crate::graph::Themed { base: base.clone(), theme: site.own_theme.clone(), layout: site.layout };
             graph::with(|graph| graph.read_tokens(el, themed));
         }
-        if let Some((rule, style, made_with)) = &site.style {
-            // SAFETY: read by the member, which the row disposes before its
+        if let Some((rule, made_with)) = &site.style {
+            // SAFETY: read by the member, which the row ends before its
             // scope (and the cell) ends.
             let holding = holding.map(|cell| unsafe { erase::<_, Derived<'static, u64>>(cell) });
-            members.push(cx.bind_shared(*rule, StyleTarget { el, site: style.clone(), holding, made_with: *made_with }, row));
+            cx.put_member(*rule, row.slot, StyleAt { el, holding, made_with: *made_with });
         }
         if let Some(bound) = &site.handlers {
             graph::with(|graph| if let Some(data) = graph.data_mut(el) {
@@ -390,17 +399,13 @@ fn instantiate<'b, 'c>(cx: &mut Ui<'c>, sites: &[Site<'b>], parent: El, row: Row
             graph::with(|graph| if let Some(data) = graph.data_mut(el) { data.extra_mut().semantics = Some(Box::new(semantics)) });
         }
         for bind in &site.binds {
-            members.push(match *bind {
-                Bind::TabStop(f) => cx.bind_shared(f, el, row),
-                Bind::Value(f) => cx.bind_shared(f, el, row),
-                Bind::Label(f) => cx.bind_shared(f, el, row),
-                Bind::ValueText(f) => cx.bind_shared(f, el, row),
-                Bind::Inert(f) => cx.bind_shared(f, el, row),
-                Bind::StateBit(bit, f) => cx.bind_shared(f, (el, bit), row),
-                Bind::State(state, f) => cx.bind_shared(f, (el, state), row),
-            });
+            match *bind {
+                Bind::Flag(f) => cx.put_member(f, row.slot, el),
+                Bind::Value(f) => cx.put_member(f, row.slot, el),
+                Bind::Text(f) => cx.put_member(f, row.slot, el),
+            }
         }
-        instantiate(cx, &site.children, el, row, members, None);
+        instantiate(cx, &site.children, el, row, None);
     }
 }
 
@@ -409,23 +414,26 @@ fn instantiate<'b, 'c>(cx: &mut Ui<'c>, sites: &[Site<'b>], parent: El, row: Row
 pub(super) fn rows<'b, K: Ord + Clone + 'static, V: 'static>(source: Keyed<'b, K, V>, build: Build<'b, K, V>, list: impl FnOnce(super::regions::RowFn<'b, K>) -> View<'b> + 'b) -> View<'b> {
     View(Inner::Component(Box::new(move |cx: &mut Ui<'b>| {
         let rows: &'b Rows<K> = cx.alloc(Rows::new());
+        // The rows' table: a row is a slot, its one edge the entry it is
+        // of; the table and its sites end with this scope, after its rows.
+        let table: Table<'b> = cx.0.row_table();
         let view = build(Template { item: Item { source, rows, fixed: None }, _within: core::marker::PhantomData });
         if !crate::condition::recording_layers() && shareable(&view) {
             let mut sites = Vec::new();
-            compile(cx, view, &mut sites);
+            compile(cx, table, rows.table, view, &mut sites);
             let sites: &'b [Site<'b>] = &**cx.alloc(sites);
-            cx.on_cleanup(move |cx| unshare(cx, sites));
             return list(Box::new(move |super::regions::Row { cx, item, .. }| {
                 let key = cx.untracked(item).clone();
                 View(Inner::Placed(Box::new(move |cx: &mut Ui<'_>, parent: El| {
-                    let row = rows.insert(key);
-                    let mut members = Vec::new();
+                    let slot = cx.add_row(table, |cx| { let _ = cx.get(source.within(), &key); });
+                    let row = rows.insert(slot, key);
                     let mut tops = Vec::new();
-                    instantiate(cx, sites, parent, row, &mut members, Some(&mut tops));
+                    instantiate(cx, sites, parent, row, Some(&mut tops));
                     // Held as long as the row: no room to grow.
-                    let (members, tops) = (members.into_boxed_slice(), tops.into_boxed_slice());
+                    let tops = tops.into_boxed_slice();
                     cx.on_cleanup(move |cx| {
-                        for member in members { cx.dispose(member); }
+                        // SAFETY: the table's scope ends after its rows.
+                        cx.end_row(unsafe { erase::<_, Table<'_>>(table) }, row.slot);
                         for el in tops { graph::send(Command::Remove(el)); }
                         rows.remove(row);
                     });
@@ -436,27 +444,13 @@ pub(super) fn rows<'b, K: Ord + Clone + 'static, V: 'static>(source: Keyed<'b, K
         let build: &'b Build<'b, K, V> = cx.alloc(build);
         list(Box::new(move |super::regions::Row { cx, item, .. }| {
             let key = cx.untracked(item).clone();
-            let row = rows.insert(key);
-            cx.on_cleanup(move |_| rows.remove(row));
+            let row = rows.insert(cx.add_row(table, |_| {}), key);
+            cx.on_cleanup(move |cx| {
+                // SAFETY: as above.
+                cx.end_row(unsafe { erase::<_, Table<'_>>(table) }, row.slot);
+                rows.remove(row);
+            });
             build(Template { item: Item { source: source.within(), rows, fixed: Some(row.slot) }, _within: core::marker::PhantomData })
         }))
     })))
-}
-
-/// Ends the sites' shared computes: each goes with its last member.
-fn unshare<'b>(cx: &mut Ctx<'b>, sites: &[Site<'b>]) {
-    for site in sites {
-        if let Some(text) = site.text { cx.unshare(text) }
-        if let Some((rule, ..)) = &site.style { cx.unshare(*rule) }
-        for bind in &site.binds {
-            match *bind {
-                Bind::TabStop(f) | Bind::Inert(f) => cx.unshare(f),
-                Bind::Value(f) => cx.unshare(f),
-                Bind::Label(f) | Bind::ValueText(f) => cx.unshare(f),
-                Bind::StateBit(_, f) => cx.unshare(f),
-                Bind::State(_, f) => cx.unshare(f),
-            }
-        }
-        unshare(cx, &site.children);
-    }
 }
