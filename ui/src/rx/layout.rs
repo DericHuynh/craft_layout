@@ -132,6 +132,9 @@ crate::local::window_local! {
     static SEEN: core::cell::Cell<((u64, u64), u64, u64)> = core::cell::Cell::new(((0, 0), 0, 0));
     /// Laying out now: a rule pulled while it does reads what is there.
     static LAYING: core::cell::Cell<bool> = core::cell::Cell::new(false);
+    /// Styles or words wait to deliver this round (the round hook asks):
+    /// a layout now would lay out without them, and again with them.
+    static WAITING: core::cell::Cell<bool> = core::cell::Cell::new(false);
     /// Something the hook did since `sync_layout` last asked.
     static MOVED: core::cell::Cell<bool> = core::cell::Cell::new(false);
     /// What a measure being recorded read (`recording`).
@@ -226,7 +229,7 @@ fn layout() -> Layout { LAYOUT.with(|l| l.get()).expect("the root is running") }
 /// what a rule reading layout does first. Not while laying out, nor while
 /// the element graph is busy (a read inside its borrow reads what is there).
 pub(crate) fn ensure_layout() {
-    if LAYING.with(|l| l.get()) { return; }
+    if LAYING.with(|l| l.get()) || WAITING.with(|w| w.get()) { return; }
     // The layout's stratum: it owns the tree, and reads it.
     super::context::layout_stratum(|| {
         if graph::with(|g| g.needs_layout()) != Some(true) { return; }
@@ -243,6 +246,14 @@ fn round(cx: &mut Ctx<'static>) {
     // Laid out for what reads it: with no reader, the frame's layout
     // phase lays out once, after the flush.
     let read = GEOMETRY_READERS.with(|n| n.get()) > 0 || MEASURES.with(|m| !m.borrow().is_empty()) || SCROLLS.with(|s| !s.borrow().is_empty());
+    // Not while elements just made wait for their first styles or words:
+    // laid out without them, what they size would lay out twice in the
+    // flush, moving its neighbours away and back. They deliver this
+    // round; the next round's hook lays out with them, and what read the
+    // layout meanwhile reads it again. A rule pulling the layout this
+    // round waits as well. (Those families are fenced: `bind::install`,
+    // `template`.)
+    WAITING.with(|w| w.set(cx.fresh_fenced()));
     if read { ensure_layout(); }
     let mut moved = false;
     // The local conditions of the elements whose state changed.

@@ -33,13 +33,16 @@
 //   craft_script() -> bytes (the line in craft_text_buffer), craft_locale(code)
 //                                         the page gets window.craftScript)
 //   craft_pref(code, on)                  (optional: platform preferences)
-//   craft_updates() -> count, craft_updates_ptr() -> [x0, y0, x1, y1, kind]
-//                                         i32s (optional: devtools; what
-//                                         changed since the last call while
-//                                         flashing is on: kind 0 repainted,
-//                                         1 layout moved or resized, 2 the
-//                                         whole canvas repainted; drawn as
-//                                         fading outlines over the canvas)
+//   craft_updates() -> count, craft_updates_ptr() -> [x0, y0, x1, y1,
+//                                         kind, el_low, el_high] i32s
+//                                         (optional: devtools; what changed
+//                                         since the last call while flashing
+//                                         is on: kind 0 repainted, 1 layout
+//                                         moved or resized, 2 the whole
+//                                         canvas repainted, 3 an element
+//                                         flashed lately moved (a scroll):
+//                                         its flash follows; drawn as fading
+//                                         outlines over the canvas)
 //   craft_flash_updates(on), craft_flashing() -> 1 when on
 //   craft_inspect(x, y) -> bytes          (optional: devtools; the page gets
 //                                         `craftInspect(x, y)`, and Alt+Shift
@@ -648,12 +651,24 @@ export async function run(canvas, source, options = {}) {
     if (!k.craft_updates) return;
     const n = k.craft_updates();
     if (n === 0) return;
-    const r = new Int32Array(k.memory.buffer, k.craft_updates_ptr(), n * 5);
+    const r = new Int32Array(k.memory.buffer, k.craft_updates_ptr(), n * 7);
     for (let i = 0; i < n; i++) {
-      const [x0, y0, x1, y1, kind] = r.subarray(5 * i, 5 * i + 5);
+      const [x0, y0, x1, y1, kind, lo, hi] = r.subarray(7 * i, 7 * i + 7);
+      const el = lo !== 0 || hi !== 0 ? `${hi >>> 0}.${lo >>> 0}` : null;
+      // An element flashed lately moved (a scroll, its container moved):
+      // its flashes follow it, fading on as they were.
+      if (kind === 3) {
+        for (const kind of [0, 1]) {
+          const f = flashes.get(`${kind}:${el}`);
+          if (f) Object.assign(f, { x0, y0, x1, y1 });
+        }
+        continue;
+      }
       const area = (x1 - x0) * (y1 - y0);
       if (kind === 0) { stats.paint += 1; stats.paintArea += area; } else if (kind === 1) { stats.layout += 1; stats.layoutArea += area; } else { stats.full += 1; }
-      const key = `${kind}:${x0},${y0},${x1},${y1}`;
+      // One flash per element and kind (it follows the element), else per
+      // rectangle.
+      const key = el ? `${kind}:${el}` : `${kind}:${x0},${y0},${x1},${y1}`;
       const was = flashes.get(key);
       // Again while still shown counts up (repaints change color).
       const count = was ? Math.min(was.count + 1, HEAT.length) : 1;
@@ -706,6 +721,8 @@ export async function run(canvas, source, options = {}) {
       const alpha = 1 - age / FLASH_MS;
       newest = Math.max(newest, alpha);
       const [w, h] = [f.x1 - f.x0, f.y1 - f.y0];
+      // Following an element that shows nowhere now (scrolled out).
+      if (w <= 0 || h <= 0) continue;
       const inset = (lw) => [f.x0 + lw / 2, f.y0 + lw / 2, Math.max(0, w - lw), Math.max(0, h - lw)];
       if (f.kind === 2) {
         const lw = 4 * line;

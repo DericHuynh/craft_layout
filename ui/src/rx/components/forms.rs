@@ -373,9 +373,11 @@ impl<'b> From<Slider<'b>> for View<'b> {
                 })
                 .child(div().look(&look(SliderPart::Track)).child(div().look(&look(SliderPart::Fill)).style_with(move |cx, s| s.w(crate::style::relative(cx[share])))));
             // The thumb, centered on the value along the track's middle.
-            let thumb = div().look(&look(SliderPart::Thumb)).translate_x(-8.0)
+            // Centered by layout (not a transform: an element with one
+            // makes the window's first one repaint the whole canvas).
+            let thumb = div().look(&look(SliderPart::Thumb))
                 .place(crate::rx::At::overlay_with(move |cx, at| { at.left(crate::style::relative(cx[share])) }));
-            root = root.child(thumb.place(crate::rx::At::overlay(|at| at.top(crate::style::relative(0.5)).translate_center_y())));
+            root = root.child(thumb.place(crate::rx::At::overlay(|at| at.top(crate::style::relative(0.5)).translate_center_x().translate_center_y())));
             root.style.refine(&style);
             if let Some(name) = name { root = root.aria_label(name); }
             root.id = id;

@@ -25,6 +25,8 @@ pub struct El {
 impl El {
     /// Its slot: dense, reused once freed (with another generation).
     pub(crate) fn slot_index(self) -> usize { self.index as usize }
+    /// A number for it no other element has had: its slot and generation.
+    pub(crate) fn id(self) -> u64 { (u64::from(self.generation) << 32) | u64::from(self.index) }
 }
 
 /// An element's record beside its links (which are the space's: its

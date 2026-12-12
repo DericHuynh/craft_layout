@@ -446,6 +446,11 @@ impl Place {
 }
 
 /// Every pixel, before any clip.
+/// For how many frames after it flashed an element's flash follows it
+/// (`UpdateKind::Track`): longer than a host shows a flash at 60 frames a
+/// second.
+const FLASH_FOLLOWED: u16 = 90;
+
 pub(crate) const UNCLIPPED: IRect = IRect { x0: i32::MIN / 4, y0: i32::MIN / 4, x1: i32::MAX / 4, y1: i32::MAX / 4 };
 
 /// `rects` less `holes`.
@@ -3005,17 +3010,18 @@ impl Graph<'_> {
         let mut painted = core::mem::take(&mut self.flash_paint);
         let removed = core::mem::take(&mut self.flash_removed);
         if !self.flash_active() {
+            self.flash_tracked.clear();
             return;
         }
-        let mut updates: Vec<_> = removed.into_iter().map(|rect| super::Update { rect, kind: super::UpdateKind::Paint }).collect();
+        let mut updates: Vec<_> = removed.into_iter().map(|rect| super::Update { rect, kind: super::UpdateKind::Paint, el: 0 }).collect();
         if full {
             // A full repaint repainted all of each flashing scope: the
             // canvas for the window's switch, else the outermost scopes on.
             if self.in_flash_scope(self.body) {
-                updates.push(super::Update { rect: canvas, kind: super::UpdateKind::Full });
+                updates.push(super::Update { rect: canvas, kind: super::UpdateKind::Full, el: 0 });
             } else {
                 let outer: Vec<El> = self.flash_scopes.iter().filter(|&(&el, &on)| on && !self.parent(el).is_some_and(|p| self.in_flash_scope(p))).map(|(&el, _)| el).collect();
-                updates.extend(outer.into_iter().filter_map(|el| self.flash_rect(el, canvas)).map(|rect| super::Update { rect, kind: super::UpdateKind::Full }));
+                updates.extend(outer.into_iter().filter_map(|el| self.flash_rect(el, canvas)).map(|rect| super::Update { rect, kind: super::UpdateKind::Full, el: 0 }));
             }
         }
         for (els, kind) in [(&mut painted, super::UpdateKind::Paint), (&mut moved, super::UpdateKind::Layout)] {
@@ -3024,10 +3030,22 @@ impl Graph<'_> {
             for &el in els.iter() {
                 if !self.in_flash_scope(el) { continue; }
                 if let Some(rect) = self.flash_rect(el, canvas) {
-                    updates.push(super::Update { rect, kind });
+                    updates.push(super::Update { rect, kind, el: el.id() });
+                    self.flash_tracked.insert(el, (rect, FLASH_FOLLOWED));
                 }
             }
         }
+        // The elements flashed lately that are elsewhere now: their
+        // flashes follow them.
+        let mut done = Vec::new();
+        let tracked: Vec<(El, IRect, u16)> = self.flash_tracked.iter().map(|(&el, &(rect, left))| (el, rect, left)).collect();
+        for (el, was, left) in tracked {
+            if left == FLASH_FOLLOWED { self.flash_tracked.insert(el, (was, left - 1)); continue; }
+            let now = self.flash_rect(el, canvas).unwrap_or(IRect { x0: 0, y0: 0, x1: 0, y1: 0 });
+            if now != was { updates.push(super::Update { rect: now, kind: super::UpdateKind::Track, el: el.id() }); }
+            if left <= 1 || self.data(el).is_none() { done.push(el); } else { self.flash_tracked.insert(el, (now, left - 1)); }
+        }
+        for el in done { self.flash_tracked.remove(&el); }
         super::record_updates(updates);
     }
 

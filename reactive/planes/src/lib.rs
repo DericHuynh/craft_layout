@@ -50,7 +50,7 @@ pub use project::{Collection, Draft, Entry};
 mod inspect;
 pub use inspect::{Trace, Mismatch, Census, DEFAULT_ROUND_LIMIT};
 mod bindings;
-pub use bindings::{Bindings, Binding, SharedCompute};
+pub use bindings::{Bindings, Binding, Fenced, SharedCompute};
 mod rows;
 pub use rows::{RowTable, Site};
 mod app;
@@ -567,6 +567,12 @@ struct Fam<M: Mode, B: Brand> {
     members: u32,
     /// Queued with the graph's effect families.
     queued: bool,
+    /// Fenced by its host (`Cx::fence`): what its new members deliver
+    /// first changes what a host's round hook reads, which waits for them.
+    fenced: bool,
+    /// A fenced family's member made since it last delivered: its first
+    /// value is still to come.
+    fresh: bool,
     /// A row table's (`Kind::Fan`): the site families its rows' slots
     /// stand for (`rows.rs`). A raise of row `r` raises slot `r` of each.
     fan_to: Vec<u32>,
@@ -597,7 +603,7 @@ impl<M: Mode, B: Brand> Fam<M, B> {
             kind, marks: Marks::default(),
             readers: Col::new(), readers_over: Vec::new(), sources: Col::new(), sources_over: Vec::new(), sources_free: Vec::new(),
             readers_free: Vec::new(), free: Vec::new(), reused: false, transient: false,
-            notify: Vec::new(), proxy: NO_PROXY, members: NO_PROXY, queued: false, fan_to: Vec::new(), placed: false, produced: false, made: Col::new(), ops, vals,
+            notify: Vec::new(), proxy: NO_PROXY, members: NO_PROXY, queued: false, fenced: false, fresh: false, fan_to: Vec::new(), placed: false, produced: false, made: Col::new(), ops, vals,
         }
     }
     fn slot(&mut self) {
@@ -1908,6 +1914,8 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             while let Some(f) = g.pending.pop() {
                 let fam = &mut g.fams[f as usize];
                 fam.queued = false;
+                // Its members made meanwhile deliver now.
+                fam.fresh = false;
                 // Reused slots break a family's creation order.
                 if fam.reused { families += 1; }
                 for w in 0..fam.marks.blocks.len() {

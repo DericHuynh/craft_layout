@@ -122,6 +122,7 @@ impl<B: Brand> Copy for RowTable<B> {}
 pub struct Site<T, D, B: Brand = Dynamic> { fam: u32, stamp: B::Stamp, _t: PhantomData<fn((T, D)) -> (T, D)> }
 impl<T, D, B: Brand> Clone for Site<T, D, B> { fn clone(&self) -> Self { *self } }
 impl<T, D, B: Brand> Copy for Site<T, D, B> {}
+impl<T, D, B: Brand> crate::Fenced<B> for Site<T, D, B> { fn fam(&self) -> u32 { self.fam } }
 
 impl<'r, 's, 'p> RowTable<Fresh<'r, 's, 'p>> {
     /// This table as one of a scope within its own.
@@ -230,6 +231,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             fam.marks.set(DIRTY, row);
             fam.marks.set(PENDING, row);
             if !fam.queued { fam.queued = true; g.pending.push(f); }
+            fam.fresh |= fam.fenced;
         })
     }
 

@@ -104,6 +104,13 @@ impl<M: Mode, B: Brand, T, D> BindCol<M, B, T, D> {
 
 /// A binding family ([`Cx::bindings`]): `bind` a target and a compute.
 pub struct Bindings<T, D, B: Brand = Dynamic> { fam: u32, stamp: B::Stamp, _t: PhantomData<fn((T, D)) -> (T, D)> }
+
+/// A family a host can fence ([`Cx::fence`]): bindings and row sites.
+pub trait Fenced<B: Brand> {
+    #[doc(hidden)]
+    fn fam(&self) -> u32;
+}
+impl<T, D, B: Brand> Fenced<B> for Bindings<T, D, B> { fn fam(&self) -> u32 { self.fam } }
 impl<T, D, B: Brand> Clone for Bindings<T, D, B> { fn clone(&self) -> Self { *self } }
 impl<T, D, B: Brand> Copy for Bindings<T, D, B> {}
 impl<'r, 's, 'p, T, D> Bindings<T, D, Fresh<'r, 's, 'p>> {
@@ -145,6 +152,25 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // SAFETY: just made, a `BindCol<M, B, T, D>`.
         unsafe { (*(self.g.get_mut().fams[fam as usize].ops as *const BindCol<M, B, T, D>)).fam.set(fam) };
         Bindings { fam, stamp: B::stamp(self.root_id()), _t: PhantomData }
+    }
+
+    /// Fences `family`: the first values its new members deliver change
+    /// what the host reads in its round hook (a UI's styles and words of
+    /// elements just made, which its layout reads).
+    /// [`fresh_fenced`](Self::fresh_fenced) says whether any wait.
+    pub fn fence(&mut self, family: impl Fenced<B>) {
+        let fam = family.fam();
+        self.g.get_mut().fams[fam as usize].fenced = true;
+    }
+
+    /// Whether a fenced family ([`fence`](Self::fence)) has members made
+    /// since it last delivered, their first values still to come: a
+    /// host's round hook holds what would read what they write, such as a
+    /// layout before the styles of elements just made. Changes to members
+    /// that have delivered do not hold it. O(families pending).
+    pub fn fresh_fenced(&self) -> bool {
+        let g = self.gr();
+        g.pending.iter().any(|&f| g.fams[f as usize].fresh)
     }
 
     /// Binds `target` to `compute` in family `family`: its first value is
@@ -236,6 +262,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             fam.marks.set(DIRTY, s);
             fam.marks.set(PENDING, s);
             if !fam.queued { fam.queued = true; g.pending.push(f); }
+            fam.fresh |= fam.fenced;
             if owned { cx.own(id(f, s)); }
             let (scope, generation) = if owned { cx.building() } else { (scope::ROOT, 0) };
             Effect { id: id(f, s), made, scope, generation, stamp: B::stamp(cx.root_id()) }

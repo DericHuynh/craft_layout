@@ -94,6 +94,19 @@ only for its props.
   tour (task #63) repaints only what changed: no full repaint except theme
   and transform changes, no layout flash outside what moved. Check: the
   tour's `flashStats` per step, written down; anything extra fixed.
+- [x] **One layout per flush.** A mid-flush layout (the round hook, or a
+  rule pulling layout) waits while elements just made wait for their first
+  styles or words (craft_planes `fence` / `fresh_fenced` over the style
+  and text families and template sites):
+  before, an element just mounted was laid out without its style first,
+  and its neighbours moved away and back (Design's eye toggle relaid out
+  every layer row). Check: the Design probe shows one layout per action.
+- [ ] **Transforms per subtree, not per window.** Any stored transform
+  switches the whole window out of framed paint, and the first transform
+  coming (or the last going) repaints everything. Make frames per
+  transformed subtree. Meanwhile components place by layout, not
+  `translate` (Slider and Switch thumbs moved off transforms). Check: a
+  test toggling a translated element repaints only it.
 - [ ] **Startup.** Time from wasm load to first frame measured and under
   100 ms for the gallery.
 

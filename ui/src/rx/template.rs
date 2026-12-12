@@ -277,6 +277,8 @@ fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::elemen
                 if !text.runs().is_empty() { super::env::track(cx, super::env::Env::Theme); }
                 text
             }, move |_, at: &mut TextAt, text: &super::Text| super::bind::send_text(at.el, own.as_ref(), &mut at.had, text)))
+            // Its words size its rows: a layout waits for them.
+            .inspect(|&site| cx.fence(site))
         }
         _ => None,
     };
@@ -320,6 +322,8 @@ fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::elemen
             if core::mem::replace(&mut target.made_with, false) && *bits == 0 { return; }
             graph::send(Command::SharedStyle(target.el, resolves.resolve_shared(refined, *bits, *theme)));
         });
+        // Its styles size its rows: a layout waits for them.
+        cx.fence(site);
         (None, Some((site, made_with)))
     };
     let mut binds = Vec::new();

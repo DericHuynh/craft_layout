@@ -59,6 +59,11 @@ pub enum UpdateKind {
     /// The frame repainted the whole canvas (a theme, a resize, transforms
     /// coming or going): the rectangle is the canvas.
     Full,
+    /// An element flashed lately is somewhere else now (a scroll, an
+    /// ancestor moved): its flash follows it to the rectangle, or hides
+    /// while the rectangle is empty (scrolled out, hidden, gone). Not a
+    /// change of its own.
+    Track,
 }
 
 /// One flash: a device-pixel rectangle of the canvas and what happened
@@ -67,6 +72,9 @@ pub enum UpdateKind {
 pub struct Update {
     pub rect: crate::damage::IRect,
     pub kind: UpdateKind,
+    /// The element it is of, a number unique to it (`Track` updates name
+    /// it again); 0 for none (a full repaint, a removed element).
+    pub el: u64,
 }
 
 /// Record, each frame, what changed on the canvas (`take_updates`): the
@@ -1373,6 +1381,12 @@ pub(crate) struct WindowState {
     /// Where elements removed since the last frame showed, while flashes
     /// are on.
     flash_removed: Vec<IRect>,
+    /// Elements flashed lately, where each showed at the last frame and
+    /// for how many more frames it is followed (`UpdateKind::Track`).
+    flash_tracked: alloc::collections::BTreeMap<El, (IRect, u16)>,
+    /// Kept elements (`set_kept`): each one's own style, while it shows a
+    /// hidden copy.
+    kept: alloc::collections::BTreeMap<El, Arc<Style>>,
     /// Elements that set update flashes for their subtree
     /// (`rx::Element::flash_updates`): the nearest one up the tree decides,
     /// and with none, `set_flash_updates` does.
@@ -1903,6 +1917,8 @@ pub(crate) fn install(width: f32, height: f32) {
         flash_layout: Vec::new(),
         flash_paint: Vec::new(),
         flash_removed: Vec::new(),
+        flash_tracked: alloc::collections::BTreeMap::new(),
+        kept: alloc::collections::BTreeMap::new(),
         flash_scopes: alloc::collections::BTreeMap::new(),
         frame: 0,
         full_repaint: true,
@@ -2363,7 +2379,9 @@ impl Graph<'_> {
         let mut stack = alloc::vec![el];
         let mut ids = Vec::new();
         let mut unstuck = Vec::new();
+        let kept = !self.kept.is_empty();
         while let Some(at) = stack.pop() {
+            if kept { self.kept.remove(&at); }
             if let Some(data) = self.data(at) {
                 watchers += usize::from(data.extra().is_some_and(|extra| extra.watches_has));
                 if moves(&data.style) {
@@ -2520,6 +2538,47 @@ impl Graph<'_> {
     /// [`set_style`](Self::set_style) with a style interned already
     /// ([`intern_style`](Self::intern_style)).
     pub(crate) fn set_style_shared(&mut self, el: El, shared: Arc<Style>) {
+        // Kept: the style is its own for when it shows again; it shows
+        // hidden meanwhile.
+        let shared = match self.kept.get_mut(&el) {
+            Some(own) => {
+                if Arc::ptr_eq(own, &shared) { return; }
+                *own = shared.clone();
+                self.hidden_style(&shared)
+            }
+            None => shared,
+        };
+        self.apply_style(el, shared);
+    }
+
+    /// `style` hidden, interned.
+    fn hidden_style(&mut self, style: &Style) -> Arc<Style> {
+        let mut hidden = style.clone();
+        hidden.display = Display::Hidden;
+        self.styles.intern(hidden)
+    }
+
+    /// Keep `el` (`on`): it stays with its subtree, its state and its
+    /// records, but hidden, out of layout, paint, hit testing and reading,
+    /// as if its style hid it, until it is no longer kept and shows as its
+    /// style says. A keyed list keeps the rows that leave so that they come
+    /// back without being built again.
+    pub(crate) fn set_kept(&mut self, el: El, on: bool) {
+        let Some(style) = self.data(el).map(|data| data.style.clone()) else { return };
+        if on {
+            if self.kept.contains_key(&el) { return; }
+            self.kept.insert(el, style.clone());
+            let hidden = self.hidden_style(&style);
+            self.apply_style(el, hidden);
+        } else if let Some(own) = self.kept.remove(&el) {
+            self.apply_style(el, own);
+        }
+    }
+
+    /// Whether `el` is kept (`set_kept`).
+    pub(crate) fn is_kept(&self, el: El) -> bool { !self.kept.is_empty() && self.kept.contains_key(&el) }
+
+    fn apply_style(&mut self, el: El, shared: Arc<Style>) {
         if self.data(el).is_some_and(|data| Arc::ptr_eq(&data.style, &shared) || **data.style == *shared) {
             return;
         }

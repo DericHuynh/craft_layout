@@ -290,19 +290,21 @@ pub fn ime_ptr() -> *const f32 {
     with_host(|host| host.ime.as_ptr())
 }
 
-/// The updates since the last call, while `debug::set_flash_updates` is
-/// on: how many, as `[x0, y0, x1, y1, kind]` each at [`updates_ptr`]
-/// (device pixels; kind 0 repainted, 1 layout moved or resized it, 2 the
-/// frame repainted the whole canvas).
+/// The updates since the last call, while update flashes are on: how
+/// many, as `[x0, y0, x1, y1, kind, el_low, el_high]` each at
+/// [`updates_ptr`] (device pixels; kind 0 repainted, 1 layout moved or
+/// resized it, 2 the frame repainted the whole canvas, 3 an element
+/// flashed lately is now at the rectangle, empty when it shows nowhere;
+/// the element's number in two halves, 0 for none).
 pub fn updates() -> usize {
     use crate::debug::UpdateKind;
     with_host(|host| {
         host.updates.clear();
         for u in crate::debug::take_updates() {
-            let kind = match u.kind { UpdateKind::Paint => 0, UpdateKind::Layout => 1, UpdateKind::Full => 2 };
-            host.updates.extend([u.rect.x0, u.rect.y0, u.rect.x1, u.rect.y1, kind]);
+            let kind = match u.kind { UpdateKind::Paint => 0, UpdateKind::Layout => 1, UpdateKind::Full => 2, UpdateKind::Track => 3 };
+            host.updates.extend([u.rect.x0, u.rect.y0, u.rect.x1, u.rect.y1, kind, u.el as u32 as i32, (u.el >> 32) as u32 as i32]);
         }
-        host.updates.len() / 5
+        host.updates.len() / 7
     })
 }
 

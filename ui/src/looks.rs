@@ -307,8 +307,10 @@ impl Recipe<Choice> for Kit {
                 .justify_center()
                 .border_color(crate::style::Sides::ALL, c.input)
                 .selected(|s| s.bg(c.primary).border_color(crate::style::Sides::ALL, c.primary).text_color(c.primary_foreground)),
-            ChoicePart::Track => look.w_9().h_5().p(px(2.0)).rounded_full().bg(c.input).selected(|s| s.bg(c.primary)),
-            ChoicePart::Thumb => look.size_4().rounded_full().bg(c.background).shadow_xs().translate_x(0.0).selected(|s| s.translate_x(16.0)),
+            // The thumb at the track's end when on: placed by layout, not a
+            // transform (the window's first transform repaints it whole).
+            ChoicePart::Track => look.w_9().h_5().p(px(2.0)).rounded_full().bg(c.input).flex_row().selected(|s| s.bg(c.primary).justify_end()),
+            ChoicePart::Thumb => look.size_4().rounded_full().bg(c.background).shadow_xs(),
             ChoicePart::Circle => look
                 .size_4()
                 .rounded_full()

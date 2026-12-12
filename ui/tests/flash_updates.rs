@@ -164,3 +164,97 @@ fn flash_scopes_hold_for_their_subtree() {
     debug::take_updates();
     assert!(painted(&mut app, 112.0).is_empty());
 }
+
+/// A flash follows its element: scrolling the container it is in, or one
+/// around that, reports where the element is now (`Track`), and an empty
+/// rectangle once it is scrolled out of sight.
+#[test]
+fn flashes_follow_their_elements_through_nested_scrolls() { follow(false) }
+
+/// As the GPU renderer composites: the scroll containers are layers.
+#[test]
+fn flashes_follow_their_elements_through_composited_scrolls() {
+    debug::set_clips_cut(true);
+    debug::set_compositing(true);
+    follow(true);
+    debug::set_compositing(false);
+    debug::set_clips_cut(false);
+}
+
+fn follow(_composited: bool) {
+    let count = HostCell::new(0u32);
+    let c = count.clone();
+    let mut app = WebApp::rx(300.0, 300.0, move |cx| {
+        let n = cx.derive(move |cx| c.get(cx));
+        // An outer scroll container (300 tall) holding a spacer and an
+        // inner one (150 tall) whose content is 600 tall.
+        rx::column().size_full().overflow_y_scroll()
+            .child(rx::div().h(px(100.0)))
+            .child(rx::column().h(px(150.0)).overflow_y_scroll()
+                .child(rx::div().h(px(40.0)))
+                .child(rx::div().h(px(30.0)).child(text(move |cx| Text::data(format!("Count {}", cx[n])))))
+                .child(rx::div().h(px(530.0))))
+            .child(rx::div().h(px(600.0)))
+            .into()
+    });
+    for i in 0..3 { app.frame(i as f64 * 16.0); }
+    debug::set_flash_updates(true);
+    debug::take_updates();
+    count.set(1);
+    app.frame(100.0);
+    let updates = debug::take_updates();
+    let flash = *updates.iter().find(|u| u.kind == debug::UpdateKind::Paint && u.el != 0).expect("the count flashed");
+    // The count's row starts at 100 + 40 = 140.
+    assert!(flash.rect.y0 >= 140 && flash.rect.y1 <= 170, "{flash:?}");
+    let tracked = |updates: &[debug::Update]| updates.iter().filter(|u| u.kind == debug::UpdateKind::Track && u.el == flash.el).map(|u| u.rect).last();
+    // The inner container scrolls by 20: the flash moves up 20.
+    app.wheel(150.0, 180.0, 0.0, 20.0, Default::default());
+    for i in 0..10 { app.frame(120.0 + i as f64 * 16.0); }
+    let r = tracked(&debug::take_updates()).expect("the flash follows the inner scroll");
+    assert_eq!((r.y0, r.y1), (flash.rect.y0 - 20, flash.rect.y1 - 20), "{r:?}");
+    // The outer one scrolls by 30 (over the spacer, outside the inner):
+    // the flash moves up 30 more.
+    app.wheel(150.0, 40.0, 0.0, 30.0, Default::default());
+    for i in 0..10 { app.frame(300.0 + i as f64 * 16.0); }
+    let r = tracked(&debug::take_updates()).expect("the flash follows the outer scroll");
+    assert_eq!((r.y0, r.y1), (flash.rect.y0 - 50, flash.rect.y1 - 50), "{r:?}");
+    // The inner one scrolls the count out of its view: nothing shows.
+    app.wheel(150.0, 120.0, 0.0, 200.0, Default::default());
+    for i in 0..10 { app.frame(500.0 + i as f64 * 16.0); }
+    let r = tracked(&debug::take_updates()).expect("the flash hides");
+    assert!(r.x0 >= r.x1 || r.y0 >= r.y1, "scrolled out: {r:?}");
+    debug::set_flash_updates(false);
+}
+
+/// An element swapped in (a `show` branch) whose style comes from a rule
+/// is laid out once, with that style: a flush that reads the layout (here
+/// a bounds cell) waits for the styles waiting to deliver, so the rows
+/// below it never move away and back.
+#[test]
+fn a_swapped_element_lays_out_once_with_its_style() {
+    let on = HostCell::new(true);
+    let o = on.clone();
+    let mut app = WebApp::rx(300.0, 300.0, move |cx| {
+        let on = cx.derive(move |cx| o.get(cx));
+        let tall = cx.derive(move |_| 40.0f32);
+        let seen = cx.bounds_cell();
+        // A reader of the layout: the flush lays out for it.
+        cx.effect(move |cx| cx[seen], |_, _| {});
+        rx::column()
+            .child(rx::div().bounds(seen)
+                .child(rx::show(move |cx| cx[on]).then(move |_| rx::div().bg(rgb(0xe0e7ff)).style_with(move |cx, s| s.h(px(cx[tall]))).into()))
+                .child(rx::show(move |cx| !cx[on]).then(move |_| rx::div().bg(rgb(0xfef3c7)).style_with(move |cx, s| s.h(px(cx[tall]))).into())))
+            .child(rx::div().h(px(30.0)).bg(rgb(0xdcfce7)).child(text(|_| Text::fixed("Below"))))
+            .into()
+    });
+    app.frame(0.0);
+    debug::set_flash_updates(true);
+    debug::take_updates();
+    on.set(false);
+    app.frame(16.0);
+    let updates = debug::take_updates();
+    let layout: Vec<_> = updates.iter().filter(|u| u.kind == debug::UpdateKind::Layout).collect();
+    assert!(layout.iter().all(|u| u.rect.y1 <= 40), "only the swapped element lays out; the row below stays at 40..70: {updates:?}");
+    assert!(updates.iter().all(|u| u.kind != debug::UpdateKind::Full), "{updates:?}");
+    debug::set_flash_updates(false);
+}

@@ -293,6 +293,15 @@ pub trait Order<'b, K> {
     fn is_empty(&self, cx: &Ctx<'b>) -> bool;
     /// `keys`, all shown, put in order.
     fn sort(&self, cx: &Ctx<'b>, keys: &mut Vec<K>);
+    /// The source collection's change count now, following every change
+    /// to it (for a rule): a region keeping rows whose keys left learns
+    /// when a key leaves the source too.
+    fn source_stamp(&self, cx: &Ctx<'b>) -> u64;
+    /// The source's keys changed since count `since` (`None`: not known)
+    /// and its count now.
+    fn source_changed(&self, cx: &Ctx<'b>, since: u64) -> (Option<Vec<K>>, u64);
+    /// Whether the source holds `key`.
+    fn in_source(&self, cx: &Ctx<'b>, key: &K) -> bool;
 }
 
 impl<'s: 'b, 'b, K: Ord + Clone + 'static, V: 'static, S: Ord + Clone + 'static> Order<'b, K> for &'s Selection<'s, K, V, S> {
@@ -310,6 +319,9 @@ impl<'s: 'b, 'b, K: Ord + Clone + 'static, V: 'static, S: Ord + Clone + 'static>
     fn sort(&self, cx: &Ctx<'b>, keys: &mut Vec<K>) {
         keys.sort_by_cached_key(|k| (cx.get(self.ranks, k).cloned(), k.clone()));
     }
+    fn source_stamp(&self, cx: &Ctx<'b>) -> u64 { cx.changed_since(self.source, u64::MAX).1 }
+    fn source_changed(&self, cx: &Ctx<'b>, since: u64) -> (Option<Vec<K>>, u64) { cx.changed_since(self.source, since) }
+    fn in_source(&self, cx: &Ctx<'b>, key: &K) -> bool { cx.get(self.source, key).is_some() }
 }
 
 impl<'b, K: Ord + Clone + 'static, V: 'static, G: Ord + Clone + 'static, R: Ord + Clone + 'static> Order<'b, K> for Group<'b, K, V, G, R> {
@@ -328,6 +340,9 @@ impl<'b, K: Ord + Clone + 'static, V: 'static, G: Ord + Clone + 'static, R: Ord 
     fn sort(&self, cx: &Ctx<'b>, keys: &mut Vec<K>) {
         keys.sort_by_cached_key(|k| (cx.get(self.groups.of, k).map(|(_, r)| r.clone()), k.clone()));
     }
+    fn source_stamp(&self, cx: &Ctx<'b>) -> u64 { cx.changed_since(self.groups.source, u64::MAX).1 }
+    fn source_changed(&self, cx: &Ctx<'b>, since: u64) -> (Option<Vec<K>>, u64) { cx.changed_since(self.groups.source, since) }
+    fn in_source(&self, cx: &Ctx<'b>, key: &K) -> bool { cx.get(self.groups.source, key).is_some() }
 }
 
 impl<'s: 'b, 'b, K: Ord + Clone + 'static, V: 'static> Shown<'b, K, V> for Keyed<'s, K, V> {

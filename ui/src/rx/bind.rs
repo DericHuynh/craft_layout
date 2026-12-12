@@ -159,6 +159,10 @@ pub(super) fn install(root: &mut Ctx<'static>) {
             graph::send(Command::Style(target.el, Box::new(target.site.resolve(refined, *bits))));
         }, around),
     };
+    // Styles and words size what they reach: a layout in a flush waits
+    // while any wait to deliver (`layout::round`).
+    root.fence(families.style);
+    root.fence(families.text);
     FAMILIES.with(|f| f.set(Some(families)));
 }
 
