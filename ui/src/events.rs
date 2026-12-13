@@ -656,8 +656,22 @@ pub(crate) fn click_from(target: El, modifiers: Modifiers) {
 /// pointer scroll, innermost first, until one can move.
 pub fn wheel(x: f32, y: f32, delta: (f32, f32), modifiers: Modifiers) {
     settle();
-    let Some(hit) = graph::with(|graph| graph.hit(x, y)).flatten() else { return };
-    let path = graph::with(|graph| graph.path(hit)).unwrap_or_default();
+    let path = path_at(x, y);
+    scroll_path(&path, (x, y), delta, modifiers);
+}
+
+/// The element under `(x, y)` now and its ancestors, deepest first.
+fn path_at(x: f32, y: f32) -> Vec<El> {
+    graph::with(|graph| graph.hit(x, y).map(|hit| graph.path(hit))).flatten().unwrap_or_default()
+}
+
+/// Scrolls by `delta` along `path` (deepest first): its wheel handlers
+/// hear it, then the innermost scroll container on it that can move
+/// takes it. A pan and its fling scroll the path they began on, wherever
+/// the content under the finger has moved to since.
+fn scroll_path(path: &[El], (x, y): (f32, f32), delta: (f32, f32), modifiers: Modifiers) {
+    if path.is_empty() { return; }
+    let path: Vec<El> = graph::with(|graph| path.iter().copied().filter(|&el| graph.data(el).is_some()).collect()).unwrap_or_default();
     let stopped = Cell::new(false);
     dispatch(&path, |el| {
         if let Some((handlers, _)) = handlers(el) {
@@ -930,6 +944,11 @@ pub fn type_text(text: &str) {
 /// positions with their times (milliseconds), for the fling.
 struct Touch {
     start: (f32, f32),
+    /// What it pans: the element under where it went down, with its
+    /// ancestors, found when the pan began. The content moves under the
+    /// finger as it pans; what is at that point of the window later is
+    /// something else.
+    path: Vec<El>,
     last: (f32, f32),
     panning: bool,
     /// The pressed element drags with moves (a slider, a text field's
@@ -942,6 +961,8 @@ struct Touch {
 /// content per millisecond).
 struct Fling {
     at: (f32, f32),
+    /// What it scrolls: its pan's (`Touch::path`).
+    path: Vec<El>,
     velocity: (f32, f32),
 }
 
@@ -968,7 +989,7 @@ pub fn touch_down(x: f32, y: f32, t: f64) {
     FLING.with(|f| f.borrow_mut().take());
     pointer_down(x, y, MouseButton::Left, Modifiers::default());
     let keeps = graph::with(|graph| graph.pointer.pressed.clone()).unwrap_or_default().into_iter().any(|el| handlers(el).is_some_and(|(h, _)| !h.mouse_move.is_empty()));
-    TOUCH.with(|touch| *touch.borrow_mut() = Some(Touch { start: (x, y), last: (x, y), panning: false, keeps, samples: vec![(t, x, y)] }));
+    TOUCH.with(|touch| *touch.borrow_mut() = Some(Touch { start: (x, y), last: (x, y), panning: false, keeps, samples: vec![(t, x, y)], path: Vec::new() }));
 }
 
 /// The finger moved to `(x, y)` at time `t`. Past the slop it pans: the
@@ -983,6 +1004,7 @@ pub fn touch_move(x: f32, y: f32, t: f64) {
         let starts = !touch.panning && !touch.keeps && far;
         if starts {
             touch.panning = true;
+            touch.path = path_at(touch.start.0, touch.start.1);
         }
         // A pan that starts catches up from where the finger went down, so
         // the content stays under it.
@@ -993,14 +1015,15 @@ pub fn touch_move(x: f32, y: f32, t: f64) {
         if touch.samples.len() > 8 {
             touch.samples.remove(0);
         }
-        Some((touch.panning, starts, touch.start, delta))
+        Some((touch.panning, starts, (x, y), delta, touch.path.clone()))
     });
     match step {
-        Some((true, starts, start, delta)) => {
+        Some((true, starts, at, delta, path)) => {
             if starts {
                 cancel_press();
             }
-            wheel(start.0, start.1, delta, Modifiers::default());
+            settle();
+            scroll_path(&path, at, delta, Modifiers::default());
         }
         Some((false, ..)) => pointer_move(x, y, Modifiers::default()),
         None => {}
@@ -1024,7 +1047,7 @@ pub fn touch_up(x: f32, y: f32, t: f64) {
             // With reduced motion, content stops where the finger lifts:
             // no coasting.
             if libm::hypotf(velocity.0, velocity.1) > FLING_STOP && !crate::motion::reduced_motion() {
-                FLING.with(|f| *f.borrow_mut() = Some(Fling { at: touch.start, velocity }));
+                FLING.with(|f| *f.borrow_mut() = Some(Fling { at: touch.last, velocity, path: touch.path }));
             }
         }
     }
@@ -1056,9 +1079,10 @@ pub(crate) fn fling(ms: f64) {
     while left > 0.0 {
         let dt = left.min(16.0) as f32;
         left -= f64::from(dt);
-        let Some((at, delta)) = FLING.with(|f| f.borrow().as_ref().map(|f| (f.at, (f.velocity.0 * dt, f.velocity.1 * dt)))) else { return };
+        let Some((at, delta, path)) = FLING.with(|f| f.borrow().as_ref().map(|f| (f.at, (f.velocity.0 * dt, f.velocity.1 * dt), f.path.clone()))) else { return };
         let before = graph::with(|graph| graph.scroll_offsets_hash()).unwrap_or(0);
-        wheel(at.0, at.1, delta, Modifiers::default());
+        settle();
+        scroll_path(&path, at, delta, Modifiers::default());
         let moved = graph::with(|graph| graph.scroll_offsets_hash()).unwrap_or(0) != before;
         FLING.with(|f| {
             let mut f = f.borrow_mut();
