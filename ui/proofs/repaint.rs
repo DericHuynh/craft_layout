@@ -118,6 +118,26 @@
 //!   meanwhile repainted, are a fresh raster. `composite_is_flat`: opaque
 //!   scroll layers composited over the canvas show the flat frame.
 //!   `composited_frame_is_flat` chains them for one frame, end to end.
+//! - The whole pipeline (`pipeline.rs`, with craft_planes'
+//!   `reactive/planes/verus/consistency.rs` included as `reactive`).
+//!   `engine_is_ideal`: over any sequence of input events, craft's run
+//!   equals the ideal run, which re-evaluates every reactive value from
+//!   scratch, hit-tests every event with a full search on the UI laid out
+//!   from those values, and fully paints every frame. After every event the
+//!   values are the same, every event reaches the same element, and every
+//!   pixel of every frame's screen (canvas repainted incrementally, layers
+//!   entering and leaving, scroll layers composited) is the same. It
+//!   chains `lemma_from_scratch` (settled values are from scratch),
+//!   `scratch_by_inputs` (they depend on the inputs alone), `pruning_is_exact`
+//!   and `hit_same` (the pruned hit test), `layer_change_repaint` and
+//!   `composited_frame_is_flat` frame to frame. Its stage premises
+//!   (`run_ok`): every settle leaves the graph clean with the invariants
+//!   that craft_planes' transitions are proven to keep; the engine's hit
+//!   forest and frame units are the UI's for its values (style:
+//!   `attribute::resolve`, here; layout: craft_layout's
+//!   `incremental_matches_full`, its own root; segments: the frame
+//!   checker); extents bound hits (`check_frame`); and each frame's
+//!   repaint and composite premises (below).
 //!
 //! Premises checked outside Verus:
 //!
@@ -218,6 +238,12 @@ pub mod layer_routing;
 
 #[path = "../src/layer_change.rs"]
 pub mod layer_change;
+
+#[path = "../../reactive/planes/verus/consistency.rs"]
+pub mod reactive;
+
+#[path = "pipeline.rs"]
+pub mod pipeline;
 
 verus! {
 

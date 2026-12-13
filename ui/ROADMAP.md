@@ -124,9 +124,14 @@ only for its props.
   model, plus the checker on composited gallery runs. Done: `between`
   verified in place (`src/layer_change.rs`); `layer_change_repaint`,
   `sleep_then_wake_is_full_repaint`, `composite_is_flat` and, end to end,
-  `composited_frame_is_flat` (`proofs/repaint.rs`, 439 verified); the
-  composite premise checked on every composited gallery fuzz frame
-  (`check_composite`). COMPOSITOR.md §12.
+  `composited_frame_is_flat` (`proofs/repaint.rs`); the composite
+  premise checked on every composited gallery fuzz frame
+  (`check_composite`). COMPOSITOR.md §12. Whole pipeline:
+  `engine_is_ideal` (`proofs/pipeline.rs`, 456 verified in the root):
+  from input events through the reactive graph, hit testing, style,
+  layout, repainting and compositing, craft's run equals re-evaluating,
+  hit-testing and painting everything from scratch, at every event and
+  every pixel. COMPOSITOR.md §13.
 - [x] **Update flashes cover every repaint.** A test that every frame that
   damages pixels records a flash (the native probe from this session,
   made a test over the gallery). Done: with flashes on, the frame checker

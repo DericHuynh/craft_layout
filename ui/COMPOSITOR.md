@@ -436,7 +436,7 @@ to fix for phones.
 ## 12. Lifecycle proofs (2026-12-13)
 
 Layers enter, leave, sleep and wake with the canvas equal to a full
-repaint, proven in `proofs/repaint.rs` (439 verified):
+repaint, proven in `proofs/repaint.rs`:
 
 - **Bookkeeping.** `src/layer_change.rs` (`between`, verified in place;
   `Layer::key` gives it each layer's identity, space and whether it may
@@ -466,6 +466,42 @@ the pixel whole. Moving effect layers are exempt, as §2 says (their
 opacity and translation are not the flat frame's until they settle).
 Planting a wrong clear color fails the composited gallery fuzz at its
 first frame.
+
+## 13. The whole pipeline (2026-12-13)
+
+`proofs/pipeline.rs`, in the same root (456 verified), with craft_planes'
+`reactive/planes/verus/consistency.rs` included as `reactive`.
+
+An app is modelled by from-scratch functions of its reactive values: the
+hit forest at an event's pixel (style and layout from the values), the
+frame's units in paint order, and what the handler of the element hit
+writes. The **ideal run** re-evaluates every value from scratch after
+each event (`scratch`), sends each event to a full, unpruned hit test, and
+fully paints every frame. The **engine run** is a sequence of settled
+graphs, hit forests, targets and frames, each stage bound by its contract
+(`run_ok`):
+
+| Stage | Premise in `run_ok` | Where it is discharged |
+|---|---|---|
+| Reactive graph | every settle leaves all slots clean with `ok` | craft_planes `consistency.rs`: `lemma_write`, `lemma_run`, `lemma_settle_check` keep `ok`; `pull.rs` settles |
+| Input | an event changes just the input its handler writes | the handler API (one write) |
+| Hit testing | the target is the pruned `hit_at`; extents `bounded` | `hit.rs` in this root; `bounded` checked every checked frame |
+| Style, layout, paint | the engine's forest and units are the UI's for its values | `attribute::resolve` (this root), craft_layout `incremental_matches_full` (its root), segments checked every checked frame |
+| Repaint, layers | each frame's `frame_ok`, chained frame to frame | `plan.rs`, `diff_agrees` (this root); passes checked at runtime |
+| Composite | under a layer its stack, elsewhere the canvas's | `check_composite`, every composited checked frame |
+
+`engine_is_ideal` proves, by induction over any sequence of events, that
+after every event the engine's values are the ideal run's, every event
+reaches the ideal run's element, and every pixel of every frame's screen
+is a full paint of the ideal values' frame. Its steps: `step_inputs` (the
+same target, so the same write), `step_values` (`lemma_from_scratch` and
+`scratch_by_inputs`, then `pruning_is_exact` and `hit_same`), and
+`step_frame` (`frame_shows`: `layer_change_repaint` then
+`composited_frame_is_flat`, from the last frame's canvas).
+
+Not covered: keyboard focus (routed by `routing.rs`, proven there, not
+chained here), animation time, and text shaping beyond what layout's
+model takes as measured.
 
 ## F. Phone measurement (2026-12-01)
 
