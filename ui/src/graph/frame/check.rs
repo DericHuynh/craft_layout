@@ -609,7 +609,7 @@ pub(crate) fn check_composite(graph: &Graph, before: Option<&FullPaint>, after: 
             xs.extend([rect.x0, rect.x1].into_iter().filter(|&x| region.x0 < x && x < region.x1));
             ys.extend([rect.y0, rect.y1].into_iter().filter(|&y| region.y0 < y && y < region.y1));
         };
-        let mut unit_edges = |unit: &ModelUnit, by: (i32, i32), edges: &mut dyn FnMut(IRect)| {
+        let unit_edges = |unit: &ModelUnit, by: (i32, i32), edges: &mut dyn FnMut(IRect)| {
             edges(super::shifted(unit.footprint, by));
             edges(super::shifted(unit.opaque, by));
             for (shift, op) in unit.chain.iter() {

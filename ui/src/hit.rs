@@ -31,7 +31,7 @@
 //! extent keeps (its bounds, its drawn rectangle and its unclipped showing
 //! children's extents), and `graph::check_frame` checks it every checked
 //! frame. `hit` computes
-//! `hit_at` exactly; the element tree implements `Hit` in `graph.rs`.
+//! `hit_at` exactly; the element tree implements `Hit` in `graph/hit.rs`.
 #![allow(unexpected_cfgs)]
 
 #[allow(unused_imports)]

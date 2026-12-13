@@ -23,7 +23,7 @@
 //!
 //! Both keep the cache `sound`: every cached value is the element's
 //! value, and an element is cached only with its parent. The element tree
-//! implements `Inherit` in `graph.rs`, as a trusted boundary: its `step_of`
+//! implements `Inherit` in `graph/rules.rs`, as a trusted boundary: its `step_of`
 //! is the equation, its `same` is equality of values as every reader reads
 //! them, and its `forget_below` drops exactly a subtree's entries.
 #![allow(unexpected_cfgs)]
