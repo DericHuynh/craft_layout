@@ -22,7 +22,7 @@
 //! contract is proven or checked is in COMPOSITOR.md §13: the reactive one
 //! follows from craft_planes' consistency model, included here; hit
 //! testing is verified in place (`hit.rs`) up to the `Hit` trait's
-//! implementation (`graph.rs`, `HitSearch`); repaint and composite are this
+//! implementation (`graph/hit.rs`, `HitSearch`); repaint and composite are this
 //! root's theorems up to the premises the frame checker checks. Style and
 //! layout are a premise: the engine's hit forest and units are the UI's for
 //! its values. No proof covers the running layout engine (craft_flat) or

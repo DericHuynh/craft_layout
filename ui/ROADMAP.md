@@ -10,7 +10,7 @@ the goal. Tick an item only when its stated check passes.
 | Architecture | 9 | Two element records |
 | Performance | 8 windowed, 4 mount-all | Lists that mount every row; mount cost; no budget in CI |
 | Correctness | 9 | Gallery not under the checker; compositor unproved |
-| Maintainability | 5 | 4–5k-line files; documentation sprawl |
+| Maintainability | 9 | Files split by stage and concern, invariants at each top; one architecture page and a contributor guide (§4) |
 | API and developer experience | 6 | View/Element split; incomplete helpers; no built-in devtools |
 | Build and tooling | 5 | Pinned nightly; broken build without GPU; 9.8 MB wasm; slow suites |
 | Platform coverage | 7 | Desktop parity; accessibility and RTL gates |
@@ -177,13 +177,18 @@ only for its props.
 
 ## 4. Maintainability (5 → 10)
 
-- [ ] **Split `graph/frame.rs` (4,806 lines)** into stage modules: moves,
+- [x] **Split `graph/frame.rs` (4,806 lines)** into stage modules: moves,
   recompute, occlusion, emit, layers, flashes. Each under about 800 lines,
-  its invariants written at its top.
-- [ ] **Split `graph.rs` (4,085 lines)**: window state, element data, tree
-  edits, ids and lookups, focus, a11y.
-- [ ] **Split `graph/compositor.rs` (1,364 lines)** into choice and
-  bookkeeping.
+  its invariants written at its top. Done 2026-12-13: `frame.rs` (254
+  lines, with a stage table) and `frame/` (segment, compute, geometry,
+  place, recompute, flashes, emit, occlusion, moves, index, check).
+- [x] **Split `graph.rs` (4,085 lines)**: window state, element data, tree
+  edits, ids and lookups, focus, a11y. Done 2026-12-13: `graph.rs` keeps
+  the window's state; `graph/` adds window, commands, tree, node, styles,
+  rules, states, content, scroll, passes, queries, hit, switches, census.
+- [x] **Split `graph/compositor.rs` (1,364 lines)** into choice and
+  bookkeeping. Done 2026-12-13: `compositor/choose.rs`,
+  `compositor/bookkeeping.rs`, `compositor/frames.rs`.
 - [x] **Remove the compiler dumps** (`view.long-type-*.txt`) from the repo
   root, and ignore them in `.gitignore`. Done 2026-12-13.
 - [x] **One current architecture document.** `ARCHITECTURE.md` describes
@@ -191,8 +196,9 @@ only for its props.
   current documents; superseded designs are in `docs/history/` with a note
   at the top of each saying what became of it; designs not yet built are in
   `ui/docs/design/`. Done 2026-12-13.
-- [ ] **Contributor guide.** How to build, the three suite modes, the frame
-  checker, how to add a test, how to read a failing frame.
+- [x] **Contributor guide.** How to build, the three suite modes, the frame
+  checker, how to add a test, how to read a failing frame. Done
+  2026-12-13: `CONTRIBUTING.md`.
 
 ## 5. API and developer experience (6 → 10)
 

@@ -19,9 +19,9 @@ each one a cache that recomputes only what changed:
 | style | craft_scene (`scene/`), grammar `Params` in `src/graph/scene.rs` | inherited style per element as keys of the graph | `CRAFT_SCENE_STYLE=check` compares with `style::attribute::resolve` (verified) |
 | layout | craft_flat (`../flat`), inside craft_scene (`scene/src/flat.rs`); craft_layout for what craft_flat refuses | corners and sizes per element, runs of siblings that shift together | `CRAFT_SCENE_STYLE=check`: incremental layout equals a fresh one (`check_layout`) |
 | geometry outputs | `src/rx/layout.rs` | bounds, scroll ranges, container conditions, caret places as reactive values | suites |
-| hit testing | `src/hit.rs`, `HitSearch` in `src/graph.rs` | element extents, in device pixels | `hit` verified in place; extents checked to bound hits |
-| paint | `src/graph/frame.rs`, `src/plan.rs`, `src/prune.rs`, `src/walk.rs` | per-element segments, extents, ink; damage | `proofs/repaint.rs`; `check_frame` against a fresh full paint |
-| compositor | `src/graph/compositor.rs`, `src/layer_change.rs` | scroll and effect layers as tiles | `proofs/repaint.rs` (§12–13 of `COMPOSITOR.md`); `check_composite` |
+| hit testing | `src/hit.rs`, `HitSearch` in `src/graph/hit.rs` | element extents, in device pixels | `hit` verified in place; extents checked to bound hits |
+| paint | `src/graph/frame.rs` and `src/graph/frame/`, `src/plan.rs`, `src/prune.rs`, `src/walk.rs` | per-element segments, extents, ink; damage | `proofs/repaint.rs`; `check_frame` against a fresh full paint |
+| compositor | `src/graph/compositor.rs` and `src/graph/compositor/`, `src/layer_change.rs` | scroll and effect layers as tiles | `proofs/repaint.rs` (§12–13 of `COMPOSITOR.md`); `check_composite` |
 | output | `src/wire.rs`, `web/craft-canvas.js`, `gpu/`, `src/soft.rs` | the frame as commands | `wire::validate` verified; `tests/wire.mjs` |
 
 `proofs/pipeline.rs` chains these into one theorem (`engine_is_ideal`):
@@ -60,7 +60,7 @@ together, so inserting or removing a row moves the rows after it at once.
 The store reads the changed rectangles and the shifted runs after each
 pass (`Elements::publish`).
 
-## Painting and damage (`src/graph/frame.rs`)
+## Painting and damage (`src/graph/frame.rs`, `src/graph/frame/`)
 
 Each element caches its segment: its paint operations in its own content
 space with device-pixel footprints and opaque interiors. A frame
@@ -75,14 +75,22 @@ by functions verified in place (`plan.rs`, `prune.rs`, `walk.rs`,
 `damage.rs`); `proofs/repaint.rs` proves the canvas then equals a full
 repaint at every pixel, under premises `check_frame` checks.
 
-## Compositing (`src/graph/compositor.rs`)
+`frame.rs` opens with a table of the stages and the module each lives in
+(`moves`, `recompute`, `compute`, `segment`, `place`, `geometry`,
+`occlusion`, `emit`, `index`, `flashes`, `check`); each module states its
+invariants at its top.
+
+## Compositing (`src/graph/compositor.rs`, `src/graph/compositor/`)
 
 Scroll containers' contents and elements whose opacity is changing paint
 into layers kept as tiles. Scrolling moves a layer instead of repainting
 it; a fading element composites at its opacity. Layers enter, leave,
 sleep and wake (`layer_change.rs`, verified in place); each frame
 composites anew only inside `Frame::composite`. `COMPOSITOR.md` is the
-full design, with its rules and proofs.
+full design, with its rules and proofs. `compositor.rs` holds the layer
+types and the state between frames; `compositor/choose.rs` picks a
+frame's layers, `compositor/bookkeeping.rs` applies the choice, and
+`compositor/frames.rs` paints each layer's frame.
 
 ## Hit testing and events (`src/hit.rs`, `src/events.rs`, `src/routing.rs`)
 
@@ -177,10 +185,15 @@ subsystem has its own state struct and module:
 | `focus` | `Focus`: the focused element, where focus returns, modals | `graph/focus.rs` |
 | `overlays` | `Overlays`: anchored elements, dismissal, screen-sized | `graph/overlays.rs` |
 | `a11y` | `A11y`: reading order, live regions | `graph/a11y.rs` |
-| `tools` | `Tools`: build sites, counted work | `graph.rs` |
+| `tools` | `Tools`: build sites, counted work | `graph.rs`, `graph/switches.rs` |
 
 The frame, the compositor and the input readers are in `graph/frame.rs`,
-`graph/compositor.rs` and `graph/inputs.rs`.
+`graph/compositor.rs` and `graph/inputs.rs`. The rest of the graph is split
+by concern, each module stating its invariants at its top; the table at the
+top of `graph.rs` lists them: `window` (the installed window and how it is
+lent), `commands`, `tree`, `node` (the element record), `styles`, `rules`
+(inherited rules, theme scopes), `states`, `content`, `scroll`, `passes`,
+`queries`, `hit`, `switches` and `census`.
 
 ## Rendering targets (`src/paint.rs`)
 
@@ -309,6 +322,7 @@ Current, kept up to date with the code:
 | document | what it holds |
 |---|---|
 | `ARCHITECTURE.md` | this page: how craft_ui is put together |
+| `CONTRIBUTING.md` | building, the suite modes, adding a test, reading a failing frame |
 | `COMPOSITOR.md` | repainting and compositing: rules, proofs and what each covers (§13 for the whole pipeline) |
 | `ROADMAP.md` | what is left to do, area by area, each item with its check |
 | `PERFORMANCE.md` | measurements (its early plan is history) |
