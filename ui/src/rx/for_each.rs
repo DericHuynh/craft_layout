@@ -61,8 +61,22 @@ impl<'b, T: PartialEq + Clone + 'static, K: Ord + Clone + PartialEq + 'static> F
     /// progress from [`Row::presence`].
     pub fn presence(mut self, motion: Motion) -> Self { self.presence = Some(motion); self }
     /// The list, each row built by `row`.
+    #[track_caller]
     pub fn row(self, row: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, T>) -> View<'c> + 'b) -> View<'b> {
         let ForEach { items, empty, presence } = self;
+        // Analysis only (`holes`): whether its first row could be a
+        // template's, and if not, why.
+        let row: super::regions::RowFn<'b, T> = if super::holes::recording() {
+            let at = core::panic::Location::caller();
+            let first = core::cell::Cell::new(true);
+            Box::new(move |r| {
+                let view = row(r);
+                if first.replace(false) { super::holes::note(super::template::own_rows(&view, at)); }
+                view
+            })
+        } else {
+            Box::new(row)
+        };
         match empty {
             None => regions::region(move |cx| regions::counted(items(cx)), row, presence),
             Some(empty) => view(move |cx| {

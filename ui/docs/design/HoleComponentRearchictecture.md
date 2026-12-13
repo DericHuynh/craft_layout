@@ -245,6 +245,42 @@ compiler takes where the template allows it.
 
 Each step lands separately with green suites, as A1–A4 did.
 
+**Step 1, done (2026-12-13).** `rx::holes`: with `record_holes(true)`,
+each template compiled is analysed (`TemplateHoles`: its sites in
+preorder, each site's own holes with whether a value can change layout or
+paint, and each subtree's reads), and each list whose rows are built on
+their own (`ForEach::row`) is listed with whether its first row could be
+a template's, and if not, the first reason. Off, nothing is analysed and
+rows are made as before. Two changes came with it:
+
+- `label("...")` and `Text::element` make a `TextRule::Fixed` text, built
+  as before but known not to vary, so a template's constant labels are not
+  holes.
+- `shareable` gives its reason (`unshareable`).
+
+The inbox row (`ui/tests/holes.rs`) matches the hand count: 25 sites,
+11 holes (5 texts, 6 styles), all of them layout holes; 6 fixed labels;
+11 subtrees that read no hole (the spacer, the six labels, the buttons
+row and its three buttons), so they would be laid out once for every
+row. A tag's subtree reads one hole and the tags row three, so the tags
+row has at most 8 fragments.
+
+The gallery (`ui/gallery/tests/holes.rs`) has no templates: all 19 of
+its lists (25 mounted, some nested in other lists' rows) build their rows
+on their own. 8 could be templates as they stand. What keeps the other 11
+from being shared:
+
+| Reason | Lists |
+|---|---:|
+| a per-row `id` | 5 |
+| a component, region or scope in the row | 4 |
+| its bounds or node read | 1 |
+| a canvas or flash | 1 |
+
+A per-row `id` is the commonest. In the hole model it is a hole whose
+value comes from the row's key, so step 3 should take ids as holes. A
+component or region in a row is T1/T2 (§8).
+
 ## 12. Expected results *(estimates)*
 
 | | Today | With holes |

@@ -186,8 +186,9 @@ impl Text {
     /// scripts find it by the message in any language.
     #[track_caller]
     pub fn element<'b>(&self) -> super::Element<'b> {
-        let text = self.clone();
-        super::text(move |_| text.clone())
+        let mut element = super::text(|_| super::Text::default());
+        element.text = Some(super::element::TextRule::Fixed(Box::new(self.clone())));
+        element
     }
 }
 

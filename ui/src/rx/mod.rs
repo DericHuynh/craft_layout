@@ -88,6 +88,7 @@ mod lists;
 mod shared;
 mod mount;
 mod template;
+pub mod holes;
 pub use template::{Item, Template};
 pub(crate) use template::{InRow, Row as TemplateRow};
 mod bind;

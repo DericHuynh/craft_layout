@@ -13,6 +13,9 @@ pub type TextFn<'b> = Box<dyn Fn(&Ctx<'b>) -> super::Text + 'b>;
 /// that reads the user's words by reference ([`text_of`]).
 pub(crate) enum TextRule<'b> {
     Built(TextFn<'b>),
+    /// The same words every time (`label("...")`): built as `Built` is,
+    /// but known not to vary (a template's rows share it: `holes`).
+    Fixed(Box<super::Text>),
     Borrowed(Box<dyn for<'a> Fn(&'a Ctx<'b>) -> &'a str + 'b>),
 }
 

@@ -226,26 +226,41 @@ pub(super) struct Site<'b> {
     /// table, and runs them as its row's.
     handlers: Option<Rc<crate::events::Handlers<'static>>>,
     children: Vec<Site<'b>>,
+    /// What its rows may hold differently (`holes`): analysis only.
+    own: Vec<super::holes::Own>,
+    fixed_text: bool,
 }
 
 /// Whether every element of `view` can be a site: no component, region or
 /// scope of its own, and none of what an element holds per row of its own
 /// (an id, a transition, a cell it writes). Handlers are bound once: a
 /// row's element runs them as its row's.
-fn shareable(view: &View<'_>) -> bool {
+fn shareable(view: &View<'_>) -> bool { unshareable(view).is_none() }
+
+/// Why some element of `view` cannot be a site (`shareable`), if one
+/// cannot.
+fn unshareable(view: &View<'_>) -> Option<&'static str> {
     match &view.0 {
-        Inner::Empty => true,
-        Inner::Many(views) => views.iter().all(shareable),
+        Inner::Empty => None,
+        Inner::Many(views) => views.iter().find_map(unshareable),
         Inner::Element(e) => {
-            e.transition.is_none() && e.id.is_none() && e.bounds.is_none() && e.node_ref.is_none()
-                && !matches!(e.text, Some(super::element::TextRule::Borrowed(_)))
-                && e.overlay.as_ref().is_none_or(|o| o.anchor.is_none() && o.anchor_point.is_none() && o.dismiss.is_none())
-                && e.scrolling.is_none()
-                && e.drawing.as_ref().is_none_or(|d| d.canvas.is_none() && d.flash.is_none())
-                && e.children.iter().all(shareable)
+            if e.transition.is_some() { return Some("a transition"); }
+            if e.id.is_some() { return Some("an id"); }
+            if e.bounds.is_some() || e.node_ref.is_some() { return Some("its bounds or node read"); }
+            if matches!(e.text, Some(super::element::TextRule::Borrowed(_))) { return Some("borrowed text"); }
+            if !e.overlay.as_ref().is_none_or(|o| o.anchor.is_none() && o.anchor_point.is_none() && o.dismiss.is_none()) { return Some("an anchored or dismissable overlay"); }
+            if e.scrolling.is_some() { return Some("scrolling"); }
+            if !e.drawing.as_ref().is_none_or(|d| d.canvas.is_none() && d.flash.is_none()) { return Some("a canvas or flash"); }
+            e.children.iter().find_map(unshareable)
         }
-        _ => false,
+        _ => Some("a component, region or scope"),
     }
+}
+
+/// A list's row built on its own (`ForEach::row`), as its holes would be
+/// listed (`holes`): only whether it could be a template's.
+pub(super) fn own_rows(view: &View<'_>, at: &'static core::panic::Location<'static>) -> super::holes::TemplateHoles {
+    super::holes::TemplateHoles { own_rows: Some(at), unshareable: unshareable(view), ..Default::default() }
 }
 
 /// `view`'s sites, their rules sites of row table `table` (`rows` its id)
@@ -269,6 +284,14 @@ fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::elemen
     let own_theme = subtree_theme();
     // A text's delivery compares (the element keeps its words): a text
     // site keeps no copy of its value.
+    use super::holes::{HoleKind, Own};
+    let mut own = Vec::new();
+    let fixed_text = matches!(text, Some(super::element::TextRule::Fixed(_)));
+    if matches!(text, Some(super::element::TextRule::Built(_))) { own.push(Own { kind: HoleKind::Text, layout: true, paint: true }); }
+    let text = match text {
+        Some(super::element::TextRule::Fixed(t)) => Some(super::element::TextRule::Built(Box::new(move |_| (*t).clone()))),
+        other => other,
+    };
     let text = match text {
         Some(super::element::TextRule::Built(f)) => {
             let own = own_theme.clone();
@@ -288,6 +311,11 @@ fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::elemen
         conditions.insert(0, (crate::condition::Condition::from(crate::a11y::State::FocusVisible), ring));
     }
     conditions.sort_by_key(|(c, _)| super::element::layer_rank(c));
+    if !conditions.is_empty() {
+        let layout = conditions.iter().any(|(_, r)| super::holes::sets_layout(&r.set_fields()));
+        own.push(Own { kind: HoleKind::Conditions, layout, paint: true });
+    }
+    if !reactive.is_empty() { own.push(Own { kind: HoleKind::Style, layout: true, paint: true }); }
     // The inspector's layers, as a row's element mounted alone has them
     // (`mount::layer_list`, its reactive styles as one rule), once for
     // every row.
@@ -333,7 +361,10 @@ fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::elemen
     fn words<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, f: impl Fn(&Ctx<'b>) -> super::Text + 'b, set: fn(El, &super::Text)) -> Bind<'b> {
         Bind::Text(cx.site(table, rows, true, move |cx, _: &El| f(cx), move |_, el: &mut El, text: &super::Text| set(*el, text)))
     }
+    if tab_stop.is_some() { own.push(Own { kind: HoleKind::Input, layout: false, paint: false }); }
     if let Some(f) = tab_stop { binds.push(flag(cx, table, rows, f, graph::Attr::TabStop)); }
+    for _ in 0..usize::from(value.is_some()) + usize::from(value_text.is_some()) { own.push(Own { kind: HoleKind::Semantics, layout: false, paint: false }); }
+    if label_rule.is_some() { own.push(Own { kind: HoleKind::Semantics, layout: false, paint: false }); }
     if let Some(f) = value { binds.push(Bind::Value(cx.site(table, rows, true, move |cx, _: &El| f(cx), |_, el: &mut El, v: &Option<[f32; 3]>| graph::set(*el, graph::Attr::Value(*v))))); }
     if let Some(f) = label_rule {
         binds.push(words(cx, table, rows, f, |el, text| {
@@ -342,6 +373,8 @@ fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::elemen
         }));
     }
     if let Some(f) = value_text { binds.push(words(cx, table, rows, f, |el, text| graph::set(el, graph::Attr::ValueText(ElementText::Owned(text.clone().into_words()))))); }
+    if inert.is_some() { own.push(Own { kind: HoleKind::Input, layout: false, paint: false }); }
+    for _ in 0..app_states.len() + flags.len() { own.push(Own { kind: HoleKind::State, layout: false, paint: false }); }
     if let Some(f) = inert { binds.push(flag(cx, table, rows, f, graph::Attr::Inert)); }
     for (bit, f) in app_states { binds.push(flag(cx, table, rows, f, move |on| graph::Attr::StateBit(bit, on))); }
     for (state, f) in flags { binds.push(flag(cx, table, rows, f, move |on| graph::Attr::State(state, on))); }
@@ -353,7 +386,29 @@ fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::elemen
     });
     let mut sites = Vec::new();
     for child in children { compile(cx, table, rows, child, &mut sites); }
-    Site { kind, made_at, made, layers, image, live, arrows, names, text, own_theme, tests, themed, layout, style, focusable, modal, icon, semantics, binds, handlers, children: sites }
+    Site { kind, made_at, made, layers, image, live, arrows, names, text, own_theme, tests, themed, layout, style, focusable, modal, icon, semantics, binds, handlers, children: sites, own, fixed_text }
+}
+
+/// `sites`' holes (`holes`): each site's own, in preorder, and a state
+/// hole counted as layout or paint where some condition of the template
+/// is (a state is read by conditions, its own or its group's or peer's).
+fn analyse(sites: &[Site<'_>]) -> super::holes::TemplateHoles {
+    use super::holes::{Hole, HoleKind, SiteHoles, TemplateHoles};
+    fn walk(sites: &[Site<'_>], depth: usize, out: &mut TemplateHoles) {
+        for site in sites {
+            let at = out.sites.len();
+            out.sites.push(SiteHoles { depth, kind: format!("{:?}", site.kind), made_at: site.made_at, end: 0, fixed_text: site.fixed_text });
+            for own in &site.own { out.holes.push(Hole { site: at, kind: own.kind, layout: own.layout, paint: own.paint }); }
+            walk(&site.children, depth + 1, out);
+            out.sites[at].end = out.sites.len();
+        }
+    }
+    let mut out = TemplateHoles::default();
+    walk(sites, 0, &mut out);
+    let conditions = |f: fn(&Hole) -> bool| out.holes.iter().any(|h| h.kind == HoleKind::Conditions && f(h));
+    let (layout, paint) = (conditions(|h| h.layout), conditions(|h| h.paint));
+    for h in out.holes.iter_mut().filter(|h| h.kind == HoleKind::State) { (h.layout, h.paint) = (layout, paint); }
+    out
 }
 
 /// Makes `sites`' elements under `parent` for row `row`: elements and
@@ -467,6 +522,7 @@ pub(super) fn rows<'b, K: Ord + Clone + 'static, V: 'static>(source: Keyed<'b, K
         if shareable(&view) {
             let mut sites = Vec::new();
             compile(cx, table, rows.table, view, &mut sites);
+            if super::holes::recording() { super::holes::note(analyse(&sites)); }
             let sites: &'b [Site<'b>] = &**cx.alloc(sites);
             let rekeys: &'b dyn Rekey<'b, K> = cx.alloc(Rekeys { rows, table, source });
             return list(Box::new(move |super::regions::Row { cx, item, .. }| {
@@ -487,6 +543,7 @@ pub(super) fn rows<'b, K: Ord + Clone + 'static, V: 'static>(source: Keyed<'b, K
                 })))
             }), Some(rekeys));
         }
+        if super::holes::recording() { super::holes::note(super::holes::TemplateHoles { unshareable: unshareable(&view), ..Default::default() }); }
         drop(view);
         let build: &'b Build<'b, K, V> = cx.alloc(build);
         list(Box::new(move |super::regions::Row { cx, item, .. }| {
