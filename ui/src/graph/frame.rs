@@ -3060,6 +3060,32 @@ impl Graph<'_> {
         super::flash_updates() || self.flash_scopes.iter().any(|&el| self.flash_scope(el) == Some(true))
     }
 
+    /// Whether a change to what `el` drew flashes now (the frame
+    /// checker's premise, `check_flashes`): one gone, by the window's
+    /// switch; one only moved, by the innermost scope whose root did not
+    /// move (`root_moved` says which did: the move came from inside it);
+    /// one hidden, by the outermost hidden element over it, whose change
+    /// hid it; else by its own scope.
+    pub(crate) fn flashing_now(&self, el: El, moved: Option<&dyn Fn(El) -> bool>) -> bool {
+        if self.data(el).is_none() { return super::flash_updates(); }
+        if let Some(root_moved) = moved {
+            let mut at = Some(el);
+            while let Some(x) = at {
+                if let Some(on) = self.flash_scope(x) && !root_moved(x) { return on; }
+                at = self.data(x).and_then(|data| data.extra()).and_then(|extra| extra.opened_by).or_else(|| self.parent(x));
+            }
+            return super::flash_updates();
+        }
+        let mut by = el;
+        let mut at = Some(el);
+        while let Some(x) = at {
+            let Some(data) = self.data(x) else { break };
+            if !Graph::visible(data) { by = x; }
+            at = self.parent(x);
+        }
+        self.in_flash_scope(by)
+    }
+
     /// What `el` says of its subtree's update flashes, if anything.
     fn flash_scope(&self, el: El) -> Option<bool> {
         self.data(el).and_then(|data| data.extra()).and_then(|extra| extra.flash_scope)

@@ -595,7 +595,7 @@ impl WebApp {
             // With update flashes on: they cover every change.
             let flashes = graph::take_last_updates();
             let result = match (result, previous.as_ref()) {
-                (Ok(()), Some(before)) if graph.flash_active() => graph::check_flashes(before, &after, &resolved, &flashes).map_err(|e| format!("flashes: {e}")),
+                (Ok(()), Some(before)) if graph.flash_active() => graph::check_flashes(before, &after, &resolved, &flashes, &|el, moved| graph.flashing_now(el, moved)).map_err(|e| format!("flashes: {e}")),
                 (result, _) => result,
             };
             *previous = Some(after);

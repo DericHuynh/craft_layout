@@ -258,3 +258,61 @@ fn a_swapped_element_lays_out_once_with_its_style() {
     assert!(updates.iter().all(|u| u.kind != debug::UpdateKind::Full), "{updates:?}");
     debug::set_flash_updates(false);
 }
+
+/// Under the frame checker, flashes scoped to a component cover what the
+/// component changes and nothing else is asked of them: the app around it
+/// changing, scrolling the component along, hiding it, or turning the
+/// scopes over in the same frame as a change.
+#[test]
+fn scoped_flashes_pass_the_frame_checker() {
+    let (outside, inside, hidden, which) = (HostCell::new(0u32), HostCell::new(0u32), HostCell::new(false), HostCell::new(1u8));
+    let (o, i, h, w) = (outside.clone(), inside.clone(), hidden.clone(), which.clone());
+    let mut app = WebApp::rx(300.0, 300.0, move |cx| {
+        let (o, i, h, w) = (cx.derive(move |cx| o.get(cx)), cx.derive(move |cx| i.get(cx)), cx.derive(move |cx| h.get(cx)), cx.derive(move |cx| w.get(cx)));
+        // `which`: 0 nothing flashes, 1 the component, 2 the app around it.
+        rx::column().size_full().overflow_y_scroll().flash_updates_with(move |cx| cx[w] == 2)
+            .child(rx::div().h(px(40.0)).child(text(move |cx| Text::data(format!("Outside {}", cx[o])))))
+            .child(rx::div().style_with(move |cx, s| if cx[h] { s.hidden() } else { s })
+                .child(rx::div().h(px(60.0)).bg(rgb(0xe0e7ff)).flash_updates_with(move |cx| cx[w] == 1)
+                    .child(text(move |cx| Text::data(format!("Inside {}", cx[i]))))))
+            .children((0..20).map(|n| rx::div().h(px(40.0)).child(Text::data(format!("Row {n}")))))
+            .into()
+    });
+    app.check_frames();
+    let mut now = 0.0;
+    let mut frame = |app: &mut WebApp| { now += 16.0; app.frame(now); debug::take_updates() };
+    frame(&mut app);
+    // The component changes: it flashes, where it is.
+    inside.set(1);
+    let updates = frame(&mut app);
+    assert!(!updates.is_empty() && updates.iter().all(|u| u.rect.y0 >= 40 && u.rect.y1 <= 100), "the component's change flashes: {updates:?}");
+    // The app around it changes: nothing flashes, and nothing need.
+    outside.set(1);
+    assert!(frame(&mut app).is_empty(), "the app's change does not flash");
+    // The app hides the component.
+    hidden.set(true);
+    frame(&mut app);
+    hidden.set(false);
+    frame(&mut app);
+    // The scopes turn over in the frame that changes both.
+    which.set(2);
+    outside.set(2);
+    inside.set(3);
+    let turned = frame(&mut app);
+    outside.set(3);
+    let updates = frame(&mut app);
+    assert!(!updates.is_empty(), "the app's scope flashes now: {updates:?} (in the frame it turned: {turned:?})");
+    which.set(0);
+    outside.set(4);
+    inside.set(4);
+    frame(&mut app);
+    // The app scrolls the component along: the app's move, not the
+    // component's, so no flash is asked of it.
+    which.set(1);
+    frame(&mut app);
+    app.wheel(150.0, 150.0, 0.0, 20.0, Modifiers::default());
+    frame(&mut app);
+    frame(&mut app);
+    inside.set(5);
+    assert!(!frame(&mut app).is_empty(), "scrolled, the component still flashes");
+}

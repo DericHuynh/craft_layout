@@ -36,6 +36,18 @@ pub(crate) struct ModelUnit {
     pub local: (PaintOp, Option<(u32, u32, u32)>),
     /// Its clips as drawn, each with the shift it is drawn at.
     pub chain: Rc<[((i32, i32), PaintOp)]>,
+    /// Whether its element's updates flash (`Graph::in_flash_scope`).
+    /// Not part of what it draws: units equal but for it are equal.
+    pub flashing: Flashing,
+}
+
+/// Whether a unit's updates flash: beside what it draws, so it compares
+/// equal whatever it holds.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Flashing(pub bool, pub El);
+
+impl PartialEq for Flashing {
+    fn eq(&self, _: &Self) -> bool { true }
 }
 
 /// A fresh full paint: every element's segment computed anew, and the
@@ -54,6 +66,10 @@ pub(crate) struct FullPaint {
     /// layer id): only their pixels show, and a tile held anew starts
     /// clear.
     pub tiles: Vec<(u32, Vec<(i32, i32)>)>,
+    /// Where each element is drawn from (its device shift, scrolls
+    /// included): a unit whose element's shift changed moved (the flash
+    /// premise's moves).
+    pub origins: Vec<(El, (i32, i32))>,
 }
 
 /// The units each layer paints, as `FullPaint::scoped` holds them.
@@ -116,7 +132,7 @@ impl Graph<'_> {
         // layers, segments are as the compositor keeps them, and the
         // scoped walks below check what each layer paints.
         let roots = if self.compositor.layers.is_empty() { self.flatten_effects() } else { Vec::new() };
-        let mut paint = FullPaint { segments: Vec::new(), units: Vec::new(), uncovered: None, scoped: None, tiles: Vec::new() };
+        let mut paint = FullPaint { segments: Vec::new(), units: Vec::new(), uncovered: None, scoped: None, tiles: Vec::new(), origins: Vec::new() };
         let body = self.body;
         let place = Place::root(self.viewport_px());
         // The tree holds still while it walks: transforms are kept.
@@ -149,7 +165,7 @@ impl Graph<'_> {
                 inherited = inherited.child(data);
             }
         }
-        let mut paint = FullPaint { segments: Vec::new(), units: Vec::new(), uncovered: None, scoped: None, tiles: Vec::new() };
+        let mut paint = FullPaint { segments: Vec::new(), units: Vec::new(), uncovered: None, scoped: None, tiles: Vec::new(), origins: Vec::new() };
         let place = scope.first_place(self.viewport_px());
         self.full_paint_node(scope.start, &inherited, &place, &mut paint, Some(scope));
         paint.units
@@ -187,6 +203,9 @@ impl Graph<'_> {
         let parent = place;
         // Its segment is from its corner.
         let mine = super::moved_by(parent.clone(), super::offset_px(&self.tree, el));
+        if scope.is_none() {
+            paint.origins.push((el, mine.shift));
+        }
         let own = super::own_place(&mine, data, super::layout_bounds(&self.tree, el), self.scale);
         let place = &own;
         let mut units = Vec::new();
@@ -216,6 +235,7 @@ impl Graph<'_> {
                 shift: mine.shift,
                 local: (local_op, local_glyph),
                 chain: chain.clone(),
+                flashing: Flashing(self.in_flash_scope(el), el),
             });
         }
         let next_inherited = inherited.child(data);
@@ -565,7 +585,7 @@ pub(crate) fn check_composite(graph: &Graph, before: Option<&FullPaint>, after: 
     let (flat, root) = (shows(&after.units), shows(&scoped.root));
     if let Some(before) = before.filter(|_| !frame.full) {
         let anew: Vec<IRect> = frame.composite.iter().chain(&frame.damage).copied().collect();
-        if let Some((x, y)) = changed_outside(&shows(&before.units), &flat, &anew, Some(canvas)) {
+        if let Some((x, y)) = changed_outside(&shows(&before.units), &flat, &anew, Some(canvas), None) {
             return Err(format!("pixel ({x}, {y}) of the flat frame changed outside the rectangles composited anew ({anew:?})"));
         }
     }
@@ -638,12 +658,20 @@ pub(crate) fn check_composite(graph: &Graph, before: Option<&FullPaint>, after: 
     Ok(())
 }
 
-/// With update flashes on: every canvas pixel whose stack
-/// changed lies under a flash this frame recorded (`flashes`, not counting
+/// With update flashes on: every canvas pixel whose stack a flashing
+/// element's unit changed (one in a scope whose flashes are on, as
+/// `flash_updates_with` scopes them) lies under a flash this frame recorded (`flashes`, not counting
 /// `Track`, which follows an old flash), and a full frame flashes the
 /// canvas. Composited layers are left out: their flashes are in canvas
 /// space and their pixels in their own.
-pub(crate) fn check_flashes(before: &FullPaint, after: &FullPaint, frame: &Frame, flashes: &[crate::graph::Update]) -> Result<(), String> {
+///
+/// What a frame changed is judged by whether its element flashes now
+/// (`Graph::flashing_now`): a change of scope, a component removed or
+/// hidden, is the scope's as it is after the frame; a unit only moved
+/// (its element draws the same, elsewhere) is the innermost scope's whose
+/// root did not move with it (the move came from inside that scope).
+/// A unit moved when its element's shift did.
+pub(crate) fn check_flashes(before: &FullPaint, after: &FullPaint, frame: &Frame, flashes: &[crate::graph::Update], flashing_now: &dyn Fn(El, Option<&dyn Fn(El) -> bool>) -> bool) -> Result<(), String> {
     use crate::graph::UpdateKind;
     if frame.full {
         return if flashes.iter().any(|f| f.kind == UpdateKind::Full) { Ok(()) } else { Err(format!("a full frame records no full flash: {flashes:?}")) };
@@ -653,7 +681,17 @@ pub(crate) fn check_flashes(before: &FullPaint, after: &FullPaint, frame: &Frame
     }
     let (old, new) = (canvas_units(before), canvas_units(after));
     let lit: Vec<IRect> = flashes.iter().filter(|f| f.kind != UpdateKind::Track).map(|f| f.rect).collect();
-    match changed_outside(&old, &new, &lit, None) {
+    let moved: alloc::collections::BTreeSet<El> = {
+        let was: alloc::collections::BTreeMap<El, (i32, i32)> = before.origins.iter().copied().collect();
+        after.origins.iter().filter(|(el, at)| was.get(el).is_some_and(|was| was != at)).map(|(el, _)| *el).collect()
+    };
+    let root_moved = |el: El| moved.contains(&el);
+    // A unit is judged by its element now, a moved one by where the move
+    // came from, a new one that did not move by its own flag.
+    let judge = |el: El, flag: Option<bool>| {
+        if moved.contains(&el) { flashing_now(el, Some(&root_moved)) } else { flag.unwrap_or_else(|| flashing_now(el, None)) }
+    };
+    match changed_outside(&old, &new, &lit, None, Some(&judge)) {
         Some((x, y)) => {
             let ops = |units: &[&ModelUnit]| -> Vec<(PaintOp, IRect)> { stack(units.iter().copied(), x, y).1.iter().map(|unit| (unit.op.clone(), unit.footprint)).collect() };
             Err(format!("pixel ({x}, {y}) changed but no flash covers it: {:?} then {:?} (flashes {flashes:?})", ops(&old), ops(&new)))
@@ -665,9 +703,13 @@ pub(crate) fn check_flashes(before: &FullPaint, after: &FullPaint, frame: &Frame
 /// A pixel outside `lit` whose stack differs between `old` and `new`, if
 /// any (within `within`, when given), searched cell by cell over the
 /// unmatched units' footprints.
-fn changed_outside(old: &[&ModelUnit], new: &[&ModelUnit], lit: &[IRect], within: Option<IRect>) -> Option<(i32, i32)> {
+/// `judge`: only the units it says flash count (by element, and for a
+/// new unit its own flag).
+fn changed_outside(old: &[&ModelUnit], new: &[&ModelUnit], lit: &[IRect], within: Option<IRect>, judge: Option<&dyn Fn(El, Option<bool>) -> bool>) -> Option<(i32, i32)> {
     let (old_free, new_free) = unmatched(old, new);
-    let free = old.iter().zip(&old_free).chain(new.iter().zip(&new_free)).filter(|(_, free)| **free).map(|(unit, _)| unit.footprint);
+    let olds = old.iter().zip(&old_free).filter(|(unit, free)| **free && judge.is_none_or(|judge| judge(unit.flashing.1, None)));
+    let news = new.iter().zip(&new_free).filter(|(unit, free)| **free && judge.is_none_or(|judge| judge(unit.flashing.1, Some(unit.flashing.0))));
+    let free = olds.chain(news).map(|(unit, _)| unit.footprint);
     for piece in free {
         let (mut xs, mut ys) = (vec![piece.x0, piece.x1], vec![piece.y0, piece.y1]);
         for unit in old.iter().chain(new).filter(|unit| damage::intersects(&unit.footprint, &piece)) {
