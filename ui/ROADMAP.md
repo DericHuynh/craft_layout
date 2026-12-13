@@ -28,6 +28,13 @@ strongest part. What is left is finishing and removing.
   columns stop repeating what the store holds; `Graph` keeps window state
   only. Check: no per-element field lives in two places (grep the record
   types); suites green.
+  Done so far: the store keeps the scene's resolved handle, not copies
+  of it; token readers, kept styles, flash scopes, reading orders and
+  live-region text moved from window maps onto the element's record
+  (`Extra`). Left: the scene's `Own` (style, kind, scroll axes, anchor)
+  is an interned copy of the record's fields that the scene compares to
+  see a change; it goes when the scene reads the record and is told of
+  changes instead. `made_at` stays a devtools side table.
 - [ ] **A3: corners and sizes in the rectangle record.** Glue folded in.
   Check: the rectangle record is the only geometry store; suites green.
 - [ ] **A5: declaration column (O4).** Check: shared declarations stored
