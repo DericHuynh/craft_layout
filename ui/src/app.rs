@@ -469,7 +469,7 @@ impl Harness {
     pub fn frame(&mut self) -> crate::graph::Frame {
         self.window.enter();
         settle();
-        graph::with(|graph| graph.paint_frame().resolved(graph.scale)).unwrap_or_default()
+        graph::with(|graph| { let f = graph.paint_frame(); let _s = crate::stages::span("paint.resolve"); f.resolved(graph.scale) }).unwrap_or_default()
     }
 
     /// The current frame as SVG, text drawn from the font's outlines.

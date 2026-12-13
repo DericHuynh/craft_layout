@@ -103,6 +103,7 @@ impl Graph<'_> {
 impl Graph<'_> {
     /// The full scene, freshly painted: every element in paint order.
     pub(crate) fn paint(&mut self) -> Scene {
+        self.flush_texts();
         // Flat: effect roots paint with their opacity and translation, as
         // without compositing.
         let roots = self.flatten_effects();

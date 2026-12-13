@@ -99,6 +99,165 @@ pub(crate) struct TextSpan {
 
 /// `[start, end)` cut where the font changes: each of `runs`' parts in it
 /// (byte ranges with their font, in order), and `base` between them.
+/// One run's glyphs: ids, advances (ems), offsets (ems) and clusters
+/// (bytes into its text), in logical order.
+type RunOut = (Vec<u32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<u32>);
+
+/// A run's buffer, its segment properties guessed and its direction set.
+fn run_buffer(text: &str, rtl: Option<bool>) -> UnicodeBuffer {
+    let mut buffer = UnicodeBuffer::new();
+    buffer.push_str(text);
+    buffer.guess_segment_properties();
+    if let Some(rtl) = rtl {
+        buffer.set_direction(if rtl { harfrust::Direction::RightToLeft } else { harfrust::Direction::LeftToRight });
+    }
+    buffer
+}
+
+/// A plan for `buffer`'s segment properties in `instance`.
+fn new_plan(face: &Face, instance: &Instance, buffer: &UnicodeBuffer, features: u32) -> ShapePlan {
+    let shaper = face.data.shaper(&face.font).instance(Some(&instance.shaper)).build();
+    let language = buffer.language();
+    ShapePlan::new(&shaper, buffer.direction(), Some(buffer.script()), language.as_ref(), &feature_settings(features))
+}
+
+/// `buffer` shaped in `instance` of `face` with `plan`.
+fn run_with(face: &Face, data: &ShaperData, instance: &Instance, buffer: UnicodeBuffer, plan: &ShapePlan) -> RunOut {
+    let scale = 1.0 / face.upem;
+    let direction = buffer.direction();
+    let shaper = data.shaper(&face.font).instance(Some(&instance.shaper)).build();
+    let output = shaper.shape(buffer, ShapeOptions::new().plan(Some(plan)));
+    let infos = output.glyph_infos();
+    let positions = output.glyph_positions();
+    let mut ids: Vec<u32> = infos.iter().map(|info| info.glyph_id).collect();
+    let mut advances: Vec<f32> = positions.iter().map(|position| position.x_advance as f32 * scale).collect();
+    let mut dx: Vec<f32> = positions.iter().map(|p| p.x_offset as f32 * scale).collect();
+    let mut dy: Vec<f32> = positions.iter().map(|p| p.y_offset as f32 * scale).collect();
+    let mut clusters: Vec<u32> = infos.iter().map(|info| info.cluster).collect();
+    // A right-to-left run comes out in visual order: keep logical order,
+    // and reorder per line when placing.
+    if direction == harfrust::Direction::RightToLeft {
+        ids.reverse();
+        advances.reverse();
+        dx.reverse();
+        dy.reverse();
+        clusters.reverse();
+    }
+    (ids, advances, dx, dy, clusters)
+}
+
+/// A run shaped from `faces` alone (a thread of a batch, `prepare`): with
+/// the instance's plan for its segment properties, else one made here
+/// (kept in `made` for the batch's other runs).
+#[cfg(feature = "std")]
+fn shape_run_shared(faces: &[Face], made: &mut Vec<(FontKey, harfrust::Script, harfrust::Direction, u32, ShapePlan)>, font: FontKey, text: &str, rtl: Option<bool>, features: u32) -> RunOut {
+    let face = &faces[(font >> 16) as usize];
+    let instance = &face.instances[(font & 0xffff) as usize];
+    let data = craft_scene::__worker().and_then(|w| face.workers.get(w)).unwrap_or(&face.data);
+    let buffer = run_buffer(text, rtl);
+    let (script, direction) = (buffer.script(), buffer.direction());
+    if let Some((.., plan)) = instance.plans.iter().find(|(s, d, f, _)| *s == script && *d == direction && *f == features) {
+        return run_with(face, data, instance, buffer, plan);
+    }
+    let at = match made.iter().position(|(k, s, d, f, _)| *k == font && *s == script && *d == direction && *f == features) {
+        Some(at) => at,
+        None => { let plan = new_plan(face, instance, &buffer, features); made.push((font, script, direction, features, plan)); made.len() - 1 }
+    };
+    run_with(face, data, instance, buffer, &made[at].4)
+}
+
+/// A paragraph's glyphs before fallback (`TextSystem::shape`).
+struct Glyphs {
+    ids: Vec<u32>,
+    advances: Vec<f32>,
+    dx: Vec<f32>,
+    dy: Vec<f32>,
+    clusters: Vec<u32>,
+    levels: Vec<u8>,
+    fonts: Vec<FontKey>,
+}
+
+/// A paragraph's glyphs in its font (and its runs' fonts), by bidi level
+/// runs: `run` shapes each run.
+fn shape_primary(text: &str, font: FontKey, rtl: bool, features: u32, isolates: &[(u32, u32)], runs: &[(u32, u32, FontKey)], run: &mut dyn FnMut(FontKey, &str, Option<bool>, u32) -> RunOut) -> Glyphs {
+    let (mut ids, mut advances, mut dx, mut dy, mut clusters, mut levels) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    // Each glyph's font, kept while the text has runs of their own.
+    let mut fonts: Vec<FontKey> = Vec::new();
+    // Right to left, the paragraph's base level is right to left, so
+    // even plain ASCII goes through bidi (its ends' neutrals move).
+    // The paragraph level is the element's direction (CSS), not the
+    // first strong character's (UAX9 P2, which only `dir=auto` uses).
+    let base = Some(if rtl { unicode_bidi::Level::rtl() } else { unicode_bidi::Level::ltr() });
+    let bidi = rtl || (!text.is_ascii() && {
+        let info = unicode_bidi::BidiInfo::new(text, None);
+        info.levels.iter().any(|level| level.number() != 0)
+    });
+    if bidi {
+        let byte_levels = bidi_levels(text, base, isolates);
+        let mut start = 0;
+        while start < text.len() {
+            let level = byte_levels[start];
+            let mut end = start;
+            while end < text.len() && byte_levels[end] == level {
+                end += text[end..].chars().next().map_or(1, char::len_utf8);
+            }
+            // A level run, a font at a time, in logical order.
+            for (from, to, piece) in font_pieces(runs, font, start, end) {
+                let (i, a, x, y, c) = run(piece, &text[from..to], Some(level % 2 == 1), features);
+                levels.extend(core::iter::repeat_n(level, i.len()));
+                if !runs.is_empty() { fonts.extend(core::iter::repeat_n(piece, i.len())); }
+                clusters.extend(c.iter().map(|&c| c + from as u32));
+                ids.extend(i);
+                advances.extend(a);
+                dx.extend(x);
+                dy.extend(y);
+            }
+            start = end;
+        }
+    } else if runs.is_empty() {
+        (ids, advances, dx, dy, clusters) = run(font, text, None, features);
+    } else {
+        for (from, to, piece) in font_pieces(runs, font, 0, text.len()) {
+            let (i, a, x, y, c) = run(piece, &text[from..to], None, features);
+            fonts.extend(core::iter::repeat_n(piece, i.len()));
+            clusters.extend(c.iter().map(|&c| c + from as u32));
+            ids.extend(i);
+            advances.extend(a);
+            dx.extend(x);
+            dy.extend(y);
+        }
+    }
+    Glyphs { ids, advances, dx, dy, clusters, levels, fonts }
+}
+
+/// A paragraph's glyphs, its fallback done, with its break opportunities.
+fn finish(text: &str, font: FontKey, glyphs: Glyphs) -> Shaped {
+    let Glyphs { ids, advances, mut dx, mut dy, clusters, levels, mut fonts } = glyphs;
+    if fonts.iter().all(|&f| f == font) {
+        fonts.clear();
+    }
+    if dx.iter().chain(&dy).all(|&v| v == 0.0) {
+        dx.clear();
+        dy.clear();
+    }
+    let space: Vec<bool> = clusters.iter().map(|&cluster| text[cluster as usize..].chars().next().is_some_and(char::is_whitespace)).collect();
+    // Map each break opportunity (a byte offset) to the first glyph of
+    // the cluster that starts there.
+    let mut breaks = Vec::new();
+    for (offset, _) in unicode_linebreak::linebreaks(text) {
+        if offset == 0 || offset >= text.len() {
+            continue;
+        }
+        let next = clusters.partition_point(|&cluster| (cluster as usize) < offset) as u32;
+        let mut end = next;
+        while end > 0 && space[end as usize - 1] {
+            end -= 1;
+        }
+        breaks.push(Break { next, end });
+    }
+    Shaped { ids, advances, dx, dy, breaks, clusters, levels, fonts }
+}
+
 fn font_pieces(runs: &[(u32, u32, FontKey)], base: FontKey, start: usize, end: usize) -> Vec<(usize, usize, FontKey)> {
     let mut pieces = Vec::new();
     let mut at = start;
@@ -436,6 +595,10 @@ struct Face {
     width_axis: Option<(f32, f32)>,
     opsz_axis: Option<(f32, f32)>,
     instances: Vec<Instance>,
+    /// A shaper's data per pool thread (`prepare`): shaping writes the
+    /// data's lookup caches, which threads sharing one would contend on.
+    #[cfg_attr(not(feature = "std"), allow(dead_code))]
+    workers: Vec<ShaperData>,
 }
 
 /// Where a line may end: the glyph the next line starts at, and the end of
@@ -520,7 +683,7 @@ impl TextSystem {
         let name = |id| font.localized_strings(id).english_or_first().map(|s| s.chars().collect::<String>());
         let family = name(skrifa::string::StringId::TYPOGRAPHIC_FAMILY_NAME).or_else(|| name(skrifa::string::StringId::FAMILY_NAME)).unwrap_or_default().to_lowercase();
         let mono = font.post().is_ok_and(|post| post.is_fixed_pitch() != 0) || family.contains("mono");
-        self.faces.push(Face { font, data: shaper_data, upem, weight_axis, weight, italic, family, mono, width_axis, opsz_axis, instances: Vec::new() });
+        self.faces.push(Face { font, data: shaper_data, upem, weight_axis, weight, italic, family, mono, width_axis, opsz_axis, instances: Vec::new(), workers: Vec::new() });
         // A block laid out before may choose this face now.
         self.blocks.clear();
         true
@@ -672,48 +835,24 @@ impl TextSystem {
 
     /// Shape one run of `text` in one direction: glyph ids, advances (ems),
     /// offsets (ems), and clusters (bytes into `text`), in logical order.
-    fn shape_run(&mut self, font: FontKey, text: &str, rtl: Option<bool>, features: u32) -> (Vec<u32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<u32>) {
+    fn shape_run(&mut self, font: FontKey, text: &str, rtl: Option<bool>, features: u32) -> RunOut {
         let face = &mut self.faces[(font >> 16) as usize];
         let instance_index = (font & 0xffff) as usize;
-        let scale = 1.0 / face.upem;
-        let mut buffer = UnicodeBuffer::new();
-        buffer.push_str(text);
-        buffer.guess_segment_properties();
-        if let Some(rtl) = rtl {
-            buffer.set_direction(if rtl { harfrust::Direction::RightToLeft } else { harfrust::Direction::LeftToRight });
-        }
+        let buffer = run_buffer(text, rtl);
         let (script, direction) = (buffer.script(), buffer.direction());
         // The plans are keyed by the segment properties; take them out while
         // the shaper borrows the instance.
         let mut plans = core::mem::take(&mut face.instances[instance_index].plans);
-        let shaper = face.data.shaper(&face.font).instance(Some(&face.instances[instance_index].shaper)).build();
         let plan_index = match plans.iter().position(|(s, d, f, _)| *s == script && *d == direction && *f == features) {
             Some(index) => index,
             None => {
-                let language = buffer.language();
-                plans.push((script, direction, features, ShapePlan::new(&shaper, direction, Some(script), language.as_ref(), &feature_settings(features))));
+                plans.push((script, direction, features, new_plan(face, &face.instances[instance_index], &buffer, features)));
                 plans.len() - 1
             }
         };
-        let output = shaper.shape(buffer, ShapeOptions::new().plan(Some(&plans[plan_index].3)));
+        let out = run_with(face, &face.data, &face.instances[instance_index], buffer, &plans[plan_index].3);
         face.instances[instance_index].plans = plans;
-        let infos = output.glyph_infos();
-        let positions = output.glyph_positions();
-        let mut ids: Vec<u32> = infos.iter().map(|info| info.glyph_id).collect();
-        let mut advances: Vec<f32> = positions.iter().map(|position| position.x_advance as f32 * scale).collect();
-        let mut dx: Vec<f32> = positions.iter().map(|p| p.x_offset as f32 * scale).collect();
-        let mut dy: Vec<f32> = positions.iter().map(|p| p.y_offset as f32 * scale).collect();
-        let mut clusters: Vec<u32> = infos.iter().map(|info| info.cluster).collect();
-        // A right-to-left run comes out in visual order: keep logical order,
-        // and reorder per line when placing.
-        if direction == harfrust::Direction::RightToLeft {
-            ids.reverse();
-            advances.reverse();
-            dx.reverse();
-            dy.reverse();
-            clusters.reverse();
-        }
-        (ids, advances, dx, dy, clusters)
+        out
     }
 
     /// Shape one paragraph (no newlines), cached by string and font. Mixed
@@ -733,53 +872,7 @@ impl TextSystem {
             self.shaped.clear();
             self.shaped_count = 0;
         }
-        let (mut ids, mut advances, mut dx, mut dy, mut clusters, mut levels) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        // Each glyph's font, kept while the text has runs of their own.
-        let mut fonts: Vec<FontKey> = Vec::new();
-        // Right to left, the paragraph's base level is right to left, so
-        // even plain ASCII goes through bidi (its ends' neutrals move).
-        // The paragraph level is the element's direction (CSS), not the
-        // first strong character's (UAX9 P2, which only `dir=auto` uses).
-        let base = Some(if rtl { unicode_bidi::Level::rtl() } else { unicode_bidi::Level::ltr() });
-        let bidi = rtl || (!text.is_ascii() && {
-            let info = unicode_bidi::BidiInfo::new(text, None);
-            info.levels.iter().any(|level| level.number() != 0)
-        });
-        if bidi {
-            let byte_levels = bidi_levels(text, base, isolates);
-            let mut start = 0;
-            while start < text.len() {
-                let level = byte_levels[start];
-                let mut end = start;
-                while end < text.len() && byte_levels[end] == level {
-                    end += text[end..].chars().next().map_or(1, char::len_utf8);
-                }
-                // A level run, a font at a time, in logical order.
-                for (from, to, piece) in font_pieces(runs, font, start, end) {
-                    let (i, a, x, y, c) = self.shape_run(piece, &text[from..to], Some(level % 2 == 1), features);
-                    levels.extend(core::iter::repeat_n(level, i.len()));
-                    if !runs.is_empty() { fonts.extend(core::iter::repeat_n(piece, i.len())); }
-                    clusters.extend(c.iter().map(|&c| c + from as u32));
-                    ids.extend(i);
-                    advances.extend(a);
-                    dx.extend(x);
-                    dy.extend(y);
-                }
-                start = end;
-            }
-        } else if runs.is_empty() {
-            (ids, advances, dx, dy, clusters) = self.shape_run(font, text, None, features);
-        } else {
-            for (from, to, piece) in font_pieces(runs, font, 0, text.len()) {
-                let (i, a, x, y, c) = self.shape_run(piece, &text[from..to], None, features);
-                fonts.extend(core::iter::repeat_n(piece, i.len()));
-                clusters.extend(c.iter().map(|&c| c + from as u32));
-                ids.extend(i);
-                advances.extend(a);
-                dx.extend(x);
-                dy.extend(y);
-            }
-        }
+        let Glyphs { mut ids, mut advances, mut dx, mut dy, mut clusters, mut levels, mut fonts } = shape_primary(text, font, rtl, features, isolates, runs, &mut |f, t, r, feat| self.shape_run(f, t, r, feat));
         // Font fallback: runs of glyphs the font lacks (glyph 0), shaped
         // again with the first other font that has their characters.
         if (self.faces.len() > 1 || fallback_source().is_some()) && ids.contains(&0) {
@@ -826,32 +919,82 @@ impl TextSystem {
                 }
             }
         }
-        if fonts.iter().all(|&f| f == font) {
-            fonts.clear();
-        }
-        if dx.iter().chain(&dy).all(|&v| v == 0.0) {
-            dx.clear();
-            dy.clear();
-        }
-        let space: Vec<bool> = clusters.iter().map(|&cluster| text[cluster as usize..].chars().next().is_some_and(char::is_whitespace)).collect();
-        // Map each break opportunity (a byte offset) to the first glyph of
-        // the cluster that starts there.
-        let mut breaks = Vec::new();
-        for (offset, _) in unicode_linebreak::linebreaks(text) {
-            if offset == 0 || offset >= text.len() {
-                continue;
-            }
-            let next = clusters.partition_point(|&cluster| (cluster as usize) < offset) as u32;
-            let mut end = next;
-            while end > 0 && space[end as usize - 1] {
-                end -= 1;
-            }
-            breaks.push(Break { next, end });
-        }
-        let shaped = Arc::new(Shaped { ids, advances, dx, dy, breaks, clusters, levels, fonts });
+        let shaped = Arc::new(finish(text, font, Glyphs { ids, advances, dx, dy, clusters, levels, fonts }));
         self.shaped.entry((font, rtl, features)).or_default().insert(key.into(), shaped.clone());
         self.shaped_count += 1;
         shaped
+    }
+
+    /// Shapes the paragraphs of `texts` (without styled runs) that the
+    /// cache lacks, together on craft_scene's pool, so that laying each out
+    /// (`shared`) finds them shaped. A paragraph needing a fallback font
+    /// is left to that (fallback fonts load on this thread).
+    #[cfg(feature = "std")]
+    pub(crate) fn prepare(&mut self, texts: &[(&str, TextFormat, &[(u32, u32)])]) {
+        struct Miss { font: FontKey, rtl: bool, features: u32, key: String, paragraph: String, isolates: Vec<(u32, u32)> }
+        let no_runs: &[(u32, u32, FontKey)] = &[];
+        let mut misses: Vec<Miss> = Vec::new();
+        let mut seen: hashbrown::HashSet<(FontKey, bool, u32, String)> = hashbrown::HashSet::new();
+        // A group's first paragraph is shaped here: its instance makes its
+        // plans once, for the threads to share.
+        let mut warmed: Vec<(FontKey, bool, u32)> = Vec::new();
+        for &(text, format, isolates) in texts {
+            if self.blocks.iter().any(|(t, f, iso, _)| &**t == text && *f == format && **iso == *isolates) { continue; }
+            let Some(font) = self.select(&format) else { continue };
+            let (rtl, features) = (format.rtl, format.features);
+            let mut base = 0usize;
+            for paragraph in text.split('\n') {
+                let start = base;
+                base += paragraph.len() + 1;
+                let paragraph = paragraph.strip_suffix('\r').unwrap_or(paragraph);
+                let local: Vec<(u32, u32)> = isolates.iter()
+                    .filter_map(|&(a, b)| {
+                        let (a, b) = ((a as usize).max(start), (b as usize).min(start + paragraph.len()));
+                        (a < b).then(|| ((a - start) as u32, (b - start) as u32))
+                    })
+                    .collect();
+                let key: String = if local.is_empty() { paragraph.into() } else { alloc::format!("{paragraph}\u{0}{local:?}{no_runs:?}") };
+                if self.shaped.get(&(font, rtl, features)).is_some_and(|strings| strings.contains_key(&*key)) { continue; }
+                if !warmed.contains(&(font, rtl, features)) {
+                    warmed.push((font, rtl, features));
+                    self.shape(font, paragraph, &format, &local, &[]);
+                    continue;
+                }
+                if !seen.insert((font, rtl, features, key.clone())) { continue; }
+                misses.push(Miss { font, rtl, features, key, paragraph: paragraph.into(), isolates: local });
+            }
+        }
+        if misses.is_empty() { return; }
+        let fallback = self.faces.len() > 1 || fallback_source().is_some();
+        // Each pool thread its own shaper data for the faces it shapes in.
+        let threads = craft_scene::__threads();
+        for m in &misses {
+            let face = &mut self.faces[(m.font >> 16) as usize];
+            while face.workers.len() < threads { let data = ShaperData::new(&face.font); face.workers.push(data); }
+        }
+        let faces = &self.faces[..];
+        let _s = crate::stages::span("shape.par");
+        crate::stages::count("shape.misses", misses.len());
+        // In chunks, each with the plans it makes for segment properties
+        // the instances lack (a plan costs more than a short paragraph).
+        let chunk = misses.len().div_ceil(64).max(16);
+        let chunks: Vec<&[Miss]> = misses.chunks(chunk).collect();
+        let shaped: Vec<Option<Shaped>> = craft_scene::__par_map_by(&chunks, 1, |part| {
+            let mut made = Vec::new();
+            part.iter().map(|m| {
+                let glyphs = shape_primary(&m.paragraph, m.font, m.rtl, m.features, &m.isolates, &[], &mut |f, t, r, feat| shape_run_shared(faces, &mut made, f, t, r, feat));
+                (!(fallback && glyphs.ids.contains(&0))).then(|| finish(&m.paragraph, m.font, glyphs))
+            }).collect::<Vec<_>>()
+        }).into_iter().flatten().collect();
+        for (m, shaped) in misses.into_iter().zip(shaped) {
+            let Some(shaped) = shaped else { continue };
+            if self.shaped_count >= SHAPE_CACHE_LIMIT {
+                self.shaped.clear();
+                self.shaped_count = 0;
+            }
+            self.shaped.entry((m.font, m.rtl, m.features)).or_default().insert(m.key.into(), Arc::new(shaped));
+            self.shaped_count += 1;
+        }
     }
 
     /// Shape `text` for a node.

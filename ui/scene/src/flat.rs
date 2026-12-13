@@ -621,7 +621,13 @@ impl Flat {
             let (split, least) = crate::flat_split().map_or((None, 1), |(s, least)| (Some(s), least));
             self.tree.set_split(split, least);
         }
-        self.tree.solve_changes([window.x.units(), window.y.units()], &mut changed);
+        {
+            let _s = crate::stages::span("flat.solve_changes");
+            let _laid = self.tree.solve_changes([window.x.units(), window.y.units()], &mut changed);
+            #[cfg(feature = "parallel")]
+            { crate::stages::add("flat.laid_out", _laid as f64); crate::stages::add("flat.changed", changed.len() as f64); }
+        }
+        let _s = crate::stages::span("flat.publish");
         let reached = self.tree.reached();
         // `None`: the whole tree. Else the parents of what moved in size or
         // was laid out (the root itself if it did), the topmost of them,

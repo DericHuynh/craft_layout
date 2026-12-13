@@ -33,9 +33,9 @@ pub fn settle() {
     crate::rx::new_frame();
     for _ in 0..MAX_PASSES {
         focus();
-        let ran = reactive();
-        layout();
-        let ran = ran | outputs();
+        let ran = { let _s = crate::stages::span("reactive"); reactive() };
+        { let _s = crate::stages::span("layout"); layout(); }
+        let ran = ran | { let _s = crate::stages::span("outputs"); outputs() };
         // Effects that keep writing what they read: the rest waits for the
         // next frame (each frame runs them a bounded number of times).
         if crate::rx::take_deferred() { return; }
@@ -79,7 +79,7 @@ fn reactive() -> bool {
 
 /// Lays out now, if the tree changed: what a rule reading layout pulls
 /// (`rx::layout::ensure_layout`).
-pub(crate) fn lay_out() { layout() }
+pub(crate) fn lay_out() { let _s = crate::stages::span("lay_out"); layout() }
 
 /// Phases 3 and 4 (`Graph::solve` runs the post-layout requests after the
 /// layout they wait for).
@@ -92,8 +92,10 @@ fn layout() {
             for _ in 0..graph::LAYOUT_PASSES {
                 let Some(Some(window)) = graph::with(|graph| graph.pass_begin()) else { break };
                 let rects = graph::scene::pass(window);
+                let _s = crate::stages::span("layout.pass_scene");
                 graph::with(|graph| graph.pass_scene(rects));
             }
+            let _s = crate::stages::span("layout.solve_end");
             graph::with(|graph| graph.solve_end());
         }
     }

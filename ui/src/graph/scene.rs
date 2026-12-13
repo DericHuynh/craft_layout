@@ -499,13 +499,18 @@ fn stale() -> bool {
 /// A layout pass by the scene: its families read as the store's edits
 /// left them, and the rectangles that changed. `None` without a store.
 pub(crate) fn pass(window: Xy<Lu>) -> Option<super::Laid> {
-    ensure()?;
+    // Texts queued since the last pass, shaped before layout measures them.
+    { let _s = crate::stages::span("scene.shape"); super::with(|g| g.flush_texts()); }
+    { let _s = crate::stages::span("scene.ensure"); ensure()?; }
     let (scale, defaults) = super::with(|g| (g.pixel_scale, g.layout_defaults))?;
     // The styles the edits changed, resolved: the store takes its copies
     // (texts shaped in them, parameters, floors, directions); the texts it
     // shaped again reach the scene (`content`) before layout measures them.
+    let s_in = crate::stages::span("scene.style");
     let (changed, relinked) = with_live(|l| { l.inputs(window, scale, defaults); (l.resolved_changes(), core::mem::take(&mut l.relinked)) })?;
     if relinked { super::with(|g| g.geometry_changed()); }
+    drop(s_in);
+    let s_take = crate::stages::span("scene.take_resolved");
     if !changed.is_empty() {
         super::with(|g| {
             let changed = store_els(g, changed);
@@ -519,8 +524,12 @@ pub(crate) fn pass(window: Xy<Lu>) -> Option<super::Laid> {
         with_live(|l| { l.inputs(window, scale, defaults); l.resolved_changes() });
         super::with(|g| { let t = g.touched(); t.all = t.watched; });
     }
+    drop(s_take);
     check_resolved();
+    let s_lay = crate::stages::span("scene.lay_out");
     let (rects, shifted) = with_live(Live::bounds_changes)?;
+    drop(s_lay);
+    let _s = crate::stages::span("scene.store_els");
     // The scene has laid out the removals so far: their slots may be
     // numbers of new elements.
     let laid = super::with(|g| {

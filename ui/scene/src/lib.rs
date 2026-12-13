@@ -49,6 +49,8 @@ pub use craft_space::{Column, Space};
 mod adapter;
 mod flat;
 mod rects;
+#[doc(hidden)]
+pub mod stages;
 pub use rects::{Rects, Shift, shifted};
 use adapter::{At, SceneTree};
 
@@ -80,6 +82,48 @@ pub fn __set_least(least: usize) {
     LEAST.store(least.max(1), core::sync::atomic::Ordering::Relaxed);
     #[cfg(not(feature = "parallel"))]
     let _ = least;
+}
+
+/// `par_map` for craft_ui's pointwise work (shaping texts).
+#[doc(hidden)]
+pub fn __par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> { par_map(items, f) }
+
+/// How many threads pointwise work splits over (`set_threads`, `0` read
+/// as one per core).
+#[doc(hidden)]
+pub fn __threads() -> usize {
+    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+    return match THREADS.load(core::sync::atomic::Ordering::Relaxed) {
+        0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
+        n => n,
+    };
+    #[cfg(not(all(feature = "parallel", not(target_arch = "wasm32"))))]
+    1
+}
+
+/// The pool thread this runs on (`0..__threads()`), if on one.
+#[doc(hidden)]
+pub fn __worker() -> Option<usize> {
+    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+    return craft_planes::Pool::worker();
+    #[cfg(not(all(feature = "parallel", not(target_arch = "wasm32"))))]
+    None
+}
+
+/// `f` of each of `items` over the pool, a run taking at least `least`
+/// of them (items already batched: `least` 1).
+#[doc(hidden)]
+#[allow(unused_variables)]
+pub fn __par_map_by<T: Sync, R: Send>(items: &[T], least: usize, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
+    {
+        let n = match THREADS.load(core::sync::atomic::Ordering::Relaxed) {
+            0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
+            n => n,
+        };
+        if n > 1 && items.len() >= 2 { return craft_planes::Pool::of(n).map(items, least, f); }
+    }
+    items.iter().map(f).collect()
 }
 
 /// `f` of each of `items`, in order, over craft_planes' pool (`set_threads`).
@@ -669,7 +713,7 @@ impl<G: Grammar> Scene<G> {
 
     /// Brings layout up to date (and the resolved styles first).
     pub fn lay_out(&mut self) {
-        self.resolve();
+        { let _s = crate::stages::span("scene.resolve"); self.resolve(); }
         let relinked = self.space.relinked().now() != self.layout.since;
         if !self.stale && !relinked && self.nodes_changed.is_empty() && self.styles_changed.is_empty() { return; }
         self.stale = false;
@@ -873,17 +917,20 @@ fn layout<G: Grammar>(scene: &mut Scene<G>) {
         let built = match &mut st.flat {
             Some(f) if !first => {
                 let touched: Vec<El> = changed_nodes.iter().chain(&changed_styles).chain(&changed_lists).copied().collect();
+                let _s = crate::stages::span("flat.apply");
                 f.apply(&view, touched, &changed_lists, &moved)
             }
             _ => false,
         };
-        if !built { rects.fold_all(); st.flat = Some(flat::Flat::build(&view, ROOT, rects.clone(), space_arc.clone())); }
+        if !built { let _s = crate::stages::span("flat.build"); rects.fold_all(); st.flat = Some(flat::Flat::build(&view, ROOT, rects.clone(), space_arc.clone())); }
         let f = st.flat.as_mut().expect("built");
         if f.uncarried.is_empty() {
             // Every rectangle when the adapter's run published last.
             let all = !f.published;
             run.published += f.solve(window, scale.map(|s| s.get().units()), all, g.shifts());
             run.visited += f.visited;
+            #[cfg(feature = "parallel")]
+            { stages::add("flat.visited", f.visited as f64); stages::add("flat.published", run.published as f64); }
             f.published = true;
             st.fresh = false;
             st.stale = true;

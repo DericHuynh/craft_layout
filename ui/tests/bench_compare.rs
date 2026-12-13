@@ -13,11 +13,11 @@
 //!
 //! `cargo test --release --test bench_compare -- --ignored --nocapture`.
 //! `BENCH_ROWS=own|virtual`, `BC_N`, `BC_ROUNDS`, `BC_REPS`, `BC_MARK`,
-//! `BC_CHECK`, `BC_VERIFY` (frames per scroll), `CRAFT_THREADS`.
+//! `BC_CHECK`, `BC_VERIFY` (frames per scroll), `CRAFT_THREADS`, `BC_STAGES`
+//! (time per stage), `BC_MEM=0` (no allocation counting: measuring threads).
 
 use craft_ui::prelude::*;
-use craft_ui::rx::{NamedAction, Shared, View, run_action};
-use craft_ui::style::rgb;
+use craft_ui::rx::{Shared, run_action};
 use craft_ui::web::WebApp;
 
 // Bytes live and the high-water mark, for the `MEM` line (the same
@@ -25,20 +25,23 @@ use craft_ui::web::WebApp;
 struct Counting;
 static LIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static PEAK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Whether allocations are counted: `BC_MEM=0` turns it off for measuring
+/// threads (every thread's allocations would meet on the counters' line).
+static COUNT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 unsafe impl std::alloc::GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
         let p = unsafe { std::alloc::System.alloc(layout) };
-        if !p.is_null() { let now = LIVE.fetch_add(layout.size(), Relaxed) + layout.size(); PEAK.fetch_max(now, Relaxed); }
+        if !p.is_null() && COUNT.load(Relaxed) { let now = LIVE.fetch_add(layout.size(), Relaxed) + layout.size(); PEAK.fetch_max(now, Relaxed); }
         p
     }
     unsafe fn dealloc(&self, p: *mut u8, layout: std::alloc::Layout) {
         unsafe { std::alloc::System.dealloc(p, layout) };
-        LIVE.fetch_sub(layout.size(), Relaxed);
+        if COUNT.load(Relaxed) { LIVE.fetch_sub(layout.size(), Relaxed); }
     }
     unsafe fn realloc(&self, p: *mut u8, layout: std::alloc::Layout, new: usize) -> *mut u8 {
         let q = unsafe { std::alloc::System.realloc(p, layout, new) };
-        if !q.is_null() {
+        if !q.is_null() && COUNT.load(Relaxed) {
             if new >= layout.size() { let now = LIVE.fetch_add(new - layout.size(), Relaxed) + new - layout.size(); PEAK.fetch_max(now, Relaxed); }
             else { LIVE.fetch_sub(layout.size() - new, Relaxed); }
         }
@@ -54,140 +57,9 @@ fn rss_kib() -> usize {
     std::fs::read_to_string("/proc/self/statm").ok().and_then(|s| s.split_whitespace().nth(1).and_then(|v| v.parse::<usize>().ok())).map_or(0, |pages| pages * 4)
 }
 
-#[derive(Clone, PartialEq, Debug)]
-struct Msg {
-    sender: &'static str,
-    subject: String,
-    preview: String,
-    time: String,
-    tags: u8,
-    unread: bool,
-    starred: bool,
-}
-
-const SENDERS: [&str; 12] = ["Ada Lovelace", "Alan Turing", "Grace Hopper", "Edsger Dijkstra", "Barbara Liskov", "Donald Knuth", "Margaret Hamilton", "Ken Thompson", "Radia Perlman", "John McCarthy", "Frances Allen", "Leslie Lamport"];
-const SUBJECTS: [&str; 8] = ["Quarterly planning notes", "Re: build failures on main", "Design review for the new editor", "Lunch on Thursday?", "Invoice for October", "Your pull request was merged", "Notes from the offsite", "Benchmark results"];
-const SENTENCES: [&str; 6] = [
-    "Thanks for sending this over, I had a look this morning.",
-    "The numbers look better than last quarter but the tail latency is still high.",
-    "Can we move the meeting to after lunch so the team in Berlin can join?",
-    "I've attached the revised draft with comments inline.",
-    "Let me know if anything is unclear and I'll walk you through it.",
-    "We should decide by Friday so the release isn't blocked.",
-];
-const TAGS: [&str; 3] = ["work", "urgent", "follow up"];
-const NAV: [&str; 12] = ["Inbox", "Starred", "Snoozed", "Sent", "Drafts", "Archive", "Spam", "Trash", "Work", "Personal", "Travel", "Receipts"];
-const CHIPS: [&str; 5] = ["All", "Unread", "Starred", "Attachments", "From people"];
-const BORDER: u32 = 0xe5e7eb;
-const MUTED: u32 = 0x6b7280;
-
-fn msg(i: usize) -> Msg {
-    let n = 1 + i % 4;
-    Msg {
-        sender: SENDERS[i % SENDERS.len()],
-        subject: format!("{} #{i}", SUBJECTS[i % SUBJECTS.len()]),
-        preview: (0..n).map(|k| SENTENCES[(i + k) % SENTENCES.len()]).collect::<Vec<_>>().join(" "),
-        time: format!("{}:{:02}", 8 + i % 10, (i * 7) % 60),
-        tags: (i % 7) as u8 & 7,
-        unread: i % 3 == 0,
-        starred: i % 5 == 0,
-    }
-}
-
-fn button<'b>(words: impl Fn(&Ctx<'b>) -> &'static str + 'b) -> craft_ui::rx::Element<'b> {
-    row().h(px(24.0)).px_2().items_center().rounded_md().border_1().border_color(craft_ui::style::Sides::ALL, rgb(BORDER))
-        .child(text(move |cx| Text::data(words(cx))).text_xs().font_medium())
-}
-
-/// The inbox's commands: the next message (`j`) and the unread filter.
-#[name(Action)]
-enum Act { Next, ToggleUnread }
-
-impl NamedAction for Act {
-    fn label(&self) -> Text { Text::data(match self { Act::Next => "Next message", Act::ToggleUnread => "Unread only" }) }
-}
-
-fn inbox<'b>(cx: &mut Ui<'b>, store: &Shared<u32, Msg>) -> View<'b> {
-    let msgs = cx.shared(store);
-    let unread_only = cx.input(false);
-    let selected = cx.input(None::<u32>);
-    let shown = cx.filter(msgs, move |cx, m| !cx[unread_only] || m.unread);
-    let unread = cx.filter(msgs, |_, m| m.unread);
-    let unread = cx.count(unread);
-    let starred = cx.filter(msgs, |_, m| m.starred);
-    let starred = cx.count(starred);
-    let total = cx.count(msgs);
-    let current = cx.which(move |cx| cx[selected]);
-    let top = row().h(px(48.0)).px_4().gap_3().items_center().border_1().border_color(craft_ui::style::Sides::ALL, rgb(BORDER))
-        .child(label(Text::data("Inbox")).text_lg().font_bold())
-        .child(row().h_8().px_3().items_center().rounded_lg().bg(rgb(0xf3f4f6)).child(label(Text::data("Search mail")).text_color(rgb(MUTED))).flex_1())
-        .children(["A", "B", "C"].map(|l| column().size_8().rounded_lg().bg(rgb(0xf3f4f6)).items_center().justify_center().child(label(Text::data(l))).into()).into_iter().collect::<Vec<View<'b>>>());
-    let nav = column().w(px(220.0)).p_3().gap_1().border_1().border_color(craft_ui::style::Sides::ALL, rgb(BORDER)).children(NAV.iter().enumerate().map(|(i, n)| {
-        row().h_8().px_2().items_center().rounded_md().bg(if i == 0 { rgb(0xe0e7ff) } else { rgb(0xffffff) })
-            .child(column().child(label(Text::data(*n)).text_sm()).flex_1())
-            .child(row().px(px(6.0)).rounded_full().bg(rgb(0xf3f4f6)).child(text(move |cx| Text::data(format!("{}", if i == 0 { cx[unread] } else { i * 3 }))).text_xs()))
-            .into()
-    }).collect::<Vec<View<'b>>>());
-    let chips = row().h_10().px_4().gap_2().items_center().children(CHIPS.iter().enumerate().map(|(i, c)| {
-        row().h_7().px(px(10.0)).items_center().rounded_full().border_1().border_color(craft_ui::style::Sides::ALL, rgb(BORDER))
-            .style_with(move |cx, s| if (i == 1) == cx[unread_only] { s.bg(rgb(0xe0e7ff)) } else { s.bg(rgb(0xffffff)) })
-            .child(label(Text::data(*c)).text_sm())
-            .into()
-    }).collect::<Vec<View<'b>>>());
-    let stat = |name: &'static str, value: Box<dyn Fn(&Ctx<'b>) -> usize + 'b>| -> craft_ui::rx::Element<'b> {
-        column().p_3().rounded_lg().border_1().border_color(craft_ui::style::Sides::ALL, rgb(BORDER))
-            .child(label(Text::data(name)).text_xs().text_color(rgb(MUTED)))
-            .child(text(move |cx| Text::data(format!("{}", value(cx)))).text_2xl().font_bold())
-            .child(label(Text::data("+4.2%")).text_xs().text_color(rgb(0x16a34a)))
-    };
-    let stats = row().px_4().gap_3()
-        .child(stat("Messages", Box::new(move |cx| cx[total])).flex_1())
-        .child(stat("Unread", Box::new(move |cx| cx[unread])).flex_1())
-        .child(stat("Starred", Box::new(move |cx| cx[starred])).flex_1())
-        .child(stat("Today", Box::new(|_| 42)).flex_1());
-    // One row over `$item`, whose key `$key` reads.
-    macro_rules! message_row { ($item:ident, $key:expr) => {{
-        let tag = |b: usize| row().px(px(6.0)).rounded_sm().bg(rgb(0xeef2ff))
-            .style_with(move |cx, s| if cx[$item].tags & (1 << b) != 0 { s } else { s.hidden() })
-            .child(label(Text::data(TAGS[b])).text_xs());
-        row().p_3().gap_3().border_1().border_color(craft_ui::style::Sides::ALL, rgb(BORDER))
-            .style_with(move |cx, s| s.bg(if current.is(cx, &Some($key)) { rgb(0xeff6ff) } else { rgb(0xffffff) }))
-            .child(column().size_10().rounded_full().style_with(move |_cx, s| s.bg(rgb(0x4f46e5 + ($key % 8) * 0x101010))).items_center().justify_center()
-                .child(text(move |cx| Text::data(cx[$item].sender.split(' ').filter_map(|w| w.chars().next()).collect::<String>())).text_sm().font_bold().text_color(rgb(0xffffff))))
-            .child(column().min_w_0().gap_1()
-                .child(row().items_center().gap_2()
-                    .child(column().size_2().rounded_full().bg(rgb(0x2563eb)).style_with(move |cx, s| if cx[$item].unread { s } else { s.hidden() }))
-                    .child(text(move |cx| Text::data(cx[$item].sender)).text_sm().style_with(move |cx, s| if cx[$item].unread { s.font_bold() } else { s.font_normal() }))
-                    .child(column().flex_1())
-                    .child(text(move |cx| Text::data(cx[$item].time.clone())).text_xs().text_color(rgb(MUTED))))
-                .child(text(move |cx| Text::data(cx[$item].subject.clone())).text_sm().style_with(move |cx, s| if cx[$item].unread { s.font_semibold() } else { s.font_normal() }))
-                .child(text(move |cx| Text::data(cx[$item].preview.clone())).text_sm().text_color(rgb(MUTED)))
-                .child(row().gap_1p5().child(tag(0)).child(tag(1)).child(tag(2)))
-                .child(row().gap_2().child(button(|_| "Reply")).child(button(|_| "Archive")).child(button(move |cx| if cx[$item].starred { "Starred" } else { "Star" }))).flex_1())
-            .into()
-    }}; }
-    // `BENCH_ROWS=own`: each row built on its own (`row`), not one
-    // template every row shares (`template`).
-    // `BENCH_ROWS=virtual`: a windowed list, only the rows near the
-    // viewport mounted.
-    let rows = std::env::var("BENCH_ROWS").unwrap_or_default();
-    let list = if rows == "own" {
-        column().min_h_0().overflow_y_scroll().child(for_each_in(shown).row(move |EntryRow { cx: _, item, .. }| { let id = *item.key(); message_row!(item, id) }))
-    } else if rows == "virtual" {
-        column().min_h_0().child(for_each_in(shown).virtualized(130.0).template(cx, move |Template { item, .. }| message_row!(item, item.key())).h_full())
-    } else {
-        column().min_h_0().overflow_y_scroll().child(for_each_in(shown).template(move |Template { item, .. }| message_row!(item, item.key())))
-    };
-    let main = column().min_w_0().min_h_0().child(chips).child(stats).child(list.flex_1());
-    column().w_full().h_full()
-        .on(Act::Next, move |cx, _| {
-            let keys = shown.keys(cx);
-            let at = cx[selected].and_then(|k| keys.iter().position(|&x| x == k));
-            cx[selected] = keys.get(at.map_or(0, |i| (i + 1) % keys.len())).copied();
-        })
-        .on(Act::ToggleUnread, move |cx, _| cx[unread_only] = !cx[unread_only])
-        .child(top).child(row().min_h_0().child(nav).child(main.flex_1()).flex_1()).into()
-}
+#[path = "support/inbox.rs"]
+mod inbox;
+use inbox::{Act, Msg, SENTENCES, inbox, msg};
 
 fn ms(t: std::time::Instant) -> f64 { t.elapsed().as_secs_f64() * 1e3 }
 fn median(mut v: Vec<f64>) -> f64 { v.sort_by(f64::total_cmp); v[v.len() / 2] }
@@ -209,7 +81,20 @@ fn op<const K: usize>(app: &mut WebApp, now: f64) -> f64 {
     std::hint::black_box(ms(s))
 }
 
+/// `BC_STAGES=1`: this thread's stage totals since the last take, added
+/// to `into`.
+fn absorb(into: &mut std::collections::BTreeMap<&'static str, (f64, u64)>) {
+    for (name, ms, n) in craft_ui::debug::take_stages() {
+        let e = into.entry(name).or_default();
+        e.0 += ms;
+        e.1 += n;
+    }
+}
+
 fn case(n: usize, rounds: usize, reps: usize) {
+    let stages = std::env::var("BC_STAGES").is_ok();
+    craft_ui::debug::set_stages(stages);
+    let mut st: Vec<std::collections::BTreeMap<&'static str, (f64, u64)>> = vec![Default::default(); OPS.len()];
     let mut t: Vec<Vec<f64>> = vec![vec![]; OPS.len()];
     let mut now = 0.0;
     let (mut live_mount, mut peak_mount, mut live_ops, mut live_unmount, mut rss) = (vec![], vec![], vec![], vec![], vec![]);
@@ -222,6 +107,7 @@ fn case(n: usize, rounds: usize, reps: usize) {
         let mut keys: Vec<u32> = (0..n as u32).map(|i| 1_000_000 + i).collect();
         for (i, &k) in keys.iter().enumerate() { store.insert(k, msg(i)); }
         let s = store.clone();
+        let _ = craft_ui::debug::take_stages();
         let start = std::time::Instant::now();
         // `BC_MEASURED=1`: without the inspector's records (`WebApp::measured`).
         let mut app = if std::env::var("BC_MEASURED").is_ok() { WebApp::measured(1280.0, 800.0, move |cx| inbox(cx, &s)) } else { WebApp::rx(1280.0, 800.0, move |cx| inbox(cx, &s)) };
@@ -233,10 +119,11 @@ fn case(n: usize, rounds: usize, reps: usize) {
         now += 16.0;
         let _ = app.frame(now);
         t[0].push(ms(start));
+        absorb(&mut st[0]);
         live_mount.push(LIVE.load(Relaxed) as f64 - base as f64);
         peak_mount.push(PEAK.load(Relaxed) as f64 - base as f64);
         rss.push(rss_kib() as f64);
-        macro_rules! frame { ($k:literal, $app:expr) => {{ now += 16.0; op::<$k>($app, now) }} }
+        macro_rules! frame { ($k:literal, $app:expr) => {{ now += 16.0; let v = op::<$k>($app, now); absorb(&mut st[$k]); v }} }
         let mut top = 999_999u32;
         let mut xs: Vec<Vec<f64>> = vec![vec![]; OPS.len()];
         for r in 0..reps {
@@ -295,15 +182,26 @@ fn case(n: usize, rounds: usize, reps: usize) {
             ex[2].push(ms(s));
             if std::env::var("BC_VERIFY").is_ok() { println!("  scroll frames {f1}, hover frames {f2}"); }
         }
+        let _ = craft_ui::debug::take_stages();
         live_ops.push(LIVE.load(Relaxed) as f64 - base as f64);
         let s = std::time::Instant::now();
         drop(app);
         t[8].push(ms(s));
+        absorb(&mut st[8]);
         drop(store);
         live_unmount.push(LIVE.load(Relaxed) as f64 - base as f64);
     }
     let cells: Vec<String> = OPS.iter().zip(&t).map(|(op, v)| format!("{op} {:.3}", median(v.clone()))).collect();
     println!("craft_ui n={n}\t{}", cells.join("\t"));
+    if stages {
+        for (k, op) in OPS.iter().enumerate() {
+            let per = if k == 0 || k == 8 { rounds } else { rounds * reps } as f64;
+            let mut v: Vec<_> = st[k].iter().map(|(n, (ms, c))| (*n, ms / per, *c as f64 / per)).collect();
+            v.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let cells: Vec<String> = v.iter().filter(|e| e.1 >= 0.005).map(|(n, ms, c)| format!("{n} {ms:.3}{}", if *c > 1.5 { format!("x{c:.0}") } else { String::new() })).collect();
+            println!("STAGES {op}\t{}", cells.join("\t"));
+        }
+    }
     println!("EXTRA craft_ui n={n}\tidle {:.3}\tscroll {:.3}\thover {:.3}", median(ex[0].clone()), median(ex[1].clone()), median(ex[2].clone()));
     println!(
         "MEM craft_ui n={n}\tlive_mount={:.0}\tpeak_mount={:.0}\tlive_after_ops={:.0}\tlive_after_unmount={:.0}\trss_kib={:.0}",
@@ -315,6 +213,7 @@ fn case(n: usize, rounds: usize, reps: usize) {
 #[ignore = "a benchmark: run with --release --ignored --nocapture"]
 fn bench_compare() {
     // `BC_N=5000 BC_ROUNDS=1 BC_REPS=2` for a profile.
+    if std::env::var("BC_MEM").as_deref() == Ok("0") { COUNT.store(false, Relaxed); }
     let var = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<usize>().ok());
     let ns = var("BC_N").map_or(vec![1000, 5000], |n| vec![n]);
     // Warm, as the zgui port does: fonts and other once-only state made

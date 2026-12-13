@@ -192,6 +192,10 @@ pub(crate) struct WindowState {
     /// ancestors only while there are some.
     has_watchers: usize,
     pub(crate) text: TextSystem,
+    /// Text elements to shape again, and whether their wrapping turned
+    /// (`refresh_text_with`): shaped together, on the pool, before layout
+    /// or paint reads them (`flush_texts`).
+    pub(crate) text_queue: Vec<(El, bool)>,
     pub body: El,
     pub overlay: El,
     pub viewport: Xy<f32>,

@@ -296,6 +296,7 @@ mod pipeline;
 pub use graph::{Placement, viewport};
 pub mod render;
 pub mod debug;
+mod stages;
 #[allow(unsafe_code)]
 pub mod env;
 

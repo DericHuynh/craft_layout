@@ -247,6 +247,60 @@ passes) is not pursued; `CRAFT_THREADS` defaults to one thread per core,
 wasm runs on one, and the pool does nothing below `2 × LEAST` items, so a
 small edit never forks.
 
+### Where the threads go: stages (2026-12-13, later)
+
+The decision above is being revisited: the goal is now every operation
+scaling with threads. `BC_STAGES=1` prints each operation's wall time
+per stage (`craft_ui::debug::set_stages`, spans in the pipeline, the
+scene's pass, craft_flat's solve and paint). `BC_MEM=0` turns off the
+benchmark's allocation counting. That counting is two atomic writes per
+allocation, which every thread meets on one cache line, so it understated
+threads in every earlier run.
+
+The 5,000-row mount, one thread (ms), and what runs on the pool:
+
+| Stage | ms | On the pool |
+|---|---:|---|
+| Build: component rules, element creation | ~150 | no: rules run in `Local` mode (`Rc`, thread-locals) |
+| `flat.solve_changes` (25 incremental solves) | ~120 | its wide levels only; the bookkeeping around them is sequential |
+| `flat.apply` (scene to craft_flat glue) | ~65 | no |
+| `flat.publish` (rectangles out) | ~44 | no |
+| `scene.shape` (text shaping) | ~50 | yes, now (below) |
+| `scene.style` | ~35 | yes (`par_map`) |
+
+Layout runs 17–25 times during one mount: the inbox's rows have
+layout-dependent conditions (`Track::Conditions`) and a row measurer,
+so the root's round hook lays out every round of the build's flush.
+
+**Text shaping is batched and parallel.** `refresh_text_with` queues the
+element. `Graph::flush_texts` shapes the queue before anything reads a
+block: at the start of the scene's pass, after `take_resolved`, and
+before paint. The paragraphs the cache lacks are shaped together on the
+pool (`TextSystem::prepare`), each pool thread with its own harfrust
+`ShaperData`: shaping writes the data's atomic lookup caches, which
+threads sharing one contend on. Measured with
+`cargo run --release --example shape_scale`, 20,000 sentences take
+165 ms on 1 thread and 62 ms on 4 (2.7×). Batching also made one thread
+faster: mount 368–408 ms (430–500 before), mark_10pct 63–72 (75–90).
+
+Whole operations still do not speed up with 4 threads (three alternating
+runs, `BC_MEM=0`): mount 360–384 ms against 368–408, filter 104–109
+against 99–104, mark_10pct 61–63 against 63–72. About 70% of each is
+the rules and craft_flat's sequential bookkeeping. What scaling them
+needs:
+
+1. Layout once per flush, not once per round, for readers that can wait
+   for the frame's layout phase. An experiment that skipped the round
+   hook's layout cut mount by 20%. Fewer, larger solves are also what the
+   level split parallelizes.
+2. craft_flat's bookkeeping on the pool: `apply`'s declarations are pure
+   per element, `publish` writes disjoint slots, and the passes' seed
+   walk and commit run per slot.
+3. The build on the pool: component rules in craft_planes' `Shared` mode
+   (its block-parallel settle), which needs `Send + Sync` rules and the
+   window state out of thread-locals. This is the only path to
+   near-linear mount and filter, and it changes the component API.
+
 ## Measuring
 
 - **Workloads:**

@@ -173,6 +173,9 @@ impl Graph<'_> {
     /// and the flashes recorded. The stages are in this module's table.
     pub(crate) fn paint_frame(&mut self) -> Frame {
         set_frame_scale(self.scale);
+        let _paint = crate::stages::span("paint");
+        self.flush_texts();
+        let s_pre = crate::stages::span("paint.pre");
         // Frames change meaning when transforms come or all go: what paint
         // keeps is in the old ones.
         if self.framed != framed() {
@@ -195,6 +198,8 @@ impl Graph<'_> {
         self.resolve_concentric();
         // Which layers composite this frame, before anything paints.
         self.update_layers();
+        drop(s_pre);
+        let s_rc = crate::stages::span("paint.recompute");
         if full {
             for el in core::mem::take(&mut self.dirty) {
                 if let Some(data) = self.data_mut(el) {
@@ -207,7 +212,8 @@ impl Graph<'_> {
         } else {
             self.recompute_dirty(&mut scratch);
         }
-        self.settle_bounds();
+        drop(s_rc);
+        { let _s = crate::stages::span("paint.bounds"); self.settle_bounds(); }
         // The layers were chosen from the last frame's segments: a scroll
         // layer's backdrop is the color the flat frame shows behind it, which
         // this frame may have changed (a theme switch, a page background).
@@ -219,6 +225,7 @@ impl Graph<'_> {
             self.recompute_dirty(&mut scratch);
             self.settle_bounds();
         }
+        let s_dmg = crate::stages::span("paint.damage");
         if full {
             self.candidates.clear();
             self.damage.clear();
@@ -252,9 +259,13 @@ impl Graph<'_> {
             let scope = self.scope_of(None);
             self.widen_damage(canvas, &scope);
         }
+        drop(s_dmg);
+        let s_emit = crate::stages::span("paint.emit");
         let damage = core::mem::take(&mut self.damage);
         let scope = self.scope_of(None);
         let passes = self.emit_in(&damage, &scope, canvas);
+        drop(s_emit);
+        let _s = crate::stages::span("paint.post");
         let (layers, composite) = if self.compositing { self.layer_frames(&damage, full) } else { (Vec::new(), Vec::new()) };
         let retired = core::mem::take(&mut self.compositor.retired);
         self.extents_epoch = self.geometry_epoch;

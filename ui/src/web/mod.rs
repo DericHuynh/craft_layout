@@ -512,7 +512,7 @@ impl WebApp {
         self.harness.enter_window();
         let elapsed = self.time.map_or(0.0, |last| (now - last).max(0.0));
         self.time = Some(now);
-        self.harness.advance(elapsed);
+        { let _s = crate::stages::span("advance"); self.harness.advance(elapsed); }
         if graph::with(|graph| graph.paint_dirty) != Some(true) {
             return None;
         }
@@ -524,6 +524,7 @@ impl WebApp {
         // does not keep exactly, so its host leaves them off.
         #[cfg(feature = "std")]
         self.check(&frame);
+        let _s = crate::stages::span("encode");
         let background = graph::with(|graph| graph.background)?;
         self.frame.clear();
         encode_frame(&frame, background, &mut self.frame, &mut self.icons);
@@ -565,7 +566,7 @@ impl WebApp {
         self.harness.enter_window();
         let elapsed = self.time.map_or(0.0, |last| (now - last).max(0.0));
         self.time = Some(now);
-        self.harness.advance(elapsed);
+        { let _s = crate::stages::span("advance"); self.harness.advance(elapsed); }
         if graph::with(|graph| graph.paint_dirty) != Some(true) {
             return None;
         }

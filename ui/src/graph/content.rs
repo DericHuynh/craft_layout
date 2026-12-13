@@ -169,26 +169,83 @@ impl Graph<'_> {
         let no_wrap_changed = was.no_wrap != resolved.no_wrap;
         // Its text laid out again: what reads its carets runs again.
         self.tree.touched.note(el.slot_index() as u32);
-        // The text is read in place: the tree and the text system are
-        // separate fields.
-        let Some(data) = self.tree.context(el) else { return };
-        let isolates = data.text_part.get().map_or(&[][..], TextPart::isolates);
-        let block = match resolved.transform {
-            Transform::None => self.win.text.shared(data.text(), format, isolates, data.text_spans()),
-            transform => self.win.text.shared(&transform_text(data.text(), transform), format, &[], &[]),
-        };
-        if let Some(data) = self.data_mut(el) {
-            let part = data.text_part_mut();
-            let change = part.block.set(Some(block));
-            part.generation = TEXT_GENERATIONS.fetch_add(1, core::sync::atomic::Ordering::Relaxed) + 1;
-            self.note(el, change);
-        }
-        self.tree.content_changed(el);
-        if no_wrap_changed {
-            self.refresh_params(el);
-        }
+        // Shaped with the others queued, before anything reads it.
+        self.text_queue.push((el, no_wrap_changed));
         self.layout_dirty = true;
         self.paint_dirty = true;
+    }
+
+    /// Shapes the text elements queued (`refresh_text_with`), with their
+    /// style as it is now: the paragraphs the cache lacks together on the
+    /// pool, then each element's block. Layout and paint read blocks after
+    /// this (`scene::pass`, `paint_frame`, `paint`).
+    pub(crate) fn flush_texts(&mut self) {
+        if self.text_queue.is_empty() { return; }
+        let mut queue = core::mem::take(&mut self.text_queue);
+        // Each once, in the order first queued, wrapping turned if it did
+        // in any.
+        let mut at: hashbrown::HashMap<El, usize> = hashbrown::HashMap::with_capacity(queue.len());
+        let mut once: Vec<(El, bool)> = Vec::with_capacity(queue.len());
+        for (el, turned) in queue.drain(..) {
+            match at.get(&el) {
+                Some(&i) => once[i].1 |= turned,
+                None => { at.insert(el, once.len()); once.push((el, turned)); }
+            }
+        }
+        let mut jobs: Vec<(El, bool, String, TextFormat, bool)> = Vec::with_capacity(once.len());
+        for (el, turned) in once {
+            let Some(data) = self.data(el) else { continue };
+            if data.kind != NodeKind::Text { continue; }
+            let resolved = data.text_style();
+            let format = TextFormat {
+                size: resolved.size,
+                weight: resolved.weight,
+                italic: resolved.italic,
+                tracking: resolved.tracking,
+                line_height: resolved.line_height,
+                rtl: data.rtl(),
+                family: resolved.font,
+                features: resolved.features,
+                stretch: resolved.stretch,
+            };
+            let (text, plain) = match resolved.transform {
+                Transform::None => (String::new(), true),
+                transform => (transform_text(data.text(), transform).into(), false),
+            };
+            jobs.push((el, turned, text, format, plain));
+        }
+        // The paragraphs missing from the cache, shaped together.
+        #[cfg(feature = "std")]
+        {
+            let texts: Vec<(&str, TextFormat, &[(u32, u32)])> = jobs.iter().filter_map(|(el, _, text, format, plain)| {
+                let data = self.tree.context(*el)?;
+                if !data.text_spans().is_empty() { return None; }
+                Some(if *plain { (data.text(), *format, data.text_part.get().map_or(&[][..], TextPart::isolates)) } else { (text.as_str(), *format, &[][..]) })
+            }).collect();
+            let _s = crate::stages::span("shape.prepare");
+            self.win.text.prepare(&texts);
+        }
+        let _s = crate::stages::span("shape.apply");
+        for (el, no_wrap_changed, text, format, plain) in jobs {
+            let Some(data) = self.tree.context(el) else { continue };
+            let block = if plain {
+                let isolates = data.text_part.get().map_or(&[][..], TextPart::isolates);
+                self.win.text.shared(data.text(), format, isolates, data.text_spans())
+            } else {
+                self.win.text.shared(&text, format, &[], &[])
+            };
+            if let Some(data) = self.data_mut(el) {
+                let part = data.text_part_mut();
+                let change = part.block.set(Some(block));
+                part.generation = TEXT_GENERATIONS.fetch_add(1, core::sync::atomic::Ordering::Relaxed) + 1;
+                self.note(el, change);
+            }
+            self.tree.content_changed(el);
+            if no_wrap_changed {
+                self.refresh_params(el);
+            }
+        }
+        self.text_queue = queue;
     }
 
     /// Brings the store's copies of resolved styles up to date with the
@@ -196,6 +253,9 @@ impl Graph<'_> {
     /// changed: what `refresh_params` and `refresh_text` did as each edit
     /// was made, done once a pass from the family's changes.
     pub(crate) fn take_resolved(&mut self, changed: Vec<(El, scene::Resolved)>) {
+        // Texts restyled are shaped together (`flush_texts`) before their
+        // parameters are read again, which read their blocks.
+        let mut after = Vec::with_capacity(changed.len());
         for (el, resolved) in changed {
             let Some(data) = self.data(el) else { continue };
             let text = data.kind == NodeKind::Text;
@@ -210,8 +270,12 @@ impl Graph<'_> {
             if text {
                 self.refresh_text_with(el, was_text, resolved.text, turned);
             }
+            after.push((el, text && was_floor != resolved.floor, old));
+        }
+        self.flush_texts();
+        for (el, floor_changed, old) in after {
             // Its text's min-content width changes with the same params.
-            if was_floor != resolved.floor && text {
+            if floor_changed {
                 self.tree.content_changed(el);
             }
             self.tree.params_changed(el, old.as_deref());

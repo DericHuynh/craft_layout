@@ -98,6 +98,7 @@ pub(crate) fn install(width: f32, height: f32) {
     let body = tree.root();
     let mut win = WindowState {
         has_watchers: 0,
+        text_queue: Vec::new(),
         text,
         body,
         overlay: body,
