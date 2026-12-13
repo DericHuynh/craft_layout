@@ -168,7 +168,7 @@ impl Graph<'_> {
             return self.children(el).into_iter().filter(|root| !anchored.iter().any(|(_, anchored)| anchored == root)).collect();
         }
         let visual = self.data(el).is_some_and(|data| data.style.reading_order == crate::style::ReadingOrder::Visual);
-        let mut children = match self.a11y.reading.get(&el) {
+        let mut children = match self.reading(el) {
             Some(list) if !visual => list.iter().copied().filter(|&child| self.data(child).is_some()).collect(),
             _ => self.children(el),
         };
@@ -191,8 +191,9 @@ impl Graph<'_> {
                     stack.extend(kids);
                 }
                 let said = words.join(" ");
-                if !said.is_empty() && self.a11y.live_said.get(&current) != Some(&said) {
-                    self.a11y.live_said.insert(current, said.clone());
+                let last = self.data(current).and_then(|data| data.extra()).and_then(|extra| extra.live_said.as_ref());
+                if !said.is_empty() && last != Some(&said) {
+                    if let Some(data) = self.data_mut(current) { data.extra_mut().live_said = Some(said.clone()); }
                     self.a11y.announcements.push(said);
                 }
                 return;

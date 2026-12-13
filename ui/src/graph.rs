@@ -853,6 +853,11 @@ pub(crate) struct Extra {
     /// Whether its subtree's updates flash, where it says
     /// (`rx::Element::flash_updates`).
     flash_scope: Option<bool>,
+    /// Its children in source order, where they use `order`: the layout
+    /// tree holds them in layout order (`Graph::apply_order`).
+    reading: Option<Vec<El>>,
+    /// What it last said, as a live region (`Graph::announce_from`).
+    live_said: Option<String>,
 }
 
 /// What the live elements use (`docs/history/STORAGE.md` §6): for each optional field
@@ -2072,6 +2077,16 @@ impl Graph<'_> {
         self.tree.context(el)
     }
 
+    /// `el`'s children in source order, where they use `order`
+    /// (`Extra::reading`).
+    pub(crate) fn reading(&self, el: El) -> Option<&Vec<El>> {
+        self.data(el)?.extra()?.reading.as_ref()
+    }
+
+    fn reading_mut(&mut self, el: El) -> Option<&mut Vec<El>> {
+        self.data_mut(el)?.extra_for(false)?.reading.as_mut()
+    }
+
     pub(crate) fn data_mut(&mut self, el: El) -> Option<&mut Node> {
         self.tree.context_mut(el)
     }
@@ -2137,7 +2152,7 @@ impl Graph<'_> {
         // rules (a direction, a shrink rule), its parameters follow those.
         // The scene resolves its style (`scene::Resolved`).
         self.tree.own_changed(el);
-        if let Some(list) = self.a11y.reading.get_mut(&parent) {
+        if let Some(list) = self.reading_mut(parent) {
             let at = before.and_then(|before| list.iter().position(|&x| x == before)).unwrap_or(list.len());
             list.insert(at, el);
         }
@@ -2323,13 +2338,13 @@ impl Graph<'_> {
 
     /// Lay `parent`'s children out by `order`, ties in source order.
     fn apply_order(&mut self, parent: El) {
-        let Some(list) = self.a11y.reading.get(&parent) else { return };
+        let Some(list) = self.reading(parent) else { return };
         let mut desired = list.clone();
         desired.retain(|&el| self.data(el).is_some());
         desired.sort_by_key(|&el| self.data(el).map_or(0, |data| data.style.order));
         if desired.iter().all(|&el| self.data(el).is_none_or(|data| data.style.order == 0)) {
             // Back to source order: no separate reading order needed.
-            self.a11y.reading.remove(&parent);
+            if let Some(extra) = self.data_mut(parent).and_then(|data| data.extra_for(false)) { extra.reading = None; }
         }
         if desired == self.children(parent) {
             return;
@@ -2389,7 +2404,6 @@ impl Graph<'_> {
     pub(crate) fn remove(&mut self, el: El) {
         if self.tree.parent(el).is_none() { return; }
         if !self.tools.made_at.is_empty() { self.tools.made_at.remove(&el); }
-        if !self.a11y.live_said.is_empty() { self.a11y.live_said.remove(&el); }
         if !self.image_users.is_empty() { for users in self.image_users.values_mut() { users.retain(|&u| u != el); } }
         let parent = self.parent(el);
         if let Some(parent) = parent
@@ -2434,15 +2448,11 @@ impl Graph<'_> {
         if !self.tree.remove(el) {
             return;
         }
-        if !self.a11y.reading.is_empty() {
-            if let Some(parent) = parent
-                && let Some(list) = self.a11y.reading.get_mut(&parent)
-            {
-                list.retain(|&x| x != el);
-            }
-            // The removed subtree's own reading orders go with it.
-            let tree = &self.tree;
-            self.win.a11y.reading.retain(|&key, _| tree.contains(key));
+        // The removed subtree's own reading orders went with it.
+        if let Some(parent) = parent
+            && let Some(list) = self.reading_mut(parent)
+        {
+            list.retain(|&x| x != el);
         }
         if let Some(parent) = parent {
             self.repaint_rules(parent);
@@ -2472,7 +2482,7 @@ impl Graph<'_> {
     pub(crate) fn move_before(&mut self, el: El, before: Option<El>) {
         let Some(parent) = self.parent(el) else { return };
         // Under a parent that uses `order`, this moves the source order.
-        if let Some(list) = self.a11y.reading.get_mut(&parent) {
+        if let Some(list) = self.reading_mut(parent) {
             list.retain(|&x| x != el);
             let at = before.and_then(|before| list.iter().position(|&x| x == before)).unwrap_or(list.len());
             list.insert(at, el);
@@ -2718,10 +2728,10 @@ impl Graph<'_> {
         }
         self.note(el, change);
         if order_change && let Some(parent) = self.parent(el) {
-            if !self.a11y.reading.contains_key(&parent) {
+            if self.reading(parent).is_none() {
                 // Until now the layout order was the source order.
                 let children = self.children(parent);
-                self.a11y.reading.insert(parent, children);
+                if let Some(data) = self.data_mut(parent) { data.extra_mut().reading = Some(children); }
             }
             self.apply_order(parent);
         }
@@ -4116,13 +4126,11 @@ pub(crate) struct Overlays {
 /// Assistive technology: reading order around overlays, live regions and what they said.
 #[derive(Default)]
 pub(crate) struct A11y {
-    /// The source order of the children of parents whose children use
-    /// `order`: the layout tree holds them in layout order.
-    pub(crate) reading: hashbrown::HashMap<El, Vec<El>>,
     /// What live regions said, in order, for assistive technology to read
-    /// (`Harness::announcements`), and what each last said.
+    /// (`Harness::announcements`); what each last said is its own
+    /// (`Extra::live_said`), as is a parent's reading order
+    /// (`Extra::reading`).
     pub(crate) announcements: Vec<String>,
-    pub(crate) live_said: hashbrown::HashMap<El, String>,
 }
 
 /// Developer tools: where elements were built, and the work counted for `Harness::work`.
