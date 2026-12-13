@@ -102,6 +102,23 @@ fn row62_files_drag_between_panes_and_drop_in_from_the_desktop() {
     assert_eq!(got.borrow()[1], (0u8, vec![String::from("/home/ada/photo.png")]), "lands in the pane under the pointer");
 }
 
+/// A drop goes to the deepest element under the pointer with a drop
+/// handler, not to an ancestor that also has one.
+#[test]
+fn a_drop_goes_to_the_deepest_handler() {
+    let got: Rc<RefCell<Vec<u8>>> = Rc::new(RefCell::new(Vec::new()));
+    let (g0, g1) = (got.clone(), got.clone());
+    let mut app = Harness::rx(400.0, 300.0, move |_| {
+        let (g0, g1) = (g0.clone(), g1.clone());
+        column().id(Ids::Pane(0)).w(px(300.0)).h(px(260.0)).p(px(20.0))
+            .on(Dropped, move |_, _| g0.borrow_mut().push(0))
+            .child(column().id(Ids::Pane(1)).w(px(120.0)).h(px(120.0)).on(Dropped, move |_, _| g1.borrow_mut().push(1)))
+            .into()
+    });
+    assert!(app.drop_files(Ids::Pane(1), &["/home/ada/photo.png"]));
+    assert_eq!(*got.borrow(), [1u8], "the inner pane takes it");
+}
+
 /// Sheet row 63, "Provide integrated desktop shell primitives": a file
 /// browser's context menu copies a file's path to the system clipboard
 /// and its rows carry file drag data.

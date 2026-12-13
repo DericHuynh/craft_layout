@@ -5,8 +5,8 @@
 //! for each chosen layer, where it comes from: kept from the last frame,
 //! woken from sleep, or entering; and which of the last frame's layers go.
 //! The pixel theorems for each case are in `proofs/repaint.rs`
-//! (`promotion_keeps_the_rest`, `sleep_then_wake_is_full_repaint`,
-//! `composite_is_flat`); what they need of this bookkeeping is proven here:
+//! (`layer_change_repaint`, `sleep_then_wake_is_full_repaint`,
+//! `composite_is_flat_at`, `incremental_composite`); what they need of this bookkeeping is proven here:
 //!
 //! - a layer keeps tiles only from a layer that was the same layer in the
 //!   same space (`Key::space`), so tiles are only reused where their pixels

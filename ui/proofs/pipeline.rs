@@ -1,39 +1,64 @@
-//! End to end: from input events, through the reactive graph, style,
-//! layout, hit testing, painting and compositing, to the screen.
+//! End to end: from input, through the reactive graph, style, layout, hit
+//! testing, routing and handlers, painting and compositing, to the screen.
 //!
-//! The *ideal run* is what an app shows when nothing is cached: after each
-//! event, its reactive values are evaluated from scratch over its inputs
-//! (`reactive::scratch`); the event goes to the element a full hit test
-//! finds on the UI laid out from those values (`hit::hit_at`, unpruned);
-//! the handler writes an input; the screen is a full paint of the frame
-//! built from the values (`render` of `Ui::frame`).
+//! The *ideal run* caches nothing. Before each transaction (below) every
+//! reactive value is evaluated from scratch over the inputs
+//! (`reactive::scratch`); the transaction hit-tests the UI laid out from
+//! those values with a full search (`hit::hit_at`, unpruned); the app's
+//! `step` routes it (to the hit's path, the pressed path, the focused
+//! path, ... by the interaction state) and gives the handlers' writes and
+//! the next interaction state; a frame is a full paint of the units built
+//! from the values (`render` of `Ui::frame`).
 //!
-//! The *engine run* is what craft does, frame by frame, described by the
-//! contract each stage proves elsewhere:
+//! A *transaction* is what `events.rs` runs between two settles: one
+//! handler call (each is its own root transaction, `rx/element.rs`), or a
+//! step of an event's ladder (dismiss, re-hit, press, focus, release,
+//! click, default action), or a clock, timer or task step. An input event
+//! is a sequence of them; frames come after any number of them
+//! (`Run::at`), and with none (animation).
 //!
-//! - reactive (`reactive`, craft_planes' `verus/consistency.rs`, included
-//!   here): after settling, every slot is clean and the invariants `ok`
-//!   hold, which every transition keeps (`lemma_write`, `lemma_run`,
-//!   `lemma_settle_check`); a handler's write changes one input;
-//! - hit testing (`hit.rs`, in this root): the executable `hit` computes
-//!   the pruned `hit_at`, which equals the full search where extents bound
-//!   hits (`bounded`, checked every checked frame);
-//! - style, layout and paint: the engine's hit forest and frame units are
-//!   the UI's for its current values (`same_hit`, `units`). That is the
-//!   contract of `style/attribute.rs` (an inherited value is its equation;
-//!   in this root), of craft_layout's `incremental_matches_full`
-//!   (`proofs/view.rs`, its own root: an incremental layout equals a full
-//!   one), and of the cached segments equalling fresh ones (checked every
-//!   checked frame, `graph::check_frame`). It is a premise here;
-//! - repainting and compositing (in this root): each frame's passes start
-//!   from the last frame's canvas, layers enter or leave within their
-//!   footprints, and the composite premises hold (`frame_ok`: what
-//!   `layer_change_repaint` and `composite_is_flat` require).
+//! The *engine run* is what craft does, described by each stage's contract
+//! (`run_ok`); `engine_is_ideal` proves it equals the ideal run. Where each
+//! contract is proven or checked is in COMPOSITOR.md §13: the reactive one
+//! follows from craft_planes' consistency model, included here; hit
+//! testing is verified in place (`hit.rs`) up to the `Hit` trait's
+//! implementation (`graph.rs`, `HitSearch`); repaint and composite are this
+//! root's theorems up to the premises the frame checker checks. Style and
+//! layout are a premise: the engine's hit forest and units are the UI's for
+//! its values. No proof covers the running layout engine (craft_flat) or
+//! craft_scene's style resolution; the frame checker compares them with
+//! fresh ones (`check_layout`, `check_resolved`).
 //!
-//! `engine_is_ideal` proves, by induction over any sequence of events,
-//! that the engine run is the ideal run: the same reactive values after
-//! every event, the same element receiving every event, and the same
-//! screen after every frame, at every pixel.
+//! The reactive engine is lazy: after a settle, slots nobody read may stay
+//! CHECK or DIRTY. The contract is therefore only that every slot the UI
+//! reads is clean (`Ui::reads`: the tracked reads of its rules, layout,
+//! paint, hit test and handlers; `tracked`: what it computes depends on
+//! those alone; `untrack` and in-place rules are outside the model).
+//!
+//! A frame (`Frame`, `frame_ok`, `frame_shows`) repaints the canvas with
+//! passes (`layer_change_repaint`: layers entering or leaving need it
+//! repainted only where they show), repaints each layer's tiles with its
+//! own passes from what they showed before (`incremental_repaint_is_full_repaint`),
+//! and composites anew only inside the frame's composite rectangles,
+//! leaving the screen as it was elsewhere (`incremental_composite`). The
+//! screen and the canvas chain from frame to frame (`run_ok`).
+//!
+//! Outside the model, and so outside the theorem:
+//!
+//! - Effect layers (group opacity, transforms, solid and split layers):
+//!   the composite theorem is for opaque scroll layers at whole-pixel
+//!   offsets. Effect layers are covered by `check_composite` and the pixel
+//!   comparison in `wasm-demo/www/pixels.html`, not by a proof.
+//! - What a layer's tiles showed before (`LayerRun::before`) is a premise:
+//!   for a kept layer the last frame's tiles, for a woken one the tiles it
+//!   slept with (`sleep_then_wake_is_full_repaint`, not chained here), for
+//!   a new one nothing, damaged whole.
+//! - craft_planes' other models (`dynamic`, `pull`, `settle`) are not
+//!   connected to `consistency`; the model's values are integers compared
+//!   by `!=`, where the code compares with the value type's `PartialEq`.
+//! - `HitSearch`, the real tree's hit search, implements the trusted `Hit`
+//!   trait; no `HitForest` is proven for it. Event routing (`step`) is a
+//!   parameter: `routing.rs` proves hover, click and Tab order on their own.
 
 use crate::*;
 use crate::hit::*;
@@ -41,30 +66,56 @@ use crate::reactive::*;
 
 verus! {
 
-/// A pointer event at a pixel; `kind` says what it is (press, release,
-/// move, wheel, ...). Keys go to the focused element (`routing.rs`), which
-/// a handler's write changes in the same way.
+/// One transaction: a pointer position (when it has one), what it is, and
+/// which step of its event it is.
 pub struct Event {
     pub x: int,
     pub y: int,
     pub kind: int,
+    pub phase: int,
 }
 
-/// An app, as from-scratch functions of its reactive values.
-pub struct Ui<F: HitForest> {
-    /// The hit forest at the event's pixel of the UI styled and laid out
-    /// from these values.
+/// An app, as from-scratch functions of its reactive values; `S` is its
+/// interaction state outside the graph (focus, pressed path, hover, drag,
+/// open dismissable layers).
+#[verifier::reject_recursive_types(S)]
+pub struct Ui<F: HitForest, S> {
+    /// The hit forest at the transaction's pixel of the UI styled and laid
+    /// out from these values.
     pub forest: spec_fn(Seq<int>, Event) -> F,
     /// Where a hit test starts.
     pub body: F::Id,
     /// The frame's units in paint order (style, layout, paint).
     pub frame: spec_fn(Seq<int>) -> Seq<Op>,
-    /// What the handler of the element hit (if any) writes: an input slot
-    /// and its value (a slot that is not an input: no write).
-    pub handle: spec_fn(Option<F::Id>, Event) -> (int, int),
+    /// Routing and handlers: given the interaction state, the transaction,
+    /// what its pixel hits and the values they read, the writes the
+    /// handlers make, in order (to input slots; others are no write), and
+    /// the next interaction state.
+    pub step: spec_fn(S, Event, Option<F::Id>, Seq<int>) -> (Seq<(int, int)>, S),
+    pub start: S,
+    /// The slots read, given the values: which ones depends on what was
+    /// read before (dynamic dependencies).
+    pub reads: spec_fn(Seq<int>, int) -> bool,
 }
 
-/// The graph's program (rules, inputs, sources) with input values `vals`.
+/// `b` has `a`'s values wherever the UI reads `a`.
+pub open spec fn agree<F: HitForest, S>(ui: Ui<F, S>, a: Seq<int>, b: Seq<int>) -> bool {
+    a.len() == b.len() && forall|x: int| #[trigger] (ui.reads)(a, x) ==> a[x] == b[x]
+}
+
+/// The UI reads slots that exist, and what it computes from values depends
+/// on what it reads alone (craft_planes tracks every read).
+pub open spec fn tracked<F: HitForest, S>(ui: Ui<F, S>) -> bool {
+    &&& forall|a: Seq<int>, x: int| #[trigger] (ui.reads)(a, x) ==> 0 <= x < a.len()
+    &&& forall|a: Seq<int>, b: Seq<int>| #[trigger] agree(ui, a, b) ==> {
+        &&& forall|x: int| #[trigger] (ui.reads)(a, x) == (ui.reads)(b, x)
+        &&& (ui.frame)(a) == (ui.frame)(b)
+        &&& forall|e: Event| #[trigger] (ui.forest)(a, e) == (ui.forest)(b, e)
+        &&& forall|s: S, e: Event, h: Option<F::Id>| #[trigger] (ui.step)(s, e, h, a) == (ui.step)(s, e, h, b)
+    }
+}
+
+/// The graph's program (rules, inputs, sources, ranks) with values `vals`.
 pub open spec fn with_vals(p: G, vals: Seq<int>) -> G {
     G { vals, ..p }
 }
@@ -74,34 +125,65 @@ pub open spec fn values(g: G) -> Seq<int> {
     Seq::new(g.vals.len(), |x: int| scratch(g, x))
 }
 
-/// A handler's write to the inputs.
-pub open spec fn written(p: G, vals: Seq<int>, w: (int, int)) -> Seq<int> {
+/// One write to the inputs.
+pub open spec fn write_one(p: G, vals: Seq<int>, w: (int, int)) -> Seq<int> {
     if 0 <= w.0 < vals.len() && p.input[w.0] { vals.update(w.0, w.1) } else { vals }
+}
+
+/// Handlers' writes to the inputs, in order (the last write to a slot wins).
+pub open spec fn written(p: G, vals: Seq<int>, ws: Seq<(int, int)>) -> Seq<int>
+    decreases ws.len(),
+{
+    if ws.len() == 0 { vals } else { write_one(p, written(p, vals, ws.drop_last()), ws.last()) }
+}
+
+/// Writes keep the length, and two value sequences agreeing on inputs agree
+/// on them after the same writes.
+pub proof fn written_by_inputs(p: G, a: Seq<int>, b: Seq<int>, ws: Seq<(int, int)>)
+    requires
+        a.len() == b.len(), p.input.len() == a.len(),
+        forall|x: int| 0 <= x < a.len() && #[trigger] p.input[x] ==> a[x] == b[x],
+    ensures
+        written(p, a, ws).len() == a.len(),
+        written(p, b, ws).len() == b.len(),
+        forall|x: int| 0 <= x < a.len() && #[trigger] p.input[x] ==> written(p, a, ws)[x] == written(p, b, ws)[x],
+    decreases ws.len(),
+{
+    if ws.len() > 0 {
+        written_by_inputs(p, a, b, ws.drop_last());
+        let ra = written(p, a, ws.drop_last());
+        let rb = written(p, b, ws.drop_last());
+        assert forall|x: int| 0 <= x < a.len() && #[trigger] p.input[x] implies write_one(p, ra, ws.last())[x] == write_one(p, rb, ws.last())[x] by {
+            assert(ra[x] == rb[x]);
+        }
+    }
 }
 
 /// The two graphs have one program and the same input values.
 pub open spec fn same_inputs(a: G, b: G) -> bool {
-    &&& a.rule == b.rule && a.input == b.input && a.srcs == b.srcs && a.vals.len() == b.vals.len()
+    &&& a.rule == b.rule && a.input == b.input && a.srcs == b.srcs && a.rank == b.rank && a.vals.len() == b.vals.len()
     &&& forall|x: int| 0 <= x < a.vals.len() && #[trigger] a.input[x] ==> a.vals[x] == b.vals[x]
 }
 
 /// From-scratch values depend on the program and the inputs alone.
 pub proof fn scratch_by_inputs(a: G, b: G, x: int)
-    requires same_inputs(a, b), 0 <= x < a.vals.len(),
+    requires same_inputs(a, b), a.rank.len() == a.vals.len(), 0 <= x < a.vals.len(),
     ensures scratch(a, x) == scratch(b, x),
-    decreases x,
+    decreases (if 0 <= x < a.rank.len() { a.rank[x] } else { 0 }),
 {
     if !a.input[x] {
         assert forall|k: int| 0 <= k < a.srcs[x].len() implies #[trigger] scratch_args(a, x)[k] == scratch_args(b, x)[k] by {
             let s = a.srcs[x][k];
-            if 0 <= s < x { scratch_by_inputs(a, b, s); }
+            if 0 <= x < a.rank.len() && 0 <= s < a.rank.len() && a.rank[s] < a.rank[x] {
+                scratch_by_inputs(a, b, s);
+            }
         }
         assert(scratch_args(a, x) =~= scratch_args(b, x));
     }
 }
 
 pub proof fn values_by_inputs(a: G, b: G)
-    requires same_inputs(a, b),
+    requires same_inputs(a, b), a.rank.len() == a.vals.len(),
     ensures values(a) == values(b),
 {
     assert forall|x: int| 0 <= x < a.vals.len() implies #[trigger] values(a)[x] == values(b)[x] by {
@@ -110,38 +192,59 @@ pub proof fn values_by_inputs(a: G, b: G)
     assert(values(a) =~= values(b));
 }
 
-/// The element an event hits in the ideal run, given the inputs before it:
-/// a full hit test of the UI laid out from scratch.
-pub open spec fn ideal_hit<F: HitForest>(p: G, ui: Ui<F>, inputs: Seq<int>, e: Event) -> Option<F::Id> {
-    hit_at((ui.forest)(values(with_vals(p, inputs)), e), ui.body, false)
-}
-
-/// The ideal run's input values after the first `t` events.
-pub open spec fn ideal_inputs<F: HitForest>(p: G, ui: Ui<F>, es: Seq<Event>, t: int) -> Seq<int>
+/// The ideal run before transaction `t`: its inputs and interaction state.
+pub open spec fn ideal<F: HitForest, S>(p: G, ui: Ui<F, S>, es: Seq<Event>, t: int) -> (Seq<int>, S)
     decreases t,
 {
     if t <= 0 {
-        p.vals
+        (p.vals, ui.start)
     } else {
-        let before = ideal_inputs(p, ui, es, t - 1);
-        written(p, before, (ui.handle)(ideal_hit(p, ui, before, es[t - 1]), es[t - 1]))
+        let (ins, st) = ideal(p, ui, es, t - 1);
+        let v = values(with_vals(p, ins));
+        let (ws, next) = (ui.step)(st, es[t - 1], hit_at((ui.forest)(v, es[t - 1]), ui.body, false), v);
+        (written(p, ins, ws), next)
     }
 }
 
-/// The ideal run's values after the first `t` events.
-pub open spec fn ideal_values<F: HitForest>(p: G, ui: Ui<F>, es: Seq<Event>, t: int) -> Seq<int> {
-    values(with_vals(p, ideal_inputs(p, ui, es, t)))
+/// The ideal run's values before transaction `t` (after the first `t`).
+pub open spec fn ideal_values<F: HitForest, S>(p: G, ui: Ui<F, S>, es: Seq<Event>, t: int) -> Seq<int> {
+    values(with_vals(p, ideal(p, ui, es, t).0))
 }
 
-/// The element event `t` goes to in the ideal run.
-pub open spec fn ideal_target<F: HitForest>(p: G, ui: Ui<F>, es: Seq<Event>, t: int) -> Option<F::Id> {
-    ideal_hit(p, ui, ideal_inputs(p, ui, es, t), es[t])
+/// What transaction `t`'s pixel hits in the ideal run.
+pub open spec fn ideal_target<F: HitForest, S>(p: G, ui: Ui<F, S>, es: Seq<Event>, t: int) -> Option<F::Id> {
+    hit_at((ui.forest)(ideal_values(p, ui, es, t), es[t]), ui.body, false)
 }
 
-/// One frame of the engine: the units of the last frame and this one
-/// (layers' units included), what layers took out of the canvas then and
-/// now, where layers came or went, the passes, the layers composited, and
-/// the canvas before and after the passes and the screen.
+proof fn ideal_len<F: HitForest, S>(p: G, ui: Ui<F, S>, es: Seq<Event>, t: int)
+    requires p.input.len() == p.vals.len(),
+    ensures ideal(p, ui, es, t).0.len() == p.vals.len(),
+    decreases t,
+{
+    if t > 0 {
+        ideal_len(p, ui, es, t - 1);
+        let (ins, st) = ideal(p, ui, es, t - 1);
+        let v = values(with_vals(p, ins));
+        written_by_inputs(p, ins, ins, (ui.step)(st, es[t - 1], hit_at((ui.forest)(v, es[t - 1]), ui.body, false), v).0);
+    }
+}
+
+/// One layer's tiles this frame: what they showed before (`before`, the
+/// units `old` over its clear color: kept from the last frame, woken from
+/// sleep, `sleep_then_wake_is_full_repaint`, or new and damaged whole), and
+/// the passes repainting them (`LayerFrame::damage`).
+pub struct LayerRun {
+    pub before: spec_fn(int, int) -> int,
+    pub old: Seq<Op>,
+    pub passes: Seq<Pass>,
+}
+
+/// One frame of the engine: the flat units of the last frame and this one
+/// (layers' units included, in canvas space), which units layers took out
+/// of the canvas then and now, where layers came or went, the canvas
+/// passes, the layers composited and how their tiles were repainted, the
+/// canvas before and after the passes; whether the frame composites, the
+/// rectangles it composites anew, and the screen before and after.
 pub struct Frame {
     pub old: Seq<Op>,
     pub new: Seq<Op>,
@@ -150,170 +253,232 @@ pub struct Frame {
     pub foot: IRect,
     pub passes: Seq<Pass>,
     pub layers: Seq<Shown>,
+    pub runs: Seq<LayerRun>,
     pub before: spec_fn(int, int) -> int,
     pub canvas: spec_fn(int, int) -> int,
+    pub composited: bool,
+    pub rects: Seq<IRect>,
+    pub shown_before: spec_fn(int, int) -> int,
     pub screen: spec_fn(int, int) -> int,
 }
 
+/// The canvas's units this frame.
+pub open spec fn root(f: Frame) -> Seq<Op> { f.new.filter(on_canvas(f.out_new)) }
+
+/// Layer `i`'s tiles repainted as `incremental_repaint_is_full_repaint`
+/// asks (checked per layer by `check_frame`, `check_units` on its kept
+/// tiles).
+pub open spec fn layer_ok(apply: Apply, l: Shown, run: LayerRun) -> bool {
+    &&& all_honest(apply, run.old)
+    &&& forall|i: int| 0 <= i < run.passes.len() ==> all_honest(apply, #[trigger] run.passes[i].ops)
+    &&& forall|u: int, v: int| #[trigger] (run.before)(u, v) == render(apply, run.old, l.clear, u, v)
+    &&& forall|u: int, v: int| !damaged(run.passes, u, v) ==> #[trigger] stack(run.old, u, v) == stack(l.ops, u, v)
+    &&& forall|i: int, u: int, v: int| 0 <= i < run.passes.len() && #[trigger] contains(run.passes[i].rect, u, v) ==> stack(run.passes[i].ops, u, v) == stack(l.ops, u, v)
+    &&& forall|u: int, v: int| #[trigger] (l.tiles)(u, v) == repainted(apply, run.before, run.passes, l.clear, u, v)
+}
+
 /// What the repaint and compositor theorems ask of a frame, given that its
-/// canvas started as the last frame's canvas units painted.
+/// canvas started as the last frame's canvas units painted and the screen
+/// as the last flat frame.
 pub open spec fn frame_ok(apply: Apply, f: Frame, bg: int) -> bool {
     &&& all_honest(apply, f.old)
     &&& all_honest(apply, f.new)
     &&& forall|i: int| 0 <= i < f.passes.len() ==> all_honest(apply, #[trigger] f.passes[i].ops)
     &&& forall|i: int| 0 <= i < f.layers.len() ==> all_honest(apply, #[trigger] f.layers[i].ops)
+    // Layers entering or leaving, and the canvas passes
+    // (`layer_change_repaint`).
     &&& forall|i: int, x: int, y: int| 0 <= i < f.old.len() && (f.out_old)(f.old[i]) && #[trigger] contains(f.old[i].footprint, x, y) ==> contains(f.foot, x, y)
     &&& forall|i: int, x: int, y: int| 0 <= i < f.new.len() && (f.out_new)(f.new[i]) && #[trigger] contains(f.new[i].footprint, x, y) ==> contains(f.foot, x, y)
     &&& forall|x: int, y: int| !damaged(f.passes, x, y) ==> !#[trigger] contains(f.foot, x, y) && stack(f.old, x, y) == stack(f.new, x, y)
     &&& forall|i: int, x: int, y: int|
-        0 <= i < f.passes.len() && #[trigger] contains(f.passes[i].rect, x, y) ==> stack(f.passes[i].ops, x, y) == stack(f.new.filter(on_canvas(f.out_new)), x, y)
-    &&& forall|x: int, y: int| #[trigger] top(f.layers, x, y) == -1 ==> stack(f.new, x, y) == stack(f.new.filter(on_canvas(f.out_new)), x, y)
-    &&& forall|x: int, y: int| #[trigger] top(f.layers, x, y) >= 0 ==>
-        stack(f.new, x, y) == stack_from(Stack { base: Some(f.layers[top(f.layers, x, y)].clear), over: Seq::empty() }, f.layers[top(f.layers, x, y)].ops, x, y)
-    // The canvas after the passes, and the screen: the layers over it.
+        0 <= i < f.passes.len() && #[trigger] contains(f.passes[i].rect, x, y) ==> stack(f.passes[i].ops, x, y) == stack(root(f), x, y)
     &&& forall|x: int, y: int| #[trigger] (f.canvas)(x, y) == repainted(apply, f.before, f.passes, bg, x, y)
-    &&& forall|x: int, y: int| #[trigger] (f.screen)(x, y) == composite(apply, f.canvas, f.layers, x, y)
+    // Each layer's tiles.
+    &&& f.runs.len() == f.layers.len()
+    &&& forall|i: int| 0 <= i < f.layers.len() ==> layer_ok(apply, #[trigger] f.layers[i], f.runs[i])
+    // The screen: composited anew within `rects` (`incremental_composite`;
+    // `check_composite`), or, with no layers, the canvas itself.
+    &&& f.composited ==> {
+        &&& forall|x: int, y: int| #[trigger] (f.screen)(x, y) == if covered(f.rects, x, y) { composite(apply, f.canvas, f.layers, x, y) } else { (f.shown_before)(x, y) }
+        &&& forall|x: int, y: int| #[trigger] covered(f.rects, x, y) ==> composite_ok(apply, f.new, root(f), f.layers, x, y)
+        &&& forall|x: int, y: int| !#[trigger] covered(f.rects, x, y) ==> stack(f.old, x, y) == stack(f.new, x, y)
+    }
+    &&& !f.composited ==> {
+        &&& f.layers.len() == 0
+        &&& forall|x: int, y: int| #[trigger] (f.screen)(x, y) == (f.canvas)(x, y)
+        &&& forall|x: int, y: int| #[trigger] stack(f.new, x, y) == stack(root(f), x, y)
+    }
 }
 
-/// A frame whose canvas started as its last units' canvas painted ends
-/// with its canvas showing its canvas units, and the screen its units.
+/// A frame from a canvas showing the last canvas units and a screen
+/// showing the last flat frame ends with its canvas showing its canvas
+/// units and the screen its flat frame.
 pub proof fn frame_shows(apply: Apply, f: Frame, bg: int)
     requires
         frame_ok(apply, f, bg),
         forall|x: int, y: int| #[trigger] (f.before)(x, y) == render(apply, f.old.filter(on_canvas(f.out_old)), bg, x, y),
+        forall|x: int, y: int| #[trigger] (f.shown_before)(x, y) == render(apply, f.old, bg, x, y),
     ensures
-        forall|x: int, y: int| #[trigger] (f.canvas)(x, y) == render(apply, f.new.filter(on_canvas(f.out_new)), bg, x, y),
+        forall|x: int, y: int| #[trigger] (f.canvas)(x, y) == render(apply, root(f), bg, x, y),
         forall|x: int, y: int| #[trigger] (f.screen)(x, y) == render(apply, f.new, bg, x, y),
 {
     layer_change_repaint(apply, f.before, f.old, f.new, f.out_old, f.out_new, f.foot, f.passes, bg);
-    assert forall|x: int, y: int| #[trigger] (f.canvas)(x, y) == render(apply, f.new.filter(on_canvas(f.out_new)), bg, x, y) by {
+    assert forall|x: int, y: int| #[trigger] (f.canvas)(x, y) == render(apply, root(f), bg, x, y) by {
         assert((f.canvas)(x, y) == repainted(apply, f.before, f.passes, bg, x, y));
     }
-    composited_frame_is_flat(apply, f.before, f.old, f.new, f.out_old, f.out_new, f.foot, f.passes, f.new, f.layers, f.canvas, bg);
-    assert forall|x: int, y: int| #[trigger] (f.screen)(x, y) == render(apply, f.new, bg, x, y) by {
-        assert((f.screen)(x, y) == composite(apply, f.canvas, f.layers, x, y));
+    honest_filter(apply, f.new, on_canvas(f.out_new));
+    // Each layer's tiles show its units (`incremental_repaint_is_full_repaint`).
+    assert forall|i: int, u: int, v: int| 0 <= i < f.layers.len() implies #[trigger] (f.layers[i].tiles)(u, v) == render(apply, f.layers[i].ops, f.layers[i].clear, u, v) by {
+        let (l, run) = (f.layers[i], f.runs[i]);
+        assert(layer_ok(apply, l, run));
+        incremental_repaint_is_full_repaint(apply, run.before, run.old, l.ops, run.passes, l.clear);
+        assert((l.tiles)(u, v) == repainted(apply, run.before, run.passes, l.clear, u, v));
     }
-}
-
-/// The engine run over events `es`: the graph after each event settles
-/// (`gs[0]` before any), the hit forest and target of each event, and each
-/// frame (`frames[t]` after `t` events).
-pub struct Run<F: HitForest> {
-    pub gs: Seq<G>,
-    pub forests: Seq<F>,
-    pub targets: Seq<Option<F::Id>>,
-    pub frames: Seq<Frame>,
-}
-
-/// Each stage's contract, at every step.
-pub open spec fn run_ok<F: HitForest>(apply: Apply, p: G, ui: Ui<F>, es: Seq<Event>, r: Run<F>, bg: int) -> bool {
-    let n = es.len() as int;
-    &&& r.gs.len() == n + 1 && r.forests.len() == n && r.targets.len() == n && r.frames.len() == n + 1
-    // Reactive: settled (every slot clean, the invariants kept), one
-    // program; it starts from the app's inputs, and each event changes
-    // just what its handler writes.
-    &&& forall|t: int| 0 <= t <= n ==> ok(#[trigger] r.gs[t]) && (forall|x: int| 0 <= x < r.gs[t].vals.len() ==> #[trigger] r.gs[t].marks[x] == clean())
-    &&& forall|t: int| 0 <= t <= n ==> same_inputs(#[trigger] r.gs[t], with_vals(p, r.gs[t].vals))
-    &&& r.gs[0].vals.len() == p.vals.len() && same_inputs(r.gs[0], p)
-    &&& forall|t: int| 0 <= t < n ==> same_inputs(#[trigger] r.gs[t + 1], with_vals(p, written(p, r.gs[t].vals, (ui.handle)(r.targets[t], es[t]))))
-    // Hit testing: the pruned search on the engine's forest, which is the
-    // UI's for the engine's values, with extents bounding hits.
-    &&& forall|t: int| 0 <= t < n ==> #[trigger] r.targets[t] == hit_at(r.forests[t], ui.body, true) && bounded(r.forests[t]) && same_hit(r.forests[t], (ui.forest)(r.gs[t].vals, es[t]))
-    // Painting: each frame's units are the UI's for the engine's values;
-    // each frame starts from the last one's units, layers and canvas.
-    &&& forall|t: int| 0 <= t <= n ==> (#[trigger] r.frames[t]).new == (ui.frame)(r.gs[t].vals) && frame_ok(apply, r.frames[t], bg)
-    &&& r.frames[0].old == Seq::<Op>::empty() && forall|x: int, y: int| #[trigger] (r.frames[0].before)(x, y) == bg
-    &&& forall|t: int| 0 < t <= n ==> (#[trigger] r.frames[t]).old == r.frames[t - 1].new && r.frames[t].out_old == r.frames[t - 1].out_new
-    &&& forall|t: int, x: int, y: int| 0 < t <= n ==> #[trigger] (r.frames[t].before)(x, y) == (r.frames[t - 1].canvas)(x, y)
-}
-
-/// The engine run is the ideal run: after every event, the same values;
-/// every event reaches the same element; after every frame, the same
-/// screen at every pixel.
-pub proof fn engine_is_ideal<F: HitForest>(apply: Apply, p: G, ui: Ui<F>, es: Seq<Event>, r: Run<F>, bg: int)
-    requires run_ok(apply, p, ui, es, r, bg),
-    ensures
-        forall|t: int| 0 <= t <= es.len() ==> #[trigger] r.gs[t].vals == ideal_values(p, ui, es, t),
-        forall|t: int| 0 <= t < es.len() ==> #[trigger] r.targets[t] == ideal_target(p, ui, es, t),
-        forall|t: int, x: int, y: int| 0 <= t <= es.len() ==> #[trigger] (r.frames[t].screen)(x, y) == render(apply, (ui.frame)(ideal_values(p, ui, es, t)), bg, x, y),
-{
-    let n = es.len() as int;
-    engine_steps(apply, p, ui, es, r, bg, n);
-    assert forall|t: int, x: int, y: int| 0 <= t <= n implies #[trigger] (r.frames[t].screen)(x, y) == render(apply, (ui.frame)(ideal_values(p, ui, es, t)), bg, x, y) by {
-        assert(r.gs[t].vals == ideal_values(p, ui, es, t));
-        assert(r.frames[t].new == (ui.frame)(r.gs[t].vals));
-        assert((r.frames[t].screen)(x, y) == render(apply, r.frames[t].new, bg, x, y));
-    }
-}
-
-/// Step `k`'s inputs are the ideal run's, given that the event before
-/// reached the ideal target from the ideal inputs.
-proof fn step_inputs<F: HitForest>(apply: Apply, p: G, ui: Ui<F>, es: Seq<Event>, r: Run<F>, bg: int, k: int)
-    requires
-        run_ok(apply, p, ui, es, r, bg), 0 <= k <= es.len(),
-        k > 0 ==> same_inputs(r.gs[k - 1], with_vals(p, ideal_inputs(p, ui, es, k - 1))),
-        k > 0 ==> r.targets[k - 1] == ideal_target(p, ui, es, k - 1),
-    ensures same_inputs(r.gs[k], with_vals(p, ideal_inputs(p, ui, es, k))),
-{
-    let g = r.gs[k];
-    if k == 0 {
-        assert(ideal_inputs(p, ui, es, 0) == p.vals);
-        assert(same_inputs(g, p));
+    assert(tiles_true(apply, f.layers));
+    if f.composited {
+        incremental_composite(apply, f.old, f.new, root(f), f.canvas, f.layers, f.rects, f.shown_before, f.screen, bg);
     } else {
-        let t = k - 1;
-        let gt = r.gs[t];
-        let ideal = ideal_inputs(p, ui, es, t);
-        // The event before reached the ideal target, so its handler wrote
-        // what the ideal run's did.
-        let w = (ui.handle)(r.targets[t], es[t]);
-        assert(ideal_inputs(p, ui, es, k) == written(p, ideal, w));
-        assert(r.gs[t + 1] == g);
-        assert(same_inputs(g, with_vals(p, written(p, gt.vals, w))));
-        assert forall|x: int| 0 <= x < g.vals.len() && #[trigger] g.input[x] implies g.vals[x] == written(p, ideal, w)[x] by {
-            assert(gt.input[x]);
-            assert(gt.vals[x] == ideal[x]);
+        assert forall|x: int, y: int| #[trigger] (f.screen)(x, y) == render(apply, f.new, bg, x, y) by {
+            assert((f.screen)(x, y) == (f.canvas)(x, y));
+            render_is_shown(apply, f.new, bg, x, y);
+            render_is_shown(apply, root(f), bg, x, y);
+            assert(stack(f.new, x, y) == stack(root(f), x, y));
         }
     }
 }
 
-/// Settled, step `k`'s values are from scratch (craft_planes'
-/// consistency), so they are the ideal run's; its event goes where the
-/// ideal run's does.
-proof fn step_values<F: HitForest>(apply: Apply, p: G, ui: Ui<F>, es: Seq<Event>, r: Run<F>, bg: int, k: int)
+/// The engine run over transactions `es`: the graph after each settles
+/// (`gs[0]` before any) and the interaction state, each transaction's hit
+/// forest, whether its hit test pruned by extents, and what it hit; and
+/// the frames, `frames[k]` drawn after the first `at[k]` transactions.
+#[verifier::reject_recursive_types(S)]
+pub struct Run<F: HitForest, S> {
+    pub gs: Seq<G>,
+    pub states: Seq<S>,
+    pub forests: Seq<F>,
+    pub prunes: Seq<bool>,
+    pub targets: Seq<Option<F::Id>>,
+    pub frames: Seq<Frame>,
+    pub at: Seq<int>,
+}
+
+/// Each stage's contract.
+pub open spec fn run_ok<F: HitForest, S>(apply: Apply, p: G, ui: Ui<F, S>, es: Seq<Event>, r: Run<F, S>, bg: int) -> bool {
+    let n = es.len() as int;
+    &&& tracked(ui)
+    &&& r.gs.len() == n + 1 && r.states.len() == n + 1 && r.forests.len() == n && r.prunes.len() == n && r.targets.len() == n
+    &&& r.frames.len() == r.at.len()
+    &&& forall|k: int| 0 <= k < r.at.len() ==> 0 <= #[trigger] r.at[k] <= n
+    // Reactive: the invariants craft_planes' transitions keep, one program;
+    // every slot the UI reads clean (lazy: others may be stale).
+    &&& forall|t: int| 0 <= t <= n ==> ok(#[trigger] r.gs[t]) && same_inputs(r.gs[t], with_vals(p, r.gs[t].vals))
+    &&& forall|t: int, x: int| 0 <= t <= n && #[trigger] (ui.reads)(r.gs[t].vals, x) ==> r.gs[t].marks[x] == clean()
+    &&& r.gs[0].vals.len() == p.vals.len() && same_inputs(r.gs[0], p) && r.states[0] == ui.start
+    // Hit testing: the executable search on the engine's forest, pruned
+    // only when extents are current (`extents_epoch == geometry_epoch`)
+    // and then bounding hits; the forest hits as the UI's for the values.
+    &&& forall|t: int| 0 <= t < n ==> #[trigger] r.targets[t] == hit_at(r.forests[t], ui.body, r.prunes[t])
+        && (r.prunes[t] ==> bounded(r.forests[t])) && same_hit(r.forests[t], (ui.forest)(r.gs[t].vals, es[t]))
+    // Routing and handlers: the transaction's writes, then a settle.
+    &&& forall|t: int| 0 <= t < n ==> same_inputs(#[trigger] r.gs[t + 1], with_vals(p, written(p, r.gs[t].vals, (ui.step)(r.states[t], es[t], r.targets[t], r.gs[t].vals).0)))
+        && r.states[t + 1] == (ui.step)(r.states[t], es[t], r.targets[t], r.gs[t].vals).1
+    // Painting: each frame's units are the UI's for the values then; each
+    // frame starts from the last one's units, layers and canvas.
+    &&& forall|k: int| 0 <= k < r.at.len() ==> (#[trigger] r.frames[k]).new == (ui.frame)(r.gs[r.at[k]].vals) && frame_ok(apply, r.frames[k], bg)
+    &&& r.at.len() > 0 ==> r.frames[0].old == Seq::<Op>::empty()
+        && (forall|x: int, y: int| #[trigger] (r.frames[0].before)(x, y) == bg)
+        && (forall|x: int, y: int| #[trigger] (r.frames[0].shown_before)(x, y) == bg)
+    &&& forall|k: int| 0 < k < r.at.len() ==> (#[trigger] r.frames[k]).old == r.frames[k - 1].new && r.frames[k].out_old == r.frames[k - 1].out_new
+    &&& forall|k: int, x: int, y: int| 0 < k < r.at.len() ==> #[trigger] (r.frames[k].before)(x, y) == (r.frames[k - 1].canvas)(x, y)
+    &&& forall|k: int, x: int, y: int| 0 < k < r.at.len() ==> #[trigger] (r.frames[k].shown_before)(x, y) == (r.frames[k - 1].screen)(x, y)
+}
+
+/// The engine's values agree with the ideal ones wherever the UI reads.
+/// Read slots are clean, so from scratch (craft_planes' consistency), over
+/// the same inputs as the ideal run's.
+proof fn reads_ideal<F: HitForest, S>(apply: Apply, p: G, ui: Ui<F, S>, es: Seq<Event>, r: Run<F, S>, bg: int, t: int)
     requires
-        run_ok(apply, p, ui, es, r, bg), 0 <= k <= es.len(),
-        same_inputs(r.gs[k], with_vals(p, ideal_inputs(p, ui, es, k))),
-    ensures
-        r.gs[k].vals == ideal_values(p, ui, es, k),
-        k < es.len() ==> r.targets[k] == ideal_target(p, ui, es, k),
+        run_ok(apply, p, ui, es, r, bg), 0 <= t <= es.len(),
+        same_inputs(r.gs[t], with_vals(p, ideal(p, ui, es, t).0)),
+    ensures agree(ui, r.gs[t].vals, ideal_values(p, ui, es, t)),
 {
-    let g = r.gs[k];
+    let g = r.gs[t];
     assert(ok(g));
-    assert forall|x: int| 0 <= x < g.vals.len() implies #[trigger] g.vals[x] == values(g)[x] by {
+    values_by_inputs(g, with_vals(p, ideal(p, ui, es, t).0));
+    assert forall|x: int| #[trigger] (ui.reads)(g.vals, x) implies g.vals[x] == ideal_values(p, ui, es, t)[x] by {
+        assert(0 <= x < g.vals.len());
         assert(g.marks[x] == clean());
         lemma_from_scratch(g, x);
     }
-    assert(g.vals =~= values(g));
-    values_by_inputs(g, with_vals(p, ideal_inputs(p, ui, es, k)));
-    if k < es.len() {
-        // The pruned search is the full one, on a forest that hits as the
-        // UI's for the same values.
-        let f = r.forests[k];
-        assert(r.targets[k] == hit_at(f, ui.body, true));
-        pruning_is_exact(f, ui.body);
-        hit_same(f, (ui.forest)(g.vals, es[k]), ui.body, false);
+}
+
+/// Transaction `t` from equal states: the same target, the same writes,
+/// the same next state; so the next inputs are the ideal ones.
+proof fn step_ideal<F: HitForest, S>(apply: Apply, p: G, ui: Ui<F, S>, es: Seq<Event>, r: Run<F, S>, bg: int, t: int)
+    requires
+        run_ok(apply, p, ui, es, r, bg), 0 <= t < es.len(),
+        same_inputs(r.gs[t], with_vals(p, ideal(p, ui, es, t).0)),
+        r.states[t] == ideal(p, ui, es, t).1,
+    ensures
+        r.targets[t] == ideal_target(p, ui, es, t),
+        same_inputs(r.gs[t + 1], with_vals(p, ideal(p, ui, es, t + 1).0)),
+        r.states[t + 1] == ideal(p, ui, es, t + 1).1,
+{
+    assert(ok(r.gs[0]));
+    assert(p.input.len() == p.vals.len());
+    ideal_len(p, ui, es, t);
+    reads_ideal(apply, p, ui, es, r, bg, t);
+    let g = r.gs[t];
+    let v = ideal_values(p, ui, es, t);
+    let e = es[t];
+    assert(agree(ui, g.vals, v));
+    assert((ui.forest)(g.vals, e) == (ui.forest)(v, e));
+    // The pruned search is the full one; the forest hits as the UI's.
+    let f = r.forests[t];
+    assert(r.targets[t] == hit_at(f, ui.body, r.prunes[t]));
+    if r.prunes[t] { pruning_is_exact(f, ui.body); }
+    hit_same(f, (ui.forest)(g.vals, e), ui.body, false);
+    let h = r.targets[t];
+    assert((ui.step)(r.states[t], e, h, g.vals) == (ui.step)(r.states[t], e, h, v));
+    let ws = (ui.step)(r.states[t], e, h, v).0;
+    let ins = ideal(p, ui, es, t).0;
+    assert(ideal(p, ui, es, t + 1) == (written(p, ins, ws), (ui.step)(r.states[t], e, h, v).1));
+    let g1 = r.gs[t + 1];
+    assert(same_inputs(g1, with_vals(p, written(p, g.vals, ws))));
+    written_by_inputs(p, g.vals, ins, ws);
+    assert forall|x: int| 0 <= x < g1.vals.len() && #[trigger] g1.input[x] implies g1.vals[x] == written(p, ins, ws)[x] by {
+        assert(p.input[x]);
     }
 }
 
-/// Step `k`'s canvas and screen, given the last frame's canvas.
-proof fn step_frame<F: HitForest>(apply: Apply, p: G, ui: Ui<F>, es: Seq<Event>, r: Run<F>, bg: int, k: int)
-    requires
-        run_ok(apply, p, ui, es, r, bg), 0 <= k <= es.len(),
-        k > 0 ==> forall|x: int, y: int| #[trigger] (r.frames[k - 1].canvas)(x, y) == render(apply, r.frames[k - 1].new.filter(on_canvas(r.frames[k - 1].out_new)), bg, x, y),
+/// Through transaction `k`: the engine's inputs and interaction state are
+/// the ideal run's, so are its targets, and its values wherever read.
+proof fn engine_steps<F: HitForest, S>(apply: Apply, p: G, ui: Ui<F, S>, es: Seq<Event>, r: Run<F, S>, bg: int, k: int)
+    requires run_ok(apply, p, ui, es, r, bg), 0 <= k <= es.len(),
     ensures
-        forall|x: int, y: int| #[trigger] (r.frames[k].canvas)(x, y) == render(apply, r.frames[k].new.filter(on_canvas(r.frames[k].out_new)), bg, x, y),
-        forall|x: int, y: int| #[trigger] (r.frames[k].screen)(x, y) == render(apply, r.frames[k].new, bg, x, y),
+        forall|t: int| 0 <= t <= k ==> same_inputs(#[trigger] r.gs[t], with_vals(p, ideal(p, ui, es, t).0)) && r.states[t] == ideal(p, ui, es, t).1,
+        forall|t: int| 0 <= t < k ==> #[trigger] r.targets[t] == ideal_target(p, ui, es, t),
+    decreases k,
 {
+    if k == 0 {
+        assert(ideal(p, ui, es, 0) == (p.vals, ui.start));
+    } else {
+        engine_steps(apply, p, ui, es, r, bg, k - 1);
+        assert(same_inputs(r.gs[k - 1], with_vals(p, ideal(p, ui, es, k - 1).0)));
+        step_ideal(apply, p, ui, es, r, bg, k - 1);
+    }
+}
+
+/// Frames through `k`: each canvas shows its canvas units, each screen its
+/// units.
+proof fn engine_frames<F: HitForest, S>(apply: Apply, p: G, ui: Ui<F, S>, es: Seq<Event>, r: Run<F, S>, bg: int, k: int)
+    requires run_ok(apply, p, ui, es, r, bg), 0 <= k < r.at.len(),
+    ensures
+        forall|x: int, y: int| #[trigger] (r.frames[k].canvas)(x, y) == render(apply, root(r.frames[k]), bg, x, y),
+        forall|x: int, y: int| #[trigger] (r.frames[k].screen)(x, y) == render(apply, r.frames[k].new, bg, x, y),
+    decreases k,
+{
+    if k > 0 { engine_frames(apply, p, ui, es, r, bg, k - 1); }
     let f = r.frames[k];
     assert(frame_ok(apply, f, bg));
     assert forall|x: int, y: int| #[trigger] (f.before)(x, y) == render(apply, f.old.filter(on_canvas(f.out_old)), bg, x, y) by {
@@ -323,30 +488,35 @@ proof fn step_frame<F: HitForest>(apply: Apply, p: G, ui: Ui<F>, es: Seq<Event>,
             assert((f.before)(x, y) == (r.frames[k - 1].canvas)(x, y));
         }
     }
+    assert forall|x: int, y: int| #[trigger] (f.shown_before)(x, y) == render(apply, f.old, bg, x, y) by {
+        if k > 0 { assert((f.shown_before)(x, y) == (r.frames[k - 1].screen)(x, y)); }
+    }
     frame_shows(apply, f, bg);
 }
 
-/// Through step `k`: the engine's inputs, values and targets are the ideal
-/// run's, and each frame's canvas shows its canvas units and its screen
-/// its units.
-proof fn engine_steps<F: HitForest>(apply: Apply, p: G, ui: Ui<F>, es: Seq<Event>, r: Run<F>, bg: int, k: int)
-    requires run_ok(apply, p, ui, es, r, bg), 0 <= k <= es.len(),
+/// The engine run is the ideal run: every transaction hits the same
+/// element and leaves the same inputs and interaction state, the values
+/// the UI reads are the ideal ones, and every frame's screen is, at every
+/// pixel, a full paint of the ideal values' frame.
+pub proof fn engine_is_ideal<F: HitForest, S>(apply: Apply, p: G, ui: Ui<F, S>, es: Seq<Event>, r: Run<F, S>, bg: int)
+    requires run_ok(apply, p, ui, es, r, bg),
     ensures
-        forall|t: int| 0 <= t <= k ==> same_inputs(#[trigger] r.gs[t], with_vals(p, ideal_inputs(p, ui, es, t))),
-        forall|t: int| 0 <= t <= k ==> #[trigger] r.gs[t].vals == ideal_values(p, ui, es, t),
-        forall|t: int| 0 <= t <= k && t < es.len() ==> #[trigger] r.targets[t] == ideal_target(p, ui, es, t),
-        forall|t: int, x: int, y: int| 0 <= t <= k ==> #[trigger] (r.frames[t].canvas)(x, y) == render(apply, r.frames[t].new.filter(on_canvas(r.frames[t].out_new)), bg, x, y),
-        forall|t: int, x: int, y: int| 0 <= t <= k ==> #[trigger] (r.frames[t].screen)(x, y) == render(apply, r.frames[t].new, bg, x, y),
-    decreases k,
+        forall|t: int| 0 <= t <= es.len() ==> agree(ui, #[trigger] r.gs[t].vals, ideal_values(p, ui, es, t)) && r.states[t] == ideal(p, ui, es, t).1,
+        forall|t: int| 0 <= t < es.len() ==> #[trigger] r.targets[t] == ideal_target(p, ui, es, t),
+        forall|k: int, x: int, y: int| 0 <= k < r.at.len() ==> #[trigger] (r.frames[k].screen)(x, y) == render(apply, (ui.frame)(ideal_values(p, ui, es, r.at[k])), bg, x, y),
 {
-    if k > 0 {
-        engine_steps(apply, p, ui, es, r, bg, k - 1);
-        assert(same_inputs(r.gs[k - 1], with_vals(p, ideal_inputs(p, ui, es, k - 1))));
-        assert(r.targets[k - 1] == ideal_target(p, ui, es, k - 1));
+    let n = es.len() as int;
+    engine_steps(apply, p, ui, es, r, bg, n);
+    assert forall|t: int| 0 <= t <= n implies agree(ui, #[trigger] r.gs[t].vals, ideal_values(p, ui, es, t)) && r.states[t] == ideal(p, ui, es, t).1 by {
+        reads_ideal(apply, p, ui, es, r, bg, t);
     }
-    step_inputs(apply, p, ui, es, r, bg, k);
-    step_values(apply, p, ui, es, r, bg, k);
-    step_frame(apply, p, ui, es, r, bg, k);
+    assert forall|k: int, x: int, y: int| 0 <= k < r.at.len() implies #[trigger] (r.frames[k].screen)(x, y) == render(apply, (ui.frame)(ideal_values(p, ui, es, r.at[k])), bg, x, y) by {
+        engine_frames(apply, p, ui, es, r, bg, k);
+        let t = r.at[k];
+        reads_ideal(apply, p, ui, es, r, bg, t);
+        assert(agree(ui, r.gs[t].vals, ideal_values(p, ui, es, t)));
+        assert((ui.frame)(r.gs[t].vals) == (ui.frame)(ideal_values(p, ui, es, t)));
+    }
 }
 
 } // verus!

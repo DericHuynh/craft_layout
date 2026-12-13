@@ -356,7 +356,7 @@ also a scroll container.
 Compositing keeps a scroll container's content apart so that scrolling
 moves it instead of repainting it. Rows that move inside a list (a row
 inserted above them, a row above them growing) got no such treatment:
-flat, the engine kept their paint records (FAMILIES_UI.md §4.4) but
+flat, the engine kept their paint records (../docs/history/FAMILIES_UI.md §4.4) but
 repainted their pixels; composited, it re-rastered every tile the layer
 holds ahead of the view, two to three times the flat cost. Pixel moves give
 translation the same standing on the canvas as in paint: a frame may copy
@@ -453,11 +453,16 @@ repaint, proven in `proofs/repaint.rs`:
   the frame a layer fell asleep, through any frames whose changes are
   gathered as damage in its space (`add_dormant_damage`), and repainted
   there on waking, equal a fresh raster.
-- **Composite.** `composite_is_flat`: where no layer shows, the flat frame
-  has the canvas's stack; where a scroll layer is the last to show, its
-  stack over its clear color. Then the screen is the flat frame.
-  `composited_frame_is_flat` chains enter or leave, the canvas passes and
-  the composite for one frame.
+- **Composite.** `composite_is_flat_at`: a layer's tiles sit at a
+  whole-pixel offset (`Shown::dx`, `dy`) inside its port; where no layer
+  shows, the flat frame has the canvas's stack; where a scroll layer is
+  the last to show, its stack moved by the offset over its clear color
+  (`composite_ok`). Then the composite is the flat frame there.
+  `incremental_composite`: a frame composites anew only inside its
+  composite rectangles and leaves the screen as it was elsewhere; when no
+  flat stack changed outside them, the screen is the new flat frame.
+  Effect layers (alpha, transforms, solid and split layers) are not in
+  the model.
 
 Checked at runtime, every composited checked frame (`check_composite`):
 the composite premise wherever the frame repaints the canvas or composites
@@ -469,39 +474,44 @@ first frame.
 
 ## 13. The whole pipeline (2026-12-13)
 
-`proofs/pipeline.rs`, in the same root (456 verified), with craft_planes'
+`proofs/pipeline.rs`, in the same root (459 verified), with craft_planes'
 `reactive/planes/verus/consistency.rs` included as `reactive`.
 
 An app is modelled by from-scratch functions of its reactive values: the
-hit forest at an event's pixel (style and layout from the values), the
-frame's units in paint order, and what the handler of the element hit
-writes. The **ideal run** re-evaluates every value from scratch after
-each event (`scratch`), sends each event to a full, unpruned hit test, and
-fully paints every frame. The **engine run** is a sequence of settled
-graphs, hit forests, targets and frames, each stage bound by its contract
-(`run_ok`):
+hit forest at a transaction's pixel (style and layout from the values),
+the frame's units in paint order, the slots the UI reads, and `step`:
+routing and handlers, from the interaction state (focus, pressed path,
+hover), the transaction and its hit to the writes and the next state. A
+*transaction* is what `events.rs` runs between two settles (one handler
+call, or one step of an event's ladder); frames come after any number of
+them. The **ideal run** re-evaluates every value from scratch before each
+transaction, hit-tests with a full, unpruned search, and fully paints
+every frame. The **engine run** is a sequence of settled graphs, states,
+hit forests, targets and frames, each stage bound by its contract
+(`run_ok`). Where each contract stands:
 
-| Stage | Premise in `run_ok` | Where it is discharged |
-|---|---|---|
-| Reactive graph | every settle leaves all slots clean with `ok` | craft_planes `consistency.rs`: `lemma_write`, `lemma_run`, `lemma_settle_check` keep `ok`; `pull.rs` settles |
-| Input | an event changes just the input its handler writes | the handler API (one write) |
-| Hit testing | the target is the pruned `hit_at`; extents `bounded` | `hit.rs` in this root; `bounded` checked every checked frame |
-| Style, layout, paint | the engine's forest and units are the UI's for its values | `attribute::resolve` (this root), craft_layout `incremental_matches_full` (its root), segments checked every checked frame |
-| Repaint, layers | each frame's `frame_ok`, chained frame to frame | `plan.rs`, `diff_agrees` (this root); passes checked at runtime |
-| Composite | under a layer its stack, elsewhere the canvas's | `check_composite`, every composited checked frame |
+| Stage | Premise in `run_ok` | Proven | Checked at runtime | Not covered |
+|---|---|---|---|---|
+| Reactive graph | each settle keeps `ok`; every slot the UI reads is clean (the engine is lazy: unread slots may stay dirty) | `consistency.rs` on a model of craft_planes (values as integers, a ghost rank for acyclicity) | `CRAFT_AUDIT` | `untrack`, in-place rules, effects; `dynamic`, `pull`, `settle` models not connected |
+| Routing, handlers | `step` from state, transaction and hit | hover, click, Tab order on their own (`routing.rs`) | tests | `events.rs` ladder, portals |
+| Hit testing | target is the pruned `hit_at`; pruning only with extents `bounded` | `hit.rs`, in place | `bounded`, slop included (`check_frame`) | `HitSearch` implements the trusted `Hit` trait |
+| Style | units and forest are the UI's for its values | `attribute::resolve` (the checker's reference only) | `check_resolved` compares craft_scene's resolution with it | craft_scene's resolution itself |
+| Layout | as above | none for craft_flat (craft_layout's `incremental_matches_full` is the fallback engine) | `check_layout` compares craft_flat's incremental layout with a fresh one | |
+| Paint segments | as above | | `check_frame` against a fresh paint | |
+| Canvas repaint, layers entering or leaving | `frame_ok`, chained frame to frame | `layer_change_repaint`, `incremental_repaint_is_full_repaint`, `plan.rs`, `diff_agrees` | passes and stacks (`check_frame`) | WHOLE_OPS and move shortcuts in `damage_change` are checked, not proven |
+| Layer tiles | each layer repainted from what it showed | `incremental_repaint_is_full_repaint` per layer | `check_composite` | a woken layer's `before` is a premise (`sleep_then_wake_is_full_repaint` is not chained); the checker treats a woken layer as new |
+| Composite | `composite_ok` inside the composite rectangles; no flat change outside them | `composite_is_flat_at`, `incremental_composite` | `composite_ok` in `check_composite` | effect layers; the renderer's `honest` and footprint premises |
 
-`engine_is_ideal` proves, by induction over any sequence of events, that
-after every event the engine's values are the ideal run's, every event
-reaches the ideal run's element, and every pixel of every frame's screen
-is a full paint of the ideal values' frame. Its steps: `step_inputs` (the
-same target, so the same write), `step_values` (`lemma_from_scratch` and
-`scratch_by_inputs`, then `pruning_is_exact` and `hit_same`), and
-`step_frame` (`frame_shows`: `layer_change_repaint` then
-`composited_frame_is_flat`, from the last frame's canvas).
-
-Not covered: keyboard focus (routed by `routing.rs`, proven there, not
-chained here), animation time, and text shaping beyond what layout's
-model takes as measured.
+`engine_is_ideal` proves, by induction over any sequence of transactions,
+that after each the values the UI reads are the ideal run's, the
+interaction states are equal, every transaction hits the ideal run's
+element, and every pixel of every frame's screen is a full paint of the
+ideal values' frame. Its steps: `reads_ideal` and `step_ideal`
+(`lemma_from_scratch` and `scratch_by_inputs`, then `pruning_is_exact`
+and `hit_same`), `engine_steps`, and `engine_frames` (`frame_shows`:
+`layer_change_repaint`, each layer's incremental repaint, then
+`incremental_composite`, chaining the canvas and the screen from the last
+frame).
 
 ## F. Phone measurement (2026-12-01)
 

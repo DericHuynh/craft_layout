@@ -534,6 +534,7 @@ pub(crate) fn pass(window: Xy<Lu>) -> Option<super::Laid> {
     })?;
     #[cfg(feature = "std")]
     report();
+    check_layout();
     Some(laid)
 }
 
@@ -574,6 +575,47 @@ fn check_resolved() {
                 assert_eq!(resolved.text, text, "the scene's text style for {el:?} differs from the store's");
                 assert_eq!(Some(&*resolved.params), g.tree.params(el), "the scene's layout parameters for {el:?} differ from the store's");
                 assert_eq!(resolved.floor, g.floor_of(el), "the scene's content floor for {el:?} differs from the store's");
+            }
+        });
+    }
+}
+
+/// With `CRAFT_SCENE_STYLE=check` (a std build), layout too: every
+/// element's rectangle after this incremental pass equals the rectangle a
+/// fresh scene of the same styles, contents, window and scale lays out
+/// from nothing (a mismatch panics, naming the element). The pipeline
+/// theorem (`proofs/pipeline.rs`) takes the engine's layout to be the UI's
+/// for its values; no proof covers the running engine (craft_flat), so this
+/// is where that premise is checked.
+fn check_layout() {
+    #[cfg(feature = "std")]
+    {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !*ON.get_or_init(|| std::env::var("CRAFT_SCENE_STYLE").as_deref() == Ok("check")) { return; }
+        with_live(|l| {
+            let live = &mut l.scene;
+            let root = live.root();
+            let Some(style) = live.style(root).cloned() else { return };
+            let mut fresh = Scene::new(Params, style, live.root_value().clone(), live.window());
+            fresh.set_scale(live.scale());
+            fresh.set_content(root, live.content(root).cloned());
+            let mut pairs = vec![(root, root)];
+            let mut map = hashbrown::HashMap::new();
+            map.insert(root, root);
+            for el in live.preorder() {
+                if el == root { continue; }
+                let Some(parent) = live.parent(el).and_then(|p| map.get(&p).copied()) else { continue };
+                let Some(style) = live.style(el).cloned() else { continue };
+                let new = fresh.add(parent, style, live.content(el).cloned());
+                map.insert(el, new);
+                pairs.push((el, new));
+            }
+            // An element a fresh layout does not place (hidden) may keep its
+            // last rectangle: paint and hit testing skip it.
+            for (el, new) in pairs {
+                let Some(now) = fresh.local_bounds_of(new) else { continue };
+                let was = live.local_bounds_of(el);
+                assert_eq!(was, Some(now), "the incremental layout of scene element {el:?} differs from a fresh layout");
             }
         });
     }

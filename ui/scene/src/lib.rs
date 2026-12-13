@@ -334,6 +334,9 @@ pub struct LayoutRun {
     pub reordered: usize,
     /// Rectangles published.
     pub published: usize,
+    /// Nodes craft_flat's walks visited placing them (a removal or a
+    /// shift of a long list's rows visits a few, wherever it is).
+    pub visited: usize,
 }
 
 /// The layout stage's state: the trees it keeps.
@@ -441,6 +444,9 @@ impl<G: Grammar> Scene<G> {
         self.window = window;
         self.stale = true;
     }
+
+    /// The device pixels per logical pixel rectangles snap to.
+    pub fn scale(&self) -> Option<PixelScale> { self.scale }
 
     /// Sets the device pixels per logical pixel rectangles snap to.
     pub fn set_scale(&mut self, scale: Option<PixelScale>) {
@@ -877,6 +883,7 @@ fn layout<G: Grammar>(scene: &mut Scene<G>) {
             // Every rectangle when the adapter's run published last.
             let all = !f.published;
             run.published += f.solve(window, scale.map(|s| s.get().units()), all, g.shifts());
+            run.visited += f.visited;
             f.published = true;
             st.fresh = false;
             st.stale = true;

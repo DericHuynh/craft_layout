@@ -1,6 +1,8 @@
 //! craft_planes' values against evaluation from scratch, and the absence
-//! of glitches. Slots in creation order (a slot's sources come before it,
-//! as `pull.rs`); inputs hold values written, a derived slot's value is its
+//! of glitches. The graph is acyclic: each slot has a ghost rank above its
+//! sources' (`rank`; creation order is not one, since `Cx::at` makes a
+//! family member when an older rule reads it, and slots are reused; a cycle
+//! panics through the COMPUTING bit, `Cx::run`); inputs hold values written, a derived slot's value is its
 //! rule (`(g.rule)(x, args)`, any deterministic function) of its sources'
 //! values. Each derived slot remembers what it saw of each source when it
 //! last ran (`seen`). Marks are CLEAN, CHECK or DIRTY.
@@ -39,6 +41,8 @@ pub struct G {
     /// Inputs are the slots with no rule.
     pub input: Seq<bool>,
     pub srcs: Seq<Seq<int>>,
+    /// Ghost: a rank above each source's (the graph is acyclic).
+    pub rank: Seq<nat>,
     pub vals: Seq<int>,
     pub marks: Seq<u8>,
     /// What each derived slot saw of each source when it last ran.
@@ -47,10 +51,10 @@ pub struct G {
 
 pub open spec fn wf(g: G) -> bool {
     let n = g.vals.len();
-    &&& g.input.len() == n && g.srcs.len() == n && g.marks.len() == n && g.seen.len() == n
+    &&& g.input.len() == n && g.srcs.len() == n && g.marks.len() == n && g.seen.len() == n && g.rank.len() == n
     &&& forall|x: int| 0 <= x < n ==> #[trigger] g.marks[x] <= 2
     &&& forall|x: int| 0 <= x < n ==> #[trigger] g.seen[x].len() == g.srcs[x].len()
-    &&& forall|x: int, k: int| 0 <= x < n && 0 <= k < g.srcs[x].len() ==> 0 <= #[trigger] g.srcs[x][k] < x
+    &&& forall|x: int, k: int| 0 <= x < n && 0 <= k < g.srcs[x].len() ==> 0 <= #[trigger] g.srcs[x][k] < n && g.rank[g.srcs[x][k]] < g.rank[x]
     // An input reads nothing and is always clean.
     &&& forall|x: int| 0 <= x < n && #[trigger] g.input[x] ==> g.srcs[x].len() == 0 && g.marks[x] == clean()
 }
@@ -76,16 +80,16 @@ pub open spec fn ok(g: G) -> bool { wf(g) && computed(g) && noticed(g) && inv(g)
 
 /// Slot `x` evaluated from scratch over the inputs now.
 pub open spec fn scratch(g: G, x: int) -> int
-    decreases x, 1int
+    decreases (if 0 <= x < g.rank.len() { g.rank[x] } else { 0 }), 1int
 {
     if !(0 <= x < g.vals.len()) || g.input[x] { g.vals[x] } else { (g.rule)(x, scratch_args(g, x)) }
 }
 
 /// Slot `x`'s sources from scratch.
 pub open spec fn scratch_args(g: G, x: int) -> Seq<int>
-    decreases x, 0int
+    decreases (if 0 <= x < g.rank.len() { g.rank[x] } else { 0 }), 0int
 {
-    Seq::new(g.srcs[x].len(), |k: int| if 0 <= g.srcs[x][k] < x { scratch(g, g.srcs[x][k]) } else { 0 })
+    Seq::new(g.srcs[x].len(), |k: int| if 0 <= x < g.rank.len() && 0 <= g.srcs[x][k] < g.rank.len() && g.rank[g.srcs[x][k]] < g.rank[x] { scratch(g, g.srcs[x][k]) } else { 0 })
 }
 
 // ------------------------------------------------------------ from scratch
@@ -94,7 +98,7 @@ pub open spec fn scratch_args(g: G, x: int) -> Seq<int>
 pub proof fn lemma_from_scratch(g: G, x: int)
     requires ok(g), 0 <= x < g.vals.len(), g.marks[x] == clean(),
     ensures g.vals[x] == scratch(g, x),
-    decreases x
+    decreases g.rank[x]
 {
     if !g.input[x] {
         let fresh = scratch_args(g, x);
@@ -102,7 +106,7 @@ pub proof fn lemma_from_scratch(g: G, x: int)
         assert(g.vals[x] == (g.rule)(x, g.seen[x]));
         assert forall|k: int| 0 <= k < g.srcs[x].len() implies #[trigger] g.seen[x][k] == fresh[k] by {
             let s = g.srcs[x][k];
-            assert(0 <= s < x);
+            assert(0 <= s < g.vals.len() && g.rank[s] < g.rank[x]);
             // Its source is clean (`inv`), so its own value is from scratch;
             // the reader is clean, so it saw that value (`noticed`).
             if g.marks[s] != clean() { assert(g.marks[x] != clean()); }
@@ -179,8 +183,8 @@ pub proof fn lemma_run(g: G, y: int, m: Seq<u8>)
         assert forall|x: int, k: int| 0 <= x < h.vals.len() && 0 <= k < h.srcs[x].len() && #[trigger] h.seen[x][k] != h.vals[h.srcs[x][k]] implies h.marks[x] == dirty() by {
             let s = g.srcs[x][k];
             if x == y {
-                // It saw its sources now (none is `y`: sources come first).
-                assert(s < y);
+                // It saw its sources now (none is `y`: ranks rise).
+                assert(g.rank[s] < g.rank[y]);
                 assert(h.seen[y][k] == g.vals[s]);
             } else if s == y {
                 if (g.rule)(y, a) == g.vals[y] { assert(g.seen[x][k] != g.vals[y]); } else {}

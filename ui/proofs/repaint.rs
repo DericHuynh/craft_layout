@@ -115,29 +115,42 @@
 //!   `layer_change_repaint`: a layer entering or leaving needs the canvas
 //!   repainted only where it shows. `sleep_then_wake_is_full_repaint`: a
 //!   layer's tiles kept through sleep, with the damage it gathered
-//!   meanwhile repainted, are a fresh raster. `composite_is_flat`: opaque
-//!   scroll layers composited over the canvas show the flat frame.
-//!   `composited_frame_is_flat` chains them for one frame, end to end.
+//!   meanwhile repainted, are a fresh raster (the pipeline takes a woken
+//!   layer's tiles as a premise; it does not chain this lemma).
+//!   `composite_is_flat_at`: opaque scroll layers, their tiles at a
+//!   whole-pixel offset, composited over the canvas show the flat frame at
+//!   a pixel whose stacks correspond (`composite_ok`).
+//!   `incremental_composite`: compositing anew only inside the frame's
+//!   composite rectangles, where nothing changed outside them, shows the
+//!   flat frame everywhere. Effect layers (alpha, transforms) are not
+//!   modelled.
 //! - The whole pipeline (`pipeline.rs`, with craft_planes'
 //!   `reactive/planes/verus/consistency.rs` included as `reactive`).
-//!   `engine_is_ideal`: over any sequence of input events, craft's run
+//!   `engine_is_ideal`: over any sequence of transactions, craft's run
 //!   equals the ideal run, which re-evaluates every reactive value from
-//!   scratch, hit-tests every event with a full search on the UI laid out
-//!   from those values, and fully paints every frame. After every event the
-//!   values are the same, every event reaches the same element, and every
-//!   pixel of every frame's screen (canvas repainted incrementally, layers
-//!   entering and leaving, scroll layers composited) is the same. It
+//!   scratch, hit-tests with a full search on the UI laid out from those
+//!   values, and fully paints every frame. After every transaction the
+//!   values the UI reads are the same, every transaction hits the same
+//!   element, and every pixel of every frame's screen is the same. It
 //!   chains `lemma_from_scratch` (settled values are from scratch),
 //!   `scratch_by_inputs` (they depend on the inputs alone), `pruning_is_exact`
-//!   and `hit_same` (the pruned hit test), `layer_change_repaint` and
-//!   `composited_frame_is_flat` frame to frame. Its stage premises
-//!   (`run_ok`): every settle leaves the graph clean with the invariants
-//!   that craft_planes' transitions are proven to keep; the engine's hit
-//!   forest and frame units are the UI's for its values (style:
-//!   `attribute::resolve`, here; layout: craft_layout's
-//!   `incremental_matches_full`, its own root; segments: the frame
-//!   checker); extents bound hits (`check_frame`); and each frame's
-//!   repaint and composite premises (below).
+//!   and `hit_same` (the pruned hit test), `layer_change_repaint`,
+//!   `incremental_repaint_is_full_repaint` per layer and
+//!   `incremental_composite`, frame to frame. Its stage premises (`run_ok`)
+//!   and what stands behind each:
+//!   - every settle keeps craft_planes' invariants and leaves every slot
+//!     the UI reads clean: proven of the model (`consistency.rs`), whose
+//!     transitions are a model of the code, not the code;
+//!   - the engine's hit forest and frame units are the UI's for its
+//!     values: style is craft_scene's resolution, compared with a fresh
+//!     one by `check_resolved`; layout is craft_flat's incremental solve,
+//!     compared with a fresh layout by `check_layout` (both under
+//!     `CRAFT_SCENE_STYLE=check`); segments are compared with a fresh paint
+//!     by `check_frame`. None is proven. (`attribute::resolve`, verified
+//!     here, is the checker's reference, and craft_layout's
+//!     `incremental_matches_full` is about the fallback engine.)
+//!   - extents bound hits, slop included: `check_frame`;
+//!   - each frame's repaint and composite premises: below.
 //!
 //! Premises checked outside Verus:
 //!
@@ -157,7 +170,7 @@
 //!   does, paints exactly the claimed color in its opaque interior
 //!   (`honest`), and draws the same inside a clip to one pixel-aligned
 //!   damage rectangle as without it.
-//! - Composited, `check_composite` checks `composite_is_flat`'s premise
+//! - Composited, `check_composite` checks `composite_ok`
 //!   wherever a frame repaints the canvas or composites anew: under no
 //!   layer the flat frame has the canvas's stack; under a layer, the
 //!   layer's stack composited at its offset over its clear color. With
@@ -1431,24 +1444,30 @@ proof fn stack_over_clear(c: int, ops: Seq<Op>, x: int, y: int)
     }
 }
 
-/// An opaque scroll layer as composited: where it shows (its scrollport),
-/// its units in paint order and the color its tiles clear to.
+/// An opaque scroll layer as composited: where it shows (its scrollport,
+/// `LayerFrame::clip`), its units in paint order in its own space, the
+/// color its tiles clear to (`LayerFrame::clear`), where its space's origin
+/// lies on the canvas (`LayerFrame::offset`, whole device pixels), and its
+/// tiles' pixels, in its own space.
 pub struct Shown {
     pub port: IRect,
     pub ops: Seq<Op>,
     pub clear: int,
+    pub dx: int,
+    pub dy: int,
+    pub tiles: spec_fn(int, int) -> int,
 }
 
-/// What the screen shows: the canvas, with each layer in order copied
-/// over it within its port (`Composite::Blend` at full alpha over opaque
-/// tiles copies).
+/// What compositing gives: the canvas, with each layer in order copied
+/// over it within its port, at its offset (`Composite::Blend` at full
+/// alpha over opaque tiles copies).
 pub open spec fn composite(apply: Apply, canvas: spec_fn(int, int) -> int, layers: Seq<Shown>, x: int, y: int) -> int
     decreases layers.len()
 {
     if layers.len() == 0 {
         canvas(x, y)
     } else if contains(layers.last().port, x, y) {
-        render(apply, layers.last().ops, layers.last().clear, x, y)
+        (layers.last().tiles)(x - layers.last().dx, y - layers.last().dy)
     } else {
         composite(apply, canvas, layers.drop_last(), x, y)
     }
@@ -1465,7 +1484,8 @@ proof fn composite_at_top(apply: Apply, canvas: spec_fn(int, int) -> int, layers
     ensures
         -1 <= top(layers, x, y) < layers.len(),
         top(layers, x, y) == -1 ==> composite(apply, canvas, layers, x, y) == canvas(x, y),
-        top(layers, x, y) >= 0 ==> composite(apply, canvas, layers, x, y) == render(apply, layers[top(layers, x, y)].ops, layers[top(layers, x, y)].clear, x, y),
+        top(layers, x, y) >= 0 ==> composite(apply, canvas, layers, x, y)
+            == (layers[top(layers, x, y)].tiles)(x - layers[top(layers, x, y)].dx, y - layers[top(layers, x, y)].dy),
     decreases layers.len(),
 {
     if layers.len() > 0 && !contains(layers.last().port, x, y) {
@@ -1475,87 +1495,104 @@ proof fn composite_at_top(apply: Apply, canvas: spec_fn(int, int) -> int, layers
     }
 }
 
-/// Composited scroll layers show the flat frame (COMPOSITOR.md §2). The
-/// canvas shows its own units `root`; where no layer shows, the flat frame
-/// has the canvas's stack there; where layer `i` is the last to show, the
-/// flat frame shows its clear color (the backdrop, `frame::BackdropWalk`)
-/// under its units, and nothing over them. Then every pixel on screen is
-/// the flat frame's.
-pub proof fn composite_is_flat(apply: Apply, flat: Seq<Op>, root: Seq<Op>, canvas: spec_fn(int, int) -> int, layers: Seq<Shown>, bg: int)
+/// A layer's stack at canvas pixel `(x, y)`: its units' over its clear
+/// color, at the pixel in its own space.
+pub open spec fn layer_stack(l: Shown, x: int, y: int) -> Stack {
+    stack_from(Stack { base: Some(l.clear), over: Seq::empty() }, l.ops, x - l.dx, y - l.dy)
+}
+
+/// Each layer's tiles show its units over its clear color.
+pub open spec fn tiles_true(apply: Apply, layers: Seq<Shown>) -> bool {
+    forall|i: int, u: int, v: int| 0 <= i < layers.len() ==> #[trigger] (layers[i].tiles)(u, v) == render(apply, layers[i].ops, layers[i].clear, u, v)
+}
+
+/// What `check_composite` checks at a pixel: under no layer the flat frame
+/// has the canvas's stack; under layer `i`, the last to show there, the
+/// flat frame shows what the layer shows one offset back, unit by unit
+/// (`composites`: the flat unit is the layer's moved by its offset).
+pub open spec fn composite_ok(apply: Apply, flat: Seq<Op>, root: Seq<Op>, layers: Seq<Shown>, x: int, y: int) -> bool {
+    &&& top(layers, x, y) == -1 ==> stack(flat, x, y) == stack(root, x, y)
+    &&& top(layers, x, y) >= 0 ==> corresponds(apply, layer_stack(layers[top(layers, x, y)], x, y), stack(flat, x, y),
+            layers[top(layers, x, y)].dx, layers[top(layers, x, y)].dy, x, y)
+}
+
+/// Composited scroll layers show the flat frame at a pixel where
+/// `composite_ok` holds (COMPOSITOR.md §2): the canvas shows its own units
+/// `root` and each layer's tiles its units.
+pub proof fn composite_is_flat_at(apply: Apply, flat: Seq<Op>, root: Seq<Op>, canvas: spec_fn(int, int) -> int, layers: Seq<Shown>, bg: int, x: int, y: int)
     requires
         all_honest(apply, flat),
         all_honest(apply, root),
         forall|i: int| 0 <= i < layers.len() ==> all_honest(apply, #[trigger] layers[i].ops),
-        forall|x: int, y: int| #[trigger] canvas(x, y) == render(apply, root, bg, x, y),
-        forall|x: int, y: int| #[trigger] top(layers, x, y) == -1 ==> stack(flat, x, y) == stack(root, x, y),
-        forall|x: int, y: int| #[trigger] top(layers, x, y) >= 0 ==>
-            stack(flat, x, y) == stack_from(Stack { base: Some(layers[top(layers, x, y)].clear), over: Seq::empty() }, layers[top(layers, x, y)].ops, x, y),
-    ensures forall|x: int, y: int| #[trigger] composite(apply, canvas, layers, x, y) == render(apply, flat, bg, x, y),
+        canvas(x, y) == render(apply, root, bg, x, y),
+        tiles_true(apply, layers),
+        composite_ok(apply, flat, root, layers, x, y),
+    ensures composite(apply, canvas, layers, x, y) == render(apply, flat, bg, x, y),
 {
-    assert forall|x: int, y: int| #[trigger] composite(apply, canvas, layers, x, y) == render(apply, flat, bg, x, y) by {
-        composite_at_top(apply, canvas, layers, x, y);
-        render_is_shown(apply, flat, bg, x, y);
-        let t = top(layers, x, y);
-        if t == -1 {
-            render_is_shown(apply, root, bg, x, y);
-        } else {
-            let l = layers[t];
-            assert(all_honest(apply, l.ops));
-            render_is_shown(apply, l.ops, l.clear, x, y);
-            stack_over_clear(l.clear, l.ops, x, y);
-        }
+    composite_at_top(apply, canvas, layers, x, y);
+    render_is_shown(apply, flat, bg, x, y);
+    let t = top(layers, x, y);
+    if t == -1 {
+        render_is_shown(apply, root, bg, x, y);
+    } else {
+        let l = layers[t];
+        let (u, v) = (x - l.dx, y - l.dy);
+        assert(all_honest(apply, l.ops));
+        assert((l.tiles)(u, v) == render(apply, l.ops, l.clear, u, v));
+        render_is_shown(apply, l.ops, l.clear, u, v);
+        stack_over_clear(l.clear, l.ops, u, v);
+        let a = layer_stack(l, x, y);
+        let b = stack(flat, x, y);
+        assert(corresponds(apply, a, b, l.dx, l.dy, x, y));
+        assert(shown(apply, stack(l.ops, u, v), l.clear, u, v) == paint_over(apply, a.over, a.base.unwrap(), u, v));
+        paint_over_corresponds(apply, a.over, b.over, a.base.unwrap(), l.dx, l.dy, x, y);
     }
 }
 
+/// Rectangles holding a pixel.
+pub open spec fn covered(rects: Seq<IRect>, x: int, y: int) -> bool {
+    exists|r: int| 0 <= r < rects.len() && #[trigger] contains(rects[r], x, y)
+}
 
-/// End to end, one composited frame: from a canvas showing the last
-/// frame's canvas units, layers entering or leaving (`layer_change_repaint`
-/// premises), the frame's passes repaint the canvas; the layers (their
-/// tiles true, `retile` and `sleep_then_wake_is_full_repaint`) are then
-/// composited over it (`composite_is_flat` premises against the canvas's
-/// new units). The screen (`screen_canvas`: the canvas after the passes)
-/// shows the flat frame at every pixel.
-pub proof fn composited_frame_is_flat(
+/// The screen composited anew only within `rects` (`Frame::composite`),
+/// keeping its pixels elsewhere. From a screen showing the last flat frame
+/// `old`, where the flat frame is unchanged outside `rects` and
+/// `composite_ok` holds inside them, the screen shows the new flat frame
+/// at every pixel.
+pub proof fn incremental_composite(
     apply: Apply,
-    prev: spec_fn(int, int) -> int,
     old: Seq<Op>,
-    new: Seq<Op>,
-    out_old: spec_fn(Op) -> bool,
-    out_new: spec_fn(Op) -> bool,
-    foot: IRect,
-    passes: Seq<Pass>,
     flat: Seq<Op>,
+    root: Seq<Op>,
+    canvas: spec_fn(int, int) -> int,
     layers: Seq<Shown>,
-    screen_canvas: spec_fn(int, int) -> int,
+    rects: Seq<IRect>,
+    prev: spec_fn(int, int) -> int,
+    screen: spec_fn(int, int) -> int,
     bg: int,
 )
     requires
-        forall|x: int, y: int| #[trigger] screen_canvas(x, y) == repainted(apply, prev, passes, bg, x, y),
         all_honest(apply, old),
-        all_honest(apply, new),
         all_honest(apply, flat),
-        forall|i: int| 0 <= i < passes.len() ==> all_honest(apply, #[trigger] passes[i].ops),
+        all_honest(apply, root),
         forall|i: int| 0 <= i < layers.len() ==> all_honest(apply, #[trigger] layers[i].ops),
-        forall|x: int, y: int| #[trigger] prev(x, y) == render(apply, old.filter(on_canvas(out_old)), bg, x, y),
-        forall|i: int, x: int, y: int| 0 <= i < old.len() && out_old(old[i]) && #[trigger] contains(old[i].footprint, x, y) ==> contains(foot, x, y),
-        forall|i: int, x: int, y: int| 0 <= i < new.len() && out_new(new[i]) && #[trigger] contains(new[i].footprint, x, y) ==> contains(foot, x, y),
-        forall|x: int, y: int| !damaged(passes, x, y) ==> !#[trigger] contains(foot, x, y) && stack(old, x, y) == stack(new, x, y),
-        forall|i: int, x: int, y: int|
-            0 <= i < passes.len() && #[trigger] contains(passes[i].rect, x, y) ==> stack(passes[i].ops, x, y) == stack(new.filter(on_canvas(out_new)), x, y),
-        forall|x: int, y: int| #[trigger] top(layers, x, y) == -1 ==> stack(flat, x, y) == stack(new.filter(on_canvas(out_new)), x, y),
-        forall|x: int, y: int| #[trigger] top(layers, x, y) >= 0 ==>
-            stack(flat, x, y) == stack_from(Stack { base: Some(layers[top(layers, x, y)].clear), over: Seq::empty() }, layers[top(layers, x, y)].ops, x, y),
-    ensures forall|x: int, y: int| #[trigger] composite(apply, screen_canvas, layers, x, y) == render(apply, flat, bg, x, y),
+        forall|x: int, y: int| #[trigger] prev(x, y) == render(apply, old, bg, x, y),
+        forall|x: int, y: int| #[trigger] canvas(x, y) == render(apply, root, bg, x, y),
+        tiles_true(apply, layers),
+        forall|x: int, y: int| #[trigger] screen(x, y) == if covered(rects, x, y) { composite(apply, canvas, layers, x, y) } else { prev(x, y) },
+        forall|x: int, y: int| #[trigger] covered(rects, x, y) ==> composite_ok(apply, flat, root, layers, x, y),
+        forall|x: int, y: int| !#[trigger] covered(rects, x, y) ==> stack(old, x, y) == stack(flat, x, y),
+    ensures forall|x: int, y: int| #[trigger] screen(x, y) == render(apply, flat, bg, x, y),
 {
-    layer_change_repaint(apply, prev, old, new, out_old, out_new, foot, passes, bg);
-    let root = new.filter(on_canvas(out_new));
-    honest_filter(apply, new, on_canvas(out_new));
-    assert forall|x: int, y: int| #[trigger] screen_canvas(x, y) == render(apply, root, bg, x, y) by {
-        assert(repainted(apply, prev, passes, bg, x, y) == render(apply, root, bg, x, y));
+    assert forall|x: int, y: int| #[trigger] screen(x, y) == render(apply, flat, bg, x, y) by {
+        if covered(rects, x, y) {
+            composite_is_flat_at(apply, flat, root, canvas, layers, bg, x, y);
+        } else {
+            render_is_shown(apply, old, bg, x, y);
+            render_is_shown(apply, flat, bg, x, y);
+        }
     }
-    composite_is_flat(apply, flat, root, screen_canvas, layers, bg);
 }
-
 
 /// Every entry leaves the pixel alone: it has the same stack in both
 /// frames.

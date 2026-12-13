@@ -591,7 +591,7 @@ impl WebApp {
                 None => Err("the first checked frame must repaint everything".into()),
             };
             // Composited: the screen shows the flat frame where it changed.
-            let result = result.and_then(|()| graph::check_composite(graph, &after, &resolved).map_err(|e| format!("composite: {e}")));
+            let result = result.and_then(|()| graph::check_composite(graph, previous.as_ref(), &after, &resolved).map_err(|e| format!("composite: {e}")));
             // With update flashes on: they cover every change.
             let flashes = graph::take_last_updates();
             let result = match (result, previous.as_ref()) {

@@ -7,20 +7,29 @@ use craft_ui::prelude::*;
 use craft_ui::render::soft::{self, Glyphs, rgb565};
 use craft_ui::web::WebApp;
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
 struct Counting;
 static LIVE: AtomicIsize = AtomicIsize::new(0);
 static PEAK: AtomicIsize = AtomicIsize::new(0);
+thread_local! {
+    /// Only the drawing thread counts: the test harness's and any pool
+    /// threads' allocations are not the renderer's.
+    static COUNTED: Cell<bool> = const { Cell::new(false) };
+}
+fn counted() -> bool { COUNTED.try_with(Cell::get).unwrap_or(false) }
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let now = LIVE.fetch_add(layout.size() as isize, Ordering::Relaxed) + layout.size() as isize;
-        PEAK.fetch_max(now, Ordering::Relaxed);
+        if counted() {
+            let now = LIVE.fetch_add(layout.size() as isize, Ordering::Relaxed) + layout.size() as isize;
+            PEAK.fetch_max(now, Ordering::Relaxed);
+        }
         unsafe { System.alloc(layout) }
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        LIVE.fetch_sub(layout.size() as isize, Ordering::Relaxed);
+        if counted() { LIVE.fetch_sub(layout.size() as isize, Ordering::Relaxed); }
         unsafe { System.dealloc(ptr, layout) }
     }
 }
@@ -42,9 +51,11 @@ fn draw(web: &mut WebApp, glyphs: &mut Glyphs) -> (Vec<Vec<u16>>, isize) {
     let mut outline = |font: u32, glyph: u32| -> Rc<[f32]> { Rc::from(web.glyph_outline(font, glyph).to_vec()) };
     let before = LIVE.load(Ordering::Relaxed);
     PEAK.store(before, Ordering::Relaxed);
+    COUNTED.with(|c| c.set(true));
     soft::render_lines(&scene, 320, 240, background, glyphs, &mut outline, &mut line, |y, pixels| {
         for (out, p) in rows[y].iter_mut().zip(pixels) { *out = rgb565(*p); }
     });
+    COUNTED.with(|c| c.set(false));
     (rows, PEAK.load(Ordering::Relaxed) - before)
 }
 

@@ -311,7 +311,8 @@ const DRAG_SLOP: f32 = 4.0;
 pub fn drop_data(x: f32, y: f32, data: DragData) -> bool {
     settle();
     let path = graph::with(|graph| graph.hit(x, y).map(|hit| graph.path(hit))).flatten().unwrap_or_default();
-    for el in path.iter().rev() {
+    // `path` is deepest first.
+    for el in &path {
         if let Some(handlers) = handlers_unplaced(*el) && !handlers.drop.is_empty() {
             for handler in &handlers.drop {
                 handler(&DropEvent { data: data.clone(), position: (x, y) });

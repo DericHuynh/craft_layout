@@ -257,12 +257,13 @@ impl Graph<'_> {
                 }
             }
             // `hit::bounded`, in content space: the extent holds the
-            // element's bounds and, unless it clips, its children's extents.
+            // element's bounds (with its hit slop) and, unless it clips, its children's extents.
             // A rotated element's extent is in its parent's space: it holds
             // its bounds and its children's extents rotated.
             let rotate = |r: IRect| super::rotation_at(&self.tree, el, self.scale).map_or(r, |m| m.rect(r));
             let own = data.extent.get();
-            if let Some(bounds) = super::device_bounds(&self.tree, el, data, self.scale)
+            // The bounds a hit tests: grown by the hit slop (`HitSearch::inside_at`).
+            if let Some(bounds) = super::device_bounds(&self.tree, el, data, self.scale).map(|b| super::grown(&b, super::hit_slop_px(data, self.scale)))
                 && !damage::is_empty(&bounds)
                 && !damage::includes_rect(&own, &rotate(bounds))
             {
@@ -490,7 +491,7 @@ pub(crate) fn check_frame(graph: &Graph, before: &FullPaint, after: &FullPaint, 
 }
 
 /// Unit `b` of the flat frame is layer unit `a` composited at `by`
-/// (`composite_is_flat`'s premise, cell by cell): drawn alike, moved by
+/// (`composite_ok`, cell by cell): drawn alike, moved by
 /// `by`, under the same clips moved with it, past clips of the flat frame
 /// around the layer (its scroll container's and those above, which the
 /// layer leaves out) that leave pixel `(x, y)` whole.
@@ -509,11 +510,13 @@ fn composites(a: &ModelUnit, b: &ModelUnit, by: (i32, i32), (x, y): (i32, i32), 
 
 /// With composited scroll layers (and no other kind): wherever this frame
 /// repaints the canvas or composites anew, the screen shows the flat frame
-/// (`composite_is_flat` in `proofs/repaint.rs`). Where no layer shows, the
+/// (`composite_is_flat_at` in `proofs/repaint.rs`). Where no layer shows, the
 /// flat frame has the canvas's stack; where layer `i` is the last to show,
 /// it has that layer's stack composited at its offset, over the color its
-/// tiles clear to.
-pub(crate) fn check_composite(graph: &Graph, after: &FullPaint, frame: &Frame) -> Result<(), String> {
+/// tiles clear to. Everywhere else the screen is left as it was, so no
+/// pixel of the flat frame may change there (`incremental_composite`'s
+/// premise; checked from the second frame on, `before`).
+pub(crate) fn check_composite(graph: &Graph, before: Option<&FullPaint>, after: &FullPaint, frame: &Frame) -> Result<(), String> {
     let Some(scoped) = &after.scoped else { return Ok(()) };
     if !frame.composited || frame.layers.is_empty() || graph.compositor.layers.iter().any(|layer| !layer.is_scroll() || layer.transform.is_some()) {
         return Ok(());
@@ -521,6 +524,12 @@ pub(crate) fn check_composite(graph: &Graph, after: &FullPaint, frame: &Frame) -
     let canvas = graph.viewport_px();
     let shows = |units: &[ModelUnit]| -> Vec<ModelUnit> { units.iter().filter(|unit| !damage::is_empty(&unit.footprint)).cloned().collect() };
     let (flat, root) = (shows(&after.units), shows(&scoped.root));
+    if let Some(before) = before.filter(|_| !frame.full) {
+        let anew: Vec<IRect> = frame.composite.iter().chain(&frame.damage).copied().collect();
+        if let Some((x, y)) = changed_outside(&shows(&before.units), &flat, &anew, Some(canvas)) {
+            return Err(format!("pixel ({x}, {y}) of the flat frame changed outside the rectangles composited anew ({anew:?})"));
+        }
+    }
     struct Port { rect: IRect, by: (i32, i32), clear: u32, units: Vec<ModelUnit> }
     let mut ports = Vec::new();
     for lf in &frame.layers {
@@ -603,18 +612,31 @@ pub(crate) fn check_flashes(before: &FullPaint, after: &FullPaint, frame: &Frame
         units.iter().filter(|unit| !damage::is_empty(&unit.footprint)).cloned().collect()
     };
     let (old, new) = (canvas_units(before), canvas_units(after));
-    let (old_free, new_free) = unmatched(&old, &new);
     let lit: Vec<IRect> = flashes.iter().filter(|f| f.kind != UpdateKind::Track).map(|f| f.rect).collect();
+    match changed_outside(&old, &new, &lit, None) {
+        Some((x, y)) => {
+            let ops = |units: &[ModelUnit]| -> Vec<(PaintOp, IRect)> { stack(units, x, y).1.iter().map(|unit| (unit.op.clone(), unit.footprint)).collect() };
+            Err(format!("pixel ({x}, {y}) changed but no flash covers it: {:?} then {:?} (flashes {flashes:?})", ops(&old), ops(&new)))
+        }
+        None => Ok(()),
+    }
+}
+
+/// A pixel outside `lit` whose stack differs between `old` and `new`, if
+/// any (within `within`, when given), searched cell by cell over the
+/// unmatched units' footprints.
+fn changed_outside(old: &[ModelUnit], new: &[ModelUnit], lit: &[IRect], within: Option<IRect>) -> Option<(i32, i32)> {
+    let (old_free, new_free) = unmatched(old, new);
     let free = old.iter().zip(&old_free).chain(new.iter().zip(&new_free)).filter(|(_, free)| **free).map(|(unit, _)| unit.footprint);
     for piece in free {
         let (mut xs, mut ys) = (vec![piece.x0, piece.x1], vec![piece.y0, piece.y1]);
-        for unit in old.iter().chain(&new).filter(|unit| damage::intersects(&unit.footprint, &piece)) {
+        for unit in old.iter().chain(new).filter(|unit| damage::intersects(&unit.footprint, &piece)) {
             for rect in [unit.footprint, unit.opaque] {
                 xs.extend([rect.x0, rect.x1].into_iter().filter(|&x| piece.x0 < x && x < piece.x1));
                 ys.extend([rect.y0, rect.y1].into_iter().filter(|&y| piece.y0 < y && y < piece.y1));
             }
         }
-        for rect in &lit {
+        for rect in lit {
             xs.extend([rect.x0, rect.x1].into_iter().filter(|&x| piece.x0 < x && x < piece.x1));
             ys.extend([rect.y0, rect.y1].into_iter().filter(|&y| piece.y0 < y && y < piece.y1));
         }
@@ -624,15 +646,13 @@ pub(crate) fn check_flashes(before: &FullPaint, after: &FullPaint, frame: &Frame
         ys.dedup();
         for &y in &ys[..ys.len() - 1] {
             for &x in &xs[..xs.len() - 1] {
-                if lit.iter().any(|rect| contains(rect, x, y)) || stack(&old, x, y) == stack(&new, x, y) {
-                    continue;
+                if within.is_none_or(|r| contains(&r, x, y)) && !lit.iter().any(|rect| contains(rect, x, y)) && stack(old, x, y) != stack(new, x, y) {
+                    return Some((x, y));
                 }
-                let ops = |units: &[ModelUnit]| -> Vec<(PaintOp, IRect)> { stack(units, x, y).1.iter().map(|unit| (unit.op.clone(), unit.footprint)).collect() };
-                return Err(format!("pixel ({x}, {y}) changed but no flash covers it: {:?} then {:?} (flashes {flashes:?})", ops(&old), ops(&new)));
             }
         }
     }
-    Ok(())
+    None
 }
 
 /// The units of one layer (the canvas, or a composited layer in its own

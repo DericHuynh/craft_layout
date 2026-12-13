@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 struct Toy;
 
 #[derive(Clone, PartialEq, Default, Debug)]
-struct Style { font: Option<i32>, color: Option<u32>, row: bool, width: Option<i32>, fill: bool, pad: i32, gap: i32 }
+struct Style { font: Option<i32>, color: Option<u32>, row: bool, width: Option<i32>, height: Option<i32>, fill: bool, pad: i32, gap: i32 }
 
 #[derive(Clone, PartialEq, Debug)]
 struct Resolved { font: i32, color: u32 }
@@ -21,10 +21,13 @@ const BASE: Resolved = Resolved { font: 10, color: 0 };
 std::thread_local! {
     /// Whether this test's scenes lay out with craft_flat.
     static FLAT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether long lists' rows shift together in runs.
+    static SHIFTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl Grammar for Toy {
     fn flat(&self) -> bool { FLAT.with(|f| f.get()) }
+    fn shifts(&self) -> bool { SHIFTS.with(|f| f.get()) }
 
     type Style = Style;
     type Content = String;
@@ -40,7 +43,7 @@ impl Grammar for Toy {
         let axis = if style.row { Axis::X } else { Axis::Y };
         let width = if style.fill { Size::Fill } else { style.width.map_or(Size::FitContent, |w| Size::Pixels(Lu::px(w))) };
         LayoutParams {
-            rules: BoxRules { size: Xy::new(width, Size::FitContent), padding: Xy::new([Lu::px(style.pad); 2], [Lu::px(style.pad); 2]), ..LayoutParams::DEFAULT.rules },
+            rules: BoxRules { size: Xy::new(width, style.height.map_or(Size::FitContent, |h| Size::Pixels(Lu::px(h)))), padding: Xy::new([Lu::px(style.pad); 2], [Lu::px(style.pad); 2]), ..LayoutParams::DEFAULT.rules },
             // A text lays out no children.
             layout: if content.is_some() { LayoutParams::DEFAULT.layout } else { ChildrenParams { arrangement: ChildrenLayout::Sequence { arrange: Arrange::Start, axis, spacing: Lu::px(style.gap), lines: None }, ..LayoutParams::DEFAULT.layout } },
             measure: Measure { text: if content.is_some() { TextContent::Fixed } else { TextContent::None }, ..LayoutParams::DEFAULT.measure },
@@ -262,6 +265,7 @@ fn random_style(rng: &mut impl Rng) -> Style {
         color: rng.random_bool(0.3).then(|| rng.random_range(0..4)),
         row: rng.random_bool(0.5),
         width: rng.random_bool(0.2).then(|| rng.random_range(20..200)),
+        height: None,
         fill: rng.random_bool(0.15),
         pad: rng.random_range(0..4),
         gap: rng.random_range(0..3),
@@ -367,4 +371,47 @@ fn a_parent_no_longer_free_takes_its_children_back() {
     }
     assert_eq!(out[0], out[1]);
     assert_eq!(out[0], (Some([4, 4, 48, 10]), Some([7, 7, 42, 4])));
+}
+
+/// A row removed from a long list on craft_flat: the rows after it close
+/// up through their runs, so the walk visits about as many nodes wherever
+/// the row was (not every row before it); and the rectangles are a fresh
+/// build's.
+#[test]
+fn a_removal_walks_the_same_wherever_it_is() {
+    FLAT.with(|f| f.set(true));
+    SHIFTS.with(|f| f.set(true));
+    let mut scene = new_scene();
+    // Below the root, its size fixed, as a scrolled list is.
+    let frame = scene.add(ROOT, Style::default(), None);
+    let list = scene.add(frame, Style { gap: 2, width: Some(200), height: Some(400), ..Style::default() }, None);
+    let mut rows: Vec<El> = (0..2000).map(|i| scene.add(list, Style::default(), text(&format!("row {i}")))).collect();
+    let _ = scene.bounds_of(rows[0]);
+    let same = |scene: &mut Scene<Toy>, what: &str| {
+        let (mut fresh, map) = rebuilt(scene);
+        for el in scene.preorder() {
+            assert_eq!(scene.bounds_of(el).map(px), fresh.bounds_of(map[&el]).map(px), "{what}: bounds of {el:?}");
+        }
+    };
+    // An insert at the top builds the list's runs.
+    let first = scene.insert(list, 0, Style::default(), text("first"));
+    rows.insert(0, first);
+    let _ = scene.bounds_of(rows[0]);
+    let top = scene.last_run().visited;
+    same(&mut scene, "inserted at the top");
+    let mut visits = Vec::new();
+    for at in [100, 1900, 1000] {
+        scene.remove(rows.remove(at));
+        let _ = scene.bounds_of(rows[0]);
+        visits.push(scene.last_run().visited);
+        same(&mut scene, &format!("removed at {at}"));
+    }
+    // Two at once, far apart.
+    scene.remove_all(&[rows.remove(1500), rows.remove(200)]);
+    let _ = scene.bounds_of(rows[0]);
+    visits.push(scene.last_run().visited);
+    same(&mut scene, "removed at two places");
+    for v in visits {
+        assert!(v <= top + 4, "a removal visited {v} nodes; an insert at the top {top}");
+    }
 }

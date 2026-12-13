@@ -3062,6 +3062,13 @@ impl Tree {
             && self.summary(s).free == 0
     }
 
+    /// Whether `node` takes room in its parent's flow: shown, and not
+    /// placed freely. A child that does not is skipped by the walk, gap
+    /// and all.
+    pub fn in_flow(&self, node: Node) -> bool {
+        self.contains(node) && !self.frame(node.slot()).hidden && !self.item_of(node.slot).free
+    }
+
     /// How many shown children `node` lays out in its flow (kept for a
     /// wide container, else counted).
     pub fn shown_count(&self, node: Node) -> usize {
