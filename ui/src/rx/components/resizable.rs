@@ -152,7 +152,7 @@ impl<'b> From<Resizable<'b>> for View<'b> {
                         None => s,
                     })
                     .child(panel.content);
-                root = root.item(el, |it| it.flex_shrink_0());
+                root = root.child(el.flex_shrink_0());
                 if i + 1 == count { break; }
                 // The handle: a line, and a wider grip over it.
                 let line = div().bg(colors.border);
@@ -196,7 +196,7 @@ impl<'b> From<Resizable<'b>> for View<'b> {
                 } else {
                     grip.h_full().w(crate::style::px(GRIP)).place(crate::rx::At::overlay(|at| at.top(crate::style::px(0.0)).left(crate::style::px(-GRIP / 2.0))))
                 };
-                root = root.item(line.child(grip), |it| it.flex_shrink_0());
+                root = root.child(line.child(grip).flex_shrink_0());
             }
             root.id = id;
             root

@@ -75,9 +75,9 @@ impl<'b> From<Separator> for View<'b> {
         let mut root = match s.label {
             Some(text) if !s.vertical => crate::rx::row().items_center()
                 .look(&kit::<crate::looks::Separator>(&SeparatorPart::Labeled))
-                .item(line(false, s.dashed), |it| it.flex_1())
+                .child(line(false, s.dashed).flex_1())
                 .child(div().text_no_wrap().child(text.element()))
-                .item(line(false, s.dashed), |it| it.flex_1()),
+                .child(line(false, s.dashed).flex_1()),
             _ => {
                 let line = line(s.vertical, s.dashed);
                 if s.vertical { line } else { line.w_full() }
@@ -186,7 +186,7 @@ impl<'b> From<Badge<'b>> for View<'b> {
 
 /// A progress bar, after the kit's `Progress`: a share of 0 to 100 that
 /// follows cells, or indeterminate (`None`).
-pub struct Progress<'b> { value: Rule<'b, Option<f32>>, label: Option<crate::rx::Text>, style: StyleRefinement }
+pub struct Progress<'b> { value: Rule<'b, Option<f32>>, label: Option<crate::rx::Text>, id: Option<crate::name::NameId>, style: StyleRefinement }
 
 impl Styled for Progress<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -195,7 +195,8 @@ impl Styled for Progress<'_> {
 impl<'b> Progress<'b> {
     /// A bar at `value` percent, 0 to 100 (`None`: indeterminate). For a
     /// share from 0 to 1 use [`fraction`](Self::fraction).
-    pub fn new(value: impl Fn(&Ctx<'b>) -> Option<f32> + 'b) -> Self { Progress { value: Box::new(value), label: None, style: StyleRefinement::default() } }
+    /// The closure may give a plain number (`cx[done]`) or an `Option`.
+    pub fn new<P: Into<Option<f32>>>(value: impl Fn(&Ctx<'b>) -> P + 'b) -> Self { Progress { value: Box::new(move |cx| value(cx).into()), label: None, id: None, style: StyleRefinement::default() } }
     /// A bar at `share` of the way, 0 to 1 (`None`: indeterminate).
     pub fn fraction(share: impl Fn(&Ctx<'b>) -> Option<f32> + 'b) -> Self { Progress::new(move |cx| share(cx).map(|f| f * 100.0)) }
 }
@@ -204,7 +205,7 @@ fn share(value: f32) -> f32 { if value.is_nan() { 0.0 } else { value.clamp(0.0, 
 
 impl<'b> From<Progress<'b>> for View<'b> {
     fn from(p: Progress<'b>) -> View<'b> {
-        let Progress { value, label, style } = p;
+        let Progress { value, label, id, style } = p;
         crate::rx::view(move |cx| {
             let value = cx.derive(value);
             let mut bar = div().role(Role::ProgressBar).look(&kit::<crate::looks::Progress>(&false))
@@ -215,6 +216,7 @@ impl<'b> From<Progress<'b>> for View<'b> {
                 }));
             if let Some(label) = label { bar = bar.aria_label(label.clone()); }
             bar.style.refine(&style);
+            bar.id = id;
             bar
         })
     }
@@ -240,7 +242,7 @@ impl<'b> From<Alert> for View<'b> {
         text_column = text_column.child(div().text_sm().child(a.message.element()));
         let mut root = crate::rx::row().items_center().role(Role::Alert).look(&look(false))
             .child(div().look(&look(true)).child(crate::rx::icon(a.variant.icon())))
-            .item(text_column, |it| it.flex_1());
+            .child(text_column.flex_1());
         root.style.refine(&a.style);
         root.into()
     }
@@ -468,7 +470,7 @@ impl<'b> From<DescriptionList<'b>> for View<'b> {
             if index + 1 < count { row = row.look(&look(DescriptionListPart::Row)); }
             for (text, value, span) in cells {
                 let Some(text) = text else {
-                    row = row.item(div().w_full().look(&look(DescriptionListPart::Divider)), |it| it.my_1());
+                    row = row.child(div().w_full().look(&look(DescriptionListPart::Divider)).my_1());
                     continue;
                 };
                 let span = span.unwrap_or(columns).min(columns);
@@ -477,14 +479,14 @@ impl<'b> From<DescriptionList<'b>> for View<'b> {
                 let mut shown = div().min_w_content().look(&look(DescriptionListPart::Value));
                 if let Some(v) = value { shown = shown.child(v); }
                 let cell = if vertical {
-                    div().gap_1().child(name).item(shown, |it| it.flex_1())
+                    div().gap_1().child(name).child(shown.flex_1())
                 } else {
-                    crate::rx::row().items_start().gap_3().item(name.w(crate::style::px(label_width)), |it| it.flex_shrink_0()).item(shown, |it| it.flex_1())
+                    crate::rx::row().items_start().gap_3().child(name.w(crate::style::px(label_width)).flex_shrink_0()).child(shown.flex_1())
                 };
                 // At least its label and its value's longest word, so a
                 // row that cannot hold its cells side by side wraps them.
                 let cell = div().min_w_content().look(&look(DescriptionListPart::Cell)).child(cell);
-                row = row.item(cell, |it| it.grow(span as f32).flex_basis(crate::style::relative(span as f32 / columns as f32)));
+                row = row.child(cell.grow(span as f32).flex_basis(crate::style::relative(span as f32 / columns as f32)));
             }
             root = root.child(row);
         }
@@ -520,6 +522,6 @@ pub fn skeleton<'b>() -> Element<'b> {
 
 controls! {
     { [] Separator => label: label }
-    { ['b] Progress<'b> => label: label }
+    { ['b] Progress<'b> => id: id; label: label }
     { ['b] Empty<'b> => description: description }
 }

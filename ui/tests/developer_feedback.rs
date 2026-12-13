@@ -56,7 +56,7 @@ fn row31_a_flexible_child_between_fixed_and_content_sized_siblings() {
         let key = |k: &'static str| button().w(px(60.0)).h(px(40.0)).child(Text::data(k));
         column().size_full()
             .child(row().id(Ids::Header).h(px(40.0)).child(Text::untranslated("Calculator")))
-            .item(column().id(Ids::Plot).bg(rgb(0xdbeafe)), |it| it.flex_1())
+            .child(column().id(Ids::Plot).bg(rgb(0xdbeafe)).flex_1())
             .child(column().id(Ids::Keypad).child(row().child(key("7")).child(key("8")).child(key("9"))).child(row().child(key("4")).child(key("5")).child(key("6"))))
             .into()
     });

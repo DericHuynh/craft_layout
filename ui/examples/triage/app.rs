@@ -524,10 +524,10 @@ fn shell<'b>(cx: &mut Ui<'b>, t: Tracker<'b>, online: HostCell<bool>, labels: &S
         ))
         // The panes take the height the bars leave; a page taller than its
         // pane scrolls.
-        .item(div().w_full().child(Resizable::horizontal()
+        .child(div().w_full().child(Resizable::horizontal()
             .panel(ResizablePanel::new(div().h_full().style_with(move |cx, s| s.w(px(cx[width]))).child(sidebar(t, collapsed))).size(px(200.0)))
             .panel(ResizablePanel::new(ScrollArea::new(div().w_full().container(Pane::Main).child(
-                switch(move |cx| cx[t.page]).case(Page::Issues, div().child(issues)).case(Page::Board, div().child(board)).case(Page::Insights, div().child(insights)).case_or_default(Page::Settings, div().child(settings))))))), |it| it.flex_1())
+                switch(move |cx| cx[t.page]).case(Page::Issues, div().child(issues)).case(Page::Board, div().child(board)).case(Page::Insights, div().child(insights)).case_or_default(Page::Settings, div().child(settings))))))).flex_1())
         .children((
             status_bar(t, online),
             CommandPalette::new(t.palette).id(Ids::Palette).commands([

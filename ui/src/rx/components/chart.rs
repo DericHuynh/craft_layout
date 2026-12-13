@@ -385,7 +385,7 @@ impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
             let mut root = crate::rx::column().size_full().gap_2().role(Role::Image)
                 .aria_label(name.unwrap_or_else(|| Text::from(crate::strings::KitMessage::Chart)))
                 .aria_value_text(summary)
-                .item(div().w_full().min_h_0().child(canvas).child(tip), |it| it.flex_1());
+                .child(div().w_full().min_h_0().child(canvas).child(tip).flex_1());
             if let Kind::Pie { .. } = kind {
                 // The legend: a swatch and a label per slice.
                 let legend = crate::rx::for_each(move |cx| cx[rows].iter().cloned().enumerate().collect::<Vec<_>>()).row(move |row| {

@@ -78,7 +78,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
                         .when(State::Hover, |s| s.bg(ColorToken::Accent))
                         .on(Click, move |cx, _| go(cx, store, Route::Issue(id)))
                         .child({ let tag = Tag::new(Text::data(&cx[item].priority.to_string())); match cx[item].priority { Priority::Urgent => tag.danger(), Priority::High => tag.warning(), _ => tag } })
-                        .item(text(move |cx| craft_ui::rx::Text::data(cx[item].title.clone())).text_sm(), |it| it.flex_1())
+                        .child(text(move |cx| craft_ui::rx::Text::data(cx[item].title.clone())).text_sm().flex_1())
                         .into()
                 }))))
         .child(column().style(card()).gap_2()

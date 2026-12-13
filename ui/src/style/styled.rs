@@ -429,7 +429,7 @@ pub trait ContainerStyle: Styled {
 /// records an operation in the item's refinement.
 pub trait ItemOps: Sized {
     #[doc(hidden)]
-    fn op(self, op: Op) -> Self;
+    fn item_op(self, op: Op) -> Self;
 }
 
 /// Margins around an item: in a sequence or a grid they space it from its
@@ -438,7 +438,7 @@ pub trait ItemOps: Sized {
 pub trait Margins: ItemOps {
     /// The space around it on `sides`: pixels, or `MarginValue::Auto`.
     #[inline(always)]
-    fn margin(self, sides: Sides, margin: impl Into<MarginValue>) -> Self { self.op(Op::Margin(sides.0, margin.into())) }
+    fn margin(self, sides: Sides, margin: impl Into<MarginValue>) -> Self { self.item_op(Op::Margin(sides.0, margin.into())) }
 }
 
 /// Insets of an item out of flow (`.overlay`): where its sides sit in the
@@ -447,12 +447,12 @@ pub trait Insets: ItemOps {
     /// Its distance from the parent's edge on `sides`: pixels, a fraction
     /// of the parent (`relative`), or `InsetValue::Auto`.
     #[inline(always)]
-    fn inset(self, sides: Sides, inset: impl Into<InsetValue>) -> Self { self.op(Op::Inset(sides.0, inset.into())) }
+    fn inset(self, sides: Sides, inset: impl Into<InsetValue>) -> Self { self.item_op(Op::Inset(sides.0, inset.into())) }
     /// Centered on its inset along `axes` (it moves back by half its size).
     #[inline(always)]
     fn center_anchor(self, axes: Axes) -> Self {
-        let s = if axes.contains(Axes::X) { self.op(Op::CenterAnchor(0)) } else { self };
-        if axes.contains(Axes::Y) { s.op(Op::CenterAnchor(1)) } else { s }
+        let s = if axes.contains(Axes::X) { self.item_op(Op::CenterAnchor(0)) } else { self };
+        if axes.contains(Axes::Y) { s.item_op(Op::CenterAnchor(1)) } else { s }
     }
 }
 
@@ -462,15 +462,15 @@ pub trait Grows: ItemOps {
     /// Grow with `weight` into the free space along the sequence, against
     /// the other growing items (`grow(1.0)` is `flex_1`).
     #[inline(always)]
-    fn grow(self, weight: f32) -> Self { self.op(Op::Grow(weight)) }
+    fn grow(self, weight: f32) -> Self { self.item_op(Op::Grow(weight)) }
     /// The item's size along its parent's main axis before it grows or
     /// shrinks, over its width or height there. A growing item takes at
     /// least its basis.
     #[inline(always)]
-    fn flex_basis(self, basis: impl Into<Length>) -> Self { self.op(Op::Basis(basis.into())) }
+    fn flex_basis(self, basis: impl Into<Length>) -> Self { self.item_op(Op::Basis(basis.into())) }
     /// Whether it shrinks with its line.
     #[inline(always)]
-    fn shrink(self, shrink: bool) -> Self { self.op(Op::Shrink(shrink)) }
+    fn shrink(self, shrink: bool) -> Self { self.item_op(Op::Shrink(shrink)) }
 }
 
 /// Where an item sits across its line (a sequence) or its cell (a grid,
@@ -478,36 +478,36 @@ pub trait Grows: ItemOps {
 pub trait Aligns: ItemOps {
     /// Where it sits across its line or cell (`Align::Center` is `self_center`).
     #[inline(always)]
-    fn align(self, align: Align) -> Self { self.op(Op::SelfAlign(Some(align))) }
+    fn align(self, align: Align) -> Self { self.item_op(Op::SelfAlign(Some(align))) }
 }
 
 /// The cells a grid item covers.
 pub trait Spans: ItemOps {
     /// The columns and rows it covers.
     #[inline(always)]
-    fn span(self, columns: u16, rows: u16) -> Self { self.op(Op::ColSpan(columns)).op(Op::GridLine(2, rows)) }
+    fn span(self, columns: u16, rows: u16) -> Self { self.item_op(Op::ColSpan(columns)).item_op(Op::GridLine(2, rows)) }
     #[inline(always)]
-    fn col_span(self, span: u16) -> Self { self.op(Op::ColSpan(span)) }
+    fn col_span(self, span: u16) -> Self { self.item_op(Op::ColSpan(span)) }
 
     /// Rows a grid item spans (Tailwind's `row-span-n`).
     #[inline(always)]
-    fn row_span(self, span: u16) -> Self { self.op(Op::GridLine(2, span)) }
+    fn row_span(self, span: u16) -> Self { self.item_op(Op::GridLine(2, span)) }
 
     /// The column line a grid item starts at, from 1 (`col-start-n`). With
     /// `row_start` too it takes that cell before the auto-placed items,
     /// which fill around it; alone it is auto-placed down that column, as
     /// CSS places it.
     #[inline(always)]
-    fn col_start(self, line: u16) -> Self { self.op(Op::GridLine(0, line)) }
+    fn col_start(self, line: u16) -> Self { self.item_op(Op::GridLine(0, line)) }
 
     /// The row line a grid item starts at, from 1 (`row-start-n`); alone,
     /// the item is auto-placed along that row.
     #[inline(always)]
-    fn row_start(self, line: u16) -> Self { self.op(Op::GridLine(1, line)) }
+    fn row_start(self, line: u16) -> Self { self.item_op(Op::GridLine(1, line)) }
 
     /// The cell a grid item starts at, both lines from 1.
     #[inline(always)]
-    fn grid_cell(self, col: u16, row: u16) -> Self { self.op(Op::GridLine(0, col)).op(Op::GridLine(1, row)) }
+    fn grid_cell(self, col: u16, row: u16) -> Self { self.item_op(Op::GridLine(0, col)).item_op(Op::GridLine(1, row)) }
 }
 
 /// Where an item goes among its siblings for layout and paint.
@@ -516,5 +516,19 @@ pub trait Orders: ItemOps {
     /// ties in source order (CSS `order`). It is still read and tabbed to in
     /// source order unless the parent sets `reading_order(Visual)`.
     #[inline(always)]
-    fn order(self, order: i32) -> Self { self.op(Op::Order(order)) }
+    fn order(self, order: i32) -> Self { self.item_op(Op::Order(order)) }
 }
+
+// Every styled builder (an element, a component, a refinement) takes its
+// item properties directly: `div().flex_1().mx_auto()`. They are style like
+// the rest; the parent's arrangement reads the ones it has.
+impl<T: Styled> ItemOps for T {
+    #[inline(always)]
+    fn item_op(self, op: Op) -> Self { Styled::op(self, op) }
+}
+impl<T: Styled> Margins for T {}
+impl<T: Styled> Insets for T {}
+impl<T: Styled> Grows for T {}
+impl<T: Styled> Aligns for T {}
+impl<T: Styled> Spans for T {}
+impl<T: Styled> Orders for T {}

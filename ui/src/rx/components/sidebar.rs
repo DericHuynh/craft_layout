@@ -111,7 +111,7 @@ impl<'b> From<Sidebar<'b>> for View<'b> {
                 for item in group.items { column = column.child(entry(cx, item, 0, narrow)); }
                 body = body.child(column);
             }
-            root = root.item(body.scroll_y().min_h_0(), |it| it.flex_1());
+            root = root.child(body.scroll_y().min_h_0().flex_1());
             if let Some(footer) = footer { root = root.child(footer); }
             root.id = id;
             root
@@ -143,9 +143,9 @@ fn entry<'b>(cx: &mut Ui<'b>, item: SidebarItem<'b>, depth: usize, narrow: impl 
                 if let Some(f) = on_click { f(cx); }
             });
     }
-    if let Some(icon) = icon { row = row.item(div().size_4().child(crate::rx::icon(icon)), |it| it.flex_shrink_0()); }
+    if let Some(icon) = icon { row = row.child(div().size_4().child(crate::rx::icon(icon)).flex_shrink_0()); }
     let hide_narrow = move |cx: &Ctx<'b>, s: crate::style::StyleRefinement| if narrow(cx) { s.hidden() } else { s };
-    row = row.item(div().min_w_0().text_no_wrap().overflow_hidden().text_ellipsis().style_with(hide_narrow).child(label.element()), |it| it.flex_1());
+    row = row.child(div().min_w_0().text_no_wrap().overflow_hidden().text_ellipsis().style_with(hide_narrow).child(label.element()).flex_1());
     if let Some(suffix) = suffix { row = row.child(div().style_with(hide_narrow).child(suffix)); }
     if has_children {
         row = row.child(div().size_4().style_with(hide_narrow)

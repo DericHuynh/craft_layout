@@ -233,7 +233,7 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                 row.style.refine(&row_look.base);
                 if let Some(checked) = checked {
                     row = row.state(State::Checked, move |cx| checked(crate::rx::outer(cx)))
-                        .item(div().size_4().child(crate::rx::show(move |cx| checked(crate::rx::outer(cx))).then(|_| crate::rx::icon(crate::components::IconName::Check).into())), |it| it.flex_shrink_0());
+                        .child(div().size_4().child(crate::rx::show(move |cx| checked(crate::rx::outer(cx))).then(|_| crate::rx::icon(crate::components::IconName::Check).into())).flex_shrink_0());
                 }
                 if *disabled {
                     row = row.state(State::Disabled, |_| true);
@@ -257,12 +257,12 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                     }
                 }
                 if let Some(icon) = extra.icon {
-                    row = row.item(div().size_4().child(crate::rx::icon(icon)), |it| it.flex_shrink_0().mr_2());
+                    row = row.child(div().size_4().child(crate::rx::icon(icon)).flex_shrink_0().mr_2());
                 }
-                row = row.item(div().text_no_wrap().child(text.element()), |it| it.flex_1());
+                row = row.child(div().text_no_wrap().child(text.element()).flex_1());
                 let keys = action.as_ref().and_then(|(_, keys)| *keys).or(extra.shortcut);
                 if let Some(keys) = keys {
-                    row = row.aria_label(text.clone()).item(div().child(Kbd::new(crate::rx::Text::data(keys.symbols()))), |it| it.ml_4());
+                    row = row.aria_label(text.clone()).child(div().child(Kbd::new(crate::rx::Text::data(keys.symbols()))).ml_4());
                 }
                 if let Some(name) = &extra.name { row = row.aria_label(name.clone()); }
                 panel = panel.child(row);
@@ -294,8 +294,8 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                         }
                     });
                 row.style.refine(&row_look.base);
-                row = row.item(div().text_no_wrap().child(text.element()), |it| it.flex_1())
-                    .item(div().size_4().child(crate::rx::icon(crate::components::IconName::ChevronRight)), |it| it.flex_shrink_0().ml_4());
+                row = row.child(div().text_no_wrap().child(text.element()).flex_1())
+                    .child(div().size_4().child(crate::rx::icon(crate::components::IconName::ChevronRight)).flex_shrink_0().ml_4());
                 row = row.child(crate::rx::show(move |cx| cx[sub_open]).presence(crate::motion::Motion::Fast).then(move |crate::rx::Row { cx, presence: shown, .. }| {
                     // Choosing inside closes this submenu and every menu above.
                     let close_all: crate::rx::Callback<'_, '_> = cx.alloc(crate::rx::callback(move |cx| { cx[sub_open] = false; close(cx.nested()); }));

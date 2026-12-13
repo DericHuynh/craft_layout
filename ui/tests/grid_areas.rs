@@ -35,7 +35,7 @@ fn start_lines_place_an_item_and_the_rest_flow_around_it() {
     {
         let app = Harness::rx(400.0, 200.0, |cx| {
                 let view: View<'_> = grid().grid_cols(3).w(px(300.0))
-            .child(cell(0)).child(cell(1)).item(cell(2), |it| it.grid_cell(2, 1)).child(cell(3)).item(cell(4), |it| it.col_start(3))
+            .child(cell(0)).child(cell(1)).child(cell(2).grid_cell(2, 1)).child(cell(3)).child(cell(4).col_start(3))
             .into();
                 view
         });
@@ -50,7 +50,7 @@ fn row_spans_take_rows() {
     {
         let app = Harness::rx(400.0, 200.0, |cx| {
                 let view: View<'_> = grid().grid_cols(2).w(px(200.0))
-            .item(column().id(Ids::Item(0)), |it| it.row_span(2)).child(cell(1)).child(cell(2)).child(cell(3))
+            .child(column().id(Ids::Item(0)).row_span(2)).child(cell(1)).child(cell(2)).child(cell(3))
             .into();
                 view
         });
@@ -70,7 +70,7 @@ fn items_fill_their_named_areas() {
         let app = Harness::rx(400.0, 200.0, |cx| {
         // Source order is not the visual order: the areas place them.
                 let view: View<'_> = grid().id(Ids::Grid).grid_areas(template()).w(px(300.0))
-            .item(cell(0), |it| it.area(Page::Footer)).item(cell(1), |it| it.area(Page::Main)).item(cell(2), |it| it.area(Page::Header)).item(cell(3), |it| it.area(Page::Side))
+            .child(cell(0).area(Page::Footer)).child(cell(1).area(Page::Main)).child(cell(2).area(Page::Header)).child(cell(3).area(Page::Side))
             .into();
                 view
         });
@@ -98,7 +98,7 @@ fn an_area_the_template_lacks_is_auto_placed() {
     {
         let app = Harness::rx(400.0, 200.0, |cx| {
                 let view: View<'_> = grid().grid_areas(template()).w(px(300.0))
-            .item(cell(0), |it| it.area(Page::Missing)).item(cell(1), |it| it.area(Page::Header))
+            .child(cell(0).area(Page::Missing)).child(cell(1).area(Page::Header))
             .into();
                 view
         });
@@ -119,7 +119,7 @@ fn changing_the_template_moves_the_items() {
                 let rows = if host.get(cx) { [[Main, Main, Side]] } else { [[Side, Main, Main]] };
                 s.grid_areas(GridAreas::new(rows).unwrap())
             })
-            .item(cell(0), |it| it.area(Page::Side)).item(cell(1), |it| it.area(Page::Main))
+            .child(cell(0).area(Page::Side)).child(cell(1).area(Page::Main))
             .into();
                 view
         });
@@ -185,7 +185,7 @@ fn a_cards_parts_line_up_on_the_parents_rows() {
             .child(column().id(Ids::Item(30 + n)).w_full().h_full());
                 let view: View<'_> = grid().id(Ids::Grid).grid_cols(2).grid_rows(&[Track::px(craft_layout::Lu::px(30)), Track::px(craft_layout::Lu::px(50)), Track::px(craft_layout::Lu::px(20))])
             .gap(Axes::BOTH, px(10.0)).w(px(210.0))
-            .item(card(0), |it| it.row_span(3)).item(card(1), |it| it.row_span(3))
+            .child(card(0).row_span(3)).child(card(1).row_span(3))
             .into();
                 view
         });

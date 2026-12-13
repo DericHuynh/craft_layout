@@ -271,7 +271,7 @@ impl<'b, V: Clone + PartialEq + 'static> From<ButtonGroup<'b, V>> for View<'b> {
                 let (first, last) = (index == 0, index + 1 == count);
                 if !first { button = button.rounded_l_none(); }
                 if !last { button = button.rounded_r_none(); }
-                row = if first { row.child(button) } else { row.item(div().child(button), |it| it.ml_neg_px()) };
+                row = if first { row.child(button) } else { row.child(div().child(button).ml_neg_px()) };
             }
             row.style.refine(&style);
             row.id = id;

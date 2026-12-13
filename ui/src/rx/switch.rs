@@ -21,7 +21,7 @@ pub struct SwitchItem {
 }
 
 impl ItemOps for SwitchItem {
-    fn op(mut self, op: crate::style::Op) -> Self {
+    fn item_op(mut self, op: crate::style::Op) -> Self {
         for slot in &mut self.slots {
             let mut refinement = StyleRefinement::default();
             refinement = refinement.op(op.clone());

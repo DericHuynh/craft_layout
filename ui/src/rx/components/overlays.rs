@@ -184,7 +184,7 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                     // A sheet's body takes the height between header and
                     // footer; a dialog's is its content's.
                     let body = div().text_sm().child(content(cx));
-                    panel = if sheet.is_some() { panel.item(body.min_h_0(), |it| it.flex_1()) } else { panel.child(body) };
+                    panel = if sheet.is_some() { panel.child(body.min_h_0().flex_1()) } else { panel.child(body) };
                 }
                 if let Some(footer) = footer { panel = panel.child(crate::rx::row().items_center().justify_end().gap_2().child(footer(cx))); }
                 if close_button {
@@ -192,7 +192,9 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                         .look(&kit::<crate::looks::Button>(&crate::looks::ButtonOptions { variant: ButtonVariant::Ghost, outline: false, size: Size::Medium, compact: true, icon_only: true }))
                         .child(crate::rx::icon(crate::components::IconName::Close))
                         .on(crate::rx::Click, move |cx, _| close(cx.nested(), CloseReason::CloseButton));
-                    panel = panel.child(close.place(crate::rx::At::overlay(|at| at.top(crate::style::px(12.0)).right(crate::style::px(12.0)))));
+                    // Centered on the title's line (24 px tall, at the top of the
+                    // padding box), near the corner.
+                    panel = panel.child(close.place(crate::rx::At::overlay(|at| at.top(crate::style::px(12.0)).center_anchor(crate::style::Axes::Y).right(crate::style::px(-8.0)))));
                 }
                 panel.style.refine(style);
                 panel.id = id;
@@ -345,7 +347,7 @@ fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, it
         .style_with(move |cx, s| s.opacity(cx[shown]))
         .look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Toast))
         .child(div().pt_0p5().text_color(color).child(crate::rx::icon(icon)))
-        .item(body, |it| it.flex_1())
+        .child(body.flex_1())
         .child(Button::new(crate::strings::KitMessage::Close).part(crate::name::Part::Close).ghost().compact().on_click(move |cx| toasts.dismiss(cx, key)))
         .into()
 }

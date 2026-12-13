@@ -28,7 +28,7 @@ fn list<'b>(cx: &mut Ui<'b>, n: usize, paragraphs: bool, target_value: HostCell<
             let (t, v) = (target_value.clone(), visible_value.clone());
             let value = move |cx: &Ctx<'b>| match i { _ if i == target => t.get(cx), _ if i == visible => v.get(cx), _ => cx[own] };
             let row = row().items_center().gap_2().px_3().py_1().border_b_1().border_b_color(rgb(0xe5e5e5))
-                .item(column().child(label(Text::data(&format!("Item {i}")))), |it| it.flex_1())
+                .child(column().child(label(Text::data(&format!("Item {i}")))).flex_1())
                 .child(text(move |cx| Text::data(format!("{}", value(cx)))))
                 .child(column().px_2().rounded_md().bg(rgb(0xf4f4f5)).child(label(Text::data("tag"))));
             if paragraphs { column().child(row).child(column().px_3().pb_2().text_sm().child(label(Text::data(LOREM)))) } else { row.h_8() }

@@ -51,7 +51,7 @@ fn a_long_badge_count_is_not_clipped() {
 fn a_growing_column_keeps_its_lines() {
     let app = Harness::rx(600.0, 300.0, |_| {
         column().child(row().id(Ids::Row).p_4().child(label(Text::untranslated("KEY")))
-            .item(column().id(Ids::Col).child(label(Text::untranslated("first line"))).child(label(Text::untranslated("second line"))), |it| it.flex_1()))
+            .child(column().id(Ids::Col).child(label(Text::untranslated("first line"))).child(label(Text::untranslated("second line"))).flex_1()))
             .into()
     });
     assert_eq!(app.bounds(Ids::Col).height, 40.0, "both lines");

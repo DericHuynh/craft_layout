@@ -194,7 +194,7 @@ impl<'b> From<Stepper<'b>> for View<'b> {
                     bar = bar.child(item);
                 } else {
                     bar = bar.child(button);
-                    if let Some(line) = line { bar = bar.item(line, |it| it.flex_1()); }
+                    if let Some(line) = line { bar = bar.child(line.flex_1()); }
                 }
             }
             // Where even whole words do not fit, it scrolls sideways

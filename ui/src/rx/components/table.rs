@@ -220,7 +220,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
                         }
                     })
                     .place(crate::rx::At::overlay(|at| at.right(crate::style::px(-3.0)).top(crate::style::px(0.0))));
-                header = header.item(cell.child(grip), |it| it.flex_shrink_0());
+                header = header.child(cell.child(grip).flex_shrink_0());
             }
             // The rows, keyed: each built once, moved by a sort.
             let body = crate::rx::for_each(move |cx| cx[order].clone()).key(|k: &K| k.clone()).row(move |row| {
@@ -241,7 +241,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
                     } else if let Some(f) = &views[i] {
                         cell = cell.child(f(row.cx, entry));
                     }
-                    line = line.item(cell, |it| it.flex_shrink_0());
+                    line = line.child(cell.flex_shrink_0());
                 }
                 let _ = this;
                 line.into()
@@ -272,7 +272,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
                     event.stop_propagation();
                 })
                 .child(header)
-                .item(div().w_full().min_h_0().child(ScrollArea::new(rows_view).both()), |it| it.flex_1());
+                .child(div().w_full().min_h_0().child(ScrollArea::new(rows_view).both()).flex_1());
             if let Some(name) = name { root = root.aria_label(name); }
             root.id = id;
             root

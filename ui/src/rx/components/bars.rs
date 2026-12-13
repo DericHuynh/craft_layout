@@ -126,7 +126,7 @@ impl<'b> From<StatusBar<'b>> for View<'b> {
         let center = if has_left && has_right { center.justify_center() } else if has_left { center.justify_end() } else { center };
         let mut bar = crate::rx::row().look(&kit::<crate::looks::StatusBar>(&()));
         if has_left { bar = bar.child(region(left)); }
-        bar = bar.item(center, |it| it.flex_1());
+        bar = bar.child(center.flex_1());
         if has_right { bar = bar.child(region(right)); }
         bar.style.refine(&style);
         bar.id = id;

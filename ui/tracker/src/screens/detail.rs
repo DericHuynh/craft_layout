@@ -34,14 +34,14 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>, toasts: &'b Toasts<'b>,
             })))
         .child(show(move |cx| !cx[editing]).then(move |_| {
             row().gap_2().items_center()
-                .item(text(move |cx| craft_ui::rx::Text::data(cx[entry].title.clone())).id(Ids::DetailTitle).text_2xl().font_bold(), |it| it.flex_1())
+                .child(text(move |cx| craft_ui::rx::Text::data(cx[entry].title.clone())).id(Ids::DetailTitle).text_2xl().font_bold().flex_1())
                 .child(Button::new(Text::untranslated("Edit")).ghost().id(Ids::EditTitle).on_click(move |cx| cx[editing] = true))
                 .into()
         }))
         .child(show(move |cx| cx[editing]).then(move |_| {
             // Bound to the issue's title: every keystroke edits it.
             row().gap_2()
-                .item(column().child(TextInput::new(title).id(Ids::EditTitle).on_submit(move |cx| finish(cx, entry, editing, toasts))), |it| it.flex_1())
+                .child(column().child(TextInput::new(title).id(Ids::EditTitle).on_submit(move |cx| finish(cx, entry, editing, toasts))).flex_1())
                 .child(Button::new(Text::untranslated("Done")).primary().id(Ids::SaveTitle).on_click(move |cx| finish(cx, entry, editing, toasts)))
                 .into()
         }))
@@ -63,7 +63,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>, toasts: &'b Toasts<'b>,
                 .into()
         }))
         .child(row().gap_2()
-            .item(column().child(TextInput::new(draft).placeholder(Text::untranslated("Add a comment")).id(Ids::CommentDraft).on_submit(move |cx| add_comment(cx, store, entry, draft))), |it| it.flex_1())
+            .child(column().child(TextInput::new(draft).placeholder(Text::untranslated("Add a comment")).id(Ids::CommentDraft).on_submit(move |cx| add_comment(cx, store, entry, draft))).flex_1())
             .child(Button::new(Text::untranslated("Comment")).id(Ids::AddComment).disabled(move |cx| cx[draft].trim().is_empty()).on_click(move |cx| add_comment(cx, store, entry, draft))))
         .into()
 }

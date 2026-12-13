@@ -17,7 +17,7 @@ fn cells<'a>(grid: Element<'a>) -> View<'a> {
         .w(px(300.0))
         .child(column().id(Ids::Tall).h(px(40.0)))
         .child(column().id(Ids::Short).child(column().h(px(10.0))))
-        .item(column().id(Ids::End).child(column().h(px(10.0))), |it| it.self_end())
+        .child(column().id(Ids::End).child(column().h(px(10.0))).self_end())
         .into()
 }
 

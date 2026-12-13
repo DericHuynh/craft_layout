@@ -78,7 +78,7 @@ fn a_reading_position_stable_timeline() {
         let handle = list.handle();
         craft_ui::rx::row().size_full()
             .child(column().w(px(240.0)).child(Text::untranslated("Rooms")).style_with(|cx, s| { let _ = cx; s }).id(Ids::Panel))
-            .item(column().child(list).child(TextInput::new(draft).label(Text::untranslated("Reply")).id(Ids::Draft)).child(Button::new(Text::untranslated("Latest")).id(Ids::Toggle).on_click(move |cx| handle.scroll_to_end(cx))), |it| it.flex_1())
+            .child(column().child(list).child(TextInput::new(draft).label(Text::untranslated("Reply")).id(Ids::Draft)).child(Button::new(Text::untranslated("Latest")).id(Ids::Toggle).on_click(move |cx| handle.scroll_to_end(cx))).flex_1())
             .into()
     });
     app.click(Ids::Toggle);

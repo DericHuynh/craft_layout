@@ -95,7 +95,7 @@ impl<'b> From<Carousel<'b>> for View<'b> {
                 let item = div().role(Role::Group).aria_label(crate::rx::Text::from(crate::strings::KitMessage::SlideOf(i + 1, count)))
                     .style_with(move |cx, s| { let e = extent(cx).max(0.0); if vertical { s.h(crate::style::px(e)).w_full() } else { s.w(crate::style::px(e)).h_full() } })
                     .child(slide);
-                track = track.item(item, |it| it.flex_shrink_0());
+                track = track.child(item.flex_shrink_0());
             }
             let viewport = div().size_full().overflow_hidden().bounds(frame)
                 .on(crate::rx::Drag, move |cx, event| {
@@ -161,7 +161,7 @@ impl<'b> From<Carousel<'b>> for View<'b> {
                     else { return; }
                     event.stop_propagation();
                 })
-                .item(stage, |it| it.flex_1())
+                .child(stage.flex_1())
                 .child(dots);
             root.id = id;
             root

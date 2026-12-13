@@ -49,6 +49,8 @@ struct Options<'b> {
     /// Several lines (a textarea), this many tall: the text wraps, Enter
     /// starts a line, Up and Down move between lines.
     rows: Option<u32>,
+    /// The app's styles over the field's own (`.flex_1()`, `.w(..)`).
+    style: crate::style::StyleRefinement,
 }
 
 impl<'b> TextInput<'b> {
@@ -80,6 +82,10 @@ impl<'b> TextInput<'b> {
     pub fn on_submit(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.options.submit = Some(Box::new(f)); self }
     /// Whether it has an accessible name of its own (a [`label`](Self::label)).
     pub(crate) fn has_label(&self) -> bool { self.options.label.is_some() }
+}
+
+impl crate::style::Styled for TextInput<'_> {
+    fn style_mut(&mut self) -> &mut crate::style::StyleRefinement { &mut self.options.style }
 }
 
 impl<'b> From<TextInput<'b>> for View<'b> {
@@ -433,6 +439,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     root.scrolling_part().scroll = Some(if rows.is_some() { (false, true) } else { (true, false) });
     if let Some(rows) = rows { root = root.max_h(px(20.0 * rows as f32 + 16.0)); }
     root.id = options.id;
+    root.style.refine(&options.style);
     root.into()
 }
 

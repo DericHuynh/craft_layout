@@ -94,7 +94,7 @@ fn list<'b>(cx: &mut Ui<'b>, n: usize, paragraphs: bool) -> View<'b> {
                 .py_1()
                 .border_b_1()
                 .border_b_color(rgb(0xe5e5e5))
-                .item(column().child(label(Text::data(&format!("Item {i}")))), |it| it.flex_1())
+                .child(column().child(label(Text::data(&format!("Item {i}")))).flex_1())
                 .child(text(move |cx| Text::data(format!("{}", value(cx)))))
                 .child(column().px_2().rounded_md().bg(rgb(0xf4f4f5)).child(label(Text::data("tag"))));
             if paragraphs {

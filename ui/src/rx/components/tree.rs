@@ -213,7 +213,7 @@ impl<'b, K: Ord + Clone + 'static> From<Tree<'b, K>> for View<'b> {
                     .child(crate::rx::show(move |cx| cx[entry].folder && cx[entry].expanded).then(|_| crate::rx::icon(crate::components::IconName::ChevronDown).into()))
                     .child(crate::rx::show(move |cx| cx[entry].folder && !cx[entry].expanded).then(|_| crate::rx::icon(crate::components::IconName::ChevronRight).into()));
                 item.child(chevron)
-                    .item(div().text_no_wrap().child(crate::rx::text(move |cx| cx[entry].label.clone())), |it| it.flex_1())
+                    .child(div().text_no_wrap().child(crate::rx::text(move |cx| cx[entry].label.clone())).flex_1())
                     .into()
             });
             root = root.child(rows);

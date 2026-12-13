@@ -40,7 +40,7 @@ fn a_sticky_header_holds_at_the_top_while_its_list_scrolls() {
             .w(px(200.0))
             .h(px(100.0))
             .overflow_y_scroll()
-            .item(column().id(Ids::Header).role(Role::Button).aria_label(Text::untranslated("Header")).h(px(20.0)).bg(rgb(0x1e293b)).sticky_top(0.0).on(Click, move |_, _| seen.set(seen.get() + 1)), |it| it.flex_shrink_0())
+            .child(column().id(Ids::Header).role(Role::Button).aria_label(Text::untranslated("Header")).h(px(20.0)).bg(rgb(0x1e293b)).sticky_top(0.0).on(Click, move |_, _| seen.set(seen.get() + 1)).flex_shrink_0())
             .children((0..10).map(|i| column().id(Ids::Row(i)).h(px(30.0)).bg(rgb(0xe2e8f0))))
             .into()
     });
@@ -63,7 +63,7 @@ fn a_sticky_title_leaves_with_its_section() {
         let section = |n: u8| {
             column()
                 .id(Ids::Section(n))
-                .item(column().id(Ids::Title(n)).h(px(20.0)).bg(rgb(0x0f172a)).sticky_top(0.0), |it| it.flex_shrink_0())
+                .child(column().id(Ids::Title(n)).h(px(20.0)).bg(rgb(0x0f172a)).sticky_top(0.0).flex_shrink_0())
                 .children((0..3).map(move |i| column().h(px(30.0)).bg(rgb(0xf1f5f9)).id(Ids::Row(n * 10 + i))))
         };
         column().id(Ids::List).w(px(200.0)).h(px(100.0)).overflow_y_scroll().child(section(0)).child(section(1)).into()

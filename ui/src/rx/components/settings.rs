@@ -207,7 +207,7 @@ impl<'b> From<Settings<'b>> for View<'b> {
                         if let Some(d) = description { text = text.child(div().text_xs().text_color(colors.muted_foreground).child(d.element())); }
                         let mut row = crate::rx::row().items_center().gap_4().p_4()
                             .style_with(move |cx, s| if cx[hit][p][g][i] { s } else { s.hidden() })
-                            .item(text.min_w_0(), |it| it.flex_1())
+                            .child(text.min_w_0().flex_1())
                             .child(control);
                         if i > 0 { row = row.border_t_1().border_color(crate::style::Sides::ALL, colors.border); }
                         rows = rows.child(row);
@@ -220,8 +220,8 @@ impl<'b> From<Settings<'b>> for View<'b> {
             content = content.child(crate::rx::show(nothing).then(|_| div().text_sm().text_color(crate::theme::colors().muted_foreground).child(crate::rx::label(crate::strings::KitMessage::NoMatches)).into()));
             let mut root = crate::rx::row().size_full()
                 .child(nav)
-                .item(div().h_full().min_w_0().on(crate::rx::Wheel, move |cx, _| if cx[clicked].is_some() { cx[clicked] = None })
-                    .child(ScrollArea::new(content).offset(offset)), |it| it.flex_1());
+                .child(div().h_full().min_w_0().on(crate::rx::Wheel, move |cx, _| if cx[clicked].is_some() { cx[clicked] = None })
+                    .child(ScrollArea::new(content).offset(offset)).flex_1());
             if let Some(name) = name { root = root.aria_label(name); }
             root.id = id;
             root

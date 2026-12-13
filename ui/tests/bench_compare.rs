@@ -120,11 +120,11 @@ fn inbox<'b>(cx: &mut Ui<'b>, store: &Shared<u32, Msg>) -> View<'b> {
     let current = cx.which(move |cx| cx[selected]);
     let top = row().h(px(48.0)).px_4().gap_3().items_center().border_1().border_color(craft_ui::style::Sides::ALL, rgb(BORDER))
         .child(label(Text::data("Inbox")).text_lg().font_bold())
-        .item(row().h_8().px_3().items_center().rounded_lg().bg(rgb(0xf3f4f6)).child(label(Text::data("Search mail")).text_color(rgb(MUTED))), |it| it.flex_1())
+        .child(row().h_8().px_3().items_center().rounded_lg().bg(rgb(0xf3f4f6)).child(label(Text::data("Search mail")).text_color(rgb(MUTED))).flex_1())
         .children(["A", "B", "C"].map(|l| column().size_8().rounded_lg().bg(rgb(0xf3f4f6)).items_center().justify_center().child(label(Text::data(l))).into()).into_iter().collect::<Vec<View<'b>>>());
     let nav = column().w(px(220.0)).p_3().gap_1().border_1().border_color(craft_ui::style::Sides::ALL, rgb(BORDER)).children(NAV.iter().enumerate().map(|(i, n)| {
         row().h_8().px_2().items_center().rounded_md().bg(if i == 0 { rgb(0xe0e7ff) } else { rgb(0xffffff) })
-            .item(column().child(label(Text::data(*n)).text_sm()), |it| it.flex_1())
+            .child(column().child(label(Text::data(*n)).text_sm()).flex_1())
             .child(row().px(px(6.0)).rounded_full().bg(rgb(0xf3f4f6)).child(text(move |cx| Text::data(format!("{}", if i == 0 { cx[unread] } else { i * 3 }))).text_xs()))
             .into()
     }).collect::<Vec<View<'b>>>());
@@ -141,10 +141,10 @@ fn inbox<'b>(cx: &mut Ui<'b>, store: &Shared<u32, Msg>) -> View<'b> {
             .child(label(Text::data("+4.2%")).text_xs().text_color(rgb(0x16a34a)))
     };
     let stats = row().px_4().gap_3()
-        .item(stat("Messages", Box::new(move |cx| cx[total])), |it| it.flex_1())
-        .item(stat("Unread", Box::new(move |cx| cx[unread])), |it| it.flex_1())
-        .item(stat("Starred", Box::new(move |cx| cx[starred])), |it| it.flex_1())
-        .item(stat("Today", Box::new(|_| 42)), |it| it.flex_1());
+        .child(stat("Messages", Box::new(move |cx| cx[total])).flex_1())
+        .child(stat("Unread", Box::new(move |cx| cx[unread])).flex_1())
+        .child(stat("Starred", Box::new(move |cx| cx[starred])).flex_1())
+        .child(stat("Today", Box::new(|_| 42)).flex_1());
     // One row over `$item`, whose key `$key` reads.
     macro_rules! message_row { ($item:ident, $key:expr) => {{
         let tag = |b: usize| row().px(px(6.0)).rounded_sm().bg(rgb(0xeef2ff))
@@ -154,16 +154,16 @@ fn inbox<'b>(cx: &mut Ui<'b>, store: &Shared<u32, Msg>) -> View<'b> {
             .style_with(move |cx, s| s.bg(if current.is(cx, &Some($key)) { rgb(0xeff6ff) } else { rgb(0xffffff) }))
             .child(column().size_10().rounded_full().style_with(move |_cx, s| s.bg(rgb(0x4f46e5 + ($key % 8) * 0x101010))).items_center().justify_center()
                 .child(text(move |cx| Text::data(cx[$item].sender.split(' ').filter_map(|w| w.chars().next()).collect::<String>())).text_sm().font_bold().text_color(rgb(0xffffff))))
-            .item(column().min_w_0().gap_1()
+            .child(column().min_w_0().gap_1()
                 .child(row().items_center().gap_2()
                     .child(column().size_2().rounded_full().bg(rgb(0x2563eb)).style_with(move |cx, s| if cx[$item].unread { s } else { s.hidden() }))
                     .child(text(move |cx| Text::data(cx[$item].sender)).text_sm().style_with(move |cx, s| if cx[$item].unread { s.font_bold() } else { s.font_normal() }))
-                    .item(column(), |it| it.flex_1())
+                    .child(column().flex_1())
                     .child(text(move |cx| Text::data(cx[$item].time.clone())).text_xs().text_color(rgb(MUTED))))
                 .child(text(move |cx| Text::data(cx[$item].subject.clone())).text_sm().style_with(move |cx, s| if cx[$item].unread { s.font_semibold() } else { s.font_normal() }))
                 .child(text(move |cx| Text::data(cx[$item].preview.clone())).text_sm().text_color(rgb(MUTED)))
                 .child(row().gap_1p5().child(tag(0)).child(tag(1)).child(tag(2)))
-                .child(row().gap_2().child(button(|_| "Reply")).child(button(|_| "Archive")).child(button(move |cx| if cx[$item].starred { "Starred" } else { "Star" }))), |it| it.flex_1())
+                .child(row().gap_2().child(button(|_| "Reply")).child(button(|_| "Archive")).child(button(move |cx| if cx[$item].starred { "Starred" } else { "Star" }))).flex_1())
             .into()
     }}; }
     // `BENCH_ROWS=own`: each row built on its own (`row`), not one
@@ -178,7 +178,7 @@ fn inbox<'b>(cx: &mut Ui<'b>, store: &Shared<u32, Msg>) -> View<'b> {
     } else {
         column().min_h_0().overflow_y_scroll().child(for_each_in(shown).template(move |Template { item, .. }| message_row!(item, item.key())))
     };
-    let main = column().min_w_0().min_h_0().child(chips).child(stats).item(list, |it| it.flex_1());
+    let main = column().min_w_0().min_h_0().child(chips).child(stats).child(list.flex_1());
     column().w_full().h_full()
         .on(Act::Next, move |cx, _| {
             let keys = shown.keys(cx);
@@ -186,7 +186,7 @@ fn inbox<'b>(cx: &mut Ui<'b>, store: &Shared<u32, Msg>) -> View<'b> {
             cx[selected] = keys.get(at.map_or(0, |i| (i + 1) % keys.len())).copied();
         })
         .on(Act::ToggleUnread, move |cx, _| cx[unread_only] = !cx[unread_only])
-        .child(top).item(row().min_h_0().child(nav).item(main, |it| it.flex_1()), |it| it.flex_1()).into()
+        .child(top).child(row().min_h_0().child(nav).child(main.flex_1()).flex_1()).into()
 }
 
 fn ms(t: std::time::Instant) -> f64 { t.elapsed().as_secs_f64() * 1e3 }

@@ -212,8 +212,8 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -
         let weekday = (first_weekday + d) % 7;
         // A day of that weekday (2024-01-01 was a Monday).
         let sample = Date::new(2024, 1, 1).map_or(start, |m| m.add_days(weekday as i32));
-        names = names.item(div().h_8().flex_row().items_center().justify_center().text_xs().text_color(colors.muted_foreground)
-            .child(crate::rx::label(crate::strings::KitMessage::Formatted(crate::intl::date_part(sample, DatePart::Weekday)))), |it| it.flex_1());
+        names = names.child(div().h_8().flex_row().items_center().justify_center().text_xs().text_color(colors.muted_foreground)
+            .child(crate::rx::label(crate::strings::KitMessage::Formatted(crate::intl::date_part(sample, DatePart::Weekday)))).flex_1());
     }
     // A row per week by position: its cells stay as the month turns, each
     // following the day it shows, so a focused cell keeps focus.
@@ -245,7 +245,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -
                 .when(State::Hover, move |s| s.bg(colors.accent))
                 .on(crate::rx::Click, move |cx, _| if let Some(x) = at(cx) { pick(cx.nested(), x) })
                 .child(crate::rx::text(move |cx| crate::rx::Text::data(at(cx).map(|x| alloc::format!("{}", x.day())).unwrap_or_default())));
-            row = row.item(div().flex_row().justify_center().child(cell), |it| it.flex_1());
+            row = row.child(div().flex_row().justify_center().child(cell).flex_1());
         }
         row.into()
     });
@@ -280,12 +280,12 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -
         for c in 0..3u8 {
             let m = r * 3 + c + 1;
             let date = move |cx: &Ctx<'b>| Date::new(cx[month].year(), m, 1);
-            row = row.item(div().h_9().rounded_md().flex_row().items_center().justify_center().text_sm().role(Role::Button).focusable().cursor_pointer()
+            row = row.child(div().h_9().rounded_md().flex_row().items_center().justify_center().text_sm().role(Role::Button).focusable().cursor_pointer()
                 .when(State::Hover, move |s| s.bg(colors.accent))
                 .state(State::Selected, move |cx| cx[month].month() == m)
                 .style_with(move |cx, s| if cx[month].month() == m { s.bg(colors.primary).text_color(colors.primary_foreground) } else { s })
                 .on(crate::rx::Click, move |cx, _| if let Some(d) = date(cx) { cx[month] = d; cx[view] = CalendarView::Day; })
-                .child(crate::rx::text(move |cx| crate::rx::Text::from(crate::strings::KitMessage::Formatted(date(cx).map(|d| crate::intl::date_part(d, DatePart::Month { short: true })).unwrap_or_default())))), |it| it.flex_1());
+                .child(crate::rx::text(move |cx| crate::rx::Text::from(crate::strings::KitMessage::Formatted(date(cx).map(|d| crate::intl::date_part(d, DatePart::Month { short: true })).unwrap_or_default())))).flex_1());
         }
         months = months.child(row);
     }
@@ -296,7 +296,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -
         for c in 0..5 {
             let year = move |cx: &Ctx<'b>| cx[page] + r * 5 + c;
             let shown = move |cx: &Ctx<'b>| year(cx) >= years.0 && year(cx) <= years.1;
-            row = row.item(div().h_9().rounded_md().flex_row().items_center().justify_center().text_sm().role(Role::Button).focusable().cursor_pointer()
+            row = row.child(div().h_9().rounded_md().flex_row().items_center().justify_center().text_sm().role(Role::Button).focusable().cursor_pointer()
                 .when(State::Hover, move |s| s.bg(colors.accent))
                 .state(State::Selected, move |cx| cx[month].year() == year(cx))
                 .style_with(move |cx, s| {
@@ -308,7 +308,7 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -
                     if let Some(d) = Date::new(year(cx), cx[month].month(), 1) { cx[month] = d; }
                     cx[view] = CalendarView::Month;
                 })
-                .child(crate::rx::text(move |cx| crate::rx::Text::data(alloc::format!("{}", year(cx))))), |it| it.flex_1());
+                .child(crate::rx::text(move |cx| crate::rx::Text::data(alloc::format!("{}", year(cx))))).flex_1());
         }
         year_rows = year_rows.child(row);
     }

@@ -26,7 +26,7 @@ fn close(actual: [f32; 2], expected: [f32; 2], why: &str) {
 /// A content-sized item `content` wide that may shrink past its content
 /// (`min_w_0`; by default an item stops at content that cannot give way).
 fn item<'b>(id: Ids, content: f32) -> Element<'b> {
-    column().id(id).h(px(10.0)).min_w_0().item(column().w(px(content)).h(px(10.0)), |it| it.flex_shrink_0())
+    column().id(id).h(px(10.0)).min_w_0().child(column().w(px(content)).h(px(10.0)).flex_shrink_0())
 }
 
 #[test]
@@ -48,7 +48,7 @@ fn content_sized_items_shrink_in_proportion() {
 fn flex_shrink_0_keeps_an_item_whole_and_flex_shrink_opts_in_a_fixed_one() {
     {
         let app = Harness::rx(1000.0, 200.0, |cx| {
-                let view: View<'_> = row().items_center().w(px(200.0)).item(item(Ids::A, 300.0), |it| it.flex_shrink_0()).child(item(Ids::B, 100.0)).into();
+                let view: View<'_> = row().items_center().w(px(200.0)).child(item(Ids::A, 300.0).flex_shrink_0()).child(item(Ids::B, 100.0)).into();
                 view
         });
         close(widths(&app), [300.0, 0.0], "the whole one keeps its size; the other has no room left");
@@ -57,8 +57,8 @@ fn flex_shrink_0_keeps_an_item_whole_and_flex_shrink_opts_in_a_fixed_one() {
         let app = Harness::rx(1000.0, 200.0, |cx| {
                 let view: View<'_> = row().items_center()
             .w(px(200.0))
-            .item(column().id(Ids::A).w(px(300.0)).h(px(10.0)), |it| it.flex_shrink())
-            .item(column().id(Ids::B).w(px(100.0)).h(px(10.0)), |it| it.flex_shrink())
+            .child(column().id(Ids::A).w(px(300.0)).h(px(10.0)).flex_shrink())
+            .child(column().id(Ids::B).w(px(100.0)).h(px(10.0)).flex_shrink())
             .into();
                 view
         });
@@ -81,7 +81,7 @@ fn flex_basis_sets_where_an_item_starts() {
         let app = Harness::rx(1000.0, 200.0, move |cx| {
                 let view: View<'_> = row().items_center()
             .style_with(move |cx, s| s.w(px(width_in.get(cx))))
-            .item(column().id(Ids::A).h(px(10.0)), |it| it.flex_basis(px(120.0)))
+            .child(column().id(Ids::A).h(px(10.0)).flex_basis(px(120.0)))
             .child(item(Ids::B, 40.0))
             .into();
                 view
@@ -96,8 +96,8 @@ fn flex_basis_sets_where_an_item_starts() {
         let app = Harness::rx(1000.0, 200.0, move |cx| {
                 let view: View<'_> = row().items_center()
             .style_with(move |cx, s| s.w(px(width_in.get(cx))))
-            .item(column().id(Ids::A).h(px(10.0)), |it| it.flex_1().flex_basis(px(150.0)))
-            .item(column().id(Ids::B).h(px(10.0)), |it| it.flex_1())
+            .child(column().id(Ids::A).h(px(10.0)).flex_1().flex_basis(px(150.0)))
+            .child(column().id(Ids::B).h(px(10.0)).flex_1())
             .into();
                 view
         });
@@ -265,7 +265,7 @@ fn shrinking_items_keep_what_their_content_cannot_give_up() {
             .child(
                 row().items_center()
                     .w(px(40.0))
-                    .child(column().id(Ids::A).h(px(10.0)).item(column().w(px(30.0)).h(px(10.0)), |it| it.flex_shrink_0()))
+                    .child(column().id(Ids::A).h(px(10.0)).child(column().w(px(30.0)).h(px(10.0)).flex_shrink_0()))
                     .child(column().id(Ids::B).text_no_wrap().child(Text::untranslated("Previous")))
                     .child(column().id(Ids::Label).child(Text::untranslated("ab Supercalifragilistic cd"))),
             )
@@ -287,7 +287,7 @@ fn shrinking_items_keep_what_their_content_cannot_give_up() {
                 let view: View<'_> = row().items_center()
             .w(px(40.0))
             .with_layout_edits(LayoutEdit::new().row_items_keep_content(false))
-            .child(column().id(Ids::A).h(px(10.0)).item(column().w(px(30.0)).h(px(10.0)), |it| it.flex_shrink_0()))
+            .child(column().id(Ids::A).h(px(10.0)).child(column().w(px(30.0)).h(px(10.0)).flex_shrink_0()))
             .child(column().id(Ids::B).text_no_wrap().child(Text::untranslated("Previous")))
             .into();
                 view
@@ -305,14 +305,14 @@ fn a_growing_item_with_its_own_minimum_still_grows() {
         let app = Harness::rx(300.0, 300.0, move |_| {
             let r = row().w(px(300.0));
             let r = if wrap { r.flex_wrap() } else { r };
-            r.item(div().id(Ids::A).h(px(10.0)).min_w(px(260.0)), |it| it.grow(1.0).flex_basis(px(150.0))).into()
+            r.child(div().id(Ids::A).h(px(10.0)).min_w(px(260.0)).grow(1.0).flex_basis(px(150.0))).into()
         });
         assert_eq!(app.bounds(Ids::A).width, 300.0, "wrap {wrap}: past its minimum to the line");
     }
     let app = Harness::rx(300.0, 300.0, |_| {
         row().w(px(300.0)).flex_wrap()
-            .item(div().id(Ids::A).min_w_content().child(label(Text::untranslated("Supercalifragilisticexpialidocious and more"))), |it| it.grow(1.0).flex_basis(relative(0.5)))
-            .item(div().id(Ids::B).min_w_content().child(label(Text::untranslated("Unbelievably-long-hyphenless-word"))), |it| it.grow(1.0).flex_basis(relative(0.5)))
+            .child(div().id(Ids::A).min_w_content().child(label(Text::untranslated("Supercalifragilisticexpialidocious and more"))).grow(1.0).flex_basis(relative(0.5)))
+            .child(div().id(Ids::B).min_w_content().child(label(Text::untranslated("Unbelievably-long-hyphenless-word"))).grow(1.0).flex_basis(relative(0.5)))
             .into()
     });
     let (a, b) = (app.bounds(Ids::A), app.bounds(Ids::B));
@@ -330,7 +330,7 @@ fn an_item_wider_than_its_line_shrinks_to_it() {
         let app = Harness::rx(300.0, 300.0, move |_| {
             let r = row().w(px(300.0));
             let r = if wrap { r.flex_wrap() } else { r };
-            r.item(div().id(Ids::B).h(px(10.0)), |it| it.flex_basis(px(100.0)).grow(1.0))
+            r.child(div().id(Ids::B).h(px(10.0)).flex_basis(px(100.0)).grow(1.0))
                 .item(div().id(Ids::A).h(px(10.0)).min_w_0().overflow_scroll().child(div().w(px(500.0)).h(px(10.0))), move |it| it.flex_basis(px(440.0)).grow(grow))
                 .into()
         });
@@ -354,14 +354,14 @@ fn a_growing_item_in_a_content_sized_parent_is_its_content() {
         let app = Harness::rx(400.0, 300.0, move |_| {
             let mut grows = column().id(Ids::A).child(column().w(px(40.0)).h(px(32.0)));
             if scrolls { grows = grows.scroll_y().min_h_0(); }
-            row().child(column().id(Ids::B).item(grows, |it| it.flex_1())).into()
+            row().child(column().id(Ids::B).child(grows.flex_1())).into()
         });
         assert_eq!(app.bounds(Ids::A).height, 32.0, "scrolls: {scrolls}");
         assert_eq!(app.bounds(Ids::B).height, 32.0, "and its column with it");
     }
     // With a height, the column has space and the item takes it.
     let app = Harness::rx(400.0, 300.0, |_| {
-        row().child(column().h(px(200.0)).item(column().id(Ids::A).child(column().w(px(40.0)).h(px(32.0))), |it| it.flex_1())).into()
+        row().child(column().h(px(200.0)).child(column().id(Ids::A).child(column().w(px(40.0)).h(px(32.0))).flex_1())).into()
     });
     assert_eq!(app.bounds(Ids::A).height, 200.0);
 }

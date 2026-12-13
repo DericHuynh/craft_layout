@@ -147,7 +147,7 @@ mod craft {
             .py_1()
             .border_b_1()
             .border_color(Sides::ALL, rgb(0xe5e5e5))
-            .item(div().child(label(Text::data(&format!("Item {i}")))), |it| it.flex_1())
+            .child(div().child(label(Text::data(&format!("Item {i}")))).flex_1())
             .child(value_text)
             .child(div().px_2().rounded_md().bg(rgb(0xf4f4f5)).child(label(Text::untranslated("tag"))))
     }

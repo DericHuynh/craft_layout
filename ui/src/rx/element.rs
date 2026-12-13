@@ -510,10 +510,11 @@ impl<'b> Element<'b> {
         self.handlers.push(Box::new(bind));
         self
     }
-    /// Adds `child` with item properties for this sequence: how it grows,
-    /// shrinks and aligns in it (`.item(search, |it| it.flex_1())`). Item
-    /// properties are the parent's to set, typed by its arrangement (a grid
-    /// item takes others), so they are not methods of the child.
+    /// Adds `child` with item properties given apart from it. The same as
+    /// setting them on the child, `.child(search.flex_1())`, which is the
+    /// usual way: an element takes its item properties (grow, shrink,
+    /// margins, alignment, spans, order, insets) like any style, and its
+    /// parent's arrangement reads the ones it has.
     #[doc(alias = "flex_1")]
     #[doc(alias = "grow")]
     #[doc(alias = "flex_grow")]

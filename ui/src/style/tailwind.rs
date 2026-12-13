@@ -223,6 +223,24 @@ pub trait Tailwind: Styled {
     /// Sets the width. `12`.
     #[inline(always)]
     fn w_12(self) -> Self { self.op(Op::Width(Length::Px(48.0))) }
+    /// Sets the width. `14`.
+    #[inline(always)]
+    fn w_14(self) -> Self { self.op(Op::Width(Length::Px(56.0))) }
+    /// Sets the width. `28`.
+    #[inline(always)]
+    fn w_28(self) -> Self { self.op(Op::Width(Length::Px(112.0))) }
+    /// Sets the width. `36`.
+    #[inline(always)]
+    fn w_36(self) -> Self { self.op(Op::Width(Length::Px(144.0))) }
+    /// Sets the width. `44`.
+    #[inline(always)]
+    fn w_44(self) -> Self { self.op(Op::Width(Length::Px(176.0))) }
+    /// Sets the width. `52`.
+    #[inline(always)]
+    fn w_52(self) -> Self { self.op(Op::Width(Length::Px(208.0))) }
+    /// Sets the width. `60`.
+    #[inline(always)]
+    fn w_60(self) -> Self { self.op(Op::Width(Length::Px(240.0))) }
     /// Sets the width. `16`.
     #[inline(always)]
     fn w_16(self) -> Self { self.op(Op::Width(Length::Px(64.0))) }
@@ -389,6 +407,24 @@ pub trait Tailwind: Styled {
     /// Sets the height. `12`.
     #[inline(always)]
     fn h_12(self) -> Self { self.op(Op::Height(Length::Px(48.0))) }
+    /// Sets the height. `14`.
+    #[inline(always)]
+    fn h_14(self) -> Self { self.op(Op::Height(Length::Px(56.0))) }
+    /// Sets the height. `28`.
+    #[inline(always)]
+    fn h_28(self) -> Self { self.op(Op::Height(Length::Px(112.0))) }
+    /// Sets the height. `36`.
+    #[inline(always)]
+    fn h_36(self) -> Self { self.op(Op::Height(Length::Px(144.0))) }
+    /// Sets the height. `44`.
+    #[inline(always)]
+    fn h_44(self) -> Self { self.op(Op::Height(Length::Px(176.0))) }
+    /// Sets the height. `52`.
+    #[inline(always)]
+    fn h_52(self) -> Self { self.op(Op::Height(Length::Px(208.0))) }
+    /// Sets the height. `60`.
+    #[inline(always)]
+    fn h_60(self) -> Self { self.op(Op::Height(Length::Px(240.0))) }
     /// Sets the height. `16`.
     #[inline(always)]
     fn h_16(self) -> Self { self.op(Op::Height(Length::Px(64.0))) }
@@ -539,6 +575,24 @@ pub trait Tailwind: Styled {
     /// Sets the width and height. `12`.
     #[inline(always)]
     fn size_12(self) -> Self { self.op(Op::Width(Length::Px(48.0))).op(Op::Height(Length::Px(48.0))) }
+    /// Sets the width and height. `14`.
+    #[inline(always)]
+    fn size_14(self) -> Self { self.op(Op::Width(Length::Px(56.0))).op(Op::Height(Length::Px(56.0))) }
+    /// Sets the width and height. `28`.
+    #[inline(always)]
+    fn size_28(self) -> Self { self.op(Op::Width(Length::Px(112.0))).op(Op::Height(Length::Px(112.0))) }
+    /// Sets the width and height. `36`.
+    #[inline(always)]
+    fn size_36(self) -> Self { self.op(Op::Width(Length::Px(144.0))).op(Op::Height(Length::Px(144.0))) }
+    /// Sets the width and height. `44`.
+    #[inline(always)]
+    fn size_44(self) -> Self { self.op(Op::Width(Length::Px(176.0))).op(Op::Height(Length::Px(176.0))) }
+    /// Sets the width and height. `52`.
+    #[inline(always)]
+    fn size_52(self) -> Self { self.op(Op::Width(Length::Px(208.0))).op(Op::Height(Length::Px(208.0))) }
+    /// Sets the width and height. `60`.
+    #[inline(always)]
+    fn size_60(self) -> Self { self.op(Op::Width(Length::Px(240.0))).op(Op::Height(Length::Px(240.0))) }
     /// Sets the width and height. `16`.
     #[inline(always)]
     fn size_16(self) -> Self { self.op(Op::Width(Length::Px(64.0))).op(Op::Height(Length::Px(64.0))) }
@@ -677,6 +731,24 @@ pub trait Tailwind: Styled {
     /// Sets the minimum width. `12`.
     #[inline(always)]
     fn min_w_12(self) -> Self { self.op(Op::MinW(Some(Length::Px(48.0)))) }
+    /// Sets the minimum width. `14`.
+    #[inline(always)]
+    fn min_w_14(self) -> Self { self.op(Op::MinW(Some(Length::Px(56.0)))) }
+    /// Sets the minimum width. `28`.
+    #[inline(always)]
+    fn min_w_28(self) -> Self { self.op(Op::MinW(Some(Length::Px(112.0)))) }
+    /// Sets the minimum width. `36`.
+    #[inline(always)]
+    fn min_w_36(self) -> Self { self.op(Op::MinW(Some(Length::Px(144.0)))) }
+    /// Sets the minimum width. `44`.
+    #[inline(always)]
+    fn min_w_44(self) -> Self { self.op(Op::MinW(Some(Length::Px(176.0)))) }
+    /// Sets the minimum width. `52`.
+    #[inline(always)]
+    fn min_w_52(self) -> Self { self.op(Op::MinW(Some(Length::Px(208.0)))) }
+    /// Sets the minimum width. `60`.
+    #[inline(always)]
+    fn min_w_60(self) -> Self { self.op(Op::MinW(Some(Length::Px(240.0)))) }
     /// Sets the minimum width. `16`.
     #[inline(always)]
     fn min_w_16(self) -> Self { self.op(Op::MinW(Some(Length::Px(64.0)))) }
@@ -818,6 +890,24 @@ pub trait Tailwind: Styled {
     /// Sets the minimum height. `12`.
     #[inline(always)]
     fn min_h_12(self) -> Self { self.op(Op::MinH(Some(Length::Px(48.0)))) }
+    /// Sets the minimum height. `14`.
+    #[inline(always)]
+    fn min_h_14(self) -> Self { self.op(Op::MinH(Some(Length::Px(56.0)))) }
+    /// Sets the minimum height. `28`.
+    #[inline(always)]
+    fn min_h_28(self) -> Self { self.op(Op::MinH(Some(Length::Px(112.0)))) }
+    /// Sets the minimum height. `36`.
+    #[inline(always)]
+    fn min_h_36(self) -> Self { self.op(Op::MinH(Some(Length::Px(144.0)))) }
+    /// Sets the minimum height. `44`.
+    #[inline(always)]
+    fn min_h_44(self) -> Self { self.op(Op::MinH(Some(Length::Px(176.0)))) }
+    /// Sets the minimum height. `52`.
+    #[inline(always)]
+    fn min_h_52(self) -> Self { self.op(Op::MinH(Some(Length::Px(208.0)))) }
+    /// Sets the minimum height. `60`.
+    #[inline(always)]
+    fn min_h_60(self) -> Self { self.op(Op::MinH(Some(Length::Px(240.0)))) }
     /// Sets the minimum height. `16`.
     #[inline(always)]
     fn min_h_16(self) -> Self { self.op(Op::MinH(Some(Length::Px(64.0)))) }
@@ -959,6 +1049,24 @@ pub trait Tailwind: Styled {
     /// Sets the minimum width and height. `12`.
     #[inline(always)]
     fn min_size_12(self) -> Self { self.op(Op::MinW(Some(Length::Px(48.0)))).op(Op::MinH(Some(Length::Px(48.0)))) }
+    /// Sets the minimum width and height. `14`.
+    #[inline(always)]
+    fn min_size_14(self) -> Self { self.op(Op::MinW(Some(Length::Px(56.0)))).op(Op::MinH(Some(Length::Px(56.0)))) }
+    /// Sets the minimum width and height. `28`.
+    #[inline(always)]
+    fn min_size_28(self) -> Self { self.op(Op::MinW(Some(Length::Px(112.0)))).op(Op::MinH(Some(Length::Px(112.0)))) }
+    /// Sets the minimum width and height. `36`.
+    #[inline(always)]
+    fn min_size_36(self) -> Self { self.op(Op::MinW(Some(Length::Px(144.0)))).op(Op::MinH(Some(Length::Px(144.0)))) }
+    /// Sets the minimum width and height. `44`.
+    #[inline(always)]
+    fn min_size_44(self) -> Self { self.op(Op::MinW(Some(Length::Px(176.0)))).op(Op::MinH(Some(Length::Px(176.0)))) }
+    /// Sets the minimum width and height. `52`.
+    #[inline(always)]
+    fn min_size_52(self) -> Self { self.op(Op::MinW(Some(Length::Px(208.0)))).op(Op::MinH(Some(Length::Px(208.0)))) }
+    /// Sets the minimum width and height. `60`.
+    #[inline(always)]
+    fn min_size_60(self) -> Self { self.op(Op::MinW(Some(Length::Px(240.0)))).op(Op::MinH(Some(Length::Px(240.0)))) }
     /// Sets the minimum width and height. `16`.
     #[inline(always)]
     fn min_size_16(self) -> Self { self.op(Op::MinW(Some(Length::Px(64.0)))).op(Op::MinH(Some(Length::Px(64.0)))) }
@@ -1097,6 +1205,24 @@ pub trait Tailwind: Styled {
     /// Sets the maximum width. `12`.
     #[inline(always)]
     fn max_w_12(self) -> Self { self.op(Op::MaxW(Some(Length::Px(48.0)))) }
+    /// Sets the maximum width. `14`.
+    #[inline(always)]
+    fn max_w_14(self) -> Self { self.op(Op::MaxW(Some(Length::Px(56.0)))) }
+    /// Sets the maximum width. `28`.
+    #[inline(always)]
+    fn max_w_28(self) -> Self { self.op(Op::MaxW(Some(Length::Px(112.0)))) }
+    /// Sets the maximum width. `36`.
+    #[inline(always)]
+    fn max_w_36(self) -> Self { self.op(Op::MaxW(Some(Length::Px(144.0)))) }
+    /// Sets the maximum width. `44`.
+    #[inline(always)]
+    fn max_w_44(self) -> Self { self.op(Op::MaxW(Some(Length::Px(176.0)))) }
+    /// Sets the maximum width. `52`.
+    #[inline(always)]
+    fn max_w_52(self) -> Self { self.op(Op::MaxW(Some(Length::Px(208.0)))) }
+    /// Sets the maximum width. `60`.
+    #[inline(always)]
+    fn max_w_60(self) -> Self { self.op(Op::MaxW(Some(Length::Px(240.0)))) }
     /// Sets the maximum width. `16`.
     #[inline(always)]
     fn max_w_16(self) -> Self { self.op(Op::MaxW(Some(Length::Px(64.0)))) }
@@ -1238,6 +1364,24 @@ pub trait Tailwind: Styled {
     /// Sets the maximum height. `12`.
     #[inline(always)]
     fn max_h_12(self) -> Self { self.op(Op::MaxH(Some(Length::Px(48.0)))) }
+    /// Sets the maximum height. `14`.
+    #[inline(always)]
+    fn max_h_14(self) -> Self { self.op(Op::MaxH(Some(Length::Px(56.0)))) }
+    /// Sets the maximum height. `28`.
+    #[inline(always)]
+    fn max_h_28(self) -> Self { self.op(Op::MaxH(Some(Length::Px(112.0)))) }
+    /// Sets the maximum height. `36`.
+    #[inline(always)]
+    fn max_h_36(self) -> Self { self.op(Op::MaxH(Some(Length::Px(144.0)))) }
+    /// Sets the maximum height. `44`.
+    #[inline(always)]
+    fn max_h_44(self) -> Self { self.op(Op::MaxH(Some(Length::Px(176.0)))) }
+    /// Sets the maximum height. `52`.
+    #[inline(always)]
+    fn max_h_52(self) -> Self { self.op(Op::MaxH(Some(Length::Px(208.0)))) }
+    /// Sets the maximum height. `60`.
+    #[inline(always)]
+    fn max_h_60(self) -> Self { self.op(Op::MaxH(Some(Length::Px(240.0)))) }
     /// Sets the maximum height. `16`.
     #[inline(always)]
     fn max_h_16(self) -> Self { self.op(Op::MaxH(Some(Length::Px(64.0)))) }
@@ -1379,6 +1523,24 @@ pub trait Tailwind: Styled {
     /// Sets the maximum width and height. `12`.
     #[inline(always)]
     fn max_size_12(self) -> Self { self.op(Op::MaxW(Some(Length::Px(48.0)))).op(Op::MaxH(Some(Length::Px(48.0)))) }
+    /// Sets the maximum width and height. `14`.
+    #[inline(always)]
+    fn max_size_14(self) -> Self { self.op(Op::MaxW(Some(Length::Px(56.0)))).op(Op::MaxH(Some(Length::Px(56.0)))) }
+    /// Sets the maximum width and height. `28`.
+    #[inline(always)]
+    fn max_size_28(self) -> Self { self.op(Op::MaxW(Some(Length::Px(112.0)))).op(Op::MaxH(Some(Length::Px(112.0)))) }
+    /// Sets the maximum width and height. `36`.
+    #[inline(always)]
+    fn max_size_36(self) -> Self { self.op(Op::MaxW(Some(Length::Px(144.0)))).op(Op::MaxH(Some(Length::Px(144.0)))) }
+    /// Sets the maximum width and height. `44`.
+    #[inline(always)]
+    fn max_size_44(self) -> Self { self.op(Op::MaxW(Some(Length::Px(176.0)))).op(Op::MaxH(Some(Length::Px(176.0)))) }
+    /// Sets the maximum width and height. `52`.
+    #[inline(always)]
+    fn max_size_52(self) -> Self { self.op(Op::MaxW(Some(Length::Px(208.0)))).op(Op::MaxH(Some(Length::Px(208.0)))) }
+    /// Sets the maximum width and height. `60`.
+    #[inline(always)]
+    fn max_size_60(self) -> Self { self.op(Op::MaxW(Some(Length::Px(240.0)))).op(Op::MaxH(Some(Length::Px(240.0)))) }
     /// Sets the maximum width and height. `16`.
     #[inline(always)]
     fn max_size_16(self) -> Self { self.op(Op::MaxW(Some(Length::Px(64.0)))).op(Op::MaxH(Some(Length::Px(64.0)))) }
@@ -1517,6 +1679,24 @@ pub trait Tailwind: Styled {
     /// Sets the padding. `12`.
     #[inline(always)]
     fn p_12(self) -> Self { self.op(Op::Padding(ALL, 48.0)) }
+    /// Sets the padding. `14`.
+    #[inline(always)]
+    fn p_14(self) -> Self { self.op(Op::Padding(ALL, 56.0)) }
+    /// Sets the padding. `28`.
+    #[inline(always)]
+    fn p_28(self) -> Self { self.op(Op::Padding(ALL, 112.0)) }
+    /// Sets the padding. `36`.
+    #[inline(always)]
+    fn p_36(self) -> Self { self.op(Op::Padding(ALL, 144.0)) }
+    /// Sets the padding. `44`.
+    #[inline(always)]
+    fn p_44(self) -> Self { self.op(Op::Padding(ALL, 176.0)) }
+    /// Sets the padding. `52`.
+    #[inline(always)]
+    fn p_52(self) -> Self { self.op(Op::Padding(ALL, 208.0)) }
+    /// Sets the padding. `60`.
+    #[inline(always)]
+    fn p_60(self) -> Self { self.op(Op::Padding(ALL, 240.0)) }
     /// Sets the padding. `16`.
     #[inline(always)]
     fn p_16(self) -> Self { self.op(Op::Padding(ALL, 64.0)) }
@@ -1613,6 +1793,24 @@ pub trait Tailwind: Styled {
     /// Sets the top padding. `12`.
     #[inline(always)]
     fn pt_12(self) -> Self { self.op(Op::Padding(T, 48.0)) }
+    /// Sets the top padding. `14`.
+    #[inline(always)]
+    fn pt_14(self) -> Self { self.op(Op::Padding(T, 56.0)) }
+    /// Sets the top padding. `28`.
+    #[inline(always)]
+    fn pt_28(self) -> Self { self.op(Op::Padding(T, 112.0)) }
+    /// Sets the top padding. `36`.
+    #[inline(always)]
+    fn pt_36(self) -> Self { self.op(Op::Padding(T, 144.0)) }
+    /// Sets the top padding. `44`.
+    #[inline(always)]
+    fn pt_44(self) -> Self { self.op(Op::Padding(T, 176.0)) }
+    /// Sets the top padding. `52`.
+    #[inline(always)]
+    fn pt_52(self) -> Self { self.op(Op::Padding(T, 208.0)) }
+    /// Sets the top padding. `60`.
+    #[inline(always)]
+    fn pt_60(self) -> Self { self.op(Op::Padding(T, 240.0)) }
     /// Sets the top padding. `16`.
     #[inline(always)]
     fn pt_16(self) -> Self { self.op(Op::Padding(T, 64.0)) }
@@ -1709,6 +1907,24 @@ pub trait Tailwind: Styled {
     /// Sets the bottom padding. `12`.
     #[inline(always)]
     fn pb_12(self) -> Self { self.op(Op::Padding(B, 48.0)) }
+    /// Sets the bottom padding. `14`.
+    #[inline(always)]
+    fn pb_14(self) -> Self { self.op(Op::Padding(B, 56.0)) }
+    /// Sets the bottom padding. `28`.
+    #[inline(always)]
+    fn pb_28(self) -> Self { self.op(Op::Padding(B, 112.0)) }
+    /// Sets the bottom padding. `36`.
+    #[inline(always)]
+    fn pb_36(self) -> Self { self.op(Op::Padding(B, 144.0)) }
+    /// Sets the bottom padding. `44`.
+    #[inline(always)]
+    fn pb_44(self) -> Self { self.op(Op::Padding(B, 176.0)) }
+    /// Sets the bottom padding. `52`.
+    #[inline(always)]
+    fn pb_52(self) -> Self { self.op(Op::Padding(B, 208.0)) }
+    /// Sets the bottom padding. `60`.
+    #[inline(always)]
+    fn pb_60(self) -> Self { self.op(Op::Padding(B, 240.0)) }
     /// Sets the bottom padding. `16`.
     #[inline(always)]
     fn pb_16(self) -> Self { self.op(Op::Padding(B, 64.0)) }
@@ -1805,6 +2021,24 @@ pub trait Tailwind: Styled {
     /// Sets the left padding. `12`.
     #[inline(always)]
     fn pl_12(self) -> Self { self.op(Op::Padding(L, 48.0)) }
+    /// Sets the left padding. `14`.
+    #[inline(always)]
+    fn pl_14(self) -> Self { self.op(Op::Padding(L, 56.0)) }
+    /// Sets the left padding. `28`.
+    #[inline(always)]
+    fn pl_28(self) -> Self { self.op(Op::Padding(L, 112.0)) }
+    /// Sets the left padding. `36`.
+    #[inline(always)]
+    fn pl_36(self) -> Self { self.op(Op::Padding(L, 144.0)) }
+    /// Sets the left padding. `44`.
+    #[inline(always)]
+    fn pl_44(self) -> Self { self.op(Op::Padding(L, 176.0)) }
+    /// Sets the left padding. `52`.
+    #[inline(always)]
+    fn pl_52(self) -> Self { self.op(Op::Padding(L, 208.0)) }
+    /// Sets the left padding. `60`.
+    #[inline(always)]
+    fn pl_60(self) -> Self { self.op(Op::Padding(L, 240.0)) }
     /// Sets the left padding. `16`.
     #[inline(always)]
     fn pl_16(self) -> Self { self.op(Op::Padding(L, 64.0)) }
@@ -1901,6 +2135,24 @@ pub trait Tailwind: Styled {
     /// Sets the right padding. `12`.
     #[inline(always)]
     fn pr_12(self) -> Self { self.op(Op::Padding(R, 48.0)) }
+    /// Sets the right padding. `14`.
+    #[inline(always)]
+    fn pr_14(self) -> Self { self.op(Op::Padding(R, 56.0)) }
+    /// Sets the right padding. `28`.
+    #[inline(always)]
+    fn pr_28(self) -> Self { self.op(Op::Padding(R, 112.0)) }
+    /// Sets the right padding. `36`.
+    #[inline(always)]
+    fn pr_36(self) -> Self { self.op(Op::Padding(R, 144.0)) }
+    /// Sets the right padding. `44`.
+    #[inline(always)]
+    fn pr_44(self) -> Self { self.op(Op::Padding(R, 176.0)) }
+    /// Sets the right padding. `52`.
+    #[inline(always)]
+    fn pr_52(self) -> Self { self.op(Op::Padding(R, 208.0)) }
+    /// Sets the right padding. `60`.
+    #[inline(always)]
+    fn pr_60(self) -> Self { self.op(Op::Padding(R, 240.0)) }
     /// Sets the right padding. `16`.
     #[inline(always)]
     fn pr_16(self) -> Self { self.op(Op::Padding(R, 64.0)) }
@@ -1997,6 +2249,24 @@ pub trait Tailwind: Styled {
     /// Sets the horizontal padding. `12`.
     #[inline(always)]
     fn px_12(self) -> Self { self.op(Op::Padding(L | R, 48.0)) }
+    /// Sets the horizontal padding. `14`.
+    #[inline(always)]
+    fn px_14(self) -> Self { self.op(Op::Padding(L | R, 56.0)) }
+    /// Sets the horizontal padding. `28`.
+    #[inline(always)]
+    fn px_28(self) -> Self { self.op(Op::Padding(L | R, 112.0)) }
+    /// Sets the horizontal padding. `36`.
+    #[inline(always)]
+    fn px_36(self) -> Self { self.op(Op::Padding(L | R, 144.0)) }
+    /// Sets the horizontal padding. `44`.
+    #[inline(always)]
+    fn px_44(self) -> Self { self.op(Op::Padding(L | R, 176.0)) }
+    /// Sets the horizontal padding. `52`.
+    #[inline(always)]
+    fn px_52(self) -> Self { self.op(Op::Padding(L | R, 208.0)) }
+    /// Sets the horizontal padding. `60`.
+    #[inline(always)]
+    fn px_60(self) -> Self { self.op(Op::Padding(L | R, 240.0)) }
     /// Sets the horizontal padding. `16`.
     #[inline(always)]
     fn px_16(self) -> Self { self.op(Op::Padding(L | R, 64.0)) }
@@ -2093,6 +2363,24 @@ pub trait Tailwind: Styled {
     /// Sets the vertical padding. `12`.
     #[inline(always)]
     fn py_12(self) -> Self { self.op(Op::Padding(T | B, 48.0)) }
+    /// Sets the vertical padding. `14`.
+    #[inline(always)]
+    fn py_14(self) -> Self { self.op(Op::Padding(T | B, 56.0)) }
+    /// Sets the vertical padding. `28`.
+    #[inline(always)]
+    fn py_28(self) -> Self { self.op(Op::Padding(T | B, 112.0)) }
+    /// Sets the vertical padding. `36`.
+    #[inline(always)]
+    fn py_36(self) -> Self { self.op(Op::Padding(T | B, 144.0)) }
+    /// Sets the vertical padding. `44`.
+    #[inline(always)]
+    fn py_44(self) -> Self { self.op(Op::Padding(T | B, 176.0)) }
+    /// Sets the vertical padding. `52`.
+    #[inline(always)]
+    fn py_52(self) -> Self { self.op(Op::Padding(T | B, 208.0)) }
+    /// Sets the vertical padding. `60`.
+    #[inline(always)]
+    fn py_60(self) -> Self { self.op(Op::Padding(T | B, 240.0)) }
     /// Sets the vertical padding. `16`.
     #[inline(always)]
     fn py_16(self) -> Self { self.op(Op::Padding(T | B, 64.0)) }
@@ -2939,6 +3227,24 @@ pub trait TailwindContainer: ContainerStyle {
     /// Sets the gap between children. `12`.
     #[inline(always)]
     fn gap_12(self) -> Self { self.op(Op::Gap(3, 48.0)) }
+    /// Sets the gap between children. `14`.
+    #[inline(always)]
+    fn gap_14(self) -> Self { self.op(Op::Gap(3, 56.0)) }
+    /// Sets the gap between children. `28`.
+    #[inline(always)]
+    fn gap_28(self) -> Self { self.op(Op::Gap(3, 112.0)) }
+    /// Sets the gap between children. `36`.
+    #[inline(always)]
+    fn gap_36(self) -> Self { self.op(Op::Gap(3, 144.0)) }
+    /// Sets the gap between children. `44`.
+    #[inline(always)]
+    fn gap_44(self) -> Self { self.op(Op::Gap(3, 176.0)) }
+    /// Sets the gap between children. `52`.
+    #[inline(always)]
+    fn gap_52(self) -> Self { self.op(Op::Gap(3, 208.0)) }
+    /// Sets the gap between children. `60`.
+    #[inline(always)]
+    fn gap_60(self) -> Self { self.op(Op::Gap(3, 240.0)) }
     /// Sets the gap between children. `16`.
     #[inline(always)]
     fn gap_16(self) -> Self { self.op(Op::Gap(3, 64.0)) }
@@ -3032,6 +3338,24 @@ pub trait TailwindContainer: ContainerStyle {
     /// Sets the gap between columns. `12`.
     #[inline(always)]
     fn gap_x_12(self) -> Self { self.op(Op::Gap(1, 48.0)) }
+    /// Sets the gap between columns. `14`.
+    #[inline(always)]
+    fn gap_x_14(self) -> Self { self.op(Op::Gap(1, 56.0)) }
+    /// Sets the gap between columns. `28`.
+    #[inline(always)]
+    fn gap_x_28(self) -> Self { self.op(Op::Gap(1, 112.0)) }
+    /// Sets the gap between columns. `36`.
+    #[inline(always)]
+    fn gap_x_36(self) -> Self { self.op(Op::Gap(1, 144.0)) }
+    /// Sets the gap between columns. `44`.
+    #[inline(always)]
+    fn gap_x_44(self) -> Self { self.op(Op::Gap(1, 176.0)) }
+    /// Sets the gap between columns. `52`.
+    #[inline(always)]
+    fn gap_x_52(self) -> Self { self.op(Op::Gap(1, 208.0)) }
+    /// Sets the gap between columns. `60`.
+    #[inline(always)]
+    fn gap_x_60(self) -> Self { self.op(Op::Gap(1, 240.0)) }
     /// Sets the gap between columns. `16`.
     #[inline(always)]
     fn gap_x_16(self) -> Self { self.op(Op::Gap(1, 64.0)) }
@@ -3128,6 +3452,24 @@ pub trait TailwindContainer: ContainerStyle {
     /// Sets the gap between rows. `12`.
     #[inline(always)]
     fn gap_y_12(self) -> Self { self.op(Op::Gap(2, 48.0)) }
+    /// Sets the gap between rows. `14`.
+    #[inline(always)]
+    fn gap_y_14(self) -> Self { self.op(Op::Gap(2, 56.0)) }
+    /// Sets the gap between rows. `28`.
+    #[inline(always)]
+    fn gap_y_28(self) -> Self { self.op(Op::Gap(2, 112.0)) }
+    /// Sets the gap between rows. `36`.
+    #[inline(always)]
+    fn gap_y_36(self) -> Self { self.op(Op::Gap(2, 144.0)) }
+    /// Sets the gap between rows. `44`.
+    #[inline(always)]
+    fn gap_y_44(self) -> Self { self.op(Op::Gap(2, 176.0)) }
+    /// Sets the gap between rows. `52`.
+    #[inline(always)]
+    fn gap_y_52(self) -> Self { self.op(Op::Gap(2, 208.0)) }
+    /// Sets the gap between rows. `60`.
+    #[inline(always)]
+    fn gap_y_60(self) -> Self { self.op(Op::Gap(2, 240.0)) }
     /// Sets the gap between rows. `16`.
     #[inline(always)]
     fn gap_y_16(self) -> Self { self.op(Op::Gap(2, 64.0)) }
@@ -3181,1345 +3523,1597 @@ impl<T: ContainerStyle> TailwindContainer for T {}
 pub trait TailwindMargins: Margins {
     /// Sets the margin. `0`.
     #[inline(always)]
-    fn m_0(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(0.0))) }
+    fn m_0(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(0.0))) }
     /// Sets the margin. `0`.
     #[inline(always)]
-    fn m_neg_0(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-0.0))) }
+    fn m_neg_0(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-0.0))) }
     /// Sets the margin. `0p5`.
     #[inline(always)]
-    fn m_0p5(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(2.0))) }
+    fn m_0p5(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(2.0))) }
     /// Sets the margin. `0p5`.
     #[inline(always)]
-    fn m_neg_0p5(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-2.0))) }
+    fn m_neg_0p5(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-2.0))) }
     /// Sets the margin. `1`.
     #[inline(always)]
-    fn m_1(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(4.0))) }
+    fn m_1(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(4.0))) }
     /// Sets the margin. `1`.
     #[inline(always)]
-    fn m_neg_1(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-4.0))) }
+    fn m_neg_1(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-4.0))) }
     /// Sets the margin. `1p5`.
     #[inline(always)]
-    fn m_1p5(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(6.0))) }
+    fn m_1p5(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(6.0))) }
     /// Sets the margin. `1p5`.
     #[inline(always)]
-    fn m_neg_1p5(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-6.0))) }
+    fn m_neg_1p5(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-6.0))) }
     /// Sets the margin. `2`.
     #[inline(always)]
-    fn m_2(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(8.0))) }
+    fn m_2(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(8.0))) }
     /// Sets the margin. `2`.
     #[inline(always)]
-    fn m_neg_2(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-8.0))) }
+    fn m_neg_2(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-8.0))) }
     /// Sets the margin. `2p5`.
     #[inline(always)]
-    fn m_2p5(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(10.0))) }
+    fn m_2p5(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(10.0))) }
     /// Sets the margin. `2p5`.
     #[inline(always)]
-    fn m_neg_2p5(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-10.0))) }
+    fn m_neg_2p5(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-10.0))) }
     /// Sets the margin. `3`.
     #[inline(always)]
-    fn m_3(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(12.0))) }
+    fn m_3(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(12.0))) }
     /// Sets the margin. `3`.
     #[inline(always)]
-    fn m_neg_3(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-12.0))) }
+    fn m_neg_3(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-12.0))) }
     /// Sets the margin. `3p5`.
     #[inline(always)]
-    fn m_3p5(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(14.0))) }
+    fn m_3p5(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(14.0))) }
     /// Sets the margin. `3p5`.
     #[inline(always)]
-    fn m_neg_3p5(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-14.0))) }
+    fn m_neg_3p5(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-14.0))) }
     /// Sets the margin. `4`.
     #[inline(always)]
-    fn m_4(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(16.0))) }
+    fn m_4(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(16.0))) }
     /// Sets the margin. `4`.
     #[inline(always)]
-    fn m_neg_4(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-16.0))) }
+    fn m_neg_4(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-16.0))) }
     /// Sets the margin. `5`.
     #[inline(always)]
-    fn m_5(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(20.0))) }
+    fn m_5(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(20.0))) }
     /// Sets the margin. `5`.
     #[inline(always)]
-    fn m_neg_5(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-20.0))) }
+    fn m_neg_5(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-20.0))) }
     /// Sets the margin. `6`.
     #[inline(always)]
-    fn m_6(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(24.0))) }
+    fn m_6(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(24.0))) }
     /// Sets the margin. `6`.
     #[inline(always)]
-    fn m_neg_6(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-24.0))) }
+    fn m_neg_6(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-24.0))) }
     /// Sets the margin. `7`.
     #[inline(always)]
-    fn m_7(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(28.0))) }
+    fn m_7(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(28.0))) }
     /// Sets the margin. `7`.
     #[inline(always)]
-    fn m_neg_7(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-28.0))) }
+    fn m_neg_7(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-28.0))) }
     /// Sets the margin. `8`.
     #[inline(always)]
-    fn m_8(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(32.0))) }
+    fn m_8(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(32.0))) }
     /// Sets the margin. `8`.
     #[inline(always)]
-    fn m_neg_8(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-32.0))) }
+    fn m_neg_8(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-32.0))) }
     /// Sets the margin. `9`.
     #[inline(always)]
-    fn m_9(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(36.0))) }
+    fn m_9(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(36.0))) }
     /// Sets the margin. `9`.
     #[inline(always)]
-    fn m_neg_9(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-36.0))) }
+    fn m_neg_9(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-36.0))) }
     /// Sets the margin. `10`.
     #[inline(always)]
-    fn m_10(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(40.0))) }
+    fn m_10(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(40.0))) }
     /// Sets the margin. `10`.
     #[inline(always)]
-    fn m_neg_10(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-40.0))) }
+    fn m_neg_10(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-40.0))) }
     /// Sets the margin. `11`.
     #[inline(always)]
-    fn m_11(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(44.0))) }
+    fn m_11(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(44.0))) }
     /// Sets the margin. `11`.
     #[inline(always)]
-    fn m_neg_11(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-44.0))) }
+    fn m_neg_11(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-44.0))) }
     /// Sets the margin. `12`.
     #[inline(always)]
-    fn m_12(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(48.0))) }
+    fn m_12(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(48.0))) }
+    /// Sets the margin. `14`.
+    #[inline(always)]
+    fn m_14(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(56.0))) }
+    /// Sets the margin. `28`.
+    #[inline(always)]
+    fn m_28(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(112.0))) }
+    /// Sets the margin. `36`.
+    #[inline(always)]
+    fn m_36(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(144.0))) }
+    /// Sets the margin. `44`.
+    #[inline(always)]
+    fn m_44(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(176.0))) }
+    /// Sets the margin. `52`.
+    #[inline(always)]
+    fn m_52(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(208.0))) }
+    /// Sets the margin. `60`.
+    #[inline(always)]
+    fn m_60(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(240.0))) }
     /// Sets the margin. `12`.
     #[inline(always)]
-    fn m_neg_12(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-48.0))) }
+    fn m_neg_12(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-48.0))) }
+    /// Sets the margin. `14`.
+    #[inline(always)]
+    fn m_neg_14(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-56.0))) }
+    /// Sets the margin. `28`.
+    #[inline(always)]
+    fn m_neg_28(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-112.0))) }
+    /// Sets the margin. `36`.
+    #[inline(always)]
+    fn m_neg_36(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-144.0))) }
+    /// Sets the margin. `44`.
+    #[inline(always)]
+    fn m_neg_44(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-176.0))) }
+    /// Sets the margin. `52`.
+    #[inline(always)]
+    fn m_neg_52(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-208.0))) }
+    /// Sets the margin. `60`.
+    #[inline(always)]
+    fn m_neg_60(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-240.0))) }
     /// Sets the margin. `16`.
     #[inline(always)]
-    fn m_16(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(64.0))) }
+    fn m_16(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(64.0))) }
     /// Sets the margin. `16`.
     #[inline(always)]
-    fn m_neg_16(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-64.0))) }
+    fn m_neg_16(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-64.0))) }
     /// Sets the margin. `20`.
     #[inline(always)]
-    fn m_20(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(80.0))) }
+    fn m_20(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(80.0))) }
     /// Sets the margin. `20`.
     #[inline(always)]
-    fn m_neg_20(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-80.0))) }
+    fn m_neg_20(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-80.0))) }
     /// Sets the margin. `24`.
     #[inline(always)]
-    fn m_24(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(96.0))) }
+    fn m_24(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(96.0))) }
     /// Sets the margin. `24`.
     #[inline(always)]
-    fn m_neg_24(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-96.0))) }
+    fn m_neg_24(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-96.0))) }
     /// Sets the margin. `32`.
     #[inline(always)]
-    fn m_32(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(128.0))) }
+    fn m_32(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(128.0))) }
     /// Sets the margin. `32`.
     #[inline(always)]
-    fn m_neg_32(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-128.0))) }
+    fn m_neg_32(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-128.0))) }
     /// Sets the margin. `40`.
     #[inline(always)]
-    fn m_40(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(160.0))) }
+    fn m_40(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(160.0))) }
     /// Sets the margin. `40`.
     #[inline(always)]
-    fn m_neg_40(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-160.0))) }
+    fn m_neg_40(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-160.0))) }
     /// Sets the margin. `48`.
     #[inline(always)]
-    fn m_48(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(192.0))) }
+    fn m_48(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(192.0))) }
     /// Sets the margin. `48`.
     #[inline(always)]
-    fn m_neg_48(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-192.0))) }
+    fn m_neg_48(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-192.0))) }
     /// Sets the margin. `56`.
     #[inline(always)]
-    fn m_56(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(224.0))) }
+    fn m_56(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(224.0))) }
     /// Sets the margin. `56`.
     #[inline(always)]
-    fn m_neg_56(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-224.0))) }
+    fn m_neg_56(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-224.0))) }
     /// Sets the margin. `64`.
     #[inline(always)]
-    fn m_64(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(256.0))) }
+    fn m_64(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(256.0))) }
     /// Sets the margin. `64`.
     #[inline(always)]
-    fn m_neg_64(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-256.0))) }
+    fn m_neg_64(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-256.0))) }
     /// Sets the margin. `72`.
     #[inline(always)]
-    fn m_72(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(288.0))) }
+    fn m_72(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(288.0))) }
     /// Sets the margin. `72`.
     #[inline(always)]
-    fn m_neg_72(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-288.0))) }
+    fn m_neg_72(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-288.0))) }
     /// Sets the margin. `80`.
     #[inline(always)]
-    fn m_80(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(320.0))) }
+    fn m_80(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(320.0))) }
     /// Sets the margin. `80`.
     #[inline(always)]
-    fn m_neg_80(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-320.0))) }
+    fn m_neg_80(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-320.0))) }
     /// Sets the margin. `96`.
     #[inline(always)]
-    fn m_96(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(384.0))) }
+    fn m_96(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(384.0))) }
     /// Sets the margin. `96`.
     #[inline(always)]
-    fn m_neg_96(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-384.0))) }
+    fn m_neg_96(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-384.0))) }
     /// Sets the margin. `112`.
     #[inline(always)]
-    fn m_112(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(448.0))) }
+    fn m_112(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(448.0))) }
     /// Sets the margin. `112`.
     #[inline(always)]
-    fn m_neg_112(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-448.0))) }
+    fn m_neg_112(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-448.0))) }
     /// Sets the margin. `128`.
     #[inline(always)]
-    fn m_128(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(512.0))) }
+    fn m_128(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(512.0))) }
     /// Sets the margin. `128`.
     #[inline(always)]
-    fn m_neg_128(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-512.0))) }
+    fn m_neg_128(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-512.0))) }
     /// Sets the margin. `auto`.
     #[inline(always)]
-    fn m_auto(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Auto)) }
+    fn m_auto(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Auto)) }
     /// Sets the margin. `px`.
     #[inline(always)]
-    fn m_px(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(1.0))) }
+    fn m_px(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(1.0))) }
     /// Sets the margin. `px`.
     #[inline(always)]
-    fn m_neg_px(self) -> Self { self.op(Op::Margin(ALL, MarginValue::Px(-1.0))) }
+    fn m_neg_px(self) -> Self { self.item_op(Op::Margin(ALL, MarginValue::Px(-1.0))) }
     /// Sets the margin.
     #[inline(always)]
     fn m(self, margin: impl Into<MarginValue>) -> Self { self.margin(Sides::ALL, margin) }
     /// Sets the top margin. `0`.
     #[inline(always)]
-    fn mt_0(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(0.0))) }
+    fn mt_0(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(0.0))) }
     /// Sets the top margin. `0`.
     #[inline(always)]
-    fn mt_neg_0(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-0.0))) }
+    fn mt_neg_0(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-0.0))) }
     /// Sets the top margin. `0p5`.
     #[inline(always)]
-    fn mt_0p5(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(2.0))) }
+    fn mt_0p5(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(2.0))) }
     /// Sets the top margin. `0p5`.
     #[inline(always)]
-    fn mt_neg_0p5(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-2.0))) }
+    fn mt_neg_0p5(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-2.0))) }
     /// Sets the top margin. `1`.
     #[inline(always)]
-    fn mt_1(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(4.0))) }
+    fn mt_1(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(4.0))) }
     /// Sets the top margin. `1`.
     #[inline(always)]
-    fn mt_neg_1(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-4.0))) }
+    fn mt_neg_1(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-4.0))) }
     /// Sets the top margin. `1p5`.
     #[inline(always)]
-    fn mt_1p5(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(6.0))) }
+    fn mt_1p5(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(6.0))) }
     /// Sets the top margin. `1p5`.
     #[inline(always)]
-    fn mt_neg_1p5(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-6.0))) }
+    fn mt_neg_1p5(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-6.0))) }
     /// Sets the top margin. `2`.
     #[inline(always)]
-    fn mt_2(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(8.0))) }
+    fn mt_2(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(8.0))) }
     /// Sets the top margin. `2`.
     #[inline(always)]
-    fn mt_neg_2(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-8.0))) }
+    fn mt_neg_2(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-8.0))) }
     /// Sets the top margin. `2p5`.
     #[inline(always)]
-    fn mt_2p5(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(10.0))) }
+    fn mt_2p5(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(10.0))) }
     /// Sets the top margin. `2p5`.
     #[inline(always)]
-    fn mt_neg_2p5(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-10.0))) }
+    fn mt_neg_2p5(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-10.0))) }
     /// Sets the top margin. `3`.
     #[inline(always)]
-    fn mt_3(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(12.0))) }
+    fn mt_3(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(12.0))) }
     /// Sets the top margin. `3`.
     #[inline(always)]
-    fn mt_neg_3(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-12.0))) }
+    fn mt_neg_3(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-12.0))) }
     /// Sets the top margin. `3p5`.
     #[inline(always)]
-    fn mt_3p5(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(14.0))) }
+    fn mt_3p5(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(14.0))) }
     /// Sets the top margin. `3p5`.
     #[inline(always)]
-    fn mt_neg_3p5(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-14.0))) }
+    fn mt_neg_3p5(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-14.0))) }
     /// Sets the top margin. `4`.
     #[inline(always)]
-    fn mt_4(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(16.0))) }
+    fn mt_4(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(16.0))) }
     /// Sets the top margin. `4`.
     #[inline(always)]
-    fn mt_neg_4(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-16.0))) }
+    fn mt_neg_4(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-16.0))) }
     /// Sets the top margin. `5`.
     #[inline(always)]
-    fn mt_5(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(20.0))) }
+    fn mt_5(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(20.0))) }
     /// Sets the top margin. `5`.
     #[inline(always)]
-    fn mt_neg_5(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-20.0))) }
+    fn mt_neg_5(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-20.0))) }
     /// Sets the top margin. `6`.
     #[inline(always)]
-    fn mt_6(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(24.0))) }
+    fn mt_6(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(24.0))) }
     /// Sets the top margin. `6`.
     #[inline(always)]
-    fn mt_neg_6(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-24.0))) }
+    fn mt_neg_6(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-24.0))) }
     /// Sets the top margin. `7`.
     #[inline(always)]
-    fn mt_7(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(28.0))) }
+    fn mt_7(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(28.0))) }
     /// Sets the top margin. `7`.
     #[inline(always)]
-    fn mt_neg_7(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-28.0))) }
+    fn mt_neg_7(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-28.0))) }
     /// Sets the top margin. `8`.
     #[inline(always)]
-    fn mt_8(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(32.0))) }
+    fn mt_8(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(32.0))) }
     /// Sets the top margin. `8`.
     #[inline(always)]
-    fn mt_neg_8(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-32.0))) }
+    fn mt_neg_8(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-32.0))) }
     /// Sets the top margin. `9`.
     #[inline(always)]
-    fn mt_9(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(36.0))) }
+    fn mt_9(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(36.0))) }
     /// Sets the top margin. `9`.
     #[inline(always)]
-    fn mt_neg_9(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-36.0))) }
+    fn mt_neg_9(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-36.0))) }
     /// Sets the top margin. `10`.
     #[inline(always)]
-    fn mt_10(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(40.0))) }
+    fn mt_10(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(40.0))) }
     /// Sets the top margin. `10`.
     #[inline(always)]
-    fn mt_neg_10(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-40.0))) }
+    fn mt_neg_10(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-40.0))) }
     /// Sets the top margin. `11`.
     #[inline(always)]
-    fn mt_11(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(44.0))) }
+    fn mt_11(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(44.0))) }
     /// Sets the top margin. `11`.
     #[inline(always)]
-    fn mt_neg_11(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-44.0))) }
+    fn mt_neg_11(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-44.0))) }
     /// Sets the top margin. `12`.
     #[inline(always)]
-    fn mt_12(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(48.0))) }
+    fn mt_12(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(48.0))) }
+    /// Sets the top margin. `14`.
+    #[inline(always)]
+    fn mt_14(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(56.0))) }
+    /// Sets the top margin. `28`.
+    #[inline(always)]
+    fn mt_28(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(112.0))) }
+    /// Sets the top margin. `36`.
+    #[inline(always)]
+    fn mt_36(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(144.0))) }
+    /// Sets the top margin. `44`.
+    #[inline(always)]
+    fn mt_44(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(176.0))) }
+    /// Sets the top margin. `52`.
+    #[inline(always)]
+    fn mt_52(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(208.0))) }
+    /// Sets the top margin. `60`.
+    #[inline(always)]
+    fn mt_60(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(240.0))) }
     /// Sets the top margin. `12`.
     #[inline(always)]
-    fn mt_neg_12(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-48.0))) }
+    fn mt_neg_12(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-48.0))) }
+    /// Sets the top margin. `14`.
+    #[inline(always)]
+    fn mt_neg_14(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-56.0))) }
+    /// Sets the top margin. `28`.
+    #[inline(always)]
+    fn mt_neg_28(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-112.0))) }
+    /// Sets the top margin. `36`.
+    #[inline(always)]
+    fn mt_neg_36(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-144.0))) }
+    /// Sets the top margin. `44`.
+    #[inline(always)]
+    fn mt_neg_44(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-176.0))) }
+    /// Sets the top margin. `52`.
+    #[inline(always)]
+    fn mt_neg_52(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-208.0))) }
+    /// Sets the top margin. `60`.
+    #[inline(always)]
+    fn mt_neg_60(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-240.0))) }
     /// Sets the top margin. `16`.
     #[inline(always)]
-    fn mt_16(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(64.0))) }
+    fn mt_16(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(64.0))) }
     /// Sets the top margin. `16`.
     #[inline(always)]
-    fn mt_neg_16(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-64.0))) }
+    fn mt_neg_16(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-64.0))) }
     /// Sets the top margin. `20`.
     #[inline(always)]
-    fn mt_20(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(80.0))) }
+    fn mt_20(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(80.0))) }
     /// Sets the top margin. `20`.
     #[inline(always)]
-    fn mt_neg_20(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-80.0))) }
+    fn mt_neg_20(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-80.0))) }
     /// Sets the top margin. `24`.
     #[inline(always)]
-    fn mt_24(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(96.0))) }
+    fn mt_24(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(96.0))) }
     /// Sets the top margin. `24`.
     #[inline(always)]
-    fn mt_neg_24(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-96.0))) }
+    fn mt_neg_24(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-96.0))) }
     /// Sets the top margin. `32`.
     #[inline(always)]
-    fn mt_32(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(128.0))) }
+    fn mt_32(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(128.0))) }
     /// Sets the top margin. `32`.
     #[inline(always)]
-    fn mt_neg_32(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-128.0))) }
+    fn mt_neg_32(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-128.0))) }
     /// Sets the top margin. `40`.
     #[inline(always)]
-    fn mt_40(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(160.0))) }
+    fn mt_40(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(160.0))) }
     /// Sets the top margin. `40`.
     #[inline(always)]
-    fn mt_neg_40(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-160.0))) }
+    fn mt_neg_40(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-160.0))) }
     /// Sets the top margin. `48`.
     #[inline(always)]
-    fn mt_48(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(192.0))) }
+    fn mt_48(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(192.0))) }
     /// Sets the top margin. `48`.
     #[inline(always)]
-    fn mt_neg_48(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-192.0))) }
+    fn mt_neg_48(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-192.0))) }
     /// Sets the top margin. `56`.
     #[inline(always)]
-    fn mt_56(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(224.0))) }
+    fn mt_56(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(224.0))) }
     /// Sets the top margin. `56`.
     #[inline(always)]
-    fn mt_neg_56(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-224.0))) }
+    fn mt_neg_56(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-224.0))) }
     /// Sets the top margin. `64`.
     #[inline(always)]
-    fn mt_64(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(256.0))) }
+    fn mt_64(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(256.0))) }
     /// Sets the top margin. `64`.
     #[inline(always)]
-    fn mt_neg_64(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-256.0))) }
+    fn mt_neg_64(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-256.0))) }
     /// Sets the top margin. `72`.
     #[inline(always)]
-    fn mt_72(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(288.0))) }
+    fn mt_72(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(288.0))) }
     /// Sets the top margin. `72`.
     #[inline(always)]
-    fn mt_neg_72(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-288.0))) }
+    fn mt_neg_72(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-288.0))) }
     /// Sets the top margin. `80`.
     #[inline(always)]
-    fn mt_80(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(320.0))) }
+    fn mt_80(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(320.0))) }
     /// Sets the top margin. `80`.
     #[inline(always)]
-    fn mt_neg_80(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-320.0))) }
+    fn mt_neg_80(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-320.0))) }
     /// Sets the top margin. `96`.
     #[inline(always)]
-    fn mt_96(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(384.0))) }
+    fn mt_96(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(384.0))) }
     /// Sets the top margin. `96`.
     #[inline(always)]
-    fn mt_neg_96(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-384.0))) }
+    fn mt_neg_96(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-384.0))) }
     /// Sets the top margin. `112`.
     #[inline(always)]
-    fn mt_112(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(448.0))) }
+    fn mt_112(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(448.0))) }
     /// Sets the top margin. `112`.
     #[inline(always)]
-    fn mt_neg_112(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-448.0))) }
+    fn mt_neg_112(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-448.0))) }
     /// Sets the top margin. `128`.
     #[inline(always)]
-    fn mt_128(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(512.0))) }
+    fn mt_128(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(512.0))) }
     /// Sets the top margin. `128`.
     #[inline(always)]
-    fn mt_neg_128(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-512.0))) }
+    fn mt_neg_128(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-512.0))) }
     /// Sets the top margin. `auto`.
     #[inline(always)]
-    fn mt_auto(self) -> Self { self.op(Op::Margin(T, MarginValue::Auto)) }
+    fn mt_auto(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Auto)) }
     /// Sets the top margin. `px`.
     #[inline(always)]
-    fn mt_px(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(1.0))) }
+    fn mt_px(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(1.0))) }
     /// Sets the top margin. `px`.
     #[inline(always)]
-    fn mt_neg_px(self) -> Self { self.op(Op::Margin(T, MarginValue::Px(-1.0))) }
+    fn mt_neg_px(self) -> Self { self.item_op(Op::Margin(T, MarginValue::Px(-1.0))) }
     /// Sets the top margin.
     #[inline(always)]
     fn mt(self, margin: impl Into<MarginValue>) -> Self { self.margin(Sides::TOP, margin) }
     /// Sets the bottom margin. `0`.
     #[inline(always)]
-    fn mb_0(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(0.0))) }
+    fn mb_0(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(0.0))) }
     /// Sets the bottom margin. `0`.
     #[inline(always)]
-    fn mb_neg_0(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-0.0))) }
+    fn mb_neg_0(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-0.0))) }
     /// Sets the bottom margin. `0p5`.
     #[inline(always)]
-    fn mb_0p5(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(2.0))) }
+    fn mb_0p5(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(2.0))) }
     /// Sets the bottom margin. `0p5`.
     #[inline(always)]
-    fn mb_neg_0p5(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-2.0))) }
+    fn mb_neg_0p5(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-2.0))) }
     /// Sets the bottom margin. `1`.
     #[inline(always)]
-    fn mb_1(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(4.0))) }
+    fn mb_1(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(4.0))) }
     /// Sets the bottom margin. `1`.
     #[inline(always)]
-    fn mb_neg_1(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-4.0))) }
+    fn mb_neg_1(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-4.0))) }
     /// Sets the bottom margin. `1p5`.
     #[inline(always)]
-    fn mb_1p5(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(6.0))) }
+    fn mb_1p5(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(6.0))) }
     /// Sets the bottom margin. `1p5`.
     #[inline(always)]
-    fn mb_neg_1p5(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-6.0))) }
+    fn mb_neg_1p5(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-6.0))) }
     /// Sets the bottom margin. `2`.
     #[inline(always)]
-    fn mb_2(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(8.0))) }
+    fn mb_2(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(8.0))) }
     /// Sets the bottom margin. `2`.
     #[inline(always)]
-    fn mb_neg_2(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-8.0))) }
+    fn mb_neg_2(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-8.0))) }
     /// Sets the bottom margin. `2p5`.
     #[inline(always)]
-    fn mb_2p5(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(10.0))) }
+    fn mb_2p5(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(10.0))) }
     /// Sets the bottom margin. `2p5`.
     #[inline(always)]
-    fn mb_neg_2p5(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-10.0))) }
+    fn mb_neg_2p5(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-10.0))) }
     /// Sets the bottom margin. `3`.
     #[inline(always)]
-    fn mb_3(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(12.0))) }
+    fn mb_3(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(12.0))) }
     /// Sets the bottom margin. `3`.
     #[inline(always)]
-    fn mb_neg_3(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-12.0))) }
+    fn mb_neg_3(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-12.0))) }
     /// Sets the bottom margin. `3p5`.
     #[inline(always)]
-    fn mb_3p5(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(14.0))) }
+    fn mb_3p5(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(14.0))) }
     /// Sets the bottom margin. `3p5`.
     #[inline(always)]
-    fn mb_neg_3p5(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-14.0))) }
+    fn mb_neg_3p5(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-14.0))) }
     /// Sets the bottom margin. `4`.
     #[inline(always)]
-    fn mb_4(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(16.0))) }
+    fn mb_4(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(16.0))) }
     /// Sets the bottom margin. `4`.
     #[inline(always)]
-    fn mb_neg_4(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-16.0))) }
+    fn mb_neg_4(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-16.0))) }
     /// Sets the bottom margin. `5`.
     #[inline(always)]
-    fn mb_5(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(20.0))) }
+    fn mb_5(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(20.0))) }
     /// Sets the bottom margin. `5`.
     #[inline(always)]
-    fn mb_neg_5(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-20.0))) }
+    fn mb_neg_5(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-20.0))) }
     /// Sets the bottom margin. `6`.
     #[inline(always)]
-    fn mb_6(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(24.0))) }
+    fn mb_6(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(24.0))) }
     /// Sets the bottom margin. `6`.
     #[inline(always)]
-    fn mb_neg_6(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-24.0))) }
+    fn mb_neg_6(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-24.0))) }
     /// Sets the bottom margin. `7`.
     #[inline(always)]
-    fn mb_7(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(28.0))) }
+    fn mb_7(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(28.0))) }
     /// Sets the bottom margin. `7`.
     #[inline(always)]
-    fn mb_neg_7(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-28.0))) }
+    fn mb_neg_7(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-28.0))) }
     /// Sets the bottom margin. `8`.
     #[inline(always)]
-    fn mb_8(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(32.0))) }
+    fn mb_8(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(32.0))) }
     /// Sets the bottom margin. `8`.
     #[inline(always)]
-    fn mb_neg_8(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-32.0))) }
+    fn mb_neg_8(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-32.0))) }
     /// Sets the bottom margin. `9`.
     #[inline(always)]
-    fn mb_9(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(36.0))) }
+    fn mb_9(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(36.0))) }
     /// Sets the bottom margin. `9`.
     #[inline(always)]
-    fn mb_neg_9(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-36.0))) }
+    fn mb_neg_9(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-36.0))) }
     /// Sets the bottom margin. `10`.
     #[inline(always)]
-    fn mb_10(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(40.0))) }
+    fn mb_10(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(40.0))) }
     /// Sets the bottom margin. `10`.
     #[inline(always)]
-    fn mb_neg_10(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-40.0))) }
+    fn mb_neg_10(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-40.0))) }
     /// Sets the bottom margin. `11`.
     #[inline(always)]
-    fn mb_11(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(44.0))) }
+    fn mb_11(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(44.0))) }
     /// Sets the bottom margin. `11`.
     #[inline(always)]
-    fn mb_neg_11(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-44.0))) }
+    fn mb_neg_11(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-44.0))) }
     /// Sets the bottom margin. `12`.
     #[inline(always)]
-    fn mb_12(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(48.0))) }
+    fn mb_12(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(48.0))) }
+    /// Sets the bottom margin. `14`.
+    #[inline(always)]
+    fn mb_14(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(56.0))) }
+    /// Sets the bottom margin. `28`.
+    #[inline(always)]
+    fn mb_28(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(112.0))) }
+    /// Sets the bottom margin. `36`.
+    #[inline(always)]
+    fn mb_36(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(144.0))) }
+    /// Sets the bottom margin. `44`.
+    #[inline(always)]
+    fn mb_44(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(176.0))) }
+    /// Sets the bottom margin. `52`.
+    #[inline(always)]
+    fn mb_52(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(208.0))) }
+    /// Sets the bottom margin. `60`.
+    #[inline(always)]
+    fn mb_60(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(240.0))) }
     /// Sets the bottom margin. `12`.
     #[inline(always)]
-    fn mb_neg_12(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-48.0))) }
+    fn mb_neg_12(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-48.0))) }
+    /// Sets the bottom margin. `14`.
+    #[inline(always)]
+    fn mb_neg_14(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-56.0))) }
+    /// Sets the bottom margin. `28`.
+    #[inline(always)]
+    fn mb_neg_28(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-112.0))) }
+    /// Sets the bottom margin. `36`.
+    #[inline(always)]
+    fn mb_neg_36(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-144.0))) }
+    /// Sets the bottom margin. `44`.
+    #[inline(always)]
+    fn mb_neg_44(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-176.0))) }
+    /// Sets the bottom margin. `52`.
+    #[inline(always)]
+    fn mb_neg_52(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-208.0))) }
+    /// Sets the bottom margin. `60`.
+    #[inline(always)]
+    fn mb_neg_60(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-240.0))) }
     /// Sets the bottom margin. `16`.
     #[inline(always)]
-    fn mb_16(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(64.0))) }
+    fn mb_16(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(64.0))) }
     /// Sets the bottom margin. `16`.
     #[inline(always)]
-    fn mb_neg_16(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-64.0))) }
+    fn mb_neg_16(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-64.0))) }
     /// Sets the bottom margin. `20`.
     #[inline(always)]
-    fn mb_20(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(80.0))) }
+    fn mb_20(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(80.0))) }
     /// Sets the bottom margin. `20`.
     #[inline(always)]
-    fn mb_neg_20(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-80.0))) }
+    fn mb_neg_20(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-80.0))) }
     /// Sets the bottom margin. `24`.
     #[inline(always)]
-    fn mb_24(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(96.0))) }
+    fn mb_24(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(96.0))) }
     /// Sets the bottom margin. `24`.
     #[inline(always)]
-    fn mb_neg_24(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-96.0))) }
+    fn mb_neg_24(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-96.0))) }
     /// Sets the bottom margin. `32`.
     #[inline(always)]
-    fn mb_32(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(128.0))) }
+    fn mb_32(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(128.0))) }
     /// Sets the bottom margin. `32`.
     #[inline(always)]
-    fn mb_neg_32(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-128.0))) }
+    fn mb_neg_32(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-128.0))) }
     /// Sets the bottom margin. `40`.
     #[inline(always)]
-    fn mb_40(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(160.0))) }
+    fn mb_40(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(160.0))) }
     /// Sets the bottom margin. `40`.
     #[inline(always)]
-    fn mb_neg_40(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-160.0))) }
+    fn mb_neg_40(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-160.0))) }
     /// Sets the bottom margin. `48`.
     #[inline(always)]
-    fn mb_48(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(192.0))) }
+    fn mb_48(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(192.0))) }
     /// Sets the bottom margin. `48`.
     #[inline(always)]
-    fn mb_neg_48(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-192.0))) }
+    fn mb_neg_48(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-192.0))) }
     /// Sets the bottom margin. `56`.
     #[inline(always)]
-    fn mb_56(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(224.0))) }
+    fn mb_56(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(224.0))) }
     /// Sets the bottom margin. `56`.
     #[inline(always)]
-    fn mb_neg_56(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-224.0))) }
+    fn mb_neg_56(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-224.0))) }
     /// Sets the bottom margin. `64`.
     #[inline(always)]
-    fn mb_64(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(256.0))) }
+    fn mb_64(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(256.0))) }
     /// Sets the bottom margin. `64`.
     #[inline(always)]
-    fn mb_neg_64(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-256.0))) }
+    fn mb_neg_64(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-256.0))) }
     /// Sets the bottom margin. `72`.
     #[inline(always)]
-    fn mb_72(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(288.0))) }
+    fn mb_72(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(288.0))) }
     /// Sets the bottom margin. `72`.
     #[inline(always)]
-    fn mb_neg_72(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-288.0))) }
+    fn mb_neg_72(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-288.0))) }
     /// Sets the bottom margin. `80`.
     #[inline(always)]
-    fn mb_80(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(320.0))) }
+    fn mb_80(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(320.0))) }
     /// Sets the bottom margin. `80`.
     #[inline(always)]
-    fn mb_neg_80(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-320.0))) }
+    fn mb_neg_80(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-320.0))) }
     /// Sets the bottom margin. `96`.
     #[inline(always)]
-    fn mb_96(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(384.0))) }
+    fn mb_96(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(384.0))) }
     /// Sets the bottom margin. `96`.
     #[inline(always)]
-    fn mb_neg_96(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-384.0))) }
+    fn mb_neg_96(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-384.0))) }
     /// Sets the bottom margin. `112`.
     #[inline(always)]
-    fn mb_112(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(448.0))) }
+    fn mb_112(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(448.0))) }
     /// Sets the bottom margin. `112`.
     #[inline(always)]
-    fn mb_neg_112(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-448.0))) }
+    fn mb_neg_112(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-448.0))) }
     /// Sets the bottom margin. `128`.
     #[inline(always)]
-    fn mb_128(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(512.0))) }
+    fn mb_128(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(512.0))) }
     /// Sets the bottom margin. `128`.
     #[inline(always)]
-    fn mb_neg_128(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-512.0))) }
+    fn mb_neg_128(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-512.0))) }
     /// Sets the bottom margin. `auto`.
     #[inline(always)]
-    fn mb_auto(self) -> Self { self.op(Op::Margin(B, MarginValue::Auto)) }
+    fn mb_auto(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Auto)) }
     /// Sets the bottom margin. `px`.
     #[inline(always)]
-    fn mb_px(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(1.0))) }
+    fn mb_px(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(1.0))) }
     /// Sets the bottom margin. `px`.
     #[inline(always)]
-    fn mb_neg_px(self) -> Self { self.op(Op::Margin(B, MarginValue::Px(-1.0))) }
+    fn mb_neg_px(self) -> Self { self.item_op(Op::Margin(B, MarginValue::Px(-1.0))) }
     /// Sets the bottom margin.
     #[inline(always)]
     fn mb(self, margin: impl Into<MarginValue>) -> Self { self.margin(Sides::BOTTOM, margin) }
     /// Sets the left margin. `0`.
     #[inline(always)]
-    fn ml_0(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(0.0))) }
+    fn ml_0(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(0.0))) }
     /// Sets the left margin. `0`.
     #[inline(always)]
-    fn ml_neg_0(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-0.0))) }
+    fn ml_neg_0(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-0.0))) }
     /// Sets the left margin. `0p5`.
     #[inline(always)]
-    fn ml_0p5(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(2.0))) }
+    fn ml_0p5(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(2.0))) }
     /// Sets the left margin. `0p5`.
     #[inline(always)]
-    fn ml_neg_0p5(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-2.0))) }
+    fn ml_neg_0p5(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-2.0))) }
     /// Sets the left margin. `1`.
     #[inline(always)]
-    fn ml_1(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(4.0))) }
+    fn ml_1(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(4.0))) }
     /// Sets the left margin. `1`.
     #[inline(always)]
-    fn ml_neg_1(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-4.0))) }
+    fn ml_neg_1(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-4.0))) }
     /// Sets the left margin. `1p5`.
     #[inline(always)]
-    fn ml_1p5(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(6.0))) }
+    fn ml_1p5(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(6.0))) }
     /// Sets the left margin. `1p5`.
     #[inline(always)]
-    fn ml_neg_1p5(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-6.0))) }
+    fn ml_neg_1p5(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-6.0))) }
     /// Sets the left margin. `2`.
     #[inline(always)]
-    fn ml_2(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(8.0))) }
+    fn ml_2(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(8.0))) }
     /// Sets the left margin. `2`.
     #[inline(always)]
-    fn ml_neg_2(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-8.0))) }
+    fn ml_neg_2(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-8.0))) }
     /// Sets the left margin. `2p5`.
     #[inline(always)]
-    fn ml_2p5(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(10.0))) }
+    fn ml_2p5(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(10.0))) }
     /// Sets the left margin. `2p5`.
     #[inline(always)]
-    fn ml_neg_2p5(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-10.0))) }
+    fn ml_neg_2p5(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-10.0))) }
     /// Sets the left margin. `3`.
     #[inline(always)]
-    fn ml_3(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(12.0))) }
+    fn ml_3(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(12.0))) }
     /// Sets the left margin. `3`.
     #[inline(always)]
-    fn ml_neg_3(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-12.0))) }
+    fn ml_neg_3(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-12.0))) }
     /// Sets the left margin. `3p5`.
     #[inline(always)]
-    fn ml_3p5(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(14.0))) }
+    fn ml_3p5(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(14.0))) }
     /// Sets the left margin. `3p5`.
     #[inline(always)]
-    fn ml_neg_3p5(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-14.0))) }
+    fn ml_neg_3p5(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-14.0))) }
     /// Sets the left margin. `4`.
     #[inline(always)]
-    fn ml_4(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(16.0))) }
+    fn ml_4(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(16.0))) }
     /// Sets the left margin. `4`.
     #[inline(always)]
-    fn ml_neg_4(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-16.0))) }
+    fn ml_neg_4(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-16.0))) }
     /// Sets the left margin. `5`.
     #[inline(always)]
-    fn ml_5(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(20.0))) }
+    fn ml_5(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(20.0))) }
     /// Sets the left margin. `5`.
     #[inline(always)]
-    fn ml_neg_5(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-20.0))) }
+    fn ml_neg_5(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-20.0))) }
     /// Sets the left margin. `6`.
     #[inline(always)]
-    fn ml_6(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(24.0))) }
+    fn ml_6(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(24.0))) }
     /// Sets the left margin. `6`.
     #[inline(always)]
-    fn ml_neg_6(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-24.0))) }
+    fn ml_neg_6(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-24.0))) }
     /// Sets the left margin. `7`.
     #[inline(always)]
-    fn ml_7(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(28.0))) }
+    fn ml_7(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(28.0))) }
     /// Sets the left margin. `7`.
     #[inline(always)]
-    fn ml_neg_7(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-28.0))) }
+    fn ml_neg_7(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-28.0))) }
     /// Sets the left margin. `8`.
     #[inline(always)]
-    fn ml_8(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(32.0))) }
+    fn ml_8(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(32.0))) }
     /// Sets the left margin. `8`.
     #[inline(always)]
-    fn ml_neg_8(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-32.0))) }
+    fn ml_neg_8(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-32.0))) }
     /// Sets the left margin. `9`.
     #[inline(always)]
-    fn ml_9(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(36.0))) }
+    fn ml_9(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(36.0))) }
     /// Sets the left margin. `9`.
     #[inline(always)]
-    fn ml_neg_9(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-36.0))) }
+    fn ml_neg_9(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-36.0))) }
     /// Sets the left margin. `10`.
     #[inline(always)]
-    fn ml_10(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(40.0))) }
+    fn ml_10(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(40.0))) }
     /// Sets the left margin. `10`.
     #[inline(always)]
-    fn ml_neg_10(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-40.0))) }
+    fn ml_neg_10(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-40.0))) }
     /// Sets the left margin. `11`.
     #[inline(always)]
-    fn ml_11(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(44.0))) }
+    fn ml_11(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(44.0))) }
     /// Sets the left margin. `11`.
     #[inline(always)]
-    fn ml_neg_11(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-44.0))) }
+    fn ml_neg_11(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-44.0))) }
     /// Sets the left margin. `12`.
     #[inline(always)]
-    fn ml_12(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(48.0))) }
+    fn ml_12(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(48.0))) }
+    /// Sets the left margin. `14`.
+    #[inline(always)]
+    fn ml_14(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(56.0))) }
+    /// Sets the left margin. `28`.
+    #[inline(always)]
+    fn ml_28(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(112.0))) }
+    /// Sets the left margin. `36`.
+    #[inline(always)]
+    fn ml_36(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(144.0))) }
+    /// Sets the left margin. `44`.
+    #[inline(always)]
+    fn ml_44(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(176.0))) }
+    /// Sets the left margin. `52`.
+    #[inline(always)]
+    fn ml_52(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(208.0))) }
+    /// Sets the left margin. `60`.
+    #[inline(always)]
+    fn ml_60(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(240.0))) }
     /// Sets the left margin. `12`.
     #[inline(always)]
-    fn ml_neg_12(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-48.0))) }
+    fn ml_neg_12(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-48.0))) }
+    /// Sets the left margin. `14`.
+    #[inline(always)]
+    fn ml_neg_14(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-56.0))) }
+    /// Sets the left margin. `28`.
+    #[inline(always)]
+    fn ml_neg_28(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-112.0))) }
+    /// Sets the left margin. `36`.
+    #[inline(always)]
+    fn ml_neg_36(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-144.0))) }
+    /// Sets the left margin. `44`.
+    #[inline(always)]
+    fn ml_neg_44(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-176.0))) }
+    /// Sets the left margin. `52`.
+    #[inline(always)]
+    fn ml_neg_52(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-208.0))) }
+    /// Sets the left margin. `60`.
+    #[inline(always)]
+    fn ml_neg_60(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-240.0))) }
     /// Sets the left margin. `16`.
     #[inline(always)]
-    fn ml_16(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(64.0))) }
+    fn ml_16(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(64.0))) }
     /// Sets the left margin. `16`.
     #[inline(always)]
-    fn ml_neg_16(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-64.0))) }
+    fn ml_neg_16(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-64.0))) }
     /// Sets the left margin. `20`.
     #[inline(always)]
-    fn ml_20(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(80.0))) }
+    fn ml_20(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(80.0))) }
     /// Sets the left margin. `20`.
     #[inline(always)]
-    fn ml_neg_20(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-80.0))) }
+    fn ml_neg_20(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-80.0))) }
     /// Sets the left margin. `24`.
     #[inline(always)]
-    fn ml_24(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(96.0))) }
+    fn ml_24(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(96.0))) }
     /// Sets the left margin. `24`.
     #[inline(always)]
-    fn ml_neg_24(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-96.0))) }
+    fn ml_neg_24(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-96.0))) }
     /// Sets the left margin. `32`.
     #[inline(always)]
-    fn ml_32(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(128.0))) }
+    fn ml_32(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(128.0))) }
     /// Sets the left margin. `32`.
     #[inline(always)]
-    fn ml_neg_32(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-128.0))) }
+    fn ml_neg_32(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-128.0))) }
     /// Sets the left margin. `40`.
     #[inline(always)]
-    fn ml_40(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(160.0))) }
+    fn ml_40(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(160.0))) }
     /// Sets the left margin. `40`.
     #[inline(always)]
-    fn ml_neg_40(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-160.0))) }
+    fn ml_neg_40(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-160.0))) }
     /// Sets the left margin. `48`.
     #[inline(always)]
-    fn ml_48(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(192.0))) }
+    fn ml_48(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(192.0))) }
     /// Sets the left margin. `48`.
     #[inline(always)]
-    fn ml_neg_48(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-192.0))) }
+    fn ml_neg_48(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-192.0))) }
     /// Sets the left margin. `56`.
     #[inline(always)]
-    fn ml_56(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(224.0))) }
+    fn ml_56(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(224.0))) }
     /// Sets the left margin. `56`.
     #[inline(always)]
-    fn ml_neg_56(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-224.0))) }
+    fn ml_neg_56(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-224.0))) }
     /// Sets the left margin. `64`.
     #[inline(always)]
-    fn ml_64(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(256.0))) }
+    fn ml_64(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(256.0))) }
     /// Sets the left margin. `64`.
     #[inline(always)]
-    fn ml_neg_64(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-256.0))) }
+    fn ml_neg_64(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-256.0))) }
     /// Sets the left margin. `72`.
     #[inline(always)]
-    fn ml_72(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(288.0))) }
+    fn ml_72(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(288.0))) }
     /// Sets the left margin. `72`.
     #[inline(always)]
-    fn ml_neg_72(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-288.0))) }
+    fn ml_neg_72(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-288.0))) }
     /// Sets the left margin. `80`.
     #[inline(always)]
-    fn ml_80(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(320.0))) }
+    fn ml_80(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(320.0))) }
     /// Sets the left margin. `80`.
     #[inline(always)]
-    fn ml_neg_80(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-320.0))) }
+    fn ml_neg_80(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-320.0))) }
     /// Sets the left margin. `96`.
     #[inline(always)]
-    fn ml_96(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(384.0))) }
+    fn ml_96(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(384.0))) }
     /// Sets the left margin. `96`.
     #[inline(always)]
-    fn ml_neg_96(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-384.0))) }
+    fn ml_neg_96(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-384.0))) }
     /// Sets the left margin. `112`.
     #[inline(always)]
-    fn ml_112(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(448.0))) }
+    fn ml_112(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(448.0))) }
     /// Sets the left margin. `112`.
     #[inline(always)]
-    fn ml_neg_112(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-448.0))) }
+    fn ml_neg_112(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-448.0))) }
     /// Sets the left margin. `128`.
     #[inline(always)]
-    fn ml_128(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(512.0))) }
+    fn ml_128(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(512.0))) }
     /// Sets the left margin. `128`.
     #[inline(always)]
-    fn ml_neg_128(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-512.0))) }
+    fn ml_neg_128(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-512.0))) }
     /// Sets the left margin. `auto`.
     #[inline(always)]
-    fn ml_auto(self) -> Self { self.op(Op::Margin(L, MarginValue::Auto)) }
+    fn ml_auto(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Auto)) }
     /// Sets the left margin. `px`.
     #[inline(always)]
-    fn ml_px(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(1.0))) }
+    fn ml_px(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(1.0))) }
     /// Sets the left margin. `px`.
     #[inline(always)]
-    fn ml_neg_px(self) -> Self { self.op(Op::Margin(L, MarginValue::Px(-1.0))) }
+    fn ml_neg_px(self) -> Self { self.item_op(Op::Margin(L, MarginValue::Px(-1.0))) }
     /// Sets the left margin.
     #[inline(always)]
     fn ml(self, margin: impl Into<MarginValue>) -> Self { self.margin(Sides::LEFT, margin) }
     /// Sets the right margin. `0`.
     #[inline(always)]
-    fn mr_0(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(0.0))) }
+    fn mr_0(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(0.0))) }
     /// Sets the right margin. `0`.
     #[inline(always)]
-    fn mr_neg_0(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-0.0))) }
+    fn mr_neg_0(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-0.0))) }
     /// Sets the right margin. `0p5`.
     #[inline(always)]
-    fn mr_0p5(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(2.0))) }
+    fn mr_0p5(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(2.0))) }
     /// Sets the right margin. `0p5`.
     #[inline(always)]
-    fn mr_neg_0p5(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-2.0))) }
+    fn mr_neg_0p5(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-2.0))) }
     /// Sets the right margin. `1`.
     #[inline(always)]
-    fn mr_1(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(4.0))) }
+    fn mr_1(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(4.0))) }
     /// Sets the right margin. `1`.
     #[inline(always)]
-    fn mr_neg_1(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-4.0))) }
+    fn mr_neg_1(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-4.0))) }
     /// Sets the right margin. `1p5`.
     #[inline(always)]
-    fn mr_1p5(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(6.0))) }
+    fn mr_1p5(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(6.0))) }
     /// Sets the right margin. `1p5`.
     #[inline(always)]
-    fn mr_neg_1p5(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-6.0))) }
+    fn mr_neg_1p5(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-6.0))) }
     /// Sets the right margin. `2`.
     #[inline(always)]
-    fn mr_2(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(8.0))) }
+    fn mr_2(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(8.0))) }
     /// Sets the right margin. `2`.
     #[inline(always)]
-    fn mr_neg_2(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-8.0))) }
+    fn mr_neg_2(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-8.0))) }
     /// Sets the right margin. `2p5`.
     #[inline(always)]
-    fn mr_2p5(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(10.0))) }
+    fn mr_2p5(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(10.0))) }
     /// Sets the right margin. `2p5`.
     #[inline(always)]
-    fn mr_neg_2p5(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-10.0))) }
+    fn mr_neg_2p5(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-10.0))) }
     /// Sets the right margin. `3`.
     #[inline(always)]
-    fn mr_3(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(12.0))) }
+    fn mr_3(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(12.0))) }
     /// Sets the right margin. `3`.
     #[inline(always)]
-    fn mr_neg_3(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-12.0))) }
+    fn mr_neg_3(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-12.0))) }
     /// Sets the right margin. `3p5`.
     #[inline(always)]
-    fn mr_3p5(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(14.0))) }
+    fn mr_3p5(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(14.0))) }
     /// Sets the right margin. `3p5`.
     #[inline(always)]
-    fn mr_neg_3p5(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-14.0))) }
+    fn mr_neg_3p5(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-14.0))) }
     /// Sets the right margin. `4`.
     #[inline(always)]
-    fn mr_4(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(16.0))) }
+    fn mr_4(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(16.0))) }
     /// Sets the right margin. `4`.
     #[inline(always)]
-    fn mr_neg_4(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-16.0))) }
+    fn mr_neg_4(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-16.0))) }
     /// Sets the right margin. `5`.
     #[inline(always)]
-    fn mr_5(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(20.0))) }
+    fn mr_5(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(20.0))) }
     /// Sets the right margin. `5`.
     #[inline(always)]
-    fn mr_neg_5(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-20.0))) }
+    fn mr_neg_5(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-20.0))) }
     /// Sets the right margin. `6`.
     #[inline(always)]
-    fn mr_6(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(24.0))) }
+    fn mr_6(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(24.0))) }
     /// Sets the right margin. `6`.
     #[inline(always)]
-    fn mr_neg_6(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-24.0))) }
+    fn mr_neg_6(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-24.0))) }
     /// Sets the right margin. `7`.
     #[inline(always)]
-    fn mr_7(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(28.0))) }
+    fn mr_7(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(28.0))) }
     /// Sets the right margin. `7`.
     #[inline(always)]
-    fn mr_neg_7(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-28.0))) }
+    fn mr_neg_7(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-28.0))) }
     /// Sets the right margin. `8`.
     #[inline(always)]
-    fn mr_8(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(32.0))) }
+    fn mr_8(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(32.0))) }
     /// Sets the right margin. `8`.
     #[inline(always)]
-    fn mr_neg_8(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-32.0))) }
+    fn mr_neg_8(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-32.0))) }
     /// Sets the right margin. `9`.
     #[inline(always)]
-    fn mr_9(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(36.0))) }
+    fn mr_9(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(36.0))) }
     /// Sets the right margin. `9`.
     #[inline(always)]
-    fn mr_neg_9(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-36.0))) }
+    fn mr_neg_9(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-36.0))) }
     /// Sets the right margin. `10`.
     #[inline(always)]
-    fn mr_10(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(40.0))) }
+    fn mr_10(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(40.0))) }
     /// Sets the right margin. `10`.
     #[inline(always)]
-    fn mr_neg_10(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-40.0))) }
+    fn mr_neg_10(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-40.0))) }
     /// Sets the right margin. `11`.
     #[inline(always)]
-    fn mr_11(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(44.0))) }
+    fn mr_11(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(44.0))) }
     /// Sets the right margin. `11`.
     #[inline(always)]
-    fn mr_neg_11(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-44.0))) }
+    fn mr_neg_11(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-44.0))) }
     /// Sets the right margin. `12`.
     #[inline(always)]
-    fn mr_12(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(48.0))) }
+    fn mr_12(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(48.0))) }
+    /// Sets the right margin. `14`.
+    #[inline(always)]
+    fn mr_14(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(56.0))) }
+    /// Sets the right margin. `28`.
+    #[inline(always)]
+    fn mr_28(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(112.0))) }
+    /// Sets the right margin. `36`.
+    #[inline(always)]
+    fn mr_36(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(144.0))) }
+    /// Sets the right margin. `44`.
+    #[inline(always)]
+    fn mr_44(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(176.0))) }
+    /// Sets the right margin. `52`.
+    #[inline(always)]
+    fn mr_52(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(208.0))) }
+    /// Sets the right margin. `60`.
+    #[inline(always)]
+    fn mr_60(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(240.0))) }
     /// Sets the right margin. `12`.
     #[inline(always)]
-    fn mr_neg_12(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-48.0))) }
+    fn mr_neg_12(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-48.0))) }
+    /// Sets the right margin. `14`.
+    #[inline(always)]
+    fn mr_neg_14(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-56.0))) }
+    /// Sets the right margin. `28`.
+    #[inline(always)]
+    fn mr_neg_28(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-112.0))) }
+    /// Sets the right margin. `36`.
+    #[inline(always)]
+    fn mr_neg_36(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-144.0))) }
+    /// Sets the right margin. `44`.
+    #[inline(always)]
+    fn mr_neg_44(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-176.0))) }
+    /// Sets the right margin. `52`.
+    #[inline(always)]
+    fn mr_neg_52(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-208.0))) }
+    /// Sets the right margin. `60`.
+    #[inline(always)]
+    fn mr_neg_60(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-240.0))) }
     /// Sets the right margin. `16`.
     #[inline(always)]
-    fn mr_16(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(64.0))) }
+    fn mr_16(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(64.0))) }
     /// Sets the right margin. `16`.
     #[inline(always)]
-    fn mr_neg_16(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-64.0))) }
+    fn mr_neg_16(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-64.0))) }
     /// Sets the right margin. `20`.
     #[inline(always)]
-    fn mr_20(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(80.0))) }
+    fn mr_20(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(80.0))) }
     /// Sets the right margin. `20`.
     #[inline(always)]
-    fn mr_neg_20(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-80.0))) }
+    fn mr_neg_20(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-80.0))) }
     /// Sets the right margin. `24`.
     #[inline(always)]
-    fn mr_24(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(96.0))) }
+    fn mr_24(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(96.0))) }
     /// Sets the right margin. `24`.
     #[inline(always)]
-    fn mr_neg_24(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-96.0))) }
+    fn mr_neg_24(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-96.0))) }
     /// Sets the right margin. `32`.
     #[inline(always)]
-    fn mr_32(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(128.0))) }
+    fn mr_32(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(128.0))) }
     /// Sets the right margin. `32`.
     #[inline(always)]
-    fn mr_neg_32(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-128.0))) }
+    fn mr_neg_32(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-128.0))) }
     /// Sets the right margin. `40`.
     #[inline(always)]
-    fn mr_40(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(160.0))) }
+    fn mr_40(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(160.0))) }
     /// Sets the right margin. `40`.
     #[inline(always)]
-    fn mr_neg_40(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-160.0))) }
+    fn mr_neg_40(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-160.0))) }
     /// Sets the right margin. `48`.
     #[inline(always)]
-    fn mr_48(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(192.0))) }
+    fn mr_48(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(192.0))) }
     /// Sets the right margin. `48`.
     #[inline(always)]
-    fn mr_neg_48(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-192.0))) }
+    fn mr_neg_48(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-192.0))) }
     /// Sets the right margin. `56`.
     #[inline(always)]
-    fn mr_56(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(224.0))) }
+    fn mr_56(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(224.0))) }
     /// Sets the right margin. `56`.
     #[inline(always)]
-    fn mr_neg_56(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-224.0))) }
+    fn mr_neg_56(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-224.0))) }
     /// Sets the right margin. `64`.
     #[inline(always)]
-    fn mr_64(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(256.0))) }
+    fn mr_64(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(256.0))) }
     /// Sets the right margin. `64`.
     #[inline(always)]
-    fn mr_neg_64(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-256.0))) }
+    fn mr_neg_64(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-256.0))) }
     /// Sets the right margin. `72`.
     #[inline(always)]
-    fn mr_72(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(288.0))) }
+    fn mr_72(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(288.0))) }
     /// Sets the right margin. `72`.
     #[inline(always)]
-    fn mr_neg_72(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-288.0))) }
+    fn mr_neg_72(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-288.0))) }
     /// Sets the right margin. `80`.
     #[inline(always)]
-    fn mr_80(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(320.0))) }
+    fn mr_80(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(320.0))) }
     /// Sets the right margin. `80`.
     #[inline(always)]
-    fn mr_neg_80(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-320.0))) }
+    fn mr_neg_80(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-320.0))) }
     /// Sets the right margin. `96`.
     #[inline(always)]
-    fn mr_96(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(384.0))) }
+    fn mr_96(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(384.0))) }
     /// Sets the right margin. `96`.
     #[inline(always)]
-    fn mr_neg_96(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-384.0))) }
+    fn mr_neg_96(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-384.0))) }
     /// Sets the right margin. `112`.
     #[inline(always)]
-    fn mr_112(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(448.0))) }
+    fn mr_112(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(448.0))) }
     /// Sets the right margin. `112`.
     #[inline(always)]
-    fn mr_neg_112(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-448.0))) }
+    fn mr_neg_112(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-448.0))) }
     /// Sets the right margin. `128`.
     #[inline(always)]
-    fn mr_128(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(512.0))) }
+    fn mr_128(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(512.0))) }
     /// Sets the right margin. `128`.
     #[inline(always)]
-    fn mr_neg_128(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-512.0))) }
+    fn mr_neg_128(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-512.0))) }
     /// Sets the right margin. `auto`.
     #[inline(always)]
-    fn mr_auto(self) -> Self { self.op(Op::Margin(R, MarginValue::Auto)) }
+    fn mr_auto(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Auto)) }
     /// Sets the right margin. `px`.
     #[inline(always)]
-    fn mr_px(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(1.0))) }
+    fn mr_px(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(1.0))) }
     /// Sets the right margin. `px`.
     #[inline(always)]
-    fn mr_neg_px(self) -> Self { self.op(Op::Margin(R, MarginValue::Px(-1.0))) }
+    fn mr_neg_px(self) -> Self { self.item_op(Op::Margin(R, MarginValue::Px(-1.0))) }
     /// Sets the right margin.
     #[inline(always)]
     fn mr(self, margin: impl Into<MarginValue>) -> Self { self.margin(Sides::RIGHT, margin) }
     /// Sets the horizontal margin. `0`.
     #[inline(always)]
-    fn mx_0(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(0.0))) }
+    fn mx_0(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(0.0))) }
     /// Sets the horizontal margin. `0`.
     #[inline(always)]
-    fn mx_neg_0(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-0.0))) }
+    fn mx_neg_0(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-0.0))) }
     /// Sets the horizontal margin. `0p5`.
     #[inline(always)]
-    fn mx_0p5(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(2.0))) }
+    fn mx_0p5(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(2.0))) }
     /// Sets the horizontal margin. `0p5`.
     #[inline(always)]
-    fn mx_neg_0p5(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-2.0))) }
+    fn mx_neg_0p5(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-2.0))) }
     /// Sets the horizontal margin. `1`.
     #[inline(always)]
-    fn mx_1(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(4.0))) }
+    fn mx_1(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(4.0))) }
     /// Sets the horizontal margin. `1`.
     #[inline(always)]
-    fn mx_neg_1(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-4.0))) }
+    fn mx_neg_1(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-4.0))) }
     /// Sets the horizontal margin. `1p5`.
     #[inline(always)]
-    fn mx_1p5(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(6.0))) }
+    fn mx_1p5(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(6.0))) }
     /// Sets the horizontal margin. `1p5`.
     #[inline(always)]
-    fn mx_neg_1p5(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-6.0))) }
+    fn mx_neg_1p5(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-6.0))) }
     /// Sets the horizontal margin. `2`.
     #[inline(always)]
-    fn mx_2(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(8.0))) }
+    fn mx_2(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(8.0))) }
     /// Sets the horizontal margin. `2`.
     #[inline(always)]
-    fn mx_neg_2(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-8.0))) }
+    fn mx_neg_2(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-8.0))) }
     /// Sets the horizontal margin. `2p5`.
     #[inline(always)]
-    fn mx_2p5(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(10.0))) }
+    fn mx_2p5(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(10.0))) }
     /// Sets the horizontal margin. `2p5`.
     #[inline(always)]
-    fn mx_neg_2p5(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-10.0))) }
+    fn mx_neg_2p5(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-10.0))) }
     /// Sets the horizontal margin. `3`.
     #[inline(always)]
-    fn mx_3(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(12.0))) }
+    fn mx_3(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(12.0))) }
     /// Sets the horizontal margin. `3`.
     #[inline(always)]
-    fn mx_neg_3(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-12.0))) }
+    fn mx_neg_3(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-12.0))) }
     /// Sets the horizontal margin. `3p5`.
     #[inline(always)]
-    fn mx_3p5(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(14.0))) }
+    fn mx_3p5(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(14.0))) }
     /// Sets the horizontal margin. `3p5`.
     #[inline(always)]
-    fn mx_neg_3p5(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-14.0))) }
+    fn mx_neg_3p5(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-14.0))) }
     /// Sets the horizontal margin. `4`.
     #[inline(always)]
-    fn mx_4(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(16.0))) }
+    fn mx_4(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(16.0))) }
     /// Sets the horizontal margin. `4`.
     #[inline(always)]
-    fn mx_neg_4(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-16.0))) }
+    fn mx_neg_4(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-16.0))) }
     /// Sets the horizontal margin. `5`.
     #[inline(always)]
-    fn mx_5(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(20.0))) }
+    fn mx_5(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(20.0))) }
     /// Sets the horizontal margin. `5`.
     #[inline(always)]
-    fn mx_neg_5(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-20.0))) }
+    fn mx_neg_5(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-20.0))) }
     /// Sets the horizontal margin. `6`.
     #[inline(always)]
-    fn mx_6(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(24.0))) }
+    fn mx_6(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(24.0))) }
     /// Sets the horizontal margin. `6`.
     #[inline(always)]
-    fn mx_neg_6(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-24.0))) }
+    fn mx_neg_6(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-24.0))) }
     /// Sets the horizontal margin. `7`.
     #[inline(always)]
-    fn mx_7(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(28.0))) }
+    fn mx_7(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(28.0))) }
     /// Sets the horizontal margin. `7`.
     #[inline(always)]
-    fn mx_neg_7(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-28.0))) }
+    fn mx_neg_7(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-28.0))) }
     /// Sets the horizontal margin. `8`.
     #[inline(always)]
-    fn mx_8(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(32.0))) }
+    fn mx_8(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(32.0))) }
     /// Sets the horizontal margin. `8`.
     #[inline(always)]
-    fn mx_neg_8(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-32.0))) }
+    fn mx_neg_8(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-32.0))) }
     /// Sets the horizontal margin. `9`.
     #[inline(always)]
-    fn mx_9(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(36.0))) }
+    fn mx_9(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(36.0))) }
     /// Sets the horizontal margin. `9`.
     #[inline(always)]
-    fn mx_neg_9(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-36.0))) }
+    fn mx_neg_9(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-36.0))) }
     /// Sets the horizontal margin. `10`.
     #[inline(always)]
-    fn mx_10(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(40.0))) }
+    fn mx_10(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(40.0))) }
     /// Sets the horizontal margin. `10`.
     #[inline(always)]
-    fn mx_neg_10(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-40.0))) }
+    fn mx_neg_10(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-40.0))) }
     /// Sets the horizontal margin. `11`.
     #[inline(always)]
-    fn mx_11(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(44.0))) }
+    fn mx_11(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(44.0))) }
     /// Sets the horizontal margin. `11`.
     #[inline(always)]
-    fn mx_neg_11(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-44.0))) }
+    fn mx_neg_11(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-44.0))) }
     /// Sets the horizontal margin. `12`.
     #[inline(always)]
-    fn mx_12(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(48.0))) }
+    fn mx_12(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(48.0))) }
+    /// Sets the horizontal margin. `14`.
+    #[inline(always)]
+    fn mx_14(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(56.0))) }
+    /// Sets the horizontal margin. `28`.
+    #[inline(always)]
+    fn mx_28(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(112.0))) }
+    /// Sets the horizontal margin. `36`.
+    #[inline(always)]
+    fn mx_36(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(144.0))) }
+    /// Sets the horizontal margin. `44`.
+    #[inline(always)]
+    fn mx_44(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(176.0))) }
+    /// Sets the horizontal margin. `52`.
+    #[inline(always)]
+    fn mx_52(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(208.0))) }
+    /// Sets the horizontal margin. `60`.
+    #[inline(always)]
+    fn mx_60(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(240.0))) }
     /// Sets the horizontal margin. `12`.
     #[inline(always)]
-    fn mx_neg_12(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-48.0))) }
+    fn mx_neg_12(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-48.0))) }
+    /// Sets the horizontal margin. `14`.
+    #[inline(always)]
+    fn mx_neg_14(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-56.0))) }
+    /// Sets the horizontal margin. `28`.
+    #[inline(always)]
+    fn mx_neg_28(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-112.0))) }
+    /// Sets the horizontal margin. `36`.
+    #[inline(always)]
+    fn mx_neg_36(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-144.0))) }
+    /// Sets the horizontal margin. `44`.
+    #[inline(always)]
+    fn mx_neg_44(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-176.0))) }
+    /// Sets the horizontal margin. `52`.
+    #[inline(always)]
+    fn mx_neg_52(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-208.0))) }
+    /// Sets the horizontal margin. `60`.
+    #[inline(always)]
+    fn mx_neg_60(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-240.0))) }
     /// Sets the horizontal margin. `16`.
     #[inline(always)]
-    fn mx_16(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(64.0))) }
+    fn mx_16(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(64.0))) }
     /// Sets the horizontal margin. `16`.
     #[inline(always)]
-    fn mx_neg_16(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-64.0))) }
+    fn mx_neg_16(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-64.0))) }
     /// Sets the horizontal margin. `20`.
     #[inline(always)]
-    fn mx_20(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(80.0))) }
+    fn mx_20(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(80.0))) }
     /// Sets the horizontal margin. `20`.
     #[inline(always)]
-    fn mx_neg_20(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-80.0))) }
+    fn mx_neg_20(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-80.0))) }
     /// Sets the horizontal margin. `24`.
     #[inline(always)]
-    fn mx_24(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(96.0))) }
+    fn mx_24(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(96.0))) }
     /// Sets the horizontal margin. `24`.
     #[inline(always)]
-    fn mx_neg_24(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-96.0))) }
+    fn mx_neg_24(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-96.0))) }
     /// Sets the horizontal margin. `32`.
     #[inline(always)]
-    fn mx_32(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(128.0))) }
+    fn mx_32(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(128.0))) }
     /// Sets the horizontal margin. `32`.
     #[inline(always)]
-    fn mx_neg_32(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-128.0))) }
+    fn mx_neg_32(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-128.0))) }
     /// Sets the horizontal margin. `40`.
     #[inline(always)]
-    fn mx_40(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(160.0))) }
+    fn mx_40(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(160.0))) }
     /// Sets the horizontal margin. `40`.
     #[inline(always)]
-    fn mx_neg_40(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-160.0))) }
+    fn mx_neg_40(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-160.0))) }
     /// Sets the horizontal margin. `48`.
     #[inline(always)]
-    fn mx_48(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(192.0))) }
+    fn mx_48(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(192.0))) }
     /// Sets the horizontal margin. `48`.
     #[inline(always)]
-    fn mx_neg_48(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-192.0))) }
+    fn mx_neg_48(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-192.0))) }
     /// Sets the horizontal margin. `56`.
     #[inline(always)]
-    fn mx_56(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(224.0))) }
+    fn mx_56(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(224.0))) }
     /// Sets the horizontal margin. `56`.
     #[inline(always)]
-    fn mx_neg_56(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-224.0))) }
+    fn mx_neg_56(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-224.0))) }
     /// Sets the horizontal margin. `64`.
     #[inline(always)]
-    fn mx_64(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(256.0))) }
+    fn mx_64(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(256.0))) }
     /// Sets the horizontal margin. `64`.
     #[inline(always)]
-    fn mx_neg_64(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-256.0))) }
+    fn mx_neg_64(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-256.0))) }
     /// Sets the horizontal margin. `72`.
     #[inline(always)]
-    fn mx_72(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(288.0))) }
+    fn mx_72(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(288.0))) }
     /// Sets the horizontal margin. `72`.
     #[inline(always)]
-    fn mx_neg_72(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-288.0))) }
+    fn mx_neg_72(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-288.0))) }
     /// Sets the horizontal margin. `80`.
     #[inline(always)]
-    fn mx_80(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(320.0))) }
+    fn mx_80(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(320.0))) }
     /// Sets the horizontal margin. `80`.
     #[inline(always)]
-    fn mx_neg_80(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-320.0))) }
+    fn mx_neg_80(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-320.0))) }
     /// Sets the horizontal margin. `96`.
     #[inline(always)]
-    fn mx_96(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(384.0))) }
+    fn mx_96(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(384.0))) }
     /// Sets the horizontal margin. `96`.
     #[inline(always)]
-    fn mx_neg_96(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-384.0))) }
+    fn mx_neg_96(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-384.0))) }
     /// Sets the horizontal margin. `112`.
     #[inline(always)]
-    fn mx_112(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(448.0))) }
+    fn mx_112(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(448.0))) }
     /// Sets the horizontal margin. `112`.
     #[inline(always)]
-    fn mx_neg_112(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-448.0))) }
+    fn mx_neg_112(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-448.0))) }
     /// Sets the horizontal margin. `128`.
     #[inline(always)]
-    fn mx_128(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(512.0))) }
+    fn mx_128(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(512.0))) }
     /// Sets the horizontal margin. `128`.
     #[inline(always)]
-    fn mx_neg_128(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-512.0))) }
+    fn mx_neg_128(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-512.0))) }
     /// Sets the horizontal margin. `auto`.
     #[inline(always)]
-    fn mx_auto(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Auto)) }
+    fn mx_auto(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Auto)) }
     /// Sets the horizontal margin. `px`.
     #[inline(always)]
-    fn mx_px(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(1.0))) }
+    fn mx_px(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(1.0))) }
     /// Sets the horizontal margin. `px`.
     #[inline(always)]
-    fn mx_neg_px(self) -> Self { self.op(Op::Margin(L | R, MarginValue::Px(-1.0))) }
+    fn mx_neg_px(self) -> Self { self.item_op(Op::Margin(L | R, MarginValue::Px(-1.0))) }
     /// Sets the horizontal margin.
     #[inline(always)]
     fn mx(self, margin: impl Into<MarginValue>) -> Self { self.margin(Sides::X, margin) }
     /// Sets the vertical margin. `0`.
     #[inline(always)]
-    fn my_0(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(0.0))) }
+    fn my_0(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(0.0))) }
     /// Sets the vertical margin. `0`.
     #[inline(always)]
-    fn my_neg_0(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-0.0))) }
+    fn my_neg_0(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-0.0))) }
     /// Sets the vertical margin. `0p5`.
     #[inline(always)]
-    fn my_0p5(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(2.0))) }
+    fn my_0p5(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(2.0))) }
     /// Sets the vertical margin. `0p5`.
     #[inline(always)]
-    fn my_neg_0p5(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-2.0))) }
+    fn my_neg_0p5(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-2.0))) }
     /// Sets the vertical margin. `1`.
     #[inline(always)]
-    fn my_1(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(4.0))) }
+    fn my_1(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(4.0))) }
     /// Sets the vertical margin. `1`.
     #[inline(always)]
-    fn my_neg_1(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-4.0))) }
+    fn my_neg_1(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-4.0))) }
     /// Sets the vertical margin. `1p5`.
     #[inline(always)]
-    fn my_1p5(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(6.0))) }
+    fn my_1p5(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(6.0))) }
     /// Sets the vertical margin. `1p5`.
     #[inline(always)]
-    fn my_neg_1p5(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-6.0))) }
+    fn my_neg_1p5(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-6.0))) }
     /// Sets the vertical margin. `2`.
     #[inline(always)]
-    fn my_2(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(8.0))) }
+    fn my_2(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(8.0))) }
     /// Sets the vertical margin. `2`.
     #[inline(always)]
-    fn my_neg_2(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-8.0))) }
+    fn my_neg_2(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-8.0))) }
     /// Sets the vertical margin. `2p5`.
     #[inline(always)]
-    fn my_2p5(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(10.0))) }
+    fn my_2p5(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(10.0))) }
     /// Sets the vertical margin. `2p5`.
     #[inline(always)]
-    fn my_neg_2p5(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-10.0))) }
+    fn my_neg_2p5(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-10.0))) }
     /// Sets the vertical margin. `3`.
     #[inline(always)]
-    fn my_3(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(12.0))) }
+    fn my_3(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(12.0))) }
     /// Sets the vertical margin. `3`.
     #[inline(always)]
-    fn my_neg_3(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-12.0))) }
+    fn my_neg_3(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-12.0))) }
     /// Sets the vertical margin. `3p5`.
     #[inline(always)]
-    fn my_3p5(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(14.0))) }
+    fn my_3p5(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(14.0))) }
     /// Sets the vertical margin. `3p5`.
     #[inline(always)]
-    fn my_neg_3p5(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-14.0))) }
+    fn my_neg_3p5(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-14.0))) }
     /// Sets the vertical margin. `4`.
     #[inline(always)]
-    fn my_4(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(16.0))) }
+    fn my_4(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(16.0))) }
     /// Sets the vertical margin. `4`.
     #[inline(always)]
-    fn my_neg_4(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-16.0))) }
+    fn my_neg_4(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-16.0))) }
     /// Sets the vertical margin. `5`.
     #[inline(always)]
-    fn my_5(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(20.0))) }
+    fn my_5(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(20.0))) }
     /// Sets the vertical margin. `5`.
     #[inline(always)]
-    fn my_neg_5(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-20.0))) }
+    fn my_neg_5(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-20.0))) }
     /// Sets the vertical margin. `6`.
     #[inline(always)]
-    fn my_6(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(24.0))) }
+    fn my_6(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(24.0))) }
     /// Sets the vertical margin. `6`.
     #[inline(always)]
-    fn my_neg_6(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-24.0))) }
+    fn my_neg_6(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-24.0))) }
     /// Sets the vertical margin. `7`.
     #[inline(always)]
-    fn my_7(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(28.0))) }
+    fn my_7(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(28.0))) }
     /// Sets the vertical margin. `7`.
     #[inline(always)]
-    fn my_neg_7(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-28.0))) }
+    fn my_neg_7(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-28.0))) }
     /// Sets the vertical margin. `8`.
     #[inline(always)]
-    fn my_8(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(32.0))) }
+    fn my_8(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(32.0))) }
     /// Sets the vertical margin. `8`.
     #[inline(always)]
-    fn my_neg_8(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-32.0))) }
+    fn my_neg_8(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-32.0))) }
     /// Sets the vertical margin. `9`.
     #[inline(always)]
-    fn my_9(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(36.0))) }
+    fn my_9(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(36.0))) }
     /// Sets the vertical margin. `9`.
     #[inline(always)]
-    fn my_neg_9(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-36.0))) }
+    fn my_neg_9(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-36.0))) }
     /// Sets the vertical margin. `10`.
     #[inline(always)]
-    fn my_10(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(40.0))) }
+    fn my_10(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(40.0))) }
     /// Sets the vertical margin. `10`.
     #[inline(always)]
-    fn my_neg_10(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-40.0))) }
+    fn my_neg_10(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-40.0))) }
     /// Sets the vertical margin. `11`.
     #[inline(always)]
-    fn my_11(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(44.0))) }
+    fn my_11(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(44.0))) }
     /// Sets the vertical margin. `11`.
     #[inline(always)]
-    fn my_neg_11(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-44.0))) }
+    fn my_neg_11(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-44.0))) }
     /// Sets the vertical margin. `12`.
     #[inline(always)]
-    fn my_12(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(48.0))) }
+    fn my_12(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(48.0))) }
+    /// Sets the vertical margin. `14`.
+    #[inline(always)]
+    fn my_14(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(56.0))) }
+    /// Sets the vertical margin. `28`.
+    #[inline(always)]
+    fn my_28(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(112.0))) }
+    /// Sets the vertical margin. `36`.
+    #[inline(always)]
+    fn my_36(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(144.0))) }
+    /// Sets the vertical margin. `44`.
+    #[inline(always)]
+    fn my_44(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(176.0))) }
+    /// Sets the vertical margin. `52`.
+    #[inline(always)]
+    fn my_52(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(208.0))) }
+    /// Sets the vertical margin. `60`.
+    #[inline(always)]
+    fn my_60(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(240.0))) }
     /// Sets the vertical margin. `12`.
     #[inline(always)]
-    fn my_neg_12(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-48.0))) }
+    fn my_neg_12(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-48.0))) }
+    /// Sets the vertical margin. `14`.
+    #[inline(always)]
+    fn my_neg_14(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-56.0))) }
+    /// Sets the vertical margin. `28`.
+    #[inline(always)]
+    fn my_neg_28(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-112.0))) }
+    /// Sets the vertical margin. `36`.
+    #[inline(always)]
+    fn my_neg_36(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-144.0))) }
+    /// Sets the vertical margin. `44`.
+    #[inline(always)]
+    fn my_neg_44(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-176.0))) }
+    /// Sets the vertical margin. `52`.
+    #[inline(always)]
+    fn my_neg_52(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-208.0))) }
+    /// Sets the vertical margin. `60`.
+    #[inline(always)]
+    fn my_neg_60(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-240.0))) }
     /// Sets the vertical margin. `16`.
     #[inline(always)]
-    fn my_16(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(64.0))) }
+    fn my_16(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(64.0))) }
     /// Sets the vertical margin. `16`.
     #[inline(always)]
-    fn my_neg_16(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-64.0))) }
+    fn my_neg_16(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-64.0))) }
     /// Sets the vertical margin. `20`.
     #[inline(always)]
-    fn my_20(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(80.0))) }
+    fn my_20(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(80.0))) }
     /// Sets the vertical margin. `20`.
     #[inline(always)]
-    fn my_neg_20(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-80.0))) }
+    fn my_neg_20(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-80.0))) }
     /// Sets the vertical margin. `24`.
     #[inline(always)]
-    fn my_24(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(96.0))) }
+    fn my_24(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(96.0))) }
     /// Sets the vertical margin. `24`.
     #[inline(always)]
-    fn my_neg_24(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-96.0))) }
+    fn my_neg_24(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-96.0))) }
     /// Sets the vertical margin. `32`.
     #[inline(always)]
-    fn my_32(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(128.0))) }
+    fn my_32(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(128.0))) }
     /// Sets the vertical margin. `32`.
     #[inline(always)]
-    fn my_neg_32(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-128.0))) }
+    fn my_neg_32(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-128.0))) }
     /// Sets the vertical margin. `40`.
     #[inline(always)]
-    fn my_40(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(160.0))) }
+    fn my_40(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(160.0))) }
     /// Sets the vertical margin. `40`.
     #[inline(always)]
-    fn my_neg_40(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-160.0))) }
+    fn my_neg_40(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-160.0))) }
     /// Sets the vertical margin. `48`.
     #[inline(always)]
-    fn my_48(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(192.0))) }
+    fn my_48(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(192.0))) }
     /// Sets the vertical margin. `48`.
     #[inline(always)]
-    fn my_neg_48(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-192.0))) }
+    fn my_neg_48(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-192.0))) }
     /// Sets the vertical margin. `56`.
     #[inline(always)]
-    fn my_56(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(224.0))) }
+    fn my_56(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(224.0))) }
     /// Sets the vertical margin. `56`.
     #[inline(always)]
-    fn my_neg_56(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-224.0))) }
+    fn my_neg_56(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-224.0))) }
     /// Sets the vertical margin. `64`.
     #[inline(always)]
-    fn my_64(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(256.0))) }
+    fn my_64(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(256.0))) }
     /// Sets the vertical margin. `64`.
     #[inline(always)]
-    fn my_neg_64(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-256.0))) }
+    fn my_neg_64(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-256.0))) }
     /// Sets the vertical margin. `72`.
     #[inline(always)]
-    fn my_72(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(288.0))) }
+    fn my_72(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(288.0))) }
     /// Sets the vertical margin. `72`.
     #[inline(always)]
-    fn my_neg_72(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-288.0))) }
+    fn my_neg_72(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-288.0))) }
     /// Sets the vertical margin. `80`.
     #[inline(always)]
-    fn my_80(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(320.0))) }
+    fn my_80(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(320.0))) }
     /// Sets the vertical margin. `80`.
     #[inline(always)]
-    fn my_neg_80(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-320.0))) }
+    fn my_neg_80(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-320.0))) }
     /// Sets the vertical margin. `96`.
     #[inline(always)]
-    fn my_96(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(384.0))) }
+    fn my_96(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(384.0))) }
     /// Sets the vertical margin. `96`.
     #[inline(always)]
-    fn my_neg_96(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-384.0))) }
+    fn my_neg_96(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-384.0))) }
     /// Sets the vertical margin. `112`.
     #[inline(always)]
-    fn my_112(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(448.0))) }
+    fn my_112(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(448.0))) }
     /// Sets the vertical margin. `112`.
     #[inline(always)]
-    fn my_neg_112(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-448.0))) }
+    fn my_neg_112(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-448.0))) }
     /// Sets the vertical margin. `128`.
     #[inline(always)]
-    fn my_128(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(512.0))) }
+    fn my_128(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(512.0))) }
     /// Sets the vertical margin. `128`.
     #[inline(always)]
-    fn my_neg_128(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-512.0))) }
+    fn my_neg_128(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-512.0))) }
     /// Sets the vertical margin. `auto`.
     #[inline(always)]
-    fn my_auto(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Auto)) }
+    fn my_auto(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Auto)) }
     /// Sets the vertical margin. `px`.
     #[inline(always)]
-    fn my_px(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(1.0))) }
+    fn my_px(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(1.0))) }
     /// Sets the vertical margin. `px`.
     #[inline(always)]
-    fn my_neg_px(self) -> Self { self.op(Op::Margin(T | B, MarginValue::Px(-1.0))) }
+    fn my_neg_px(self) -> Self { self.item_op(Op::Margin(T | B, MarginValue::Px(-1.0))) }
     /// Sets the vertical margin.
     #[inline(always)]
     fn my(self, margin: impl Into<MarginValue>) -> Self { self.margin(Sides::Y, margin) }
@@ -4531,1387 +5125,1567 @@ impl<T: Margins> TailwindMargins for T {}
 pub trait TailwindInsets: Insets {
     /// Sets every inset of a positioned element. `0`.
     #[inline(always)]
-    fn inset_0(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(0.0))) }
+    fn inset_0(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(0.0))) }
     /// Sets every inset of a positioned element. `0`.
     #[inline(always)]
-    fn inset_neg_0(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-0.0))) }
+    fn inset_neg_0(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-0.0))) }
     /// Sets every inset of a positioned element. `0p5`.
     #[inline(always)]
-    fn inset_0p5(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(2.0))) }
+    fn inset_0p5(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(2.0))) }
     /// Sets every inset of a positioned element. `0p5`.
     #[inline(always)]
-    fn inset_neg_0p5(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-2.0))) }
+    fn inset_neg_0p5(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-2.0))) }
     /// Sets every inset of a positioned element. `1`.
     #[inline(always)]
-    fn inset_1(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(4.0))) }
+    fn inset_1(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(4.0))) }
     /// Sets every inset of a positioned element. `1`.
     #[inline(always)]
-    fn inset_neg_1(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-4.0))) }
+    fn inset_neg_1(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-4.0))) }
     /// Sets every inset of a positioned element. `1p5`.
     #[inline(always)]
-    fn inset_1p5(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(6.0))) }
+    fn inset_1p5(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(6.0))) }
     /// Sets every inset of a positioned element. `1p5`.
     #[inline(always)]
-    fn inset_neg_1p5(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-6.0))) }
+    fn inset_neg_1p5(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-6.0))) }
     /// Sets every inset of a positioned element. `2`.
     #[inline(always)]
-    fn inset_2(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(8.0))) }
+    fn inset_2(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(8.0))) }
     /// Sets every inset of a positioned element. `2`.
     #[inline(always)]
-    fn inset_neg_2(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-8.0))) }
+    fn inset_neg_2(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-8.0))) }
     /// Sets every inset of a positioned element. `2p5`.
     #[inline(always)]
-    fn inset_2p5(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(10.0))) }
+    fn inset_2p5(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(10.0))) }
     /// Sets every inset of a positioned element. `2p5`.
     #[inline(always)]
-    fn inset_neg_2p5(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-10.0))) }
+    fn inset_neg_2p5(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-10.0))) }
     /// Sets every inset of a positioned element. `3`.
     #[inline(always)]
-    fn inset_3(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(12.0))) }
+    fn inset_3(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(12.0))) }
     /// Sets every inset of a positioned element. `3`.
     #[inline(always)]
-    fn inset_neg_3(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-12.0))) }
+    fn inset_neg_3(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-12.0))) }
     /// Sets every inset of a positioned element. `3p5`.
     #[inline(always)]
-    fn inset_3p5(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(14.0))) }
+    fn inset_3p5(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(14.0))) }
     /// Sets every inset of a positioned element. `3p5`.
     #[inline(always)]
-    fn inset_neg_3p5(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-14.0))) }
+    fn inset_neg_3p5(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-14.0))) }
     /// Sets every inset of a positioned element. `4`.
     #[inline(always)]
-    fn inset_4(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(16.0))) }
+    fn inset_4(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(16.0))) }
     /// Sets every inset of a positioned element. `4`.
     #[inline(always)]
-    fn inset_neg_4(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-16.0))) }
+    fn inset_neg_4(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-16.0))) }
     /// Sets every inset of a positioned element. `5`.
     #[inline(always)]
-    fn inset_5(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(20.0))) }
+    fn inset_5(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(20.0))) }
     /// Sets every inset of a positioned element. `5`.
     #[inline(always)]
-    fn inset_neg_5(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-20.0))) }
+    fn inset_neg_5(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-20.0))) }
     /// Sets every inset of a positioned element. `6`.
     #[inline(always)]
-    fn inset_6(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(24.0))) }
+    fn inset_6(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(24.0))) }
     /// Sets every inset of a positioned element. `6`.
     #[inline(always)]
-    fn inset_neg_6(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-24.0))) }
+    fn inset_neg_6(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-24.0))) }
     /// Sets every inset of a positioned element. `7`.
     #[inline(always)]
-    fn inset_7(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(28.0))) }
+    fn inset_7(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(28.0))) }
     /// Sets every inset of a positioned element. `7`.
     #[inline(always)]
-    fn inset_neg_7(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-28.0))) }
+    fn inset_neg_7(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-28.0))) }
     /// Sets every inset of a positioned element. `8`.
     #[inline(always)]
-    fn inset_8(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(32.0))) }
+    fn inset_8(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(32.0))) }
     /// Sets every inset of a positioned element. `8`.
     #[inline(always)]
-    fn inset_neg_8(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-32.0))) }
+    fn inset_neg_8(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-32.0))) }
     /// Sets every inset of a positioned element. `9`.
     #[inline(always)]
-    fn inset_9(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(36.0))) }
+    fn inset_9(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(36.0))) }
     /// Sets every inset of a positioned element. `9`.
     #[inline(always)]
-    fn inset_neg_9(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-36.0))) }
+    fn inset_neg_9(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-36.0))) }
     /// Sets every inset of a positioned element. `10`.
     #[inline(always)]
-    fn inset_10(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(40.0))) }
+    fn inset_10(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(40.0))) }
     /// Sets every inset of a positioned element. `10`.
     #[inline(always)]
-    fn inset_neg_10(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-40.0))) }
+    fn inset_neg_10(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-40.0))) }
     /// Sets every inset of a positioned element. `11`.
     #[inline(always)]
-    fn inset_11(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(44.0))) }
+    fn inset_11(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(44.0))) }
     /// Sets every inset of a positioned element. `11`.
     #[inline(always)]
-    fn inset_neg_11(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-44.0))) }
+    fn inset_neg_11(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-44.0))) }
     /// Sets every inset of a positioned element. `12`.
     #[inline(always)]
-    fn inset_12(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(48.0))) }
+    fn inset_12(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(48.0))) }
+    /// Sets every inset of a positioned element. `14`.
+    #[inline(always)]
+    fn inset_14(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(56.0))) }
+    /// Sets every inset of a positioned element. `28`.
+    #[inline(always)]
+    fn inset_28(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(112.0))) }
+    /// Sets every inset of a positioned element. `36`.
+    #[inline(always)]
+    fn inset_36(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(144.0))) }
+    /// Sets every inset of a positioned element. `44`.
+    #[inline(always)]
+    fn inset_44(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(176.0))) }
+    /// Sets every inset of a positioned element. `52`.
+    #[inline(always)]
+    fn inset_52(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(208.0))) }
+    /// Sets every inset of a positioned element. `60`.
+    #[inline(always)]
+    fn inset_60(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(240.0))) }
     /// Sets every inset of a positioned element. `12`.
     #[inline(always)]
-    fn inset_neg_12(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-48.0))) }
+    fn inset_neg_12(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-48.0))) }
+    /// Sets every inset of a positioned element. `14`.
+    #[inline(always)]
+    fn inset_neg_14(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-56.0))) }
+    /// Sets every inset of a positioned element. `28`.
+    #[inline(always)]
+    fn inset_neg_28(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-112.0))) }
+    /// Sets every inset of a positioned element. `36`.
+    #[inline(always)]
+    fn inset_neg_36(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-144.0))) }
+    /// Sets every inset of a positioned element. `44`.
+    #[inline(always)]
+    fn inset_neg_44(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-176.0))) }
+    /// Sets every inset of a positioned element. `52`.
+    #[inline(always)]
+    fn inset_neg_52(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-208.0))) }
+    /// Sets every inset of a positioned element. `60`.
+    #[inline(always)]
+    fn inset_neg_60(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-240.0))) }
     /// Sets every inset of a positioned element. `16`.
     #[inline(always)]
-    fn inset_16(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(64.0))) }
+    fn inset_16(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(64.0))) }
     /// Sets every inset of a positioned element. `16`.
     #[inline(always)]
-    fn inset_neg_16(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-64.0))) }
+    fn inset_neg_16(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-64.0))) }
     /// Sets every inset of a positioned element. `20`.
     #[inline(always)]
-    fn inset_20(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(80.0))) }
+    fn inset_20(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(80.0))) }
     /// Sets every inset of a positioned element. `20`.
     #[inline(always)]
-    fn inset_neg_20(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-80.0))) }
+    fn inset_neg_20(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-80.0))) }
     /// Sets every inset of a positioned element. `24`.
     #[inline(always)]
-    fn inset_24(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(96.0))) }
+    fn inset_24(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(96.0))) }
     /// Sets every inset of a positioned element. `24`.
     #[inline(always)]
-    fn inset_neg_24(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-96.0))) }
+    fn inset_neg_24(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-96.0))) }
     /// Sets every inset of a positioned element. `32`.
     #[inline(always)]
-    fn inset_32(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(128.0))) }
+    fn inset_32(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(128.0))) }
     /// Sets every inset of a positioned element. `32`.
     #[inline(always)]
-    fn inset_neg_32(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-128.0))) }
+    fn inset_neg_32(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-128.0))) }
     /// Sets every inset of a positioned element. `40`.
     #[inline(always)]
-    fn inset_40(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(160.0))) }
+    fn inset_40(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(160.0))) }
     /// Sets every inset of a positioned element. `40`.
     #[inline(always)]
-    fn inset_neg_40(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-160.0))) }
+    fn inset_neg_40(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-160.0))) }
     /// Sets every inset of a positioned element. `48`.
     #[inline(always)]
-    fn inset_48(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(192.0))) }
+    fn inset_48(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(192.0))) }
     /// Sets every inset of a positioned element. `48`.
     #[inline(always)]
-    fn inset_neg_48(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-192.0))) }
+    fn inset_neg_48(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-192.0))) }
     /// Sets every inset of a positioned element. `56`.
     #[inline(always)]
-    fn inset_56(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(224.0))) }
+    fn inset_56(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(224.0))) }
     /// Sets every inset of a positioned element. `56`.
     #[inline(always)]
-    fn inset_neg_56(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-224.0))) }
+    fn inset_neg_56(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-224.0))) }
     /// Sets every inset of a positioned element. `64`.
     #[inline(always)]
-    fn inset_64(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(256.0))) }
+    fn inset_64(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(256.0))) }
     /// Sets every inset of a positioned element. `64`.
     #[inline(always)]
-    fn inset_neg_64(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-256.0))) }
+    fn inset_neg_64(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-256.0))) }
     /// Sets every inset of a positioned element. `72`.
     #[inline(always)]
-    fn inset_72(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(288.0))) }
+    fn inset_72(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(288.0))) }
     /// Sets every inset of a positioned element. `72`.
     #[inline(always)]
-    fn inset_neg_72(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-288.0))) }
+    fn inset_neg_72(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-288.0))) }
     /// Sets every inset of a positioned element. `80`.
     #[inline(always)]
-    fn inset_80(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(320.0))) }
+    fn inset_80(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(320.0))) }
     /// Sets every inset of a positioned element. `80`.
     #[inline(always)]
-    fn inset_neg_80(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-320.0))) }
+    fn inset_neg_80(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-320.0))) }
     /// Sets every inset of a positioned element. `96`.
     #[inline(always)]
-    fn inset_96(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(384.0))) }
+    fn inset_96(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(384.0))) }
     /// Sets every inset of a positioned element. `96`.
     #[inline(always)]
-    fn inset_neg_96(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-384.0))) }
+    fn inset_neg_96(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-384.0))) }
     /// Sets every inset of a positioned element. `112`.
     #[inline(always)]
-    fn inset_112(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(448.0))) }
+    fn inset_112(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(448.0))) }
     /// Sets every inset of a positioned element. `112`.
     #[inline(always)]
-    fn inset_neg_112(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-448.0))) }
+    fn inset_neg_112(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-448.0))) }
     /// Sets every inset of a positioned element. `128`.
     #[inline(always)]
-    fn inset_128(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(512.0))) }
+    fn inset_128(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(512.0))) }
     /// Sets every inset of a positioned element. `128`.
     #[inline(always)]
-    fn inset_neg_128(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-512.0))) }
+    fn inset_neg_128(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-512.0))) }
     /// Sets every inset of a positioned element. `auto`.
     #[inline(always)]
-    fn inset_auto(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Auto)) }
+    fn inset_auto(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Auto)) }
     /// Sets every inset of a positioned element. `px`.
     #[inline(always)]
-    fn inset_px(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(1.0))) }
+    fn inset_px(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(1.0))) }
     /// Sets every inset of a positioned element. `px`.
     #[inline(always)]
-    fn inset_neg_px(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Px(-1.0))) }
+    fn inset_neg_px(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Px(-1.0))) }
     /// Sets every inset of a positioned element. `full`.
     #[inline(always)]
-    fn inset_full(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(1.0))) }
+    fn inset_full(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(1.0))) }
     /// Sets every inset of a positioned element. `full`.
     #[inline(always)]
-    fn inset_neg_full(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(-1.0))) }
+    fn inset_neg_full(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(-1.0))) }
     /// Sets every inset of a positioned element. `1_2`.
     #[inline(always)]
-    fn inset_1_2(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(0.5))) }
+    fn inset_1_2(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(0.5))) }
     /// Sets every inset of a positioned element. `1_2`.
     #[inline(always)]
-    fn inset_neg_1_2(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(-0.5))) }
+    fn inset_neg_1_2(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(-0.5))) }
     /// Sets every inset of a positioned element. `1_3`.
     #[inline(always)]
-    fn inset_1_3(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(0.3333333333333333))) }
+    fn inset_1_3(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(0.3333333333333333))) }
     /// Sets every inset of a positioned element. `1_3`.
     #[inline(always)]
-    fn inset_neg_1_3(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(-0.3333333333333333))) }
+    fn inset_neg_1_3(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(-0.3333333333333333))) }
     /// Sets every inset of a positioned element. `2_3`.
     #[inline(always)]
-    fn inset_2_3(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(0.6666666666666666))) }
+    fn inset_2_3(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(0.6666666666666666))) }
     /// Sets every inset of a positioned element. `2_3`.
     #[inline(always)]
-    fn inset_neg_2_3(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(-0.6666666666666666))) }
+    fn inset_neg_2_3(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(-0.6666666666666666))) }
     /// Sets every inset of a positioned element. `1_4`.
     #[inline(always)]
-    fn inset_1_4(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(0.25))) }
+    fn inset_1_4(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(0.25))) }
     /// Sets every inset of a positioned element. `1_4`.
     #[inline(always)]
-    fn inset_neg_1_4(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(-0.25))) }
+    fn inset_neg_1_4(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(-0.25))) }
     /// Sets every inset of a positioned element. `2_4`.
     #[inline(always)]
-    fn inset_2_4(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(0.5))) }
+    fn inset_2_4(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(0.5))) }
     /// Sets every inset of a positioned element. `2_4`.
     #[inline(always)]
-    fn inset_neg_2_4(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(-0.5))) }
+    fn inset_neg_2_4(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(-0.5))) }
     /// Sets every inset of a positioned element. `3_4`.
     #[inline(always)]
-    fn inset_3_4(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(0.75))) }
+    fn inset_3_4(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(0.75))) }
     /// Sets every inset of a positioned element. `3_4`.
     #[inline(always)]
-    fn inset_neg_3_4(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(-0.75))) }
+    fn inset_neg_3_4(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(-0.75))) }
     /// Sets every inset of a positioned element. `1_5`.
     #[inline(always)]
-    fn inset_1_5(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(0.2))) }
+    fn inset_1_5(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(0.2))) }
     /// Sets every inset of a positioned element. `1_5`.
     #[inline(always)]
-    fn inset_neg_1_5(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(-0.2))) }
+    fn inset_neg_1_5(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(-0.2))) }
     /// Sets every inset of a positioned element. `2_5`.
     #[inline(always)]
-    fn inset_2_5(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(0.4))) }
+    fn inset_2_5(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(0.4))) }
     /// Sets every inset of a positioned element. `2_5`.
     #[inline(always)]
-    fn inset_neg_2_5(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(-0.4))) }
+    fn inset_neg_2_5(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(-0.4))) }
     /// Sets every inset of a positioned element. `3_5`.
     #[inline(always)]
-    fn inset_3_5(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(0.6))) }
+    fn inset_3_5(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(0.6))) }
     /// Sets every inset of a positioned element. `3_5`.
     #[inline(always)]
-    fn inset_neg_3_5(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(-0.6))) }
+    fn inset_neg_3_5(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(-0.6))) }
     /// Sets every inset of a positioned element. `4_5`.
     #[inline(always)]
-    fn inset_4_5(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(0.8))) }
+    fn inset_4_5(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(0.8))) }
     /// Sets every inset of a positioned element. `4_5`.
     #[inline(always)]
-    fn inset_neg_4_5(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(-0.8))) }
+    fn inset_neg_4_5(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(-0.8))) }
     /// Sets every inset of a positioned element. `1_6`.
     #[inline(always)]
-    fn inset_1_6(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(0.16666666666666666))) }
+    fn inset_1_6(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(0.16666666666666666))) }
     /// Sets every inset of a positioned element. `1_6`.
     #[inline(always)]
-    fn inset_neg_1_6(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(-0.16666666666666666))) }
+    fn inset_neg_1_6(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(-0.16666666666666666))) }
     /// Sets every inset of a positioned element. `5_6`.
     #[inline(always)]
-    fn inset_5_6(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(0.8333333333333334))) }
+    fn inset_5_6(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(0.8333333333333334))) }
     /// Sets every inset of a positioned element. `5_6`.
     #[inline(always)]
-    fn inset_neg_5_6(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(-0.8333333333333334))) }
+    fn inset_neg_5_6(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(-0.8333333333333334))) }
     /// Sets every inset of a positioned element. `1_12`.
     #[inline(always)]
-    fn inset_1_12(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(0.08333333333333333))) }
+    fn inset_1_12(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(0.08333333333333333))) }
     /// Sets every inset of a positioned element. `1_12`.
     #[inline(always)]
-    fn inset_neg_1_12(self) -> Self { self.op(Op::Inset(ALL, InsetValue::Frac(-0.08333333333333333))) }
+    fn inset_neg_1_12(self) -> Self { self.item_op(Op::Inset(ALL, InsetValue::Frac(-0.08333333333333333))) }
     /// Sets the top inset of a positioned element. `0`.
     #[inline(always)]
-    fn top_0(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(0.0))) }
+    fn top_0(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(0.0))) }
     /// Sets the top inset of a positioned element. `0`.
     #[inline(always)]
-    fn top_neg_0(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-0.0))) }
+    fn top_neg_0(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-0.0))) }
     /// Sets the top inset of a positioned element. `0p5`.
     #[inline(always)]
-    fn top_0p5(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(2.0))) }
+    fn top_0p5(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(2.0))) }
     /// Sets the top inset of a positioned element. `0p5`.
     #[inline(always)]
-    fn top_neg_0p5(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-2.0))) }
+    fn top_neg_0p5(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-2.0))) }
     /// Sets the top inset of a positioned element. `1`.
     #[inline(always)]
-    fn top_1(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(4.0))) }
+    fn top_1(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(4.0))) }
     /// Sets the top inset of a positioned element. `1`.
     #[inline(always)]
-    fn top_neg_1(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-4.0))) }
+    fn top_neg_1(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-4.0))) }
     /// Sets the top inset of a positioned element. `1p5`.
     #[inline(always)]
-    fn top_1p5(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(6.0))) }
+    fn top_1p5(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(6.0))) }
     /// Sets the top inset of a positioned element. `1p5`.
     #[inline(always)]
-    fn top_neg_1p5(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-6.0))) }
+    fn top_neg_1p5(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-6.0))) }
     /// Sets the top inset of a positioned element. `2`.
     #[inline(always)]
-    fn top_2(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(8.0))) }
+    fn top_2(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(8.0))) }
     /// Sets the top inset of a positioned element. `2`.
     #[inline(always)]
-    fn top_neg_2(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-8.0))) }
+    fn top_neg_2(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-8.0))) }
     /// Sets the top inset of a positioned element. `2p5`.
     #[inline(always)]
-    fn top_2p5(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(10.0))) }
+    fn top_2p5(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(10.0))) }
     /// Sets the top inset of a positioned element. `2p5`.
     #[inline(always)]
-    fn top_neg_2p5(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-10.0))) }
+    fn top_neg_2p5(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-10.0))) }
     /// Sets the top inset of a positioned element. `3`.
     #[inline(always)]
-    fn top_3(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(12.0))) }
+    fn top_3(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(12.0))) }
     /// Sets the top inset of a positioned element. `3`.
     #[inline(always)]
-    fn top_neg_3(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-12.0))) }
+    fn top_neg_3(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-12.0))) }
     /// Sets the top inset of a positioned element. `3p5`.
     #[inline(always)]
-    fn top_3p5(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(14.0))) }
+    fn top_3p5(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(14.0))) }
     /// Sets the top inset of a positioned element. `3p5`.
     #[inline(always)]
-    fn top_neg_3p5(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-14.0))) }
+    fn top_neg_3p5(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-14.0))) }
     /// Sets the top inset of a positioned element. `4`.
     #[inline(always)]
-    fn top_4(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(16.0))) }
+    fn top_4(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(16.0))) }
     /// Sets the top inset of a positioned element. `4`.
     #[inline(always)]
-    fn top_neg_4(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-16.0))) }
+    fn top_neg_4(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-16.0))) }
     /// Sets the top inset of a positioned element. `5`.
     #[inline(always)]
-    fn top_5(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(20.0))) }
+    fn top_5(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(20.0))) }
     /// Sets the top inset of a positioned element. `5`.
     #[inline(always)]
-    fn top_neg_5(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-20.0))) }
+    fn top_neg_5(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-20.0))) }
     /// Sets the top inset of a positioned element. `6`.
     #[inline(always)]
-    fn top_6(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(24.0))) }
+    fn top_6(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(24.0))) }
     /// Sets the top inset of a positioned element. `6`.
     #[inline(always)]
-    fn top_neg_6(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-24.0))) }
+    fn top_neg_6(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-24.0))) }
     /// Sets the top inset of a positioned element. `7`.
     #[inline(always)]
-    fn top_7(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(28.0))) }
+    fn top_7(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(28.0))) }
     /// Sets the top inset of a positioned element. `7`.
     #[inline(always)]
-    fn top_neg_7(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-28.0))) }
+    fn top_neg_7(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-28.0))) }
     /// Sets the top inset of a positioned element. `8`.
     #[inline(always)]
-    fn top_8(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(32.0))) }
+    fn top_8(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(32.0))) }
     /// Sets the top inset of a positioned element. `8`.
     #[inline(always)]
-    fn top_neg_8(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-32.0))) }
+    fn top_neg_8(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-32.0))) }
     /// Sets the top inset of a positioned element. `9`.
     #[inline(always)]
-    fn top_9(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(36.0))) }
+    fn top_9(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(36.0))) }
     /// Sets the top inset of a positioned element. `9`.
     #[inline(always)]
-    fn top_neg_9(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-36.0))) }
+    fn top_neg_9(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-36.0))) }
     /// Sets the top inset of a positioned element. `10`.
     #[inline(always)]
-    fn top_10(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(40.0))) }
+    fn top_10(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(40.0))) }
     /// Sets the top inset of a positioned element. `10`.
     #[inline(always)]
-    fn top_neg_10(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-40.0))) }
+    fn top_neg_10(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-40.0))) }
     /// Sets the top inset of a positioned element. `11`.
     #[inline(always)]
-    fn top_11(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(44.0))) }
+    fn top_11(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(44.0))) }
     /// Sets the top inset of a positioned element. `11`.
     #[inline(always)]
-    fn top_neg_11(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-44.0))) }
+    fn top_neg_11(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-44.0))) }
     /// Sets the top inset of a positioned element. `12`.
     #[inline(always)]
-    fn top_12(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(48.0))) }
+    fn top_12(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(48.0))) }
+    /// Sets the top inset of a positioned element. `14`.
+    #[inline(always)]
+    fn top_14(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(56.0))) }
+    /// Sets the top inset of a positioned element. `28`.
+    #[inline(always)]
+    fn top_28(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(112.0))) }
+    /// Sets the top inset of a positioned element. `36`.
+    #[inline(always)]
+    fn top_36(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(144.0))) }
+    /// Sets the top inset of a positioned element. `44`.
+    #[inline(always)]
+    fn top_44(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(176.0))) }
+    /// Sets the top inset of a positioned element. `52`.
+    #[inline(always)]
+    fn top_52(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(208.0))) }
+    /// Sets the top inset of a positioned element. `60`.
+    #[inline(always)]
+    fn top_60(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(240.0))) }
     /// Sets the top inset of a positioned element. `12`.
     #[inline(always)]
-    fn top_neg_12(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-48.0))) }
+    fn top_neg_12(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-48.0))) }
+    /// Sets the top inset of a positioned element. `14`.
+    #[inline(always)]
+    fn top_neg_14(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-56.0))) }
+    /// Sets the top inset of a positioned element. `28`.
+    #[inline(always)]
+    fn top_neg_28(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-112.0))) }
+    /// Sets the top inset of a positioned element. `36`.
+    #[inline(always)]
+    fn top_neg_36(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-144.0))) }
+    /// Sets the top inset of a positioned element. `44`.
+    #[inline(always)]
+    fn top_neg_44(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-176.0))) }
+    /// Sets the top inset of a positioned element. `52`.
+    #[inline(always)]
+    fn top_neg_52(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-208.0))) }
+    /// Sets the top inset of a positioned element. `60`.
+    #[inline(always)]
+    fn top_neg_60(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-240.0))) }
     /// Sets the top inset of a positioned element. `16`.
     #[inline(always)]
-    fn top_16(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(64.0))) }
+    fn top_16(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(64.0))) }
     /// Sets the top inset of a positioned element. `16`.
     #[inline(always)]
-    fn top_neg_16(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-64.0))) }
+    fn top_neg_16(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-64.0))) }
     /// Sets the top inset of a positioned element. `20`.
     #[inline(always)]
-    fn top_20(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(80.0))) }
+    fn top_20(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(80.0))) }
     /// Sets the top inset of a positioned element. `20`.
     #[inline(always)]
-    fn top_neg_20(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-80.0))) }
+    fn top_neg_20(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-80.0))) }
     /// Sets the top inset of a positioned element. `24`.
     #[inline(always)]
-    fn top_24(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(96.0))) }
+    fn top_24(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(96.0))) }
     /// Sets the top inset of a positioned element. `24`.
     #[inline(always)]
-    fn top_neg_24(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-96.0))) }
+    fn top_neg_24(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-96.0))) }
     /// Sets the top inset of a positioned element. `32`.
     #[inline(always)]
-    fn top_32(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(128.0))) }
+    fn top_32(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(128.0))) }
     /// Sets the top inset of a positioned element. `32`.
     #[inline(always)]
-    fn top_neg_32(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-128.0))) }
+    fn top_neg_32(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-128.0))) }
     /// Sets the top inset of a positioned element. `40`.
     #[inline(always)]
-    fn top_40(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(160.0))) }
+    fn top_40(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(160.0))) }
     /// Sets the top inset of a positioned element. `40`.
     #[inline(always)]
-    fn top_neg_40(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-160.0))) }
+    fn top_neg_40(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-160.0))) }
     /// Sets the top inset of a positioned element. `48`.
     #[inline(always)]
-    fn top_48(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(192.0))) }
+    fn top_48(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(192.0))) }
     /// Sets the top inset of a positioned element. `48`.
     #[inline(always)]
-    fn top_neg_48(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-192.0))) }
+    fn top_neg_48(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-192.0))) }
     /// Sets the top inset of a positioned element. `56`.
     #[inline(always)]
-    fn top_56(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(224.0))) }
+    fn top_56(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(224.0))) }
     /// Sets the top inset of a positioned element. `56`.
     #[inline(always)]
-    fn top_neg_56(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-224.0))) }
+    fn top_neg_56(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-224.0))) }
     /// Sets the top inset of a positioned element. `64`.
     #[inline(always)]
-    fn top_64(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(256.0))) }
+    fn top_64(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(256.0))) }
     /// Sets the top inset of a positioned element. `64`.
     #[inline(always)]
-    fn top_neg_64(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-256.0))) }
+    fn top_neg_64(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-256.0))) }
     /// Sets the top inset of a positioned element. `72`.
     #[inline(always)]
-    fn top_72(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(288.0))) }
+    fn top_72(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(288.0))) }
     /// Sets the top inset of a positioned element. `72`.
     #[inline(always)]
-    fn top_neg_72(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-288.0))) }
+    fn top_neg_72(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-288.0))) }
     /// Sets the top inset of a positioned element. `80`.
     #[inline(always)]
-    fn top_80(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(320.0))) }
+    fn top_80(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(320.0))) }
     /// Sets the top inset of a positioned element. `80`.
     #[inline(always)]
-    fn top_neg_80(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-320.0))) }
+    fn top_neg_80(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-320.0))) }
     /// Sets the top inset of a positioned element. `96`.
     #[inline(always)]
-    fn top_96(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(384.0))) }
+    fn top_96(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(384.0))) }
     /// Sets the top inset of a positioned element. `96`.
     #[inline(always)]
-    fn top_neg_96(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-384.0))) }
+    fn top_neg_96(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-384.0))) }
     /// Sets the top inset of a positioned element. `112`.
     #[inline(always)]
-    fn top_112(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(448.0))) }
+    fn top_112(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(448.0))) }
     /// Sets the top inset of a positioned element. `112`.
     #[inline(always)]
-    fn top_neg_112(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-448.0))) }
+    fn top_neg_112(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-448.0))) }
     /// Sets the top inset of a positioned element. `128`.
     #[inline(always)]
-    fn top_128(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(512.0))) }
+    fn top_128(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(512.0))) }
     /// Sets the top inset of a positioned element. `128`.
     #[inline(always)]
-    fn top_neg_128(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-512.0))) }
+    fn top_neg_128(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-512.0))) }
     /// Sets the top inset of a positioned element. `auto`.
     #[inline(always)]
-    fn top_auto(self) -> Self { self.op(Op::Inset(T, InsetValue::Auto)) }
+    fn top_auto(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Auto)) }
     /// Sets the top inset of a positioned element. `px`.
     #[inline(always)]
-    fn top_px(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(1.0))) }
+    fn top_px(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(1.0))) }
     /// Sets the top inset of a positioned element. `px`.
     #[inline(always)]
-    fn top_neg_px(self) -> Self { self.op(Op::Inset(T, InsetValue::Px(-1.0))) }
+    fn top_neg_px(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Px(-1.0))) }
     /// Sets the top inset of a positioned element. `full`.
     #[inline(always)]
-    fn top_full(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(1.0))) }
+    fn top_full(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(1.0))) }
     /// Sets the top inset of a positioned element. `full`.
     #[inline(always)]
-    fn top_neg_full(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(-1.0))) }
+    fn top_neg_full(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(-1.0))) }
     /// Sets the top inset of a positioned element. `1_2`.
     #[inline(always)]
-    fn top_1_2(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(0.5))) }
+    fn top_1_2(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(0.5))) }
     /// Sets the top inset of a positioned element. `1_2`.
     #[inline(always)]
-    fn top_neg_1_2(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(-0.5))) }
+    fn top_neg_1_2(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(-0.5))) }
     /// Sets the top inset of a positioned element. `1_3`.
     #[inline(always)]
-    fn top_1_3(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(0.3333333333333333))) }
+    fn top_1_3(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(0.3333333333333333))) }
     /// Sets the top inset of a positioned element. `1_3`.
     #[inline(always)]
-    fn top_neg_1_3(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(-0.3333333333333333))) }
+    fn top_neg_1_3(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(-0.3333333333333333))) }
     /// Sets the top inset of a positioned element. `2_3`.
     #[inline(always)]
-    fn top_2_3(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(0.6666666666666666))) }
+    fn top_2_3(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(0.6666666666666666))) }
     /// Sets the top inset of a positioned element. `2_3`.
     #[inline(always)]
-    fn top_neg_2_3(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(-0.6666666666666666))) }
+    fn top_neg_2_3(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(-0.6666666666666666))) }
     /// Sets the top inset of a positioned element. `1_4`.
     #[inline(always)]
-    fn top_1_4(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(0.25))) }
+    fn top_1_4(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(0.25))) }
     /// Sets the top inset of a positioned element. `1_4`.
     #[inline(always)]
-    fn top_neg_1_4(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(-0.25))) }
+    fn top_neg_1_4(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(-0.25))) }
     /// Sets the top inset of a positioned element. `2_4`.
     #[inline(always)]
-    fn top_2_4(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(0.5))) }
+    fn top_2_4(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(0.5))) }
     /// Sets the top inset of a positioned element. `2_4`.
     #[inline(always)]
-    fn top_neg_2_4(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(-0.5))) }
+    fn top_neg_2_4(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(-0.5))) }
     /// Sets the top inset of a positioned element. `3_4`.
     #[inline(always)]
-    fn top_3_4(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(0.75))) }
+    fn top_3_4(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(0.75))) }
     /// Sets the top inset of a positioned element. `3_4`.
     #[inline(always)]
-    fn top_neg_3_4(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(-0.75))) }
+    fn top_neg_3_4(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(-0.75))) }
     /// Sets the top inset of a positioned element. `1_5`.
     #[inline(always)]
-    fn top_1_5(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(0.2))) }
+    fn top_1_5(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(0.2))) }
     /// Sets the top inset of a positioned element. `1_5`.
     #[inline(always)]
-    fn top_neg_1_5(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(-0.2))) }
+    fn top_neg_1_5(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(-0.2))) }
     /// Sets the top inset of a positioned element. `2_5`.
     #[inline(always)]
-    fn top_2_5(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(0.4))) }
+    fn top_2_5(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(0.4))) }
     /// Sets the top inset of a positioned element. `2_5`.
     #[inline(always)]
-    fn top_neg_2_5(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(-0.4))) }
+    fn top_neg_2_5(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(-0.4))) }
     /// Sets the top inset of a positioned element. `3_5`.
     #[inline(always)]
-    fn top_3_5(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(0.6))) }
+    fn top_3_5(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(0.6))) }
     /// Sets the top inset of a positioned element. `3_5`.
     #[inline(always)]
-    fn top_neg_3_5(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(-0.6))) }
+    fn top_neg_3_5(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(-0.6))) }
     /// Sets the top inset of a positioned element. `4_5`.
     #[inline(always)]
-    fn top_4_5(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(0.8))) }
+    fn top_4_5(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(0.8))) }
     /// Sets the top inset of a positioned element. `4_5`.
     #[inline(always)]
-    fn top_neg_4_5(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(-0.8))) }
+    fn top_neg_4_5(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(-0.8))) }
     /// Sets the top inset of a positioned element. `1_6`.
     #[inline(always)]
-    fn top_1_6(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(0.16666666666666666))) }
+    fn top_1_6(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(0.16666666666666666))) }
     /// Sets the top inset of a positioned element. `1_6`.
     #[inline(always)]
-    fn top_neg_1_6(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(-0.16666666666666666))) }
+    fn top_neg_1_6(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(-0.16666666666666666))) }
     /// Sets the top inset of a positioned element. `5_6`.
     #[inline(always)]
-    fn top_5_6(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(0.8333333333333334))) }
+    fn top_5_6(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(0.8333333333333334))) }
     /// Sets the top inset of a positioned element. `5_6`.
     #[inline(always)]
-    fn top_neg_5_6(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(-0.8333333333333334))) }
+    fn top_neg_5_6(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(-0.8333333333333334))) }
     /// Sets the top inset of a positioned element. `1_12`.
     #[inline(always)]
-    fn top_1_12(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(0.08333333333333333))) }
+    fn top_1_12(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(0.08333333333333333))) }
     /// Sets the top inset of a positioned element. `1_12`.
     #[inline(always)]
-    fn top_neg_1_12(self) -> Self { self.op(Op::Inset(T, InsetValue::Frac(-0.08333333333333333))) }
+    fn top_neg_1_12(self) -> Self { self.item_op(Op::Inset(T, InsetValue::Frac(-0.08333333333333333))) }
     /// Sets the top inset of a positioned element.
     #[inline(always)]
     fn top(self, inset: impl Into<InsetValue>) -> Self { self.inset(Sides::TOP, inset) }
     /// Sets the bottom inset of a positioned element. `0`.
     #[inline(always)]
-    fn bottom_0(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(0.0))) }
+    fn bottom_0(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(0.0))) }
     /// Sets the bottom inset of a positioned element. `0`.
     #[inline(always)]
-    fn bottom_neg_0(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-0.0))) }
+    fn bottom_neg_0(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-0.0))) }
     /// Sets the bottom inset of a positioned element. `0p5`.
     #[inline(always)]
-    fn bottom_0p5(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(2.0))) }
+    fn bottom_0p5(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(2.0))) }
     /// Sets the bottom inset of a positioned element. `0p5`.
     #[inline(always)]
-    fn bottom_neg_0p5(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-2.0))) }
+    fn bottom_neg_0p5(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-2.0))) }
     /// Sets the bottom inset of a positioned element. `1`.
     #[inline(always)]
-    fn bottom_1(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(4.0))) }
+    fn bottom_1(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(4.0))) }
     /// Sets the bottom inset of a positioned element. `1`.
     #[inline(always)]
-    fn bottom_neg_1(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-4.0))) }
+    fn bottom_neg_1(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-4.0))) }
     /// Sets the bottom inset of a positioned element. `1p5`.
     #[inline(always)]
-    fn bottom_1p5(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(6.0))) }
+    fn bottom_1p5(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(6.0))) }
     /// Sets the bottom inset of a positioned element. `1p5`.
     #[inline(always)]
-    fn bottom_neg_1p5(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-6.0))) }
+    fn bottom_neg_1p5(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-6.0))) }
     /// Sets the bottom inset of a positioned element. `2`.
     #[inline(always)]
-    fn bottom_2(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(8.0))) }
+    fn bottom_2(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(8.0))) }
     /// Sets the bottom inset of a positioned element. `2`.
     #[inline(always)]
-    fn bottom_neg_2(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-8.0))) }
+    fn bottom_neg_2(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-8.0))) }
     /// Sets the bottom inset of a positioned element. `2p5`.
     #[inline(always)]
-    fn bottom_2p5(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(10.0))) }
+    fn bottom_2p5(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(10.0))) }
     /// Sets the bottom inset of a positioned element. `2p5`.
     #[inline(always)]
-    fn bottom_neg_2p5(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-10.0))) }
+    fn bottom_neg_2p5(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-10.0))) }
     /// Sets the bottom inset of a positioned element. `3`.
     #[inline(always)]
-    fn bottom_3(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(12.0))) }
+    fn bottom_3(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(12.0))) }
     /// Sets the bottom inset of a positioned element. `3`.
     #[inline(always)]
-    fn bottom_neg_3(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-12.0))) }
+    fn bottom_neg_3(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-12.0))) }
     /// Sets the bottom inset of a positioned element. `3p5`.
     #[inline(always)]
-    fn bottom_3p5(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(14.0))) }
+    fn bottom_3p5(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(14.0))) }
     /// Sets the bottom inset of a positioned element. `3p5`.
     #[inline(always)]
-    fn bottom_neg_3p5(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-14.0))) }
+    fn bottom_neg_3p5(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-14.0))) }
     /// Sets the bottom inset of a positioned element. `4`.
     #[inline(always)]
-    fn bottom_4(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(16.0))) }
+    fn bottom_4(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(16.0))) }
     /// Sets the bottom inset of a positioned element. `4`.
     #[inline(always)]
-    fn bottom_neg_4(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-16.0))) }
+    fn bottom_neg_4(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-16.0))) }
     /// Sets the bottom inset of a positioned element. `5`.
     #[inline(always)]
-    fn bottom_5(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(20.0))) }
+    fn bottom_5(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(20.0))) }
     /// Sets the bottom inset of a positioned element. `5`.
     #[inline(always)]
-    fn bottom_neg_5(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-20.0))) }
+    fn bottom_neg_5(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-20.0))) }
     /// Sets the bottom inset of a positioned element. `6`.
     #[inline(always)]
-    fn bottom_6(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(24.0))) }
+    fn bottom_6(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(24.0))) }
     /// Sets the bottom inset of a positioned element. `6`.
     #[inline(always)]
-    fn bottom_neg_6(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-24.0))) }
+    fn bottom_neg_6(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-24.0))) }
     /// Sets the bottom inset of a positioned element. `7`.
     #[inline(always)]
-    fn bottom_7(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(28.0))) }
+    fn bottom_7(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(28.0))) }
     /// Sets the bottom inset of a positioned element. `7`.
     #[inline(always)]
-    fn bottom_neg_7(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-28.0))) }
+    fn bottom_neg_7(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-28.0))) }
     /// Sets the bottom inset of a positioned element. `8`.
     #[inline(always)]
-    fn bottom_8(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(32.0))) }
+    fn bottom_8(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(32.0))) }
     /// Sets the bottom inset of a positioned element. `8`.
     #[inline(always)]
-    fn bottom_neg_8(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-32.0))) }
+    fn bottom_neg_8(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-32.0))) }
     /// Sets the bottom inset of a positioned element. `9`.
     #[inline(always)]
-    fn bottom_9(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(36.0))) }
+    fn bottom_9(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(36.0))) }
     /// Sets the bottom inset of a positioned element. `9`.
     #[inline(always)]
-    fn bottom_neg_9(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-36.0))) }
+    fn bottom_neg_9(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-36.0))) }
     /// Sets the bottom inset of a positioned element. `10`.
     #[inline(always)]
-    fn bottom_10(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(40.0))) }
+    fn bottom_10(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(40.0))) }
     /// Sets the bottom inset of a positioned element. `10`.
     #[inline(always)]
-    fn bottom_neg_10(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-40.0))) }
+    fn bottom_neg_10(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-40.0))) }
     /// Sets the bottom inset of a positioned element. `11`.
     #[inline(always)]
-    fn bottom_11(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(44.0))) }
+    fn bottom_11(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(44.0))) }
     /// Sets the bottom inset of a positioned element. `11`.
     #[inline(always)]
-    fn bottom_neg_11(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-44.0))) }
+    fn bottom_neg_11(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-44.0))) }
     /// Sets the bottom inset of a positioned element. `12`.
     #[inline(always)]
-    fn bottom_12(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(48.0))) }
+    fn bottom_12(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(48.0))) }
+    /// Sets the bottom inset of a positioned element. `14`.
+    #[inline(always)]
+    fn bottom_14(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(56.0))) }
+    /// Sets the bottom inset of a positioned element. `28`.
+    #[inline(always)]
+    fn bottom_28(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(112.0))) }
+    /// Sets the bottom inset of a positioned element. `36`.
+    #[inline(always)]
+    fn bottom_36(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(144.0))) }
+    /// Sets the bottom inset of a positioned element. `44`.
+    #[inline(always)]
+    fn bottom_44(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(176.0))) }
+    /// Sets the bottom inset of a positioned element. `52`.
+    #[inline(always)]
+    fn bottom_52(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(208.0))) }
+    /// Sets the bottom inset of a positioned element. `60`.
+    #[inline(always)]
+    fn bottom_60(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(240.0))) }
     /// Sets the bottom inset of a positioned element. `12`.
     #[inline(always)]
-    fn bottom_neg_12(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-48.0))) }
+    fn bottom_neg_12(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-48.0))) }
+    /// Sets the bottom inset of a positioned element. `14`.
+    #[inline(always)]
+    fn bottom_neg_14(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-56.0))) }
+    /// Sets the bottom inset of a positioned element. `28`.
+    #[inline(always)]
+    fn bottom_neg_28(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-112.0))) }
+    /// Sets the bottom inset of a positioned element. `36`.
+    #[inline(always)]
+    fn bottom_neg_36(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-144.0))) }
+    /// Sets the bottom inset of a positioned element. `44`.
+    #[inline(always)]
+    fn bottom_neg_44(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-176.0))) }
+    /// Sets the bottom inset of a positioned element. `52`.
+    #[inline(always)]
+    fn bottom_neg_52(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-208.0))) }
+    /// Sets the bottom inset of a positioned element. `60`.
+    #[inline(always)]
+    fn bottom_neg_60(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-240.0))) }
     /// Sets the bottom inset of a positioned element. `16`.
     #[inline(always)]
-    fn bottom_16(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(64.0))) }
+    fn bottom_16(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(64.0))) }
     /// Sets the bottom inset of a positioned element. `16`.
     #[inline(always)]
-    fn bottom_neg_16(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-64.0))) }
+    fn bottom_neg_16(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-64.0))) }
     /// Sets the bottom inset of a positioned element. `20`.
     #[inline(always)]
-    fn bottom_20(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(80.0))) }
+    fn bottom_20(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(80.0))) }
     /// Sets the bottom inset of a positioned element. `20`.
     #[inline(always)]
-    fn bottom_neg_20(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-80.0))) }
+    fn bottom_neg_20(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-80.0))) }
     /// Sets the bottom inset of a positioned element. `24`.
     #[inline(always)]
-    fn bottom_24(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(96.0))) }
+    fn bottom_24(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(96.0))) }
     /// Sets the bottom inset of a positioned element. `24`.
     #[inline(always)]
-    fn bottom_neg_24(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-96.0))) }
+    fn bottom_neg_24(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-96.0))) }
     /// Sets the bottom inset of a positioned element. `32`.
     #[inline(always)]
-    fn bottom_32(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(128.0))) }
+    fn bottom_32(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(128.0))) }
     /// Sets the bottom inset of a positioned element. `32`.
     #[inline(always)]
-    fn bottom_neg_32(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-128.0))) }
+    fn bottom_neg_32(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-128.0))) }
     /// Sets the bottom inset of a positioned element. `40`.
     #[inline(always)]
-    fn bottom_40(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(160.0))) }
+    fn bottom_40(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(160.0))) }
     /// Sets the bottom inset of a positioned element. `40`.
     #[inline(always)]
-    fn bottom_neg_40(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-160.0))) }
+    fn bottom_neg_40(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-160.0))) }
     /// Sets the bottom inset of a positioned element. `48`.
     #[inline(always)]
-    fn bottom_48(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(192.0))) }
+    fn bottom_48(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(192.0))) }
     /// Sets the bottom inset of a positioned element. `48`.
     #[inline(always)]
-    fn bottom_neg_48(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-192.0))) }
+    fn bottom_neg_48(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-192.0))) }
     /// Sets the bottom inset of a positioned element. `56`.
     #[inline(always)]
-    fn bottom_56(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(224.0))) }
+    fn bottom_56(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(224.0))) }
     /// Sets the bottom inset of a positioned element. `56`.
     #[inline(always)]
-    fn bottom_neg_56(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-224.0))) }
+    fn bottom_neg_56(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-224.0))) }
     /// Sets the bottom inset of a positioned element. `64`.
     #[inline(always)]
-    fn bottom_64(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(256.0))) }
+    fn bottom_64(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(256.0))) }
     /// Sets the bottom inset of a positioned element. `64`.
     #[inline(always)]
-    fn bottom_neg_64(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-256.0))) }
+    fn bottom_neg_64(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-256.0))) }
     /// Sets the bottom inset of a positioned element. `72`.
     #[inline(always)]
-    fn bottom_72(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(288.0))) }
+    fn bottom_72(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(288.0))) }
     /// Sets the bottom inset of a positioned element. `72`.
     #[inline(always)]
-    fn bottom_neg_72(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-288.0))) }
+    fn bottom_neg_72(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-288.0))) }
     /// Sets the bottom inset of a positioned element. `80`.
     #[inline(always)]
-    fn bottom_80(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(320.0))) }
+    fn bottom_80(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(320.0))) }
     /// Sets the bottom inset of a positioned element. `80`.
     #[inline(always)]
-    fn bottom_neg_80(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-320.0))) }
+    fn bottom_neg_80(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-320.0))) }
     /// Sets the bottom inset of a positioned element. `96`.
     #[inline(always)]
-    fn bottom_96(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(384.0))) }
+    fn bottom_96(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(384.0))) }
     /// Sets the bottom inset of a positioned element. `96`.
     #[inline(always)]
-    fn bottom_neg_96(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-384.0))) }
+    fn bottom_neg_96(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-384.0))) }
     /// Sets the bottom inset of a positioned element. `112`.
     #[inline(always)]
-    fn bottom_112(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(448.0))) }
+    fn bottom_112(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(448.0))) }
     /// Sets the bottom inset of a positioned element. `112`.
     #[inline(always)]
-    fn bottom_neg_112(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-448.0))) }
+    fn bottom_neg_112(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-448.0))) }
     /// Sets the bottom inset of a positioned element. `128`.
     #[inline(always)]
-    fn bottom_128(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(512.0))) }
+    fn bottom_128(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(512.0))) }
     /// Sets the bottom inset of a positioned element. `128`.
     #[inline(always)]
-    fn bottom_neg_128(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-512.0))) }
+    fn bottom_neg_128(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-512.0))) }
     /// Sets the bottom inset of a positioned element. `auto`.
     #[inline(always)]
-    fn bottom_auto(self) -> Self { self.op(Op::Inset(B, InsetValue::Auto)) }
+    fn bottom_auto(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Auto)) }
     /// Sets the bottom inset of a positioned element. `px`.
     #[inline(always)]
-    fn bottom_px(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(1.0))) }
+    fn bottom_px(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(1.0))) }
     /// Sets the bottom inset of a positioned element. `px`.
     #[inline(always)]
-    fn bottom_neg_px(self) -> Self { self.op(Op::Inset(B, InsetValue::Px(-1.0))) }
+    fn bottom_neg_px(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Px(-1.0))) }
     /// Sets the bottom inset of a positioned element. `full`.
     #[inline(always)]
-    fn bottom_full(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(1.0))) }
+    fn bottom_full(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(1.0))) }
     /// Sets the bottom inset of a positioned element. `full`.
     #[inline(always)]
-    fn bottom_neg_full(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(-1.0))) }
+    fn bottom_neg_full(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(-1.0))) }
     /// Sets the bottom inset of a positioned element. `1_2`.
     #[inline(always)]
-    fn bottom_1_2(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(0.5))) }
+    fn bottom_1_2(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(0.5))) }
     /// Sets the bottom inset of a positioned element. `1_2`.
     #[inline(always)]
-    fn bottom_neg_1_2(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(-0.5))) }
+    fn bottom_neg_1_2(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(-0.5))) }
     /// Sets the bottom inset of a positioned element. `1_3`.
     #[inline(always)]
-    fn bottom_1_3(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(0.3333333333333333))) }
+    fn bottom_1_3(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(0.3333333333333333))) }
     /// Sets the bottom inset of a positioned element. `1_3`.
     #[inline(always)]
-    fn bottom_neg_1_3(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(-0.3333333333333333))) }
+    fn bottom_neg_1_3(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(-0.3333333333333333))) }
     /// Sets the bottom inset of a positioned element. `2_3`.
     #[inline(always)]
-    fn bottom_2_3(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(0.6666666666666666))) }
+    fn bottom_2_3(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(0.6666666666666666))) }
     /// Sets the bottom inset of a positioned element. `2_3`.
     #[inline(always)]
-    fn bottom_neg_2_3(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(-0.6666666666666666))) }
+    fn bottom_neg_2_3(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(-0.6666666666666666))) }
     /// Sets the bottom inset of a positioned element. `1_4`.
     #[inline(always)]
-    fn bottom_1_4(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(0.25))) }
+    fn bottom_1_4(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(0.25))) }
     /// Sets the bottom inset of a positioned element. `1_4`.
     #[inline(always)]
-    fn bottom_neg_1_4(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(-0.25))) }
+    fn bottom_neg_1_4(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(-0.25))) }
     /// Sets the bottom inset of a positioned element. `2_4`.
     #[inline(always)]
-    fn bottom_2_4(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(0.5))) }
+    fn bottom_2_4(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(0.5))) }
     /// Sets the bottom inset of a positioned element. `2_4`.
     #[inline(always)]
-    fn bottom_neg_2_4(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(-0.5))) }
+    fn bottom_neg_2_4(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(-0.5))) }
     /// Sets the bottom inset of a positioned element. `3_4`.
     #[inline(always)]
-    fn bottom_3_4(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(0.75))) }
+    fn bottom_3_4(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(0.75))) }
     /// Sets the bottom inset of a positioned element. `3_4`.
     #[inline(always)]
-    fn bottom_neg_3_4(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(-0.75))) }
+    fn bottom_neg_3_4(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(-0.75))) }
     /// Sets the bottom inset of a positioned element. `1_5`.
     #[inline(always)]
-    fn bottom_1_5(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(0.2))) }
+    fn bottom_1_5(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(0.2))) }
     /// Sets the bottom inset of a positioned element. `1_5`.
     #[inline(always)]
-    fn bottom_neg_1_5(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(-0.2))) }
+    fn bottom_neg_1_5(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(-0.2))) }
     /// Sets the bottom inset of a positioned element. `2_5`.
     #[inline(always)]
-    fn bottom_2_5(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(0.4))) }
+    fn bottom_2_5(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(0.4))) }
     /// Sets the bottom inset of a positioned element. `2_5`.
     #[inline(always)]
-    fn bottom_neg_2_5(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(-0.4))) }
+    fn bottom_neg_2_5(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(-0.4))) }
     /// Sets the bottom inset of a positioned element. `3_5`.
     #[inline(always)]
-    fn bottom_3_5(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(0.6))) }
+    fn bottom_3_5(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(0.6))) }
     /// Sets the bottom inset of a positioned element. `3_5`.
     #[inline(always)]
-    fn bottom_neg_3_5(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(-0.6))) }
+    fn bottom_neg_3_5(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(-0.6))) }
     /// Sets the bottom inset of a positioned element. `4_5`.
     #[inline(always)]
-    fn bottom_4_5(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(0.8))) }
+    fn bottom_4_5(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(0.8))) }
     /// Sets the bottom inset of a positioned element. `4_5`.
     #[inline(always)]
-    fn bottom_neg_4_5(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(-0.8))) }
+    fn bottom_neg_4_5(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(-0.8))) }
     /// Sets the bottom inset of a positioned element. `1_6`.
     #[inline(always)]
-    fn bottom_1_6(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(0.16666666666666666))) }
+    fn bottom_1_6(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(0.16666666666666666))) }
     /// Sets the bottom inset of a positioned element. `1_6`.
     #[inline(always)]
-    fn bottom_neg_1_6(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(-0.16666666666666666))) }
+    fn bottom_neg_1_6(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(-0.16666666666666666))) }
     /// Sets the bottom inset of a positioned element. `5_6`.
     #[inline(always)]
-    fn bottom_5_6(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(0.8333333333333334))) }
+    fn bottom_5_6(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(0.8333333333333334))) }
     /// Sets the bottom inset of a positioned element. `5_6`.
     #[inline(always)]
-    fn bottom_neg_5_6(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(-0.8333333333333334))) }
+    fn bottom_neg_5_6(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(-0.8333333333333334))) }
     /// Sets the bottom inset of a positioned element. `1_12`.
     #[inline(always)]
-    fn bottom_1_12(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(0.08333333333333333))) }
+    fn bottom_1_12(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(0.08333333333333333))) }
     /// Sets the bottom inset of a positioned element. `1_12`.
     #[inline(always)]
-    fn bottom_neg_1_12(self) -> Self { self.op(Op::Inset(B, InsetValue::Frac(-0.08333333333333333))) }
+    fn bottom_neg_1_12(self) -> Self { self.item_op(Op::Inset(B, InsetValue::Frac(-0.08333333333333333))) }
     /// Sets the bottom inset of a positioned element.
     #[inline(always)]
     fn bottom(self, inset: impl Into<InsetValue>) -> Self { self.inset(Sides::BOTTOM, inset) }
     /// Sets the left inset of a positioned element. `0`.
     #[inline(always)]
-    fn left_0(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(0.0))) }
+    fn left_0(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(0.0))) }
     /// Sets the left inset of a positioned element. `0`.
     #[inline(always)]
-    fn left_neg_0(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-0.0))) }
+    fn left_neg_0(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-0.0))) }
     /// Sets the left inset of a positioned element. `0p5`.
     #[inline(always)]
-    fn left_0p5(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(2.0))) }
+    fn left_0p5(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(2.0))) }
     /// Sets the left inset of a positioned element. `0p5`.
     #[inline(always)]
-    fn left_neg_0p5(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-2.0))) }
+    fn left_neg_0p5(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-2.0))) }
     /// Sets the left inset of a positioned element. `1`.
     #[inline(always)]
-    fn left_1(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(4.0))) }
+    fn left_1(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(4.0))) }
     /// Sets the left inset of a positioned element. `1`.
     #[inline(always)]
-    fn left_neg_1(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-4.0))) }
+    fn left_neg_1(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-4.0))) }
     /// Sets the left inset of a positioned element. `1p5`.
     #[inline(always)]
-    fn left_1p5(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(6.0))) }
+    fn left_1p5(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(6.0))) }
     /// Sets the left inset of a positioned element. `1p5`.
     #[inline(always)]
-    fn left_neg_1p5(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-6.0))) }
+    fn left_neg_1p5(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-6.0))) }
     /// Sets the left inset of a positioned element. `2`.
     #[inline(always)]
-    fn left_2(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(8.0))) }
+    fn left_2(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(8.0))) }
     /// Sets the left inset of a positioned element. `2`.
     #[inline(always)]
-    fn left_neg_2(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-8.0))) }
+    fn left_neg_2(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-8.0))) }
     /// Sets the left inset of a positioned element. `2p5`.
     #[inline(always)]
-    fn left_2p5(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(10.0))) }
+    fn left_2p5(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(10.0))) }
     /// Sets the left inset of a positioned element. `2p5`.
     #[inline(always)]
-    fn left_neg_2p5(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-10.0))) }
+    fn left_neg_2p5(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-10.0))) }
     /// Sets the left inset of a positioned element. `3`.
     #[inline(always)]
-    fn left_3(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(12.0))) }
+    fn left_3(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(12.0))) }
     /// Sets the left inset of a positioned element. `3`.
     #[inline(always)]
-    fn left_neg_3(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-12.0))) }
+    fn left_neg_3(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-12.0))) }
     /// Sets the left inset of a positioned element. `3p5`.
     #[inline(always)]
-    fn left_3p5(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(14.0))) }
+    fn left_3p5(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(14.0))) }
     /// Sets the left inset of a positioned element. `3p5`.
     #[inline(always)]
-    fn left_neg_3p5(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-14.0))) }
+    fn left_neg_3p5(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-14.0))) }
     /// Sets the left inset of a positioned element. `4`.
     #[inline(always)]
-    fn left_4(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(16.0))) }
+    fn left_4(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(16.0))) }
     /// Sets the left inset of a positioned element. `4`.
     #[inline(always)]
-    fn left_neg_4(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-16.0))) }
+    fn left_neg_4(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-16.0))) }
     /// Sets the left inset of a positioned element. `5`.
     #[inline(always)]
-    fn left_5(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(20.0))) }
+    fn left_5(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(20.0))) }
     /// Sets the left inset of a positioned element. `5`.
     #[inline(always)]
-    fn left_neg_5(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-20.0))) }
+    fn left_neg_5(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-20.0))) }
     /// Sets the left inset of a positioned element. `6`.
     #[inline(always)]
-    fn left_6(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(24.0))) }
+    fn left_6(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(24.0))) }
     /// Sets the left inset of a positioned element. `6`.
     #[inline(always)]
-    fn left_neg_6(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-24.0))) }
+    fn left_neg_6(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-24.0))) }
     /// Sets the left inset of a positioned element. `7`.
     #[inline(always)]
-    fn left_7(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(28.0))) }
+    fn left_7(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(28.0))) }
     /// Sets the left inset of a positioned element. `7`.
     #[inline(always)]
-    fn left_neg_7(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-28.0))) }
+    fn left_neg_7(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-28.0))) }
     /// Sets the left inset of a positioned element. `8`.
     #[inline(always)]
-    fn left_8(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(32.0))) }
+    fn left_8(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(32.0))) }
     /// Sets the left inset of a positioned element. `8`.
     #[inline(always)]
-    fn left_neg_8(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-32.0))) }
+    fn left_neg_8(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-32.0))) }
     /// Sets the left inset of a positioned element. `9`.
     #[inline(always)]
-    fn left_9(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(36.0))) }
+    fn left_9(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(36.0))) }
     /// Sets the left inset of a positioned element. `9`.
     #[inline(always)]
-    fn left_neg_9(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-36.0))) }
+    fn left_neg_9(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-36.0))) }
     /// Sets the left inset of a positioned element. `10`.
     #[inline(always)]
-    fn left_10(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(40.0))) }
+    fn left_10(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(40.0))) }
     /// Sets the left inset of a positioned element. `10`.
     #[inline(always)]
-    fn left_neg_10(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-40.0))) }
+    fn left_neg_10(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-40.0))) }
     /// Sets the left inset of a positioned element. `11`.
     #[inline(always)]
-    fn left_11(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(44.0))) }
+    fn left_11(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(44.0))) }
     /// Sets the left inset of a positioned element. `11`.
     #[inline(always)]
-    fn left_neg_11(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-44.0))) }
+    fn left_neg_11(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-44.0))) }
     /// Sets the left inset of a positioned element. `12`.
     #[inline(always)]
-    fn left_12(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(48.0))) }
+    fn left_12(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(48.0))) }
+    /// Sets the left inset of a positioned element. `14`.
+    #[inline(always)]
+    fn left_14(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(56.0))) }
+    /// Sets the left inset of a positioned element. `28`.
+    #[inline(always)]
+    fn left_28(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(112.0))) }
+    /// Sets the left inset of a positioned element. `36`.
+    #[inline(always)]
+    fn left_36(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(144.0))) }
+    /// Sets the left inset of a positioned element. `44`.
+    #[inline(always)]
+    fn left_44(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(176.0))) }
+    /// Sets the left inset of a positioned element. `52`.
+    #[inline(always)]
+    fn left_52(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(208.0))) }
+    /// Sets the left inset of a positioned element. `60`.
+    #[inline(always)]
+    fn left_60(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(240.0))) }
     /// Sets the left inset of a positioned element. `12`.
     #[inline(always)]
-    fn left_neg_12(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-48.0))) }
+    fn left_neg_12(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-48.0))) }
+    /// Sets the left inset of a positioned element. `14`.
+    #[inline(always)]
+    fn left_neg_14(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-56.0))) }
+    /// Sets the left inset of a positioned element. `28`.
+    #[inline(always)]
+    fn left_neg_28(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-112.0))) }
+    /// Sets the left inset of a positioned element. `36`.
+    #[inline(always)]
+    fn left_neg_36(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-144.0))) }
+    /// Sets the left inset of a positioned element. `44`.
+    #[inline(always)]
+    fn left_neg_44(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-176.0))) }
+    /// Sets the left inset of a positioned element. `52`.
+    #[inline(always)]
+    fn left_neg_52(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-208.0))) }
+    /// Sets the left inset of a positioned element. `60`.
+    #[inline(always)]
+    fn left_neg_60(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-240.0))) }
     /// Sets the left inset of a positioned element. `16`.
     #[inline(always)]
-    fn left_16(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(64.0))) }
+    fn left_16(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(64.0))) }
     /// Sets the left inset of a positioned element. `16`.
     #[inline(always)]
-    fn left_neg_16(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-64.0))) }
+    fn left_neg_16(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-64.0))) }
     /// Sets the left inset of a positioned element. `20`.
     #[inline(always)]
-    fn left_20(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(80.0))) }
+    fn left_20(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(80.0))) }
     /// Sets the left inset of a positioned element. `20`.
     #[inline(always)]
-    fn left_neg_20(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-80.0))) }
+    fn left_neg_20(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-80.0))) }
     /// Sets the left inset of a positioned element. `24`.
     #[inline(always)]
-    fn left_24(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(96.0))) }
+    fn left_24(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(96.0))) }
     /// Sets the left inset of a positioned element. `24`.
     #[inline(always)]
-    fn left_neg_24(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-96.0))) }
+    fn left_neg_24(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-96.0))) }
     /// Sets the left inset of a positioned element. `32`.
     #[inline(always)]
-    fn left_32(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(128.0))) }
+    fn left_32(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(128.0))) }
     /// Sets the left inset of a positioned element. `32`.
     #[inline(always)]
-    fn left_neg_32(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-128.0))) }
+    fn left_neg_32(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-128.0))) }
     /// Sets the left inset of a positioned element. `40`.
     #[inline(always)]
-    fn left_40(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(160.0))) }
+    fn left_40(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(160.0))) }
     /// Sets the left inset of a positioned element. `40`.
     #[inline(always)]
-    fn left_neg_40(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-160.0))) }
+    fn left_neg_40(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-160.0))) }
     /// Sets the left inset of a positioned element. `48`.
     #[inline(always)]
-    fn left_48(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(192.0))) }
+    fn left_48(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(192.0))) }
     /// Sets the left inset of a positioned element. `48`.
     #[inline(always)]
-    fn left_neg_48(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-192.0))) }
+    fn left_neg_48(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-192.0))) }
     /// Sets the left inset of a positioned element. `56`.
     #[inline(always)]
-    fn left_56(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(224.0))) }
+    fn left_56(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(224.0))) }
     /// Sets the left inset of a positioned element. `56`.
     #[inline(always)]
-    fn left_neg_56(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-224.0))) }
+    fn left_neg_56(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-224.0))) }
     /// Sets the left inset of a positioned element. `64`.
     #[inline(always)]
-    fn left_64(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(256.0))) }
+    fn left_64(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(256.0))) }
     /// Sets the left inset of a positioned element. `64`.
     #[inline(always)]
-    fn left_neg_64(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-256.0))) }
+    fn left_neg_64(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-256.0))) }
     /// Sets the left inset of a positioned element. `72`.
     #[inline(always)]
-    fn left_72(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(288.0))) }
+    fn left_72(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(288.0))) }
     /// Sets the left inset of a positioned element. `72`.
     #[inline(always)]
-    fn left_neg_72(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-288.0))) }
+    fn left_neg_72(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-288.0))) }
     /// Sets the left inset of a positioned element. `80`.
     #[inline(always)]
-    fn left_80(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(320.0))) }
+    fn left_80(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(320.0))) }
     /// Sets the left inset of a positioned element. `80`.
     #[inline(always)]
-    fn left_neg_80(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-320.0))) }
+    fn left_neg_80(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-320.0))) }
     /// Sets the left inset of a positioned element. `96`.
     #[inline(always)]
-    fn left_96(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(384.0))) }
+    fn left_96(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(384.0))) }
     /// Sets the left inset of a positioned element. `96`.
     #[inline(always)]
-    fn left_neg_96(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-384.0))) }
+    fn left_neg_96(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-384.0))) }
     /// Sets the left inset of a positioned element. `112`.
     #[inline(always)]
-    fn left_112(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(448.0))) }
+    fn left_112(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(448.0))) }
     /// Sets the left inset of a positioned element. `112`.
     #[inline(always)]
-    fn left_neg_112(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-448.0))) }
+    fn left_neg_112(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-448.0))) }
     /// Sets the left inset of a positioned element. `128`.
     #[inline(always)]
-    fn left_128(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(512.0))) }
+    fn left_128(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(512.0))) }
     /// Sets the left inset of a positioned element. `128`.
     #[inline(always)]
-    fn left_neg_128(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-512.0))) }
+    fn left_neg_128(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-512.0))) }
     /// Sets the left inset of a positioned element. `auto`.
     #[inline(always)]
-    fn left_auto(self) -> Self { self.op(Op::Inset(L, InsetValue::Auto)) }
+    fn left_auto(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Auto)) }
     /// Sets the left inset of a positioned element. `px`.
     #[inline(always)]
-    fn left_px(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(1.0))) }
+    fn left_px(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(1.0))) }
     /// Sets the left inset of a positioned element. `px`.
     #[inline(always)]
-    fn left_neg_px(self) -> Self { self.op(Op::Inset(L, InsetValue::Px(-1.0))) }
+    fn left_neg_px(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Px(-1.0))) }
     /// Sets the left inset of a positioned element. `full`.
     #[inline(always)]
-    fn left_full(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(1.0))) }
+    fn left_full(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(1.0))) }
     /// Sets the left inset of a positioned element. `full`.
     #[inline(always)]
-    fn left_neg_full(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(-1.0))) }
+    fn left_neg_full(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(-1.0))) }
     /// Sets the left inset of a positioned element. `1_2`.
     #[inline(always)]
-    fn left_1_2(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(0.5))) }
+    fn left_1_2(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(0.5))) }
     /// Sets the left inset of a positioned element. `1_2`.
     #[inline(always)]
-    fn left_neg_1_2(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(-0.5))) }
+    fn left_neg_1_2(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(-0.5))) }
     /// Sets the left inset of a positioned element. `1_3`.
     #[inline(always)]
-    fn left_1_3(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(0.3333333333333333))) }
+    fn left_1_3(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(0.3333333333333333))) }
     /// Sets the left inset of a positioned element. `1_3`.
     #[inline(always)]
-    fn left_neg_1_3(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(-0.3333333333333333))) }
+    fn left_neg_1_3(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(-0.3333333333333333))) }
     /// Sets the left inset of a positioned element. `2_3`.
     #[inline(always)]
-    fn left_2_3(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(0.6666666666666666))) }
+    fn left_2_3(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(0.6666666666666666))) }
     /// Sets the left inset of a positioned element. `2_3`.
     #[inline(always)]
-    fn left_neg_2_3(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(-0.6666666666666666))) }
+    fn left_neg_2_3(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(-0.6666666666666666))) }
     /// Sets the left inset of a positioned element. `1_4`.
     #[inline(always)]
-    fn left_1_4(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(0.25))) }
+    fn left_1_4(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(0.25))) }
     /// Sets the left inset of a positioned element. `1_4`.
     #[inline(always)]
-    fn left_neg_1_4(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(-0.25))) }
+    fn left_neg_1_4(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(-0.25))) }
     /// Sets the left inset of a positioned element. `2_4`.
     #[inline(always)]
-    fn left_2_4(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(0.5))) }
+    fn left_2_4(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(0.5))) }
     /// Sets the left inset of a positioned element. `2_4`.
     #[inline(always)]
-    fn left_neg_2_4(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(-0.5))) }
+    fn left_neg_2_4(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(-0.5))) }
     /// Sets the left inset of a positioned element. `3_4`.
     #[inline(always)]
-    fn left_3_4(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(0.75))) }
+    fn left_3_4(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(0.75))) }
     /// Sets the left inset of a positioned element. `3_4`.
     #[inline(always)]
-    fn left_neg_3_4(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(-0.75))) }
+    fn left_neg_3_4(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(-0.75))) }
     /// Sets the left inset of a positioned element. `1_5`.
     #[inline(always)]
-    fn left_1_5(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(0.2))) }
+    fn left_1_5(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(0.2))) }
     /// Sets the left inset of a positioned element. `1_5`.
     #[inline(always)]
-    fn left_neg_1_5(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(-0.2))) }
+    fn left_neg_1_5(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(-0.2))) }
     /// Sets the left inset of a positioned element. `2_5`.
     #[inline(always)]
-    fn left_2_5(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(0.4))) }
+    fn left_2_5(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(0.4))) }
     /// Sets the left inset of a positioned element. `2_5`.
     #[inline(always)]
-    fn left_neg_2_5(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(-0.4))) }
+    fn left_neg_2_5(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(-0.4))) }
     /// Sets the left inset of a positioned element. `3_5`.
     #[inline(always)]
-    fn left_3_5(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(0.6))) }
+    fn left_3_5(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(0.6))) }
     /// Sets the left inset of a positioned element. `3_5`.
     #[inline(always)]
-    fn left_neg_3_5(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(-0.6))) }
+    fn left_neg_3_5(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(-0.6))) }
     /// Sets the left inset of a positioned element. `4_5`.
     #[inline(always)]
-    fn left_4_5(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(0.8))) }
+    fn left_4_5(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(0.8))) }
     /// Sets the left inset of a positioned element. `4_5`.
     #[inline(always)]
-    fn left_neg_4_5(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(-0.8))) }
+    fn left_neg_4_5(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(-0.8))) }
     /// Sets the left inset of a positioned element. `1_6`.
     #[inline(always)]
-    fn left_1_6(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(0.16666666666666666))) }
+    fn left_1_6(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(0.16666666666666666))) }
     /// Sets the left inset of a positioned element. `1_6`.
     #[inline(always)]
-    fn left_neg_1_6(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(-0.16666666666666666))) }
+    fn left_neg_1_6(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(-0.16666666666666666))) }
     /// Sets the left inset of a positioned element. `5_6`.
     #[inline(always)]
-    fn left_5_6(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(0.8333333333333334))) }
+    fn left_5_6(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(0.8333333333333334))) }
     /// Sets the left inset of a positioned element. `5_6`.
     #[inline(always)]
-    fn left_neg_5_6(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(-0.8333333333333334))) }
+    fn left_neg_5_6(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(-0.8333333333333334))) }
     /// Sets the left inset of a positioned element. `1_12`.
     #[inline(always)]
-    fn left_1_12(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(0.08333333333333333))) }
+    fn left_1_12(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(0.08333333333333333))) }
     /// Sets the left inset of a positioned element. `1_12`.
     #[inline(always)]
-    fn left_neg_1_12(self) -> Self { self.op(Op::Inset(L, InsetValue::Frac(-0.08333333333333333))) }
+    fn left_neg_1_12(self) -> Self { self.item_op(Op::Inset(L, InsetValue::Frac(-0.08333333333333333))) }
     /// Sets the left inset of a positioned element.
     #[inline(always)]
     fn left(self, inset: impl Into<InsetValue>) -> Self { self.inset(Sides::LEFT, inset) }
     /// Sets the right inset of a positioned element. `0`.
     #[inline(always)]
-    fn right_0(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(0.0))) }
+    fn right_0(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(0.0))) }
     /// Sets the right inset of a positioned element. `0`.
     #[inline(always)]
-    fn right_neg_0(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-0.0))) }
+    fn right_neg_0(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-0.0))) }
     /// Sets the right inset of a positioned element. `0p5`.
     #[inline(always)]
-    fn right_0p5(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(2.0))) }
+    fn right_0p5(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(2.0))) }
     /// Sets the right inset of a positioned element. `0p5`.
     #[inline(always)]
-    fn right_neg_0p5(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-2.0))) }
+    fn right_neg_0p5(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-2.0))) }
     /// Sets the right inset of a positioned element. `1`.
     #[inline(always)]
-    fn right_1(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(4.0))) }
+    fn right_1(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(4.0))) }
     /// Sets the right inset of a positioned element. `1`.
     #[inline(always)]
-    fn right_neg_1(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-4.0))) }
+    fn right_neg_1(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-4.0))) }
     /// Sets the right inset of a positioned element. `1p5`.
     #[inline(always)]
-    fn right_1p5(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(6.0))) }
+    fn right_1p5(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(6.0))) }
     /// Sets the right inset of a positioned element. `1p5`.
     #[inline(always)]
-    fn right_neg_1p5(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-6.0))) }
+    fn right_neg_1p5(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-6.0))) }
     /// Sets the right inset of a positioned element. `2`.
     #[inline(always)]
-    fn right_2(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(8.0))) }
+    fn right_2(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(8.0))) }
     /// Sets the right inset of a positioned element. `2`.
     #[inline(always)]
-    fn right_neg_2(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-8.0))) }
+    fn right_neg_2(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-8.0))) }
     /// Sets the right inset of a positioned element. `2p5`.
     #[inline(always)]
-    fn right_2p5(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(10.0))) }
+    fn right_2p5(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(10.0))) }
     /// Sets the right inset of a positioned element. `2p5`.
     #[inline(always)]
-    fn right_neg_2p5(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-10.0))) }
+    fn right_neg_2p5(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-10.0))) }
     /// Sets the right inset of a positioned element. `3`.
     #[inline(always)]
-    fn right_3(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(12.0))) }
+    fn right_3(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(12.0))) }
     /// Sets the right inset of a positioned element. `3`.
     #[inline(always)]
-    fn right_neg_3(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-12.0))) }
+    fn right_neg_3(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-12.0))) }
     /// Sets the right inset of a positioned element. `3p5`.
     #[inline(always)]
-    fn right_3p5(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(14.0))) }
+    fn right_3p5(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(14.0))) }
     /// Sets the right inset of a positioned element. `3p5`.
     #[inline(always)]
-    fn right_neg_3p5(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-14.0))) }
+    fn right_neg_3p5(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-14.0))) }
     /// Sets the right inset of a positioned element. `4`.
     #[inline(always)]
-    fn right_4(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(16.0))) }
+    fn right_4(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(16.0))) }
     /// Sets the right inset of a positioned element. `4`.
     #[inline(always)]
-    fn right_neg_4(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-16.0))) }
+    fn right_neg_4(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-16.0))) }
     /// Sets the right inset of a positioned element. `5`.
     #[inline(always)]
-    fn right_5(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(20.0))) }
+    fn right_5(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(20.0))) }
     /// Sets the right inset of a positioned element. `5`.
     #[inline(always)]
-    fn right_neg_5(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-20.0))) }
+    fn right_neg_5(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-20.0))) }
     /// Sets the right inset of a positioned element. `6`.
     #[inline(always)]
-    fn right_6(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(24.0))) }
+    fn right_6(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(24.0))) }
     /// Sets the right inset of a positioned element. `6`.
     #[inline(always)]
-    fn right_neg_6(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-24.0))) }
+    fn right_neg_6(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-24.0))) }
     /// Sets the right inset of a positioned element. `7`.
     #[inline(always)]
-    fn right_7(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(28.0))) }
+    fn right_7(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(28.0))) }
     /// Sets the right inset of a positioned element. `7`.
     #[inline(always)]
-    fn right_neg_7(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-28.0))) }
+    fn right_neg_7(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-28.0))) }
     /// Sets the right inset of a positioned element. `8`.
     #[inline(always)]
-    fn right_8(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(32.0))) }
+    fn right_8(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(32.0))) }
     /// Sets the right inset of a positioned element. `8`.
     #[inline(always)]
-    fn right_neg_8(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-32.0))) }
+    fn right_neg_8(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-32.0))) }
     /// Sets the right inset of a positioned element. `9`.
     #[inline(always)]
-    fn right_9(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(36.0))) }
+    fn right_9(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(36.0))) }
     /// Sets the right inset of a positioned element. `9`.
     #[inline(always)]
-    fn right_neg_9(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-36.0))) }
+    fn right_neg_9(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-36.0))) }
     /// Sets the right inset of a positioned element. `10`.
     #[inline(always)]
-    fn right_10(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(40.0))) }
+    fn right_10(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(40.0))) }
     /// Sets the right inset of a positioned element. `10`.
     #[inline(always)]
-    fn right_neg_10(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-40.0))) }
+    fn right_neg_10(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-40.0))) }
     /// Sets the right inset of a positioned element. `11`.
     #[inline(always)]
-    fn right_11(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(44.0))) }
+    fn right_11(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(44.0))) }
     /// Sets the right inset of a positioned element. `11`.
     #[inline(always)]
-    fn right_neg_11(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-44.0))) }
+    fn right_neg_11(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-44.0))) }
     /// Sets the right inset of a positioned element. `12`.
     #[inline(always)]
-    fn right_12(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(48.0))) }
+    fn right_12(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(48.0))) }
+    /// Sets the right inset of a positioned element. `14`.
+    #[inline(always)]
+    fn right_14(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(56.0))) }
+    /// Sets the right inset of a positioned element. `28`.
+    #[inline(always)]
+    fn right_28(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(112.0))) }
+    /// Sets the right inset of a positioned element. `36`.
+    #[inline(always)]
+    fn right_36(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(144.0))) }
+    /// Sets the right inset of a positioned element. `44`.
+    #[inline(always)]
+    fn right_44(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(176.0))) }
+    /// Sets the right inset of a positioned element. `52`.
+    #[inline(always)]
+    fn right_52(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(208.0))) }
+    /// Sets the right inset of a positioned element. `60`.
+    #[inline(always)]
+    fn right_60(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(240.0))) }
     /// Sets the right inset of a positioned element. `12`.
     #[inline(always)]
-    fn right_neg_12(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-48.0))) }
+    fn right_neg_12(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-48.0))) }
+    /// Sets the right inset of a positioned element. `14`.
+    #[inline(always)]
+    fn right_neg_14(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-56.0))) }
+    /// Sets the right inset of a positioned element. `28`.
+    #[inline(always)]
+    fn right_neg_28(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-112.0))) }
+    /// Sets the right inset of a positioned element. `36`.
+    #[inline(always)]
+    fn right_neg_36(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-144.0))) }
+    /// Sets the right inset of a positioned element. `44`.
+    #[inline(always)]
+    fn right_neg_44(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-176.0))) }
+    /// Sets the right inset of a positioned element. `52`.
+    #[inline(always)]
+    fn right_neg_52(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-208.0))) }
+    /// Sets the right inset of a positioned element. `60`.
+    #[inline(always)]
+    fn right_neg_60(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-240.0))) }
     /// Sets the right inset of a positioned element. `16`.
     #[inline(always)]
-    fn right_16(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(64.0))) }
+    fn right_16(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(64.0))) }
     /// Sets the right inset of a positioned element. `16`.
     #[inline(always)]
-    fn right_neg_16(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-64.0))) }
+    fn right_neg_16(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-64.0))) }
     /// Sets the right inset of a positioned element. `20`.
     #[inline(always)]
-    fn right_20(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(80.0))) }
+    fn right_20(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(80.0))) }
     /// Sets the right inset of a positioned element. `20`.
     #[inline(always)]
-    fn right_neg_20(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-80.0))) }
+    fn right_neg_20(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-80.0))) }
     /// Sets the right inset of a positioned element. `24`.
     #[inline(always)]
-    fn right_24(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(96.0))) }
+    fn right_24(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(96.0))) }
     /// Sets the right inset of a positioned element. `24`.
     #[inline(always)]
-    fn right_neg_24(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-96.0))) }
+    fn right_neg_24(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-96.0))) }
     /// Sets the right inset of a positioned element. `32`.
     #[inline(always)]
-    fn right_32(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(128.0))) }
+    fn right_32(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(128.0))) }
     /// Sets the right inset of a positioned element. `32`.
     #[inline(always)]
-    fn right_neg_32(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-128.0))) }
+    fn right_neg_32(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-128.0))) }
     /// Sets the right inset of a positioned element. `40`.
     #[inline(always)]
-    fn right_40(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(160.0))) }
+    fn right_40(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(160.0))) }
     /// Sets the right inset of a positioned element. `40`.
     #[inline(always)]
-    fn right_neg_40(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-160.0))) }
+    fn right_neg_40(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-160.0))) }
     /// Sets the right inset of a positioned element. `48`.
     #[inline(always)]
-    fn right_48(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(192.0))) }
+    fn right_48(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(192.0))) }
     /// Sets the right inset of a positioned element. `48`.
     #[inline(always)]
-    fn right_neg_48(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-192.0))) }
+    fn right_neg_48(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-192.0))) }
     /// Sets the right inset of a positioned element. `56`.
     #[inline(always)]
-    fn right_56(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(224.0))) }
+    fn right_56(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(224.0))) }
     /// Sets the right inset of a positioned element. `56`.
     #[inline(always)]
-    fn right_neg_56(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-224.0))) }
+    fn right_neg_56(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-224.0))) }
     /// Sets the right inset of a positioned element. `64`.
     #[inline(always)]
-    fn right_64(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(256.0))) }
+    fn right_64(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(256.0))) }
     /// Sets the right inset of a positioned element. `64`.
     #[inline(always)]
-    fn right_neg_64(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-256.0))) }
+    fn right_neg_64(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-256.0))) }
     /// Sets the right inset of a positioned element. `72`.
     #[inline(always)]
-    fn right_72(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(288.0))) }
+    fn right_72(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(288.0))) }
     /// Sets the right inset of a positioned element. `72`.
     #[inline(always)]
-    fn right_neg_72(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-288.0))) }
+    fn right_neg_72(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-288.0))) }
     /// Sets the right inset of a positioned element. `80`.
     #[inline(always)]
-    fn right_80(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(320.0))) }
+    fn right_80(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(320.0))) }
     /// Sets the right inset of a positioned element. `80`.
     #[inline(always)]
-    fn right_neg_80(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-320.0))) }
+    fn right_neg_80(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-320.0))) }
     /// Sets the right inset of a positioned element. `96`.
     #[inline(always)]
-    fn right_96(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(384.0))) }
+    fn right_96(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(384.0))) }
     /// Sets the right inset of a positioned element. `96`.
     #[inline(always)]
-    fn right_neg_96(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-384.0))) }
+    fn right_neg_96(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-384.0))) }
     /// Sets the right inset of a positioned element. `112`.
     #[inline(always)]
-    fn right_112(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(448.0))) }
+    fn right_112(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(448.0))) }
     /// Sets the right inset of a positioned element. `112`.
     #[inline(always)]
-    fn right_neg_112(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-448.0))) }
+    fn right_neg_112(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-448.0))) }
     /// Sets the right inset of a positioned element. `128`.
     #[inline(always)]
-    fn right_128(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(512.0))) }
+    fn right_128(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(512.0))) }
     /// Sets the right inset of a positioned element. `128`.
     #[inline(always)]
-    fn right_neg_128(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-512.0))) }
+    fn right_neg_128(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-512.0))) }
     /// Sets the right inset of a positioned element. `auto`.
     #[inline(always)]
-    fn right_auto(self) -> Self { self.op(Op::Inset(R, InsetValue::Auto)) }
+    fn right_auto(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Auto)) }
     /// Sets the right inset of a positioned element. `px`.
     #[inline(always)]
-    fn right_px(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(1.0))) }
+    fn right_px(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(1.0))) }
     /// Sets the right inset of a positioned element. `px`.
     #[inline(always)]
-    fn right_neg_px(self) -> Self { self.op(Op::Inset(R, InsetValue::Px(-1.0))) }
+    fn right_neg_px(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Px(-1.0))) }
     /// Sets the right inset of a positioned element. `full`.
     #[inline(always)]
-    fn right_full(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(1.0))) }
+    fn right_full(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(1.0))) }
     /// Sets the right inset of a positioned element. `full`.
     #[inline(always)]
-    fn right_neg_full(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(-1.0))) }
+    fn right_neg_full(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(-1.0))) }
     /// Sets the right inset of a positioned element. `1_2`.
     #[inline(always)]
-    fn right_1_2(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(0.5))) }
+    fn right_1_2(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(0.5))) }
     /// Sets the right inset of a positioned element. `1_2`.
     #[inline(always)]
-    fn right_neg_1_2(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(-0.5))) }
+    fn right_neg_1_2(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(-0.5))) }
     /// Sets the right inset of a positioned element. `1_3`.
     #[inline(always)]
-    fn right_1_3(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(0.3333333333333333))) }
+    fn right_1_3(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(0.3333333333333333))) }
     /// Sets the right inset of a positioned element. `1_3`.
     #[inline(always)]
-    fn right_neg_1_3(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(-0.3333333333333333))) }
+    fn right_neg_1_3(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(-0.3333333333333333))) }
     /// Sets the right inset of a positioned element. `2_3`.
     #[inline(always)]
-    fn right_2_3(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(0.6666666666666666))) }
+    fn right_2_3(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(0.6666666666666666))) }
     /// Sets the right inset of a positioned element. `2_3`.
     #[inline(always)]
-    fn right_neg_2_3(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(-0.6666666666666666))) }
+    fn right_neg_2_3(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(-0.6666666666666666))) }
     /// Sets the right inset of a positioned element. `1_4`.
     #[inline(always)]
-    fn right_1_4(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(0.25))) }
+    fn right_1_4(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(0.25))) }
     /// Sets the right inset of a positioned element. `1_4`.
     #[inline(always)]
-    fn right_neg_1_4(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(-0.25))) }
+    fn right_neg_1_4(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(-0.25))) }
     /// Sets the right inset of a positioned element. `2_4`.
     #[inline(always)]
-    fn right_2_4(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(0.5))) }
+    fn right_2_4(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(0.5))) }
     /// Sets the right inset of a positioned element. `2_4`.
     #[inline(always)]
-    fn right_neg_2_4(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(-0.5))) }
+    fn right_neg_2_4(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(-0.5))) }
     /// Sets the right inset of a positioned element. `3_4`.
     #[inline(always)]
-    fn right_3_4(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(0.75))) }
+    fn right_3_4(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(0.75))) }
     /// Sets the right inset of a positioned element. `3_4`.
     #[inline(always)]
-    fn right_neg_3_4(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(-0.75))) }
+    fn right_neg_3_4(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(-0.75))) }
     /// Sets the right inset of a positioned element. `1_5`.
     #[inline(always)]
-    fn right_1_5(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(0.2))) }
+    fn right_1_5(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(0.2))) }
     /// Sets the right inset of a positioned element. `1_5`.
     #[inline(always)]
-    fn right_neg_1_5(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(-0.2))) }
+    fn right_neg_1_5(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(-0.2))) }
     /// Sets the right inset of a positioned element. `2_5`.
     #[inline(always)]
-    fn right_2_5(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(0.4))) }
+    fn right_2_5(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(0.4))) }
     /// Sets the right inset of a positioned element. `2_5`.
     #[inline(always)]
-    fn right_neg_2_5(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(-0.4))) }
+    fn right_neg_2_5(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(-0.4))) }
     /// Sets the right inset of a positioned element. `3_5`.
     #[inline(always)]
-    fn right_3_5(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(0.6))) }
+    fn right_3_5(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(0.6))) }
     /// Sets the right inset of a positioned element. `3_5`.
     #[inline(always)]
-    fn right_neg_3_5(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(-0.6))) }
+    fn right_neg_3_5(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(-0.6))) }
     /// Sets the right inset of a positioned element. `4_5`.
     #[inline(always)]
-    fn right_4_5(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(0.8))) }
+    fn right_4_5(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(0.8))) }
     /// Sets the right inset of a positioned element. `4_5`.
     #[inline(always)]
-    fn right_neg_4_5(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(-0.8))) }
+    fn right_neg_4_5(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(-0.8))) }
     /// Sets the right inset of a positioned element. `1_6`.
     #[inline(always)]
-    fn right_1_6(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(0.16666666666666666))) }
+    fn right_1_6(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(0.16666666666666666))) }
     /// Sets the right inset of a positioned element. `1_6`.
     #[inline(always)]
-    fn right_neg_1_6(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(-0.16666666666666666))) }
+    fn right_neg_1_6(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(-0.16666666666666666))) }
     /// Sets the right inset of a positioned element. `5_6`.
     #[inline(always)]
-    fn right_5_6(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(0.8333333333333334))) }
+    fn right_5_6(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(0.8333333333333334))) }
     /// Sets the right inset of a positioned element. `5_6`.
     #[inline(always)]
-    fn right_neg_5_6(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(-0.8333333333333334))) }
+    fn right_neg_5_6(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(-0.8333333333333334))) }
     /// Sets the right inset of a positioned element. `1_12`.
     #[inline(always)]
-    fn right_1_12(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(0.08333333333333333))) }
+    fn right_1_12(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(0.08333333333333333))) }
     /// Sets the right inset of a positioned element. `1_12`.
     #[inline(always)]
-    fn right_neg_1_12(self) -> Self { self.op(Op::Inset(R, InsetValue::Frac(-0.08333333333333333))) }
+    fn right_neg_1_12(self) -> Self { self.item_op(Op::Inset(R, InsetValue::Frac(-0.08333333333333333))) }
     /// Sets the right inset of a positioned element.
     #[inline(always)]
     fn right(self, inset: impl Into<InsetValue>) -> Self { self.inset(Sides::RIGHT, inset) }
     /// Center a positioned element on its insets, as `-translate-x-1/2`
     /// and `-translate-y-1/2`.
     #[inline(always)]
-    fn translate_center_x(self) -> Self { self.op(Op::CenterAnchor(0)) }
+    fn translate_center_x(self) -> Self { self.item_op(Op::CenterAnchor(0)) }
     #[inline(always)]
-    fn translate_center_y(self) -> Self { self.op(Op::CenterAnchor(1)) }
+    fn translate_center_y(self) -> Self { self.item_op(Op::CenterAnchor(1)) }
 }
 
 impl<T: Insets> TailwindInsets for T {}
@@ -5920,36 +6694,36 @@ impl<T: Insets> TailwindInsets for T {}
 pub trait TailwindGrows: Grows {
     /// Keep its size when the line overflows (`flex_shrink_0`).
     #[inline(always)]
-    fn no_shrink(self) -> Self { self.op(Op::Shrink(false)) }
+    fn no_shrink(self) -> Self { self.item_op(Op::Shrink(false)) }
     /// Grow to fill the free space, as `flex: 1 1 0%`.
     #[inline(always)]
-    fn flex_1(self) -> Self { self.op(Op::Grow(1.0)) }
+    fn flex_1(self) -> Self { self.item_op(Op::Grow(1.0)) }
     #[inline(always)]
-    fn flex_auto(self) -> Self { self.op(Op::Grow(1.0)) }
+    fn flex_auto(self) -> Self { self.item_op(Op::Grow(1.0)) }
     #[inline(always)]
-    fn flex_initial(self) -> Self { self.op(Op::Grow(0.0)).op(Op::Shrink(true)) }
+    fn flex_initial(self) -> Self { self.item_op(Op::Grow(0.0)).item_op(Op::Shrink(true)) }
     /// Neither grow nor shrink, as `flex: none`.
     #[inline(always)]
-    fn flex_none(self) -> Self { self.op(Op::Grow(0.0)).op(Op::Shrink(false)) }
+    fn flex_none(self) -> Self { self.item_op(Op::Grow(0.0)).item_op(Op::Shrink(false)) }
     #[inline(always)]
-    fn flex_grow(self) -> Self { self.op(Op::Grow(1.0)) }
+    fn flex_grow(self) -> Self { self.item_op(Op::Grow(1.0)) }
     #[inline(always)]
-    fn flex_grow_0(self) -> Self { self.op(Op::Grow(0.0)) }
+    fn flex_grow_0(self) -> Self { self.item_op(Op::Grow(0.0)) }
     #[inline(always)]
-    fn flex_grow_1(self) -> Self { self.op(Op::Grow(1.0)) }
+    fn flex_grow_1(self) -> Self { self.item_op(Op::Grow(1.0)) }
     /// Grow with `weight` against the other growing siblings.
     #[inline(always)]
-    fn flex_grow_by(self, weight: f32) -> Self { self.op(Op::Grow(weight)) }
+    fn flex_grow_by(self, weight: f32) -> Self { self.item_op(Op::Grow(weight)) }
     /// Shrink when the row overflows, in proportion to the item's size,
     /// also with an explicit width (items sized by their content shrink
     /// already).
     #[inline(always)]
-    fn flex_shrink(self) -> Self { self.op(Op::Shrink(true)) }
+    fn flex_shrink(self) -> Self { self.item_op(Op::Shrink(true)) }
     /// Never shrink below the item's size.
     #[inline(always)]
-    fn flex_shrink_0(self) -> Self { self.op(Op::Shrink(false)) }
+    fn flex_shrink_0(self) -> Self { self.item_op(Op::Shrink(false)) }
     #[inline(always)]
-    fn flex_shrink_1(self) -> Self { self.op(Op::Shrink(true)) }
+    fn flex_shrink_1(self) -> Self { self.item_op(Op::Shrink(true)) }
 }
 
 impl<T: Grows> TailwindGrows for T {}
@@ -5957,19 +6731,19 @@ impl<T: Grows> TailwindGrows for T {}
 /// Tailwind's names for an item's own alignment (`self_center`).
 pub trait TailwindAligns: Aligns {
     #[inline(always)]
-    fn self_start(self) -> Self { self.op(Op::SelfAlign(Some(Align::Start))) }
+    fn self_start(self) -> Self { self.item_op(Op::SelfAlign(Some(Align::Start))) }
     #[inline(always)]
-    fn self_end(self) -> Self { self.op(Op::SelfAlign(Some(Align::End))) }
+    fn self_end(self) -> Self { self.item_op(Op::SelfAlign(Some(Align::End))) }
     #[inline(always)]
-    fn self_flex_start(self) -> Self { self.op(Op::SelfAlign(Some(Align::Start))) }
+    fn self_flex_start(self) -> Self { self.item_op(Op::SelfAlign(Some(Align::Start))) }
     #[inline(always)]
-    fn self_flex_end(self) -> Self { self.op(Op::SelfAlign(Some(Align::End))) }
+    fn self_flex_end(self) -> Self { self.item_op(Op::SelfAlign(Some(Align::End))) }
     #[inline(always)]
-    fn self_center(self) -> Self { self.op(Op::SelfAlign(Some(Align::Center))) }
+    fn self_center(self) -> Self { self.item_op(Op::SelfAlign(Some(Align::Center))) }
     #[inline(always)]
-    fn self_baseline(self) -> Self { self.op(Op::SelfAlign(Some(Align::Start))) }
+    fn self_baseline(self) -> Self { self.item_op(Op::SelfAlign(Some(Align::Start))) }
     #[inline(always)]
-    fn self_stretch(self) -> Self { self.op(Op::SelfAlign(Some(Align::Stretch))) }
+    fn self_stretch(self) -> Self { self.item_op(Op::SelfAlign(Some(Align::Stretch))) }
 }
 
 impl<T: Aligns> TailwindAligns for T {}
@@ -5977,11 +6751,11 @@ impl<T: Aligns> TailwindAligns for T {}
 /// Tailwind's names for a grid item's span.
 pub trait TailwindSpans: Spans {
     #[inline(always)]
-    fn col_span_full(self) -> Self { self.op(Op::ColSpan(u16::MAX / 2)) }
+    fn col_span_full(self) -> Self { self.item_op(Op::ColSpan(u16::MAX / 2)) }
 
     /// The named area this item fills, from its grid's `grid_areas`.
     #[inline(always)]
-    fn area<A: crate::name::Names<crate::name::kind::Area>>(self, area: A) -> Self { self.op(Op::Area(crate::name::intern(&area))) }
+    fn area<A: crate::name::Names<crate::name::kind::Area>>(self, area: A) -> Self { self.item_op(Op::Area(crate::name::intern(&area))) }
 }
 
 impl<T: Spans> TailwindSpans for T {}

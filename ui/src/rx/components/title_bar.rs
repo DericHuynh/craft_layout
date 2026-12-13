@@ -68,7 +68,7 @@ impl<'b> From<TitleBar<'b>> for View<'b> {
                 // maximize the window.
                 middle = middle.child(div().on(crate::rx::MouseDown(crate::events::MouseButton::Left), |_, event| event.stop_propagation()).child(child));
             }
-            root = root.item(middle, |it| it.flex_1());
+            root = root.child(middle.flex_1());
             if controls == WindowControls::Drawn {
                 let maximized = move |cx: &super::Ctx<'b>| crate::env::get(cx, crate::env::Maximized);
                 root = root

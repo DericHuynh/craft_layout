@@ -11,8 +11,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
         // A selection per column: its cards, most urgent first.
         let cards = cx.select(store.issues, move |_, i| (i.status == status).then_some(i.priority));
         let count = cx.derive(move |cx| cx.iter(store.issues).filter(|(_, i)| i.status == status).count());
-        board = board.item(
-            column()
+        board = board.child(column()
                 .id(Ids::Column(n as u8))
                 .gap_2()
                 .p_3()
@@ -37,9 +36,7 @@ pub fn screen<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> View<'b> {
                             .child(Button::new(Text::untranslated("←")).ghost().compact().id(Ids::Left(id)).disabled(move |cx| cx[item].status.previous().is_none()).on_click(move |cx| if let Some(s) = cx[item].status.previous() { cx[item].status = s }))
                             .child(Button::new(Text::untranslated("→")).ghost().compact().id(Ids::Right(id)).disabled(move |cx| cx[item].status.next().is_none()).on_click(move |cx| if let Some(s) = cx[item].status.next() { cx[item].status = s })))
                         .into()
-                })),
-            |it| it.flex_1(),
-        );
+                })).flex_1(),);
     }
     board.into()
 }

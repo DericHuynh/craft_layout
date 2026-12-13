@@ -56,7 +56,7 @@ fn full_rules_cross_spans_and_stack_rules_sit_between_items() {
             .child(
                 grid().w(px(320.0)).gap(Axes::BOTH, px(10.0)).grid_cols(3)
                     .column_rules(GapRule::new(2.0).color(rgb(RED)).full())
-                    .item(column().h(px(20.0)), |it| it.col_span(3)),
+                    .child(column().h(px(20.0)).col_span(3)),
             )
             .child(
                 row().items_center().gap(Axes::BOTH, px(20.0)).h(px(30.0)).column_rules(GapRule::new(4.0).color(rgb(BLUE)))

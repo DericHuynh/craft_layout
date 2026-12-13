@@ -230,9 +230,9 @@ impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
                     if let Some(checked) = checked {
                         let on = row.cx.reader(move |cx| checked(crate::rx::outer(cx), &cx[item]));
                         option = option.state(State::Checked, on)
-                            .item(div().size_4().child(crate::rx::show(on).then(|_| crate::rx::icon(crate::components::IconName::Check).into())), |it| it.flex_shrink_0());
+                            .child(div().size_4().child(crate::rx::show(on).then(|_| crate::rx::icon(crate::components::IconName::Check).into())).flex_shrink_0());
                     }
-                    option = option.item(div().text_no_wrap().child(crate::rx::text(move |cx| label(crate::rx::outer(cx), &cx[item]))), |it| it.flex_1());
+                    option = option.child(div().text_no_wrap().child(crate::rx::text(move |cx| label(crate::rx::outer(cx), &cx[item]))).flex_1());
                     if let Some(hint) = hint {
                         // Named by its label alone, not the hint after it.
                         let now = row.cx.untracked(item).clone();

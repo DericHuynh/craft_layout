@@ -310,22 +310,21 @@ impl Harness {
         graph::with(|graph| graph.text_inks()).unwrap_or_default()
     }
 
-    /// The text of the element with `id` and its descendants.
-    /// The text of the element with `id`. A wrong id fails here, at the
-    /// caller's line, naming the id: it never reads as empty text.
+    /// The text of the element `target` names (an id, `"#Ids::Name"`, a
+    /// text, a role) and its descendants. A target that names nothing
+    /// fails here, at the caller's line: it never reads as empty text.
     #[track_caller]
-    pub fn text(&self, id: impl Into<Id>) -> String {
-        self.window.enter();
-        let id = id.into();
-        self.try_text(id).unwrap_or_else(|| panic!("no element has the id {id}: nothing to read text from"))
+    pub fn text<'t>(&self, target: impl Into<Target<'t>>) -> String {
+        let target = target.into();
+        self.try_text(target.clone()).unwrap_or_else(|| panic!("no element matches {target:?}: nothing to read text from"))
     }
 
-    /// The text of the element with `id`, if there is one.
-    pub fn try_text(&self, id: impl Into<Id>) -> Option<String> {
+    /// The text of the element `target` names, if there is one.
+    pub fn try_text<'t>(&self, target: impl Into<Target<'t>>) -> Option<String> {
         self.window.enter();
-        let id = id.into();
-        settle();
-        graph::with(|graph| graph.find_id(id).map(|el| graph.text_content(el))).flatten()
+        let target = target.into();
+        let el = Self::find_in(&target, None)?.0?;
+        graph::with(|graph| graph.text_content(el))
     }
 
     /// Move the pointer over `target`.

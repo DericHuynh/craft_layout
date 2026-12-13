@@ -97,7 +97,7 @@ fn board<'b>(cx: &mut Ui<'b>, title: &'static str, status: HostCell<String>) -> 
             row()
                 .gap_2()
                 // Item properties belong to the parent's arrangement.
-                .item(column().child(TextInput::new(draft).placeholder(Text::untranslated("New task")).id(Ids::Draft)), |it| it.flex_1())
+                .child(column().child(TextInput::new(draft).placeholder(Text::untranslated("New task")).id(Ids::Draft)).flex_1())
                 .child(
                     Button::new(Text::untranslated("Add"))
                         .primary()
@@ -142,7 +142,7 @@ fn task_row<'c>(cx: &mut Ui<'c>, item: &'c craft_ui::rx::Entry<'_, u32, Task>) -
                 .accessibility_label(Text::untranslated("Done"))
                 .id(Ids::Done(id)),
         )
-        .item(text(move |cx| Text::data(cx[item].title.clone())).id(Ids::Name(id)), |it| it.flex_1())
+        .child(text(move |cx| Text::data(cx[item].title.clone())).id(Ids::Name(id)).flex_1())
         .child(text(move |cx| Text::data(if cx[raised] > 0 { format!("↑{}", cx[raised]) } else { String::new() })).text_xs())
         .child(Button::new(Text::untranslated("↑")).ghost().compact().id(Ids::Up(id)).on_click(move |cx| { cx[item].rank -= 15; cx[raised] += 1; }))
         // Hidden until the row is hovered: a group condition.

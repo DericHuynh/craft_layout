@@ -166,7 +166,7 @@ fn a_bounds_feedback_loop_does_not_hang() {
 #[test]
 fn edges_snap_to_device_pixels_at_fractional_scales() {
     let mut web = WebApp::rx(400.0, 300.0, |_| {
-        column().p(px(3.3)).item(column().id(Ids::A).w(px(33.3)).h(px(10.7)).border_1().bg(rgb(0xff0000)), |it| it.ml(px(1.1))).into()
+        column().p(px(3.3)).child(column().id(Ids::A).w(px(33.3)).h(px(10.7)).border_1().bg(rgb(0xff0000)).ml(px(1.1))).into()
     });
     web.set_pixel_scale(1.5);
     web.frame(0.0);
@@ -339,8 +339,8 @@ fn full_height_resolves_inside_a_content_sized_parent() {
 fn margins_never_collapse() {
     let app = Harness::rx(400.0, 300.0, |_| {
         column()
-            .child(column().id(Ids::Block).item(column().id(Ids::P1).h_4(), |it| it.mb(px(10.0))).item(column().id(Ids::P2).h_4(), |it| it.mt(px(20.0))))
-            .child(column().id(Ids::Flex).item(column().id(Ids::F1).h_4(), |it| it.mb(px(10.0))).item(column().id(Ids::F2).h_4(), |it| it.mt(px(20.0)))).into()
+            .child(column().id(Ids::Block).child(column().id(Ids::P1).h_4().mb(px(10.0))).child(column().id(Ids::P2).h_4().mt(px(20.0))))
+            .child(column().id(Ids::Flex).child(column().id(Ids::F1).h_4().mb(px(10.0))).child(column().id(Ids::F2).h_4().mt(px(20.0)))).into()
     });
     let gap = |a: Ids, b: Ids| {
         let (a, b) = (app.bounds(a), app.bounds(b));

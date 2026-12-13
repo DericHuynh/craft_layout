@@ -244,6 +244,11 @@ fn a_dialog_opens_centered_traps_focus_and_closes_three_ways() {
     let panel = app.bounds(Dlg::Panel);
     assert_eq!(panel.width, 480.0, "the old dialog's width");
     assert!((panel.x + panel.width / 2.0 - 400.0).abs() < 1.0 && panel.y == 96.0, "centered across, near the top: {panel:?}");
+    // The close button sits on the title's line, in the corner.
+    let close = app.bounds(Role::Button.labeled("Close"));
+    let title = app.bounds("Edit profile");
+    assert!(((close.y + close.height / 2.0) - (title.y + title.height / 2.0)).abs() < 1.0, "on the title's line: {close:?} {title:?}");
+    assert!(panel.x + panel.width - (close.x + close.width) < 20.0, "in the corner: {close:?} {panel:?}");
     let nodes = app.accessibility();
     assert!(nodes.iter().any(|n| n.role == Role::Dialog && n.name == "Edit profile"), "a named dialog");
     assert!(nodes.iter().any(|n| n.focused && n.role == Role::Button && (n.name == "+" || n.name == "Close")), "focus moved inside");

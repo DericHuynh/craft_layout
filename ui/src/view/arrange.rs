@@ -18,8 +18,12 @@
 //!
 //! A property the parent does not read cannot be written: the item types
 //! have only their arrangement's methods (capability traits: [`Grows`],
-//! [`Aligns`], [`Spans`], [`Orders`], [`Insets`], [`Margins`]), and an
-//! element's own builder (`Styled`) has none of them.
+//! [`Aligns`], [`Spans`], [`Orders`], [`Insets`], [`Margins`]).
+//!
+//! `crate::rx`'s elements are not typed by arrangement, so there an
+//! element (and any styled component) takes every item property directly,
+//! as it is written in CSS: `row().child(search.flex_1())`,
+//! `div().mx_auto()`. The parent's arrangement reads the ones it has.
 //!
 //! [`Grows`]: crate::style::Grows
 //! [`Aligns`]: crate::style::Aligns
@@ -106,7 +110,7 @@ macro_rules! item_type {
 
         impl ItemOps for $name<'_> {
             #[inline(always)]
-            fn op(mut self, op: Op) -> Self {
+            fn item_op(mut self, op: Op) -> Self {
                 self.0.base.push(op);
                 self
             }
@@ -160,6 +164,6 @@ impl<'a> OverlayItem<'a> {
     /// Out of its parent's flow, at its insets.
     #[inline(always)]
     pub(crate) fn out_of_flow() -> Self {
-        Self::empty().op(Op::Position(Position::Absolute))
+        Self::empty().item_op(Op::Position(Position::Absolute))
     }
 }

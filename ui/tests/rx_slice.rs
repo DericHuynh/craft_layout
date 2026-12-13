@@ -240,7 +240,7 @@ fn a_growing_item_takes_what_is_left() {
         let key = |k: &str| rx::button().child(Text::data(k)).w(px(60.0)).h(px(40.0));
         div().flex_col().size_full()
             .child(div().id(Calc::Header).h(px(40.0)).child(label(Text::untranslated("Calculator"))))
-            .item(div().id(Calc::Plot), |it| it.flex_1())
+            .child(div().id(Calc::Plot).flex_1())
             .child(div().id(Calc::Keypad).child(div().flex_row().child(key("7")).child(key("8"))).child(div().flex_row().child(key("4")).child(key("5"))))
             
     })).into());

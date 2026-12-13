@@ -48,8 +48,8 @@ fn m02_a_share_of_a_content_sized_parent_resolves() {
 fn m15_m16_margins_do_not_collapse() {
     let app = Harness::rx(400.0, 400.0, |_| {
         column()
-            .item(column().id(Ids::A).h(px(20.0)), |it| it.mb(px(10.0)))
-            .item(column().id(Ids::B).h(px(20.0)), |it| it.mt(px(20.0)))
+            .child(column().id(Ids::A).h(px(20.0)).mb(px(10.0)))
+            .child(column().id(Ids::B).h(px(20.0)).mt(px(20.0)))
             .into()
     });
     assert_eq!(app.bounds(Ids::B).y - (app.bounds(Ids::A).y + 20.0), 30.0, "10 + 20, not max(10, 20)");
@@ -63,8 +63,8 @@ fn m18_m24_m39_z_order_works_on_any_element() {
     let mut app = Harness::rx(200.0, 200.0, |cx| {
         let hit = cx.input("none");
         grid().grid_cols(1)
-            .item(column().id(Ids::A).size(Axes::BOTH, px(100.0)).bg(rgb(0xff0000)).z_order(1).on(Click, move |cx, _| cx[hit] = "first"), |it| it.grid_cell(1, 1))
-            .item(column().id(Ids::B).size(Axes::BOTH, px(100.0)).bg(rgb(0x0000ff)).on(Click, move |cx, _| cx[hit] = "second"), |it| it.grid_cell(1, 1))
+            .child(column().id(Ids::A).size(Axes::BOTH, px(100.0)).bg(rgb(0xff0000)).z_order(1).on(Click, move |cx, _| cx[hit] = "first").grid_cell(1, 1))
+            .child(column().id(Ids::B).size(Axes::BOTH, px(100.0)).bg(rgb(0x0000ff)).on(Click, move |cx, _| cx[hit] = "second").grid_cell(1, 1))
             .child(text(move |cx| Text::data(cx[hit].to_string())).id(Ids::Text))
             .into()
     });

@@ -42,11 +42,11 @@ impl<'b> From<Header<'b>> for View<'b> {
         if let Some(v) = start { start_box = start_box.child(v); }
         let mut end_box = side().justify_end();
         if let Some(v) = end { end_box = end_box.child(v); }
-        let mut root = crate::rx::row().w_full().items_center().gap_2().px(px(8.0)).py(px(6.0)).item(start_box, |it| it.flex_1());
+        let mut root = crate::rx::row().w_full().items_center().gap_2().px(px(8.0)).py(px(6.0)).child(start_box.flex_1());
         if let Some(t) = title {
             root = root.child(div().role(Role::Heading(2)).font_semibold().text_no_wrap().child(t.element()));
         }
-        root = root.item(end_box, |it| it.flex_1());
+        root = root.child(end_box.flex_1());
         root.style.refine(&style);
         root.id = id;
         root.into()
@@ -151,7 +151,7 @@ fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, 
         } else {
             tab = tab.focusable().cursor_pointer().on(crate::rx::Click, move |cx, _| set(cx, values[index].clone()));
         }
-        list = list.item(tab, |it| it.flex_shrink_0());
+        list = list.child(tab.flex_shrink_0());
     }
     let mut root = crate::rx::row().items_center().look(&look(TabPart::Bar));
     if let Some(prefix) = prefix { root = root.child(prefix); }
@@ -311,7 +311,7 @@ impl<'b, V: Clone + PartialEq + 'static> From<Accordion<'b, V>> for View<'b> {
                         set(cx, now);
                     });
                 }
-                header = header.item(div().child(title.element()), |it| it.flex_1())
+                header = header.child(div().child(title.element()).flex_1())
                     .child(div().look(&look(AccordionPart::Chevron)).child(crate::rx::show(move |cx| cx[is_open]).then(|_| crate::rx::icon(crate::components::IconName::ChevronUp).into())).child(crate::rx::show(move |cx| !cx[is_open]).then(|_| crate::rx::icon(crate::components::IconName::ChevronDown).into())));
                 let body_look = cx.alloc(look(AccordionPart::Body));
                 let mut section = div().child(header).child(crate::rx::show(move |cx| cx[is_open]).then(move |crate::rx::Row { cx, .. }| {

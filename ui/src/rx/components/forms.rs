@@ -558,7 +558,7 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
                 event.stop_propagation();
             }
         })
-        .item(if V::MANY {
+        .child(if V::MANY {
             // Several: a tag for each, or the placeholder.
             let tags = crate::rx::for_each(move |cx| cx[chosen].chosen()).row(move |row| super::Tag::new(name(crate::rx::outer(row.cx), &row.cx[row.item])).with_size(super::Size::Small).into());
             crate::rx::row().gap_1().flex_wrap().min_w_0()
@@ -568,7 +568,7 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
             div().min_w_0().text_no_wrap().overflow_hidden().text_ellipsis()
                 .style_with(move |cx, s| { let mut s = s; if cx[chosen].chosen().is_empty() { s.refine(&placeholder_look.base) } s })
                 .child(crate::rx::text(move |cx| cx[chosen].chosen().first().map_or_else(|| shown_placeholder.clone(), |v| name(cx, v))))
-        }, |it| it.flex_1())
+        }.flex_1())
         .child(crate::rx::show(move |cx| clearable && !cx[chosen].chosen().is_empty()).then(move |_| {
             div().look(&look(SelectPart::Chevron)).role(Role::Button).cursor_pointer().aria_label(crate::strings::KitMessage::Clear)
                 .on(crate::rx::Click, move |cx, event| { cx[value].clear(); event.stop_propagation(); })
@@ -643,7 +643,7 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
                 option = option.state(State::Disabled, |_| true);
                 option.style.refine(&option_look.disabled);
             }
-            option.item(div().text_no_wrap().child(crate::rx::text(move |cx| name(crate::rx::outer(cx), &all[at]))), |it| it.flex_1())
+            option.child(div().text_no_wrap().child(crate::rx::text(move |cx| name(crate::rx::outer(cx), &all[at]))).flex_1())
                 .child(div().size_4().child(crate::rx::show(is_chosen).then(|_| crate::rx::icon(crate::components::IconName::Check).into())))
                 .into()
         });

@@ -153,7 +153,7 @@ fn ui<'b>(cx: &mut Ui<'b>, state: State) -> View<'b> {
                         .px_2()
                         .gap_2()
                         .when(craft_ui::a11y::State::Hover, |s| s.bg(rgb(0xf4f4f5)))
-                        .item(column().child(text(move |cx| Text::data(cx[item].1.clone()))), |it| it.flex_1())
+                        .child(column().child(text(move |cx| Text::data(cx[item].1.clone()))).flex_1())
                         .child(Tag::new(Text::untranslated("tag")).info())
                         .into()
                 })),
@@ -609,7 +609,7 @@ fn long_lists_repaint_exactly() {
                     .px_2()
                     .border_b_1()
                     .when(craft_ui::a11y::State::Hover, |s| s.bg(rgb(0xf4f4f5)))
-                    .item(column().child(text(move |cx| Text::data(cx[item].1.clone()))), |it| it.flex_1())
+                    .child(column().child(text(move |cx| Text::data(cx[item].1.clone()))).flex_1())
                     .child(column().w_8().h_3().bg(rgb(0x2563eb)))
                     .into()
             })))
@@ -685,7 +685,7 @@ fn far_rows(seed: u64) {
                     .style_with(move |cx, s| if cx[tall] == id { s.h_12() } else { s.h_6() })
                     .px_2()
                     .border_b_1()
-                    .item(column().child(text(move |cx| Text::data(cx[item].1.clone()))), |it| it.flex_1())
+                    .child(column().child(text(move |cx| Text::data(cx[item].1.clone()))).flex_1())
                     .child(column().w_8().h_3().style_with(move |cx, s| if cx[marked].contains(&id) { s.bg(rgb(0xdc2626)) } else { s.bg(rgb(0x2563eb)) }))
                     .into()
             })))
@@ -1148,7 +1148,7 @@ fn pages_switched_between_frames_repaint_exactly() {
             });
             content = content.child(rx::div().style_with(move |cx, s| if cx[page] == this { s } else { s.hidden() }).child(shown));
         }
-        rx::row().size_full().bg(rgb(0xf4f4f5)).child(rx::div().w(px(100.0))).item(rx::div().min_h_0().scroll_y().child(content), |it| it.flex_1()).into()
+        rx::row().size_full().bg(rgb(0xf4f4f5)).child(rx::div().w(px(100.0))).child(rx::div().min_h_0().scroll_y().child(content).flex_1()).into()
     });
     app.check_frames();
     app.frame(0.0);

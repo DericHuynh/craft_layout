@@ -20,7 +20,7 @@ pub fn sidebar<'b>(cx: &mut Ui<'b>, store: &'b Store<'b>) -> Element<'b> {
             .when(State::Hover, |s| s.bg(ColorToken::Accent))
             .style_with(move |cx, s| if Screen::of(cx[store.route]) == screen { s.bg(ColorToken::Secondary).font_semibold() } else { s })
             .on(Click, move |cx, _| go(cx, store, to))
-            .item(label(Text::data(text)), |it| it.flex_1());
+            .child(label(Text::data(text)).flex_1());
         if let Some(count) = count {
             item = item.child(Badge::new().count(move |cx| cx[count]));
         }
@@ -52,13 +52,13 @@ pub fn topbar<'b>(store: &'b Store<'b>, creating: &'b Input<'static, bool>) -> E
         .border_b_1()
         .border_color(Sides::ALL, ColorToken::Border)
         .child(Button::new(Text::untranslated("←")).ghost().compact().id(Ids::Back).disabled(move |cx| cx[store.history].is_empty()).on_click(move |cx| back(cx, store)))
-        .item(text(move |cx| craft_ui::rx::Text::data(match cx[store.route] {
+        .child(text(move |cx| craft_ui::rx::Text::data(match cx[store.route] {
             Route::Dashboard => "Dashboard".to_string(),
             Route::Issues => "Issues".to_string(),
             Route::Issue(id) => format!("Issue #{id}"),
             Route::Board => "Board".to_string(),
             Route::Projects => "Projects".to_string(),
             Route::Settings => "Settings".to_string(),
-        })).id(Ids::Title).text_lg().font_semibold(), |it| it.flex_1())
+        })).id(Ids::Title).text_lg().font_semibold().flex_1())
         .child(Button::new(Text::untranslated("New issue")).primary().id(Ids::NewIssue).on_click(move |cx| cx[creating] = true))
 }

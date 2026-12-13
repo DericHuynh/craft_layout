@@ -122,7 +122,7 @@ fn repaint<'b>(cx: &mut Ui<'b>) -> View<'b> {
         .child(
             row().items_center()
                 .gap_2()
-                .item(column().text_lg().font_semibold().child(Text::untranslated("Repaint")), |it| it.flex_1())
+                .child(column().text_lg().font_semibold().child(Text::untranslated("Repaint")).flex_1())
                 .child(Button::new(Text::untranslated("Tick")).id(Ids::Tick).outline().on_click(move |cx| cx[tick] += 1))
                 .child(Button::new(Text::untranslated("Cover")).id(Ids::Cover).outline().on_click(move |cx| cx[covered] = !cx[covered])),
         )
@@ -131,7 +131,7 @@ fn repaint<'b>(cx: &mut Ui<'b>) -> View<'b> {
             column()
                 .h_12()
                 .child(text(move |cx| Text::data(format!("Ticks under the cover: {}", cx[tick]))).text_sm())
-                .item(column().h_4().w_24().style_with(move |cx, s| s.bg(rgb(SWATCHES[cx[tick].rem_euclid(4) as usize]))), |it| it.mt_1())
+                .child(column().h_4().w_24().style_with(move |cx, s| s.bg(rgb(SWATCHES[cx[tick].rem_euclid(4) as usize]))).mt_1())
                 .child(show(move |cx| cx[covered]).then(|_| column().w_48().h_12().rounded_lg().border_2().border_color(Sides::ALL, rgb(0x0f172a)).bg(rgb(0x334155)).place(At::overlay(|at| at.top(px(0.0)).left(px(64.0)))).into())))
         .child(
             // Solid fills resized and moved repaint only the strips that
@@ -165,7 +165,7 @@ fn list<'b>() -> View<'b> {
                     .items_center()
                     .border_b_1()
                     .when(State::Hover, |s| s.bg(colors().muted))
-                    .item(column().text_sm().text_no_wrap().child(label(Text::data(&format!("Row {i}: content moves")))), |it| it.flex_1())
+                    .child(column().text_sm().text_no_wrap().child(label(Text::data(&format!("Row {i}: content moves")))).flex_1())
                     .child(Tag::new(Text::data(&format!("{}", i * 7 % 50))).info())
             })),
         )
@@ -189,7 +189,7 @@ pub fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {
                         .child(Text::untranslated("No DOM: layout by craft_layout's graph, text shaped with HarfBuzz rules, one <canvas>.")),
                 ),
         )
-        .child(row().gap_6().items_start().child(counter(cx)).item(components(), |it| it.flex_1()))
+        .child(row().gap_6().items_start().child(counter(cx)).child(components().flex_1()))
         .child(row().items_center().gap_6().items_start().child(repaint(cx)).child(list()))
         .into()
 }

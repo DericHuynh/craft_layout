@@ -84,12 +84,9 @@ fn main_window<'b>(cx: &mut Ui<'b>, data: Data) -> View<'b> {
         .h_full()
         .bg(ColorToken::Background)
         .child(ui::sidebar(cx, store))
-        .item(
-            column()
+        .child(column()
                 .child(ui::topbar(store, creating))
-                .item(screens::content(store, toasts, data), |it| it.flex_1()),
-            |it| it.flex_1(),
-        )
+                .child(screens::content(store, toasts, data).flex_1()).flex_1(),)
         .child(screens::new_issue::dialog(store, creating, toasts))
         .child(toaster(toasts))
         .on(Command::GoDashboard, move |cx, _| go(cx, store, Route::Dashboard))
