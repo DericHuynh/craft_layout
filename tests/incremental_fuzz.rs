@@ -96,9 +96,32 @@ fn mixed_regions_match_full_solve_with_rounding() {
 
 /// Runs random changes on random trees, and compares the incremental relayout with a full solve.
 #[test]
-fn incremental_relayout_matches_full_solve() {
-    let mut rng = StdRng::seed_from_u64(0x2545_f491_4f6c_dd1d);
-    for &mutation in VALUE_MUTATIONS.iter().chain(&STRUCTURAL_MUTATIONS) {
+fn incremental_relayout_matches_full_solve_numbers_and_content() {
+    incremental_relayouts(0..2);
+}
+
+#[test]
+fn incremental_relayout_matches_full_solve_placement_and_window() {
+    incremental_relayouts(2..4);
+}
+
+#[test]
+fn incremental_relayout_matches_full_solve_size_layout_and_toggle() {
+    incremental_relayouts(4..7);
+}
+
+#[test]
+fn incremental_relayout_matches_full_solve_add_remove_and_move() {
+    incremental_relayouts(7..10);
+}
+
+/// A thousand changes of each mutation kind in `kinds` (indices into the
+/// value then the structural mutations), each kind from its own seed.
+fn incremental_relayouts(kinds: std::ops::Range<usize>) {
+    let all: Vec<Mutation> = VALUE_MUTATIONS.iter().chain(&STRUCTURAL_MUTATIONS).copied().collect();
+    for kind in kinds {
+        let mutation = all[kind];
+        let mut rng = StdRng::seed_from_u64(0x2545_f491_4f6c_dd1d ^ kind as u64);
         for _ in 0..1000 {
             // Include trees with pre-existing cycles when checking structural edits.
             let mut window = Xy::new(Lu::px(800), Lu::px(600));

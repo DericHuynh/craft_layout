@@ -659,6 +659,16 @@ fn long_lists_repaint_exactly() {
 /// then scrolled to by long and short steps, they repaint exactly.
 #[test]
 fn far_rows_build_when_they_come_near() {
+    far_rows(0xfa12);
+}
+
+#[test]
+fn far_rows_build_when_they_come_near_again() {
+    far_rows(0xfa13);
+}
+
+/// A hundred random steps from `seed`.
+fn far_rows(seed: u64) {
     let rows = HostCell::new((0..600u32).map(|i| (i, format!("Row {i}"))).collect::<Vec<_>>());
     let marked = HostCell::new(Vec::<u32>::new());
     let tall = HostCell::new(500u32);
@@ -682,10 +692,10 @@ fn far_rows_build_when_they_come_near() {
             .into()
     });
     app.check_frames();
-    let mut rng = Rng(0xfa12);
+    let mut rng = Rng(seed);
     let mut now = 0.0;
     let mut next = 10_000;
-    for _ in 0..200 {
+    for _ in 0..100 {
         match rng.below(9) {
             0 => {
                 let at = rng.below(600) as usize;

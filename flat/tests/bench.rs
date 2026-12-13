@@ -185,7 +185,9 @@ fn run(make: fn() -> Box<dyn Engine>, scene: fn(&mut dyn Engine, usize) -> Scene
     let bytes = live() - before;
     let nodes = engine.rects().len();
     let rects = engine.rects();
-    let runs = 41;
+    // Medians of `BENCH_RUNS` runs (15 by default, so the suite stays quick;
+    // raise it for a careful measurement).
+    let runs: usize = std::env::var("BENCH_RUNS").ok().and_then(|v| v.parse().ok()).unwrap_or(15);
     let noop = median(runs, |_| engine.solve(WINDOW));
     // A text edited to as many lines (one word a pixel wider, then back).
     let text = scene.texts[scene.texts.len() / 2];

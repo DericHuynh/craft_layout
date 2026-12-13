@@ -74,3 +74,8 @@ harness = false
 
 [[example]]
 name = "example"
+
+# Tests run optimized: the randomized oracle tests are compute-bound.
+# Overflow checks and debug assertions stay on.
+[profile.test]
+opt-level = 1

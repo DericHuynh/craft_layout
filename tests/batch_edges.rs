@@ -84,10 +84,26 @@ fn stack(axis: Axis) -> LayoutParams {
 /// pixel scale changes, invalidation and idle frames mixed in. Cyclic trees
 /// are kept: their warnings must match too.
 #[test]
-fn mixed_sequences_match_full() {
-    let sequences: usize = std::env::var("SEQUENCES").map_or(400, |v| v.parse().unwrap());
+fn mixed_sequences_match_full_0() {
+    mixed_sequences(0, 3);
+}
+
+#[test]
+fn mixed_sequences_match_full_1() {
+    mixed_sequences(1, 3);
+}
+
+#[test]
+fn mixed_sequences_match_full_2() {
+    mixed_sequences(2, 3);
+}
+
+/// Shard `shard` of `shards`: its share of the sequences, from its own seed
+/// (`SEED` plus the shard).
+fn mixed_sequences(shard: u64, shards: usize) {
+    let sequences: usize = std::env::var("SEQUENCES").map_or(400usize, |v| v.parse().unwrap()).div_ceil(shards);
     let steps: usize = std::env::var("STEPS").map_or(16, |v| v.parse().unwrap());
-    let seed: u64 = std::env::var("SEED").map_or(0xba7c_4ed9, |v| v.parse().unwrap());
+    let seed: u64 = std::env::var("SEED").map_or(0xba7c_4ed9u64, |v| v.parse().unwrap()).wrapping_add(shard);
     // `ACYCLIC=1` skips trees that start cyclic, so warm edits of acyclic
     // trees get more of the budget.
     let acyclic_only = std::env::var_os("ACYCLIC").is_some();

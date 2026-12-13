@@ -200,10 +200,27 @@ fn run(moves: bool, scale: f32, n: usize) -> Vec<(&'static str, i64, i64, usize)
 }
 
 #[test]
-fn moved_rows_are_copied_not_repainted() {
+fn moved_rows_are_copied_not_repainted_at_1x() {
+    moved_rows_are_copied(1.0);
+}
+
+#[test]
+fn moved_rows_are_copied_not_repainted_at_2x() {
+    moved_rows_are_copied(2.0);
+}
+
+#[test]
+fn moved_rows_are_copied_not_repainted_at_1_5x() {
+    moved_rows_are_copied(1.5);
+}
+
+fn moved_rows_are_copied(scale: f32) {
     let n = std::env::var("PM_N").ok().and_then(|v| v.parse().ok()).unwrap_or(150usize);
-    for scale in [1.0f32, 2.0, 1.5] {
-        let (flat, moved) = (run(false, scale, n), run(true, scale, n));
+    {
+        // The two runs side by side: each thread has its own graph.
+        let without = std::thread::spawn(move || run(false, scale, n));
+        let moved = run(true, scale, n);
+        let flat = without.join().unwrap();
         let mut moved_any = 0;
         for ((name, before, _, _), (_, after, copied, count)) in flat.iter().zip(&moved) {
             println!("@{scale} {name:11} repainted {before:8} -> {after:8} px, moved {copied:8} px in {count} moves");

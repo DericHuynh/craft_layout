@@ -79,46 +79,41 @@ fn event(app: &mut WebApp, rng: &mut Rng) -> String {
     }
 }
 
-fn fuzz(seed: u64, steps: usize, composited: bool) {
-    fuzz_with(seed, steps, composited, false);
-}
-
-/// `flashes`: update flashes on for the window, and the checker also
-/// checks that they cover every pixel that changed.
-fn fuzz_with(seed: u64, steps: usize, composited: bool, flashes: bool) {
+/// `steps` random events on `page`, on a fresh app, from its own seed (the
+/// run's `seed` mixed with the page's index). `flashes`: update flashes on
+/// for the window, and the checker also checks that they cover every pixel
+/// that changed.
+fn fuzz_page(seed: u64, steps: usize, composited: bool, flashes: bool, page: craft_ui_gallery::Page) {
     craft_ui::debug::set_compositing(composited);
     craft_ui::debug::set_flash_updates(flashes);
     let mut app = WebApp::rx(WIDTH, HEIGHT, gallery);
     app.check_frames();
     app.frame(0.0);
-    let mut rng = Rng(seed.max(1));
+    let index = craft_ui_gallery::Page::ALL.iter().position(|&p| p == page).unwrap() as u64;
+    let mut rng = Rng((seed ^ (index + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15)).max(1));
     let mut now = 0.0;
-    for page in craft_ui_gallery::Page::ALL {
-        let mut trail: Vec<String> = Vec::new();
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            // Escape first: a menu or dialog left open would hide the nav.
-            app.key_down(Key::Escape, Modifiers::default());
-            app.harness().click(page);
-            for _ in 0..steps {
-                trail.push(event(&mut app, &mut rng));
-                // Now and then time passes: animations run and land.
-                let ms = if rng.below(4) == 0 { 400.0 } else { 16.0 };
-                now += ms;
-                app.harness().advance(ms);
-                app.frame(now);
-                craft_ui::debug::take_updates();
-            }
-        }));
-        if let Err(cause) = result {
-            craft_ui::debug::set_compositing(false);
-            craft_ui::debug::set_flash_updates(false);
-            let cause = cause.downcast_ref::<String>().cloned().or_else(|| cause.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
-            let last: Vec<_> = trail.iter().rev().take(12).rev().cloned().collect();
-            panic!("seed {seed}, page {page:?}, compositing {composited}, flashes {flashes}, after {} events (last: {last:?}): {cause}", trail.len());
+    let mut trail: Vec<String> = Vec::new();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // Escape first: a menu or dialog left open would hide the nav.
+        app.key_down(Key::Escape, Modifiers::default());
+        app.harness().click(page);
+        for _ in 0..steps {
+            trail.push(event(&mut app, &mut rng));
+            // Now and then time passes: animations run and land.
+            let ms = if rng.below(4) == 0 { 400.0 } else { 16.0 };
+            now += ms;
+            app.harness().advance(ms);
+            app.frame(now);
+            craft_ui::debug::take_updates();
         }
-    }
+    }));
     craft_ui::debug::set_compositing(false);
     craft_ui::debug::set_flash_updates(false);
+    if let Err(cause) = result {
+        let cause = cause.downcast_ref::<String>().cloned().or_else(|| cause.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+        let last: Vec<_> = trail.iter().rev().take(12).rev().cloned().collect();
+        panic!("seed {seed}, page {page:?}, compositing {composited}, flashes {flashes}, after {} events (last: {last:?}): {cause}", trail.len());
+    }
 }
 
 fn settings() -> (u64, usize) {
@@ -126,37 +121,57 @@ fn settings() -> (u64, usize) {
     (var("FUZZ_SEED").unwrap_or(0x5eed_c0de), var("FUZZ_STEPS").map_or(60, |n: u64| n as usize))
 }
 
-#[test]
-fn random_input_on_every_page_matches_a_full_repaint() {
-    let (seed, steps) = settings();
-    fuzz(seed, steps, false);
+/// A module of one test per page, so the pages run in parallel:
+/// `run` gives the seed and steps, then compositing and flashes.
+macro_rules! every_page {
+    ($(#[$doc:meta])* $name:ident, $run:expr, $composited:expr, $flashes:expr) => {
+        $(#[$doc])*
+        mod $name {
+            use craft_ui_gallery::Page;
+            fn page(page: Page) {
+                let (seed, steps): (u64, usize) = $run;
+                super::fuzz_page(seed, steps, $composited, $flashes, page);
+            }
+            #[test] fn dashboard() { page(Page::Dashboard) }
+            #[test] fn tasks() { page(Page::Tasks) }
+            #[test] fn notebook() { page(Page::Notebook) }
+            #[test] fn design() { page(Page::Design) }
+            #[test] fn controls() { page(Page::Controls) }
+            #[test] fn data() { page(Page::Data) }
+            #[test] fn reactive() { page(Page::Reactive) }
+            #[test] fn overlays() { page(Page::Overlays) }
+            #[test] fn lists() { page(Page::Lists) }
+            #[test]
+            fn covers_every_page() { assert_eq!(Page::ALL.len(), 9, "add the new page's test above"); }
+        }
+    };
 }
 
-#[test]
-fn random_input_on_every_page_matches_a_full_repaint_composited() {
-    let (seed, steps) = settings();
-    fuzz(seed ^ 0x9e37_79b9_7f4a_7c15, steps, true);
-}
+every_page!(
+    /// Random input on every page matches a full repaint.
+    random_input_matches_a_full_repaint, super::settings(), false, false);
 
-/// Update flashes cover every repaint: under the same random input, every
-/// canvas pixel a frame changes lies under a flash it recorded.
-#[test]
-fn update_flashes_cover_every_change() {
-    let (seed, steps) = settings();
-    fuzz_with(seed ^ 0xf1a5, steps, false, true);
-}
+every_page!(
+    /// The same, composited.
+    random_input_matches_a_full_repaint_composited,
+    { let (seed, steps) = super::settings(); (seed ^ 0x9e37_79b9_7f4a_7c15, steps) }, true, false);
 
-/// Seeds that found bugs, kept as they ran (200 events a page):
-/// seed 1 moved a subtree by a pixel less one layout unit, which was
-/// taken for a whole-pixel carry (`whole_px`); seed 2, composited, gave a
-/// scroll container in a scrolled page its own layer without damaging the
-/// page's layer where it had painted.
-#[test]
-fn seed_that_found_a_bug_1() {
-    fuzz(1, 200, false);
-}
+every_page!(
+    /// Update flashes cover every repaint: under the same random input,
+    /// every canvas pixel a frame changes lies under a flash it recorded.
+    update_flashes_cover_every_change,
+    { let (seed, steps) = super::settings(); (seed ^ 0xf1a5, steps) }, false, true);
 
-#[test]
-fn seed_that_found_a_bug_2() {
-    fuzz(2 ^ 0x9e37_79b9_7f4a_7c15, 200, true);
-}
+every_page!(
+    /// Seed 1 (200 events a page) once moved a subtree by a pixel less one
+    /// layout unit, which was taken for a whole-pixel carry (`whole_px`).
+    /// It ran the pages in one sequence then; each page now has its own
+    /// seed, so the events differ from that run.
+    seed_that_found_a_bug_1, (1, 200), false, false);
+
+every_page!(
+    /// Seed 2, composited (200 events a page), once gave a scroll container
+    /// in a scrolled page its own layer without damaging the page's layer
+    /// where it had painted. As with seed 1, the events now differ from
+    /// that run.
+    seed_that_found_a_bug_2, (2 ^ 0x9e37_79b9_7f4a_7c15, 200), true, false);

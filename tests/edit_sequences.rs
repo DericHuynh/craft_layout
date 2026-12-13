@@ -4,7 +4,7 @@
 //!
 //! ```sh
 //! cargo test --release --test edit_sequences
-//! SEQUENCES=2000 STEPS=30 SEED=7 cargo test --release --test edit_sequences sequences
+//! SEQUENCES=2000 STEPS=30 SEED=7 cargo test --release --test edit_sequences sequences_match_full_0
 //! ```
 #[path = "golden/corpus.rs"]
 mod corpus;
@@ -23,13 +23,37 @@ fn rects(tree: &Tree) -> Vec<(NodeId, Option<XyRect>)> {
     reachable(tree).into_iter().map(|n| { let r = tree.layout(&n).ok(); (n, r) }).collect()
 }
 
+// One test per group of mutation kinds, so they run in parallel.
 #[test]
-fn single_edits_match_full() {
-    let mut rng = StdRng::seed_from_u64(0x2545_f491_4f6c_dd1d);
+fn single_edits_match_full_numbers_and_content() {
+    single_edits(0..2);
+}
+
+#[test]
+fn single_edits_match_full_placement_and_window() {
+    single_edits(2..4);
+}
+
+#[test]
+fn single_edits_match_full_size_layout_and_toggle() {
+    single_edits(4..7);
+}
+
+#[test]
+fn single_edits_match_full_add_remove_and_move() {
+    single_edits(7..10);
+}
+
+/// A thousand single edits of each mutation kind in `kinds` (indices into
+/// the value then the structural mutations), each kind from its own seed.
+fn single_edits(kinds: std::ops::Range<usize>) {
     let only: Option<usize> = std::env::var("CASE").ok().map(|c| c.parse().unwrap());
     let mut bad = 0;
     let mut regional = std::collections::HashMap::<String, (usize, usize)>::new();
-    for &mutation in VALUE_MUTATIONS.iter().chain(&STRUCTURAL_MUTATIONS) {
+    let all: Vec<Mutation> = VALUE_MUTATIONS.iter().chain(&STRUCTURAL_MUTATIONS).copied().collect();
+    for kind in kinds {
+        let mutation = all[kind];
+        let mut rng = StdRng::seed_from_u64(0x2545_f491_4f6c_dd1d ^ kind as u64);
         for case in 0..1000 {
             let mut window = Xy::new(Lu::px(800), Lu::px(600));
             let mut tree = random_tree(&mut rng);
@@ -106,23 +130,45 @@ fn ordered_only(tree: &mut Tree) {
 }
 
 #[test]
-fn sequences_match_full() {
-    sequences(stack_only, false);
+fn sequences_match_full_0() {
+    sequences(stack_only, false, 0, 2);
 }
 
 #[test]
-fn ordered_sequences_match_full() {
-    sequences(ordered_only, true);
+fn sequences_match_full_1() {
+    sequences(stack_only, false, 1, 2);
 }
 
-fn sequences(shape: fn(&mut Tree), mostly_ordered: bool) {
+#[test]
+fn ordered_sequences_match_full_0() {
+    sequences(ordered_only, true, 0, 4);
+}
+
+#[test]
+fn ordered_sequences_match_full_1() {
+    sequences(ordered_only, true, 1, 4);
+}
+
+#[test]
+fn ordered_sequences_match_full_2() {
+    sequences(ordered_only, true, 2, 4);
+}
+
+#[test]
+fn ordered_sequences_match_full_3() {
+    sequences(ordered_only, true, 3, 4);
+}
+
+/// Shard `shard` of `shards`: its share of the sequences, from its own seed
+/// (`SEED` plus the shard).
+fn sequences(shape: fn(&mut Tree), mostly_ordered: bool, shard: u64, shards: usize) {
     use rand::Rng;
-    let mut rng = StdRng::seed_from_u64(0x5eed_1234);
+    let seed: u64 = std::env::var("SEED").map_or(0x5eed_1234, |v| v.parse().unwrap());
+    let mut rng = StdRng::seed_from_u64(seed.wrapping_add(shard));
     let mut bad = 0;
     let (mut frames, mut warm, mut ordered) = (0, 0, 0);
-    let sequences: usize = std::env::var("SEQUENCES").map_or(300, |v| v.parse().unwrap());
+    let sequences: usize = std::env::var("SEQUENCES").map_or(300usize, |v| v.parse().unwrap()).div_ceil(shards);
     let steps: usize = std::env::var("STEPS").map_or(12, |v| v.parse().unwrap());
-    if let Ok(seed) = std::env::var("SEED") { rng = StdRng::seed_from_u64(seed.parse().unwrap()); }
     for sequence in 0..sequences {
         let mut window = Xy::new(Lu::px(800), Lu::px(600));
         let mut tree = random_tree(&mut rng);

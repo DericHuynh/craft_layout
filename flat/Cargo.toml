@@ -30,3 +30,8 @@ craft_css = { path = "../css" }
 name = "wpt"
 path = "tests/wpt.rs"
 harness = false
+
+# Tests run optimized: the randomized oracle tests are compute-bound.
+# Overflow checks and debug assertions stay on.
+[profile.test]
+opt-level = 1

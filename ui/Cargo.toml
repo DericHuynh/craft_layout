@@ -79,6 +79,11 @@ trybuild = "1.0.115"
 [profile.release]
 opt-level = 3
 
+# Tests run optimized: the randomized oracle tests are compute-bound.
+# Overflow checks and debug assertions stay on.
+[profile.test]
+opt-level = 1
+
 # Size-optimized builds for the web: `cargo build --profile wasm`.
 [profile.wasm]
 inherits = "release"
