@@ -57,9 +57,13 @@ strongest part. What is left is finishing and removing.
   records. Check: per-row memory at 5,000 rows measured and recorded in
   PERFORMANCE.md, below the target set in §2.
 - [ ] **A7: ownership as built** written down (the §4 design record).
-- [ ] **Parallelism decided (Q, A6).** Either 3× at 4 threads on every bench
+- [x] **Parallelism decided (Q, A6).** Either 3× at 4 threads on every bench
   operation, or the pool removed from the passes it does not speed up.
   Check: the bench table for 1 and 4 threads in PERFORMANCE.md.
+  Decided: no 3× target. The pool stays on style and the layout solve,
+  the two passes that use it (mount −6 to −16%, filter −10% at 5,000
+  rows); the rest is sequential per-edit work within noise. A6 dropped.
+  Table and reasons in PERFORMANCE.md, "Threads".
 
 ## 2. Performance (8 windowed, 4 mount-all → 10)
 

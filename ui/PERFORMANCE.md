@@ -214,6 +214,39 @@ workloads did not regress: full repaint of 10,000 rows is 247.5M (−3.8%),
 and mounting 2,000 buttons is 486.8M (+0.6% against the build before P6,
 which is within the noise between builds).
 
+## Threads: 1 against 4 (decided 2026-12-13)
+
+`bench_compare`, 5,000 rows, release, 4 cores, two runs each
+(`CRAFT_THREADS=1` and `=4`, alternated), ms:
+
+| Operation | 1 thread | 4 threads |
+|---|---:|---:|
+| mount | 351–369 | 294–349 |
+| edit_text | 0.24–0.25 | 0.21–0.26 |
+| select | 0.12–0.14 | 0.11–0.13 |
+| mark_10pct | 16.9–19.6 | 17.3–20.3 |
+| insert_top | 0.59–0.70 | 0.57–0.75 |
+| remove | 1.8–2.2 | 1.5–2.3 |
+| filter | 73–83 | 66–75 |
+| resize | 25.8–29.4 | 24.5–29.5 |
+| unmount | 25.0–28.2 | 23.5–29.2 |
+| scroll | 0.58–0.67 | 0.44–0.72 |
+| hover | 0.47–0.50 | 0.34–0.59 |
+
+**Decision: no 3× target; the pool stays on the two passes that use it.**
+Only style resolution (`craft_scene::par_map`) and the layout solve
+(`flat_split`, the subtree split of `OWNERSHIP.md` §10.3) run on the
+pool. They gain where they have the work: mount −6 to −16%, filter
+−10%. Everything else is within this machine's run-to-run noise (±10%),
+because those operations are small edits whose time is sequential work
+(the scene glue's `add`/`apply`, craft_ui's build and paint), not a wide
+level. 3× at 4 threads on every operation would need that sequential
+work split, which is an O(changed) walk per edit: there is not enough of
+it per operation to pay for a fork. So A6 (parallel paint and store
+passes) is not pursued; `CRAFT_THREADS` defaults to one thread per core,
+wasm runs on one, and the pool does nothing below `2 × LEAST` items, so a
+small edit never forks.
+
 ## Measuring
 
 - **Workloads:**
