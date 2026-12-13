@@ -1,4 +1,4 @@
-//! Grids by column count in ordered frames (`FRAMEWORK.md` §4.4, F6's first
+//! Grids by column count in ordered frames (`docs/history/FRAMEWORK.md` §4.4, F6's first
 //! step): a frame holding one certifies and keeps its static visit order,
 //! and under random edits its layout equals the scheduler's.
 use craft_layout::*;
@@ -52,7 +52,7 @@ fn a_frame_with_a_count_grid_is_ordered() {
 }
 
 /// A grid by column width is not yet: its column count reads its own width,
-/// which certification does not order (`FRAMEWORK.md` §4.4.1, F6).
+/// which certification does not order (`docs/history/FRAMEWORK.md` §4.4.1, F6).
 #[test]
 fn a_frame_with_a_width_grid_is_still_scheduled() {
     let mut tree = LayoutTree::<()>::new();

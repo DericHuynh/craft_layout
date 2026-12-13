@@ -1,4 +1,4 @@
-//! Element events as values (`REDESIGN.md` 3.4): `.on(Click, |cx, e| ..)`.
+//! Element events as values (`ui/docs/design/REDESIGN.md` 3.4): `.on(Click, |cx, e| ..)`.
 //! Each event says what its handler is given, so the closure's arguments
 //! need no annotations. A keymap action is an event itself
 //! (`.on(EditAction::Duplicate, |cx, _| ..)`), and an app's own events

@@ -2,7 +2,7 @@
 name = "craft_flat_planes"
 version = "0.1.0"
 edition = "2024"
-description = "craft_flat's engine hosted in craft_planes: a tree's rectangles as a keyed family whose refresh is the engine (STORAGE.md §6d)"
+description = "craft_flat's engine hosted in craft_planes: a tree's rectangles as a keyed family whose refresh is the engine (docs/history/STORAGE.md §6d)"
 publish = false
 
 # Its own workspace, beside craft_flat's and craft_planes'.

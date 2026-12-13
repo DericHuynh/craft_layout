@@ -1,4 +1,4 @@
-//! The layout grammar is local (`FRAMEWORK.md` §3.4): every input of every
+//! The layout grammar is local (`docs/history/FRAMEWORK.md` §3.4): every input of every
 //! slot (`sizing_requests::inputs`, the instance dependency graph `D(T)`) is
 //! an attribute of the slot's own node, of its parent, of one of its
 //! children, or the slot its chain follows (the previous sibling's). This is
@@ -27,7 +27,7 @@ pub(crate) open spec fn stack_parents<I>(t: Topology<I>) -> bool {
     &&& forall |s: Request<I>| #[trigger] (t.flex_parent)(s) is Some ==> (t.parent)(s.node) == (t.flex_parent)(s)
 }
 
-/// A read the grammar allows (`FRAMEWORK.md` §3.4's vocabulary by where it
+/// A read the grammar allows (`docs/history/FRAMEWORK.md` §3.4's vocabulary by where it
 /// goes): its own node, its parent, a child, or the slot its chain follows.
 pub(crate) open spec fn local_read<I>(t: Topology<I>, reader: Request<I>, input: Request<I>) -> bool {
     ||| input.node == reader.node
@@ -319,7 +319,7 @@ proof fn within_child<I>(t: Topology<I>, c: I, n: I, b: I, steps: nat)
     }
 }
 
-/// Reads into a subtree (`FRAMEWORK.md` §12.2): a slot outside `b`'s subtree
+/// Reads into a subtree (`docs/history/FRAMEWORK.md` §12.2): a slot outside `b`'s subtree
 /// that reads a slot inside it reads one of `b`'s own slots, and is `b`'s
 /// parent's (reading its child) or a sibling's that chains to `b`. So `b`
 /// is a relayout boundary, its subtree's layout a closed region

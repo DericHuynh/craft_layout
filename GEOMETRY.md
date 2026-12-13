@@ -1,6 +1,6 @@
 # Geometry: shapes and rotation in layout
 
-Design, 2026-11-30. Status: implemented as designed, G1–G6 and the `later` row of §8, concave corners included (2026-12-01); §10 states what each rule covers and why. Companion to [`LAYOUT.md`](LAYOUT.md)
+Design, 2026-11-30. Status: implemented as designed, G1–G6 and the `later` row of §8, concave corners included (2026-12-01); §10 states what each rule covers and why. Companion to [`docs/history/LAYOUT.md`](docs/history/LAYOUT.md)
 (the compositional model this extends) and [`ui/COMPOSITOR.md`](ui/COMPOSITOR.md)
 (the exactness rules it must keep).
 
@@ -16,7 +16,7 @@ have, which parts change shape to fit, and in what order to build them.
 Five properties of `craft_layout` and `craft_ui` decide how geometry can
 enter:
 
-1. **Layout is an attribute grammar** (`LAYOUT.md` §2): synthesized
+1. **Layout is an attribute grammar** (`docs/history/LAYOUT.md` §2): synthesized
    attributes go up (intrinsic sizes, contributions), inherited ones go
    down (final sizes, shares), chained ones go across siblings (cursors,
    lines). Every arrangement declares its reads; the scheduler derives
@@ -58,7 +58,7 @@ With no shape and no layout transform, footprint = box and content region
 = padding box: the attributes equal today's values bit for bit, every
 existing fast path's applicability predicate still holds, and nothing is
 recomputed. That is the "rectangular fast path", as a specialization
-(`LAYOUT.md` §2.2), not a separate code path.
+(`docs/history/LAYOUT.md` §2.2), not a separate code path.
 
 ## 2. Rotation
 
@@ -100,7 +100,7 @@ The two are different types:
 - **Layout** transforms are a linear map (rotation, scale, skew; no
   translation) applied before layout: the node is laid out in its own frame
   and occupies its transformed footprint in its parent's. They are a
-  `Constraint` (`LAYOUT.md` §2.1, beside `Size`, `Insets`, `Floor`,
+  `Constraint` (`docs/history/LAYOUT.md` §2.1, beside `Size`, `Insets`, `Floor`,
   `Flip`), not a style transform, so the transform animator cannot animate
   one by accident; animating it is a deliberate layout animation.
 
@@ -419,7 +419,7 @@ requires `Shape: Contain`, so an unsupported combination does not compile.
 between the children's shapes along the sequence axis instead of between
 their footprint boxes.
 
-- It is a **chained attribute** (`LAYOUT.md` §2.2 `Chain`): the previous
+- It is a **chained attribute** (`docs/history/LAYOUT.md` §2.2 `Chain`): the previous
   child's far-side profile (its shape dilated by the gap, which for a
   rounded rectangle is the same rounded rectangle with `r + gap`: still
   convex), stored per child, so placement can stop and resume.

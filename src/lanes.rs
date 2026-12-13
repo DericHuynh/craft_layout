@@ -1,4 +1,4 @@
-//! Grid lanes (masonry, CSS's `display: grid-lanes`, `ui/STYLING.md` §5 H):
+//! Grid lanes (masonry, CSS's `display: grid-lanes`, `docs/history/STYLING.md` §5 H):
 //! items in source order, each into the window of lanes that ends highest,
 //! the earliest window on a tie, stacked under what those lanes hold. A
 //! grid's size across its lanes is its tallest lane. The kernels are generic

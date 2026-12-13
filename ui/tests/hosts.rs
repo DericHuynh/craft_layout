@@ -1,4 +1,4 @@
-//! One input vocabulary (`REDESIGN.md` 3.8): every host takes `Input`
+//! One input vocabulary (`ui/docs/design/REDESIGN.md` 3.8): every host takes `Input`
 //! through `Host::send`, every input has a text form, and a session
 //! recorded in one host replays in another.
 

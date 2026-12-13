@@ -167,7 +167,7 @@ pub(crate) mod alloc_prelude {
     pub(crate) use alloc::boxed::Box;
     pub(crate) use alloc::string::{String, ToString};
     pub(crate) use alloc::vec::Vec;
-    // The builder traits of containers and items (`LAYOUT.md` §2.3).
+    // The builder traits of containers and items (`docs/history/LAYOUT.md` §2.3).
     pub(crate) use crate::style::{Aligns, ContainerStyle, GridStyle, Grows, Insets, ItemOps, Margins, Orders, SequenceStyle, Spans, Styled};
     // The kit writes Tailwind's names, with or without the feature.
     pub(crate) use crate::style::tailwind::{Tailwind, TailwindAligns, TailwindContainer, TailwindGrid, TailwindGrows, TailwindInsets, TailwindMargins, TailwindSequence, TailwindSpans};
@@ -315,7 +315,7 @@ pub mod __private {
     }
 }
 
-/// The view API, on craft_reactive (`REACTIVE.md`). Its unsafe code is the
+/// The view API, on craft_reactive (`docs/history/REACTIVE.md`). Its unsafe code is the
 /// kernel's: lifetime casts between scope contexts, and the root's brand
 /// (see the module docs).
 #[allow(unsafe_code)]

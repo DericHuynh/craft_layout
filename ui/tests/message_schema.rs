@@ -1,4 +1,4 @@
-//! Messages as a schema (`REDESIGN.md` 3.10, fix 5): stamps that make a
+//! Messages as a schema (`ui/docs/design/REDESIGN.md` 3.10, fix 5): stamps that make a
 //! translation stale when its English changes (layer 1), and lock files
 //! with migrations recorded by themselves (layers 2 and 3).
 

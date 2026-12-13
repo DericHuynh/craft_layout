@@ -1,4 +1,4 @@
-//! Translations loaded at run time (`REDESIGN.md` 3.10, fix 1 and fix 5
+//! Translations loaded at run time (`ui/docs/design/REDESIGN.md` 3.10, fix 1 and fix 5
 //! layer 4): a language as data beside the binary, fetched when it is
 //! negotiated, checked against the messages the binary has when it loads,
 //! and brought up to the binary's schema by the migrations recorded since

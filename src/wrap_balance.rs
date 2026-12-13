@@ -1,4 +1,4 @@
-//! Balanced wrap lines (`Lines::balance`, `ui/STYLING.md` §4.3.4): lines
+//! Balanced wrap lines (`Lines::balance`, `docs/history/STYLING.md` §4.3.4): lines
 //! of similar length, as `text-wrap: balance` makes them for words. The
 //! share scan breaks a balanced wrap's lines at the narrowest width at which
 //! the greedy break still makes as many lines as the full width does, found

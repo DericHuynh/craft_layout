@@ -1,4 +1,4 @@
-//! The semantics of each kind of sizing cycle (`FRAMEWORK.md` §13): a named
+//! The semantics of each kind of sizing cycle (`docs/history/FRAMEWORK.md` §13): a named
 //! cut where a reader of a slot still open sees its provisional value, or a
 //! fixpoint where the cycle is an iteration.
 use craft_layout::*;

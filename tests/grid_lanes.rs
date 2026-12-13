@@ -155,7 +155,7 @@ fn items_with_children_stack_into_lanes_too() {
     assert_eq!(tree.layout(&g).unwrap().y, [Lu::ZERO, Lu::px(80)]);
 }
 
-/// Lanes over a template (`LAYOUT.md` §2.2, `Reads::chain`): each lane has
+/// Lanes over a template (`docs/history/LAYOUT.md` §2.2, `Reads::chain`): each lane has
 /// its track's width, so an item's width follows the lane it lands in, and
 /// the lane follows the heights of the items before it.
 fn template(tracks: &[Track], width: Lu, gap: Lu) -> LayoutParams {

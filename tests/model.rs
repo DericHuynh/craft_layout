@@ -1,4 +1,4 @@
-//! The node spec API (`LAYOUT.md` §2.5): parts by owner, items checked
+//! The node spec API (`docs/history/LAYOUT.md` §2.5): parts by owner, items checked
 //! against their parent's layout, typed handles; trees built from specs lay
 //! out exactly as the same trees in `LayoutParams`.
 
@@ -106,7 +106,7 @@ fn rearranging_a_typed_node_gives_a_handle_of_its_new_layout() {
     let _more = tree.add_child(&grid, BoxRules::FIT, Measure::NONE, Overlay::default(), GridItem::DEFAULT).unwrap();
 }
 
-/// Change detection per part (`LAYOUT.md` §2.5): a setter writes its own
+/// Change detection per part (`docs/history/LAYOUT.md` §2.5): a setter writes its own
 /// part of a node, so what the other parts hold stays, and each edit of a
 /// solved tree lays out as a tree built that way.
 #[test]

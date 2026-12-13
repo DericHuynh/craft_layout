@@ -1,6 +1,6 @@
 //! The CSS Working Group's "Incomplete List of Mistakes in the Design of
 //! CSS" (<https://wiki.csswg.org/ideas/mistakes>, 50 items): each one that
-//! craft's model could repeat is checked here, by number. `STYLING.md` §5a
+//! craft's model could repeat is checked here, by number. `docs/history/STYLING.md` §5a
 //! has the whole list and where every item stands (several do not apply:
 //! craft has no stylesheet syntax, selectors or vertical text).
 

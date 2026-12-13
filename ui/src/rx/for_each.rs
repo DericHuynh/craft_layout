@@ -1,4 +1,4 @@
-//! `for_each`: the one list (`REDESIGN.md` 3.3). A row per item of a rule,
+//! `for_each`: the one list (`ui/docs/design/REDESIGN.md` 3.3). A row per item of a rule,
 //! by position or by key, with an empty state, rows that ease in and out,
 //! and virtualization as options of the same builder:
 //!

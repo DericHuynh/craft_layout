@@ -523,7 +523,7 @@ pub(crate) trait RootTarget<I>: SiblingTarget<I> {
 }
 
 /// What passes from one child to the next while their parent places them
-/// (`LAYOUT.md` §2.2's `Chain`): nothing in an overlay; a sequence's cursor,
+/// (`docs/history/LAYOUT.md` §2.2's `Chain`): nothing in an overlay; a sequence's cursor,
 /// or its line in progress when it wraps; a grid's lanes. It is carried with
 /// the siblings' cursor (`Siblings`), not in the placement functions:
 /// placing an item with children leaves its siblings and comes back to

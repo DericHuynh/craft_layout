@@ -1,4 +1,4 @@
-//! Phase H (`STYLING.md` §4.3.4): per-line wrap control. `flex_wrap_balance`
+//! Phase H (`docs/history/STYLING.md` §4.3.4): per-line wrap control. `flex_wrap_balance`
 //! makes lines of similar length; `wrap_last_line` arranges an incomplete
 //! last line on its own.
 

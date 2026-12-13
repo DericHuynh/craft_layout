@@ -1,4 +1,4 @@
-//! Phase G (`STYLING.md` §4.4): items shrink in proportion to their size,
+//! Phase G (`docs/history/STYLING.md` §4.4): items shrink in proportion to their size,
 //! `flex_shrink`/`flex_shrink_0` opt in and out, `flex_basis` sets where an
 //! item starts, and `min_w_content` keeps words whole.
 

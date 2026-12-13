@@ -1,4 +1,4 @@
-//! Inheritance (`STYLING.md` §5b): how anything a subtree can configure
+//! Inheritance (`docs/history/STYLING.md` §5b): how anything a subtree can configure
 //! (layout rules, themes, recipes, messages, icons) finds its starting value.
 //! The same algebra everywhere: `Inherit<R>` is a terminal (`Terminal::Root`,
 //! what the root holds, or a `Value`) or a lookup up the tree (`Lookup`) that

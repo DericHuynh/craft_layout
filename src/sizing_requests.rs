@@ -210,7 +210,7 @@ pub(crate) struct Topology<I> {
     /// both of its parent's.
     pub transformed: spec_fn(I) -> bool,
     /// A sibling's slot this slot follows: where an arrangement chains its
-    /// children (`LAYOUT.md` §2.2), an item's allocation along the chain's
+    /// children (`docs/history/LAYOUT.md` §2.2), an item's allocation along the chain's
     /// axis and its Final across it read where the item before it ended.
     /// A grid whose lanes are a template chains its items: each one's lane
     /// is chosen once the one before it is placed.

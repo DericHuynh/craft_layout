@@ -1,4 +1,4 @@
-//! Layout facts (`ui/STYLING.md` §4.3): what a solved layout says about a
+//! Layout facts (`docs/history/STYLING.md` §4.3): what a solved layout says about a
 //! node beyond its rectangle. Whether its content overflows its box on an
 //! axis, and, for a wrap container's item, which line it lies on. Styles
 //! read them as conditions ("+3 more" badges, collapsing toolbars) without

@@ -1,4 +1,4 @@
-//! `.when(condition, ..)` (`REDESIGN.md` 3.4): states, preferences and
+//! `.when(condition, ..)` (`ui/docs/design/REDESIGN.md` 3.4): states, preferences and
 //! containers combine with `&`, `|` and `!`; a `bool` applies while built;
 //! a `rule` follows cells.
 

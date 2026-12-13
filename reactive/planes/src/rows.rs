@@ -1,4 +1,4 @@
-//! Row tables and their sites (FAMILIES_UI.md §4.1): the bindings of a
+//! Row tables and their sites (docs/history/FAMILIES_UI.md §4.1): the bindings of a
 //! template's rows as families keyed by row. A template's site is one
 //! family whose compute, delivery and what the site resolves against are
 //! held once; a row is a slot, the same in every site family of its

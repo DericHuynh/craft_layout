@@ -35,13 +35,14 @@ tailwind = []
 
 [dependencies]
 craft_layout = { path = "..", default-features = false }
-# The reactive engine (`../reactive`, `REACTIVE.md`): cells, rules,
-# effects and child scopes.
+# The reactive engine (`../reactive/planes/README.md`): cells, rules,
+# keyed families, effects, scopes and tasks.
 craft_planes = { path = "../reactive/planes" }
-# The census of what craft_flat lacks (`graph/flat_census.rs`).
+# The layout engine (`../flat`): craft_scene lays out with it, and craft_ui
+# measures text for it (`graph/scene.rs`).
 craft_flat = { path = "../flat", features = ["layout"] }
 # The element tree, styles and layout as keys of the reactive graph
-# (`scene/README.md`): mirrored and checked while the move is under way.
+# (`scene/README.md`): craft_ui's style and layout (`ARCHITECTURE.md`).
 craft_scene = { path = "scene" }
 craft_space = { path = "../space", default-features = false }
 # `#[open_enum]`, `#[messages]`, `#[name(..)]`.

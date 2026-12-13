@@ -191,7 +191,7 @@ impl Ordered {
 
     /// Whether every slot of `child` its `parent` may read ranks before
     /// that reader, so that the parent's certification still holds with the
-    /// child added (`FRAMEWORK.md` §4.4; the reads a parent makes of a child
+    /// child added (`docs/history/FRAMEWORK.md` §4.4; the reads a parent makes of a child
     /// are those `proofs/grammar_locality.rs` bounds). The reads checked:
     /// - the parent's content-size declarations (Intrinsic forms) read the
     ///   child's declarations that contribute to content (Constant, Ratio,

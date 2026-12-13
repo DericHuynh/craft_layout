@@ -1200,7 +1200,7 @@ impl NodeParams {
 
 /// The parameters that define a node's layout, from its own sizing to how
 /// it places its children: its five parts, each set by one owner
-/// (`incremental::Parts`, `LAYOUT.md` §2.5).
+/// (`incremental::Parts`, `docs/history/LAYOUT.md` §2.5).
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct LayoutParams {

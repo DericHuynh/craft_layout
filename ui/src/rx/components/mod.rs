@@ -1,4 +1,4 @@
-//! The kit's components on the new API (`REACTIVE.md`, R3/R4), ported one
+//! The kit's components on the new API (`docs/history/REACTIVE.md`, R3/R4), ported one
 //! by one from `crate::components`. Each takes its look from the same
 //! recipe as the old one (`crate::looks`), so it looks the same. Recipes are
 //! the kit's for now: installing a recipe for a subtree needs context on

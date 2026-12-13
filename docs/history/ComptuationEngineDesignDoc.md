@@ -1,5 +1,7 @@
 # Craft Reactive State Engine
 
+> **Historical.** The craft_reactive specification. craft_ui runs on craft_planes instead (`reactive/planes/README.md`); `reactive/DESIGN_LOG.md` records what implementing this changed.
+
 ## Design Specification — Lazy, Synchronous, Borrow-Checked Fine-Grained Reactivity
 
 **Status:** Proposed architecture (revision 2: lazy memos, one memo kind, native mutable indexing)\

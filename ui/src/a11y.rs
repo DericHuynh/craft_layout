@@ -352,7 +352,7 @@ pub fn to_json(nodes: &[A11yNode]) -> String {
 }
 
 /// An element's headless identity: its id, role, label and states, the same
-/// in every locale and with nothing rendered (`STYLING.md` §4.10). `M` is
+/// in every locale and with nothing rendered (`docs/history/STYLING.md` §4.10). `M` is
 /// the app's message type; labels from its messages come back typed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Semantic<M> {

@@ -1,4 +1,4 @@
-//! `switch` on the new API (`LAYOUT.md` §2.4): one place whose arrangement
+//! `switch` on the new API (`docs/history/LAYOUT.md` §2.4): one place whose arrangement
 //! or content follows a key. Its own style is refined by the active case's
 //! (a grid when wide, a column when narrow); shared children stay mounted
 //! and are re-placed, with item properties per arrangement; a case's own

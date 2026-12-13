@@ -1,6 +1,6 @@
 //! Fifth simulated project: a mail client written against the engine as an
 //! app would use it (`App`, events, a fake server, a "screen" log). See
-//! ComptuationEngineDesignDoc.md, Appendix F, for what it found.
+//! docs/history/ComptuationEngineDesignDoc.md, Appendix F, for what it found.
 
 use craft_reactive::Chain;
 use craft_reactive::{App, Cx, Keyed, Resource};

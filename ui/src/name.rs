@@ -1,6 +1,6 @@
 //! Names as keys: element ids, kit parts and (later) groups, tokens and
 //! actions are values of types the app or kit defines, not strings
-//! (`STYLING.md` §4.9).
+//! (`docs/history/STYLING.md` §4.9).
 //!
 //! - [`Name`] is blanket-implemented for every small `'static` type with
 //!   equality, hashing and debug output. The roles a name plays are opt-in
@@ -90,7 +90,7 @@ pub mod kind {
 }
 
 /// A message: a key for text the UI shows, typed so that tests, scripts and
-/// translations name it rather than its English (`STYLING.md` §4.10). The
+/// translations name it rather than its English (`docs/history/STYLING.md` §4.10). The
 /// app's root message enum composes the features' enums and overrides
 /// [`Message::from_message`] to accept each of them.
 pub trait Message: Name {
@@ -131,7 +131,7 @@ pub trait Message: Name {
 
     /// Every message of this type as a schema: its name, its arguments,
     /// its English and their stamp (`#[messages]` makes it). Lock files and
-    /// staleness checks read it (`REDESIGN.md` 3.10, fix 5).
+    /// staleness checks read it (`ui/docs/design/REDESIGN.md` 3.10, fix 5).
     fn schema() -> &'static [crate::strings::Schema] where Self: Sized { &[] }
 
     /// The message's key, `KitMessage::Page(3)`: what the identity locale

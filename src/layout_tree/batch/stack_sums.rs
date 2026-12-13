@@ -1,4 +1,4 @@
-//! Long stacks keep their children's extents summed (`FRAMEWORK.md` §5.3,
+//! Long stacks keep their children's extents summed (`docs/history/FRAMEWORK.md` §5.3,
 //! F3): a sum tree per stack and axis, in layout units, so the stack's
 //! content size (`sizing_finish::intrinsic::fit_stack`) reads the total in
 //! O(1) and a child's change costs O(log n), not a scan of every child.
@@ -7,7 +7,7 @@
 //! (`solve::stack_child_units`), so it is the scan's value. A fraction among
 //! the children makes the total unavailable (the fit iterates them).
 //!
-//! The tree keeps the children in their order (`FRAMEWORK.md` §6.1), so its
+//! The tree keeps the children in their order (`docs/history/FRAMEWORK.md` §6.1), so its
 //! prefixes are offsets along the stack (`child_at`): a new child goes after
 //! its previous sibling, and a reorder drops the parent's trees, built again
 //! in the new order by the next scan.

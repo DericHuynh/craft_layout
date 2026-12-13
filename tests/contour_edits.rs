@@ -1,7 +1,7 @@
 //! A contour-spaced sequence's size reads where its children sit across
 //! (`geometry::contour_saving`: only children at the start across save
 //! space), so an edit of a child's cross position sizes the sequence again.
-//! Found by the edit-seeding read sets (`LAYOUT.md`): `position` is read by
+//! Found by the edit-seeding read sets (`docs/history/LAYOUT.md`): `position` is read by
 //! sizing only there.
 //!
 //! ```sh

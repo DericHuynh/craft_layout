@@ -1,4 +1,4 @@
-//! The new component API (`craft_ui::rx`, `REACTIVE.md` R2–R3) mounted in
+//! The new component API (`craft_ui::rx`, `docs/history/REACTIVE.md` R2–R3) mounted in
 //! the real element graph: a counter, a branch with its own state, and a
 //! keyed list whose rows delete themselves.
 

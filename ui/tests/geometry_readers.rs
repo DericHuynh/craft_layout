@@ -1,4 +1,4 @@
-//! Rules that read geometry, many of them (`ui/OWNERSHIP.md` §4, the
+//! Rules that read geometry, many of them (`ui/docs/design/OWNERSHIP.md` §4, the
 //! split: the columns are the store's, the edges the graph's). Every row
 //! of a list reads its own bounds; edits that move some rows, all of them,
 //! or none must leave each reader's value what the layout says, and the

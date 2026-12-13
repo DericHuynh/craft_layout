@@ -1,4 +1,4 @@
-//! Phase E (`STYLING.md` §4.2): one test per condition, the declaration
+//! Phase E (`docs/history/STYLING.md` §4.2): one test per condition, the declaration
 //! and resolution order, the inspector's layers, and the builder's size.
 //! Each style switches a height, which the layout reports.
 
@@ -306,7 +306,7 @@ fn min_max_and_clamp_sizes() {
     }
 }
 
-/// A container query that feeds back into its container (`FRAMEWORK.md`
+/// A container query that feeds back into its container (`docs/history/FRAMEWORK.md`
 /// §13.3): the container fits its child, which is wide while the container
 /// is narrow and narrow while it is wide. Layout reads are not delayed: the
 /// condition reads its container as laid out now, so the loop runs round

@@ -11,7 +11,7 @@
 //! share resolver stopped going below zero.
 //!
 //! The rounding corpus's block group became a column lowered by
-//! `craft_css::BlockFlow` when CSS block flow left the engine (`LAYOUT.md`
+//! `craft_css::BlockFlow` when CSS block flow left the engine (`docs/history/LAYOUT.md`
 //! step 5). Its 202 frames under a pixel scale were re-recorded on
 //! 2026-11-29. They were checked before re-recording, side by side with the
 //! engine's former `Block`:
@@ -23,7 +23,7 @@
 //!
 //! Every corpus was re-recorded on 2026-12-02 when a stack's content size
 //! moved to summing its children's extents in exact layout units (1/64 px,
-//! `FRAMEWORK.md` §7) instead of a float sum in child order. Checked before
+//! `docs/history/FRAMEWORK.md` §7) instead of a float sum in child order. Checked before
 //! re-recording: every ratcheted Chrome conformance fixture still passed
 //! (2,953), and the differential fuzzers (incremental against full solves)
 //! passed; the frames that changed differ by the rounding of those sums.

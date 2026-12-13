@@ -1,4 +1,4 @@
-//! Localization (`STYLING.md` §5, phase K): languages, plural categories,
+//! Localization (`docs/history/STYLING.md` §5, phase K): languages, plural categories,
 //! a formatting region for numbers, dates and lists, and the chain of
 //! strings a user's requested languages make.
 //!

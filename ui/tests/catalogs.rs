@@ -1,4 +1,4 @@
-//! Translations loaded at run time (`REDESIGN.md` 3.10, fix 1) and
+//! Translations loaded at run time (`ui/docs/design/REDESIGN.md` 3.10, fix 1) and
 //! migrated as they load (fix 5, layer 4).
 
 use craft_ui::prelude::*;

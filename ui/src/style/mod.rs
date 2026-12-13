@@ -1217,7 +1217,7 @@ fn axis_index(axis: Axis) -> usize {
     if axis == Axis::X { 0 } else { 1 }
 }
 
-/// How an element arranges its children (`LAYOUT.md` §2.1): a grid, a
+/// How an element arranges its children (`docs/history/LAYOUT.md` §2.1): a grid, a
 /// sequence along its direction (wrapping or not) or an overlay.
 fn arrangement(params: &mut LayoutParams, style: &Style) {
     let gap = Xy::new(style.gap[0], style.gap[1]);
@@ -1480,7 +1480,7 @@ enum Phase {
     Final,
 }
 
-/// One of the rules `LayoutDefaults` turns on (`LAYOUT.md` §3): a rewrite of
+/// One of the rules `LayoutDefaults` turns on (`docs/history/LAYOUT.md` §3): a rewrite of
 /// the base translation, with a name and its own test. They apply in the
 /// order listed.
 struct Rule {

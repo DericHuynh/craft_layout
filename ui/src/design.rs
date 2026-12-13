@@ -1,4 +1,4 @@
-//! A design system as one value (`STYLING.md` §5b): the tokens (`Theme`),
+//! A design system as one value (`docs/history/STYLING.md` §5b): the tokens (`Theme`),
 //! the layout rules (`LayoutDefaults`), and the component looks, messages
 //! and icons, applied to a subtree with `env::refine(env::Design, design, ..)`, a
 //! bundle of refinements ([`env::Design`](crate::env::Design)). Each part stays its

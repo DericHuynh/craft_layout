@@ -1,4 +1,4 @@
-//! The arrangement interface (`LAYOUT.md` §2.2): what each arrangement's
+//! The arrangement interface (`docs/history/LAYOUT.md` §2.2): what each arrangement's
 //! phases read, declared once.
 //!
 //! A node is constraints applied to an arrangement of its children. The
@@ -31,7 +31,7 @@ use crate::Arrange;
 use crate::declarations::{Axis, ChildrenLayout, LayoutParams, Lines, MainAxisCellSize};
 use crate::prepare_frame::FrameFloat;
 
-/// A phase of an arrangement (`LAYOUT.md` §2.2).
+/// A phase of an arrangement (`docs/history/LAYOUT.md` §2.2).
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Debug))]
@@ -115,7 +115,7 @@ pub(crate) struct Grid<'a> {
 }
 
 /// A layout's arrangement. The engine matches on a layout here, once, and
-/// calls the arrangement (`LAYOUT.md` §2.2): `Arranged` implements the
+/// calls the arrangement (`docs/history/LAYOUT.md` §2.2): `Arranged` implements the
 /// interface by handing each phase to its case.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
@@ -288,7 +288,7 @@ pub(crate) trait ArrangementModel {}
 #[cfg(not(verus_keep_ghost))]
 impl<T> ArrangementModel for T {}
 
-/// The interface every arrangement implements (`LAYOUT.md` §2.2).
+/// The interface every arrangement implements (`docs/history/LAYOUT.md` §2.2).
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) trait Arrangement: ArrangementModel + Copy {
     /// The declared reads of `phase` along `vertical`.
@@ -407,12 +407,12 @@ impl<'a> Arrangement for Arranged<'a> {
 }
 
 /// How a container folds its children into its content size along an axis
-/// (`FRAMEWORK.md` §4.2, §5.1): the label of the aggregate hyperedge from its
+/// (`docs/history/FRAMEWORK.md` §4.2, §5.1): the label of the aggregate hyperedge from its
 /// child sequence. `Sum` and `Max` are folds of each in-flow child's
 /// contribution (`sizing_finish::intrinsic::stack_prefix_is_sum_fold`,
 /// `largest_prefix_is_max_fold`); `Lines` and `Tracks` are not monoids
 /// (line breaking, grid track sizing).
-// Read by the sum trees (`FRAMEWORK.md` F3); proved against the kernels now.
+// Read by the sum trees (`docs/history/FRAMEWORK.md` F3); proved against the kernels now.
 #[allow(dead_code)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -491,7 +491,7 @@ pub(crate) fn counted_axis_of(layout: &ChildrenLayout) -> Option<Axis> {
     else { None }
 }
 
-// Specializations (`LAYOUT.md` §2.2).
+// Specializations (`docs/history/LAYOUT.md` §2.2).
 //
 // A batch fast path is one arrangement's implementation for the layouts it
 // was written for. Each is recognized here, by a function that takes the

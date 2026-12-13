@@ -1,6 +1,6 @@
 //! A sequence of keyed rows, each with a height: what a windowed list
 //! keeps of every row it shows, mounted or not (`craft_ui`'s virtual
-//! regions, FAMILIES_UI.md §4.3).
+//! regions, docs/history/FAMILIES_UI.md §4.3).
 //!
 //! A row's top is the sum of the heights before it, a prefix sum: kept in
 //! a tree (a treap over the rows' order, each node its subtree's count and

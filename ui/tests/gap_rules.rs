@@ -1,4 +1,4 @@
-//! Gap rules (`STYLING.md` §5a): lines between a grid's tracks, broken
+//! Gap rules (`docs/history/STYLING.md` §5a): lines between a grid's tracks, broken
 //! around spanning items unless full, and between a stack's items. Every
 //! frame is checked against a full repaint.
 

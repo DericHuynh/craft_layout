@@ -1,4 +1,4 @@
-//! Grid track templates (`MainAxisCellSize::Tracks`, `ui/STYLING.md` §4.4):
+//! Grid track templates (`MainAxisCellSize::Tracks`, `docs/history/STYLING.md` §4.4):
 //! the size of each track from the grid's inner size, and an item's extent
 //! across the tracks it spans.
 //!

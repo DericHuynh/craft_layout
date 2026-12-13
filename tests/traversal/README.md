@@ -1,6 +1,6 @@
 # Traversal problems
 
-Layouts where an engine built on tree passes (Blink's LayoutNG) and craft's dependency graph can disagree: a size that depends sideways or both ways through the tree (FRAMEWORK.md §2.2's giraffe), which a pass settles by its order or a heuristic, and the graph settles by its edges. They complement the Taffy conformance fixtures (`tests/conformance`), which were not chosen for this.
+Layouts where an engine built on tree passes (Blink's LayoutNG) and craft's dependency graph can disagree: a size that depends sideways or both ways through the tree (../../docs/history/FRAMEWORK.md §2.2's giraffe), which a pass settles by its order or a heuristic, and the graph settles by its edges. They complement the Taffy conformance fixtures (`tests/conformance`), which were not chosen for this.
 
 - `fixtures/*.html`: the trees, in Taffy's fixture format (the `test_base_style.css` defaults: every `div` is a flex container, Ahem text with 10px glyphs). Each one's comment says which dependency it exercises.
 - `generate.sh`: lays them out in Chromium, through Taffy's generator, into `xml/` (Chrome's rectangles). It needs the Taffy checkout from `benchmarks/conformance/fetch.sh`, `/usr/bin/chromium` and `/usr/bin/chromedriver`.

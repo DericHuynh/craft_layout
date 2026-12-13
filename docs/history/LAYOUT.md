@@ -1,6 +1,8 @@
 # A compositional layout engine
 
-Design, 2026-11-29. Status: proposal. Companion to [`ui/STYLING.md`](ui/STYLING.md), whose §5b moved styling to "a small set of primitives and one way to combine them". This document does the same for `craft_layout`, and says how the styling engine sits on top.
+> **Historical.** Proposal of 2026-11-29 for a compositional layout engine. craft_ui now lays out with craft_flat (`../../flat`) inside craft_scene (`ui/ARCHITECTURE.md`).
+
+Design, 2026-11-29. Status: proposal. Companion to [`STYLING.md`](STYLING.md), whose §5b moved styling to "a small set of primitives and one way to combine them". This document does the same for `craft_layout`, and says how the styling engine sits on top.
 
 ## 1. Why
 
@@ -294,7 +296,7 @@ The split helps:
 
 ## 3. The styling engine on top
 
-`ui/STYLING.md` §5b left the UI with primitives (style ops), one size rule, one track vocabulary and explicit `LayoutDefaults` that pass down by an `Inherit` mode. The layout side completes the picture:
+`STYLING.md` §5b left the UI with primitives (style ops), one size rule, one track vocabulary and explicit `LayoutDefaults` that pass down by an `Inherit` mode. The layout side completes the picture:
 
 - **Lowering builds a term.** `layout_params(style, parent, context)` becomes a term builder that emits `constraints(arrangement)` plus the item for the parent's arrangement. Its 230 lines of interleaved rules become a base translation followed by rules.
 - **`LayoutDefaults` become rewrite rules.** Each rule is a term-to-term function with a name, a test and a line of documentation. The value type keeps its fields; the lowering applies them in a fixed order:

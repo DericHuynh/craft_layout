@@ -2,7 +2,7 @@
 name = "craft_flat"
 version = "0.1.0"
 edition = "2024"
-description = "Prototype: layout stored as topology, per-kind defaults and sparse solved sizes (STORAGE.md §6c)"
+description = "Prototype: layout stored as topology, per-kind defaults and sparse solved sizes (docs/history/STORAGE.md §6c)"
 publish = false
 
 [dependencies]

@@ -1,4 +1,4 @@
-//! Where an element goes (`REDESIGN.md` 3.4): one method, `.place(At)`.
+//! Where an element goes (`ui/docs/design/REDESIGN.md` 3.4): one method, `.place(At)`.
 //! In its parent's flow by default; out of the flow at insets, fixed or
 //! following cells; in the overlay layer next to an element or a point,
 //! or at the window's center. What draws above and what traps focus are

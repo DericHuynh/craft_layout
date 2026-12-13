@@ -47,7 +47,7 @@ impl<T> LayoutTree<T> {
     }
 
     /// Changes `node`'s size rules and padding. Only this part is written
-    /// and compared (`LAYOUT.md` §2.5): the node's other parameters stay.
+    /// and compared (`docs/history/LAYOUT.md` §2.5): the node's other parameters stay.
     pub fn set_rules(&mut self, node: &NodeId, rules: BoxRules) -> Result<(), TreeError> {
         let params = LayoutParams { rules, ..*self.params(node)? };
         self.update_parts(node, params, Parts::RULES)

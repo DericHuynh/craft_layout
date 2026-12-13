@@ -268,7 +268,7 @@ pub trait Shown<'b, K, V> {
     #[doc(hidden)]
     fn keys(&self, cx: &Ctx<'b>) -> Vec<K>;
     /// Its order kept per changed key, when it keeps one: a region then
-    /// reads the keys that changed, not the whole list (FAMILIES_UI.md
+    /// reads the keys that changed, not the whole list (docs/history/FAMILIES_UI.md
     /// §4.2).
     #[doc(hidden)]
     fn order(&self) -> Option<Box<dyn Order<'b, K> + 'b>> { None }

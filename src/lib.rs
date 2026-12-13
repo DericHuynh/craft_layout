@@ -70,7 +70,7 @@ mod grid_place;
 mod lanes;
 mod wrap_balance;
 mod attribute_grammar;
-#[allow(dead_code)] // used from F3 on (`FRAMEWORK.md` §18)
+#[allow(dead_code)] // used from F3 on (`docs/history/FRAMEWORK.md` §18)
 mod sum_tree;
 #[allow(dead_code)]
 pub(crate) mod units;

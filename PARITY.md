@@ -5,7 +5,7 @@ craft is scored against Chrome's own rectangles: the 6,604 browser-generated fix
 ## Process
 
 1. **Match one to one.** For each missing feature, reproduce Chrome exactly: the CSS algorithm as Chrome runs it, in craft_layout (with its proofs) where it is layout, in the translator (`tests/conformance/translate.rs`, later `craft_css`) where it is only a mapping. A fixture that fails is a bug in craft until shown otherwise.
-2. **Strip back.** Where Chrome's result exists only because of how a browser computes layout, not because CSS asks for it, craft keeps the better answer. The class is FRAMEWORK.md §2.2's giraffe: a dependency that runs sideways or both ways (a wrapping paragraph sized by a sibling label, an image's width from its height), which a tree-pass engine settles by a heuristic. Such a behavior is first reproduced (so it is understood, not guessed at), then removed, and every fixture it decides goes in `tests/conformance/diverges.txt` with the reason. The runner scores those `diverges`, and fails if one passes again.
+2. **Strip back.** Where Chrome's result exists only because of how a browser computes layout, not because CSS asks for it, craft keeps the better answer. The class is docs/history/FRAMEWORK.md §2.2's giraffe: a dependency that runs sideways or both ways (a wrapping paragraph sized by a sibling label, an image's width from its height), which a tree-pass engine settles by a heuristic. Such a behavior is first reproduced (so it is understood, not guessed at), then removed, and every fixture it decides goes in `tests/conformance/diverges.txt` with the reason. The runner scores those `diverges`, and fails if one passes again.
 3. **Keep it.** `tests/conformance/passing.txt` ratchets what passes.
 
 ## Where it stands

@@ -1,4 +1,4 @@
-//! The engine's public description of a node, split by owner (`LAYOUT.md`
+//! The engine's public description of a node, split by owner (`docs/history/LAYOUT.md`
 //! §2.5): what the node is (`BoxRules`, its own content `Measure`), how it
 //! arranges its children (`Layout`: an `Overlay`, a `Sequence` or a `Grid`)
 //! and how its parent places it (`Item`, whose kind is the parent's layout).

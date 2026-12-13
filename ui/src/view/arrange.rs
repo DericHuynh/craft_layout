@@ -1,5 +1,5 @@
 //! Containers typed by their arrangement, and items set by the parent
-//! (`LAYOUT.md` §2.3).
+//! (`docs/history/LAYOUT.md` §2.3).
 //!
 //! A container's type says how it arranges its children: `row()`,
 //! `column()` and `sequence(axis)` make a [`Sequence`], `grid()` a

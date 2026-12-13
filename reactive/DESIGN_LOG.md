@@ -1,6 +1,6 @@
 # Design log
 
-What implementing `ComptuationEngineDesignDoc.md` §1.1 confirmed, refuted or changed. Each entry names the test that holds it.
+What implementing `../docs/history/ComptuationEngineDesignDoc.md` §1.1 confirmed, refuted or changed. Each entry names the test that holds it.
 
 ## Confirmed
 
@@ -68,7 +68,7 @@ What implementing `ComptuationEngineDesignDoc.md` §1.1 confirmed, refuted or ch
 
 17. **A projection's flags were written through its pointer after it was shared** (Miri, Stacked Borrows). Fix: the collection-wide flags are made before the projection is allocated. Test: `a_fold_over_a_projection` under Miri.
 
-18. **Projections became incremental, and fold, projection and grouping one primitive: the collection attribute** (`ComptuationEngineDesignDoc.md` §1.2). Each source entry contributes `(key, value)` pairs, and the output holds, per key, the sum of its contributions in an abelian group (`()`, numbers, tuples, `Bag<T>` Z-sets), present while its count is not zero. Summing is linear, so one entry's change costs its own contributions. Test: `a_collect_reruns_one_entry_per_change`, where regrouping one of 1,000 entries runs one rule and two group readers. A collector is not marked through: that would mark every output key. Instead a write that reaches one of its parts queues it and notes the part, and it runs at the next read or the end of the transaction, writing only the keys whose sums changed. Parts are tracked cells, so a rule may read other cells (`a_collect_rule_reads_other_cells`), and collects compose (`collects_compose`). `project` is one part; `fold` is a collect into `()`.
+18. **Projections became incremental, and fold, projection and grouping one primitive: the collection attribute** (`../docs/history/ComptuationEngineDesignDoc.md` §1.2). Each source entry contributes `(key, value)` pairs, and the output holds, per key, the sum of its contributions in an abelian group (`()`, numbers, tuples, `Bag<T>` Z-sets), present while its count is not zero. Summing is linear, so one entry's change costs its own contributions. Test: `a_collect_reruns_one_entry_per_change`, where regrouping one of 1,000 entries runs one rule and two group readers. A collector is not marked through: that would mark every output key. Instead a write that reaches one of its parts queues it and notes the part, and it runs at the next read or the end of the transaction, writing only the keys whose sums changed. Parts are tracked cells, so a rule may read other cells (`a_collect_rule_reads_other_cells`), and collects compose (`collects_compose`). `project` is one part; `fold` is a collect into `()`.
 
 19. **Swapping applied and latest contributions left stale lists.** After applying a part, its latest contributions are swapped into `applied`; a note left by the part's own change then compared the stale list and retracted everything. Fix: a part is applied only when its version moved since the collector last saw it.
 

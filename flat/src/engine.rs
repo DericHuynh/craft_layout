@@ -1,4 +1,4 @@
-//! A reactive engine over a tree whose topology is its graph (`STORAGE.md`
+//! A reactive engine over a tree whose topology is its graph (`docs/history/STORAGE.md`
 //! §6d): the part of an incremental solve that does not know layout.
 //!
 //! Members are a node's lengths, one family per axis. Edges are never

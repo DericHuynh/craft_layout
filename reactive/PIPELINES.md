@@ -325,7 +325,7 @@ one tree with a mark per item (one byte) and the marks counted per block.
 Changes: `position(p)` 132 → 118 ns, `fold` 104 → 100 ns, `map + sum` 92
 → 87 ns; the others within 0.5% in instructions.
 
-The layout engine's attribute grammars (FRAMEWORK.md §5, sum trees) are
+The layout engine's attribute grammars (../docs/history/FRAMEWORK.md §5, sum trees) are
 the same construct over trees instead of sequences: catamorphisms out of
 an initial algebra. One measured block tree could serve both, and would
 give folds in sort order (a sum over the top 20, prefix sums by rank) in

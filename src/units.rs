@@ -1,4 +1,4 @@
-//! Layout units (`FRAMEWORK.md` §7.4): lengths as signed 64-bit counts of
+//! Layout units (`docs/history/FRAMEWORK.md` §7.4): lengths as signed 64-bit counts of
 //! `1/PER_PX` px, verified with Verus (`proofs/view.rs`).
 //!
 //! Every length in the engine and its API is a `Lu`, and every factor (a

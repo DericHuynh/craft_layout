@@ -58,7 +58,7 @@ impl StackFit {
         }
         let recipe = &self.recipes[index - 1];
         // Along a stack the children's extents sum in layout units, as the
-        // kernel's `scan_stack` does (`FRAMEWORK.md` §7).
+        // kernel's `scan_stack` does (`docs/history/FRAMEWORK.md` §7).
         let children = if let Some((value, count)) = recipe.repeated {
             if recipe.sum {
                 RustFloat::from_units(RustFloat::to_units(value) * count as i128)

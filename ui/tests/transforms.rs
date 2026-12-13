@@ -1,4 +1,4 @@
-//! Paint-time transforms (`STYLING.md` §4.4): translate and scale move what
+//! Paint-time transforms (`docs/history/STYLING.md` §4.4): translate and scale move what
 //! an element and its subtree draw, where they are hit and where assistive
 //! technology finds them, and not the layout. Every frame here is checked
 //! against a full repaint.

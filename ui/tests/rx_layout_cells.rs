@@ -1,4 +1,4 @@
-//! Layout outputs as cells (`ui/REACTIVE.md`, redesign 5): an element's
+//! Layout outputs as cells (`docs/history/REACTIVE.md`, redesign 5): an element's
 //! bounds are a cell the frame writes after layout, and a scroll container's
 //! offset is a cell the frame writes as the content scrolls and the app
 //! writes to scroll it. Scroll-to-item is a write; anchoring a list when

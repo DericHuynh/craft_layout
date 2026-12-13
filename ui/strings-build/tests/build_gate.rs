@@ -1,4 +1,4 @@
-//! Phase K's last gate (`ui/STYLING.md` §5): an app whose translations are
+//! Phase K's last gate (`docs/history/STYLING.md` §5): an app whose translations are
 //! resource files builds and speaks them, and a resource file that is
 //! missing a message or one of its texts, names one that does not exist,
 //! uses an argument a message does not have, or does not parse fails the

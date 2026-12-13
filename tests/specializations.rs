@@ -1,7 +1,7 @@
 //! The batch fast paths never take a layout apart with a rest pattern.
 //!
 //! A fast path is one arrangement's implementation for the layouts it was
-//! written for (`LAYOUT.md` §2.2). It recognizes them through
+//! written for (`docs/history/LAYOUT.md` §2.2). It recognizes them through
 //! `arrangement::{stack, wrap, greedy, lineless, equal_cells, any_grid}`, or
 //! with a pattern that names every field of the layout. Either way a new
 //! policy is a compile error at each of them, where its author decides

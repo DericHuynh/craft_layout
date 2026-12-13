@@ -6,7 +6,7 @@
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use crate::open_enum;
-/// A color token: a key into the theme's color table (`STYLING.md` §4.9),
+/// A color token: a key into the theme's color table (`docs/history/STYLING.md` §4.9),
 /// named after GPUI-Kit's theme colors (`PrimaryForeground` is
 /// `primary.foreground`). Resolved where it is used, so switching themes
 /// restyles it.

@@ -235,7 +235,7 @@ verus! {
 /// containment, item region, declared bound and cell extensions, and as a
 /// contour-spaced sequence what it saves. The shape model's values take
 /// these alone, so two nodes that agree on them agree on every shape value
-/// (edit seeding's field-level read model, `LAYOUT.md`).
+/// (edit seeding's field-level read model, `docs/history/LAYOUT.md`).
 pub struct ShapeFields {
     pub outline: Outline,
     pub padding: crate::declarations::Xy<[Lu; 2]>,

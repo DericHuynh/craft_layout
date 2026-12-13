@@ -1,4 +1,4 @@
-//! Messages and their text (`STYLING.md` §4.10): every word the kit shows
+//! Messages and their text (`docs/history/STYLING.md` §4.10): every word the kit shows
 //! is a [`KitMessage`], and an app's own words are its own message enums,
 //! declared with [`#[messages]`](crate::messages). A message becomes text
 //! through the nearest [`Strings`] provided for its type, else its English.
@@ -826,7 +826,7 @@ pub fn named_part<'k>(part: &'k str, name: &str) -> Option<&'k str> {
     (field.trim() == name).then(|| value.trim())
 }
 
-/// One message as a schema (`REDESIGN.md` 3.10, fix 5): what a lock file
+/// One message as a schema (`ui/docs/design/REDESIGN.md` 3.10, fix 5): what a lock file
 /// records and a translation's stamp is checked against.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Schema {
@@ -896,7 +896,7 @@ pub const fn stamp(english: &str, arity: usize, names: &[&str]) -> u32 {
     hash
 }
 
-/// Message schemas on disk (`REDESIGN.md` 3.10, fix 5, layers 2 and 3).
+/// Message schemas on disk (`ui/docs/design/REDESIGN.md` 3.10, fix 5, layers 2 and 3).
 #[cfg(feature = "std")]
 pub mod lock;
 /// Translations loaded at run time, migrated as they load.
@@ -1159,7 +1159,7 @@ macro_rules! __messages_arms {
     };
 }
 
-/// A translation written where the editor sees it (`REDESIGN.md` 3.10,
+/// A translation written where the editor sees it (`ui/docs/design/REDESIGN.md` 3.10,
 /// fix 2): each entry is a real pattern of the message enum, so renaming a
 /// variant or a field in the editor (rust-analyzer's rename) edits every
 /// language's file, and "find references" on a variant lists its text in

@@ -1,4 +1,4 @@
-//! Named grid areas (`STYLING.md` §5, phase H): CSS's `grid-template-areas`
+//! Named grid areas (`docs/history/STYLING.md` §5, phase H): CSS's `grid-template-areas`
 //! with the names as typed keys. A grid declares its areas as rows of keys;
 //! an item names the area it fills (`.area(Page::Main)`) and takes its cell
 //! and spans from the nearest grid's template when it is lowered.

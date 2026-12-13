@@ -1,5 +1,7 @@
 # Storage that scales with what is used
 
+> **Historical.** Design of 2026-12-06. Parts were built as craft_space (shared links) and paged columns (`craft_space::Paged`); the rest was not. What runs is in `ui/ARCHITECTURE.md`.
+
 Status: design, 2026-12-06. Not built. The user's direction: "Aren't fenwick
 trees and reactive graphs exactly our signal framework? Why not just use both
 and fold it directly into a shared framework."

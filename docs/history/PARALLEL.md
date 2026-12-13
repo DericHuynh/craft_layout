@@ -1,5 +1,7 @@
 # Parallel layout and styling
 
+> **Historical.** Plan of 2026-12-05 for parallel layout in craft_layout. craft_ui now lays out with craft_flat; whether its pool stays is open (`ui/ROADMAP.md` §1).
+
 Layout in craft is already a dependency graph: the batch scheduler captures one vertex per sizing slot and one edge per input the verified request dispatcher lists (`sizing_requests::request_inputs`), orders the vertices topologically (Pearce–Kelly, `robust_order`), and evaluates them in that order. Styling in craft_ui is per element. Both are graphs whose independent parts can run at the same time. This document is the plan for doing so, and its running record.
 
 ## 1. What there is to run in parallel
@@ -93,7 +95,7 @@ Placement is a top-down walk: a node's rectangle needs only its parent's frame. 
 
 ### 3.6 Styling and the UI pipeline
 
-craft_ui resolves an element's style from its own refinements, plus a small inherited set from its parent (`ui/STYLING.md` §2): independent per element once its parent is resolved, so the same wavefront applies by tree depth. Two things stand in the way:
+craft_ui resolves an element's style from its own refinements, plus a small inherited set from its parent (`STYLING.md` §2): independent per element once its parent is resolved, so the same wavefront applies by tree depth. Two things stand in the way:
 
 - **Shared ownership is `Rc`.** Interned styles are `Rc<Style>`; a parallel resolve needs `Arc` or an arena of styles indexed by id. The arena is better for memory too.
 - **The reactive graph (`craft_reactive`) is single-threaded.** Rules run on the UI thread. Parallel styling applies to the resolution of already-computed refinements, not to running rules.

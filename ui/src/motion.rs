@@ -1,4 +1,4 @@
-//! Motion tokens and the reduced-motion preference (`STYLING.md` §4.6).
+//! Motion tokens and the reduced-motion preference (`docs/history/STYLING.md` §4.6).
 //!
 //! Durations are [`Motion`] keys resolved by the theme's [`MotionTokens`],
 //! so a theme retunes every transition at once, and reduced motion (set by

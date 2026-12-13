@@ -1,5 +1,5 @@
 //! The element tree in the reactive graph (`scene/README.md`, step 3;
-//! FAMILIES_UI.md, stage L): the element store's links, own styles and
+//! docs/history/FAMILIES_UI.md, stage L): the element store's links, own styles and
 //! text, kept in a [`craft_scene::Scene`]: columns over the store's space,
 //! owned by the store (`Elements::scene`), so layout is stages over element
 //! columns.

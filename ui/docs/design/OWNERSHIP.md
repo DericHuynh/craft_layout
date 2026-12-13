@@ -1,8 +1,10 @@
 # The element tree owned by the graph: one record, columns, stages
 
+> **Status.** Active design, not built yet: the roadmap's A4 and A7 (`ui/ROADMAP.md` §1).
+
 Status: design, proposed 2026-12-11. It is the "change of ownership" that
 `reactive/FAMILIES.md` §3.10 and U4 wait on, and the next step after
-`FAMILIES_UI.md` §8 (G, S, L, P built; F4 gave the store, the scene and
+`../../../docs/history/FAMILIES_UI.md` §8 (G, S, L, P built; F4 gave the store, the scene and
 craft_flat one element number). Numbers are from today's code (999217a):
 `tests/memory.rs` under dhat at its peak (2,000 template inbox rows, 25
 elements a row), and callgrind on `bench_compare` (the inbox app, release,

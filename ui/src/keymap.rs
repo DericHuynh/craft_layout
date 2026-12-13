@@ -1,4 +1,4 @@
-//! Actions and the keymap (`STYLING.md` §4.8–4.9).
+//! Actions and the keymap (`docs/history/STYLING.md` §4.8–4.9).
 //!
 //! A keystroke is a [`Shortcut`], built from the event types
 //! (`Shortcut::new(Key::F(2))`, `Shortcut::primary(Key::Char('s')).shift()`)

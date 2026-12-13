@@ -1,5 +1,7 @@
 # Scoped lifetimes for craft_ui
 
+> **Historical.** Scoped lifetimes, implemented 2026-11-28; the code is the reference now.
+
 Status: implemented (2026-11-28) and the old `Copy` handles deleted. The
 user chose that over the prototype gate. "As built" at the end lists where
 the implementation differs from this design.

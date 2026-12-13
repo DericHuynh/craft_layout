@@ -1,4 +1,4 @@
-//! An element space (`ui/OWNERSHIP.md` §3.1): dense slots with
+//! An element space (`ui/docs/design/OWNERSHIP.md` §3.1): dense slots with
 //! generations, a tree's links and depths, and a log of what was relinked.
 //!
 //! One `Space` is the one record of a tree's structure that its users share

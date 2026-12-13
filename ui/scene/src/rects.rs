@@ -1,4 +1,4 @@
-//! One record of the elements' rectangles (`ui/OWNERSHIP.md`, O5): the
+//! One record of the elements' rectangles (`ui/docs/design/OWNERSHIP.md`, O5): the
 //! column of each slot's rectangle from its parent's corner, the runs of a
 //! long list's rows that move at once, and, for a reader that follows the
 //! changes (craft_ui's store and paint), each changed rectangle as it was.

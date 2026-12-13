@@ -1,4 +1,4 @@
-//! Conditions a style can depend on (`STYLING.md` §4.2): one method,
+//! Conditions a style can depend on (`docs/history/STYLING.md` §4.2): one method,
 //! `.when(condition, |s| ..)`, over keys rather than strings, and
 //! conditions combine with `&`, `|` and `!`
 //! (`.when(State::Hover & env::Pref(Pref::Dark), |s| ..)`).

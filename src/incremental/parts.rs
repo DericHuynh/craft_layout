@@ -1,4 +1,4 @@
-//! The parts of a node's parameters, by owner (`LAYOUT.md` §2.5): change
+//! The parts of a node's parameters, by owner (`docs/history/LAYOUT.md` §2.5): change
 //! detection works per part.
 //!
 //! An edit names the parts it changed. The typed setters

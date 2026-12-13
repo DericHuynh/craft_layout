@@ -1,4 +1,4 @@
-//! A prototype of layout stored as its topology (`STORAGE.md` §6c): what an
+//! A prototype of layout stored as its topology (`docs/history/STORAGE.md` §6c): what an
 //! element keeps is what its position and kind do not determine.
 //!
 //! - **Topology:** nodes in stable slots with their links (parent, first
@@ -543,7 +543,7 @@ pub fn break_lines(words: &[Len], space: Len, wrap: Len) -> (u32, Len, Len) {
 /// The staircase of `words`: every way greedy breaking breaks them, from
 /// wrap width 0 to one line, each with the least width at which it holds.
 /// The measurement of the text as a function of its wrap width, kept once
-/// (`STORAGE.md` §6b): no width needs remembering.
+/// (`docs/history/STORAGE.md` §6b): no width needs remembering.
 pub fn staircase(words: &[Len], space: Len) -> Vec<Step> {
     let mut steps = Vec::new();
     let mut wrap = 0;

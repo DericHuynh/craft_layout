@@ -1,4 +1,4 @@
-//! Actions and the keymap (`STYLING.md` §4.8): shortcuts run actions, menus
+//! Actions and the keymap (`docs/history/STYLING.md` §4.8): shortcuts run actions, menus
 //! show what the keymap binds, and the kit's own keys can be rebound.
 
 use craft_ui::rx::components::{Button, Dialog, DropdownMenu};

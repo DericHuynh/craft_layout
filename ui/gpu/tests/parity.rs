@@ -1,4 +1,4 @@
-//! Renderer parity (`STYLING.md` §4.4): one scene, using every paint
+//! Renderer parity (`docs/history/STYLING.md` §4.4): one scene, using every paint
 //! feature of phase F (gradients of each kind, per-side border colors,
 //! outer and inset shadows, outlines with offsets, transforms, clips and a
 //! translucent group), drawn by the GPU renderer and by the 2D canvas

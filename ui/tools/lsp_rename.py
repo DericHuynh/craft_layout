@@ -1,5 +1,5 @@
 """Asks rust-analyzer for a rename over stdio and prints the edits it would
-make, without applying them: how REDESIGN.md 3.10 checks that renaming a
+make, without applying them: how ui/docs/design/REDESIGN.md 3.10 checks that renaming a
 message variant or field reaches every translation file.
 Usage: lsp_rename.py CRATE_ROOT FILE LINE COL NEWNAME (0-based line and column)."""
 import json, os, subprocess, sys, time, pathlib

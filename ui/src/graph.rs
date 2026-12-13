@@ -517,7 +517,7 @@ impl Inherit for TextStyle<'_, '_> {
     }
 }
 
-/// Hash-consed styles (`FRAMEWORK.md` §8.4): equal styles share one `Rc`,
+/// Hash-consed styles (`docs/history/FRAMEWORK.md` §8.4): equal styles share one `Rc`,
 /// found by a fingerprint, so interning compares a new style only with the
 /// few live styles that have the same fingerprint.
 /// An element's style layers and what each sets (the inspector's).
@@ -688,7 +688,7 @@ pub(crate) struct Node {
     /// drawn and hit with its sides traded (`frame::sided`).
     pub(crate) rtl: bool,
     /// Its segment was not built: it lies far outside what the frame shows
-    /// (`FRAMEWORK.md` §12, `frame::culled`); built when it comes near.
+    /// (`docs/history/FRAMEWORK.md` §12, `frame::culled`); built when it comes near.
     pub(crate) stale: bool,
     /// Its children were not visited when it last was: they wait with it
     /// (`frame::waits_below`), unbuilt, and its next visit builds them.
@@ -847,7 +847,7 @@ pub(crate) struct Extra {
     pub concentric: [f32; 4],
 }
 
-/// What the live elements use (`STORAGE.md` §6): for each optional field
+/// What the live elements use (`docs/history/STORAGE.md` §6): for each optional field
 /// how many elements set it, and how many distinct values the shared parts
 /// take. For measuring (`tests/census.rs`).
 #[doc(hidden)]
@@ -925,7 +925,7 @@ impl Graph<'_> {
                 parts.entry("params.node").or_default().insert(format!("{:?}", params.node));
             }
         }
-        // How far each element is from the defaults (`STORAGE.md`): its
+        // How far each element is from the defaults (`docs/history/STORAGE.md`): its
         // style and params as leaves, compared one by one.
         let style_default = leaves(&format!("{:#?}", Style::default()));
         let params_default = leaves(&format!("{:#?}", craft_layout::LayoutParams::DEFAULT));
@@ -1273,7 +1273,7 @@ impl Node {
 }
 
 /// The window as the frame's stages see it: its state, and the element
-/// columns lent beside it (`ui/OWNERSHIP.md` §4: the columns are their
+/// columns lent beside it (`ui/docs/design/OWNERSHIP.md` §4: the columns are their
 /// owner's, `COLUMNS`, not the window's). Reads of window state go through
 /// to `WindowState`.
 pub(crate) struct Graph<'a> {
@@ -1356,7 +1356,7 @@ pub(crate) struct WindowState {
     pub(crate) passes: u64,
     /// `frame::demand` for the frame being painted.
     pub(crate) demand_rect: crate::damage::IRect,
-    /// The token readers (`FRAMEWORK.md` §8.3): elements whose style is
+    /// The token readers (`docs/history/FRAMEWORK.md` §8.3): elements whose style is
     /// static but reads theme tokens, with what resolves it again when the
     /// window's theme changes (`restyle_themed`). Elements with reactive
     /// styles or conditions follow the theme in their own rule instead.
@@ -3998,7 +3998,7 @@ pub struct Work {
     /// Paint: elements whose paint operations were rebuilt or moved.
     pub painted: u64,
     /// Paint: of those, the ones only moved, their segments reused
-    /// (`FRAMEWORK.md` §6.4).
+    /// (`docs/history/FRAMEWORK.md` §6.4).
     pub reused: u64,
 }
 

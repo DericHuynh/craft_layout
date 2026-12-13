@@ -50,7 +50,7 @@ pub(crate) use check::{FullPaint, check_composite, check_flashes, check_frame};
 /// operations (`SegmentBody`); every element keeps its bounds and the
 /// rectangle it draws in. Reads see an empty body when it has none.
 ///
-/// Local segments (`FRAMEWORK.md` §6.4, §9.1): the operations and glyphs
+/// Local segments (`docs/history/FRAMEWORK.md` §6.4, §9.1): the operations and glyphs
 /// of most elements are built with the element at its sub-pixel remainder
 /// and land `origin` whole device pixels away (a `Shift`); its rectangles
 /// are in content space, moved by `origin` exactly. So an element moved by
@@ -701,7 +701,7 @@ pub(crate) fn absolute_bounds(tree: &Elements, el: El) -> Option<Bounds> {
     tree.layout(el).map(|rect| Bounds::new(crate::math::px(rect.x[0]), crate::math::px(rect.y[0]), crate::math::px(rect.x[1] - rect.x[0]), crate::math::px(rect.y[1] - rect.y[0])))
 }
 
-// Paint frames (`ui/FAMILIES_UI.md`, steps G and P). What paint keeps of
+// Paint frames (`docs/history/FAMILIES_UI.md`, steps G and P). What paint keeps of
 // an element (its segment, extent and ink) is in its own frame: the
 // window's device pixels less its corner, a whole device pixel
 // (`origin_px`), with how far that corner is from its parent's (`Node::
@@ -2072,7 +2072,7 @@ fn diff_damage(old: &Segment, new: &Segment, place: &Place, text: &mut TextSyste
 /// holds land `by` device pixels on, at `dst()`. All of a frame's moves
 /// read the canvas as the last frame left it (a renderer copies through a
 /// scratch texture), and their destinations are disjoint. Translation
-/// acting on the canvas (FAMILIES_UI.md §4.4): what lies there is the last
+/// acting on the canvas (docs/history/FAMILIES_UI.md §4.4): what lies there is the last
 /// frame's paint of rows that only moved, so it is this frame's paint of
 /// them (`proofs/repaint.rs`, `moved_repaint_is_full_repaint`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2758,7 +2758,7 @@ impl Graph<'_> {
         IRect { x0: c.x0 - w, y0: c.y0 - h, x1: c.x1 + w, y1: c.y1 + h }
     }
 
-    /// Whether `el`'s segment may wait (demand-driven paint, `FRAMEWORK.md`
+    /// Whether `el`'s segment may wait (demand-driven paint, `docs/history/FRAMEWORK.md`
     /// §12): on the canvas layer, not under a rotation, drawing nothing
     /// past its bounds (no shadow, outline, transform or sticky offset), and
     /// with its bounds, grown by a margin for glyph overhang, far outside
@@ -3372,7 +3372,7 @@ impl Graph<'_> {
 
     /// Children carried by whole device pixels, many under one parent (a
     /// row inserted above a long list): what each keeps is from its own
-    /// corner (FAMILIES_UI.md §4.4), so only its offset from its parent
+    /// corner (docs/history/FAMILIES_UI.md §4.4), so only its offset from its parent
     /// changes, and the parent damages where they showed and show now,
     /// once. The children slid;
     /// the rest go through the queue (`invalidate_with`).

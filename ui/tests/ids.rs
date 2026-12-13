@@ -1,4 +1,4 @@
-//! Element ids as keys (`STYLING.md` §4.9, `ID_EXAMPLES.md` version B):
+//! Element ids as keys (`docs/history/STYLING.md` §4.9, `docs/history/ID_EXAMPLES.md` version B):
 //! paths of typed names, id scopes, kit parts under their owner, and the
 //! duplicate check.
 

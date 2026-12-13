@@ -1,7 +1,97 @@
 # craft_ui architecture
 
-How the crate is put together, as of the 2026-12 rearchitecture. Each part
-names the file to start reading from.
+How the crate is put together as of 2026-12-13: the one current
+description. Each part names the file to start reading from. Designs that
+led here, and plans not built, are in `../docs/history/` and
+`docs/design/` (see *Documents* at the end); where they disagree with this
+page or the code, the code is right.
+
+## The engine, end to end
+
+An input event, a clock tick or a host change runs through these stages,
+each one a cache that recomputes only what changed:
+
+| stage | crate, file | what it keeps | how it is checked |
+|---|---|---|---|
+| events | `src/events.rs`, `src/routing.rs` | pointer, focus, pressed path; each handler call is its own transaction | `routing.rs` proofs (hover, click, Tab); tests |
+| reactive graph | craft_planes (`../reactive/planes`) | cells, rules, keyed families, effects; lazy pull with equality cutoff | Verus models (`../reactive/planes/verus`); `CRAFT_AUDIT` |
+| element store | `src/graph/elements.rs` | element records over a craft_space `Space` (links, generations), rectangles (`craft_scene::Rects`) | suites |
+| style | craft_scene (`scene/`), grammar `Params` in `src/graph/scene.rs` | inherited style per element as keys of the graph | `CRAFT_SCENE_STYLE=check` compares with `style::attribute::resolve` (verified) |
+| layout | craft_flat (`../flat`), inside craft_scene (`scene/src/flat.rs`); craft_layout for what craft_flat refuses | corners and sizes per element, runs of siblings that shift together | `CRAFT_SCENE_STYLE=check`: incremental layout equals a fresh one (`check_layout`) |
+| geometry outputs | `src/rx/layout.rs` | bounds, scroll ranges, container conditions, caret places as reactive values | suites |
+| hit testing | `src/hit.rs`, `HitSearch` in `src/graph.rs` | element extents, in device pixels | `hit` verified in place; extents checked to bound hits |
+| paint | `src/graph/frame.rs`, `src/plan.rs`, `src/prune.rs`, `src/walk.rs` | per-element segments, extents, ink; damage | `proofs/repaint.rs`; `check_frame` against a fresh full paint |
+| compositor | `src/graph/compositor.rs`, `src/layer_change.rs` | scroll and effect layers as tiles | `proofs/repaint.rs` (§12–13 of `COMPOSITOR.md`); `check_composite` |
+| output | `src/wire.rs`, `web/craft-canvas.js`, `gpu/`, `src/soft.rs` | the frame as commands | `wire::validate` verified; `tests/wire.mjs` |
+
+`proofs/pipeline.rs` chains these into one theorem (`engine_is_ideal`):
+craft's run equals re-evaluating, hit-testing and painting everything from
+scratch, at every transaction and every pixel, given each stage's
+contract. `COMPOSITOR.md` §13 says, stage by stage, which contracts are
+proven, which are checked at runtime, and which are not covered.
+
+## The reactive graph (craft_planes)
+
+The view layer (`src/rx`) builds on craft_planes: cells (`cx.input`),
+rules (`derive`), keyed collections and families, effects, scopes, tasks.
+Reads are tracked; a write marks readers CHECK or DIRTY and nothing runs
+until something reads (lazy pull). A rule whose value is unchanged stops
+the wave (equality cutoff). Families give one closure per site and a
+member per key, so a template row costs a key, not a closure. A cycle
+panics (the COMPUTING bit). Its design and proofs are in
+`../reactive/planes/README.md` and `../reactive/planes/FAMILIES.md`.
+
+## The element store and the scene (`src/graph/elements.rs`, `src/graph/scene.rs`)
+
+Mounting turns views into element records in `Elements`: slots on a
+craft_space `Space` (links, generations, free slots), each with its graph
+`Node` (kind, own style, conditions, handlers, paint caches). The store
+owns a `craft_scene::Scene` over the same space (`Live`) and writes every
+edit through to it as it makes it; a layout pass borrows it.
+
+The scene holds the element tree's styles and layout as keys of the
+reactive graph, generic over the style language (`Grammar`; craft_ui's is
+`Params`). It resolves inherited styles, then lays out with craft_flat,
+falling back to craft_layout inside the scene for elements that use what
+craft_flat lacks. Rectangles are kept from each element's parent corner
+(`craft_scene::Rects`), so a subtree that moves keeps its own; long lists
+keep their rows in runs (`craft_planes::runs::SlotRuns`) that shift
+together, so inserting or removing a row moves the rows after it at once.
+The store reads the changed rectangles and the shifted runs after each
+pass (`Elements::publish`).
+
+## Painting and damage (`src/graph/frame.rs`)
+
+Each element caches its segment: its paint operations in its own content
+space with device-pixel footprints and opaque interiors. A frame
+recomputes the segments of elements that changed, diffs them against the
+cached ones operation by operation, and damages only what differs;
+occlusion by unchanged opaque fills drops damage, and rectangles widen
+until none cuts an antialiased edge. Each damage rectangle is a pass that
+replays, in paint order, the units meeting it. Moved elements are carried
+(their subtree kept), slid, or shifted as runs, and runs can move pixels
+on the canvas instead of repainting (`PixelMove`). The decisions are made
+by functions verified in place (`plan.rs`, `prune.rs`, `walk.rs`,
+`damage.rs`); `proofs/repaint.rs` proves the canvas then equals a full
+repaint at every pixel, under premises `check_frame` checks.
+
+## Compositing (`src/graph/compositor.rs`)
+
+Scroll containers' contents and elements whose opacity is changing paint
+into layers kept as tiles. Scrolling moves a layer instead of repainting
+it; a fading element composites at its opacity. Layers enter, leave,
+sleep and wake (`layer_change.rs`, verified in place); each frame
+composites anew only inside `Frame::composite`. `COMPOSITOR.md` is the
+full design, with its rules and proofs.
+
+## Hit testing and events (`src/hit.rs`, `src/events.rs`, `src/routing.rs`)
+
+Hit testing walks element extents in device pixels, the space painting
+uses, skipping subtrees whose extent misses the point (verified to find
+what a full search finds when extents bound hits). An input event runs as
+a ladder of transactions (dismiss, re-hit, press, focus, release, click,
+default action), each followed by a settle; pointer events go to the hit
+path, the pressed path while captured, keys to the focused path.
 
 ## Windows (`src/window.rs`)
 
@@ -34,12 +124,23 @@ a window that was not current takes in the change on its next pass.
 
 `settle()` runs these phases until nothing changes (at most 64 passes):
 
-1. **focus**: deliver pending focus moves.
-2. **reactive**: run due rules and poll tasks (`rx::tick`, `rx::poll`).
-3. **layout**: solve when the tree changed (`Graph::solve`).
-4. **post-layout**: scroll requests, then reveals (`Graph::run_after_layout`).
-5. **outputs**: write bounds, scroll offsets and condition bits back to cells
-   (`rx::sync_bounds`).
+1. **focus**: deliver pending focus moves (back to what opened a closed
+   overlay, into a modal that opened).
+2. **reactive**: shared data from other windows lands, a new theme
+   restyles, due rules run and tasks are polled (`rx::tick`, `rx::poll`).
+3. **layout**: when the tree changed, up to `LAYOUT_PASSES` scene passes
+   (`Graph::pass_begin`, `graph::scene::pass`, `Graph::pass_scene`); a
+   rule that reads layout mid-phase pulls it (`rx::layout::ensure_layout`).
+4. **post-layout**: scroll requests, then reveals (`Graph::run_after_layout`,
+   from `Graph::solve_end`).
+5. **outputs**: the layout family takes in what the pass changed (bounds,
+   scroll ranges, container conditions, caret places) and scroll offsets
+   come back to their cells (`rx::sync_layout`).
+
+Once settled, components that asked are told (`Ui::on_settled`), and with
+`CRAFT_AUDIT` set every rule's value is checked against its recomputation.
+Painting happens after the pipeline settles, when the host asks for a
+frame.
 
 Conditions are checked again only when something they read changed
 (`Graph::condition_epoch`, `condition::pref_epoch`):
@@ -66,8 +167,9 @@ in that order wherever they are written. There is no specificity.
 
 ## The graph (`src/graph.rs`, `src/graph/`)
 
-The graph holds the layout tree, the paint pipeline and the compositor.
-Each subsystem has its own state struct and module:
+The graph holds one window's state: the element store (`Elements`), the
+paint pipeline and the compositor, and the interaction state. Each
+subsystem has its own state struct and module:
 
 | field | type | module |
 |---|---|---|
@@ -110,7 +212,8 @@ structure as it is.
 | file | what it holds |
 |---|---|
 | `mod.rs` | `Ui`, `Sub`, the prelude |
-| `root.rs` | the reactive root, handler queueing, `HostCell`, actions, `sync_bounds` |
+| `root.rs` | the reactive root, handler queueing, `HostCell`, actions |
+| `layout.rs` | the layout family: bounds, scroll ranges, container conditions, caret places (`sync_layout`) |
 | `element.rs` | `View`, `IntoView`, `Element` and its builders |
 | `mount.rs` | turning views into graph nodes |
 | `env.rs` | the host-changed values (`Env`: prefs, host cells, theme, region) |
@@ -198,4 +301,25 @@ getter and a setter for values that need converting and settings kept
 outside cells (`Switch::new(Binding::split(|cx| dark(cx), |_, on| env::set(env::Theme, if on { Theme::dark() } else { Theme::light() }.into())))`).
 Every value-taking component accepts a place or a `Binding`
 (`impl IntoBinding<'b, T>`).
+
+## Documents
+
+Current, kept up to date with the code:
+
+| document | what it holds |
+|---|---|
+| `ARCHITECTURE.md` | this page: how craft_ui is put together |
+| `COMPOSITOR.md` | repainting and compositing: rules, proofs and what each covers (§13 for the whole pipeline) |
+| `ROADMAP.md` | what is left to do, area by area, each item with its check |
+| `PERFORMANCE.md` | measurements (its early plan is history) |
+| `FEEDBACK.md`, `FRICTION.md`, `tracker/PAIN_POINTS.md` | developer feedback and friction, with the tests that answer them |
+| `API_INVENTORY.md` | the public API, generated by `tools/api_inventory.py` |
+| `proofs/` | the Verus roots; each file's header says what it proves |
+| `scene/README.md` | craft_scene |
+| `../reactive/planes/README.md`, `../reactive/planes/FAMILIES.md` | craft_planes |
+| `../GEOMETRY.md`, `../PARITY.md` | layout geometry rules; Chromium parity |
+
+Designs not built yet: `docs/design/OWNERSHIP.md` (one element record,
+roadmap A4) and `docs/design/REDESIGN.md` (the API, roadmap §5). Designs
+that led here: `../docs/history/README.md`.
 

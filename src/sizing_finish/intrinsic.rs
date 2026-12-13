@@ -273,7 +273,7 @@ pub(crate) open spec fn stack_row_extent<F: FrameFloat>(row: StackRow) -> Lu {
 
 /// A fractional contribution is either accumulated into the free fraction
 /// or clamped and added to the fixed extent. Each margin reaches the sum first.
-/// The fixed extent is a sum of layout units (`FRAMEWORK.md` §7): exact and
+/// The fixed extent is a sum of layout units (`docs/history/FRAMEWORK.md` §7): exact and
 /// associative, so any grouping of the children (a sum tree) gives it.
 pub(crate) open spec fn stack_row_progress<F: FrameFloat>(
     row: StackRow, estimate: Lu, current: (int, Factor, bool),
@@ -904,7 +904,7 @@ pub(crate) trait IntrinsicRows: IntrinsicContent + ChildCount {
     fn child(&self, parent: Self::Id, child: Self::Id) -> (Option<Self::Id>, bool);
 
     /// The stack's fixed extent in units when the host keeps it summed (a
-    /// sum tree, `FRAMEWORK.md` §5.3) and no child is a fraction: then it is
+    /// sum tree, `docs/history/FRAMEWORK.md` §5.3) and no child is a fraction: then it is
     /// the scan's (trusted: the host maintains its tree by the same per-child
     /// step, `child_units`).
     #[cfg_attr(verus_keep_ghost, verus_spec(units =>
@@ -1810,7 +1810,7 @@ pub(crate) proof fn own_extent_local<A: FinishModel + IntrinsicOracle<A::Id>>(a:
     }
 }
 
-// The aggregates of the grammar (`FRAMEWORK.md` §4.2): a stack's content size
+// The aggregates of the grammar (`docs/history/FRAMEWORK.md` §4.2): a stack's content size
 // along its axis is the fold by addition of its in-flow children's extents
 // (when none is a fraction), and the largest one across its axis or in a free
 // container is the fold by maximum. The order of the fold is the children's,

@@ -546,7 +546,7 @@ impl Harness {
 
     /// The window's headless identity: every exposed element's id, role,
     /// label and states, as a tree, with labels from `M`'s messages typed
-    /// (`STYLING.md` §4.10).
+    /// (`docs/history/STYLING.md` §4.10).
     pub fn semantics<M: crate::name::Message>(&self) -> crate::a11y::Semantic<M> {
         self.window.enter();
         crate::a11y::semantic_tree(&self.accessibility())

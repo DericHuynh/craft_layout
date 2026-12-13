@@ -1,4 +1,4 @@
-//! Messages with named arguments (`REDESIGN.md` 3.10, fix 3): a struct
+//! Messages with named arguments (`ui/docs/design/REDESIGN.md` 3.10, fix 3): a struct
 //! variant names each argument, its templates say `{date}`, and its key
 //! names them too.
 

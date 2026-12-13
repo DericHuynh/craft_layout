@@ -1,4 +1,4 @@
-//! craft_ui on craft_reactive (`REACTIVE.md`, R2–R3): the new component API,
+//! craft_ui on craft_reactive (`docs/history/REACTIVE.md`, R2–R3): the new component API,
 //! mounted into the same element graph as the old one while the migration
 //! runs.
 //!

@@ -13,7 +13,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-/// What a person reads (`REDESIGN.md` 3.2). Builders that show words take
+/// What a person reads (`ui/docs/design/REDESIGN.md` 3.2). Builders that show words take
 /// `impl Into<Text>`: a message converts by itself; anything else says what
 /// it is.
 #[derive(Clone, Debug, PartialEq)]

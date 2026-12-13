@@ -1,4 +1,4 @@
-//! Sequential sibling dependencies as an attribute grammar (`ui/STYLING.md`
+//! Sequential sibling dependencies as an attribute grammar (`docs/history/STYLING.md`
 //! §5 H). Layout is attribute evaluation (Knuth, "Semantics of context-free
 //! languages", 1968): each node has *inherited* attributes, given by its
 //! parent and siblings, and *synthesized* ones, computed from its own data
@@ -269,11 +269,11 @@ pub proof fn placement_is_not_a_cutoff_key()
 
 
 // ---------------------------------------------------------------------------
-// The general case (FRAMEWORK.md §3, §4, §15.1): any attribute grammar's
+// The general case (docs/history/FRAMEWORK.md §3, §4, §15.1): any attribute grammar's
 // instance on a tree. The runs above are one shape of it.
 // ---------------------------------------------------------------------------
 
-/// An attribute grammar instantiated on one document (`FRAMEWORK.md` §4.1):
+/// An attribute grammar instantiated on one document (`docs/history/FRAMEWORK.md` §4.1):
 /// attribute instances `0..n`, each defined by an equation over the values
 /// of the instances it reads, with a rank for each instance. Values are
 /// given as a function from instance to value.
@@ -294,7 +294,7 @@ pub open spec fn ranked<V>(g: Grammar<V>) -> bool {
     forall |a: nat, b: nat| a < g.n && #[trigger] (g.reads)(a, b) ==> b < g.n && (g.rank)(b) < (g.rank)(a)
 }
 
-/// Each equation reads only what it declares (`FRAMEWORK.md` §3.4,
+/// Each equation reads only what it declares (`docs/history/FRAMEWORK.md` §3.4,
 /// locality): assignments that agree on its reads give it the same value.
 pub open spec fn local<V>(g: Grammar<V>) -> bool {
     forall |a: nat, x: spec_fn(nat) -> V, y: spec_fn(nat) -> V|
@@ -468,7 +468,7 @@ pub proof fn changes_propagate<V>(g: Grammar<V>, h: Grammar<V>, edited: spec_fn(
     }
 }
 
-// Boundaries (`FRAMEWORK.md` §12.2): a region nothing outside it reads
+// Boundaries (`docs/history/FRAMEWORK.md` §12.2): a region nothing outside it reads
 // into keeps its edits to itself. A relayout boundary is such a region, the
 // layout attributes of a subtree whose root's size its parent and siblings
 // do not read (`proofs/grammar_locality.rs`, `reads_into_subtrees`).
@@ -516,7 +516,7 @@ pub proof fn closed_regions_keep_edits<V>(g: Grammar<V>, h: Grammar<V>, edited: 
     outside_agree_below(g, h, edited, region, x, y, bound);
 }
 
-// Aggregates (`FRAMEWORK.md` §4.2, §5): a parent's read of its children is
+// Aggregates (`docs/history/FRAMEWORK.md` §4.2, §5): a parent's read of its children is
 // one fold in a monoid. Any bracketing of the fold gives the same value, so
 // a sum tree may keep partial folds (§15.2).
 

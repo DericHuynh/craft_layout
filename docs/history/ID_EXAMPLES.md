@@ -1,5 +1,7 @@
 # Component ids in a large codebase: a mock
 
+> **Historical.** A mock of a proposed id design (`STYLING.md` §4.9, here); it does not compile.
+
 A mock application, **Acme Tracker**, showing how element ids would be declared, scoped,
 matched and tested under the keys design (`STYLING.md` §4.9). It is shown twice: with
 ids **required** on every component, and with ids **optional**. It doesn't compile;

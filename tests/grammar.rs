@@ -1,6 +1,6 @@
 //! The layout grammar is noncircular on every document a frame accepts, but
 //! not ordered in Kastens's sense: one production needs its two axes in
-//! opposite orders in two contexts (`FRAMEWORK.md` §4.4). So ordered frames
+//! opposite orders in two contexts (`docs/history/FRAMEWORK.md` §4.4). So ordered frames
 //! certify instances (`ordered_plan::settle`), not productions.
 use craft_layout::*;
 

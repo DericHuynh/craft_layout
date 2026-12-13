@@ -1,4 +1,4 @@
-//! The environment (`REDESIGN.md` 3.5): typed values a window has and a
+//! The environment (`ui/docs/design/REDESIGN.md` 3.5): typed values a window has and a
 //! subtree may override, read in rules as cells are. One mechanism for the
 //! kit's settings (the theme, the locale, the formatting region, layout
 //! defaults, reduced motion, preferences) and an app's own:
@@ -119,7 +119,7 @@ where K::Value: PartialEq {
     key.provide_rule_in(rule, children)
 }
 
-/// How an edit refines `K`'s value (`REDESIGN.md` 3.5, a key's merge):
+/// How an edit refines `K`'s value (`ui/docs/design/REDESIGN.md` 3.5, a key's merge):
 /// what [`refine`] takes. A theme edit refines [`Theme`], an icon set
 /// [`Icons`], a translation [`Messages`].
 pub trait Refine<K: EnvKey>: 'static {

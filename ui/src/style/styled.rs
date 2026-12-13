@@ -332,7 +332,7 @@ impl ContainerStyle for StyleRefinement {}
 /// A sequence container's own parameters (`row`, `column`, `sequence`): its
 /// direction, line wrapping and how it shares free space along a line.
 /// Only a sequence reads them, so only a sequence has them
-/// (`LAYOUT.md` §2.3): `grid().flex_wrap()` does not compile.
+/// (`docs/history/LAYOUT.md` §2.3): `grid().flex_wrap()` does not compile.
 pub trait SequenceStyle: Styled {
 
     /// Along `axis`: a row (`Axis::X`) or a column (`Axis::Y`).

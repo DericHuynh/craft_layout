@@ -1,14 +1,16 @@
 # One graph: a mathematical framework for craft's style, layout and paint
 
+> **Historical.** Proposal of 2026-12-02 for one graph through style, layout and paint. Built in another form: craft_planes' graph with craft_scene's style and layout keys (`ui/ARCHITECTURE.md`).
+
 Design, 2026-12-02. Status: proposal, design only; nothing here is built.
 
 Companions:
 
 - [`LAYOUT.md`](LAYOUT.md): the compositional layout engine, already framed as an attribute grammar.
-- [`GEOMETRY.md`](GEOMETRY.md): shapes and rotation.
-- [`ui/STYLING.md`](ui/STYLING.md): styling primitives and the one combining rule.
-- [`ui/COMPOSITOR.md`](ui/COMPOSITOR.md): layers and damage.
-- [`ui/PERFORMANCE.md`](ui/PERFORMANCE.md): the measured per-element and structural costs this framework answers.
+- [`GEOMETRY.md`](../../GEOMETRY.md): shapes and rotation.
+- [`STYLING.md`](STYLING.md): styling primitives and the one combining rule.
+- [`ui/COMPOSITOR.md`](../../ui/COMPOSITOR.md): layers and damage.
+- [`ui/PERFORMANCE.md`](../../ui/PERFORMANCE.md): the measured per-element and structural costs this framework answers.
 - [`ComptuationEngineDesignDoc.md`](ComptuationEngineDesignDoc.md) §1.2: `craft_reactive` as an attribute grammar over keyed structures.
 
 ## Contents
@@ -809,7 +811,7 @@ The `FrameFloat` kernels stay as they are, proved over `f32` words. What is new:
 
 ### 8.1 What craft has
 
-craft has no selectors (ui/STYLING.md):
+craft has no selectors (STYLING.md):
 
 - an element's style is its own operations;
 - conditions (hover, focus, media, container) select layered refinements;
@@ -1109,7 +1111,7 @@ The framework adds three things here.
    - Lists (`rx/regions.rs`, `rx/lists.rs`) translate collection deltas into structural edits of the element tree: insert at a position, remove, and the minimal moves for a reorder.
    - The engine consumes structural edits as §11 does, so a row appended to a keyed collection is one `insert` all the way down to one sum tree insert and one damage rectangle.
 2. **Sorted selections as sum trees.** `Selection`'s sorted index (`Order`, a `BTreeSet<(S, K)>`) is a sum tree keyed by sort key with count as the dimension. `first(n)`, rank and paging are seeks in it.
-3. **Scope-owned layout outputs.** `ui/REACTIVE.md` §"Layout and style engines" proposes layout outputs as cells in scopes. In the framework they are *demanded* attributes: a container query or an app read of bounds demands the attribute, and the reactive reader is woken only when that attribute's value changes. Today's per-element effects are not needed.
+3. **Scope-owned layout outputs.** `REACTIVE.md` §"Layout and style engines" proposes layout outputs as cells in scopes. In the framework they are *demanded* attributes: a container query or an app read of bounds demands the attribute, and the reactive reader is woken only when that attribute's value changes. Today's per-element effects are not needed.
 
 ## 15. Theorems and proof obligations
 

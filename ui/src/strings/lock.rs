@@ -1,4 +1,4 @@
-//! Message schemas on disk (`REDESIGN.md` 3.10, fix 5): a lock file per
+//! Message schemas on disk (`ui/docs/design/REDESIGN.md` 3.10, fix 5): a lock file per
 //! message enum, written by the build's tests and committed, so a change
 //! to a message is seen in review as a database schema change is; and the
 //! migrations that record how one schema became the next, mostly on their

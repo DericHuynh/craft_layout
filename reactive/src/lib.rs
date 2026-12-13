@@ -1,6 +1,6 @@
 //! Lazy, synchronous, borrow-checked fine-grained reactivity.
 //!
-//! The implementation of `ComptuationEngineDesignDoc.md` §1.1. Nine
+//! The implementation of `docs/history/ComptuationEngineDesignDoc.md` §1.1. Nine
 //! things to learn, and one combining rule, *a cell is a rule over other
 //! cells*:
 //!

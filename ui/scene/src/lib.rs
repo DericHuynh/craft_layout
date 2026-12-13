@@ -1,5 +1,5 @@
 //! craft_ui's style resolution and layout as stages over an element space
-//! (`ui/OWNERSHIP.md`, §3 and O3): the elements' links are a
+//! (`ui/docs/design/OWNERSHIP.md`, §3 and O3): the elements' links are a
 //! [`craft_space::Space`], their own styles, contents and resolved styles
 //! columns by slot, their rectangles a column too ([`Rects`]), and each
 //! stage reads the slots its sources changed and writes its own column.
@@ -175,7 +175,7 @@ pub trait Grammar: Sync + 'static {
     /// The layout parameters `params` lends for `resolved`, where they are
     /// one shared record (craft_ui's are interned): craft_flat's glue then
     /// finds an element's declaration by that record's identity
-    /// (`ui/OWNERSHIP.md`, O4), not by comparing parameters.
+    /// (`ui/docs/design/OWNERSHIP.md`, O4), not by comparing parameters.
     fn shared_params(&self, resolved: &Self::Inherited) -> Option<alloc::sync::Arc<LayoutParams>> {
         let _ = resolved;
         None

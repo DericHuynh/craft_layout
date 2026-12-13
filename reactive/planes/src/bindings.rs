@@ -18,7 +18,7 @@ use super::*;
 type Compute<M, B, T> = Box<dyn Fn(&Cx<M, B>) -> T>;
 
 /// A compute many bindings share, given each binding's target: one closure
-/// for the members of a template's site (FAMILIES_UI.md §4.1), each member
+/// for the members of a template's site (docs/history/FAMILIES_UI.md §4.1), each member
 /// its key in the target.
 type SharedFn<M, B, T, D> = Box<dyn Fn(&Cx<M, B>, &D) -> T>;
 

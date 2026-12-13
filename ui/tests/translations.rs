@@ -1,4 +1,4 @@
-//! Translations written in Rust (`REDESIGN.md` 3.10, fix 2): the module
+//! Translations written in Rust (`ui/docs/design/REDESIGN.md` 3.10, fix 2): the module
 //! below is what `craft_ui_strings::to_translations` writes for a resource
 //! file, compiled as it is.
 

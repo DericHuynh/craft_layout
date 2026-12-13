@@ -1,4 +1,4 @@
-//! The typed semantic tree (`STYLING.md` §4.10): labels come back as the
+//! The typed semantic tree (`docs/history/STYLING.md` §4.10): labels come back as the
 //! app's messages, tests target role and typed name, and `within` narrows a
 //! search to one element's subtree.
 

@@ -16,7 +16,7 @@
 //! Parity is reached in two steps: match Chrome one to one, then strip
 //! back what Chrome does only because of how it computes layout (a
 //! one-pass tree traversal settling a dependency it cannot follow, as the
-//! giraffe of FRAMEWORK.md §2.2), not because CSS asks for it. A fixture
+//! giraffe of docs/history/FRAMEWORK.md §2.2), not because CSS asks for it. A fixture
 //! whose expected rectangles carry such an artifact is listed in
 //! `tests/conformance/diverges.txt` with the reason, and scored as
 //! `diverges`, not `fail`; one listed there that passes is reported, so

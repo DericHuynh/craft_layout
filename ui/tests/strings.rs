@@ -1,4 +1,4 @@
-//! Phase D's gates (`STYLING.md` §5): recipes and strings injected per
+//! Phase D's gates (`docs/history/STYLING.md` §5): recipes and strings injected per
 //! subtree, a complete French translation, the identity and pseudo
 //! locales, messages' keys, and one component driven by a signal, a store
 //! field and `controlled(…)`.

@@ -124,7 +124,7 @@ icons! {
     TrendingDown => "M22 17l-8.5-8.5-5 5L2 7M16 17h6v-6",
 }
 
-/// Anything drawn as an icon (`STYLING.md` §4.8): the kit's [`IconName`]s
+/// Anything drawn as an icon (`docs/history/STYLING.md` §4.8): the kit's [`IconName`]s
 /// and an app's own (`enum AppIcon { Logo }` with its paths). An icon
 /// always has a name, so an icon-only button can always be named.
 pub trait IconKey: crate::name::Name {

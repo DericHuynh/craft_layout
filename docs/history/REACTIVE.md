@@ -1,5 +1,7 @@
 # Moving craft_ui onto craft_reactive
 
+> **Historical.** Plan of 2026-12-02 to move craft_ui onto craft_reactive. Superseded: craft_ui moved onto craft_planes (`PLANES.md`, here).
+
 Status: planned (2026-12-02). Decision: per-mount state lives in **child
 scopes** in craft_reactive (user, 2026-12-02), reversing the engine's "no
 child scopes" rule (`reactive/DESIGN_LOG.md`). Written from the code: some

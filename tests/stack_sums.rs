@@ -1,4 +1,4 @@
-//! Long stacks keep their children's extents summed (`FRAMEWORK.md` §5.3):
+//! Long stacks keep their children's extents summed (`docs/history/FRAMEWORK.md` §5.3):
 //! random edits of a long column, each solved incrementally and compared
 //! with a scheduled solve of a copy (debug builds also check every summed
 //! stack against a scan as it is used).

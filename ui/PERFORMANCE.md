@@ -2,6 +2,11 @@
 
 Status, 2026-12-02: P6 and P5 (first part) are done (see *Results*); P1–P4 are planned.
 
+> This plan and its measurements date from before the move to craft_planes,
+> craft_scene and craft_flat; the numbers are history. Current performance
+> goals and the budget are in `ROADMAP.md` §2; new measurements are recorded
+> at the end of this file.
+
 ## The problem, measured
 
 All measurements are callgrind instruction counts on `ui/tracker`, the

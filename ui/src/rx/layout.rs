@@ -82,7 +82,7 @@ struct Layout {
     /// (its own, its ancestors'): no values, the store's columns hold
     /// them; the round hook touches the slots the stages changed
     /// (`Touched`), so an output runs again when what it read moved
-    /// (`ui/OWNERSHIP.md` §4, the split).
+    /// (`ui/docs/design/OWNERSHIP.md` §4, the split).
     slots: Keyed<'static, u32, ()>,
     /// By slot, a member per element whose subtree's geometry an output
     /// depends on (a scroll range reads its content's reach).

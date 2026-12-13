@@ -31,7 +31,7 @@ impl El {
 
 /// An element's record beside its links (which are the space's: its
 /// parent, children in order, depth and generation, shared with the
-/// scene: `ui/OWNERSHIP.md`, O2).
+/// scene: `ui/docs/design/OWNERSHIP.md`, O2).
 #[derive(Clone)]
 struct Slot {
     /// The space's generation of its slot, copied: a handle's check reads
@@ -104,7 +104,7 @@ pub(crate) struct Elements {
 /// children overflow them (a reach looks into those).
 /// What the stages changed that a rule reading geometry depends on: the
 /// slots whose rectangle, style, scroll offset or place moved, and the
-/// parents of runs of children a shift moved together (`ui/OWNERSHIP.md`
+/// parents of runs of children a shift moved together (`ui/docs/design/OWNERSHIP.md`
 /// §4, the split: the columns are the owner's, the edges the graph's).
 /// Listed only while some rule reads geometry (`watched`); past `LISTED`
 /// slots, `all`.

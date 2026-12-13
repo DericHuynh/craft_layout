@@ -1,4 +1,4 @@
-//! The script protocol (`STYLING.md` §4.10): what `craft_ui_script` says to
+//! The script protocol (`docs/history/STYLING.md` §4.10): what `craft_ui_script` says to
 //! a running app, one request per line and one response per line, the same
 //! over the desktop runner's socket and the web host's `craft_script`
 //! export (which a script reaches over CDP).

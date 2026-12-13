@@ -1,4 +1,4 @@
-//! Relayout boundaries (`FRAMEWORK.md` §12.2): `LayoutTree::relayout_boundary`
+//! Relayout boundaries (`docs/history/FRAMEWORK.md` §12.2): `LayoutTree::relayout_boundary`
 //! derives them from the reads the layout grammar declares. An edit inside a
 //! boundary's subtree that leaves it a boundary changes no layout outside it
 //! (`attribute_grammar::closed_regions_keep_edits`), which the random test

@@ -1,6 +1,6 @@
 //! The depth-first full solve (`TreeAdapter::solve_layout`, keru's search)
 //! and `LayoutTree`'s scheduler agree on grids by column width with fill
-//! items: the evaluator residue islands would use (`FRAMEWORK.md` §4.4.1).
+//! items: the evaluator residue islands would use (`docs/history/FRAMEWORK.md` §4.4.1).
 use craft_layout::*;
 use rand::{Rng, SeedableRng, rngs::StdRng};
 

@@ -1,4 +1,4 @@
-//! What the rows of one template hold once (FAMILIES_UI.md §4.1, stage R):
+//! What the rows of one template hold once (docs/history/FAMILIES_UI.md §4.1, stage R):
 //! a site's base style, its condition styles and the style its rule
 //! computes are the same in row after row, so each is kept once and every
 //! row's element of that site shares it, as an element's resolved style
@@ -52,7 +52,7 @@ pub(crate) fn conditions(conditions: Vec<StyleRefinement>) -> Rc<[StyleRefinemen
     CONDITIONS.with(|kept| share(&mut kept.borrow_mut(), conditions, |a, b| *a == **b, Rc::from))
 }
 
-// Template rows (FAMILIES_UI.md §4.1): a list whose rows are one view over
+// Template rows (docs/history/FAMILIES_UI.md §4.1): a list whose rows are one view over
 // each entry is built once, its sites' rules shared computes, and each row
 // is its key: the members of the sites' families with the row's elements
 // as their targets. A row costs its elements and their members, not its

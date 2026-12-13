@@ -1,4 +1,4 @@
-//! Phase K's first gates (`STYLING.md` §5): plural categories by language,
+//! Phase K's first gates (`docs/history/STYLING.md` §5): plural categories by language,
 //! a German date under English messages, and a negotiated chain of strings
 //! that falls back message by message.
 

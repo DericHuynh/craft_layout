@@ -1,5 +1,7 @@
 # craft_ui on craft_planes
 
+> **Historical.** The port of craft_ui's view layer onto craft_planes, done. What runs is in `ui/ARCHITECTURE.md`.
+
 craft_ui's view layer (`src/rx`, about 12,700 lines, and the modules that
 reach the reactive root: `app`, `window`, `tasks`, `held`, `env`) runs on
 craft_reactive. This moves it onto craft_planes: the engine with families,

@@ -1,5 +1,7 @@
 # craft_ui styling engine: research and design
 
+> **Historical.** Research and design of November 2026 for the styling engine. Much of it was built since; where this differs from the code (`ui/src/style`, `ui/src/recipe.rs`) the code is right.
+
 Status: design, November 2026. Nothing here is implemented yet except where it says
 "today".
 

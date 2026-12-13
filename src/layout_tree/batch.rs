@@ -162,7 +162,7 @@ pub(super) struct State {
 }
 
 impl State {
-    /// Evaluate every slot in isolation (`PARALLEL.md`, R2): through working
+    /// Evaluate every slot in isolation (`docs/history/PARALLEL.md`, R2): through working
     /// copies of the records it changes, merged at its commit. Equal to
     /// direct evaluation, bit for bit; the warm program steps aside.
     pub(super) fn set_isolated_evaluation(&mut self, enabled: bool) {
@@ -2158,9 +2158,9 @@ struct Host<'a, A, const GRID_OUTPUT: bool = true> {
     /// The summed stacks an ordered sweep keeps (`stack_sums`).
     sums: Option<&'a mut stack_sums::StackSums>,
     /// The output of the slot being evaluated, applied by `commit_slot`
-    /// (`PARALLEL.md`, R2); kept across slots so its storage is reused.
+    /// (`docs/history/PARALLEL.md`, R2); kept across slots so its storage is reused.
     output: SlotOutput,
-    /// Isolated evaluation (`PARALLEL.md`, R2): the frame data each slot
+    /// Isolated evaluation (`docs/history/PARALLEL.md`, R2): the frame data each slot
     /// evaluates with (`slot_host::isolated`); `None` in direct evaluation,
     /// which writes the frame in place.
     worker: Option<alloc::boxed::Box<LayoutData<usize>>>,

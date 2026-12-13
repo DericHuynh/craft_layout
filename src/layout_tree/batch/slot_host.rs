@@ -1,4 +1,4 @@
-//! Isolated slot evaluation (`PARALLEL.md`, R2): a slot evaluates against
+//! Isolated slot evaluation (`docs/history/PARALLEL.md`, R2): a slot evaluates against
 //! the frame by shared reference and writes only what it owns.
 //!
 //! A `SlotHost` reads the links, parameters and records of the frame as

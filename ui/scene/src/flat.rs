@@ -201,7 +201,7 @@ impl Flat {
         let (mut tree, node) = Tree::new(spec);
         // Its nodes are the scene's elements: element `e` in slot `e`.
         tree.numbered();
-        // Its links are the space's (`ui/OWNERSHIP.md` §3.3): no list of
+        // Its links are the space's (`ui/docs/design/OWNERSHIP.md` §3.3): no list of
         // its own to keep in the scene's order.
         debug_assert_eq!(root, crate::ROOT, "the root in slot 0");
         tree.share_links(space);
@@ -406,7 +406,7 @@ impl Flat {
         // another parent. The others keep their order in their lists:
         // placing each run of placed siblings, from its last to its first,
         // before the next sibling that stays puts every list in order
-        // (`ui/OWNERSHIP.md`, O2: no list is read whole, no index sought).
+        // (`ui/docs/design/OWNERSHIP.md`, O2: no list is read whole, no index sought).
         let mut pending = core::mem::take(&mut self.pending);
         let mut marked: Vec<El> = Vec::new();
         let mut mark = |pending: &mut Vec<bool>, el: El| {

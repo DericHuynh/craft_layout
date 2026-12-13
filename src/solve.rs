@@ -2238,7 +2238,7 @@ mod tests {
         }
         tree.solve_layout(Xy::new_symm(Lu::px(100))).unwrap();
         let data = tree.solved(parent.key());
-        // The children sum in layout units, exactly (`FRAMEWORK.md` §7): 1e8
+        // The children sum in layout units, exactly (`docs/history/FRAMEWORK.md` §7): 1e8
         // + 1 - 1e8 + 2.5 is 3.5, with three gaps of 0.25 and 3 of padding.
         // (A float sum in this order loses the 1 and gave 6.25.)
         assert_eq!(data.values[slot_index(X, Kind::Regular)], Lu::from_px(7.25));

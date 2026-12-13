@@ -66,7 +66,7 @@ fn form(n: u32) -> Harness {
 }
 
 #[test]
-#[ignore = "a report for STORAGE.md, not a check: run with --ignored --nocapture"]
+#[ignore = "a report for docs/history/STORAGE.md, not a check: run with --ignored --nocapture"]
 fn census() {
     for n in [200, 400] {
         let app = list(n);
@@ -80,11 +80,11 @@ fn census() {
     }
 }
 
-/// STORAGE.md §6: what the elements of each scene use, field by field, and
+/// docs/history/STORAGE.md §6: what the elements of each scene use, field by field, and
 /// how many distinct values their parameters and styles take.
 /// `cargo test --release --test census elements -- --ignored --nocapture`
 #[test]
-#[ignore = "a report for STORAGE.md §6, not a check: run with --release --ignored --nocapture"]
+#[ignore = "a report for docs/history/STORAGE.md §6, not a check: run with --release --ignored --nocapture"]
 fn elements() {
     let scene = |name: &str, app: Harness| {
         let mut app = app;

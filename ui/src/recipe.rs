@@ -1,4 +1,4 @@
-//! Recipes: a component's look comes from outside it (`STYLING.md` §4.2,
+//! Recipes: a component's look comes from outside it (`docs/history/STYLING.md` §4.2,
 //! inversion of control). A component asks for its [`Look`] given its
 //! options; the nearest recipe provided for it answers, or the kit's.
 //!

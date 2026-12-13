@@ -1,8 +1,10 @@
 # craft_ui on families: components, regions, elements and paint
 
+> **Historical.** The staged move of components, regions, elements and paint onto families (G, S, L built; P, R in part). Its next step is `../../ui/docs/design/OWNERSHIP.md`; what runs is in `ui/ARCHITECTURE.md`.
+
 Status: G, S and L built; P and R begun; one layout engine and one
 element record (§8 says where each stands). Next: the element tree owned by the
-graph, one record in columns (`OWNERSHIP.md`).
+graph, one record in columns (`../../ui/docs/design/OWNERSHIP.md`).
 Proposed 2026-12-09. It follows
 `reactive/FAMILIES.md` (the engine as task families over a block-sparse
 relation; §3.6 leaves open "whether component families take the row's

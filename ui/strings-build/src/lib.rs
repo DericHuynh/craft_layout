@@ -1,5 +1,5 @@
 //! Translations as resource files, compiled into `impl Strings<M>` by a
-//! build script (`STYLING.md` §5, phase K).
+//! build script (`docs/history/STYLING.md` §5, phase K).
 //!
 //! A translator writes one file per language for a message enum, with no
 //! Rust in it:
@@ -743,7 +743,7 @@ fn catalog_text(pattern: &[Element]) -> String {
 }
 
 /// The app's root message enum (`message_root!`), found rather than
-/// written (`REDESIGN.md` 3.10, fix 4): every `#[messages]` enum under `src`
+/// written (`ui/docs/design/REDESIGN.md` 3.10, fix 4): every `#[messages]` enum under `src`
 /// with its module path from its file (`src/tasks/list.rs` is
 /// `crate::tasks::list`), so no file names every feature's messages. A
 /// build script writes it where the app `include!`s it:
@@ -823,7 +823,7 @@ pub enum Shape {
 
 /// `source` (a resource file for `message`'s strings in `language`) as a
 /// `translations!` module: what a team moving to translations written in
-/// Rust (`REDESIGN.md` 3.10, fix 2) runs once per file, with `shape`
+/// Rust (`ui/docs/design/REDESIGN.md` 3.10, fix 2) runs once per file, with `shape`
 /// telling each message's shape (`None`: the enum has no such message).
 /// Each entry becomes the message's whole pattern (`TaskMsg::Due(a0)` for
 /// `{ $0 }`, `TaskMsg::Due { date: date }` for `{ $date }`, an argument no

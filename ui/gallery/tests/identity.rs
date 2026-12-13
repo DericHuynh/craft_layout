@@ -1,4 +1,4 @@
-//! The gallery in the identity locale (`STYLING.md` §4.10): every word it
+//! The gallery in the identity locale (`docs/history/STYLING.md` §4.10): every word it
 //! shows is a message, so every visible text run is a message's key, and
 //! each key decodes as one of the gallery's messages.
 

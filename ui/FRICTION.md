@@ -68,7 +68,7 @@ resize, undo. About 620 lines.
     of their own, overlaid in order. A shape's place, size, paint, ring and
     visibility run apart: a drag runs the place rule alone.
 12. **Recursive views need two lifetimes:** documented in
-    `REACTIVE.md` ("Building apps").
+    `../docs/history/REACTIVE.md` ("Building apps").
 13. **Fields that never change:** not friction after all; a row reads one
     at build (`cx[s.kind]`), outside any rule, and nothing tracks it.
 14. **Dragging:** `Element::on_drag` with `DragPhase::{Start, Move, End}`

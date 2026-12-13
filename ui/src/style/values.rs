@@ -1,4 +1,4 @@
-//! The style core's values (`REDESIGN.md` 3.4): which sides, corners or
+//! The style core's values (`ui/docs/design/REDESIGN.md` 3.4): which sides, corners or
 //! axes a setter applies to, and the units each property takes. A setter
 //! is total over its value type: a value its property cannot take does not
 //! compile (`padding(Sides::ALL, relative(0.5))`), rather than doing

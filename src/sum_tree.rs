@@ -1,4 +1,4 @@
-//! Sum trees: a child sequence measured in a monoid (`FRAMEWORK.md` §5.3).
+//! Sum trees: a child sequence measured in a monoid (`docs/history/FRAMEWORK.md` §5.3).
 //!
 //! A B+ tree over item ids, in order, each with a summary in a monoid
 //! (`Summary`). Every internal entry keeps its subtree's summary and item

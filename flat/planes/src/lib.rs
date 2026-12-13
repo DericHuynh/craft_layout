@@ -1,4 +1,4 @@
-//! craft_flat's engine hosted in craft_planes (`STORAGE.md` §6d, task 5):
+//! craft_flat's engine hosted in craft_planes (`docs/history/STORAGE.md` §6d, task 5):
 //! a tree's rectangles as one keyed family of the reactive graph, refreshed
 //! as a whole by the engine.
 //!

@@ -936,7 +936,7 @@ fn moved_rows_repaint_exactly() {
     }
 }
 
-/// A long list (FAMILIES_UI.md §8, P): rows inserted and removed at its
+/// A long list (docs/history/FAMILIES_UI.md §8, P): rows inserted and removed at its
 /// top and middle slide every row below them, which paint moves without
 /// visiting them where it can; scrolled between edits, at whole and
 /// fractional scales, every frame matches a full repaint.
@@ -978,7 +978,7 @@ fn long_lists_slide_exactly() {
     }
 }
 
-/// Demand-driven paint (`FRAMEWORK.md` §12): a list six screens long builds
+/// Demand-driven paint (`docs/history/FRAMEWORK.md` §12): a list six screens long builds
 /// the segments of rows near the screen only; scrolling to the bottom in
 /// steps builds the others as they come near, and every frame matches a
 /// full repaint (rows that waited too long would be missing from it).
@@ -1010,7 +1010,7 @@ fn far_rows_paint_when_they_come_near() {
     }
 }
 
-/// Local segments (`FRAMEWORK.md` §6.4): rows that a taller spacer moves by
+/// Local segments (`docs/history/FRAMEWORK.md` §6.4): rows that a taller spacer moves by
 /// whole device pixels keep their segments, moved, rather than rebuilding
 /// them; every frame still matches a full repaint. A row whose size changed
 /// rebuilds its own.

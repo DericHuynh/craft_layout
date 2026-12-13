@@ -1,4 +1,4 @@
-//! The arrangements' sizing phases (`LAYOUT.md` §2.2).
+//! The arrangements' sizing phases (`docs/history/LAYOUT.md` §2.2).
 //!
 //! Each arrangement gives, for its Allocate phase, an in-flow child's budget
 //! from its parent's box, says what that reads, and proves it reads nothing

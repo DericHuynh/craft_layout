@@ -2389,7 +2389,7 @@ pub(crate) open spec fn same_flag_data(f: NodeFlags, g: NodeFlags) -> bool {
 }
 
 /// The fields of a node's parameters the finishers read (edit seeding's
-/// field-level read model, `LAYOUT.md`): all but its placement-only
+/// field-level read model, `docs/history/LAYOUT.md`): all but its placement-only
 /// ones (`track_align`, `anchor`, `window_overflow`,
 /// `grid_start`, `disabled`).
 pub(crate) struct FinishFields {

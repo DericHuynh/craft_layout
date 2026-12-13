@@ -303,7 +303,7 @@ struct DeltaRow {
 /// group): each update reads the keys that changed since the last
 /// (`changed_since`), mounts those that came in before the row of the key
 /// after them, drops those that went, and moves only a key whose place
-/// changed. `rows(S ⊕ δS) = rows(S) ⊕ map(row, δS)` (FAMILIES_UI.md §4.2):
+/// changed. `rows(S ⊕ δS) = rows(S) ⊕ map(row, δS)` (docs/history/FAMILIES_UI.md §4.2):
 /// the rows that stay are not visited. Each row's item is its key.
 /// Where a row stands, read as a cell (`cx[index]`): the input its region
 /// writes, or, in a region over a list kept per changed key, a cell its

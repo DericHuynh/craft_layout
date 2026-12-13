@@ -123,15 +123,17 @@ only for its props.
   canvas equal to a full repaint. Check: a Verus theorem, or a checked
   model, plus the checker on composited gallery runs. Done: `between`
   verified in place (`src/layer_change.rs`); `layer_change_repaint`,
-  `sleep_then_wake_is_full_repaint`, `composite_is_flat` and, end to end,
-  `composited_frame_is_flat` (`proofs/repaint.rs`); the composite
+  `sleep_then_wake_is_full_repaint`, `composite_is_flat_at` and
+  `incremental_composite` (`proofs/repaint.rs`); the composite
   premise checked on every composited gallery fuzz frame
   (`check_composite`). COMPOSITOR.md §12. Whole pipeline:
-  `engine_is_ideal` (`proofs/pipeline.rs`, 456 verified in the root):
+  `engine_is_ideal` (`proofs/pipeline.rs`, 459 verified in the root):
   from input events through the reactive graph, hit testing, style,
   layout, repainting and compositing, craft's run equals re-evaluating,
   hit-testing and painting everything from scratch, at every event and
-  every pixel. COMPOSITOR.md §13.
+  every pixel, under stage premises that are checked at runtime rather
+  than proven for style (craft_scene), layout (craft_flat) and effect
+  layers. COMPOSITOR.md §13 says which, stage by stage.
 - [x] **Update flashes cover every repaint.** A test that every frame that
   damages pixels records a flash (the native probe from this session,
   made a test over the gallery). Done: with flashes on, the frame checker
@@ -154,13 +156,13 @@ only for its props.
   edits, ids and lookups, focus, a11y.
 - [ ] **Split `graph/compositor.rs` (1,364 lines)** into choice and
   bookkeeping.
-- [ ] **Remove the compiler dumps** (`view.long-type-*.txt`) from the repo
-  root, and ignore them in `.gitignore`.
-- [ ] **One current architecture document.** Merge ARCHITECTURE,
-  FRAMEWORK, REDESIGN, FAMILIES_UI, PLANES, STORAGE, GEOMETRY, LAYOUT,
-  PARALLEL, PARITY, COMPOSITOR and OWNERSHIP into an up-to-date
-  ARCHITECTURE.md with a short page per subsystem; move superseded designs
-  (store vs scene, CRAFT_SCENE oracle) to `docs/history/`.
+- [x] **Remove the compiler dumps** (`view.long-type-*.txt`) from the repo
+  root, and ignore them in `.gitignore`. Done 2026-12-13.
+- [x] **One current architecture document.** `ARCHITECTURE.md` describes
+  the engine end to end, a section per subsystem, with an index of the
+  current documents; superseded designs are in `docs/history/` with a note
+  at the top of each saying what became of it; designs not yet built are in
+  `ui/docs/design/`. Done 2026-12-13.
 - [ ] **Contributor guide.** How to build, the three suite modes, the frame
   checker, how to add a test, how to read a failing frame.
 

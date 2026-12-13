@@ -1,6 +1,6 @@
 //! Every parameter edited on a solved tree lays out as a tree built with it.
 //!
-//! One field at a time (`LAYOUT.md` §2.5: change detection per part), on a
+//! One field at a time (`docs/history/LAYOUT.md` §2.5: change detection per part), on a
 //! container, on one of its items and on a nested container, under every
 //! arrangement. Each frame is compared with a fresh tree's, rectangle bits
 //! and all. This is the check that no field is missing from change

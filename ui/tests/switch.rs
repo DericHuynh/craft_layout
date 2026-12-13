@@ -1,4 +1,4 @@
-//! `switch` (`LAYOUT.md` §2.4): one place whose arrangement or content
+//! `switch` (`docs/history/LAYOUT.md` §2.4): one place whose arrangement or content
 //! follows a key. Shared children are re-placed, never remounted; a case's
 //! own children show only in it; cases stay mounted, hidden, unless
 //! `unmount_hidden`.

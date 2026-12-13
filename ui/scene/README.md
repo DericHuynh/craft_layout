@@ -2,15 +2,21 @@
 
 FAMILIES.md §3.10 (U2) built for craft_planes: craft_ui's element tree,
 its inherited styles and its layout as keys of the one reactive graph, so
-rules read layout facts as ordinary dependencies. Standalone (craft_ui's
-`rx` is mid-port and does not build yet, `ui/PLANES.md`), generic over the
-style language (`Grammar`), and tested against from-scratch builds.
+rules read layout facts as ordinary dependencies. Generic over the style
+language (`Grammar`; craft_ui's is `Params`, `../src/graph/scene.rs`) and
+tested against from-scratch builds. It is craft_ui's only layout: it lays
+out with craft_flat (`src/flat.rs`), and with craft_layout (`src/adapter.rs`)
+inside the scene where an element uses what craft_flat lacks. How it fits
+the rest is in `../ARCHITECTURE.md`.
 
 Build with the pinned nightly (`rust-toolchain.toml`, as `reactive/`):
 `cargo test`, and `cargo test --features oracle` to check craft_planes'
 Verus-model invariants on the graph after every step of the random test.
 
 ## The shape
+
+As designed (2026-12-09), against craft_ui before the scene; layout has
+since moved from the craft_layout adapter to craft_flat.
 
 | craft_ui today (`ui/src/graph.rs`, `pipeline.rs`) | here |
 |---|---|
@@ -67,7 +73,7 @@ Verus-model invariants on the graph after every step of the random test.
 
 In order; each step keeps the UI suite green.
 
-1. **Finish `rx` on craft_planes** (`ui/PLANES.md` steps 3–6). Note: the
+1. **Finish `rx` on craft_planes** (`../../docs/history/PLANES.md` steps 3–6). Note: the
    branch builds only on `nightly-2026-08-29`; stable 1.97 overflows in
    the trait solver at `reactive/planes/src/shared.rs` (`Writer::write`,
    E0275) when built from `ui/`.

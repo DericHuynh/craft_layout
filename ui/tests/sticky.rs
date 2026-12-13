@@ -1,4 +1,4 @@
-//! Phase H (`STYLING.md` §4.3.6): sticky within the nearest scroll
+//! Phase H (`docs/history/STYLING.md` §4.3.6): sticky within the nearest scroll
 //! container, as a paint-time offset: drawing, hit testing and the
 //! accessibility bounds follow it, layout does not, and every frame equals
 //! a full repaint.

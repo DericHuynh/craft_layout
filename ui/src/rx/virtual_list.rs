@@ -1,5 +1,5 @@
 //! Windowed lists, first class: a list keeps every row it shows as a key
-//! and a height in one tree (`craft_planes::Measured`, FAMILIES_UI.md
+//! and a height in one tree (`craft_planes::Measured`, docs/history/FAMILIES_UI.md
 //! §4.3), and mounts only the rows meeting its viewport.
 //!
 //! - **Keys in.** A list over a selection or a group reads the keys that

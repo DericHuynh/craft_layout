@@ -1,4 +1,4 @@
-//! Typed scripts for craft_ui apps (`STYLING.md` §4.10): drive a running
+//! Typed scripts for craft_ui apps (`docs/history/STYLING.md` §4.10): drive a running
 //! app from another process and read what it shows as the app's own
 //! messages, so script code and app code share lookups such as
 //! `fn new_issue_button(tree: &Semantic<AppMessage>)`.

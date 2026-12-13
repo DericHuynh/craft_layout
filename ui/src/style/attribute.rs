@@ -1,4 +1,4 @@
-//! Inherited style attributes (`FRAMEWORK.md` §8.2), verified with Verus
+//! Inherited style attributes (`docs/history/FRAMEWORK.md` §8.2), verified with Verus
 //! (`ui/proofs/repaint.rs` includes this file).
 //!
 //! An inherited attribute gives every element a value computed from the

@@ -1,4 +1,4 @@
-//! CSS layout on craft_layout (`LAYOUT.md` §3): what CSS means that craft's
+//! CSS layout on craft_layout (`docs/history/LAYOUT.md` §3): what CSS means that craft's
 //! primitives do not say directly, translated before layout.
 //!
 //! **Block flow.** A CSS block container lays its in-flow children out one

@@ -453,7 +453,7 @@ fn minimize(mut before: Snapshot, wb: [Len; 2], mut after: Snapshot, wa: [Len; 2
 
 /// Whether craft_layout's `LayoutTree` reports a cycle laying `nodes` out
 /// in `window`: lengths that read each other (a column wrap whose children
-/// fill across, `STORAGE.md` §6e), whose fixed point can depend on where a
+/// fill across, `docs/history/STORAGE.md` §6e), whose fixed point can depend on where a
 /// solve starts, so incremental and from-scratch solves are not compared
 /// there (as `flat/tests/parity.rs` does not compare them).
 fn cyclic(nodes: &Snapshot, window: [Len; 2]) -> bool {

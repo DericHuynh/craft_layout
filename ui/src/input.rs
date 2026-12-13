@@ -1,4 +1,4 @@
-//! One input vocabulary for everything that drives a UI (`REDESIGN.md`
+//! One input vocabulary for everything that drives a UI (`ui/docs/design/REDESIGN.md`
 //! 3.8): what a user does at a target (`click:#Page::Tasks`), and what a
 //! device sends at a point (`down:12,30:left`, `wheel:12,30:0,40`,
 //! `compose:に`). Every host translates its events into it and every test

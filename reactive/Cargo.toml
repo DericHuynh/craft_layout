@@ -1,6 +1,6 @@
 [package]
 name = "craft_reactive"
-description = "Lazy, synchronous, borrow-checked fine-grained reactivity (ComptuationEngineDesignDoc.md)"
+description = "Lazy, synchronous, borrow-checked fine-grained reactivity (docs/history/ComptuationEngineDesignDoc.md)"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"

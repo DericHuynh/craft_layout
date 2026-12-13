@@ -1,4 +1,4 @@
-//! The number type layout computes in (`FRAMEWORK.md` §7.4, route A).
+//! The number type layout computes in (`docs/history/FRAMEWORK.md` §7.4, route A).
 //!
 //! Kernels move from concrete `Lu` (`FrameFloat`) to this trait one module
 //! at a time, while the engine still runs on `Lu`. Two instances implement

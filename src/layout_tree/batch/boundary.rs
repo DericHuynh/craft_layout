@@ -1,4 +1,4 @@
-//! Relayout boundaries (`FRAMEWORK.md` §12.2), derived from the reads the
+//! Relayout boundaries (`docs/history/FRAMEWORK.md` §12.2), derived from the reads the
 //! grammar declares rather than declared by the app.
 //!
 //! A node is a boundary when no slot of its parent and no slot of a sibling

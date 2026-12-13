@@ -435,7 +435,7 @@ impl<T> LayoutTree<T> {
         Ok(())
     }
 
-    /// Evaluates every sizing slot in isolation (`PARALLEL.md`, R2): each
+    /// Evaluates every sizing slot in isolation (`docs/history/PARALLEL.md`, R2): each
     /// through working copies of the records it changes, merged when it
     /// commits. A check that isolated evaluation equals direct evaluation;
     /// off by default.
@@ -546,7 +546,7 @@ impl<T> LayoutTree<T> {
     /// The child of a long stack (a column or row of at least 32 children,
     /// sized by its content) that an offset along it falls in, measured from
     /// the start of its first child, with a gap counted with the child before
-    /// it: an O(log n) seek in the stack's summed extents (`FRAMEWORK.md`
+    /// it: an O(log n) seek in the stack's summed extents (`docs/history/FRAMEWORK.md`
     /// §6.1, §12.3), for a scroll offset's row or a point's child. As of the
     /// last solve; `None` when the stack keeps no sums, has a fractional
     /// child, or ends before the offset.
@@ -563,7 +563,7 @@ impl<T> LayoutTree<T> {
         self.scheduler().and_then(|state| state.dependency_profile())
     }
 
-    /// Whether `node` is a relayout boundary (`FRAMEWORK.md` §12.2): neither
+    /// Whether `node` is a relayout boundary (`docs/history/FRAMEWORK.md` §12.2): neither
     /// its parent nor its siblings read its layout, so an edit inside its
     /// subtree that leaves it a boundary (it may change what the node
     /// reads) changes no layout outside it. Derived from the reads the

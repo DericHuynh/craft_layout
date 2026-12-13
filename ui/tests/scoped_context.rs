@@ -1,7 +1,7 @@
 //! Context on the new API (`rx::provide` / `rx::context`): owned values a
 //! subtree shares, the nearest provider winning. A scope's handles (a
 //! feature store, the toasts) are passed as arguments instead: the
-//! architecture's explicit dependencies (`ui/REACTIVE.md`, "a ladder"),
+//! architecture's explicit dependencies (`docs/history/REACTIVE.md`, "a ladder"),
 //! so a missing one is a compile error, not a lookup that fails at run time.
 
 use craft_ui::components::Notification;

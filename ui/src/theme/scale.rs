@@ -1,4 +1,4 @@
-//! Token families beyond color (`STYLING.md` §4.2): spacing, radii, the
+//! Token families beyond color (`docs/history/STYLING.md` §4.2): spacing, radii, the
 //! type scale and fonts, each an `#[open_enum]` naming a theme value
 //! (`Names<kind::Token<V>>`), so a misspelled token is a compile error and a theme
 //! restyles them all at once. Motion's family is [`crate::motion::Motion`].

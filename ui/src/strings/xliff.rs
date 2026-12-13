@@ -1,5 +1,5 @@
 //! A language's catalog to and from XLIFF 2.0, for a translation vendor
-//! (`REDESIGN.md` 3.10, fix 2): each message a unit, its English the
+//! (`ui/docs/design/REDESIGN.md` 3.10, fix 2): each message a unit, its English the
 //! source, the language's text the target, its doc comment the
 //! translator's note. Vendors never see Rust; their work comes back as a
 //! catalog ([`import`]), loaded and checked as any other.

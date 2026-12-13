@@ -1,4 +1,4 @@
-//! App events (`REDESIGN.md` 3.4): emitted where something happens, heard
+//! App events (`ui/docs/design/REDESIGN.md` 3.4): emitted where something happens, heard
 //! by the elements around it; from a portal, through the element that
 //! opened it.
 
