@@ -7,7 +7,8 @@ use craft_ui_gallery::app as gallery;
 fn failures(dark: bool) -> Vec<String> {
     let mut app = WebApp::rx(1280.0, 1100.0, gallery);
     app.frame(0.0);
-    if dark {
+    // The gallery opens dark.
+    if !dark {
         app.harness().click("#Ids::Theme");
     }
     let mut now = 0.0;

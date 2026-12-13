@@ -100,14 +100,14 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
         .child(heading(M::Title, M::Subtitle))
         .child(table())
         .child(rx::row().gap_6().items_start()
-            .item(rx::div().child(teams(cx)), |it| it.flex_1())
-            .item(rx::div().child(files(cx)), |it| it.flex_1()))
+            .child(rx::div().child(teams(cx)).flex_1())
+            .child(rx::div().child(files(cx)).flex_1()))
         .child(
             card()
                 .child(
                     rx::row().items_center()
                         .gap_3()
-                        .item(rx::div().child(rx::components::TextInput::new(query).id(Ids::Filter).placeholder(M::FilterHint).label(M::Filter)), |it| it.flex_1())
+                        .child(rx::div().child(rx::components::TextInput::new(query).id(Ids::Filter).placeholder(M::FilterHint).label(M::Filter)).flex_1())
                         .child(caption(rx::text(move |cx| M::Matches(cx[matches].len(), ROWS)))),
                 )
                 .child(list),
@@ -197,7 +197,7 @@ fn list_row<'b>(n: u32) -> rx::View<'b> {
         .child(
             rx::row().items_center()
                 .gap_3()
-                .item(rx::div().text_sm().child(rx::label(Text::data(&title(n)))), |it| it.flex_1())
+                .child(rx::div().text_sm().child(rx::label(Text::data(&title(n)))).flex_1())
                 .child(match n % 4 {
                     0 => Tag::new(M::Done).success(),
                     1 => Tag::new(M::Open).info(),

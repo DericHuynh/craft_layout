@@ -264,9 +264,9 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
             .child(rx::div().rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
                 .child(rx::div().p_1().border_b_1().border_color(Sides::ALL, colors().border).child(toolbar(env)))
                 .child(rx::row().flex_wrap().items_stretch()
-                    .item(layers(env), |it| it.flex_basis(px(180.0)).grow(1.0))
-                    .item(canvas(env), |it| it.flex_basis(px(440.0)).grow(4.0))
-                    .item(inspector(env), |it| it.flex_basis(px(220.0)).grow(1.0))))
+                    .child(layers(env).flex_basis(px(180.0)).grow(1.0))
+                    .child(canvas(env).flex_basis(px(440.0)).grow(4.0))
+                    .child(inspector(env).flex_basis(px(220.0)).grow(1.0))))
             .child(caption(rx::label(M::Hint))))
         .child(card()
             .child(card_title(M::Runs, rx::components::Switch::new(env.whole).label(M::ReadWhole).id(Ds::Whole)))
@@ -558,7 +558,7 @@ fn layer_row<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, depth: u32, id: 
             if on { cx[env.doc.hovered] = id } else if cx[env.doc.hovered] == id { cx[env.doc.hovered] = 0 }
         })
         .child(rx::icon(kind.icon()).text_color(colors().muted_foreground))
-        .item(rx::text(move |cx| Text::data({ env.bump(1); read!(cx, env, s.name) })).text_ellipsis().min_w_0(), |it| it.flex_1())
+        .child(rx::text(move |cx| Text::data({ env.bump(1); read!(cx, env, s.name) })).text_ellipsis().min_w_0().flex_1())
         .child(eye);
     let mut el = rx::div().child(line);
     if kind == Kind::Frame {
@@ -592,7 +592,7 @@ fn panel<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx::View
     // A number field bound straight to an `f32` field of the shape.
     macro_rules! number { ($field:expr, $name:expr, $id:expr) => {{ let (field, name, id) = ($field, $name, $id); rx::row().items_center().gap_2()
         .child(rx::div().w(px(14.0)).text_xs().text_color(colors().muted_foreground).child(rx::label(name)))
-        .item(rx::div().min_w_0().child(rx::components::NumberInput::new(field).fraction_digits(0).label(name).id(id)), |it| it.flex_1()) }} }
+        .child(rx::div().min_w_0().child(rx::components::NumberInput::new(field).fraction_digits(0).label(name).id(id)).flex_1()) }} }
     let label = |m: M| rx::div().text_xs().text_color(colors().muted_foreground).child(rx::label(m));
     let mut fills = rx::row().gap_2().flex_wrap();
     for (i, fill) in FILLS.into_iter().enumerate() {
@@ -608,8 +608,8 @@ fn panel<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx::View
     if kind == Kind::Text {
         out = out.child(rx::div().gap_1().child(label(M::Content)).child(TextInput::new(s.text).label(M::Content).id(Ds::Text)));
     }
-    out.child(rx::row().gap_2().item(number!(s.x, M::X, Ds::X).min_w_0(), |it| it.flex_1()).item(number!(s.y, M::Y, Ds::Y).min_w_0(), |it| it.flex_1()))
-        .child(rx::row().gap_2().item(number!(s.w, M::W, Ds::W).min_w_0(), |it| it.flex_1()).item(number!(s.h, M::H, Ds::H).min_w_0(), |it| it.flex_1()))
+    out.child(rx::row().gap_2().child(number!(s.x, M::X, Ds::X).min_w_0().flex_1()).child(number!(s.y, M::Y, Ds::Y).min_w_0().flex_1()))
+        .child(rx::row().gap_2().child(number!(s.w, M::W, Ds::W).min_w_0().flex_1()).child(number!(s.h, M::H, Ds::H).min_w_0().flex_1()))
         .child(rx::div().gap_1().child(label(M::Radius)).child(Slider::new(s.radius).range(0.0, 48.0).step(1.0).id(Ds::Radius)))
         .child(rx::div().gap_1().child(label(M::Opacity)).child(Slider::new(s.opacity).range(0.0, 1.0).step(0.05).id(Ds::Opacity)))
         .child(rx::div().gap_1().child(label(M::Fill)).child(fills))
@@ -634,11 +634,11 @@ fn counters<'b>(cx: &mut rx::Ui<'b>, env: &'b Env<'b>) -> rx::Element<'b> {
         .child(rx::div().text_lg().font_semibold().id(id).child(rx::text(move |cx| { let _ = cx[tick]; Text::from(M::Count(cell.get())) })));
     let mut runs = rx::row().flex_wrap().gap_3();
     for (i, panel) in PANELS.into_iter().enumerate() {
-        runs = runs.item(tile(panel, Ds::Runs(i), &env.runs[i]), |it| it.flex_1().flex_basis(px(110.0)));
+        runs = runs.child(tile(panel, Ds::Runs(i), &env.runs[i]).flex_1().flex_basis(px(110.0)));
     }
     let mut live = rx::row().flex_wrap().gap_3();
     for (i, kind) in SCOPES.into_iter().enumerate() {
-        live = live.item(tile(kind, Ds::Live(i), &env.live[i]), |it| it.flex_1().flex_basis(px(110.0)));
+        live = live.child(tile(kind, Ds::Live(i), &env.live[i]).flex_1().flex_basis(px(110.0)));
     }
     rx::div().gap_3()
         .child(runs)

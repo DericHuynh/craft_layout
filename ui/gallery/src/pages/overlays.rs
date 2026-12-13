@@ -90,7 +90,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
                         .when(State::Hover, |s| s.bg(colors().accent))
                         .on(Click, move |cx, _| { cx[chosen] = label; cx[open] = false; })
                         .child(rx::icon(icon).size(Axes::BOTH, px(14.0)))
-                        .item(rx::div().child(rx::label(label)), |it| it.flex_1())
+                        .child(rx::div().child(rx::label(label)).flex_1())
                         .child(Kbd::new(Text::data(&keys.symbols()))),
                 );
             }
@@ -106,13 +106,11 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
                 .gap_4()
                 .items_start()
                 .flex_wrap()
-                .item(
-                    card().min_w(px(220.0))
+                .child(card().min_w(px(220.0))
                         .child(card_title(M::PopoverMenu, Kbd::new(Text::data(&craft_ui::shortcut!("esc").symbols()))))
                         .child(rx::row().items_center().child(menu))
-                        .child(caption(rx::text(move |cx| M::Chose(cx[chosen])))), |it| it.flex_1())
-                .item(
-                    card().min_w(px(220.0))
+                        .child(caption(rx::text(move |cx| M::Chose(cx[chosen])))).flex_1())
+                .child(card().min_w(px(220.0))
                         .child(card_title(M::Tooltips, caption(rx::label(M::HoverThenWait))))
                         .child(
                             rx::row().items_center()
@@ -121,11 +119,10 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
                                 .child(tip(Ids::Italic, IconName::Italic, M::Italic))
                                 .child(tip(Ids::Underline, IconName::Underline, M::Underline))
                                 .child(tip(Ids::Code, IconName::Code, M::InlineCode)),
-                        ), |it| it.flex_1())
-                .item(
-                    card().min_w(px(220.0))
+                        ).flex_1())
+                .child(card().min_w(px(220.0))
                         .child(card_title(M::HoverCard, caption(rx::label(M::HoverTheAvatar))))
-                        .child(HoverCard::new(rx::row().items_center().gap_2().child(Avatar::new().name(M::Grace)).child(rx::div().text_sm().font_medium().child(rx::label(M::Handle))), |_| profile())), |it| it.flex_1()),
+                        .child(HoverCard::new(rx::row().items_center().gap_2().child(Avatar::new().name(M::Grace)).child(rx::div().text_sm().font_medium().child(rx::label(M::Handle))), |_| profile())).flex_1()),
         )
         .into()
 }

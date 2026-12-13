@@ -96,15 +96,19 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     // columns as its width fits.
     let size = cx.bounds_cell();
     let mut tiles = rx::grid().id(Ids::Tiles).gap_4().bounds(size)
-        .style_with(move |cx, s| { let w = cx[size].width; s.grid_cols(if w > 860.0 { 4 } else if w > 440.0 { 2 } else { 1 }) });
+        .style_with(move |cx, s| { let w = cx[size].width; s.grid_cols(if w > 860.0 { 4 } else if w > 300.0 { 2 } else { 1 }) });
     for (i, metric) in METRICS.iter().enumerate() {
         tiles = tiles.child(stat_tile(cx, metric, move |cx| 0.35 + 0.6 * noise(cx[seed], 100 + i as u32)));
     }
     rx::div()
         .gap_6()
         .child(
-            rx::row().items_center()
+            // The button goes under the heading when they do not fit side
+            // by side (a phone).
+            rx::row().items_end()
                 .justify_between()
+                .flex_wrap()
+                .gap_4()
                 .child(heading(M::Title, M::Subtitle))
                 .child(Button::new(M::Shuffle).id(Ids::Shuffle).icon(IconName::Refresh).primary().on_click(move |cx| cx[seed] += 1)),
         )
@@ -116,8 +120,8 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
                 .gap_4()
                 .items_start()
                 .flex_wrap()
-                .item(card().child(card_title(M::MonthlyVolume, Tag::new(M::TwelveMonths).info())).child(chart(series)), |it| it.grow(3.0).flex_basis(px(320.0)))
-                .item(rx::div().child(dark_card()), |it| it.flex_1().flex_basis(px(288.0))),
+                .child(card().child(card_title(M::MonthlyVolume, Tag::new(M::TwelveMonths).info())).child(chart(series)).grow(3.0).flex_basis(px(320.0)))
+                .child(rx::div().child(dark_card()).flex_1().flex_basis(px(288.0))),
         )
         .child(trends(series))
         .child(more_charts())
@@ -175,12 +179,12 @@ fn more_charts<'b>() -> rx::Element<'b> {
     let health = [(M::Revenue, 72.0f32), (M::ActiveUsers, 88.0), (M::ResponseTime, 64.0), (M::Uptime, 96.0)];
     let funnel = [(M::Visits, M::Trials, 420.0f32), (M::Visits, M::Left, 580.0), (M::Trials, M::Paid, 160.0), (M::Trials, M::Left, 260.0)];
     rx::row().gap_4().flex_wrap().items_start()
-        .item(card().child(card_title(M::Stock, Tag::new(M::ThisWeek).info()))
-            .child(rx::div().h_48().w_full().child(Chart::candlestick(move |_| days.to_vec(), move |_, &(d, _): &(u8, [f32; 4])| weekday(d), |&(_, ohlc)| ohlc).label(M::Stock))), |it| it.flex_1().flex_basis(px(288.0)))
-        .item(card().child(card_title(M::Health, Tag::new(M::ThisMonth).info()))
-            .child(rx::div().h(px(240.0)).w_full().child(Chart::radar(move |_| health.to_vec(), |_, (m, _): &(M, f32)| m.clone(), |&(_, v)| v).label(M::Health))), |it| it.flex_1().flex_basis(px(288.0)))
-        .item(card().child(card_title(M::Funnel, Tag::new(M::ThisMonth).info()))
-            .child(rx::div().h(px(240.0)).w_full().child(Sankey::new(move |_| funnel.to_vec(), |_, m: &M| m.clone()).label(M::Funnel))), |it| it.grow(2.0).flex_basis(px(360.0)))
+        .child(card().child(card_title(M::Stock, Tag::new(M::ThisWeek).info()))
+            .child(rx::div().h_48().w_full().child(Chart::candlestick(move |_| days.to_vec(), move |_, &(d, _): &(u8, [f32; 4])| weekday(d), |&(_, ohlc)| ohlc).label(M::Stock))).flex_1().flex_basis(px(288.0)))
+        .child(card().child(card_title(M::Health, Tag::new(M::ThisMonth).info()))
+            .child(rx::div().h(px(240.0)).w_full().child(Chart::radar(move |_| health.to_vec(), |_, (m, _): &(M, f32)| m.clone(), |&(_, v)| v).label(M::Health))).flex_1().flex_basis(px(288.0)))
+        .child(card().child(card_title(M::Funnel, Tag::new(M::ThisMonth).info()))
+            .child(rx::div().h(px(240.0)).w_full().child(Sankey::new(move |_| funnel.to_vec(), |_, m: &M| m.clone()).label(M::Funnel))).grow(2.0).flex_basis(px(360.0)))
 }
 
 /// Signups over the year, and where visitors came from.
@@ -189,10 +193,10 @@ fn trends<'b>(series: rx::Derived<'b, Vec<f32>>) -> rx::Element<'b> {
     use rx::components::{Chart, Tag};
     let sources = [(M::Search, 46.0f32), (M::Direct, 28.0), (M::Social, 16.0), (M::Referral, 10.0)];
     rx::row().gap_4().flex_wrap().items_start()
-        .item(card().child(card_title(M::Signups, Tag::new(M::TwelveMonths).info()))
-            .child(rx::div().h_48().w_full().child(Chart::area(move |cx| cx[series].iter().copied().enumerate().collect::<Vec<_>>(), |_, &(month, _): &(usize, f32)| month_name(month), |&(_, v)| ((100.0 - v) * 4.0).round()).label(M::Signups))), |it| it.grow(3.0).flex_basis(px(320.0)))
-        .item(card().child(card_title(M::Sources, Tag::new(M::ThisMonth).info()))
-            .child(rx::div().h(px(220.0)).w_full().child(Chart::pie(move |_| sources.to_vec(), |_, (source, _): &(M, f32)| source.clone(), |&(_, share)| share).inner_radius(0.6).label(M::Sources))), |it| it.flex_1().flex_basis(px(288.0)))
+        .child(card().child(card_title(M::Signups, Tag::new(M::TwelveMonths).info()))
+            .child(rx::div().h_48().w_full().child(Chart::area(move |cx| cx[series].iter().copied().enumerate().collect::<Vec<_>>(), |_, &(month, _): &(usize, f32)| month_name(month), |&(_, v)| ((100.0 - v) * 4.0).round()).label(M::Signups))).grow(3.0).flex_basis(px(320.0)))
+        .child(card().child(card_title(M::Sources, Tag::new(M::ThisMonth).info()))
+            .child(rx::div().h(px(220.0)).w_full().child(Chart::pie(move |_| sources.to_vec(), |_, (source, _): &(M, f32)| source.clone(), |&(_, share)| share).inner_radius(0.6).label(M::Sources))).flex_1().flex_basis(px(288.0)))
 }
 
 /// A subtree with its own theme: dark here whatever the window's is.
@@ -206,7 +210,7 @@ fn dark_card<'b>() -> rx::View<'b> {
         c = c.child(rx::row().items_center()
             .gap_2()
             .child(rx::div().size_2().rounded_full().bg(rgb(0x22c55e)))
-            .item(rx::div().text_sm().child(rx::label(service)), |it| it.flex_1())
+            .child(rx::div().text_sm().child(rx::label(service)).flex_1())
             .child(Kbd::new(Text::data(&craft_ui::shortcut!("cmd-enter").symbols()))));
     }
     env::provide(env::Theme, Theme::dark().into(), move |_| c)

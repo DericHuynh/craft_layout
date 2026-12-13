@@ -93,7 +93,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
         // Side by side, or stacked on a narrow screen.
         // Beside each other the side column keeps about its 340 px (the list
         // takes nearly all the room left); stacked, each fills its line.
-        .child(rx::row().gap_4().items_start().flex_wrap().item(people.min_w(px(300.0)), |it| it.grow(1000.0)).item(side, |it| it.flex_1().flex_basis(px(340.0))))
+        .child(rx::row().gap_4().items_start().flex_wrap().child(people.min_w(px(300.0)).grow(1000.0)).child(side.flex_1().flex_basis(px(340.0))))
         .into()
 }
 
@@ -107,7 +107,7 @@ fn people<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     let fallback = rx::show(move |cx| cx[value].is_none()).then(|_| {
         let mut rows = rx::div().gap_3();
         for _ in 0..4 {
-            rows = rows.child(rx::row().items_center().gap_3().child(skeleton().size_8().rounded_full()).item(skeleton().h_4(), |it| it.flex_1()));
+            rows = rows.child(rx::row().items_center().gap_3().child(skeleton().size_8().rounded_full()).child(skeleton().h_4().flex_1()));
         }
         rows.into()
     });
@@ -140,7 +140,7 @@ fn person_row<'c>(person: Person, cell: rx::Input<'c, Person>) -> rx::View<'c> {
         .gap_3()
         .py_1()
         .child(Avatar::new().name(Text::data(&person.name)).with_size(Size::Small))
-        .item(rx::div().child(rx::div().text_sm().font_medium().child(rx::label(Text::data(&person.name)))).child(caption(rx::text(move |cx| M::Commits(cx[cell].commits)))), |it| it.flex_1())
+        .child(rx::div().child(rx::div().text_sm().font_medium().child(rx::label(Text::data(&person.name)))).child(caption(rx::text(move |cx| M::Commits(cx[cell].commits)))).flex_1())
         .into()
 }
 

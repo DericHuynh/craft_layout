@@ -93,8 +93,8 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
         .gap_6()
         .child(heading(M::Title, M::Subtitle))
         .child(rx::row().gap_4().items_start().flex_wrap()
-            .item(column(action, repeat), |it| it.flex_1().flex_basis(px(340.0)))
-            .item(column(index, errored).child(settled), |it| it.flex_1().flex_basis(px(340.0))))
+            .child(column(action, repeat).flex_1().flex_basis(px(340.0)))
+            .child(column(index, errored).child(settled).flex_1().flex_basis(px(340.0))))
         .into()
 }
 
@@ -152,7 +152,7 @@ fn optimistic_list<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
             .child(caption(rx::text(move |cx| if cx[saving] { M::Saving } else { M::Synced })))))
         .child(rows)
         .child(rx::row().items_end().gap_2()
-            .item(rx::div().child(TextInput::new(draft).id(Rx::Draft).placeholder(M::WhatToAdd).label(M::NewItem).on_submit(move |cx| add(cx))), |it| it.flex_1())
+            .child(rx::div().child(TextInput::new(draft).id(Rx::Draft).placeholder(M::WhatToAdd).label(M::NewItem).on_submit(move |cx| add(cx))).flex_1())
             .child(Button::new(M::Add).id(Rx::Add).icon(IconName::Plus).primary().on_click(add)))
         .child(Switch::new(fails).id(Rx::Fails).label(M::ServerFails))
         .child(rx::show(move |cx| cx[rejected].is_some()).then(move |_| rx::row().items_center().gap_2()
@@ -189,7 +189,7 @@ fn leaderboard<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
                 .style_with(move |cx, s| if cx[index] == 0 { s.text_color(colors().foreground) } else { s.text_color(colors().muted_foreground) })
                 .child(rx::text(move |cx| M::Rank(cx[index] as u32 + 1))))
             .child(Avatar::new().name(Text::data(&name)).with_size(Size::Small))
-            .item(rx::div().text_sm().font_medium().child(rx::label(Text::data(&name))), |it| it.flex_1())
+            .child(rx::div().text_sm().font_medium().child(rx::label(Text::data(&name))).flex_1())
             .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::Points(cx[item].1))))
             .into()
     }));

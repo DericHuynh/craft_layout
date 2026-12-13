@@ -624,11 +624,11 @@ fn mail_sidebar<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
                     .child(item(M::Sent, IconName::Send))
                     .child(SidebarItem::new(M::Folders).icon(IconName::Folder).children([item(M::Receipts, IconName::File), item(M::Travel, IconName::File)]))
                     .child(item(M::Archive, IconName::Trash).disabled())))
-            .item(rx::column().p_4().gap_3().items_start()
+            .child(rx::column().p_4().gap_3().items_start()
                 .child(Button::new(M::Collapse).id(Ids::CollapseMail).outline().with_size(Size::Small)
                     .label_with(move |cx| if cx[collapsed] { M::Expand } else { M::Collapse })
                     .on_click(move |cx| cx[collapsed] = !cx[collapsed]))
-                .child(rx::div().text_lg().font_semibold().child(rx::text(move |cx| cx[shown].clone()))), |it| it.flex_1()))
+                .child(rx::div().text_lg().font_semibold().child(rx::text(move |cx| cx[shown].clone()))).flex_1()))
 }
 
 fn navigation<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {

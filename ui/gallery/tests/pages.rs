@@ -138,6 +138,16 @@ fn no_text_overlaps_other_text_on_any_page() {
     assert!(problems.is_empty(), "{} overlaps:\n{}", problems.len(), problems.join("\n"));
 }
 
+/// Opens `page` as a user would: from the sidebar, or on a phone from the
+/// tab bar or, for a page it does not hold, from Browse.
+fn open(app: &mut WebApp, page: craft_ui_gallery::Page) {
+    if !app.harness().exists(page) {
+        app.harness().click("#Ids::Browse");
+        app.harness().advance(400.0);
+    }
+    app.harness().click(page);
+}
+
 /// Where text is drawn over other text, on every page at each width; right
 /// to left (`Locale::PseudoRtl` and its direction), with each frame checked
 /// against a full repaint.
@@ -155,7 +165,7 @@ fn overlaps_on_every_page(widths: &[f32], rtl: bool) -> Vec<String> {
         app.frame(0.0);
         let mut now = 0.0;
         for page in craft_ui_gallery::Page::ALL {
-            app.harness().click(page);
+            open(&mut app, page);
             app.harness().advance(600.0);
             now += 600.0;
             app.frame(now);
@@ -271,7 +281,7 @@ fn overlays_leave_nothing_behind_as_they_go() {
     frames(&mut app, 100.0);
     app.harness().click("#Ids::OpenDelete");
     frames(&mut app, 400.0);
-    app.harness().click("Delete");
+    app.harness().click("Cancel");
     frames(&mut app, 600.0);
     assert!(!app.harness().exists("#Ids::DeleteDialog"), "the dialog closed");
     app.harness().click("#Ids::Notify");

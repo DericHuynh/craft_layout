@@ -1,0 +1,189 @@
+//! Themes, scoped: the storybook's UI and the components each take their
+//! own theme from a picker; the designer's theme applies to either or both;
+//! every preset keeps every text legible on every page.
+
+use craft_ui::web::WebApp;
+use craft_ui_gallery::{Preset, Scope, ThemeIds, app as gallery};
+
+fn step(app: &mut WebApp, now: &mut f64, ms: f64) {
+    app.harness().advance(ms);
+    *now += ms;
+    app.frame(*now);
+}
+
+fn pick(app: &mut WebApp, now: &mut f64, scope: Scope, preset: Preset) {
+    app.harness().click(match scope { Scope::Ui => ThemeIds::UiTheme, Scope::Components => ThemeIds::ComponentTheme });
+    step(app, now, 300.0);
+    app.harness().click(ThemeIds::Pick(scope, preset));
+    step(app, now, 300.0);
+}
+
+/// The background behind the first text run `text`.
+fn behind(app: &mut WebApp, text: &str) -> craft_ui::style::Rgba {
+    app.harness().text_contrasts().into_iter().find(|c| c.text == text).unwrap_or_else(|| panic!("no text {text:?}")).background
+}
+
+fn dark(c: craft_ui::style::Rgba) -> bool { c.luminance() < 0.2 }
+
+#[test]
+fn the_ui_and_the_components_take_their_own_themes() {
+    let mut app = WebApp::rx(1280.0, 900.0, gallery);
+    app.check_frames();
+    let mut now = 0.0;
+    app.frame(now);
+    assert!(dark(behind(&mut app, "Examples")) && dark(behind(&mut app, "Tiles reflow with their container's width, values ease to new targets, and the chart redraws from a memo.")), "both open dark");
+    pick(&mut app, &mut now, Scope::Components, Preset::Light);
+    assert!(dark(behind(&mut app, "Examples")), "the storybook stays dark");
+    assert!(!dark(behind(&mut app, "Tiles reflow with their container's width, values ease to new targets, and the chart redraws from a memo.")), "the page is light");
+    pick(&mut app, &mut now, Scope::Ui, Preset::Light);
+    pick(&mut app, &mut now, Scope::Components, Preset::Midnight);
+    assert!(!dark(behind(&mut app, "Examples")), "the storybook is light");
+    assert!(dark(behind(&mut app, "Tiles reflow with their container's width, values ease to new targets, and the chart redraws from a memo.")), "the page is Midnight");
+}
+
+#[test]
+fn the_designers_theme_applies_to_both() {
+    let mut app = WebApp::rx(1280.0, 900.0, gallery);
+    app.check_frames();
+    let mut now = 0.0;
+    app.frame(now);
+    app.harness().click(ThemeIds::UiTheme);
+    step(&mut app, &mut now, 300.0);
+    app.harness().click(ThemeIds::DesignerLink);
+    step(&mut app, &mut now, 300.0);
+    assert!(app.harness().exists(ThemeIds::Preview), "the designer is open");
+    app.harness().click(ThemeIds::Accent(0xe11d48));
+    app.harness().click(craft_ui::a11y::Role::Tab.named(craft_ui_gallery::ThemeMsg::Light));
+    step(&mut app, &mut now, 300.0);
+    assert!(app.harness().text_inks().iter().any(|(t, _)| t == "#E11D48"), "the palette shows the accent as primary");
+    assert!(!dark(behind(&mut app, "Create account")), "the preview is in the light base");
+    assert!(dark(behind(&mut app, "Examples")), "the storybook keeps its theme until applied");
+    app.harness().click(ThemeIds::UseBoth);
+    step(&mut app, &mut now, 300.0);
+    assert!(!dark(behind(&mut app, "Examples")), "applied to the storybook");
+    app.harness().click(ThemeIds::ComponentTheme);
+    step(&mut app, &mut now, 300.0);
+    assert!(app.harness().text_inks().iter().any(|(t, _)| t == "Custom"), "the pickers name it");
+}
+
+#[test]
+fn every_preset_keeps_every_text_legible() {
+    let mut problems = Vec::new();
+    let mut app = WebApp::rx(1280.0, 1100.0, gallery);
+    let mut now = 0.0;
+    app.frame(now);
+    for preset in Preset::ALL {
+        pick(&mut app, &mut now, Scope::Ui, preset);
+        pick(&mut app, &mut now, Scope::Components, preset);
+        for page in craft_ui_gallery::Page::ALL {
+            app.harness().click(page);
+            step(&mut app, &mut now, 600.0);
+            for c in app.harness().text_contrasts() {
+                if !c.meets_aa() {
+                    problems.push(format!("{preset:?} {page:?}: {:?} is {} on {} ({:.2})", c.text, c.color.hex(), c.background.hex(), c.ratio));
+                }
+            }
+        }
+    }
+    problems.sort();
+    problems.dedup();
+    assert!(problems.is_empty(), "{} texts below WCAG AA:\n{}", problems.len(), problems.join("\n"));
+}
+
+
+/// Update flashes are scoped too: the storybook's UI, the components, both
+/// or neither. A shuffle repaints the dashboard (a component) only; typing
+/// in the search repaints the sidebar (the storybook's UI) only. Every
+/// frame passes the frame checker, whose flash premise follows the scopes.
+#[test]
+fn update_flashes_follow_their_scope() {
+    use craft_ui::a11y::Role;
+    use craft_ui_gallery::ShellMsg;
+    let mut app = WebApp::rx(1280.0, 900.0, gallery);
+    app.check_frames();
+    let mut now = 0.0;
+    app.frame(now);
+    // The sidebar is 272 px wide; the page is right of it. Whether any
+    // flash lies in the page, and in the sidebar.
+    // (Not counting `Track`: a flash already shown following its element.)
+    let sides = |updates: &[craft_ui::debug::Update]| {
+        let new: Vec<_> = updates.iter().filter(|u| u.kind != craft_ui::debug::UpdateKind::Track).collect();
+        (new.iter().any(|u| u.rect.x0 >= 272), new.iter().any(|u| u.rect.x1 <= 272))
+    };
+    for (scope, ui, components) in [(ShellMsg::FlashUi, true, false), (ShellMsg::FlashComponents, false, true), (ShellMsg::FlashBoth, true, true), (ShellMsg::FlashOff, false, false)] {
+        app.harness().click("#Ids::Flash");
+        step(&mut app, &mut now, 300.0);
+        app.harness().click(Role::Option.named(scope.clone()));
+        step(&mut app, &mut now, 300.0);
+        craft_ui::debug::take_updates();
+        // The page: a shuffle.
+        app.harness().click("Shuffle data");
+        for _ in 0..10 { step(&mut app, &mut now, 50.0); }
+        let (page, sidebar) = sides(&craft_ui::debug::take_updates());
+        assert_eq!(page, components, "{scope:?}: the page's repaints flash");
+        assert!(!sidebar, "{scope:?}: the sidebar did not change");
+        // The sidebar: once the page has settled and the focus left it
+        // (the button's ring goes), the search narrows the explorer, then
+        // clears.
+        app.harness().click("#Ids::Search");
+        for _ in 0..10 { step(&mut app, &mut now, 400.0); }
+        craft_ui::debug::take_updates();
+        app.type_text("slid");
+        for _ in 0..4 { step(&mut app, &mut now, 50.0); }
+        let (page, sidebar) = sides(&craft_ui::debug::take_updates());
+        assert_eq!(sidebar, ui, "{scope:?}: the sidebar's repaints flash");
+        assert!(!page, "{scope:?}: the page did not change");
+        for _ in 0..4 { app.key_down(craft_ui::prelude::Key::Backspace, Default::default()); }
+        for _ in 0..4 { step(&mut app, &mut now, 50.0); }
+    }
+}
+
+/// The storybook and the components in different themes: every page and
+/// every story still reads, each part on its own theme's surface.
+#[test]
+fn mixed_themes_keep_every_text_legible() {
+    let mut problems = Vec::new();
+    let mut app = WebApp::rx(1280.0, 1100.0, gallery);
+    let mut now = 0.0;
+    app.frame(now);
+    for (ui, components) in [(Preset::Light, Preset::Dark), (Preset::Dark, Preset::Light), (Preset::Rose, Preset::Midnight)] {
+        pick(&mut app, &mut now, Scope::Ui, ui);
+        pick(&mut app, &mut now, Scope::Components, components);
+        let mut check = |app: &mut WebApp, at: String| for c in app.harness().text_contrasts() {
+            if !c.meets_aa() {
+                problems.push(format!("{ui:?}/{components:?} {at}: {:?} is {} on {} ({:.2})", c.text, c.color.hex(), c.background.hex(), c.ratio));
+            }
+        };
+        for page in craft_ui_gallery::Page::ALL {
+            app.harness().click(page);
+            step(&mut app, &mut now, 600.0);
+            check(&mut app, format!("{page:?}"));
+        }
+        for story in craft_ui_gallery::Story::ALL {
+            app.harness().click(story);
+            step(&mut app, &mut now, 400.0);
+            check(&mut app, format!("{story:?}"));
+        }
+    }
+    problems.sort();
+    problems.dedup();
+    assert!(problems.is_empty(), "{} texts below WCAG AA:\n{}", problems.len(), problems.join("\n"));
+}
+
+/// A story's canvas is in the components' theme; its controls and code,
+/// the storybook's.
+#[test]
+fn a_storys_canvas_takes_the_components_theme() {
+    let mut app = WebApp::rx(1280.0, 900.0, gallery);
+    let mut now = 0.0;
+    app.frame(now);
+    app.harness().click(craft_ui_gallery::Story::ALL[0]);
+    step(&mut app, &mut now, 300.0);
+    let canvas = |app: &mut WebApp| app.harness().text_contrasts().into_iter().find(|c| c.text == "Canvas").map(|c| c.background).expect("the canvas's label");
+    let stage = canvas(&mut app);
+    pick(&mut app, &mut now, Scope::Components, Preset::Light);
+    assert_eq!(canvas(&mut app), stage, "the canvas's frame is the storybook's");
+    assert!(dark(behind(&mut app, "Examples")), "the storybook stays dark");
+    pick(&mut app, &mut now, Scope::Ui, Preset::Light);
+    assert!(!dark(canvas(&mut app)), "and follows the storybook's");
+}

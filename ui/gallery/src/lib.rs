@@ -21,9 +21,13 @@ extern crate alloc;
 
 mod app;
 mod pages;
+mod stories;
+mod themes;
 mod ui;
 
-pub use app::{GalleryMessage, Page, ShellMsg, app};
+pub use app::{GalleryMessage, Page, ShellMsg, TAB_PAGES, app};
+pub use stories::{Story, StoryMsg};
+pub use themes::{FlashScope, Preset, Scope, ThemeIds, ThemeMsg};
 pub use pages::controls::ControlsMsg;
 pub use pages::notebook::Nb;
 pub use pages::design::Ds;

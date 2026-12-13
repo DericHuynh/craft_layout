@@ -7,14 +7,14 @@ pub mod rx {
 
     /// A surface: rounded, bordered, raised a little.
     pub fn card<'b>() -> Element<'b> {
-        div().gap_3().p_5().rounded_xl().border_1().border_color(Sides::ALL, colors().border).bg(colors().background).text_color(colors().foreground).shadow_sm()
+        div().gap_3().p_5().rounded_2xl().border_1().border_color(Sides::ALL, colors().border).bg(colors().background).text_color(colors().foreground).shadow_sm()
     }
 
     /// A page's title and what it shows.
     pub fn heading<'b>(title: impl craft_ui::name::Message, subtitle: impl craft_ui::name::Message) -> Element<'b> {
-        div().gap_1()
-            .child(div().text_2xl().font_bold().tracking_tight().child(label(title)))
-            .child(div().text_sm().text_color(colors().muted_foreground).child(label(subtitle)))
+        div().gap_2().min_w(px(240.0))
+            .child(div().text_3xl().font_extrabold().tracking_tight().child(label(title)))
+            .child(div().text_base().text_color(colors().muted_foreground).child(label(subtitle)))
     }
 
     /// A card's title row: a label and, on the right, whatever `aside` is.

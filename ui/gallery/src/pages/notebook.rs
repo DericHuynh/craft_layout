@@ -176,8 +176,8 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
             .child(rx::div().rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
                 .child(rx::div().p_1().border_b_1().border_color(Sides::ALL, colors().border).child(toolbar(nb, whole, counts)))
                 .child(rx::row().flex_wrap().items_stretch()
-                    .item(sidebar(nb, notes, whole, counts), |it| it.flex_basis(px(220.0)).grow(1.0))
-                    .item(editor(nb, notes, whole, counts), |it| it.flex_basis(px(320.0)).grow(3.0)))
+                    .child(sidebar(nb, notes, whole, counts).flex_basis(px(220.0)).grow(1.0))
+                    .child(editor(nb, notes, whole, counts).flex_basis(px(320.0)).grow(3.0)))
                 .child(status(nb, notes, whole, counts)))
             .child(settings(nb)))
         .child(card()
@@ -353,10 +353,9 @@ fn inspector<'b>(cx: &mut rx::Ui<'b>, counts: &'b Counts) -> rx::Element<'b> {
     refresh(cx, tick);
     let mut grid = rx::row().flex_wrap().gap_3();
     for (i, panel) in PANELS.into_iter().enumerate() {
-        grid = grid.item(rx::div().p_3().gap_1().rounded_md().border_1().border_color(Sides::ALL, colors().border).min_w(px(120.0))
+        grid = grid.child(rx::div().p_3().gap_1().rounded_md().border_1().border_color(Sides::ALL, colors().border).min_w(px(120.0))
             .child(rx::div().text_xs().text_color(colors().muted_foreground).child(rx::label(panel)))
-            .child(rx::div().text_lg().font_semibold().id(Nb::Runs(i)).child(rx::text(move |cx| { let _ = cx[tick]; Text::from(M::Runs(counts.0[i].get())) }))),
-            |it| it.flex_1().flex_basis(px(120.0)));
+            .child(rx::div().text_lg().font_semibold().id(Nb::Runs(i)).child(rx::text(move |cx| { let _ = cx[tick]; Text::from(M::Runs(counts.0[i].get())) }))).flex_1().flex_basis(px(120.0)));
     }
     rx::div().gap_3()
         .child(grid)

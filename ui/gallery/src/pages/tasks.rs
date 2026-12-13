@@ -153,7 +153,7 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>, tasks: rx::Input<'b, Vec<Task>>) -> rx::Vie
                     rx::row().items_center()
                         .gap_2()
                         .on(KeyDown, move |cx, event| if event.is(Key::Enter) { add(cx) })
-                        .item(rx::div().child(rx::components::TextInput::new(draft).id(Ids::NewTask).placeholder(M::WhatNeedsDoing).label(M::NewTask)), |it| it.flex_1())
+                        .child(rx::div().child(rx::components::TextInput::new(draft).id(Ids::NewTask).placeholder(M::WhatNeedsDoing).label(M::NewTask)).flex_1())
                         .child(Button::new(M::Add).id(Ids::Add).icon(IconName::Plus).primary().on_click(move |cx| add(cx))),
                 )
                 .child(
@@ -216,7 +216,7 @@ fn task_row<'c, 'b: 'c>(cx: &mut rx::Sub<'c, 'b>, tasks: rx::Input<'c, Vec<Task>
                 .on(Click, move |cx, _| edit(cx, |task| task.done = !task.done))
                 .child(rx::show(move |cx| done(cx)).then(|_| rx::icon(IconName::Check).size(Axes::BOTH, px(12.0)).into())),
         )
-        .item(rx::div().text_sm().style_with(move |cx, s| if done(cx) { s.line_through().text_color(colors().muted_foreground) } else { s }).child(rx::text(move |cx| Text::data(cx[task].title.clone()))), |it| it.flex_1())
+        .child(rx::div().text_sm().style_with(move |cx, s| if done(cx) { s.line_through().text_color(colors().muted_foreground) } else { s }).child(rx::text(move |cx| Text::data(cx[task].title.clone()))).flex_1())
         .child(rx::components::with_tooltip(
             rx::button().aria_label(M::ChangePriority)
                 .on(Click, move |cx, _| edit(cx, |task| task.priority = task.priority.next()))
