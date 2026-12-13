@@ -56,7 +56,9 @@ strongest part. What is left is finishing and removing.
 - [ ] **R4: per-row sharing.** Template rows share layout and paint
   records. Check: per-row memory at 5,000 rows measured and recorded in
   PERFORMANCE.md, below the target set in §2.
-- [ ] **A7: ownership as built** written down (the §4 design record).
+- [x] **A7: ownership as built** written down (the §4 design record).
+  `docs/design/OWNERSHIP.md` §4: who owns what, as a table, and the
+  original plan with why it was dropped.
 - [x] **Parallelism decided (Q, A6).** Either 3× at 4 threads on every bench
   operation, or the pool removed from the passes it does not speed up.
   Check: the bench table for 1 and 4 threads in PERFORMANCE.md.

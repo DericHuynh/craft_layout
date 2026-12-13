@@ -173,28 +173,58 @@ nothing for them.
 
 ## 4. Ownership and borrowing
 
-**Where the space lives.** In the `Cx`, as one family record of a new
-kind (a space) whose column storage the record owns, as a `KeyedCol` owns
-its values. Its owner (craft_ui) gets `&mut` access to the columns between
-rule runs (`cx.space_mut(space)`), the same discipline `KeyedCol` keeps
-with `UnsafeCell` today, checked in debug builds by a borrow flag. Rules
-read members through `&Cx` and get edges; stages run as the space's
-producer when a read finds it stale (today's `on_round` seam and
-`ensure_layout`, made the producer's ordinary pull).
+As built (2026-12-13). The plan below this section's first draft put the
+space and its columns *in* the `Cx` as one family record. What was built
+keeps the columns out and puts only the edges in (§7, "§4 as built: the
+split", with its measurements). The original plan is kept at the end of
+this section for the record.
 
-**What `Graph` keeps.** Window state: focus, pointer, overlays, the
-compositor, damage, a11y ids, the theme. `graph::with` stops holding
-element data; `Live` (the scene glue's thread-local) goes.
+**Who owns what.**
 
-**craft_scene** becomes the stages' library over a space (resolve, decl,
-layout, its `Grammar`), not a store of its own. Its keyed collections and
-projections, `Scene::insert_as`, `apply` and `Live`'s write-through go.
-Its tests move to a space built in the test.
+| Owner | Holds | Borrowed as |
+|---|---|---|
+| `Elements` (craft_ui, one per window) | the `Space` (links, generations, free slots; `Arc`, shared with craft_scene and craft_flat), each element's `Node` and its boxed `Extra` (handlers, scroll, tokens read, kept style, flash scope, reading order, live-region text, …), the rectangle record | plain fields: `&` to read, `&mut` between rule runs; the borrow checker checks them |
+| `Rects` (craft_scene, `Rc` shared by `Elements` and the scene's layout) | per slot: the published base, the engine's own corner and size (`Placed`), and the runs of long lists' rows with their shifts | `&self` throughout: cell columns (`craft_space::Column`) and one `RefCell` for the runs; a rebase moves base and corner together |
+| `Live` (the scene beside the store, owned by `Elements`) | craft_scene's columns over the same space (style, kind, scroll, anchor interned as `Own`; resolved style; measured texts) and craft_flat's tree | lent to each pass |
+| `WindowState` (craft_ui) | window state only: pointer, focus, overlays, compositor, damage, a11y ids, theme, text system, and registries of the few elements that set a rare feature (`themed`, `flash_scopes`, `sticky`, `concentric`, …: lists of `El`, pruned lazily) | `Graph<'a>`, a view made per access (`graph::with`, `peek`), lends state and columns together; `Deref` to the state, so columns and state borrow apart |
+| The `Cx` (craft_planes) | rules, their values and edges, and one *member* per slot some rule read (bounds, scroll range, state word, children list, caret place): no element data, only readers | through `Cx::get`; a member is made by its first read |
 
-**Writes.** Mounting writes `links`, `kind`, `own`, `content` directly,
-not through a store and then a scene transaction. A binding's delivery
-writes its attribute's column (U1 made it a direct set already; the
-target becomes a column, not `Node`'s field).
+**Reads.** A rule reads element data through the graph's API (bounds,
+ranges, states), which reads the members of the slots the value depends
+on and then the columns directly.
+
+**Changes.** While any rule reads geometry, the stages list what they
+changed (`elements::Touched`: rectangles written, styles resolved,
+links, moves, scrolls, run shifts). The root's round hook hands the lists
+to `Cx::touch`, which wakes those members' readers alone; past 16,384
+slots, a resize or a rebuilt scene, every reader runs again.
+
+**Writes.** Mounting creates the element in `Elements` and the scene's
+columns in one step; a binding's delivery sets its target's field
+directly (U1). craft_scene is still a store of its own over the shared
+space: its `Own` record interns the style, kind, scroll and anchor so a
+pass compares one id per element. It goes when the scene reads
+`Elements`' record and is told of changes instead (A4's remainder).
+
+**Threads.** The columns are plain data, so a stage may split them: style
+resolution and the layout solve do (`PERFORMANCE.md`, "Threads"). Rules
+run on the solving thread.
+
+**What it gives up.** A new kind of element read takes a column of
+members and a place in `Touched`. Handles are checked by the space's
+generations, not by a brand.
+
+**The original plan (not built).** The space in the `Cx`, as one family
+record of a new kind whose column storage the record owns, as a
+`KeyedCol` owns its values. Its owner would get `&mut` access between rule
+runs (`cx.space_mut(space)`), checked in debug builds by a borrow flag;
+rules would read members through `&Cx` and get edges; stages would run as
+the space's producer when a read finds it stale. `Graph` would keep window
+state alone; craft_scene would become the stages' library over a space,
+its keyed collections, `insert_as`, `apply` and `Live` gone. It was
+dropped because putting the columns in the `Cx` meant `UnsafeCell` borrows
+the compiler cannot check, and a stage could not split a column across
+threads; the split above keeps both.
 
 ## 5. What it buys
 
