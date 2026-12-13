@@ -229,6 +229,9 @@ pub(super) struct Site<'b> {
     /// What its rows may hold differently (`holes`): analysis only.
     own: Vec<super::holes::Own>,
     fixed_text: bool,
+    /// Its fixed text is a message: the same in every row, but not in
+    /// every locale.
+    message: bool,
 }
 
 /// Whether every element of `view` can be a site: no component, region or
@@ -287,9 +290,10 @@ fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::elemen
     use super::holes::{HoleKind, Own};
     let mut own = Vec::new();
     let fixed_text = matches!(text, Some(super::element::TextRule::Fixed(_)));
+    let message = matches!(&text, Some(super::element::TextRule::Fixed(t)) if t.key().is_some());
     if matches!(text, Some(super::element::TextRule::Built(_))) { own.push(Own { kind: HoleKind::Text, layout: true, paint: true }); }
     let text = match text {
-        Some(super::element::TextRule::Fixed(t)) => Some(super::element::TextRule::Built(Box::new(move |_| (*t).clone()))),
+        Some(super::element::TextRule::Fixed(t)) => Some(super::element::TextRule::Built(super::element::fixed_text(*t))),
         other => other,
     };
     let text = match text {
@@ -386,7 +390,7 @@ fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::elemen
     });
     let mut sites = Vec::new();
     for child in children { compile(cx, table, rows, child, &mut sites); }
-    Site { kind, made_at, made, layers, image, live, arrows, names, text, own_theme, tests, themed, layout, style, focusable, modal, icon, semantics, binds, handlers, children: sites, own, fixed_text }
+    Site { kind, made_at, made, layers, image, live, arrows, names, text, own_theme, tests, themed, layout, style, focusable, modal, icon, semantics, binds, handlers, children: sites, own, fixed_text, message }
 }
 
 /// `sites`' holes (`holes`): each site's own, in preorder, and a state
@@ -397,7 +401,7 @@ fn analyse(sites: &[Site<'_>]) -> super::holes::TemplateHoles {
     fn walk(sites: &[Site<'_>], depth: usize, out: &mut TemplateHoles) {
         for site in sites {
             let at = out.sites.len();
-            out.sites.push(SiteHoles { depth, kind: format!("{:?}", site.kind), made_at: site.made_at, end: 0, fixed_text: site.fixed_text });
+            out.sites.push(SiteHoles { depth, kind: format!("{:?}", site.kind), made_at: site.made_at, end: 0, fixed_text: site.fixed_text, message: site.message });
             for own in &site.own { out.holes.push(Hole { site: at, kind: own.kind, layout: own.layout, paint: own.paint }); }
             walk(&site.children, depth + 1, out);
             out.sites[at].end = out.sites.len();
@@ -523,21 +527,26 @@ pub(super) fn rows<'b, K: Ord + Clone + 'static, V: 'static>(source: Keyed<'b, K
             let mut sites = Vec::new();
             compile(cx, table, rows.table, view, &mut sites);
             if super::holes::recording() { super::holes::note(analyse(&sites)); }
+            let checked = super::holes::checking().then(|| super::holes::Checked::new(&analyse(&sites)));
             let sites: &'b [Site<'b>] = &**cx.alloc(sites);
             let rekeys: &'b dyn Rekey<'b, K> = cx.alloc(Rekeys { rows, table, source });
             return list(Box::new(move |super::regions::Row { cx, item, .. }| {
                 let key = cx.untracked(item).clone();
+                let checked = checked.clone();
                 View(Inner::Placed(Box::new(move |cx: &mut Ui<'_>, parent: El| {
                     let slot = cx.add_row(table, |cx| { let _ = cx.get(source.within(), &key); });
                     let row = rows.insert(slot, key);
                     let mut tops = Vec::new();
                     instantiate(cx, sites, parent, row, Some(&mut tops));
+                    if let Some(checked) = &checked { checked.add(row.slot, &tops); }
+                    let checked = checked.clone();
                     // Held as long as the row: no room to grow.
                     let tops = tops.into_boxed_slice();
                     cx.on_cleanup(move |cx| {
                         // SAFETY: the table's scope ends after its rows.
                         cx.end_row(unsafe { erase::<_, Table<'_>>(table) }, row.slot);
                         for el in tops { graph::send(Command::Remove(el)); }
+                        if let Some(checked) = &checked { checked.remove(row.slot); }
                         rows.remove(row);
                     });
                 })))

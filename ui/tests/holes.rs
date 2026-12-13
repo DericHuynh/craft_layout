@@ -78,3 +78,166 @@ fn analysis_is_off_unless_asked() {
     let _ = app.frame();
     assert!(take_holes().is_empty());
 }
+
+// Step 2: fragments beside elements.
+
+use craft_ui::rx::holes::{check_fragments, fragments};
+
+/// The inbox's rows, kept for `fragments`.
+fn checked(n: u32) -> Harness {
+    check_fragments(true);
+    let mut app = inbox(n);
+    let _ = app.frame();
+    check_fragments(false);
+    app
+}
+
+#[test]
+fn rows_with_one_key_are_laid_out_alike() {
+    let _app = checked(60);
+    let all = fragments(true);
+    assert_eq!(all.len(), 1);
+    let t = &all[0];
+    println!("rows {} sites {} row fragments {} fragments {} (elements {}) hits {:.1}%", t.rows, t.sites, t.row_fragments, t.fragments, t.rows * t.sites, t.hit_rate() * 100.0);
+    assert_eq!((t.rows, t.sites), (60, 25));
+    assert!(t.mismatches.is_empty(), "{:#?}", t.mismatches);
+    // Shared: the labels, buttons and avatars of every row are one
+    // fragment each, so far fewer fragments than elements.
+    assert!(t.fragments * 2 < t.rows * t.sites, "{} fragments for {} elements", t.fragments, t.rows * t.sites);
+    assert!(t.hits > 0);
+}
+
+#[test]
+fn a_key_without_text_sizes_is_caught() {
+    let _app = checked(60);
+    let t = &fragments(false)[0];
+    assert!(!t.mismatches.is_empty(), "texts of different widths move what follows them");
+    println!("{}", t.mismatches[0]);
+}
+
+#[test]
+fn wrapping_texts_key_by_their_size() {
+    check_fragments(true);
+    let mut app = Harness::rx(300.0, 600.0, move |cx| {
+        let notes = cx.keyed::<u32, String>();
+        for i in 0..30u32 { cx.insert(notes, i, "word ".repeat((i % 7 + 1) as usize * 6)); }
+        let shown = cx.filter(notes, |_, _| true);
+        column().w(px(300.0)).child(for_each_in(shown).template(move |Template { item, .. }| {
+            row().p_2().gap_2()
+                .child(column().size_4().bg(rgb(0x2563eb)))
+                .child(text(move |cx| Text::data(cx[item].clone())).text_sm())
+                .child(label(Text::data("end")))
+                .into()
+        })).into()
+    });
+    let _ = app.frame();
+    check_fragments(false);
+    let t = &fragments(true)[0];
+    assert!(t.mismatches.is_empty(), "{:#?}", t.mismatches);
+    // Seven lengths: seven row fragments, whatever the rows.
+    assert_eq!(t.row_fragments, 7);
+}
+
+#[test]
+fn fragments_are_only_kept_when_asked() {
+    let _app = inbox(5);
+    assert!(fragments(true).iter().all(|t| t.rows == 0 || t.rows != 5), "a template compiled with the check off keeps no rows");
+}
+
+// Messages in a template: the same in every row, not in every locale.
+
+#[messages]
+pub enum RowMsg {
+    #[text("Reply")] Reply,
+}
+
+fn replies(n: u32) -> Harness {
+    Harness::rx(400.0, 600.0, move |cx| {
+        let items = cx.keyed::<u32, u32>();
+        for i in 0..n { cx.insert(items, i, i); }
+        let shown = cx.filter(items, |_, _| true);
+        column().child(for_each_in(shown).template(move |Template { item, .. }| {
+            row().gap_2().child(text(move |cx| Text::data(format!("#{}", cx[item])))).child(label(RowMsg::Reply)).into()
+        })).into()
+    })
+}
+
+#[test]
+fn a_fixed_message_is_marked() {
+    record_holes(true);
+    let mut app = replies(3);
+    let _ = app.frame();
+    record_holes(false);
+    let t = &take_holes()[0];
+    print!("{}", t.render());
+    assert_eq!(t.sites.iter().filter(|s| s.message).count(), 1);
+    assert_eq!(t.count(HoleKind::Text), 1, "the message is not a hole");
+}
+
+#[test]
+fn a_locale_change_reaches_a_templates_messages() {
+    use craft_ui::strings::{self, Locale};
+    let mut app = replies(3);
+    let _ = app.frame();
+    assert_eq!(app.texts().iter().filter(|t| *t == "Reply").count(), 3);
+    env::set(env::Locale, Locale::Pseudo);
+    let _ = app.frame();
+    let pseudo = strings::text(&RowMsg::Reply);
+    let texts = app.texts();
+    env::set(env::Locale, Locale::Translated);
+    assert_ne!(pseudo, "Reply");
+    assert_eq!(texts.iter().filter(|t| **t == pseudo).count(), 3, "{texts:?}");
+}
+
+#[test]
+fn a_locale_change_reaches_a_plain_label() {
+    use craft_ui::strings::{self, Locale};
+    let mut app = Harness::rx(400.0, 300.0, |_cx| column().child(label(RowMsg::Reply)).into());
+    let _ = app.frame();
+    env::set(env::Locale, Locale::Pseudo);
+    let _ = app.frame();
+    let (pseudo, texts) = (strings::text(&RowMsg::Reply), app.texts());
+    env::set(env::Locale, Locale::Translated);
+    let _ = app.frame();
+    assert_eq!(texts, [pseudo]);
+    assert_eq!(app.texts(), ["Reply"], "and back");
+}
+
+#[messages]
+pub enum Greet {
+    #[text("Hello {0}")] Hello(String),
+}
+
+/// French puts the name first.
+struct French;
+impl craft_ui::strings::Strings<Greet> for French {
+    fn text(&self, message: &Greet) -> String {
+        match message { Greet::Hello(name) => format!("{}, bonjour", craft_ui::strings::isolate(name)) }
+    }
+}
+
+#[test]
+fn a_styled_argument_keeps_its_style_in_a_new_language() {
+    let red = rgb(0xdc2626);
+    let mut app = Harness::rx(600.0, 100.0, move |_| column().child(label(Text::from(Greet::Hello("Ana".into())).style_arg(0, move |s| s.text_color(red)))).into());
+    // The red glyphs' left edges.
+    let reds = |app: &Harness| {
+        let scene = app.paint();
+        scene.ops.iter().filter_map(|op| match op {
+            craft_ui::render::PaintOp::Glyphs { color, start, end, .. } if *color == craft_ui::style::Rgba::from(red) => Some((*start..*end).map(|i| scene.glyphs.get(i as usize).x).collect::<Vec<_>>()),
+            _ => None,
+        }).flatten().collect::<Vec<f32>>()
+    };
+    let _ = app.frame();
+    let before = reds(&app);
+    assert_eq!(before.len(), 3);
+    env::set(env::Messages::<Greet>::KEY, std::rc::Rc::new(French));
+    let _ = app.frame();
+    let (texts, after) = (app.texts(), reds(&app));
+    env::set(env::Messages::<Greet>::KEY, std::rc::Rc::new(craft_ui::strings::English));
+    let _ = app.frame();
+    assert_eq!(texts, ["Ana, bonjour"], "translated again in the new strings");
+    assert_eq!(after.len(), 3, "the name is still red");
+    assert!(after[0] < before[0], "where French puts it, first: {before:?} {after:?}");
+    assert_eq!(app.texts(), ["Hello Ana"], "and back");
+}

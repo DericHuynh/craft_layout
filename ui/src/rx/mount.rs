@@ -169,7 +169,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             }
             let (built, borrowed) = match text {
                 Some(super::element::TextRule::Built(f)) => (Some(f), None),
-                Some(super::element::TextRule::Fixed(t)) => (Some(Box::new(move |_: &Ctx<'_>| (*t).clone()) as super::element::TextFn<'_>), None),
+                Some(super::element::TextRule::Fixed(t)) => (Some(super::element::fixed_text(*t)), None),
                 Some(super::element::TextRule::Borrowed(f)) => (None, Some(f)),
                 None => (None, None),
             };

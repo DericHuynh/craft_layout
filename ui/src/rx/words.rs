@@ -39,6 +39,29 @@ struct More {
     args: Vec<Option<(u32, u32)>>,
     /// A message's tooltip, when it has one.
     tooltip: Option<Text>,
+    /// A message's words again, in the locale then (`Text::translated`).
+    again: Option<Again>,
+}
+
+/// A message, kept to translate it again when the locale or its strings
+/// change: how (and which strings would translate it now), what it was
+/// translated with, and the styles its arguments were given
+/// (`Text::style_arg`), each by argument. Not compared: two texts are
+/// equal by what they say now.
+#[derive(Clone)]
+struct Again {
+    translate: alloc::rc::Rc<dyn Fn() -> Text>,
+    strings: alloc::rc::Rc<dyn Fn() -> usize>,
+    with: (crate::strings::Locale, usize),
+    args: Vec<(usize, crate::view::SpanRange)>,
+}
+
+impl PartialEq for Again {
+    fn eq(&self, _: &Again) -> bool { true }
+}
+
+impl core::fmt::Debug for Again {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { f.write_str("Again") }
 }
 
 impl More {
@@ -84,6 +107,26 @@ impl Text {
     fn new(words: impl Into<Cow<'static, str>>, more: More, source: Source) -> Self {
         Text { words: words.into(), more: more.boxed(), source }
     }
+
+    /// A message's words translated again, in the locale now (`None` for
+    /// words that are not a message).
+    pub(crate) fn translated(&self) -> Option<Text> {
+        let again = self.more.as_ref()?.again.as_ref()?;
+        if again.with == (crate::strings::locale(), (again.strings)()) { return Some(self.clone()); }
+        let mut text = (again.translate)();
+        // Its arguments' styles, wherever this translation put them.
+        for &(index, run) in &again.args {
+            let Some(&Some((start, end))) = text.more.as_ref().and_then(|m| m.args.get(index)) else { continue };
+            let more = text.more.get_or_insert_with(Default::default);
+            more.runs.push(crate::view::SpanRange { start, end, ..run });
+            more.runs.sort_by_key(|r| r.start);
+        }
+        if let Some(a) = text.more.as_mut().and_then(|m| m.again.as_mut()) { a.args = again.args.clone(); }
+        Some(text)
+    }
+
+    /// Whether it is a message that can be translated again.
+    pub(crate) fn translates(&self) -> bool { self.more.as_ref().is_some_and(|m| m.again.is_some()) }
 
     /// The byte ranges of its inserted values.
     fn isolates(&self) -> &[(u32, u32)] { self.more.as_ref().map_or(&[], |m| &m.isolates[..]) }
@@ -137,6 +180,7 @@ impl Text {
             let more = self.more.get_or_insert_with(Default::default);
             more.runs.push(run);
             more.runs.sort_by_key(|r| r.start);
+            if let Some(again) = more.again.as_mut() { again.args.push((index, run)); }
         }
         self
     }
@@ -205,8 +249,14 @@ impl<M: crate::name::Message> From<M> for Text {
             Some(range)
         }).collect();
         let key = crate::name::intern(&message);
-        let tooltip = Text::part(message, crate::strings::MessagePart::Tooltip);
-        Text::new(words, More { isolates, args, tooltip, ..More::default() }, Source::Message { key })
+        let tooltip = Text::part(message.clone(), crate::strings::MessagePart::Tooltip);
+        let strings: alloc::rc::Rc<dyn Fn() -> usize> = alloc::rc::Rc::new(|| {
+            crate::strings::installed_strings::<M>().or_else(crate::env::window_value::<crate::env::Messages<M>>)
+                .map_or(0, |s| alloc::rc::Rc::as_ptr(&s) as *const () as usize)
+        });
+        let with = (crate::strings::locale(), strings());
+        let again = Again { translate: alloc::rc::Rc::new(move || Text::from(message.clone())), strings, with, args: Vec::new() };
+        Text::new(words, More { isolates, args, tooltip, again: Some(again), ..More::default() }, Source::Message { key })
     }
 }
 

@@ -281,6 +281,48 @@ A per-row `id` is the commonest. In the hole model it is a hole whose
 value comes from the row's key, so step 3 should take ids as holes. A
 component or region in a row is T1/T2 (§8).
 
+**Step 2, done (2026-12-13).** `rx::holes::check_fragments(true)` keeps
+each template's rows; `fragments(text_sizes)` keys every subtree of every
+row as §4 says (its layout holes' values: a style hole by its resolved,
+interned style; a text hole by its laid-out size; and the size its root
+was given), lays the subtree's rectangles out relative to its root, and
+reports two subtrees with one key laid out differently. It reads the
+elements as laid out; nothing is laid out twice.
+
+Measured on the inbox (`ui/tests/holes.rs`, 60 rows of 25 sites):
+
+| | |
+|---|---:|
+| mismatches | 0 |
+| row fragments (distinct keys of whole rows) | 60 |
+| fragments over every subtree | 284 (for 1,500 elements) |
+| subtrees found, not laid out | 66% |
+
+Every row is its own row fragment: the sender's and the time's widths
+differ row to row and place what follows them. Below the row, sharing
+holds: the avatar, labels, buttons and tags are a few fragments for all
+rows. A key without text sizes is caught (`a_key_without_text_sizes_is_
+caught`), and wrapping texts key by their size (30 rows of 7 lengths: 7
+row fragments).
+
+What it means for step 3: a row's own fragment is about its texts, so a
+row that is not shown still needs its texts measured; what it does not
+need is elements. The shared fragments are the 66%.
+
+**Found on the way: messages and the locale.** A `label(M::..)` was
+translated when built and never again: a live locale change left it in
+the old language, in templates and out. A message's `Text` now keeps a
+way to translate it again (`Text::translated`), and a fixed message's
+rule follows the locale (`element::fixed_text`). The analysis marks such
+sites (`SiteHoles::message`): the same in every row, not in every locale.
+It is translated again when the locale changes (`Env::Settings`) or the
+strings do (`Env::App`: `Installed<M>` or a window's `env::Messages<M>`),
+and only then; the styles given to its arguments (`style_arg`) move to
+where the new translation puts them.
+Tests: `a_locale_change_reaches_a_templates_messages`,
+`a_locale_change_reaches_a_plain_label`,
+`a_styled_argument_keeps_its_style_in_a_new_language`.
+
 ## 12. Expected results *(estimates)*
 
 | | Today | With holes |

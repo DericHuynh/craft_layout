@@ -56,6 +56,9 @@ strongest part. What is left is finishing and removing.
 - [ ] **R4: per-row sharing.** Template rows share layout and paint
   records. Check: per-row memory at 5,000 rows measured and recorded in
   PERFORMANCE.md, below the target set in §2.
+  Route: `docs/design/HoleComponentRearchictecture.md` §11. Step 1 (hole
+  analysis) and step 2 (layout fragments beside elements: 66% of subtree
+  layouts shared on the inbox row, checked by an oracle) are done.
 - [x] **A7: ownership as built** written down (the §4 design record).
   `docs/design/OWNERSHIP.md` §4: who owns what, as a table, and the
   original plan with why it was dropped.

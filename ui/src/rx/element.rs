@@ -9,6 +9,21 @@ use super::*;
 
 pub type TextFn<'b> = Box<dyn Fn(&Ctx<'b>) -> super::Text + 'b>;
 
+/// A fixed text's rule: its words; a message's, translated again when the
+/// locale changes.
+pub(crate) fn fixed_text<'b>(text: super::Text) -> TextFn<'b> {
+    if text.translates() {
+        Box::new(move |cx| {
+            // The locale (a setting) and the strings (the app's).
+            super::env::track(cx, super::env::Env::Settings);
+            super::env::track(cx, super::env::Env::App);
+            text.translated().unwrap_or_else(|| text.clone())
+        })
+    } else {
+        Box::new(move |_| text.clone())
+    }
+}
+
 /// A text element's words: a rule that builds them ([`text`]), or one
 /// that reads the user's words by reference ([`text_of`]).
 pub(crate) enum TextRule<'b> {
@@ -391,7 +406,8 @@ pub fn style() -> StyleRefinement {
 }
 
 /// Words that do not change once built ([`Text`](super::Text)):
-/// `label(M::Save)`, `label(Text::data(name))`.
+/// `label(M::Save)`, `label(Text::data(name))`. A message is translated
+/// again when the locale changes; the user's words stay as given.
 #[track_caller]
 pub fn label<'b>(words: impl Into<super::Text>) -> Element<'b> { words.into().element() }
 

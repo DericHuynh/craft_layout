@@ -7,6 +7,7 @@
 //! [`take_holes`].
 
 use crate::alloc_prelude::*;
+use alloc::rc::Rc;
 use core::cell::{Cell, RefCell};
 
 /// What a row may hold differently at one site.
@@ -52,6 +53,10 @@ pub struct SiteHoles {
     pub end: usize,
     /// Its text is the same in every row (`label("...")`): no hole.
     pub fixed_text: bool,
+    /// That fixed text is a message: the same in every row, but not in
+    /// every locale (a locale's change relays the fragments holding it, as
+    /// a theme's does).
+    pub message: bool,
 }
 
 /// A template's sites and holes.
@@ -123,7 +128,7 @@ impl TemplateHoles {
             let reads: Vec<String> = self.holes.iter().enumerate().filter(|(_, h)| h.site >= i && h.site < site.end && h.layout).map(|(n, _)| format!("h{n}")).collect();
             let file = site.made_at.file().rsplit('/').next().unwrap_or("");
             let _ = writeln!(out, "{:>3} {}{}{} {}:{} own [{}] layout reads [{}]",
-                i, "  ".repeat(site.depth), site.kind, if site.fixed_text { " (fixed text)" } else { "" },
+                i, "  ".repeat(site.depth), site.kind, if site.message { " (fixed message)" } else if site.fixed_text { " (fixed text)" } else { "" },
                 file, site.made_at.line(), own.join(" "), reads.join(" "));
         }
         let _ = writeln!(out, "sites {}, holes {} (text {}, style {}, cond {}, state {}, input {}, a11y {}), layout holes {}, subtrees reading none {}",
@@ -159,3 +164,156 @@ pub(crate) fn recording() -> bool { RECORD.with(|r| r.get()) }
 pub fn take_holes() -> Vec<TemplateHoles> { RECORDED.with(|r| core::mem::take(&mut *r.borrow_mut())) }
 
 pub(crate) fn note(holes: TemplateHoles) { RECORDED.with(|r| r.borrow_mut().push(holes)); }
+
+// ---------------------------------------------------------------------
+// Step 2: fragments beside elements.
+//
+// With [`check_fragments`] on, each template compiled since keeps its rows'
+// elements. [`fragments`] then keys every subtree of every row by what a
+// fragment would be keyed by (its layout holes' values: a style hole's
+// resolved style, a text hole's laid-out size; and the size its root was
+// given), lays the elements' rectangles out relative to the subtree's root,
+// and checks that two subtrees with one key were laid out alike. The
+// elements are laid out as always: this only reads them.
+
+/// A template whose rows [`fragments`] reads.
+pub(crate) struct Checked {
+    sites: Vec<Keyed>,
+    /// Each row's top elements, by row slot.
+    rows: RefCell<alloc::collections::BTreeMap<u32, Box<[crate::graph::El]>>>,
+}
+
+/// What a site gives a key: its subtree's end, and whether its style or
+/// its laid-out size is part of the keys of the subtrees holding it.
+#[derive(Clone, Copy)]
+struct Keyed { end: usize, style: bool, text: bool, at: &'static core::panic::Location<'static> }
+
+impl Checked {
+    pub(crate) fn new(holes: &TemplateHoles) -> Rc<Checked> {
+        let sites = holes.sites.iter().enumerate().map(|(i, s)| {
+            let own = |k: &[HoleKind]| holes.holes.iter().any(|h| h.site == i && h.layout && k.contains(&h.kind));
+            Keyed { end: s.end, style: own(&[HoleKind::Style, HoleKind::Conditions, HoleKind::State]), text: own(&[HoleKind::Text]), at: s.made_at }
+        }).collect();
+        let checked = Rc::new(Checked { sites, rows: RefCell::new(Default::default()) });
+        CHECKED.with(|c| c.borrow_mut().push(Rc::downgrade(&checked)));
+        checked
+    }
+
+    pub(crate) fn add(&self, row: u32, tops: &[crate::graph::El]) { self.rows.borrow_mut().insert(row, tops.into()); }
+
+    pub(crate) fn remove(&self, row: u32) { self.rows.borrow_mut().remove(&row); }
+}
+
+crate::local::ui_local! {
+    static CHECK: Cell<bool> = Cell::new(false);
+    static CHECKED: RefCell<Vec<alloc::rc::Weak<Checked>>> = RefCell::new(Vec::new());
+}
+
+/// Whether each template compiled from now on keeps its rows for
+/// [`fragments`].
+pub fn check_fragments(on: bool) { CHECK.with(|c| c.set(on)); }
+
+pub(crate) fn checking() -> bool { CHECK.with(|c| c.get()) }
+
+/// One template's rows as fragments ([`fragments`]).
+#[derive(Clone, Debug, Default)]
+pub struct TemplateFragments {
+    /// Rows read, and sites a row.
+    pub rows: usize,
+    pub sites: usize,
+    /// Distinct keys of whole rows: the row fragments a list would keep.
+    pub row_fragments: usize,
+    /// Distinct keys over every subtree: every fragment kept, each once.
+    pub fragments: usize,
+    /// Subtrees whose key was another row's (a fragment found, not laid
+    /// out).
+    pub hits: usize,
+    /// Subtrees with one key laid out differently: what a fragment keyed so
+    /// would have got wrong. Empty when the keys hold everything a layout
+    /// reads.
+    pub mismatches: Vec<String>,
+}
+
+impl TemplateFragments {
+    /// The share of subtrees found, not laid out.
+    pub fn hit_rate(&self) -> f64 { if self.rows == 0 { 0.0 } else { self.hits as f64 / (self.rows * self.sites) as f64 } }
+}
+
+/// The templates kept since [`check_fragments`] was turned on, as
+/// fragments (see the section above). `text_sizes`: whether a text hole's
+/// size is in its keys (off, to see the check catch a key that misses
+/// what a layout reads).
+pub fn fragments(text_sizes: bool) -> Vec<TemplateFragments> {
+    let checked: Vec<Rc<Checked>> = CHECKED.with(|c| {
+        let mut c = c.borrow_mut();
+        c.retain(|w| w.strong_count() > 0);
+        c.iter().filter_map(|w| w.upgrade()).collect()
+    });
+    crate::graph::peek(|graph| checked.iter().map(|t| fragments_of(graph, t, text_sizes)).collect()).unwrap_or_default()
+}
+
+fn fragments_of(graph: &mut crate::graph::Graph, t: &Checked, text_sizes: bool) -> TemplateFragments {
+    use alloc::collections::BTreeMap;
+    type Rect = Option<[i64; 4]>;
+    let n = t.sites.len();
+    let mut out = TemplateFragments { sites: n, ..Default::default() };
+    // Per site: key -> (the row first laid out so, its subtree's rects).
+    let mut kept: Vec<BTreeMap<Vec<i64>, (u32, Vec<Rect>)>> = (0..n).map(|_| BTreeMap::new()).collect();
+    let rows = t.rows.borrow();
+    for (&row, tops) in rows.iter() {
+        // The row's elements in preorder: one a site.
+        let mut els = Vec::with_capacity(n);
+        let mut stack: Vec<crate::graph::El> = tops.iter().rev().copied().collect();
+        while let Some(el) = stack.pop() {
+            els.push(el);
+            let kids = graph.children(el);
+            stack.extend(kids.into_iter().rev());
+        }
+        if els.len() != n {
+            out.mismatches.push(format!("row {row}: {} elements for {n} sites", els.len()));
+            continue;
+        }
+        out.rows += 1;
+        let rect = |el| -> Rect { graph.elements().layout(el).map(|r| [r.x[0].units(), r.y[0].units(), r.x[1].units(), r.y[1].units()]) };
+        let rects: Vec<Rect> = els.iter().map(|&el| rect(el)).collect();
+        // Each site's contribution to the keys holding it.
+        let own: Vec<Vec<i64>> = (0..n).map(|i| {
+            let s = t.sites[i];
+            let mut k = Vec::new();
+            if s.style {
+                let style = graph.data(els[i]).map_or(0, |d| alloc::sync::Arc::as_ptr(&*d.style) as usize as i64);
+                k.push(style);
+            }
+            if s.text && text_sizes {
+                let r = rects[i].unwrap_or([0; 4]);
+                k.extend([r[2] - r[0], r[3] - r[1]]);
+            }
+            k
+        }).collect();
+        for i in 0..n {
+            let end = t.sites[i].end;
+            let Some(root) = rects[i] else {
+                // Not laid out (hidden): nothing to keep below it.
+                continue;
+            };
+            let mut key = alloc::vec![(root[2] - root[0]), (root[3] - root[1])];
+            for (j, o) in own.iter().enumerate().take(end).skip(i) { if !o.is_empty() { key.push(j as i64); key.extend(o); } }
+            let local: Vec<Rect> = rects[i..end].iter().map(|r| r.map(|r| [r[0] - root[0], r[1] - root[1], r[2] - root[0], r[3] - root[1]])).collect();
+            match kept[i].get(&key) {
+                Some((first, was)) => {
+                    out.hits += 1;
+                    if *was != local && out.mismatches.len() < 8 {
+                        let at = t.sites[i].at;
+                        let differs = was.iter().zip(&local).position(|(a, b)| a != b).unwrap_or(0);
+                        out.mismatches.push(format!("site {i} ({}:{}): rows {first} and {row} share a key but element {} of the subtree is at {:?} and {:?}",
+                            at.file().rsplit('/').next().unwrap_or(""), at.line(), differs, was[differs], local[differs]));
+                    }
+                }
+                None => { kept[i].insert(key, (row, local)); }
+            }
+        }
+    }
+    out.row_fragments = kept.first().map_or(0, |k| k.len());
+    out.fragments = kept.iter().map(|k| k.len()).sum();
+    out
+}
