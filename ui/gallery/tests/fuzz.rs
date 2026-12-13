@@ -152,7 +152,11 @@ fn update_flashes_cover_every_change() {
 /// scroll container in a scrolled page its own layer without damaging the
 /// page's layer where it had painted.
 #[test]
-fn seeds_that_found_bugs() {
+fn seed_that_found_a_bug_1() {
     fuzz(1, 200, false);
+}
+
+#[test]
+fn seed_that_found_a_bug_2() {
     fuzz(2 ^ 0x9e37_79b9_7f4a_7c15, 200, true);
 }

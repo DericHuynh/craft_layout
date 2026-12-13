@@ -985,27 +985,108 @@ fn local_transform_of(style: &crate::style::Style, bounds: &Bounds, as_layer: bo
     Affine2 { sx: t.scale[0], sy: t.scale[1], tx: ox + t.translate[0] - t.scale[0] * ox, ty: oy + t.translate[1] - t.scale[1] * oy }
 }
 
+/// What an element's own transform does to the transform `total` below it
+/// (`transform_of`'s step): nothing (`None`), its style's transform about
+/// its bounds, or, sticky, its hold in view and then that.
+enum Own {
+    None,
+    Local(Affine2),
+    Sticky(Affine2, (f32, f32)),
+}
+
+impl Own {
+    fn of(view: ElView<'_>) -> Own {
+        let (Some(data), Some(rect)) = (view.context(), view.layout()) else { return Own::None };
+        let bounds = Bounds::new(crate::math::px(rect.x[0]), crate::math::px(rect.y[0]), crate::math::px(rect.x[1] - rect.x[0]), crate::math::px(rect.y[1] - rect.y[0]));
+        match data.style.sticky {
+            // Held in view first, then its own transform about where it holds.
+            Some(insets) => {
+                let (dx, dy) = sticky_offset(view, insets, &bounds);
+                let held = Bounds::new(bounds.x + dx, bounds.y + dy, bounds.width, bounds.height);
+                Own::Sticky(local_transform(&data.style, &held), (dx, dy))
+            }
+            None if data.style.transform.is_none() => Own::None,
+            None => Own::Local(local_transform_of(&data.style, &bounds, data.effect_root)),
+        }
+    }
+
+    fn apply(self, total: Affine2) -> Affine2 {
+        match self {
+            Own::None => total,
+            Own::Local(local) => local.after(total),
+            Own::Sticky(local, (dx, dy)) => local.after(Affine2 { sx: 1.0, sy: 1.0, tx: dx, ty: dy }.after(total)),
+        }
+    }
+}
+
+crate::local::window_local! {
+    /// While the oracle's full paint walks (`Graph::full_paint`), when the
+    /// tree holds still: each element's `transform_of`, by slot.
+    static TRANSFORMS: core::cell::RefCell<Option<Vec<Option<(El, Affine2)>>>> = core::cell::RefCell::new(None);
+}
+
+/// Keeps `transform_of`'s values while `f` runs, which changes nothing
+/// they read (layout, styles, scroll offsets, effect roots).
+pub(crate) fn transforms_kept<R>(f: impl FnOnce() -> R) -> R {
+    let was = TRANSFORMS.with(|memo| memo.borrow_mut().replace(Vec::new()));
+    let r = f();
+    TRANSFORMS.with(|memo| *memo.borrow_mut() = was);
+    r
+}
+
 /// The transform from `el`'s layout coordinates to where it shows: its own
 /// and every ancestor's, innermost first.
+///
+/// Kept (`transforms_kept`): an element with no transform of its own shows
+/// as its parent does, the very value (`Own::None` leaves `total` as it
+/// is), so only elements with one walk their ancestors, and each element
+/// is reached once.
 pub(crate) fn transform_of(el: ElView<'_>) -> Affine2 {
     if TRANSFORMED.with(core::cell::Cell::get) == 0 {
         return Affine2::IDENTITY;
     }
+    let kept = TRANSFORMS.with(|memo| memo.borrow().is_some());
+    if !kept {
+        return transform_walk(el);
+    }
+    let get = |view: ElView<'_>| TRANSFORMS.with(|memo| {
+        let memo = memo.borrow();
+        let id = view.id();
+        memo.as_ref()?.get(id.slot_index()).copied().flatten().filter(|&(at, _)| at == id).map(|(_, t)| t)
+    });
+    // Up to the first element whose value is known or has a transform of
+    // its own; those below it show as it does.
+    let mut path = Vec::new();
+    let mut at = Some(el);
+    let total = loop {
+        let Some(view) = at else { break Affine2::IDENTITY };
+        if let Some(t) = get(view) { break t; }
+        if !matches!(Own::of(view), Own::None) {
+            let t = transform_walk(view);
+            path.push(view.id());
+            break t;
+        }
+        path.push(view.id());
+        at = view.parent();
+    };
+    TRANSFORMS.with(|memo| {
+        if let Some(memo) = memo.borrow_mut().as_mut() {
+            for id in path {
+                let i = id.slot_index();
+                if memo.len() <= i { memo.resize(i + 1, None); }
+                memo[i] = Some((id, total));
+            }
+        }
+    });
+    total
+}
+
+/// `transform_of`, every ancestor walked.
+fn transform_walk(el: ElView<'_>) -> Affine2 {
     let mut total = Affine2::IDENTITY;
     let mut at = Some(el);
     while let Some(view) = at {
-        if let (Some(data), Some(rect)) = (view.context(), view.layout()) {
-            let bounds = Bounds::new(crate::math::px(rect.x[0]), crate::math::px(rect.y[0]), crate::math::px(rect.x[1] - rect.x[0]), crate::math::px(rect.y[1] - rect.y[0]));
-            total = match data.style.sticky {
-                // Held in view first, then its own transform about where it holds.
-                Some(insets) => {
-                    let (dx, dy) = sticky_offset(view, insets, &bounds);
-                    let held = Bounds::new(bounds.x + dx, bounds.y + dy, bounds.width, bounds.height);
-                    local_transform(&data.style, &held).after(Affine2 { sx: 1.0, sy: 1.0, tx: dx, ty: dy }.after(total))
-                }
-                None => local_transform_of(&data.style, &bounds, data.effect_root).after(total),
-            };
-        }
+        total = Own::of(view).apply(total);
         at = view.parent();
     }
     total

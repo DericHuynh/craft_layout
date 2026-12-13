@@ -237,11 +237,15 @@ fn compare(name: &str, scene: fn(&mut dyn Engine, usize) -> Scene, n: usize) {
     println!("  {:<22} {:>10} B {:>10} B {:>7.1}x", "heap per node", flat.bytes / flat.nodes as isize, layout.bytes / layout.nodes as isize, layout.bytes as f64 / flat.bytes as f64);
 }
 
+// One test a size, run side by side.
 #[test]
-fn speed_and_memory() {
-    for n in [1_000, 10_000] { compare(&format!("list of {n} rows"), list, n); }
-    for n in [300, 3_000] { compare(&format!("grid of {n} cards"), cards, n); }
-}
+fn speed_and_memory_list_1k() { compare("list of 1000 rows", list, 1_000); }
+#[test]
+fn speed_and_memory_list_10k() { compare("list of 10000 rows", list, 10_000); }
+#[test]
+fn speed_and_memory_grid_300() { compare("grid of 300 cards", cards, 300); }
+#[test]
+fn speed_and_memory_grid_3k() { compare("grid of 3000 cards", cards, 3_000); }
 
 /// For a profiler: same-lines text edits in a list of 10,000 rows.
 #[test]

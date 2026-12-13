@@ -522,14 +522,13 @@ impl Pair {
 /// `SALT=<n>`: other trees than the default stream's, by seed xor `n`.
 fn salt() -> u64 { std::env::var("SALT").ok().and_then(|v| v.parse().ok()).unwrap_or(0) }
 
+/// `SURVEY=1`: every failing seed of the edit runs counted, none
+/// minimized. Does nothing otherwise.
 #[test]
-fn the_prototype_lays_out_as_layout_tree_through_edits() {
+fn survey_failing_seeds() {
     let window = [PX * 640, PX * 480];
     // Every container's summary kept, so edits exercise them.
     craft_flat::WIDE.store(0, std::sync::atomic::Ordering::Relaxed);
-    let mut checked = 0;
-    let (mut visited, mut total, mut multiline, mut cycles, mut grid_rows, mut stale) = (0, 0, 0, 0, 0, 0);
-    // `SURVEY=1`: every failing seed counted, none minimized.
     if std::env::var("SURVEY").is_ok() {
         let failed: Vec<u64> = (0..1000u64).filter(|&seed| std::panic::catch_unwind(|| {
             let mut rng = StdRng::seed_from_u64(seed ^ salt());
@@ -550,8 +549,31 @@ fn the_prototype_lays_out_as_layout_tree_through_edits() {
         }).is_err()).collect();
         panic!("{} seeds failed: {failed:?}", failed.len());
     }
+}
+
+// The seeds in four parts, each its own test, run side by side.
+
+#[test]
+fn the_prototype_lays_out_as_layout_tree_through_edits_0() { prototype_through_edits(0..250); }
+#[test]
+fn the_prototype_lays_out_as_layout_tree_through_edits_1() { prototype_through_edits(250..500); }
+#[test]
+fn the_prototype_lays_out_as_layout_tree_through_edits_2() { prototype_through_edits(500..750); }
+#[test]
+fn the_prototype_lays_out_as_layout_tree_through_edits_3() { prototype_through_edits(750..1000); }
+
+/// Seeds `seeds` (from `FROM=<n>` on): each a random tree built, then 30
+/// random edits, every solve checked against a solve from scratch and
+/// against LayoutTree.
+fn prototype_through_edits(seeds: std::ops::Range<u64>) {
+    let window = [PX * 640, PX * 480];
+    // Every container's summary kept, so edits exercise them.
+    craft_flat::WIDE.store(0, std::sync::atomic::Ordering::Relaxed);
+    let mut checked = 0;
+    let (mut visited, mut total, mut multiline, mut cycles, mut grid_rows, mut stale) = (0, 0, 0, 0, 0, 0);
     let from: u64 = std::env::var("FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
-    for seed in from..1000u64 {
+    let count = (seeds.end - seeds.start) as usize;
+    for seed in seeds.start.max(from)..seeds.end {
         let mut rng = StdRng::seed_from_u64(seed ^ salt());
         let mut pair = Pair::new(&mut rng);
         for _ in 0..rng.random_range(1..60) { pair.add(&mut rng); }
@@ -578,8 +600,11 @@ fn the_prototype_lays_out_as_layout_tree_through_edits() {
     }
     println!("solves laid out {visited} of {total} nodes ({:.0}%); {multiline} wraps seen breaking into lines", 100.0 * visited as f64 / total as f64);
     println!("{cycles} checks not compared: LayoutTree found a cycle; {stale}: its incremental solve was stale; {grid_rows} grids seen with several rows");
-    assert!(grid_rows > 1000, "grids have several rows");
-    assert!(multiline > 1000, "wraps break into lines");
+    // About eighteen of each a seed: at least one.
+    if from <= seeds.start {
+        assert!(grid_rows > count, "grids have several rows");
+        assert!(multiline > count, "wraps break into lines");
+    }
     println!("{checked} node checks, all exact");
 }
 

@@ -119,11 +119,15 @@ impl Graph<'_> {
         let mut paint = FullPaint { segments: Vec::new(), units: Vec::new(), uncovered: None, scoped: None, tiles: Vec::new() };
         let body = self.body;
         let place = Place::root(self.viewport_px());
-        self.full_paint_node(body, &Inherited::root(), &place, &mut paint, None);
+        // The tree holds still while it walks: transforms are kept.
+        super::transforms_kept(|| self.full_paint_node(body, &Inherited::root(), &place, &mut paint, None));
         self.restore_effects(roots);
         if !self.compositor.layers.is_empty() {
-            let root = self.scoped_units(&self.scope_of(None));
-            let layers = (0..self.compositor.layers.len()).map(|i| (self.compositor.layers[i].id, self.scoped_units(&self.scope_of(Some(i))))).collect();
+            let (root, layers) = super::transforms_kept(|| {
+                let root = self.scoped_units(&self.scope_of(None));
+                let layers = (0..self.compositor.layers.len()).map(|i| (self.compositor.layers[i].id, self.scoped_units(&self.scope_of(Some(i))))).collect();
+                (root, layers)
+            });
             paint.scoped = Some(Scoped { root, layers });
         }
         paint
@@ -329,10 +333,10 @@ fn translates(a: &ModelUnit, b: &ModelUnit, by: (i32, i32), (x, y): (i32, i32), 
 /// the units' edges cut it into has, in the new frame, the old frame's
 /// stack `by` back with each unit moved (`corresponds` in
 /// `proofs/repaint.rs`).
-fn check_moved_cells(old: &[ModelUnit], new: &[ModelUnit], piece: &IRect, by: (i32, i32), scale: f32) -> Result<(), String> {
+fn check_moved_cells(old: &[&ModelUnit], new: &[&ModelUnit], piece: &IRect, by: (i32, i32), scale: f32) -> Result<(), String> {
     let back = super::shifted(*piece, (-by.0, -by.1));
-    let old: Vec<ModelUnit> = old.iter().filter(|u| damage::intersects(&u.footprint, &back)).cloned().collect();
-    let new: Vec<ModelUnit> = new.iter().filter(|u| damage::intersects(&u.footprint, piece)).cloned().collect();
+    let old: Vec<&ModelUnit> = old.iter().copied().filter(|u| damage::intersects(&u.footprint, &back)).collect();
+    let new: Vec<&ModelUnit> = new.iter().copied().filter(|u| damage::intersects(&u.footprint, piece)).collect();
     let (mut xs, mut ys) = (vec![piece.x0, piece.x1], vec![piece.y0, piece.y1]);
     let mut edges = |rect: IRect| {
         xs.extend([rect.x0, rect.x1].into_iter().filter(|&x| piece.x0 < x && x < piece.x1));
@@ -361,8 +365,9 @@ fn check_moved_cells(old: &[ModelUnit], new: &[ModelUnit], piece: &IRect, by: (i
     ys.sort_unstable();
     ys.dedup();
     for &y in &ys[..ys.len() - 1] {
+        let (old_row, new_row) = (band(&old, y - by.1), band(&new, y));
         for &x in &xs[..xs.len() - 1] {
-            let (a, b) = (stack(&old, x - by.0, y - by.1), stack(&new, x, y));
+            let (a, b) = (stack(old_row.iter().copied(), x - by.0, y - by.1), stack(new_row.iter().copied(), x, y));
             let alike = a.0 == b.0 && a.1.len() == b.1.len() && a.1.iter().zip(&b.1).all(|(ua, ub)| translates(ua, ub, by, (x, y), scale));
             if !alike {
                 return Err(format!("pixel ({x}, {y}) a move by {by:?} lands on, outside the damage, is not the old one moved: {a:?} vs {b:?}"));
@@ -378,7 +383,7 @@ fn contains(r: &IRect, x: i32, y: i32) -> bool {
 
 /// The stack at pixel `(x, y)`: the opaque base color (`None`: the
 /// background) and the units covering the pixel after it.
-fn stack(units: &[ModelUnit], x: i32, y: i32) -> (Option<u32>, Vec<&ModelUnit>) {
+fn stack<'a>(units: impl IntoIterator<Item = &'a ModelUnit>, x: i32, y: i32) -> (Option<u32>, Vec<&'a ModelUnit>) {
     let mut base = None;
     let mut over = Vec::new();
     for unit in units {
@@ -395,11 +400,25 @@ fn stack(units: &[ModelUnit], x: i32, y: i32) -> (Option<u32>, Vec<&ModelUnit>) 
     (base, over)
 }
 
+/// The units of `units` whose footprint spans row `y`, in order: a row
+/// of cells' stacks are those of these alone (`stack`), as every cell is
+/// cut at every footprint's edges. Sweeping row by row, each cell looks
+/// at the units across its row, not at all of them.
+fn band<'a>(units: &[&'a ModelUnit], y: i32) -> Vec<&'a ModelUnit> {
+    units.iter().copied().filter(|unit| unit.footprint.y0 <= y && y < unit.footprint.y1).collect()
+}
+
+/// The units that show: those with a footprint (the rest draw nothing,
+/// though a replay holds them), borrowed.
+fn shows(units: &[ModelUnit]) -> Vec<&ModelUnit> {
+    units.iter().filter(|unit| !damage::is_empty(&unit.footprint)).collect()
+}
+
 /// Which units of `old` and `new` an order-preserving matching of equal
 /// units leaves unmatched. Any such matching will do: at a pixel no
 /// unmatched unit covers, both frames have the same covering units in the
 /// same order.
-fn unmatched(old: &[ModelUnit], new: &[ModelUnit]) -> (Vec<bool>, Vec<bool>) {
+fn unmatched(old: &[&ModelUnit], new: &[&ModelUnit]) -> (Vec<bool>, Vec<bool>) {
     let (mut old_free, mut new_free) = (vec![true; old.len()], vec![true; new.len()]);
     let mut prefix = 0;
     while prefix < old.len() && prefix < new.len() && old[prefix] == new[prefix] {
@@ -413,10 +432,22 @@ fn unmatched(old: &[ModelUnit], new: &[ModelUnit]) -> (Vec<bool>, Vec<bool>) {
         new_free[new.len() - 1 - suffix] = false;
         suffix += 1;
     }
-    // The middle: match each old unit to the next equal new unit.
+    // The middle: match each old unit to the next equal new unit. The new
+    // units are listed by a cheap key (equal units have equal keys), in
+    // order, so the next equal one is found among those with its key from
+    // the first at or past `next`: the same matching as a scan forward,
+    // without rereading the units between.
+    let key = |unit: &ModelUnit| (unit.footprint.x0, unit.footprint.y0, unit.footprint.x1, unit.footprint.y1, unit.color);
+    let end = new.len() - suffix;
+    let mut by_key: alloc::collections::BTreeMap<_, Vec<usize>> = alloc::collections::BTreeMap::new();
+    for j in prefix..end {
+        by_key.entry(key(new[j])).or_default().push(j);
+    }
     let mut next = prefix;
     for i in prefix..old.len() - suffix {
-        if let Some(j) = (next..new.len() - suffix).find(|&j| new[j] == old[i]) {
+        let Some(at) = by_key.get(&key(old[i])) else { continue };
+        let from = at.partition_point(|&j| j < next);
+        if let Some(&j) = at[from..].iter().find(|&&j| new[j] == old[i]) {
             old_free[i] = false;
             new_free[j] = false;
             next = j + 1;
@@ -522,7 +553,6 @@ pub(crate) fn check_composite(graph: &Graph, before: Option<&FullPaint>, after: 
         return Ok(());
     }
     let canvas = graph.viewport_px();
-    let shows = |units: &[ModelUnit]| -> Vec<ModelUnit> { units.iter().filter(|unit| !damage::is_empty(&unit.footprint)).cloned().collect() };
     let (flat, root) = (shows(&after.units), shows(&scoped.root));
     if let Some(before) = before.filter(|_| !frame.full) {
         let anew: Vec<IRect> = frame.composite.iter().chain(&frame.damage).copied().collect();
@@ -530,7 +560,7 @@ pub(crate) fn check_composite(graph: &Graph, before: Option<&FullPaint>, after: 
             return Err(format!("pixel ({x}, {y}) of the flat frame changed outside the rectangles composited anew ({anew:?})"));
         }
     }
-    struct Port { rect: IRect, by: (i32, i32), clear: u32, units: Vec<ModelUnit> }
+    struct Port<'a> { rect: IRect, by: (i32, i32), clear: u32, units: Vec<&'a ModelUnit> }
     let mut ports = Vec::new();
     for lf in &frame.layers {
         let Some((_, units)) = scoped.layers.iter().find(|(id, _)| *id == lf.id) else { return Err(format!("layer {} composites but has no walk", lf.id)) };
@@ -542,9 +572,9 @@ pub(crate) fn check_composite(graph: &Graph, before: Option<&FullPaint>, after: 
         if damage::is_empty(&region) {
             continue;
         }
-        let meets = |units: &[ModelUnit], by: (i32, i32)| -> Vec<ModelUnit> { units.iter().filter(|u| damage::intersects(&super::shifted(u.footprint, by), &region)).cloned().collect() };
-        let (flat, root) = (meets(&flat, (0, 0)), meets(&root, (0, 0)));
-        let layer_units: Vec<Vec<ModelUnit>> = ports.iter().map(|port| meets(&port.units, port.by)).collect();
+        fn meets<'a>(units: &[&'a ModelUnit], by: (i32, i32), region: &IRect) -> Vec<&'a ModelUnit> { units.iter().copied().filter(|u| damage::intersects(&super::shifted(u.footprint, by), region)).collect() }
+        let (flat, root) = (meets(&flat, (0, 0), &region), meets(&root, (0, 0), &region));
+        let layer_units: Vec<Vec<&ModelUnit>> = ports.iter().map(|port| meets(&port.units, port.by, &region)).collect();
         let (mut xs, mut ys) = (vec![region.x0, region.x1], vec![region.y0, region.y1]);
         let mut edges = |rect: IRect| {
             xs.extend([rect.x0, rect.x1].into_iter().filter(|&x| region.x0 < x && x < region.x1));
@@ -573,18 +603,20 @@ pub(crate) fn check_composite(graph: &Graph, before: Option<&FullPaint>, after: 
         ys.sort_unstable();
         ys.dedup();
         for &y in &ys[..ys.len() - 1] {
+            let (flat_row, root_row) = (band(&flat, y), band(&root, y));
+            let layer_rows: Vec<Vec<&ModelUnit>> = ports.iter().zip(&layer_units).map(|(port, units)| band(units, y - port.by.1)).collect();
             for &x in &xs[..xs.len() - 1] {
-                let shown = stack(&flat, x, y);
+                let shown = stack(flat_row.iter().copied(), x, y);
                 match ports.iter().rposition(|port| contains(&port.rect, x, y)) {
                     None => {
-                        let under = stack(&root, x, y);
+                        let under = stack(root_row.iter().copied(), x, y);
                         if shown != under {
                             return Err(format!("pixel ({x}, {y}), under no layer, is not the canvas's: flat {shown:?}, canvas {under:?}"));
                         }
                     }
                     Some(i) => {
                         let port = &ports[i];
-                        let (base, over) = stack(&layer_units[i], x - port.by.0, y - port.by.1);
+                        let (base, over) = stack(layer_rows[i].iter().copied(), x - port.by.0, y - port.by.1);
                         let alike = shown.0 == Some(base.unwrap_or(port.clear)) && shown.1.len() == over.len() && over.iter().zip(&shown.1).all(|(a, b)| composites(a, b, port.by, (x, y), scale));
                         if !alike {
                             return Err(format!("pixel ({x}, {y}) under layer {i} (at {:?}, clear {:#x}) is not the flat frame's: flat {shown:?}, layer {:?}", port.by, port.clear, (base, over)));
@@ -607,15 +639,14 @@ pub(crate) fn check_flashes(before: &FullPaint, after: &FullPaint, frame: &Frame
     if frame.full {
         return if flashes.iter().any(|f| f.kind == UpdateKind::Full) { Ok(()) } else { Err(format!("a full frame records no full flash: {flashes:?}")) };
     }
-    let canvas_units = |paint: &FullPaint| -> Vec<ModelUnit> {
-        let units = paint.scoped.as_ref().map_or(&paint.units, |scoped| &scoped.root);
-        units.iter().filter(|unit| !damage::is_empty(&unit.footprint)).cloned().collect()
-    };
+    fn canvas_units(paint: &FullPaint) -> Vec<&ModelUnit> {
+        shows(paint.scoped.as_ref().map_or(&paint.units, |scoped| &scoped.root))
+    }
     let (old, new) = (canvas_units(before), canvas_units(after));
     let lit: Vec<IRect> = flashes.iter().filter(|f| f.kind != UpdateKind::Track).map(|f| f.rect).collect();
     match changed_outside(&old, &new, &lit, None) {
         Some((x, y)) => {
-            let ops = |units: &[ModelUnit]| -> Vec<(PaintOp, IRect)> { stack(units, x, y).1.iter().map(|unit| (unit.op.clone(), unit.footprint)).collect() };
+            let ops = |units: &[&ModelUnit]| -> Vec<(PaintOp, IRect)> { stack(units.iter().copied(), x, y).1.iter().map(|unit| (unit.op.clone(), unit.footprint)).collect() };
             Err(format!("pixel ({x}, {y}) changed but no flash covers it: {:?} then {:?} (flashes {flashes:?})", ops(&old), ops(&new)))
         }
         None => Ok(()),
@@ -625,7 +656,7 @@ pub(crate) fn check_flashes(before: &FullPaint, after: &FullPaint, frame: &Frame
 /// A pixel outside `lit` whose stack differs between `old` and `new`, if
 /// any (within `within`, when given), searched cell by cell over the
 /// unmatched units' footprints.
-fn changed_outside(old: &[ModelUnit], new: &[ModelUnit], lit: &[IRect], within: Option<IRect>) -> Option<(i32, i32)> {
+fn changed_outside(old: &[&ModelUnit], new: &[&ModelUnit], lit: &[IRect], within: Option<IRect>) -> Option<(i32, i32)> {
     let (old_free, new_free) = unmatched(old, new);
     let free = old.iter().zip(&old_free).chain(new.iter().zip(&new_free)).filter(|(_, free)| **free).map(|(unit, _)| unit.footprint);
     for piece in free {
@@ -645,8 +676,9 @@ fn changed_outside(old: &[ModelUnit], new: &[ModelUnit], lit: &[IRect], within: 
         ys.sort_unstable();
         ys.dedup();
         for &y in &ys[..ys.len() - 1] {
+            let (old_row, new_row) = (band(old, y), band(new, y));
             for &x in &xs[..xs.len() - 1] {
-                if within.is_none_or(|r| contains(&r, x, y)) && !lit.iter().any(|rect| contains(rect, x, y)) && stack(old, x, y) != stack(new, x, y) {
+                if within.is_none_or(|r| contains(&r, x, y)) && !lit.iter().any(|rect| contains(rect, x, y)) && stack(old_row.iter().copied(), x, y) != stack(new_row.iter().copied(), x, y) {
                     return Some((x, y));
                 }
             }
@@ -665,7 +697,6 @@ fn check_units(graph: &Graph, old: &[ModelUnit], new: &[ModelUnit], damage_rects
     if frame.passes.len() != frame.damage.len() {
         return Err(format!("{} passes for {} damage rectangles", frame.passes.len(), frame.damage.len()));
     }
-    let shows = |units: &[ModelUnit]| -> Vec<ModelUnit> { units.iter().filter(|unit| !damage::is_empty(&unit.footprint)).cloned().collect() };
     let (old_shown, new_shown) = (shows(old), shows(new));
     // `rects` less `holes`.
     let less = |rects: Vec<IRect>, holes: &mut dyn Iterator<Item = IRect>| -> Vec<IRect> {
@@ -756,7 +787,7 @@ fn tile_rect((x, y): (i32, i32)) -> IRect {
 
 /// Within `piece`, outside the damage, compare the stacks of every cell the
 /// units' edges cut it into.
-fn check_cells(old: &[ModelUnit], new: &[ModelUnit], piece: &IRect) -> Result<(), String> {
+fn check_cells(old: &[&ModelUnit], new: &[&ModelUnit], piece: &IRect) -> Result<(), String> {
     let (mut xs, mut ys) = (vec![piece.x0, piece.x1], vec![piece.y0, piece.y1]);
     for unit in old.iter().chain(new) {
         if !damage::intersects(&unit.footprint, piece) {
@@ -772,8 +803,9 @@ fn check_cells(old: &[ModelUnit], new: &[ModelUnit], piece: &IRect) -> Result<()
     ys.sort_unstable();
     ys.dedup();
     for &y in &ys[..ys.len() - 1] {
+        let (old_row, new_row) = (band(old, y), band(new, y));
         for &x in &xs[..xs.len() - 1] {
-            let (a, b) = (stack(old, x, y), stack(new, x, y));
+            let (a, b) = (stack(old_row.iter().copied(), x, y), stack(new_row.iter().copied(), x, y));
             if a != b {
                 return Err(format!("pixel ({x}, {y}) outside the damage changes: {a:?} vs {b:?}"));
             }
