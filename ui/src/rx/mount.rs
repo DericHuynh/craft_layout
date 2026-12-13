@@ -66,6 +66,10 @@ crate::local::window_local! {
 /// Mount `view` under `parent`, depth first, on a work list rather than the
 /// native stack: a tree tens of thousands of elements deep costs heap.
 pub(super) fn mount_view<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El) {
+    super::layout::mounting(|| mount_all(cx, view, parent))
+}
+
+fn mount_all<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El) {
     let mut work = alloc::vec![Work::Mount(view, parent)];
     while let Some(next) = work.pop() {
         match next {

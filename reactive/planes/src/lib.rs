@@ -666,6 +666,8 @@ struct Graph<M: Mode, B: Brand> {
     deferred: bool,
     /// Runs before each flush round ([`Cx::on_round`]).
     round_hook: Option<fn(&mut Cx<M, B>)>,
+    /// The round of the flush running, from 0 ([`Cx::round_number`]).
+    round_now: u32,
     /// Collections' change logs (`changed_since`), by collection family.
     logs: BTreeMap<u32, u32>,
     /// `which` families: each one's choice is looked at before a read from
@@ -1049,7 +1051,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// A new context, its brand not claimed (`fresh`'s, `new`'s).
     fn make() -> Self {
         let root = ROOTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        let mut cx = Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 1, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, round_hook: None, logs: BTreeMap::new(), whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), #[cfg(feature = "std")] has_async: false }) };
+        let mut cx = Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 1, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, round_hook: None, round_now: 0, logs: BTreeMap::new(), whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), #[cfg(feature = "std")] has_async: false }) };
         let w = cx.new_fam(Kind::Whole, Box::new(WholeCol { slots: core::cell::Cell::new(0) }));
         cx.g.get_mut().whole = w;
         cx
@@ -1905,8 +1907,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 }
                 self.rounds_exceeded()
             }
+            self.g.get_mut().round_now = rounds;
             if !self.deliver_round() { break; }
         }
+        self.g.get_mut().round_now = 0;
         core::mem::forget(guard);
         if B::SCOPED { self.g.get_mut().sc.building = outer; }
         self.flushed();

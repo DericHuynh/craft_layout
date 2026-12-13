@@ -173,6 +173,16 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         g.pending.iter().any(|&f| g.fams[f as usize].fresh)
     }
 
+    /// Whether any member waits to deliver in the round about to run: a
+    /// host's round hook that would rather do its work once, when the
+    /// flush has nothing else left, holds it while this says so.
+    pub fn round_pending(&self) -> bool { !self.gr().pending.is_empty() }
+
+    /// The round of the flush running, from 0 (0 outside one): a host's
+    /// round hook can tell a flush that keeps going (feedback) from one
+    /// settling.
+    pub fn round_number(&self) -> u32 { self.gr().round_now }
+
     /// Binds `target` to `compute` in family `family`: its first value is
     /// delivered when this transaction ends (now, outside one), later ones
     /// when they change. It goes with the scope being built.

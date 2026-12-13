@@ -135,6 +135,9 @@ crate::local::window_local! {
     /// Styles or words wait to deliver this round (the round hook asks):
     /// a layout now would lay out without them, and again with them.
     static WAITING: core::cell::Cell<bool> = core::cell::Cell::new(false);
+    /// Views being mounted (`mounting`): what they add changes the tree
+    /// again, so the round hook waits for them.
+    static MOUNTING: core::cell::Cell<u32> = core::cell::Cell::new(0);
     /// Something the hook did since `sync_layout` last asked.
     static MOVED: core::cell::Cell<bool> = core::cell::Cell::new(false);
     /// What a measure being recorded read (`recording`).
@@ -249,6 +252,19 @@ pub(crate) fn ensure_layout() {
     });
 }
 
+/// The rounds of a flush in which the layout waits for what is pending to
+/// deliver first (`round`).
+const SETTLING_ROUNDS: u32 = 32;
+
+/// `f`, mounting views: the round hook does not lay out meanwhile.
+pub(super) fn mounting<R>(f: impl FnOnce() -> R) -> R {
+    struct Done;
+    impl Drop for Done { fn drop(&mut self) { MOUNTING.with(|m| m.set(m.get() - 1)); } }
+    MOUNTING.with(|m| m.set(m.get() + 1));
+    let _done = Done;
+    f()
+}
+
 /// The root's round hook: before each round of a flush, the layout is
 /// brought up to date and what reads it told what moved.
 fn round(cx: &mut Ctx<'static>) {
@@ -263,8 +279,22 @@ fn round(cx: &mut Ctx<'static>) {
     // layout meanwhile reads it again. A rule pulling the layout this
     // round waits as well. (Those families are fenced: `bind::install`,
     // `template`.)
-    WAITING.with(|w| w.set(cx.fresh_fenced()));
-    if read { ensure_layout(); }
+    //
+    // And not while anything else waits to deliver this round: what it
+    // writes may change the tree again, so the layout waits for the flush
+    // to have nothing left but it (once per flush instead of once per
+    // round; a rule reading layout meanwhile reads it as last laid out and
+    // is told when it moves, as above). Past `SETTLING_ROUNDS` the flush is
+    // feeding back through the layout (a container query resizing its
+    // container): each round lays out, a turn of the loop a round, so one
+    // that never settles stops at the round limit where it did the frame
+    // before.
+    // Nor while views are being mounted: each binding a mount makes
+    // delivers in a flush of its own, and the tree grows after it. The
+    // flush around the mount, or the frame's layout phase, lays out once
+    // when it is built.
+    WAITING.with(|w| w.set(cx.fresh_fenced() || (cx.round_pending() && cx.round_number() < SETTLING_ROUNDS) || MOUNTING.with(|m| m.get()) > 0));
+    if read && !WAITING.with(|w| w.get()) { crate::stages::count("layout.rounds", 1); ensure_layout(); }
     let mut moved = false;
     // The local conditions of the elements whose state changed.
     match graph::with(|g| g.take_state_changes()) {
