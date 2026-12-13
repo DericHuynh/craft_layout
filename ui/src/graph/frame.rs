@@ -36,6 +36,7 @@ use crate::style::{Background, Decoration, NodeKind, ResolvedText, Rgba, TextAli
 use crate::text::{GlyphPlanes, TextFormat, TextSystem};
 use alloc::rc::Rc;
 use super::{ElView, Elements};
+use super::elements::Move;
 use craft_layout::{Lu, XyRect};
 
 /// An element of the tree a walk borrows, checked once (`craft_layout::NodeView`).
@@ -3333,36 +3334,16 @@ impl Graph<'_> {
 
     /// Nodes the layout moved: their segments are stale, and a clip that
     /// moved moves what its children show.
+    ///
+    /// Every whole-pixel move takes one path (`apply_move`): a run shifts
+    /// at once where its parent keeps an index of it (`shift_run`); every
+    /// other row it moves is carried, and slides in place with its
+    /// siblings (`slide`) or is queued (`invalidate_with`).
     fn take_moved(&mut self) {
-        // Runs of rows moved alike first: each at once where it can be
-        // (`shift_run`), else row by row as any other carry.
-        let runs = self.tree.take_runs();
-        let mut spilled: Vec<(El, (i32, i32))> = Vec::new();
-        let flash = self.flash_active();
-        for (first, count, by) in runs {
-            if flash {
-                // Rows a run moved, for the update flashes (a few hundred
-                // at most: those past the canvas show nothing).
-                let mut at = Some(first);
-                for _ in 0..count.map_or(512, |n| (n as usize).min(512)) {
-                    let Some(el) = at else { break };
-                    self.flash_layout.push(el);
-                    at = self.tree.next_sibling(el);
-                }
-            }
-            if !self.shift_run(first, count.map(|n| n as usize), by, &mut spilled) {
-                let mut at = Some(first);
-                for _ in 0..count.map_or(usize::MAX, |n| n as usize) {
-                    let Some(el) = at else { break };
-                    spilled.push((el, by));
-                    at = self.tree.next_sibling(el);
-                }
-            }
+        let mut carried: Vec<(El, (i32, i32))> = Vec::new();
+        for m in self.tree.take_moves() {
+            self.apply_move(m, &mut carried);
         }
-        let mut carried = self.tree.take_carried();
-        // Spilled rows are carried, and moved, and changed only so.
-        let spilled_moved: Vec<El> = spilled.iter().map(|&(el, _)| el).collect();
-        carried.extend(spilled);
         // Rows that slid together under one parent: moved in place, the
         // parent damaged once (`slide`). Only those whose one change since
         // the last frame is that carry: `at` then moves by it exactly. A
@@ -3374,14 +3355,14 @@ impl Graph<'_> {
             for (el, _) in &carried { seen[el.slot_index()] = seen[el.slot_index()].saturating_add(1); }
             carried.iter().map(|(el, _)| seen[el.slot_index()] == 1 && self.tree.carried_alone(*el)).collect()
         };
+        let flash = self.flash_active();
+        // Carried rows moved: their rectangles changed.
         let mut moved = self.tree.take_moved();
-        moved.extend(spilled_moved);
+        moved.extend(carried.iter().map(|&(el, _)| el));
+        // Moved and carried rows (among them), slid or not, for the update
+        // flashes.
         if flash {
             self.flash_layout.extend(moved.iter().copied());
-        }
-        // Carried rows, slid or not, for the update flashes.
-        if flash {
-            self.flash_layout.extend(carried.iter().map(|&(el, _)| el));
         }
         let slid = self.slide(&carried, &once);
         // Marked by index: the moves and the carried test each in O(1).
@@ -3498,10 +3479,9 @@ impl Graph<'_> {
                 // size are as before (`moved_segment`'s test).
                 if !data.stale && !if exact { same_size(&self.tree, el, data.segment.local()) } else { localized(&match raw_bounds(&self.tree, el) { Some(b) => b, None => continue }, self.scale).2 == data.segment.local() } { continue; }
                 // What it keeps is from its corner: moved by whole device
-                // pixels, only `at` changes.
-                let was = data.at();
-                let now = (was.0 + by.0, was.1 + by.1);
-                debug_assert_eq!(now, offset_px(&self.tree, el), "a carried child's offset moves by its move");
+                // pixels, only `at` changes, to where its corner is now.
+                let now = offset_px(&self.tree, el);
+                debug_assert_eq!(now, (data.at().0 + by.0, data.at().1 + by.1), "a carried child's offset moves by its move");
                 // A waiting segment waits on only while still far.
                 if data.stale {
                     let b = moved_rect(data.segment.bounds, now);
@@ -3547,13 +3527,39 @@ impl Graph<'_> {
         slid
     }
 
+    /// One whole-pixel move (`Move`): shifted as a run where it can be
+    /// (`shift_run`), its rows otherwise carried, into `carried`, each by
+    /// the move.
+    fn apply_move(&mut self, m: Move, carried: &mut Vec<(El, (i32, i32))>) {
+        let Move { first, count, by, kept } = m;
+        if self.flash_active() {
+            // Rows a move moved, for the update flashes (a few hundred at
+            // most: those past the canvas show nothing).
+            let mut at = Some(first);
+            for _ in 0..count.map_or(512, |n| (n as usize).min(512)) {
+                let Some(el) = at else { break };
+                self.flash_layout.push(el);
+                at = self.tree.next_sibling(el);
+            }
+        }
+        if kept && self.shift_run(first, count.map(|n| n as usize), by, carried) {
+            return;
+        }
+        let mut at = Some(first);
+        for _ in 0..count.map_or(usize::MAX, |n| n as usize) {
+            let Some(el) = at else { break };
+            carried.push((el, by));
+            at = self.tree.next_sibling(el);
+        }
+    }
+
     /// Rows `first` and the `count - 1` siblings after it, moved by `by`
-    /// whole device pixels and nothing else (`Elements::take_runs`): where
+    /// whole device pixels and nothing else (`Elements::take_moves`): where
     /// their parent keeps an index of them and nothing around them keeps
     /// a place of its own, their runs shift at once (`Run::shift`), and
-    /// only rows in view are read; rows not plain go into `spilled`.
+    /// only rows in view are read; rows not plain go into `carried`.
     /// False, having changed nothing, where it does not apply.
-    fn shift_run(&mut self, first: El, count: Option<usize>, by: (i32, i32), spilled: &mut Vec<(El, (i32, i32))>) -> bool {
+    fn shift_run(&mut self, first: El, count: Option<usize>, by: (i32, i32), carried: &mut Vec<(El, (i32, i32))>) -> bool {
         if by.0 != 0 || self.full_repaint || !self.compositor.layers.is_empty() || !self.compositor.dormant.is_empty() || !framed() {
             return false;
         }
@@ -3654,7 +3660,7 @@ impl Graph<'_> {
                 for k in lo..hi {
                     let child = rows.children[k];
                     if !rows.plain[k] {
-                        spilled.push((child, by));
+                        carried.push((child, by));
                         continue;
                     }
                     if let Some(data) = self.data(child) {
@@ -3737,7 +3743,7 @@ impl Graph<'_> {
     ///   and lands, and nothing painted after them there
     ///   (`BackdropWalk`, from `parent`'s whole-pixel place);
     /// - the moved rows' units the same, moved by `by` (they changed in
-    ///   nothing else: `Elements::take_runs`), and the renderer moves whole
+    ///   nothing else: `Elements::take_moves`), and the renderer moves whole
     ///   pixels exactly (COMPOSITOR.md §2);
     /// - no other child paints where the move reads or lands: its ink
     ///   `x` (what it shows that the damage does not repaint lies in it)

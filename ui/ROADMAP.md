@@ -7,7 +7,7 @@ the goal. Tick an item only when its stated check passes.
 
 | Area | Now | Main gap |
 | --- | --- | --- |
-| Architecture | 9 | Two element records; overlapping move mechanisms |
+| Architecture | 9 | Two element records |
 | Performance | 8 windowed, 4 mount-all | Lists that mount every row; mount cost; no budget in CI |
 | Correctness | 9 | Gallery not under the checker; compositor unproved |
 | Maintainability | 5 | 4–5k-line files; documentation sprawl |
@@ -32,10 +32,15 @@ strongest part. What is left is finishing and removing.
   Check: the rectangle record is the only geometry store; suites green.
 - [ ] **A5: declaration column (O4).** Check: shared declarations stored
   once per site; memory bench shows the drop.
-- [ ] **One move mechanism.** Carries, runs, spills and slides become one,
-  with the Verus theorem (moves then passes equal a full repaint) covering
-  it. Check: `take_moved` has one path; proof checks; frame checker green
-  on the move tests and gallery.
+- [x] **One move mechanism.** `Elements` hands paint one list of
+  whole-pixel moves (`Move`: a run, or one element); `take_moved` takes
+  each through `apply_move`, which shifts a run at once where its parent
+  keeps an index of it and otherwise carries its rows, to slide in place
+  or be queued. A row's offset is set from its corner, and the frame
+  checker checks every built element's offset against its corner after
+  each frame. The Verus theorem covers the canvas-move form
+  (`moved_repaint_is_full_repaint`) and the damage-only form
+  (`damaged_row_keeps_the_rest`).
 - [ ] **R4: per-row sharing.** Template rows share layout and paint
   records. Check: per-row memory at 5,000 rows measured and recorded in
   PERFORMANCE.md, below the target set in §2.

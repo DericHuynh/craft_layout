@@ -17,6 +17,8 @@
 //!   frames, yield exactly the canvas a full repaint of the new frame
 //!   yields, at every pixel.
 //! - `moved_repaint_is_full_repaint`: translation acting on the canvas.
+//! - `damaged_row_keeps_the_rest`: a row moved without a canvas move, its
+//!   old and new pixels damaged, leaves every other pixel's stack alone.
 //!   Before the passes a frame may move pixels: each pixel a move lands on
 //!   takes the value the canvas had `(dx, dy)` back, all moves reading the
 //!   canvas as it was. Outside the passes, a pixel a move lands on needs, in
@@ -657,6 +659,27 @@ proof fn stack_from_missing(s: Stack, ops: Seq<Op>, x: int, y: int)
         stack_from_missing(s, rest, x, y);
         assert(!contains(ops[ops.len() - 1].footprint, x, y));
     }
+}
+
+/// The damage-only form of a move (`slide`, or a row queued): a row's
+/// units change, from `row_old` to `row_new` (moved, or anything else),
+/// and the damage covers every pixel either set of units touches. Then a
+/// pixel outside the damage has the same stack in both frames: the
+/// premise `incremental_repaint_is_full_repaint` asks of it, with no
+/// canvas move.
+pub proof fn damaged_row_keeps_the_rest(pre: Seq<Op>, row_old: Seq<Op>, row_new: Seq<Op>, post: Seq<Op>, passes: Seq<Pass>, x: int, y: int)
+    requires
+        forall|i: int| 0 <= i < row_old.len() && #[trigger] contains(row_old[i].footprint, x, y) ==> damaged(passes, x, y),
+        forall|i: int| 0 <= i < row_new.len() && #[trigger] contains(row_new[i].footprint, x, y) ==> damaged(passes, x, y),
+        !damaged(passes, x, y),
+    ensures stack(pre + row_old + post, x, y) == stack(pre + row_new + post, x, y),
+{
+    stack_concat(pre + row_old, post, x, y);
+    stack_concat(pre + row_new, post, x, y);
+    stack_concat(pre, row_old, x, y);
+    stack_concat(pre, row_new, x, y);
+    stack_from_missing(stack(pre, x, y), row_old, x, y);
+    stack_from_missing(stack(pre, x, y), row_new, x, y);
 }
 
 /// Units moved one for one, from corresponding stacks, keep them

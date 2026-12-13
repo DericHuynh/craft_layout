@@ -382,7 +382,7 @@ The engine checks exactly the second theorem's premises before moving
 (`Graph::move_pixels`): the solid opaque color behind the children where
 the move reads and lands, and nothing painted after them there
 (`BackdropWalk`, as for a scroll layer's backdrop); the moved rows changed
-in nothing but their offset (`Elements::take_runs`); every other child's
+in nothing but their offset (`Elements::take_moves`); every other child's
 ink `x` and `x + by` cut from the destination (whatever the damage will
 not repaint of it lies in `x`); both ends inside the clips' interiors. The
 damage noted so far moves with the pixels it lies in (translation acts on

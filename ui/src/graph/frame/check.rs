@@ -487,6 +487,15 @@ pub(crate) fn check_frame(graph: &Graph, before: &FullPaint, after: &FullPaint, 
         if graph.data(*el).is_some_and(|data| data.stale) || graph.parent(*el).and_then(|p| graph.data(p)).is_some_and(|data| data.below_waits) {
             continue;
         }
+        // Every move left its offset where the layout put its corner,
+        // whichever way it took (a run's shift, a slide, a repaint).
+        // (`Placed`: none without a rectangle.)
+        if let Some(data) = graph.data(*el) && data.painted != 0 {
+            let corner = super::Placed::of(&graph.tree, *el, super::frame_of(&graph.tree, *el)).offset;
+            if data.at() != corner {
+                return Err(format!("{el:?}'s offset {:?} is not its corner's {corner:?}", data.at()));
+            }
+        }
         let cached = graph.data(*el).map(|data| &data.segment);
         if cached != Some(fresh) {
             let effect = graph.data(*el).is_some_and(|data| data.effect_root);
