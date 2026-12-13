@@ -826,6 +826,185 @@ impl RepairScratch {
         }
     }
 
+    /// `stage_region`'s step at `rank`: `vertex`, ranked there, staged
+    /// unless it moved (`moved`, then nothing changed), extends the
+    /// staging's bound to the rank.
+    #[verifier::spinoff_prover]
+    proof fn stage_step(&self, before: &Self, n: int, p: Seq<usize>, lo: int, start0: int, rank: int,
+        orig: Seq<Shift>, vertex: usize, moved: bool)
+        requires
+            before.staging(n, p, lo, start0, rank, orig, (rank - 1, 1, 0)),
+            (vertex as int) < n, p[vertex as int] == rank, lo <= rank,
+            !moved ==> !before.is_done(vertex as int),
+            moved ==> *self == *before,
+            !moved ==> self.replacement@ == before.replacement@.push(vertex)
+                && self.place@ == before.place@.update(vertex as int, before.replacement@.len() as int)
+                && self.marks@ == before.marks@ && self.generation == before.generation
+                && self.shifts@ == before.shifts@ && self.dest@ == before.dest@
+                && self.fin@ == before.fin@ && self.base@ == before.base@,
+        ensures self.staging(n, p, lo, start0, rank, orig, (rank, 1, -(self.base@ + self.shifts@.len()))),
+    {
+
+        let m = self.shifts@.len() as int;
+        let r = self.replacement@;
+        assert(self.key(p, vertex as int) == if moved { self.key(p, vertex as int) } else { (rank as int, 0, 0) });
+        if !moved {
+            assert forall|i: int| start0 <= i < r.len() - 1 implies (#[trigger] r[i]) != vertex by {
+                assert(r[i] == before.replacement@[i]);
+                assert(key_le(before.key(p, r[i] as int), (rank - 1, 1, 0)));
+            }
+        }
+        assert forall|i: int| start0 <= i < r.len() implies {
+            let v = #[trigger] r[i] as int;
+            &&& v < n && lo <= p[v] && self.place@[v] == i
+            &&& key_le(self.key(p, v), (rank as int, 1, -(self.base@ + m)))
+            &&& !self.is_done(v) || self.fin@[v] >= self.base@ + m
+        } by {
+            if i < before.replacement@.len() {
+                assert(r[i] == before.replacement@[i]);
+                if !moved { assert(r[i] != vertex); }
+            }
+        }
+        assert forall|i: int, j: int| start0 <= i < j < r.len()
+            implies key_lt(self.key(p, #[trigger] r[i] as int), self.key(p, #[trigger] r[j] as int)) by {
+            assert(r[i] == before.replacement@[i]);
+            if j < before.replacement@.len() { assert(r[j] == before.replacement@[j]); }
+        }
+        assert forall|w: int| 0 <= w < n && !#[trigger] self.is_done(w) && lo <= p[w] && (p[w] as int) < rank
+            implies start0 <= self.place@[w] < r.len() && r[self.place@[w]] == w by {
+            assert(!before.is_done(w));
+            if !moved { assert(w != vertex as int); }
+            assert(r[before.place@[w]] == before.replacement@[before.place@[w]]);
+        }
+        assert forall|i: int| m <= i < orig.len() implies {
+            let w = (#[trigger] orig[i]).vertex as int;
+            &&& start0 <= self.place@[w] < r.len() && r[self.place@[w]] == w
+        } by {
+            let w = orig[i].vertex as int;
+            if !moved { assert(w != vertex as int); }
+            assert(r[before.place@[w]] == before.replacement@[before.place@[w]]);
+        }
+        assert(self.staging(n, p, lo, start0, rank as int, orig, (rank as int, 1, -(self.base@ + m))));
+    }
+
+    /// `stage_region`'s step at `rank`, after its group popped
+    /// (`pop_group`): the staging reaches `rank + 1` with bound
+    /// `(rank, 1, 0)`, nothing active, and outside `[lo, hi]` every place is
+    /// as on entry (`entry_place`). `staged` is the scratch before the pop,
+    /// `before` the one before `vertex`, ranked at `rank`, was staged
+    /// (unless it moved).
+    #[verifier::spinoff_prover]
+    proof fn pop_step(&self, staged: &Self, before: &Self, entry_place: Seq<int>, n: int, p: Seq<usize>,
+        lo: int, hi: int, start0: int, rank: int, orig: Seq<Shift>, vertex: usize, moved: bool)
+        requires
+            0 <= start0, lo <= rank <= hi, (vertex as int) < n, p[vertex as int] == rank,
+            forall|w: int| 0 <= w < n && p[w] == rank ==> w == vertex as int,
+            moved == before.is_done(vertex as int), start0 <= before.replacement@.len(),
+            before.place@.len() == n, 0 <= self.base@,
+            forall|v: int| 0 <= v < n ==> !#[trigger] before.is_active(v),
+            forall|v: int| 0 <= v < n && !(lo <= p[v] <= hi) ==> #[trigger] before.place@[v] == entry_place[v],
+            moved ==> *staged == *before,
+            !moved ==> staged.replacement@ == before.replacement@.push(vertex)
+                && staged.place@ == before.place@.update(vertex as int, before.replacement@.len() as int)
+                && staged.marks@ == before.marks@ && staged.generation == before.generation,
+            self.staging(n, p, lo, start0, rank, orig, (rank, 1, -(self.base@ + self.shifts@.len()))),
+            self.shifts@.len() > 0 ==> self.shifts@.last().destination != rank,
+            forall|i: int, j: int| 0 <= i < j < orig.len() ==> #[trigger] orig[i].destination >= #[trigger] orig[j].destination,
+            self.replacement@.len() >= staged.replacement@.len(),
+            self.replacement@.subrange(0, staged.replacement@.len() as int) == staged.replacement@,
+            self.marks@ == staged.marks@, self.generation == staged.generation,
+            forall|v: int| 0 <= v < n && !(lo <= p[v] <= hi) ==> #[trigger] self.place@[v] == staged.place@[v],
+            forall|v: int| 0 <= v < n && !#[trigger] staged.is_done(v) ==> self.place@[v] == staged.place@[v],
+        ensures
+            self.staging(n, p, lo, start0, rank + 1, orig, (rank, 1, 0)),
+            forall|v: int| 0 <= v < n ==> !#[trigger] self.is_active(v),
+            forall|v: int| 0 <= v < n && !(lo <= p[v] <= hi) ==> #[trigger] self.place@[v] == entry_place[v],
+    {
+        let m = self.shifts@.len() as int;
+        let r = self.replacement@;
+        // The remaining shifts all wait for later destinations.
+        assert forall|i: int| 0 <= i < m implies (#[trigger] orig[i]).destination >= rank + 1 by {
+            assert(orig[i].destination >= orig[m - 1].destination);
+            assert(self.shifts@[m - 1] == orig[m - 1]);
+        }
+        assert forall|w: int| 0 <= w < n && !#[trigger] self.is_done(w) && lo <= p[w] && (p[w] as int) < rank + 1
+            implies start0 <= self.place@[w] < r.len() && r[self.place@[w]] == w by {
+            if p[w] == rank {
+                assert(w == vertex as int);
+                assert(!before.is_done(w));
+                assert(!moved);
+                assert(!staged.is_done(w));
+                let k = before.replacement@.len() as int;
+                assert(staged.place@[w] == k);
+                assert(staged.replacement@[k] == vertex);
+                assert(self.place@[w] == k);
+                assert(r[k] == self.replacement@.subrange(0, staged.replacement@.len() as int)[k]);
+            }
+        }
+        assert forall|i: int| start0 <= i < r.len() implies key_le(self.key(p, #[trigger] r[i] as int), (rank as int, 1, 0)) by {
+            assert(key_le(self.key(p, r[i] as int), (rank as int, 1, -(self.base@ + m))));
+        }
+        assert forall|v: int| 0 <= v < n implies !#[trigger] self.is_active(v) by {
+            assert(!before.is_active(v));
+        }
+        assert forall|v: int| 0 <= v < n && !(lo <= p[v] <= hi)
+            implies #[trigger] self.place@[v] == entry_place[v] by {
+            assert(v != vertex as int);
+            assert(staged.place@[v] == before.place@[v]);
+        }
+    }
+
+    /// `stage_region`'s close: staged up to `hi + 1` with no shift left,
+    /// the region holds exactly the vertices ranked in `[lo, hi]`, each at
+    /// its place, one per rank. `before` is the scratch the staging began
+    /// from (its marks, finish times and destinations unchanged since).
+    #[verifier::spinoff_prover]
+    proof fn region_closes(&self, before: &Self, order: Seq<usize>, n: int, p: Seq<usize>, g: Seq<Seq<usize>>,
+        lo: int, hi: int, cur: int, start0: int, orig: Seq<Shift>)
+        requires
+            inverse(order, p), order.len() == n, n <= usize::MAX, 0 <= lo <= hi < n, 0 <= start0,
+            self.staging(n, p, lo, start0, hi + 1, orig, (hi, 1, 0)), self.shifts@.len() == 0,
+            before.search(n, p, g, lo, hi, cur), before.idle(n),
+            before.region_shifts(n, p, lo, hi, orig),
+            self.marks@ == before.marks@, self.generation == before.generation,
+            self.fin@ == before.fin@, self.base@ == before.base@, self.dest@ == before.dest@,
+            forall|v: int| 0 <= v < n && #[trigger] before.is_done(v) && lo <= p[v] < hi + 1
+                ==> before.fin@[v] >= before.base@ && before.fin@[v] - before.base@ < orig.len()
+                && orig[before.fin@[v] - before.base@].vertex == v,
+        ensures
+            forall|v: int| 0 <= v < n && lo <= #[trigger] p[v] <= hi
+                ==> start0 <= self.place@[v] < self.replacement@.len() && self.replacement@[self.place@[v]] == v,
+            forall|i: int| start0 <= i < self.replacement@.len() ==> lo <= #[trigger] p[self.replacement@[i] as int] <= hi,
+            self.replacement@.len() == start0 + hi - lo + 1,
+    {
+        let r = self.replacement@;
+        assert forall|v: int| 0 <= v < n && lo <= #[trigger] p[v] <= hi
+            implies start0 <= self.place@[v] < r.len() && r[self.place@[v]] == v by {
+            if self.is_done(v) {
+                assert(before.is_done(v));
+                if before.fin@[v] < before.base@ { assert(p[v] > hi); }
+                let i = self.fin@[v] - self.base@;
+                assert(orig[i].vertex as int == v);
+            } else {
+                assert(!self.is_done(v));
+            }
+        }
+        assert forall|i: int| start0 <= i < r.len() implies lo <= #[trigger] p[r[i] as int] <= hi by {
+            let v = r[i] as int;
+            assert(key_le(self.key(p, v), (hi, 1, 0)));
+            if self.is_done(v) { assert(before.is_done(v)); }
+        }
+        let sub = r.subrange(start0, r.len() as int);
+        let shifted = Seq::new(n as nat, |v: int| self.place@[v] - start0);
+        assert forall|i: int| 0 <= i < sub.len() implies (#[trigger] sub[i] as int) < n
+            && lo <= p[sub[i] as int] <= hi && shifted[sub[i] as int] == i by {
+            assert(sub[i] == r[start0 + i]);
+        }
+        assert forall|v: int| 0 <= v < n && lo <= #[trigger] p[v] <= hi
+            implies 0 <= shifted[v] < sub.len() && sub[shifted[v]] == v by {}
+        count_span(sub, order, p, shifted, lo, hi);
+    }
+
     /// A search state for a tail rank stays one for any lower tail rank in bounds.
     proof fn search_lower(&self, n: int, p: Seq<usize>, g: Seq<Seq<usize>>, lower: int, hi: int, cur: int, next: int)
         requires self.search(n, p, g, lower, hi, cur), lower <= next <= cur,
@@ -1840,6 +2019,7 @@ impl TopologicalOrder {
             let ghost lo = interval.first as int;
             let ghost hi = interval.last as int;
             let ghost start0 = scratch.replacement@.len() as int;
+            let ghost entry = *scratch;
         }
         #[cfg(verus_keep_ghost)]
         let saved = shifts_of(scratch);
@@ -1957,46 +2137,8 @@ impl TopologicalOrder {
                 }
                 #[cfg(verus_keep_ghost)]
                 proof! {
-                    let m = scratch.shifts@.len() as int;
-                    let r = scratch.replacement@;
-                    assert(scratch.key(p, vertex as int) == if moved { scratch.key(p, vertex as int) } else { (rank as int, 0, 0) });
-                    if !moved {
-                        assert forall|i: int| start0 <= i < r.len() - 1 implies (#[trigger] r[i]) != vertex by {
-                            assert(r[i] == before.replacement@[i]);
-                            assert(key_le(before.key(p, r[i] as int), (rank - 1, 1, 0)));
-                        }
-                    }
-                    assert forall|i: int| start0 <= i < r.len() implies {
-                        let v = #[trigger] r[i] as int;
-                        &&& v < n && lo <= p[v] && scratch.place@[v] == i
-                        &&& key_le(scratch.key(p, v), (rank as int, 1, -(scratch.base@ + m)))
-                        &&& !scratch.is_done(v) || scratch.fin@[v] >= scratch.base@ + m
-                    } by {
-                        if i < before.replacement@.len() {
-                            assert(r[i] == before.replacement@[i]);
-                            if !moved { assert(r[i] != vertex); }
-                        }
-                    }
-                    assert forall|i: int, j: int| start0 <= i < j < r.len()
-                        implies key_lt(scratch.key(p, #[trigger] r[i] as int), scratch.key(p, #[trigger] r[j] as int)) by {
-                        assert(r[i] == before.replacement@[i]);
-                        if j < before.replacement@.len() { assert(r[j] == before.replacement@[j]); }
-                    }
-                    assert forall|w: int| 0 <= w < n && !#[trigger] scratch.is_done(w) && lo <= p[w] && (p[w] as int) < rank
-                        implies start0 <= scratch.place@[w] < r.len() && r[scratch.place@[w]] == w by {
-                        assert(!before.is_done(w));
-                        if !moved { assert(w != vertex as int); }
-                        assert(r[before.place@[w]] == before.replacement@[before.place@[w]]);
-                    }
-                    assert forall|i: int| m <= i < orig.len() implies {
-                        let w = (#[trigger] orig[i]).vertex as int;
-                        &&& start0 <= scratch.place@[w] < r.len() && r[scratch.place@[w]] == w
-                    } by {
-                        let w = orig[i].vertex as int;
-                        if !moved { assert(w != vertex as int); }
-                        assert(r[before.place@[w]] == before.replacement@[before.place@[w]]);
-                    }
-                    assert(scratch.staging(n, p, lo, start0, rank as int, orig, (rank as int, 1, -(scratch.base@ + m))));
+                    assert(!moved ==> !before.is_done(vertex as int));
+                    scratch.stage_step(&before, n, p, lo, start0, rank as int, orig, vertex, moved);
                 }
                 if moved && scratch.shifts.len() > 0 && scratch.shifts[scratch.shifts.len() - 1].destination == rank {
                     #[cfg(verus_keep_ghost)]
@@ -2023,37 +2165,12 @@ impl TopologicalOrder {
                     #[cfg(verus_keep_ghost)] ghost_start, #[cfg(verus_keep_ghost)] saved);
                 #[cfg(verus_keep_ghost)]
                 proof! {
-                    let m = scratch.shifts@.len() as int;
-                    let r = scratch.replacement@;
-                    // The remaining shifts all wait for later destinations.
-                    assert forall|i: int| 0 <= i < m implies (#[trigger] orig[i]).destination >= rank + 1 by {
-                        assert(orig[i].destination >= orig[m - 1].destination);
-                        assert(scratch.shifts@[m - 1] == orig[m - 1]);
+                    assert forall|w: int| 0 <= w < n && p[w] == rank implies w == vertex as int by {
+                        assert(self.order_view()[p[w] as int] == w);
                     }
-                    assert forall|w: int| 0 <= w < n && !#[trigger] scratch.is_done(w) && lo <= p[w] && (p[w] as int) < rank + 1
-                        implies start0 <= scratch.place@[w] < r.len() && r[scratch.place@[w]] == w by {
-                        if p[w] == rank {
-                            assert(self.order_view()[p[w] as int] == w);
-                            assert(w == vertex as int);
-                            assert(!before.is_done(w));
-                            assert(!moved);
-                            assert(staged.place@[w] == staged.replacement@.len() - 1 || true);
-                            assert(r[staged.place@[w]] == staged.replacement@[staged.place@[w]]);
-                        } else {
-                            assert(!staged.is_done(w));
-                        }
-                    }
-                    assert forall|i: int| start0 <= i < r.len() implies key_le(scratch.key(p, #[trigger] r[i] as int), (rank as int, 1, 0)) by {
-                        assert(key_le(scratch.key(p, r[i] as int), (rank as int, 1, -(scratch.base@ + m))));
-                    }
-                    assert forall|v: int| 0 <= v < n implies !#[trigger] scratch.is_active(v) by {
-                        assert(!before.is_active(v));
-                    }
-                    assert forall|v: int| 0 <= v < n && !(lo <= p[v] <= hi)
-                        implies #[trigger] scratch.place@[v] == old(scratch).place@[v] by {
-                        assert(v != vertex as int);
-                        assert(staged.place@[v] == before.place@[v]);
-                    }
+                    assert forall|i: int, j: int| 0 <= i < j < orig.len()
+                        implies #[trigger] orig[i].destination >= #[trigger] orig[j].destination by {}
+                    scratch.pop_step(&staged, &before, old(scratch).place@, n, p, lo, hi, start0, rank as int, orig, vertex, moved);
                 }
                 rank += 1;
             }
@@ -2081,34 +2198,9 @@ impl TopologicalOrder {
         proof_decl! { let ghost staged = *scratch; }
         #[cfg(verus_keep_ghost)]
         proof! {
-            let r = staged.replacement@;
             assert(staged.staging(n, p, lo, start0, hi + 1, orig, (hi, 1, 0)));
-            assert forall|v: int| 0 <= v < n && lo <= #[trigger] p[v] <= hi
-                implies start0 <= staged.place@[v] < r.len() && r[staged.place@[v]] == v by {
-                if staged.is_done(v) {
-                    assert(old(scratch).is_done(v));
-                    if old(scratch).fin@[v] < old(scratch).base@ { assert(p[v] > hi); }
-                    let i = staged.fin@[v] - staged.base@;
-                    assert(orig[i].vertex as int == v);
-                } else {
-                    assert(!staged.is_done(v));
-                }
-            }
-            assert forall|i: int| start0 <= i < r.len() implies lo <= #[trigger] p[r[i] as int] <= hi by {
-                let v = r[i] as int;
-                assert(key_le(staged.key(p, v), (hi, 1, 0)));
-                if staged.is_done(v) { assert(old(scratch).is_done(v)); }
-            }
-            let sub = r.subrange(start0, r.len() as int);
-            let shifted = Seq::new(n as nat, |v: int| staged.place@[v] - start0);
-            assert forall|i: int| 0 <= i < sub.len() implies (#[trigger] sub[i] as int) < n
-                && lo <= p[sub[i] as int] <= hi && shifted[sub[i] as int] == i by {
-                assert(sub[i] == r[start0 + i]);
-            }
-            assert forall|v: int| 0 <= v < n && lo <= #[trigger] p[v] <= hi
-                implies 0 <= shifted[v] < sub.len() && sub[shifted[v]] == v by {}
-            count_span(sub, self.order_view(), p, shifted, lo, hi);
-            assert(r.subrange(0, start0) == old(scratch).replacement@);
+            staged.region_closes(&entry, self.order_view(), n, p, g@, lo, hi, cur@, start0, orig);
+            assert(staged.replacement@.subrange(0, start0) == old(scratch).replacement@);
         }
         push(&mut scratch.regions, Region { interval, replacement_start: start })?;
         stats.regions = stats.regions.saturating_add(1);

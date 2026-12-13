@@ -4,7 +4,7 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 export PATH="${VERUS:-$HOME/git/FeroVCS/.tools/verus-pilot/verus-x86-linux}:$PATH"
-export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-1.99.1}
+export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-1.100.1}
 for model in shipped pull folds holds present edges map_folds sorted progress consistency rounds sort_by dynamic settle inbox fields disposal window links runs scatter; do
     verus --edition 2024 --no-cheating --triggers-mode silent --crate-type lib "$here/$model.rs" 2>&1 | grep -E "^error|verification results" || true
     verus --edition 2024 --no-cheating --triggers-mode silent --crate-type lib "$here/$model.rs" >/dev/null 2>&1 || { echo "$model: failed"; exit 1; }
