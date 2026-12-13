@@ -71,7 +71,10 @@ fn reactive() -> bool {
     // A new window theme: static styles that read tokens resolve again.
     crate::graph::with(|graph| graph.restyle_themed());
     crate::rx::tick();
-    crate::rx::poll() | pulled
+    let delivered = crate::rx::poll() | pulled;
+    // And a subtree theme a rule changed in this pass.
+    crate::graph::with(|graph| graph.restyle_themed());
+    delivered
 }
 
 /// Lays out now, if the tree changed: what a rule reading layout pulls

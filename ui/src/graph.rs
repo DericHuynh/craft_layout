@@ -1397,6 +1397,9 @@ pub(crate) struct WindowState {
     themed: Vec<El>,
     /// The theme the token readers were last resolved with.
     themed_with: Option<Rc<crate::theme::Theme>>,
+    /// A subtree's theme changed (`env::provide_rule(env::Theme, ..)`):
+    /// the token readers resolve again though the window's has not.
+    themed_stale: bool,
     /// Counts layouts and scrolls; the paint that recorded the extents saw
     /// `extents_epoch`.
     geometry_epoch: u64,
@@ -1961,6 +1964,7 @@ pub(crate) fn install(width: f32, height: f32) {
         demand_rect: crate::damage::IRect { x0: 0, y0: 0, x1: 0, y1: 0 },
         themed: Vec::new(),
         themed_with: None,
+        themed_stale: false,
         geometry_epoch: 1,
         settled_epoch: 0,
         state_epoch: 1,
@@ -2235,6 +2239,10 @@ impl Graph<'_> {
         }
     }
 
+    /// A subtree's theme changed: the token readers resolve again at the
+    /// next `restyle_themed`, each under its subtree theme.
+    pub(crate) fn subtree_theme_changed(&mut self) { self.themed_stale = true; }
+
     /// If the window's theme changed since the token readers were resolved,
     /// resolve them again under it (each under its subtree theme, which is
     /// built over the window's).
@@ -2243,7 +2251,7 @@ impl Graph<'_> {
             return;
         }
         let theme = crate::theme::current_theme();
-        if self.themed_with.as_ref().is_some_and(|with| Rc::ptr_eq(with, &theme)) {
+        if !core::mem::take(&mut self.themed_stale) && self.themed_with.as_ref().is_some_and(|with| Rc::ptr_eq(with, &theme)) {
             return;
         }
         self.themed_with = Some(theme.clone());

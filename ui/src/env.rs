@@ -204,6 +204,26 @@ impl EnvKey for Theme {
     fn provide_in<'b>(&self, value: Self::Value, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
         crate::rx::provide_theme(None, None, move |_| value.clone(), children)
     }
+    /// A theme that follows `rule` (a picker's choice): the subtree's theme
+    /// is the rule's value now, and its readers run again when it changes.
+    /// Subtree themes are read where elements mount, not through a cell
+    /// (`subtree`), so the value is kept beside the scope and the theme's
+    /// readers are woken as a window theme change wakes them.
+    fn provide_rule_in<'b>(&self, rule: impl Fn(&Ctx<'b>) -> Self::Value + 'b, children: impl FnOnce(&mut Ui<'b>) -> View<'b> + 'b) -> View<'b> {
+        crate::rx::view(move |cx| {
+            let cell = cx.derive(rule);
+            let now = Rc::new(RefCell::new(cx[cell].clone()));
+            let kept = now.clone();
+            cx.effect(move |cx| cx[cell].clone(), move |cx, theme| {
+                if *kept.borrow() != theme {
+                    *kept.borrow_mut() = theme;
+                    crate::rx::env::bump(cx, crate::rx::env::Env::Theme);
+                    crate::graph::with(|graph| graph.subtree_theme_changed());
+                }
+            });
+            crate::rx::provide_theme(None, None, move |_| now.borrow().clone(), children)
+        })
+    }
 }
 
 impl Refine<Theme> for crate::theme::ThemeEdit {

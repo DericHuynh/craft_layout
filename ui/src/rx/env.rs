@@ -57,6 +57,16 @@ pub(crate) fn changed(env: Env) {
     CHANGES.with(|c| { let mut n = c.get(); n[env as usize] += 1; c.set(n); });
 }
 
+/// `env` changed in this window, in a handler or an effect: its readers
+/// run again in this settle, without waiting for the next pass (a subtree
+/// theme following a rule).
+pub(crate) fn bump(cx: &mut Ui<'_>, env: Env) {
+    if let Some(version) = VERSIONS.with(|v| v.get())[env as usize] {
+        // A cell of the root, which outlives every scope.
+        cx[version.within()] += 1;
+    }
+}
+
 /// Reads `env`'s version: the rule follows its changes. An effect that
 /// resolves against `env` in its apply returns it, so a change applies
 /// (effects skip equal results).
