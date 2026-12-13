@@ -3057,16 +3057,28 @@ impl Graph<'_> {
 
     /// Update flashes are on for the window or under some element.
     pub(crate) fn flash_active(&self) -> bool {
-        super::flash_updates() || self.flash_scopes.values().any(|&on| on)
+        super::flash_updates() || self.flash_scopes.iter().any(|&el| self.flash_scope(el) == Some(true))
+    }
+
+    /// What `el` says of its subtree's update flashes, if anything.
+    fn flash_scope(&self, el: El) -> Option<bool> {
+        self.data(el).and_then(|data| data.extra()).and_then(|extra| extra.flash_scope)
     }
 
     /// Set (`Some`) or clear `el`'s update flashes for its subtree
     /// (`rx::Element::flash_updates`).
     pub(crate) fn set_flash_scope(&mut self, el: El, on: Option<bool>) {
-        match on {
-            Some(on) => { self.flash_scopes.insert(el, on); }
-            None => { self.flash_scopes.remove(&el); }
+        let Some(data) = self.data_mut(el) else { return };
+        let Some(extra) = data.extra_for(on.is_some()) else { return };
+        let listed = extra.flash_scope.is_some();
+        extra.flash_scope = on;
+        if on.is_some() && !listed {
+            self.flash_scopes.push(el);
         }
+        // Those that no longer say, or are gone, leave the list.
+        let mut scopes = core::mem::take(&mut self.win.flash_scopes);
+        scopes.retain(|&el| self.flash_scope(el).is_some());
+        self.win.flash_scopes = scopes;
     }
 
     /// Whether `el`'s updates flash: the nearest element up from it that
@@ -3076,7 +3088,7 @@ impl Graph<'_> {
         if !self.flash_scopes.is_empty() {
             let mut at = Some(el);
             while let Some(x) = at {
-                if let Some(&on) = self.flash_scopes.get(&x) { return on; }
+                if let Some(on) = self.flash_scope(x) { return on; }
                 at = self.data(x).and_then(|data| data.extra()).and_then(|extra| extra.opened_by).or_else(|| self.parent(x));
             }
         }
@@ -3152,7 +3164,7 @@ impl Graph<'_> {
             if self.in_flash_scope(self.body) {
                 updates.push(super::Update { rect: canvas, kind: super::UpdateKind::Full, el: 0 });
             } else {
-                let outer: Vec<El> = self.flash_scopes.iter().filter(|&(&el, &on)| on && !self.parent(el).is_some_and(|p| self.in_flash_scope(p))).map(|(&el, _)| el).collect();
+                let outer: Vec<El> = self.flash_scopes.iter().copied().filter(|&el| self.flash_scope(el) == Some(true) && !self.parent(el).is_some_and(|p| self.in_flash_scope(p))).collect();
                 updates.extend(outer.into_iter().filter_map(|el| self.flash_rect(el, canvas)).map(|rect| super::Update { rect, kind: super::UpdateKind::Full, el: 0 }));
             }
         }

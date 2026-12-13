@@ -844,6 +844,15 @@ pub(crate) struct Extra {
     /// The radii of its concentric corners (`Style::concentric`), physical
     /// corner order, as last resolved (`Graph::resolve_concentric`).
     pub concentric: [f32; 4],
+    /// Its style is static but reads theme tokens: what resolves it again
+    /// when the window's theme changes (`Graph::restyle_themed`).
+    themed: Option<Box<Themed>>,
+    /// Kept (`Graph::set_kept`): its own style, while it shows a hidden
+    /// copy.
+    kept: Option<Arc<Style>>,
+    /// Whether its subtree's updates flash, where it says
+    /// (`rx::Element::flash_updates`).
+    flash_scope: Option<bool>,
 }
 
 /// What the live elements use (`docs/history/STORAGE.md` §6): for each optional field
@@ -1375,10 +1384,12 @@ pub(crate) struct WindowState {
     /// `frame::demand` for the frame being painted.
     pub(crate) demand_rect: crate::damage::IRect,
     /// The token readers (`docs/history/FRAMEWORK.md` §8.3): elements whose style is
-    /// static but reads theme tokens, with what resolves it again when the
-    /// window's theme changes (`restyle_themed`). Elements with reactive
-    /// styles or conditions follow the theme in their own rule instead.
-    themed: hashbrown::HashMap<El, Themed>,
+    /// static but reads theme tokens, each with what resolves it again
+    /// when the window's theme changes in its record (`Extra::themed`),
+    /// listed here for `restyle_themed`; those gone are dropped as they
+    /// are found. Elements with reactive styles or conditions follow the
+    /// theme in their own rule instead.
+    themed: Vec<El>,
     /// The theme the token readers were last resolved with.
     themed_with: Option<Rc<crate::theme::Theme>>,
     /// Counts layouts and scrolls; the paint that recorded the extents saw
@@ -1416,13 +1427,11 @@ pub(crate) struct WindowState {
     /// Elements flashed lately, where each showed at the last frame and
     /// for how many more frames it is followed (`UpdateKind::Track`).
     flash_tracked: alloc::collections::BTreeMap<El, (IRect, u16)>,
-    /// Kept elements (`set_kept`): each one's own style, while it shows a
-    /// hidden copy.
-    kept: alloc::collections::BTreeMap<El, Arc<Style>>,
     /// Elements that set update flashes for their subtree
-    /// (`rx::Element::flash_updates`): the nearest one up the tree decides,
-    /// and with none, `set_flash_updates` does.
-    flash_scopes: alloc::collections::BTreeMap<El, bool>,
+    /// (`rx::Element::flash_updates`, `Extra::flash_scope`): the nearest
+    /// one up the tree decides, and with none, `set_flash_updates` does.
+    /// Those gone are dropped as they are found.
+    flash_scopes: Vec<El>,
     /// Frames painted.
     frame: u64,
     /// The next frame repaints everything.
@@ -1935,7 +1944,7 @@ pub(crate) fn install(width: f32, height: f32) {
         scroll_epoch: 1,
         passes: 0,
         demand_rect: crate::damage::IRect { x0: 0, y0: 0, x1: 0, y1: 0 },
-        themed: hashbrown::HashMap::new(),
+        themed: Vec::new(),
         themed_with: None,
         geometry_epoch: 1,
         settled_epoch: 0,
@@ -1950,8 +1959,7 @@ pub(crate) fn install(width: f32, height: f32) {
         flash_removed: Vec::new(),
         flash_shown: Vec::new(),
         flash_tracked: alloc::collections::BTreeMap::new(),
-        kept: alloc::collections::BTreeMap::new(),
-        flash_scopes: alloc::collections::BTreeMap::new(),
+        flash_scopes: Vec::new(),
         frame: 0,
         full_repaint: true,
         scale: 1.0,
@@ -2193,7 +2201,13 @@ impl Graph<'_> {
         if self.themed_with.is_none() {
             self.themed_with = Some(crate::theme::current_theme());
         }
-        self.themed.insert(el, themed);
+        let Some(data) = self.data_mut(el) else { return };
+        let extra = data.extra_mut();
+        let listed = extra.themed.is_some();
+        extra.themed = Some(Box::new(themed));
+        if !listed {
+            self.themed.push(el);
+        }
     }
 
     /// If the window's theme changed since the token readers were resolved,
@@ -2208,13 +2222,18 @@ impl Graph<'_> {
             return;
         }
         self.themed_with = Some(theme.clone());
-        let restyled: Vec<(El, Style)> = self.themed.iter().map(|(&el, themed)| {
+        let mut listed = core::mem::take(&mut self.win.themed);
+        let mut restyled: Vec<(El, Style)> = Vec::new();
+        listed.retain(|&el| {
+            let Some(themed) = self.tree.context(el).and_then(|data| data.extra()).and_then(|extra| extra.themed.as_deref()) else { return false };
             let own = themed.theme.as_ref().map_or_else(|| theme.clone(), |t| t.now());
             let mut style = Style::default();
             style.layout = themed.layout;
             themed.base.apply(&mut style, &own);
-            (el, style)
-        }).collect();
+            restyled.push((el, style));
+            true
+        });
+        self.win.themed = listed;
         for (el, style) in restyled {
             self.set_style(el, style);
         }
@@ -2383,32 +2402,13 @@ impl Graph<'_> {
         self.damage_removed(el);
         self.index_remove(el);
         self.release_focus(el);
-        if !self.flash_scopes.is_empty() {
-            // The few flash scopes in the removed subtree go with it.
-            let gone: Vec<El> = self.flash_scopes.keys().copied().filter(|&scope| {
-                let mut at = Some(scope);
-                while let Some(x) = at {
-                    if x == el { return true; }
-                    at = self.parent(x);
-                }
-                false
-            }).collect();
-            for scope in gone { self.flash_scopes.remove(&scope); }
-        }
+        // Its token reading, keeping and flash scope go with its record;
+        // the lists of them drop it as they find it gone.
         let mut watchers = 0;
-        if !self.themed.is_empty() {
-            let mut stack = alloc::vec![el];
-            while let Some(at) = stack.pop() {
-                self.themed.remove(&at);
-                stack.extend(self.children(at));
-            }
-        }
         let mut stack = alloc::vec![el];
         let mut ids = Vec::new();
         let mut unstuck = Vec::new();
-        let kept = !self.kept.is_empty();
         while let Some(at) = stack.pop() {
-            if kept { self.kept.remove(&at); }
             if let Some(data) = self.data(at) {
                 watchers += usize::from(data.extra().is_some_and(|extra| extra.watches_has));
                 if moves(&data.style) {
@@ -2567,7 +2567,7 @@ impl Graph<'_> {
     pub(crate) fn set_style_shared(&mut self, el: El, shared: Arc<Style>) {
         // Kept: the style is its own for when it shows again; it shows
         // hidden meanwhile.
-        let shared = match self.kept.get_mut(&el) {
+        let shared = match self.data_mut(el).and_then(|data| data.extra_for(false)).and_then(|extra| extra.kept.as_mut()) {
             Some(own) => {
                 if Arc::ptr_eq(own, &shared) { return; }
                 *own = shared.clone();
@@ -2593,17 +2593,17 @@ impl Graph<'_> {
     pub(crate) fn set_kept(&mut self, el: El, on: bool) {
         let Some(style) = self.data(el).map(|data| data.style.clone()) else { return };
         if on {
-            if self.kept.contains_key(&el) { return; }
-            self.kept.insert(el, style.clone());
+            if self.is_kept(el) { return; }
+            if let Some(data) = self.data_mut(el) { data.extra_mut().kept = Some(style.clone()); }
             let hidden = self.hidden_style(&style);
             self.apply_style(el, hidden);
-        } else if let Some(own) = self.kept.remove(&el) {
+        } else if let Some(own) = self.data_mut(el).and_then(|data| data.extra_for(false)).and_then(|extra| extra.kept.take()) {
             self.apply_style(el, own);
         }
     }
 
     /// Whether `el` is kept (`set_kept`).
-    pub(crate) fn is_kept(&self, el: El) -> bool { !self.kept.is_empty() && self.kept.contains_key(&el) }
+    pub(crate) fn is_kept(&self, el: El) -> bool { self.data(el).and_then(|data| data.extra()).is_some_and(|extra| extra.kept.is_some()) }
 
     fn apply_style(&mut self, el: El, shared: Arc<Style>) {
         if self.data(el).is_some_and(|data| Arc::ptr_eq(&data.style, &shared) || **data.style == *shared) {
