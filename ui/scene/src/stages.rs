@@ -42,7 +42,7 @@ mod imp {
     }
 
     /// Turns stage timing on or off for this thread.
-    pub fn set_stages(on: bool) { ON.with(|o| o.set(on)); }
+    pub fn set_stages(on: bool) { ON.with(|o| o.set(on)); craft_flat::engine::timing::ON.store(on, core::sync::atomic::Ordering::Relaxed); }
 
     /// This thread's totals since the last take: name, ms, spans.
     pub fn take_stages() -> Vec<(&'static str, f64, u64)> {
@@ -50,6 +50,12 @@ mod imp {
         // Levels craft_flat split over threads since the last take.
         let split = craft_flat::engine::SPLIT_LEVELS.swap(0, core::sync::atomic::Ordering::Relaxed);
         if split > 0 { v.push(("flat.split_levels", split as f64, 1)); }
+        let missed = craft_flat::engine::SPLIT_MISSES.swap(0, core::sync::atomic::Ordering::Relaxed);
+        if missed > 0 { v.push(("flat.split_misses", missed as f64, 1)); }
+        for (k, name) in craft_flat::engine::timing::NAMES.iter().enumerate() {
+            let ns = craft_flat::engine::timing::NS[k].swap(0, core::sync::atomic::Ordering::Relaxed);
+            if ns > 0 { v.push((name, ns as f64 / 1e6, 1)); }
+        }
         v
     }
 }

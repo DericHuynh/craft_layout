@@ -2284,7 +2284,7 @@ impl Tree {
     fn solve_into(&mut self, window: [Len; 2], changed: Option<&mut Vec<u32>>) -> usize {
         if !self.solved {
             self.reached.clear();
-            let laid_out = self.solve_all(window);
+            let laid_out = { let _t = engine::timing::t(7); self.solve_all(window) };
             if let Some(changed) = changed { changed.extend(self.preorder(0)); changed.sort_unstable(); }
             return laid_out;
         }
@@ -2359,6 +2359,7 @@ impl Tree {
         // can change only where its parent's size did, which the walk after
         // the lengths are kept follows down (`followers_changed`).
         let olds = changed.as_ref().map(|_| {
+            let _t = engine::timing::t(4);
             let window = core::mem::replace(&mut self.window, before);
             let laid = scratch.lengths[0].len() + scratch.lengths[1].len();
             let mut seen = engine::Members::for_slots(self.kind.len(), laid);
@@ -2426,9 +2427,9 @@ impl Tree {
         self.reached.extend(c0.keys().filter(|&s| !l0.contains(s) && !l1.contains(s)));
         self.reached.extend(c1.keys().filter(|&s| !l0.contains(s) && !l1.contains(s) && !c0.contains(s)));
         for axis in 0..2 { for (slot, content) in scratch.contents[axis].iter() { self.contents[axis].insert(slot, content); } }
-        let laid_out = self.keep_lengths(&scratch.lengths, recheck);
+        let laid_out = { let _t = engine::timing::t(5); self.keep_lengths(&scratch.lengths, recheck) };
         if let (Some(changed), Some((olds, laid)), Some(reframed)) = (changed, olds, reframed) {
-            self.followers_changed(olds, &laid, changed);
+            { let _t = engine::timing::t(6); self.followers_changed(olds, &laid, changed); }
             changed.extend(reframed);
             changed.sort_unstable();
             changed.dedup();

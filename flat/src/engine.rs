@@ -461,6 +461,33 @@ pub static SPLIT_LEVELS: core::sync::atomic::AtomicUsize = core::sync::atomic::A
 #[doc(hidden)]
 pub static SPLIT_MISSES: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
+/// Wall time per phase of a solve, for a host's stage timer (`std`;
+/// counted while [`timing::ON`] is set).
+#[doc(hidden)]
+pub mod timing {
+    use core::sync::atomic::{AtomicBool, AtomicU64};
+    #[cfg(feature = "std")]
+    use core::sync::atomic::Ordering::Relaxed;
+    pub static ON: AtomicBool = AtomicBool::new(false);
+    pub const NAMES: [&str; 10] = ["flat.propagate", "flat.pass", "flat.up_par", "flat.down_par", "flat.olds", "flat.keep", "flat.followers", "flat.solve_all", "flat.up_work", "flat.down_work"];
+    pub static NS: [AtomicU64; 10] = [const { AtomicU64::new(0) }; 10];
+    /// Adds the time from its making to its drop to phase `.0`.
+    pub struct T(#[cfg_attr(not(feature = "std"), allow(dead_code))] usize, #[cfg(feature = "std")] Option<std::time::Instant>);
+    #[inline]
+    pub fn t(phase: usize) -> T {
+        #[cfg(feature = "std")]
+        return T(phase, ON.load(Relaxed).then(std::time::Instant::now));
+        #[cfg(not(feature = "std"))]
+        T(phase)
+    }
+    impl Drop for T {
+        fn drop(&mut self) {
+            #[cfg(feature = "std")]
+            if let Some(at) = self.1 { NS[self.0].fetch_add(at.elapsed().as_nanos() as u64, Relaxed); }
+        }
+    }
+}
+
 /// [`propagate_in`] in tables of its own.
 pub fn propagate(graph: &impl Graph, stale: &[u32]) -> Propagated {
     let mut scratch = Scratch::default();
@@ -475,6 +502,7 @@ pub fn propagate(graph: &impl Graph, stale: &[u32]) -> Propagated {
 /// (a column wrap's width follows its height, a text's height its width).
 /// The members laid out are left in `scratch.lengths`.
 pub fn propagate_in(graph: &impl Graph, stale: &[u32], scratch: &mut Scratch) {
+    let _t = timing::t(0);
     scratch.set_universe(graph.slots());
     let [x, y] = &mut scratch.lengths;
     for m in [x, y, &mut scratch.edited] { m.clear(); }
@@ -527,6 +555,7 @@ fn changes_of(graph: &impl Graph, axis: Axis, s: u32, first_kid: &Members, next_
 /// members it changed appended to `scratch.changed`.
 #[cfg_attr(not(feature = "std"), allow(unused_variables, unused_mut))]
 fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
+    let _t = timing::t(1);
     let Scratch { lengths, contents: both_contents, changed, edited, relinked, seeds: seed_set, pending, depth, path, found, start, up, first_kid, next_kid, fit, folded, raised, tops, done, queue, givens, changes, owner, grouped, group_start, frontier, .. } = scratch;
     let [x, y] = lengths;
     let (new, across) = if axis == 0 { (x, &*y) } else { (y, &*x) };
@@ -671,7 +700,9 @@ fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
         let outs: Vec<crate::sync::Lock<([Vec<u32>; 3], Vec<core::ops::Range<usize>>)>> = (0..runs).map(|_| Default::default()).collect();
         {
             let (new, contents, fit, folded, raised, grouped, group_start) = (&*new, &*contents, &*fit, &*folded, &*raised, &*grouped, &*group_start);
+            let _t = timing::t(2);
             split.run(runs, &|k| {
+                let _w = timing::t(8);
                 let mut changes = Vec::new();
                 let mut firsts: [Vec<u32>; 3] = Default::default();
                 let mut left = Vec::new();
@@ -846,7 +877,9 @@ fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
             let outs: Vec<crate::sync::Lock<Down>> = (0..runs).map(|_| Default::default()).collect();
             {
                 let (new, fit, done, frontier) = (&*new, &*fit, &*done, &*frontier);
+                let _t = timing::t(3);
                 split.run(runs, &|k| {
+                    let _w = timing::t(9);
                     let (mut changes, mut givens, mut stack) = (Vec::new(), Vec::new(), Vec::new());
                     let mut firsts: [Vec<u32>; 2] = Default::default();
                     let (mut changed, mut left) = (Vec::new(), Vec::new());

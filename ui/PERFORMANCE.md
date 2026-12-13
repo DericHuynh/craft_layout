@@ -301,6 +301,55 @@ needs:
    window state out of thread-locals. This is the only path to
    near-linear mount and filter, and it changes the component API.
 
+### Layout once per flush; where the solve's time goes (2026-12-13, later)
+
+**Step 1 is done.** The round hook now waits while anything else is
+pending in the round (`Cx::round_pending`) and while views are being
+mounted. A flush lays out when it has nothing left but the layout.
+Past 32 rounds a flush is feeding back through the layout and lays out
+each round again (`Cx::round_number`), so a loop that never settles
+still ends each frame the same way. Mount now does 9 layouts instead of
+17–25, and mount, mark_10pct and filter are 10–15% faster. The 9 that
+remain are inherent: a long list measures its rows a batch (n/8) at a
+time, reusing row slots, and each row is laid out once (75k slots for
+5,000 rows of about 15 elements).
+
+**Step 2, measured.** `BC_STAGES=1` now also prints craft_flat's phases
+(`engine::timing`):
+
+- `flat.propagate`, `flat.pass`, and the wall time of the split sections
+  (`flat.up_par`, `flat.down_par`);
+- the CPU time the workers spend in them (`flat.up_work`,
+  `flat.down_work`);
+- the solve's other parts: `flat.olds`, `flat.keep`, `flat.followers`,
+  `flat.solve_all`;
+- `flat.split_misses`.
+
+Mount of 5,000 rows, 4 threads (ms):
+
+| Part | ms | Notes |
+|---|---:|---|
+| `flat.pass` | ~62 | split sections ~30 wall; ~32 sequential around them |
+| split sections, workers' CPU | ~72 | ~2.5× over wall; no misses |
+| `flat.olds` + `keep` + `followers` + `solve_all` | ~33 | sequential |
+| `flat.apply` | ~53 | sequential; `facts` is only ~5 of it |
+| `flat.publish` | ~31 | sequential walk with run shifts |
+| `shape.apply`, `take_resolved`, `scene.style` | ~30 each | sequential parts around the pool work |
+| rules (build) | ~140 | `Local` mode |
+
+The split sections cost about twice the instructions' worth of time on
+one thread, yet callgrind finds the same instruction count (936M against
+903M) and the same cache misses with and without the split. Running the
+split's runs on the calling thread costs as much as on the pool. The
+loss is therefore in this VM, not in the code: in-pool arithmetic alone
+reaches 3.2× at 4 threads here. Finer runs gain about 10%. What keeps
+whole operations from scaling is the sequential share: about 200 ms of
+bookkeeping around the parallel sections, plus the rules. Each piece of
+bookkeeping is 10–50 ms and needs its own split: the per-slot size reads
+of `olds` and `keep` with a memo per chunk, the publish walk by subtree,
+and the declarations ahead of `apply`. Even all of them together leave
+mount bound by the rules (step 3).
+
 ## Measuring
 
 - **Workloads:**
