@@ -433,6 +433,40 @@ At fractional scales rows' edges fall between pixels and the damage widens
 around them to the canvas (`Graph::widened`), moves or not: the next thing
 to fix for phones.
 
+## 12. Lifecycle proofs (2026-12-13)
+
+Layers enter, leave, sleep and wake with the canvas equal to a full
+repaint, proven in `proofs/repaint.rs` (439 verified):
+
+- **Bookkeeping.** `src/layer_change.rs` (`between`, verified in place;
+  `Layer::key` gives it each layer's identity, space and whether it may
+  sleep): a chosen layer keeps tiles only from a last-frame or sleeping
+  layer that is the same layer in the same space; no layer is taken twice;
+  `gone` is exactly the last frame's layers not kept, ascending; nothing
+  enters while a layer it could have kept or woken was left.
+- **Enter and leave.** `layer_change_repaint`: the canvas's units are the
+  frame's less those layered; units a layer takes or gives back paint only
+  within its footprint. With the damage holding the footprint (as
+  `update_layers` adds it) and every other change, the canvas equals a full
+  repaint of what it now paints.
+- **Sleep and wake.** `sleep_then_wake_is_full_repaint`: tiles kept from
+  the frame a layer fell asleep, through any frames whose changes are
+  gathered as damage in its space (`add_dormant_damage`), and repainted
+  there on waking, equal a fresh raster.
+- **Composite.** `composite_is_flat`: where no layer shows, the flat frame
+  has the canvas's stack; where a scroll layer is the last to show, its
+  stack over its clear color. Then the screen is the flat frame.
+  `composited_frame_is_flat` chains enter or leave, the canvas passes and
+  the composite for one frame.
+
+Checked at runtime, every composited checked frame (`check_composite`):
+the composite premise wherever the frame repaints the canvas or composites
+anew, with clips around a layer (which it leaves out) required to leave
+the pixel whole. Moving effect layers are exempt, as §2 says (their
+opacity and translation are not the flat frame's until they settle).
+Planting a wrong clear color fails the composited gallery fuzz at its
+first frame.
+
 ## F. Phone measurement (2026-12-01)
 
 The phone bench (the craft_ui Phone Bench artifact: the gallery with a

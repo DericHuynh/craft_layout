@@ -175,7 +175,7 @@ pub fn set_compositing(on: bool) {
     });
 }
 #[cfg(feature = "std")]
-pub(crate) use frame::{FullPaint, check_flashes, check_frame};
+pub(crate) use frame::{FullPaint, check_composite, check_flashes, check_frame};
 use crate::damage::IRect;
 use crate::open_enum;
 

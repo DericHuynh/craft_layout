@@ -260,6 +260,7 @@ mod plan;
 pub(crate) mod cull;
 pub(crate) mod tiles;
 pub(crate) mod layer_routing;
+pub(crate) mod layer_change;
 pub(crate) mod shape;
 mod prune;
 mod routing;

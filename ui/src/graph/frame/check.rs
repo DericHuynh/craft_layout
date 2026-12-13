@@ -489,6 +489,105 @@ pub(crate) fn check_frame(graph: &Graph, before: &FullPaint, after: &FullPaint, 
     Ok(())
 }
 
+/// Unit `b` of the flat frame is layer unit `a` composited at `by`
+/// (`composite_is_flat`'s premise, cell by cell): drawn alike, moved by
+/// `by`, under the same clips moved with it, past clips of the flat frame
+/// around the layer (its scroll container's and those above, which the
+/// layer leaves out) that leave pixel `(x, y)` whole.
+fn composites(a: &ModelUnit, b: &ModelUnit, by: (i32, i32), (x, y): (i32, i32), scale: f32) -> bool {
+    let whole = |(shift, op): &((i32, i32), PaintOp)| match op {
+        PaintOp::PushClip { bounds, radius, .. } => contains(&super::shifted(super::clip_interior(bounds, radius, scale), *shift), x, y),
+        _ => false,
+    };
+    if a.local != b.local || a.color != b.color || (b.shift.0, b.shift.1) != (a.shift.0 + by.0, a.shift.1 + by.1) || b.chain.len() < a.chain.len() {
+        return false;
+    }
+    let around = b.chain.len() - a.chain.len();
+    b.chain[..around].iter().all(whole)
+        && a.chain.iter().zip(&b.chain[around..]).all(|(ca, cb)| ca.1 == cb.1 && ((cb.0.0, cb.0.1) == (ca.0.0 + by.0, ca.0.1 + by.1) || (whole(cb) && whole(&((ca.0.0 + by.0, ca.0.1 + by.1), ca.1.clone())))))
+}
+
+/// With composited scroll layers (and no other kind): wherever this frame
+/// repaints the canvas or composites anew, the screen shows the flat frame
+/// (`composite_is_flat` in `proofs/repaint.rs`). Where no layer shows, the
+/// flat frame has the canvas's stack; where layer `i` is the last to show,
+/// it has that layer's stack composited at its offset, over the color its
+/// tiles clear to.
+pub(crate) fn check_composite(graph: &Graph, after: &FullPaint, frame: &Frame) -> Result<(), String> {
+    let Some(scoped) = &after.scoped else { return Ok(()) };
+    if !frame.composited || frame.layers.is_empty() || graph.compositor.layers.iter().any(|layer| !layer.is_scroll() || layer.transform.is_some()) {
+        return Ok(());
+    }
+    let canvas = graph.viewport_px();
+    let shows = |units: &[ModelUnit]| -> Vec<ModelUnit> { units.iter().filter(|unit| !damage::is_empty(&unit.footprint)).cloned().collect() };
+    let (flat, root) = (shows(&after.units), shows(&scoped.root));
+    struct Port { rect: IRect, by: (i32, i32), clear: u32, units: Vec<ModelUnit> }
+    let mut ports = Vec::new();
+    for lf in &frame.layers {
+        let Some((_, units)) = scoped.layers.iter().find(|(id, _)| *id == lf.id) else { return Err(format!("layer {} composites but has no walk", lf.id)) };
+        ports.push(Port { rect: damage::intersection(&lf.clip, &canvas), by: lf.offset, clear: super::rgba8(lf.clear), units: shows(units) });
+    }
+    let scale = graph.scale;
+    for region in frame.composite.iter().chain(&frame.damage) {
+        let region = damage::intersection(region, &canvas);
+        if damage::is_empty(&region) {
+            continue;
+        }
+        let meets = |units: &[ModelUnit], by: (i32, i32)| -> Vec<ModelUnit> { units.iter().filter(|u| damage::intersects(&super::shifted(u.footprint, by), &region)).cloned().collect() };
+        let (flat, root) = (meets(&flat, (0, 0)), meets(&root, (0, 0)));
+        let layer_units: Vec<Vec<ModelUnit>> = ports.iter().map(|port| meets(&port.units, port.by)).collect();
+        let (mut xs, mut ys) = (vec![region.x0, region.x1], vec![region.y0, region.y1]);
+        let mut edges = |rect: IRect| {
+            xs.extend([rect.x0, rect.x1].into_iter().filter(|&x| region.x0 < x && x < region.x1));
+            ys.extend([rect.y0, rect.y1].into_iter().filter(|&y| region.y0 < y && y < region.y1));
+        };
+        let mut unit_edges = |unit: &ModelUnit, by: (i32, i32), edges: &mut dyn FnMut(IRect)| {
+            edges(super::shifted(unit.footprint, by));
+            edges(super::shifted(unit.opaque, by));
+            for (shift, op) in unit.chain.iter() {
+                if let PaintOp::PushClip { bounds, radius, .. } = op {
+                    edges(super::shifted(super::shifted(super::clip_interior(bounds, radius, scale), *shift), by));
+                }
+            }
+        };
+        for unit in flat.iter().chain(&root) {
+            unit_edges(unit, (0, 0), &mut edges);
+        }
+        for (port, units) in ports.iter().zip(&layer_units) {
+            edges(port.rect);
+            for unit in units {
+                unit_edges(unit, port.by, &mut edges);
+            }
+        }
+        xs.sort_unstable();
+        xs.dedup();
+        ys.sort_unstable();
+        ys.dedup();
+        for &y in &ys[..ys.len() - 1] {
+            for &x in &xs[..xs.len() - 1] {
+                let shown = stack(&flat, x, y);
+                match ports.iter().rposition(|port| contains(&port.rect, x, y)) {
+                    None => {
+                        let under = stack(&root, x, y);
+                        if shown != under {
+                            return Err(format!("pixel ({x}, {y}), under no layer, is not the canvas's: flat {shown:?}, canvas {under:?}"));
+                        }
+                    }
+                    Some(i) => {
+                        let port = &ports[i];
+                        let (base, over) = stack(&layer_units[i], x - port.by.0, y - port.by.1);
+                        let alike = shown.0 == Some(base.unwrap_or(port.clear)) && shown.1.len() == over.len() && over.iter().zip(&shown.1).all(|(a, b)| composites(a, b, port.by, (x, y), scale));
+                        if !alike {
+                            return Err(format!("pixel ({x}, {y}) under layer {i} (at {:?}, clear {:#x}) is not the flat frame's: flat {shown:?}, layer {:?}", port.by, port.clear, (base, over)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// With update flashes on: every canvas pixel whose stack
 /// changed lies under a flash this frame recorded (`flashes`, not counting
 /// `Track`, which follows an old flash), and a full frame flashes the

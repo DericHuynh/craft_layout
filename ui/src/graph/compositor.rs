@@ -33,10 +33,10 @@
 //!   `ahead`, `can_sleep`, `settled`, ...).
 //! - `Compositor` is the state kept between frames: the layers, the
 //!   sleeping ones, the fading elements and where each layer showed.
-//! - `LayerChange::between` decides, from the last frame's layers and this
-//!   frame's choice alone, which layers carry over (and keep their tiles),
-//!   which wake from sleep, which enter and which go; `update_layers`
-//!   applies it.
+//! - `crate::layer_change::between` decides, from the last frame's layers
+//!   and this frame's choice alone (`Layer::key`), which layers carry over
+//!   (and keep their tiles), which wake from sleep, which enter and which
+//!   go; `update_layers` applies it. Verified with Verus.
 //! - `crate::tiles::retile` keeps a layer's tiles and their damage, a
 //!   kernel verified with Verus (`ui/proofs/repaint.rs`).
 
@@ -49,6 +49,7 @@ use crate::paint::Scene;
 use crate::style::Rgba;
 
 use crate::tiles::tile_rect;
+use crate::layer_change::{Key, Source, between};
 
 /// Frames an element keeps its effect layer after its opacity last changed.
 const LINGER: u64 = 3;
@@ -276,84 +277,25 @@ impl Layer {
     }
 }
 
-/// What `LayerChange::between` needs of a layer.
-pub(crate) trait Matching {
-    /// The same element, composited the same way.
-    fn same_layer(&self, other: &Self) -> bool;
-    /// Pixels painted in `self`'s space are true in `next`'s.
-    fn same_space(&self, next: &Self) -> bool;
-    /// It may sleep with its tiles when it stops compositing, and wake with
-    /// them.
-    fn can_sleep(&self) -> bool;
-}
-
-impl Matching for Layer {
-    fn same_layer(&self, other: &Self) -> bool {
-        self.el == other.el && core::mem::discriminant(&self.kind) == core::mem::discriminant(&other.kind)
+impl Layer {
+    /// What `layer_change::between` compares: which layer it is, the space
+    /// its tiles are painted in (its shift, the color its tiles clear to,
+    /// its parent layer) and whether it may sleep with its tiles (a
+    /// top-level scroll layer).
+    fn key(&self) -> Key {
+        let clear = self.clear();
+        let bits = |a: f32, b: f32| ((a.to_bits() as u64) << 32) | b.to_bits() as u64;
+        let shift = ((self.place.shift.0 as u32 as u64) << 32) | self.place.shift.1 as u32 as u64;
+        let (kind, sleeps) = match &self.kind {
+            LayerKind::Scroll(scroll) => (0, scroll.parent.is_none()),
+            LayerKind::Effect(_) => (1, false),
+        };
+        Key { el: self.el.id(), kind, space: (shift, bits(clear.r, clear.g), bits(clear.b, clear.a), self.parent().map_or(0, |p| p as u64 + 1)), sleeps }
     }
 
-    fn same_space(&self, next: &Self) -> bool {
-        self.place.shift == next.place.shift && self.clear() == next.clear() && self.parent() == next.parent()
-    }
-
-    /// A top-level scroll layer.
+    /// A top-level scroll layer: it may sleep with its tiles.
     fn can_sleep(&self) -> bool {
-        match &self.kind {
-            LayerKind::Scroll(scroll) => scroll.parent.is_none(),
-            LayerKind::Effect(_) => false,
-        }
-    }
-}
-
-/// Where a chosen layer comes from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Source {
-    /// It composited last frame too, as layer `prev`; with `tiles`, its
-    /// tiles and damage carry over.
-    Kept { prev: usize, tiles: bool },
-    /// It slept as dormant layer `dormant` and composites again; with
-    /// `tiles`, the tiles it slept with and the damage it gathered carry
-    /// over.
-    Woken { dormant: usize, tiles: bool },
-    /// It composites for the first time.
-    Entered,
-}
-
-/// How this frame's layers follow the last frame's.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct LayerChange {
-    /// For each chosen layer, in order.
-    pub sources: Vec<Source>,
-    /// The last frame's layers that go, ascending.
-    pub gone: Vec<usize>,
-}
-
-impl LayerChange {
-    /// From the last frame's layers `prev`, the sleeping ones and this
-    /// frame's choice `next`. A layer carries over when the same layer
-    /// composited last frame; else one that can sleep wakes when it sleeps;
-    /// else it enters. Its tiles carry over when its space is the same.
-    pub(crate) fn between<L: Matching>(prev: &[L], dormant: &[L], next: &[L]) -> LayerChange {
-        let mut used = vec![false; prev.len()];
-        let mut woken = vec![false; dormant.len()];
-        let sources = next
-            .iter()
-            .map(|layer| {
-                if let Some(i) = (0..prev.len()).find(|&i| !used[i] && prev[i].same_layer(layer)) {
-                    used[i] = true;
-                    Source::Kept { prev: i, tiles: prev[i].same_space(layer) }
-                } else if layer.can_sleep()
-                    && let Some(d) = (0..dormant.len()).find(|&d| !woken[d] && dormant[d].same_layer(layer))
-                {
-                    woken[d] = true;
-                    Source::Woken { dormant: d, tiles: dormant[d].same_space(layer) }
-                } else {
-                    Source::Entered
-                }
-            })
-            .collect();
-        let gone = (0..prev.len()).filter(|&i| !used[i]).collect();
-        LayerChange { sources, gone }
+        self.key().sleeps
     }
 }
 
@@ -610,14 +552,15 @@ impl Graph<'_> {
             chosen.extend(effects);
         }
         self.compositor.overlaps = chosen.iter().filter(|layer| matches!(layer.kind, LayerKind::Effect(EffectLayer { overlap: true, .. }))).map(|layer| layer.el).collect();
-        let change = LayerChange::between(&self.compositor.layers, &self.compositor.dormant, &chosen);
+        let keys = |layers: &[Layer]| -> Vec<Key> { layers.iter().map(Layer::key).collect() };
+        let (sources, gone) = between(&keys(&self.compositor.layers), &keys(&self.compositor.dormant), &keys(&chosen));
         // Each layer keeps its id, and its tiles and damage while its space
         // is the same; a dormant scroll layer coming back keeps the tiles
         // it slept with and the damage it gathered meanwhile.
         let compositor = &mut self.compositor;
         let mut entered = Vec::new();
         let mut woken = Vec::new();
-        for (i, (layer, source)) in chosen.iter_mut().zip(&change.sources).enumerate() {
+        for (i, (layer, source)) in chosen.iter_mut().zip(&sources).enumerate() {
             let (from, tiles) = match *source {
                 Source::Kept { prev, tiles } => (&mut compositor.layers[prev], tiles),
                 Source::Woken { dormant, tiles } => {
@@ -641,7 +584,7 @@ impl Graph<'_> {
         for &d in woken.iter().rev() {
             compositor.dormant.remove(d);
         }
-        let gone: Vec<Layer> = change.gone.iter().map(|&i| compositor.layers[i].clone()).collect();
+        let gone: Vec<Layer> = gone.iter().map(|&i| compositor.layers[i].clone()).collect();
         for layer in &gone {
             if let Some(before) = compositor.shown.remove(&layer.id) {
                 damage::add_damage::<crate::memory::Heap>(&mut compositor.damage, before.at);
@@ -1307,72 +1250,5 @@ impl Composite {
             Composite::Split { rim, .. } => rim,
             Composite::Blend { .. } | Composite::Solid { .. } => &[],
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{LayerChange, Matching, Source};
-    use alloc::vec;
-    use alloc::vec::Vec;
-
-    /// A layer reduced to what matching reads.
-    #[derive(Clone, Copy)]
-    struct L {
-        el: u32,
-        scroll: bool,
-        space: u32,
-        top: bool,
-    }
-
-    impl Matching for L {
-        fn same_layer(&self, other: &Self) -> bool {
-            self.el == other.el && self.scroll == other.scroll
-        }
-        fn same_space(&self, next: &Self) -> bool {
-            self.space == next.space
-        }
-        fn can_sleep(&self) -> bool {
-            self.scroll && self.top
-        }
-    }
-
-    fn scroll(el: u32, space: u32) -> L {
-        L { el, scroll: true, space, top: true }
-    }
-
-    fn effect(el: u32) -> L {
-        L { el, scroll: false, space: 0, top: false }
-    }
-
-    #[test]
-    fn a_layer_composited_again_carries_over_with_its_tiles_while_its_space_holds() {
-        let change = LayerChange::between(&[scroll(1, 0), effect(2)], &[], &[scroll(1, 0), effect(2)]);
-        assert_eq!(change.sources, vec![Source::Kept { prev: 0, tiles: true }, Source::Kept { prev: 1, tiles: true }]);
-        assert!(change.gone.is_empty());
-        let moved = LayerChange::between(&[scroll(1, 0)], &[], &[scroll(1, 5)]);
-        assert_eq!(moved.sources, vec![Source::Kept { prev: 0, tiles: false }]);
-    }
-
-    #[test]
-    fn the_same_element_as_another_kind_is_another_layer() {
-        let change = LayerChange::between(&[scroll(1, 0)], &[], &[effect(1)]);
-        assert_eq!(change.sources, vec![Source::Entered]);
-        assert_eq!(change.gone, vec![0]);
-    }
-
-    #[test]
-    fn a_sleeping_scroll_layer_wakes_and_others_enter() {
-        let nested = L { top: false, ..scroll(3, 0) };
-        let change = LayerChange::between(&[effect(9)], &[scroll(1, 0), scroll(3, 0)], &[scroll(1, 0), nested, effect(4)]);
-        // A nested layer cannot sleep, so it never wakes.
-        assert_eq!(change.sources, vec![Source::Woken { dormant: 0, tiles: true }, Source::Entered, Source::Entered]);
-        assert_eq!(change.gone, vec![0]);
-    }
-
-    #[test]
-    fn a_layer_composited_last_frame_does_not_wake_its_sleeping_copy() {
-        let change = LayerChange::between(&[scroll(1, 0)], &[scroll(1, 7)], &[scroll(1, 0)]);
-        assert_eq!(change.sources, vec![Source::Kept { prev: 0, tiles: true }]);
     }
 }

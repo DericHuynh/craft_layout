@@ -108,6 +108,16 @@
 //!   clicks reach exactly the elements pressed and released on, deepest
 //!   first, and Tab visits every focusable element once per cycle, which
 //!   Shift+Tab retraces.
+//! - Compositing (COMPOSITOR.md §12). `../src/layer_change.rs`: `between`
+//!   keeps a layer's tiles only from the same layer in the same space,
+//!   takes no last-frame or sleeping layer twice, lets go of exactly the
+//!   rest, and enters nothing it could have kept or woken.
+//!   `layer_change_repaint`: a layer entering or leaving needs the canvas
+//!   repainted only where it shows. `sleep_then_wake_is_full_repaint`: a
+//!   layer's tiles kept through sleep, with the damage it gathered
+//!   meanwhile repainted, are a fresh raster. `composite_is_flat`: opaque
+//!   scroll layers composited over the canvas show the flat frame.
+//!   `composited_frame_is_flat` chains them for one frame, end to end.
 //!
 //! Premises checked outside Verus:
 //!
@@ -127,6 +137,12 @@
 //!   does, paints exactly the claimed color in its opaque interior
 //!   (`honest`), and draws the same inside a clip to one pixel-aligned
 //!   damage rectangle as without it.
+//! - Composited, `check_composite` checks `composite_is_flat`'s premise
+//!   wherever a frame repaints the canvas or composites anew: under no
+//!   layer the flat frame has the canvas's stack; under a layer, the
+//!   layer's stack composited at its offset over its clear color. With
+//!   update flashes on, `check_flashes` checks that each changed pixel lies
+//!   under a flash. The gallery fuzz runs both (`gallery/tests/fuzz.rs`).
 //! - Layers (`PUSH_LAYER`, group opacity) are part of that premise, not of
 //!   the model: a layer's members carry opacities that already include its
 //!   alpha, so the units, their diff and their damage are what they would
@@ -199,6 +215,9 @@ pub mod tiles;
 
 #[path = "../src/layer_routing.rs"]
 pub mod layer_routing;
+
+#[path = "../src/layer_change.rs"]
+pub mod layer_change;
 
 verus! {
 
@@ -1205,6 +1224,312 @@ pub proof fn scroll_moves_content(r: IRect, dx: int, dy: int, sx: int, sy: int, 
     ensures space::on_canvas(r, dx - sx, dy - sy, clip, x, y) == (contains(r, (x + sx) - dx, (y + sy) - dy) && contains(clip, x, y)),
 {
 }
+
+// Compositing: layers entering, leaving, sleeping and waking.
+
+/// Units `keep` drops that all miss a pixel leave its stack alone.
+pub proof fn stack_filter_missing(ops: Seq<Op>, keep: spec_fn(Op) -> bool, x: int, y: int)
+    requires forall|i: int| 0 <= i < ops.len() && !keep(#[trigger] ops[i]) ==> !contains(ops[i].footprint, x, y),
+    ensures stack(ops.filter(keep), x, y) == stack(ops, x, y),
+    decreases ops.len(),
+{
+    if ops.len() == 0 {
+        assert(ops.filter(keep) =~= ops);
+    } else {
+        let rest = ops.drop_last();
+        assert forall|i: int| 0 <= i < rest.len() && !keep(#[trigger] rest[i]) implies !contains(rest[i].footprint, x, y) by {
+            assert(rest[i] == ops[i]);
+        }
+        stack_filter_missing(rest, keep, x, y);
+        filter_unfold(ops, keep);
+        let last = ops.last();
+        assert(last == ops[ops.len() - 1]);
+        if keep(last) {
+            let kept = rest.filter(keep).push(last);
+            assert(kept.drop_last() =~= rest.filter(keep));
+            assert(kept.last() == last);
+        } else {
+            assert(!contains(last.footprint, x, y));
+        }
+    }
+}
+
+/// Honest units stay so, filtered.
+pub proof fn honest_filter(apply: Apply, ops: Seq<Op>, keep: spec_fn(Op) -> bool)
+    requires all_honest(apply, ops),
+    ensures all_honest(apply, ops.filter(keep)),
+    decreases ops.len(),
+{
+    if ops.len() > 0 {
+        let rest = ops.drop_last();
+        assert forall|i: int| 0 <= i < rest.len() implies honest(apply, #[trigger] rest[i]) by { assert(rest[i] == ops[i]); }
+        honest_filter(apply, rest, keep);
+        filter_unfold(ops, keep);
+        assert(honest(apply, ops[ops.len() - 1]));
+        if keep(ops.last()) {
+            let f = rest.filter(keep).push(ops.last());
+            assert forall|i: int| 0 <= i < f.len() implies honest(apply, #[trigger] f[i]) by {
+                if i < f.len() - 1 { assert(f[i] == rest.filter(keep)[i]); }
+            }
+        }
+    }
+}
+
+/// The canvas's units: a frame's units less those a layer paints.
+pub open spec fn on_canvas(layered: spec_fn(Op) -> bool) -> spec_fn(Op) -> bool {
+    |op: Op| !layered(op)
+}
+
+/// A layer entering or leaving (`update_layers`): before the frame the
+/// canvas showed `old` less the units layered then (`out_old`), after it
+/// `new` less those layered now (`out_new`). A unit that a layer takes or
+/// gives back paints only within `foot`, where the layer shows. When the
+/// damage holds `foot` and every other pixel where the frame changed, and
+/// each pass replays the canvas's new stack, the canvas equals a full
+/// repaint of what it now paints. So promotion and demotion repaint only
+/// where the layer shows (COMPOSITOR.md §1).
+pub proof fn layer_change_repaint(
+    apply: Apply,
+    prev: spec_fn(int, int) -> int,
+    old: Seq<Op>,
+    new: Seq<Op>,
+    out_old: spec_fn(Op) -> bool,
+    out_new: spec_fn(Op) -> bool,
+    foot: IRect,
+    passes: Seq<Pass>,
+    bg: int,
+)
+    requires
+        all_honest(apply, old),
+        all_honest(apply, new),
+        forall|i: int| 0 <= i < passes.len() ==> all_honest(apply, #[trigger] passes[i].ops),
+        forall|x: int, y: int| #[trigger] prev(x, y) == render(apply, old.filter(on_canvas(out_old)), bg, x, y),
+        forall|i: int, x: int, y: int| 0 <= i < old.len() && out_old(old[i]) && #[trigger] contains(old[i].footprint, x, y) ==> contains(foot, x, y),
+        forall|i: int, x: int, y: int| 0 <= i < new.len() && out_new(new[i]) && #[trigger] contains(new[i].footprint, x, y) ==> contains(foot, x, y),
+        forall|x: int, y: int| !damaged(passes, x, y) ==> !#[trigger] contains(foot, x, y) && stack(old, x, y) == stack(new, x, y),
+        forall|i: int, x: int, y: int|
+            0 <= i < passes.len() && #[trigger] contains(passes[i].rect, x, y) ==> stack(passes[i].ops, x, y) == stack(new.filter(on_canvas(out_new)), x, y),
+    ensures forall|x: int, y: int| #[trigger] repainted(apply, prev, passes, bg, x, y) == render(apply, new.filter(on_canvas(out_new)), bg, x, y),
+{
+    let o = old.filter(on_canvas(out_old));
+    let n = new.filter(on_canvas(out_new));
+    honest_filter(apply, old, on_canvas(out_old));
+    honest_filter(apply, new, on_canvas(out_new));
+    assert forall|x: int, y: int| !damaged(passes, x, y) implies #[trigger] stack(o, x, y) == stack(n, x, y) by {
+        assert(!contains(foot, x, y));
+        assert forall|i: int| 0 <= i < old.len() && !on_canvas(out_old)(#[trigger] old[i]) implies !contains(old[i].footprint, x, y) by {}
+        assert forall|i: int| 0 <= i < new.len() && !on_canvas(out_new)(#[trigger] new[i]) implies !contains(new[i].footprint, x, y) by {}
+        stack_filter_missing(old, on_canvas(out_old), x, y);
+        stack_filter_missing(new, on_canvas(out_new), x, y);
+    }
+    incremental_repaint_is_full_repaint(apply, prev, o, n, passes, bg);
+}
+
+/// Stacks unchanged at a pixel from frame `a` on stay so through frame
+/// `b` while no frame between damages it.
+proof fn unchanged_through(frames: Seq<Seq<Op>>, gathered: Seq<Seq<IRect>>, a: int, b: int, x: int, y: int)
+    requires
+        0 <= a <= b < frames.len(),
+        gathered.len() + 1 == frames.len(),
+        forall|t: int| 0 <= t < gathered.len() ==> (stack(#[trigger] frames[t], x, y) != stack(frames[t + 1], x, y) ==> exists|r: int| 0 <= r < gathered[t].len() && #[trigger] contains(gathered[t][r], x, y)),
+        forall|t: int, r: int| a <= t < b && 0 <= r < gathered[t].len() ==> !#[trigger] contains(gathered[t][r], x, y),
+    ensures stack(frames[a], x, y) == stack(frames[b], x, y),
+    decreases b - a,
+{
+    if a < b {
+        unchanged_through(frames, gathered, a, b - 1, x, y);
+        if stack(frames[b - 1], x, y) != stack(frames[b], x, y) {
+            let r = choose|r: int| 0 <= r < gathered[b - 1].len() && #[trigger] contains(gathered[b - 1][r], x, y);
+            assert(!contains(gathered[b - 1][r], x, y));
+        }
+    }
+}
+
+/// Damage gathered at some frame `t` holds the pixel.
+pub open spec fn gathered_at(gathered: Seq<Seq<IRect>>, x: int, y: int) -> bool {
+    exists|t: int, r: int| 0 <= t < gathered.len() && 0 <= r < gathered[t].len() && #[trigger] contains(gathered[t][r], x, y)
+}
+
+/// A scroll layer sleeps with its tiles (`Compositor::dormant`) and wakes
+/// with them (`layer_change::Source::Woken { tiles: true }`). Its tiles
+/// show `frames[0]`, what it painted as it fell asleep. While it sleeps,
+/// its content goes through `frames`, and each change's damage is gathered
+/// in its space (`add_dormant_damage`): wherever frame `t` and `t + 1`
+/// differ, `gathered[t]` holds the pixel. Waking, it replays passes
+/// holding all that was gathered, each with the last frame's stack. Then
+/// every tile pixel is what a fresh raster of the last frame paints.
+pub proof fn sleep_then_wake_is_full_repaint(
+    apply: Apply,
+    tiles: spec_fn(int, int) -> int,
+    frames: Seq<Seq<Op>>,
+    gathered: Seq<Seq<IRect>>,
+    passes: Seq<Pass>,
+    clear: int,
+)
+    requires
+        frames.len() > 0,
+        gathered.len() + 1 == frames.len(),
+        forall|t: int| 0 <= t < frames.len() ==> all_honest(apply, #[trigger] frames[t]),
+        forall|i: int| 0 <= i < passes.len() ==> all_honest(apply, #[trigger] passes[i].ops),
+        forall|x: int, y: int| #[trigger] tiles(x, y) == render(apply, frames[0], clear, x, y),
+        forall|t: int, x: int, y: int| 0 <= t < gathered.len() && #[trigger] stack(frames[t], x, y) != stack(frames[t + 1], x, y)
+            ==> exists|r: int| 0 <= r < gathered[t].len() && #[trigger] contains(gathered[t][r], x, y),
+        forall|x: int, y: int| #[trigger] gathered_at(gathered, x, y) ==> damaged(passes, x, y),
+        forall|i: int, x: int, y: int|
+            0 <= i < passes.len() && #[trigger] contains(passes[i].rect, x, y) ==> stack(passes[i].ops, x, y) == stack(frames.last(), x, y),
+    ensures forall|x: int, y: int| #[trigger] repainted(apply, tiles, passes, clear, x, y) == render(apply, frames.last(), clear, x, y),
+{
+    let last = frames.len() - 1;
+    assert forall|x: int, y: int| !damaged(passes, x, y) implies #[trigger] stack(frames[0], x, y) == stack(frames[last], x, y) by {
+        assert forall|t: int, r: int| 0 <= t < last && 0 <= r < gathered[t].len() implies !#[trigger] contains(gathered[t][r], x, y) by {
+            if contains(gathered[t][r], x, y) { assert(gathered_at(gathered, x, y)); }
+        }
+        assert forall|t: int| 0 <= t < gathered.len() implies (stack(#[trigger] frames[t], x, y) != stack(frames[t + 1], x, y) ==> exists|r: int| 0 <= r < gathered[t].len() && #[trigger] contains(gathered[t][r], x, y)) by {}
+        unchanged_through(frames, gathered, 0, last, x, y);
+    }
+    assert(frames.last() == frames[last]);
+    incremental_repaint_is_full_repaint(apply, tiles, frames[0], frames[last], passes, clear);
+}
+
+/// The stack after `ops` over an opaque clear color, against the stack
+/// after `ops` alone: the same units over it, and the clear color where
+/// none paints opaquely.
+proof fn stack_over_clear(c: int, ops: Seq<Op>, x: int, y: int)
+    ensures
+        stack_from(Stack { base: Some(c), over: Seq::empty() }, ops, x, y).over == stack(ops, x, y).over,
+        stack_from(Stack { base: Some(c), over: Seq::empty() }, ops, x, y).base == (match stack(ops, x, y).base { Some(b) => Some(b), None => Some(c) }),
+    decreases ops.len(),
+{
+    if ops.len() > 0 {
+        stack_over_clear(c, ops.drop_last(), x, y);
+    }
+}
+
+/// An opaque scroll layer as composited: where it shows (its scrollport),
+/// its units in paint order and the color its tiles clear to.
+pub struct Shown {
+    pub port: IRect,
+    pub ops: Seq<Op>,
+    pub clear: int,
+}
+
+/// What the screen shows: the canvas, with each layer in order copied
+/// over it within its port (`Composite::Blend` at full alpha over opaque
+/// tiles copies).
+pub open spec fn composite(apply: Apply, canvas: spec_fn(int, int) -> int, layers: Seq<Shown>, x: int, y: int) -> int
+    decreases layers.len()
+{
+    if layers.len() == 0 {
+        canvas(x, y)
+    } else if contains(layers.last().port, x, y) {
+        render(apply, layers.last().ops, layers.last().clear, x, y)
+    } else {
+        composite(apply, canvas, layers.drop_last(), x, y)
+    }
+}
+
+/// The last layer showing at a pixel, or -1.
+pub open spec fn top(layers: Seq<Shown>, x: int, y: int) -> int
+    decreases layers.len()
+{
+    if layers.len() == 0 { -1 } else if contains(layers.last().port, x, y) { layers.len() - 1 } else { top(layers.drop_last(), x, y) }
+}
+
+proof fn composite_at_top(apply: Apply, canvas: spec_fn(int, int) -> int, layers: Seq<Shown>, x: int, y: int)
+    ensures
+        -1 <= top(layers, x, y) < layers.len(),
+        top(layers, x, y) == -1 ==> composite(apply, canvas, layers, x, y) == canvas(x, y),
+        top(layers, x, y) >= 0 ==> composite(apply, canvas, layers, x, y) == render(apply, layers[top(layers, x, y)].ops, layers[top(layers, x, y)].clear, x, y),
+    decreases layers.len(),
+{
+    if layers.len() > 0 && !contains(layers.last().port, x, y) {
+        let rest = layers.drop_last();
+        composite_at_top(apply, canvas, rest, x, y);
+        if top(rest, x, y) >= 0 { assert(rest[top(rest, x, y)] == layers[top(rest, x, y)]); }
+    }
+}
+
+/// Composited scroll layers show the flat frame (COMPOSITOR.md §2). The
+/// canvas shows its own units `root`; where no layer shows, the flat frame
+/// has the canvas's stack there; where layer `i` is the last to show, the
+/// flat frame shows its clear color (the backdrop, `frame::BackdropWalk`)
+/// under its units, and nothing over them. Then every pixel on screen is
+/// the flat frame's.
+pub proof fn composite_is_flat(apply: Apply, flat: Seq<Op>, root: Seq<Op>, canvas: spec_fn(int, int) -> int, layers: Seq<Shown>, bg: int)
+    requires
+        all_honest(apply, flat),
+        all_honest(apply, root),
+        forall|i: int| 0 <= i < layers.len() ==> all_honest(apply, #[trigger] layers[i].ops),
+        forall|x: int, y: int| #[trigger] canvas(x, y) == render(apply, root, bg, x, y),
+        forall|x: int, y: int| #[trigger] top(layers, x, y) == -1 ==> stack(flat, x, y) == stack(root, x, y),
+        forall|x: int, y: int| #[trigger] top(layers, x, y) >= 0 ==>
+            stack(flat, x, y) == stack_from(Stack { base: Some(layers[top(layers, x, y)].clear), over: Seq::empty() }, layers[top(layers, x, y)].ops, x, y),
+    ensures forall|x: int, y: int| #[trigger] composite(apply, canvas, layers, x, y) == render(apply, flat, bg, x, y),
+{
+    assert forall|x: int, y: int| #[trigger] composite(apply, canvas, layers, x, y) == render(apply, flat, bg, x, y) by {
+        composite_at_top(apply, canvas, layers, x, y);
+        render_is_shown(apply, flat, bg, x, y);
+        let t = top(layers, x, y);
+        if t == -1 {
+            render_is_shown(apply, root, bg, x, y);
+        } else {
+            let l = layers[t];
+            assert(all_honest(apply, l.ops));
+            render_is_shown(apply, l.ops, l.clear, x, y);
+            stack_over_clear(l.clear, l.ops, x, y);
+        }
+    }
+}
+
+
+/// End to end, one composited frame: from a canvas showing the last
+/// frame's canvas units, layers entering or leaving (`layer_change_repaint`
+/// premises), the frame's passes repaint the canvas; the layers (their
+/// tiles true, `retile` and `sleep_then_wake_is_full_repaint`) are then
+/// composited over it (`composite_is_flat` premises against the canvas's
+/// new units). The screen (`screen_canvas`: the canvas after the passes)
+/// shows the flat frame at every pixel.
+pub proof fn composited_frame_is_flat(
+    apply: Apply,
+    prev: spec_fn(int, int) -> int,
+    old: Seq<Op>,
+    new: Seq<Op>,
+    out_old: spec_fn(Op) -> bool,
+    out_new: spec_fn(Op) -> bool,
+    foot: IRect,
+    passes: Seq<Pass>,
+    flat: Seq<Op>,
+    layers: Seq<Shown>,
+    screen_canvas: spec_fn(int, int) -> int,
+    bg: int,
+)
+    requires
+        forall|x: int, y: int| #[trigger] screen_canvas(x, y) == repainted(apply, prev, passes, bg, x, y),
+        all_honest(apply, old),
+        all_honest(apply, new),
+        all_honest(apply, flat),
+        forall|i: int| 0 <= i < passes.len() ==> all_honest(apply, #[trigger] passes[i].ops),
+        forall|i: int| 0 <= i < layers.len() ==> all_honest(apply, #[trigger] layers[i].ops),
+        forall|x: int, y: int| #[trigger] prev(x, y) == render(apply, old.filter(on_canvas(out_old)), bg, x, y),
+        forall|i: int, x: int, y: int| 0 <= i < old.len() && out_old(old[i]) && #[trigger] contains(old[i].footprint, x, y) ==> contains(foot, x, y),
+        forall|i: int, x: int, y: int| 0 <= i < new.len() && out_new(new[i]) && #[trigger] contains(new[i].footprint, x, y) ==> contains(foot, x, y),
+        forall|x: int, y: int| !damaged(passes, x, y) ==> !#[trigger] contains(foot, x, y) && stack(old, x, y) == stack(new, x, y),
+        forall|i: int, x: int, y: int|
+            0 <= i < passes.len() && #[trigger] contains(passes[i].rect, x, y) ==> stack(passes[i].ops, x, y) == stack(new.filter(on_canvas(out_new)), x, y),
+        forall|x: int, y: int| #[trigger] top(layers, x, y) == -1 ==> stack(flat, x, y) == stack(new.filter(on_canvas(out_new)), x, y),
+        forall|x: int, y: int| #[trigger] top(layers, x, y) >= 0 ==>
+            stack(flat, x, y) == stack_from(Stack { base: Some(layers[top(layers, x, y)].clear), over: Seq::empty() }, layers[top(layers, x, y)].ops, x, y),
+    ensures forall|x: int, y: int| #[trigger] composite(apply, screen_canvas, layers, x, y) == render(apply, flat, bg, x, y),
+{
+    layer_change_repaint(apply, prev, old, new, out_old, out_new, foot, passes, bg);
+    let root = new.filter(on_canvas(out_new));
+    honest_filter(apply, new, on_canvas(out_new));
+    assert forall|x: int, y: int| #[trigger] screen_canvas(x, y) == render(apply, root, bg, x, y) by {
+        assert(repainted(apply, prev, passes, bg, x, y) == render(apply, root, bg, x, y));
+    }
+    composite_is_flat(apply, flat, root, screen_canvas, layers, bg);
+}
+
 
 /// Every entry leaves the pixel alone: it has the same stack in both
 /// frames.

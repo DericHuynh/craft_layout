@@ -119,9 +119,14 @@ only for its props.
   page, the frame checker on, compositing on and off, a fixed seed in CI
   and a long run on demand (`gallery/tests/fuzz.rs`; `FUZZ_SEED`,
   `FUZZ_STEPS`; seeds that found bugs are pinned).
-- [ ] **Compositor proofs.** Layer enter, leave, sleep and wake keep the
+- [x] **Compositor proofs.** Layer enter, leave, sleep and wake keep the
   canvas equal to a full repaint. Check: a Verus theorem, or a checked
-  model, plus the checker on composited gallery runs.
+  model, plus the checker on composited gallery runs. Done: `between`
+  verified in place (`src/layer_change.rs`); `layer_change_repaint`,
+  `sleep_then_wake_is_full_repaint`, `composite_is_flat` and, end to end,
+  `composited_frame_is_flat` (`proofs/repaint.rs`, 439 verified); the
+  composite premise checked on every composited gallery fuzz frame
+  (`check_composite`). COMPOSITOR.md §12.
 - [x] **Update flashes cover every repaint.** A test that every frame that
   damages pixels records a flash (the native probe from this session,
   made a test over the gallery). Done: with flashes on, the frame checker

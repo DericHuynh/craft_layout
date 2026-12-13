@@ -43,7 +43,7 @@ use craft_layout::{Lu, XyRect};
 #[cfg(feature = "std")]
 mod check;
 #[cfg(feature = "std")]
-pub(crate) use check::{FullPaint, check_flashes, check_frame};
+pub(crate) use check::{FullPaint, check_composite, check_flashes, check_frame};
 
 /// An element's own paint operations and where they can paint, in device
 /// pixels of its content space. Only an element that paints keeps its
