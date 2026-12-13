@@ -323,6 +323,27 @@ Tests: `a_locale_change_reaches_a_templates_messages`,
 `a_locale_change_reaches_a_plain_label`,
 `a_styled_argument_keeps_its_style_in_a_new_language`.
 
+**Step 3, done (2026-12-13).** A long template list mounts only the rows
+near the window; the rest are keys with heights. When a template list of
+at least `rows_shown_from` rows (default 1,000) mounts into a plain
+column (no wrap, no gap, rows stretched, start-justified, not reversed)
+and has no presence, it follows the window (`virtual_list::follow`): the
+`Window` of `virtual_list` keeps the rows outside it as heights in its
+`Measured` tree, the container takes the tree's total height so the
+page scrolls as though every row were there, and the window is the part
+of the container the window shows (`Env::Window`, the window's size kept
+window-local so a rule may read it). Rows not yet measured are measured
+in sweeps of `max(256, n/8)`: mounted by rekeying the rows already there
+(a step 2 fragment: a row is its texts, the rest is shared), measured
+after two rounds, and let go. Any other list, and every short one,
+mounts every row as before.
+
+Tests (`ui/tests/rows_shown.rs`) lay the same list out twice, every row
+mounted and rows shown, and compare every shown row's rectangle: at the
+top, middle and end; after edits outside the window; after a resize. A
+short list and a grid still mount every row. A 1,000-row list mounts
+65 elements where every row mounted is 10,677, with the same layout.
+
 ## 12. Expected results *(estimates)*
 
 | | Today | With holes |

@@ -76,6 +76,46 @@ pub(crate) struct Window<'b, K: 'static> {
     want: Input<'b, Option<K>>,
     /// The row holding focus: kept mounted when it leaves the window.
     pinned: Input<'b, Option<K>>,
+    /// Following the page (`follow`): no scroll of its own.
+    follow: Option<Follow<K>>,
+}
+
+/// A list that follows the page: its viewport is the window, its offset
+/// how far the window's top is below the list's (`viewport` holds the
+/// list's bounds in the window), and every row is measured once, so the
+/// list is as tall as all its rows mounted.
+struct Follow<K> {
+    measured: RefCell<BTreeSet<K>>,
+    /// Rows whose height is the estimate: mounted a batch a round beside
+    /// the window's until measured.
+    unmeasured: RefCell<BTreeSet<K>>,
+}
+
+impl<K: Ord + Clone> Follow<K> {
+    /// `key` came in, or its value changed out of the window: measured again.
+    fn fresh(&self, key: &K) { self.measured.borrow_mut().remove(key); self.unmeasured.borrow_mut().insert(key.clone()); }
+    fn gone(&self, key: &K) { self.measured.borrow_mut().remove(key); self.unmeasured.borrow_mut().remove(key); }
+    /// After the tree is built again: what it holds and was not measured.
+    fn all(&self, t: &Measured<K>) {
+        let mut measured = self.measured.borrow_mut();
+        measured.retain(|k| t.contains(k));
+        *self.unmeasured.borrow_mut() = t.all().into_iter().filter(|k| !measured.contains(k)).collect();
+    }
+    /// `keys`, the window's rows from `a` to `b`, with the next batch of
+    /// unmeasured rows, in list order.
+    fn batch(&self, t: &Measured<K>, a: usize, b: usize, keys: &mut Vec<K>) {
+        let unmeasured = self.unmeasured.borrow();
+        if unmeasured.is_empty() { return; }
+        let size = t.len().div_ceil(8).max(256);
+        let mut extra: Vec<(usize, K)> = unmeasured.iter()
+            .filter_map(|k| { let i = t.index_of(k)?; (i < a || i >= b).then(|| (i, k.clone())) })
+            .take(size).collect();
+        if extra.is_empty() { return; }
+        let mut all: Vec<(usize, K)> = keys.drain(..).enumerate().map(|(j, k)| (a + j, k)).collect();
+        all.append(&mut extra);
+        all.sort_by_key(|(i, _)| *i);
+        *keys = all.into_iter().map(|(_, k)| k).collect();
+    }
 }
 
 /// What keeps the reader's place while rows change.
@@ -89,7 +129,14 @@ enum Hold<K> {
 }
 
 impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
-    fn new(cx: &mut Ui<'b>, estimate: f32) -> &'b Self {
+    fn new(cx: &mut Ui<'b>, estimate: f32) -> &'b Self { Self::make(cx, estimate, None) }
+
+    /// A window following the page (`follow`).
+    fn following(cx: &mut Ui<'b>, estimate: f32) -> &'b Self {
+        Self::make(cx, estimate, Some(Follow { measured: RefCell::new(BTreeSet::new()), unmeasured: RefCell::new(BTreeSet::new()) }))
+    }
+
+    fn make(cx: &mut Ui<'b>, estimate: f32, follow: Option<Follow<K>>) -> &'b Self {
         let window = Window {
             tree: RefCell::new(Measured::new()),
             stamp: cx.input(0),
@@ -99,6 +146,7 @@ impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
             anchor_end: Cell::new(false),
             want: cx.input(None),
             pinned: cx.input(None),
+            follow,
         };
         cx.alloc(window)
     }
@@ -110,7 +158,16 @@ impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
     }
 
     /// The offset and the viewport's height, in units.
-    fn view<'c>(&self, cx: &Ctx<'c>) -> (i64, i64) where 'b: 'c { (units(cx[self.offset].1), units(cx[self.viewport].height)) }
+    fn view<'c>(&self, cx: &Ctx<'c>) -> (i64, i64) where 'b: 'c {
+        if self.follow.is_some() {
+            // The window, from the list's top (negative while the list
+            // starts below it).
+            let top = cx[self.viewport].y;
+            let _ = super::env::track(cx, super::env::Env::Window);
+            return (units(-top), units(graph::window_size().y));
+        }
+        (units(cx[self.offset].1), units(cx[self.viewport].height))
+    }
 
     /// The rows to mount: those meeting the viewport widened by half of it
     /// each way.
@@ -121,6 +178,8 @@ impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
 
     /// Before the rows change: the row the reader sees and where.
     fn hold(&self, cx: &Ctx<'b>) -> Hold<K> {
+        // The page keeps its own place.
+        if self.follow.is_some() { return Hold::Stay; }
         let (at, height) = self.view(cx);
         let t = self.tree.borrow();
         let end = self.anchor_end.get();
@@ -166,15 +225,21 @@ impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
             // Much between them changed: one pass over the whole order.
             if (old.len().max(keys.len()) - start - end) * BULK >= old.len() {
                 t.rebuild(keys, self.estimate);
+                if let Some(f) = &self.follow { f.all(&t); }
                 drop(t);
                 return self.restore(cx, hold);
             }
             let heights: BTreeMap<K, i64> = old[start..old.len() - end].iter().map(|k| (k.clone(), t.height(k).unwrap_or(self.estimate))).collect();
-            for key in &old[start..old.len() - end] { t.remove(key); }
+            let kept: BTreeSet<&K> = if self.follow.is_some() { keys[start..keys.len() - end].iter().collect() } else { BTreeSet::new() };
+            for key in &old[start..old.len() - end] {
+                t.remove(key);
+                if let Some(f) = &self.follow && !kept.contains(key) { f.gone(key); }
+            }
             let before = keys.get(keys.len() - end);
             for key in &keys[start..keys.len() - end] {
-                let h = heights.get(key).copied().or_else(|| t.height(key)).unwrap_or(self.estimate);
-                t.insert(key.clone(), h, before);
+                let h = heights.get(key).copied().or_else(|| t.height(key));
+                if h.is_none() && let Some(f) = &self.follow { f.fresh(key); }
+                t.insert(key.clone(), h.unwrap_or(self.estimate), before);
             }
         }
         self.restore(cx, hold);
@@ -197,6 +262,7 @@ impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
             let keys = order.keys(cx);
             let hold = self.hold(cx);
             self.tree.borrow_mut().rebuild(&keys, self.estimate);
+            if let Some(f) = &self.follow { f.all(&self.tree.borrow()); }
             return self.restore(cx, hold);
         }
         let hold = self.hold(cx);
@@ -207,14 +273,15 @@ impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
             for key in changed {
                 match order.next(cx, &key) {
                     Some(after) => { next.insert(key.clone(), after); shown.push(key); }
-                    None => { t.remove(&key); }
+                    None => { t.remove(&key); if let Some(f) = &self.follow { f.gone(&key); } }
                 }
             }
             // Last first: the key after each is in place when it is placed.
             order.sort(cx, &mut shown);
             for key in shown.iter().rev() {
-                let h = t.height(key).unwrap_or(self.estimate);
-                t.insert(key.clone(), h, next.get(key).and_then(|k| k.as_ref()));
+                let h = t.height(key);
+                if h.is_none() && let Some(f) = &self.follow { f.fresh(key); }
+                t.insert(key.clone(), h.unwrap_or(self.estimate), next.get(key).and_then(|k| k.as_ref()));
             }
         }
         self.restore(cx, hold);
@@ -225,7 +292,13 @@ impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
         let hold = self.hold(cx);
         {
             let mut t = self.tree.borrow_mut();
-            for (key, h) in heights { t.set(&key, units(h)); }
+            for (key, h) in heights {
+                t.set(&key, units(h));
+                if let Some(f) = &self.follow && t.contains(&key) {
+                    f.unmeasured.borrow_mut().remove(&key);
+                    f.measured.borrow_mut().insert(key);
+                }
+            }
         }
         self.restore(cx, hold);
     }
@@ -283,7 +356,7 @@ fn region<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, source: Sourc
                 cx[item] = new.clone();
                 by_id.borrow_mut().insert(row.id, new.clone());
                 // Measured again: its height is the new key's.
-                if let Some(&el) = row.tops.first() { super::layout::measure_row(measure, row.id, el); }
+                if let Some(&el) = row.tops.first() { super::layout::remeasure_row(measure, row.id, el); }
                 rows.borrow_mut().insert(new, row);
             }
             left
@@ -311,6 +384,26 @@ fn region<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, source: Sourc
                 let order: &'b dyn Order<'b, K> = &**cx.alloc(order);
                 let since: &'b Cell<u64> = cx.alloc(Cell::new(0));
                 cx.rule_effect(move |cx| order.stamp(cx), move |cx, _| { window.take_changes(cx, order, since); drop_gone(cx); });
+                // Following the page: a row out of the window whose value
+                // changed is measured again (its height may have).
+                if let Some(f) = &window.follow {
+                    let seen: &'b Cell<Option<u64>> = cx.alloc(Cell::new(None));
+                    cx.rule_effect(move |cx| order.source_stamp(cx), move |cx, _| {
+                        let Some(was) = seen.get() else { seen.set(Some(order.source_changed(cx, u64::MAX).1)); return };
+                        let (changed, now) = order.source_changed(cx, was);
+                        seen.set(Some(now));
+                        let out: Vec<K> = {
+                            let (t, mounted) = (window.tree.borrow(), rows.borrow());
+                            match changed {
+                                Some(keys) => keys.into_iter().filter(|k| t.contains(k) && !mounted.contains_key(k)).collect(),
+                                None => t.all().into_iter().filter(|k| !mounted.contains_key(k)).collect(),
+                            }
+                        };
+                        if out.is_empty() { return; }
+                        for key in &out { f.fresh(key); }
+                        cx[window.stamp] += 1;
+                    });
+                }
             }
             Source::Keys(keys) => {
                 let keys = cx.alloc(keys);
@@ -327,7 +420,8 @@ fn region<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, source: Sourc
         // The rows out.
         cx.rule_effect(move |cx| {
             let (a, b) = window.shown(cx);
-            let keys = window.read(cx, |t| t.keys(a, b));
+            let mut keys = window.read(cx, |t| t.keys(a, b));
+            if let Some(f) = &window.follow { window.read(cx, |t| f.batch(t, a, b, &mut keys)); }
             (keys, cx[pinned_place].as_ref().map(|(k, _)| k.clone()), cx[window.stamp], cx[window.want].clone())
         }, move |cx, (mut keys, pinned, _, want)| {
             if let Some(pinned) = pinned { keys.push(pinned); }
@@ -439,6 +533,55 @@ fn container<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, region: Vi
         .child(region)
         .child(div().style_with(move |cx, s| s.h(px(pixels(room(cx).1)))));
     KeyedVirtualList { container, offset: window.offset, window }
+}
+
+/// A list of a template's rows over `order` that follows the page: when it
+/// has at least `holes::rows_shown_from` rows at mount and its parent
+/// stacks its children in a plain column (no gap, wrap or reversal,
+/// stretched across, from the start), only the rows meeting the window
+/// (widened by half of it each way) are mounted, with room above and below
+/// for the rest, each row measured once (a batch a round, reusing the
+/// rows): the list is as tall, and its rows where, they would be all
+/// mounted. Else every row is mounted (`delta_region`).
+pub(crate) fn follow<'b, K: Ord + Clone + 'static>(order: Box<dyn Order<'b, K> + 'b>, row: RowFn<'b, K>, rekey: &'b dyn super::template::Rekey<'b, K>, presence: Option<crate::motion::Motion>) -> View<'b> {
+    View(Inner::Keyed(Box::new(move |cx: &mut Ui<'b>, parent: El, anchor: El| {
+        let on = presence.is_none() && super::holes::shown_from().is_some_and(|from| order.keys(cx).len() >= from) && stacks(parent);
+        if !on {
+            let View(Inner::Keyed(mount)) = super::regions::delta_region(order, row, presence) else { unreachable!("a region") };
+            return mount(cx, parent, anchor);
+        }
+        let window = Window::following(cx, FOLLOW_ESTIMATE);
+        let room = move |cx: &Ctx<'b>| {
+            let (a, b) = window.shown(cx);
+            window.read(cx, |t| (t.top_at(a), t.total() - t.top_at(b)))
+        };
+        // As tall as the tree says, whatever is mounted: while the rows
+        // and the room around them change over a round, what follows the
+        // list (and the page's scroll range) stays where it is.
+        let view: View<'b> = div().bounds(window.viewport)
+            .style_with(move |cx, s| s.h(px(pixels(window.read(cx, |t| t.total())))))
+            .child(div().style_with(move |cx, s| s.h(px(pixels(room(cx).0)))))
+            .child(region(window, Source::Order(order), row, Some(rekey)))
+            .child(div().style_with(move |cx, s| s.h(px(pixels(room(cx).1)))))
+            .into();
+        with_insert(Some((parent, anchor)), || mount_view(cx, view, parent));
+    })))
+}
+
+/// A row's height until it is measured, in a list following the page.
+const FOLLOW_ESTIMATE: f32 = 24.0;
+
+/// Whether `parent` lays its children out one under the other, each as
+/// wide as it, from its top with nothing between: rows in a box of their
+/// own there are where they would be as its children.
+fn stacks(parent: El) -> bool {
+    use crate::style::{Align, Direction, Display, Justify};
+    graph::with(|g| g.data(parent).map(|d| {
+        let s: &crate::style::Style = &d.style;
+        matches!(s.display, Display::Block | Display::Flex) && s.direction == Direction::Column && !s.reverse && !s.wrap
+            && s.gap[1] == 0.0 && s.items == Align::Stretch && s.justify == Justify::Start
+            && s.align_x.is_none_or(|a| a == Align::Stretch) && s.align_y.is_none_or(|a| a == Align::Start)
+    })).flatten().unwrap_or(false)
 }
 
 /// A windowed list over `source`, each row built by `row`.

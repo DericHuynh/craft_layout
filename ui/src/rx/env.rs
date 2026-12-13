@@ -24,9 +24,11 @@ pub(crate) enum Env {
     Settings,
     /// An app's own environment value (`craft_ui::env::set`).
     App,
+    /// The window's size (`graph::viewport`).
+    Window,
 }
 
-const COUNT: usize = 6;
+const COUNT: usize = 7;
 
 crate::local::ui_local! {
     /// How many times each value changed: app-wide, shared by every window.

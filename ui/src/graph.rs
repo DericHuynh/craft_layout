@@ -1905,10 +1905,20 @@ pub(crate) fn installed() -> bool {
 }
 
 
+crate::local::window_local! {
+    /// The window's size, as rules read it (with `env::Env::Window`): set
+    /// with the graph's, read without reaching the window.
+    static WINDOW_SIZE: core::cell::Cell<Xy<f32>> = core::cell::Cell::new(Xy::new(0.0, 0.0));
+}
+
+/// The window's size, for a rule (which tracks `env::Env::Window`).
+pub(crate) fn window_size() -> Xy<f32> { WINDOW_SIZE.with(|s| s.get()) }
+
 /// Install a fresh graph for a window of `width` × `height`. The text system
 /// (fonts and shaping caches) carries over from the previous graph.
 pub(crate) fn install(width: f32, height: f32) {
     let viewport = Xy::new(width, height);
+    WINDOW_SIZE.with(|s| s.set(viewport));
     // Keep the fonts and shaping caches across graphs.
     let previous = GRAPH.with(|cell| cell.try_borrow_mut().ok().and_then(|mut slot| slot.take()));
     drop(COLUMNS.with(|cell| cell.try_borrow_mut().ok().and_then(|mut slot| slot.take())));
@@ -3354,8 +3364,12 @@ impl Graph<'_> {
     /// The signal of `el`'s layout facts (`facts_word`), kept after each
     /// layout with its bounds.
     pub(crate) fn resize(&mut self, width: f32, height: f32) {
-        if self.viewport != Xy::new(width, height) { self.scroll_epoch += 1; self.scroll_travel += i64::MAX / 4; { let t = &mut self.tree.touched; t.all = t.watched; } }
+        if self.viewport != Xy::new(width, height) {
+            self.scroll_epoch += 1; self.scroll_travel += i64::MAX / 4; { let t = &mut self.tree.touched; t.all = t.watched; }
+            crate::rx::env::changed(crate::rx::env::Env::Window);
+        }
         self.viewport = Xy::new(width, height);
+        WINDOW_SIZE.with(|s| s.set(self.viewport));
         scene::viewport(&mut self.tree, self.win.viewport);
         // Screen lengths are the only parameters that read the window; the
         // solver re-evaluates whatever the new window size reaches.

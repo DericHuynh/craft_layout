@@ -155,7 +155,9 @@ crate::local::window_local! {
 /// heights that changed go to its handler in one batch, not a cell per row.
 struct Measures {
     handler: crate::rx::HandlerId<Vec<(u64, f32)>>,
-    rows: alloc::collections::BTreeMap<u64, (El, Option<f32>)>,
+    /// Each row's element, the height last told, and how many rounds to
+    /// wait before measuring it.
+    rows: alloc::collections::BTreeMap<u64, (El, Option<f32>, u8)>,
 }
 
 /// A region's measurer: `on` hears, once a pass, the rows whose heights
@@ -172,7 +174,14 @@ pub(super) fn measurer<'b>(cx: &mut Ui<'b>, on: impl Fn(&mut Ui<'b>, &Vec<(u64, 
 
 /// Measures `row` of region `key` by `el`'s height from the next pass on.
 pub(super) fn measure_row(key: u32, row: u64, el: El) {
-    MEASURES.with(|m| if let Some(m) = m.borrow_mut().get_mut(&key) { m.rows.insert(row, (el, None)); });
+    MEASURES.with(|m| if let Some(m) = m.borrow_mut().get_mut(&key) { m.rows.insert(row, (el, None, 0)); });
+}
+
+/// Measures `row` again, now another key's (`Cx::rekey_row`): from the
+/// round after next, when its values have reached the layout (the next
+/// round's layout still has the old key's).
+pub(super) fn remeasure_row(key: u32, row: u64, el: El) {
+    MEASURES.with(|m| if let Some(m) = m.borrow_mut().get_mut(&key) { m.rows.insert(row, (el, None, 2)); });
 }
 
 /// No longer measures `row` of region `key`.
@@ -186,7 +195,8 @@ fn measured() -> Vec<(crate::rx::HandlerId<Vec<(u64, f32)>>, Vec<(u64, f32)>)> {
         let mut m = m.borrow_mut();
         if m.is_empty() { return Vec::new(); }
         graph::with(|g| m.values_mut().filter_map(|region| {
-            let changed: Vec<(u64, f32)> = region.rows.iter_mut().filter_map(|(&row, (el, last))| {
+            let changed: Vec<(u64, f32)> = region.rows.iter_mut().filter_map(|(&row, (el, last, wait))| {
+                if *wait > 0 { *wait -= 1; return None; }
                 let h = g.bounds(*el)?.height;
                 (*last != Some(h)).then(|| { *last = Some(h); (row, h) })
             }).collect();

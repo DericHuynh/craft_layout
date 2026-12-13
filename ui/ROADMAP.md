@@ -58,7 +58,9 @@ strongest part. What is left is finishing and removing.
   PERFORMANCE.md, below the target set in §2.
   Route: `docs/design/HoleComponentRearchictecture.md` §11. Step 1 (hole
   analysis) and step 2 (layout fragments beside elements: 66% of subtree
-  layouts shared on the inbox row, checked by an oracle) are done.
+  layouts shared on the inbox row, checked by an oracle) are done. Step 3
+  (rows without elements: long template lists mount only the rows near
+  the window, 65 elements for 1,000 rows against 10,677) is done.
 - [x] **A7: ownership as built** written down (the §4 design record).
   `docs/design/OWNERSHIP.md` §4: who owns what, as a table, and the
   original plan with why it was dropped.

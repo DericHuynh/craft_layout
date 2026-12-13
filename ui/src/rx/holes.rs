@@ -215,6 +215,22 @@ pub fn check_fragments(on: bool) { CHECK.with(|c| c.set(on)); }
 
 pub(crate) fn checking() -> bool { CHECK.with(|c| c.get()) }
 
+crate::local::ui_local! {
+    static SHOWN_FROM: Cell<Option<usize>> = Cell::new(Some(SHOWN_FROM_ROWS));
+}
+
+/// From how many rows a list of a shareable template's rows mounts only the
+/// rows the window shows (`virtual_list::follow`), by default.
+pub const SHOWN_FROM_ROWS: usize = 1000;
+
+/// From how many rows (at mount) a list of a shareable template's rows,
+/// stacked in a column, keeps the rows out of the window as keys and
+/// heights, with no elements (step 3); `None`: never, every row mounted.
+/// For lists made from now on.
+pub fn rows_shown_from(rows: Option<usize>) { SHOWN_FROM.with(|c| c.set(rows)); }
+
+pub(crate) fn shown_from() -> Option<usize> { SHOWN_FROM.with(|c| c.get()) }
+
 /// One template's rows as fragments ([`fragments`]).
 #[derive(Clone, Debug, Default)]
 pub struct TemplateFragments {

@@ -139,7 +139,12 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> ForEachIn<'b, K, V> {
         let build: super::template::Build<'b, K, V> = Box::new(build);
         match order {
             Some((order, other)) => {
-                let rows = super::template::rows(source, build, move |row, _| super::regions::delta_region(order, row, presence));
+                // Rows sharing one template follow the page when the list
+                // is long (`virtual_list::follow`).
+                let rows = super::template::rows(source, build, move |row, rekey| match rekey {
+                    Some(rekey) => virtual_list::follow(order, row, rekey, presence),
+                    None => super::regions::delta_region(order, row, presence),
+                });
                 match empty {
                     None => rows,
                     Some(empty) => View(Inner::Many(alloc::vec![rows, show(move |cx| other.is_empty(cx)).then(move |row| empty(row.cx)).into()])),
