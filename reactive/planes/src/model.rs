@@ -84,7 +84,7 @@ impl<R, F, B: Brand> Field<R, F, B> {
     /// Its first slot below (a model's first field).
     #[doc(hidden)]
     pub fn __first(self) -> u32 { self.first }
-    fn of<M: Mode, C: Brand>(self, cx: &Cx<M, C>) -> Id where B: Under<C> { C::check(self.stamp, cx.root_id()); self.value }
+    fn of<M: Mode, C: Brand>(self, cx: &Cx<M, C>) -> Id where B: Under<C> { C::check(<B as Under<C>>::restamp(self.stamp), cx.root_id()); self.value }
 }
 
 impl<R, F, B: Brand, C: Brand> Handle<C> for Field<R, F, B> where B: Under<C> {
@@ -471,6 +471,7 @@ macro_rules! __model_impl {
             fn __whole(self) -> $crate::Field<R, $name, B> { self.__whole }
         }
 
+        $crate::__lens_place!(write [R, H: $crate::Brand] $cells<R, H>);
         impl<M: $crate::Mode, B: $crate::Brand, R: 'static, H: $crate::Under<B>> ::core::ops::Index<$cells<R, H>> for $crate::Cx<M, B> {
             type Output = $name;
             fn index(&self, c: $cells<R, H>) -> &$name { &self[c.__whole] }

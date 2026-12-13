@@ -6,14 +6,18 @@ changing anything below the widgets.
 
 ## Building
 
-The workspace builds with a pinned nightly (`ROADMAP.md` §6 tracks the move
-to stable):
+The workspace builds on stable Rust 1.100.1, pinned in
+`rust-toolchain.toml` at the repository root (rustup picks it up), with
+the `wasm32-unknown-unknown` target for the web:
 
 ```sh
 cd ui
-cargo +nightly-2026-08-29 check --features std           # the native build
-cargo +nightly-2026-08-29 check --no-default-features    # no_std + alloc
+cargo check --features std           # the native build
+cargo check --no-default-features    # no_std + alloc
 ```
+
+`reactive/` pins its own nightly for its Polonius tests; craft_planes
+itself builds on stable as craft_ui's dependency.
 
 The crates are `no_std` with `alloc`. Code that needs `std` (environment
 variables, files, the frame checker) goes under `#[cfg(feature = "std")]`,

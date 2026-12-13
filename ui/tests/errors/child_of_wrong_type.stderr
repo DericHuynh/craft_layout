@@ -26,5 +26,7 @@ help: the trait `IntoView<'_>` is not implemented for `Invoice`
 note: required by a bound in `craft_ui::rx::Element::<'b>::child`
  --> src/rx/element.rs
   |
+  | impl<'b> Element<'b> {
+...
   |     pub fn child(mut self, child: impl IntoView<'b>) -> Self { self.children.push(child.into_view()); self }
   |                                        ^^^^^^^^^^^^ required by this bound in `Element::<'b>::child`

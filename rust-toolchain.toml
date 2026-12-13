@@ -1,0 +1,6 @@
+# Stable Rust for craft_layout, craft_flat and craft_ui (ROADMAP §6).
+# `reactive/` pins its own nightly for its Polonius tests; craft_planes
+# itself builds on this toolchain as a dependency of craft_ui.
+[toolchain]
+channel = "1.100.1"
+targets = ["wasm32-unknown-unknown"]

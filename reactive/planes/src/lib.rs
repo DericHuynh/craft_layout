@@ -54,7 +54,7 @@ pub use bindings::{Bindings, Binding, Fenced, SharedCompute};
 mod rows;
 pub use rows::{RowTable, Site};
 mod app;
-pub use app::{App, Lens, lens};
+pub use app::{App, Lens, LensPlace, LensPlaceMut, lens};
 mod log;
 mod model;
 pub use model::{Model, ModelCells, Lendable, Field, Mut, Lend, __lend_cells};
@@ -863,10 +863,26 @@ impl<N: Named> Persistent for N {}
 
 /// Handles of brand `Self` work in a context of brand `B`: the same brand;
 /// for fresh ones, the same context, and a scope within the handle's.
-pub trait Under<B: Brand>: Brand<Stamp = B::Stamp> {}
-impl Under<Dynamic> for Dynamic {}
-impl<N: Named> Under<N> for N {}
-impl<'r, 's, 'p, 't, 'q> Under<Fresh<'r, 't, 'q>> for Fresh<'r, 's, 'p> where 's: 't {}
+///
+/// The stamps agree (`restamp` is the identity); it is a method, not an
+/// equality bound on `Stamp`, so stable's trait solver does not recurse
+/// through it.
+pub trait Under<B: Brand>: Brand {
+    #[doc(hidden)]
+    fn restamp(stamp: Self::Stamp) -> B::Stamp;
+}
+impl Under<Dynamic> for Dynamic {
+    #[inline(always)]
+    fn restamp(stamp: u64) -> u64 { stamp }
+}
+impl<N: Named> Under<N> for N {
+    #[inline(always)]
+    fn restamp(stamp: <N as Brand>::Stamp) -> <N as Brand>::Stamp { stamp }
+}
+impl<'r, 's, 'p, 't, 'q> Under<Fresh<'r, 't, 'q>> for Fresh<'r, 's, 'p> where 's: 't {
+    #[inline(always)]
+    fn restamp(_: ()) {}
+}
 
 /// Runs `f` with a new context of a fresh brand ([`Fresh`]); delivers the
 /// effects pending at its end.
@@ -1139,7 +1155,7 @@ macro_rules! handle {
             /// ([`Dynamic`]), or by its type alone (a named brand).
             #[inline(always)]
             fn of<M: Mode, C: Brand>(self, cx: &Cx<M, C>) -> Id where B: Under<C> {
-                C::check(self.stamp, cx.root_id());
+                C::check(<B as Under<C>>::restamp(self.stamp), cx.root_id());
                 self.id
             }
         }
@@ -3665,6 +3681,18 @@ macro_rules! index_by_ref {
     )*};
 }
 index_by_ref!(Input, State, Derived, Writable);
+
+crate::__lens_place!(write [T, H: Brand] Input<T, H>);
+crate::__lens_place!(write ['e, T, H: Brand] &'e Input<T, H>);
+crate::__lens_place!(write [T, H: Brand] State<T, H>);
+crate::__lens_place!(write ['e, T, H: Brand] &'e State<T, H>);
+crate::__lens_place!(write [T, H: Brand] Derived<T, H>);
+crate::__lens_place!(write ['e, T, H: Brand] &'e Derived<T, H>);
+crate::__lens_place!(write [T, H: Brand] Writable<T, H>);
+crate::__lens_place!(write ['e, T, H: Brand] &'e Writable<T, H>);
+crate::__lens_place!(write [T, H: Brand] Async<T, H>);
+crate::__lens_place!(write ['e, K, V, H: Brand] &'e crate::Entry<K, V, H>);
+crate::__lens_place!(write [R, F, H: Brand] crate::Field<R, F, H>);
 
 impl<'e, M: Mode, B: Brand, H: Under<B>, T> IndexMut<&'e Input<T, H>> for Cx<M, B> {
     #[inline(always)]

@@ -57,16 +57,56 @@ impl<H, G, P> Lens<H, G, P> {
     pub fn parts(&self) -> (&H, &G, &P) { (&self.place, &self.get, &self.get_mut) }
 }
 
+/// A place a lens can look into: a handle the context reads by itself
+/// (a lens of a lens is spelled as one lens). The lens reads its place
+/// through this trait, not through `Index`, so finding `cx[h]` never
+/// searches lenses of lenses (stable's trait solver would overflow).
+pub trait LensPlace<M: Mode, B: Brand>: Sized {
+    /// What the place holds.
+    type Value: ?Sized + 'static;
+    #[doc(hidden)]
+    fn read_place(self, cx: &Cx<M, B>) -> &Self::Value;
+}
+
+/// A lens place that can be written.
+pub trait LensPlaceMut<M: Mode, B: Brand>: LensPlace<M, B> {
+    #[doc(hidden)]
+    fn write_place(self, cx: &mut Cx<M, B>) -> &mut Self::Value;
+}
+
+/// `LensPlace` (and `LensPlaceMut` where it writes) for handle types the
+/// context indexes.
+#[macro_export]
+#[doc(hidden)]
+macro_rules! __lens_place {
+    (read [$($g:tt)*] $ty:ty) => {
+        impl<$($g)*, M: $crate::Mode, B: $crate::Brand> $crate::LensPlace<M, B> for $ty
+        where $crate::Cx<M, B>: ::core::ops::Index<$ty>, <$crate::Cx<M, B> as ::core::ops::Index<$ty>>::Output: 'static {
+            type Value = <$crate::Cx<M, B> as ::core::ops::Index<$ty>>::Output;
+            #[inline(always)]
+            fn read_place(self, cx: &$crate::Cx<M, B>) -> &Self::Value { &cx[self] }
+        }
+    };
+    (write [$($g:tt)*] $ty:ty) => {
+        $crate::__lens_place!(read [$($g)*] $ty);
+        impl<$($g)*, M: $crate::Mode, B: $crate::Brand> $crate::LensPlaceMut<M, B> for $ty
+        where $crate::Cx<M, B>: ::core::ops::IndexMut<$ty>, <$crate::Cx<M, B> as ::core::ops::Index<$ty>>::Output: 'static {
+            #[inline(always)]
+            fn write_place(self, cx: &mut $crate::Cx<M, B>) -> &mut Self::Value { &mut cx[self] }
+        }
+    };
+}
+
 /// The part of `place` that `get` and `get_mut` reach: `lens(entry, |t|
 /// &t.title, |t| &mut t.title)` reads and writes a title, and what binds
 /// to a place binds to it.
 pub fn lens<H, T: ?Sized, U: ?Sized, G: Fn(&T) -> &U, P: Fn(&mut T) -> &mut U>(place: H, get: G, get_mut: P) -> Lens<H, G, P> { Lens { place, get, get_mut } }
 
-impl<M: Mode, B: Brand, H, T: ?Sized + 'static, U: ?Sized, G: Fn(&T) -> &U, P> Index<Lens<H, G, P>> for Cx<M, B> where Self: Index<H, Output = T> {
+impl<M: Mode, B: Brand, H: LensPlace<M, B>, U: ?Sized, G: Fn(&H::Value) -> &U, P> Index<Lens<H, G, P>> for Cx<M, B> {
     type Output = U;
-    fn index(&self, l: Lens<H, G, P>) -> &U { (l.get)(&self[l.place]) }
+    fn index(&self, l: Lens<H, G, P>) -> &U { (l.get)(l.place.read_place(self)) }
 }
 
-impl<M: Mode, B: Brand, H, T: ?Sized + 'static, U: ?Sized, G: Fn(&T) -> &U, P: Fn(&mut T) -> &mut U> IndexMut<Lens<H, G, P>> for Cx<M, B> where Self: IndexMut<H, Output = T> {
-    fn index_mut(&mut self, l: Lens<H, G, P>) -> &mut U { (l.get_mut)(&mut self[l.place]) }
+impl<M: Mode, B: Brand, H: LensPlaceMut<M, B>, U: ?Sized, G: Fn(&H::Value) -> &U, P: Fn(&mut H::Value) -> &mut U> IndexMut<Lens<H, G, P>> for Cx<M, B> {
+    fn index_mut(&mut self, l: Lens<H, G, P>) -> &mut U { (l.get_mut)(l.place.write_place(self)) }
 }

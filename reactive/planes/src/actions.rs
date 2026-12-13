@@ -89,6 +89,9 @@ impl<T, B: Brand, C: Brand> Handle<C> for Resource<T, B> where B: Under<C> {
     fn raw(self) -> u64 { self.cell.id }
 }
 
+crate::__lens_place!(write [T, H: Brand] Resource<T, H>);
+crate::__lens_place!(write [T, H: Brand] Optimistic<T, H>);
+
 impl<M: Mode, B: Brand, H: Under<B>, T> Index<Resource<T, H>> for Cx<M, B> {
     type Output = T;
     fn index(&self, r: Resource<T, H>) -> &T { &self[r.cell] }
