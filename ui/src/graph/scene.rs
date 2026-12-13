@@ -55,8 +55,9 @@ pub(crate) struct Styled {
 ///
 /// Held once per distinct value (`interned`): the elements of a template
 /// built many times (a list's rows) resolve to a few values, which every
-/// element of a site shares, and the store keeps the same parameters
-/// (`Elements::keep_params`).
+/// element of a site shares. The store keeps this handle itself
+/// (`Node::resolved`): parameters, text style, direction and content floor
+/// are read through it, not copied.
 #[derive(Clone, Debug)]
 pub(crate) struct Resolved(alloc::sync::Arc<Values>);
 
@@ -573,8 +574,6 @@ fn check_resolved() {
                 let (rules, text) = resolve(el);
                 assert_eq!(resolved.layout_rules(), rules, "the scene's layout rules for {el:?} differ from the store's");
                 assert_eq!(resolved.text, text, "the scene's text style for {el:?} differs from the store's");
-                assert_eq!(Some(&*resolved.params), g.tree.params(el), "the scene's layout parameters for {el:?} differ from the store's");
-                assert_eq!(resolved.floor, g.floor_of(el), "the scene's content floor for {el:?} differs from the store's");
             }
         });
     }

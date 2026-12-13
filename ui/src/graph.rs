@@ -12,12 +12,12 @@
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use crate::paint::{Bounds, CanvasOp};
-use crate::style::{Display, NodeKind, ParamsContext, ResolvedText, Rgba, Style, Transform, content_sized, layout_params};
+use crate::style::{Display, NodeKind, ResolvedText, Rgba, Style, Transform};
 use crate::text::{TextBlock, TextFormat, TextSystem};
 use alloc::rc::Rc;
 use alloc::sync::Arc;
 use core::cell::{Cell, RefCell};
-use craft_layout::{Axis, Xy};
+use craft_layout::Xy;
 
 mod compositor;
 mod elements;
@@ -681,12 +681,12 @@ pub(crate) struct Node {
     /// What the next frame needs for it (`frame::dirty` flags); on the
     /// dirty list when nonzero.
     queued: u8,
-    /// How its min-content treats words, for its text's min-content width
-    /// and its children's floor (from its layout parameters).
-    floor: crate::style::ContentFloor,
-    /// Whether it lays out right to left (its layout rules' `Dir`): it is
-    /// drawn and hit with its sides traded (`frame::sided`).
-    pub(crate) rtl: bool,
+    /// What the scene resolved for it (`scene::Resolved`: its layout rules
+    /// and parameters, its inherited text style, its content floor), as of
+    /// the last pass: the scene's value, shared, not a copy. `None` until a
+    /// pass resolves it. Written only by `Graph::take_resolved`, which
+    /// names the classes a change reaches.
+    resolved: Watched<Option<scene::Resolved>, { u32::MAX }>,
     /// Its segment was not built: it lies far outside what the frame shows
     /// (`docs/history/FRAMEWORK.md` §12, `frame::culled`); built when it comes near.
     pub(crate) stale: bool,
@@ -769,7 +769,6 @@ pub(crate) struct TextPart {
     /// Shared with every element showing the same words the same way
     /// (`TextSystem::shared`).
     block: Watched<Option<alloc::sync::Arc<TextBlock>>, { class::TEXT }>,
-    text_style: Watched<ResolvedText, { class::TEXT }>,
     /// Which laying out of its text this is, unique to it: it changes
     /// whenever its size at some width may (its block or text style).
     generation: u64,
@@ -884,7 +883,7 @@ impl Graph<'_> {
             note("node.skip_tab", node.skip_tab);
             note("node.inert", node.inert);
             note("node.effect_root", node.effect_root);
-            note("node.rtl", node.rtl);
+            note("node.rtl", node.rtl());
             note("node.stale", node.stale);
             note("node.below_waits", node.below_waits);
             note("node.z_children", node.z_children > 0);
@@ -1176,8 +1175,28 @@ impl Node {
     }
 
     #[inline]
+    /// Its inherited text style, as the scene resolved it.
     pub(crate) fn text_style(&self) -> ResolvedText {
-        self.text_part.get().map_or_else(ResolvedText::default, |part| *part.text_style)
+        self.resolved.as_ref().map_or_else(ResolvedText::default, |r| r.text)
+    }
+
+    /// Whether it lays out right to left (its layout rules' `Dir`): it is
+    /// drawn and hit with its sides traded (`frame::sided`).
+    #[inline]
+    pub(crate) fn rtl(&self) -> bool {
+        self.resolved.as_ref().is_some_and(|r| r.layout_rules().dir == crate::style::Dir::Rtl)
+    }
+
+    /// How its min-content treats words, for its text's min-content width
+    /// and its children's floor (from its layout parameters).
+    pub(crate) fn floor(&self) -> crate::style::ContentFloor {
+        self.resolved.as_ref().map_or(crate::style::ContentFloor::None, |r| r.floor)
+    }
+
+    /// Its layout parameters, as the scene resolved them.
+    #[inline]
+    pub(crate) fn params(&self) -> Option<&craft_layout::LayoutParams> {
+        self.resolved.as_ref().map(|r| &*r.params)
     }
 
     #[inline]
@@ -1250,8 +1269,7 @@ impl Node {
             effect_root: false,
             inert: false,
             queued: 0,
-            floor: crate::style::ContentFloor::None,
-            rtl: false,
+            resolved: Watched::new(None),
             stale: false,
             below_waits: false,
             sets_text: Watched::new(false),
@@ -1882,8 +1900,7 @@ pub(crate) fn install(width: f32, height: f32) {
     drop(COLUMNS.with(|cell| cell.try_borrow_mut().ok().and_then(|mut slot| slot.take())));
     let text = previous.map(|graph| graph.text).or_else(|| SPARE_TEXT.with(|spare| spare.borrow_mut().take())).unwrap_or_else(TextSystem::new);
     let body_style = Arc::new(Style::default());
-    let body_params = layout_params(&body_style, None, &ParamsContext { kind: NodeKind::Body, viewport, hidden: false, no_wrap: false, parent_fit: [false; 2], parent_floor: crate::style::ContentFloor::None, defaults: crate::style::LayoutDefaults::CRAFT, scroll: [false; 2] });
-    let mut tree = Elements::new(body_params, Node::new(NodeKind::Body, body_style));
+    let mut tree = Elements::new(Node::new(NodeKind::Body, body_style));
     let body = tree.root();
     let mut win = WindowState {
         has_watchers: 0,
@@ -2104,15 +2121,10 @@ impl Graph<'_> {
 
     fn create_inner(&mut self, kind: NodeKind, parent: El, before: Option<El>, shape_text: bool) -> Option<El> {
         let style = self.styles.default_style();
-        let parent_style = self.data(parent).map(|data| data.style.clone());
-        let parent_fit = self.fit_of(parent);
-        let parent_floor = self.floor_of(parent);
-        let context = ParamsContext { kind, viewport: self.viewport, hidden: false, no_wrap: false, parent_fit, parent_floor, defaults: self.layout_defaults, scroll: [false; 2] };
-        let params = layout_params(&style, parent_style.as_deref(), &context);
-        let mut node = Node::new(kind, style.clone());
-        node.floor = crate::style::content_floor(&params);
-        node.rtl = context.defaults.dir == crate::style::Dir::Rtl;
-        let el = self.tree.add(parent, before, params, node)?;
+        // Its layout parameters, direction and text style are the scene's,
+        // resolved on the next pass (`take_resolved`).
+        let node = Node::new(kind, style.clone());
+        let el = self.tree.add(parent, before, node)?;
         // Made under the window's rules: under a scope or edit with other
         // rules (a direction, a shrink rule), its parameters follow those.
         // The scene resolves its style (`scene::Resolved`).
@@ -2495,7 +2507,7 @@ impl Graph<'_> {
             let Some(data) = self.data(el) else { continue };
             let mask = data.style.concentric;
             // Physical corners: right to left trades left and right.
-            let mask = if data.rtl { (mask & 0b0001) << 1 | (mask & 0b0010) >> 1 | (mask & 0b0100) << 1 | (mask & 0b1000) >> 1 } else { mask };
+            let mask = if data.rtl() { (mask & 0b0001) << 1 | (mask & 0b0010) >> 1 | (mask & 0b0100) << 1 | (mask & 0b1000) >> 1 } else { mask };
             let rounded = |graph: &Graph, a: El| graph.data(a).is_some_and(|d| d.style.concentric != 0 || frame::sided(d).radius.iter().any(|&r| r > 0.0));
             let ancestor = self.ancestors(el).into_iter().find(|&a| rounded(self, a));
             let radii = match (ancestor, frame::window_bounds(&self.tree, el)) {
@@ -2947,15 +2959,6 @@ impl Graph<'_> {
         resolved
     }
 
-    fn fit_of(&self, el: El) -> [bool; 2] {
-        let Some(params) = self.tree.params(el) else { return [false; 2] };
-        [content_sized(params, Axis::X), content_sized(params, Axis::Y)]
-    }
-
-    fn floor_of(&self, el: El) -> crate::style::ContentFloor {
-        self.data(el).map_or(crate::style::ContentFloor::None, |data| data.floor)
-    }
-
     /// `el`'s own inputs to its layout parameters changed (its scroll
     /// axes, its anchor): the scene resolves them again.
     fn refresh_params(&mut self, el: El) {
@@ -2978,11 +2981,12 @@ impl Graph<'_> {
                 return;
             }
         };
-        self.refresh_text_with(el, resolved, changed);
+        self.refresh_text_with(el, resolved, resolved, changed);
     }
 
-    /// `refresh_text` with its style resolved: `resolved`.
-    fn refresh_text_with(&mut self, el: El, resolved: ResolvedText, changed: bool) {
+    /// `refresh_text` with its style resolved: `resolved`, where it was
+    /// `was` when its block was last shaped.
+    fn refresh_text_with(&mut self, el: El, was: ResolvedText, resolved: ResolvedText, changed: bool) {
         let Some(data) = self.data(el) else { return };
         let format = TextFormat {
             size: resolved.size,
@@ -2990,16 +2994,16 @@ impl Graph<'_> {
             italic: resolved.italic,
             tracking: resolved.tracking,
             line_height: resolved.line_height,
-            rtl: data.rtl,
+            rtl: data.rtl(),
             family: resolved.font,
             features: resolved.features,
             stretch: resolved.stretch,
         };
-        let unchanged = data.text_style() == resolved && data.block().is_some_and(|block| block.format == format);
+        let unchanged = was == resolved && data.block().is_some_and(|block| block.format == format);
         if unchanged && !changed {
             return;
         }
-        let no_wrap_changed = data.text_style().no_wrap != resolved.no_wrap;
+        let no_wrap_changed = was.no_wrap != resolved.no_wrap;
         // Its text laid out again: what reads its carets runs again.
         self.tree.touched.note(el.slot_index() as u32);
         // The text is read in place: the tree and the text system are
@@ -3012,7 +3016,7 @@ impl Graph<'_> {
         };
         if let Some(data) = self.data_mut(el) {
             let part = data.text_part_mut();
-            let change = part.block.set(Some(block)).and(part.text_style.set(resolved));
+            let change = part.block.set(Some(block));
             part.generation = TEXT_GENERATIONS.fetch_add(1, core::sync::atomic::Ordering::Relaxed) + 1;
             self.note(el, change);
         }
@@ -3032,28 +3036,22 @@ impl Graph<'_> {
         for (el, resolved) in changed {
             let Some(data) = self.data(el) else { continue };
             let text = data.kind == NodeKind::Text;
-            let rtl = resolved.layout_rules().dir == crate::style::Dir::Rtl;
-            let turned = data.rtl != rtl;
-            if turned {
-                if let Some(data) = self.data_mut(el) {
-                    data.rtl = rtl;
-                }
-                // Drawn mirrored now, and its text runs the other way.
-                self.invalidate_with(el, crate::invalidation::flags_for(class::INHERITED | class::LAYOUT | class::CLIP | class::RADIUS));
-            }
+            let (was_text, was_floor) = (data.text_style(), data.floor());
+            let old = data.resolved.as_ref().map(|r| r.params.clone());
+            let turned = data.rtl() != (resolved.layout_rules().dir == crate::style::Dir::Rtl);
+            // Drawn mirrored when it turned, and its text runs the other way.
+            let classes = if turned { class::INHERITED | class::LAYOUT | class::CLIP | class::RADIUS } else { 0 };
+            let Some(data) = self.data_mut(el) else { continue };
+            let change = data.resolved.set_as(Some(resolved.clone()), classes);
+            self.note(el, change);
             if text {
-                self.refresh_text_with(el, resolved.text, turned);
+                self.refresh_text_with(el, was_text, resolved.text, turned);
             }
-            if self.floor_of(el) != resolved.floor {
-                if let Some(data) = self.data_mut(el) {
-                    data.floor = resolved.floor;
-                }
-                // Its text's min-content width changes with the same params.
-                if text {
-                    self.tree.content_changed(el);
-                }
+            // Its text's min-content width changes with the same params.
+            if was_floor != resolved.floor && text {
+                self.tree.content_changed(el);
             }
-            self.tree.keep_params(el, resolved.params.clone());
+            self.tree.params_changed(el, old.as_deref());
         }
     }
 

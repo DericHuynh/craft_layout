@@ -296,7 +296,7 @@ impl Graph<'_> {
             let ratio = if fit > width && fit > 0.0 { width / fit } else { 1.0 };
             let (shown, cut) = resolved.shown_shaped_lines(&lines, shape_last);
             let lines = &lines[..shown];
-            let align = match frame::sided_align(resolved.align, data.rtl) {
+            let align = match frame::sided_align(resolved.align, data.rtl()) {
                 crate::style::TextAlign::Left => 0.0,
                 crate::style::TextAlign::Center => 0.5,
                 crate::style::TextAlign::Right => 1.0,

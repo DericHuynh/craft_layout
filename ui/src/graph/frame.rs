@@ -1522,7 +1522,7 @@ fn gap_rules_in_window(tree: &Elements, el: El, style: &crate::style::Style, opa
 /// radii, outline), so it mirrors in its parent as its layout does
 /// (`style::layout_params` trades its padding, borders and margins).
 pub(crate) fn sided(data: &Node) -> alloc::borrow::Cow<'_, crate::style::Style> {
-    if !data.rtl && data.style.concentric == 0 {
+    if !data.rtl() && data.style.concentric == 0 {
         return alloc::borrow::Cow::Borrowed(&**data.style);
     }
     let mut style = (**data.style).clone();
@@ -1530,14 +1530,14 @@ pub(crate) fn sided(data: &Node) -> alloc::borrow::Cow<'_, crate::style::Style> 
     if style.concentric != 0 {
         let [tl, tr, br, bl] = data.extra().map_or([0.0; 4], |extra| extra.concentric);
         // Stored physically: in logical order before the trade below.
-        let logical = if data.rtl { [tr, tl, bl, br] } else { [tl, tr, br, bl] };
+        let logical = if data.rtl() { [tr, tl, bl, br] } else { [tl, tr, br, bl] };
         for (c, radius) in logical.into_iter().enumerate() {
             if style.concentric & (1 << c) != 0 {
                 style.radius[c] = radius;
             }
         }
     }
-    if !data.rtl {
+    if !data.rtl() {
         return alloc::borrow::Cow::Owned(style);
     }
     let swap = |[top, right, bottom, left]: [f32; 4]| [top, left, bottom, right];
@@ -1651,7 +1651,7 @@ pub(crate) fn compute_segment_at(tree: &Elements, text: &mut TextSystem, el: El,
             let (shown, cut) = resolved.shown_shaped_lines(&lines, shape_last);
             let ellipsis = if resolved.ellipsis || cut { text.ellipsis(font, resolved.size) } else { None };
             let lines = &lines[..shown];
-            let align = match sided_align(resolved.align, data.rtl) {
+            let align = match sided_align(resolved.align, data.rtl()) {
                 TextAlign::Left => 0.0,
                 TextAlign::Center => 0.5,
                 TextAlign::Right => 1.0,
@@ -1802,7 +1802,7 @@ pub(crate) fn compute_segment_at(tree: &Elements, text: &mut TextSystem, el: El,
             }
         }
         if let Some(icon) = data.icon() {
-            let path = if data.rtl { icon.mirrored.unwrap_or(icon.data) } else { icon.data };
+            let path = if data.rtl() { icon.mirrored.unwrap_or(icon.data) } else { icon.data };
             ops.push(PaintOp::Icon { bounds: content, data: path, color: resolved_text.color, stroke_width: icon.stroke_width, fill: icon.fill, opacity });
         }
     }
