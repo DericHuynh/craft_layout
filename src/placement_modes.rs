@@ -179,7 +179,8 @@ pub(crate) trait StackData: StackDataModel {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) trait StackTarget<I>: SiblingTarget<I> + batch::BatchTarget<I, [Lu; 4]> {
-    type Data: StackData;
+    // `Copy`: no drop glue for a `no_unwind` caller to run.
+    type Data: StackData + Copy;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(data =>
         ensures data.placement_mark() == self.mark(id), data.enabled() == !(self.hidden())(id),

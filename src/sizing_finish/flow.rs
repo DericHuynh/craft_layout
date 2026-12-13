@@ -945,8 +945,10 @@ pub(crate) trait FlowShareModel: FinishModel {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) trait FlowAccess: IntrinsicRows + FlowShareModel {
-    type MarkedScan<'a>: LineSource<Id = Self::Id, Metric = Lu> where Self: 'a;
-    type FreshScan<'a>: LineSource<Id = Self::Id, Metric = Lu> where Self: 'a;
+    // `Copy`: a scan is a view (references and words), with no drop glue a
+    // `no_unwind` caller would run.
+    type MarkedScan<'a>: LineSource<Id = Self::Id, Metric = Lu> + Copy where Self: 'a;
+    type FreshScan<'a>: LineSource<Id = Self::Id, Metric = Lu> + Copy where Self: 'a;
     type LineRecords<'a>: wrap_metrics::LineRecordAccess<Id = Self::Id> where Self: 'a;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(layout =>

@@ -214,15 +214,19 @@ pub open spec fn deref<T>(r: Option<&T>) -> Option<T> { match r { Some(x) => Som
 
 /// `T`'s clones equal what they cloned.
 #[verifier::opaque]
+#[verifier::prophetic]
 pub open spec fn clones_equal<T: Clone>() -> bool { forall|a: T, b: T| #[trigger] call_ensures(T::clone, (&a,), b) ==> a == b }
 
 /// `op` computes some function.
+#[verifier::prophetic]
 pub open spec fn op_ok<T, O: Fn(&T, &T) -> T>(op: O) -> bool { exists|f: spec_fn(T, T) -> T| op_is(op, f) }
 /// The function `op` computes.
+#[verifier::prophetic]
 pub open spec fn op_fn<T, O: Fn(&T, &T) -> T>(op: O) -> spec_fn(T, T) -> T { choose|f: spec_fn(T, T) -> T| op_is(op, f) }
 
 /// `op` computes `f`.
 #[verifier::opaque]
+#[verifier::prophetic]
 pub open spec fn op_is<T, O: Fn(&T, &T) -> T>(op: O, f: spec_fn(T, T) -> T) -> bool {
     &&& forall|a: &T, b: &T| #[trigger] op.requires((a, b))
     &&& forall|a: &T, b: &T, r: T| #[trigger] op.ensures((a, b), r) ==> r == f(*a, *b)

@@ -21,6 +21,14 @@ pub(crate) struct SolverLine<'a, T: ?Sized, const MARKS_READY: bool> {
     spacing: Lu,
 }
 
+impl<T: ?Sized, const MARKS_READY: bool> Clone for SolverLine<'_, T, MARKS_READY> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T: ?Sized, const MARKS_READY: bool> Copy for SolverLine<'_, T, MARKS_READY> {}
+
 impl<'a, T: ?Sized, const MARKS_READY: bool> SolverLine<'a, T, MARKS_READY> {
     #[inline(always)]
     pub(crate) fn new(tree: &'a T, axis: Axis, spacing: Lu) -> Self {

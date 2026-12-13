@@ -683,7 +683,7 @@ impl<T> LayoutTree<T> {
     }
 
     fn insert_context(&mut self, value: T) -> Result<DefaultKey, TreeError> {
-        insert_optional_entry(&mut self.contexts, value)
+        insert_optional_entry(&mut self.contexts, value).map_err(|(error, _refused)| error)
     }
 
     fn add_node_inner(&mut self, parent: &NodeId, params: LayoutParams, context: Option<T>) -> Result<ChildId, TreeError> {
@@ -696,7 +696,7 @@ impl<T> LayoutTree<T> {
         let record = LayoutNode::initialized(interned, params.node.disabled, id);
         let (i, _) = match insert_record(&mut self.nodes, &mut self.contexts, record, context) {
             Ok(inserted) => inserted,
-            Err(error) => {
+            Err((error, _record, _context)) => {
                 self.params_table.release(interned);
                 return Err(error);
             }

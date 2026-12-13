@@ -226,16 +226,18 @@ pub(crate) fn reserve_entries<A: InsertionArena>(arena: &mut A, additional: usiz
         Ok(key) => final(arena).live_count() == old(arena).live_count() + 1
             && !old(arena).entries().contains_key(key)
             && final(arena).entries() == old(arena).entries().insert(key, value),
-        Err(error) => error == TreeError::Capacity
+        Err((error, back)) => error == TreeError::Capacity && back == value
             && final(arena).live_count() == old(arena).live_count()
             && final(arena).entries() == old(arena).entries(),
     },
     no_unwind
 ))]
-pub(crate) fn insert_entry<A: InsertionArena>(arena: &mut A, value: A::Value) -> Result<A::Key, TreeError> {
+/// Refused, `value` comes back with the error: its drop, which may run any
+/// `Drop` impl, is the caller's, outside this `no_unwind` code.
+pub(crate) fn insert_entry<A: InsertionArena>(arena: &mut A, value: A::Value) -> Result<A::Key, (TreeError, A::Value)> {
     match reserve_entries(arena, 1) {
         Ok(()) => Ok(arena.insert_reserved(value)),
-        Err(error) => Err(error),
+        Err(error) => Err((error, value)),
     }
 }
 
@@ -253,15 +255,16 @@ pub(crate) open spec fn optional_entries<A: InsertionModel>(arena: &Option<A>) -
     ensures match result {
         Ok(key) => !optional_entries(old(arena)).contains_key(key)
             && optional_entries(final(arena)) == optional_entries(old(arena)).insert(key, value),
-        Err(error) => error == TreeError::Capacity && optional_entries(final(arena)) == optional_entries(old(arena)),
+        Err((error, back)) => error == TreeError::Capacity && back == value
+            && optional_entries(final(arena)) == optional_entries(old(arena)),
     },
     no_unwind
 ))]
-pub(crate) fn insert_optional_entry<A: InsertionArena>(arena: &mut Option<A>, value: A::Value) -> Result<A::Key, TreeError> {
+pub(crate) fn insert_optional_entry<A: InsertionArena>(arena: &mut Option<A>, value: A::Value) -> Result<A::Key, (TreeError, A::Value)> {
     if arena.is_none() { *arena = Some(A::empty_slots()); }
     match arena {
         Some(arena) => insert_entry(arena, value),
-        None => Err(TreeError::Capacity),
+        None => Err((TreeError::Capacity, value)),
     }
 }
 
@@ -302,27 +305,30 @@ pub(crate) trait BindContext<K>: ContextModel<K> {
                 _ => false,
             }
         },
-        Err(error) => error == TreeError::Capacity && final(nodes).live_count() == old(nodes).live_count()
+        Err((error, back, context_back)) => error == TreeError::Capacity && back == value && context_back == context
+            && final(nodes).live_count() == old(nodes).live_count()
             && final(nodes).entries() == old(nodes).entries()
             && optional_entries(final(contexts)) == optional_entries(old(contexts)),
     },
     no_unwind
 ))]
+/// Refused, the record and its context come back with the error (see
+/// `insert_entry`).
 pub(crate) fn insert_record<A, C>(nodes: &mut A, contexts: &mut Option<C>, value: A::Value, context: Option<C::Value>)
-    -> Result<(A::Key, Option<C::Key>), TreeError>
+    -> Result<(A::Key, Option<C::Key>), (TreeError, A::Value, Option<C::Value>)>
 where
     A: InsertionArena,
     C: InsertionArena,
     A::Value: BindContext<C::Key>,
 {
     if let Err(error) = reserve_entries(nodes, 1) {
-        return Err(error);
+        return Err((error, value, context));
     }
     let (value, context_key) = match context {
         Some(payload) => {
             let key = match insert_optional_entry(contexts, payload) {
                 Ok(key) => key,
-                Err(error) => return Err(error),
+                Err((error, payload)) => return Err((error, value, Some(payload))),
             };
             (value.bind_context(key), Some(key))
         }
