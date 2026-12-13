@@ -8,6 +8,10 @@
 //! and writes no row. The layout writes bases through [`Rects::put`], which
 //! notes what each was; a run's membership changing moves the base by the
 //! shift it gained or lost ([`Rects::rebase`]), so the rectangle stands.
+//!
+//! Beside each published (snapped) base, the engine's own corner and size
+//! as its last walk placed the slot ([`Placed`]): one record, so a rebase
+//! moves both and the two never disagree on a run's shift.
 
 use alloc::vec::Vec;
 use core::cell::{Cell, Ref, RefCell, RefMut};
@@ -44,9 +48,21 @@ pub fn shifted(rect: XyRect, by: Shift) -> XyRect {
     Xy::new([rect.x[0] + x, rect.x[1] + x], [rect.y[0] + y, rect.y[1] + y])
 }
 
+/// A slot as the layout's last walk placed it, in layout units: its corner
+/// from its parent's corner, less its run's shift, and its size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Placed {
+    pub corner: [Len; 2],
+    pub size: [Len; 2],
+}
+
 /// The rectangles of a tree's slots (see the module).
 pub struct Rects {
     column: Column<Option<XyRect>>,
+    /// Each slot's [`Placed`], with the build it was placed in (`era`):
+    /// one of an earlier build is not placed.
+    placed: Column<Option<(u32, Placed)>>,
+    era: Cell<u32>,
     runs: RefCell<SlotRuns<Shift>>,
     /// Whether `befores` is kept.
     tracks: Cell<bool>,
@@ -62,7 +78,7 @@ impl Default for Rects {
 
 impl Rects {
     pub fn new() -> Rects {
-        Rects { column: Column::new(None), runs: RefCell::new(SlotRuns::default()), tracks: Cell::new(false), befores: RefCell::new(Vec::new()) }
+        Rects { column: Column::new(None), placed: Column::new(None), era: Cell::new(0), runs: RefCell::new(SlotRuns::default()), tracks: Cell::new(false), befores: RefCell::new(Vec::new()) }
     }
 
     /// From now on, each change is noted with what it was
@@ -115,7 +131,28 @@ impl Rects {
     pub(crate) fn rebase(&self, s: u32, by: Shift) {
         if by.is_zero() { return; }
         if let Some(base) = self.column.get(s) { self.column.set(s, Some(shifted(base, by))); }
+        if let Some((e, mut p)) = self.placed.get(s) {
+            p.corner = [p.corner[0] + by.0[0], p.corner[1] + by.0[1]];
+            self.placed.set(s, Some((e, p)));
+        }
     }
+
+    /// Slot `s` as the last walk placed it (`None`: not since it was
+    /// mapped or built).
+    #[inline]
+    pub(crate) fn placed(&self, s: u32) -> Option<Placed> {
+        self.placed.get(s).filter(|&(e, _)| e == self.era.get()).map(|(_, p)| p)
+    }
+
+    /// A walk placed slot `s`.
+    #[inline]
+    pub(crate) fn place(&self, s: u32, p: Placed) { self.placed.set(s, Some((self.era.get(), p))); }
+
+    /// Slot `s` is mapped afresh: not placed.
+    pub(crate) fn unplace(&self, s: u32) { self.placed.set(s, None); }
+
+    /// A tree is built afresh: no slot is placed.
+    pub(crate) fn unplace_all(&self) { self.era.set(self.era.get().wrapping_add(1)); }
 
     /// Lets every run go, each shift into its members' bases.
     pub(crate) fn fold_all(&self) {
@@ -130,5 +167,5 @@ impl Rects {
     pub fn take_befores(&self) -> Vec<(u32, Option<XyRect>)> { core::mem::take(&mut self.befores.borrow_mut()) }
 
     /// Bytes it holds.
-    pub fn bytes(&self) -> usize { self.column.bytes() }
+    pub fn bytes(&self) -> usize { self.column.bytes() + self.placed.bytes() }
 }

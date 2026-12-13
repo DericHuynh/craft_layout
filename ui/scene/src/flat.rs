@@ -129,12 +129,6 @@ pub(crate) struct Flat {
     /// Elements declared with a free layout: their children are free
     /// items, declared again when it stops being free.
     free: alloc::collections::BTreeSet<El>,
-    /// Each node's corner (x, y) as the last walk placed it, by slot, from
-    /// its parent's corner (the root's from the window's): a subtree a walk
-    /// skips keeps its own. Where a walk of a subtree alone starts.
-    corners: craft_space::Paged<[craft_flat::Len; 2]>,
-    /// Whether a walk placed the slot's node since it was mapped.
-    placed: Vec<bool>,
     /// A walk's scratch: the ancestors of the node it is at (the walk is
     /// in preorder), each with its corner now and before, and its
     /// published (snapped) corner; what a child reads of its parent.
@@ -157,12 +151,12 @@ pub(crate) struct Flat {
     /// By slot, how many of its children `open` marks that the walk has
     /// not reached yet.
     open_left: Vec<u32>,
-    /// Each node's size as the last walk placed it, by slot; and whether
-    /// it stood across its own stack's axis in this walk.
-    sizes: craft_space::Paged<[Len; 2]>,
+    /// Whether each node's size stood across its own stack's axis in this
+    /// walk. (Each node's corner and size as the last walk placed it, from
+    /// its parent's corner, are the rectangles' record's: `Rects::placed`.)
     steady: Vec<bool>,
     /// The children of long stacks in runs (`craft_planes::runs`): a
-    /// child's corner (`corners`) and published rectangle add its run's
+    /// child's corner (`Rects::placed`) and published rectangle add its run's
     /// shift, so a stretch of siblings moves at once.
     /// The runs are the rectangles' (`Rects`): a run's shift is added to
     /// its members' published bases as to their corners.
@@ -205,7 +199,8 @@ impl Flat {
         // its own to keep in the scene's order.
         debug_assert_eq!(root, crate::ROOT, "the root in slot 0");
         tree.share_links(space);
-        let mut flat = Flat { specs, tree, uncarried, keys: craft_space::Paged::new(), published: false, visited: 0, free: alloc::collections::BTreeSet::new(), corners: craft_space::Paged::new(), placed: Vec::new(), above: Vec::new(), open: Vec::new(), marked: Vec::new(), lost: Vec::new(), open_left: Vec::new(), sizes: craft_space::Paged::new(), steady: Vec::new(), rects, shifted: Vec::new(), pending: Vec::new(), run: 1, declared_in: Vec::new(), moved_in: Vec::new(), seen: Vec::new(), stamp: 0 };
+        rects.unplace_all();
+        let mut flat = Flat { specs, tree, uncarried, keys: craft_space::Paged::new(), published: false, visited: 0, free: alloc::collections::BTreeSet::new(), above: Vec::new(), open: Vec::new(), marked: Vec::new(), lost: Vec::new(), open_left: Vec::new(), steady: Vec::new(), rects, shifted: Vec::new(), pending: Vec::new(), run: 1, declared_in: Vec::new(), moved_in: Vec::new(), seen: Vec::new(), stamp: 0 };
         if view.params(root).is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { flat.free.insert(root); }
         flat.map(root, node);
         flat.add_below(view, root);
@@ -219,7 +214,7 @@ impl Flat {
     fn map(&mut self, el: El, node: FlatNode) {
         let s = node.slot();
         debug_assert_eq!(s, el.0 as usize, "element {el:?} in its own slot");
-        if let Some(p) = self.placed.get_mut(s) { *p = false; }
+        self.rects.unplace(s as u32);
     }
 
     /// Node `n`'s corner in window coordinates, from the corners kept
@@ -229,8 +224,7 @@ impl Flat {
         let mut c = [0, 0];
         while let Some(m) = at {
             let s = m.slot();
-            if !self.placed.get(s).copied().unwrap_or(false) { return None; }
-            let k = self.corners[s];
+            let k = self.rects.placed(s as u32)?.corner;
             let by = self.rects.shift_of(s as u32).0;
             c = [c[0] + k[0] + by[0], c[1] + k[1] + by[1]];
             at = self.tree.parent(m);
@@ -310,7 +304,6 @@ impl Flat {
             // Its rectangle stands: its base less the shift it joined.
             let by = self.rects.shift_of(s);
             self.rects.rebase(s, Two::default() - by);
-            if let Some(k) = self.corners.get_mut(s as usize) { k[0] -= by.0[0]; k[1] -= by.0[1]; }
         } else {
             self.fold_runs(ps);
         }
@@ -319,8 +312,8 @@ impl Flat {
     /// `slot` leaves its parent's runs (unlinked, moved, or reslotted),
     /// and its own children's runs go.
     fn out_of_runs(&mut self, slot: u32) {
-        let (corners, rects) = (&mut self.corners, &*self.rects);
-        rects.runs_mut().remove(slot, |c, by| { rects.rebase(c, by); if let Some(k) = corners.get_mut(c as usize) { k[0] += by.0[0]; k[1] += by.0[1]; } });
+        let rects = &*self.rects;
+        rects.runs_mut().remove(slot, |c, by| rects.rebase(c, by));
         self.fold_runs(slot);
     }
 
@@ -337,8 +330,8 @@ impl Flat {
 
     /// `parent`'s runs go, their shifts into its children's corners.
     fn fold_runs(&mut self, parent: u32) {
-        let (corners, rects) = (&mut self.corners, &*self.rects);
-        rects.runs_mut().fold(parent, |c, by| { rects.rebase(c, by); if let Some(k) = corners.get_mut(c as usize) { k[0] += by.0[0]; k[1] += by.0[1]; } });
+        let rects = &*self.rects;
+        rects.runs_mut().fold(parent, |c, by| rects.rebase(c, by));
     }
 
     /// The stretches moved since the last call: each first child and how
@@ -503,12 +496,12 @@ impl Flat {
     fn note_lost(&mut self, n: FlatNode) {
         let Some(p) = self.tree.parent(n) else { return };
         let s = n.slot();
-        if !self.placed.get(s).copied().unwrap_or(false) { return; }
+        let Some(placed) = self.rects.placed(s as u32) else { return };
         let runs = self.rects.runs();
         let by = runs.shift_of(s as u32).0;
-        let c = self.corners[s];
+        let c = placed.corner;
         let room = if self.tree.in_flow(n) {
-            let (m, size) = (self.tree.item(n).margin, self.sizes.get(s).copied().unwrap_or([0, 0]));
+            let (m, size) = (self.tree.item(n).margin, placed.size);
             Some([m[0][0] + size[0] + m[0][1], m[1][0] + size[1] + m[1][1]])
         } else { None };
         let next = (runs.parent_of(s as u32) == Some(p.slot() as u32)).then(|| runs.next_of(s as u32));
@@ -675,9 +668,7 @@ impl Flat {
             }
             Some(starts)
         }).flatten();
-        let slots = self.tree.slots().max(self.corners.len());
-        if self.corners.len() < slots { self.corners.resize(slots, [0, 0]); }
-        if self.placed.len() < slots { self.placed.resize(slots, false); }
+        let slots = self.tree.slots();
         // The nodes a walk enters: what was laid out or resized, and the
         // ancestors of those.
         let whole = starts.is_none();
@@ -735,7 +726,6 @@ impl Flat {
         self.marked.clear();
         if self.open.len() < slots { self.open.resize(slots, false); }
         if self.open_left.len() < slots { self.open_left.resize(slots, 0); }
-        if self.sizes.len() < slots { self.sizes.resize(slots, [0, 0]); }
         if self.steady.len() < slots { self.steady.resize(slots, false); }
         if !whole {
             for &slot in changed.iter().chain(reached) {
@@ -769,10 +759,10 @@ impl Flat {
         for (n, origin) in starts {
             seed(self, n);
             let tree = &self.tree;
-            let (corners, placed, above, open) = (&mut self.corners, &mut self.placed, &mut self.above, &self.open);
+            let (above, open) = (&mut self.above, &self.open);
             let mut runs_held = rects.runs_mut();
             let runs = &mut *runs_held;
-            let (open_left, sizes, steady, shifted) = (&mut self.open_left, &mut self.sizes, &mut self.steady, &mut self.shifted);
+            let (open_left, steady, shifted) = (&mut self.open_left, &mut self.steady, &mut self.shifted);
             let published = &mut published;
             // Writes slot `c`'s base (its run's shift `by`), its run's stamp
             // moved where it changed.
@@ -787,9 +777,11 @@ impl Flat {
                 if let Some(p) = parent { while above.last().is_some_and(|&(a, _)| a as usize != p) { above.pop(); } } else { above.clear(); }
                 let (pn, pw, ps) = match above.last() { Some(&(_, [n, w, s])) if parent.is_some() => (n, w, s), _ => ([0, 0], [0, 0], [0, 0]) };
                 let here = [r[0], r[2]];
-                let known = placed[s];
+                let was = rects.placed(s as u32);
+                let known = was.is_some();
                 let by = runs.shift_of(s as u32).0;
-                let corner = [corners[s][0] + by[0], corners[s][1] + by[1]];
+                let k = was.map_or([0, 0], |p| p.corner);
+                let corner = [k[0] + by[0], k[1] + by[1]];
                 let before = if known { [pw[0] + corner[0], pw[1] + corner[1]] } else { here };
                 let local = [here[0] - pn[0], here[1] - pn[1]];
                 let size = [r[1] - r[0], r[3] - r[2]];
@@ -830,19 +822,17 @@ impl Flat {
                             // A member of `s`'s own run moved alone: its base
                             // with it, so what it was is as the shift left it
                             // (as for the members of the runs after).
-                            let moved_alone = |corners: &mut craft_space::Paged<[Len; 2]>, c: u32, by: Two| { let k = &mut corners[c as usize]; k[0] += by.0[0]; k[1] += by.0[1]; rects.rebase(c, by); };
                             // `first` and every sibling after it move by `by`;
                             // false if `first` is in no runs.
                             let mut shift = |runs: &mut craft_planes::runs::SlotRuns<Two>, first: u32, by: [Len; 2]| -> bool {
                                 if by == [0, 0] { return true; }
                                 let mut partial: Vec<u32> = Vec::new();
-                                if !runs.shift_from(first, Two(by), |c, by| { moved_alone(corners, c, by); partial.push(c); }) { return false; }
+                                if !runs.shift_from(first, Two(by), |c, by| { rects.rebase(c, by); partial.push(c); }) { return false; }
                                 shifted.push((El(first), by));
                                 // Those moved alone are published again,
                                 // less their (unchanged) run's shift.
                                 for c in partial {
-                                    let Some(sz) = sizes.get(c as usize).copied() else { continue };
-                                    let k = corners[c as usize];
+                                    let Some(crate::rects::Placed { corner: k, size: sz }) = rects.placed(c) else { continue };
                                     let snapped = [snap(pn[0] + k[0] + runs.shift_of(c).0[0]) - ps[0], snap(pn[1] + k[1] + runs.shift_of(c).0[1]) - ps[1]];
                                     let own = [snapped[0] - runs.shift_of(c).0[0], snapped[1] - runs.shift_of(c).0[1]];
                                     let far = [snap(pn[0] + k[0] + runs.shift_of(c).0[0] + sz[0]) - ps[0] - runs.shift_of(c).0[0], snap(pn[1] + k[1] + runs.shift_of(c).0[1] + sz[1]) - ps[1] - runs.shift_of(c).0[1]];
@@ -865,12 +855,10 @@ impl Flat {
                         }
                     }
                 }
-                corners[s] = [local[0] - by[0], local[1] - by[1]];
-                placed[s] = true;
+                rects.place(s as u32, crate::rects::Placed { corner: [local[0] - by[0], local[1] - by[1]], size });
                 // Whether its size across its own stack stands (its
                 // children's cross places do then).
-                steady[s] = known && match tree.decl(node) { Decl::Stack(stack) => sizes[s][1 - stack.axis] == size[1 - stack.axis], _ => false };
-                sizes[s] = size;
+                steady[s] = was.is_some_and(|w| match tree.decl(node) { Decl::Stack(stack) => w.size[1 - stack.axis] == size[1 - stack.axis], _ => false });
                 let r = r.map(snap);
                 above.push((s as u32, [here, before, [r[0], r[2]]]));
                 {

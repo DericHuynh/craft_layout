@@ -35,8 +35,13 @@ strongest part. What is left is finishing and removing.
   is an interned copy of the record's fields that the scene compares to
   see a change; it goes when the scene reads the record and is told of
   changes instead. `made_at` stays a devtools side table.
-- [ ] **A3: corners and sizes in the rectangle record.** Glue folded in.
+- [x] **A3: corners and sizes in the rectangle record.** Glue folded in.
   Check: the rectangle record is the only geometry store; suites green.
+  Done: `Rects` holds each slot's published base and the engine's own
+  corner and size (`Placed`) side by side; one `rebase` moves both when a
+  run's membership changes, so the glue's separate `corners`, `sizes` and
+  `placed` columns are gone. A rebuild unplaces every slot at once (an era
+  stamp), not slot by slot.
 - [ ] **A5: declaration column (O4).** Check: shared declarations stored
   once per site; memory bench shows the drop.
 - [x] **One move mechanism.** `Elements` hands paint one list of
