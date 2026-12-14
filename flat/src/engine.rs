@@ -225,7 +225,11 @@ impl Members {
         debug_assert!(self.direct, "a direct table");
         let at = s as usize;
         self.values[at].store(value, Relaxed);
-        self.keys[at].swap(self.stamp, Relaxed) != self.stamp
+        // A load and a store, not a swap (a locked exchange): no other
+        // thread writes this slot meanwhile.
+        let first = self.keys[at].load(Relaxed) != self.stamp;
+        if first { self.keys[at].store(self.stamp, Relaxed); }
+        first
     }
 
     /// Lists slots [`put`](Self::put) wrote first.
@@ -674,16 +678,24 @@ fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
     if let Some((split, least, f)) = fork {
         SPLIT_LEVELS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         let roots = &up[bucket(f)];
-        // Each slot at the fork or below by its root, grouped (a counting
-        // sort, stable: deepest first within a root).
+        // The roots cut into runs (by owner where the split owns), and each
+        // slot at the fork or below by its root's run, grouped (a counting
+        // sort, stable): a run's slots level by level, deepest first, across
+        // all its roots. A level of a list's rows is the same elements row
+        // after row, so its slots take the same branches one after another,
+        // as on one thread.
+        let (order, parts) = sync::runs_of(split, roots.len(), least, |r| roots[r]);
+        let runs = parts.len();
         owner.clear();
         owner.resize(graph.slots(), u32::MAX);
-        for (i, &r) in roots.iter().enumerate() { owner[r as usize] = i as u32; }
+        for (k, part) in parts.iter().enumerate() {
+            for &r in &order[part.clone()] { owner[roots[r as usize] as usize] = k as u32; }
+        }
         for b in (0..f).rev() {
             for &s in &up[bucket(b)] { owner[s as usize] = owner[graph.parent(s).unwrap() as usize]; }
         }
         group_start.clear();
-        group_start.resize(roots.len() + 1, 0);
+        group_start.resize(runs + 1, 0);
         for &s in &up[..start[f]] { group_start[owner[s as usize] as usize + 1] += 1; }
         for i in 1..group_start.len() { group_start[i] += group_start[i - 1]; }
         grouped.clear();
@@ -692,11 +704,9 @@ fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
             let mut at = group_start.clone();
             for &s in &up[..start[f]] { let o = owner[s as usize] as usize; grouped[at[o]] = s; at[o] += 1; }
         }
-        let runs = (roots.len() / least.max(1)).clamp(1, split.threads() * 4);
-        let per = roots.len().div_ceil(runs);
         // Each run's slots written first (to list in the tables), and where
-        // a root's slots were left to this thread (a rule that missed: the
-        // rest of its root's, in order).
+        // its slots were left to this thread (a rule that missed: the rest
+        // of the run's, in order).
         let outs: Vec<crate::sync::Lock<([Vec<u32>; 3], Vec<core::ops::Range<usize>>)>> = (0..runs).map(|_| Default::default()).collect();
         {
             let (new, contents, fit, folded, raised, grouped, group_start) = (&*new, &*contents, &*fit, &*folded, &*raised, &*grouped, &*group_start);
@@ -706,17 +716,15 @@ fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
                 let mut changes = Vec::new();
                 let mut firsts: [Vec<u32>; 3] = Default::default();
                 let mut left = Vec::new();
-                for r in (k * per).min(roots.len())..((k + 1) * per).min(roots.len()) {
-                    let end = group_start[r + 1];
-                    for i in group_start[r]..end {
-                        let s = grouped[i];
-                        let (out, missed) = sync::as_worker(|| if graph.bound(s, axis) { sync::miss(); None } else { fold_one(s, new, contents, fit, raised, &mut changes) });
-                        if missed { left.push(i..end); break; }
-                        if let Some((content, raises)) = out {
-                            if folded.put(s, 0) { firsts[0].push(s); }
-                            if let Some(content) = content && fit.put(s, content) { firsts[1].push(s); }
-                            if raises && raised.put(s, 0) { firsts[2].push(s); }
-                        }
+                let end = group_start[k + 1];
+                for i in group_start[k]..end {
+                    let s = grouped[i];
+                    let (out, missed) = sync::as_worker(|| if graph.bound(s, axis) { sync::miss(); None } else { fold_one(s, new, contents, fit, raised, &mut changes) });
+                    if missed { left.push(i..end); break; }
+                    if let Some((content, raises)) = out {
+                        if folded.put(s, 0) { firsts[0].push(s); }
+                        if let Some(content) = content && fit.put(s, content) { firsts[1].push(s); }
+                        if raises && raised.put(s, 0) { firsts[2].push(s); }
                     }
                 }
                 outs[k].set((firsts, left));
@@ -871,32 +879,31 @@ fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
             SPLIT_LEVELS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
             // The frontier's subtrees, each given out on one thread, start to
             // end; what a rule that missed left, here after.
-            let runs = (frontier.len() / least.max(1)).clamp(1, split.threads() * 4);
-            let per = frontier.len().div_ceil(runs);
+            let (order, parts) = sync::runs_of(split, frontier.len(), least, |i| frontier[i].0);
+            let runs = parts.len();
             type Down = ([Vec<u32>; 2], Vec<(u32, Len)>, Vec<(u32, bool, Option<Len>, u32)>);
             let outs: Vec<crate::sync::Lock<Down>> = (0..runs).map(|_| Default::default()).collect();
             {
-                let (new, fit, done, frontier) = (&*new, &*fit, &*done, &*frontier);
+                let (new, fit, done, frontier, order, parts) = (&*new, &*fit, &*done, &*frontier, &order, &parts);
                 let _t = timing::t(3);
                 split.run(runs, &|k| {
                     let _w = timing::t(9);
-                    let (mut changes, mut givens, mut stack) = (Vec::new(), Vec::new(), Vec::new());
+                    let (mut changes, mut givens) = (Vec::new(), Vec::new());
                     let mut firsts: [Vec<u32>; 2] = Default::default();
                     let (mut changed, mut left) = (Vec::new(), Vec::new());
-                    for &item in &frontier[(k * per).min(frontier.len())..((k + 1) * per).min(frontier.len())] {
-                        if !left.is_empty() { left.push(item); continue; }
-                        stack.push(item);
-                        while let Some(e @ (s, room_changed, _, d)) = stack.pop() {
-                            let ((), missed) = sync::as_worker(|| give(s, room_changed, e.2, new, fit, &mut changes, &mut givens));
-                            if missed { left.push(e); left.append(&mut stack); break; }
-                            if done.put(s, 0) { firsts[0].push(s); }
-                            for &(c, given) in givens.iter() {
-                                let earlier = new.get(c);
-                                if let Some(differs) = keeps(c, given, room_changed, earlier) {
-                                    if new.put(c, given) { firsts[1].push(c); }
-                                    if earlier != Some(given) { changed.push((c, given)); }
-                                    stack.push((c, differs, earlier, d + 1));
-                                }
+                    // Breadth first over the run's subtrees: a level of
+                    // rows' slots one after another (as on the way up).
+                    let mut level: alloc::collections::VecDeque<_> = order[parts[k].clone()].iter().map(|&i| frontier[i as usize]).collect();
+                    while let Some(e @ (s, room_changed, _, d)) = level.pop_front() {
+                        let ((), missed) = sync::as_worker(|| give(s, room_changed, e.2, new, fit, &mut changes, &mut givens));
+                        if missed { left.push(e); left.extend(level.drain(..)); break; }
+                        if done.put(s, 0) { firsts[0].push(s); }
+                        for &(c, given) in givens.iter() {
+                            let earlier = new.get(c);
+                            if let Some(differs) = keeps(c, given, room_changed, earlier) {
+                                if new.put(c, given) { firsts[1].push(c); }
+                                if earlier != Some(given) { changed.push((c, given)); }
+                                level.push_back((c, differs, earlier, d + 1));
                             }
                         }
                     }

@@ -1306,6 +1306,36 @@ impl Tree {
         self.split = split.map(|s| (s, least.max(1)));
     }
 
+    /// `f` of `items` (slots), in runs on the threads that own them where
+    /// the split [owns](Split::owns) its work and there are at least two
+    /// runs' worth (`least`), else of all on this thread. The results in
+    /// run order, not `items`' order. For reads after a pass, pure per
+    /// slot: each slot read on the thread that laid it out. A run that met
+    /// work bound to this thread is done again here.
+    fn owned_map<T: Send, F: Fn(&[u32]) -> Vec<T> + engine::Shared>(&self, items: &[u32], f: F) -> Vec<T> {
+        #[cfg(feature = "std")]
+        if let Some((split, least)) = self.split.as_ref().filter(|(s, _)| s.owns() && s.threads() > 1)
+            && items.len() >= 2 * *least
+        {
+            let (order, parts) = sync::runs_of(&**split, items.len(), *least, |i| items[i]);
+            let ordered: Vec<u32> = order.iter().map(|&i| items[i as usize]).collect();
+            let outs: Vec<sync::Lock<Option<Vec<T>>>> = parts.iter().map(|_| sync::Lock::new(None)).collect();
+            split.run(parts.len(), &|k| {
+                let (out, missed) = sync::as_worker(|| f(&ordered[parts[k].clone()]));
+                if !missed { outs[k].set(Some(out)); }
+            });
+            let mut all = Vec::with_capacity(items.len());
+            for (k, out) in outs.into_iter().enumerate() {
+                match out.into_inner() {
+                    Some(out) => all.extend(out),
+                    None => all.extend(f(&ordered[parts[k].clone()])),
+                }
+            }
+            return all;
+        }
+        f(items)
+    }
+
     /// A slot's caches, for a slot made.
     fn grow_caches(&mut self) {
         self.facts.push(Default::default());
@@ -2365,13 +2395,19 @@ impl Tree {
             let window = core::mem::replace(&mut self.window, before);
             let laid = scratch.lengths[0].len() + scratch.lengths[1].len();
             let mut seen = engine::Members::for_slots(self.kind.len(), laid);
-            let mut memo = [engine::Members::for_slots(self.kind.len(), laid), engine::Members::for_slots(self.kind.len(), laid)];
-            let mut olds = Vec::new();
+            let mut slots = Vec::with_capacity(laid);
             for slot in scratch.lengths[0].keys().chain(scratch.lengths[1].keys()) {
                 let s = slot as usize;
                 if s >= self.kind.len() || (s != 0 && self.parent[s] == NONE) || seen.insert(slot, 0).is_some() { continue; }
-                olds.push((slot, self.size_memo(s, &mut memo)));
+                slots.push(slot);
             }
+            // Each run with its own memo (sizes read down from the root,
+            // the ancestors its slots share read once in it).
+            let olds = self.owned_map(&slots, |part| {
+                let n = self.kind.len();
+                let mut memo = [engine::Members::for_slots(n, part.len()), engine::Members::for_slots(n, part.len())];
+                part.iter().map(|&slot| (slot, self.size_memo(slot as usize, &mut memo))).collect()
+            });
             self.window = window;
             (olds, seen)
         });

@@ -440,6 +440,61 @@ a thread takes its subtrees through `apply`, the pass, `keep` and
 That is the next step. On its own, the solve-level split can't do
 better than this.
 
+### Owned subtrees (2026-12-14, later)
+
+What was built:
+
+- **A stable owner per slot.** `Split::owner` deals slots out in blocks
+  of 256 across the threads, so a row's slots, made together, mostly
+  share one block. Where a split `owns` its work (`Owned`), both
+  directions of a pass cut their fork level by owner (`runs_of`): one
+  run a thread, the same slots on the same thread every pass and every
+  solve.
+- **Level order inside each run.** Up the tree, a run takes its slots
+  deepest level first across all its subtrees, not one subtree after
+  another. Down the tree, it walks breadth first. Before this, the split
+  path cost about 40% more per slot even on a single core. Callgrind's
+  cache model shows no more misses (2.0M L1 data misses on both paths)
+  and only 4% more instructions. The likely cause is branch prediction:
+  a level of a list is the same template element row after row, so in
+  level order consecutive slots take the same branches.
+- **`Members::put` writes with a load and a store**, not a locked swap:
+  only the run that owns a slot writes it.
+- **`olds` reads each slot on its owner** (`Tree::owned_map`).
+
+Mount of 5,000 rows (ms):
+
+| | `flat.pass` | `flat.olds` | mount |
+|---|---:|---:|---:|
+| 1 thread | 55–62 | 4.3–4.5 | 332–372 |
+| 4 threads, rayon | 49–50 | 4.1–4.3 | 346–352 |
+| 4 threads, owned | 44–45 | 3.4–4.2 | 325–356 |
+
+What paid off and what didn't:
+
+- **The pass is 20–25% faster at 4 threads.** Workers' CPU in the split
+  sections fell from about 63 to 57 ms against about 30 ms of the same
+  work on one thread.
+- **What remains is the cold start.** All split runs on the calling
+  thread take about 43 ms; on 4 cores, 57 ms. The main thread still
+  writes every slot's inputs (`apply`) and reads the outputs
+  (`publish`).
+- **`keep` on owners was slower** (7.9 to 10.5 ms): its cost is the
+  bitset flips and writes, not the per-slot reads. It was reverted.
+- **Not moved:**
+  - `apply`'s declarations read each element's content (not
+    `Sync`) and fill the glue's spec cache, which is the same API
+    change as step 3.
+  - `publish` is a depth-first walk with shared run shifts and an
+    ancestor stack; splitting it below the list's rows is the next piece
+    of work if this continues.
+
+Whole operations stay within run-to-run noise. Layout's sequential
+parts (`apply` about 38 ms, `publish` about 26, `keep` about 9) and the
+rules (about 140 ms) are the rest of a mount. Even all of craft_flat at
+4× would save about 90 ms of 330. `Owned` stays opt-in
+(`CRAFT_FLAT_OWNED=1`).
+
 ## Measuring
 
 - **Workloads:**

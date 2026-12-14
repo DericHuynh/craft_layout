@@ -6,6 +6,7 @@
 //! bound to it, a hypothetical layout), so the rule's value is dropped and
 //! the rule runs again on the calling thread.
 
+use alloc::vec::Vec;
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -68,6 +69,38 @@ pub trait Split: Send + Sync {
     /// `f(k)` for each `k` of `0..runs`, on its threads, returning once
     /// every one has. A run's panic is the call's.
     fn run(&self, runs: usize, f: &(dyn Fn(usize) + Sync));
+    /// Whether run `k` of a call of `threads()` runs always runs on the
+    /// same thread: work is then cut by [`owner`](Split::owner), one run a
+    /// thread, so a slot's work stays on one core call after call.
+    fn owns(&self) -> bool { false }
+    /// The thread that owns slot `slot`'s work: slots in blocks of
+    /// [`OWN_BLOCK`], dealt round the threads (a subtree, made together,
+    /// mostly in one block; the blocks even over threads).
+    fn owner(&self, slot: u32) -> usize { (slot as usize / OWN_BLOCK) % self.threads().max(1) }
+}
+
+/// The slots a block of [`Split::owner`] holds.
+pub const OWN_BLOCK: usize = 256;
+
+/// Items `0..n` cut into runs for `split`: by the owner of each one's slot
+/// (`slot(i)`), one run a thread, where it [`owns`](Split::owns); else in
+/// order, runs of at least `least`, up to four a thread. The items in run
+/// order, and each run's range of them.
+pub(crate) fn runs_of(split: &dyn Split, n: usize, least: usize, slot: impl Fn(usize) -> u32) -> (Vec<u32>, Vec<core::ops::Range<usize>>) {
+    if split.owns() {
+        let threads = split.threads().max(1);
+        let owner: Vec<u32> = (0..n).map(|i| split.owner(slot(i)) as u32).collect();
+        let mut start = alloc::vec![0usize; threads + 1];
+        for &o in &owner { start[o as usize + 1] += 1; }
+        for t in 1..=threads { start[t] += start[t - 1]; }
+        let mut at = start.clone();
+        let mut order = alloc::vec![0u32; n];
+        for (i, &o) in owner.iter().enumerate() { order[at[o as usize]] = i as u32; at[o as usize] += 1; }
+        return (order, (0..threads).map(|t| start[t]..start[t + 1]).collect());
+    }
+    let runs = (n / least.max(1)).clamp(1, split.threads() * 4);
+    let per = n.div_ceil(runs);
+    ((0..n as u32).collect(), (0..runs).map(|k| (k * per).min(n)..((k + 1) * per).min(n)).collect())
 }
 
 #[cfg(feature = "std")]
@@ -268,6 +301,7 @@ impl Drop for Owned {
 #[cfg(feature = "std")]
 impl Split for Owned {
     fn threads(&self) -> usize { self.threads }
+    fn owns(&self) -> bool { true }
     fn run(&self, runs: usize, f: &(dyn Fn(usize) + Sync)) {
         let shared = &*self.shared;
         // Alone (one thread, one run, or a call made from inside a run).
