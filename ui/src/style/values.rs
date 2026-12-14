@@ -86,6 +86,23 @@ pub struct Px(pub f32);
 /// `value` logical pixels.
 pub const fn px(value: f32) -> Px { Px(value) }
 
+/// What a gap takes: a length, or a spacing token that the element's theme
+/// resolves when its style is (`SpaceToken::Md`), so a subtree's theme
+/// respaces what is already built.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Spacing {
+    Px(f32),
+    Token(crate::theme::SpaceToken),
+}
+
+impl From<Px> for Spacing {
+    fn from(px: Px) -> Self { Spacing::Px(px.0) }
+}
+
+impl From<crate::theme::SpaceToken> for Spacing {
+    fn from(token: crate::theme::SpaceToken) -> Self { Spacing::Token(token) }
+}
+
 /// Step `n` of the spacing scale: `n` × 4 px (`space(4.0)` is 16 px,
 /// `space(0.5)` 2 px). A design system with another scale defines its own
 /// function to `Px`.

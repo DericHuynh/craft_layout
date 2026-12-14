@@ -227,6 +227,8 @@ pub enum Op {
     Padding(u8, f32),
     Margin(u8, MarginValue),
     Gap(u8, f32),
+    /// A gap the element's theme resolves when its style is.
+    GapToken(u8, crate::theme::SpaceToken),
     Justify(Justify),
     Items(Align),
     /// Alignment along one physical axis (0: x, 1: y), whatever the
@@ -438,7 +440,9 @@ pub struct StyleRefinement {
     pub aspect: Option<Option<f32>>,
     pub padding: [Option<f32>; 4],
     pub margin: [Option<MarginValue>; 4],
-    pub gap: [Option<f32>; 2],
+    /// Column and row gaps: a length, or a spacing token the element's
+    /// theme resolves when its style is.
+    pub gap: [Option<super::Spacing>; 2],
     pub justify: Option<Justify>,
     pub items: Option<Align>,
     pub align_x: Option<Align>,
@@ -548,11 +552,17 @@ impl StyleRefinement {
             Op::Padding(mask, value) => sides(mask, &mut self.padding, value),
             Op::Margin(mask, value) => sides(mask, &mut self.margin, value),
             Op::Gap(mask, value) => {
-                if mask & 1 != 0 {
-                    self.gap[0] = Some(value);
+                for axis in 0..2 {
+                    if mask & (1 << axis) != 0 {
+                        self.gap[axis] = Some(super::Spacing::Px(value));
+                    }
                 }
-                if mask & 2 != 0 {
-                    self.gap[1] = Some(value);
+            }
+            Op::GapToken(mask, token) => {
+                for axis in 0..2 {
+                    if mask & (1 << axis) != 0 {
+                        self.gap[axis] = Some(super::Spacing::Token(token));
+                    }
                 }
             }
             Op::Justify(justify) => self.justify = Some(justify),
@@ -912,6 +922,7 @@ impl StyleRefinement {
             || token(&self.text_color)
             || self.radius.iter().any(|radius| *radius == Some(CornerRadius::Theme))
             || self.rare.as_ref().is_some_and(|rare| match rare.tint { Some(Tint::Color(color, _)) => color.is_token(), Some(Tint::Contrast(_)) => true, None => false })
+            || self.gap.iter().any(|gap| matches!(gap, Some(super::Spacing::Token(_))))
     }
 
     /// Set every property this refinement sets on `style`.
@@ -960,8 +971,10 @@ impl StyleRefinement {
         s.center_anchor[0] |= self.center_anchor[0];
         s.center_anchor[1] |= self.center_anchor[1];
         for axis in 0..2 {
-            if let Some(gap) = self.gap[axis] {
-                s.gap[axis] = gap;
+            match self.gap[axis] {
+                Some(super::Spacing::Px(gap)) => s.gap[axis] = gap,
+                Some(super::Spacing::Token(token)) => s.gap[axis] = theme.space(token),
+                None => {}
             }
         }
         if let Some(fill) = &self.bg {

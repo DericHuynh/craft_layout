@@ -3400,7 +3400,7 @@ pub trait TailwindContainer: ContainerStyle {
     fn gap_x_px(self) -> Self { self.op(Op::Gap(1, 1.0)) }
     /// Sets the gap between columns.
     #[inline(always)]
-    fn gap_x(self, px: impl Into<Px>) -> Self { self.gap(Axes::X, px) }
+    fn gap_x(self, space: impl Into<Spacing>) -> Self { self.gap(Axes::X, space) }
     /// Sets the gap between rows. `0`.
     #[inline(always)]
     fn gap_y_0(self) -> Self { self.op(Op::Gap(2, 0.0)) }
@@ -3514,7 +3514,7 @@ pub trait TailwindContainer: ContainerStyle {
     fn gap_y_px(self) -> Self { self.op(Op::Gap(2, 1.0)) }
     /// Sets the gap between rows.
     #[inline(always)]
-    fn gap_y(self, px: impl Into<Px>) -> Self { self.gap(Axes::Y, px) }
+    fn gap_y(self, space: impl Into<Spacing>) -> Self { self.gap(Axes::Y, space) }
 }
 
 impl<T: ContainerStyle> TailwindContainer for T {}

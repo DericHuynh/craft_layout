@@ -436,7 +436,15 @@ pub trait ContainerStyle: Styled {
     fn row_rules(self, rule: crate::style::GapRule) -> Self { self.op(Op::GapRule(1, rule)) }
     /// The space between its children along `axes`, in pixels.
     #[inline(always)]
-    fn gap(self, axes: Axes, px: impl Into<Px>) -> Self { self.op(Op::Gap(axes.0, px.into().0)) }
+    /// The room between its children on `axes`: a length (`px(12.0)`), or
+    /// a spacing token (`SpaceToken::Md`) that the element's theme
+    /// resolves, so a subtree's theme respaces it in place.
+    fn gap(self, axes: Axes, space: impl Into<Spacing>) -> Self {
+        match space.into() {
+            Spacing::Px(px) => self.op(Op::Gap(axes.0, px)),
+            Spacing::Token(token) => self.op(Op::GapToken(axes.0, token)),
+        }
+    }
     /// How its children align across the line.
     #[inline(always)]
     fn align_items(self, align: Align) -> Self { self.op(Op::Items(align)) }

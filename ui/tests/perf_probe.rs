@@ -1,7 +1,9 @@
 //! Performance probe for callgrind (`ui/PERFORMANCE.md`, *Measuring*).
 //! `CG_SCEN` picks the app and the operation, `CG_N` how many operations
 //! after mounting (0: mount only); list scenarios take `CG_ROWS` rows.
-//! Instructions per operation = (run at N − run at 0) / N:
+//! Instructions per operation = (run at N − run at 0) / N. `list` and
+//! `list_tok` at N = 0 compare mounting rows whose gap is a length with
+//! rows whose gap is a spacing token:
 //!
 //! ```text
 //! CG_SCEN=hover CG_N=40 valgrind --tool=callgrind --callgrind-out-file=/dev/null \
@@ -16,14 +18,17 @@ use craft_ui::rx::Row;
 use craft_ui::style::rgb;
 use craft_ui::web::WebApp;
 
-fn list<'b>(cx: &mut Ui<'b>, n: usize) -> View<'b> {
+/// `token`: each row's gap is a spacing token (`SpaceToken::Sm`, 8px)
+/// resolved against the theme, rather than `gap_2`'s 8px.
+fn list<'b>(cx: &mut Ui<'b>, n: usize, token: bool) -> View<'b> {
     column()
         .child(row().h_10().px_2().items_center().child(
             button().w_24().h_8().rounded_md().bg(rgb(0x18181b)).text_color(rgb(0xffffff)).child(label(Text::untranslated("Bump"))).on(Click, move |_, _| {}),
         ))
         .child(column().children((0..n).map(|i| {
             let own = cx.input(0);
-            row().items_center().gap_2().px_3().py_1().border_b_1().border_color(Sides::ALL, rgb(0xe5e5e5))
+            let line = if token { row().gap(Axes::BOTH, craft_ui::theme::SpaceToken::Sm) } else { row().gap_2() };
+            line.items_center().px_3().py_1().border_b_1().border_color(Sides::ALL, rgb(0xe5e5e5))
                 .child(column().child(label(Text::data(&format!("Item {i}")))).flex_1())
                 .child(text(move |cx| Text::data(format!("{}", cx[own]))))
                 .child(column().px_2().rounded_md().bg(rgb(0xf4f4f5)).child(label(Text::untranslated("tag"))))
@@ -106,7 +111,8 @@ fn cg() {
         return list_scenario(&scen, n, rows);
     }
     let mut now = 0.0;
-    let mut app = if scen.starts_with("list") { WebApp::rx(1024.0, 768.0, |cx| list(cx, 10000)) } else { WebApp::rx(1200.0, 900.0, |_| buttons(200)) };
+    let token = scen.starts_with("list_tok");
+    let mut app = if scen.starts_with("list") { WebApp::rx(1024.0, 768.0, move |cx| list(cx, 10000, token)) } else { WebApp::rx(1200.0, 900.0, |_| buttons(200)) };
     let _ = app.frame(now);
     let m = Modifiers::default();
     for i in 0..n {

@@ -17,7 +17,7 @@ mod refinement;
 pub use refinement::{base_color_views, color_views, fill_views, font_choice_views};
 mod styled;
 mod values;
-pub use values::{Axes, BorderStyle, Corners, Cursor, FontStyle, Px, Radius, Relative, Sides, TextOverflow, Visibility, WhiteSpace, px, relative, space};
+pub use values::{Axes, BorderStyle, Corners, Cursor, FontStyle, Px, Radius, Relative, Sides, Spacing, TextOverflow, Visibility, WhiteSpace, px, relative, space};
 
 pub use refinement::{BaseColor, Color, Fill, FontChoice, FontWeight, InsetValue, StyleRefinement, conic_gradient, linear_gradient, radial_gradient};
 pub(crate) use refinement::{ALL, B, BL, BR, L, R, T, TL, TR, Tint};

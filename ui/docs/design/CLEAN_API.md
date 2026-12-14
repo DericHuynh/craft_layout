@@ -1,9 +1,36 @@
 # The clean API: one way to do each thing
 
-> **Status.** Proposed 2026-12-14. Nothing here is built. It refines a
-> clean-slate proposal against the code as it stands: each rule says what
-> exists already, what changes, and where. `tests/tour_review.rs` is the
-> tour on today's API; section 3 is the same tour on this one.
+> **Status.** Proposed 2026-12-14. The "clearly better" parts are built
+> (2026-12-14), as listed below, under the names they took in the code. The
+> rest (the renames, typed parts, `#[tokens]`, `Then`, the Tailwind names
+> leaving the examples) is still a proposal. `tests/tour_review.rs` is the
+> tour on today's API, using what is built; section 3 is the same tour on
+> the full proposal.
+>
+> | Built | As it is in the code | Test |
+> |---|---|---|
+> | `.when(Condition)` on kit components | `Styled::when` takes a condition or a `bool`, for every `Styled` type | `tests/component_when.rs` |
+> | Hover as a tint | `Styled::tint`; the kit's hover and pressed states become `Tint::Contrast` over an app's own background | `tests/tint.rs` |
+> | `.provide` on any element | `.provide`, `.provide_rule` and `.refine` on `Element` and `View` | `tests/provide.rs` |
+> | Per-instance part styles | `Select::style_part(SelectPart::.., \|look\| ..)`, options included (`SelectPart::Option`) | `tests/select_parts.rs` |
+> | Rows bind model fields | `cx.cells(entry)` | `tests/bind_fields.rs` |
+> | `.on_change` | `Changes::on_change` on every value control, and `TextInput::on_change`; it runs on the user's changes only | `tests/bind_fields.rs` |
+> | Names that follow rules | `accessibility_label_with(rule)` on Checkbox, Switch, Radio and Select | `tests/bind_fields.rs` |
+> | `cx.retain` | `Cx::retain(collection, keep)`, which returns how many went | `tests/dialog_retain_focus.rs` |
+> | A dialog's outcome | `AlertDialog::on_ok` takes an `Outcome`: `()` closes, `bool` as before, `Err(why)` stays open and shows why | `tests/dialog_retain_focus.rs` |
+> | `Harness::focus` | `Harness::focus(target)` | `tests/dialog_retain_focus.rs` |
+> | Spacing resolved late | `.gap(axes, SpaceToken::Md)`: the refinement holds a length or a token (`Spacing`), and the element's theme resolves it | `tests/space_tokens.rs` |
+>
+> Spacing resolved late was measured with callgrind (`tests/perf_probe.rs`).
+> Against the build before it, the standard workloads moved by less than
+> 0.1%: mounting 10,000 rows −0.09%, repaint −0.01%, hover +0.06%, click
+> +0.05% and Tab +0.02%. Rows whose gap is a token cost 0.33% more to mount
+> than rows whose gap is a length (about 980 instructions a row). That is
+> the theme tracking every token pays, as colour tokens already do. Keeping
+> the token in the refinement's `gap` field means no allocation and no
+> growth in `Element`. A first version kept it in the `Rare` part, which
+> cost about 2,400 instructions a row. Padding, margin and radius tokens
+> would follow the same pattern.
 
 craft_ui's model stays: the scope lifetime `'b`, `cx[cell]` indexing,
 messages as enums, typed names, keyed collections and the harness. The
