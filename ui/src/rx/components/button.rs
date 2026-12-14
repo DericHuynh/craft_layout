@@ -287,6 +287,6 @@ impl<'b, V: Clone + PartialEq + 'static> From<ButtonGroup<'b, V>> for View<'b> {
 
 controls! {
     { ['b] Button<'b> => id: id; disabled: disabled; label: label }
-    { ['b] Toggle<'b> => id: button.id; disabled: button.disabled; label: button.label }
+    { ['b] Toggle<'b> => value(bool): checked; id: button.id; disabled: button.disabled; label: button.label }
     { ['b, V: Clone + PartialEq + 'static] ButtonGroup<'b, V> => id: id }
 }

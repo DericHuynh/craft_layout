@@ -25,9 +25,15 @@ pub(crate) type Rule<'b, T> = Box<dyn Fn(&Ctx<'b>) -> T + 'b>;
 /// that follows cells. Builders take rules (`.disabled(move |cx| cx[busy])`,
 /// so closures infer their argument); a component may also keep a value.
 pub enum Prop<'b, T> {
-    #[allow(dead_code)]
     Const(T),
     Rule(Rule<'b, T>),
+}
+
+impl<'b> crate::rx::Element<'b> {
+    /// Its accessible name: words, or a rule following cells.
+    pub(crate) fn aria_name(self, name: Prop<'b, crate::rx::Text>) -> Self {
+        match name { Prop::Const(text) => self.aria_label(text), Prop::Rule(rule) => self.aria_label_with(rule) }
+    }
 }
 
 /// What every kit component takes: an id (`.id(Ids::Save)`), by which
@@ -51,6 +57,23 @@ pub trait Disable<'b>: Sized {
     fn disabled(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { *self.disabled_slot() = Some(Prop::Rule(Box::new(f))); self }
 }
 
+
+/// A control that changes a value: `.on_change(f)` runs `f` after each
+/// change the user makes (a click, a key, a drag), with the new value; the
+/// app's own writes to the place do not run it.
+pub trait Changes<'b>: Sized {
+    /// What it changes.
+    type Value: PartialEq + Clone + 'static;
+    /// Where it keeps its binding.
+    fn value_slot(&mut self) -> &mut Binding<'b, Self::Value>;
+    /// `f` after each change the user makes:
+    /// `Checkbox::new(t.done).on_change(move |cx, &done| ..)`.
+    fn on_change(mut self, f: impl Fn(&mut Ui<'b>, &Self::Value) + 'b) -> Self {
+        let slot = self.value_slot();
+        *slot = slot.take().on_change(f);
+        self
+    }
+}
 
 /// A component with a label: the words it shows as its name, and that
 /// assistive technology reads.
@@ -120,6 +143,9 @@ pub enum Binding<'b, T: 'static> {
     /// Read through `get`, written through `set`: the app decides what a
     /// change does (keeps it, refuses it, writes something else).
     Split(Rule<'b, T>, Box<dyn Fn(&mut Ui<'b>, T) + 'b>),
+    /// Another binding, and what the component's own changes to it also
+    /// do ([`on_change`](Self::on_change)).
+    Heard(Box<Binding<'b, T>>, Box<dyn Fn(&mut Ui<'b>, &T) + 'b>),
 }
 
 impl<'b, T: 'static> Binding<'b, T> {
@@ -128,6 +154,13 @@ impl<'b, T: 'static> Binding<'b, T> {
     /// Read through `get`, written through `set`
     /// (`Binding::split(move |cx| cx[task].done, move |cx, v| cx[task].done = v)`).
     pub fn split(get: impl Fn(&Ctx<'b>) -> T + 'b, set: impl Fn(&mut Ui<'b>, T) + 'b) -> Self { Binding::Split(Box::new(get), Box::new(set)) }
+    /// This binding, and `f` after each change the component makes (a
+    /// click, a key, a drag): not after the app's own writes to the place.
+    /// Controls take it as `.on_change(f)`.
+    pub fn on_change(self, f: impl Fn(&mut Ui<'b>, &T) + 'b) -> Self { Binding::Heard(Box::new(self), Box::new(f)) }
+    /// It, leaving a binding that must not be read (a builder taking its
+    /// own binding to wrap it).
+    fn take(&mut self) -> Self { core::mem::replace(self, Binding::Split(Box::new(|_| unreachable!("a taken binding")), Box::new(|_, _| {}))) }
 }
 
 /// What a value-taking component accepts: a writable place of `T` (an
@@ -147,11 +180,9 @@ impl<'b, T: 'static> IntoBinding<'b, T> for Binding<'b, T> {
 }
 
 impl<'b> Ui<'b> {
-    /// `model` as a place the component reads and writes. A split model is
-    /// a cell of this scope kept in step with it: the getter's changes come
-    /// in, the component's writes go out through the setter, and if the
-    /// setter refuses (the getter does not follow), the cell goes back to
-    /// what the getter says.
+    /// `model` as a place the component reads and writes. A split model,
+    /// or one with `on_change`, is a cell of this scope kept in step with
+    /// it ([`split_place`](Self::split_place)).
     pub(crate) fn place<T: PartialEq + Clone + 'static>(&mut self, model: Binding<'b, T>) -> Bound<'b, T> {
         match model {
             Binding::Own(start) => { let cell = self.input(start); self.alloc(cell) }
@@ -159,18 +190,36 @@ impl<'b> Ui<'b> {
             Binding::Split(get, set) => {
                 let get: &'b dyn Fn(&Ctx<'b>) -> T = self.alloc(get);
                 let set: &'b dyn Fn(&mut Ui<'b>, T) = self.alloc(set);
-                let now = get(self);
-                let cell = self.input(now);
-                self.effect(move |cx| get(cx), move |cx, v| if cx[cell] != v { cx[cell] = v });
-                self.effect(move |cx| cx[cell].clone(), move |cx, v| {
-                    if get(cx) == v { return; }
-                    set(cx, v);
-                    let now = get(cx);
-                    if cx[cell] != now { cx[cell] = now; }
+                self.split_place(get, set)
+            }
+            Binding::Heard(inner, heard) => {
+                let inner = self.place(*inner);
+                let heard: &'b dyn Fn(&mut Ui<'b>, &T) = self.alloc(heard);
+                let get: &'b dyn Fn(&Ctx<'b>) -> T = self.alloc(move |cx: &Ctx<'b>| cx[inner].clone());
+                let set: &'b dyn Fn(&mut Ui<'b>, T) = self.alloc(move |cx: &mut Ui<'b>, v: T| {
+                    cx[inner] = v.clone();
+                    heard(cx, &v);
                 });
-                self.alloc(cell)
+                self.split_place(get, set)
             }
         }
+    }
+
+    /// A cell of this scope kept in step with `get`: the getter's changes
+    /// come in, the component's writes go out through `set`, and if `set`
+    /// refuses (the getter does not follow), the cell goes back to what
+    /// the getter says.
+    fn split_place<T: PartialEq + Clone + 'static>(&mut self, get: &'b dyn Fn(&Ctx<'b>) -> T, set: &'b dyn Fn(&mut Ui<'b>, T)) -> Bound<'b, T> {
+        let now = get(self);
+        let cell = self.input(now);
+        self.effect(move |cx| get(cx), move |cx, v| if cx[cell] != v { cx[cell] = v });
+        self.effect(move |cx| cx[cell].clone(), move |cx, v| {
+            if get(cx) == v { return; }
+            set(cx, v);
+            let now = get(cx);
+            if cx[cell] != now { cx[cell] = now; }
+        });
+        self.alloc(cell)
     }
 }
 

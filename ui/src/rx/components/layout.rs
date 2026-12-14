@@ -428,6 +428,6 @@ fn pagination<'b>(cx: &mut Ui<'b>, p: Pagination<'b>) -> View<'b> {
 controls! {
     { ['b] Breadcrumb<'b> => label: label }
     { ['b] Header<'b> => id: id }
-    { ['b, V: Clone + PartialEq + 'static] TabBar<'b, V> => id: id }
-    { ['b] Pagination<'b> => id: id; label: label }
+    { ['b, V: Clone + PartialEq + 'static] TabBar<'b, V> => value(V): value; id: id }
+    { ['b] Pagination<'b> => value(usize): value; id: id; label: label }
 }

@@ -296,7 +296,7 @@ impl<'b> From<OtpInput<'b>> for View<'b> {
 
 controls! {
     { [] Step => description: description }
-    { ['b] Rating<'b> => id: id; disabled: disabled; label: label }
-    { ['b] Stepper<'b> => id: id; disabled: disabled }
-    { ['b] OtpInput<'b> => id: id; label: label }
+    { ['b] Rating<'b> => value(usize): value; id: id; disabled: disabled; label: label }
+    { ['b] Stepper<'b> => value(usize): value; id: id; disabled: disabled }
+    { ['b] OtpInput<'b> => value(String): value; id: id; label: label }
 }

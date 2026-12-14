@@ -51,6 +51,8 @@ struct Options<'b> {
     rows: Option<u32>,
     /// The app's styles over the field's own (`.flex_1()`, `.w(..)`).
     style: crate::style::StyleRefinement,
+    /// What each edit the user makes also does, with the new text.
+    on_change: Option<Box<dyn Fn(&mut Ui<'b>, &String) + 'b>>,
 }
 
 impl<'b> TextInput<'b> {
@@ -59,9 +61,16 @@ impl<'b> TextInput<'b> {
     /// Held erased, so one field's code serves every kind of place.
     pub fn new(value: impl crate::rx::components::IntoBinding<'b, String>) -> Self {
         let value = value.into_binding();
-        TextInput { build: Box::new(move |cx, options| { let value = cx.place(value); field(cx, value, options) }), options: Options::default() }
+        TextInput { build: Box::new(move |cx, mut options| {
+            let value = match options.on_change.take() { Some(heard) => value.on_change(heard), None => value };
+            let value = cx.place(value);
+            field(cx, value, options)
+        }), options: Options::default() }
     }
     pub fn placeholder(mut self, text: impl Into<crate::rx::Text>) -> Self { self.options.placeholder = text.into(); self }
+    /// `f` after each edit the user makes (typing, a paste, a cut), with
+    /// the new text; the app's own writes to the place do not run it.
+    pub fn on_change(mut self, f: impl Fn(&mut Ui<'b>, &String) + 'b) -> Self { self.options.on_change = Some(Box::new(f)); self }
     /// Fills `slot` with a handle to the field (to focus it).
     pub fn node_ref(mut self, slot: Input<'b, Option<crate::view::ElementRef>>) -> Self { self.options.node_ref = Some(slot); self }
     /// Where the caret is (a byte offset into the text), kept where the app

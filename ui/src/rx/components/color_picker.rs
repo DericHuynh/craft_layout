@@ -144,7 +144,7 @@ impl<'b> From<ColorPicker<'b>> for View<'b> {
 impl<'b> IntoView<'b> for ColorPicker<'b> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
-    { ['b] ColorPicker<'b> => id: id; label: name }
+    { ['b] ColorPicker<'b> => value(Option<Rgba>): value; id: id; label: name }
 }
 
 #[cfg(test)]

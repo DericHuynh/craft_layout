@@ -214,6 +214,13 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         V::__cells(whole)
     }
 
+    /// `entry`'s fields as cells ([`cells_of`](Self::cells_of) with the
+    /// entry's collection and key): a row gets its record's cells from the
+    /// entry it was given.
+    pub fn cells<K: Ord + Clone, V: Model, H: Under<B>>(&self, entry: &crate::Entry<K, V, H>) -> V::Cells<V, B> {
+        self.cells_of(entry.collection(), entry.key())
+    }
+
     /// Collection `f`'s hook for its entries' models (made if need be).
     fn entry_hook_fam(&self, col: &AspectCol, f: u32) -> u32 {
         // SAFETY: only the graph's thread touches the column.

@@ -391,8 +391,8 @@ impl<'b, V: DateValue> From<DatePicker<'b, V>> for View<'b> {
 impl<'b, V: DateValue> IntoView<'b> for DatePicker<'b, V> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
-    { ['b, V: DateValue] Calendar<'b, V> => id: id; label: name }
-    { ['b, V: DateValue] DatePicker<'b, V> => id: id }
+    { ['b, V: DateValue] Calendar<'b, V> => value(V): value; id: id; label: name }
+    { ['b, V: DateValue] DatePicker<'b, V> => value(V): value; id: id }
 }
 
 #[cfg(test)]

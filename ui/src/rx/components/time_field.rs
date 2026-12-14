@@ -219,7 +219,7 @@ impl<'b> From<TimeField<'b>> for View<'b> {
 impl<'b> IntoView<'b> for TimeField<'b> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
-    { ['b] TimeField<'b> => id: id; disabled: disabled; label: name }
+    { ['b] TimeField<'b> => value(Option<Time>): value; id: id; disabled: disabled; label: name }
 }
 
 #[cfg(test)]

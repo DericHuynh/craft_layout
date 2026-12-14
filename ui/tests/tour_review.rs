@@ -7,7 +7,7 @@ use craft_ui::looks::{self, SelectPart};
 use craft_ui::prelude::*;
 use craft_ui::recipe::{Kit, Look, Recipe};
 use craft_ui::rx::components::{AlertDialog, Button, Checkbox, Select, TextInput};
-use craft_ui::rx::{EntryRow, Row, View, id_scope, view};
+use craft_ui::rx::{EntryRow, Model, Row, View, id_scope, view};
 use craft_ui::shortcut;
 
 // --- Words ---------------------------------------------------------------------
@@ -107,7 +107,7 @@ impl env::EnvKey for Spacing { type Value = f32; fn default() -> f32 { 8.0 } }
 
 // --- State -------------------------------------------------------------------------
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Model, Clone, PartialEq, Debug)]
 struct Task { title: String, rank: i32, done: bool }
 
 /// Review (select options must be messages): a plain domain enum, named
@@ -200,6 +200,8 @@ pub fn tasks<'b>(cx: &mut Ui<'b>) -> View<'b> {
 fn task_row<'c>(cx: &mut Ui<'c>, item: &'c craft_ui::rx::Entry<'_, u32, Task>) -> View<'c> {
     let id = *item.key();
     let title = cx.untracked(item).title.clone();
+    // The entry's fields, each a cell.
+    let t = cx.cells(item);
     // Review (hover-only affordance): shown while the row is hovered or
     // holds focus, so Tab reaches it and shows it.
     let row_active = State::group(Card::Row, State::Hover) | State::group(Card::Row, State::FocusWithin);
@@ -207,14 +209,14 @@ fn task_row<'c>(cx: &mut Ui<'c>, item: &'c craft_ui::rx::Entry<'_, u32, Task>) -
         // The environment read in a rule: tracked, so it follows changes.
         .style_with(move |cx, s| s.gap(Axes::BOTH, px(env::get(cx, Spacing))))
         .when(State::Hover, |s| s.bg(ColorToken::Accent))
-        .when(rule(move |cx| cx[item].done), |s| s.opacity(0.6))
-        .child(Checkbox::new(Binding::split(move |cx| cx[item].done, move |cx, done| {
-                cx[item].done = done;
-                if done { let title = cx[item].title.clone(); cx.emit(Finished(title)); }
-            }))
-            .accessibility_label(Msg::MarkDone { title: title.clone() })
+        .when(rule(move |cx| cx[t.done]), |s| s.opacity(0.6))
+        // The field itself, its name following the title, and what the
+        // user's ticks also do.
+        .child(Checkbox::new(t.done)
+            .accessibility_label_with(move |cx| Msg::MarkDone { title: cx[t.title].clone() })
+            .on_change(move |cx, &done| if done { let title = cx[t.title].clone(); cx.emit(Finished(title)); })
             .id(Ids::Check(id)))
-        .child(text(move |cx| Text::data(cx[item].title.clone())).id(Ids::Title(id)).flex_1())
+        .child(text(move |cx| Text::data(cx[t.title].clone())).id(Ids::Title(id)).flex_1())
         // Review (an invisible "⋮" read on every row): a real button, named
         // after its task, shown while the row is hovered or holds focus.
         .child(Button::icon_only(IconName::EllipsisVertical, Msg::More { title }).ghost().compact().id(Ids::More(id))

@@ -31,8 +31,10 @@
 //! pointers.
 
 /// The kit's components on the new API.
-/// Implements [`Control`](components::Control) (and [`Disable`](components::Disable)) for components, by where each
-/// keeps its id (and its disabled rule).
+/// Implements [`Control`](components::Control) (and [`Disable`](components::Disable),
+/// [`Labeled`](components::Labeled), [`Described`](components::Described),
+/// [`Changes`](components::Changes)) for components, by where each keeps
+/// its id (and its disabled rule, label, description, value).
 macro_rules! controls {
     (@key [$($g:tt)*] $ty:ty, id, $($f:tt).+) => {
         impl<$($g)*> $crate::rx::components::Control for $ty {
@@ -56,6 +58,18 @@ macro_rules! controls {
         impl<$($g)*> $crate::rx::components::Described for $ty {
             #[inline]
             fn description_slot(&mut self) -> &mut Option<$crate::rx::Text> { &mut self.$($f).+ }
+        }
+    };
+    // The value it changes, and its type.
+    (@one $gen:tt $ty:ty => value($vt:ty): $($f:tt).+ $(; $($rest:tt)*)?) => {
+        controls!(@value $gen $ty, $vt, $($f).+);
+        $(controls!(@one $gen $ty => $($rest)*);)?
+    };
+    (@value [$($g:tt)*] $ty:ty, $vt:ty, $($f:tt).+) => {
+        impl<$($g)*> $crate::rx::components::Changes<'b> for $ty {
+            type Value = $vt;
+            #[inline]
+            fn value_slot(&mut self) -> &mut $crate::rx::components::Binding<'b, $vt> { &mut self.$($f).+ }
         }
     };
     // One slot, then the rest: the generics travel as one bracketed token.

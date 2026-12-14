@@ -57,7 +57,7 @@ pub struct Checkbox<'b> {
     indeterminate: Option<super::Prop<'b, bool>>,
     label: Option<crate::rx::Text>,
     /// What assistive technology reads instead of the visible label.
-    accessibility_label: Option<crate::rx::Text>,
+    accessibility_label: Option<super::Prop<'b, crate::rx::Text>>,
     disabled: Option<super::Prop<'b, bool>>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
@@ -81,7 +81,10 @@ impl<'b> Checkbox<'b> {
     /// and announced as mixed.
     pub fn indeterminate(mut self, mixed: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.indeterminate = Some(super::Prop::Rule(Box::new(mixed))); self }
     /// What assistive technology reads, instead of the visible label.
-    pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.accessibility_label = Some(text.into()); self }
+    pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.accessibility_label = Some(super::Prop::Const(text.into())); self }
+    /// What assistive technology reads, following cells: a row's control
+    /// named after its record (`move |cx| Msg::MarkDone { title: cx[t.title].clone() }`).
+    pub fn accessibility_label_with<W: Into<crate::rx::Text>>(mut self, name: impl Fn(&Ctx<'b>) -> W + 'b) -> Self { self.accessibility_label = Some(super::Prop::Rule(Box::new(move |cx| name(cx).into()))); self }
 }
 
 impl<'b> From<Checkbox<'b>> for View<'b> {
@@ -112,7 +115,7 @@ impl<'b> From<Checkbox<'b>> for View<'b> {
                     .child(crate::rx::show(move |cx| cx[on] && !mixed.holds(cx)).then(|_| crate::rx::icon(crate::components::IconName::Check).size(crate::style::Axes::BOTH, crate::style::px(12.0)).into()))
                     .child(crate::rx::show(move |cx| mixed.holds(cx)).then(|_| crate::rx::icon(crate::components::IconName::Minus).size(crate::style::Axes::BOTH, crate::style::px(12.0)).into())));
             if let Some(text) = &text { root = root.child(div().text_sm().child(text.element())); }
-            if let Some(name) = &accessibility_label { root = root.aria_label(name.clone()); }
+            if let Some(name) = accessibility_label { root = root.aria_name(name); }
             root.take_app_style(&style);
             root.id = id;
             root
@@ -134,6 +137,8 @@ impl<'b> Switch<'b> {
     pub fn new(on: impl super::IntoBinding<'b, bool>) -> Self { Switch { inner: Checkbox::new(on) } }
     /// What assistive technology reads, instead of the visible label.
     pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.inner = self.inner.accessibility_label(text); self }
+    /// What assistive technology reads, following cells.
+    pub fn accessibility_label_with<W: Into<crate::rx::Text>>(mut self, name: impl Fn(&Ctx<'b>) -> W + 'b) -> Self { self.inner = self.inner.accessibility_label_with(name); self }
 }
 
 impl<'b> From<Switch<'b>> for View<'b> {
@@ -163,7 +168,7 @@ impl<'b> From<Switch<'b>> for View<'b> {
                     .style_with(move |cx, s| { let mut s = s; if cx[on] { s.refine(&track_on) } s })
                     .child(div().look(&thumb).style_with(move |cx, s| { let mut s = s; if cx[on] { s.refine(&thumb_on) } s })));
             if let Some(text) = &text { root = root.child(div().text_sm().child(text.element())); }
-            if let Some(name) = &accessibility_label { root = root.aria_label(name.clone()); }
+            if let Some(name) = accessibility_label { root = root.aria_name(name); }
             root.take_app_style(&style);
             root.id = id;
             root
@@ -268,7 +273,7 @@ pub struct Radio<'b> {
     checked: Rule<'b, bool>,
     on_click: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
     label: Option<crate::rx::Text>,
-    accessibility_label: Option<crate::rx::Text>,
+    accessibility_label: Option<super::Prop<'b, crate::rx::Text>>,
     disabled: Option<super::Prop<'b, bool>>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
@@ -281,7 +286,10 @@ impl Styled for Radio<'_> {
 impl<'b> Radio<'b> {
     pub fn new(checked: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { Radio { checked: Box::new(checked), on_click: None, label: None, accessibility_label: None, disabled: None, id: None, style: StyleRefinement::default() } }
     /// What assistive technology reads, instead of the visible label.
-    pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.accessibility_label = Some(text.into()); self }
+    pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.accessibility_label = Some(super::Prop::Const(text.into())); self }
+    /// What assistive technology reads, following cells: a row's control
+    /// named after its record (`move |cx| Msg::MarkDone { title: cx[t.title].clone() }`).
+    pub fn accessibility_label_with<W: Into<crate::rx::Text>>(mut self, name: impl Fn(&Ctx<'b>) -> W + 'b) -> Self { self.accessibility_label = Some(super::Prop::Rule(Box::new(move |cx| name(cx).into()))); self }
     pub fn on_click(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click = Some(Box::new(f)); self }
 }
 
@@ -302,7 +310,7 @@ impl<'b> From<Radio<'b>> for View<'b> {
             // Choosing the chosen one, or a disabled one, does nothing.
             if let Some(f) = on_click { root = root.on(crate::rx::Click, move |cx, _| if !disabled.holds(cx) && !cx[on] { f(cx) }); }
             if let Some(text) = &text { root = root.child(div().text_sm().child(text.element())); }
-            if let Some(name) = &accessibility_label { root = root.aria_label(name.clone()); }
+            if let Some(name) = accessibility_label { root = root.aria_name(name); }
             root.take_app_style(&style);
             root.id = id;
             root
@@ -445,7 +453,7 @@ pub struct Select<'b, T: 'static, V: Choice<Item = T> = Option<T>> {
     disabled_items: Option<Box<dyn Fn(&T) -> bool + 'b>>,
     placeholder: crate::rx::Text,
     /// The name assistive technology reads; else the placeholder.
-    accessibility_label: Option<crate::rx::Text>,
+    accessibility_label: Option<super::Prop<'b, crate::rx::Text>>,
     /// A field above the options that filters them.
     searchable: bool,
     /// Whether its list is open, and its search text: the app's when bound.
@@ -493,7 +501,10 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> Select<'b, T, V> {
     pub fn disabled_items(mut self, f: impl Fn(&T) -> bool + 'b) -> Self { self.disabled_items = Some(Box::new(f)); self }
     /// What assistive technology reads instead of the placeholder (which
     /// still shows).
-    pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.accessibility_label = Some(text.into()); self }
+    pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.accessibility_label = Some(super::Prop::Const(text.into())); self }
+    /// What assistive technology reads, following cells: a row's control
+    /// named after its record (`move |cx| Msg::MarkDone { title: cx[t.title].clone() }`).
+    pub fn accessibility_label_with<W: Into<crate::rx::Text>>(mut self, name: impl Fn(&Ctx<'b>) -> W + 'b) -> Self { self.accessibility_label = Some(super::Prop::Rule(Box::new(move |cx| name(cx).into()))); self }
     /// A field above the options filters them as you type; Enter in it
     /// takes the first match.
     pub fn searchable(mut self, on: bool) -> Self { self.searchable = on; self }
@@ -557,7 +568,7 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
         let words: Vec<String> = cx[chosen].chosen().iter().map(|v| name(cx, v).words()).collect();
         crate::rx::Text::data(crate::intl::list(&words, crate::intl::ListKind::And))
     };
-    let mut trigger = crate::rx::row().items_center().node_ref(anchor).role(Role::Combobox).aria_label(accessibility_label.clone().unwrap_or_else(|| placeholder.clone()))
+    let mut trigger = crate::rx::row().items_center().node_ref(anchor).role(Role::Combobox).aria_name(accessibility_label.unwrap_or_else(|| super::Prop::Const(placeholder.clone())))
         .aria_value_text(value_text)
         .state(State::Expanded, move |cx| cx[open])
         .state(State::Disabled, move |cx| disabled.holds(cx))
@@ -812,11 +823,11 @@ impl<'b> From<NumberInput<'b>> for View<'b> {
 
 controls! {
     { ['b] Field<'b> => id: id; description: description }
-    { ['b] Checkbox<'b> => id: id; disabled: disabled; label: label }
-    { ['b] Switch<'b> => id: inner.id; disabled: inner.disabled; label: inner.label }
-    { ['b, V: Clone + PartialEq + 'static] RadioGroup<'b, V> => id: id; disabled: disabled }
+    { ['b] Checkbox<'b> => value(bool): value; id: id; disabled: disabled; label: label }
+    { ['b] Switch<'b> => value(bool): inner.value; id: inner.id; disabled: inner.disabled; label: inner.label }
+    { ['b, V: Clone + PartialEq + 'static] RadioGroup<'b, V> => value(Option<V>): value; id: id; disabled: disabled }
     { ['b] Radio<'b> => id: id; disabled: disabled; label: label }
-    { ['b] Slider<'b> => id: id; disabled: disabled; label: name }
-    { ['b, T: Clone + PartialEq + 'static, V: Choice<Item = T>] Select<'b, T, V> => id: id; disabled: disabled }
+    { ['b] Slider<'b> => value(f32): value; id: id; disabled: disabled; label: name }
+    { ['b, T: Clone + PartialEq + 'static, V: Choice<Item = T>] Select<'b, T, V> => value(V): value; id: id; disabled: disabled }
     { ['b] NumberInput<'b> => id: id; label: label }
 }
