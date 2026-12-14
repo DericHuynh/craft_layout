@@ -350,6 +350,55 @@ of `olds` and `keep` with a memo per chunk, the publish walk by subtree,
 and the declarations ahead of `apply`. Even all of them together leave
 mount bound by the rules (step 3).
 
+### Step 2 tried: the solve's bookkeeping on the pool (2026-12-14)
+
+Measured first, on the same 4-vCPU VM (idle, no CPU quota), 5,000-row
+inbox, `BC_MEM=0`:
+
+- **More threads are slower everywhere, including stages that never
+  touch the pool.** Mount 354 ms at 1 thread, 403 at 4. Filter 113
+  against 131. `flat.apply` 40 against 46. `scene.lay_out` 167 against
+  176. 2 and 3 threads are as slow as 4, so it is not
+  oversubscription.
+- **Idle workers don't burn the time.** At 4 threads the process uses
+  only about 1 s more CPU than at 1 thread over a 6 s run. Runs of the
+  same build vary by ±15% (mount 345 to 415 ms at 1 thread), so compare
+  per-stage times, not totals.
+- **The machine can scale this kind of work.** A standalone rayon
+  microbenchmark gathers through a random index over 32 MB 3.5× faster
+  at 4 threads (60 to 17 ms), and over a 128 KB table 3× faster at 3
+  threads. But one fork and join costs 20 µs at 1 to 2 threads and
+  60 µs at 4.
+
+Then `olds` and `keep` were split: each piece of slots read on the pool
+with its own memo.
+
+- **No gain.** `olds` stayed at about 4.5 ms per mount. `keep` went
+  from 8.4 to 12 to 15 ms. It still got no faster with runs of at least
+  2,048 slots and no more runs than threads, so fork cost is not what
+  limits it.
+- **`keep` was already slower at 4 threads before it was split**
+  (9.4 against 8.5 ms, all on one thread). It reads the tables the
+  split sections of the pass have just written on other cores. Moving
+  those lines back across cores is what the sequential parts pay at
+  4 threads, and splitting more of the bookkeeping adds more of that
+  traffic. The change was reverted.
+
+**What this means for step 2 as planned:** splitting each 5–50 ms piece
+of bookkeeping (`olds`, `keep`, `apply`'s declarations, `publish`)
+separately does not pay here. What could pay:
+
+- Parallelism by ownership rather than by phase: one thread takes a
+  subtree through every phase (apply, solve, publish), so its data stays
+  in one core's cache. This is how `settle`'s threads keep their blocks.
+- Fewer, larger forks.
+- Step 3, the rules (about 140 ms of a mount), which is the largest
+  sequential share.
+
+Whether any of this reaches near-linear speedup must be measured on
+bare-metal cores. On this VM a fork costs 60 µs, and cache traffic
+between cores costs more than the split saves.
+
 ## Measuring
 
 - **Workloads:**
