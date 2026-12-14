@@ -456,6 +456,8 @@ pub struct Select<'b, T: 'static, V: Choice<Item = T> = Option<T>> {
     clearable: bool,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
+    /// This instance's part styles, over the recipe's, in order.
+    parts: Vec<(crate::looks::SelectPart, Box<dyn Fn(crate::recipe::Look) -> crate::recipe::Look + 'b>)>,
 }
 
 impl<T: 'static, V: Choice<Item = T>> Styled for Select<'_, T, V> {
@@ -478,7 +480,7 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> Select<'b, T, V> {
     /// names: `|cx, id| cx.get(people, id).map(|p| p.name.clone()).unwrap_or_default()`).
     /// No `Display` and no newtype needed.
     pub fn labeled<L: Into<crate::rx::Text>>(value: impl super::IntoBinding<'b, V>, label: impl Fn(&Ctx<'b>, &T) -> L + 'b) -> Self {
-        Select { value: value.into_binding(), items: Box::new(|_: &Ctx<'b>| Vec::new()), label: Box::new(move |cx, item| label(cx, item).into()), disabled_items: None, placeholder: crate::rx::Text::from(crate::strings::KitMessage::Select), accessibility_label: None, searchable: false, open: None, query: None, disabled: None, clearable: false, id: None, style: StyleRefinement::default() }
+        Select { value: value.into_binding(), items: Box::new(|_: &Ctx<'b>| Vec::new()), label: Box::new(move |cx, item| label(cx, item).into()), disabled_items: None, placeholder: crate::rx::Text::from(crate::strings::KitMessage::Select), accessibility_label: None, searchable: false, open: None, query: None, disabled: None, clearable: false, id: None, style: StyleRefinement::default(), parts: Vec::new() }
     }
     /// A button in the trigger, while something is chosen, that clears it.
     pub fn clearable(mut self) -> Self { self.clearable = true; self }
@@ -503,6 +505,11 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> Select<'b, T, V> {
     /// the app reads what is typed, or fills it in.
     pub fn query(mut self, query: impl super::IntoBinding<'b, String>) -> Self { self.query = Some(query.into_binding()); self }
     pub fn placeholder(mut self, text: impl Into<crate::rx::Text>) -> Self { self.placeholder = text.into(); self }
+    /// This select's `part` restyled over the recipe's look (the
+    /// environment's, else the kit's): `.style_part(SelectPart::Option,
+    /// |l| l.when(State::Selected, |s| s.font_semibold()))`. Other selects
+    /// keep theirs; given twice, both apply in order.
+    pub fn style_part(mut self, part: crate::looks::SelectPart, f: impl Fn(crate::recipe::Look) -> crate::recipe::Look + 'b) -> Self { self.parts.push((part, Box::new(f))); self }
 }
 
 impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> From<Select<'b, T, V>> for View<'b> {
@@ -511,7 +518,7 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> From<Select<'b, T,
 
 fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'b>, s: Select<'b, T, V>) -> View<'b> {
     use crate::looks::{ListPart, SelectPart};
-    let Select { value, items, label: name, disabled_items, placeholder, accessibility_label, searchable, open, query: bound_query, disabled, clearable, id, style } = s;
+    let Select { value, items, label: name, disabled_items, placeholder, accessibility_label, searchable, open, query: bound_query, disabled, clearable, id, style, parts } = s;
     let value = cx.place(value);
     let get = move |cx: &Ctx<'b>| cx[value].clone();
     // What the view reads, once each: the choice, the items, whether it is
@@ -530,7 +537,10 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
         let all = cx[items].clone();
         cx[value].retain(|v| all.contains(v));
     });
-    let look = |part| kit::<crate::looks::Select>(&part);
+    // The recipe's look for a part, then this instance's styles for it.
+    let parts: &'b [(SelectPart, Box<dyn Fn(crate::recipe::Look) -> crate::recipe::Look + 'b>)] = cx.alloc(parts);
+    let restyle = move |part: SelectPart, look: crate::recipe::Look| parts.iter().filter(|(p, _)| *p == part).fold(look, |look, (_, f)| f(look));
+    let look = move |part: SelectPart| restyle(part, kit::<crate::looks::Select>(&part));
     let trigger_look = look(SelectPart::Trigger);
     let placeholder_look = look(SelectPart::Placeholder);
     let opener = move |cx: &mut Ui<'b>| {
@@ -582,7 +592,7 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
     trigger.id = id;
     trigger.take_app_style(&style);
     crate::rx::row().child(trigger).child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
-        let option_look = cx.alloc(kit::<crate::looks::List>(&ListPart::Option));
+        let option_look = cx.alloc(restyle(SelectPart::Option, kit::<crate::looks::List>(&ListPart::Option)));
         // The items as the list opened; the query narrows which show.
         let all = cx[items].clone();
         let all: &[T] = cx.alloc(all);

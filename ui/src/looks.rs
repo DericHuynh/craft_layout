@@ -570,6 +570,9 @@ pub enum SelectPart {
     /// The placeholder shown while nothing is chosen.
     Placeholder,
     Chevron,
+    /// An option in its list: over the kit's list option
+    /// (`ListPart::Option`), for one instance's `.style_part`.
+    Option,
 }
 
 /// A [`Select`](crate::rx::components::Select)'s trigger.
@@ -586,6 +589,8 @@ impl Recipe<Select> for Kit {
             SelectPart::Trigger => look.items_center().justify_between().gap_2().h_9().px_3().min_w(px(180.0)).rounded_md().border_1().border_color(crate::style::Sides::ALL, c.input).bg(c.background).text_sm().shadow_xs().disabled(|s| s.opacity(0.5).cursor_not_allowed()),
             SelectPart::Placeholder => look.text_color(c.muted_foreground),
             SelectPart::Chevron => look.text_color(c.muted_foreground),
+            // Options look like a list's; this part is for overrides.
+            _ => look,
         }
     }
 }

@@ -721,7 +721,9 @@ fn overlays<'b, 'p: 'b>(cx: &mut rx::Ui<'b>, toasts: &'p rx::components::Toasts<
                         .separator()
                         .check_item(M::Pinned, move |cx| cx[pinned], move |cx| cx[pinned] = !cx[pinned])
                 }))
-                .child(Select::new(priority).id(Ids::Priority).items(PRIORITIES).placeholder(M::Priority).w(px(160.0)))
+                .child(Select::new(priority).id(Ids::Priority).items(PRIORITIES).placeholder(M::Priority).w(px(160.0))
+                    // This select only: its chosen option in semibold.
+                    .style_part(craft_ui::looks::SelectPart::Option, |l| l.when(State::Selected, |s| s.font_semibold())))
                 .child(Button::new(M::CommandsButton).id(Ids::OpenCommands).outline().on_click(move |cx| cx[commands] = true))
                 .child(CommandPalette::new(commands)
                     .group(M::Project, [
