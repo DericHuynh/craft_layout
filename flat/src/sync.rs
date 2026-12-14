@@ -167,3 +167,139 @@ pub(crate) fn reads() -> u64 {
 /// Without threads, one count.
 #[cfg(not(feature = "std"))]
 static NO_STD_READS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// A split on threads that stay: made once, each waiting (spinning a
+/// while, then parked) for the next call. Run `k` of a call goes to thread
+/// `k % threads`, the calling thread being thread 0, so a split that cuts
+/// its work the same way each time (a level's subtrees, in order) gives
+/// each thread the same subtrees, their tables warm in its core's cache.
+/// A call costs a store and a wake where a thread parked (about a
+/// microsecond when every one is spinning), not a fork and join. No run
+/// moves between threads: an uneven cut waits for its longest share.
+#[cfg(feature = "std")]
+pub struct Owned { shared: std::sync::Arc<OwnedShared>, threads: usize, handles: std::vec::Vec<std::thread::Thread> }
+
+#[cfg(feature = "std")]
+struct OwnedShared {
+    /// Bumped once per call; a worker runs the job of each one it sees.
+    call: core::sync::atomic::AtomicU64,
+    /// The call's work: its runs and `f`, lifetime erased (the call
+    /// returns only once every worker is done with it).
+    job: UnsafeCell<(usize, *const (dyn Fn(usize) + Sync))>,
+    /// Workers done with the current call.
+    done: core::sync::atomic::AtomicUsize,
+    panicked: AtomicBool,
+    stop: AtomicBool,
+    /// One call at a time (a call from inside a run runs on its thread).
+    busy: AtomicBool,
+}
+
+// SAFETY: `job` is written by the calling thread only while no worker
+// reads it (before `call` is bumped, after every worker reported done for
+// the last call) and read by workers only between those points.
+#[cfg(feature = "std")]
+unsafe impl Sync for OwnedShared {}
+#[cfg(feature = "std")]
+unsafe impl Send for OwnedShared {}
+
+/// How long a worker spins for the next call before it parks.
+#[cfg(feature = "std")]
+const OWNED_SPIN: std::time::Duration = std::time::Duration::from_micros(50);
+
+#[cfg(feature = "std")]
+impl Owned {
+    /// `threads` threads in all, the caller's among them (`threads - 1`
+    /// made).
+    pub fn new(threads: usize) -> Owned {
+        let threads = threads.max(1);
+        let noop: &(dyn Fn(usize) + Sync) = &|_| {};
+        let shared = std::sync::Arc::new(OwnedShared {
+            call: Default::default(),
+            job: UnsafeCell::new((0, noop as *const _)),
+            done: Default::default(),
+            panicked: AtomicBool::new(false),
+            stop: AtomicBool::new(false),
+            busy: AtomicBool::new(false),
+        });
+        let handles = (1..threads).map(|i| {
+            let shared = shared.clone();
+            std::thread::Builder::new().name(std::format!("flat-{i}")).spawn(move || Owned::work(&shared, i, threads)).expect("a split thread").thread().clone()
+        }).collect();
+        Owned { shared, threads, handles }
+    }
+
+    fn work(shared: &OwnedShared, me: usize, threads: usize) {
+        let mut seen = 0u64;
+        loop {
+            // The next call: spun for a while, then parked (an unpark from
+            // the caller, or a spurious wake, looks again).
+            let since = std::time::Instant::now();
+            let mut spins = 0u32;
+            let call = loop {
+                let call = shared.call.load(Ordering::Acquire);
+                if call != seen || shared.stop.load(Ordering::Acquire) { break call; }
+                spins = spins.wrapping_add(1);
+                if spins % 64 != 0 || since.elapsed() < OWNED_SPIN { core::hint::spin_loop(); } else { std::thread::park(); }
+            };
+            if shared.stop.load(Ordering::Acquire) { return; }
+            seen = call;
+            // SAFETY: the caller wrote the job before bumping `call` and
+            // waits for this thread's `done` before writing it again.
+            let (runs, f) = unsafe { *shared.job.get() };
+            let f = unsafe { &*f };
+            let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let mut k = me;
+                while k < runs { f(k); k += threads; }
+            }));
+            if ok.is_err() { shared.panicked.store(true, Ordering::Release); }
+            shared.done.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+}
+
+#[cfg(feature = "std")]
+impl Drop for Owned {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::Release);
+        for t in &self.handles { t.unpark(); }
+    }
+}
+
+#[cfg(feature = "std")]
+impl Split for Owned {
+    fn threads(&self) -> usize { self.threads }
+    fn run(&self, runs: usize, f: &(dyn Fn(usize) + Sync)) {
+        let shared = &*self.shared;
+        // Alone (one thread, one run, or a call made from inside a run).
+        if self.threads < 2 || runs < 2 || shared.busy.swap(true, Ordering::Acquire) {
+            for k in 0..runs { f(k); }
+            return;
+        }
+        struct Free<'a>(&'a AtomicBool);
+        impl Drop for Free<'_> { fn drop(&mut self) { self.0.store(false, Ordering::Release); } }
+        let _free = Free(&shared.busy);
+        // SAFETY: every worker is done with the last call (`done` was
+        // waited for), so none reads the job; this call waits for every
+        // worker before returning, so `f` outlives each use.
+        unsafe {
+            let f: *const (dyn Fn(usize) + Sync + '_) = f;
+            *shared.job.get() = (runs, core::mem::transmute::<*const (dyn Fn(usize) + Sync + '_), *const (dyn Fn(usize) + Sync + 'static)>(f));
+        }
+        shared.done.store(0, Ordering::Relaxed);
+        shared.panicked.store(false, Ordering::Relaxed);
+        shared.call.fetch_add(1, Ordering::AcqRel);
+        for t in &self.handles { t.unpark(); }
+        let mine = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut k = 0;
+            while k < runs { f(k); k += self.threads; }
+        }));
+        let workers = self.threads - 1;
+        let mut spins = 0u32;
+        while shared.done.load(Ordering::Acquire) < workers {
+            spins = spins.wrapping_add(1);
+            if spins < 4096 { core::hint::spin_loop(); } else { std::thread::yield_now(); }
+        }
+        if let Err(e) = mine { std::panic::resume_unwind(e); }
+        if shared.panicked.load(Ordering::Acquire) { panic!("a run on a split thread panicked"); }
+    }
+}

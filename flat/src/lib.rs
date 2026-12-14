@@ -31,6 +31,8 @@ use alloc::vec::Vec;
 pub mod engine;
 mod sync;
 pub use sync::Split;
+#[cfg(feature = "std")]
+pub use sync::Owned;
 pub use sync::Lock;
 #[cfg(feature = "layout")]
 pub mod layout_params;

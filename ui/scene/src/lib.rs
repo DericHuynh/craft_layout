@@ -155,7 +155,25 @@ pub(crate) fn flat_split() -> Option<(alloc::sync::Arc<dyn craft_flat::Split>, u
         0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
         n => n,
     };
-    (n > 1).then(|| (alloc::sync::Arc::new(OnPool(craft_planes::Pool::of(n))) as alloc::sync::Arc<dyn craft_flat::Split>, LEAST.load(core::sync::atomic::Ordering::Relaxed)))
+    if n < 2 { return None; }
+    let least = LEAST.load(core::sync::atomic::Ordering::Relaxed);
+    // `CRAFT_FLAT_OWNED=1` (prototype): threads that stay, each run on the
+    // same thread every time (`craft_flat::Owned`), made once per count.
+    static OWNED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *OWNED.get_or_init(|| std::env::var("CRAFT_FLAT_OWNED").is_ok_and(|v| v == "1")) {
+        static SPLITS: std::sync::Mutex<alloc::vec::Vec<(usize, alloc::sync::Arc<craft_flat::Owned>)>> = std::sync::Mutex::new(alloc::vec::Vec::new());
+        let mut splits = SPLITS.lock().unwrap_or_else(|e| e.into_inner());
+        let owned = match splits.iter().find(|(t, _)| *t == n) {
+            Some((_, owned)) => owned.clone(),
+            None => {
+                let owned = alloc::sync::Arc::new(craft_flat::Owned::new(n));
+                splits.push((n, owned.clone()));
+                owned
+            }
+        };
+        return Some((owned as alloc::sync::Arc<dyn craft_flat::Split>, least));
+    }
+    Some((alloc::sync::Arc::new(OnPool(craft_planes::Pool::of(n))) as alloc::sync::Arc<dyn craft_flat::Split>, least))
 }
 
 /// An element: a key of every element collection and projection.

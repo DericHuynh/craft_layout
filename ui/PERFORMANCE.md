@@ -399,6 +399,47 @@ Whether any of this reaches near-linear speedup must be measured on
 bare-metal cores. On this VM a fork costs 60 µs, and cache traffic
 between cores costs more than the split saves.
 
+### Prototype: threads that stay, each subtree on its own thread (2026-12-14)
+
+`craft_flat::Owned` is a split on threads made once that stay running.
+The calling thread is one of them. Between calls the others spin for
+50 µs, then park. Run `k` of a call always goes to thread `k % threads`,
+so a pass that cuts its fork level into the same runs each time gives
+each thread the same subtrees. A call is a store and an atomic count: a
+barrier between running threads costs 0.5–1.2 µs here, against 25–72 µs
+for a rayon fork and join. Turn it on with `CRAFT_FLAT_OWNED=1` (the
+scene's `flat_split`).
+
+Mount of 5,000 rows (ms):
+
+| | `flat.pass` | split sections, wall | workers' CPU in them |
+|---|---:|---:|---:|
+| 1 thread | 57–61 | (not split) | |
+| 4, rayon | 57–58 | 29–31 | 66–68 |
+| 2, owned | 60–65 | 36–39 | 58–64 |
+| 3, owned | 55–59 | 30–33 | 62–67 |
+| 4, owned | 48–54 | 23–28 | 63–70 |
+
+- **The pass gains 10–20% at 4 threads.** Removing the fork and join
+  saves about 5 ms of wall time per mount in the split sections. The
+  operations as a whole stay within run-to-run noise.
+- **Each slot costs about 1.8× more on a worker.** The split sections'
+  work is about 33 ms on one thread, judged from the pass less its
+  sequential part. Spread over threads it takes 60–70 ms of CPU, and
+  that holds at 2, 3 and 4 threads alike, so it is not contention
+  between the threads. Callgrind counts the same instructions.
+- **The cause is where the data was last written.** The main thread
+  writes every slot's inputs just before the pass: `apply`'s
+  declarations and the pass's seed walk. It reads the outputs right
+  after (`keep`, `publish`). A worker therefore always starts from lines
+  held in another core's cache.
+
+So ownership helps only if it covers every phase that touches a subtree:
+a thread takes its subtrees through `apply`, the pass, `keep` and
+`publish`, and the main thread does only the levels above the fork.
+That is the next step. On its own, the solve-level split can't do
+better than this.
+
 ## Measuring
 
 - **Workloads:**
