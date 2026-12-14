@@ -427,9 +427,29 @@ impl<'b> From<HoverCard<'b>> for View<'b> {
     }
 }
 
+/// What an alert dialog's OK handler answers: `()` (done: it closes), a
+/// `bool` (it closes on `true`), or a `Result` (it closes on `Ok`; on
+/// `Err(why)` it stays open and shows why, read out as an alert).
+pub trait Outcome {
+    /// Closes (`Ok`), or stays open with what to say, if anything.
+    fn verdict(self) -> Result<(), Option<crate::rx::Text>>;
+}
+
+impl Outcome for () {
+    fn verdict(self) -> Result<(), Option<crate::rx::Text>> { Ok(()) }
+}
+
+impl Outcome for bool {
+    fn verdict(self) -> Result<(), Option<crate::rx::Text>> { if self { Ok(()) } else { Err(None) } }
+}
+
+impl<E: Into<crate::rx::Text>> Outcome for Result<(), E> {
+    fn verdict(self) -> Result<(), Option<crate::rx::Text>> { self.map_err(|why| Some(why.into())) }
+}
+
 /// A dialog that asks to confirm, after the kit's `AlertDialog`: its title
 /// and description, Cancel, and an OK button that runs `on_ok` and closes
-/// when it returns `true`.
+/// as its [`Outcome`] says.
 pub struct AlertDialog<'b> {
     dialog: Dialog<'b>,
     /// Resolved when it mounts, and shared with `dialog`.
@@ -439,7 +459,7 @@ pub struct AlertDialog<'b> {
     /// The Cancel button's text; `Some(None)`: no Cancel button.
     cancel: Option<Option<crate::rx::Text>>,
     danger: bool,
-    on_ok: Option<Rc<dyn Fn(&mut Ui<'b>) -> bool + 'b>>,
+    on_ok: Option<Rc<dyn Fn(&mut Ui<'b>) -> Result<(), Option<crate::rx::Text>> + 'b>>,
     /// Run when it is cancelled: by Cancel or Escape.
     on_cancel: Option<Rc<dyn Fn(&mut Ui<'b>) + 'b>>,
 }
@@ -464,7 +484,10 @@ impl<'b> AlertDialog<'b> {
     pub fn entrance(mut self, entrance: crate::components::DialogEntrance) -> Self { self.dialog = self.dialog.entrance(entrance); self }
     /// The OK button in the danger color (a deletion).
     pub fn danger(mut self) -> Self { self.danger = true; self }
-    pub fn on_ok(mut self, f: impl Fn(&mut Ui<'b>) -> bool + 'b) -> Self { self.on_ok = Some(Rc::new(f)); self }
+    /// What OK does, and whether the dialog then closes: `()` closes,
+    /// `false` stays, `Err(why)` stays and shows why
+    /// (`.on_ok(move |cx| cx.retain(tasks, |_, t| !t.done))`).
+    pub fn on_ok<R: Outcome>(mut self, f: impl Fn(&mut Ui<'b>) -> R + 'b) -> Self { self.on_ok = Some(Rc::new(move |cx| f(cx).verdict())); self }
     /// The Cancel button's text (the kit's "Cancel" by default).
     pub fn cancel_text(mut self, text: impl Into<crate::rx::Text>) -> Self { self.cancel = Some(Some(text.into())); self }
     /// No Cancel button: OK is the only answer.
@@ -488,12 +511,15 @@ fn alert_dialog<'b>(cx: &mut Ui<'b>, a: AlertDialog<'b>) -> View<'b> {
         let AlertDialog { mut dialog, open, ok, cancel, danger, on_ok, on_cancel } = a;
         let open = cx.place(open);
         dialog.open = super::Binding::Place(alloc::boxed::Box::new(open));
+        // Why OK last stayed open, until the question is answered or left.
+        let refusal = cx.input(None::<crate::rx::Text>);
         let this: Rc<core::cell::Cell<Option<Option<crate::rx::Scope<'b>>>>> = Rc::new(core::cell::Cell::new(None));
         let scope = this.clone();
         // Escape cancels, as the Cancel button does.
         let escape_cancels = on_cancel.clone();
         let dialog = dialog.on_close_request(move |cx, reason| {
             if reason == crate::components::CloseReason::Escape && let Some(f) = &escape_cancels { f(cx) }
+            cx[refusal] = None;
             true
         });
         let inner = dialog.footer(move |_| {
@@ -505,19 +531,27 @@ fn alert_dialog<'b>(cx: &mut Ui<'b>, a: AlertDialog<'b>) -> View<'b> {
                 None => Some(Button::new(crate::strings::KitMessage::Cancel)),
             }.map(|b| b.outline().on_click(move |cx| {
                 if let (Some(f), Some(s)) = (&on_cancel, cancel_scope.get()) { crate::rx::enter(cx, s, |cx| f(cx)); }
+                cx[refusal] = None;
                 cx[open] = false;
             }));
             let mut confirm = match &ok { Some(text) => Button::new(text.clone()), None => Button::new(crate::strings::KitMessage::Ok) };
             confirm = if danger { confirm.danger() } else { confirm.primary() };
             let scope = scope.clone();
             let confirm = confirm.on_click(move |cx| {
-                let close = match (&on_ok, scope.get()) {
-                    (Some(f), Some(s)) => crate::rx::enter(cx, s, |cx| f(cx)).unwrap_or(true),
-                    _ => true,
+                let verdict = match (&on_ok, scope.get()) {
+                    (Some(f), Some(s)) => crate::rx::enter(cx, s, |cx| f(cx)).unwrap_or(Ok(())),
+                    _ => Ok(()),
                 };
-                if close { cx[open] = false; }
+                match verdict {
+                    Ok(()) => { cx[refusal] = None; cx[open] = false; }
+                    Err(why) => cx[refusal] = why,
+                }
             });
-            let mut row = crate::rx::row().items_center().gap_2();
+            let mut row = crate::rx::row().items_center().gap_2()
+                .child(crate::rx::show(move |cx| cx[refusal].is_some()).then(move |_| {
+                    crate::rx::text(move |cx| cx[refusal].clone().unwrap_or_default()).role(Role::Alert)
+                        .aria_label_with(move |cx| cx[refusal].clone().unwrap_or_default()).text_sm().text_color(crate::theme::ColorToken::Destructive).flex_1().into()
+                }));
             if let Some(cancel) = cancel_button { row = row.child(cancel); }
             row.child(confirm).into()
         });

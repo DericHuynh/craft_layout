@@ -243,6 +243,19 @@ impl Harness {
         }
     }
 
+    /// Gives `target` keyboard focus as the app's code would
+    /// (`ElementRef::focus`): no pointer and no Tab, so nothing is hovered
+    /// or pressed on the way. Panics if nothing matches.
+    #[track_caller]
+    pub fn focus<'t>(&mut self, target: impl Into<Target<'t>>) -> &mut Self {
+        self.window.enter();
+        let target = target.into();
+        let Some((Some(el), _)) = Self::find_in(&target, None) else { panic!("no element matches {target:?}") };
+        crate::events::focus(Some(el));
+        settle();
+        self
+    }
+
     /// Whether `target` has keyboard focus.
     pub fn is_focused<'t>(&self, target: impl Into<Target<'t>>) -> bool {
         self.window.enter();

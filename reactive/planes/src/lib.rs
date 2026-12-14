@@ -3417,6 +3417,14 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         Some(unsafe { col.vals[s as usize].assume_init_mut() })
     }
 
+    /// Removes every entry `keep` refuses; how many went. Each goes as
+    /// [`remove`](Self::remove) takes it: `cx.retain(tasks, |_, t| !t.done)`.
+    pub fn retain<K: Ord + Clone, V, H: Under<B>>(&mut self, c: Keyed<K, V, H>, mut keep: impl FnMut(&K, &V) -> bool) -> usize {
+        let gone: Vec<K> = self.iter(c).filter(|(k, v)| !keep(k, v)).map(|(k, _)| k.clone()).collect();
+        for key in &gone { self.remove(c, key); }
+        gone.len()
+    }
+
     /// Removes `key`'s entry; its value, if it had one. Sums take off its
     /// value, and rules that read the key run again (and see it missing).
     /// The key keeps its slot: inserted again, it takes it back.

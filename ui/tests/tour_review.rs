@@ -187,13 +187,8 @@ pub fn tasks<'b>(cx: &mut Ui<'b>) -> View<'b> {
         .child(show(move |cx| cx[open] == 0).then(|_| label(Msg::Empty).into()))
         .child(Button::new(Msg::ClearDone).ghost().id(Ids::Clear).on_click(move |cx| cx[confirm] = true))
         .child(AlertDialog::new(confirm).title(Msg::Confirm).ok_text(Msg::Remove).danger()
-            // `true`: close the dialog (the kit's bool; see the list of
-            // what is not supported yet).
-            .on_ok(move |cx| {
-                let done: Vec<u32> = cx.iter(tasks).filter(|(_, t)| t.done).map(|(k, _)| *k).collect();
-                for id in done { cx.remove(tasks, &id); }
-                true
-            }))
+            // Done, so it closes (`Err(why)` would keep it open, saying why).
+            .on_ok(move |cx| { cx.retain(tasks, |_, t| !t.done); }))
         .into()
 }
 
@@ -266,7 +261,8 @@ fn the_row_menu_shows_on_focus_as_well_as_hover() {
     let mut app = Harness::rx(700.0, 900.0, app);
     let opacity = |app: &Harness| app.computed_style(mine(Ids::More(1))).opacity;
     assert_eq!(opacity(&app), 0.0);
-    app.click(mine(Ids::Check(1)));
+    // Focus straight to the checkbox, with no pointer over the row.
+    app.focus(mine(Ids::Check(1)));
     app.press(Key::Tab);
     assert!(app.is_focused(mine(Ids::More(1))), "Tab reaches it");
     assert_eq!(opacity(&app), 1.0, "and focus within the row shows it");
