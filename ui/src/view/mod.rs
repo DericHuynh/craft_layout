@@ -38,13 +38,10 @@ impl SpanRange {
     }
 }
 
-/// when the builder runs; use `.reactive` for styles that follow signals.
+/// Builder helpers that change the builder itself while it is built
+/// (`when_some`, `map`). A conditional *style* is `Styled::when`, which
+/// also takes states and other conditions that hold later.
 pub trait FluentBuilder: Sized {
-    #[inline(always)]
-    fn when(self, condition: bool, then: impl FnOnce(Self) -> Self) -> Self {
-        if condition { then(self) } else { self }
-    }
-
     #[inline(always)]
     fn when_some<T>(self, option: Option<T>, then: impl FnOnce(Self, T) -> Self) -> Self {
         match option {

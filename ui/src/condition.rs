@@ -559,6 +559,24 @@ impl<'b> When<'b> for bool {
     }
 }
 
+/// What a style's `.when` takes (a component's, a look's, a plain
+/// style's): a [`Condition`], or a `bool` applied now. A rule over cells
+/// is an element's (`Element::when`): give the component's root a
+/// condition, or style an element around it.
+#[diagnostic::on_unimplemented(message = "a component's or a style's `.when` takes a `Condition` (a state, a group's state, a preference, a container) or a `bool`", label = "a rule over cells goes on an element's `.when`")]
+pub trait StyleWhen {
+    #[doc(hidden)]
+    fn layer(self, target: &mut crate::style::StyleRefinement, style: crate::style::StyleRefinement);
+}
+
+impl<C: Into<Condition>> StyleWhen for C {
+    fn layer(self, target: &mut crate::style::StyleRefinement, style: crate::style::StyleRefinement) { target.add_layer(self.into(), style) }
+}
+
+impl StyleWhen for bool {
+    fn layer(self, target: &mut crate::style::StyleRefinement, style: crate::style::StyleRefinement) { if self { target.refine(&style) } }
+}
+
 /// A condition over cells, for `.when`: `rule(move |cx| cx[selected] == id)`.
 /// It runs as the element's own rule; the graph's states are cheaper where
 /// one says it (`State::Selected`).

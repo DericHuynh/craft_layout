@@ -32,6 +32,16 @@ pub trait Styled: Sized {
         self
     }
 
+    /// A style while `condition` holds: a state (`State::Hover`), a
+    /// group's or a peer's (`State::group(Card::Row, State::FocusWithin)`),
+    /// a preference, a container's size, these combined, or a `bool`
+    /// applied now. On a component it reaches the element the component
+    /// puts in its parent, as its other styles do.
+    fn when(mut self, condition: impl crate::condition::StyleWhen, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
+        condition.layer(self.style_mut(), f(StyleRefinement::default()));
+        self
+    }
+
     #[doc(hidden)]
     #[inline(always)]
     fn op(mut self, op: Op) -> Self {

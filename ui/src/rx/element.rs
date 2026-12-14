@@ -131,6 +131,18 @@ impl<'b> View<'b> {
     }
 }
 
+/// Moves the conditional layers `base` carries (from a component's or a
+/// look's `.when`) into `conditions`, after the element's own: a layer
+/// under a condition it already has refines that one's style.
+pub(crate) fn take_layers(conditions: &mut Vec<(crate::condition::Condition, StyleRefinement)>, base: &mut StyleRefinement) {
+    for (condition, style) in base.take_layers() {
+        match conditions.iter_mut().find(|(known, _)| *known == condition) {
+            Some((_, known)) => known.refine(&style),
+            None => conditions.push((condition, style)),
+        }
+    }
+}
+
 /// An element: style it with the usual builders (`Styled`).
 ///
 /// # Style precedence

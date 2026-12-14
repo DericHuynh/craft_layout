@@ -77,7 +77,7 @@ craft_ui::translations! { pub Polish for Msg as "pl" {
 // --- Names ------------------------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum Ids { Draft, Add, OpenOnly, Order, Count, Last, Clear, Suggestions, Compact, Task(u32), Check(u32), More(u32), Menu(u32), Title(u32) }
+enum Ids { Draft, Add, OpenOnly, Order, Count, Last, Clear, Suggestions, Compact, Task(u32), Check(u32), More(u32), Title(u32) }
 impl Names<kind::Id> for Ids {}
 
 /// Review (ids when a component appears twice): each instance mounts
@@ -216,10 +216,9 @@ fn task_row<'c>(cx: &mut Ui<'c>, item: &'c craft_ui::rx::Entry<'_, u32, Task>) -
             .id(Ids::Check(id)))
         .child(text(move |cx| Text::data(cx[item].title.clone())).id(Ids::Title(id)).flex_1())
         // Review (an invisible "⋮" read on every row): a real button, named
-        // after its task. Its box carries the condition: a component's
-        // `.when` takes only a `bool` (see the list of what is missing).
-        .child(div().id(Ids::Menu(id)).opacity(0.0).when(row_active, |s| s.opacity(1.0))
-            .child(Button::icon_only(IconName::EllipsisVertical, Msg::More { title }).ghost().compact().id(Ids::More(id))))
+        // after its task, shown while the row is hovered or holds focus.
+        .child(Button::icon_only(IconName::EllipsisVertical, Msg::More { title }).ghost().compact().id(Ids::More(id))
+            .opacity(0.0).when(row_active, |s| s.opacity(1.0)))
         .into()
 }
 
@@ -263,7 +262,7 @@ fn rows_name_their_controls_after_their_task() {
 #[test]
 fn the_row_menu_shows_on_focus_as_well_as_hover() {
     let mut app = Harness::rx(700.0, 900.0, app);
-    let opacity = |app: &Harness| app.computed_style(mine(Ids::Menu(1))).opacity;
+    let opacity = |app: &Harness| app.computed_style(mine(Ids::More(1))).opacity;
     assert_eq!(opacity(&app), 0.0);
     app.click(mine(Ids::Check(1)));
     app.press(Key::Tab);

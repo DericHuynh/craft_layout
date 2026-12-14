@@ -368,6 +368,10 @@ pub struct Rare {
     pub layout_for_children: super::LayoutEdit,
     /// Text properties few elements set.
     pub text: RareText,
+    /// Styles that apply while a condition holds (`.when(State::Hover, ..)`
+    /// on a component or a look), in the order given: the element they
+    /// reach takes them as its own conditions when it mounts.
+    pub(crate) layers: Vec<(crate::condition::Condition, StyleRefinement)>,
 }
 
 /// Text properties few elements set: line clamping, wrapping, fitting,
@@ -683,6 +687,7 @@ impl StyleRefinement {
                 mine.shadow.clone_from(&theirs.shadow);
             }
             mine.text.refine(&theirs.text);
+            mine.layers.extend(theirs.layers.iter().cloned());
             for axis in 0..2 {
                 if theirs.translate[axis].is_some() {
                     mine.translate[axis] = theirs.translate[axis];
@@ -856,6 +861,24 @@ impl StyleRefinement {
             out.push("reading_order");
         }
         out
+    }
+
+    /// Adds `style` while `condition` holds, refining the style already
+    /// there under the same condition.
+    pub(crate) fn add_layer(&mut self, condition: crate::condition::Condition, style: StyleRefinement) {
+        let layers = &mut self.rare.get_or_insert_with(Default::default).layers;
+        match layers.iter_mut().find(|(known, _)| *known == condition) {
+            Some((_, known)) => known.refine(&style),
+            None => layers.push((condition, style)),
+        }
+    }
+
+    /// Its conditional layers, taken out of it.
+    pub(crate) fn take_layers(&mut self) -> Vec<(crate::condition::Condition, StyleRefinement)> {
+        let Some(rare) = &mut self.rare else { return Vec::new() };
+        let layers = core::mem::take(&mut rare.layers);
+        if **rare == Rare::default() { self.rare = None; }
+        layers
     }
 
     pub fn is_empty(&self) -> bool {
