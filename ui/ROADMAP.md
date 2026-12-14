@@ -238,15 +238,26 @@ only for its props.
   gate each; build and test on stable in CI.
 - [ ] **The gallery builds without GPU.** Fix `std` coming in through
   `icu_provider` (it clashes with `panic_impl`).
-- [ ] **Wasm under 3 MB** (now 8.7 MB, 7.7 MB after `wasm-opt -Oz`;
-  `build.sh` prints the size and runs wasm-opt when it is installed).
-  Done: `compact` keeps one copy of craft_layout's placement (it was
-  eight, by const switches: 1.5 MB) and no type names in craft_planes'
-  columns (0.2 MB). What is left is the reactive layer's per-rule code:
-  each rule's closure is its own type, with its own copies of the
-  column's code and a vtable (about 4 MB of code, 1.3 MB of vtables in
-  data). The font is 0.1 MB. Next: rules type-erased at the column
-  boundary, so a column's code is shared by every rule of its value type.
+- [ ] **Wasm under 3 MB** (now 7.85 MB, about 6.9 MB after `wasm-opt
+  -Oz`; `build.sh` prints the size and runs wasm-opt when it is
+  installed). Done:
+  - `compact` keeps one copy of craft_layout's placement (it was eight,
+    by const switches: 1.5 MB) and no type names in craft_planes'
+    columns (0.2 MB).
+  - Rules share their column's code: a family's rules sit behind one
+    vtable (`SlotRules`, `EffectRules`), so a column's code is its value
+    type's, and a rule's own code is its call and its drop. `run_block`
+    is one function for every column; making a cell, a handler, a
+    window lend and a context swap keep their bookkeeping out of the
+    per-closure copy. 0.9 MB, at 0.03–0.75% more instructions (perf
+    probe: mount, repaint, hover, click, tab).
+
+  What is left is mostly code that is the app's own: rule and handler
+  bodies, boxed-closure shims (the gallery's 1,585), craft_ui (1.5 MB),
+  and craft_layout (1.4 MB), which stays for the elements craft_flat
+  cannot lay out yet (§1: grow craft_flat, then drop it). Fonts and
+  shaping (skrifa, read-fonts, harfrust) are 0.8 MB; the 1.4 MB of data
+  is mostly vtables.
 - [ ] **Faster suites.** Share one build across the normal, check and audit
   modes; run check and audit on a sample per commit and in full nightly.
   Target: under 10 minutes per commit.

@@ -889,7 +889,7 @@ fn drive<M: Mode, B: Brand>(cx: &Cx<M, B>, ops: *const dyn Ops<M, B>, w: Work, r
         // One catch for the block: a stop resumes after its slot.
         // SAFETY: the block's slots left are this thread's (taken); their
         // rules write only their own values.
-        let caught = catch_unwind(AssertUnwindSafe(|| unsafe { (*ops).run_block(cx, w, r) }));
+        let caught = catch_unwind(AssertUnwindSafe(|| unsafe { crate::run_block(&*ops, cx, w, r) }));
         if let Err(p) = caught {
             // The slot that stopped: the lowest left.
             let bit = r.todo & r.todo.wrapping_neg();

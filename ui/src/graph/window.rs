@@ -25,11 +25,19 @@ crate::local::window_local! {
 /// `f` on the window lent with its columns; `None` when either is missing
 /// or busy.
 pub(super) fn lend<R>(f: impl FnOnce(&mut Graph<'_>) -> R) -> Option<R> {
+    let mut f = Some(f);
+    let mut out = None;
+    lend_dyn(&mut |graph| out = f.take().map(|f| f(graph)));
+    out
+}
+
+/// `lend` through one call: the borrows are every caller's.
+fn lend_dyn(f: &mut dyn FnMut(&mut Graph<'_>)) {
     GRAPH.with(|win| COLUMNS.with(|tree| {
-        let mut win = win.try_borrow_mut().ok()?;
-        let mut tree = tree.try_borrow_mut().ok()?;
-        let mut graph = Graph { win: win.as_mut()?, tree: tree.as_mut()? };
-        Some(f(&mut graph))
+        let Ok(mut win) = win.try_borrow_mut() else { return };
+        let Ok(mut tree) = tree.try_borrow_mut() else { return };
+        let (Some(win), Some(tree)) = (win.as_mut(), tree.as_mut()) else { return };
+        f(&mut Graph { win, tree })
     }))
 }
 

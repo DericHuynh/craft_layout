@@ -124,12 +124,20 @@ pub(crate) fn layout_stratum<R>(f: impl FnOnce() -> R) -> R {
 /// §3.9.
 pub(crate) fn in_rule() -> bool { RULES.with(|r| r.get()) != 0 }
 
+#[inline(always)]
 pub(super) fn with_contexts<R>(contexts: Contexts, f: impl FnOnce() -> R) -> R {
-    let outer = CONTEXTS.with(|c| c.replace(contexts));
+    let outer = enter_contexts(contexts);
     let out = f();
-    CONTEXTS.with(|c| *c.borrow_mut() = outer);
+    leave_contexts(outer);
     out
 }
+
+/// `with_contexts`' entry, shared by every caller: the contexts it
+/// replaced.
+fn enter_contexts(contexts: Contexts) -> Contexts { CONTEXTS.with(|c| c.replace(contexts)) }
+
+/// `with_contexts`' exit: `outer` back.
+fn leave_contexts(outer: Contexts) { CONTEXTS.with(|c| *c.borrow_mut() = outer) }
 
 /// `view` with `value` provided to it: what it builds finds it with
 /// [`context`] (the nearest one of its type), portals and rows mounted later

@@ -364,10 +364,7 @@ impl<E> Chunks<E> {
             let chunk = if layout.size() == 0 {
                 core::ptr::NonNull::<MaybeUninit<E>>::dangling().as_ptr()
             } else {
-                // SAFETY: a layout of non-zero size.
-                let p = unsafe { alloc::alloc::alloc(layout) } as *mut MaybeUninit<E>;
-                if p.is_null() { alloc::alloc::handle_alloc_error(layout) }
-                p
+                new_chunk(layout) as *mut MaybeUninit<E>
             };
             chunks.push(chunk);
         }
@@ -391,6 +388,16 @@ impl<E> Chunks<E> {
         // SAFETY: the slot was pushed.
         unsafe { (*(*self.chunks.get()).as_ptr().add(c)).add(o) as *mut E }
     }
+}
+
+/// A chunk's memory (`Chunks::push`), of non-zero size: one copy for
+/// every element type.
+#[cold]
+fn new_chunk(layout: core::alloc::Layout) -> *mut u8 {
+    // SAFETY: a layout of non-zero size.
+    let p = unsafe { alloc::alloc::alloc(layout) };
+    if p.is_null() { alloc::alloc::handle_alloc_error(layout) }
+    p
 }
 
 /// The chunks' memory goes; their elements are their owner's to drop (a
@@ -503,24 +510,28 @@ trait Ops<M: Mode, B: Brand> {
     /// Where its values are, for the reads by type (`Fam::vals`).
     fn vals(&self) -> *const ();
     /// The column's type: which code made it (`__census`, `__audit`).
-    /// `compact` builds keep no type names: every site reads `?`.
-    fn site(&self) -> &'static str {
-        #[cfg(feature = "compact")]
-        { "?" }
-        #[cfg(not(feature = "compact"))]
-        { core::any::type_name::<Self>() }
-    }
-    /// `settle`: runs the slots left of a claimed block (`par::run_block`).
-    /// From block 1 on, a block's 64 slots are in one chunk of each column:
-    /// their places are the block's first, plus the slot within the block.
-    /// (The rule is called only by `run`: a closure with one caller is
-    /// inlined into it, whatever its size.)
-    #[cfg(feature = "std")]
-    fn run_block(&self, cx: &Cx<M, B>, w: par::Work, r: &mut par::Run) {
-        if w.block == 0 { return par::run_block(cx, w, r, |s, had| self.run(cx, s, locate(s), had, false)); }
-        let (c, o) = locate(w.block << 6);
-        par::run_block(cx, w, r, |s, had| self.run(cx, s, (c, o + (s & 63) as usize), had, false))
-    }
+    fn site(&self) -> &'static str { site_name::<Self>() }
+}
+
+/// `settle`: runs the slots left of a claimed block of column `ops`
+/// (`par::run_block`). From block 1 on, a block's 64 slots are in one chunk
+/// of each column: their places are the block's first, plus the slot
+/// within the block. One copy for every column: a slot's run is a call
+/// through the column's vtable, as its rule is through the rules'.
+#[cfg(feature = "std")]
+fn run_block<M: Mode, B: Brand>(ops: &dyn Ops<M, B>, cx: &Cx<M, B>, w: par::Work, r: &mut par::Run) {
+    if w.block == 0 { return par::run_block(cx, w, r, |s, had| ops.run(cx, s, locate(s), had, false)); }
+    let (c, o) = locate(w.block << 6);
+    par::run_block(cx, w, r, |s, had| ops.run(cx, s, (c, o + (s & 63) as usize), had, false))
+}
+
+/// Type `T`'s name, for `Ops::site`. `compact` builds keep no type names:
+/// every site reads `?`.
+fn site_name<T: ?Sized>() -> &'static str {
+    #[cfg(feature = "compact")]
+    { "?" }
+    #[cfg(not(feature = "compact"))]
+    { core::any::type_name::<T>() }
 }
 
 /// Keeps `v` in `slot` (holding a value when `had`): whether it changed.
@@ -1285,11 +1296,22 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     }
 
     /// The family of `kind` for type key `t`, made by `make` if new.
+    #[inline(always)]
     fn fam_for<'a>(&mut self, kind: Kind, t: TypeId, make: impl FnOnce() -> Box<dyn Ops<M, B> + 'a>) -> u32 {
+        match self.fam_of_type(kind, t) {
+            Some(f) => f,
+            None => self.add_fam_of_type(kind, t, make()),
+        }
+    }
+
+    /// The family of `kind` keyed by type `t`, if made (`fam_for`).
+    fn fam_of_type(&self, kind: Kind, t: TypeId) -> Option<u32> { self.gr().by_type.get(&(kind as u8, t)).copied() }
+
+    /// A new family of `kind` keyed by type `t` (`fam_for`).
+    fn add_fam_of_type<'a>(&mut self, kind: Kind, t: TypeId, ops: Box<dyn Ops<M, B> + 'a>) -> u32 {
         let g = self.g.get_mut();
-        if let Some(&f) = g.by_type.get(&(kind as u8, t)) { return f; }
         let f = g.fams.len() as u32;
-        g.fams.push(Fam::new(kind, erase(make())));
+        g.fams.push(Fam::new(kind, erase(ops)));
         g.by_type.insert((kind as u8, t), f);
         f
     }
@@ -2578,6 +2600,8 @@ trait Work<M: Mode, B: Brand, S, V> {
     fn drop_slot(&self, _s: u32) {}
     /// Family `f`'s settle ([`Ops::settle`]).
     fn settle(&self, _cx: &Cx<M, B>, _f: u32, _space: &S) {}
+    /// The rule's type, when the task hides it (`Ops::site`).
+    fn site(&self) -> Option<&'static str> { None }
 }
 
 /// A `which` family's task: a key's member is whether the choice is that
@@ -2613,15 +2637,41 @@ impl<M: Mode, B: Brand, K: PartialEq + Ord + Clone> Work<M, B, Keys<K>, bool> fo
     }
 }
 
-/// Each slot its own closure.
-struct PerSlot<F>(Chunks<F>);
-impl<M: Mode, B: Brand, V, F: Fn(&Cx<M, B>) -> V> Work<M, B, Slots, V> for PerSlot<F> {
-    #[inline(always)]
-    fn call(&self, cx: &Cx<M, B>, _: &Slots, _: u32, at: (usize, usize)) -> V {
+/// A family's rules, one per slot, behind one vtable: the column's code
+/// is the value type's, shared by every rule of that type, and a rule's
+/// own code is its call and its drop.
+trait SlotRules<M: Mode, B: Brand, V> {
+    /// The rule at `at`, run.
+    fn call(&self, cx: &Cx<M, B>, at: (usize, usize)) -> V;
+    /// Drops slot `s`'s rule.
+    fn drop_slot(&self, s: u32);
+    /// The rule's type (`Ops::site`).
+    fn site(&self) -> &'static str;
+}
+impl<M: Mode, B: Brand, V, F: Fn(&Cx<M, B>) -> V> SlotRules<M, B, V> for Chunks<F> {
+    fn call(&self, cx: &Cx<M, B>, at: (usize, usize)) -> V {
         // SAFETY: the slot was pushed (at `at`).
-        unsafe { (*self.0.at_in(at))(cx) }
+        unsafe { (*self.at_in(at))(cx) }
     }
-    fn drop_slot(&self, s: u32) { unsafe { core::ptr::drop_in_place(self.0.at(s)) } }
+    fn drop_slot(&self, s: u32) { unsafe { core::ptr::drop_in_place(self.at(s)) } }
+    fn site(&self) -> &'static str { site_name::<F>() }
+}
+
+/// Each slot its own closure, of the family's one type (`derive`'s).
+struct PerSlot<'a, M: Mode, B: Brand, V>(Box<dyn SlotRules<M, B, V> + 'a>);
+impl<'a, M: Mode, B: Brand, V> PerSlot<'a, M, B, V> {
+    fn new<F: Fn(&Cx<M, B>) -> V + 'a>() -> Self { PerSlot(Box::new(Chunks::<F>::new())) }
+    /// The rules, as their type.
+    ///
+    /// # Safety
+    /// `F` is the type the family was made with (`new`).
+    unsafe fn rules<F>(&self) -> &Chunks<F> { unsafe { &*(&*self.0 as *const dyn SlotRules<M, B, V> as *const Chunks<F>) } }
+}
+impl<M: Mode, B: Brand, V> Work<M, B, Slots, V> for PerSlot<'_, M, B, V> {
+    #[inline(always)]
+    fn call(&self, cx: &Cx<M, B>, _: &Slots, _: u32, at: (usize, usize)) -> V { self.0.call(cx, at) }
+    fn drop_slot(&self, s: u32) { self.0.drop_slot(s) }
+    fn site(&self) -> Option<&'static str> { Some(self.0.site()) }
 }
 
 /// One closure, given the slot's key.
@@ -2685,6 +2735,7 @@ impl<K, V, const P: bool> MapSpace for Over<K, V, P> { fn fam(&self) -> u32 { se
 
 impl<M: Mode, B: Brand, S: Space + MapSpace, V: PartialEq, T: Work<M, B, S, V>> Ops<M, B> for DerivedCol<S, V, T> {
     fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
+    fn site(&self) -> &'static str { self.task.site().unwrap_or_else(site_name::<Self>) }
     fn settle(&self, cx: &Cx<M, B>, f: u32) { self.task.settle(cx, f, &self.space) }
     #[cfg(feature = "std")]
     fn value(&self) -> TypeId { type_key::<V>() }
@@ -2747,20 +2798,18 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     pub(crate) fn derive_in<T: PartialEq, F: Fn(&Cx<M, B>) -> T>(&mut self, f: F) -> Derived<T, B> {
         self.before_write();
         let fam_id = self.fam_for(Kind::Derived, type_key::<F>(), || {
-            let col = Box::new(DerivedCol::<Slots, T, PerSlot<F>> { space: Slots, vals: Chunks::new(), task: PerSlot(Chunks::new()) });
-            col
+            Box::new(DerivedCol::<Slots, T, PerSlot<M, B, T>> { space: Slots, vals: Chunks::new(), task: PerSlot::new::<F>() })
         });
-        let fam = &mut self.g.get_mut().fams[fam_id as usize];
-        // SAFETY: the family's column is `DerivedCol<Slots, T, PerSlot<F>>`
-        // (its key is `F`'s type, which determines `T`).
-        let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const DerivedCol<Slots, T, PerSlot<F>>) };
-        let s = match fam.free.pop() {
-            Some(s) => { col.task.0.put(s, f); fam.marks.revive(s); s }
-            None => { let s = col.task.0.push(f); col.vals.push(MaybeUninit::uninit()); fam.slot(); s }
+        let fam = &self.g.get_mut().fams[fam_id as usize];
+        // SAFETY: the family's column is `DerivedCol<Slots, T, PerSlot<M,
+        // B, T>>` of rules `F` (its key is `F`'s type, which determines `T`).
+        let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const DerivedCol<Slots, T, PerSlot<M, B, T>>) };
+        let rules = unsafe { col.task.rules::<F>() };
+        let s = match self.reuse_slot(fam_id) {
+            Some(s) => { rules.put(s, f); s }
+            None => { let s = rules.push(f); col.vals.push(MaybeUninit::uninit()); self.new_slot(fam_id); s }
         };
-        fam.marks.set(DIRTY, s);
-        self.own(id(fam_id, s));
-        Derived::at(id(fam_id, s), self.g.get_mut().root)
+        Derived::at(self.derived_made(fam_id, s), self.g.get_mut().root)
     }
 
     #[inline(always)]
@@ -2962,34 +3011,57 @@ impl<B: Brand, H: Under<B>, T> Depend<B> for Writable<T, H> {
 
 // ---------------------------------------------------------------- effects
 
-struct EffectCol<C, A, T> { rules: Chunks<(C, A)>, vals: Chunks<MaybeUninit<T>> }
+/// An effect family's rules, a `(compute, apply)` pair per slot, behind
+/// one vtable: the column's code is the value type's (`SlotRules`).
+trait EffectRules<M: Mode, B: Brand, T> {
+    /// The compute at `at`, run.
+    fn compute(&self, cx: &Cx<M, B>, at: (usize, usize)) -> T;
+    /// Slot `s`'s apply, given `v`.
+    fn apply(&self, cx: &mut Cx<M, B>, s: u32, v: T);
+    /// Drops slot `s`'s pair.
+    fn drop_slot(&self, s: u32);
+    /// The pair's type (`Ops::site`).
+    fn site(&self) -> &'static str;
+}
+impl<M: Mode, B: Brand, C: Fn(&Cx<M, B>) -> T, A: FnMut(&mut Cx<M, B>, T), T> EffectRules<M, B, T> for Chunks<(C, A)> {
+    fn compute(&self, cx: &Cx<M, B>, at: (usize, usize)) -> T {
+        // SAFETY: the slot was pushed (at `at`).
+        unsafe { ((*self.at_in(at)).0)(cx) }
+    }
+    fn apply(&self, cx: &mut Cx<M, B>, s: u32, v: T) {
+        // SAFETY: only the flush calls a slot's apply, never reentrantly.
+        unsafe { ((*self.at(s)).1)(cx, v) }
+    }
+    fn drop_slot(&self, s: u32) { unsafe { core::ptr::drop_in_place(self.at(s)) } }
+    fn site(&self) -> &'static str { site_name::<(C, A)>() }
+}
 
-impl<M: Mode, B: Brand, C: Fn(&Cx<M, B>) -> T, A: FnMut(&mut Cx<M, B>, T), T: PartialEq + Clone> Ops<M, B> for EffectCol<C, A, T> {
+struct EffectCol<'a, M: Mode, B: Brand, T> { rules: Box<dyn EffectRules<M, B, T> + 'a>, vals: Chunks<MaybeUninit<T>> }
+
+impl<M: Mode, B: Brand, T: PartialEq + Clone> Ops<M, B> for EffectCol<'_, M, B, T> {
     fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
+    fn site(&self) -> &'static str { self.rules.site() }
     #[inline]
     fn run(&self, cx: &Cx<M, B>, _: u32, at: (usize, usize), had: bool, _: bool) -> bool {
-        let v = unsafe { ((*self.rules.at_in(at)).0)(cx) };
+        let v = self.rules.compute(cx, at);
         keep(unsafe { &mut *self.vals.at_in(at) }, v, had)
     }
     fn apply(&self, cx: &mut Cx<M, B>, s: u32) {
-        // SAFETY: a delivered slot holds its value; neither moves, and only
-        // the flush calls a slot's apply.
-        let (rule, v) = unsafe { (&mut *self.rules.at(s), (*self.vals.at(s)).assume_init_ref().clone()) };
-        (rule.1)(cx, v);
+        // SAFETY: a delivered slot holds its value; it does not move.
+        let v = unsafe { (*self.vals.at(s)).assume_init_ref().clone() };
+        self.rules.apply(cx, s, v);
     }
     fn release(&mut self, present: &Plane, dead: &Plane) {
         for s in 0..self.vals.len.get() {
             if present.contains(s) { unsafe { (*self.vals.at(s)).assume_init_drop() } }
-            if !dead.contains(s) { unsafe { core::ptr::drop_in_place(self.rules.at(s)) } }
+            if !dead.contains(s) { self.rules.drop_slot(s) }
         }
     }
     fn free(&self, s: u32, present: bool) {
         // SAFETY: as `DerivedCol`'s; freed after the flush, so its apply is
         // not running.
-        unsafe {
-            if present { (*self.vals.at(s)).assume_init_drop() }
-            core::ptr::drop_in_place(self.rules.at(s));
-        }
+        if present { unsafe { (*self.vals.at(s)).assume_init_drop() } }
+        self.rules.drop_slot(s);
     }
 }
 
@@ -3002,24 +3074,55 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     pub(crate) fn effect_in<T: PartialEq + Clone, C: Fn(&Cx<M, B>) -> T, A: FnMut(&mut Cx<M, B>, T)>(&mut self, compute: C, apply: A) -> Effect<B> {
         self.before_write();
         let fam_id = self.fam_for(Kind::Effect, type_key::<(C, A)>(), || {
-            let col = Box::new(EffectCol::<C, A, T> { rules: Chunks::new(), vals: Chunks::new() });
-            col
+            Box::new(EffectCol::<M, B, T> { rules: Box::new(Chunks::<(C, A)>::new()), vals: Chunks::new() })
         });
-        let g = self.g.get_mut();
-        let fam = &mut g.fams[fam_id as usize];
-        let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const EffectCol<C, A, T>) };
-        let s = match fam.free.pop() {
-            Some(s) => { col.rules.put(s, (compute, apply)); fam.marks.revive(s); fam.made[s as usize] = g.made; fam.reused = true; s }
-            None => { let s = col.rules.push((compute, apply)); col.vals.push(MaybeUninit::uninit()); fam.slot(); fam.made.push(g.made); s }
+        let fam = &self.g.get_mut().fams[fam_id as usize];
+        // SAFETY: the family's column is `EffectCol<M, B, T>` of pairs
+        // `(C, A)` (its key is their type, which determines `T`).
+        let col = unsafe { &*(fam.ops as *const dyn Ops<M, B> as *const EffectCol<M, B, T>) };
+        let rules = unsafe { &*(&*col.rules as *const dyn EffectRules<M, B, T> as *const Chunks<(C, A)>) };
+        let (s, reused) = match self.reuse_slot(fam_id) {
+            Some(s) => { rules.put(s, (compute, apply)); (s, true) }
+            None => { let s = rules.push((compute, apply)); col.vals.push(MaybeUninit::uninit()); self.new_slot(fam_id); (s, false) }
         };
+        self.effect_made(fam_id, s, reused)
+    }
+
+    /// A freed slot of family `f`, revived, for a new cell's rule (`None`:
+    /// none freed; the caller pushes one, then `new_slot`). The rest of a
+    /// new cell is its type's; this, every type's.
+    fn reuse_slot(&mut self, f: u32) -> Option<u32> {
+        let fam = &mut self.g.get_mut().fams[f as usize];
+        let s = fam.free.pop()?;
+        fam.marks.revive(s);
+        Some(s)
+    }
+
+    /// A slot pushed to family `f`'s columns: its marks and edges too.
+    fn new_slot(&mut self, f: u32) { self.g.get_mut().fams[f as usize].slot() }
+
+    /// Effect slot `s` of family `f`, its rule in place (in a freed slot
+    /// when `reused`): queued to run, owned by the scope being built.
+    fn effect_made(&mut self, f: u32, s: u32, reused: bool) -> Effect<B> {
+        let g = self.g.get_mut();
         let made = g.made;
         g.made += 1;
+        let fam = &mut g.fams[f as usize];
+        if reused { fam.made[s as usize] = made; fam.reused = true; } else { fam.made.push(made); }
         fam.marks.set(DIRTY, s);
         fam.marks.set(PENDING, s);
-        if !fam.queued { fam.queued = true; g.pending.push(fam_id); }
-        self.own(id(fam_id, s));
+        if !fam.queued { fam.queued = true; g.pending.push(f); }
+        self.own(id(f, s));
         let (scope, generation) = self.building();
-        Effect { id: id(fam_id, s), made, scope, generation, stamp: B::stamp(self.root_id()) }
+        Effect { id: id(f, s), made, scope, generation, stamp: B::stamp(self.root_id()) }
+    }
+
+    /// Derived slot `s` of family `f`, its rule in place: dirty, owned by
+    /// the scope being built.
+    fn derived_made(&mut self, f: u32, s: u32) -> Id {
+        self.g.get_mut().fams[f as usize].marks.set(DIRTY, s);
+        self.own(id(f, s));
+        id(f, s)
     }
 }
 

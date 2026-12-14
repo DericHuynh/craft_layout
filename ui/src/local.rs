@@ -92,15 +92,21 @@ impl<T: Exchange> WindowKey<T> {
     /// Call `f` with the current window's value.
     #[inline(always)]
     pub(crate) fn with<R>(&'static self, f: impl FnOnce(&T) -> R) -> R {
-        self.store.with(
-            #[inline(always)]
-            |pair| {
-                if !pair.seen.get() {
-                    self.first_use(pair);
-                }
-                f(&pair.value)
-            },
-        )
+        // SAFETY: the thread's value lives until the thread ends, so past
+        // `f`, which runs on this thread.
+        f(unsafe { &*self.value() })
+    }
+
+    /// The current window's value: one copy of the thread-local access
+    /// per static, not one per call of `with`.
+    #[inline(never)]
+    fn value(&'static self) -> *const T {
+        self.store.with(|pair| {
+            if !pair.seen.get() {
+                self.first_use(pair);
+            }
+            &pair.value as *const T
+        })
     }
 
     /// Join the window system's list: once per thread.

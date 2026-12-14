@@ -123,6 +123,13 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         // SAFETY: it outlives the brand (`Outlives<B>`); only the bound
         // changes.
         let f: HandlerFn<M, B> = unsafe { core::mem::transmute::<Box<dyn Fn(&mut Self, *const ()) + '_>, HandlerFn<M, B>>(f) };
+        let (index, generation, stamp) = self.add_handler(f);
+        Handler { index, generation, stamp, _e: PhantomData }
+    }
+
+    /// `handler`'s record of `f` in the scope being built, shared by every
+    /// handler type: its index, generation and stamp.
+    fn add_handler(&mut self, f: HandlerFn<M, B>) -> (u32, u32, B::Stamp) {
         let stamp = B::stamp(self.root_id());
         let sc = &mut self.g.get_mut().sc;
         let scope = sc.building;
@@ -136,7 +143,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             let free: Cleanup<M, B> = Box::new(move |cx: &mut Self| cx.free_handler(index));
             sc.recs[scope as usize].cleanups.push(free);
         }
-        Handler { index, generation, stamp, _e: PhantomData }
+        (index, generation, stamp)
     }
 
     /// Runs handler `h` with `event`, inside its scope and a transaction:
