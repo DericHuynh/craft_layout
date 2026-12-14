@@ -21,6 +21,9 @@ rayon-core = { version = "1.13", optional = true }
 # `SharedCx`: a context behind a lock, `Send + Sync`.
 std = ["dep:rayon-core"]
 dioxus = ["std", "dep:dioxus-core"]
+# Smaller code for the web: columns keep no type names, so `__census`
+# and `__audit` report every site as `?`.
+compact = []
 # `Cx::__audit`: each clean rule checked against its value (a second call
 # site for every rule, so not in other builds).
 audit = []

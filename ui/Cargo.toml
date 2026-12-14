@@ -23,8 +23,8 @@ font-inter = []
 # `CRAFT_AUDIT`: each settled frame checks every rule against its
 # recomputation (craft_planes' `__audit`, a second call site per rule).
 audit = ["std", "craft_planes/audit"]
-# Smaller code for the web; see craft_layout's `compact`.
-compact = ["craft_layout/compact"]
+# Smaller code for the web; see craft_layout's and craft_planes' `compact`.
+compact = ["craft_layout/compact", "craft_planes/compact"]
 # Export an app to the browser with `export_app!`, through `wasm-bindgen`
 # (built without std). The module is then built with the `wasm-bindgen`
 # CLI, at the version in Cargo.lock.

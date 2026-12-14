@@ -503,7 +503,13 @@ trait Ops<M: Mode, B: Brand> {
     /// Where its values are, for the reads by type (`Fam::vals`).
     fn vals(&self) -> *const ();
     /// The column's type: which code made it (`__census`, `__audit`).
-    fn site(&self) -> &'static str { core::any::type_name::<Self>() }
+    /// `compact` builds keep no type names: every site reads `?`.
+    fn site(&self) -> &'static str {
+        #[cfg(feature = "compact")]
+        { "?" }
+        #[cfg(not(feature = "compact"))]
+        { core::any::type_name::<Self>() }
+    }
     /// `settle`: runs the slots left of a claimed block (`par::run_block`).
     /// From block 1 on, a block's 64 slots are in one chunk of each column:
     /// their places are the block's first, plus the slot within the block.

@@ -238,9 +238,15 @@ only for its props.
   gate each; build and test on stable in CI.
 - [ ] **The gallery builds without GPU.** Fix `std` coming in through
   `icu_provider` (it clashes with `panic_impl`).
-- [ ] **Wasm under 3 MB** (now 9.8 MB): strip unused ICU data, make the
-  bundled font optional, put debug tools (inspector, flashes, checker)
-  behind a feature, run wasm-opt. Check: size recorded per build.
+- [ ] **Wasm under 3 MB** (now 8.7 MB, 7.7 MB after `wasm-opt -Oz`;
+  `build.sh` prints the size and runs wasm-opt when it is installed).
+  Done: `compact` keeps one copy of craft_layout's placement (it was
+  eight, by const switches: 1.5 MB) and no type names in craft_planes'
+  columns (0.2 MB). What is left is the reactive layer's per-rule code:
+  each rule's closure is its own type, with its own copies of the
+  column's code and a vtable (about 4 MB of code, 1.3 MB of vtables in
+  data). The font is 0.1 MB. Next: rules type-erased at the column
+  boundary, so a column's code is shared by every rule of its value type.
 - [ ] **Faster suites.** Share one build across the normal, check and audit
   modes; run check and audit on a sample per commit and in full nightly.
   Target: under 10 minutes per commit.

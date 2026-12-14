@@ -2143,6 +2143,11 @@ impl<A: sizing_requests::RequestSource<Id = usize>> RequestAccess for Requests<'
     }
 }
 
+/// The `GRID_OUTPUT` of a host whose grid output is gone. Every use of it
+/// also checks `grid_output`, so it only saves the check: `compact` builds
+/// keep one copy of the placement instead.
+const GRID_OUTPUT_WITHOUT: bool = cfg!(feature = "compact");
+
 struct Host<'a, A, const GRID_OUTPUT: bool = true> {
     source: &'a mut A,
     nodes: &'a [Option<Node>],
@@ -2380,7 +2385,7 @@ impl<'a, A> Host<'a, A> {
         }
     }
 
-    fn without_grid_output(self) -> Host<'a, A, false> {
+    fn without_grid_output(self) -> Host<'a, A, GRID_OUTPUT_WITHOUT> {
         Host {
             source: self.source,
             nodes: self.nodes,

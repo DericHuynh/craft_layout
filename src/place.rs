@@ -37,13 +37,20 @@ struct NodeOutput<'tree, T: ?Sized + Kernel, S, const UNSNAPPED: bool = false> {
     fresh_placement: bool,
     tree: &'tree mut T,
     snapper: Option<S>,
+    /// Whether the pass lays out without a pixel scale. `UNSNAPPED` says so
+    /// at compile time; `compact` builds keep one copy of the placement and
+    /// read this instead.
+    unsnapped: bool,
     /// `LayoutData::content_tracks`, held for the placement pass.
     tracks: alloc::vec::Vec<(T::NodeId, bool, crate::grid_sizing::SizedTracks)>,
 }
 
 impl<T: ?Sized + Kernel, S: Borrow<Snapper>, const UNSNAPPED: bool> NodeOutput<'_, T, S, UNSNAPPED> {
     #[inline(always)]
-    fn snapper(&self) -> Option<&Snapper> { if UNSNAPPED { None } else { self.snapper.as_ref().map(Borrow::borrow) } }
+    fn unsnapped(&self) -> bool { if cfg!(feature = "compact") { self.unsnapped } else { UNSNAPPED } }
+
+    #[inline(always)]
+    fn snapper(&self) -> Option<&Snapper> { if self.unsnapped() { None } else { self.snapper.as_ref().map(Borrow::borrow) } }
 
     /// Whether the node has no relative offset (`LayoutParams::offset`).
     #[inline(always)]
@@ -275,10 +282,10 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     }
 
     #[inline(always)]
-    fn snapping(&self) -> bool { !UNSNAPPED && self.snapper.is_some() }
+    fn snapping(&self) -> bool { !self.unsnapped() && self.snapper.is_some() }
 
     #[inline(always)]
-    fn full_unsnapped(&self) -> bool { UNSNAPPED }
+    fn full_unsnapped(&self) -> bool { self.unsnapped() }
 }
 
 impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_modes::WrapTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
@@ -435,7 +442,7 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
 
     #[inline(always)]
     fn take_uniform_leaves(&mut self, id: T::NodeId) -> Option<([Lu; 2], Vec<T::NodeId>)> {
-        if self.fresh_placement && UNSNAPPED
+        if self.fresh_placement && self.unsnapped()
             && self.tree.node_layout_data(id).prepared_placement & NodeLayoutData::PREPARED_UNIFORM_LEAVES != 0
         {
             let mut moved = false;
@@ -534,12 +541,12 @@ impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_mo
     fn root_id(&self) -> T::NodeId { self.tree.root() }
 
     #[inline(always)]
-    fn pixel_scale(&mut self) -> Option<crate::units::Factor> { if UNSNAPPED { None } else { self.tree.layout_data().pixel_scale } }
+    fn pixel_scale(&mut self) -> Option<crate::units::Factor> { if self.unsnapped() { None } else { self.tree.layout_data().pixel_scale } }
 }
 
 impl<T: Kernel + ?Sized, const UNSNAPPED: bool> placement_entry::RootPlacementTarget<T::NodeId> for NodeOutput<'_, T, Snapper, UNSNAPPED> {
     #[inline(always)]
-    fn prepare_rounding(&mut self, scale: Option<crate::units::Factor>) { if !UNSNAPPED { self.snapper = scale.map(Snapper::new); } }
+    fn prepare_rounding(&mut self, scale: Option<crate::units::Factor>) { if !self.unsnapped() { self.snapper = scale.map(Snapper::new); } }
 }
 
 impl<T: Kernel + ?Sized, S: Borrow<Snapper>, const UNSNAPPED: bool> placement_entry::FreeTarget<T::NodeId> for NodeOutput<'_, T, S, UNSNAPPED> {
@@ -628,12 +635,13 @@ pub(crate) trait Place: Solve {
     fn place_nodes_with<const PARTIAL: bool>(&mut self, fresh_placement: bool) -> placement_entry::RootPlacement<Self::NodeId> {
         let tracks = core::mem::take(&mut self.layout_data().content_tracks);
         // Select the unrounded implementation once so each write can publish its edges directly.
-        let (placed, tracks) = if self.layout_data().pixel_scale.is_none() {
-            let mut target = NodeOutput::<_, _, true> { tree: self, snapper: None::<Snapper>, fresh_placement, tracks };
+        let unsnapped = self.layout_data().pixel_scale.is_none();
+        let (placed, tracks) = if unsnapped && !cfg!(feature = "compact") {
+            let mut target = NodeOutput::<_, _, true> { tree: self, snapper: None::<Snapper>, unsnapped, fresh_placement, tracks };
             let placed = placement_entry::root::<_, _, RustFloat, RustVec, 4, PARTIAL>(&mut target);
             (placed, target.tracks)
         } else {
-            let mut target = NodeOutput::<_, _, false> { tree: self, snapper: None::<Snapper>, fresh_placement, tracks };
+            let mut target = NodeOutput::<_, _, false> { tree: self, snapper: None::<Snapper>, unsnapped, fresh_placement, tracks };
             let placed = placement_entry::root::<_, _, RustFloat, RustVec, 4, PARTIAL>(&mut target);
             (placed, target.tracks)
         };
@@ -643,7 +651,7 @@ pub(crate) trait Place: Solve {
 
     fn place_free_node(&mut self, node: Self::NodeId, parent_rect: XyRect) -> Result<(), FreePlacementError> {
         let tracks = core::mem::take(&mut self.layout_data().content_tracks);
-        let mut target = NodeOutput::<_, _, false> { tree: self, snapper: None::<Snapper>, fresh_placement: false, tracks };
+        let mut target = NodeOutput::<_, _, false> { tree: self, snapper: None::<Snapper>, unsnapped: false, fresh_placement: false, tracks };
         let placed = placement_entry::free::<_, _, RustFloat, RustVec, 4>(&mut target, node, [(parent_rect.x), (parent_rect.y)]);
         let tracks = target.tracks;
         self.layout_data().content_tracks = tracks;
