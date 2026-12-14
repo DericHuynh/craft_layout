@@ -108,6 +108,34 @@ impl Styled for View<'_> {
 }
 
 impl<'b> View<'b> {
+    /// This view with `value` as `key`'s value, for it and everything
+    /// below it (`env::get(cx, key)` reads it): rows and portals mounted
+    /// later included.
+    ///
+    /// ```
+    /// use craft_ui::prelude::*;
+    /// struct Density;
+    /// impl env::EnvKey for Density { type Value = f32; fn default() -> f32 { 8.0 } }
+    /// let app = Harness::rx(200.0, 100.0, |_| {
+    ///     view(|_| text(|cx| Text::data(format!("{}", env::get(cx, Density))))).provide(Density, 2.0)
+    /// });
+    /// assert_eq!(app.texts(), ["2"]);
+    /// ```
+    pub fn provide<K: crate::env::EnvKey>(self, key: K, value: K::Value) -> View<'b> {
+        crate::env::provide(key, value, move |_| self)
+    }
+    /// This view with `key`'s value following `rule`: what reads it below
+    /// runs again when the rule's value changes.
+    pub fn provide_rule<K: crate::env::EnvKey>(self, key: K, rule: impl Fn(&Ctx<'b>) -> K::Value + 'b) -> View<'b>
+    where K::Value: PartialEq {
+        crate::env::provide_rule(key, rule, move |_| self)
+    }
+    /// This view with `key`'s value refined by `edit` over the value above:
+    /// a recipe for a component's looks (`env::Looks::<looks::Select>::KEY`),
+    /// a theme edit, a translation.
+    pub fn refine<K: crate::env::EnvKey>(self, key: K, edit: impl crate::env::Refine<K>) -> View<'b> {
+        crate::env::refine(key, edit, move |_| self)
+    }
     pub fn empty() -> Self { View(Inner::Empty) }
     /// `style` over each element this view puts in its parent, where they
     /// are known now (elements, views side by side); else kept for when it
@@ -228,6 +256,9 @@ pub struct Element<'b> {
     /// What it draws besides its box: an icon, an image, a canvas painter, styled text runs.
     pub(crate) drawing: Option<Box<Drawing<'b>>>,
     pub(crate) children: Vec<View<'b>>,
+    /// What it is put under once it is a view: values provided to it and
+    /// below (`.provide`, `.provide_rule`, `.refine`), first given innermost.
+    pub(crate) wraps: Option<Box<Vec<Box<dyn FnOnce(View<'b>) -> View<'b> + 'b>>>>,
 }
 
 /// What assistive technology reads: role, name, description, link, value, live region. An element has this part only when one of its builders set
@@ -425,7 +456,7 @@ pub fn row<'b>() -> Element<'b> {
 /// A box.
 #[track_caller]
 pub fn div<'b>() -> Element<'b> {
-    Element { kind: NodeKind::Box, made_at: core::panic::Location::caller(), text: None, transition: None, arrangement: crate::view::arrange::Kind::Sequence, app_states: Vec::new(), part: false, conditions: Vec::new(), names: [None; 3], style: StyleRefinement::default(), reactive: Vec::new(), id: None, handlers: Vec::new(), focusable: false, tab_stop: None, bounds: None, node_ref: None, recipe: None, arrows: false, flags: Vec::new(), semantics: None, overlay: None, scrolling: None, drawing: None, children: Vec::new() }
+    Element { kind: NodeKind::Box, made_at: core::panic::Location::caller(), text: None, transition: None, arrangement: crate::view::arrange::Kind::Sequence, app_states: Vec::new(), part: false, conditions: Vec::new(), names: [None; 3], style: StyleRefinement::default(), reactive: Vec::new(), id: None, handlers: Vec::new(), focusable: false, tab_stop: None, bounds: None, node_ref: None, recipe: None, arrows: false, flags: Vec::new(), semantics: None, overlay: None, scrolling: None, drawing: None, children: Vec::new(), wraps: None }
 }
 
 /// An icon from the kit's set or the app's (`IconKey`): 16 px, in the text
@@ -607,6 +638,25 @@ impl<'b> Element<'b> {
             Some((_, known)) => known.refine(&style),
             None => self.conditions.push((condition, style)),
         }
+        self
+    }
+    /// `value` as `key`'s value for this element and everything below it
+    /// ([`View::provide`]); the builder goes on.
+    pub fn provide<K: crate::env::EnvKey>(mut self, key: K, value: K::Value) -> Self {
+        self.wraps.get_or_insert_with(Default::default).push(Box::new(move |view| view.provide(key, value)));
+        self
+    }
+    /// `key`'s value following `rule` for this element and everything
+    /// below it ([`View::provide_rule`]).
+    pub fn provide_rule<K: crate::env::EnvKey>(mut self, key: K, rule: impl Fn(&Ctx<'b>) -> K::Value + 'b) -> Self
+    where K::Value: PartialEq {
+        self.wraps.get_or_insert_with(Default::default).push(Box::new(move |view| view.provide_rule(key, rule)));
+        self
+    }
+    /// `key`'s value refined by `edit` for this element and everything below
+    /// it ([`View::refine`]).
+    pub fn refine<K: crate::env::EnvKey>(mut self, key: K, edit: impl crate::env::Refine<K>) -> Self {
+        self.wraps.get_or_insert_with(Default::default).push(Box::new(move |view| view.refine(key, edit)));
         self
     }
     /// Names a group, whose states its descendants can style with.
@@ -794,7 +844,10 @@ impl<'b> Element<'b> {
 }
 
 impl<'b> From<Element<'b>> for View<'b> {
-    fn from(element: Element<'b>) -> Self { View(Inner::Element(Box::new(element))) }
+    fn from(mut element: Element<'b>) -> Self {
+        let wraps = element.wraps.take().map(|wraps| *wraps).unwrap_or_default();
+        wraps.into_iter().fold(View(Inner::Element(Box::new(element))), |view, wrap| wrap(view))
+    }
 }
 
 /// Words as a child: `.child(Text::data(name))`; a message is `label(M::Save)` (or `msg`).

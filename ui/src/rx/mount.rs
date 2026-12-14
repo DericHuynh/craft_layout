@@ -135,7 +135,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
         // The work is a stack: pushed last to first, mounted first to last.
         Inner::Many(views) => for view in views.into_iter().rev() { work.push(Work::Mount(view, parent)) },
         Inner::Element(element) => {
-            let Element { kind, made_at, text, transition, arrangement: _, app_states, part, mut conditions, names, style: mut base, reactive, id, handlers, focusable, tab_stop, bounds, node_ref, recipe, arrows, flags, semantics, overlay, scrolling, drawing, children } = *element;
+            let Element { kind, made_at, text, transition, arrangement: _, app_states, part, mut conditions, names, style: mut base, reactive, id, handlers, focusable, tab_stop, bounds, node_ref, recipe, arrows, flags, semantics, overlay, scrolling, drawing, children, wraps: _ } = *element;
             // The style of the view it stands for, over its own; its
             // children mount without it, the siblings after it with it.
             if let Some(style) = VIEW_STYLE.with(|s| s.take()) {

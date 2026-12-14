@@ -281,7 +281,7 @@ fn compile<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, view: View<'b>, out
 
 fn site<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, element: super::element::Element<'b>) -> Site<'b> {
     use super::element::{Drawing, Overlay, Semantics};
-    let super::element::Element { kind, made_at, text, transition: _, arrangement: _, app_states, part: _, mut conditions, names, style: mut base, reactive, id: _, handlers, focusable, tab_stop, bounds: _, node_ref: _, recipe, arrows, flags, semantics, overlay, scrolling: _, drawing, children } = element;
+    let super::element::Element { kind, made_at, text, transition: _, arrangement: _, app_states, part: _, mut conditions, names, style: mut base, reactive, id: _, handlers, focusable, tab_stop, bounds: _, node_ref: _, recipe, arrows, flags, semantics, overlay, scrolling: _, drawing, children, wraps: _ } = element;
     let Semantics { role, label, label_message, description, live, href, value, value_text, label_rule } = semantics.map(|p| *p).unwrap_or_default();
     let Overlay { modal, inert, .. } = overlay.map(|p| *p).unwrap_or_default();
     let Drawing { icon, image, .. } = drawing.map(|p| *p).unwrap_or_default();

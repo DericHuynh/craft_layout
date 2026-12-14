@@ -101,7 +101,7 @@ impl AppEvent for Finished { const BUBBLES: bool = true; }
 
 /// The room between a row's parts. Review (does the environment update?):
 /// read inside a rule, it is tracked, so rows follow a provider that
-/// changes (`env::provide_rule` below).
+/// changes (`.provide_rule` below).
 struct Spacing;
 impl env::EnvKey for Spacing { type Value = f32; fn default() -> f32 { 8.0 } }
 
@@ -239,9 +239,9 @@ fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {
     column().gap_4()
         .child(Checkbox::new(compact).label(Text::data("Compact")).id(Ids::Compact))
         .child(id_scope(Board::Mine, view(tasks)))
-        .child(id_scope(Board::Team, env::provide_rule(Spacing, move |cx| if cx[compact] { 2.0 } else { 12.0 }, move |_| {
-            env::refine(env::Looks::<looks::Select>::KEY, Roomy, |cx| tasks(cx))
-        })))
+        .child(id_scope(Board::Team, view(tasks))
+            .provide_rule(Spacing, move |cx| if cx[compact] { 2.0 } else { 12.0 })
+            .refine(env::Looks::<looks::Select>::KEY, Roomy))
         .into()
 }
 
@@ -335,7 +335,7 @@ fn a_task_reports_back_into_its_scope() {
 
 #[test]
 fn polish_chooses_few_and_many() {
-    let mut app = Harness::rx(700.0, 900.0, |_| env::refine(env::Messages::<Msg>::KEY, Polish, app));
+    let mut app = Harness::rx(700.0, 900.0, |cx| app(cx).refine(env::Messages::<Msg>::KEY, Polish));
     assert_eq!(app.text(mine(Ids::Count)), "3 otwarte", "few");
     for title in ["Four", "Five"] {
         app.click(mine(Ids::Draft));
