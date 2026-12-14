@@ -256,8 +256,15 @@ only for its props.
   bodies, boxed-closure shims (the gallery's 1,585), craft_ui (1.5 MB),
   and craft_layout (1.4 MB), which stays for the elements craft_flat
   cannot lay out yet (§1: grow craft_flat, then drop it). Fonts and
-  shaping (skrifa, read-fonts, harfrust) are 0.8 MB; the 1.4 MB of data
-  is mostly vtables.
+  shaping code (skrifa, read-fonts, harfrust) is 0.8 MB.
+
+  The data (1.3 MB, from the link map): ICU4X locale data for date and
+  time formatting, every locale's month and day names and patterns
+  (about 0.3 MB, likely more among the unattributed constants); the
+  Inter font (0.12 MB); Unicode and shaping tables (0.1 MB); strings
+  (0.09 MB); panic locations (0.08 MB); vtables (0.08 MB); the WGSL
+  shader source (0.03 MB); about 0.4 MB of small constants not yet
+  attributed. Next for data: ICU data for the locales the app ships.
 - [ ] **Faster suites.** Share one build across the normal, check and audit
   modes; run check and audit on a sample per commit and in full nightly.
   Target: under 10 minutes per commit.
