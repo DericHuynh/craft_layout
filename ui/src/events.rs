@@ -523,6 +523,33 @@ pub fn pointer_move(x: f32, y: f32, modifiers: Modifiers) {
     settle();
 }
 
+/// The pointer left the window: what was hovered no longer is, and hears
+/// so (a hover background, a tooltip's trigger). A press held keeps its
+/// elements as they are until it ends.
+pub fn pointer_leave() {
+    settle();
+    let Some(left) = graph::with(|graph| {
+        if !graph.pointer.pressed.is_empty() { return Vec::new(); }
+        graph.pointer.at = None;
+        let (_, left) = crate::routing::hover_change::<crate::memory::Heap, El>(&graph.pointer.hovered, &[]);
+        for &el in &left {
+            graph.set_state_bit(el, HOVER, false);
+        }
+        graph.pointer.hovered = Vec::new();
+        left
+    }) else {
+        return;
+    };
+    for el in left {
+        if let Some((handlers, _)) = handlers(el) {
+            for handler in &handlers.hover {
+                handler(false);
+            }
+        }
+    }
+    settle();
+}
+
 /// A button went down at `(x, y)`.
 pub fn pointer_down(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
     PRESS.with(|press| press.set(press.get().wrapping_add(1)));
@@ -1038,7 +1065,12 @@ pub fn touch_up(x: f32, y: f32, t: f64) {
         pointer_up(x, y, MouseButton::Left, Modifiers::default());
         return;
     }
-    // The speed over the last 100 ms of movement.
+    fling_on(touch, t);
+}
+
+/// A pan's content coasts on at the finger's speed over the last 100 ms
+/// before `t`.
+fn fling_on(touch: Touch, t: f64) {
     let recent: Vec<&(f64, f32, f32)> = touch.samples.iter().filter(|s| t - s.0 <= 100.0).collect();
     if let (Some(first), Some(last)) = (recent.first(), recent.last()) {
         let dt = (last.0 - first.0) as f32;
@@ -1053,9 +1085,14 @@ pub fn touch_up(x: f32, y: f32, t: f64) {
     }
 }
 
-/// The touch was taken away (the browser's own gesture): nothing clicks.
-pub fn touch_cancel() {
-    if TOUCH.with(|touch| touch.borrow_mut().take()).is_some() {
+/// The touch was taken away (the browser's own gesture) at time `t`:
+/// nothing clicks; a pan under way coasts on as if the finger lifted
+/// where it last was.
+pub fn touch_cancel(t: f64) {
+    let Some(touch) = TOUCH.with(|touch| touch.borrow_mut().take()) else { return };
+    if touch.panning {
+        fling_on(touch, t);
+    } else {
         cancel_press();
     }
 }
@@ -1075,10 +1112,14 @@ fn cancel_press() {
 /// Advance a fling by `ms`: scroll by its speed, which decays, until it
 /// stops or the content cannot move further.
 pub(crate) fn fling(ms: f64) {
+    // In steps of at most 16 ms; a remainder under a hundredth of a
+    // millisecond (a frame time's rounding) is no step: it would move
+    // nothing, and read as content that cannot move further.
     let mut left = ms;
-    while left > 0.0 {
-        let dt = left.min(16.0) as f32;
-        left -= f64::from(dt);
+    while left >= 0.01 {
+        let step = left.min(16.0);
+        left -= step;
+        let dt = step as f32;
         let Some((at, delta, path)) = FLING.with(|f| f.borrow().as_ref().map(|f| (f.at, (f.velocity.0 * dt, f.velocity.1 * dt), f.path.clone()))) else { return };
         let before = graph::with(|graph| graph.scroll_offsets_hash()).unwrap_or(0);
         settle();
@@ -1089,7 +1130,10 @@ pub(crate) fn fling(ms: f64) {
             if let Some(fl) = f.as_mut() {
                 let k = libm::powf(FLING_DECAY, dt / 16.0);
                 fl.velocity = (fl.velocity.0 * k, fl.velocity.1 * k);
-                if !moved || libm::hypotf(fl.velocity.0, fl.velocity.1) < FLING_STOP {
+                // Stuck: a step of half a pixel or more moved nothing (the
+                // content is at its end).
+                let stuck = !moved && libm::hypotf(delta.0, delta.1) >= 0.5;
+                if stuck || libm::hypotf(fl.velocity.0, fl.velocity.1) < FLING_STOP {
                     *f = None;
                 }
             }

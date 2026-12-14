@@ -240,3 +240,40 @@ fn row80_a_translucent_popover_over_moving_content_stays_readable_and_cheap() {
     let work = web.harness().work();
     assert!(work.layout == 0 && work.painted <= 4, "a frame of motion repaints only what moves: {work:?}");
 }
+
+/// An endless decorative loop (a skeleton's pulse) holds still while the
+/// window is hidden or unfocused (`env::WindowActive`): an idle background
+/// window asks for no frames, and the pulse goes on when it comes back.
+#[test]
+fn a_skeleton_pulse_holds_still_while_the_window_is_inactive() {
+    use craft_ui::env::{self, WindowActive};
+    let mut web = WebApp::rx(400.0, 300.0, |_| column().child(craft_ui::rx::components::skeleton().w(px(200.0))).into());
+    web.frame(0.0);
+    web.frame(16.0);
+    assert_eq!(web.next_wakeup(), Wakeup::Frame, "the pulse asks for frames");
+    env::set(WindowActive, false);
+    web.frame(32.0);
+    web.frame(48.0);
+    assert_eq!(web.next_wakeup(), Wakeup::Idle, "inactive: the pulse holds still and asks for none");
+    assert!(web.frame(64.0).is_none(), "and a frame would draw nothing");
+    env::set(WindowActive, true);
+    web.frame(80.0);
+    assert_eq!(web.next_wakeup(), Wakeup::Frame, "active again: it pulses on");
+    assert!(web.frame(400.0).is_some(), "and draws");
+}
+
+/// The pointer leaving the window (to the page, or to the accessibility
+/// mirror over the canvas) leaves nothing hovered: a hover background does
+/// not stay on the last element under it.
+#[test]
+fn the_pointer_leaving_the_window_ends_hover() {
+    let mut web = WebApp::rx(400.0, 300.0, |_| column()
+        .child(div().id(Ids::Toggle).size(Axes::BOTH, px(100.0)).when(State::Hover, |s| s.bg(rgb(0x2563eb))))
+        .into());
+    web.frame(0.0);
+    web.pointer_move(50.0, 50.0, Modifiers::default());
+    assert!(web.inspect(50.0, 50.0).contains("hover true"), "under the pointer: hovered");
+    web.pointer_leave();
+    assert!(!web.inspect(50.0, 50.0).contains("hover true"), "the pointer gone: not hovered");
+    assert_eq!(craft_ui::input::Input::parse("leave").map(|i| i.to_string()), Ok(String::from("leave")), "a script says it as `leave`");
+}

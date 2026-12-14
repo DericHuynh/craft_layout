@@ -662,6 +662,7 @@ impl crate::input::Host for Harness {
                 settle();
             }
             Input::PointerMove { x, y, modifiers } => events::pointer_move(x, y, modifiers),
+            Input::PointerLeave => events::pointer_leave(),
             Input::PointerDown { x, y, button, modifiers } => events::pointer_down(x, y, button, modifiers),
             Input::PointerUp { x, y, button, modifiers } => events::pointer_up(x, y, button, modifiers),
             Input::Wheel { x, y, dx, dy, modifiers } => events::wheel(x, y, (dx, dy), modifiers),
@@ -669,7 +670,7 @@ impl crate::input::Host for Harness {
                 TouchPhase::Start => events::touch_down(x, y, t),
                 TouchPhase::Move => events::touch_move(x, y, t),
                 TouchPhase::End => events::touch_up(x, y, t),
-                TouchPhase::Cancel => events::touch_cancel(),
+                TouchPhase::Cancel => events::touch_cancel(t),
             },
             Input::Compose(text) => crate::editing::compose(&text),
             Input::Commit(text) => crate::editing::commit(&text),

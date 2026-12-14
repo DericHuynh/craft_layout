@@ -290,13 +290,14 @@ impl Graph<'_> {
     }
 
     /// Whether choosing the layers now, from this frame's segments, gives
-    /// other scroll containers, other backdrops or other overlap layers
-    /// than the current choice.
+    /// other scroll containers, other backdrops or other effect layers
+    /// than the current choice: an element that mounted over an effect
+    /// layer this frame (a popover opened in a sheet) had no ink when the
+    /// layers were chosen, and compositing the layer over it would hide it.
     pub(crate) fn backdrops_changed(&self) -> bool {
-        let overlap = |layer: &&Layer| matches!(layer.kind, LayerKind::Effect(EffectLayer { overlap: true, .. }));
         let (scrolls, effects) = self.choose_layers();
         let current = self.compositor.layers.iter().filter(|layer| layer.is_scroll());
         !scrolls.iter().map(|l| (l.el, l.clear())).eq(current.map(|l| (l.el, l.clear())))
-            || !effects.iter().filter(overlap).map(|l| l.el).eq(self.compositor.layers.iter().filter(overlap).map(|l| l.el))
+            || !effects.iter().map(|l| l.el).eq(self.compositor.layers.iter().filter(|layer| !layer.is_scroll()).map(|l| l.el))
     }
 }

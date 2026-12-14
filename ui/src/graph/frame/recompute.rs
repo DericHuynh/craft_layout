@@ -551,6 +551,11 @@ impl Graph<'_> {
         // the frame.
         if self.flash_active() && self.in_flash_scope(el) && let Some(rect) = self.flash_ink_rect(el, self.viewport_px(), true) {
             self.flash_removed.push(rect);
+        } else {
+            // Flashes turned on later in the frame flash it whole
+            // (`record_flashes`): this went unrecorded (flashes off, or on
+            // only in scopes it is not in).
+            self.win.removed_unflashed = true;
         }
         self.damage_shown(el, dirty::FORCE);
         self.paint_dirty = true;

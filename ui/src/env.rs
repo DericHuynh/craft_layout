@@ -366,6 +366,38 @@ impl EnvKey for ReducedMotion {
     fn subtree(&self, _: &Ctx<'_>) -> Option<bool> { None }
 }
 
+/// Whether the window is shown and focused: endless decorative loops
+/// (a skeleton's pulse, a spinner; [`rx::loop_time`](crate::rx::loop_time))
+/// hold still while it is not, so an idle background window draws no
+/// frames. The host sets it (a web page from its visibility and focus).
+/// Window-wide.
+pub struct WindowActive;
+impl EnvKey for WindowActive {
+    const SUBTREE: bool = false;
+    type Value = bool;
+    fn default() -> bool { true }
+    fn window(&self) -> bool { crate::rx::window_active() }
+    fn set_window(&self, value: bool) { crate::rx::set_window_active(value) }
+    fn track(&self, cx: &Ctx<'_>) { crate::rx::env::track(cx, crate::rx::env::Env::Settings); }
+    fn subtree(&self, _: &Ctx<'_>) -> Option<bool> { None }
+}
+
+/// Whether frames record their updates for the host to flash
+/// ([`debug::set_flash_updates`](crate::debug::set_flash_updates)), read in
+/// a rule: an app's own control for the flashes follows the host's switch
+/// (a page's `flashUpdates(true)`), and setting this sets that switch.
+/// Window-wide.
+pub struct FlashUpdates;
+impl EnvKey for FlashUpdates {
+    const SUBTREE: bool = false;
+    type Value = bool;
+    fn default() -> bool { false }
+    fn window(&self) -> bool { crate::graph::flash_updates() }
+    fn set_window(&self, value: bool) { crate::graph::set_flash_updates(value) }
+    fn track(&self, cx: &Ctx<'_>) { crate::rx::env::track(cx, crate::rx::env::Env::Settings); }
+    fn subtree(&self, _: &Ctx<'_>) -> Option<bool> { None }
+}
+
 /// Whether the window is maximized: the host says, and a title bar shows
 /// restore instead of maximize. Window-wide.
 pub struct Maximized;

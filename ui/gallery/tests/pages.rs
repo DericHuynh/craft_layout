@@ -430,3 +430,41 @@ fn the_design_editor_drags_selects_deletes_and_undoes_in_scopes() {
     let (frame, rect) = (app.harness().bounds(Ds::Shape(1)), app.harness().bounds(Ds::Shape(7)));
     assert!(rect.x >= frame.x && rect.y >= frame.y, "inside the frame: {rect:?} {frame:?}");
 }
+
+/// On a phone, Browse's sheet scrolls under a finger, and a quick swipe
+/// coasts on after the finger lifts, or after the browser takes the touch
+/// away mid-swipe; with frames as a browser times them (16.7 ms, not whole
+/// steps of the fling's).
+#[test]
+fn the_browse_sheet_scrolls_and_flings_under_a_finger() {
+    use craft_ui_gallery::Page;
+    let mut app = WebApp::rx(390.0, 700.0, gallery);
+    app.check_frames();
+    app.frame(0.0);
+    app.harness().click("#Ids::Browse");
+    let mut now = 0.0;
+    for _ in 0..8 { now += 50.0; app.frame(now); }
+    let top = |app: &mut WebApp| app.harness().bounds(Page::Design).y;
+    // A swipe up over the sheet: 30 px every 10 ms, then lifted (kind 2)
+    // or taken away (kind 3).
+    for lift in [2, 3] {
+        let start = top(&mut app);
+        let (x, mut y, mut t) = (200.0, 600.0, now);
+        app.touch(1, x, y, t);
+        for _ in 0..8 { y -= 30.0; t += 10.0; app.touch(0, x, y, t); }
+        let panned = top(&mut app);
+        assert!(panned < start - 100.0, "kind {lift}: the sheet's content follows the finger ({start} to {panned})");
+        app.touch(lift, x, y, t);
+        now = t;
+        for _ in 0..10 { now += 16.7; app.frame(now); }
+        let coasted = top(&mut app);
+        assert!(coasted < panned - 150.0, "kind {lift}: it coasts on after the finger ({panned} to {coasted})");
+        for _ in 0..200 { now += 16.0; app.frame(now); }
+        // Back to the top for the next swipe.
+        app.touch(1, x, 300.0, now);
+        for i in 1..=40 { app.touch(0, x, 300.0 + 30.0 * i as f32, now + i as f64 * 40.0); }
+        now += 1700.0;
+        app.touch(2, x, 1500.0, now);
+        for _ in 0..4 { now += 16.0; app.frame(now); }
+    }
+}

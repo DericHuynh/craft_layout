@@ -502,7 +502,7 @@ pub fn spinner<'b>() -> Element<'b> {
         let color = crate::theme::colors().muted_foreground.resolve(&theme);
         let r = (bounds.width.min(bounds.height) / 2.0 - 1.5).max(1.0);
         let (x, y) = (bounds.width / 2.0, bounds.height / 2.0);
-        let start = (crate::rx::time(cx) / 1000.0 * core::f64::consts::TAU) as f32;
+        let start = (crate::rx::loop_time(cx) / 1000.0 * core::f64::consts::TAU) as f32;
         let end = start + 1.5 * core::f32::consts::PI;
         canvas.circle(x, y, r).stroke(color.with_alpha(0.2), 2.0);
         canvas.move_to(x + r * crate::math::cos(start), y + r * crate::math::sin(start))
@@ -515,7 +515,7 @@ pub fn spinner<'b>() -> Element<'b> {
 /// `Skeleton`, from the clock.
 pub fn skeleton<'b>() -> Element<'b> {
     div().look(&kit::<crate::looks::Skeleton>(&())).style_with(|cx, s| {
-        let phase = crate::math::cos64(crate::rx::time(cx) / 2000.0 * core::f64::consts::TAU) as f32;
+        let phase = crate::math::cos64(crate::rx::loop_time(cx) / 2000.0 * core::f64::consts::TAU) as f32;
         s.opacity(0.75 + 0.25 * phase)
     })
 }

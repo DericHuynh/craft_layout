@@ -139,6 +139,7 @@ impl Graph<'_> {
     /// (`crate::graph::set_flash_updates`, `rx::Element::flash_updates`).
     pub(super) fn record_flashes(&mut self, full: bool, canvas: IRect) {
         let mut moved = core::mem::take(&mut self.flash_layout);
+        let mut resized = core::mem::take(&mut self.win.flash_resized);
         let mut painted = core::mem::take(&mut self.flash_paint);
         let mut shown = core::mem::take(&mut self.flash_shown);
         let removed = core::mem::take(&mut self.flash_removed);
@@ -169,6 +170,8 @@ impl Graph<'_> {
         }
         moved.sort_unstable();
         moved.dedup();
+        resized.sort_unstable();
+        resized.dedup();
         // Where moved elements were goes with their layout flash; an
         // element that only showed anew or hid (no own repaint, no move)
         // flashes as a repaint.
@@ -186,8 +189,11 @@ impl Graph<'_> {
         let entries = painted_at.into_iter().chain(only_shown).map(|(el, rect)| (el, rect, crate::graph::UpdateKind::Paint)).chain(moved.into_iter().map(|(el, rect)| (el, rect, crate::graph::UpdateKind::Layout)));
         for (el, damaged, kind) in entries {
             if !self.in_flash_scope(el) { continue; }
-            // The flash covers what repainted; it follows the bounds.
-            let rect = self.flash_ink_rect(el, canvas, kind == crate::graph::UpdateKind::Layout);
+            // The flash covers what repainted; it follows the bounds. A
+            // move takes the subtree with it; a resize in place only its
+            // own box (a descendant it moved is listed itself).
+            let subtree = kind == crate::graph::UpdateKind::Layout && resized.binary_search(&el).is_err();
+            let rect = self.flash_ink_rect(el, canvas, subtree);
             let rect = match rect {
                 _ if damage::is_empty(&damaged) => rect,
                 Some(rect) => Some(damage::union(&rect, &damage::intersection(&damaged, &canvas))),

@@ -185,33 +185,39 @@ impl Shortcut {
         same_key(&self.key, key) && modifiers.shift == self.shift && modifiers.alt == self.alt && modifiers.control == control && modifiers.platform == command
     }
 
-    /// The shortcut as key-cap symbols (`⌘⇧S`, `F2`, `Esc`).
+    /// The shortcut as the platform writes it: key-cap symbols on Apple
+    /// platforms (`⌘⇧S`, `F2`, `Esc`), words joined by `+` elsewhere
+    /// (`Ctrl+Shift+S`). Which one follows the primary modifier
+    /// ([`platform::primary_is_command`](crate::platform::primary_is_command),
+    /// which a web host sets from the browser's OS).
     pub fn symbols(&self) -> String {
+        self.written(crate::platform::platform().primary_is_command())
+    }
+
+    /// `symbols` with Apple's key caps (`apple`) or words.
+    pub fn written(&self, apple: bool) -> String {
         use crate::strings::KitMessage;
         let word = |message: KitMessage| crate::strings::text(&message);
+        let command = self.command || (self.primary && apple);
+        let control = self.control || (self.primary && !apple);
         let mut out = String::new();
-        let primary_is_command = crate::platform::platform().primary_is_command();
-        let command = self.command || (self.primary && primary_is_command);
-        let control = self.control || (self.primary && !primary_is_command);
-        if command {
-            out.push('⌘');
+        if apple {
+            for (on, cap) in [(command, '⌘'), (control, '⌃'), (self.alt, '⌥'), (self.shift, '⇧')] {
+                if on { out.push(cap); }
+            }
+        } else {
+            for (on, name) in [(control, KitMessage::ControlKey), (self.alt, KitMessage::AltKey), (self.shift, KitMessage::ShiftKey), (command, KitMessage::SuperKey)] {
+                if on { out.push_str(&word(name)); out.push('+'); }
+            }
         }
-        if control {
-            out.push('⌃');
-        }
-        if self.alt {
-            out.push('⌥');
-        }
-        if self.shift {
-            out.push('⇧');
-        }
+        let named = |apple_cap: char, name: KitMessage| if apple { alloc::string::String::from(apple_cap) } else { word(name) };
         match &self.key {
             Key::Char(c) => out.extend(c.to_uppercase()),
-            Key::Enter => out.push('↵'),
+            Key::Enter => out.push_str(&named('↵', KitMessage::EnterKey)),
             Key::Escape => out.push_str(&word(KitMessage::EscapeKey)),
-            Key::Tab => out.push('⇥'),
-            Key::Backspace => out.push('⌫'),
-            Key::Delete => out.push('⌦'),
+            Key::Tab => out.push_str(&named('⇥', KitMessage::TabKey)),
+            Key::Backspace => out.push_str(&named('⌫', KitMessage::BackspaceKey)),
+            Key::Delete => out.push_str(&named('⌦', KitMessage::DeleteKey)),
             Key::Space => out.push_str(&word(KitMessage::SpaceKey)),
             Key::Left => out.push('←'),
             Key::Right => out.push('→'),
@@ -482,11 +488,17 @@ mod tests {
 
     #[test]
     fn symbols_read_as_key_caps() {
-        assert_eq!(crate::shortcut!("cmd-shift-s").symbols(), "⌘⇧S");
-        assert_eq!(crate::shortcut!("f2").symbols(), "F2");
-        assert_eq!(crate::shortcut!("esc").symbols(), "Esc");
-        assert_eq!(crate::shortcut!("backspace").symbols(), "⌫");
-        assert_eq!(crate::shortcut!("cmd-enter").symbols(), "⌘↵");
+        assert_eq!(crate::shortcut!("cmd-shift-s").written(true), "⌘⇧S");
+        assert_eq!(crate::shortcut!("mod-shift-s").written(true), "⌘⇧S");
+        assert_eq!(crate::shortcut!("f2").written(true), "F2");
+        assert_eq!(crate::shortcut!("esc").written(true), "Esc");
+        assert_eq!(crate::shortcut!("backspace").written(true), "⌫");
+        assert_eq!(crate::shortcut!("mod-enter").written(true), "⌘↵");
+        // Off Apple platforms, words: the primary modifier is Control.
+        assert_eq!(crate::shortcut!("mod-shift-s").written(false), "Ctrl+Shift+S");
+        assert_eq!(crate::shortcut!("mod-enter").written(false), "Ctrl+Enter");
+        assert_eq!(crate::shortcut!("backspace").written(false), "Backspace");
+        assert_eq!(crate::shortcut!("f2").written(false), "F2");
     }
 
     #[test]

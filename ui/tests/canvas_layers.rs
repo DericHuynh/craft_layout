@@ -90,3 +90,44 @@ fn a_scrolling_page_sends_its_layers_to_the_canvas_host() {
     craft_ui::debug::set_compositing(false);
     craft_ui::debug::set_clips_cut(false);
 }
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Sheeted { Open, Pick }
+impl Names<kind::Id> for Sheeted {}
+
+/// A select opened inside an open sheet: its list is a portal, painted
+/// after the sheet and over it, and mounted with no ink when the frame
+/// chose its layers. Composited over the list, the sheet's layer (its
+/// opaque interior copied from tiles) would hide it; the choice made again
+/// from the frame's segments drops it.
+#[test]
+fn a_list_opened_in_a_sheet_is_not_composited_under_it() {
+    use craft_ui::components::Edge;
+    use craft_ui::rx::components::{Button, Select, Sheet};
+    craft_ui::debug::set_compositing(true);
+    let mut app = WebApp::rx(390.0, 700.0, |_| craft_ui::rx::view(|cx| {
+        let open = cx.input(false);
+        let value = cx.input(None::<&'static str>);
+        column().size_full()
+            .child(Button::new(Text::untranslated("Browse")).id(Sheeted::Open).on_click(move |cx| cx[open] = true))
+            .child(Sheet::new(open).edge(Edge::Bottom).size(px(500.0)).title(Text::untranslated("Browse"))
+                .content(move |_| Select::new(value).id(Sheeted::Pick).items(vec!["Apple", "Banana", "Cherry"]).into()))
+    }).into());
+    app.check_frames();
+    let mut now = 0.0;
+    let mut step = |app: &mut WebApp, frames: usize| {
+        for _ in 0..frames {
+            now += 16.7;
+            app.frame(now);
+        }
+    };
+    step(&mut app, 2);
+    app.harness().click(Sheeted::Open);
+    step(&mut app, 40);
+    assert!(read(app.layers()).0.iter().any(|l| l.1 != 0), "the open sheet composites as an effect layer");
+    app.harness().click(Sheeted::Pick);
+    step(&mut app, 1);
+    let (layers, _) = read(app.layers());
+    assert!(layers.iter().all(|l| l.1 == 0), "no effect layer over the open list: {layers:?}");
+    craft_ui::debug::set_compositing(false);
+}

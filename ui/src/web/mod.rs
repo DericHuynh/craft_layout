@@ -485,6 +485,9 @@ impl WebApp {
 
     pub fn pointer_down(&mut self, x: f32, y: f32, button: MouseButton, modifiers: Modifiers) { self.device(Input::PointerDown { x, y, button, modifiers }) }
 
+    /// The pointer left the canvas: nothing is hovered.
+    pub fn pointer_leave(&mut self) { self.device(Input::PointerLeave) }
+
     pub fn pointer_up(&mut self, x: f32, y: f32, button: MouseButton, modifiers: Modifiers) { self.device(Input::PointerUp { x, y, button, modifiers }) }
 
     pub fn wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32, modifiers: Modifiers) { self.device(Input::Wheel { x, y, dx, dy, modifiers }) }

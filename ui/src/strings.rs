@@ -1530,6 +1530,16 @@ pub enum KitMessage {
     #[text("PgUp")] PageUpKey,
     #[text("PgDn")] PageDownKey,
     #[text("Menu")] MenuKey,
+    /// Modifiers and keys as shortcuts name them off Apple platforms
+    /// (`Ctrl+Shift+S`), where key-cap symbols are not the custom.
+    #[text("Ctrl")] ControlKey,
+    #[text("Alt")] AltKey,
+    #[text("Shift")] ShiftKey,
+    #[text("Super")] SuperKey,
+    #[text("Enter")] EnterKey,
+    #[text("Tab")] TabKey,
+    #[text("Backspace")] BackspaceKey,
+    #[text("Del")] DeleteKey,
     /// A rating's value as assistive technology reads it.
     #[text("{0} of {1}")] RatingOf(usize, usize),
     /// A one-time code field with no name of its own.

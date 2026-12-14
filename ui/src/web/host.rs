@@ -81,6 +81,7 @@ pub fn pointer(kind: u32, x: f32, y: f32, button_code: u32, modifier_bits: u32) 
     with_app(|app| match kind {
         0 => app.pointer_move(x, y, modifiers),
         1 => app.pointer_down(x, y, button, modifiers),
+        3 => app.pointer_leave(),
         _ => app.pointer_up(x, y, button, modifiers),
     });
 }
@@ -347,7 +348,8 @@ pub fn script() -> usize {
 
 /// The platform's preferences (`crate::condition::Pref`), from media
 /// queries: 0 dark, 1 reduced motion, 2 high contrast, 3 coarse pointer,
-/// 4 print.
+/// 4 print; 5, the browser runs on an Apple OS; 6, the page is shown and
+/// focused.
 pub fn pref(code: u32, on: bool) {
     match code {
         0 => crate::env::set(crate::env::Pref(crate::condition::Pref::Dark), on),
@@ -355,6 +357,11 @@ pub fn pref(code: u32, on: bool) {
         2 => crate::env::set(crate::env::Pref(crate::condition::Pref::HighContrast), on),
         3 => crate::env::set(crate::env::Pref(crate::condition::Pref::CoarsePointer), on),
         4 => crate::env::set(crate::env::Pref(crate::condition::Pref::Print), on),
+        // The browser's OS is Apple's: the primary modifier is Command,
+        // and shortcuts show as key caps (`env::PrimaryIsCommand`).
+        5 => crate::env::set(crate::env::PrimaryIsCommand, Some(on)),
+        // The page is shown and focused (`env::WindowActive`).
+        6 => crate::env::set(crate::env::WindowActive, on),
         _ => {}
     }
 }

@@ -16,6 +16,7 @@ crate::local::ui_local! {
     pub(super) static CLIPS_CUT: core::cell::Cell<bool> = core::cell::Cell::new(false);
     pub(super) static PIXEL_MOVES: core::cell::Cell<bool> = core::cell::Cell::new(pixel_moves_by_default());
     pub(super) static FLASH_UPDATES: core::cell::Cell<bool> = core::cell::Cell::new(false);
+    pub(super) static FLASH_TURNED_ON: core::cell::Cell<bool> = core::cell::Cell::new(false);
     pub(super) static UPDATES: core::cell::RefCell<Vec<Update>> = core::cell::RefCell::new(Vec::new());
     pub(super) static LAST_UPDATES: core::cell::RefCell<Vec<Update>> = core::cell::RefCell::new(Vec::new());
 }
@@ -58,10 +59,22 @@ pub struct Update {
 /// subtree, whatever this says. Off by default: with this off and no
 /// element asking, nothing is recorded.
 pub fn set_flash_updates(on: bool) {
-    FLASH_UPDATES.with(|cell| cell.set(on));
+    // Rules reading it (`env::FlashUpdates`) follow it: an app's own
+    // setting for them and the host's switch are one.
+    if FLASH_UPDATES.with(|cell| cell.replace(on)) != on {
+        crate::rx::env::changed(crate::rx::env::Env::Settings);
+        // What changed earlier in the frame they turned on in went
+        // unrecorded: that frame flashes whole (`take_flash_turned_on`).
+        FLASH_TURNED_ON.with(|cell| cell.set(on));
+    }
     if !on {
         UPDATES.with(|u| u.borrow_mut().clear());
     }
+}
+
+/// Whether the flashes turned on since the last frame recorded them.
+pub(crate) fn take_flash_turned_on() -> bool {
+    FLASH_TURNED_ON.with(|cell| cell.replace(false))
 }
 
 /// Whether frames record their updates (`set_flash_updates`).

@@ -40,12 +40,18 @@ impl Graph<'_> {
         let flash = self.flash_active();
         // Carried rows moved: their rectangles changed.
         let mut moved = self.tree.take_moved();
-        moved.extend(carried.iter().map(|&(el, _)| el));
         // Moved and carried rows (among them), slid or not, for the update
-        // flashes.
+        // flashes; those the layout resized at the corner they were
+        // painted at (not carried: a carry moves) flash as their own box.
         if flash {
+            if geometry::framed() {
+                let resized: Vec<El> = moved.iter().copied().filter(|&el| self.data(el).is_some_and(|data| data.painted != 0 && data.at() == offset_px(&self.tree, el))).collect();
+                self.win.flash_resized.extend(resized);
+            }
             self.flash_layout.extend(moved.iter().copied());
+            self.flash_layout.extend(carried.iter().map(|&(el, _)| el));
         }
+        moved.extend(carried.iter().map(|&(el, _)| el));
         let slid = self.slide(&carried, &once);
         // Marked by index: the moves and the carried test each in O(1).
         let mark: Vec<bool> = if slid.is_empty() { Vec::new() } else {

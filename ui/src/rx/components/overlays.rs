@@ -182,9 +182,10 @@ impl<'b> From<Dialog<'b>> for View<'b> {
                 if let Some(t) = name.as_ref().or(title.as_ref()) { panel = panel.aria_label(t.clone()); }
                 if let Some(content) = content {
                     // A sheet's body takes the height between header and
-                    // footer; a dialog's is its content's.
+                    // footer, and scrolls what does not fit (a long menu
+                    // on a phone); a dialog's is its content's.
                     let body = div().text_sm().child(content(cx));
-                    panel = if sheet.is_some() { panel.child(body.min_h_0().flex_1()) } else { panel.child(body) };
+                    panel = if sheet.is_some() { panel.child(body.min_h_0().flex_1().scroll_y()) } else { panel.child(body) };
                 }
                 if let Some(footer) = footer { panel = panel.child(crate::rx::row().items_center().justify_end().gap_2().child(footer(cx))); }
                 if close_button {

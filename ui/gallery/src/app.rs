@@ -179,11 +179,18 @@ fn shell<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
     // rendered. The page draws them (`craft_updates` in craft-canvas.js).
     // They are scoped: the storybook's UI (the root, popovers and toasts
     // included), the components (each under `themes.components`), both or
-    // neither. Starts as the page set it (`?flash`: both), which the
-    // setting then takes over from.
+    // neither. The setting and the host's switch (`env::FlashUpdates`: a
+    // page's `?flash` or `flashUpdates(..)`, the window's) are one: the
+    // switch is on exactly while both are (the scopes say for their own
+    // elements; the switch for the rest, and for what is gone), and turned
+    // from outside, the setting follows.
+    use craft_ui::env::{self as env, FlashUpdates};
     let flash = if craft_ui::debug::flash_updates() { FlashScope::Both } else { FlashScope::Off };
     let themes = Themes::new(cx, flash);
-    cx.effect(move |cx| cx[themes.flash], |_, _| craft_ui::debug::set_flash_updates(false));
+    cx.effect(move |cx| cx[themes.flash], |_, scope| env::set(FlashUpdates, scope == FlashScope::Both));
+    cx.effect(move |cx| env::get(cx, FlashUpdates), move |cx, on| {
+        if on != (cx[themes.flash] == FlashScope::Both) { cx[themes.flash] = if on { FlashScope::Both } else { FlashScope::Off }; }
+    });
     // Notifications pushed from any page show in one corner.
     let toasts = rx::components::Toasts::new(cx);
     // The tasks outlive the Tasks page: they stay while you browse, and the
@@ -280,6 +287,8 @@ fn link<'b>(nav: Nav<'b>, to: Open, icon: IconName, colors_of: (u32, u32), title
         .text_sm()
         .cursor_pointer()
         .when(State::Hover, |s| s.bg(colors().accent))
+        // The open page is the selected link, for a screen reader too.
+        .state(State::Selected, selected)
         .style_with(move |cx, s| {
             let s = if selected(cx) { s.bg(colors().accent).font_semibold().text_color(colors().foreground) } else { s.font_medium().text_color(colors().muted_foreground) };
             if matches(&cx[nav.query], key) { s } else { s.hidden() }

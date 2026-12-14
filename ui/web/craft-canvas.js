@@ -6,7 +6,7 @@
 //   memory
 //   craft_start(width, height)            craft_resize(width, height)
 //   craft_pixel_scale(devicePixelRatio)   (optional: snap edges to device pixels)
-//   craft_pointer(kind, x, y, button, modifiers)   kind 0 move, 1 down, 2 up
+//   craft_pointer(kind, x, y, button, modifiers)   kind 0 move, 1 down, 2 up, 3 leave
 //   craft_wheel(x, y, dx, dy, modifiers)  craft_key(code, modifiers)
 //   craft_touch(kind, x, y, time_ms)      kind 0 move, 1 down, 2 up, 3 cancel
 //   craft_frame(now) -> words (0 when nothing changed), craft_frame_ptr()
@@ -312,7 +312,7 @@ export async function run(canvas, source, options = {}) {
     const env = { width: canvas.width, height: canvas.height, dpr, glyphPath, iconPath, imageSource };
     const layersLen = root ? k.craft_layers_len() : 0;
     if (layersLen === 0) {
-      drawFrame(u, ctx, env);
+      stats.drawnArea += drawFrame(u, ctx, env);
       return;
     }
     if (root.canvas.width !== canvas.width || root.canvas.height !== canvas.height) {
@@ -320,7 +320,7 @@ export async function run(canvas, source, options = {}) {
       root.canvas.height = canvas.height;
     }
     const layers = new Uint32Array(k.memory.buffer, k.craft_layers_ptr(), layersLen).slice();
-    drawFrame(u, root, env);
+    stats.drawnArea += drawFrame(u, root, env);
     drawLayers(layers, ctx, root.canvas, tiles, env);
   }
 
@@ -335,9 +335,18 @@ export async function run(canvas, source, options = {}) {
   // (`craft_touch`, kind 0 move, 1 down, 2 up, 3 cancel). Only the primary
   // finger counts.
   const touch = (e) => e.pointerType === 'touch' && k.craft_touch;
+  // Every touch gesture is the app's: the browser neither pans, zooms nor
+  // takes the touch away (a pointercancel mid-pan, which would stop it
+  // without its fling).
+  canvas.style.touchAction = 'none';
   canvas.addEventListener('pointermove', (e) => {
     if (touch(e)) { if (e.isPrimary) k.craft_touch(0, ...point(e), e.timeStamp); return; }
     k.craft_pointer(0, ...point(e), button(e), modifiers(e));
+  });
+  // The pointer left the canvas (to the page, or to the accessibility
+  // mirror's elements over it): nothing in the app stays hovered.
+  canvas.addEventListener('pointerleave', (e) => {
+    if (!touch(e)) k.craft_pointer(3, 0, 0, 0, modifiers(e));
   });
   canvas.addEventListener('pointerdown', (e) => {
     try { canvas.setPointerCapture(e.pointerId); } catch { /* a synthetic pointer */ }
@@ -609,6 +618,19 @@ export async function run(canvas, source, options = {}) {
       k.craft_pref(code, list.matches ? 1 : 0);
       list.addEventListener('change', (e) => k.craft_pref(code, e.matches ? 1 : 0));
     });
+    // The OS, for shortcuts: Command is primary on Apple's (⌘S), Control
+    // elsewhere (Ctrl+S).
+    const os = navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || '';
+    k.craft_pref(5, /mac|iphone|ipad|ipod/i.test(os) ? 1 : 0);
+    // Shown and focused: endless loops (a skeleton's pulse) hold still
+    // otherwise, and an idle background page draws nothing. (A page in a
+    // frame starts unfocused: it counts as active until it loses focus.)
+    let blurred = false;
+    const active = () => k.craft_pref(6, document.visibilityState === 'visible' && !blurred ? 1 : 0);
+    document.addEventListener('visibilitychange', active);
+    window.addEventListener('focus', () => { blurred = false; active(); });
+    window.addEventListener('blur', () => { blurred = true; active(); });
+    active();
   }
   // A tool locale for scripts and layout checks: `?locale=identity|pseudo`.
   const locale = { identity: 1, pseudo: 2 }[new URLSearchParams(location.search).get('locale')];
@@ -643,8 +665,12 @@ export async function run(canvas, source, options = {}) {
   const LAYOUT = '#a855f7';
   const FULL = '#ef4444';
   // Totals since the last `flashStats()`, for tools that audit what each
-  // interaction repaints and lays out.
-  const blankStats = () => ({ frames: 0, paint: 0, paintArea: 0, layout: 0, layoutArea: 0, full: 0 });
+  // interaction repaints and lays out. The flashes say what changed:
+  // `paintArea` what elements repainted, `layoutArea` where elements moved
+  // or resized (the GPU renderer moves moved content as it is). `drawnArea`
+  // is what the 2D renderer cleared and redrew, its passes' device pixels,
+  // moved content included (null with the GPU renderer).
+  const blankStats = () => ({ frames: 0, paint: 0, paintArea: 0, layout: 0, layoutArea: 0, full: 0, drawnArea: gpu ? null : 0 });
   let stats = blankStats();
   const flashStats = () => { const s = stats; stats = blankStats(); return s; };
   const collectFlashes = (now) => {
@@ -929,6 +955,7 @@ export function syncAccessibility(layer, nodes, act, canvas = null) {
 // paints the same pixels whatever was drawn before it in the frame: the
 // premise that lets an incremental frame replay only part of the scene.
 //
+// Returns the device pixels its passes redrew.
 // `env` supplies `width` and `height` (the canvas, in device pixels),
 // `dpr`, `glyphPath(font, id)` and `iconPath(id)`, and optionally
 // `path2d(d)` (a Path2D of SVG path data), `imageSource(id)` (what to
@@ -967,6 +994,9 @@ export function drawFrame(u, c, env) {
   const full = u[2] === 1;
   const passes = u[3];
   let at = 4;
+  // The device pixels the passes cleared and redrew, overlaps counted
+  // again (the frame's cost), returned.
+  let drawn = 0;
   for (let p = 0; p < passes; p++) {
     if (at + 5 > u.length) bad('a pass past the end', at);
     const [x0, y0, x1, y1] = [u[at] | 0, u[at + 1] | 0, u[at + 2] | 0, u[at + 3] | 0];
@@ -995,6 +1025,7 @@ export function drawFrame(u, c, env) {
     }
     replay(start, at);
     c.restore();
+    drawn += w * h;
   }
   if (at !== u.length) bad('words after the last pass', at);
 
@@ -1311,6 +1342,7 @@ export function drawFrame(u, c, env) {
     }
     if (depth !== 0) bad('a clip left open', end);
   }
+  return drawn;
 }
 
 const TILE = 256;

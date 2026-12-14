@@ -62,7 +62,7 @@ pub enum OverlaysChoice {
 use OverlaysMsg as M;
 
 
-const ACTIONS: [(OverlaysChoice, IconName, Shortcut); 4] = [(OverlaysChoice::Rename, IconName::Pencil, craft_ui::shortcut!("f2")), (OverlaysChoice::Duplicate, IconName::Copy, craft_ui::shortcut!("cmd-d")), (OverlaysChoice::Share, IconName::Send, craft_ui::shortcut!("cmd-shift-s")), (OverlaysChoice::Delete, IconName::Trash, craft_ui::shortcut!("backspace"))];
+const ACTIONS: [(OverlaysChoice, IconName, Shortcut); 4] = [(OverlaysChoice::Rename, IconName::Pencil, craft_ui::shortcut!("f2")), (OverlaysChoice::Duplicate, IconName::Copy, craft_ui::shortcut!("mod-d")), (OverlaysChoice::Share, IconName::Send, craft_ui::shortcut!("mod-shift-s")), (OverlaysChoice::Delete, IconName::Trash, craft_ui::shortcut!("backspace"))];
 
 /// The page on the new API (`craft_ui::rx`).
 pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {

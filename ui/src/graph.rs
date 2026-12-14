@@ -281,6 +281,10 @@ pub(crate) struct WindowState {
     /// With update flashes on: the elements layout moved or resized this
     /// frame (`take_moved`), for `paint_frame` to record.
     flash_layout: Vec<El>,
+    /// Among `flash_layout`, those whose corner stayed: resized in place,
+    /// their descendants unmoved by it (a descendant that moved is listed
+    /// itself), so their flash is their own box, not their subtree's.
+    flash_resized: Vec<El>,
     /// Elements whose paint changed this frame, while flashes are on,
     /// each with what it damaged on the canvas (its old and new ink where
     /// they differ; empty when not known, in a layer's space).
@@ -288,6 +292,8 @@ pub(crate) struct WindowState {
     /// Where elements removed since the last frame showed, while flashes
     /// are on.
     flash_removed: Vec<IRect>,
+    /// An element went while flashes were off, since the last frame.
+    removed_unflashed: bool,
     /// What damage of an element's whole showing (`damage_shown`: where it
     /// was, as it moves or hides) took on the canvas, while flashes are on.
     flash_shown: Vec<(El, IRect)>,

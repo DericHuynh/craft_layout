@@ -17,7 +17,7 @@ cargo build --release --target wasm32-unknown-unknown $features
 # Cargo.lock) finishes the module. The pages load it with craft-canvas.js,
 # which supplies the one import wasm-bindgen adds; the JS glue is not needed.
 out=$(mktemp -d)
-wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section --out-dir "$out" target/wasm32-unknown-unknown/release/craft_ui_wasm_demo.wasm
+wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section --out-dir "$out" "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/craft_ui_wasm_demo.wasm"
 cp "$out/craft_ui_wasm_demo_bg.wasm" "www/$module.wasm"
 rm -r "$out"
 cp ../web/craft-canvas.js www/

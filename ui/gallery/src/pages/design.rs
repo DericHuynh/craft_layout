@@ -22,6 +22,16 @@ use craft_ui::prelude::*;
 use craft_ui::rx;
 use craft_ui::rx::Model;
 
+/// The editor's commands, bound to keys in the keymap: the platform's
+/// undo and redo (Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y; Command on Apple).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum EditorAction {
+    Undo,
+    Redo,
+}
+
+impl craft_ui::keymap::Action for EditorAction {}
+
 /// The ids this file names.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[allow(dead_code)]
@@ -256,12 +266,18 @@ pub fn page<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
         let selected = cx.which(move |cx| cx[doc.selected]);
         cx.alloc(Env { doc, shapes, whole, selected, drag: Cell::new(None), undo: RefCell::new(Vec::new()), redo: RefCell::new(Vec::new()), runs: Default::default(), live: Default::default() })
     };
+    craft_ui::keymap::rebind(EditorAction::Undo, [craft_ui::shortcut!("mod-z")]);
+    craft_ui::keymap::rebind(EditorAction::Redo, [craft_ui::shortcut!("mod-shift-z"), craft_ui::shortcut!("mod-y")]);
     rx::div()
         .gap_6()
         .child(heading(M::Title, M::Subtitle))
         .child(card()
             .child(card_title(M::AppTitle, rx::div()))
+            // Undo and redo while focus is in the editor (a text field
+            // in it undoes its own text first).
             .child(rx::div().rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
+                .on(EditorAction::Undo, move |cx, _| undo(cx, env))
+                .on(EditorAction::Redo, move |cx, _| redo(cx, env))
                 .child(rx::div().p_1().border_b_1().border_color(Sides::ALL, colors().border).child(toolbar(env)))
                 .child(rx::row().flex_wrap().items_stretch()
                     .child(layers(env).flex_basis(px(180.0)).grow(1.0))
@@ -576,7 +592,9 @@ fn inspector<'b>(env: &'b Env<'b>) -> rx::Element<'b> {
         let id = row.cx[row.item];
         panel(row.cx, env, id)
     });
-    rx::div().p_3().gap_3().border_l_1().border_color(Sides::ALL, colors().border).min_w_0()
+    // As tall as the canvas at most, scrolling past it: selecting a shape
+    // does not resize the editor (and move the page under it).
+    rx::div().p_3().gap_3().border_l_1().border_color(Sides::ALL, colors().border).min_w_0().max_h(px(420.0)).overflow_y_scroll()
         .child(rx::div().text_xs().font_semibold().text_color(colors().muted_foreground).child(rx::label(M::Inspector)))
         .child(rx::show(move |cx| cx[env.doc.selected] == 0).then(|_| rx::div().text_sm().text_color(colors().muted_foreground).child(rx::label(M::NothingSelected)).into()))
         .child(panel)

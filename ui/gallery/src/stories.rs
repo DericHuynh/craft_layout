@@ -337,7 +337,7 @@ fn parts<'b>(cx: &mut rx::Ui<'b>, story: Story) -> Parts<'b> {
             Parts { canvas, code, controls: alloc::vec![(M::ArgName, text_arg(name, M::ArgName)), (M::ArgSize, choice(size, &[M::Small, M::Medium, M::Large]))] }
         }
         Story::Kbd => {
-            let keys = cx.input(String::from("cmd-shift-p"));
+            let keys = cx.input(String::from("mod-shift-p"));
             let canvas = live(move |cx| cx[keys].clone(), |_, keys| {
                 let symbols = craft_ui::keymap::Shortcut::parse(&keys).map(|s| s.symbols()).unwrap_or(keys.clone());
                 Kbd::new(Text::data(symbols)).into()

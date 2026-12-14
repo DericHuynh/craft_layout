@@ -129,6 +129,37 @@ pub(super) fn clock<'b>() -> Input<'b, f64> {
 /// it runs again each frame.
 pub fn time(cx: &Ctx<'_>) -> f64 { cx[clock()] }
 
+// Endless loops' clock (`loop_time`): the time they hold at while the
+// window is inactive, else `None` (they follow the animation clock).
+crate::local::window_local! {
+    pub(super) static HELD: core::cell::Cell<Option<Input<'static, Option<f64>>>> = core::cell::Cell::new(None);
+    static ACTIVE: core::cell::Cell<bool> = core::cell::Cell::new(true);
+}
+
+/// The clock for an endless decorative loop (a skeleton's pulse, a
+/// spinner), tracked: the animation clock while the window is active,
+/// held still while it is hidden or not focused
+/// ([`env::WindowActive`](crate::env::WindowActive)), when a loop reading
+/// it needs no frames. A motion that ends (a transition) reads [`time`].
+pub fn loop_time(cx: &Ctx<'_>) -> f64 {
+    match HELD.with(|h| h.get()).map(|held| cx[held.within()]) {
+        Some(Some(at)) => at,
+        _ => time(cx),
+    }
+}
+
+/// Whether the window is active (`env::WindowActive`).
+pub(crate) fn window_active() -> bool { ACTIVE.with(|a| a.get()) }
+
+/// The host says the window is shown and focused, or not: endless loops
+/// hold still while it is not (`loop_time`), from the next settle.
+pub(crate) fn set_window_active(active: bool) {
+    if ACTIVE.with(|a| a.replace(active)) != active {
+        DUE.with(|due| due.set(true));
+        super::env::changed(super::env::Env::Settings);
+    }
+}
+
 /// Whether something animates: a rule reads the animation clock (an
 /// easing transition, a spinner, a canvas that reads `time`). Nothing
 /// reading it, the window needs no frames.
@@ -211,8 +242,15 @@ pub(crate) fn tick() {
     for action in actions { crate::events::run_actions(&[action]); }
     let Some(clock) = CLOCK.with(|c| c.get()) else { return };
     let now = crate::app::animation_time();
+    let held = HELD.with(|h| h.get());
+    let active = window_active();
     // In a transaction: effects that read the clock deliver at its end.
-    with_root(|cx| cx.transaction(|cx| cx.set(clock, now)));
+    with_root(|cx| cx.transaction(|cx| {
+        cx.set(clock, now);
+        // Loops hold where they were as the window goes inactive, and
+        // follow the clock again as it comes back.
+        if let Some(held) = held && cx[held].is_none() != active { cx.set(held, (!active).then_some(now)); }
+    }));
 }
 
 /// Mounts `app` inside the element `at` (an id the old API gave it).
@@ -286,6 +324,8 @@ pub(super) fn ensure_root() {
         root.defer_past_round_limit(true);
         let clock: Input<'static, f64> = root.input(crate::app::animation_time());
         CLOCK.with(|c| c.set(Some(clock)));
+        let held: Input<'static, Option<f64>> = root.input((!window_active()).then(crate::app::animation_time));
+        HELD.with(|h| h.set(Some(held)));
         super::env::install(&mut root);
         super::bind::install(&mut root);
         super::layout::install(&mut root);

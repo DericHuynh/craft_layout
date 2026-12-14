@@ -36,6 +36,8 @@ pub enum Input<'a> {
     Resize(f32, f32),
     /// The pointer moving to a window point.
     PointerMove { x: f32, y: f32, modifiers: Modifiers },
+    /// The pointer left the window: nothing under it is hovered (`leave`).
+    PointerLeave,
     /// A button going down at a point.
     PointerDown { x: f32, y: f32, button: MouseButton, modifiers: Modifiers },
     /// A button coming up at a point.
@@ -122,10 +124,12 @@ impl<'a> Input<'a> {
     ///   `resize:WIDTHxHEIGHT`;
     /// - a device's: `move:X,Y`, `down:X,Y:BUTTON`, `up:X,Y:BUTTON`,
     ///   `wheel:X,Y:DX,DY`, each with modifiers after (`down:4,8:left:shift+cmd`),
+    ///   `leave` (the pointer left the window),
     ///   buttons `left`, `right`, `middle`; `touch:PHASE:X,Y:T` (`start`,
     ///   `move`, `end`, `cancel`); `compose:TEXT`, `commit:TEXT`,
     ///   `paste:TEXT`; `drop:X,Y:PATH|PATH`.
     pub fn parse(text: &'a str) -> Result<Self, String> {
+        if text == "leave" { return Ok(Input::PointerLeave); }
         let (verb, rest) = text.split_once(':').ok_or_else(|| format!("{text:?}: expected verb:argument"))?;
         Ok(match verb {
             "click" => Input::Click(target(rest)),
@@ -280,6 +284,7 @@ impl fmt::Display for Input<'_> {
             Input::Wait(ms) => write!(f, "wait:{ms}"),
             Input::Resize(w, h) => write!(f, "resize:{w}x{h}"),
             Input::PointerMove { x, y, modifiers } => { write!(f, "move:{x},{y}")?; write_modifiers(f, modifiers) }
+            Input::PointerLeave => f.write_str("leave"),
             Input::PointerDown { x, y, button, modifiers } | Input::PointerUp { x, y, button, modifiers } => {
                 let verb = if matches!(self, Input::PointerDown { .. }) { "down" } else { "up" };
                 let name = match button { MouseButton::Left => "left", MouseButton::Right => "right", _ => "middle" };

@@ -277,7 +277,11 @@ impl Graph<'_> {
         self.paint_dirty = self.compositor.needs_frames(frame);
         // A full frame repaints everything: nothing to move.
         let moves = if full { self.moves.clear(); Vec::new() } else { core::mem::take(&mut self.moves) };
-        self.record_flashes(full, canvas);
+        // The frame the flashes turned on in flashes whole if what went
+        // before they did went unrecorded (a menu closing as its choice
+        // turns them on).
+        let unrecorded = core::mem::take(&mut self.win.removed_unflashed);
+        self.record_flashes(full || (crate::graph::take_flash_turned_on() && unrecorded), canvas);
         Frame { moves, damage, passes, full, layers, retired, composited: self.compositing, composite }
     }
 }

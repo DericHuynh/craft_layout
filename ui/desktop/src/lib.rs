@@ -485,6 +485,7 @@ impl ApplicationHandler for Runner {
                 state.pointer = (x as f32 / scale, y as f32 / scale);
                 state.app.pointer_move(state.pointer.0, state.pointer.1, state.modifiers);
             }
+            WindowEvent::CursorLeft { .. } => state.app.pointer_leave(),
             WindowEvent::MouseInput { state: pressed, button, .. } => {
                 let button = match button {
                     winit::event::MouseButton::Right => MouseButton::Right,
