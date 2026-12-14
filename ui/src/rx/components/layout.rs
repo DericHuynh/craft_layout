@@ -47,7 +47,7 @@ impl<'b> From<Header<'b>> for View<'b> {
             root = root.child(div().role(Role::Heading(2)).font_semibold().text_no_wrap().child(t.element()));
         }
         root = root.child(end_box.flex_1());
-        root.style.refine(&style);
+        root.take_app_style(&style);
         root.id = id;
         root.into()
     }
@@ -157,7 +157,7 @@ fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, 
     if let Some(prefix) = prefix { root = root.child(prefix); }
     root = root.child(list);
     if let Some(suffix) = suffix { root = root.child(suffix); }
-    root.style.refine(&style);
+    root.take_app_style(&style);
     root.id = id;
     root.into()
 }
@@ -190,7 +190,7 @@ impl<'b> From<Collapsible<'b>> for View<'b> {
             let mut root = div();
             if let Some(trigger) = trigger { root = root.child(crate::rx::row().items_center().child(trigger)); }
             root = root.child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| match content { Some(f) => f(cx), None => View::empty() }));
-            root.style.refine(&style);
+            root.take_app_style(&style);
             root
         })
     }
@@ -321,7 +321,7 @@ impl<'b, V: Clone + PartialEq + 'static> From<Accordion<'b, V>> for View<'b> {
                 if index + 1 < count { section = section.look(&look(AccordionPart::Divider)); }
                 root = root.child(section);
             }
-            root.style.refine(&style);
+            root.take_app_style(&style);
             root
         })
     }
@@ -419,7 +419,7 @@ fn pagination<'b>(cx: &mut Ui<'b>, p: Pagination<'b>) -> View<'b> {
         root = root.child(nav(true));
         if !compact { root = root.child(crate::rx::row().items_center().gap_1().child(pages)); }
         root = root.child(nav(false));
-        root.style.refine(&style);
+        root.take_app_style(&style);
         root.id = id;
         root.into()
     }

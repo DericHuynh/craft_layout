@@ -20,7 +20,7 @@ mod values;
 pub use values::{Axes, BorderStyle, Corners, Cursor, FontStyle, Px, Radius, Relative, Sides, TextOverflow, Visibility, WhiteSpace, px, relative, space};
 
 pub use refinement::{BaseColor, Color, Fill, FontChoice, FontWeight, InsetValue, StyleRefinement, conic_gradient, linear_gradient, radial_gradient};
-pub(crate) use refinement::{ALL, B, BL, BR, L, R, T, TL, TR};
+pub(crate) use refinement::{ALL, B, BL, BR, L, R, T, TL, TR, Tint};
 #[doc(hidden)]
 pub use refinement::Op;
 pub use styled::{Aligns, ContainerStyle, GridStyle, Grows, Insets, ItemOps, Margins, Orders, SequenceStyle, Spans, Styled};
@@ -619,6 +619,9 @@ pub struct Style {
     pub basis: Option<Length>,
     pub z: i32,
     pub bg: Option<Background>,
+    /// The tint mixed into `bg` (`Styled::tint`; a kit state's over an
+    /// app's own background), and how much: kept for the inspector.
+    pub tint: Option<(Rgba, f32)>,
     pub border: [f32; 4],
     /// Top, right, bottom, left; `None` is the theme's border color.
     pub border_color: [Option<Rgba>; 4],
@@ -737,6 +740,7 @@ impl Default for Style {
             basis: None,
             z: 0,
             bg: None,
+            tint: None,
             border: [0.0; 4],
             border_color: [None; 4],
             dashed: false,

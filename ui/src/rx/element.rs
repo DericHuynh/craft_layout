@@ -115,7 +115,7 @@ impl<'b> View<'b> {
     pub(crate) fn styled_tops(self, style: &StyleRefinement) -> View<'b> {
         match self.0 {
             Inner::Empty => View(Inner::Empty),
-            Inner::Element(mut element) => { element.style.refine(style); View(Inner::Element(element)) }
+            Inner::Element(mut element) => { element.take_app_style(style); View(Inner::Element(element)) }
             Inner::Many(views) => View(Inner::Many(views.into_iter().map(|view| view.styled_tops(style)).collect())),
             Inner::Styled(mut own, view) => { own.refine(style); view.styled_tops(&own) }
             other => View(Inner::Styled(Box::new(style.clone()), Box::new(View(other)))),
@@ -127,6 +127,20 @@ impl<'b> View<'b> {
         match self.0 {
             Inner::Element(element) => element.style_with(move |cx, s| if shown(cx) { s } else { s.hidden() }).into(),
             other => div().style_with(move |cx, s| if shown(cx) { s } else { s.hidden() }).child(View(other)).into(),
+        }
+    }
+}
+
+/// An app gave this element its own background (a component's `.bg(..)`):
+/// the backgrounds its states set (the kit's hover, pressed, selected)
+/// become tints of the app's color instead of replacing it.
+pub(crate) fn tint_states(conditions: &mut [(crate::condition::Condition, StyleRefinement)]) {
+    let pressed = crate::condition::Condition::from(crate::a11y::State::Pressed);
+    for (condition, style) in conditions.iter_mut() {
+        if style.bg.is_some() {
+            style.bg = None;
+            let amount = if *condition == pressed { 0.16 } else { 0.08 };
+            style.rare.get_or_insert_with(Default::default).tint = Some(crate::style::Tint::Contrast(amount));
         }
     }
 }
@@ -578,6 +592,13 @@ impl<'b> Element<'b> {
     /// after its other conditions, which they override.
     pub fn when(self, condition: impl crate::condition::When<'b>, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
         condition.apply(self, f(StyleRefinement::default()))
+    }
+    /// The style an app gave the component this element is the root of,
+    /// over the component's own. An app background turns the backgrounds
+    /// of the element's states into tints of it ([`tint_states`]).
+    pub(crate) fn take_app_style(&mut self, style: &StyleRefinement) {
+        if style.bg.is_some() { tint_states(&mut self.conditions); }
+        self.style.refine(style);
     }
     /// Adds `style` under `condition`, refining the style it already has
     /// under the same condition.

@@ -177,7 +177,7 @@ impl<'b> From<Button<'b>> for View<'b> {
                 (true, None, Some(name)) => root = root.aria_label(name),
                 _ => {}
             }
-            root.style.refine(&style);
+            root.take_app_style(&style);
             if let Some(part) = part { root = root.part(part); }
             if let Some(slot) = node_ref { root = root.node_ref(slot); }
             if let Some(id) = id { root.id = Some(id); }
@@ -278,7 +278,7 @@ impl<'b, V: Clone + PartialEq + 'static> From<ButtonGroup<'b, V>> for View<'b> {
                 if !last { button = button.rounded_r_none(); }
                 row = if first { row.child(button) } else { row.child(div().child(button).ml_neg_px()) };
             }
-            row.style.refine(&style);
+            row.take_app_style(&style);
             row.id = id;
             row
         })

@@ -44,7 +44,7 @@ impl<'b> From<Toolbar<'b>> for View<'b> {
             let mut bar = roving(cx, div().role(Role::Toolbar).look(&kit::<crate::looks::Toolbar>(&vertical)), vertical, disabled);
             if let Some(label) = label { bar = bar.aria_label(label.clone()); }
             for child in children { bar = bar.child(child); }
-            bar.style.refine(&style);
+            bar.take_app_style(&style);
             bar.id = id;
             bar
         })
@@ -128,7 +128,7 @@ impl<'b> From<StatusBar<'b>> for View<'b> {
         if has_left { bar = bar.child(region(left)); }
         bar = bar.child(center.flex_1());
         if has_right { bar = bar.child(region(right)); }
-        bar.style.refine(&style);
+        bar.take_app_style(&style);
         bar.id = id;
         bar.into()
     }

@@ -320,9 +320,10 @@ fn a_style_given_to_a_component_keeps_its_hover() {
     let mut app = Harness::rx(400.0, 200.0, |_| {
         column().p_4().child(Button::new(Msg::Add).id(Ids::Add).bg(rgb(0x2563eb))).into()
     });
-    let resting = app.computed_style(Ids::Add).bg.clone();
     app.hover(Ids::Add);
-    assert_ne!(app.computed_style(Ids::Add).bg, resting, "the kit's hover still applies over the app's base color");
+    let style = app.computed_style(Ids::Add);
+    assert!(style.tint.is_some(), "the kit's hover is a tint");
+    assert_eq!(style.bg, Some(craft_ui::style::Background::Solid(rgb(0x2563eb).mix(craft_ui::style::Rgba::WHITE, 0.08))), "of the app's own color");
 }
 
 #[test]

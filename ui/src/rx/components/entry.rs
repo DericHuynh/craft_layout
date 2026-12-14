@@ -92,7 +92,7 @@ impl<'b> From<Rating<'b>> for View<'b> {
                     .child(icon(true))
                     .child(icon(false)));
             }
-            root.style.refine(&style);
+            root.take_app_style(&style);
             root.id = id;
             root
         })
@@ -201,7 +201,7 @@ impl<'b> From<Stepper<'b>> for View<'b> {
             // rather than spill over its neighbors.
             let mut root = div();
             root = if vertical { root.child(bar) } else { root.scroll_x().child(bar) };
-            root.style.refine(&style);
+            root.take_app_style(&style);
             root.id = id;
             root
         })
@@ -287,7 +287,7 @@ impl<'b> From<OtpInput<'b>> for View<'b> {
             // the input method and the clipboard, and is what assistive
             // technology reads.
             let mut root = cells.child(div().opacity(0.0).overflow_hidden().child(input).place(crate::rx::At::overlay(|at| at.inset_0())));
-            root.style.refine(&style);
+            root.take_app_style(&style);
             root.id = id;
             root
         })

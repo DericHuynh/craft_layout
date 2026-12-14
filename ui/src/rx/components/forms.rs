@@ -113,7 +113,7 @@ impl<'b> From<Checkbox<'b>> for View<'b> {
                     .child(crate::rx::show(move |cx| mixed.holds(cx)).then(|_| crate::rx::icon(crate::components::IconName::Minus).size(crate::style::Axes::BOTH, crate::style::px(12.0)).into())));
             if let Some(text) = &text { root = root.child(div().text_sm().child(text.element())); }
             if let Some(name) = &accessibility_label { root = root.aria_label(name.clone()); }
-            root.style.refine(&style);
+            root.take_app_style(&style);
             root.id = id;
             root
         })
@@ -164,7 +164,7 @@ impl<'b> From<Switch<'b>> for View<'b> {
                     .child(div().look(&thumb).style_with(move |cx, s| { let mut s = s; if cx[on] { s.refine(&thumb_on) } s })));
             if let Some(text) = &text { root = root.child(div().text_sm().child(text.element())); }
             if let Some(name) = &accessibility_label { root = root.aria_label(name.clone()); }
-            root.style.refine(&style);
+            root.take_app_style(&style);
             root.id = id;
             root
         })
@@ -256,7 +256,7 @@ fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGrou
             .child(div().text_sm().child(text.element()));
         group = group.child(radio);
     }
-    group.style.refine(&style);
+    group.take_app_style(&style);
     group.id = id;
     group.into()
 }
@@ -303,7 +303,7 @@ impl<'b> From<Radio<'b>> for View<'b> {
             if let Some(f) = on_click { root = root.on(crate::rx::Click, move |cx, _| if !disabled.holds(cx) && !cx[on] { f(cx) }); }
             if let Some(text) = &text { root = root.child(div().text_sm().child(text.element())); }
             if let Some(name) = &accessibility_label { root = root.aria_label(name.clone()); }
-            root.style.refine(&style);
+            root.take_app_style(&style);
             root.id = id;
             root
         })
@@ -382,7 +382,7 @@ impl<'b> From<Slider<'b>> for View<'b> {
             let thumb = div().look(&look(SliderPart::Thumb))
                 .place(crate::rx::At::overlay_with(move |cx, at| { at.left(crate::style::relative(cx[share])) }));
             root = root.child(thumb.place(crate::rx::At::overlay(|at| at.top(crate::style::relative(0.5)).translate_center_x().translate_center_y())));
-            root.style.refine(&style);
+            root.take_app_style(&style);
             if let Some(name) = name { root = root.aria_label(name); }
             root.id = id;
             root
@@ -580,7 +580,7 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
         }))
         .child(div().look(&look(SelectPart::Chevron)).child(crate::rx::icon(crate::components::IconName::ChevronsUpDown)));
     trigger.id = id;
-    trigger.style.refine(&style);
+    trigger.take_app_style(&style);
     crate::rx::row().child(trigger).child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
         let option_look = cx.alloc(kit::<crate::looks::List>(&ListPart::Option));
         // The items as the list opened; the query narrows which show.

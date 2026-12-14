@@ -372,6 +372,19 @@ pub struct Rare {
     /// on a component or a look), in the order given: the element they
     /// reach takes them as its own conditions when it mounts.
     pub(crate) layers: Vec<(crate::condition::Condition, StyleRefinement)>,
+    /// A color mixed into the background below it (`Styled::tint`).
+    pub(crate) tint: Option<Tint>,
+}
+
+/// A color mixed into whatever background an element has at that point
+/// of its style: an app's own color stays visible under a state.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Tint {
+    /// This color, by this much (0 none, 1 all).
+    Color(Color, f32),
+    /// White or black, whichever contrasts with the background, by this
+    /// much: what the kit's states become over an app's background.
+    Contrast(f32),
 }
 
 /// Text properties few elements set: line clamping, wrapping, fitting,
@@ -688,6 +701,7 @@ impl StyleRefinement {
             }
             mine.text.refine(&theirs.text);
             mine.layers.extend(theirs.layers.iter().cloned());
+            if theirs.tint.is_some() { mine.tint = theirs.tint; }
             for axis in 0..2 {
                 if theirs.translate[axis].is_some() {
                     mine.translate[axis] = theirs.translate[axis];
@@ -897,6 +911,7 @@ impl StyleRefinement {
             || token(&self.outline_color)
             || token(&self.text_color)
             || self.radius.iter().any(|radius| *radius == Some(CornerRadius::Theme))
+            || self.rare.as_ref().is_some_and(|rare| match rare.tint { Some(Tint::Color(color, _)) => color.is_token(), Some(Tint::Contrast(_)) => true, None => false })
     }
 
     /// Set every property this refinement sets on `style`.
@@ -955,6 +970,22 @@ impl StyleRefinement {
                 Fill::Linear(angle, stops) => Background::Linear(*angle, resolve_stops(stops, theme)),
                 Fill::Radial(center, stops) => Background::Radial(*center, resolve_stops(stops, theme)),
                 Fill::Conic(from, center, stops) => Background::Conic(*from, *center, resolve_stops(stops, theme)),
+            });
+        }
+        if let Some(tint) = self.rare.as_ref().and_then(|rare| rare.tint) {
+            let under = match &s.bg { Some(Background::Solid(c)) => Some(*c), _ => None };
+            let (color, amount) = match tint {
+                Tint::Color(color, amount) => (color.resolve(theme), amount),
+                Tint::Contrast(amount) => (super::color::contrast_of(under.unwrap_or(theme.color(crate::theme::ColorToken::Background))), amount),
+            };
+            s.tint = Some((color, amount));
+            s.bg = Some(match s.bg.take() {
+                Some(Background::Solid(c)) => Background::Solid(c.mix(color, amount)),
+                Some(Background::Linear(angle, stops)) => Background::Linear(angle, stops.into_iter().map(|(at, c)| (at, c.mix(color, amount))).collect()),
+                Some(Background::Radial(center, stops)) => Background::Radial(center, stops.into_iter().map(|(at, c)| (at, c.mix(color, amount))).collect()),
+                Some(Background::Conic(from, center, stops)) => Background::Conic(from, center, stops.into_iter().map(|(at, c)| (at, c.mix(color, amount))).collect()),
+                // Over nothing: the color itself, as translucent as the amount.
+                None => Background::Solid(color.with_alpha(color.a * amount)),
             });
         }
         if let Some(color) = self.border_color {

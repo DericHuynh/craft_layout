@@ -179,7 +179,7 @@ impl<'b> From<Badge<'b>> for View<'b> {
         let mut holder = div().w_fit();
         holder.children.push(mark);
         root = root.child(holder.place(crate::rx::At::overlay(|at| at.top(crate::style::px(offset)).right(crate::style::px(offset)))));
-        root.style.refine(&style);
+        root.take_app_style(&style);
         root.into()
     }
 }
@@ -215,7 +215,7 @@ impl<'b> From<Progress<'b>> for View<'b> {
                     None => s.w(crate::style::relative(1.0 / 3.0)),
                 }));
             if let Some(label) = label { bar = bar.aria_label(label.clone()); }
-            bar.style.refine(&style);
+            bar.take_app_style(&style);
             bar.id = id;
             bar
         })
@@ -271,7 +271,7 @@ impl<'b> From<Link<'b>> for View<'b> {
             if let Some(href) = &href { crate::platform::platform().open_url(href); }
             if let Some(f) = &on_click { f(cx); }
         });
-        root.style.refine(&style);
+        root.take_app_style(&style);
         root.into()
     }
 }
@@ -490,7 +490,7 @@ impl<'b> From<DescriptionList<'b>> for View<'b> {
             }
             root = root.child(row);
         }
-        root.style.refine(&style);
+        root.take_app_style(&style);
         root.into()
     }
 }

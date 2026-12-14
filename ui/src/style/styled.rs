@@ -77,6 +77,14 @@ pub trait Styled: Sized {
     fn bg(self, fill: impl Into<Fill>) -> Self { self.op(Op::Bg(Some(fill.into()))) }
     #[inline(always)]
     fn text_color(self, color: impl Into<Color>) -> Self { self.op(Op::TextColor(color.into())) }
+    /// `color` mixed into the background it has here, by `amount` (0 none,
+    /// 1 all): a hover that keeps whatever color the element has
+    /// (`.when(State::Hover, |s| s.tint(ColorToken::Foreground, 0.06))`).
+    /// Over no background, `color` at `amount`'s opacity.
+    fn tint(mut self, color: impl Into<Color>, amount: f32) -> Self {
+        self.style_mut().rare.get_or_insert_with(Default::default).tint = Some(crate::style::Tint::Color(color.into(), amount));
+        self
+    }
     #[inline(always)]
     fn opacity(self, opacity: f32) -> Self { self.op(Op::Opacity(opacity)) }
     #[inline(always)]

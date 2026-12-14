@@ -139,6 +139,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
             // The style of the view it stands for, over its own; its
             // children mount without it, the siblings after it with it.
             if let Some(style) = VIEW_STYLE.with(|s| s.take()) {
+                if style.bg.is_some() { super::element::tint_states(&mut conditions); }
                 base.refine(&style);
                 work.push(Work::RestoreStyle(Some(style)));
             }

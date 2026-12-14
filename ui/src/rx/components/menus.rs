@@ -401,7 +401,7 @@ impl<'b> From<ContextMenu<'b>> for View<'b> {
                 let close: crate::rx::Callback<'_, '_> = cx.alloc(crate::rx::callback(move |cx| cx[open] = false));
                 crate::rx::portal(menu_panel(cx, menu, this, MenuAnchor::Point(point.within()), open, dismissed_by.within(), close, shown, None, None))
             }));
-            root.style.refine(&style);
+            root.take_app_style(&style);
             root.id = id;
             root
         })
