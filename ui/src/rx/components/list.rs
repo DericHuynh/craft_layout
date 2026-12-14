@@ -5,6 +5,7 @@
 //! matches.
 
 use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Ui, View, div, kit};
+use crate::style::{StyleRefinement, Styled};
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use crate::a11y::{Role, State};
@@ -88,6 +89,11 @@ pub struct List<'b, T: 'static> {
     placeholder: Text,
     name: Option<Text>,
     id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+impl<'b, T: 'static> Styled for List<'b, T> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b, T: Clone + PartialEq + core::fmt::Display + 'static> List<'b, T> {
@@ -100,7 +106,7 @@ impl<'b, T: Clone + PartialEq + core::fmt::Display + 'static> List<'b, T> {
 impl<'b, T: Clone + PartialEq + 'static> List<'b, T> {
     /// A list over `selected` whose items `label` names.
     pub fn labeled<L: Into<Text>>(selected: impl IntoBinding<'b, Option<T>>, label: impl Fn(&Ctx<'b>, &T) -> L + 'b) -> Self {
-        List { sections: Box::new(|_| Vec::new()), selected: selected.into_binding(), label: Box::new(move |cx, item| label(cx, item).into()), query: None, confirm: None, disabled: None, keywords: None, hint: None, checked: None, follow_search: false, placeholder: Text::from(crate::strings::KitMessage::Search), name: None, id: None }
+        List { sections: Box::new(|_| Vec::new()), selected: selected.into_binding(), label: Box::new(move |cx, item| label(cx, item).into()), query: None, confirm: None, disabled: None, keywords: None, hint: None, checked: None, follow_search: false, placeholder: Text::from(crate::strings::KitMessage::Search), name: None, id: None, style: StyleRefinement::default() }
     }
     /// Its items, in one section.
     pub fn items(mut self, items: impl IntoIterator<Item = T>) -> Self {
@@ -134,9 +140,10 @@ impl<'b, T: Clone + PartialEq + 'static> List<'b, T> {
 }
 
 impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
-    fn from(list: List<'b, T>) -> View<'b> {
-        crate::rx::view(move |cx| {
-            let List { sections, selected, label, query, confirm, disabled, keywords, hint, checked, follow_search, placeholder, name, id } = list;
+    fn from(mut list: List<'b, T>) -> View<'b> {
+        let style = core::mem::take(&mut list.style);
+        super::restyle(crate::rx::view(move |cx| {
+            let List { sections, selected, label, query, confirm, disabled, keywords, hint, checked, follow_search, placeholder, name, id, style: _ } = list;
             let selected: Bound<'b, Option<T>> = cx.place(selected);
             let query: Option<Bound<'b, String>> = query.map(|q| cx.place(q));
             let label: &'b dyn Fn(&Ctx<'b>, &T) -> Text = cx.alloc(label);
@@ -251,7 +258,7 @@ impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
             root = root.child(listbox);
             root.id = id;
             root
-        })
+        }), style)
     }
 }
 

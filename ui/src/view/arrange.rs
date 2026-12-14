@@ -4,26 +4,17 @@
 //! A container's type says how it arranges its children: `row()`,
 //! `column()` and `sequence(axis)` make a [`Sequence`], `grid()` a
 //! [`Grid`], `overlay()` an [`Overlay`]. What a child is to its parent (how
-//! it grows, which cells it spans, where its insets put it) is its *item*,
-//! written where the parent adds it and typed by the parent's arrangement:
+//! it grows, which cells it spans, where its insets put it) is its *item*.
+//! The item types ([`SequenceItem`], [`GridItem`], [`OverlayItem`]) have
+//! only their arrangement's methods (capability traits: [`Grows`],
+//! [`Aligns`], [`Spans`], [`Orders`], [`Insets`], [`Margins`]), and lower
+//! into a style; the kit builds item styles with them.
 //!
-//! ```ignore
-//! row()
-//!     .child(icon)                                     // the default item
-//!     .item(search, |it| it.grow(1.0))                 // it: SequenceItem
-//!     .child(close.place(At::overlay(|at| at.top_2().right_2())))  // out of the flow, in any container
-//! grid().grid_cols(3).item(chart, |it| it.span(2, 1)) // it: GridItem
-//! row().item(search, |it| it.span(2, 1));              // error: no `span` on `SequenceItem`
-//! ```
-//!
-//! A property the parent does not read cannot be written: the item types
-//! have only their arrangement's methods (capability traits: [`Grows`],
-//! [`Aligns`], [`Spans`], [`Orders`], [`Insets`], [`Margins`]).
-//!
-//! `crate::rx`'s elements are not typed by arrangement, so there an
-//! element (and any styled component) takes every item property directly,
-//! as it is written in CSS: `row().child(search.flex_1())`,
-//! `div().mx_auto()`. The parent's arrangement reads the ones it has.
+//! `crate::rx`'s elements, components and views are not typed by
+//! arrangement: each takes every item property directly, as it is written
+//! in CSS: `row().child(search.flex_1())`, `div().mx_auto()`, a list's
+//! `.flex_1()` for each of its rows. The parent's arrangement reads the
+//! ones it has.
 //!
 //! [`Grows`]: crate::style::Grows
 //! [`Aligns`]: crate::style::Aligns

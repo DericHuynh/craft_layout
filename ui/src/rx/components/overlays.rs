@@ -357,6 +357,11 @@ fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, it
 /// `Sheet`: a [`Dialog`] seated on an edge, its body taking the height.
 pub struct Sheet<'b>(Dialog<'b>);
 
+/// Styles the sheet's panel (its dialog's card).
+impl Styled for Sheet<'_> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { self.0.style_mut() }
+}
+
 impl<'b> Sheet<'b> {
     pub fn new(open: impl super::IntoBinding<'b, bool>) -> Self {
         let mut d = Dialog::new(open);
@@ -437,6 +442,11 @@ pub struct AlertDialog<'b> {
     on_ok: Option<Rc<dyn Fn(&mut Ui<'b>) -> bool + 'b>>,
     /// Run when it is cancelled: by Cancel or Escape.
     on_cancel: Option<Rc<dyn Fn(&mut Ui<'b>) + 'b>>,
+}
+
+/// Styles the dialog's card.
+impl Styled for AlertDialog<'_> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { self.dialog.style_mut() }
 }
 
 impl<'b> AlertDialog<'b> {

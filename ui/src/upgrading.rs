@@ -318,6 +318,22 @@
 //! let _ = Harness::rx(200.0, 100.0, |_| column().child(Badge(3)).into());
 //! ```
 //!
+//! ## Every view takes the style helpers; `Element::item` is gone
+//!
+//! A component, a list, a branch or a portal takes `.flex_1()`, `.w(..)`
+//! and the rest as an element does: the style goes to the elements it puts
+//! in its parent (a list's to each row). Every kit component takes them.
+//! `.item(child, |it| ..)` was the same as styling the child, which is the
+//! one way now:
+//!
+//! ```
+//! use craft_ui::prelude::*;
+//! // Before: row().item(label(Text::untranslated("Search")), |it| it.flex_1())
+//! let _ = Harness::rx(300.0, 100.0, |_| row().child(label(Text::untranslated("Search")).flex_1()).into());
+//! // A list's rows, each as wide as the row leaves them:
+//! let _ = Harness::rx(300.0, 100.0, |_| row().child(for_each(|_| 0..3).row(|_| label(Text::untranslated("cell")).into()).flex_1()).into());
+//! ```
+//!
 //! ## `Harness::text` fails on an id that is not there
 //!
 //! It returned `""`; it now panics naming the id. Where absence is

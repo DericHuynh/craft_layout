@@ -129,9 +129,7 @@ fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(i
         let this = cx.this();
         // Rows mount later, from the effect: under the id scope and the
         // theme here.
-        let ids = ID_SCOPE.with(|s| s.get());
-        let owner = PART_OWNER.with(|o| o.get());
-        let contexts = CONTEXTS.with(|c| c.borrow().clone());
+        let here = Here::capture();
         let row = cx.alloc(row);
         // Each live row: its scope, the handler that updates its item cell
         // (stale once the row has gone), its top elements in order, the item
@@ -236,10 +234,10 @@ fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(i
                                 }
                                 _ => Presence(None),
                             };
-                            with_contexts(contexts.clone(), || with_part_owner(owner, || with_id_scope(ids, || {
+                            here.within(|| {
                                 let view = row(Row { cx: &mut *sub, item, index: index.into(), presence });
-                                with_insert(Some((parent, anchor)), || mount_view(sub, view, parent));
-                            })));
+                                with_insert(Some((parent, anchor)), || mount_view(sub, here.styled(view), parent));
+                            });
                             // SAFETY: the row's handlers are kept with its scope
                             // (`RowState`) and called only while it stands.
                             unsafe { (erase::<_, crate::rx::HandlerId<V>>(set), erase::<_, crate::rx::HandlerId<usize>>(place), open.map(|o| erase::<_, crate::rx::HandlerId<bool>>(o))) }
@@ -413,9 +411,7 @@ const UNPLACED: u32 = u32::MAX;
 pub(crate) fn delta_region<'b, K: Ord + Clone + 'static>(order: Box<dyn lists::Order<'b, K> + 'b>, row: RowFn<'b, K>, leave: Option<crate::motion::Motion>) -> View<'b> {
     View(Inner::Keyed(Box::new(move |cx: &mut Ui<'b>, parent: El, anchor: El| {
         let this = cx.this();
-        let ids = ID_SCOPE.with(|s| s.get());
-        let owner = PART_OWNER.with(|o| o.get());
-        let contexts = CONTEXTS.with(|c| c.borrow().clone());
+        let here = Here::capture();
         let row = cx.alloc(row);
         let order: &'b dyn lists::Order<'b, K> = &**cx.alloc(order);
         let rows: &'b RefCell<BTreeMap<K, DeltaRow>> = cx.alloc(RefCell::new(BTreeMap::new()));
@@ -647,10 +643,10 @@ pub(crate) fn delta_region<'b, K: Ord + Clone + 'static>(order: Box<dyn lists::O
                                 }
                                 _ => Presence(None),
                             };
-                            with_contexts(contexts.clone(), || with_part_owner(owner, || with_id_scope(ids, || {
+                            here.within(|| {
                                 let view = row(Row { cx: &mut *sub, item, index: index.into(), presence });
-                                with_insert(Some((parent, before_el)), || mount_view(sub, view, parent));
-                            })));
+                                with_insert(Some((parent, before_el)), || mount_view(sub, here.styled(view), parent));
+                            });
                             // SAFETY: as in `region`: kept with the row's scope.
                             unsafe { open.map(|o| erase::<_, crate::rx::HandlerId<bool>>(o)) }
                         });
@@ -746,7 +742,7 @@ impl<T: PartialEq + Clone + 'static, E: PartialEq + Clone + 'static> Branch for 
 /// show(move |cx| cx[profile].clone()).then(ok_view).otherwise(|Row { item, .. }| error_view(item))
 /// ```
 pub fn show<'b, C: Branch>(when: impl Fn(&Ctx<'b>) -> C + 'b) -> Show<'b, C> {
-    Show { when: Box::new(when), then: None, otherwise: None, presence: None }
+    Show { when: Box::new(when), then: None, otherwise: None, presence: None, style: StyleRefinement::default() }
 }
 
 /// A branch being built ([`show`]).
@@ -755,6 +751,12 @@ pub struct Show<'b, C: Branch> {
     then: Option<RowFn<'b, C::Then>>,
     otherwise: Option<RowFn<'b, C::Else>>,
     presence: Option<crate::motion::Motion>,
+    /// For whichever branch shows ([`View`]'s style).
+    style: StyleRefinement,
+}
+
+impl<C: Branch> Styled for Show<'_, C> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b, C: Branch> Show<'b, C> {
@@ -769,8 +771,8 @@ impl<'b, C: Branch> Show<'b, C> {
 
 impl<'b, C: Branch> From<Show<'b, C>> for View<'b> {
     fn from(s: Show<'b, C>) -> View<'b> {
-        let Show { when, then, otherwise, presence } = s;
-        view(move |cx| {
+        let Show { when, then, otherwise, presence, style } = s;
+        let branch = view(move |cx| {
             // Computed once, read by both branches.
             let now = cx.derive(when);
             let mut branches = Vec::new();
@@ -781,7 +783,8 @@ impl<'b, C: Branch> From<Show<'b, C>> for View<'b> {
                 branches.push(region_erased::<(), C::Else>(Box::new(move |cx| cx[now].branch().err().map(|e| (((), 0), e)).into_iter().collect()), otherwise, presence));
             }
             View(Inner::Many(branches))
-        })
+        });
+        if style.is_empty() { branch } else { branch.styled_tops(&style) }
     }
 }
 

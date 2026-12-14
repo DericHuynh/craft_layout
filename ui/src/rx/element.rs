@@ -34,7 +34,22 @@ pub(crate) enum TextRule<'b> {
     Borrowed(Box<dyn for<'a> Fn(&'a Ctx<'b>) -> &'a str + 'b>),
 }
 
-/// What a component returns.
+/// What a component returns: an element, a component, a region of rows
+/// ([`for_each`], [`show`], [`switch`]), a portal or a scope.
+///
+/// A view takes the style helpers as an element does. Its style goes to
+/// the elements it puts in its parent, over their own: an element's to
+/// itself, a component's to the element it returns, a region's to each
+/// row's top elements (a branch's to whichever branch shows), a portal's
+/// to its top elements in the overlay.
+///
+/// ```
+/// use craft_ui::prelude::*;
+/// let app = Harness::rx(300.0, 100.0, |_| {
+///     row().child(show(|_| true).then(|_| label(Text::untranslated("Search")).into()).w(px(120.0))).into()
+/// });
+/// assert_eq!(app.texts(), ["Search"]);
+/// ```
 pub struct View<'b>(pub(crate) Inner<'b>);
 
 /// Something that can be a child: an element, a component, text, or a
@@ -73,10 +88,39 @@ pub(crate) enum Inner<'b> {
     /// Views side by side where this one stands, with no element of their
     /// own: what a boundary with two branches returns.
     Many(Vec<View<'b>>),
+    /// A view given a style ([`View`]'s `Styled`) that is not an element
+    /// itself: each element it puts in its parent takes the style.
+    Styled(Box<StyleRefinement>, Box<View<'b>>),
+}
+
+impl Styled for View<'_> {
+    fn style_mut(&mut self) -> &mut StyleRefinement {
+        if !matches!(self.0, Inner::Element(_) | Inner::Styled(..)) {
+            let view = core::mem::replace(&mut self.0, Inner::Empty);
+            self.0 = Inner::Styled(Box::default(), Box::new(View(view)));
+        }
+        match &mut self.0 {
+            Inner::Element(element) => &mut element.style,
+            Inner::Styled(style, _) => style,
+            _ => unreachable!("styled above"),
+        }
+    }
 }
 
 impl<'b> View<'b> {
     pub fn empty() -> Self { View(Inner::Empty) }
+    /// `style` over each element this view puts in its parent, where they
+    /// are known now (elements, views side by side); else kept for when it
+    /// mounts.
+    pub(crate) fn styled_tops(self, style: &StyleRefinement) -> View<'b> {
+        match self.0 {
+            Inner::Empty => View(Inner::Empty),
+            Inner::Element(mut element) => { element.style.refine(style); View(Inner::Element(element)) }
+            Inner::Many(views) => View(Inner::Many(views.into_iter().map(|view| view.styled_tops(style)).collect())),
+            Inner::Styled(mut own, view) => { own.refine(style); view.styled_tops(&own) }
+            other => View(Inner::Styled(Box::new(style.clone()), Box::new(View(other)))),
+        }
+    }
     /// Hidden while `shown` does not hold, kept mounted (its state kept):
     /// an element hides itself; other views get a box to hide.
     pub(crate) fn hidden_unless(self, shown: impl Fn(&Ctx<'b>) -> bool + 'b) -> View<'b> {
@@ -508,23 +552,6 @@ impl<'b> Element<'b> {
     }
     pub(super) fn bind(mut self, bind: impl FnOnce(&mut crate::events::Handlers<'static>, &mut Ui<'b>) + 'b) -> Self {
         self.handlers.push(Box::new(bind));
-        self
-    }
-    /// Adds `child` with item properties given apart from it. The same as
-    /// setting them on the child, `.child(search.flex_1())`, which is the
-    /// usual way: an element takes its item properties (grow, shrink,
-    /// margins, alignment, spans, order, insets) like any style, and its
-    /// parent's arrangement reads the ones it has.
-    #[doc(alias = "flex_1")]
-    #[doc(alias = "grow")]
-    #[doc(alias = "flex_grow")]
-    #[doc(alias = "shrink")]
-    #[doc(alias = "align_self")]
-    pub fn item(mut self, mut child: Element<'b>, f: impl FnOnce(crate::view::arrange::AnyItem<'static>) -> crate::view::arrange::AnyItem<'static>) -> Self {
-        use crate::view::arrange::ItemBuilder;
-        let spec = f(crate::view::arrange::AnyItem::empty()).into_spec();
-        child.style.refine(&spec.base);
-        self.children.push(child.into());
         self
     }
     /// Paint this element with `paint`, given its size; it repaints when a

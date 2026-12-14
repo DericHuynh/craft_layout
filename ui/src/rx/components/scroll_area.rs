@@ -9,6 +9,7 @@
 //! area. A thumb widens under the pointer.
 
 use super::{Ctx, IntoView, View, div};
+use crate::style::{StyleRefinement, Styled};
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 
@@ -71,11 +72,16 @@ pub struct ScrollArea<'b> {
     show: ScrollbarShow,
     offset: Option<crate::rx::Input<'b, (f32, f32)>>,
     id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+impl<'b> Styled for ScrollArea<'b> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> ScrollArea<'b> {
     /// `content`, scrolling up and down.
-    pub fn new(content: impl IntoView<'b>) -> Self { ScrollArea { content: content.into_view(), axes: (false, true), show: ScrollbarShow::Scrolling, offset: None, id: None } }
+    pub fn new(content: impl IntoView<'b>) -> Self { ScrollArea { content: content.into_view(), axes: (false, true), show: ScrollbarShow::Scrolling, offset: None, id: None, style: StyleRefinement::default() } }
     /// Scrolling sideways instead.
     pub fn horizontal(mut self) -> Self { self.axes = (true, false); self }
     /// Scrolling both ways.
@@ -88,9 +94,10 @@ impl<'b> ScrollArea<'b> {
 }
 
 impl<'b> From<ScrollArea<'b>> for View<'b> {
-    fn from(area: ScrollArea<'b>) -> View<'b> {
-        crate::rx::view(move |cx| {
-            let ScrollArea { content, axes, show, offset, id } = area;
+    fn from(mut area: ScrollArea<'b>) -> View<'b> {
+        let style = core::mem::take(&mut area.style);
+        super::restyle(crate::rx::view(move |cx| {
+            let ScrollArea { content, axes, show, offset, id, style: _ } = area;
             let offset = offset.unwrap_or_else(|| cx.input((0.0f32, 0.0f32)));
             let range = cx.scroll_range_cell();
             let bounds = cx.bounds_cell();
@@ -116,7 +123,7 @@ impl<'b> From<ScrollArea<'b>> for View<'b> {
             }
             root.id = id;
             root
-        })
+        }), style)
     }
 }
 

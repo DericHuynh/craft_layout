@@ -11,6 +11,7 @@
 //! its value; a pie chart has a legend.
 
 use super::{Ctx, IntoView, View, div};
+use crate::style::{StyleRefinement, Styled};
 use crate::a11y::Role;
 use crate::rx::Text;
 use crate::style::{Color, Rgba, TextAlign};
@@ -103,6 +104,11 @@ pub struct Chart<'b, T: 'static> {
     ticks: usize,
     name: Option<Text>,
     id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+impl<'b, T: 'static> Styled for Chart<'b, T> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 /// The common case: a series of `(label, value)` pairs, the label any
@@ -124,7 +130,7 @@ impl<'b, L: crate::rx::ItemText + Clone + PartialEq + 'static> Chart<'b, (L, f32
 
 impl<'b, T: Clone + PartialEq + 'static> Chart<'b, T> {
     fn new<L: Into<Text>>(kind: Kind, rows: impl Fn(&Ctx<'b>) -> Vec<T> + 'b, label: impl Fn(&Ctx<'b>, &T) -> L + 'b, value: impl Fn(&T) -> f32 + 'b) -> Self {
-        Chart { kind, rows: Box::new(rows), label: Box::new(move |cx, t| label(cx, t).into()), value: Box::new(value), ohlc: None, color: None, ticks: 4, name: None, id: None }
+        Chart { kind, rows: Box::new(rows), label: Box::new(move |cx, t| label(cx, t).into()), value: Box::new(value), ohlc: None, color: None, ticks: 4, name: None, id: None, style: StyleRefinement::default() }
     }
     /// A bar per row.
     pub fn bar<L: Into<Text>>(rows: impl Fn(&Ctx<'b>) -> Vec<T> + 'b, label: impl Fn(&Ctx<'b>, &T) -> L + 'b, value: impl Fn(&T) -> f32 + 'b) -> Self { Chart::new(Kind::Bar, rows, label, value) }
@@ -164,9 +170,10 @@ fn palette(i: usize) -> Color {
 }
 
 impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
-    fn from(chart: Chart<'b, T>) -> View<'b> {
-        crate::rx::view(move |cx| {
-            let Chart { kind, rows, label, value, ohlc, color, ticks, name, id } = chart;
+    fn from(mut chart: Chart<'b, T>) -> View<'b> {
+        let style = core::mem::take(&mut chart.style);
+        super::restyle(crate::rx::view(move |cx| {
+            let Chart { kind, rows, label, value, ohlc, color, ticks, name, id, style: _ } = chart;
             let ohlc: Option<&'b dyn Fn(&T) -> [f32; 4]> = match ohlc { Some(f) => Some(&**cx.alloc(f)), None => None };
             let label: &'b dyn Fn(&Ctx<'b>, &T) -> Text = cx.alloc(label);
             let value: &'b dyn Fn(&T) -> f32 = cx.alloc(value);
@@ -398,7 +405,7 @@ impl<'b, T: Clone + PartialEq + 'static> From<Chart<'b, T>> for View<'b> {
             }
             root.id = id;
             root
-        })
+        }), style)
     }
 }
 
@@ -522,20 +529,26 @@ pub struct Sankey<'b, N: 'static> {
     label: Box<dyn Fn(&Ctx<'b>, &N) -> Text + 'b>,
     name: Option<Text>,
     id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+impl<'b, N: 'static> Styled for Sankey<'b, N> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b, N: Clone + PartialEq + 'static> Sankey<'b, N> {
     /// The flows `links` gives (source, target, amount), nodes named by
     /// `label`.
     pub fn new<L: Into<Text>>(links: impl Fn(&Ctx<'b>) -> Vec<(N, N, f32)> + 'b, label: impl Fn(&Ctx<'b>, &N) -> L + 'b) -> Self {
-        Sankey { links: Box::new(links), label: Box::new(move |cx, n| label(cx, n).into()), name: None, id: None }
+        Sankey { links: Box::new(links), label: Box::new(move |cx, n| label(cx, n).into()), name: None, id: None, style: StyleRefinement::default() }
     }
 }
 
 impl<'b, N: Clone + PartialEq + 'static> From<Sankey<'b, N>> for View<'b> {
-    fn from(sankey: Sankey<'b, N>) -> View<'b> {
-        crate::rx::view(move |cx| {
-            let Sankey { links, label, name, id } = sankey;
+    fn from(mut sankey: Sankey<'b, N>) -> View<'b> {
+        let style = core::mem::take(&mut sankey.style);
+        super::restyle(crate::rx::view(move |cx| {
+            let Sankey { links, label, name, id, style: _ } = sankey;
             let label: &'b dyn Fn(&Ctx<'b>, &N) -> Text = cx.alloc(label);
             // The nodes in order of first mention, and the links by index.
             let graph = cx.derive(move |cx| {
@@ -613,7 +626,7 @@ impl<'b, N: Clone + PartialEq + 'static> From<Sankey<'b, N>> for View<'b> {
                 .child(canvas).child(tip);
             root.id = id;
             root
-        })
+        }), style)
     }
 }
 

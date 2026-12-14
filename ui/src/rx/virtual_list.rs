@@ -325,9 +325,7 @@ struct Mounted<K: 'static> {
 fn region<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, source: Source<'b, K>, row: RowFn<'b, K>, rekey: Option<&'b dyn super::template::Rekey<'b, K>>) -> View<'b> {
     View(Inner::Keyed(Box::new(move |cx: &mut Ui<'b>, parent: El, anchor: El| {
         let this = cx.this();
-        let ids = ID_SCOPE.with(|s| s.get());
-        let owner = PART_OWNER.with(|o| o.get());
-        let contexts = CONTEXTS.with(|c| c.borrow().clone());
+        let here = Here::capture();
         let row = cx.alloc(row);
         let rows: &'b RefCell<BTreeMap<K, Mounted<K>>> = cx.alloc(RefCell::new(BTreeMap::new()));
         let by_id: &'b RefCell<BTreeMap<u64, K>> = cx.alloc(RefCell::new(BTreeMap::new()));
@@ -455,7 +453,7 @@ fn region<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, source: Sourc
                             let index = sub.input(at);
                             let place = sub.handler(move |cx, at: &usize| cx.set(index, *at));
 
-                            with_contexts(contexts.clone(), || with_part_owner(owner, || with_id_scope(ids, || {
+                            here.within(|| {
                                 let view = row(Row { cx: &mut *sub, item, index: index.into(), presence: Presence::IN });
                                 // The element the layout measures; it keeps the
                                 // row mounted while it holds focus.
@@ -476,8 +474,8 @@ fn region<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, source: Sourc
                                         _ => s,
                                     })
                                     .child(view).into();
-                                with_insert(Some((parent, before_el)), || mount_view(sub, view, parent));
-                            })));
+                                with_insert(Some((parent, before_el)), || mount_view(sub, here.styled(view), parent));
+                            });
                             // SAFETY: kept with the row's scope.
                             unsafe { (erase::<_, crate::rx::HandlerId<usize>>(place), erase::<_, Input<'static, K>>(item)) }
                         });

@@ -197,6 +197,11 @@ impl<'b> From<Button<'b>> for View<'b> {
 /// `Toggle`: a ghost button, selected while on.
 pub struct Toggle<'b> { button: Button<'b>, checked: super::Binding<'b, bool> }
 
+/// Styles its button.
+impl Styled for Toggle<'_> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { self.button.style_mut() }
+}
+
 impl<'b> Toggle<'b> {
     pub fn new(checked: impl super::IntoBinding<'b, bool>) -> Self { Toggle { button: Button::blank().ghost(), checked: checked.into_binding() } }
     pub fn icon(mut self, icon: impl crate::components::IconKey) -> Self { self.button = self.button.icon(icon); self }

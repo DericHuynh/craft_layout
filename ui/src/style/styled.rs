@@ -424,8 +424,9 @@ pub trait ContainerStyle: Styled {
     fn align_items(self, align: Align) -> Self { self.op(Op::Items(align)) }
 }
 
-/// An item under construction: what a parent says about one child
-/// (`.item(child, |it| ..)`), typed by the parent's arrangement. Each call
+/// An item under construction: what a parent says about one child, typed
+/// by the parent's arrangement (`view::arrange`'s items; an element takes
+/// the same properties as styles, `.child(search.flex_1())`). Each call
 /// records an operation in the item's refinement.
 pub trait ItemOps: Sized {
     #[doc(hidden)]

@@ -1,6 +1,5 @@
 //! Item properties are written on the child, as in CSS: `.child(search.flex_1())`,
 //! `div().mx_auto()`, a component's `.flex_1()`, a condition's `s.flex_1()`.
-//! Each lays out as the same property given with `.item(child, |it| ..)`.
 
 use craft_ui::prelude::*;
 
@@ -26,16 +25,8 @@ fn an_item_property_on_the_child_is_the_one_given_by_the_parent() {
             .child(div().id(Ids::B).w(px(50.0)).h(px(10.0)).flex_shrink_0().self_end())
             .into()
     });
-    let given = Harness::rx(400.0, 100.0, |_| {
-        row().w(px(300.0))
-            .item(div().id(Ids::A).h(px(10.0)), |it| it.flex_1().my_2())
-            .item(div().id(Ids::B).w(px(50.0)).h(px(10.0)), |it| it.flex_shrink_0().self_end())
-            .into()
-    });
-    for id in [Ids::A, Ids::B] {
-        assert_eq!(rect(&direct, id), rect(&given, id), "{id:?}");
-    }
-    assert_eq!(rect(&direct, Ids::A)[2], 250.0, "it grows into the free space");
+    assert_eq!(rect(&direct, Ids::A), [0.0, 8.0, 250.0, 10.0], "it grows into the free space, its margins around it");
+    assert_eq!(rect(&direct, Ids::B)[..3], [250.0, 16.0, 50.0], "it keeps its width and aligns to the end");
 }
 
 #[test]

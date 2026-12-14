@@ -93,10 +93,15 @@ impl Default for PopupMenu<'_> {
 }
 
 /// A trigger that opens a menu below it, after the kit's `DropdownMenu`.
-pub struct DropdownMenu<'b> { trigger: Option<View<'b>>, menu: PopupMenu<'b>, open: Option<super::Binding<'b, bool>>, id: Option<crate::name::NameId> }
+pub struct DropdownMenu<'b> { trigger: Option<View<'b>>, menu: PopupMenu<'b>, open: Option<super::Binding<'b, bool>>, id: Option<crate::name::NameId>, style: StyleRefinement }
+
+/// Styles the box around its trigger (the menu opens under it).
+impl<'b> Styled for DropdownMenu<'b> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
+}
 
 impl<'b> DropdownMenu<'b> {
-    pub fn new() -> Self { DropdownMenu { trigger: None, menu: PopupMenu::new(), open: None, id: None } }
+    pub fn new() -> Self { DropdownMenu { trigger: None, menu: PopupMenu::new(), open: None, id: None, style: StyleRefinement::default() } }
     /// Whether its menu is open, kept where the app says: the app reads
     /// it, and writes it to open or close the menu.
     pub fn open(mut self, open: impl super::IntoBinding<'b, bool>) -> Self { self.open = Some(open.into_binding()); self }
@@ -109,9 +114,10 @@ impl Default for DropdownMenu<'_> {
 }
 
 impl<'b> From<DropdownMenu<'b>> for View<'b> {
-    fn from(d: DropdownMenu<'b>) -> View<'b> {
-        crate::rx::view(move |cx| {
-            let DropdownMenu { trigger, menu, open, id } = d;
+    fn from(mut d: DropdownMenu<'b>) -> View<'b> {
+        let style = core::mem::take(&mut d.style);
+        super::restyle(crate::rx::view(move |cx| {
+            let DropdownMenu { trigger, menu, open, id, style: _ } = d;
             let open = cx.bound_or(open, false);
             let dismissed_by = cx.input(None::<u64>);
             let anchor = cx.node_ref();
@@ -139,7 +145,7 @@ impl<'b> From<DropdownMenu<'b>> for View<'b> {
             }));
             root.id = id;
             root
-        })
+        }), style)
     }
 }
 
@@ -406,10 +412,14 @@ impl<'b> From<ContextMenu<'b>> for View<'b> {
 /// desktop menu bars do: a click opens a menu; while one is open, the
 /// pointer moving onto another title opens that one; in an open menu,
 /// Left and Right open the next menu; Down or Enter on a title opens it.
-pub struct MenuBar<'b> { menus: Vec<(crate::rx::Text, PopupMenu<'b>)>, open: Option<super::Binding<'b, Option<usize>>>, id: Option<crate::name::NameId> }
+pub struct MenuBar<'b> { menus: Vec<(crate::rx::Text, PopupMenu<'b>)>, open: Option<super::Binding<'b, Option<usize>>>, id: Option<crate::name::NameId>, style: StyleRefinement }
+
+impl<'b> Styled for MenuBar<'b> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
+}
 
 impl<'b> MenuBar<'b> {
-    pub fn new() -> Self { MenuBar { menus: Vec::new(), open: None, id: None } }
+    pub fn new() -> Self { MenuBar { menus: Vec::new(), open: None, id: None, style: StyleRefinement::default() } }
     /// Which menu is open (by its place in the bar), kept where the app
     /// says.
     pub fn open(mut self, open: impl super::IntoBinding<'b, Option<usize>>) -> Self { self.open = Some(open.into_binding()); self }
@@ -422,9 +432,10 @@ impl Default for MenuBar<'_> {
 }
 
 impl<'b> From<MenuBar<'b>> for View<'b> {
-    fn from(bar: MenuBar<'b>) -> View<'b> {
-        crate::rx::view(move |cx| {
-            let MenuBar { menus, open, id } = bar;
+    fn from(mut bar: MenuBar<'b>) -> View<'b> {
+        let style = core::mem::take(&mut bar.style);
+        super::restyle(crate::rx::view(move |cx| {
+            let MenuBar { menus, open, id, style: _ } = bar;
             let count = menus.len();
             let menus: &'b Vec<(crate::rx::Text, PopupMenu<'b>)> = cx.alloc(menus);
             let open = cx.bound_or(open, None);
@@ -468,7 +479,7 @@ impl<'b> From<MenuBar<'b>> for View<'b> {
             }
             root.id = id;
             root
-        })
+        }), style)
     }
 }
 

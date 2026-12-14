@@ -37,6 +37,36 @@ crate::local::ui_local! {
     pub(super) static CONTEXTS: RefCell<Contexts> = RefCell::new(Rc::new(Vec::new()));
 }
 
+// The style a view was given (`impl Styled for View`), on its way to the
+// elements the view puts in its parent: the first element mounted under
+// it takes it, and its children mount without it.
+crate::local::ui_local! {
+    pub(super) static VIEW_STYLE: RefCell<Option<Rc<StyleRefinement>>> = const { RefCell::new(None) };
+}
+
+/// The style the view being mounted was given, if any.
+pub(super) fn view_style() -> Option<Rc<StyleRefinement>> { VIEW_STYLE.with(|s| s.borrow().clone()) }
+
+/// What a region's rows mount under, kept where the region mounts: rows
+/// mount later, from its effect, under the id scope, the part owner and
+/// the provided values there, and with the style the region was given.
+#[derive(Clone)]
+pub(super) struct Here { ids: Option<crate::name::Id>, owner: Option<crate::name::Id>, contexts: Contexts, style: Option<Rc<StyleRefinement>> }
+
+impl Here {
+    pub(super) fn capture() -> Self {
+        Here { ids: ID_SCOPE.with(|s| s.get()), owner: PART_OWNER.with(|o| o.get()), contexts: captured(), style: view_style() }
+    }
+    /// `f`, under the id scope, part owner and provided values here.
+    pub(super) fn within<R>(&self, f: impl FnOnce() -> R) -> R {
+        with_contexts(self.contexts.clone(), || with_part_owner(self.owner, || with_id_scope(self.ids, f)))
+    }
+    /// A row's `view`, with the style the region was given.
+    pub(super) fn styled<'c>(&self, view: View<'c>) -> View<'c> {
+        match &self.style { Some(style) => View(super::element::Inner::Styled(Box::new((**style).clone()), Box::new(view))), None => view }
+    }
+}
+
 /// The context views are being built in, for a rule made now to run under
 /// later (a rule's `theme()`, strings and recipes are its subtree's).
 pub(super) fn captured() -> Contexts {

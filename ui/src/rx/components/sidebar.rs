@@ -6,6 +6,7 @@
 //! hide, and an item's label shows as a tooltip.
 
 use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Prop, Ui, View, div};
+use crate::style::{StyleRefinement, Styled};
 use crate::a11y::{Role, State};
 use crate::components::IconName;
 use crate::rx::{Element, Text};
@@ -69,6 +70,11 @@ pub struct Sidebar<'b> {
     collapsed: Option<Prop<'b, bool>>,
     name: Option<Text>,
     id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+impl<'b> Styled for Sidebar<'b> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 /// Its width open, and collapsed to its icons.
@@ -76,7 +82,7 @@ const WIDE: f32 = 256.0;
 const NARROW: f32 = 56.0;
 
 impl<'b> Sidebar<'b> {
-    pub fn new() -> Self { Sidebar { header: None, footer: None, groups: Vec::new(), collapsed: None, name: None, id: None } }
+    pub fn new() -> Self { Sidebar { header: None, footer: None, groups: Vec::new(), collapsed: None, name: None, id: None, style: StyleRefinement::default() } }
     pub fn header(mut self, view: impl IntoView<'b>) -> Self { self.header = Some(view.into_view()); self }
     pub fn footer(mut self, view: impl IntoView<'b>) -> Self { self.footer = Some(view.into_view()); self }
     pub fn group(mut self, group: SidebarGroup<'b>) -> Self { self.groups.push(group); self }
@@ -89,15 +95,19 @@ impl Default for Sidebar<'_> {
 }
 
 impl<'b> From<Sidebar<'b>> for View<'b> {
-    fn from(sidebar: Sidebar<'b>) -> View<'b> {
-        crate::rx::view(move |cx| {
-            let Sidebar { header, footer, groups, collapsed, name, id } = sidebar;
+    fn from(mut sidebar: Sidebar<'b>) -> View<'b> {
+        let style = core::mem::take(&mut sidebar.style);
+        // A width the app gives replaces its own wide one (collapsed, it
+        // is still narrow).
+        let wide = style.width;
+        super::restyle(crate::rx::view(move |cx| {
+            let Sidebar { header, footer, groups, collapsed, name, id, style: _ } = sidebar;
             let collapsed = cx.flag(collapsed);
             let narrow = move |cx: &Ctx<'b>| collapsed.holds(cx);
             let colors = crate::theme::colors();
             let mut root = crate::rx::column().role(Role::Navigation).gap_4().p_2()
                 .bg(colors.sidebar).border_r_1().border_color(crate::style::Sides::ALL, colors.sidebar_border)
-                .style_with(move |cx, s| s.w(crate::style::px(if narrow(cx) { NARROW } else { WIDE })));
+                .style_with(move |cx, s| if narrow(cx) { s.w(crate::style::px(NARROW)) } else if let Some(w) = wide { s.w(w) } else { s.w(crate::style::px(WIDE)) });
             if let Some(name) = name { root = root.aria_label(name); }
             if let Some(header) = header { root = root.child(header); }
             let mut body = crate::rx::column().gap_4();
@@ -115,7 +125,7 @@ impl<'b> From<Sidebar<'b>> for View<'b> {
             if let Some(footer) = footer { root = root.child(footer); }
             root.id = id;
             root
-        })
+        }), style)
     }
 }
 

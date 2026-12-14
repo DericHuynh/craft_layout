@@ -1,6 +1,6 @@
 # Simplifying craft_ui: one model per concern
 
-> **Status.** Active design, not built yet: the API simplification of `ui/ROADMAP.md` §5 (the View/Element split among it).
+> **Status.** Built: steps 1 to 13 of section 7 are done (2026-12-14), the View/Element split last. The sections below keep the design as proposed; section 7 records what was built and where it differs.
 
 A design for making craft_ui smaller to learn and to maintain without
 losing a feature, written from a full inventory of what a developer can
@@ -325,7 +325,8 @@ which no fixed method name allows. With the `tailwind` feature, `p_4` is
 `self.padding(Sides::ALL, space(4))` and `rounded_t_lg` is
 `self.radius(Corners::TOP, Radius::Lg)`, generated from the same suffix
 tables as now, all `#[inline(always)]` so constant chains still fold.
-Item builders (`.item(child, |it| ..)`) keep their own small traits
+Item properties are styles on the child (`.child(search.flex_1())`); the
+typed item builders of `view::arrange` keep their own small traits
 (`Grows`, `Spans`, `Aligns`, `Insets`), compositional in the same way,
 since what an item can say depends on its parent's arrangement.
 
@@ -1084,6 +1085,22 @@ framework is never half-moved:
     (`strings::encode_key` with `__names`). Decoding stays an arm per
     variant: building a typed variant from text needs its types, which a
     table cannot hold. Step 12 is complete.
+13. **One element type** (`ui/ROADMAP.md` §5). *Done 2026-12-14:* every
+    kit component is `Styled` (its style over its root's own), and so is
+    `View`: a view's style goes to the elements it puts in its parent,
+    over their own. A component's goes to the element it returns, a
+    region's to each row's top elements (rows mounted later too, captured
+    with the region's id scope and contexts: `context::Here`), a
+    template's to its rows' top sites, a branch's to whichever shows. A
+    view that is not an element carries its style as `Inner::Styled`,
+    pushed onto its elements when they are known (`View::styled_tops`) or
+    else when they mount (`VIEW_STYLE`). `Element::item` is gone: styling
+    the child is the one way. *Kept:* `Element` and `View` stay two types.
+    An element has what only an element can (children, handlers, an id,
+    `.when`); a view composes (a component, a list, a portal), and making
+    every view an element would give a list or a portal an `.on` or an
+    `.id` with no element to hold it. `Switch::item` stays: it gives a
+    shared child item properties per case, whose arrangements differ.
 
 Throughout, `tools/api_inventory.py` regenerates `API_INVENTORY.md`, so
 each step's effect on the surface is measured: today 643 items at 1,075

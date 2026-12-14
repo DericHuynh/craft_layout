@@ -41,7 +41,7 @@ fn layout_cases_rearrange_the_shared_children() {
     let w = width.clone();
     let app = Harness::rx(400.0, 400.0, move |_| {
         switch(move |cx| w.get(cx))
-            .case(Width::Wide, grid().grid_cols(2).gap(Axes::BOTH, px(10.0)).item(boxed(Ids::Summary), |it| it.col_span(2)))
+            .case(Width::Wide, grid().grid_cols(2).gap(Axes::BOTH, px(10.0)).child(boxed(Ids::Summary).col_span(2)))
             .case(Width::Narrow, column().gap(Axes::BOTH, px(4.0)).child(boxed(Ids::Compact)))
             .w(px(210.0))
             .child(boxed(Ids::Title))
@@ -154,7 +154,7 @@ fn the_builder_places_in_written_order_and_falls_back_to_its_default() {
     let app = Harness::rx(400.0, 400.0, move |_| {
         switch(move |cx| c.get(cx))
             .child(boxed(Ids::Title))
-            .case(2, grid().grid_cols(2).item(boxed(Ids::Summary), |it| it.col_span(2)))
+            .case(2, grid().grid_cols(2).child(boxed(Ids::Summary).col_span(2)))
             .case_or_default(1, column().child(boxed(Ids::Compact)))
             .item(boxed(Ids::Chart), |it| it.on::<Grid>(|g| g.col_span(2)))
             .into()

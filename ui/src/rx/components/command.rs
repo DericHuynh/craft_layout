@@ -9,6 +9,7 @@
 //! from a keymap action of its own.
 
 use super::{Binding, Ctx, IntoBinding, IntoView, Labeled, List, ListSection, Ui, View};
+use crate::style::{StyleRefinement, Styled};
 use crate::rx::Text;
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
@@ -63,12 +64,18 @@ pub struct CommandPalette<'b> {
     placeholder: Text,
     name: Option<Text>,
     id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+/// Styles the palette's dialog card.
+impl<'b> Styled for CommandPalette<'b> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> CommandPalette<'b> {
     /// A palette shown while `open` holds.
     pub fn new(open: impl IntoBinding<'b, bool>) -> Self {
-        CommandPalette { open: open.into_binding(), groups: Vec::new(), placeholder: Text::from(crate::strings::KitMessage::CommandSearch), name: None, id: None }
+        CommandPalette { open: open.into_binding(), groups: Vec::new(), placeholder: Text::from(crate::strings::KitMessage::CommandSearch), name: None, id: None, style: StyleRefinement::default() }
     }
     /// Commands under no heading.
     pub fn commands(mut self, commands: impl IntoIterator<Item = Command<'b>>) -> Self { self.groups.push((None, commands.into_iter().collect())); self }
@@ -81,7 +88,7 @@ impl<'b> CommandPalette<'b> {
 impl<'b> From<CommandPalette<'b>> for View<'b> {
     fn from(palette: CommandPalette<'b>) -> View<'b> {
         crate::rx::view(move |cx| {
-            let CommandPalette { open, groups, placeholder, name, id } = palette;
+            let CommandPalette { open, groups, placeholder, name, id, style } = palette;
             let open = cx.place(open);
             // Every command, by its index; the groups as sections of indices.
             let mut commands: Vec<Command<'b>> = Vec::new();
@@ -119,6 +126,7 @@ impl<'b> From<CommandPalette<'b>> for View<'b> {
                         .into()
                 });
             dialog.id = id;
+            dialog.style_mut().refine(&style);
             dialog
         })
     }

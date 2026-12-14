@@ -199,6 +199,13 @@ impl<'b, T: 'static> Bind<'b, T> for dyn crate::rx::PlaceMut<'b, Value = T> + 'b
     fn bound(&'b self) -> Bound<'b, T> { self }
 }
 
+/// `view` with `style` over the elements it puts in its parent (the
+/// caller's style wins over the component's own): where a component's
+/// `Styled` builders land. As [`View`]'s own `Styled`.
+pub(crate) fn restyle<'b>(view: View<'b>, style: StyleRefinement) -> View<'b> {
+    if style.is_empty() { view } else { view.styled_tops(&style) }
+}
+
 impl<'b> Ui<'b> {
     /// `given`, or a cell of this scope starting at `start`: a component's
     /// state, the app's when it bound it, else the component's own.

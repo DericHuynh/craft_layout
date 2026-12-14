@@ -202,7 +202,7 @@ fn order_moves_the_layout_and_keeps_reading_in_source_order() {
             .map(|row| (0..3u8).fold(row, |row, n| {
                 let item = column().id(Items::Item(n)).w(px(10.0)).h(px(10.0)).focusable().aria_label(Text::data(&format!("item {n}")));
                 // The first item goes last.
-                row.item(item, |it| it.when(n == 0, |it| it.order(1)))
+                row.child(item.when(n == 0, |s| s.order(1)))
             }))
             .into();
                 view
@@ -331,7 +331,7 @@ fn an_item_wider_than_its_line_shrinks_to_it() {
             let r = row().w(px(300.0));
             let r = if wrap { r.flex_wrap() } else { r };
             r.child(div().id(Ids::B).h(px(10.0)).flex_basis(px(100.0)).grow(1.0))
-                .item(div().id(Ids::A).h(px(10.0)).min_w_0().overflow_scroll().child(div().w(px(500.0)).h(px(10.0))), move |it| it.flex_basis(px(440.0)).grow(grow))
+                .child(div().id(Ids::A).h(px(10.0)).min_w_0().overflow_scroll().child(div().w(px(500.0)).h(px(10.0))).flex_basis(px(440.0)).grow(grow))
                 .into()
         });
         let (a, b) = (app.bounds(Ids::A), app.bounds(Ids::B));

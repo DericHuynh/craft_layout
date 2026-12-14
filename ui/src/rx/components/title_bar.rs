@@ -9,6 +9,7 @@
 //! (`platform::window`); close asks the app's close hooks first.
 
 use super::{IntoView, View, div};
+use crate::style::{StyleRefinement, Styled};
 use crate::a11y::Role;
 use crate::components::IconName;
 use crate::platform::{WindowControls, WindowOp};
@@ -25,10 +26,15 @@ const DOUBLE: f64 = 500.0;
 pub struct TitleBar<'b> {
     children: Vec<View<'b>>,
     id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+impl<'b> Styled for TitleBar<'b> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> TitleBar<'b> {
-    pub fn new() -> Self { TitleBar { children: Vec::new(), id: None } }
+    pub fn new() -> Self { TitleBar { children: Vec::new(), id: None, style: StyleRefinement::default() } }
     /// Something in it: a title, tabs, a search field.
     pub fn child(mut self, view: impl IntoView<'b>) -> Self { self.children.push(view.into_view()); self }
 }
@@ -38,9 +44,10 @@ impl Default for TitleBar<'_> {
 }
 
 impl<'b> From<TitleBar<'b>> for View<'b> {
-    fn from(bar: TitleBar<'b>) -> View<'b> {
-        crate::rx::view(move |cx| {
-            let TitleBar { children, id } = bar;
+    fn from(mut bar: TitleBar<'b>) -> View<'b> {
+        let style = core::mem::take(&mut bar.style);
+        super::restyle(crate::rx::view(move |cx| {
+            let TitleBar { children, id, style: _ } = bar;
             let colors = crate::theme::colors();
             let controls = crate::platform::window_controls();
             let last_press = cx.input(f64::NEG_INFINITY);
@@ -80,7 +87,7 @@ impl<'b> From<TitleBar<'b>> for View<'b> {
             }
             root.id = id;
             root
-        })
+        }), style)
     }
 }
 

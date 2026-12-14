@@ -8,6 +8,7 @@
 //! valid code and closes the panel; an invalid one changes nothing).
 
 use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Labeled, Ui, View, div};
+use crate::style::{StyleRefinement, Styled};
 use crate::a11y::{Role, State};
 use crate::rx::Nested;
 use crate::style::{Hsla, Rgba};
@@ -40,11 +41,16 @@ pub struct ColorPicker<'b> {
     on_change: Option<Box<dyn Fn(&mut Ui<'b>, Rgba) + 'b>>,
     name: Option<crate::rx::Text>,
     id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+impl<'b> Styled for ColorPicker<'b> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> ColorPicker<'b> {
     pub fn new(value: impl IntoBinding<'b, Option<Rgba>>) -> Self {
-        ColorPicker { value: value.into_binding(), palette: PALETTE.iter().map(|&c| crate::style::rgb(c)).collect(), open: None, on_change: None, name: None, id: None }
+        ColorPicker { value: value.into_binding(), palette: PALETTE.iter().map(|&c| crate::style::rgb(c)).collect(), open: None, on_change: None, name: None, id: None, style: StyleRefinement::default() }
     }
     /// The colors its palette offers.
     pub fn palette(mut self, colors: impl IntoIterator<Item = Rgba>) -> Self { self.palette = colors.into_iter().collect(); self }
@@ -55,9 +61,10 @@ impl<'b> ColorPicker<'b> {
 }
 
 impl<'b> From<ColorPicker<'b>> for View<'b> {
-    fn from(picker: ColorPicker<'b>) -> View<'b> {
-        crate::rx::view(move |cx| {
-            let ColorPicker { value, palette, open, on_change, name, id } = picker;
+    fn from(mut picker: ColorPicker<'b>) -> View<'b> {
+        let style = core::mem::take(&mut picker.style);
+        super::restyle(crate::rx::view(move |cx| {
+            let ColorPicker { value, palette, open, on_change, name, id, style: _ } = picker;
             let value: Bound<'b, Option<Rgba>> = cx.place(value);
             let open: Bound<'b, bool> = cx.place(open.unwrap_or_else(|| Binding::own(false)));
             let palette: &'b [Rgba] = cx.alloc(palette);
@@ -130,7 +137,7 @@ impl<'b> From<ColorPicker<'b>> for View<'b> {
                     .child(field))
             }));
             root
-        })
+        }), style)
     }
 }
 

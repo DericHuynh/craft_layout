@@ -17,6 +17,7 @@
 //! starts again there), and a pick after a whole range starts a new one.
 
 use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Ui, View, div};
+use crate::style::{StyleRefinement, Styled};
 use crate::rx::Nested;
 use crate::a11y::{Role, State};
 use crate::intl::{Date, DatePart};
@@ -110,13 +111,18 @@ pub struct Calendar<'b, V: DateValue> {
     month: Option<Date>,
     name: Option<crate::rx::Text>,
     id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+impl<'b, V: DateValue> Styled for Calendar<'b, V> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b, V: DateValue> Calendar<'b, V> {
     /// A calendar over `value`: an `Option<Date>`, or an
     /// `Option<DateRange>` to pick ranges.
     pub fn new(value: impl IntoBinding<'b, V>) -> Self {
-        Calendar { value: value.into_binding(), disabled: None, years: (1900, 2100), on_select: None, view: None, month: None, name: None, id: None }
+        Calendar { value: value.into_binding(), disabled: None, years: (1900, 2100), on_select: None, view: None, month: None, name: None, id: None, style: StyleRefinement::default() }
     }
     /// Days `f` rules out: shown, but not picked.
     pub fn disabled_dates(mut self, f: impl Fn(Date) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
@@ -131,8 +137,9 @@ impl<'b, V: DateValue> Calendar<'b, V> {
 }
 
 impl<'b, V: DateValue> From<Calendar<'b, V>> for View<'b> {
-    fn from(calendar: Calendar<'b, V>) -> View<'b> {
-        crate::rx::view(move |cx| calendar_view(cx, calendar))
+    fn from(mut calendar: Calendar<'b, V>) -> View<'b> {
+        let style = core::mem::take(&mut calendar.style);
+        super::restyle(crate::rx::view(move |cx| calendar_view(cx, calendar)), style)
     }
 }
 
@@ -143,7 +150,7 @@ fn today() -> Date {
 }
 
 fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -> View<'b> {
-    let Calendar { value, disabled, years, on_select, view, month: opens, name, id } = calendar;
+    let Calendar { value, disabled, years, on_select, view, month: opens, name, id, style: _ } = calendar;
     let value: Bound<'b, V> = cx.place(value);
     let view: Bound<'b, CalendarView> = cx.place(view.unwrap_or_else(|| Binding::own(CalendarView::Day)));
     let off: &'b dyn Fn(Date) -> bool = match disabled { Some(f) => &**cx.alloc(f), None => &|_: Date| false };
@@ -336,12 +343,17 @@ pub struct DatePicker<'b, V: DateValue> {
     month: Option<Date>,
     open: Option<Binding<'b, bool>>,
     id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+impl<'b, V: DateValue> Styled for DatePicker<'b, V> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b, V: DateValue> DatePicker<'b, V> {
     /// A field over `value`: an `Option<Date>`, or an `Option<DateRange>`.
     pub fn new(value: impl IntoBinding<'b, V>) -> Self {
-        DatePicker { value: value.into_binding(), placeholder: crate::rx::Text::from(crate::strings::KitMessage::PickDate), disabled_dates: None, years: (1900, 2100), month: None, open: None, id: None }
+        DatePicker { value: value.into_binding(), placeholder: crate::rx::Text::from(crate::strings::KitMessage::PickDate), disabled_dates: None, years: (1900, 2100), month: None, open: None, id: None, style: StyleRefinement::default() }
     }
     pub fn placeholder(mut self, text: impl Into<crate::rx::Text>) -> Self { self.placeholder = text.into(); self }
     /// Days its calendar rules out ([`Calendar::disabled_dates`]).
@@ -355,9 +367,10 @@ impl<'b, V: DateValue> DatePicker<'b, V> {
 }
 
 impl<'b, V: DateValue> From<DatePicker<'b, V>> for View<'b> {
-    fn from(picker: DatePicker<'b, V>) -> View<'b> {
-        crate::rx::view(move |cx| {
-            let DatePicker { value, placeholder, disabled_dates, years, month, open, id } = picker;
+    fn from(mut picker: DatePicker<'b, V>) -> View<'b> {
+        let style = core::mem::take(&mut picker.style);
+        super::restyle(crate::rx::view(move |cx| {
+            let DatePicker { value, placeholder, disabled_dates, years, month, open, id, style: _ } = picker;
             let value: Bound<'b, V> = cx.place(value);
             let open: Bound<'b, bool> = cx.place(open.unwrap_or_else(|| Binding::own(false)));
             let off: Option<&'b dyn Fn(Date) -> bool> = match disabled_dates { Some(f) => Some(&**cx.alloc(f)), None => None };
@@ -371,7 +384,7 @@ impl<'b, V: DateValue> From<DatePicker<'b, V>> for View<'b> {
                 if let Some(f) = off { calendar = calendar.disabled_dates(f); }
                 calendar.into()
             })
-        })
+        }), style)
     }
 }
 

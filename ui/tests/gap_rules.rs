@@ -27,7 +27,7 @@ fn ruled_grid(span: bool) -> WebApp {
             .grid_cols(3)
             .column_rules(GapRule::new(2.0).color(rgb(RED)))
             .row_rules(GapRule::new(2.0).color(rgb(BLUE)).inset(5.0))
-            .item(column().h(px(20.0)), |it| it.when(span, |it| it.col_span(2)))
+            .child(column().h(px(20.0)).when(span, |s| s.col_span(2)))
             .children((0..4).map(|_| column().h(px(20.0))))
             .into()
     });

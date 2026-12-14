@@ -7,6 +7,7 @@
 //! first.
 
 use super::{Binding, Bound, Ctx, IntoBinding, IntoView, View, div};
+use crate::style::{StyleRefinement, Styled};
 use crate::a11y::{Role, State};
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
@@ -93,20 +94,26 @@ pub struct TimeField<'b> {
     disabled: Option<super::Prop<'b, bool>>,
     name: Option<crate::rx::Text>,
     id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+impl<'b> Styled for TimeField<'b> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> TimeField<'b> {
     pub fn new(value: impl IntoBinding<'b, Option<Time>>) -> Self {
-        TimeField { value: value.into_binding(), precision: TimePrecision::Minute, cycle: HourCycle::H24, disabled: None, name: None, id: None }
+        TimeField { value: value.into_binding(), precision: TimePrecision::Minute, cycle: HourCycle::H24, disabled: None, name: None, id: None, style: StyleRefinement::default() }
     }
     pub fn precision(mut self, precision: TimePrecision) -> Self { self.precision = precision; self }
     pub fn hour_cycle(mut self, cycle: HourCycle) -> Self { self.cycle = cycle; self }
 }
 
 impl<'b> From<TimeField<'b>> for View<'b> {
-    fn from(field: TimeField<'b>) -> View<'b> {
-        crate::rx::view(move |cx| {
-            let TimeField { value, precision, cycle, disabled, name, id } = field;
+    fn from(mut field: TimeField<'b>) -> View<'b> {
+        let style = core::mem::take(&mut field.style);
+        super::restyle(crate::rx::view(move |cx| {
+            let TimeField { value, precision, cycle, disabled, name, id, style: _ } = field;
             let value: Bound<'b, Option<Time>> = cx.place(value);
             let disabled = cx.flag(disabled);
             let mut parts = alloc::vec![Part::Hour, Part::Minute];
@@ -205,7 +212,7 @@ impl<'b> From<TimeField<'b>> for View<'b> {
             });
             root.id = id;
             root
-        })
+        }), style)
     }
 }
 

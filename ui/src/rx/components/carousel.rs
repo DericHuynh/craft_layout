@@ -6,6 +6,7 @@
 //! axis's arrows) pass on to what holds it.
 
 use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Ui, View, div};
+use crate::style::{StyleRefinement, Styled};
 use crate::a11y::{Role, State};
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
@@ -43,12 +44,17 @@ pub struct Carousel<'b> {
     on_change: Option<Box<dyn Fn(&mut Ui<'b>, usize) + 'b>>,
     name: Option<crate::rx::Text>,
     id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+impl<'b> Styled for Carousel<'b> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> Carousel<'b> {
     /// A carousel showing the slide at `index`.
     pub fn new(index: impl IntoBinding<'b, usize>) -> Self {
-        Carousel { index: index.into_binding(), slides: Vec::new(), vertical: false, looping: false, on_change: None, name: None, id: None }
+        Carousel { index: index.into_binding(), slides: Vec::new(), vertical: false, looping: false, on_change: None, name: None, id: None, style: StyleRefinement::default() }
     }
     pub fn slide(mut self, view: impl IntoView<'b>) -> Self { self.slides.push(view.into_view()); self }
     pub fn slides(mut self, views: impl IntoIterator<Item = View<'b>>) -> Self { self.slides.extend(views); self }
@@ -62,9 +68,10 @@ impl<'b> Carousel<'b> {
 }
 
 impl<'b> From<Carousel<'b>> for View<'b> {
-    fn from(carousel: Carousel<'b>) -> View<'b> {
-        crate::rx::view(move |cx| {
-            let Carousel { index, slides, vertical, looping, on_change, name, id } = carousel;
+    fn from(mut carousel: Carousel<'b>) -> View<'b> {
+        let style = core::mem::take(&mut carousel.style);
+        super::restyle(crate::rx::view(move |cx| {
+            let Carousel { index, slides, vertical, looping, on_change, name, id, style: _ } = carousel;
             let index: Bound<'b, usize> = cx.place(index);
             let count = slides.len();
             let on_change: Option<&'b dyn Fn(&mut Ui<'b>, usize)> = match on_change { Some(f) => Some(&**cx.alloc(f)), None => None };
@@ -165,7 +172,7 @@ impl<'b> From<Carousel<'b>> for View<'b> {
                 .child(dots);
             root.id = id;
             root
-        })
+        }), style)
     }
 }
 

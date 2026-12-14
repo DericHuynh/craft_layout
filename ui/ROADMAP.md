@@ -202,10 +202,15 @@ only for its props.
 
 ## 5. API and developer experience (6 → 10)
 
-- [ ] **One element type.** `View` and `Element` become one, or `View`
-  turns private: any element takes any style helper, and lists and
-  components are elements too (`KeyedVirtualList` gets `flex_1`). `.item(..,
-  |it| ..)` becomes ordinary styling on the child.
+- [x] **One element type.** Any element takes any style helper, and lists
+  and components are elements too (`KeyedVirtualList` gets `flex_1`).
+  `.item(.., |it| ..)` becomes ordinary styling on the child. *Done
+  2026-12-14:* every kit component is `Styled`, and so is `View` itself: a
+  view's style goes to the elements it puts in its parent (a component's
+  root, each row of a list or template, whichever branch shows), over
+  their own (`tests/view_styles.rs`, `tests/component_styles.rs`).
+  `Element::item` is gone. `Element` stays the builder of what only an
+  element has (children, handlers, an id); a view is what composes.
 - [ ] **Complete style helpers, generated from one table.** Margins
   (`m_*`, `mt`, `mx`, …), padding, sizing, gaps, colors, borders, all
   present on every element type. Check: a test that lists the table and

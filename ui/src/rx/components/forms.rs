@@ -15,16 +15,20 @@ use crate::rx::{IntoView, Sub};
 /// ```ignore
 /// Field::new("Display name", TextInput::new(name).on_submit(save))
 /// ```
-pub struct Field<'b> { label: crate::rx::Text, input: crate::rx::text_input::TextInput<'b>, description: Option<crate::rx::Text>, id: Option<crate::name::NameId> }
+pub struct Field<'b> { label: crate::rx::Text, input: crate::rx::text_input::TextInput<'b>, description: Option<crate::rx::Text>, id: Option<crate::name::NameId>, style: StyleRefinement }
+
+impl<'b> Styled for Field<'b> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
+}
 
 impl<'b> Field<'b> {
-    pub fn new(label: impl Into<crate::rx::Text>, input: crate::rx::text_input::TextInput<'b>) -> Self { Field { label: label.into(), input, description: None, id: None } }
+    pub fn new(label: impl Into<crate::rx::Text>, input: crate::rx::text_input::TextInput<'b>) -> Self { Field { label: label.into(), input, description: None, id: None, style: StyleRefinement::default() } }
 }
 
 impl<'b> From<Field<'b>> for View<'b> {
     fn from(f: Field<'b>) -> View<'b> {
-        let Field { label: text, input, description, id } = f;
-        crate::rx::view(move |cx| {
+        let Field { label: text, input, description, id, style } = f;
+        super::restyle(crate::rx::view(move |cx| {
             let slot = cx.node_ref();
             let input = if input.has_label() { input } else { input.label(text.clone()) };
             let input = input.node_ref(slot);
@@ -41,7 +45,7 @@ impl<'b> From<Field<'b>> for View<'b> {
             }
             col.id = id;
             col
-        })
+        }), style)
     }
 }
 
@@ -695,6 +699,11 @@ pub struct NumberInput<'b> {
     digits: u8,
     label: Option<crate::rx::Text>,
     id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+impl<'b> Styled for NumberInput<'b> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> NumberInput<'b> {
@@ -705,7 +714,7 @@ impl<'b> NumberInput<'b> {
             let set = move |cx: &mut Ctx<'b>, v: Option<f64>| if let Some(t) = T::from_f64(v) && cx[value] != t { cx[value] = t };
             (Box::new(move |cx: &Ctx<'b>| cx[value].to_f64()), Box::new(set))
         };
-        NumberInput { resolve: Box::new(resolve), digits: 2, label: None, id: None }
+        NumberInput { resolve: Box::new(resolve), digits: 2, label: None, id: None, style: StyleRefinement::default() }
     }
     /// Digits after the decimal mark in the display form.
     pub fn fraction_digits(mut self, digits: u8) -> Self { self.digits = digits; self }
@@ -745,8 +754,8 @@ fn edit_form(value: f64, decimal: char) -> String {
 
 impl<'b> From<NumberInput<'b>> for View<'b> {
     fn from(n: NumberInput<'b>) -> View<'b> {
-        let NumberInput { resolve, digits, label, id } = n;
-        crate::rx::view(move |cx| {
+        let NumberInput { resolve, digits, label, id, style } = n;
+        super::restyle(crate::rx::view(move |cx| {
             let (get, set) = resolve(cx);
             let (get, set) = (cx.alloc(get), cx.alloc(set));
             let display = move |v: Option<f64>| v.and_then(|v| crate::intl::Quantity::decimal(v, digits)).map(crate::intl::number).unwrap_or_default();
@@ -787,7 +796,7 @@ impl<'b> From<NumberInput<'b>> for View<'b> {
             }).child(input);
             root.id = id;
             root
-        })
+        }), style)
     }
 }
 

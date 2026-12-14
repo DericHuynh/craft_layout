@@ -12,6 +12,7 @@
 //! table), and the selection is the row's key.
 
 use super::{Binding, Bound, Ctx, IntoBinding, IntoView, ScrollArea, Ui, View, div};
+use crate::style::{StyleRefinement, Styled};
 use crate::rx::{Entry, Shown};
 use crate::a11y::{Role, State};
 use crate::rx::Text;
@@ -121,6 +122,11 @@ pub struct Table<'b, K: 'static, V: 'static> {
     on_activate: Option<Box<dyn Fn(&mut Ui<'b>, &K) + 'b>>,
     name: Option<Text>,
     id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+impl<'b, K: 'static, V: 'static> Styled for Table<'b, K, V> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
@@ -128,7 +134,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
     /// one (`cx.filter`, `cx.sort_by`, `cx.first`), in its order until a
     /// column sorts it.
     pub fn new(rows: impl Shown<'b, K, V> + 'b) -> Self {
-        Table { collection: rows.source(), keys: Box::new(move |cx| rows.keys(cx)), columns: Vec::new(), selected: None, sort: None, on_activate: None, name: None, id: None }
+        Table { collection: rows.source(), keys: Box::new(move |cx| rows.keys(cx)), columns: Vec::new(), selected: None, sort: None, on_activate: None, name: None, id: None, style: StyleRefinement::default() }
     }
     /// A column, made from [`Columns`]:
     /// `.column(|c| c.field(Msg::Title, |issue| issue.title).sortable().width(px(240.0)))`.
@@ -142,9 +148,10 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
 }
 
 impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b> {
-    fn from(table: Table<'b, K, V>) -> View<'b> {
-        crate::rx::view(move |cx| {
-            let Table { collection, keys, columns, selected, sort, on_activate, name, id } = table;
+    fn from(mut table: Table<'b, K, V>) -> View<'b> {
+        let style = core::mem::take(&mut table.style);
+        super::restyle(crate::rx::view(move |cx| {
+            let Table { collection, keys, columns, selected, sort, on_activate, name, id, style: _ } = table;
             let selected: Bound<'b, Option<K>> = cx.place(selected.unwrap_or_else(|| Binding::own(None)));
             let sort: Bound<'b, Option<(usize, SortOrder)>> = cx.place(sort.unwrap_or_else(|| Binding::own(None)));
             let on_activate: Option<&'b dyn Fn(&mut Ui<'b>, &K)> = match on_activate { Some(f) => Some(&**cx.alloc(f)), None => None };
@@ -276,7 +283,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
             if let Some(name) = name { root = root.aria_label(name); }
             root.id = id;
             root
-        })
+        }), style)
     }
 }
 

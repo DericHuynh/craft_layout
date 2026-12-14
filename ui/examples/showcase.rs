@@ -13,7 +13,7 @@
 //! | Computed lists               | `board`: `for_each(move \|cx\| 0..n)`          |
 //! | Styling                      | `panel_style`, `task_row`: tokens, states    |
 //! | Conditions and precedence    | `task_row`: `group_hover`, `when_pref`       |
-//! | Layout                       | `.item(.., \|it\| it.flex_1())`, `grid()`      |
+//! | Layout                       | `.child(x.flex_1())`, `grid()`               |
 //! | Components                   | `Button`, `Checkbox`, `TextInput`            |
 //! | Typed, scoped ids            | `Ids`, `Board`, `id_scope`                   |
 //! | Windows and shared values    | `inspector`, `open_window`, `HostCell`       |

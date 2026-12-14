@@ -9,6 +9,7 @@
 //! the app says ([`Resizable::sizes`]).
 
 use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Ui, View, div};
+use crate::style::{StyleRefinement, Styled};
 use crate::a11y::Role;
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
@@ -103,11 +104,16 @@ pub struct Resizable<'b> {
     sizes: Option<Binding<'b, Vec<f32>>>,
     on_resize: Option<Box<dyn Fn(&mut Ui<'b>, &[f32]) + 'b>>,
     id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+impl<'b> Styled for Resizable<'b> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> Resizable<'b> {
     /// Panels side by side.
-    pub fn horizontal() -> Self { Resizable { vertical: false, panels: Vec::new(), sizes: None, on_resize: None, id: None } }
+    pub fn horizontal() -> Self { Resizable { vertical: false, panels: Vec::new(), sizes: None, on_resize: None, id: None, style: StyleRefinement::default() } }
     /// Panels stacked.
     pub fn vertical() -> Self { Resizable { vertical: true, ..Resizable::horizontal() } }
     pub fn panel(mut self, panel: ResizablePanel<'b>) -> Self { self.panels.push(panel); self }
@@ -120,9 +126,10 @@ impl<'b> Resizable<'b> {
 }
 
 impl<'b> From<Resizable<'b>> for View<'b> {
-    fn from(group: Resizable<'b>) -> View<'b> {
-        crate::rx::view(move |cx| {
-            let Resizable { vertical, panels, sizes, on_resize, id } = group;
+    fn from(mut group: Resizable<'b>) -> View<'b> {
+        let style = core::mem::take(&mut group.style);
+        super::restyle(crate::rx::view(move |cx| {
+            let Resizable { vertical, panels, sizes, on_resize, id, style: _ } = group;
             let rules: &'b [Rule] = cx.alloc(panels.iter().map(|p| p.rule).collect::<Vec<_>>());
             let sizes: Bound<'b, Vec<f32>> = cx.place(sizes.unwrap_or_else(|| Binding::own(Vec::new())));
             let on_resize: Option<&'b dyn Fn(&mut Ui<'b>, &[f32])> = match on_resize { Some(f) => Some(&**cx.alloc(f)), None => None };
@@ -200,7 +207,7 @@ impl<'b> From<Resizable<'b>> for View<'b> {
             }
             root.id = id;
             root
-        })
+        }), style)
     }
 }
 

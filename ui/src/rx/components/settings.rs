@@ -10,6 +10,7 @@
 //! clears it, and when it is empty passes on (to a dialog around it).
 
 use super::{Binding, Bound, Ctx, IntoBinding, IntoView, ScrollArea, View, div};
+use crate::style::{StyleRefinement, Styled};
 use crate::a11y::{Role, State};
 use crate::rx::Text;
 #[allow(unused_imports)]
@@ -74,10 +75,15 @@ pub struct Settings<'b> {
     query: Option<Binding<'b, String>>,
     name: Option<Text>,
     id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+impl<'b> Styled for Settings<'b> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
 impl<'b> Settings<'b> {
-    pub fn new() -> Self { Settings { pages: Vec::new(), page: None, query: None, name: None, id: None } }
+    pub fn new() -> Self { Settings { pages: Vec::new(), page: None, query: None, name: None, id: None, style: StyleRefinement::default() } }
     pub fn page(mut self, page: SettingsPage<'b>) -> Self { self.pages.push(page); self }
     pub fn pages(mut self, pages: impl IntoIterator<Item = SettingsPage<'b>>) -> Self { self.pages.extend(pages); self }
     /// The chosen page's index, kept where the app says.
@@ -103,9 +109,10 @@ pub(crate) fn page_for(chosen: usize, has: &[bool]) -> usize {
 }
 
 impl<'b> From<Settings<'b>> for View<'b> {
-    fn from(settings: Settings<'b>) -> View<'b> {
-        crate::rx::view(move |cx| {
-            let Settings { pages, page, query, name, id } = settings;
+    fn from(mut settings: Settings<'b>) -> View<'b> {
+        let style = core::mem::take(&mut settings.style);
+        super::restyle(crate::rx::view(move |cx| {
+            let Settings { pages, page, query, name, id, style: _ } = settings;
             let page: Bound<'b, usize> = cx.place(page.unwrap_or_else(|| Binding::own(0)));
             let query: Bound<'b, String> = cx.place(query.unwrap_or_else(|| Binding::own(String::new())));
             // Each setting's words, by page, group and item: its label, its
@@ -225,7 +232,7 @@ impl<'b> From<Settings<'b>> for View<'b> {
             if let Some(name) = name { root = root.aria_label(name); }
             root.id = id;
             root
-        })
+        }), style)
     }
 }
 

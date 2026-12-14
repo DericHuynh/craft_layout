@@ -55,6 +55,7 @@ pub(super) enum Work<'b> {
     RestoreContexts(Contexts),
     RestoreIdScope(Option<crate::name::Id>),
     RestoreOpener(Option<El>),
+    RestoreStyle(Option<Rc<StyleRefinement>>),
 }
 
 crate::local::window_local! {
@@ -70,7 +71,9 @@ pub(super) fn mount_view<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El) {
 }
 
 fn mount_all<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El) {
-    let mut work = alloc::vec![Work::Mount(view, parent)];
+    // A view mounted from inside another's mount (a component's own) is
+    // not given the style of the view around it.
+    let mut work = alloc::vec![Work::RestoreStyle(VIEW_STYLE.with(|s| s.take())), Work::Mount(view, parent)];
     while let Some(next) = work.pop() {
         match next {
             Work::Mount(view, parent) => mount_step(cx, view, parent, &mut work),
@@ -82,6 +85,7 @@ fn mount_all<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El) {
             Work::RestoreContexts(contexts) => CONTEXTS.with(|c| *c.borrow_mut() = contexts),
             Work::RestoreIdScope(scope) => ID_SCOPE.with(|s| s.set(scope)),
             Work::RestoreOpener(opener) => OPENER.with(|o| o.set(opener)),
+            Work::RestoreStyle(style) => VIEW_STYLE.with(|s| *s.borrow_mut() = style),
         }
     }
 }
@@ -131,7 +135,13 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
         // The work is a stack: pushed last to first, mounted first to last.
         Inner::Many(views) => for view in views.into_iter().rev() { work.push(Work::Mount(view, parent)) },
         Inner::Element(element) => {
-            let Element { kind, made_at, text, transition, arrangement: _, app_states, part, conditions, names, style: base, reactive, id, handlers, focusable, tab_stop, bounds, node_ref, recipe, arrows, flags, semantics, overlay, scrolling, drawing, children } = *element;
+            let Element { kind, made_at, text, transition, arrangement: _, app_states, part, conditions, names, style: mut base, reactive, id, handlers, focusable, tab_stop, bounds, node_ref, recipe, arrows, flags, semantics, overlay, scrolling, drawing, children } = *element;
+            // The style of the view it stands for, over its own; its
+            // children mount without it, the siblings after it with it.
+            if let Some(style) = VIEW_STYLE.with(|s| s.take()) {
+                base.refine(&style);
+                work.push(Work::RestoreStyle(Some(style)));
+            }
             use super::element::{Drawing, Overlay, Scrolling, Semantics};
             // Several reactive styles: each its own rule, computing what it
             // changes, so a change runs only the rules that read it; the
@@ -413,6 +423,15 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
         Inner::IdScope(name, view) => {
             let scope = crate::name::Id::under(ID_SCOPE.with(|s| s.get()), name);
             work.push(Work::RestoreIdScope(ID_SCOPE.with(|s| s.replace(Some(scope)))));
+            work.push(Work::Mount(*view, parent));
+        }
+        Inner::Styled(style, view) => {
+            // Its own under the style of the view around it, if any.
+            let outer = VIEW_STYLE.with(|s| s.take());
+            let mut style = *style;
+            if let Some(outer) = &outer { style.refine(outer); }
+            work.push(Work::RestoreStyle(outer));
+            VIEW_STYLE.with(|s| *s.borrow_mut() = Some(Rc::new(style)));
             work.push(Work::Mount(*view, parent));
         }
         Inner::Keyed(mount) => {

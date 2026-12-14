@@ -246,6 +246,7 @@ fn unshareable(view: &View<'_>) -> Option<&'static str> {
     match &view.0 {
         Inner::Empty => None,
         Inner::Many(views) => views.iter().find_map(unshareable),
+        Inner::Styled(_, view) => unshareable(view),
         Inner::Element(e) => {
             if e.transition.is_some() { return Some("a transition"); }
             if e.id.is_some() { return Some("an id"); }
@@ -272,6 +273,7 @@ fn compile<'b>(cx: &mut Ui<'b>, table: Table<'b>, rows: u32, view: View<'b>, out
     match view.0 {
         Inner::Empty => {}
         Inner::Many(views) => for view in views { compile(cx, table, rows, view, out) },
+        Inner::Styled(style, view) => compile(cx, table, rows, view.styled_tops(&style), out),
         Inner::Element(element) => out.push(site(cx, table, rows, *element)),
         _ => unreachable!("a shareable view"),
     }
@@ -524,6 +526,8 @@ pub(super) fn rows<'b, K: Ord + Clone + 'static, V: 'static>(source: Keyed<'b, K
         let table: Table<'b> = cx.0.row_table();
         let view = build(Template { item: Item { source, rows, fixed: None }, _within: core::marker::PhantomData });
         if shareable(&view) {
+            // The style the list was given goes on each row's top sites.
+            let view = match super::context::view_style() { Some(style) => view.styled_tops(&style), None => view };
             let mut sites = Vec::new();
             compile(cx, table, rows.table, view, &mut sites);
             if super::holes::recording() { super::holes::note(analyse(&sites)); }
