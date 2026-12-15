@@ -12,7 +12,7 @@ the goal. Tick an item only when its stated check passes.
 | Correctness | 9 | Gallery not under the checker; compositor unproved |
 | Maintainability | 9 | Files split by stage and concern, invariants at each top; one architecture page and a contributor guide (§4) |
 | API and developer experience | 6 | View/Element split; incomplete helpers; no built-in devtools |
-| Build and tooling | 5 | 7.85 MB wasm; slow suites; no CI |
+| Build and tooling | 5 | 7.18 MB wasm; slow suites; no CI |
 | Platform coverage | 7 | Desktop parity; accessibility and RTL gates |
 
 Order: performance cliff and budget (§2), then A4 and the module splits
@@ -244,7 +244,7 @@ only for its props.
   `no_std` module (7.25 MB) that draws with the 2D canvas; `index.html`
   takes the GPU path only when the module exports it. Float rounding goes
   through `libm`, as `f32::round` is `std`-only.
-- [ ] **Wasm under 3 MB** (now 7.85 MB, about 6.9 MB after `wasm-opt
+- [ ] **Wasm under 3 MB** (now 7.18 MB, 6.25 MB after `wasm-opt
   -Oz`; `build.sh` prints the size and runs wasm-opt when it is
   installed). Done:
   - `compact` keeps one copy of craft_layout's placement (it was eight,
@@ -257,6 +257,10 @@ only for its props.
     window lend and a context swap keep their bookkeeping out of the
     per-closure copy. 0.9 MB, at 0.03–0.75% more instructions (perf
     probe: mount, repaint, hover, click, tab).
+  - ICU4X data only for the locales the gallery ships (English):
+    `gallery/icu_data/`, made by `gallery/icu_data.sh` with icu4x-datagen
+    and read through `ICU4X_DATA_DIR` (the gallery's
+    `.cargo/config.toml`), in place of every locale's. 0.67 MB.
 
   What is left is mostly code that is the app's own: rule and handler
   bodies, boxed-closure shims (the gallery's 1,585), craft_ui (1.5 MB),
@@ -264,13 +268,14 @@ only for its props.
   cannot lay out yet (§1: grow craft_flat, then drop it). Fonts and
   shaping code (skrifa, read-fonts, harfrust) is 0.8 MB.
 
-  The data (1.3 MB, from the link map): ICU4X locale data for date and
-  time formatting, every locale's month and day names and patterns
-  (about 0.3 MB, likely more among the unattributed constants); the
+  The data (1.3 MB before the ICU cut, from the link map): ICU4X locale
+  data for date and time formatting, every locale's month and day names
+  and patterns (about 0.3 MB, more among the unattributed constants: the
+  cut saved 0.67 MB in all); the
   Inter font (0.12 MB); Unicode and shaping tables (0.1 MB); strings
   (0.09 MB); panic locations (0.08 MB); vtables (0.08 MB); the WGSL
   shader source (0.03 MB); about 0.4 MB of small constants not yet
-  attributed. Next for data: ICU data for the locales the app ships.
+  attributed.
 - [ ] **Faster suites.** Share one build across the normal, check and audit
   modes; run check and audit on a sample per commit and in full nightly.
   Target: under 10 minutes per commit.

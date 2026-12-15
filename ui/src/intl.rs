@@ -35,6 +35,12 @@
 //! The rules and the formats are CLDR's, through ICU4X with its compiled
 //! data. Each function links only the data it reads, so an app that never
 //! formats a date carries none of the calendars.
+//!
+//! That data covers every locale. An app that ships a few can build with
+//! data for those alone: `icu4x-datagen` makes it, and `ICU4X_DATA_DIR`
+//! (set in the app's `.cargo/config.toml`) has every ICU4X data crate read
+//! it, as the gallery does (`gallery/icu_data.sh`). A region outside them
+//! falls back to the root locale's formats.
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;

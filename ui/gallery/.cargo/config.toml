@@ -3,3 +3,8 @@
 # supports it (Chrome 91, Firefox 89, Safari 16.4).
 [target.wasm32-unknown-unknown]
 rustflags = ["-C", "target-feature=+simd128"]
+
+# ICU4X's data for the locales the gallery ships, not every locale's
+# (icu_data.sh makes it).
+[env]
+ICU4X_DATA_DIR = { value = "icu_data", relative = true }
