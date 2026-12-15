@@ -71,6 +71,7 @@ version = "0.1.0"
 dependencies = [
  "craft_layout",
  "craft_space",
+ "libm",
 ]
 
 [[package]]

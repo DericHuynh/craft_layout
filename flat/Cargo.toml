@@ -10,6 +10,8 @@ publish = false
 craft_layout = { path = "..", default-features = false, optional = true }
 # `Paged`: per-node records in fixed pages.
 craft_space = { path = "../space", default-features = false }
+# The curves of outlines and footprints (`geometry`), as craft_layout evaluates them.
+libm = "0.2"
 
 [features]
 layout = ["dep:craft_layout"]

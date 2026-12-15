@@ -336,6 +336,11 @@ pub trait Graph: Shared {
     /// reads its subtree so (it lies in a child a wrap lays out
     /// hypothetically): folded again whenever a child is.
     fn reads_folds(&self, s: u32) -> bool { let _ = s; true }
+    /// `s`'s min-content along `axis` as its last fold in this solve kept
+    /// it, where it keeps one: what its parent reads of it beyond its fold,
+    /// so a fold that moves it (an earlier pass's) raises the parent though
+    /// the fold stands.
+    fn min_kept(&self, s: u32, axis: Axis) -> Option<Len> { let _ = (s, axis); None }
     /// Whether `s`'s member along `axis` is its fold (it fits its content):
     /// otherwise nothing reads the fold, and it is not computed.
     fn sized_by_content(&self, s: u32, axis: Axis) -> bool { let _ = (s, axis); true }
@@ -451,7 +456,33 @@ const MAX_PASSES: usize = 8;
 /// Set when a propagation stopped at `MAX_PASSES` with members still
 /// changing: for tests.
 #[doc(hidden)]
-pub static NOT_CONVERGED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+pub static NOT_CONVERGED: Flag = Flag(core::sync::atomic::AtomicBool::new(false));
+
+/// A flag for tests, as an `AtomicBool`; with `std`, each thread's own (a
+/// test reads its solves' alone, whatever tests run beside it).
+#[doc(hidden)]
+pub struct Flag(#[cfg_attr(feature = "std", allow(dead_code))] core::sync::atomic::AtomicBool);
+
+#[cfg(feature = "std")]
+std::thread_local! { static FLAG: core::cell::Cell<bool> = const { core::cell::Cell::new(false) }; }
+
+impl Flag {
+    /// Sets it.
+    pub fn store(&self, value: bool, order: core::sync::atomic::Ordering) {
+        #[cfg(feature = "std")]
+        { let _ = order; FLAG.with(|f| f.set(value)) }
+        #[cfg(not(feature = "std"))]
+        self.0.store(value, order)
+    }
+
+    /// Reads it.
+    pub fn load(&self, order: core::sync::atomic::Ordering) -> bool {
+        #[cfg(feature = "std")]
+        { let _ = order; FLAG.with(|f| f.get()) }
+        #[cfg(not(feature = "std"))]
+        self.0.load(order)
+    }
+}
 
 impl Scratch {
     /// The slots of the next propagation's stale ones whose children
@@ -642,6 +673,7 @@ fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
                 changes_of(graph, axis, s, first_kid, next_kid, new, fit, contents, changes);
                 graph.fold_changed(s, axis, content_of(new, contents, s), changes)
             };
+            let min_was = graph.min_kept(s, axis);
             let content = again.unwrap_or_else(|| {
                 let read = |c: u32, a: Axis| {
                     let map = if a == axis { new } else { across };
@@ -653,7 +685,7 @@ fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
             });
             folded_to = Some(content);
             // Read only where it decides: a seed parent is folded anyway.
-            moved = graph.parent(s).is_some_and(|p| !seed_set.contains(p)) && content != content_of(new, contents, s);
+            moved = graph.parent(s).is_some_and(|p| !seed_set.contains(p)) && (content != content_of(new, contents, s) || min_was.is_some_and(|was| graph.min_kept(s, axis) != Some(was)));
         }
         let raises = moved || (edited.contains(s) && graph.reshaped(s)) || graph.parent(s).is_some_and(|p| graph.reads_folds(p));
         Some((folded_to, raises))

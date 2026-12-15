@@ -34,7 +34,7 @@ fn random_frame(rng: &mut StdRng) -> Frame {
     let bound_x = |rng: &mut StdRng| match rng.random_range(0..5) { 0 => Some(Bound::Px(length(rng))), 1 => Some(Bound::Fill), 2 => Some(Bound::MinContent), _ => None };
     let min_x = |rng: &mut StdRng| if rng.random_range(0..6) == 0 { Some(Bound::Automatic) } else { bound_x(rng) };
     let rule = |rng: &mut StdRng| Rule { content_unit: rng.random_range(0..4) == 0, stretch: rng.random_range(0..4) == 0 };
-    let mut frame = Frame { size: [size(rng), size(rng)], padding: [[pad(rng), pad(rng)], [pad(rng), pad(rng)]], min: [min_x(rng), if rng.random_range(0..6) == 0 { Some(Bound::Automatic) } else { bound(rng) }], max: [bound_x(rng), bound(rng)], hidden: rng.random_range(0..12) == 0, rule: [rule(rng), rule(rng)], flipped: [rng.random_range(0..6) == 0, rng.random_range(0..6) == 0] };
+    let mut frame = Frame { size: [size(rng), size(rng)], padding: [[pad(rng), pad(rng)], [pad(rng), pad(rng)]], min: [min_x(rng), if rng.random_range(0..6) == 0 { Some(Bound::Automatic) } else { bound(rng) }], max: [bound_x(rng), bound(rng)], hidden: rng.random_range(0..12) == 0, rule: [rule(rng), rule(rng)], flipped: [rng.random_range(0..6) == 0, rng.random_range(0..6) == 0], shape: craft_flat::geometry::Shape::NONE };
     // Now and then a bound that is a fraction of what the parent gives
     // (drawn apart, so the trees stay the stream's).
     FRACS.with(|coin| {
@@ -76,6 +76,15 @@ fn random_item(rng: &mut StdRng) -> Item {
     Item { align, fill_weight, margin, free, free_margins, place: [None; 2], span, start }
 }
 
+/// `spec` with no ratio minimum where its item spans grid tracks
+/// (`spec_of` refuses one).
+fn plain_span(mut spec: Spec) -> Spec {
+    if spec.item.span.iter().all(|&n| n <= 1) { return spec; }
+    let frame = match &mut spec.decl { Decl::Stack(s) => &mut s.frame, Decl::Leaf(l) => &mut l.frame, Decl::Text(t) => &mut t.frame, Decl::Grid(g) => &mut g.frame };
+    frame.min = frame.min.map(|b| b.filter(|b| !matches!(b, Bound::Aspect(_))));
+    spec
+}
+
 /// A free child's position along an axis, or none (its alignment).
 fn random_place(rng: &mut StdRng) -> Option<craft_flat::Place> {
     use craft_flat::{At, Place};
@@ -94,13 +103,15 @@ fn random_arrange(rng: &mut StdRng) -> FlatArrange {
 fn random_stack(rng: &mut StdRng) -> Stack {
     if rng.random_range(0..4) == 0 { return Stack::DEFAULT; }
     Stack {
-        frame: random_frame(rng),
+        frame: with_shape(random_frame(rng), false),
         axis: rng.random_range(0..2),
         gap: if rng.random_range(0..2) == 0 { 0 } else { PX * rng.random_range(0..6) },
         arrange: random_arrange(rng),
         wrap: None,
         line_align: FlatArrange::Start,
         line_stretch: false,
+        balance: false,
+        last_line: None,
     }
 }
 
@@ -165,17 +176,31 @@ thread_local! {
 /// A row that wraps, its lines `wrap` apart.
 fn random_wrap(rng: &mut StdRng) -> Stack {
     let line_align = if rng.random_range(0..2) == 0 { FlatArrange::Start } else { random_arrange(rng) };
-    Stack { axis: rng.random_range(0..2), wrap: Some(PX * rng.random_range(0..6)), line_align, line_stretch: rng.random_range(0..4) == 0, ..random_stack(rng) }
+    let wrap = Stack { axis: rng.random_range(0..2), wrap: Some(PX * rng.random_range(0..6)), line_align, line_stretch: rng.random_range(0..4) == 0, ..random_stack(rng) };
+    with_lines(wrap)
+}
+
+/// `wrap` with balanced lines or its last line arranged apart, where the
+/// test draws shapes ([`SHAPES`]); else as it is.
+fn with_lines(wrap: Stack) -> Stack {
+    SHAPES.with(|coin| match coin.borrow_mut().as_mut() {
+        Some(coin) => Stack {
+            balance: coin.random_range(0..3) == 0,
+            last_line: [None, None, Some(FlatArrange::Start), Some(FlatArrange::Center), Some(FlatArrange::End)][coin.random_range(0..5)],
+            ..wrap
+        },
+        None => wrap,
+    })
 }
 
 
 fn random_leaf(rng: &mut StdRng) -> Leaf {
     if rng.random_range(0..4) == 0 { return Leaf::DEFAULT; }
-    Leaf { frame: random_frame(rng), content: (rng.random_range(0..2) == 0).then(|| [length(rng), length(rng)]) }
+    Leaf { frame: with_shape(random_frame(rng), false), content: (rng.random_range(0..2) == 0).then(|| [length(rng), length(rng)]) }
 }
 
 fn random_text(rng: &mut StdRng) -> Text {
-    Text { frame: random_frame(rng), line: PX * rng.random_range(8..20), space: PX * rng.random_range(0..6) }
+    Text { frame: with_shape(random_frame(rng), true), line: PX * rng.random_range(8..20), space: PX * rng.random_range(0..6) }
 }
 
 fn random_words(rng: &mut StdRng) -> Vec<Len> {
@@ -225,8 +250,10 @@ struct Pair {
 
 impl Pair {
     fn new(rng: &mut StdRng) -> Self {
+        reseed_shapes(rng);
         let mut root = random_stack(rng);
         root.frame.size = [Size::Fill, Size::Fill];
+        root.frame = as_root(root.frame);
         let (flat, r) = Tree::new(root);
         let mut tree: LayoutTree<Content> = LayoutTree::new();
         let t = tree.root();
@@ -273,7 +300,8 @@ impl Pair {
         let column_wrap = wrapped && matches!(self.flat.decl(parent), Decl::Stack(Stack { axis: 1, .. }));
         let (node, spec, content) = match rng.random_range(if column_wrap { 1 } else { 0 }..5) {
             0 => {
-                let text = random_text(rng);
+                let text = plain_span(Spec { decl: Decl::Text(random_text(rng)), item });
+                let Decl::Text(text) = text.decl else { unreachable!() };
                 let words = random_words(rng);
                 // Half of them measured by the caller, as steps.
                 let node = if self.coin.random_range(0..2) == 0 {
@@ -284,14 +312,14 @@ impl Pair {
                 (node, Spec { decl: Decl::Text(text), item }, Some(Content::Words { words, space: text.space, line: text.line }))
             }
             1 | 2 => {
-                let leaf = random_leaf(rng);
-                let spec = Spec { decl: Decl::Leaf(leaf), item };
+                let spec = plain_span(Spec { decl: Decl::Leaf(random_leaf(rng)), item });
+                let Decl::Leaf(leaf) = spec.decl else { unreachable!() };
                 (self.flat.add(parent, before, spec).unwrap(), spec, leaf.content.map(Content::Fixed))
             }
             _ => {
                 let mut decl = match rng.random_range(0..6) {
                     0 => Decl::Stack(random_wrap(rng)),
-                    1 => Decl::Grid(random_grid(rng)),
+                    1 => Decl::Grid(with_grid_shape(random_grid(rng))),
                     _ => Decl::Stack(random_stack(rng)),
                 };
                 // In a grid with rows, now and then a grid of those rows
@@ -299,7 +327,7 @@ impl Pair {
                 if matches!(self.flat.decl(parent), Decl::Grid(Grid { rows: Some(_), .. })) && GRIDS.with(|coin| coin.borrow_mut().random_range(0..3) == 0) {
                     decl = Decl::Grid(Grid { subgrid_rows: true, lanes: false, ..random_grid(&mut self.coin) });
                 }
-                let spec = Spec { decl, item };
+                let spec = plain_span(Spec { decl, item });
                 (self.flat.add(parent, before, spec).unwrap(), spec, None)
             }
         };
@@ -353,7 +381,7 @@ impl Pair {
             Decl::Stack(old) => {
                 // A wrap stays one.
                 let mut stack = if old.wrap.is_some() { Stack { axis: old.axis, ..random_wrap(rng) } } else { random_stack(rng) };
-                if node == self.flat.root() { stack.frame.size = [Size::Fill, Size::Fill]; }
+                if node == self.flat.root() { stack.frame.size = [Size::Fill, Size::Fill]; stack.frame = as_root(stack.frame); }
                 Spec { decl: Decl::Stack(stack), item }
             }
             Decl::Leaf(old) => {
@@ -362,7 +390,7 @@ impl Pair {
                 leaf.content = old.content;
                 Spec { decl: Decl::Leaf(leaf), item }
             }
-            Decl::Grid(_) => Spec { decl: Decl::Grid(random_grid(rng)), item },
+            Decl::Grid(_) => Spec { decl: Decl::Grid(with_grid_shape(random_grid(rng))), item },
             Decl::Text(text) => {
                 if rng.random_range(0..2) == 0 {
                     let words = random_words(rng);
@@ -379,6 +407,7 @@ impl Pair {
                 Spec { decl: Decl::Text(random_text(rng)), item }
             }
         };
+        let spec = plain_span(spec);
         let (before, order) = self.snapshot_nodes();
         let at = order.iter().position(|&n| n == node).unwrap();
         self.last_set = Some((before, at, Edit::Spec(spec)));
@@ -451,8 +480,25 @@ impl Pair {
         self.visited += self.flat.solve_changes(window, &mut changed);
         let converged = !craft_flat::engine::NOT_CONVERGED.load(std::sync::atomic::Ordering::Relaxed);
         if !converged {
+            // A cycle (as a length from a ratio over a text that wraps can
+            // make): LayoutTree breaks it its own way, and neither is
+            // compared.
+            if differ(&self.snapshot(), window).1 {
+                self.cycles += 1;
+                self.flat.solve_from_scratch(window);
+                let live = self.shown();
+                self.last = live.iter().map(|&n| (n, self.flat.size_of(n))).collect();
+                self.changed = changed;
+                craft_flat_oracle::solve(&mut self.tree, Xy::new(lu(window[0]), lu(window[1]))).unwrap();
+                let _ = (previous, last_set);
+                return;
+            }
             for (axis, changed) in &self.flat.last_passes() {
                 eprintln!("pass {axis}: {:?}", changed.iter().map(|&(s, v)| (s, v as f64 / 65536.0)).collect::<Vec<_>>());
+            }
+            if std::env::var("DUMP").is_ok() {
+                let (nodes, order) = self.snapshot_nodes();
+                for (k, ((parent, spec, _), n)) in nodes.iter().zip(&order).enumerate() { eprintln!("#{k} slot {} parent {parent:?}: {spec:?}", n.slot()); }
             }
             panic!("{context}: the solve did not converge");
         }
@@ -847,7 +893,7 @@ fn mutate(spec: &mut Spec, m: usize) -> bool {
                 18 => stack.gap = 0,
                 19 => stack.arrange = FlatArrange::Start,
                 20 => if stack.wrap.is_some() { stack.wrap = Some(0) },
-                21 => { stack.line_align = FlatArrange::Start; stack.line_stretch = false }
+                21 => { stack.line_align = FlatArrange::Start; stack.line_stretch = false; stack.balance = false; stack.last_line = None }
                 _ => {}
             }
             &mut stack.frame
@@ -909,4 +955,286 @@ fn snapped_to_a_pixel_grid_the_rectangles_are_ours_snapped_edge_by_edge() {
         }
     }
     println!("{checked} snapped rectangles, all exact; {cycles} trees not compared (cycles)");
+}
+
+// Shapes: outlines, corner containment, contour spacing, turns, layout
+// transforms and minimums from a ratio (`craft_flat::geometry`).
+
+thread_local! {
+    /// Draws for shapes, where a test asks for them (`with_shape`), apart
+    /// from each test's stream: the trees are the stream's, shaped.
+    static SHAPES: std::cell::RefCell<Option<StdRng>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Shapes drawn afresh for each tree, from its stream's state (its stream
+/// not advanced): a seed's trees the same from any `FROM`.
+fn reseed_shapes(rng: &StdRng) {
+    SHAPES.with(|coin| if let Some(coin) = coin.borrow_mut().as_mut() { *coin = StdRng::seed_from_u64(rng.clone().random::<u64>() ^ 0x5A9E) });
+}
+
+/// `frame` of a stack, a leaf or a text with a random shape, where the
+/// test draws shapes ([`SHAPES`]); else as it is.
+fn with_shape(frame: Frame, text: bool) -> Frame {
+    SHAPES.with(|coin| match coin.borrow_mut().as_mut() { Some(coin) => random_shape(coin, frame, text), None => frame })
+}
+
+/// A root's `frame` (its size the window's): neither turned nor with a
+/// minimum from a ratio, which take a size its declarations fix or fit.
+fn as_root(mut frame: Frame) -> Frame {
+    frame.shape.turn = craft_flat::geometry::Turn::None;
+    frame.min = frame.min.map(|b| b.filter(|b| !matches!(b, Bound::Aspect(_))));
+    frame
+}
+
+/// `grid` shaped as [`with_shape`] shapes a stack: never turned (refused)
+/// nor with a minimum from a ratio (its size may have changed to fill);
+/// kept off its corners only with equal tracks, as craft_flat carries.
+fn with_grid_shape(grid: Grid) -> Grid {
+    let mut frame = with_shape(grid.frame, false);
+    frame.shape.turn = craft_flat::geometry::Turn::None;
+    frame.min = frame.min.map(|b| b.filter(|b| !matches!(b, Bound::Aspect(_))));
+    if (grid.template.is_some() || grid.fill.is_some() || grid.lanes) && frame.shape.avoids_corners() { frame.shape.containment = craft_flat::geometry::Containment::Box; }
+    if grid.subgrid_rows && frame.shape.containment == craft_flat::geometry::Containment::AvoidCornersPerItem { frame.shape.containment = craft_flat::geometry::Containment::Box; }
+    Grid { frame, ..grid }
+}
+
+/// `frame` with a random outline, containment and contour spacing; turned
+/// or transformed where its declarations fix its size; and now and then a
+/// minimum from a ratio along an axis it fits its content.
+fn random_shape(coin: &mut StdRng, mut frame: Frame, text: bool) -> Frame {
+    use craft_flat::geometry::{Containment, Fit, Linear, Outline, Transform, Turn, exact_extent};
+    let radius = |coin: &mut StdRng| PX * coin.random_range(0..24) + coin.random_range(0..4) * (PX / 4);
+    let radii = |coin: &mut StdRng| if coin.random_range(0..2) == 0 { [radius(coin); 4] } else { [radius(coin), radius(coin), radius(coin), radius(coin)] };
+    let shape = &mut frame.shape;
+    shape.outline = match coin.random_range(0..9) {
+        0..=2 => Outline::Rounded(radii(coin)),
+        3 | 4 => Outline::Capsule,
+        5 => Outline::Superellipse(radii(coin), [0, PX / 2, PX, 2 * PX, 4 * PX][coin.random_range(0..5)]),
+        6 => Outline::Ellipse,
+        _ => Outline::Rect,
+    };
+    shape.containment = match coin.random_range(0..10) { 0..=3 => Containment::AvoidCorners, 4 | 5 => Containment::AvoidCornersPerItem, 6 => [Containment::FollowShape, Containment::FollowShapeCenter][coin.random_range(0..2)], _ => Containment::Box };
+    shape.contour = coin.random_range(0..3) == 0;
+    if (0..2).all(|axis| exact_extent(&frame, axis).is_some()) {
+        let factor = |coin: &mut StdRng| coin.random_range(-2 * PX..2 * PX);
+        frame.shape.turn = match coin.random_range(0..8) {
+            0 => Turn::Quarter,
+            1 => {
+                // A rotation, a scale or any map.
+                let angle = coin.random_range(0..360) as f64 * core::f64::consts::PI / 180.0;
+                let (sin, cos) = ((angle.sin() * 65536.0).round() as Len, (angle.cos() * 65536.0).round() as Len);
+                let linear = match coin.random_range(0..3) {
+                    0 => Linear { a: cos, b: sin, c: -sin, d: cos },
+                    1 => Linear { a: coin.random_range(PX / 4..3 * PX), b: 0, c: 0, d: coin.random_range(PX / 4..3 * PX) },
+                    _ => Linear { a: factor(coin), b: factor(coin), c: factor(coin), d: factor(coin) },
+                };
+                Turn::Linear(Transform { linear, fit: [Fit::MaxArea, Fit::Scale, Fit::Reflow][coin.random_range(0..3)] })
+            }
+            _ => Turn::None,
+        };
+    }
+    for axis in 0..2 {
+        let ratio = |f: &Frame| matches!(f.size[1 - axis], Size::Aspect(_)) || matches!(f.min[1 - axis], Some(Bound::Aspect(_)));
+        // (On a text, along y alone: its width from its height is a cycle.)
+        if frame.size[axis] == Size::Fit && !(text && axis == 0) && !matches!(frame.max[axis], Some(Bound::MinContent | Bound::Automatic)) && !frame.rule[axis].stretch && !ratio(&frame) && coin.random_range(0..5) == 0 {
+            frame.min[axis] = Some(Bound::Aspect(coin.random_range(PX / 2..2 * PX)));
+        }
+    }
+    frame
+}
+
+#[test]
+fn shapes_lay_out_as_layout_tree_through_edits_0() { shapes_through_edits(0..150); }
+#[test]
+fn shapes_lay_out_as_layout_tree_through_edits_1() { shapes_through_edits(150..300); }
+#[test]
+fn shapes_lay_out_as_layout_tree_through_edits_2() { shapes_through_edits(300..450); }
+#[test]
+fn shapes_lay_out_as_layout_tree_through_edits_3() { shapes_through_edits(450..600); }
+
+/// [`prototype_through_edits`] over trees whose stacks, leaves and texts
+/// are shaped ([`random_shape`]).
+fn shapes_through_edits(seeds: std::ops::Range<u64>) {
+    SHAPES.with(|coin| *coin.borrow_mut() = Some(StdRng::seed_from_u64(0)));
+    prototype_through_edits(seeds);
+}
+
+/// Both engines from scratch on `nodes`, in `window`: every rectangle the
+/// same, to the unit.
+fn agree(nodes: &[(Option<usize>, Spec, Vec<Len>)], window: [Len; 2]) -> Vec<(Option<[Len; 4]>, Option<[Len; 4]>)> {
+    let (off, cycle, rects) = differ_rects(nodes, window);
+    assert!(!cycle, "LayoutTree found a cycle");
+    assert!(off.is_empty(), "differing {off:?}: {rects:?}");
+    rects
+}
+
+fn sized(size: [Size; 2]) -> Frame { Frame { size, ..Frame::DEFAULT } }
+
+/// A pill of a label, kept off its ends and at least as wide as it is
+/// high, among others in a row, as craft_ui's chips: laid out as
+/// LayoutTree lays it out.
+#[test]
+fn a_pill_keeps_its_label_off_its_ends() {
+    use craft_flat::geometry::{Containment, Outline};
+    let row = Stack { frame: sized([Size::Fill, Size::Fit]), axis: 0, gap: 6 * PX, ..Stack::DEFAULT };
+    let mut pill = sized([Size::Fit, Size::Fit]);
+    pill.padding = [[2 * PX; 2], [3 * PX; 2]];
+    pill.shape.outline = Outline::Capsule;
+    pill.shape.containment = Containment::AvoidCorners;
+    pill.min[0] = Some(Bound::Aspect(PX));
+    let label = Leaf { frame: sized([Size::Fit, Size::Fit]), content: Some([40 * PX, 14 * PX]) };
+    let dot = Leaf { frame: sized([Size::Fit, Size::Fit]), content: Some([2 * PX, 14 * PX]) };
+    let pill = |child| vec![(Some(0), Spec::from(Stack { frame: pill, axis: 0, ..Stack::DEFAULT }), vec![]), (Some(1), Spec::from(child), vec![])];
+    for child in [label, dot] {
+        let mut nodes = vec![(None, Spec::from(row), vec![])];
+        nodes.extend(pill(child));
+        let rects = agree(&nodes, [320 * PX, 200 * PX]);
+        let [pill, label] = [rects[1].0.unwrap(), rects[2].0.unwrap()];
+        assert!(pill[1] - pill[0] >= pill[3] - pill[2], "at least as wide as high: {pill:?}");
+        assert!(label[0] - pill[0] > 2 * PX || label[2] - pill[2] > 3 * PX, "its label off its round ends: {pill:?} {label:?}");
+    }
+}
+
+/// A box with rounded corners keeps its children off them item by item:
+/// its first and last children inset the most.
+#[test]
+fn corners_are_kept_clear_item_by_item() {
+    use craft_flat::geometry::{Containment, Outline};
+    let mut column = Stack { frame: sized([Size::Px(200 * PX), Size::Px(96 * PX)]), axis: 1, gap: 4 * PX, ..Stack::DEFAULT };
+    column.frame.padding = [[2 * PX; 2], [2 * PX; 2]];
+    column.frame.shape.outline = Outline::Rounded([24 * PX; 4]);
+    column.frame.shape.containment = Containment::AvoidCornersPerItem;
+    // Labels, not bands: a band (a child that fills) reaches the edges.
+    let row = Leaf { frame: sized([Size::Fit, Size::Fit]), content: Some([120 * PX, 20 * PX]) };
+    let mut nodes = vec![(None, Spec::from(Stack { frame: sized([Size::Fill, Size::Fill]), ..Stack::DEFAULT }), vec![]), (Some(0), Spec::from(column), vec![])];
+    for _ in 0..4 { nodes.push((Some(1), Spec::from(row), vec![])); }
+    let rects = agree(&nodes, [400 * PX, 300 * PX]);
+    let start = |k: usize| rects[k].0.unwrap()[0];
+    assert!(start(2) > start(3) && start(5) > start(4), "the ends inset more than the middle: {rects:?}");
+}
+
+/// Circles in a row spaced by their shapes sit closer than their boxes,
+/// and the row is the shorter for it.
+#[test]
+fn contour_spacing_nestles_circles() {
+    use craft_flat::geometry::Outline;
+    let mut row = Stack { frame: sized([Size::Fit, Size::Fit]), axis: 0, gap: 2 * PX, ..Stack::DEFAULT };
+    row.frame.shape.contour = true;
+    let mut nodes = vec![(None, Spec::from(Stack { frame: sized([Size::Fill, Size::Fill]), ..Stack::DEFAULT }), vec![]), (Some(0), Spec::from(row), vec![])];
+    for k in 0..4 {
+        let side = if k % 2 == 0 { 60 * PX } else { 12 * PX };
+        let mut circle = sized([Size::Px(side), Size::Px(side)]);
+        circle.shape.outline = if k < 3 { Outline::Capsule } else { Outline::Rounded([6 * PX; 4]) };
+        nodes.push((Some(1), Spec::from(Leaf { frame: circle, content: None }), vec![]));
+    }
+    let rects = agree(&nodes, [400 * PX, 300 * PX]);
+    let row = rects[1].0.unwrap();
+    assert!(row[1] - row[0] < (60 + 12 + 60 + 12 + 6) * PX, "shorter than its boxes: {row:?}");
+    let small = rects[3].0.unwrap();
+    assert!(small[0] < 62 * PX, "the small circle tucked under the large one's curve: {small:?}");
+}
+
+/// A turned bar takes its turned slot in a row, and a rotated one its
+/// footprint; each is laid out as its own box centred there.
+#[test]
+fn turned_and_transformed_children_take_their_slots() {
+    use craft_flat::geometry::{Fit, Linear, Outline, Transform, Turn};
+    let row = Stack { frame: sized([Size::Fill, Size::Fit]), axis: 0, gap: 3 * PX, arrange: FlatArrange::Center, ..Stack::DEFAULT };
+    let bar = |turn: Turn, outline: Outline| {
+        let mut frame = sized([Size::Px(100 * PX), Size::Px(30 * PX)]);
+        frame.shape.turn = turn;
+        frame.shape.outline = outline;
+        Spec::from(Stack { frame, ..Stack::DEFAULT })
+    };
+    let (sin, cos) = ((0.5f64.sin() * 65536.0).round() as Len, (0.5f64.cos() * 65536.0).round() as Len);
+    let rotated = Turn::Linear(Transform { linear: Linear { a: cos, b: sin, c: -sin, d: cos }, fit: Fit::MaxArea });
+    let label = Leaf { frame: sized([Size::Fill, Size::Fill]), content: None };
+    let nodes = vec![
+        (None, Spec::from(row), vec![]),
+        (Some(0), bar(Turn::Quarter, Outline::Rect), vec![]),
+        (Some(1), Spec::from(label), vec![]),
+        (Some(0), bar(rotated, Outline::Capsule), vec![]),
+        (Some(3), Spec::from(label), vec![]),
+        (Some(0), bar(Turn::None, Outline::Rect), vec![]),
+    ];
+    let rects = agree(&nodes, [400 * PX, 300 * PX]);
+    let turned = rects[1].0.unwrap();
+    assert_eq!([turned[1] - turned[0], turned[3] - turned[2]], [100 * PX, 30 * PX], "its own box");
+    assert_eq!(rects[2].0, rects[1].0, "its child fills its own box");
+    let row = rects[0].0.unwrap();
+    assert!(row[3] - row[2] >= 100 * PX, "the row holds the turned bar's slot: {row:?}");
+}
+
+/// Shapes carried from craft_layout's parameters and back exactly.
+#[test]
+fn shapes_round_trip_through_layout_params() {
+    let mut coin = StdRng::seed_from_u64(7);
+    let mut rng = StdRng::seed_from_u64(11);
+    for _ in 0..2000 {
+        let frame = random_shape(&mut coin, random_frame(&mut rng), false);
+        let size = [length(&mut rng), length(&mut rng)];
+        use craft_flat::layout_params::Content as Of;
+        for (spec, content, children) in [(Spec::from(Stack { frame, ..Stack::DEFAULT }), Of::None, 1), (Spec::from(Leaf { frame, content: Some(size) }), Of::Fixed(size), 0)] {
+            let p = params(&spec);
+            assert_eq!(craft_flat::layout_params::spec_of(&p, content, children), Ok(spec), "{:?}", frame.shape);
+        }
+    }
+}
+
+/// A rounded grid of tiles keeps them off its corners: as a whole, its
+/// tracks in its insets; cell by cell, the top middle tile reaches up past
+/// its cell toward the rounded edge, the centre tile keeps its cell.
+#[test]
+fn a_rounded_tile_grid_widens_its_edge_tiles() {
+    use craft_flat::geometry::{Containment, Outline};
+    let rects = |containment| {
+        let mut grid = Grid { frame: sized([Size::Px(240 * PX), Size::Px(180 * PX)]), columns: 3, gap: [6 * PX; 2], ..Grid::DEFAULT };
+        grid.frame.padding = [[2 * PX; 2], [2 * PX; 2]];
+        grid.frame.shape.outline = Outline::Rounded([36 * PX; 4]);
+        grid.frame.shape.containment = containment;
+        let mut nodes = vec![(None, Spec::from(Stack { frame: sized([Size::Fill, Size::Fill]), ..Stack::DEFAULT }), vec![]), (Some(0), Spec::from(grid), vec![])];
+        for _ in 0..9 { nodes.push((Some(1), Spec::from(Stack { frame: sized([Size::Fill, Size::Fill]), ..Stack::DEFAULT }), vec![])); }
+        agree(&nodes, [400 * PX, 300 * PX])
+    };
+    let (whole, cells) = (rects(Containment::AvoidCorners), rects(Containment::AvoidCornersPerItem));
+    let (top, wtop) = (cells[3].0.unwrap(), whole[3].0.unwrap());
+    assert!(top[2] < wtop[2] - PX && top[3] - top[2] > wtop[3] - wtop[2] + PX, "reaches up: {top:?} vs {wtop:?}");
+    assert_eq!(cells[6].0, whole[6].0, "the centre keeps its cell");
+}
+
+/// A balanced wrap breaks its lines evenly: five equal chips that fill
+/// four to a line break three and two, at the narrowest length that keeps
+/// two lines; a last line arranged apart is centred.
+#[test]
+fn balanced_lines_break_evenly_and_the_last_line_is_centred() {
+    let mut wrap = Stack { frame: sized([Size::Px(200 * PX), Size::Fit]), axis: 0, gap: 4 * PX, wrap: Some(4 * PX), ..Stack::DEFAULT };
+    wrap.balance = true;
+    wrap.last_line = Some(FlatArrange::Center);
+    let chip = Leaf { frame: sized([Size::Fit, Size::Fit]), content: Some([44 * PX, 20 * PX]) };
+    let mut nodes = vec![(None, Spec::from(Stack { frame: sized([Size::Fill, Size::Fill]), ..Stack::DEFAULT }), vec![]), (Some(0), Spec::from(wrap), vec![])];
+    for _ in 0..5 { nodes.push((Some(1), Spec::from(chip), vec![])); }
+    let rects = agree(&nodes, [400 * PX, 300 * PX]);
+    let at = |k: usize| rects[k].0.unwrap();
+    assert!(at(4)[2] == at(2)[2] && at(5)[2] > at(2)[2], "three on the first line: {rects:?}");
+    // The last two centred in 200: (200 - 92) / 2.
+    assert_eq!(at(5)[0], at(1)[0] + 54 * PX, "the last line centred: {rects:?}");
+}
+
+/// Text that follows its outline is laid out as in its padding box, and
+/// round-trips through craft_layout's parameters.
+#[test]
+fn followed_shapes_lay_out_as_boxes() {
+    use craft_flat::geometry::{Containment, Outline};
+    for containment in [Containment::FollowShape, Containment::FollowShapeCenter] {
+        let mut circle = sized([Size::Px(120 * PX), Size::Px(120 * PX)]);
+        circle.padding = [[6 * PX; 2], [6 * PX; 2]];
+        circle.shape.outline = Outline::Ellipse;
+        circle.shape.containment = containment;
+        let leaf = Leaf { frame: circle, content: Some([60 * PX, 20 * PX]) };
+        assert_eq!(craft_flat::layout_params::spec_of(&params(&Spec::from(leaf)), craft_flat::layout_params::Content::Fixed([60 * PX, 20 * PX]), 0), Ok(Spec::from(leaf)));
+        let nodes = vec![(None, Spec::from(Stack { frame: sized([Size::Fill, Size::Fill]), ..Stack::DEFAULT }), vec![]), (Some(0), Spec::from(Stack { frame: circle, ..Stack::DEFAULT }), vec![]),
+            (Some(1), Spec::from(Stack { frame: sized([Size::Fill, Size::Px(20 * PX)]), ..Stack::DEFAULT }), vec![])];
+        let rects = agree(&nodes, [400 * PX, 300 * PX]);
+        assert_eq!(rects[2].0.unwrap()[..2], [6 * PX, 114 * PX], "its padding box: {rects:?}");
+    }
 }

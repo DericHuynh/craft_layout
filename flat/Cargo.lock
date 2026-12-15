@@ -30,6 +30,7 @@ dependencies = [
  "craft_flat_oracle",
  "craft_layout",
  "craft_space",
+ "libm",
  "rand",
  "rayon-core",
  "roxmltree",

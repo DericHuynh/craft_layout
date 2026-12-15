@@ -31,7 +31,7 @@ fn random_frame(rng: &mut StdRng) -> Frame {
     let bound_x = |rng: &mut StdRng| match rng.random_range(0..5) { 0 => Some(Bound::Px(length(rng))), 1 => Some(Bound::Fill), 2 => Some(Bound::MinContent), _ => None };
     let min_x = |rng: &mut StdRng| if rng.random_range(0..6) == 0 { Some(Bound::Automatic) } else { bound_x(rng) };
     let rule = |rng: &mut StdRng| Rule { content_unit: rng.random_range(0..4) == 0, stretch: rng.random_range(0..4) == 0 };
-    let frame = Frame { size: [size(rng), size(rng)], padding: [[pad(rng), pad(rng)], [pad(rng), pad(rng)]], min: [min_x(rng), if rng.random_range(0..6) == 0 { Some(Bound::Automatic) } else { bound(rng) }], max: [bound_x(rng), bound(rng)], hidden: rng.random_range(0..12) == 0, rule: [rule(rng), rule(rng)], flipped: [rng.random_range(0..6) == 0, rng.random_range(0..6) == 0] };
+    let frame = Frame { size: [size(rng), size(rng)], padding: [[pad(rng), pad(rng)], [pad(rng), pad(rng)]], min: [min_x(rng), if rng.random_range(0..6) == 0 { Some(Bound::Automatic) } else { bound(rng) }], max: [bound_x(rng), bound(rng)], hidden: rng.random_range(0..12) == 0, rule: [rule(rng), rule(rng)], flipped: [rng.random_range(0..6) == 0, rng.random_range(0..6) == 0], shape: craft_flat::geometry::Shape::NONE };
     frame
 }
 
@@ -54,7 +54,7 @@ fn random_item(rng: &mut StdRng) -> Item {
         _ => None,
     };
     let place = if free { [at(rng), at(rng)] } else { [None; 2] };
-    Item { align, fill_weight, margin, free, free_margins, place }
+    Item { align, fill_weight, margin, free, free_margins, place, ..Item::default() }
 }
 
 fn random_arrange(rng: &mut StdRng) -> FlatArrange {
@@ -71,6 +71,8 @@ fn random_stack(rng: &mut StdRng) -> Stack {
         wrap: None,
         line_align: FlatArrange::Start,
         line_stretch: false,
+        balance: false,
+        last_line: None,
     }
 }
 
@@ -86,7 +88,10 @@ fn random_grid(rng: &mut StdRng) -> Grid {
     // template that fits its content (flexible and content columns at once)
     // is its own, not pinned here.
     if template.is_some() && frame.size[0] == Size::Fit { frame.size[0] = Size::Fill; }
-    Grid { frame, columns: rng.random_range(1..5), gap: [PX * rng.random_range(0..6), PX * rng.random_range(0..6)], template, ..Grid::DEFAULT }
+    let columns = rng.random_range(1..5);
+    // The template's first `columns` tracks, as the grid once read them.
+    let template = template.and_then(|t| craft_flat::Tracks::new(&t[..columns as usize]));
+    Grid { frame, columns, gap: [PX * rng.random_range(0..6), PX * rng.random_range(0..6)], template, ..Grid::DEFAULT }
 }
 
 /// A row that wraps, its lines `wrap` apart.

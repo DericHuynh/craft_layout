@@ -5,6 +5,7 @@
 //! exactly; else the fields it could not carry are the reasons.
 
 use crate::{Align, At, Place, Arrange as FlatArrange, Bound, Decl, Frame, Grid, Item, Leaf, Len, Rule, Size, Spec, Stack, Text, Track, Tracks};
+use crate::geometry::{Containment, Fit, Linear, Outline, Shape, Transform, Turn};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -21,6 +22,27 @@ pub fn arrange_of(arrange: FlatArrange) -> Arrange {
         FlatArrange::SpaceBetween => Arrange::SpaceBetween,
         FlatArrange::SpaceAround => Arrange::SpaceAround,
         FlatArrange::SpaceEvenly => Arrange::SpaceEvenly,
+    }
+}
+
+/// craft_layout's last line of a wrap for a flat one's (`None`: as the
+/// others; any arrangement but these three is read as the start).
+fn last_line_of(last_line: Option<FlatArrange>) -> craft_layout::LastLine {
+    match last_line {
+        None => craft_layout::LastLine::Same,
+        Some(FlatArrange::Center) => craft_layout::LastLine::Center,
+        Some(FlatArrange::End) => craft_layout::LastLine::End,
+        Some(_) => craft_layout::LastLine::Start,
+    }
+}
+
+/// A flat wrap's last line for craft_layout's.
+fn last_line_from(last_line: craft_layout::LastLine) -> Option<FlatArrange> {
+    match last_line {
+        craft_layout::LastLine::Same => None,
+        craft_layout::LastLine::Start => Some(FlatArrange::Start),
+        craft_layout::LastLine::Center => Some(FlatArrange::Center),
+        craft_layout::LastLine::End => Some(FlatArrange::End),
     }
 }
 
@@ -54,7 +76,7 @@ pub fn params(spec: &Spec) -> LayoutParams {
     };
     p.rules.size = Xy::new(size(frame.size[0]), size(frame.size[1]));
     p.rules.padding = Xy::new(frame.padding[0].map(lu), frame.padding[1].map(lu));
-    let bound = |b: Option<Bound>| b.map(|b| match b { Bound::Px(v) => craft_layout::Size::Pixels(lu(v)), Bound::Fill => craft_layout::Size::Fill, Bound::MinContent => craft_layout::Size::MinContent, Bound::Automatic => craft_layout::Size::Automatic, Bound::Frac(f) => craft_layout::Size::Frac(craft_layout::Factor::from_units(f)) });
+    let bound = |b: Option<Bound>| b.map(|b| match b { Bound::Px(v) => craft_layout::Size::Pixels(lu(v)), Bound::Fill => craft_layout::Size::Fill, Bound::MinContent => craft_layout::Size::MinContent, Bound::Automatic => craft_layout::Size::Automatic, Bound::Frac(f) => craft_layout::Size::Frac(craft_layout::Factor::from_units(f)), Bound::Aspect(r) => craft_layout::Size::AspectRatio(craft_layout::Factor::from_units(r)) });
     p.rules.min = Xy::new(bound(frame.min[0]), bound(frame.min[1]));
     p.rules.max = Xy::new(bound(frame.max[0]), bound(frame.max[1]));
     p.layout.arrangement = ChildrenLayout::Sequence {
@@ -62,7 +84,9 @@ pub fn params(spec: &Spec) -> LayoutParams {
         arrange: arrange_of(arrange),
         spacing: lu(gap),
         lines: match spec.decl {
-            Decl::Stack(Stack { wrap: Some(line_gap), line_align, line_stretch, .. }) => Some(craft_layout::Lines { align: arrange_of(line_align), stretch: line_stretch, ..craft_layout::Lines::new(lu(line_gap)) }),
+            Decl::Stack(Stack { wrap: Some(line_gap), line_align, line_stretch, balance, last_line, .. }) => Some(craft_layout::Lines {
+                align: arrange_of(line_align), stretch: line_stretch, balance, last_line: last_line_of(last_line), ..craft_layout::Lines::new(lu(line_gap))
+            }),
             _ => None,
         },
     };
@@ -119,6 +143,7 @@ pub fn params(spec: &Spec) -> LayoutParams {
     p.item.free_margins = spec.item.free_margins;
     p.item.grid_span = Xy::new(spec.item.span[0], spec.item.span[1]);
     p.item.grid_start = Xy::new(spec.item.start[0], spec.item.start[1]);
+    shape_params(&frame.shape, &mut p);
     p
 }
 
@@ -150,6 +175,101 @@ fn template_of(tracks: &craft_layout::GridTracks, what: &str) -> Result<Tracks, 
         Some(_) => Err(misses),
         None => Err(alloc::vec![format!("{} {what}s in a template", list.len())]),
     }
+}
+
+/// A craft_flat shape as craft_layout's parameters: its outline,
+/// containment, contour spacing, turn or layout transform.
+fn shape_params(shape: &Shape, p: &mut LayoutParams) {
+    let factor = craft_layout::Factor::from_units;
+    p.node.outline = match shape.outline {
+        Outline::Rect => craft_layout::Outline::Rect,
+        Outline::Rounded(radii) => craft_layout::Outline::Rounded(radii.map(lu)),
+        Outline::Capsule => craft_layout::Outline::Capsule,
+        Outline::Superellipse(radii, n) => craft_layout::Outline::Superellipse(radii.map(lu), factor(n)),
+        Outline::Ellipse => craft_layout::Outline::Ellipse,
+    };
+    p.layout.containment = match shape.containment {
+        Containment::Box => craft_layout::Containment::Box,
+        Containment::AvoidCorners => craft_layout::Containment::AvoidCorners,
+        Containment::AvoidCornersPerItem => craft_layout::Containment::AvoidCornersPerItem,
+        Containment::FollowShape => craft_layout::Containment::FollowShape,
+        Containment::FollowShapeCenter => craft_layout::Containment::FollowShapeCenter,
+    };
+    p.layout.contour_spacing = shape.contour;
+    match shape.turn {
+        Turn::None => {}
+        Turn::Quarter => p.node.turned = true,
+        Turn::Linear(Transform { linear, fit }) => p.node.transform = Some(craft_layout::LayoutTransform {
+            linear: craft_layout::Linear { a: factor(linear.a), b: factor(linear.b), c: factor(linear.c), d: factor(linear.d) },
+            fit: match fit { Fit::MaxArea => craft_layout::Fit::MaxArea, Fit::Scale => craft_layout::Fit::Scale, Fit::Reflow => craft_layout::Fit::Reflow },
+        }),
+    }
+}
+
+/// craft_layout's geometry parameters as a craft_flat shape, where it
+/// carries them; else what it does not.
+fn shape_of(params: &LayoutParams, miss: &mut dyn FnMut(String)) -> Shape {
+    let outline = match params.node.outline {
+        craft_layout::Outline::Rect => Outline::Rect,
+        craft_layout::Outline::Rounded(radii) => Outline::Rounded(radii.map(|r| r.units())),
+        craft_layout::Outline::Capsule => Outline::Capsule,
+        craft_layout::Outline::Superellipse(radii, n) => Outline::Superellipse(radii.map(|r| r.units()), n.units()),
+        craft_layout::Outline::Ellipse => Outline::Ellipse,
+    };
+    let containment = match params.layout.containment {
+        craft_layout::Containment::Box => Containment::Box,
+        craft_layout::Containment::AvoidCorners => Containment::AvoidCorners,
+        craft_layout::Containment::AvoidCornersPerItem => Containment::AvoidCornersPerItem,
+        craft_layout::Containment::FollowShape => Containment::FollowShape,
+        craft_layout::Containment::FollowShapeCenter => Containment::FollowShapeCenter,
+    };
+    let turn = match (params.node.turned, params.node.transform) {
+        (false, None) => Turn::None,
+        (true, None) => Turn::Quarter,
+        (false, Some(t)) => Turn::Linear(Transform {
+            linear: Linear { a: t.linear.a.units(), b: t.linear.b.units(), c: t.linear.c.units(), d: t.linear.d.units() },
+            fit: match t.fit { craft_layout::Fit::MaxArea => Fit::MaxArea, craft_layout::Fit::Scale => Fit::Scale, craft_layout::Fit::Reflow => Fit::Reflow },
+        }),
+        (true, Some(_)) => { miss("turned and transformed".into()); Turn::None }
+    };
+    Shape { outline, containment, contour: params.layout.contour_spacing, turn }
+}
+
+/// Why craft_flat cannot lay out `frame`'s shape as craft_layout does on a
+/// node declared as `decl`, if it cannot.
+fn shape_refusal(decl: &Decl, params: &LayoutParams) -> Option<&'static str> {
+    let frame = match decl { Decl::Stack(s) => &s.frame, Decl::Leaf(l) => &l.frame, Decl::Text(t) => &t.frame, Decl::Grid(g) => &g.frame };
+    let shape = &frame.shape;
+    // A grid keeps its items off its corners with equal tracks alone.
+    if let Decl::Grid(grid) = decl && shape.avoids_corners() && (grid.template.is_some() || grid.fill.is_some() || grid.lanes) {
+        return Some("containment of a grid with a template, filled columns or lanes");
+    }
+    // Per-cell containment where its rows are its parent's: craft_layout
+    // sizes its items in their cells but places them past.
+    if let Decl::Grid(grid) = decl && shape.containment == Containment::AvoidCornersPerItem && grid.subgrid_rows {
+        return Some("containment item by item of a grid of its parent's rows");
+    }
+    // A ratio minimum on an item spanning grid tracks: what it gives the
+    // tracks it spans differs.
+    if frame.min.iter().any(|b| matches!(b, Some(Bound::Aspect(_)))) && (params.item.grid_span.x > 1 || params.item.grid_span.y > 1) {
+        return Some("bound AspectRatio on an item spanning grid tracks");
+    }
+    if shape.turn != Turn::None {
+        let fixed = (0..2).all(|axis| crate::geometry::exact_extent(frame, axis).is_some());
+        if !fixed { return Some(if params.node.turned { "node.turned of a size its declarations do not fix" } else { "node.transform of a size its declarations do not fix" }); }
+        if matches!(decl, Decl::Grid(_)) { return Some("a grid turned or transformed"); }
+    }
+    // A minimum from a ratio: where its node fits its content, with no
+    // maximum from its min-content and its other size no ratio.
+    for axis in 0..2 {
+        if matches!(frame.max[axis], Some(Bound::Aspect(_))) { return Some("bound AspectRatio as a maximum"); }
+        if matches!(frame.min[axis], Some(Bound::Aspect(_))) && (frame.size[axis] != Size::Fit || matches!(frame.max[axis], Some(Bound::MinContent | Bound::Automatic)) || frame.rule[axis].stretch || matches!(frame.size[1 - axis], Size::Aspect(_)) || matches!(frame.min[1 - axis], Some(Bound::Aspect(_)))) {
+            return Some("bound AspectRatio but as the minimum of a size that fits its content");
+        }
+        // A text's width from its height, which its width wraps: a cycle.
+        if axis == 0 && matches!(frame.min[0], Some(Bound::Aspect(_))) && matches!(decl, Decl::Text(_)) { return Some("bound AspectRatio on a text's width"); }
+    }
+    None
 }
 
 /// What a node's text is, for [`spec_of`]: craft_flat's text is words a
@@ -196,6 +316,7 @@ pub fn spec_of(params: &LayoutParams, content: Content, children: usize) -> Resu
         Some(craft_layout::Size::MinContent) => Some(Bound::MinContent),
         Some(craft_layout::Size::Automatic) => Some(Bound::Automatic),
         Some(craft_layout::Size::Frac(f)) => Some(Bound::Frac(f.units())),
+        Some(craft_layout::Size::AspectRatio(r)) => Some(Bound::Aspect(r.units())),
         Some(other) => { miss(format!("bound {}", variant(&format!("{other:?}")))); None }
     };
     let (min, max) = ([bound(rules.min.x), bound(rules.min.y)], [bound(rules.max.x), bound(rules.max.y)]);
@@ -211,6 +332,7 @@ pub fn spec_of(params: &LayoutParams, content: Content, children: usize) -> Resu
         hidden: params.node.disabled,
         rule: [rule(rules.rule.x), rule(rules.rule.y)],
         flipped: [params.layout.origin_flipped.x, params.layout.origin_flipped.y],
+        shape: shape_of(params, &mut miss),
     };
     let free = params.item.free_placement;
     let mut place = [None; 2];
@@ -253,6 +375,8 @@ pub fn spec_of(params: &LayoutParams, content: Content, children: usize) -> Resu
             wrap: lines.map(|lines| lines.gap.units()),
             line_align: lines.map_or(FlatArrange::Start, |lines| arrange_from(lines.align)),
             line_stretch: lines.is_some_and(|lines| lines.stretch),
+            balance: lines.is_some_and(|lines| lines.balance),
+            last_line: lines.and_then(|lines| last_line_from(lines.last_line)),
         }),
         (ChildrenLayout::Grid { columns, spacing_x, spacing_y, lanes, .. }, ..) => {
             let mut fill = None;
@@ -291,6 +415,7 @@ pub fn spec_of(params: &LayoutParams, content: Content, children: usize) -> Resu
         (other, ..) => return Err(alloc::vec![format!("arrangement {}", variant(&format!("{other:?}")))]),
     };
     let spec = Spec { decl, item };
+    if let Some(reason) = shape_refusal(&spec.decl, params) { miss(reason.into()); }
     let mut back = self::params(&spec);
     // A shaped text is fixed where its steps are one.
     if content == Content::Measured && matches!(spec.decl, Decl::Text(_)) { back.measure.text = params.measure.text; }

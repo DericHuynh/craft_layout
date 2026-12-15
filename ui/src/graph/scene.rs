@@ -202,14 +202,6 @@ impl Grammar for Params {
     /// paint take the shifts (`Live::bounds_changes`).
     fn shifts(&self) -> bool { true }
 
-    /// Why craft_flat cannot carry it beyond its parameters (what the store
-    /// keeps outside them): text that fits its room.
-    fn refused(&self, style: &Styled, _: Option<&Measured>, resolved: &Resolved, params: &LayoutParams) -> Option<alloc::string::String> {
-        let own = style.own.as_deref()?;
-        let text = params.measure.text != craft_layout::TextContent::None;
-        (text && own.kind == crate::style::NodeKind::Text && resolved.text.fit).then(|| "text that fits its room".into())
-    }
-
     fn wraps(&self, _: &Measured, resolved: &Resolved) -> bool { wraps(resolved) }
 
     fn measure(&self, content: &Measured, _: &Resolved, wrap: Option<Lu>) -> Xy<Lu> {
@@ -221,7 +213,6 @@ impl Grammar for Params {
     }
 
     fn measurer(&self, content: &Measured, resolved: &Resolved) -> Option<(craft_flat::Measurer, u64)> {
-        // (A text that fits its room is refused: `refused`.)
         let wraps = wraps(resolved);
         // The text as it is now, for any thread to measure: its generation
         // (`edits`, the key) moves with its block and its style.
