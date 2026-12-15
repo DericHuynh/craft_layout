@@ -114,7 +114,7 @@ impl Graph<'_> {
     /// by the clips above it and the canvas.
     pub(super) fn flash_cut(&self, el: El, canvas: IRect, ink: Option<IRect>) -> Option<IRect> {
         let scale = self.scale;
-        let device = |b: Bounds| IRect { x0: (b.x * scale).floor() as i32, y0: (b.y * scale).floor() as i32, x1: ((b.x + b.width) * scale).ceil() as i32, y1: ((b.y + b.height) * scale).ceil() as i32 };
+        let device = |b: Bounds| IRect { x0: libm::floorf(b.x * scale) as i32, y0: libm::floorf(b.y * scale) as i32, x1: libm::ceilf((b.x + b.width) * scale) as i32, y1: libm::ceilf((b.y + b.height) * scale) as i32 };
         let own = device(self.bounds(el)?);
         let own = match ink {
             Some(ink) if !damage::is_empty(&own) => damage::union(&own, &ink),

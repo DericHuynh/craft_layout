@@ -16,6 +16,7 @@ use alloc::vec::Vec;
 use craft_ui::components::*;
 use craft_ui::prelude::*;
 use craft_ui::rx;
+use alloc::boxed::Box;
 
 /// The ids this file names.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

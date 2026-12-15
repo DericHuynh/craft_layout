@@ -12,11 +12,12 @@
 <body>
   <canvas id="app" tabindex="0" aria-label="craft_ui pattern gallery"></canvas>
   <script type="module">
-    import init, { craft_gpu_attach, craft_gpu_frame } from './craft_ui_gallery.js';
+    import init, * as gallery from './craft_ui_gallery.js';
     import { run } from './craft-canvas.js';
     const exports = await init();
-    // `?renderer=2d` draws with the 2D canvas, for comparison.
-    const gpu = new URLSearchParams(location.search).get('renderer') === '2d' ? null : { attach: craft_gpu_attach, frame: craft_gpu_frame };
+    // `?renderer=2d` draws with the 2D canvas, for comparison, as does a
+    // module built without the `gpu` feature (which has no GPU exports).
+    const gpu = new URLSearchParams(location.search).get('renderer') === '2d' || !gallery.craft_gpu_attach ? null : { attach: gallery.craft_gpu_attach, frame: gallery.craft_gpu_frame };
     window.craft = await run(document.getElementById('app'), exports, { gpu });
     console.info(`craft_ui gallery: drawing with ${window.craft.renderer}`);
   </script>

@@ -77,6 +77,7 @@ pub enum ReactiveMsg {
 }
 
 use ReactiveMsg as M;
+use crate::round;
 
 /// Simulated network latency, in milliseconds.
 const LATENCY: f64 = 900.0;
@@ -266,9 +267,9 @@ fn settled_card<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
         .child(card_title(M::SettledTitle, rx::div()))
         .child(rx::div().id(Rx::Measured).h(px(36.0)).rounded_md().bg(linear_gradient(90.0, rgb(0x6366f1), rgb(0xec4899))).bounds(bounds))
         .child(rx::div().text_sm().font_medium().child(rx::text(move |cx| match cx[measured] {
-            Some(width) => Text::from(M::MeasuredAt(width.round() as u32)),
+            Some(width) => Text::from(M::MeasuredAt(round(width) as u32)),
             None => Text::from(M::NotYet),
         })))
-        .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::LiveWidth(cx[bounds].width.round() as u32))))
+        .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::LiveWidth(round(cx[bounds].width) as u32))))
         .child(caption(rx::label(M::SettledNote)))
 }

@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 use craft_ui::components::*;
 use craft_ui::prelude::*;
 use craft_ui::rx;
+use crate::round;
 
 /// A story: its id is also its link's in the explorer (`Story::Button`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -266,7 +267,7 @@ fn parts<'b>(cx: &mut rx::Ui<'b>, story: Story) -> Parts<'b> {
             let step = cx.input(0u8);
             let canvas = rx::div().w_full().max_w(px(360.0)).gap_3()
                 .child(live(move |cx| cx[step], move |_, step| Slider::new(value).range(0.0, 100.0).step([1.0, 10.0, 25.0][step as usize]).into()))
-                .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::OutOf(cx[value].round() as u32, 100))))
+                .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::OutOf(round(cx[value]) as u32, 100))))
                 .into();
             let code = cx.derive(move |cx| format!("let value = cx.input({:.0}.0);\nSlider::new(value).range(0.0, 100.0).step({}.0)", cx[value], [1, 10, 25][cx[step] as usize]));
             Parts { canvas, code, controls: alloc::vec![
@@ -277,11 +278,11 @@ fn parts<'b>(cx: &mut rx::Ui<'b>, story: Story) -> Parts<'b> {
         Story::Rating => {
             let value = cx.input(3usize);
             let stars = cx.input(5.0f32);
-            let canvas = live(move |cx| cx[stars].round() as u32, move |_, max| rx::div().gap_2().items_center()
+            let canvas = live(move |cx| round(cx[stars]) as u32, move |_, max| rx::div().gap_2().items_center()
                 .child(Rating::new(value).max(max as usize).color(rgb(0xf59e0b)))
                 .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::OutOf(cx[value] as u32, max))))
                 .into());
-            let code = cx.derive(move |cx| format!("let value = cx.input({});\nRating::new(value).max({}).color(rgb(0xf59e0b))", cx[value], cx[stars].round() as u32));
+            let code = cx.derive(move |cx| format!("let value = cx.input({});\nRating::new(value).max({}).color(rgb(0xf59e0b))", cx[value], round(cx[stars]) as u32));
             Parts { canvas, code, controls: alloc::vec![(M::ArgStars, Slider::new(stars).range(3.0, 10.0).step(1.0).into())] }
         }
         Story::TextField => {
@@ -308,7 +309,7 @@ fn parts<'b>(cx: &mut rx::Ui<'b>, story: Story) -> Parts<'b> {
         Story::Progress => {
             let value = cx.input(64.0f32);
             let canvas = rx::div().w_full().max_w(px(360.0)).gap_2()
-                .child(rx::row().justify_between().text_sm().child(rx::label(M::Progress)).child(rx::div().font_semibold().child(rx::text(move |cx| M::Percent(cx[value].round() as u32)))))
+                .child(rx::row().justify_between().text_sm().child(rx::label(M::Progress)).child(rx::div().font_semibold().child(rx::text(move |cx| M::Percent(round(cx[value]) as u32)))))
                 .child(Progress::new(move |cx| Some(cx[value])))
                 .into();
             let code = cx.derive(move |cx| format!("Progress::new(move |cx| cx[done]) // {:.0}", cx[value]));
@@ -353,7 +354,7 @@ fn parts<'b>(cx: &mut rx::Ui<'b>, story: Story) -> Parts<'b> {
                 if vertical { s.vertical().into() } else { s.into() }
             })).into();
             let step = cx.input(1.0f32);
-            cx.effect(move |cx| cx[step].round() as usize, move |cx, s| cx[current] = s);
+            cx.effect(move |cx| round(cx[step]) as usize, move |cx, s| cx[current] = s);
             let code = cx.derive(move |cx| format!("let current = cx.input({});\nStepper::new(current){}\n    .steps([Step::new(\"Cart\"), Step::new(\"Shipping\"),\n            Step::new(\"Payment\"), Step::new(\"Done\")])", cx[current], if cx[vertical] { ".vertical()" } else { "" }));
             Parts { canvas, code, controls: alloc::vec![(M::ArgStep, Slider::new(step).range(0.0, 3.0).step(1.0).into()), (M::ArgVertical, bool_arg(vertical, M::ArgVertical))] }
         }

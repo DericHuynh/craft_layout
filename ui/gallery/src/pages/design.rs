@@ -21,6 +21,7 @@ use craft_ui::components::{IconName, Size};
 use craft_ui::prelude::*;
 use craft_ui::rx;
 use craft_ui::rx::Model;
+use crate::round;
 
 /// The editor's commands, bound to keys in the keymap: the platform's
 /// undo and redo (Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y; Command on Apple).
@@ -454,7 +455,7 @@ fn dragged<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, s: ShapeCells<Shap
         DragPhase::Move => {
             let Some(mut g) = env.drag.get() else { return };
             if !g.moved { checkpoint(cx, env); g.moved = true; env.drag.set(Some(g)); }
-            let snap = |v: f32| if cx[env.doc.prefs.snap] { (v / 8.0).round() * 8.0 } else { v.round() };
+            let snap = |v: f32| if cx[env.doc.prefs.snap] { round(v / 8.0) * 8.0 } else { round(v) };
             let (dx, dy) = d.delta;
             if g.resize {
                 let (w, h) = (snap(g.at[2] + dx).max(8.0), snap(g.at[3] + dy).max(8.0));

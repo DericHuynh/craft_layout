@@ -58,6 +58,7 @@ pub enum DashboardMsg {
 }
 
 use DashboardMsg as M;
+use crate::round;
 
 
 struct Metric {
@@ -158,7 +159,7 @@ fn stat_tile<'b>(cx: &mut rx::Ui<'b>, metric: &'static Metric, share: impl Fn(&r
 /// change, and the pointer reads a month.
 fn chart<'b>(series: rx::Derived<'b, Vec<f32>>) -> rx::Element<'b> {
     use rx::components::Chart;
-    rx::div().h_48().w_full().child(Chart::bar(move |cx| cx[series].iter().copied().enumerate().collect::<Vec<_>>(), |_, &(month, _): &(usize, f32)| month_name(month), |&(_, v)| (v * 10.0).round() / 10.0)
+    rx::div().h_48().w_full().child(Chart::bar(move |cx| cx[series].iter().copied().enumerate().collect::<Vec<_>>(), |_, &(month, _): &(usize, f32)| month_name(month), |&(_, v)| round(v * 10.0) / 10.0)
         .color(|&(month, _)| if month % 3 == 2 { rgb(0xec4899).into() } else { rgb(0x6366f1).into() })
         .label(M::MonthlyVolume))
 }
@@ -194,7 +195,7 @@ fn trends<'b>(series: rx::Derived<'b, Vec<f32>>) -> rx::Element<'b> {
     let sources = [(M::Search, 46.0f32), (M::Direct, 28.0), (M::Social, 16.0), (M::Referral, 10.0)];
     rx::row().gap_4().flex_wrap().items_start()
         .child(card().child(card_title(M::Signups, Tag::new(M::TwelveMonths).info()))
-            .child(rx::div().h_48().w_full().child(Chart::area(move |cx| cx[series].iter().copied().enumerate().collect::<Vec<_>>(), |_, &(month, _): &(usize, f32)| month_name(month), |&(_, v)| ((100.0 - v) * 4.0).round()).label(M::Signups))).grow(3.0).flex_basis(px(320.0)))
+            .child(rx::div().h_48().w_full().child(Chart::area(move |cx| cx[series].iter().copied().enumerate().collect::<Vec<_>>(), |_, &(month, _): &(usize, f32)| month_name(month), |&(_, v)| round((100.0 - v) * 4.0)).label(M::Signups))).grow(3.0).flex_basis(px(320.0)))
         .child(card().child(card_title(M::Sources, Tag::new(M::ThisMonth).info()))
             .child(rx::div().h(px(220.0)).w_full().child(Chart::pie(move |_| sources.to_vec(), |_, (source, _): &(M, f32)| source.clone(), |&(_, share)| share).inner_radius(0.6).label(M::Sources))).flex_1().flex_basis(px(288.0)))
 }

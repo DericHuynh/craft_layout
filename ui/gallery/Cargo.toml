@@ -20,6 +20,8 @@ gpu = ["dep:craft_ui_gpu"]
 [dependencies]
 craft_ui = { path = "..", default-features = false, features = ["compact", "font-inter", "bindgen", "tailwind"] }
 craft_ui_gpu = { path = "../gpu", optional = true }
+# Float rounding without `std`.
+libm = "0.2"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # A general allocator: the page runs indefinitely.

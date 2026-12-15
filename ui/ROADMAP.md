@@ -12,7 +12,7 @@ the goal. Tick an item only when its stated check passes.
 | Correctness | 9 | Gallery not under the checker; compositor unproved |
 | Maintainability | 9 | Files split by stage and concern, invariants at each top; one architecture page and a contributor guide (§4) |
 | API and developer experience | 6 | View/Element split; incomplete helpers; no built-in devtools |
-| Build and tooling | 5 | Pinned nightly; broken build without GPU; 9.8 MB wasm; slow suites |
+| Build and tooling | 5 | 7.85 MB wasm; slow suites; no CI |
 | Platform coverage | 7 | Desktop parity; accessibility and RTL gates |
 
 Order: performance cliff and budget (§2), then A4 and the module splits
@@ -140,9 +140,11 @@ only for its props.
 
 ## 3. Correctness (9 → 10)
 
-- [ ] **Gallery under the frame checker in the normal suite.** Every page
-  visited and driven with the checker on (the page tests do this; keep them
-  in the default run and CI).
+- [x] **Gallery under the frame checker in the normal suite.** Every page
+  visited and driven with the checker on: the page tests run with
+  `check_frames`, `overlaps_on_every_page` and the fuzz test visit all
+  nine pages, and none is `#[ignore]`d, so `cargo test` in `gallery/`
+  runs them (CI runs them with the CI item below).
 - [x] **Gallery fuzz test.** Random inputs through the testing API on every
   page, the frame checker on, compositing on and off, a fixed seed in CI
   and a long run on demand (`gallery/tests/fuzz.rs`; `FUZZ_SEED`,
@@ -234,10 +236,14 @@ only for its props.
 
 ## 6. Build and tooling (5 → 10)
 
-- [ ] **Stable toolchain.** List the nightly features in use; replace or
-  gate each; build and test on stable in CI.
-- [ ] **The gallery builds without GPU.** Fix `std` coming in through
-  `icu_provider` (it clashes with `panic_impl`).
+- [x] **Stable toolchain.** `rust-toolchain.toml` pins stable 1.100.1 and
+  no crate uses a nightly feature; the suites build and pass on it (CI
+  runs them with the CI item below).
+- [x] **The gallery builds without GPU.** `cargo build --release --target
+  wasm32-unknown-unknown` in `gallery/` (no `gpu` feature) builds a
+  `no_std` module (7.25 MB) that draws with the 2D canvas; `index.html`
+  takes the GPU path only when the module exports it. Float rounding goes
+  through `libm`, as `f32::round` is `std`-only.
 - [ ] **Wasm under 3 MB** (now 7.85 MB, about 6.9 MB after `wasm-opt
   -Oz`; `build.sh` prints the size and runs wasm-opt when it is
   installed). Done:

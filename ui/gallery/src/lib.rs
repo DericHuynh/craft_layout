@@ -19,6 +19,10 @@
 
 extern crate alloc;
 
+/// `v` rounded half away from zero: `f32::round`, which `no_std` builds
+/// (the gallery without `gpu`) lack.
+pub(crate) fn round(v: f32) -> f32 { libm::roundf(v) }
+
 mod app;
 mod pages;
 mod stories;
