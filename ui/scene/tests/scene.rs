@@ -1,17 +1,18 @@
 //! Style and layout as stages over an element space: on demand, precise,
 //! and equal to a from-scratch build.
 
-use craft_layout::{Arrange, Axis, BoxRules, ChildrenLayout, ChildrenParams, LayoutParams, Lu, Measure, Size, TextContent, Xy, XyRect};
+use craft_layout::{Arrange, Axis, BoxRules, ChildrenLayout, ChildrenParams, ItemParams, LayoutParams, MainAxisCellSize, Lu, Measure, Size, TextContent, Xy, XyRect};
 use craft_scene::{El, Grammar, Scene, ROOT};
 use rand::{Rng, SeedableRng};
 use std::collections::BTreeMap;
 
-/// A small style language: inherited font size and color, a stack's axis,
-/// a fixed width, padding and gap.
+/// A small style language: inherited font size and color, a stack's axis
+/// or a grid's columns, a fixed width, padding, gap and the columns an item
+/// spans in a grid.
 struct Toy;
 
 #[derive(Clone, PartialEq, Default, Debug)]
-struct Style { font: Option<i32>, color: Option<u32>, row: bool, width: Option<i32>, height: Option<i32>, fill: bool, pad: i32, gap: i32 }
+struct Style { font: Option<i32>, color: Option<u32>, row: bool, width: Option<i32>, height: Option<i32>, fill: bool, pad: i32, gap: i32, grid: Option<u32>, span: u16 }
 
 #[derive(Clone, PartialEq, Debug)]
 struct Resolved { font: i32, color: u32 }
@@ -45,7 +46,11 @@ impl Grammar for Toy {
         LayoutParams {
             rules: BoxRules { size: Xy::new(width, style.height.map_or(Size::FitContent, |h| Size::Pixels(Lu::px(h)))), padding: Xy::new([Lu::px(style.pad); 2], [Lu::px(style.pad); 2]), ..LayoutParams::DEFAULT.rules },
             // A text lays out no children.
-            layout: if content.is_some() { LayoutParams::DEFAULT.layout } else { ChildrenParams { arrangement: ChildrenLayout::Sequence { arrange: Arrange::Start, axis, spacing: Lu::px(style.gap), lines: None }, ..LayoutParams::DEFAULT.layout } },
+            layout: if content.is_some() { LayoutParams::DEFAULT.layout } else { ChildrenParams { arrangement: match style.grid {
+                Some(n) => ChildrenLayout::Grid { columns: MainAxisCellSize::Count(n), spacing_x: Lu::px(style.gap), spacing_y: Lu::px(style.gap), main_axis: Axis::X, backfill: false, lanes: false },
+                None => ChildrenLayout::Sequence { arrange: Arrange::Start, axis, spacing: Lu::px(style.gap), lines: None },
+            }, ..LayoutParams::DEFAULT.layout } },
+            item: ItemParams { grid_span: Xy::new(style.span, 1), ..LayoutParams::DEFAULT.item },
             measure: Measure { text: if content.is_some() { TextContent::Fixed } else { TextContent::None }, ..LayoutParams::DEFAULT.measure },
             ..LayoutParams::DEFAULT
         }.into()
@@ -219,7 +224,7 @@ fn incremental_equals_from_scratch_on_threads() {
 /// craft_layout.
 #[test]
 fn craft_flat_equals_craft_layout() {
-    let mut flat_runs = 0;
+    let (mut flat_runs, mut grids) = (0, 0);
     for seed in 0..40u64 {
         let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
         FLAT.with(|f| f.set(true));
@@ -238,12 +243,18 @@ fn craft_flat_equals_craft_layout() {
                 let fresh_order = fresh.preorder();
                 for ((el, rect), new) in flat.into_iter().zip(fresh_order) {
                     assert_eq!(rect, fresh.bounds_of(new).map(px), "seed {seed} step {step}: bounds of {el:?}");
+                    // A grid's tracks and its items' cells, as gap rules
+                    // read them.
+                    if scene.grid_geometry(el).is_some() { grids += 1; }
+                    assert_eq!(scene.grid_geometry(el), fresh.grid_geometry(new), "seed {seed} step {step}: tracks of {el:?}");
+                    assert_eq!(scene.grid_cell(el), fresh.grid_cell(new), "seed {seed} step {step}: cell of {el:?}");
                 }
                 FLAT.with(|f| f.set(true));
             }
         }
     }
     assert!(flat_runs > 100, "craft_flat laid out {flat_runs} of 1200 compared runs");
+    assert!(grids > 50, "{grids} grids compared");
 }
 
 /// A fresh scene of `scene`'s inputs, its elements in the same preorder,
@@ -269,6 +280,8 @@ fn random_style(rng: &mut impl Rng) -> Style {
         fill: rng.random_bool(0.15),
         pad: rng.random_range(0..4),
         gap: rng.random_range(0..3),
+        grid: rng.random_bool(0.3).then(|| rng.random_range(1..4)),
+        span: if rng.random_bool(0.2) { rng.random_range(2..4) } else { 1 },
     }
 }
 

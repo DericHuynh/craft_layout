@@ -323,6 +323,11 @@ pub trait Graph: Shared {
     /// the other axis (a row wrap's height, where its children's widths
     /// break its lines).
     fn reads_children_across(&self, s: u32, axis: Axis) -> bool;
+    /// Whether `s`'s broadcast along `axis` reads more of its parent than
+    /// its own member: where its parent placed it among its siblings (a
+    /// grid whose rows are its parent's it spans). It gives its children
+    /// theirs again whenever its parent gives it its own.
+    fn reads_parent(&self, s: u32, axis: Axis) -> bool { let _ = (s, axis); false }
     /// Whether edited slot `s` changed what its parent reads of it beyond
     /// its fold (its declaration, its place): its parent is folded again.
     fn reshaped(&self, s: u32) -> bool { let _ = s; true }
@@ -804,7 +809,7 @@ fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
             Some(old) => given != old,
             None => room_changed && graph.follows(c, axis),
         };
-        (folded.contains(c) || differs || earlier.is_some_and(|v| v != given)).then_some(differs)
+        (folded.contains(c) || differs || earlier.is_some_and(|v| v != given) || graph.reads_parent(c, axis)).then_some(differs)
     };
     // Down from `queue`'s slots, each given out and its children queued,
     // until it is empty; a slot at `fork_depth` left in `frontier`.
@@ -831,8 +836,12 @@ fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
     for &t in tops.iter() {
         if done.contains(t) { continue; }
         let earlier = new.get(t);
+        // Whether the root's member moved: its children that follow its
+        // room (virtual) follow it.
+        let mut moved = false;
         if t == top {
             let root = graph.root(axis, fit.get(top).unwrap_or_else(|| content_of(new, contents, top)));
+            moved = root != earlier.unwrap_or_else(|| graph.current(top, axis));
             if new.insert(top, root) != Some(root) { changed.push((top, root)); }
         } else if earlier.is_none() {
             new.insert(t, graph.current(t, axis));
@@ -853,7 +862,7 @@ fn pass(graph: &impl Graph, axis: Axis, scratch: &mut Scratch) {
         if deepen { fork_depth = Some(t_depth + 1); }
         queue.clear();
         frontier.clear();
-        queue.push((t, edited.contains(t) && !relinked.contains(t), earlier, t_depth));
+        queue.push((t, (edited.contains(t) && !relinked.contains(t)) || moved, earlier, t_depth));
         loop {
             walk(queue, frontier, fork_depth, new, done, changed, changes, givens);
             #[cfg(feature = "std")]

@@ -203,18 +203,11 @@ impl Grammar for Params {
     fn shifts(&self) -> bool { true }
 
     /// Why craft_flat cannot carry it beyond its parameters (what the store
-    /// keeps outside them): gap rules a grid paints from its tracks, text
-    /// that fits its room.
+    /// keeps outside them): text that fits its room.
     fn refused(&self, style: &Styled, _: Option<&Measured>, resolved: &Resolved, params: &LayoutParams) -> Option<alloc::string::String> {
         let own = style.own.as_deref()?;
         let text = params.measure.text != craft_layout::TextContent::None;
-        if own.style.gap_rules.iter().any(Option::is_some) && matches!(params.layout.arrangement, craft_layout::ChildrenLayout::Grid { .. }) {
-            Some("gap rules in a grid (painted from craft_layout's tracks)".into())
-        } else if text && own.kind == crate::style::NodeKind::Text && resolved.text.fit {
-            Some("text that fits its room".into())
-        } else {
-            None
-        }
+        (text && own.kind == crate::style::NodeKind::Text && resolved.text.fit).then(|| "text that fits its room".into())
     }
 
     fn wraps(&self, _: &Measured, resolved: &Resolved) -> bool { wraps(resolved) }

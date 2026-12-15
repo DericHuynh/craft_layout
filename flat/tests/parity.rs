@@ -64,7 +64,16 @@ fn random_item(rng: &mut StdRng) -> Item {
     // Now and then placed freely, its margins moving it half the time.
     let free = rng.random_range(0..8) == 0;
     let free_margins = free && rng.random_range(0..2) == 0;
-    Item { align, fill_weight, margin, free, free_margins, place: [None; 2] }
+    // In a grid, now and then spanning or placed (drawn apart, so the
+    // trees stay the stream's).
+    let (span, start) = GRIDS.with(|coin| {
+        let mut coin = coin.borrow_mut();
+        let span = |coin: &mut StdRng| if coin.random_range(0..4) == 0 { coin.random_range(0..4) } else { 1 };
+        let span = [span(&mut coin), span(&mut coin)];
+        let start = |coin: &mut StdRng| if coin.random_range(0..6) == 0 { coin.random_range(1..6) } else { 0 };
+        (span, [start(&mut coin), start(&mut coin)])
+    });
+    Item { align, fill_weight, margin, free, free_margins, place: [None; 2], span, start }
 }
 
 /// A free child's position along an axis, or none (its alignment).
@@ -101,16 +110,39 @@ fn random_grid(rng: &mut StdRng) -> Grid {
         1 => craft_flat::Track::Fr(rng.random_range(1..4)),
         _ => craft_flat::Track::Content,
     };
-    let template = (rng.random_range(0..2) == 0).then(|| [track(rng), track(rng), track(rng), track(rng)]);
+    let tracks = (rng.random_range(0..2) == 0).then(|| [track(rng), track(rng), track(rng), track(rng)]);
     let mut frame = random_frame(rng);
     // A template's grid fills or is fixed across: how craft_layout sizes a
     // template that fits its content (flexible and content columns at once)
     // is its own, not pinned here.
-    if template.is_some() && frame.size[0] == Size::Fit { frame.size[0] = Size::Fill; }
-    let grid = Grid { frame, columns: rng.random_range(1..5), gap: [PX * rng.random_range(0..6), PX * rng.random_range(0..6)], template, ..Grid::DEFAULT };
+    if tracks.is_some() && frame.size[0] == Size::Fit { frame.size[0] = Size::Fill; }
+    let columns = rng.random_range(1..5);
+    let gap = [PX * rng.random_range(0..6), PX * rng.random_range(0..6)];
+    // Templates of more than four columns, rows of their own or of the
+    // parent's, drawn apart.
+    let (more, rows, subgrid_rows) = GRIDS.with(|coin| {
+        let mut coin = coin.borrow_mut();
+        let more: Vec<craft_flat::Track> = if coin.random_range(0..4) == 0 { (0..coin.random_range(1..5)).map(|_| track(&mut coin)).collect() } else { Vec::new() };
+        let row = |coin: &mut StdRng| if coin.random_range(0..2) == 0 { craft_flat::Track::Px(length(coin)) } else { craft_flat::Track::Fr(coin.random_range(1..4)) };
+        let rows: Option<Vec<craft_flat::Track>> = (coin.random_range(0..3) == 0).then(|| (0..coin.random_range(1..6)).map(|_| row(&mut coin)).collect());
+        (more, rows, coin.random_range(0..4) == 0)
+    });
+    let template = tracks.map(|tracks| {
+        let mut list = tracks[..columns as usize].to_vec();
+        if columns == 4 { list.extend(more); }
+        craft_flat::Tracks::new(&list).unwrap()
+    });
+    let rows = rows.map(|rows| craft_flat::Tracks::new(&rows).unwrap());
+    let grid = Grid { frame, columns, gap, template, rows, subgrid_rows, ..Grid::DEFAULT };
+    if std::env::var("NO_LANES").is_ok() { return grid; }
+    // Now and then, lanes over a template without content tracks (drawn
+    // apart, so the trees stay the stream's).
+    if let Some(template) = template {
+        let laned = TEMPLATE_LANES.with(|coin| coin.borrow_mut().random_range(0..3) == 0);
+        return Grid { lanes: laned && !template.as_slice().contains(&craft_flat::Track::Content), ..grid };
+    }
     // Now and then, columns as many as fit and items in lanes (drawn apart,
     // so the trees stay the stream's).
-    if template.is_some() || std::env::var("NO_LANES").is_ok() { return grid; }
     LANES.with(|coin| {
         let mut coin = coin.borrow_mut();
         let fill = (coin.random_range(0..3) == 0).then(|| PX * coin.random_range(4..120) + coin.random_range(0..4) * (PX / 4));
@@ -121,6 +153,11 @@ fn random_grid(rng: &mut StdRng) -> Grid {
 }
 
 thread_local! {
+    /// Draws for grid placement, spans and row templates, apart from each
+    /// test's stream.
+    static GRIDS: std::cell::RefCell<StdRng> = std::cell::RefCell::new(StdRng::seed_from_u64(std::env::var("GRIDS").ok().and_then(|v| v.parse().ok()).unwrap_or(0x6B1D)));
+    /// Draws for lanes over a template, apart from each test's stream.
+    static TEMPLATE_LANES: std::cell::RefCell<StdRng> = std::cell::RefCell::new(StdRng::seed_from_u64(std::env::var("TEMPLATE_LANES").ok().and_then(|v| v.parse().ok()).unwrap_or(0x7A1E)));
     /// Draws for filled columns and lanes, apart from each test's stream.
     static LANES: std::cell::RefCell<StdRng> = std::cell::RefCell::new(StdRng::seed_from_u64(std::env::var("LANES").ok().and_then(|v| v.parse().ok()).unwrap_or(0x1A4E)));
 }
@@ -171,6 +208,11 @@ struct Pair {
     stale: usize,
     /// Checks that saw a grid of more than one row.
     grid_rows: usize,
+    /// Checks that saw a grid with items spanning or placed; with a row
+    /// template; a grid of its parent's rows; a template with a track sized
+    /// by its items and an item spanning; a template of more than four
+    /// columns.
+    grid_features: [usize; 6],
     /// The window of the last solve, and the last edit when it was a
     /// `set`: the tree before it, the node set (by index) and its spec.
     window: [Len; 2],
@@ -189,7 +231,7 @@ impl Pair {
         let mut tree: LayoutTree<Content> = LayoutTree::new();
         let t = tree.root();
         tree.update_node_params(&t, params(&root.into())).unwrap();
-        Pair { flat, last: HashMap::new(), changed: Vec::new(), tree, ids: HashMap::from([(r, t)]), nodes: vec![r], visited: 0, total: 0, multiline: 0, cycles: 0, stale: 0, grid_rows: 0, window: [0; 2], last_set: None, shaped: HashMap::new(), coin: StdRng::seed_from_u64(0x5A4E) }
+        Pair { flat, last: HashMap::new(), changed: Vec::new(), tree, ids: HashMap::from([(r, t)]), nodes: vec![r], visited: 0, total: 0, multiline: 0, cycles: 0, stale: 0, grid_rows: 0, grid_features: [0; 6], window: [0; 2], last_set: None, shaped: HashMap::new(), coin: StdRng::seed_from_u64(0x5A4E) }
     }
 
     /// Text `node`'s words, shaped or not.
@@ -247,11 +289,16 @@ impl Pair {
                 (self.flat.add(parent, before, spec).unwrap(), spec, leaf.content.map(Content::Fixed))
             }
             _ => {
-                let decl = match rng.random_range(0..6) {
+                let mut decl = match rng.random_range(0..6) {
                     0 => Decl::Stack(random_wrap(rng)),
                     1 => Decl::Grid(random_grid(rng)),
                     _ => Decl::Stack(random_stack(rng)),
                 };
+                // In a grid with rows, now and then a grid of those rows
+                // (drawn apart).
+                if matches!(self.flat.decl(parent), Decl::Grid(Grid { rows: Some(_), .. })) && GRIDS.with(|coin| coin.borrow_mut().random_range(0..3) == 0) {
+                    decl = Decl::Grid(Grid { subgrid_rows: true, lanes: false, ..random_grid(&mut self.coin) });
+                }
                 let spec = Spec { decl, item };
                 (self.flat.add(parent, before, spec).unwrap(), spec, None)
             }
@@ -449,11 +496,22 @@ impl Pair {
         self.flat.walk(|node, rect| { rects.insert(node, rect); });
         let shown = self.shown();
         assert_eq!(rects.len(), shown.len(), "{context}: the walk visits every shown node");
-        // Grids whose items take more than one row.
-        let _ = &shown;
+        // Grids whose items take more than one row, and what of a grid's
+        // the trees have.
         for &node in &self.nodes {
             if let Decl::Grid(grid) = self.flat.decl(node) {
                 if self.flat.children(node).count() > grid.columns as usize { self.grid_rows += 1; }
+                let items: Vec<Item> = self.flat.children(node).map(|c| self.flat.item(c)).collect();
+                let spanning = items.iter().any(|i| i.span[0] > 1 || i.span[1] > 1);
+                let features = [
+                    items.iter().any(|i| i.span[0] > 1 || i.span[1] > 1 || i.start != [0, 0]),
+                    grid.rows.is_some() && !grid.lanes && !items.is_empty(),
+                    grid.subgrid_rows && !items.is_empty() && self.flat.parent(node).is_some_and(|p| matches!(self.flat.decl(p), Decl::Grid(Grid { rows: Some(_), .. }))),
+                    spanning && grid.template.is_some_and(|t| t.as_slice().contains(&craft_flat::Track::Content)),
+                    grid.template.is_some_and(|t| t.len() > 4) && !items.is_empty(),
+                    grid.lanes && grid.template.is_some() && items.len() > 1,
+                ];
+                for (k, &on) in features.iter().enumerate() { if on { self.grid_features[k] += 1; } }
             }
         }
         // Wraps whose children take more than one line.
@@ -512,6 +570,20 @@ impl Pair {
             }
             assert_eq!(self.flat.size_of(node), [ours[1] - ours[0], ours[3] - ours[2]], "{context}: size_of");
         }
+        // Each shown grid's tracks and its items' cells as LayoutTree's.
+        for &node in &shown {
+            let Some(&rect) = rects.get(&node) else { continue };
+            let view = self.tree.view(&self.ids[&node]).unwrap();
+            if let Some(tracks) = self.flat.grid_tracks(node) {
+                let geometry = view.grid_geometry().expect("LayoutTree's grid has tracks");
+                let ours: [Vec<[Len; 2]>; 2] = [0, 1].map(|axis| tracks[axis].iter().map(|e| e.map(|v| v + rect[2 * axis])).collect());
+                let theirs: [Vec<[Len; 2]>; 2] = [&geometry.columns, &geometry.rows].map(|t| t.iter().map(|e| e.map(|v| v.units())).collect());
+                assert_eq!(ours, theirs, "{context}: grid tracks of {:?}", self.flat.decl(node));
+            }
+            if self.flat.parent(node).is_some_and(|p| self.flat.kind(p) == craft_flat::Kind::Grid) && self.flat.in_flow(node) {
+                assert_eq!(self.flat.grid_cell(node), view.grid_cell(), "{context}: grid cell of {:?} {:?}", self.flat.decl(node), self.flat.item(node));
+            }
+        }
     }
 }
 
@@ -567,6 +639,7 @@ fn prototype_through_edits(seeds: std::ops::Range<u64>) {
     craft_flat::WIDE.store(0, std::sync::atomic::Ordering::Relaxed);
     let mut checked = 0;
     let (mut visited, mut total, mut multiline, mut cycles, mut grid_rows, mut stale) = (0, 0, 0, 0, 0, 0);
+    let mut grid_features = [0; 6];
     let from: u64 = std::env::var("FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
     let count = (seeds.end - seeds.start) as usize;
     for seed in seeds.start.max(from)..seeds.end {
@@ -593,12 +666,15 @@ fn prototype_through_edits(seeds: std::ops::Range<u64>) {
         cycles += pair.cycles;
         stale += pair.stale;
         grid_rows += pair.grid_rows;
+        for k in 0..6 { grid_features[k] += pair.grid_features[k]; }
     }
     println!("solves laid out {visited} of {total} nodes ({:.0}%); {multiline} wraps seen breaking into lines", 100.0 * visited as f64 / total as f64);
     println!("{cycles} checks not compared: LayoutTree found a cycle; {stale}: its incremental solve was stale; {grid_rows} grids seen with several rows");
     // About eighteen of each a seed: at least one.
+    println!("grids seen with items spanning or placed {}, a row template {}, their parent's rows {}, a content track and a span {}, over four columns {}, lanes over a template {}", grid_features[0], grid_features[1], grid_features[2], grid_features[3], grid_features[4], grid_features[5]);
     if from <= seeds.start {
         assert!(grid_rows > count, "grids have several rows");
+        assert!(grid_features.iter().all(|&n| n > count / 10), "grids of each feature are seen");
         assert!(multiline > count, "wraps break into lines");
     }
     println!("{checked} node checks, all exact");

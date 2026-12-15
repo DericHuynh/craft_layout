@@ -599,6 +599,39 @@ impl Flat {
         true
     }
 
+    /// Grid `el`'s tracks as the last solve laid them out, in window
+    /// coordinates (craft_layout's `GridGeometry`; craft_flat's grids fill
+    /// along x). `None` for an element that is not a shown grid.
+    pub(crate) fn grid_geometry(&self, el: El) -> Option<craft_layout::GridGeometry> {
+        let [columns, rows] = self.tree.grid_tracks(self.node(el)?)?;
+        let corner = self.window_corner(el)?;
+        let at = |tracks: Vec<[Len; 2]>, axis: usize| tracks.into_iter().map(|t| t.map(|l| Lu::from_units(l + corner[axis]))).collect();
+        Some(craft_layout::GridGeometry { columns: at(columns, 0), rows: at(rows, 1), main_axis: craft_layout::Axis::X })
+    }
+
+    /// The cell grid item `el` was placed in, `[column, row]` (its grid's
+    /// main axis first, as craft_layout's: x).
+    pub(crate) fn grid_cell(&self, el: El) -> Option<[u32; 2]> {
+        self.window_corner(el)?;
+        self.tree.grid_cell(self.node(el)?)
+    }
+
+    /// `el`'s corner in window coordinates as the last walk placed it
+    /// (unsnapped): each ancestor's corner from its parent's, with its
+    /// run's shift. `None` where a walk has not placed it (hidden).
+    fn window_corner(&self, el: El) -> Option<[Len; 2]> {
+        let rects = &self.rects;
+        let mut node = self.node(el);
+        let mut corner = [0, 0];
+        while let Some(n) = node {
+            let s = n.slot() as u32;
+            let (placed, by) = (rects.placed(s)?, rects.shift_of(s).0);
+            corner = [corner[0] + placed.corner[0] + by[0], corner[1] + placed.corner[1] + by[1]];
+            node = self.tree.parent(n);
+        }
+        Some(corner)
+    }
+
     /// `el`'s declaration and item, for diagnostics.
     pub(crate) fn describe(&self, el: El) -> Option<alloc::string::String> {
         let n = self.node(el)?;

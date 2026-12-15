@@ -101,3 +101,23 @@ fn staircases_found_by_bisection_equal_greedy_breaking_on_random_texts() {
     println!("{all_calls} measures for {all_steps} steps");
     assert!(all_calls <= 6 * all_steps, "{all_calls} measures for {all_steps} steps");
 }
+
+/// A root that fits its content grows with a new child: the children that
+/// fill across it (virtual, following its room) and theirs are laid out
+/// again, as from scratch.
+#[test]
+fn a_root_grown_by_a_child_gives_its_fills_their_room() {
+    use craft_flat::{Decl, Spec};
+    let stack = |axis, size: [Size; 2], pad: i64| Spec { decl: Decl::Stack(Stack { frame: Frame { size, padding: [[pad * PX; 2]; 2], ..Frame::DEFAULT }, axis, ..Stack::DEFAULT }), item: Item::default() };
+    let window = [800 * PX, 600 * PX];
+    let (mut tree, root) = Tree::new(stack(1, [Size::Fit, Size::Fit], 1));
+    let row = tree.add(root, None, stack(0, [Size::Fill, Size::Fit], 2)).unwrap();
+    let inner = tree.add(row, None, stack(0, [Size::Fill, Size::Fit], 1)).unwrap();
+    tree.solve(window);
+    tree.add(root, None, stack(0, [Size::Fit, Size::Fit], 3)).unwrap();
+    tree.solve(window);
+    let incremental = [tree.size_of(row), tree.size_of(inner)];
+    tree.solve_from_scratch(window);
+    assert_eq!(incremental, [tree.size_of(row), tree.size_of(inner)]);
+    assert_eq!(incremental[1][0], 2 * PX);
+}

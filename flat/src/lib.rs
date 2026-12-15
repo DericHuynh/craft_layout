@@ -29,6 +29,11 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 pub mod engine;
+mod grid;
+pub use grid::{MAX_LANES, MAX_TRACKS, Tracks};
+use grid::{Lines, lanes, lanes_by};
+mod grid_sizing;
+use grid_sizing::Space;
 mod sync;
 pub use sync::Split;
 #[cfg(feature = "std")]
@@ -319,7 +324,7 @@ impl Text {
     pub const DEFAULT: Text = Text { frame: Frame::DEFAULT, line: 14 * PX, space: 4 * PX };
 }
 
-/// A column of a grid's template.
+/// A track of a grid's template: a column, or a row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Track {
     /// A fixed width.
@@ -330,33 +335,45 @@ pub enum Track {
     Content,
 }
 
-/// A grid: its children one per cell, in order, `columns` to a row. Its
-/// columns follow its template when it has one, else share its content box
-/// equally; its rows share it equally.
+/// A grid: its children one per cell, in order, `columns` to a row (or
+/// where their [`Item`]s place them: from a given column or row, over as
+/// many as they span). Its columns follow its template when it has one,
+/// else share its content box equally; its rows follow its row template,
+/// or its parent's rows it spans (`subgrid_rows`), else share it equally.
 ///
 /// With `fill`, as many columns as fit tracks that wide (CSS
 /// `repeat(auto-fill, …)`), however many `columns` says; with `fit` too,
-/// no more than it has items (`auto-fit`). With `lanes`, its rows are
+/// no more than its items span (`auto-fit`). With `lanes`, its rows are
 /// lanes (masonry, CSS `grid-lanes`): each item, in order, under the
-/// column that ends highest, the earliest on a tie, at its own height.
+/// columns it spans that end highest, the earliest on a tie, at its own
+/// height.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Grid {
     pub frame: Frame,
+    /// Its columns where it has no template and does not `fill`.
     pub columns: u32,
     /// Between columns and between rows.
     pub gap: [Len; 2],
-    /// Its columns, the first `columns` of them.
-    pub template: Option<[Track; 4]>,
+    /// Its columns.
+    pub template: Option<Tracks>,
+    /// Its rows (CSS `grid-template-rows`): fixed and flexible tracks; rows
+    /// past them are empty. Its rows' extent where it fits its content,
+    /// with `subgrid_rows` too.
+    pub rows: Option<Tracks>,
+    /// Its rows are its parent grid's it spans, with the parent's gap
+    /// (CSS `grid-template-rows: subgrid`); where the parent has no row
+    /// template, as many equal rows as it spans, at most [`MAX_TRACKS`].
+    pub subgrid_rows: bool,
     /// Columns as many as fit this wide (no template).
     pub fill: Option<Len>,
-    /// With `fill`: no more columns than items.
+    /// With `fill`: no more columns than its items span.
     pub fit: bool,
-    /// Its items in lanes (no template).
+    /// Its items in lanes: each in the columns it spans that end highest,
+    /// stacked down them at its own height. Over a template, an item is as
+    /// wide as the tracks of its lanes (its lane read from the heights of
+    /// the items before it); its template has no content tracks.
     pub lanes: bool,
 }
-
-/// The most lanes a grid lays out, as craft_layout's.
-pub const MAX_LANES: usize = 64;
 
 /// How many columns `track` wide, `gap` apart, fit in `inner`: at least
 /// one, the quotient rounded to a unit before its floor, as craft_layout's.
@@ -367,75 +384,34 @@ fn fill_columns(inner: Len, track: Len, gap: Len) -> u32 {
     quotient.div_euclid(PX).clamp(1, u32::MAX as Len) as u32
 }
 
-/// Lanes: where each of `extents` lands, in order (its lane and the top it
-/// starts at), in `count` lanes `gap` apart, and how far the lanes reach.
-/// A lane's end is read as at least its start (an item's negative margins
-/// pull it back no further), as craft_layout's.
-fn lanes(count: usize, extents: impl Iterator<Item = Len>, gap: Len) -> (Vec<(usize, Len)>, Len) {
-    let count = count.clamp(1, MAX_LANES);
-    let mut tops = [0 as Len; MAX_LANES];
-    let mut placed = Vec::new();
-    for extent in extents {
-        let mut best = 0;
-        for lane in 1..count { if tops[lane].max(0) < tops[best].max(0) { best = lane; } }
-        let top = tops[best].max(0);
-        placed.push((best, top));
-        tops[best] = top + extent + gap;
-    }
-    let reach = if placed.is_empty() { 0 } else { (tops[..count].iter().map(|t| (*t).max(0)).max().unwrap_or(0) - gap).max(0) };
-    (placed, reach)
-}
-
 impl Grid {
-    pub const DEFAULT: Grid = Grid { frame: Frame::DEFAULT, columns: 2, gap: [0; 2], template: None, fill: None, fit: false, lanes: false };
+    pub const DEFAULT: Grid = Grid { frame: Frame::DEFAULT, columns: 2, gap: [0; 2], template: None, rows: None, subgrid_rows: false, fill: None, fit: false, lanes: false };
 
     /// Whether its columns or its rows read more than its declaration:
     /// columns its width, lanes its items' heights.
     fn uneven(&self) -> bool { self.fill.is_some() || self.lanes }
 
-    /// Its columns' widths in a content box `room` wide, when it has a
-    /// template; `widest(column)`, the widest item there (a fold over every
-    /// `columns`-th child).
-    fn column_widths(&self, room: Len, widest: &dyn Fn(usize) -> Len) -> Option<Vec<Len>> {
-        let template = self.template?;
-        let tracks = &template[..self.columns.clamp(1, 4) as usize];
-        let fixed: Len = tracks.iter().enumerate().map(|(k, t)| match t { Track::Px(px) => *px, Track::Content => widest(k), Track::Fr(_) => 0 }).sum();
-        let weight: Len = tracks.iter().map(|t| match t { Track::Fr(w) => Len::from(*w), _ => 0 }).sum();
-        let free = (room - fixed - self.gap[0] * (tracks.len() as Len - 1)).max(0);
-        // The unit per weight rounded first, then multiplied, as
-        // craft_layout's.
-        let unit = if weight > 0 { nearest_even(free, weight) } else { 0 };
-        Some(tracks.iter().enumerate().map(|(k, t)| match t {
-            Track::Px(px) => *px,
-            Track::Content => widest(k),
-            Track::Fr(w) => unit * Len::from(*w),
-        }).collect())
+    /// Whether its lanes are its template's tracks: unequal lanes, each
+    /// item's width read from where the items before it end.
+    fn template_lanes(&self) -> bool { self.lanes && self.template.is_some() }
+
+    /// How many columns it has: its template's, else `columns` (at least
+    /// one).
+    pub fn column_count(&self) -> usize {
+        self.template.map_or(self.columns.max(1) as usize, |t| t.len())
     }
 
-    /// The length along `axis` of the cell of item `k` of `items`, in
-    /// `room`.
-    fn cell(&self, axis: Axis, room: Len, items: usize, k: usize, widest: &dyn Fn(usize) -> Len) -> Len {
-        if axis == 0 && let Some(widths) = self.column_widths(room, widest) {
-            return widths[k % widths.len()];
-        }
-        let tracks = self.tracks(axis, items);
-        nearest_even((room - self.gap[axis] * (tracks - 1)).max(0), tracks)
+    /// How many equal tracks it has along `axis` for `items` items each in
+    /// the next cell: its columns, or the rows they fill (at least one).
+    fn even_tracks(&self, axis: Axis, items: usize) -> usize {
+        let columns = self.column_count();
+        if axis == 0 { columns } else { items.div_ceil(columns).max(1) }
     }
 
-    /// Where the cell of item `k` of `items` starts along `axis`, in `room`.
-    fn cell_start(&self, axis: Axis, room: Len, items: usize, k: usize, widest: &dyn Fn(usize) -> Len) -> Len {
-        let columns = if self.template.is_some() { self.columns.clamp(1, 4) } else { self.columns.max(1) } as usize;
-        let index = if axis == 0 { k % columns } else { k / columns };
-        if axis == 0 && let Some(widths) = self.column_widths(room, widest) {
-            return widths[..index].iter().map(|w| w + self.gap[0]).sum();
-        }
-        index as Len * (self.cell(axis, room, items, k, widest) + self.gap[axis])
-    }
-
-    /// Its tracks along `axis` for `items` children.
-    fn tracks(&self, axis: Axis, items: usize) -> Len {
-        let columns = if self.template.is_some() { self.columns.clamp(1, 4) } else { self.columns.max(1) } as usize;
-        (if axis == 0 { columns } else { items.div_ceil(columns).max(1) }) as Len
+    /// Whether its tracks along `axis` are even and as many as its
+    /// columns or rows of items: no template, no rows of another's.
+    fn even_along(&self, axis: Axis) -> bool {
+        if axis == 0 { self.template.is_none() } else { self.lanes || (self.rows.is_none() && !self.subgrid_rows) }
     }
 }
 
@@ -474,10 +450,21 @@ pub struct Item {
     /// Placed freely, where it is along x and y instead of by its
     /// alignment.
     pub place: [Option<Place>; 2],
+    /// In a grid, how many columns and rows it spans (0 is 1).
+    pub span: [u16; 2],
+    /// In a grid, its first column and row, from 1 (CSS `grid-column-start`,
+    /// `grid-row-start`); 0 where it is placed in order.
+    pub start: [u16; 2],
+}
+
+impl Item {
+    /// Whether it asks a grid for more than the next cell: it spans more
+    /// than one track, or says where it starts.
+    fn placed(&self) -> bool { self.span[0] > 1 || self.span[1] > 1 || self.start != [0; 2] }
 }
 
 impl Default for Item {
-    fn default() -> Self { Item { align: [Align::Start; 2], fill_weight: PX, margin: [[0; 2]; 2], free: false, free_margins: false, place: [None; 2] } }
+    fn default() -> Self { Item { align: [Align::Start; 2], fill_weight: PX, margin: [[0; 2]; 2], free: false, free_margins: false, place: [None; 2], span: [1; 2], start: [0; 2] } }
 }
 
 /// A node to build: its declaration and its place in its parent.
@@ -925,20 +912,35 @@ struct Summary {
     free: u32,
     fill: [u32; 2],
     frac: [u32; 2],
+    /// Shown children in flow that span or are placed in a grid
+    /// ([`Item::placed`]).
+    placed: u32,
 }
 
 impl Summary {
-    /// Counts `frame` in (`by` 1) or out (`by` -1), where shown.
-    fn count(&mut self, frame: &Frame, free: bool, by: i32) {
+    /// Counts a child of `frame` and `item` in (`by` 1) or out (`by` -1),
+    /// where shown.
+    fn count(&mut self, frame: &Frame, item: &Item, by: i32) {
         if frame.hidden { return; }
-        if free { self.free = self.free.wrapping_add_signed(by); return; }
+        if item.free { self.free = self.free.wrapping_add_signed(by); return; }
         self.count = self.count.wrapping_add_signed(by);
+        if item.placed() { self.placed = self.placed.wrapping_add_signed(by); }
         for axis in 0..2 {
             if frame.fills(axis) { self.fill[axis] = self.fill[axis].wrapping_add_signed(by); }
             // A fraction, or bounded by one: it follows the room.
             if matches!(frame.size[axis], Size::Frac(_)) || frame.frac_bounded(axis) { self.frac[axis] = self.frac[axis].wrapping_add_signed(by); }
         }
     }
+}
+
+/// A grid's shown items in flow placed (`Tree::grid_plan`): each one, in
+/// order, with its first column and row and its spans (at least one); and
+/// how many rows they take.
+struct Plan {
+    items: Vec<u32>,
+    cells: Vec<[usize; 2]>,
+    spans: Vec<[u16; 2]>,
+    rows: usize,
 }
 
 /// What a walk does after a node's visit ([`Tree::walk_steps`]).
@@ -1131,6 +1133,8 @@ pub struct Tree {
     /// How many interned stacks were looked at for a wrap, and whether one
     /// wraps (`any_wrap`; the table only grows).
     wraps_seen: core::sync::atomic::AtomicUsize,
+    /// How many interned grids were looked at for lanes over a template.
+    lane_grids_seen: core::sync::atomic::AtomicUsize,
     any_wrap: core::sync::atomic::AtomicBool,
     /// Lists a broadcast or a share fills and drops, kept for the next
     /// (taken while in use: a call within one makes its own).
@@ -1258,7 +1262,7 @@ impl Tree {
             texts: Paged::new(), free_texts: Vec::new(), measures: Paged::new(), words: Vec::new(),
             items: Vec::new(), item_table: Table::new(Item::default()), frame_ids: Vec::new(), frame_table: Table::new(Frame::DEFAULT), decl_frames: Default::default(), shape: 1, facts: Vec::new(),
             kept: [Kept::default(), Kept::default()], contents: Default::default(), min_contents: Default::default(), hypotheticals: Default::default(), in_hypothetical: Default::default(), pure_mins: Vec::new(), window: [0; 2],
-            solved: false, dirty: Vec::new(), reframed: Vec::new(), added: Vec::new(), relinked: Vec::new(), rekeep: Vec::new(), freed: Vec::new(), numbered: false, next_slot: None, wide: Default::default(), is_wide: Vec::new(), wraps_seen: Default::default(), any_wrap: Default::default(),
+            solved: false, dirty: Vec::new(), reframed: Vec::new(), added: Vec::new(), relinked: Vec::new(), rekeep: Vec::new(), freed: Vec::new(), numbered: false, next_slot: None, wide: Default::default(), is_wide: Vec::new(), wraps_seen: Default::default(), lane_grids_seen: Default::default(), any_wrap: Default::default(),
             #[cfg(not(feature = "std"))]
             kids_buf: Default::default(),
             #[cfg(not(feature = "std"))]
@@ -1588,8 +1592,8 @@ impl Tree {
     /// Counts child `slot` in or out of `parent`'s summary, if it has one.
     fn summarize(&mut self, parent: u32, slot: u32, by: i32) {
         let frame = *self.frame(slot as usize);
-        let free = self.item_of(slot).free;
-        if let Some(summary) = self.wide.get_mut().get_mut(&parent) { summary.count(&frame, free, by); }
+        let item = self.item_of(slot);
+        if let Some(summary) = self.wide.get_mut().get_mut(&parent) { summary.count(&frame, &item, by); }
     }
 
     /// Container slot `s`'s summary: kept, or counted (and kept, if it is
@@ -1600,7 +1604,7 @@ impl Tree {
         let mut summary = Summary::default();
         let mut children = 0;
         for c in self.child_slots(s) {
-            summary.count(self.frame(c as usize), self.item_of(c).free, 1);
+            summary.count(self.frame(c as usize), &self.item_of(c), 1);
             children += 1;
         }
         if children >= WIDE.load(core::sync::atomic::Ordering::Relaxed) {
@@ -2100,17 +2104,21 @@ impl Tree {
         matches!(self.kind[s], Kind::Stack | Kind::Grid)
     }
 
-    /// Whether a stack declared in this tree, now or before, wraps.
+    /// Whether a stack declared in this tree, now or before, wraps, or a
+    /// grid lays its items in its template's lanes: whether anything lays
+    /// its children out hypothetically.
     fn any_wrap(&self) -> bool {
-        let n = self.stacks.list.len();
+        let (n, m) = (self.stacks.list.len(), self.grids.list.len());
         use core::sync::atomic::Ordering::{Acquire, Relaxed, Release};
-        // Read without a lock: the table only grows and a wrap once seen
+        // Read without a lock: the tables only grow and a wrap once seen
         // stays, so threads that look again find the same.
-        let seen = self.wraps_seen.load(Acquire);
-        if seen == n { return self.any_wrap.load(Relaxed); }
-        let any = self.any_wrap.load(Relaxed) || self.stacks.list[seen.min(n)..].iter().any(|stack| stack.wrap.is_some());
+        let (seen, grids_seen) = (self.wraps_seen.load(Acquire), self.lane_grids_seen.load(Acquire));
+        if seen == n && grids_seen == m { return self.any_wrap.load(Relaxed); }
+        let any = self.any_wrap.load(Relaxed) || self.stacks.list[seen.min(n)..].iter().any(|stack| stack.wrap.is_some())
+            || self.grids.list[grids_seen.min(m)..].iter().any(Grid::template_lanes);
         if any { self.any_wrap.store(true, Relaxed); }
         self.wraps_seen.fetch_max(n, Release);
+        self.lane_grids_seen.fetch_max(m, Release);
         any
     }
 
@@ -2773,33 +2781,17 @@ impl Tree {
             }
             // Filled columns: one track's width.
             Decl::Grid(Grid { fill: Some(track), .. }) if axis == 0 => (0, track),
-            Decl::Grid(grid) if grid.lanes && axis == 1 => {
-                let grid = self.counted(s, &grid, own_across(0));
-                (0, lanes(grid.columns as usize, self.shown(s).map(contribution), grid.gap[1]).1)
-            }
             Decl::Grid(grid) => {
                 let grid = self.counted(s, &grid, own_across(0));
-                let shown: Vec<Len> = self.shown(s).map(contribution).collect();
-                let tracks = grid.tracks(axis, shown.len());
-                match grid.template.filter(|_| axis == 0) {
-                    // A template of fixed and flexible tracks: each flexible
-                    // one its widest item per unit.
-                    Some(template) if !template[..grid.columns.clamp(1, 4) as usize].contains(&Track::Content) => {
-                        let tracks = &template[..grid.columns.clamp(1, 4) as usize];
-                        let unit = shown.iter().copied().max().unwrap_or(0).max(0);
-                        (0, tracks.iter().map(|t| match t { Track::Px(px) => *px, Track::Fr(w) => unit * Len::from(*w), Track::Content => 0 }).sum::<Len>() + grid.gap[0] * (tracks.len() as Len - 1))
-                    }
-                    // One with tracks sized by their items, sized as CSS
-                    // under a min-content constraint: flexible tracks (at
-                    // least nothing) take nothing, those sized by their
-                    // items their widest item's max-content.
+                let plan = self.grid_plan(s, &grid);
+                match grid.template.filter(|t| axis == 0 && t.reads_items()) {
+    // Tracks sized by their items, as CSS sizes them under a
+                    // min-content constraint.
                     Some(template) => {
-                        let tracks = &template[..grid.columns.clamp(1, 4) as usize];
-                        let mut widest = alloc::vec![0 as Len; tracks.len()];
-                        for (k, c) in self.shown(s).enumerate() { widest[k % tracks.len()] = widest[k % tracks.len()].max(self.track_floor(c, axis, self.bound_at(c as usize, axis, regular(c))) + self.margins(c, axis)); }
-                        (0, tracks.iter().enumerate().map(|(k, t)| match t { Track::Px(px) => *px, Track::Content => widest[k], Track::Fr(_) => 0 }).sum::<Len>() + grid.gap[0] * (tracks.len() as Len - 1))
+                        let sizes = self.content_columns(&grid, &template, &plan, Space::MinContent, &regular);
+                        (0, Lines::Sized { sizes, gap: grid.gap[0] }.extent(0, usize::MAX))
                     }
-                    None => (0, tracks * shown.iter().copied().max().unwrap_or(0).max(0) + grid.gap[axis] * (tracks - 1).max(0)),
+                    None => (0, self.grid_content(&grid, &plan, axis, &contribution)),
                 }
             }
         };
@@ -3210,69 +3202,205 @@ impl Tree {
     }
 
     /// Grid slot `s`'s `grid` with its columns counted: filled ones from
-    /// its width `width`.
+    /// its width `width`, and with `fit` no more than its items span.
     fn counted(&self, s: usize, grid: &Grid, width: Len) -> Grid {
         let Some(track) = grid.fill else { return *grid };
         let padding = grid.frame.padding[0];
         let mut columns = fill_columns(width - padding[0] - padding[1], track, grid.gap[0]);
         if grid.fit {
-            let items = self.shown(s).count() as u32;
-            if items > 0 && items < columns { columns = items; }
+            let spanned = self.shown(s).fold(0u32, |n, c| n.saturating_add(u32::from(self.item_of(c).span[0].max(1))));
+            if spanned > 0 && spanned < columns { columns = spanned; }
         }
         Grid { columns, ..*grid }
     }
 
-    /// Grid `grid`'s widest item contribution per column, from `items`'
-    /// widths: the strided fold its content columns read.
-    fn column_widest(&self, grid: &Grid, items: &[u32], width: &dyn Fn(u32) -> Len) -> impl Fn(usize) -> Len + use<> {
-        let columns = grid.columns.clamp(1, 4) as usize;
-        let mut widest = alloc::vec![0 as Len; columns];
-        for (k, &c) in items.iter().enumerate() {
-            // A template's track sized by its items takes an automatic
-            // minimum uncapped; equal columns, capped.
-            let inner = self.inner_contribution(c as usize, 0, || width(c));
-            let w = if grid.template.is_some() { self.track_floor(c, 0, inner) } else { inner } + self.margins(c, 0);
-            widest[k % columns] = widest[k % columns].max(w);
+    /// Grid slot `s`'s shown items in flow placed in its `grid`'s columns
+    /// (counted).
+    fn grid_plan(&self, s: usize, grid: &Grid) -> Plan {
+        let items: Vec<u32> = self.shown(s).collect();
+        let columns = grid.column_count();
+        let spans: Vec<[u16; 2]> = items.iter().map(|&c| self.item_of(c).span.map(|n| n.max(1))).collect();
+        if !items.iter().any(|&c| self.item_of(c).placed()) {
+            let cells = (0..items.len()).map(|k| [k % columns, k / columns]).collect();
+            return Plan { rows: items.len().div_ceil(columns), items, cells, spans };
         }
-        move |column: usize| widest.get(column).copied().unwrap_or(0)
+        let placing: Vec<grid::Placing> = items.iter().map(|&c| { let item = self.item_of(c); grid::Placing { start: item.start, span: item.span } }).collect();
+        let (cells, rows) = grid::place(&placing, columns);
+        Plan { items, cells, spans, rows }
+    }
+
+    /// The columns of `grid`'s `template` (one with a track sized by its
+    /// items) as CSS sizes them for its items as `plan` places them, in
+    /// `space`, and automatic ones past it as far as they reach. `width`
+    /// reads an item's width as it asks it, where it fits its content.
+    fn content_columns(&self, grid: &Grid, template: &Tracks, plan: &Plan, space: Space, width: &dyn Fn(u32) -> Len) -> Vec<Len> {
+        let pad = grid.frame.padding[0];
+        // Its own fixed bounds, of its content box.
+        let bound = |b: Option<Bound>| match b { Some(Bound::Px(v)) => Some((v - pad[0] - pad[1]).max(0)), _ => None };
+        let inner = match space { Space::Definite(inner) => Some(inner), _ => None };
+        let items: Vec<grid_sizing::SizingItem> = plan.items.iter().enumerate().map(|(k, &c)| {
+            let frame = self.frame(c as usize);
+            // Its bounds where they are lengths (an automatic minimum its
+            // min-content); those of its parent's room are none.
+            let resolved = |b: Option<Bound>| match b { Some(Bound::Px(v)) => Some(v), Some(Bound::MinContent | Bound::Automatic) => Some(self.min_content(c as usize, 0)), _ => None };
+            let (minimum, maximum) = (resolved(frame.min[0]), resolved(frame.max[0]));
+            let margin = self.margins(c, 0);
+            let clamped = |size: Len| { let size = maximum.map_or(size, |m| size.min(m)); minimum.map_or(size, |m| size.max(m)) + margin };
+            let auto_minimum = frame.min[0] == Some(Bound::Automatic);
+            let item = |minimum, min_content, max_content| grid_sizing::SizingItem {
+                start: plan.cells[k][0], span: plan.spans[k][0] as usize, minimum, auto_minimum: false, min_content, max_content, padding: frame.padding[0][0] + frame.padding[0][1],
+            };
+            match frame.size[0] {
+                Size::Fit => {
+                    let regular = width(c);
+                    let min_content = if auto_minimum { minimum.unwrap_or(regular) } else { regular };
+                    grid_sizing::SizingItem { auto_minimum, ..item(minimum.unwrap_or(0) + margin, clamped(min_content), clamped(regular)) }
+                }
+                Size::Fill | Size::Frac(_) => { let floor = minimum.unwrap_or(0) + margin; item(floor, floor, floor) }
+                Size::Px(px) => { let size = clamped(px); item(size, size, size) }
+                Size::Aspect(_) => { let size = clamped(width(c)); item(size, size, size) }
+            }
+        }).collect();
+        grid_sizing::size_tracks(template.as_slice(), grid.gap[0], space, inner, bound(grid.frame.min[0]), bound(grid.frame.max[0]), &items)
+    }
+
+    /// Grid `grid`'s content along `axis`, padding aside, from its items'
+    /// footprints there (`outer`, margins in), as craft_layout sizes a grid
+    /// that fits its content: the cell each footprint asks of the tracks it
+    /// spans (the gaps between them aside), the largest, is each equal
+    /// track and each flexible track's unit; lanes reach their tallest.
+    fn grid_content(&self, grid: &Grid, plan: &Plan, axis: Axis, outer: &dyn Fn(u32) -> Len) -> Len {
+        let gap = grid.gap[axis];
+        let rows = grid.rows.filter(|_| axis == 1);
+        // Lanes: as far as they reach (over a template, rows or not: where
+        // its chain of items ends).
+        if axis == 1 && grid.lanes && (rows.is_none() || grid.template.is_some()) {
+            return lanes(grid.column_count(), plan.items.iter().zip(&plan.spans).map(|(&c, span)| (outer(c), span[0])), gap).1;
+        }
+        let count = if axis == 0 { grid.column_count() } else { plan.rows };
+        let cell = plan.items.iter().zip(&plan.spans).map(|(&c, span)| {
+            let n = (span[axis] as usize).min(count.max(1)) as Len;
+            nearest_even(outer(c) - (n - 1) * gap, n)
+        }).fold(0, Len::max);
+        match (grid.template.filter(|_| axis == 0), rows) {
+            (Some(template), _) | (None, Some(template)) => grid::content_extent(template.as_slice(), cell, gap),
+            (None, None) => (count as Len * cell + gap * (count as Len - 1)).max(0),
+        }
+    }
+
+    /// Grid slot `s`'s tracks along `axis` in a content box `inner` long,
+    /// for its items as `plan` places them in `grid` (counted): its
+    /// template's, its parent's rows it spans, its row template's, or
+    /// equal ones. `width` reads an item's width (a column sized by its
+    /// items reads them); `parent_width`, its parent's (whose columns place
+    /// it among the rows a subgrid spans).
+    fn grid_lines(&self, s: usize, grid: &Grid, plan: &Plan, axis: Axis, inner: Len, width: &dyn Fn(u32) -> Len, parent_width: &dyn Fn() -> Len) -> Lines {
+        let gap = grid.gap[axis];
+        if axis == 0 {
+            return match grid.template {
+                Some(template) if template.reads_items() => Lines::Sized { sizes: self.content_columns(grid, &template, plan, Space::Definite(inner), width), gap },
+                Some(template) => Lines::template(template.as_slice(), inner, gap),
+                None => Lines::even(inner, grid.column_count(), gap),
+            };
+        }
+        // Lanes have no rows: neither these nor a template apply.
+        if grid.lanes { return Lines::even(inner, plan.rows, gap); }
+        if grid.subgrid_rows {
+            let (window, gap) = self.subgrid_rows(s, grid, parent_width);
+            return Lines::template(window.as_slice(), inner, gap);
+        }
+        match grid.rows {
+            Some(rows) => Lines::template(rows.as_slice(), inner, gap),
+            None => Lines::even(inner, plan.rows, gap),
+        }
+    }
+
+    /// Subgrid slot `s`'s rows (its `grid` has `subgrid_rows`) and the gap
+    /// between them: its parent grid's rows of its row template it spans,
+    /// with the parent's gap (none where it starts past them); else as many
+    /// flexible ones as it spans (at most [`MAX_TRACKS`]), its own gap
+    /// between. `parent_width`: its parent's width, whose columns place it.
+    fn subgrid_rows(&self, s: usize, grid: &Grid, parent_width: &dyn Fn() -> Len) -> (Vec<Track>, Len) {
+        let span = self.item_of(s as u32).span[1].max(1) as usize;
+        let parent = self.parent[s];
+        if parent != NONE && let Some(outer) = self.grid(parent as usize) && let Some(rows) = outer.rows {
+            let outer = self.counted(parent as usize, outer, parent_width());
+            let plan = self.grid_plan(parent as usize, &outer);
+            let row = plan.items.iter().position(|&c| c == s as u32).map_or(0, |k| plan.cells[k][1]);
+            return (grid::window(rows.as_slice(), row, span).to_vec(), outer.gap[1]);
+        }
+        (alloc::vec![Track::Fr(1); span.min(MAX_TRACKS)], grid.gap[1])
     }
 
     /// Where grid slot `s` places each item, from its content box's corner:
-    /// its cell's corner, the item aligned in the cell on both axes.
+    /// its cell's corner, the item aligned in the cell on both axes; in
+    /// lanes, across them where its lanes end.
     /// `corner` is the content box's corner in window coordinates.
     fn grid_places(&self, s: usize, grid: &Grid, room: [Len; 2], inner: [Len; 2], corner: [Len; 2]) -> Vec<[Len; 2]> {
         let grid = &self.counted(s, grid, self.size_at(s)[0]);
-        let items: Vec<u32> = self.shown(s).collect();
-        let n = items.len();
-        if grid.lanes {
-            // Each in the lane that ends highest, at its own height.
-            let (placed, _) = lanes(grid.columns as usize, items.iter().map(|&c| self.size_at(c as usize)[1] + self.margins(c, 1)), grid.gap[1]);
-            let flipped = grid.frame.flipped;
-            return items.iter().zip(placed).map(|(&c, (lane, top))| {
-                let size = self.size_at(c as usize);
-                core::array::from_fn(|axis| {
-                    let (cell, start) = if axis == 0 {
-                        let cell = grid.cell(0, room[0], n, lane, &|_| 0);
-                        (cell, grid.cell_start(0, room[0], n, lane, &|_| 0))
-                    } else { (size[1] + self.margins(c, 1), top) };
-                    let margin = self.logical_margin(c, axis);
-                    let (start, cell) = (start + margin[0], cell - margin[0] - margin[1]);
-                    place_in(flipped[axis], inner[axis], corner[axis], start, cell, size[axis], self.item_of(c).align[axis])
-                })
-            }).collect();
-        }
-        let widest = self.column_widest(grid, &items, &|c| self.read_content(c as usize, 0, self.size_at(c as usize)[0]));
+        let plan = self.grid_plan(s, grid);
+        let width = |c: u32| self.read_content(c as usize, 0, self.size_at(c as usize)[0]);
+        let parent_width = || self.size_at(self.parent[s] as usize)[0];
+        let lines: [Lines; 2] = core::array::from_fn(|axis| self.grid_lines(s, grid, &plan, axis, room[axis], &width, &parent_width));
+        // Lanes: each in the lanes that end highest, at its own height; a
+        // subgrid's apart by its rows' gap (sized apart by its own).
+        let landed = grid.lanes.then(|| {
+            let gap = if grid.subgrid_rows { self.subgrid_rows(s, grid, &parent_width).1 } else { grid.gap[1] };
+            lanes(grid.column_count(), plan.items.iter().zip(&plan.spans).map(|(&c, span)| (self.size_at(c as usize)[1] + self.margins(c, 1), span[0])), gap).0
+        });
         let flipped = grid.frame.flipped;
-        items.iter().enumerate().map(|(k, &c)| {
+        plan.items.iter().enumerate().map(|(k, &c)| {
             let size = self.size_at(c as usize);
+            let (at, span) = (plan.cells[k], plan.spans[k]);
             core::array::from_fn(|axis| {
-                let cell = grid.cell(axis, room[axis], n, k, &widest);
-                let start = grid.cell_start(axis, room[axis], n, k, &widest);
+                let (start, cell) = match (&landed, axis) {
+                    (Some(landed), 0) => (lines[0].offset(landed[k].0), lines[0].extent(landed[k].0, span[0] as usize)),
+                    (Some(landed), _) => (landed[k].1, size[1] + self.margins(c, 1)),
+                    (None, _) => (lines[axis].offset(at[axis]), lines[axis].extent(at[axis], span[axis] as usize)),
+                };
                 let margin = self.logical_margin(c, axis);
                 let (start, cell) = (start + margin[0], cell - margin[0] - margin[1]);
                 place_in(flipped[axis], inner[axis], corner[axis], start, cell, size[axis], self.item_of(c).align[axis])
             })
         }).collect()
+    }
+
+    /// Grid `node`'s tracks as laid out: its columns' and its rows'
+    /// `[start, end]` from its box's corner (along a flipped axis,
+    /// mirrored), as craft_layout's `GridGeometry`: equal tracks at least
+    /// one. Its rows are its row template's or its parent's it spans, lanes
+    /// or not. `None` for a node that is not a grid.
+    pub fn grid_tracks(&self, node: Node) -> Option<[Vec<[Len; 2]>; 2]> {
+        if !self.contains(node) { return None; }
+        let s = node.slot();
+        let grid = self.counted(s, self.grid(s)?, self.size_at(s)[0]);
+        let size = self.size_at(s);
+        let plan = self.grid_plan(s, &grid);
+        let width = |c: u32| self.read_content(c as usize, 0, self.size_at(c as usize)[0]);
+        let parent_width = || self.size_at(self.parent[s] as usize)[0];
+        Some(core::array::from_fn(|axis| {
+            let pad = grid.frame.padding[axis];
+            let inner = (size[axis] - pad[0] - pad[1]).max(0);
+            let lines = if axis == 1 && grid.lanes {
+                let rows = Grid { lanes: false, ..grid };
+                self.grid_lines(s, &rows, &plan, axis, inner, &width, &parent_width)
+            } else { self.grid_lines(s, &grid, &plan, axis, inner, &width, &parent_width) };
+            lines.edges().into_iter().map(|[start, end]| if grid.frame.flipped[axis] {
+                [size[axis] - pad[1] - end, size[axis] - pad[1] - start]
+            } else { [pad[0] + start, pad[0] + end] }).collect()
+        }))
+    }
+
+    /// Grid item `node`'s first column and row as its grid placed it.
+    /// `None` outside a grid, or hidden, or placed freely.
+    pub fn grid_cell(&self, node: Node) -> Option<[u32; 2]> {
+        if !self.contains(node) { return None; }
+        let parent = self.parent[node.slot()];
+        if parent == NONE { return None; }
+        let grid = self.counted(parent as usize, self.grid(parent as usize)?, self.size_at(parent as usize)[0]);
+        let plan = self.grid_plan(parent as usize, &grid);
+        let k = plan.items.iter().position(|&c| c == node.slot)?;
+        Some(plan.cells[k].map(|n| n as u32))
     }
 
     /// Where wrap slot `s` places each child, from its content box's corner:
@@ -3567,28 +3695,21 @@ impl engine::Graph for Tree {
             // item, with the gaps.
             // Filled columns: one track's width.
             Decl::Grid(Grid { fill: Some(track), .. }) if axis == 0 => track,
-            // Lanes: the tallest.
-            Decl::Grid(grid) if grid.lanes && axis == 1 => {
-                let grid = self.counted(i, &grid, other(s, 0));
-                lanes(grid.columns as usize, self.shown(i).map(|c| self.contribution_with(c as usize, axis, || child(c))), grid.gap[1]).1
-            }
             Decl::Grid(grid) => {
                 let grid = self.counted(i, &grid, if axis == 1 { other(s, 0) } else { 0 });
-                let items: Vec<u32> = self.shown(i).collect();
-                let widest = items.iter().map(|&c| self.contribution_with(c as usize, axis, || child(c))).max().unwrap_or(0).max(0);
-                let tracks = grid.tracks(axis, items.len());
-                match grid.template.filter(|_| axis == 0) {
-                    // A template that fits its content: fixed tracks as
-                    // given, each flexible one its widest item per unit.
-                    Some(template) => {
-                        let tracks = &template[..grid.columns.clamp(1, 4) as usize];
-                        let column = self.column_widest(&grid, &items, child);
-                        // Flexible columns: per unit, the widest item in any
-                        // column not sized by its content, as craft_layout.
-                        let unit = tracks.iter().enumerate().filter(|(_, t)| !matches!(t, Track::Content)).map(|(k, _)| column(k)).max().unwrap_or(0);
-                        tracks.iter().enumerate().map(|(k, t)| match t { Track::Px(px) => *px, Track::Content => column(k), Track::Fr(w) => unit * Len::from(*w) }).sum::<Len>() + grid.gap[0] * (tracks.len() as Len - 1)
-                    }
-                    None => tracks * widest + grid.gap[axis] * (tracks - 1),
+                let plan = self.grid_plan(i, &grid);
+                // A template's flexible track takes an automatic minimum
+                // uncapped; equal columns, and lanes over a template (as
+                // craft_layout sizes them), capped.
+                let outer = |c: u32| {
+                    let inner = self.inner_contribution(c as usize, axis, || child(c));
+                    (if axis == 0 && grid.template.is_some() && !grid.lanes { self.track_floor(c, axis, inner) } else { inner }) + self.margins(c, axis)
+                };
+                match grid.template.filter(|t| axis == 0 && t.reads_items()) {
+                    // Tracks sized by their items, as CSS sizes them under a
+                    // max-content constraint.
+                    Some(template) => Lines::Sized { sizes: self.content_columns(&grid, &template, &plan, Space::MaxContent, child), gap: grid.gap[0] }.extent(0, usize::MAX),
+                    None => self.grid_content(&grid, &plan, axis, &outer),
                 }
             }
             Decl::Text(text) => {
@@ -3666,23 +3787,59 @@ impl engine::Graph for Tree {
         }
         if let Some(grid) = self.grid(i) {
             let grid = self.counted(i, grid, if axis == 0 { own } else { other(s, 0) });
-            // Each item in its cell: an equal share of the room the gaps
-            // leave.
+            // Each item in its cell: the tracks it spans.
             let padding = grid.frame.padding[axis];
             let room = (own - padding[0] - padding[1]).max(0);
-            let items: Vec<u32> = self.shown(i).collect();
+            let plan = self.grid_plan(i, &grid);
             let width = |c: u32| if axis == 0 { child(c) } else { other(c, 0) };
-            let widest = self.column_widest(&grid, &items, &width);
-            for (k, &c) in items.iter().enumerate() {
-                let cell = grid.cell(axis, room, items.len(), k, &widest);
+            let parent_width = || other(self.parent[i], 0);
+            let lines = self.grid_lines(i, &grid, &plan, axis, room, &width, &parent_width);
+            let given = |c: u32, cell: Len| {
                 let inside = (cell - self.margins(c, axis)).max(0);
-                out(c, self.clamp_at(c as usize, axis, match self.sized(c as usize, axis) {
+                self.clamp_at(c as usize, axis, match self.sized(c as usize, axis) {
                     Size::Px(px) => px,
                     // A fraction of its cell.
                     Size::Frac(f) => Frame::of(f, cell),
                     Size::Fit | Size::Aspect(_) => child(c),
                     Size::Fill => inside,
-                }, inside, cell));
+                }, inside, cell)
+            };
+            // Lanes over a template: each item as wide as its lanes' tracks,
+            // its lane where the items before it end at the heights their
+            // widths give them (as craft_layout chains them): its subtree's
+            // at its width, in its cell down the grid's rows as the grid is
+            // high (its height changed, its items' widths are laid out
+            // again: `reads_across`). Where the grid's height reads its
+            // lanes and the item's its cell (a cycle, as craft_layout finds
+            // it), its subtree's alone.
+            if axis == 0 && grid.template_lanes() {
+                let fit = engine::Graph::sized_by_content(self, s, 1);
+                let pad = grid.frame.padding[1];
+                let rows = (!fit).then(|| self.grid_lines(i, &grid, &plan, 1, (other(s, 1) - pad[0] - pad[1]).max(0), &width, &parent_width));
+                lanes_by(grid.column_count(), plan.spans.iter().map(|span| span[0]), grid.gap[1], |k, lane| {
+                    let c = plan.items[k];
+                    let length = given(c, lines.extent(lane, plan.spans[k][0] as usize));
+                    out(c, length);
+                    let content = self.hypothetical(c, 1, 0, length);
+                    let height = match &rows {
+                        Some(rows) => {
+                            let cell = rows.extent(plan.cells[k][1], plan.spans[k][1] as usize);
+                            let inside = (cell - self.margins(c, 1)).max(0);
+                            self.clamp_at(c as usize, 1, match self.sized(c as usize, 1) {
+                                Size::Px(px) => px,
+                                Size::Frac(f) => Frame::of(f, cell),
+                                Size::Fit | Size::Aspect(_) => content,
+                                Size::Fill => inside,
+                            }, inside, cell)
+                        }
+                        None => content,
+                    };
+                    height + self.margins(c, 1)
+                });
+                return;
+            }
+            for (k, &c) in plan.items.iter().enumerate() {
+                out(c, given(c, lines.extent(plan.cells[k][axis], plan.spans[k][axis] as usize)));
             }
             return;
         }
@@ -3783,8 +3940,9 @@ impl engine::Graph for Tree {
         match self.kind[s as usize] {
             Kind::Text => axis == 1,
             Kind::Stack | Kind::Free => { let stack = &self.stacks.list[at]; stack.wrap.is_some() && axis != stack.axis }
-            // Filled columns: its rows, its width.
-            Kind::Grid => axis == 1 && self.grids.list[at].fill.is_some(),
+            // Filled columns: its rows, its width. Lanes over a template:
+            // its items' widths, their heights (those that follow its own).
+            Kind::Grid => (axis == 1 && self.grids.list[at].fill.is_some()) || (axis == 0 && self.grids.list[at].template_lanes()),
             Kind::Leaf => false,
         }
     }
@@ -3793,6 +3951,12 @@ impl engine::Graph for Tree {
         // A wrap's thickness: its children's lengths along its axis break
         // its lines.
         self.stack(s as usize).is_some_and(|stack| stack.wrap.is_some() && axis != stack.axis)
+    }
+
+    /// A subgrid's rows (in lanes, their gap): its parent's it spans, from
+    /// the row its parent placed it in.
+    fn reads_parent(&self, s: u32, axis: Axis) -> bool {
+        axis == 1 && self.grid(s as usize).is_some_and(|grid| grid.subgrid_rows) && self.in_grid(s as usize)
     }
 
     /// Fitting its content, or bounded by its min-content (folded with it).
@@ -3806,22 +3970,27 @@ impl engine::Graph for Tree {
         self.is_reframed(s)
     }
 
-    /// A wrap breaks lines at its children's hypothetical sizes, which move
-    /// with their subtrees though their folds stand: a wrap reads its
-    /// children so, and every node inside a child it lays out
-    /// hypothetically reads its own children so for it.
+    /// A wrap breaks lines at its children's hypothetical sizes, and a grid
+    /// in its template's lanes chooses each item's lane from the
+    /// hypothetical heights of the items before it; these move with their
+    /// subtrees though their folds stand: such a node reads its children
+    /// so, and every node inside a child it lays out hypothetically reads
+    /// its own children so for it.
     fn reads_folds(&self, s: u32) -> bool {
-        // No stack wraps: none reads its children's folds.
+        // No stack wraps, no grid lays lanes over a template: none reads
+        // its children's folds.
         if !self.any_wrap() { return false; }
+        let laned = |a: usize| self.grid(a).is_some_and(Grid::template_lanes);
         let mut at = s;
         loop {
             let a = at as usize;
-            if self.stack(a).is_some_and(|stack| stack.wrap.is_some()) { return at == s; }
+            if self.stack(a).is_some_and(|stack| stack.wrap.is_some()) || laned(a) { return at == s; }
             let parent = self.parent[a];
             if parent == NONE { return false; }
             if let Some(stack) = self.stack(parent as usize).filter(|stack| stack.wrap.is_some()) {
                 return self.asked_hypothetically(&stack, at);
             }
+            if laned(parent as usize) { return true; }
             at = parent;
         }
     }
@@ -3844,7 +4013,7 @@ impl engine::Graph for Tree {
             let frame = &grid.frame;
             if frame.px_min(axis).is_some_and(|min| was <= min) || frame.px_max(axis).is_some_and(|max| was >= max) { return None; }
             let padding = frame.padding[axis][0] + frame.padding[axis][1];
-            let tracks = grid.tracks(axis, self.summary(s as usize).count as usize);
+            let tracks = grid.even_tracks(axis, self.summary(s as usize).count as usize) as Len;
             let gaps = grid.gap[axis] * (tracks - 1);
             let spanned = was - padding - gaps;
             if spanned % tracks != 0 { return None; }
@@ -3884,7 +4053,7 @@ impl engine::Graph for Tree {
             let summary = self.summary(s as usize);
             if !room_same && summary.fill[axis] + summary.frac[axis] + summary.free > 0 { return false; }
             let padding = grid.frame.padding[axis];
-            let cell = grid.cell(axis, (own - padding[0] - padding[1]).max(0), summary.count as usize, 0, &|_| 0);
+            let cell = Lines::even((own - padding[0] - padding[1]).max(0), grid.even_tracks(axis, summary.count as usize), grid.gap[axis]).extent(0, 1);
             for &(c, _, new) in changes {
                 let frame = self.frame(c as usize);
                 if frame.hidden { continue; }
@@ -3950,12 +4119,13 @@ impl Tree {
     }
 
     /// Slot `s`'s declaration when it is a grid of equal tracks along `axis`
-    /// (no template there) and none of the `changes`' children changed
-    /// declaration or place.
+    /// (no template there, no rows of another's) whose items each take the
+    /// next cell, and none of the `changes`' children changed declaration
+    /// or place.
     fn even_grid(&self, s: usize, axis: Axis, changes: &[(u32, Len, Len)]) -> Option<&Grid> {
         if self.kind[s] != Kind::Grid { return None; }
         let grid = &self.grids.list[self.payload[s] as usize];
-        if (axis == 0 && grid.template.is_some()) || grid.uneven() || changes.iter().any(|&(c, _, _)| self.is_reframed(c)) { return None; }
+        if !grid.even_along(axis) || grid.uneven() || changes.iter().any(|&(c, _, _)| self.is_reframed(c)) || self.summary(s).placed > 0 { return None; }
         Some(grid)
     }
 

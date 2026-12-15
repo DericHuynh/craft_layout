@@ -709,10 +709,16 @@ impl<G: Grammar> Scene<G> {
     pub fn styles_computed(&self) -> usize { self.computed }
     /// What the last layout says about `el`: overflow and its wrap line.
     pub fn layout_facts(&self, el: El) -> Option<craft_layout::LayoutFacts> { if self.layout.stale { None } else { self.layout.tree.facts(el) } }
-    /// The grid `el` lays its children out in, as of the last layout.
-    pub fn grid_geometry(&self, el: El) -> Option<craft_layout::GridGeometry> { if self.layout.stale { None } else { self.layout.tree.grid_geometry(el) } }
-    /// The cell grid child `el` was placed in, `[column, row]`.
-    pub fn grid_cell(&self, el: El) -> Option<[u32; 2]> { if self.layout.stale { None } else { self.layout.tree.grid_cell(el) } }
+    /// The grid `el` lays its children out in, as of the last layout
+    /// (craft_flat's, where it laid it out), in window coordinates.
+    pub fn grid_geometry(&self, el: El) -> Option<craft_layout::GridGeometry> {
+        if self.layout.stale { self.layout.flat.as_ref()?.grid_geometry(el) } else { self.layout.tree.grid_geometry(el) }
+    }
+    /// The cell grid child `el` was placed in, `[main, cross]` (its grid's
+    /// main axis first).
+    pub fn grid_cell(&self, el: El) -> Option<[u32; 2]> {
+        if self.layout.stale { self.layout.flat.as_ref()?.grid_cell(el) } else { self.layout.tree.grid_cell(el) }
+    }
     /// The stretches of siblings the layout moved at once since the last
     /// call: each first child and how far it and every later sibling
     /// moved (by their runs' shifts, [`Rects`]).

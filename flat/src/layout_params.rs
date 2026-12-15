@@ -4,7 +4,7 @@
 //! taken from parameters only where the round trip gives them back
 //! exactly; else the fields it could not carry are the reasons.
 
-use crate::{Align, At, Place, Arrange as FlatArrange, Bound, Decl, Frame, Grid, Item, Leaf, Len, Rule, Size, Spec, Stack, Text, Track};
+use crate::{Align, At, Place, Arrange as FlatArrange, Bound, Decl, Frame, Grid, Item, Leaf, Len, Rule, Size, Spec, Stack, Text, Track, Tracks};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -69,11 +69,7 @@ pub fn params(spec: &Spec) -> LayoutParams {
     if let Decl::Grid(grid) = spec.decl {
         p.layout.arrangement = ChildrenLayout::Grid {
             columns: match grid.template {
-                Some(template) => MainAxisCellSize::Tracks(craft_layout::GridTracks::new(&template[..grid.columns as usize].iter().map(|t| match t {
-                    Track::Px(px) => craft_layout::Track::px(lu(*px)),
-                    Track::Fr(w) => craft_layout::Track::fr(craft_layout::Factor::whole(*w as i32)),
-                    Track::Content => craft_layout::Track::max_content(),
-                }).collect::<Vec<_>>()).expect("at most four tracks")),
+                Some(template) => MainAxisCellSize::Tracks(tracks_of(&template)),
                 None => match (grid.fill, grid.fit) {
                     (Some(track), false) => MainAxisCellSize::Width(lu(track)),
                     (Some(track), true) => MainAxisCellSize::FitWidth(lu(track)),
@@ -86,6 +82,8 @@ pub fn params(spec: &Spec) -> LayoutParams {
             backfill: false,
             lanes: grid.lanes,
         };
+        p.layout.grid_rows = grid.rows.as_ref().map(tracks_of);
+        p.layout.subgrid_rows = grid.subgrid_rows;
     }
     let pos = |a: Align| match a {
         Align::Start => (Pos::Start, Anchor::Start),
@@ -119,7 +117,39 @@ pub fn params(spec: &Spec) -> LayoutParams {
     p.layout.origin_flipped = Xy::new(frame.flipped[0], frame.flipped[1]);
     p.item.free_placement = spec.item.free;
     p.item.free_margins = spec.item.free_margins;
+    p.item.grid_span = Xy::new(spec.item.span[0], spec.item.span[1]);
+    p.item.grid_start = Xy::new(spec.item.start[0], spec.item.start[1]);
     p
+}
+
+/// A template as craft_layout's.
+fn tracks_of(template: &Tracks) -> craft_layout::GridTracks {
+    let tracks: Vec<craft_layout::Track> = template.as_slice().iter().map(|t| match *t {
+        Track::Px(px) => craft_layout::Track::px(lu(px)),
+        Track::Fr(w) => craft_layout::Track::fr(craft_layout::Factor::whole(w as i32)),
+        Track::Content => craft_layout::Track::max_content(),
+    }).collect();
+    craft_layout::GridTracks::new(&tracks).expect("a template of one to eight tracks")
+}
+
+/// craft_layout's template as craft_flat's, where each track is one it
+/// has (a fixed length, a whole positive share of the rest, or as long as
+/// its longest item); else the reasons.
+fn template_of(tracks: &craft_layout::GridTracks, what: &str) -> Result<Tracks, Vec<String>> {
+    let mut misses = Vec::new();
+    let list: Vec<Track> = tracks.tracks().iter().map(|track| {
+        if *track == craft_layout::Track::max_content() { return Track::Content; }
+        match (track.min, track.max) {
+            (craft_layout::TrackMin::Px(a), craft_layout::TrackMax::Px(b)) if a == b => Track::Px(a.units()),
+            (_, craft_layout::TrackMax::Fr(f)) if f.units() % 65536 == 0 && f.units() > 0 => Track::Fr((f.units() / 65536) as u32),
+            _ => { misses.push(format!("{what} track {}", variant(&format!("{track:?}")))); Track::Px(0) }
+        }
+    }).collect();
+    match Tracks::new(&list) {
+        Some(template) if misses.is_empty() => Ok(template),
+        Some(_) => Err(misses),
+        None => Err(alloc::vec![format!("{} {what}s in a template", list.len())]),
+    }
 }
 
 /// What a node's text is, for [`spec_of`]: craft_flat's text is words a
@@ -200,7 +230,16 @@ pub fn spec_of(params: &LayoutParams, content: Content, children: usize) -> Resu
     let aligned = [align(0, params.item.position.x, params.item.anchor.x), align(1, params.item.position.y, params.item.anchor.y)];
     let mut margin = |m: [craft_layout::Margin; 2]| m.map(|m| m.as_px().map_or_else(|| { miss("margin auto".into()); 0 }, |v| v.units()));
     let margins = [margin(params.item.margin.x), margin(params.item.margin.y)];
-    let item = Item { align: aligned, fill_weight: params.item.fill_weight.units(), margin: margins, free: params.item.free_placement, free_margins: params.item.free_margins, place };
+    let item = Item {
+        align: aligned,
+        fill_weight: params.item.fill_weight.units(),
+        margin: margins,
+        free: params.item.free_placement,
+        free_margins: params.item.free_margins,
+        place,
+        span: [params.item.grid_span.x, params.item.grid_span.y],
+        start: [params.item.grid_start.x, params.item.grid_start.y],
+    };
     let decl = match (&params.layout.arrangement, params.measure.text, content) {
         (_, TextContent::Wrapping, Content::Words { line, space }) => Decl::Text(Text { frame, line, space }),
         (_, TextContent::Fixed, Content::Fixed(size)) => Decl::Leaf(Leaf { frame, content: Some(size) }),
@@ -217,29 +256,37 @@ pub fn spec_of(params: &LayoutParams, content: Content, children: usize) -> Resu
         }),
         (ChildrenLayout::Grid { columns, spacing_x, spacing_y, lanes, .. }, ..) => {
             let mut fill = None;
-            let (count, template) = match columns {
-                MainAxisCellSize::Count(n) => (*n, None),
-                MainAxisCellSize::Width(track) => { fill = Some((track.units(), false)); (1, None) }
-                MainAxisCellSize::FitWidth(track) => { fill = Some((track.units(), true)); (1, None) }
-                MainAxisCellSize::Tracks(tracks) => {
-                    let tracks = tracks.tracks();
-                    if tracks.is_empty() || tracks.len() > 4 { miss(format!("{} columns in a template", tracks.len())); }
-                    let mut template = [Track::Px(0); 4];
-                    for (k, track) in tracks.iter().take(4).enumerate() {
-                        template[k] = if *track == craft_layout::Track::max_content() { Track::Content } else {
-                            match (track.min, track.max) {
-                                (craft_layout::TrackMin::Px(a), craft_layout::TrackMax::Px(b)) if a == b => Track::Px(a.units()),
-                                (_, craft_layout::TrackMax::Fr(f)) if f.units() % 65536 == 0 && f.units() > 0 => Track::Fr((f.units() / 65536) as u32),
-                                _ => { miss(format!("track {}", variant(&format!("{track:?}")))); Track::Px(0) }
-                            }
-                        };
-                    }
-                    (tracks.len().clamp(1, 4) as u32, Some(template))
-                }
-                other => { miss(format!("grid columns {}", variant(&format!("{other:?}")))); (2, None) }
+            let mut template = None;
+            let count = match columns {
+                MainAxisCellSize::Count(n) => *n,
+                MainAxisCellSize::Width(track) => { fill = Some((track.units(), false)); 1 }
+                MainAxisCellSize::FitWidth(track) => { fill = Some((track.units(), true)); 1 }
+                MainAxisCellSize::Tracks(tracks) => match template_of(tracks, "column") {
+                    Ok(tracks) => { template = Some(tracks); tracks.len() as u32 }
+                    Err(reasons) => { for r in reasons { miss(r); } 2 }
+                },
+                other => { miss(format!("grid columns {}", variant(&format!("{other:?}")))); 2 }
             };
-            if *lanes && template.is_some() { miss("lanes over a template".into()); }
-            Decl::Grid(Grid { frame, columns: count, gap: [spacing_x.units(), spacing_y.units()], template, fill: fill.map(|f| f.0), fit: fill.is_some_and(|f| f.1), lanes: *lanes })
+            // Lanes over content tracks: tracks sized by items whose lanes
+            // their sizes choose, not carried.
+            if *lanes && template.is_some_and(|t| t.reads_items()) { miss("lanes over content tracks".into()); }
+            let rows = params.layout.grid_rows.and_then(|tracks| match template_of(&tracks, "row") {
+                // Rows sized by their items size as CSS does: not carried.
+                Ok(rows) if rows.reads_items() => { miss("rows sized by their items".into()); None }
+                Ok(rows) => Some(rows),
+                Err(reasons) => { for r in reasons { miss(r); } None }
+            });
+            Decl::Grid(Grid {
+                frame,
+                columns: count,
+                gap: [spacing_x.units(), spacing_y.units()],
+                template,
+                rows,
+                subgrid_rows: params.layout.subgrid_rows,
+                fill: fill.map(|f| f.0),
+                fit: fill.is_some_and(|f| f.1),
+                lanes: *lanes,
+            })
         }
         (other, ..) => return Err(alloc::vec![format!("arrangement {}", variant(&format!("{other:?}")))]),
     };
