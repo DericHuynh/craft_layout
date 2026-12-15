@@ -109,6 +109,16 @@ mod craft {
     /// Each row's value is its own cell, so a bump updates one text.
     pub fn list<'b>(cx: &mut Ui<'b>, n: usize) -> View<'b> {
         let target = host_value();
+        let mut rows = Vec::with_capacity(n);
+        for i in 0..n {
+            rows.push(if i == n / 2 {
+                let target = target.clone();
+                list_row(i, move |cx| target.get(cx), true)
+            } else {
+                let own = cx.input(0);
+                list_row(i, move |cx| cx[own], false)
+            });
+        }
         column()
             .child(
                 row().h_10().px_2().items_center().child(
@@ -123,19 +133,11 @@ mod craft {
                         .on(Click, move |_, _| bump()),
                 ),
             )
-            .child(column().children((0..n).map(|i| {
-                if i == n / 2 {
-                    let target = target.clone();
-                    list_row(i, move |cx| target.get(cx), true)
-                } else {
-                    let own = cx.input(0);
-                    list_row(i, move |cx| cx[own], false)
-                }
-            }).collect::<Vec<_>>()))
+            .child(column().children(rows))
             .into()
     }
 
-    fn list_row<'b>(i: usize, value: impl Fn(&Ctx) -> i32 + 'b, target: bool) -> Element<'b> {
+    fn list_row<'b>(i: usize, value: impl Fn(&Ctx<'b>) -> i32 + 'b, target: bool) -> Element<'b> {
         let mut value_text = text(move |cx| Text::data(value(cx).to_string()));
         if target {
             value_text = value_text.id(Ids::Target);
