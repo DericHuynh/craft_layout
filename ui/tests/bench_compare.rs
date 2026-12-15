@@ -13,7 +13,7 @@
 //!
 //! `cargo test --release --test bench_compare -- --ignored --nocapture`.
 //! `BENCH_ROWS=own|virtual`, `BC_N`, `BC_ROUNDS`, `BC_REPS`, `BC_MARK`,
-//! `BC_CHECK`, `BC_VERIFY` (frames per scroll), `CRAFT_THREADS`, `BC_STAGES`
+//! `BC_CHECK`, `BC_SETTLE`, `BC_SHOWN`, `BC_VERIFY` (frames per scroll), `CRAFT_THREADS`, `BC_STAGES`
 //! (time per stage), `BC_MEM=0` (no allocation counting: measuring threads).
 
 use craft_ui::prelude::*;
@@ -107,6 +107,9 @@ fn case(n: usize, rounds: usize, reps: usize) {
         let mut keys: Vec<u32> = (0..n as u32).map(|i| 1_000_000 + i).collect();
         for (i, &k) in keys.iter().enumerate() { store.insert(k, msg(i)); }
         let s = store.clone();
+        // `BC_SHOWN=<rows>|all`: from how many rows the list mounts only
+        // the rows near the window (`holes::rows_shown_from`); `all`: never.
+        if let Ok(v) = std::env::var("BC_SHOWN") { craft_ui::rx::holes::rows_shown_from(v.parse::<usize>().ok()); }
         let _ = craft_ui::debug::take_stages();
         let start = std::time::Instant::now();
         // `BC_MEASURED=1`: without the inspector's records (`WebApp::measured`).
@@ -123,7 +126,23 @@ fn case(n: usize, rounds: usize, reps: usize) {
         live_mount.push(LIVE.load(Relaxed) as f64 - base as f64);
         peak_mount.push(PEAK.load(Relaxed) as f64 - base as f64);
         rss.push(rss_kib() as f64);
-        macro_rules! frame { ($k:literal, $app:expr) => {{ now += 16.0; let v = op::<$k>($app, now); absorb(&mut st[$k]); v }} }
+        // An op's frame, then frames while the app asks for one (work
+        // spread over frames, as rows measured again out of the window):
+        // the op settled, as the egui port runs it.
+        macro_rules! frame { ($k:literal, $app:expr) => {{
+            now += 16.0;
+            let mut v = op::<$k>($app, now);
+            // `BC_SETTLE=0`: the op's first frame alone (its latency).
+            for _ in 0..if std::env::var("BC_SETTLE").as_deref() == Ok("0") { 0 } else { 240 } {
+                let s = std::time::Instant::now();
+                let more = matches!($app.next_wakeup(), craft_ui::app::Wakeup::Frame);
+                if more { now += 16.0; let _ = $app.frame(now); }
+                v += ms(s);
+                if !more { break; }
+            }
+            absorb(&mut st[$k]);
+            v
+        }} }
         let mut top = 999_999u32;
         let mut xs: Vec<Vec<f64>> = vec![vec![]; OPS.len()];
         for r in 0..reps {
@@ -150,8 +169,11 @@ fn case(n: usize, rounds: usize, reps: usize) {
             let a = frame!(6, &mut app);
             run_action(Act::ToggleUnread);
             xs[6].push((a + frame!(6, &mut app)) / 2.0);
+            // The resize's own work counts: `resize` lays out at once.
+            let s = std::time::Instant::now();
             app.resize(if r & 1 == 0 { 1180.0 } else { 1280.0 }, 800.0);
-            xs[7].push(frame!(7, &mut app));
+            let before = ms(s);
+            xs[7].push(before + frame!(7, &mut app));
         }
         for k in 1..8 { t[k].push(median(std::mem::take(&mut xs[k]))); }
         // Input with no model write: a frame with nothing to do, a wheel

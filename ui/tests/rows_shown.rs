@@ -64,7 +64,14 @@ fn both(n: u32) -> [Harness; 2] {
 }
 
 fn same(apps: &mut [Harness; 2], when: &str) {
-    for app in apps.iter_mut() { for _ in 0..3 { let _ = app.frame(); } }
+    // Frames until nothing is due: rows changed out of the window are
+    // measured again a sweep a frame.
+    for app in apps.iter_mut() {
+        let _ = app.frame();
+        for _ in 0..200 { if matches!(app.next_wakeup(), craft_ui::app::Wakeup::Idle) { break; } app.advance(16.0); let _ = app.frame(); }
+        let w = app.next_wakeup();
+        assert!(matches!(w, craft_ui::app::Wakeup::Idle), "{when}: the sweeps end: {w:?}");
+    }
     let (all, shown) = (&apps[0], &apps[1]);
     assert_eq!(seen(all), seen(shown), "{when}: the window's texts and places");
     assert!(!seen(shown).is_empty(), "{when}: something shows");
@@ -131,3 +138,125 @@ fn a_resize_mounts_the_rows_the_window_now_meets() {
     assert_eq!(all.len(), shown.len(), "a taller window shows more rows");
 }
 
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Filter { Toggle, Grow }
+impl Names<kind::Id> for Filter {}
+
+/// The page with a filter hiding the odd rows, and a button making some
+/// odd rows far below taller while they are hidden.
+fn filtered(n: u32) -> [Harness; 2] {
+    [None, Some(0)].map(|from| {
+        rows_shown_from(from);
+        let mut app = Harness::rx(500.0, 400.0, move |cx| {
+            let msgs = cx.keyed::<u32, Msg>();
+            for i in 0..n { cx.insert(msgs, i, msg(i)); }
+            let even = cx.input(false);
+            // Odd rows have an odd count of lines (`msg`), and keep it when grown.
+            let shown = cx.filter(msgs, move |cx, m| !cx[even] || m.lines % 2 == 0);
+            column().size_full()
+            .child(Button::new(Text::untranslated("Toggle")).id(Filter::Toggle).on_click(move |cx| cx[even] = !cx[even]))
+            .child(Button::new(Text::untranslated("Grow")).id(Filter::Grow).on_click(move |cx| {
+                for i in (601..640).step_by(2) { let mut m = msg(i); m.lines = 9; cx.insert(msgs, i, m); }
+            }))
+            .child(column().h(px(320.0)).overflow_y_scroll()
+                .child(for_each_in(shown).template(move |Template { item, .. }| {
+                    column().p_2().border_1()
+                        .child(text(move |cx| Text::data(cx[item].subject.clone())).text_sm())
+                        .child(column().style_with(move |cx, s| s.h(px(cx[item].lines as f32 * 12.0))))
+                        .into()
+                }))
+                .child(label(Text::data("Bottom")).p_4()))
+                .into()
+        });
+        let _ = app.frame();
+        rows_shown_from(Some(craft_ui::rx::holes::SHOWN_FROM_ROWS));
+        app
+    })
+}
+
+#[test]
+fn rows_filtered_out_and_back_keep_their_heights_unless_changed() {
+    let mut apps = filtered(1200);
+    same(&mut apps, "before");
+    for app in apps.iter_mut() { app.click(Filter::Toggle); }
+    same(&mut apps, "odd rows hidden");
+    for app in apps.iter_mut() { app.click(Filter::Toggle); }
+    same(&mut apps, "odd rows back");
+    for app in apps.iter_mut() { app.click(Filter::Toggle); }
+    // Taller while hidden: measured again when they come back.
+    for app in apps.iter_mut() { app.click(Filter::Grow); }
+    for app in apps.iter_mut() { app.click(Filter::Toggle); }
+    same(&mut apps, "odd rows back, some taller");
+    let target = seen(&apps[0])[1].0.clone();
+    for app in apps.iter_mut() { app.scroll(target.as_str(), 1.0e9); }
+    same(&mut apps, "at the end");
+}
+
+#[test]
+fn a_narrower_window_measures_the_rows_again() {
+    let mut apps = both(1200);
+    same(&mut apps, "before");
+    // Senders and subjects wrap: every row is taller.
+    for app in apps.iter_mut() { app.resize(60.0, 400.0); }
+    // The resize's frame measures the rows it mounts; the rest follow,
+    // a sweep a frame.
+    let _ = apps[1].frame();
+    assert!(matches!(apps[1].next_wakeup(), craft_ui::app::Wakeup::Frame), "rows out of the window still to measure");
+    same(&mut apps, "narrow");
+    let target = seen(&apps[0])[1].0.clone();
+    for app in apps.iter_mut() { app.scroll(target.as_str(), 1.0e9); }
+    same(&mut apps, "narrow, at the end");
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Mark { Rows }
+impl Names<kind::Id> for Mark {}
+
+#[test]
+fn rows_measured_again_above_the_window_move_nothing_shown() {
+    let mut apps = [None, Some(0)].map(|from| {
+        rows_shown_from(from);
+        let mut app = Harness::rx(500.0, 400.0, move |cx| {
+            let msgs = cx.keyed::<u32, Msg>();
+            for i in 0..1200 { cx.insert(msgs, i, msg(i)); }
+            let shown = cx.filter(msgs, |_, _| true);
+            column().size_full()
+            .child(Button::new(Text::untranslated("Mark")).id(Mark::Rows).on_click(move |cx| {
+                // The first rows, far above the window: a dot shows or
+                // hides, the heights stay.
+                for i in 0..100 { let mut m = msg(i); m.unread = !m.unread; cx.insert(msgs, i, m); }
+            }))
+            .child(column().h(px(360.0)).overflow_y_scroll()
+                .child(label(Text::data("Top")).p_4())
+                .child(for_each_in(shown).template(move |Template { item, .. }| {
+                    column().p_2().border_1()
+                        .child(row().gap_2()
+                            .child(column().size_2().rounded_full().bg(rgb(0x2563eb)).style_with(move |cx, s| if cx[item].unread { s } else { s.hidden() }))
+                            .child(text(move |cx| Text::data(cx[item].sender.clone())).text_sm()))
+                        .child(column().style_with(move |cx, s| s.h(px(cx[item].lines as f32 * 12.0))))
+                        .into()
+                })))
+                .into()
+        });
+        let _ = app.frame();
+        rows_shown_from(Some(craft_ui::rx::holes::SHOWN_FROM_ROWS));
+        app
+    });
+    for app in apps.iter_mut() { app.scroll("Top", 30_000.0); }
+    same(&mut apps, "in the middle");
+    for app in apps.iter_mut() { app.click(Mark::Rows); }
+    let _ = apps[0].frame();
+    let want = seen(&apps[0]);
+    // Each frame of the sweeps shows what every row mounted shows.
+    let mut frames = 0;
+    loop {
+        let _ = apps[1].frame();
+        assert_eq!(seen(&apps[1]), want, "frame {frames} of the sweeps");
+        if matches!(apps[1].next_wakeup(), craft_ui::app::Wakeup::Idle) { break; }
+        apps[1].advance(16.0);
+        frames += 1;
+        assert!(frames < 100, "the sweeps end");
+    }
+    assert!(frames >= 1, "the marked rows are measured over frames: {frames}");
+}

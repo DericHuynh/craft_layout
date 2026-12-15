@@ -296,3 +296,27 @@ fn a_projection_in_effects() {
         assert_eq!(*shown.borrow(), [vec![], vec![2], vec![1]]);
     });
 }
+
+/// A collected chain reading another projection by key, both changed
+/// before a read: the outer one runs first (an item changed: just that
+/// entry) and, reading the inner one, brings it up to date (a cell it
+/// read changed: every entry). The inner one's new entries change keys
+/// the outer one did not note; it folds them too.
+#[test]
+fn a_chain_over_a_projection_it_reads_by_key_sees_its_whole_refold() {
+    root(|cx| {
+        let items = cx.keyed::<u32, u32>();
+        for k in 0..20 { cx.insert(items, k, k); }
+        let cut = cx.input(10u32);
+        let kept = items.iter().filter_map(move |cx: &Cx, _: &u32, &v: &u32| (v < cx[cut]).then_some(())).collect(cx);
+        let shown = items.iter().filter_map(move |cx: &Cx, k: &u32, &v: &u32| cx.get(kept, k).map(|_| v)).collect(cx);
+        let keys = cx.derive(move |cx| cx.keys(shown).copied().collect::<Vec<_>>());
+        assert_eq!(cx[keys], (0..10).collect::<Vec<_>>());
+        cx[cut] = 15;
+        *cx.get_mut(items, &3).unwrap() = 30;
+        assert_eq!(cx[keys], (0..15).filter(|&k| k != 3).collect::<Vec<_>>());
+        cx[cut] = 5;
+        *cx.get_mut(items, &3).unwrap() = 3;
+        assert_eq!(cx[keys], (0..5).collect::<Vec<_>>());
+    });
+}

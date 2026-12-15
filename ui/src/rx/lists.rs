@@ -70,11 +70,13 @@ pub struct EntryRow<'a, 'c, 'b, K, V> {
 /// (`S = ()`).
 pub struct Selection<'b, K: 'static, V: 'static, S: 'static = ()> {
     source: Keyed<'b, K, V>,
-    /// An entry's rank, or none when it is left out; what a query over this
-    /// one builds on.
-    pick: &'b dyn Fn(&Ctx<'b>, &V) -> Option<S>,
-    /// Each kept entry's rank, as the engine keeps it per entry.
+    /// Each kept entry's rank, as the engine keeps it per entry: what a
+    /// query over this one reads (not the pick again).
     ranks: Projection<'b, K, S>,
+    /// Each kept entry, its rank aside: a query's work per entry (`map`,
+    /// `sum`) follows whether the entry is kept, not its rank (a sort
+    /// choice).
+    kept: Projection<'b, K, ()>,
     /// The kept keys in order, caught up per changed entry.
     order: RefCell<Tally<K, S, BTreeSet<(S, K)>>>,
 }
@@ -205,6 +207,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static, G: Ord + Clone + 'static, R: Ord 
         });
         read(&tally.state)
     }
+    #[doc(hidden)]
     /// The groups with an entry, in order.
     pub fn groups(&self, cx: &Ctx<'b>) -> Vec<G> { self.read(cx, |g| g.keys().cloned().collect()) }
     /// The keys in `group`, in the source's order.
@@ -235,9 +238,14 @@ pub trait Query<'b>: Copy + 'b {
     #[doc(hidden)]
     fn collection(self) -> Keyed<'b, Self::Key, Self::Value>;
     #[doc(hidden)]
-    fn rank(self, cx: &Ctx<'b>, value: &Self::Value) -> Option<Self::Rank>;
+    fn rank(self, cx: &Ctx<'b>, key: &Self::Key) -> Option<Self::Rank>;
+    /// Whether the entry is kept, followed apart from its rank.
     #[doc(hidden)]
-    fn then<S: Ord + Clone + 'static>(self, cx: &Ctx<'b>, value: &Self::Value, first: S) -> Option<Self::Then<S>>;
+    fn kept(self, cx: &Ctx<'b>, key: &Self::Key) -> bool;
+    /// The entry's rank with `first` put before it; `first` runs only for
+    /// a kept entry.
+    #[doc(hidden)]
+    fn then<S: Ord + Clone + 'static>(self, cx: &Ctx<'b>, key: &Self::Key, first: impl FnOnce() -> Option<S>) -> Option<Self::Then<S>>;
     #[doc(hidden)]
     fn len(self, cx: &Ctx<'b>) -> usize;
 }
@@ -248,8 +256,9 @@ impl<'s: 'b, 'b, K: Ord + Clone + 'static, V: 'static> Query<'b> for Keyed<'s, K
     type Rank = ();
     type Then<S: Ord + Clone + 'static> = S;
     fn collection(self) -> Keyed<'b, K, V> { self.within() }
-    fn rank(self, _: &Ctx<'b>, _: &V) -> Option<()> { Some(()) }
-    fn then<S: Ord + Clone + 'static>(self, _: &Ctx<'b>, _: &V, first: S) -> Option<S> { Some(first) }
+    fn rank(self, _: &Ctx<'b>, _: &K) -> Option<()> { Some(()) }
+    fn kept(self, _: &Ctx<'b>, _: &K) -> bool { true }
+    fn then<S: Ord + Clone + 'static>(self, _: &Ctx<'b>, _: &K, first: impl FnOnce() -> Option<S>) -> Option<S> { first() }
     fn len(self, cx: &Ctx<'b>) -> usize { cx.len(self.within()) }
 }
 
@@ -259,8 +268,12 @@ impl<'s: 'b, 'b, K: Ord + Clone + 'static, V: 'static, R: Ord + Clone + 'static>
     type Rank = R;
     type Then<S: Ord + Clone + 'static> = (S, R);
     fn collection(self) -> Keyed<'b, K, V> { self.source.within() }
-    fn rank(self, cx: &Ctx<'b>, value: &V) -> Option<R> { (self.pick)(super::outer(cx), value) }
-    fn then<S: Ord + Clone + 'static>(self, cx: &Ctx<'b>, value: &V, first: S) -> Option<(S, R)> { (self.pick)(super::outer(cx), value).map(|rest| (first, rest)) }
+    fn rank(self, cx: &Ctx<'b>, key: &K) -> Option<R> { cx.get(self.ranks, key).cloned() }
+    fn kept(self, cx: &Ctx<'b>, key: &K) -> bool { cx.get(self.kept, key).is_some() }
+    fn then<S: Ord + Clone + 'static>(self, cx: &Ctx<'b>, key: &K, first: impl FnOnce() -> Option<S>) -> Option<(S, R)> {
+        let rest = cx.get(self.ranks, key)?.clone();
+        first().map(|first| (first, rest))
+    }
     fn len(self, cx: &Ctx<'b>) -> usize { Selection::len(self, cx) }
 }
 
@@ -389,7 +402,7 @@ impl<'b> Ui<'b> {
     /// follow cells (a search box, a filter select):
     /// `cx.filter(tasks, move |cx, t| t.title.contains(&cx[query]))`.
     pub fn filter<Q: Query<'b>>(&mut self, source: Q, keep: impl Fn(&Ctx<'b>, &Q::Value) -> bool + 'b) -> &'b Selection<'b, Q::Key, Q::Value, Q::Rank> {
-        self.ranked(source.collection(), move |cx, v| if keep(cx, v) { source.rank(cx, v) } else { None })
+        self.ranked(source.collection(), move |cx, k, v| { let rank = source.rank(cx, k)?; keep(cx, v).then_some(rank) })
     }
     /// The entries `keep` keeps and those it does not, each in `source`'s
     /// order: `let (open, closed) = cx.partition(issues, |_, i| i.open);`.
@@ -400,7 +413,7 @@ impl<'b> Ui<'b> {
     /// Every entry of `source`, ordered by `by` (which may follow cells: a
     /// sort choice), ties in `source`'s order.
     pub fn sort_by<Q: Query<'b>, S: Ord + Clone + 'static>(&mut self, source: Q, by: impl Fn(&Ctx<'b>, &Q::Value) -> S + 'b) -> &'b Selection<'b, Q::Key, Q::Value, Q::Then<S>> {
-        self.ranked(source.collection(), move |cx, v| source.then(cx, v, by(cx, v)))
+        self.ranked(source.collection(), move |cx, k, v| source.then(cx, k, || Some(by(cx, v))))
     }
     /// The entries of `source` that `pick` gives a sort key, ordered by it,
     /// ties in `source`'s order: a filter and an order in one
@@ -408,7 +421,7 @@ impl<'b> Ui<'b> {
     /// the entry changes or a cell the pick read changes; an edit that
     /// keeps its pick changes nothing here.
     pub fn select<Q: Query<'b>, S: Ord + Clone + 'static>(&mut self, source: Q, pick: impl Fn(&Ctx<'b>, &Q::Value) -> Option<S> + 'b) -> &'b Selection<'b, Q::Key, Q::Value, Q::Then<S>> {
-        self.ranked(source.collection(), move |cx, v| pick(cx, v).and_then(|s| source.then(cx, v, s)))
+        self.ranked(source.collection(), move |cx, k, v| source.then(cx, k, || pick(cx, v)))
     }
     /// `n` entries of `selection` from the one `start` gives (a page:
     /// `cx.window(sorted, move |cx| cx[page] * 20, 20)`), in its order.
@@ -428,7 +441,7 @@ impl<'b> Ui<'b> {
     /// The sum of `of` over the entries `source` keeps, kept per changed
     /// entry: each change takes out the entry's old part and adds its new.
     pub fn sum<Q: Query<'b>, T: Copy + Default + PartialEq + core::ops::AddAssign + core::ops::SubAssign + 'static>(&mut self, source: Q, of: impl Fn(&Ctx<'b>, &Q::Value) -> T + 'b) -> Derived<'b, T> {
-        let parts = source.collection().iter().filter_map(move |cx, _, v| source.rank(cx, v).map(|_| of(cx, v))).collect(&mut self.0);
+        let parts = source.collection().iter().filter_map(move |cx, k, v| source.kept(cx, k).then(|| of(cx, v))).collect(&mut self.0);
         let tally = RefCell::new(Tally::<Q::Key, T, T>::new());
         self.derive(move |cx| {
             let mut tally = tally.borrow_mut();
@@ -442,7 +455,7 @@ impl<'b> Ui<'b> {
     /// The values `of` gives the entries `source` keeps, each once, in
     /// order: the labels in use, the authors of open issues.
     pub fn distinct<Q: Query<'b>, D: Ord + Clone + 'static>(&mut self, source: Q, of: impl Fn(&Ctx<'b>, &Q::Value) -> D + 'b) -> Derived<'b, Vec<D>> {
-        let parts = source.collection().iter().filter_map(move |cx, _, v| source.rank(cx, v).map(|_| of(cx, v))).collect(&mut self.0);
+        let parts = source.collection().iter().filter_map(move |cx, k, v| source.kept(cx, k).then(|| of(cx, v))).collect(&mut self.0);
         let tally = RefCell::new(Tally::<Q::Key, D, BTreeMap<D, usize>>::new());
         self.derive(move |cx| {
             let mut tally = tally.borrow_mut();
@@ -456,26 +469,26 @@ impl<'b> Ui<'b> {
     /// The entries `source` keeps, in groups by what `by` gives them (a
     /// board's columns by status), each group in `source`'s order.
     pub fn group_by<Q: Query<'b>, G: Ord + Clone + 'static>(&mut self, source: Q, by: impl Fn(&Ctx<'b>, &Q::Value) -> G + 'b) -> &'b Groups<'b, Q::Key, Q::Value, G, Q::Rank> {
-        let of = source.collection().iter().filter_map(move |cx, _, v| source.rank(cx, v).map(|r| (by(cx, v), r))).collect(&mut self.0);
+        let of = source.collection().iter().filter_map(move |cx, k, v| source.rank(cx, k).map(|r| (by(cx, v), r))).collect(&mut self.0);
         self.alloc(Groups { source: source.collection(), of, tally: RefCell::new(Tally::new()) })
     }
     /// What `f` makes of each entry `source` keeps, per key, made again
     /// only for an entry that changed (or whose cells `f` read did):
     /// `cx.get(made, &key)`, `cx.iter(made)`.
     pub fn map<Q: Query<'b>, W: Clone + PartialEq + 'static>(&mut self, source: Q, f: impl Fn(&Ctx<'b>, &Q::Value) -> W + 'b) -> Projection<'b, Q::Key, W> {
-        source.collection().iter().filter_map(move |cx, _, v| source.rank(cx, v).map(|_| f(cx, v))).collect(&mut self.0)
+        source.collection().iter().filter_map(move |cx, k, v| source.kept(cx, k).then(|| f(cx, v))).collect(&mut self.0)
     }
     /// Each entry `source` keeps with the entry of `other` that `key_of`
     /// names (an issue's assignee), per key: it follows that one entry of
     /// `other` alone. An entry whose key `other` lacks is left out.
     pub fn join<Q: Query<'b>, K2: Ord + Clone + 'static, W: Clone + PartialEq + 'static>(&mut self, source: Q, other: Keyed<'b, K2, W>, key_of: impl Fn(&Q::Value) -> K2 + 'b) -> Projection<'b, Q::Key, W> {
-        source.collection().iter().filter_map(move |cx, _, v| source.rank(cx, v).and_then(|_| cx.get(other, &key_of(v)).cloned())).collect(&mut self.0)
+        source.collection().iter().filter_map(move |cx, k, v| if source.kept(cx, k) { cx.get(other, &key_of(v)).cloned() } else { None }).collect(&mut self.0)
     }
     /// A selection of `source` by one pick per entry, kept per changed
     /// entry: what every query comes to.
-    fn ranked<K: Ord + Clone + 'static, V: 'static, S: Ord + Clone + 'static>(&mut self, source: Keyed<'b, K, V>, pick: impl Fn(&Ctx<'b>, &V) -> Option<S> + 'b) -> &'b Selection<'b, K, V, S> {
-        let pick: &'b dyn Fn(&Ctx<'b>, &V) -> Option<S> = self.alloc(pick);
-        let ranks = source.iter().filter_map(move |cx, _, v| pick(cx, v)).collect(&mut self.0);
-        self.alloc(Selection { source, pick, ranks, order: RefCell::new(Tally::new()) })
+    fn ranked<K: Ord + Clone + 'static, V: 'static, S: Ord + Clone + 'static>(&mut self, source: Keyed<'b, K, V>, pick: impl Fn(&Ctx<'b>, &K, &V) -> Option<S> + 'b) -> &'b Selection<'b, K, V, S> {
+        let ranks = source.iter().filter_map(move |cx, k, v| pick(cx, k, v)).collect(&mut self.0);
+        let kept = ranks.iter().filter_map(|_, _, _| Some(())).collect(&mut self.0);
+        self.alloc(Selection { source, ranks, kept, order: RefCell::new(Tally::new()) })
     }
 }

@@ -202,6 +202,9 @@ const GENERAL: usize = 6;
 /// that held an entry is never reused, sinks may still owe it a
 /// difference). A plane sinks and effects use, never a collection.
 const GHOST: usize = GENERAL;
+/// How many times a sink folds again in one run (`Cx::refold`) before it
+/// is left to fold whole at its next run.
+const REFOLD_LIMIT: usize = 8;
 /// A slot whose cell was disposed (its scope ended): free, to be reused. A
 /// dead slot is also marked dirty and check at once (never so otherwise):
 /// a read's test for fresh is dirty or check, unchanged, and what marks
@@ -646,6 +649,10 @@ struct Graph<M: Mode, B: Brand> {
     running_from: usize,
     /// The running rules' reads, each rule's after its frame's `start`.
     reads: Vec<Id>,
+    /// Cells that changed under a running sink (it, reading a projection,
+    /// brought that up to date) and that it has not read since: the sink
+    /// and the cell. Its value missed them (`Cx::run` folds it again).
+    missed: Vec<(Id, Id)>,
     /// A rule's sources before its run, while they are compared.
     scratch: Vec<Id>,
     /// The rule (its id: unique among the runs under way, a rule running
@@ -1072,7 +1079,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     /// A new context, its brand not claimed (`fresh`'s, `new`'s).
     fn make() -> Self {
         let root = ROOTS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        let mut cx = Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 1, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, round_hook: None, round_now: 0, logs: BTreeMap::new(), whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), #[cfg(feature = "std")] has_async: false }) };
+        let mut cx = Cx { g: UnsafeCell::new(Graph { fams: Col::new(), by_type: BTreeMap::new(), running: NONE, running_from: 0, reads: Vec::new(), missed: Vec::new(), scratch: Vec::new(), untracking: NONE, kept: Vec::new(), checks: Vec::new(), work: Vec::new(), pending: Vec::new(), depth: 0, root, made: 1, round: Vec::new(), #[cfg(feature = "std")] inbox: None, sc: scope::Scopes::new(), whole: 0, round_limit: inspect::DEFAULT_ROUND_LIMIT, round_defer: false, deferred: false, round_hook: None, round_now: 0, logs: BTreeMap::new(), whiches: Vec::new(), tasks: tasks::Tasks::new(), acts: actions::Acts::new(), #[cfg(feature = "std")] has_async: false }) };
         let w = cx.new_fam(Kind::Whole, Box::new(WholeCol { slots: core::cell::Cell::new(0) }));
         cx.g.get_mut().whole = w;
         cx
@@ -1344,6 +1351,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
     #[inline(always)]
     fn record_in(&self, target: Id) {
         let g = self.g();
+        if !g.missed.is_empty() { let r = g.running; g.missed.retain(|&m| m != (r, target)); }
         let srcs = &g.reads[g.running_from..];
         if srcs.len() <= SMALL && srcs.contains(&target) { return; }
         g.reads.push(target);
@@ -1520,7 +1528,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             if kind == Kind::Fan { Self::fan_out(g, rf, rs); if !g.work.is_empty() { self.propagate(); } return; }
             let has_readers = fam.readers[rs as usize] != NONE;
             let (b, bit) = fam.marks.block(rs);
-            if kind == Kind::Sum { b[GENERAL] |= bit; }
+            if kind == Kind::Sum {
+                b[GENERAL] |= bit;
+                if b[COMPUTING] & bit != 0 { g.missed.push((w, x)); }
+            }
             if b[DIRTY] & bit == 0 {
                 let was_check = b[CHECK] & bit != 0;
                 b[DIRTY] |= bit;
@@ -1540,7 +1551,10 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                     (e.0, match &e.1 { Set::Small(n, a) => Some((*n, *a)), _ => None }, matches!(e.1, Set::List(_)))
                 };
                 let one = |g: &mut Graph<M, B>, rs: u32| {
-                    if g.fams[rf as usize].kind == Kind::Sum { g.fams[rf as usize].marks.set(GENERAL, rs); }
+                    if g.fams[rf as usize].kind == Kind::Sum {
+                        g.fams[rf as usize].marks.set(GENERAL, rs);
+                        if g.fams[rf as usize].marks.get(COMPUTING, rs) { g.missed.push((id(rf, rs), x)); }
+                    }
                     if Self::raise(g, rf, rs, true) && g.fams[rf as usize].readers[rs as usize] != NONE { g.work.push(id(rf, rs)); }
                 };
                 match small {
@@ -1549,7 +1563,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                         let mut j = 0;
                         while let Some(rs) = g.fams[fam_of(x) as usize].readers_over[list_at][k].1.list_at(j) { one(g, rs); j += 1; }
                     }
-                    None => Self::raise_words(g, fam_of(x), list_at, k, rf),
+                    None => Self::raise_words(g, x, list_at, k, rf),
                 }
             }
         }
@@ -1558,13 +1572,19 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     /// Raises to dirty every slot of family `rf` in the plane at entry `k`
     /// of `src`'s reader list `list_at`: a word at a time.
-    fn raise_words(g: &mut Graph<M, B>, src: u32, list_at: usize, k: usize, rf: u32) {
+    fn raise_words(g: &mut Graph<M, B>, x: Id, list_at: usize, k: usize, rf: u32) {
+        let src = fam_of(x);
         let words = match &g.fams[src as usize].readers_over[list_at][k].1 { Set::Big(p) => p.words.len(), _ => 0 };
         for w in 0..words {
             let bits = match &g.fams[src as usize].readers_over[list_at][k].1 { Set::Big(p) => p.words[w], _ => 0 };
             if bits == 0 { continue; }
             let fam = &mut g.fams[rf as usize];
             let kind = fam.kind;
+            if kind == Kind::Sum {
+                let mut b = bits & fam.marks.blocks[w][COMPUTING];
+                while b != 0 { g.missed.push((id(rf, (w as u32) << 6 | b.trailing_zeros()), x)); b &= b - 1; }
+            }
+            let fam = &mut g.fams[rf as usize];
             if kind == Kind::Fan {
                 let mut b = bits;
                 while b != 0 { Self::fan_out(g, rf, (w as u32) << 6 | b.trailing_zeros()); b &= b - 1; }
@@ -1890,6 +1910,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         } else { unsafe { (*ops).run(self, s, locate(s), had, full) } };
         #[cfg(not(feature = "std"))]
         let changed = unsafe { (*ops).run(self, s, locate(s), had, full) };
+        let changed = changed | (kind == Kind::Sum && self.refold(x, start, ops));
         drop(through);
         let g = self.g();
         (g.running, g.running_from) = outer;
@@ -1902,6 +1923,32 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if changed {
             if kind == Kind::Effect { self.g().fams[f as usize].marks.set(DELIVER, s); } else { self.changed(x); }
         }
+    }
+
+    /// Sink `x`'s run brought a source up to date (a projection it reads
+    /// by key) whose writes changed cells `x` had read and did not read
+    /// again (`missed`): it folds every entry again, until none is missed;
+    /// whether a run reported a change. Marks the run raised are its own:
+    /// cleared (`GENERAL`; `run` clears the rest).
+    fn refold(&self, x: Id, start: usize, ops: *const dyn Ops<M, B>) -> bool {
+        let mut changed = false;
+        for _ in 0..REFOLD_LIMIT {
+            let g = self.g();
+            let n = g.missed.len();
+            g.missed.retain(|m| m.0 != x);
+            if g.missed.len() == n { break; }
+            g.reads.truncate(start);
+            // SAFETY: as `run`'s call.
+            changed |= unsafe { (*ops).run(self, slot_of(x), locate(slot_of(x)), true, true) };
+        }
+        let g = self.g();
+        if g.missed.iter().any(|m| m.0 == x) {
+            // Still missing cells: left to fold whole at its next run.
+            g.missed.retain(|m| m.0 != x);
+            return changed;
+        }
+        g.fams[fam_of(x) as usize].marks.clear(GENERAL, slot_of(x));
+        changed
     }
 
     // ------------------------------------------------------------ effects

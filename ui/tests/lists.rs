@@ -329,3 +329,51 @@ fn text_of_shows_words_borrowed_from_a_cell() {
     app.click(Ids::Add);
     assert_eq!(app.text(Ids::Range(1)), "Draft 2");
 }
+
+/// A query over a selection reads the selection's own ranks: a sort over a
+/// filter runs its key for kept entries alone, and a sort choice or a
+/// filter input that keeps an entry kept runs no `map` again.
+#[test]
+fn queries_over_a_selection_do_only_the_work_their_entries_need() {
+    use std::{cell::Cell, rc::Rc};
+    #[derive(Clone, PartialEq, Debug)]
+    struct Item { size: i64, tag: u8 }
+    let (by_runs, map_runs) = (Rc::new(Cell::new(0u32)), Rc::new(Cell::new(0u32)));
+    let (b, m) = (by_runs.clone(), map_runs.clone());
+    let mut app = Harness::rx(400.0, 400.0, move |cx| {
+        let items = cx.keyed::<u32, Item>();
+        // Tags 0..4: a quarter of the entries each.
+        for i in 0..100u32 { cx.insert(items, i, Item { size: (i * 7 % 13) as i64, tag: (i % 4) as u8 }); }
+        let below = cx.input(2u8);
+        let desc = cx.input(false);
+        let kept = cx.filter(items, move |cx, i| i.tag < cx[below]);
+        let sorted = cx.sort_by(kept, move |cx, i| { b.set(b.get() + 1); if cx[desc] { -i.size } else { i.size } });
+        let made = cx.map(sorted, move |_, i| { m.set(m.get() + 1); i.size * 10 });
+        column()
+            .child(Button::new(Text::untranslated("Flip")).id(Ids::More).on_click(move |cx| cx[desc] = !cx[desc]))
+            .child(Button::new(Text::untranslated("Widen")).id(Ids::Add).on_click(move |cx| cx[below] = 3))
+            .child(Button::new(Text::untranslated("One")).id(Ids::Range(9)).on_click(move |cx| { cx.insert(items, 3, Item { size: 1, tag: 0 }); cx.insert(items, 0, Item { size: 2, tag: 0 }); }))
+            .child(row().id(Ids::Range(1)).child(text(move |cx| Text::data(format!("{} {}", sorted.keys(cx).len(), cx.iter(made).count())))))
+            .into()
+    });
+    assert_eq!(app.text(Ids::Range(1)), "50 50");
+    assert_eq!(by_runs.get(), 50, "the sort's key runs for the kept entries alone");
+    assert_eq!(map_runs.get(), 50);
+    let (by0, map0) = (by_runs.get(), map_runs.get());
+    app.click(Ids::More);
+    assert_eq!(by_runs.get() - by0, 50, "a sort choice runs the key for each kept entry");
+    assert_eq!(map_runs.get() - map0, 0, "and no map: no entry came or went");
+    let (by0, map0) = (by_runs.get(), map_runs.get());
+    app.click(Ids::Add);
+    assert_eq!(app.text(Ids::Range(1)), "75 75");
+    // The filter's input changed: the filter runs for every entry; a
+    // projection reading another refolds when that one changes, so the
+    // sort's key and the map run for each kept entry (not every entry).
+    assert_eq!(by_runs.get() - by0, 75, "a wider filter runs the key for the kept entries, not all");
+    assert_eq!(map_runs.get() - map0, 75, "and the map");
+    // An edit to two entries: their work alone.
+    let (by0, map0) = (by_runs.get(), map_runs.get());
+    app.click(Ids::Range(9));
+    assert_eq!(by_runs.get() - by0, 2, "an edit runs the key for the entries edited");
+    assert_eq!(map_runs.get() - map0, 2);
+}
