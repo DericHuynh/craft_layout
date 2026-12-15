@@ -15,7 +15,9 @@ impl Styled for Label {
 }
 
 impl Label {
+    /// A label showing `text`.
     pub fn new(text: impl Into<crate::rx::Text>) -> Self { Label { text: text.into(), secondary: None, style: StyleRefinement::default() } }
+    /// Muted text after the label.
     pub fn secondary(mut self, text: impl Into<crate::rx::Text>) -> Self { self.secondary = Some(text.into()); self }
 }
 
@@ -39,6 +41,7 @@ impl Styled for Kbd {
 }
 
 impl Kbd {
+    /// A key or shortcut showing `keys`.
     pub fn new(keys: impl Into<crate::rx::Text>) -> Self { Kbd { keys: keys.into(), style: StyleRefinement::default() } }
 }
 
@@ -59,8 +62,11 @@ impl Styled for Separator {
 }
 
 impl Separator {
+    /// A horizontal line.
     pub fn horizontal() -> Self { Separator { label: None, vertical: false, dashed: false, style: StyleRefinement::default() } }
+    /// A vertical line.
     pub fn vertical() -> Self { Separator { vertical: true, ..Self::horizontal() } }
+    /// A dashed line instead of a solid one.
     pub fn dashed(mut self) -> Self { self.dashed = true; self }
 }
 
@@ -97,15 +103,25 @@ impl Styled for Tag {
 }
 
 impl Tag {
+    /// A tag showing `text`, secondary and medium-sized.
     pub fn new(text: impl Into<crate::rx::Text>) -> Self { Tag { text: text.into(), variant: ButtonVariant::Secondary, size: Size::Medium, outline: false, rounded_full: false, style: StyleRefinement::default() } }
+    /// The tag's color variant.
     pub fn with_variant(mut self, variant: ButtonVariant) -> Self { self.variant = variant; self }
+    /// The primary color.
     pub fn primary(self) -> Self { self.with_variant(ButtonVariant::Primary) }
+    /// The success color.
     pub fn success(self) -> Self { self.with_variant(ButtonVariant::Success) }
+    /// The info color.
     pub fn info(self) -> Self { self.with_variant(ButtonVariant::Info) }
+    /// The warning color.
     pub fn warning(self) -> Self { self.with_variant(ButtonVariant::Warning) }
+    /// The danger color.
     pub fn danger(self) -> Self { self.with_variant(ButtonVariant::Danger) }
+    /// An outlined tag instead of a filled one.
     pub fn outline(mut self) -> Self { self.outline = true; self }
+    /// Fully rounded ends.
     pub fn rounded_full(mut self) -> Self { self.rounded_full = true; self }
+    /// The tag's size.
     pub fn with_size(mut self, size: Size) -> Self { self.size = size; self }
 }
 
@@ -136,12 +152,19 @@ impl Styled for Badge<'_> {
 }
 
 impl<'b> Badge<'b> {
+    /// A badge with no count, mark or child yet.
     pub fn new() -> Self { Badge { count: Box::new(|_| 0), max: 99, dot: false, icon: None, color: None, child: None, style: StyleRefinement::default() } }
+    /// The count, following cells; zero shows nothing.
     pub fn count(mut self, f: impl Fn(&Ctx<'b>) -> usize + 'b) -> Self { self.count = Box::new(f); self }
+    /// The largest count shown; above it shows `max+` (default 99).
     pub fn max(mut self, max: usize) -> Self { self.max = max; self }
+    /// A dot instead of the count.
     pub fn dot(mut self) -> Self { self.dot = true; self }
+    /// An icon instead of the count.
     pub fn icon(mut self, icon: crate::components::IconName) -> Self { self.icon = Some(icon); self }
+    /// The mark's color (default the theme's danger color).
     pub fn color(mut self, color: impl Into<crate::style::Color>) -> Self { self.color = Some(color.into()); self }
+    /// The view the badge marks.
     pub fn child(mut self, child: impl crate::rx::IntoView<'b>) -> Self { self.child = Some(child.into_view()); self }
 }
 
@@ -230,7 +253,9 @@ impl Styled for Alert {
 }
 
 impl Alert {
+    /// An alert of `variant` with `message`.
     pub fn new(variant: crate::components::AlertVariant, message: impl Into<crate::rx::Text>) -> Self { Alert { variant, title: None, message: message.into(), style: StyleRefinement::default() } }
+    /// A bold title above the message.
     pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into()); self }
 }
 
@@ -257,8 +282,11 @@ impl Styled for Link<'_> {
 }
 
 impl<'b> Link<'b> {
+    /// A link showing `text`.
     pub fn new(text: impl Into<crate::rx::Text>) -> Self { Link { text: text.into(), href: None, on_click: None, style: StyleRefinement::default() } }
+    /// The address the link opens.
     pub fn href(mut self, href: crate::url::Url<'b>) -> Self { self.href = Some(href); self }
+    /// Runs `f` when the link is clicked.
     pub fn on_click(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click = Some(Box::new(f)); self }
 }
 
@@ -285,9 +313,13 @@ impl Styled for Empty<'_> {
 }
 
 impl<'b> Empty<'b> {
+    /// An empty state with nothing in it yet.
     pub fn new() -> Self { Empty { media: None, title: None, description: None, actions: Vec::new(), style: StyleRefinement::default() } }
+    /// A picture or icon at the top.
     pub fn media(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.media = Some(view.into_view()); self }
+    /// The title.
     pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into()); self }
+    /// Adds an action, such as a button, below the text.
     pub fn action(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.actions.push(view.into_view()); self }
 }
 
@@ -323,9 +355,13 @@ impl Styled for GroupBox<'_> {
 }
 
 impl<'b> GroupBox<'b> {
+    /// An empty group box of the normal variant.
     pub fn new() -> Self { GroupBox { variant: crate::components::GroupBoxVariant::Normal, title: None, children: Vec::new(), style: StyleRefinement::default() } }
+    /// The group box's variant.
     pub fn with_variant(mut self, variant: crate::components::GroupBoxVariant) -> Self { self.variant = variant; self }
+    /// The title above the content.
     pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into()); self }
+    /// Adds a child to the content.
     pub fn child(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.children.push(view.into_view()); self }
 }
 
@@ -356,8 +392,11 @@ impl Styled for Avatar {
 }
 
 impl Avatar {
+    /// An avatar with no name: a person icon, medium-sized.
     pub fn new() -> Self { Avatar { name: None, size: Size::Medium, style: StyleRefinement::default() } }
+    /// The person's name, whose initials it shows.
     pub fn name(mut self, name: impl Into<crate::rx::Text>) -> Self { self.name = Some(name.into()); self }
+    /// The avatar's size.
     pub fn with_size(mut self, size: Size) -> Self { self.size = size; self }
 }
 
@@ -432,13 +471,19 @@ impl Styled for DescriptionList<'_> {
 }
 
 impl<'b> DescriptionList<'b> {
+    /// An empty list of three columns, bordered.
     pub fn new() -> Self { DescriptionList { items: Vec::new(), columns: 3, vertical: false, bordered: true, label_width: 96.0, style: StyleRefinement::default() } }
     /// A label and its value taking `span` columns.
     pub fn item(mut self, label: impl Into<crate::rx::Text>, value: impl crate::rx::IntoView<'b>, span: usize) -> Self { self.items.push((Some(label.into()), Some(value.into_view()), Some(span))); self }
+    /// A line across the list.
     pub fn separator(mut self) -> Self { self.items.push((None, None, None)); self }
+    /// How many columns a row holds (at least one; default 3).
     pub fn columns(mut self, columns: usize) -> Self { self.columns = columns.max(1); self }
+    /// Labels above their values instead of beside them.
     pub fn vertical(mut self) -> Self { self.vertical = true; self }
+    /// Whether the list has borders between rows.
     pub fn bordered(mut self, bordered: bool) -> Self { self.bordered = bordered; self }
+    /// The width of labels beside their values (default 96 pixels).
     pub fn label_width(mut self, width: crate::style::Px) -> Self { self.label_width = width.0; self }
 }
 

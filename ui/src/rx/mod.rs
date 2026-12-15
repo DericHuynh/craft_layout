@@ -16,10 +16,10 @@
 //! let _ = Harness::rx(200.0, 100.0, counter);
 //! ```
 //!
-//! What a component makes lives in its scope ([`craft_reactive::Scoped`]):
+//! What a component makes lives in its scope ([`Scope`](crate::rx::Scope)):
 //! a `show` branch or a list row is a child scope, freed when it goes.
-//! Handlers and effects get [`Ctx`], which may write; they re-enter their
-//! scope with [`enter`] to start work it owns.
+//! Handlers and effects get [`Ctx`](crate::rx::Ctx), which may write; they re-enter their
+//! scope with [`enter`](crate::rx::enter) to start work it owns.
 //!
 //! # Memory
 //!
@@ -154,7 +154,9 @@ pub type Ctx<'b> = Cx<Local, Brand<'b>>;
 /// the scope that made them. A parent's handle is a child's with
 /// [`In::within`] (automatic where a method takes `impl In<'b, _>`).
 pub type Input<'b, T> = craft_planes::Input<T, Brand<'b>>;
+/// A cell computed from other cells, kept until what it reads changes.
 pub type Derived<'b, T> = craft_planes::Derived<T, Brand<'b>>;
+/// A collection: a cell per key, which you write.
 pub type Keyed<'b, K, V> = craft_planes::Keyed<K, V, Brand<'b>>;
 /// A collection a rule writes (`project`, a chain's `collect`).
 pub type Projection<'b, K, V> = craft_planes::Projection<K, V, Brand<'b>>;
@@ -164,6 +166,7 @@ pub type Family<'b, K, V> = craft_planes::Family<K, V, Brand<'b>>;
 pub type Writable<'b, T> = craft_planes::Writable<T, Brand<'b>>;
 /// A chain over a collection's entries.
 pub type Chain<'b, K, V, S = craft_planes::Same> = craft_planes::Chain<K, V, S, Brand<'b>, Local>;
+/// A value that shows its source, or what an action wrote to it while the action runs ([`Ui::optimistic`]).
 pub type Optimistic<'b, T> = craft_planes::Optimistic<T, Brand<'b>>;
 /// Which key is chosen, read per key ([`Ui::which`]).
 pub type Which<'b, K> = craft_planes::Which<K, Brand<'b>>;
@@ -199,6 +202,7 @@ pub(crate) fn local<'b, E>(h: HandlerId<E>) -> craft_planes::Handler<E, Brand<'b
 /// A handle of an enclosing scope, taken as one of scope `'b` (`within`):
 /// what reading it in `'b` allows already, as a type.
 pub trait In<'b, H> {
+    /// This handle, as one of scope `'b`.
     fn within(self) -> H;
 }
 
@@ -259,6 +263,7 @@ fn ui_ref<'a, 'b>(cx: &'a Ctx<'b>) -> &'a Ui<'b> {
 /// callback a component of `'b` keeps (`dyn for<'x> Fn(&mut Sub<'x, 'b>)`,
 /// [`callback`]) runs with, so it reads `'b`'s handles in it.
 pub trait Nested<'c> {
+    /// This context, as one under the enclosing scope `'b`.
     fn nested<'b>(&mut self) -> &mut Sub<'c, 'b> where 'b: 'c;
 }
 impl<'c> Nested<'c> for Ctx<'c> {
@@ -282,6 +287,7 @@ pub fn outer<'a, 'b: 'c, 'c>(cx: &'a Ctx<'c>) -> &'a Ctx<'b> {
 pub type Callback<'a, 'o> = &'a dyn for<'x> Fn(&mut Sub<'x, 'o>);
 /// A kept [`callback_with`] of scope `'o`'s.
 pub type CallbackWith<'a, 'o, A> = &'a dyn for<'x> Fn(&mut Sub<'x, 'o>, A);
+/// A callback of scope `'o`'s, to keep and run from any scope inside it ([`Callback`]).
 pub fn callback<'o, F: for<'x> Fn(&mut Sub<'x, 'o>)>(f: F) -> F { f }
 /// As [`callback`], with an argument.
 pub fn callback_with<'o, A, F: for<'x> Fn(&mut Sub<'x, 'o>, A)>(f: F) -> F { f }
@@ -383,7 +389,7 @@ impl<'b> Ui<'b> {
     /// Runs `f` once, after the settle that mounted this component: its
     /// elements are laid out, so it may read their bounds or focus one
     /// (Solid 2.0's `onSettled`). Not if the component goes first. Undo
-    /// what it starts with [`on_cleanup`](Self::on_cleanup).
+    /// what it starts with [`on_cleanup`](Ctx::on_cleanup).
     pub fn on_settled(&mut self, f: impl FnOnce(&mut Ui<'b>) + 'b) {
         let once = core::cell::Cell::new(Some(f));
         let id = self.handler(move |cx, _: &()| if let Some(f) = once.take() { f(cx) });
@@ -392,7 +398,7 @@ impl<'b> Ui<'b> {
     /// A value that shows `source`, or what an action wrote to it while the
     /// action runs (Solid 2.0's `createOptimistic`): a list showing an item
     /// the user just added before the server has it. Write it with
-    /// [`set_optimistic`](Self::set_optimistic) inside [`action`](Self::action).
+    /// [`set_optimistic`](Ctx::set_optimistic) inside [`action`](Self::action).
     pub fn optimistic<T: PartialEq + Clone + 'static>(&mut self, source: impl Fn(&Ctx<'b>) -> T + 'b) -> Optimistic<'b, T> { self.0.optimistic(rule(source)) }
     /// A mutation (Solid 2.0's `action`): `start` runs now and returns the
     /// future that does the work; `done` runs with its output. Optimistic

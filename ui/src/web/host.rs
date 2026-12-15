@@ -1,6 +1,6 @@
 //! The glue between a wasm app and `web/craft-canvas.js`: the functions the
 //! page calls, over one [`WebApp`] kept for the UI thread. An app crate
-//! exports them with [`crate::export_app!`]; nothing here needs `unsafe`
+//! exports them with `export_app!` (feature `bindgen`); nothing here needs `unsafe`
 //! or a `static mut`.
 
 #[allow(unused_imports)]
@@ -67,10 +67,12 @@ pub fn start(width: f32, height: f32, app: impl for<'b> FnOnce(&mut crate::rx::U
     with_host(|host| host.app = Some(app));
 }
 
+/// The window's new size, in logical pixels.
 pub fn resize(width: f32, height: f32) {
     with_app(|app| app.resize(width, height));
 }
 
+/// The device pixels per logical pixel (`devicePixelRatio`).
 pub fn pixel_scale(scale: f32) {
     with_app(|app| app.set_pixel_scale(scale));
 }
@@ -86,14 +88,17 @@ pub fn pointer(kind: u32, x: f32, y: f32, button_code: u32, modifier_bits: u32) 
     });
 }
 
+/// A touch: `kind` 0 move, 1 down, 2 up, 3 cancel, at time `t` (milliseconds).
 pub fn touch(kind: u32, x: f32, y: f32, t: f64) {
     with_app(|app| app.touch(kind, x, y, t));
 }
 
+/// The wheel turned at `(x, y)` by `dx`, `dy` pixels (down and right positive).
 pub fn wheel(x: f32, y: f32, dx: f32, dy: f32, modifier_bits: u32) {
     with_app(|app| app.wheel(x, y, dx, dy, modifiers(modifier_bits)));
 }
 
+/// A key went down: `code` is its wire code; unknown codes are ignored.
 pub fn key_down(code: u32, modifier_bits: u32) {
     if let Some(key) = key(code) {
         with_app(|app| app.key_down(key, modifiers(modifier_bits)));
@@ -110,6 +115,7 @@ pub fn frame(now: f64) -> usize {
     })
 }
 
+/// Where the last [`frame`]'s commands start.
 pub fn frame_ptr() -> *const u32 {
     with_host(|host| host.frame.0 as *const u32)
 }
@@ -120,6 +126,7 @@ pub fn layers_len() -> usize {
     with_host(|host| host.app.as_ref().map_or(0, |app| app.layers().len()))
 }
 
+/// Where the last frame's layers start (see [`layers_len`]).
 pub fn layers_ptr() -> *const u32 {
     with_host(|host| host.app.as_ref().map_or(core::ptr::null(), |app| app.layers().as_ptr()))
 }
@@ -145,6 +152,7 @@ pub fn glyph(font: u32, glyph: u32) -> usize {
     })
 }
 
+/// Where the last [`glyph`]'s outline starts.
 pub fn glyph_ptr() -> *const f32 {
     with_host(|host| host.glyph as *const f32)
 }
@@ -153,10 +161,12 @@ fn icon_data(id: u32) -> &'static str {
     with_host(|host| host.app.as_ref().map_or("", |app| app.icon(id)))
 }
 
+/// An icon's SVG path data, its length in bytes, at [`icon_ptr`].
 pub fn icon(id: u32) -> usize {
     icon_data(id).len()
 }
 
+/// Where an icon's SVG path data starts (see [`icon`]).
 pub fn icon_ptr(id: u32) -> *const u8 {
     icon_data(id).as_ptr()
 }
@@ -198,6 +208,7 @@ pub fn a11y() -> usize {
     })
 }
 
+/// Where the last [`a11y`]'s JSON starts.
 pub fn a11y_ptr() -> *const u8 {
     with_host(|host| host.a11y.as_ptr())
 }
@@ -254,16 +265,19 @@ pub fn cut() -> usize {
     text_out(text)
 }
 
+/// Paste the text in the text buffer into the focused field.
 pub fn paste() {
     let text = text_in();
     with_app(|app| app.paste(&text));
 }
 
+/// The input method's composition, from the text buffer (shown, not yet committed).
 pub fn compose() {
     let text = text_in();
     with_app(|app| app.compose(&text));
 }
 
+/// Commit the input method's text, from the text buffer.
 pub fn commit() {
     let text = text_in();
     with_app(|app| app.commit(&text));
@@ -287,6 +301,7 @@ pub fn ime() -> u32 {
     })
 }
 
+/// Where the caret rectangle from [`ime`] is.
 pub fn ime_ptr() -> *const f32 {
     with_host(|host| host.ime.as_ptr())
 }
@@ -309,6 +324,7 @@ pub fn updates() -> usize {
     })
 }
 
+/// Where the updates from [`updates`] start.
 pub fn updates_ptr() -> *const i32 {
     with_host(|host| host.updates.as_ptr())
 }
@@ -377,6 +393,7 @@ pub fn locale(code: u32) {
     });
 }
 
+/// Do an input in its text form (`click:#Page::Tasks`, `key:shift-Tab`), for scripts driving the page. Whether it parsed and landed.
 pub fn input(text: &str) -> bool {
     let Ok(input) = crate::input::Input::parse(text) else { return false };
     with_app(|app| crate::input::Host::send(app, input).is_ok())

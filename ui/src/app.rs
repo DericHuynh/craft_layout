@@ -350,6 +350,7 @@ impl Harness {
         graph::with(|graph| graph.untranslated_texts()).unwrap_or_default()
     }
 
+    /// Every visible text run in the window, in reading order.
     pub fn texts(&self) -> Vec<String> {
         self.window.enter();
         settle();
@@ -361,7 +362,7 @@ impl Harness {
     /// over another.
     /// Each visible text with its color, the color under it and their WCAG
     /// contrast ratio, under the current theme (see
-    /// [`TextContrast`](crate::graph::TextContrast)).
+    /// [`TextContrast`](crate::a11y::TextContrast)).
     pub fn text_contrasts(&self) -> Vec<crate::graph::TextContrast> {
         self.window.enter();
         settle();
@@ -369,6 +370,8 @@ impl Harness {
         graph::with(|graph| graph.text_contrasts(page)).unwrap_or_default()
     }
 
+    /// Every visible text run with the box its glyphs are drawn in: for
+    /// checking that no text spills over another.
     pub fn text_inks(&self) -> Vec<(String, Bounds)> {
         self.window.enter();
         settle();
@@ -452,9 +455,11 @@ impl Harness {
         self.sent(crate::input::Input::Press(*shortcut.key(), modifiers))
     }
 
+    /// Press `key` with no modifiers.
     #[track_caller]
     pub fn press(&mut self, key: Key) -> &mut Self { self.sent(crate::input::Input::Press(key, Modifiers::default())) }
 
+    /// Press `key` while holding `modifiers`.
     #[track_caller]
     pub fn press_with(&mut self, key: Key, modifiers: Modifiers) -> &mut Self { self.sent(crate::input::Input::Press(key, modifiers)) }
 

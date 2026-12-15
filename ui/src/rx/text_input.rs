@@ -67,6 +67,7 @@ impl<'b> TextInput<'b> {
             field(cx, value, options)
         }), options: Options::default() }
     }
+    /// Shown while the field is empty.
     pub fn placeholder(mut self, text: impl Into<crate::rx::Text>) -> Self { self.options.placeholder = text.into(); self }
     /// `f` after each edit the user makes (typing, a paste, a cut), with
     /// the new text; the app's own writes to the place do not run it.

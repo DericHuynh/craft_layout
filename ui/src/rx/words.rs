@@ -283,32 +283,40 @@ pub fn span(text: impl Into<Text>) -> Span {
 }
 
 impl Span {
+    /// The span's font weight.
     pub fn font_weight(mut self, weight: crate::style::FontWeight) -> Self {
         self.weight = Some(weight.0);
         self
     }
 
+    /// Medium weight (500).
     pub fn font_medium(self) -> Self { self.font_weight(crate::style::FontWeight::MEDIUM) }
 
+    /// Semibold weight (600).
     pub fn font_semibold(self) -> Self { self.font_weight(crate::style::FontWeight::SEMIBOLD) }
 
+    /// Bold weight (700).
     pub fn font_bold(self) -> Self { self.font_weight(crate::style::FontWeight::BOLD) }
 
+    /// Italic text.
     pub fn italic(mut self) -> Self {
         self.italic = Some(true);
         self
     }
 
+    /// The span's text color.
     pub fn text_color(mut self, color: impl Into<crate::style::Color>) -> Self {
         self.color = Some(color.into());
         self
     }
 
+    /// Underlined text.
     pub fn underline(mut self) -> Self {
         self.decoration = Some(crate::style::Decoration::Underline);
         self
     }
 
+    /// Text struck through.
     pub fn line_through(mut self) -> Self {
         self.decoration = Some(crate::style::Decoration::LineThrough);
         self
@@ -327,6 +335,7 @@ impl Span {
 /// other: a message enum is already, and any other says which
 /// (`impl ItemText for Fruit { fn item_text(&self) -> Text { Msg::from(*self).into() } }`).
 pub trait ItemText {
+    /// The text the value shows as.
     fn item_text(&self) -> Text;
 }
 

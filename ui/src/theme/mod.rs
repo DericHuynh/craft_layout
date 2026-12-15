@@ -24,6 +24,7 @@ use alloc::rc::Rc;
 /// A set of token colors.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
+    /// Its display name, as `"Default Light"`.
     pub name: String,
     /// Whether `dark:` variants apply.
     pub dark: bool,
@@ -173,9 +174,13 @@ pub fn theme() -> Rc<Theme> {
 /// theme counterpart of `LayoutEdit`. Unset parts keep the inherited value.
 #[derive(Clone, Debug, Default)]
 pub struct ThemeEdit {
+    /// Token colors to replace, in order.
     pub colors: Vec<(ColorToken, Rgba)>,
+    /// The radius `rounded-theme` resolves to.
     pub radius: Option<f32>,
+    /// Whether `dark:` variants apply.
     pub dark: Option<bool>,
+    /// Durations and distances of transitions.
     pub motion: Option<crate::motion::MotionTokens>,
     /// Whether this subtree's theme is offered to the lookups below
     /// (`None`: yes).
@@ -183,28 +188,34 @@ pub struct ThemeEdit {
 }
 
 impl ThemeEdit {
+    /// No change.
     pub fn new() -> Self { Self::default() }
 
+    /// `token` set to `color`.
     pub fn color(mut self, token: ColorToken, color: Rgba) -> Self {
         self.colors.push((token, color));
         self
     }
 
+    /// The theme radius set to `radius` pixels.
     pub fn radius(mut self, radius: f32) -> Self {
         self.radius = Some(radius);
         self
     }
 
+    /// `dark:` variants applied, or not.
     pub fn dark(mut self, dark: bool) -> Self {
         self.dark = Some(dark);
         self
     }
 
+    /// Transitions timed by `motion`.
     pub fn motion(mut self, motion: crate::motion::MotionTokens) -> Self {
         self.motion = Some(motion);
         self
     }
 
+    /// Whether this subtree's theme is offered to the lookups below.
     pub fn offers(mut self, offers: bool) -> Self {
         self.offers = Some(offers);
         self

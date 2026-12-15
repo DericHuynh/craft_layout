@@ -25,7 +25,9 @@ pub(crate) type Rule<'b, T> = Box<dyn Fn(&Ctx<'b>) -> T + 'b>;
 /// that follows cells. Builders take rules (`.disabled(move |cx| cx[busy])`,
 /// so closures infer their argument); a component may also keep a value.
 pub enum Prop<'b, T> {
+    /// A fixed value.
     Const(T),
+    /// A rule that follows cells: the option changes when they do.
     Rule(Rule<'b, T>),
 }
 
@@ -166,6 +168,7 @@ impl<'b, T: 'static> Binding<'b, T> {
 /// What a value-taking component accepts: a writable place of `T` (an
 /// input, a model's field, an entry, a lens), or a [`Binding`].
 pub trait IntoBinding<'b, T: 'static> {
+    /// This, as a binding the component reads and writes.
     fn into_binding(self) -> Binding<'b, T>;
 }
 
@@ -229,6 +232,7 @@ impl<'b> Ui<'b> {
 /// a rule, an effect), writes it (to open a menu, move a caret), or keeps
 /// it in its model. `Copy`; any number of closures capture it.
 pub(crate) use crate::rx::Nested;
+/// A writable place of `T`, erased: a component's state where the app keeps it.
 pub type Bound<'b, T> = &'b dyn crate::rx::PlaceMut<'b, Value = T>;
 
 /// What a component's state can be bound to: any writable place of `T`
@@ -304,7 +308,7 @@ pub use resizable::{Resizable, ResizablePanel};
 pub use scroll_area::{ScrollArea, ScrollbarShow};
 pub use settings::{Settings, SettingsGroup, SettingsItem, SettingsPage};
 pub use sidebar::{Sidebar, SidebarGroup, SidebarItem};
-pub use table::{Column, SortOrder, Table};
+pub use table::{Column, Columns, SortOrder, Table};
 pub use time_field::{HourCycle, Time, TimeField, TimePrecision};
 pub use title_bar::TitleBar;
 pub use tree::{Tree, TreeItem};

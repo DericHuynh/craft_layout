@@ -1,10 +1,3 @@
-//! A sidebar of navigation, after the kit's `Sidebar`: a header, groups of
-//! items, a footer. An item has an icon and a label, may be the active one
-//! (the page shown), may hold items of its own that open and close under
-//! it, and may carry something at its end (a count). Collapsed, the
-//! sidebar narrows to its icons: labels, group headings and open items
-//! hide, and an item's label shows as a tooltip.
-
 use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Prop, Ui, View, div};
 use crate::style::{StyleRefinement, Styled};
 use crate::a11y::{Role, State};
@@ -28,9 +21,11 @@ pub struct SidebarItem<'b> {
 }
 
 impl<'b> SidebarItem<'b> {
+    /// An item labelled `label`.
     pub fn new(label: impl Into<Text>) -> Self {
         SidebarItem { label: label.into(), icon: None, active: None, disabled: false, on_click: None, suffix: None, children: Vec::new(), open: None }
     }
+    /// An icon before its label; all that shows while the sidebar is collapsed.
     pub fn icon(mut self, icon: IconName) -> Self { self.icon = Some(icon); self }
     /// The active item (the page shown) while `f` holds.
     pub fn active(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.active = Some(Prop::Rule(Box::new(f))); self }
@@ -58,11 +53,20 @@ impl<'b> SidebarGroup<'b> {
     pub fn new(label: impl Into<Text>) -> Self { SidebarGroup { label: Some(label.into()), items: Vec::new() } }
     /// Items under no heading.
     pub fn untitled() -> Self { SidebarGroup { label: None, items: Vec::new() } }
+    /// Adds `item` to the group.
     pub fn child(mut self, item: SidebarItem<'b>) -> Self { self.items.push(item); self }
+    /// Adds each of `items` to the group, in order.
     pub fn children(mut self, items: impl IntoIterator<Item = SidebarItem<'b>>) -> Self { self.items.extend(items); self }
 }
 
-/// A sidebar ([module docs](self)).
+/// A sidebar.
+///
+/// A sidebar of navigation, after the kit's `Sidebar`: a header, groups of
+/// items, a footer. An item has an icon and a label, may be the active one
+/// (the page shown), may hold items of its own that open and close under
+/// it, and may carry something at its end (a count). Collapsed, the
+/// sidebar narrows to its icons: labels, group headings and open items
+/// hide, and an item's label shows as a tooltip.
 pub struct Sidebar<'b> {
     header: Option<View<'b>>,
     footer: Option<View<'b>>,
@@ -82,9 +86,13 @@ const WIDE: f32 = 256.0;
 const NARROW: f32 = 56.0;
 
 impl<'b> Sidebar<'b> {
+    /// An empty sidebar, open.
     pub fn new() -> Self { Sidebar { header: None, footer: None, groups: Vec::new(), collapsed: None, name: None, id: None, style: StyleRefinement::default() } }
+    /// What shows at its top, above the groups.
     pub fn header(mut self, view: impl IntoView<'b>) -> Self { self.header = Some(view.into_view()); self }
+    /// What shows at its bottom, below the groups.
     pub fn footer(mut self, view: impl IntoView<'b>) -> Self { self.footer = Some(view.into_view()); self }
+    /// Adds `group` below the groups before it.
     pub fn group(mut self, group: SidebarGroup<'b>) -> Self { self.groups.push(group); self }
     /// Narrowed to its icons while `f` holds.
     pub fn collapsed(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.collapsed = Some(Prop::Rule(Box::new(f))); self }

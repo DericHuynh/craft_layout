@@ -1,13 +1,3 @@
-//! A scroll container with scrollbars, after the kit's `Scrollbar`: a thumb
-//! along each axis that scrolls, as long as the content is to its
-//! viewport. Dragging a thumb scrolls the content with it; a press on the
-//! track beside the thumb pages toward the press. Content that fits has no
-//! scrollbar.
-//!
-//! How it shows ([`ScrollbarShow`]): always, or (by default) while the
-//! content scrolls and a moment after, and while the pointer is over the
-//! area. A thumb widens under the pointer.
-
 use super::{Ctx, IntoView, View, div};
 use crate::style::{StyleRefinement, Styled};
 #[allow(unused_imports)]
@@ -65,7 +55,17 @@ impl Thumb {
     }
 }
 
-/// Content that scrolls, with scrollbars ([module docs](self)).
+/// Content that scrolls, with scrollbars.
+///
+/// A scroll container with scrollbars, after the kit's `Scrollbar`: a thumb
+/// along each axis that scrolls, as long as the content is to its
+/// viewport. Dragging a thumb scrolls the content with it; a press on the
+/// track beside the thumb pages toward the press. Content that fits has no
+/// scrollbar.
+///
+/// How it shows ([`ScrollbarShow`]): always, or (by default) while the
+/// content scrolls and a moment after, and while the pointer is over the
+/// area. A thumb widens under the pointer.
 pub struct ScrollArea<'b> {
     content: View<'b>,
     axes: (bool, bool),

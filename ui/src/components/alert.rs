@@ -15,10 +15,14 @@ use crate::open_enum;
 #[open_enum]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AlertVariant {
+    /// Information.
     #[default]
     Info,
+    /// Something went well.
     Success,
+    /// Something needs attention.
     Warning,
+    /// Something went wrong.
     Error,
 }
 

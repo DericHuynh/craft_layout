@@ -82,15 +82,20 @@ fn the_enum<'a>(input: &'a DeriveInput, what: &str) -> Result<&'a DataEnum, Erro
     }
 }
 
-/// A variant's fields as the expansions take them: `(A, B)` or `{ a: A }`.
+/// A variant's fields as the expansions take them: `(A, B)` or `{ a: A }`,
+/// a named field with its docs.
 fn fields_of(fields: &Fields) -> Result<Tokens, Error> {
     for field in fields.iter() {
-        if let Some(attr) = field.attrs.first() { return Err(Error::new_spanned(attr, "attributes on a variant's fields are not supported here")); }
+        let named = field.ident.is_some();
+        if let Some(attr) = field.attrs.iter().find(|a| !(named && a.path().is_ident("doc"))) { return Err(Error::new_spanned(attr, "attributes on a variant's fields are not supported here (but docs on a named field)")); }
     }
     Ok(match fields {
         Fields::Unit => quote!(),
         Fields::Unnamed(f) => { let tys = f.unnamed.iter().map(|f| &f.ty); quote!(( #(#tys),* )) }
-        Fields::Named(f) => { let names = f.named.iter().map(|f| &f.ident); let tys = f.named.iter().map(|f| &f.ty); quote!({ #(#names: #tys),* }) }
+        Fields::Named(f) => {
+            let fields = f.named.iter().map(|f| { let (attrs, name, ty) = (&f.attrs, &f.ident, &f.ty); quote!(#(#attrs)* #name: #ty) });
+            quote!({ #(#fields),* })
+        }
     })
 }
 

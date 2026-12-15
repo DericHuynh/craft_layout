@@ -7,6 +7,7 @@ use super::*;
 // ---------------------------------------------------------------------------
 // Views
 
+/// Text that follows cells: a rule giving a [`Text`](super::Text) in `cx`.
 pub type TextFn<'b> = Box<dyn Fn(&Ctx<'b>) -> super::Text + 'b>;
 
 /// A fixed text's rule: its words; a message's, translated again when the
@@ -63,6 +64,7 @@ pub struct View<'b>(pub(crate) Inner<'b>);
     note = "to show your own type, write `impl IntoView<'_> for {Self}`, or build it into an element where it is used"
 )]
 pub trait IntoView<'b> {
+    /// This value as a view, ready to be a child.
     fn into_view(self) -> View<'b>;
 }
 
@@ -136,6 +138,7 @@ impl<'b> View<'b> {
     pub fn refine<K: crate::env::EnvKey>(self, key: K, edit: impl crate::env::Refine<K>) -> View<'b> {
         crate::env::refine(key, edit, move |_| self)
     }
+    /// A view that shows nothing.
     pub fn empty() -> Self { View(Inner::Empty) }
     /// `style` over each element this view puts in its parent, where they
     /// are known now (elements, views side by side); else kept for when it
@@ -468,6 +471,8 @@ pub(crate) fn glyph<'b>(path: &'static str, mirrored: Option<&'static str>) -> E
     element
 }
 
+/// An icon from the kit's set or the app's (`IconKey`): 16 px, in the text
+/// color.
 #[track_caller]
 pub fn icon<'b>(key: impl crate::components::IconKey) -> Element<'b> {
     let mut element = div().size_4();
@@ -575,6 +580,7 @@ impl<'b> Element<'b> {
     /// Records `site` as where it was built (a component's caller, not
     /// the line inside the component that makes its element).
     pub(crate) fn made_at(mut self, site: &'static core::panic::Location<'static>) -> Self { self.made_at = site; self }
+    /// Adds `child` after its children so far.
     pub fn child(mut self, child: impl IntoView<'b>) -> Self { self.children.push(child.into_view()); self }
     /// Each of `children`, in order: a tuple of views of any types
     /// (`(label(..), spacer(), Button::new(..))`), or an array, `Vec`,
@@ -684,6 +690,9 @@ impl<'b> Element<'b> {
     /// Tells `cell` how far its content can scroll on each axis (its
     /// content beyond its own size, as laid out): a scrollbar's extent.
     pub fn scroll_range<'a: 'b>(mut self, cell: Derived<'a, (f32, f32)>) -> Self { self.scrolling_part().scroll_range = Some(cell.within()); self }
+    /// Its scroll offset as a cell: the frame writes it as the content scrolls,
+    /// and writing it scrolls the content. Scrolls vertically unless told
+    /// otherwise.
     pub fn scroll_offset<'a: 'b>(mut self, cell: Input<'a, (f32, f32)>) -> Self { self.scrolling_part().scroll_offset = Some(cell.within()); if self.scrolling_part().scroll.is_none() { self.scrolling_part().scroll = Some((false, true)); } self }
     /// A modal: focus enters it, Tab stays inside, and focus goes back to
     /// what opened it when it goes.
@@ -774,6 +783,8 @@ impl<'b> Element<'b> {
         if self.semantics_part().role.is_none() { self.semantics_part().role = Some(crate::a11y::Role::Image); }
         self
     }
+    /// A live region: assistive technology announces its changes (the status
+    /// role unless it has one).
     pub fn live(mut self) -> Self {
         self.semantics_part().live = true;
         if self.semantics_part().role.is_none() { self.semantics_part().role = Some(crate::a11y::Role::Status); }

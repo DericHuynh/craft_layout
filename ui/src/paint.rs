@@ -13,33 +13,43 @@ use core::fmt::Write;
 /// An axis-aligned rectangle in window coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Bounds {
+    /// Left edge, in logical pixels.
     pub x: f32,
+    /// Top edge, in logical pixels.
     pub y: f32,
+    /// Width, in logical pixels.
     pub width: f32,
+    /// Height, in logical pixels.
     pub height: f32,
 }
 
 impl Bounds {
+    /// A rectangle at `x`, `y` with the given size.
     pub fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
         Self { x, y, width, height }
     }
 
+    /// The right edge.
     pub fn right(&self) -> f32 {
         self.x + self.width
     }
 
+    /// The bottom edge.
     pub fn bottom(&self) -> f32 {
         self.y + self.height
     }
 
+    /// Whether the point is inside (the right and bottom edges are outside).
     pub fn contains(&self, x: f32, y: f32) -> bool {
         x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
     }
 
+    /// The center point.
     pub fn center(&self) -> (f32, f32) {
         (self.x + self.width / 2.0, self.y + self.height / 2.0)
     }
 
+    /// The overlap of both; empty if they do not meet.
     pub fn intersect(&self, other: &Bounds) -> Bounds {
         let x = self.x.max(other.x);
         let y = self.y.max(other.y);
@@ -55,6 +65,7 @@ impl Bounds {
         Bounds::new(x, y, self.right().max(other.right()) - x, self.bottom().max(other.bottom()) - y)
     }
 
+    /// This rectangle shrunk by `amount` on every side, never below zero size.
     pub fn inset(&self, amount: f32) -> Bounds {
         Bounds::new(self.x + amount, self.y + amount, (self.width - 2.0 * amount).max(0.0), (self.height - 2.0 * amount).max(0.0))
     }
@@ -67,12 +78,17 @@ use crate::open_enum;
 #[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PathCommand {
+    /// Start a new subpath at a point.
     MoveTo(f32, f32),
+    /// A straight line to a point.
     LineTo(f32, f32),
+    /// A quadratic curve: a control point, then the end point.
     QuadTo(f32, f32, f32, f32),
+    /// A cubic curve: two control points, then the end point.
     CubicTo(f32, f32, f32, f32, f32, f32),
     /// An elliptical arc to a point, as SVG's `A`: radii, large-arc and sweep flags.
     ArcTo(f32, f32, bool, bool, f32, f32),
+    /// A line back to the subpath's start, closing it.
     Close,
 }
 
@@ -84,6 +100,7 @@ pub enum PaintOp {
     /// (`[a, b, c, d, e, f]`: `x' = a x + c y + e`, `y' = b x + d y + f`, in
     /// logical pixels), composed with any open transform: a rotated subtree.
     PushTransform {
+        /// The affine matrix `[a, b, c, d, e, f]`.
         matrix: [f32; 6],
     },
     /// A box: its background, borders (widths and colors top, right,
@@ -91,57 +108,92 @@ pub enum PaintOp {
     /// (`corners`, 2 round: `Style::corners`) and box shadows (the first on
     /// top).
     Quad {
+        /// Where the box is, in logical pixels.
         bounds: Bounds,
+        /// Its fill, if any: a color or a gradient.
         background: Option<Background>,
+        /// Border widths: top, right, bottom, left.
         border: [f32; 4],
+        /// Border colors: top, right, bottom, left.
         border_color: [Rgba; 4],
+        /// Whether the border is dashed.
         dashed: bool,
+        /// Corner radii: top left, top right, bottom right, bottom left.
         radius: [f32; 4],
+        /// The corners' superellipse exponent (2 is round).
         corners: f32,
+        /// Box shadows, the first on top.
         shadows: Vec<Shadow>,
+        /// Its opacity, 0 to 1, with its ancestors' folded in.
         opacity: f32,
     },
     /// Shaped glyphs `start..end` of [`Scene::glyphs`], with baseline
     /// positions, filled from `font`'s outlines at `size` pixels. `skew`
     /// slants them for a synthetic italic.
     Glyphs {
+        /// The font the glyphs are from.
         font: FontKey,
+        /// The font size, in pixels.
         size: f32,
+        /// The glyphs' fill.
         color: Rgba,
+        /// The slant of a synthetic italic (0 for none).
         skew: f32,
+        /// Its opacity, 0 to 1, with its ancestors' folded in.
         opacity: f32,
+        /// The first glyph, an index into `Scene::glyphs`.
         start: u32,
+        /// One past the last glyph.
         end: u32,
     },
     /// A path drawn in `bounds`, its commands in a `view` × `view` box.
     Path {
+        /// Where the path is drawn, in logical pixels.
         bounds: Bounds,
+        /// The size of the box its commands are in, scaled to `bounds`.
         view: (f32, f32),
+        /// The path's commands.
         commands: Vec<PathCommand>,
+        /// Its fill color, if filled.
         fill: Option<Rgba>,
+        /// Its stroke color and width, if stroked.
         stroke: Option<(Rgba, f32)>,
+        /// Its opacity, 0 to 1, with its ancestors' folded in.
         opacity: f32,
     },
     /// An SVG icon: path data in a 24 × 24 box, stroked like Lucide icons.
     Icon {
+        /// Where the icon is drawn, in logical pixels.
         bounds: Bounds,
+        /// Its SVG path data, in a 24 × 24 box.
         data: &'static str,
+        /// Its stroke (or fill) color.
         color: Rgba,
+        /// Its stroke width, in the 24 × 24 box's units.
         stroke_width: f32,
+        /// Whether it is filled rather than stroked.
         fill: bool,
+        /// Its opacity, 0 to 1, with its ancestors' folded in.
         opacity: f32,
     },
     /// An image (`crate::image`) stretched over `bounds`. For an external
     /// surface the host draws its own pixels there; what is painted after
     /// covers it as usual.
     Image {
+        /// Where the image is stretched, in logical pixels.
         bounds: Bounds,
+        /// The image's handle (`crate::image`).
         image: u32,
+        /// Its opacity, 0 to 1, with its ancestors' folded in.
         opacity: f32,
     },
+    /// A clip on what follows, up to the `PopClip` closing it: `bounds`, rounded as a `Quad` is.
     PushClip {
+        /// The clip's rectangle, in logical pixels.
         bounds: Bounds,
+        /// Its corner radii, as a `Quad`'s.
         radius: [f32; 4],
+        /// Its corners' superellipse exponent, as a `Quad`'s.
         corners: f32,
     },
     /// What follows, up to the `PopClip` closing it, is one group
@@ -150,6 +202,7 @@ pub enum PaintOp {
     /// draws each at its opacity over the open layers' and composites the
     /// group at this one.
     PushLayer {
+        /// The group's opacity, 0 to 1.
         opacity: f32,
     },
     /// Closes the innermost open clip or layer.
@@ -161,7 +214,9 @@ pub enum PaintOp {
     /// relative to the operation). A clip pushed under it moves with it.
     /// [`Scene::resolved`] folds it into the coordinates.
     Shift {
+        /// Whole device pixels to the right.
         x: i32,
+        /// Whole device pixels down.
         y: i32,
     },
 }
@@ -240,7 +295,9 @@ impl PathCommand {
 /// A frame's paint operations and the glyphs its glyph runs place.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Scene {
+    /// The paint operations, in paint order.
     pub ops: Vec<PaintOp>,
+    /// The glyphs that the glyph runs in `ops` place.
     pub glyphs: GlyphPlanes,
 }
 
@@ -276,10 +333,12 @@ impl Scene {
         self.ops.len()
     }
 
+    /// Whether there are no paint operations.
     pub fn is_empty(&self) -> bool {
         self.ops.is_empty()
     }
 
+    /// The paint operations, in paint order.
     pub fn iter(&self) -> core::slice::Iter<'_, PaintOp> {
         self.ops.iter()
     }
@@ -304,31 +363,37 @@ pub(crate) enum CanvasOp {
 }
 
 impl Canvas {
+    /// Start a new subpath at a point.
     pub fn move_to(&mut self, x: f32, y: f32) -> &mut Self {
         self.path.push(PathCommand::MoveTo(x, y));
         self
     }
 
+    /// Add a straight line to a point.
     pub fn line_to(&mut self, x: f32, y: f32) -> &mut Self {
         self.path.push(PathCommand::LineTo(x, y));
         self
     }
 
+    /// Add a quadratic curve to `x`, `y` with control point `cx`, `cy`.
     pub fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) -> &mut Self {
         self.path.push(PathCommand::QuadTo(cx, cy, x, y));
         self
     }
 
+    /// Add a cubic curve to `x`, `y` with two control points.
     pub fn cubic_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) -> &mut Self {
         self.path.push(PathCommand::CubicTo(c1x, c1y, c2x, c2y, x, y));
         self
     }
 
+    /// Add an elliptical arc to a point, as SVG's `A`: radii, large-arc and sweep flags.
     pub fn arc_to(&mut self, rx: f32, ry: f32, large: bool, sweep: bool, x: f32, y: f32) -> &mut Self {
         self.path.push(PathCommand::ArcTo(rx, ry, large, sweep, x, y));
         self
     }
 
+    /// Close the current subpath with a line back to its start.
     pub fn close(&mut self) -> &mut Self {
         self.path.push(PathCommand::Close);
         self
@@ -789,6 +854,7 @@ pub fn to_svg(scene: &Scene, width: f32, height: f32, background: Rgba, outline:
 /// opacity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Open {
+    /// The rectangle the open clips leave.
     pub clip: Bounds,
     /// The open layers' opacity, multiplied. A layer is faded as one
     /// group (CSS `opacity`): a backend composites it on `pop` and ignores

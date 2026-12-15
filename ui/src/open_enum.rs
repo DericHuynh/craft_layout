@@ -53,7 +53,7 @@ macro_rules! __open_enum {
                 $(#[$vmeta:meta])*
                 $variant:ident
                 $( ( $($tty:ty),* $(,)? ) )?
-                $( { $($fname:ident : $fty:ty),* $(,)? } )?
+                $( { $( $(#[$fmeta:meta])* $fname:ident : $fty:ty),* $(,)? } )?
             ),* $(,)?
         }
     ) => {
@@ -62,13 +62,14 @@ macro_rules! __open_enum {
         $vis enum $name {
             $(
                 $(#[$vmeta])*
-                $variant $( ( $($tty),* ) )? $( { $($fname : $fty),* } )?
+                $variant $( ( $($tty),* ) )? $( { $( $(#[$fmeta])* $fname : $fty),* } )?
             ),*
         }
 
         /// Exhaustive views of the enum of the same name (see `#[open_enum]`):
         /// exempt from semver.
         #[doc(hidden)]
+        #[allow(missing_docs)]
         $vis mod $views {
             #[allow(unused_imports)]
             use super::*;
@@ -79,7 +80,7 @@ macro_rules! __open_enum {
             pub enum Owned {
                 $(
                     $(#[$vmeta])*
-                    $variant $( ( $($tty),* ) )? $( { $($fname : $fty),* } )?
+                    $variant $( ( $($tty),* ) )? $( { $( $(#[$fmeta])* $fname : $fty),* } )?
                 ),*
             }
 

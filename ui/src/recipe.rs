@@ -74,9 +74,13 @@ pub struct Kit;
 /// component applies where it applies its states.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Look {
+    /// The style in every state.
     pub base: StyleRefinement,
+    /// While the pointer is over it.
     pub hover: StyleRefinement,
+    /// While pressed.
     pub active: StyleRefinement,
+    /// While focused.
     pub focus: StyleRefinement,
     /// While selected (a toggled button, the chosen tab).
     pub selected: StyleRefinement,
@@ -98,26 +102,31 @@ impl crate::style::GridStyle for Look {}
 impl crate::style::ContainerStyle for Look {}
 
 impl Look {
+    /// With the hover style changed by `f`.
     pub fn hover(mut self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
         self.hover = f(self.hover);
         self
     }
 
+    /// With the pressed style changed by `f`.
     pub fn active(mut self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
         self.active = f(self.active);
         self
     }
 
+    /// With the focus style changed by `f`.
     pub fn focus(mut self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
         self.focus = f(self.focus);
         self
     }
 
+    /// With the selected style changed by `f`.
     pub fn selected(mut self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
         self.selected = f(self.selected);
         self
     }
 
+    /// With the disabled style changed by `f`.
     pub fn disabled(mut self, f: impl FnOnce(StyleRefinement) -> StyleRefinement) -> Self {
         self.disabled = f(self.disabled);
         self

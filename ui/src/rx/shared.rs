@@ -80,7 +80,9 @@ impl<K: Ord + Clone + 'static, V: Clone + PartialEq + 'static> Shared<K, V> {
     }
     /// `key`'s entry now (outside rules; in a window, read its view).
     pub fn get(&self, key: &K) -> Option<V> { self.0.data.borrow().get(key).cloned() }
+    /// How many entries there are now.
     pub fn len(&self) -> usize { self.0.data.borrow().len() }
+    /// Whether there are no entries now.
     pub fn is_empty(&self) -> bool { self.0.data.borrow().is_empty() }
 }
 

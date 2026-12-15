@@ -1,10 +1,3 @@
-//! Slides shown one at a time, after the kit's `Carousel`: arrows at its
-//! sides and a dot per slide move between them, as do the arrow keys
-//! along its axis (Home and End to the ends), and dragging it, which snaps
-//! to the slide nearest where it is let go. At the ends it stops, or with
-//! [`Carousel::looping`] goes around. Keys it does not use (the other
-//! axis's arrows) pass on to what holds it.
-
 use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Ui, View, div};
 use crate::style::{StyleRefinement, Styled};
 use crate::a11y::{Role, State};
@@ -35,7 +28,14 @@ pub(crate) fn landing(at: usize, delta: f32, extent: f32, count: usize, looping:
     stepped(at, if delta < 0.0 { 1 } else { -1 }, count, looping).unwrap_or(at)
 }
 
-/// Slides shown one at a time ([module docs](self)).
+/// Slides shown one at a time.
+///
+/// Slides shown one at a time, after the kit's `Carousel`: arrows at its
+/// sides and a dot per slide move between them, as do the arrow keys
+/// along its axis (Home and End to the ends), and dragging it, which snaps
+/// to the slide nearest where it is let go. At the ends it stops, or with
+/// [`Carousel::looping`] goes around. Keys it does not use (the other
+/// axis's arrows) pass on to what holds it.
 pub struct Carousel<'b> {
     index: Binding<'b, usize>,
     slides: Vec<View<'b>>,
@@ -56,7 +56,9 @@ impl<'b> Carousel<'b> {
     pub fn new(index: impl IntoBinding<'b, usize>) -> Self {
         Carousel { index: index.into_binding(), slides: Vec::new(), vertical: false, looping: false, on_change: None, name: None, id: None, style: StyleRefinement::default() }
     }
+    /// Adds a slide.
     pub fn slide(mut self, view: impl IntoView<'b>) -> Self { self.slides.push(view.into_view()); self }
+    /// Adds slides.
     pub fn slides(mut self, views: impl IntoIterator<Item = View<'b>>) -> Self { self.slides.extend(views); self }
     /// Slides stacked, moving up and down.
     pub fn vertical(mut self) -> Self { self.vertical = true; self }

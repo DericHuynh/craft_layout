@@ -9,10 +9,14 @@ use crate::open_enum;
 #[open_enum]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Size {
+    /// Extra small: 20 pixels high.
     XSmall,
+    /// Small: 24 pixels high.
     Small,
+    /// Medium: 32 pixels high.
     #[default]
     Medium,
+    /// Large: 40 pixels high.
     Large,
 }
 

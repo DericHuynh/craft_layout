@@ -42,6 +42,8 @@ impl SpanRange {
 /// (`when_some`, `map`). A conditional *style* is `Styled::when`, which
 /// also takes states and other conditions that hold later.
 pub trait FluentBuilder: Sized {
+    /// `then` applied when `option` holds a value, given that value; else
+    /// unchanged.
     #[inline(always)]
     fn when_some<T>(self, option: Option<T>, then: impl FnOnce(Self, T) -> Self) -> Self {
         match option {
@@ -50,11 +52,13 @@ pub trait FluentBuilder: Sized {
         }
     }
 
+    /// `then` applied when `option` is `None`; else unchanged.
     #[inline(always)]
     fn when_none<T>(self, option: &Option<T>, then: impl FnOnce(Self) -> Self) -> Self {
         if option.is_none() { then(self) } else { self }
     }
 
+    /// `f` applied to the builder: a chain broken out into a function.
     #[inline(always)]
     fn map(self, f: impl FnOnce(Self) -> Self) -> Self {
         f(self)

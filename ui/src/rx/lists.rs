@@ -52,7 +52,9 @@ pub type Entry<'b, K, V> = craft_planes::Entry<K, V, Brand<'b>>;
 
 /// A row of a collection: its scope and its entry.
 pub struct EntryRow<'a, 'c, 'b, K, V> {
+    /// The row's scope, for building its view.
     pub cx: &'a mut Sub<'c, 'b>,
+    /// The row's entry.
     pub item: &'c Entry<'b, K, V>,
     /// Where the row stands among those shown, from 0 ([`Row::index`]).
     pub index: super::regions::RowIndex<'c>,
@@ -222,7 +224,9 @@ pub struct Group<'b, K: 'static, V: 'static, G: 'static, R: 'static> {
 /// What a query starts from: a collection or a selection of one
 /// ([`Ui::filter`], [`Ui::sort_by`], [`Ui::select`], [`Ui::count`], ..).
 pub trait Query<'b>: Copy + 'b {
+    /// The collection's key type.
     type Key: Ord + Clone + 'static;
+    /// The collection's value type.
     type Value: 'static;
     /// An entry's rank here (`()` for a whole collection).
     type Rank: Ord + Clone + 'static;
@@ -378,7 +382,7 @@ pub fn rows<'b, K: Ord + Clone + 'static, V: Clone + 'static>(shown: impl Shown<
 }
 
 impl<'b> Ui<'b> {
-    /// A collection this scope owns: a cell per key ([`for_each_in`](super::for_each_in)).
+    /// A collection this scope owns: a cell per key ([`for_each_in`]).
     pub fn keyed<K: Ord + Clone + 'static, V: 'static>(&mut self) -> Keyed<'b, K, V> { self.0.keyed() }
     /// The entries of `source` (a collection or a selection) that `keep`
     /// keeps, in `source`'s order. `keep` gets the context too, so it can

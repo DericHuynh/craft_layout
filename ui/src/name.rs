@@ -203,7 +203,9 @@ pub enum Part {
     Content,
     /// A dismiss button.
     Close,
+    /// A confirming button.
     Ok,
+    /// A cancelling button.
     Cancel,
     /// A list of options.
     List,
@@ -213,7 +215,9 @@ pub enum Part {
     Item(u32),
     /// A page button.
     Page(u32),
+    /// The button to the previous page.
     Previous,
+    /// The button to the next page.
     Next,
     /// A jump over the pages `start..end`.
     Ellipsis(u32, u32),

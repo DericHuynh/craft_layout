@@ -34,11 +34,17 @@ use vstd::prelude::*;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Draw {
+    /// The pixels it shades.
     pub bounds: IRect,
+    /// A rectangle it paints opaquely, hiding what is below.
     pub opaque0: IRect,
+    /// A second rectangle it paints opaquely.
     pub opaque1: IRect,
+    /// A third rectangle it paints opaquely.
     pub opaque2: IRect,
+    /// A rectangle where it changes nothing.
     pub zero0: IRect,
+    /// A second rectangle where it changes nothing.
     pub zero1: IRect,
 }
 

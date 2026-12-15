@@ -19,15 +19,24 @@ use crate::open_enum;
 #[open_enum]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonVariant {
+    /// The main action: the primary color.
     Primary,
+    /// A plain action: the secondary color.
     #[default]
     Secondary,
+    /// A destructive action: the danger color.
     Danger,
+    /// The warning color.
     Warning,
+    /// The success color.
     Success,
+    /// The info color.
     Info,
+    /// No background until hovered.
     Ghost,
+    /// Link-colored text, no background.
     Link,
+    /// Plain text, no background.
     Text,
 }
 

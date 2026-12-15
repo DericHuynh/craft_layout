@@ -21,44 +21,79 @@ use crate::open_enum;
 #[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
+    /// A button (`button`).
     Button,
+    /// A link (`link`).
     Link,
+    /// A heading at a level, 1 to 6 (`heading`).
     Heading(u8),
+    /// Plain text (`text`).
     Text,
+    /// A text field (`textbox`).
     TextInput,
+    /// A checkbox (`checkbox`).
     Checkbox,
+    /// An on/off switch (`switch`).
     Switch,
+    /// A list (`list`).
     List,
+    /// An item in a list (`listitem`).
     ListItem,
+    /// An image (`img`).
     Image,
+    /// A dialog (`dialog`).
     Dialog,
+    /// A dialog that asks for a response to something urgent (`alertdialog`).
     AlertDialog,
+    /// An important message, announced at once (`alert`).
     Alert,
+    /// A radio button (`radio`).
     Radio,
+    /// A group of radio buttons (`radiogroup`).
     RadioGroup,
+    /// A slider (`slider`).
     Slider,
     /// A number stepped up and down or typed (a time field's hour).
     SpinButton,
+    /// A progress bar (`progressbar`).
     ProgressBar,
+    /// A tab (`tab`).
     Tab,
+    /// A row of tabs (`tablist`).
     TabList,
+    /// The content a tab shows (`tabpanel`).
     TabPanel,
+    /// A set of navigation links (`navigation`).
     Navigation,
+    /// A menu (`menu`).
     Menu,
+    /// An item in a menu (`menuitem`).
     MenuItem,
+    /// A list of options to choose from (`listbox`).
     Listbox,
+    /// An option in a listbox (`option`).
     Option,
+    /// A field with a popup list to choose from (`combobox`).
     Combobox,
+    /// A table (`table`).
     Table,
+    /// A table row (`row`).
     Row,
     /// A table column's heading (`columnheader`).
     ColumnHeader,
+    /// A table cell (`cell`).
     Cell,
+    /// A tree view (`tree`).
     Tree,
+    /// An item in a tree (`treeitem`).
     TreeItem,
+    /// A dividing line (`separator`).
     Separator,
+    /// A labelled section of the page (`region`).
     Region,
+    /// A scroll container (`region`).
     ScrollRegion,
+    /// A group of related elements (`group`).
     Group,
     /// Present only for its children: not exposed itself.
     Presentation,
@@ -145,11 +180,14 @@ impl Role {
 /// An element's declared semantics.
 #[derive(Debug, Default, PartialEq)]
 pub struct Semantics {
+    /// What it is to assistive technology; `None` is the default for its kind.
     pub role: Option<Role>,
     pub(crate) label: Option<crate::graph::ElementText>,
     /// The message the label came from (`aria_label` with a message).
     pub(crate) label_message: Option<crate::name::NameId>,
     pub(crate) href: Option<crate::graph::ElementText>,
+    /// Whether it is checked (`aria-checked`); `None` for an element that is
+    /// not a checkbox, radio or switch.
     pub checked: Option<bool>,
     /// The chosen tab, option or row (`aria-selected`).
     pub selected: Option<bool>,
@@ -166,6 +204,8 @@ pub struct Semantics {
     pub(crate) description: Option<crate::graph::ElementText>,
 }
 
+pub use crate::graph::TextContrast;
+
 /// One node of the accessibility tree.
 #[derive(Clone, Debug, PartialEq)]
 pub struct A11yNode {
@@ -173,22 +213,33 @@ pub struct A11yNode {
     pub id: u64,
     /// The nearest exposed ancestor.
     pub parent: Option<u64>,
+    /// What it is: a button, a link, a heading.
     pub role: Role,
+    /// Its accessible name, as a screen reader reads it.
     pub name: String,
+    /// A description beyond the name; empty when it has none.
     pub description: String,
     /// Where it is drawn, in logical pixels.
     pub bounds: Bounds,
+    /// Whether it can take keyboard focus.
     pub focusable: bool,
     /// Focusable, but Tab passes over it.
     pub skip_tab: bool,
+    /// Whether it has focus now.
     pub focused: bool,
+    /// Checked or not; `None` when it cannot be checked.
     pub checked: Option<bool>,
+    /// The chosen tab, option or row; `None` when it cannot be selected.
     pub selected: Option<bool>,
+    /// Whether what it controls is shown; `None` when it controls nothing.
     pub expanded: Option<bool>,
+    /// Shown but not usable.
     pub disabled: bool,
     /// Value, minimum, maximum.
     pub value: Option<[f32; 3]>,
+    /// The value as text, as a select's chosen option.
     pub value_text: Option<String>,
+    /// A link's target.
     pub href: Option<String>,
     /// The element, its id, and the message its name came from.
     pub(crate) element: crate::graph::El,
@@ -205,14 +256,19 @@ pub struct A11yNode {
 #[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum State {
+    /// Checked or on.
     Checked,
+    /// Selected.
     Selected,
+    /// Expanded: what it controls is shown.
     Expanded,
+    /// Disabled: it does not respond to input.
     Disabled,
     /// The pointer is over it.
     Hover,
     /// A pointer press is on it.
     Pressed,
+    /// It has keyboard focus.
     Focus,
     /// Focus that came from the keyboard: it shows a ring.
     FocusVisible,
@@ -356,26 +412,40 @@ pub fn to_json(nodes: &[A11yNode]) -> String {
 /// the app's message type; labels from its messages come back typed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Semantic<M> {
+    /// Its id, when the app gave it one.
     pub id: Option<crate::name::Id>,
+    /// What it is: a button, a link, a heading.
     pub role: Role,
+    /// What it is called.
     pub label: Label<M>,
+    /// Its states: focus, checked, selected and the rest.
     pub states: States,
+    /// The exposed elements inside it, in reading order.
     pub children: Vec<Semantic<M>>,
 }
 
 /// The states assistive technology reads.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct States {
+    /// Whether it can take keyboard focus.
     pub focusable: bool,
+    /// Whether it has focus now.
     pub focused: bool,
+    /// Checked or not; `None` when it cannot be checked.
     pub checked: Option<bool>,
+    /// The chosen tab, option or row; `None` when it cannot be selected.
     pub selected: Option<bool>,
+    /// Whether what it controls is shown; `None` when it controls nothing.
     pub expanded: Option<bool>,
+    /// Shown but not usable.
     pub disabled: bool,
     /// Value, minimum, maximum.
     pub value: Option<[f32; 3]>,
+    /// The value as text, as a select's chosen option.
     pub value_text: Option<String>,
+    /// A description beyond the name.
     pub description: Option<String>,
+    /// A link's target.
     pub href: Option<String>,
 }
 
@@ -386,11 +456,13 @@ pub struct States {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Label<M> {
+    /// A message of the app's type.
     Message(M),
     /// Free text: user data, or a literal that never went through a message.
     Text(String),
     /// A message of another type, by its key.
     Unknown(MessageKey),
+    /// No name.
     None,
 }
 
@@ -402,14 +474,18 @@ pub struct MessageKey(pub String);
 /// What a [`Label`] is when it is not typed.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Untyped {
+    /// Free text: user data, or a literal that never went through a message.
     Text(String),
+    /// A message of another type, by its key.
     Unknown(MessageKey),
 }
 
 /// A label matched exhaustively: a message, or none. Exempt from semver.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExhaustiveLabel<M> {
+    /// A message of the app's type.
     Message(M),
+    /// No name.
     None,
 }
 
@@ -425,6 +501,7 @@ impl<M> Label<M> {
         }
     }
 
+    /// The message it came from, when it is one of the app's type.
     pub fn message(&self) -> Option<&M> {
         match self {
             Label::Message(message) => Some(message),

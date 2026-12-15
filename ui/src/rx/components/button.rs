@@ -90,7 +90,9 @@ impl<'b> Button<'b> {
         b.tooltip = Some(crate::rx::Text::from(message));
         b
     }
+    /// In `variant`'s colors.
     pub fn with_variant(mut self, variant: ButtonVariant) -> Self { self.variant = variant; self }
+    /// In the primary color: the main action.
     pub fn primary(self) -> Self { self.with_variant(ButtonVariant::Primary) }
     /// An icon before the label; with no label, an icon button, named by
     /// its icon's message. The kit's (`IconName`) or the app's own.
@@ -108,13 +110,19 @@ impl<'b> Button<'b> {
     pub fn part(mut self, part: crate::name::Part) -> Self { self.part = Some(part); self }
     /// Fills `slot` with a handle to the mounted button (to focus it).
     pub fn node_ref(mut self, slot: Input<'b, Option<crate::view::ElementRef>>) -> Self { self.node_ref = Some(slot); self }
+    /// In the danger color: a destructive action.
     pub fn danger(self) -> Self { self.with_variant(ButtonVariant::Danger) }
+    /// With no background until hovered.
     pub fn ghost(self) -> Self { self.with_variant(ButtonVariant::Ghost) }
+    /// A bordered button with no fill.
     pub fn outline(mut self) -> Self { self.outline = true; self }
+    /// With less padding, for tight rows and toolbars.
     pub fn compact(mut self) -> Self { self.compact = true; self }
+    /// At `size` (medium by default): its height, padding and text size.
     pub fn with_size(mut self, size: Size) -> Self { self.size = size; self }
     /// Selected while `f` holds (a toggle, the chosen option).
     pub fn selected(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.selected = Some(super::Prop::Rule(Box::new(f))); self }
+    /// Runs `f` when it is clicked.
     pub fn on_click(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click = Some(Box::new(move |cx, _| f(cx))); self }
     /// On click, runs `action` (`keymap::Action`) as its shortcut would:
     /// the nearest handler for it from this button up (`.on(action, ..)`).
@@ -203,8 +211,11 @@ impl Styled for Toggle<'_> {
 }
 
 impl<'b> Toggle<'b> {
+    /// A toggle that is on while `checked` holds, and flips it when pressed.
     pub fn new(checked: impl super::IntoBinding<'b, bool>) -> Self { Toggle { button: Button::blank().ghost(), checked: checked.into_binding() } }
+    /// An icon before its label, or alone.
     pub fn icon(mut self, icon: impl crate::components::IconKey) -> Self { self.button = self.button.icon(icon); self }
+    /// Bordered, with no fill.
     pub fn outline(mut self) -> Self { self.button.outline = true; self }
 }
 
@@ -235,13 +246,21 @@ impl<V: 'static> Styled for ButtonGroup<'_, V> {
 }
 
 impl<'b, V: Clone + PartialEq + 'static> ButtonGroup<'b, V> {
+    /// An empty group.
     pub fn new() -> Self { ButtonGroup { buttons: Vec::new(), selected: None, variant: None, outline: false, compact: false, id: None, style: StyleRefinement::default() } }
+    /// A plain button, not one of the options.
     pub fn child(mut self, button: Button<'b>) -> Self { self.buttons.push((None, button)); self }
+    /// A button that chooses `value`.
     pub fn option(mut self, value: V, button: Button<'b>) -> Self { self.buttons.push((Some(value), button)); self }
+    /// The cell holding the chosen value: the matching button shows selected.
     pub fn selected(mut self, value: impl super::IntoBinding<'b, V>) -> Self { self.selected = Some(value.into_binding()); self }
+    /// Every button in the primary color.
     pub fn primary(mut self) -> Self { self.variant = Some(ButtonVariant::Primary); self }
+    /// Every button with no background until hovered.
     pub fn ghost(mut self) -> Self { self.variant = Some(ButtonVariant::Ghost); self }
+    /// Every button bordered, with no fill.
     pub fn outline(mut self) -> Self { self.outline = true; self }
+    /// Every button with less padding.
     pub fn compact(mut self) -> Self { self.compact = true; self }
 }
 

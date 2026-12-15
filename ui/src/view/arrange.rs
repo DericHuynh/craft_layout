@@ -40,8 +40,11 @@ pub enum Overlay {}
 /// Which arrangement a container is: the three kinds, a closed set.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
+    /// Children one after another along an axis: [`Sequence`].
     Sequence,
+    /// Children in grid cells: [`Grid`].
     Grid,
+    /// Children stacked in the content box: [`Overlay`].
     Overlay,
 }
 
@@ -56,6 +59,7 @@ mod sealed {
 pub trait Arrangement: sealed::Sealed + 'static {
     /// What the parent says about one child.
     type Item<'a>: ItemBuilder<'a>;
+    /// Which of the three kinds it is.
     const KIND: Kind;
 }
 

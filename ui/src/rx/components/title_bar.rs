@@ -1,13 +1,3 @@
-//! A window's own title bar, after the kit's `TitleBar`: for a window
-//! without the system's frame. Dragging it moves the window and a double
-//! press maximizes or restores it; its minimize, maximize (restore while
-//! maximized) and close buttons are drawn where the system draws none
-//! (`platform::window_controls`), and on macOS it leaves room at its start
-//! for the system's. What it holds (a title, tabs, a search) sits between.
-//!
-//! The window does what it is asked through the host
-//! (`platform::window`); close asks the app's close hooks first.
-
 use super::{IntoView, View, div};
 use crate::style::{StyleRefinement, Styled};
 use crate::a11y::Role;
@@ -22,7 +12,17 @@ const HEIGHT: f32 = 34.0;
 /// Two presses at most this far apart (ms) are a double press.
 const DOUBLE: f64 = 500.0;
 
-/// A window's title bar ([module docs](self)).
+/// A window's title bar.
+///
+/// A window's own title bar, after the kit's `TitleBar`: for a window
+/// without the system's frame. Dragging it moves the window and a double
+/// press maximizes or restores it; its minimize, maximize (restore while
+/// maximized) and close buttons are drawn where the system draws none
+/// (`platform::window_controls`), and on macOS it leaves room at its start
+/// for the system's. What it holds (a title, tabs, a search) sits between.
+///
+/// The window does what it is asked through the host
+/// (`platform::window`); close asks the app's close hooks first.
 pub struct TitleBar<'b> {
     children: Vec<View<'b>>,
     id: Option<crate::name::NameId>,
@@ -34,6 +34,7 @@ impl<'b> Styled for TitleBar<'b> {
 }
 
 impl<'b> TitleBar<'b> {
+    /// An empty title bar.
     pub fn new() -> Self { TitleBar { children: Vec::new(), id: None, style: StyleRefinement::default() } }
     /// Something in it: a title, tabs, a search field.
     pub fn child(mut self, view: impl IntoView<'b>) -> Self { self.children.push(view.into_view()); self }

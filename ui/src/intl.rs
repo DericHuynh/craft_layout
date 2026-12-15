@@ -122,11 +122,17 @@ macro_rules! language {
 /// number. Each language uses some of them, and every one uses `Other`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PluralCategory {
+    /// The form for zero, in languages with one (Arabic, Latvian).
     Zero,
+    /// The singular form (`1 file`).
     One,
+    /// The dual form, in languages with one (Arabic, Welsh).
     Two,
+    /// The form for small numbers, in languages with one (Polish, Russian, Czech).
     Few,
+    /// The form for larger numbers, in languages with one (Polish, Russian, Arabic).
     Many,
+    /// The general form, used by every language (`2 files`).
     Other,
 }
 
@@ -263,10 +269,13 @@ impl Date {
         Some(Date { year, month, day })
     }
 
+    /// The year, in the ISO calendar.
     pub fn year(self) -> i32 { self.year }
 
+    /// The month, from 1.
     pub fn month(self) -> u8 { self.month }
 
+    /// The day of the month, from 1.
     pub fn day(self) -> u8 { self.day }
 
     /// How many days `month` of `year` has.
@@ -351,7 +360,10 @@ pub enum DatePart {
     /// The month and year: `December 2026`.
     MonthYear,
     /// The month alone: `December`, or abbreviated `Dec`.
-    Month { short: bool },
+    Month {
+        /// Whether the name is abbreviated.
+        short: bool,
+    },
     /// The year: `2026`.
     Year,
     /// The day of the week, abbreviated: `Tue`.
@@ -497,6 +509,7 @@ impl<M: Message> Default for Catalog<M> {
 }
 
 impl<M: Message> Catalog<M> {
+    /// An empty catalog.
     pub fn new() -> Self {
         Self::default()
     }

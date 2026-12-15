@@ -42,15 +42,25 @@ pub(crate) struct IconPaint {
 #[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Placement {
+    /// Above, centered.
     Top,
+    /// Above, aligned with the trigger's left edge.
     TopStart,
+    /// Above, aligned with the trigger's right edge.
     TopEnd,
+    /// Below, centered.
     Bottom,
+    /// Below, aligned with the trigger's left edge.
     BottomStart,
+    /// Below, aligned with the trigger's right edge.
     BottomEnd,
+    /// To the left, centered.
     Left,
+    /// To the left, aligned with the trigger's top.
     LeftStart,
+    /// To the right, centered.
     Right,
+    /// To the right, aligned with the trigger's top.
     RightStart,
     /// The center of the window, as a dialog.
     Center,

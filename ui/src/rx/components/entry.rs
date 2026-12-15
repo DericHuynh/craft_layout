@@ -26,6 +26,7 @@ impl Styled for Rating<'_> {
 }
 
 impl<'b> Rating<'b> {
+    /// A rating of 5 stars showing `value`, the number of stars chosen.
     pub fn new(value: impl super::IntoBinding<'b, usize>) -> Self {
         Rating { value: value.into_binding(), hovered: None, max: 5, disabled: None, color: None, label: None, id: None, style: StyleRefinement::default() }
     }
@@ -103,6 +104,7 @@ impl<'b> From<Rating<'b>> for View<'b> {
 pub struct Step { title: crate::rx::Text, description: Option<crate::rx::Text>, icon: Option<crate::components::IconName>, disabled: bool }
 
 impl Step {
+    /// A step titled `title`.
     pub fn new(title: impl Into<crate::rx::Text>) -> Self { Step { title: title.into(), description: None, icon: None, disabled: false } }
     /// Shown in its marker instead of its number.
     pub fn icon(mut self, icon: crate::components::IconName) -> Self { self.icon = Some(icon); self }
@@ -129,11 +131,15 @@ impl Styled for Stepper<'_> {
 }
 
 impl<'b> Stepper<'b> {
+    /// A stepper on the step at `current` (from 0).
     pub fn new(current: impl super::IntoBinding<'b, usize>) -> Self {
         Stepper { steps: Vec::new(), value: current.into_binding(), vertical: false, disabled: None, id: None, style: StyleRefinement::default() }
     }
+    /// Adds a step at the end.
     pub fn step(mut self, step: Step) -> Self { self.steps.push(step); self }
+    /// Adds steps at the end.
     pub fn steps(mut self, steps: impl IntoIterator<Item = Step>) -> Self { self.steps.extend(steps); self }
+    /// Steps run down instead of across.
     pub fn vertical(mut self) -> Self { self.vertical = true; self }
 }
 
@@ -229,6 +235,7 @@ impl Styled for OtpInput<'_> {
 }
 
 impl<'b> OtpInput<'b> {
+    /// A 6-digit code input bound to `value`.
     pub fn new(value: impl super::IntoBinding<'b, String>) -> Self { OtpInput { value: value.into_binding(), length: 6, masked: false, complete: None, label: None, id: None, style: StyleRefinement::default() } }
     /// How many digits (6 unless set).
     pub fn length(mut self, length: usize) -> Self { self.length = length.max(1); self }

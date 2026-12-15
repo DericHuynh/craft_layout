@@ -245,7 +245,12 @@ only for its props.
 - [ ] **Work through FRICTION.md and FEEDBACK.md.** Every open entry fixed
   or answered.
 - [ ] **API reference complete.** Every public item documented, with an
-  example for each builder; `cargo doc` without warnings.
+  example for each builder; `cargo doc` without warnings. Done: every
+  public item of craft_ui is documented (`#![warn(missing_docs)]` keeps
+  it so; `#[open_enum]` now carries docs on a variant's named fields), a
+  component's guide is on its type rather than its private module, and
+  `cargo doc` is clean for craft_ui and craft_planes. Left: an example on
+  each builder.
 - [ ] **Examples.** A small set (counter, todo, form, data table, canvas
   editor) each under 150 lines, built in CI.
 

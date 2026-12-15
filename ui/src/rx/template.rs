@@ -177,7 +177,9 @@ impl<'c, M: craft_planes::Mode, B: craft_planes::Brand, K: Ord + Clone + 'static
 /// What a template's builder gets: its rows' entry. `'c` is the scope its
 /// view is for, within the list's `'b`.
 pub struct Template<'c, 'b, K: 'static, V: 'static> {
+    /// The row the template builds for.
     pub item: Item<'c, K, V>,
+    /// Ties the row's scope `'c` within the list's `'b`.
     pub _within: core::marker::PhantomData<&'c &'b ()>,
 }
 

@@ -14,11 +14,13 @@ use crate::open_enum;
 /// Where a drag that started on an element is (`.on(Drag, ..)`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DragEvent {
+    /// Whether the drag is starting, moving or ending.
     pub phase: DragPhase,
     /// How far the pointer has gone since the press, in pixels.
     pub delta: (f32, f32),
     /// The pointer in window coordinates.
     pub position: (f32, f32),
+    /// The modifier keys held.
     pub modifiers: Modifiers,
 }
 
@@ -26,16 +28,22 @@ pub struct DragEvent {
 /// end (the release).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DragPhase {
+    /// The press that starts the drag.
     Start,
+    /// A move while the button is held.
     Move,
+    /// The release that ends the drag.
     End,
 }
 
 /// Keyboard modifiers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Modifiers {
+    /// The Shift key.
     pub shift: bool,
+    /// The Control key.
     pub control: bool,
+    /// The Alt key (Option on macOS).
     pub alt: bool,
     /// Command on macOS, the Windows key elsewhere.
     pub platform: bool,
@@ -53,9 +61,12 @@ impl Modifiers {
 #[open_enum]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MouseButton {
+    /// The left (primary) button.
     #[default]
     Left,
+    /// The right (secondary) button.
     Right,
+    /// The middle button or wheel.
     Middle,
 }
 
@@ -63,20 +74,35 @@ pub enum MouseButton {
 #[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Key {
+    /// A character key: the character it types.
     Char(char),
+    /// Enter (Return).
     Enter,
+    /// Escape.
     Escape,
+    /// Tab.
     Tab,
+    /// Backspace.
     Backspace,
+    /// Delete (forward delete).
     Delete,
+    /// The space bar.
     Space,
+    /// The left arrow.
     Left,
+    /// The right arrow.
     Right,
+    /// The up arrow.
     Up,
+    /// The down arrow.
     Down,
+    /// Home.
     Home,
+    /// End.
     End,
+    /// Page Up.
     PageUp,
+    /// Page Down.
     PageDown,
     /// The Menu (context menu) key.
     ContextMenu,
@@ -147,7 +173,9 @@ pub struct PointerEvent {
     pub local: (f32, f32),
     /// The receiving element's bounds.
     pub bounds: Bounds,
+    /// The button pressed or released.
     pub button: MouseButton,
+    /// The modifier keys held.
     pub modifiers: Modifiers,
     /// Whether a button is held, so a move is a drag.
     pub pressed: bool,
@@ -181,14 +209,17 @@ pub type ClickEvent = PointerEvent;
 /// A scroll wheel event.
 #[derive(Clone, Debug)]
 pub struct WheelEvent {
+    /// The pointer in window coordinates.
     pub position: (f32, f32),
     /// The scroll distance in pixels; positive scrolls down and right.
     pub delta: (f32, f32),
+    /// The modifier keys held.
     pub modifiers: Modifiers,
     stopped: Cell<bool>,
 }
 
 impl WheelEvent {
+    /// Stop the event from reaching the receiver's ancestors.
     pub fn stop_propagation(&self) {
         self.stopped.set(true);
     }
@@ -197,12 +228,15 @@ impl WheelEvent {
 /// A key press delivered to the focused element and its ancestors.
 #[derive(Clone, Debug)]
 pub struct KeyEvent {
+    /// The key pressed.
     pub key: Key,
+    /// The modifier keys held.
     pub modifiers: Modifiers,
     stopped: Cell<bool>,
 }
 
 impl KeyEvent {
+    /// Stop the event from reaching the receiver's ancestors.
     pub fn stop_propagation(&self) {
         self.stopped.set(true);
     }
@@ -268,6 +302,7 @@ impl core::ops::Deref for HandlersRef {
 /// What a drag carries: text, files (paths), or the app's own value.
 #[derive(Clone)]
 pub enum DragData {
+    /// Plain text.
     Text(String),
     /// Paths: files dragged in from the desktop, or offered by a source.
     Files(Vec<String>),
@@ -290,13 +325,16 @@ impl core::fmt::Debug for DragData {
 pub struct DragSlot(pub(crate) alloc::rc::Rc<core::cell::RefCell<Option<DragData>>>);
 
 impl DragSlot {
+    /// Hands `data` to the drag.
     pub fn set(&self, data: DragData) { *self.0.borrow_mut() = Some(data); }
 }
 
 /// Data dropped on an element, and where in the window.
 #[derive(Clone, Debug)]
 pub struct DropEvent {
+    /// What was dropped.
     pub data: DragData,
+    /// Where it was dropped, in window coordinates.
     pub position: (f32, f32),
 }
 

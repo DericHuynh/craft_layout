@@ -68,10 +68,14 @@ impl DialogEntrance {
 #[open_enum]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Edge {
+    /// The left edge.
     Left,
+    /// The right edge.
     #[default]
     Right,
+    /// The top edge.
     Top,
+    /// The bottom edge.
     Bottom,
 }
 

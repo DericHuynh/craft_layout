@@ -1,13 +1,3 @@
-//! Panels side by side (or stacked) with handles between them, after the
-//! kit's `Resizable`: dragging a handle moves the edge between the two
-//! panels beside it, each kept within its range, the others left alone.
-//! When the group changes size, fixed panels keep theirs and the others
-//! share the change. A handle is a separator that takes focus: arrows move
-//! it 10 pixels, Home and End as far as it goes.
-//!
-//! The sizes are a cell of pixels per panel, the group's own or kept where
-//! the app says ([`Resizable::sizes`]).
-
 use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Ui, View, div};
 use crate::style::{StyleRefinement, Styled};
 use crate::a11y::Role;
@@ -88,6 +78,7 @@ pub struct ResizablePanel<'b> {
 }
 
 impl<'b> ResizablePanel<'b> {
+    /// A panel showing `content`, sharing the space the sized panels leave.
     pub fn new(content: impl IntoView<'b>) -> Self { ResizablePanel { content: content.into_view(), rule: Rule { size: None, min: 0.0, max: f32::INFINITY, fixed: false } } }
     /// Its starting size, in pixels (else it shares what the others leave).
     pub fn size(mut self, size: crate::style::Px) -> Self { self.rule.size = Some(size.0); self }
@@ -97,7 +88,17 @@ impl<'b> ResizablePanel<'b> {
     pub fn fixed(mut self) -> Self { self.rule.fixed = true; self }
 }
 
-/// Panels with handles between them ([module docs](self)).
+/// Panels with handles between them.
+///
+/// Panels side by side (or stacked) with handles between them, after the
+/// kit's `Resizable`: dragging a handle moves the edge between the two
+/// panels beside it, each kept within its range, the others left alone.
+/// When the group changes size, fixed panels keep theirs and the others
+/// share the change. A handle is a separator that takes focus: arrows move
+/// it 10 pixels, Home and End as far as it goes.
+///
+/// The sizes are a cell of pixels per panel, the group's own or kept where
+/// the app says ([`Resizable::sizes`]).
 pub struct Resizable<'b> {
     vertical: bool,
     panels: Vec<ResizablePanel<'b>>,
@@ -116,6 +117,7 @@ impl<'b> Resizable<'b> {
     pub fn horizontal() -> Self { Resizable { vertical: false, panels: Vec::new(), sizes: None, on_resize: None, id: None, style: StyleRefinement::default() } }
     /// Panels stacked.
     pub fn vertical() -> Self { Resizable { vertical: true, ..Resizable::horizontal() } }
+    /// Adds a panel at the end.
     pub fn panel(mut self, panel: ResizablePanel<'b>) -> Self { self.panels.push(panel); self }
     /// The panels' sizes in pixels, kept where the app says: it reads them,
     /// and sets them to resize the panels (fitted to the group).

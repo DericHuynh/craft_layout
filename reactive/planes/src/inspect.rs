@@ -20,7 +20,7 @@ impl Trace {
     pub fn is_empty(&self) -> bool { self.ids.is_empty() }
 }
 
-/// A rule whose value is not what it gives now ([`Cx::__audit`]): it read
+/// A rule whose value is not what it gives now (`Cx::__audit`, feature `audit`): it read
 /// something the graph did not track, or is not deterministic.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mismatch {

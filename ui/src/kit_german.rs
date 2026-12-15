@@ -5,7 +5,9 @@
 
 use crate::strings::KitMessage;
 
-crate::translations! { pub KitGerman for KitMessage as "de" {
+crate::translations! {
+/// The kit's own messages in German.
+pub KitGerman for KitMessage as "de" {
     KitMessage::Close => "Schließen",
     KitMessage::Clear => "Leeren",
     KitMessage::Commands => "Befehle",

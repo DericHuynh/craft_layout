@@ -26,8 +26,11 @@ pub const MAX_COORD: i64 = 16_777_216;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct Quad {
+    /// The start point.
     pub p0: (i64, i64),
+    /// The control point.
     pub p1: (i64, i64),
+    /// The end point.
     pub p2: (i64, i64),
 }
 

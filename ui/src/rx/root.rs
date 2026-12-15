@@ -197,6 +197,7 @@ impl<T> Clone for HostCell<T> {
 }
 
 impl<T: Clone> HostCell<T> {
+    /// A cell holding `value`.
     pub fn new(value: T) -> Self { HostCell(Rc::new(RefCell::new(value))) }
     /// Sets the value; rules reading it run again on the next settle pass.
     pub fn set(&self, value: T) {

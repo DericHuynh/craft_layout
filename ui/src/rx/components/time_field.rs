@@ -1,11 +1,3 @@
-//! A time of day typed in parts, after the kit's `TimeField`: the hour,
-//! the minute (and the second, at that precision), and in a twelve-hour
-//! cycle AM or PM. Each part is a spin button: digits fill it (a second
-//! digit when one could follow, else the next part takes focus), Up and
-//! Down step it around its range, Left and Right move between parts,
-//! Backspace clears it. A press on the field outside its parts focuses the
-//! first.
-
 use super::{Binding, Bound, Ctx, IntoBinding, IntoView, View, div};
 use crate::style::{StyleRefinement, Styled};
 use crate::a11y::{Role, State};
@@ -16,8 +8,11 @@ use alloc::vec::Vec;
 /// A time of day.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Time {
+    /// The hour, 0 to 23.
     pub hour: u8,
+    /// The minute, 0 to 59.
     pub minute: u8,
+    /// The second, 0 to 59.
     pub second: u8,
 }
 
@@ -28,11 +23,23 @@ impl Time {
 
 /// The parts a field shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum TimePrecision { #[default] Minute, Second }
+pub enum TimePrecision {
+    /// Hours and minutes.
+    #[default]
+    Minute,
+    /// Hours, minutes and seconds.
+    Second,
+}
 
 /// Twelve hours and AM or PM, or twenty-four.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum HourCycle { H12, #[default] H24 }
+pub enum HourCycle {
+    /// 1 to 12, with AM and PM.
+    H12,
+    /// 0 to 23.
+    #[default]
+    H24,
+}
 
 /// A part of the field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,7 +93,15 @@ pub(crate) fn typed(held: Option<u8>, digit: u8, range: (u8, u8)) -> (u8, bool) 
     }
 }
 
-/// A time field ([module docs](self)).
+/// A time field.
+///
+/// A time of day typed in parts, after the kit's `TimeField`: the hour,
+/// the minute (and the second, at that precision), and in a twelve-hour
+/// cycle AM or PM. Each part is a spin button: digits fill it (a second
+/// digit when one could follow, else the next part takes focus), Up and
+/// Down step it around its range, Left and Right move between parts,
+/// Backspace clears it. A press on the field outside its parts focuses the
+/// first.
 pub struct TimeField<'b> {
     value: Binding<'b, Option<Time>>,
     precision: TimePrecision,
@@ -102,10 +117,14 @@ impl<'b> Styled for TimeField<'b> {
 }
 
 impl<'b> TimeField<'b> {
+    /// A field over `value`, showing hours and minutes on a 24-hour clock;
+    /// empty while `None`.
     pub fn new(value: impl IntoBinding<'b, Option<Time>>) -> Self {
         TimeField { value: value.into_binding(), precision: TimePrecision::Minute, cycle: HourCycle::H24, disabled: None, name: None, id: None, style: StyleRefinement::default() }
     }
+    /// Whether it shows seconds too (minutes by default).
     pub fn precision(mut self, precision: TimePrecision) -> Self { self.precision = precision; self }
+    /// A 12-hour clock with AM and PM, or 24 hours (the default).
     pub fn hour_cycle(mut self, cycle: HourCycle) -> Self { self.cycle = cycle; self }
 }
 

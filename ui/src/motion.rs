@@ -25,8 +25,9 @@ pub enum Motion {
     Slow,
     /// A dialog's entrance and exit.
     Dialog,
-    /// A toast coming in, and leaving.
+    /// A toast coming in.
     ToastEnter,
+    /// A toast leaving.
     ToastExit,
     /// The wait before a tooltip shows (a delay, not motion).
     TooltipDelay,
@@ -38,12 +39,20 @@ impl crate::name::Names<crate::name::kind::Token<f64>> for Motion {}
 /// defaults are GPUI-Kit's (and Sonner's for toasts).
 #[derive(Clone, Debug, PartialEq)]
 pub struct MotionTokens {
+    /// Small state changes: hover, press, a popover's fade (120 ms by default).
     pub fast: f64,
+    /// Most enter and exit transitions (180 ms).
     pub normal: f64,
+    /// Large surfaces: a sheet sliding in (280 ms).
     pub slow: f64,
+    /// A dialog's entrance and exit (250 ms).
     pub dialog: f64,
+    /// A toast coming in (400 ms).
     pub toast_enter: f64,
+    /// A toast leaving (200 ms).
     pub toast_exit: f64,
+    /// The wait before a tooltip shows (500 ms); not turned off by reduced
+    /// motion.
     pub tooltip_delay: f64,
     /// How far content travels as it enters (a fade-slide's offset).
     pub distance_short: f32,
@@ -128,12 +137,14 @@ mod tests {
 pub struct Props(u8);
 
 impl Props {
+    /// Opacity.
     pub const OPACITY: Props = Props(1);
     /// Background, text, border and outline colors.
     pub const COLORS: Props = Props(2);
     /// The paint-time translate and scale.
     pub const TRANSFORM: Props = Props(4);
 
+    /// Whether every property in `other` is also in `self`.
     pub fn contains(self, other: Props) -> bool {
         self.0 & other.0 == other.0
     }

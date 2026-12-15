@@ -12,7 +12,9 @@ use crate::open_enum;
 #[open_enum]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DescriptionLayout {
+    /// Each label beside its value.
     #[default]
     Horizontal,
+    /// Each label above its value.
     Vertical,
 }

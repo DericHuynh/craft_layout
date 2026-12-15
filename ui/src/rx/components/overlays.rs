@@ -26,9 +26,14 @@ impl Styled for Popover<'_> {
 }
 
 impl<'b> Popover<'b> {
+    /// A popover with no trigger or content yet, below its trigger's start
+    /// edge.
     pub fn new() -> Self { Popover { trigger: None, content: None, placement: crate::graph::Placement::BottomStart, open: None, id: None, style: StyleRefinement::default() } }
+    /// What opens it when pressed.
     pub fn trigger(mut self, trigger: impl crate::rx::IntoView<'b>) -> Self { self.trigger = Some(trigger.into_view()); self }
+    /// What it shows while open, built in its own scope.
     pub fn content(mut self, content: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.content = Some(Box::new(content)); self }
+    /// Where it sits against its trigger (below, start-aligned by default).
     pub fn placement(mut self, placement: crate::graph::Placement) -> Self { self.placement = placement; self }
     /// Whether it is open, in a cell the app also writes.
     pub fn open(mut self, open: impl super::IntoBinding<'b, bool>) -> Self { self.open = Some(open.into_binding()); self }
@@ -114,12 +119,17 @@ impl Styled for Dialog<'_> {
 }
 
 impl<'b> Dialog<'b> {
+    /// A dialog shown while `open` holds, 480 px wide, near the window's top.
     pub fn new(open: impl super::IntoBinding<'b, bool>) -> Self {
         Dialog { open: open.into_binding(), title: None, name: None, description: None, content: None, footer: None, sheet: None, entrance: Default::default(), top: Some(96.0), width: 480.0, role: Role::Dialog, close_button: true, keyboard: true, backdrop_closes: true, on_close_request: None, on_submit: None, id: None, style: StyleRefinement::default() }
     }
+    /// The heading at its top, which also names it for assistive technology.
     pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into()); self }
+    /// Its body, built in its own scope while open.
     pub fn content(mut self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.content = Some(Box::new(f)); self }
+    /// Its buttons, in a row at the end of its bottom, built while open.
     pub fn footer(mut self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.footer = Some(Box::new(f)); self }
+    /// Its width (480 px by default).
     pub fn width(mut self, width: crate::style::Px) -> Self { self.width = width.0; self }
     /// How it comes in and goes out ([`DialogEntrance::SlideDown`] by
     /// default), played backwards on the way out; none under reduced
@@ -256,6 +266,7 @@ pub struct Toasts<'b> {
 }
 
 impl<'b> Toasts<'b> {
+    /// A window's toasts, none shown yet, at most five at once.
     pub fn new(cx: &mut Ui<'b>) -> &'b Toasts<'b> {
         let list = cx.input(Vec::new());
         let next = cx.input(0u64);
@@ -281,6 +292,7 @@ impl<'b> Toasts<'b> {
     pub fn dismiss<'c>(&self, cx: &mut Ctx<'c>, key: u64) where 'b: 'c {
         if cx[self.list].iter().any(|(k, _)| *k == key) && !cx[self.leaving].contains(&key) { cx[self.leaving].push(key); }
     }
+    /// Closes every toast: they fade out, then go.
     pub fn clear<'c>(&self, cx: &mut Ctx<'c>) where 'b: 'c {
         let keys: Vec<u64> = cx[self.list].iter().map(|(k, _)| *k).collect();
         for key in keys { self.dismiss(cx, key); }
@@ -293,6 +305,7 @@ impl<'b> Toasts<'b> {
     }
     /// How many are mounted, counting those on their way out.
     pub fn len(&self, cx: &Ctx<'b>) -> usize { cx[self.list].len() }
+    /// Whether no toast is mounted.
     pub fn is_empty(&self, cx: &Ctx<'b>) -> bool { self.len(cx) == 0 }
 }
 
@@ -363,15 +376,22 @@ impl Styled for Sheet<'_> {
 }
 
 impl<'b> Sheet<'b> {
+    /// A sheet shown while `open` holds: 380 px wide, on the window's right
+    /// edge.
     pub fn new(open: impl super::IntoBinding<'b, bool>) -> Self {
         let mut d = Dialog::new(open);
         d.sheet = Some((crate::components::Edge::Right, 380.0));
         Sheet(d)
     }
+    /// The window edge it slides in from (the right by default).
     pub fn edge(mut self, edge: crate::components::Edge) -> Self { if let Some(s) = &mut self.0.sheet { s.0 = edge } self }
+    /// Its width, or its height on the top or bottom edge (380 px by default).
     pub fn size(mut self, size: crate::style::Px) -> Self { if let Some(s) = &mut self.0.sheet { s.1 = size.0 } self }
+    /// The heading at its top, which also names it for assistive technology.
     pub fn title(self, text: impl Into<crate::rx::Text>) -> Self { Sheet(self.0.title(text)) }
+    /// Its body, built in its own scope while open.
     pub fn content(self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { Sheet(self.0.content(f)) }
+    /// Its buttons, in a row at the end of its bottom, built while open.
     pub fn footer(self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { Sheet(self.0.footer(f)) }
     /// See [`Dialog::on_close_request`].
     pub fn on_close_request(self, f: impl Fn(&mut Ui<'b>, crate::components::CloseReason) -> bool + 'b) -> Self { Sheet(self.0.on_close_request(f)) }
@@ -395,9 +415,12 @@ impl Styled for HoverCard<'_> {
 }
 
 impl<'b> HoverCard<'b> {
+    /// A hover card that shows `content` while the pointer is over `trigger`.
     pub fn new(trigger: Element<'b>, content: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self {
         HoverCard { trigger, content: Box::new(content), placement: crate::graph::Placement::BottomStart, open: None, style: StyleRefinement::default() }
     }
+    /// Where the card sits against its trigger (below, start-aligned by
+    /// default).
     pub fn placement(mut self, placement: crate::graph::Placement) -> Self { self.placement = placement; self }
     /// Whether the card shows, kept where the app says: written `true`, it
     /// shows until the pointer leaves the trigger (or the app closes it).
@@ -470,6 +493,8 @@ impl Styled for AlertDialog<'_> {
 }
 
 impl<'b> AlertDialog<'b> {
+    /// An alert dialog shown while `open` holds: centered, 420 px wide, with OK
+    /// and Cancel.
     pub fn new(open: impl super::IntoBinding<'b, bool>) -> Self {
         let open = open.into_binding();
         // No close button, and the backdrop keeps it: a question is
@@ -479,8 +504,11 @@ impl<'b> AlertDialog<'b> {
         dialog.role = Role::AlertDialog;
         AlertDialog { dialog, open, ok: None, cancel: None, danger: false, on_ok: None, on_cancel: None }
     }
+    /// The question it asks, as its heading.
     pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.dialog = self.dialog.title(text); self }
+    /// The OK button's text, in place of the kit's "OK".
     pub fn ok_text(mut self, text: impl Into<crate::rx::Text>) -> Self { self.ok = Some(text.into()); self }
+    /// How it comes in and goes out (see [`Dialog::entrance`]).
     pub fn entrance(mut self, entrance: crate::components::DialogEntrance) -> Self { self.dialog = self.dialog.entrance(entrance); self }
     /// The OK button in the danger color (a deletion).
     pub fn danger(mut self) -> Self { self.danger = true; self }

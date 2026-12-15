@@ -41,14 +41,19 @@ mask_set! {
     /// Which sides of a box: `Sides::TOP`, `Sides::X` (left and right),
     /// `Sides::TOP | Sides::LEFT`.
     Sides {
+        /// The top side.
         TOP = super::refinement::T,
+        /// The right side.
         RIGHT = super::refinement::R,
+        /// The bottom side.
         BOTTOM = super::refinement::B,
+        /// The left side.
         LEFT = super::refinement::L,
         /// Left and right.
         X = super::refinement::L | super::refinement::R,
         /// Top and bottom.
         Y = super::refinement::T | super::refinement::B,
+        /// All four sides.
         ALL = super::refinement::ALL,
     }
 }
@@ -57,14 +62,23 @@ mask_set! {
     /// Which corners of a box: `Corners::TOP_LEFT`, `Corners::TOP` (both
     /// top corners), `Corners::ALL`.
     Corners {
+        /// The top-left corner.
         TOP_LEFT = super::refinement::TL,
+        /// The top-right corner.
         TOP_RIGHT = super::refinement::TR,
+        /// The bottom-right corner.
         BOTTOM_RIGHT = super::refinement::BR,
+        /// The bottom-left corner.
         BOTTOM_LEFT = super::refinement::BL,
+        /// Both top corners.
         TOP = super::refinement::TL | super::refinement::TR,
+        /// Both right corners.
         RIGHT = super::refinement::TR | super::refinement::BR,
+        /// Both bottom corners.
         BOTTOM = super::refinement::BR | super::refinement::BL,
+        /// Both left corners.
         LEFT = super::refinement::TL | super::refinement::BL,
+        /// All four corners.
         ALL = super::refinement::TL | super::refinement::TR | super::refinement::BR | super::refinement::BL,
     }
 }
@@ -72,8 +86,11 @@ mask_set! {
 mask_set! {
     /// Which axes: `Axes::X` (widths, column gaps), `Axes::Y`, `Axes::BOTH`.
     Axes {
+        /// The horizontal axis: widths, column gaps.
         X = 1,
+        /// The vertical axis: heights, row gaps.
         Y = 2,
+        /// Both axes.
         BOTH = 3,
     }
 }
@@ -91,7 +108,9 @@ pub const fn px(value: f32) -> Px { Px(value) }
 /// respaces what is already built.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Spacing {
+    /// A length in logical pixels.
     Px(f32),
+    /// A spacing token, resolved against the element's theme.
     Token(crate::theme::SpaceToken),
 }
 
@@ -154,6 +173,7 @@ impl From<Relative> for LineHeight {
 /// with the parent's (its radius minus the padding between them).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Radius {
+    /// A radius in logical pixels.
     Px(f32),
     /// The theme's radius (`Theme::radius`).
     Theme,
@@ -169,30 +189,37 @@ impl From<Px> for Radius {
 /// How a border or an outline is drawn.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BorderStyle {
+    /// A continuous line.
     #[default]
     Solid,
+    /// A dashed line.
     Dashed,
 }
 
 /// Whether a box is drawn (it keeps its place either way).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Visibility {
+    /// Drawn.
     #[default]
     Visible,
+    /// Not drawn, but still taking its space.
     Hidden,
 }
 
 /// Upright or slanted text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FontStyle {
+    /// Upright text.
     #[default]
     Normal,
+    /// Slanted text.
     Italic,
 }
 
 /// Whether text wraps at the box's edge.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WhiteSpace {
+    /// Wraps at the box's edge.
     #[default]
     Normal,
     /// One line.
@@ -215,13 +242,21 @@ pub enum TextOverflow {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Cursor {
+    /// The platform's default arrow.
     #[default]
     Default,
+    /// A pointing hand, for links and clickable things.
     Pointer,
+    /// An I-beam, for selectable or editable text.
     Text,
+    /// Arrows in four directions, for something that can be moved.
     Move,
+    /// A forbidden sign, for an action that is unavailable.
     NotAllowed,
+    /// An open hand, for something that can be dragged.
     Grab,
+    /// A left-right arrow, for resizing a column.
     ColResize,
+    /// An up-down arrow, for resizing a row.
     RowResize,
 }

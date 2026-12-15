@@ -18,6 +18,7 @@ impl Styled for Header<'_> {
 }
 
 impl<'b> Header<'b> {
+    /// An empty header.
     pub fn new() -> Self { Header { start: None, title: None, end: None, id: None, style: StyleRefinement::default() } }
     /// Before the title: navigation (a back button, a menu).
     pub fn start(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.start = Some(view.into_view()); self }
@@ -75,20 +76,26 @@ impl<V: 'static> Styled for TabBar<'_, V> {
 }
 
 impl<'b, V: Clone + PartialEq + 'static> TabBar<'b, V> {
+    /// A tab bar bound to the cell holding the selected tab's value.
     pub fn new(selected: impl super::IntoBinding<'b, V>) -> Self {
         TabBar { tabs: Vec::new(), value: selected.into_binding(), variant: Default::default(), prefix: None, suffix: None, id: None, style: StyleRefinement::default() }
     }
+    /// Adds a tab with `value` and a text label.
     pub fn tab(mut self, value: V, label: impl Into<crate::rx::Text>) -> Self { self.tabs.push((value, TabContent::Text(label.into()), false)); self }
     /// Shown in the bar before the tabs.
     pub fn prefix(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.prefix = Some(view.into_view()); self }
     /// Shown in the bar after the tabs.
     pub fn suffix(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.suffix = Some(view.into_view()); self }
+    /// Adds a tab that cannot be selected.
     pub fn disabled_tab(mut self, value: V, label: impl Into<crate::rx::Text>) -> Self { self.tabs.push((value, TabContent::Text(label.into()), true)); self }
     /// A disabled tab labelled by a message.
     /// A tab showing only an icon, named `name` for assistive technology.
     pub fn icon_tab(mut self, value: V, icon: crate::components::IconName, name: impl Into<crate::rx::Text>) -> Self { self.tabs.push((value, TabContent::Icon(icon, name.into()), false)); self }
+    /// Tabs as pills.
     pub fn pill(self) -> Self { self.with_variant(crate::components::TabVariant::Pill) }
+    /// Tabs as a segmented control.
     pub fn segmented(self) -> Self { self.with_variant(crate::components::TabVariant::Segmented) }
+    /// The tab bar's variant.
     pub fn with_variant(mut self, variant: crate::components::TabVariant) -> Self { self.variant = variant; self }
 }
 
@@ -176,8 +183,11 @@ impl Styled for Collapsible<'_> {
 }
 
 impl<'b> Collapsible<'b> {
+    /// A collapsible bound to the cell that says whether it is open.
     pub fn new(open: impl super::IntoBinding<'b, bool>) -> Self { Collapsible { open: open.into_binding(), trigger: None, content: None, style: StyleRefinement::default() } }
+    /// The view that sits above the content, such as a button.
     pub fn trigger(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.trigger = Some(view.into_view()); self }
+    /// Builds the content while open.
     pub fn content(mut self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.content = Some(Box::new(f)); self }
 }
 
@@ -208,6 +218,7 @@ impl Styled for Breadcrumb<'_> {
 }
 
 impl<'b> Breadcrumb<'b> {
+    /// An empty breadcrumb.
     pub fn new() -> Self { Breadcrumb { steps: Vec::new(), label: None, style: StyleRefinement::default() } }
     /// A step that goes back when clicked.
     pub fn step(mut self, text: impl Into<crate::rx::Text>, on_click: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.steps.push((Step { text: Some(text.into()), text_with: None, icon: None }, Some(Box::new(on_click)))); self }
@@ -272,12 +283,17 @@ impl<V: 'static> Styled for Accordion<'_, V> {
 }
 
 impl<'b, V: Clone + PartialEq + 'static> Accordion<'b, V> {
+    /// An accordion bound to the cell holding the open sections' values.
     pub fn new(open: impl super::IntoBinding<'b, Vec<V>>) -> Self {
         Accordion { value: open.into_binding(), sections: Vec::new(), multiple: false, bordered: true, style: StyleRefinement::default() }
     }
+    /// Adds a section with `value`, a title, and the content built while it is open.
     pub fn section(mut self, value: V, title: impl Into<crate::rx::Text>, content: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.sections.push((value, title.into(), false, Some(Box::new(content)))); self }
+    /// Adds a section that cannot be opened.
     pub fn disabled_section(mut self, value: V, title: impl Into<crate::rx::Text>) -> Self { self.sections.push((value, title.into(), true, None)); self }
+    /// Whether more than one section can be open at once.
     pub fn multiple(mut self, multiple: bool) -> Self { self.multiple = multiple; self }
+    /// A border around the accordion and between its sections (default on).
     pub fn bordered(mut self, bordered: bool) -> Self { self.bordered = bordered; self }
 }
 
@@ -345,9 +361,11 @@ impl Styled for Pagination<'_> {
 }
 
 impl<'b> Pagination<'b> {
+    /// Pagination bound to the cell holding the current page (from 1), over `total_pages`.
     pub fn new(page: impl super::IntoBinding<'b, usize>, total_pages: usize) -> Self {
         Pagination { value: page.into_binding(), total_pages, visible_pages: 5, label: None, compact: false, id: None, style: StyleRefinement::default() }
     }
+    /// How many page buttons show before the rest fold into ellipses (default 5).
     pub fn visible_pages(mut self, n: usize) -> Self { self.visible_pages = n; self }
     /// Previous and next only, as icon buttons (their names in tooltips).
     pub fn compact(mut self) -> Self { self.compact = true; self }

@@ -116,6 +116,7 @@ pub(crate) struct EffectLayer {
 /// it is back at none the layer settles and the frame is exact again.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LayerTransform {
+    /// The scale and rotation as `[a, b, c, d]`.
     pub matrix: [f32; 4],
     /// In the layer's space, device pixels.
     pub origin: [f32; 2],
@@ -412,6 +413,7 @@ pub struct LayerFrame {
     /// Raster damage in the layer's space: each rectangle clears to `clear`
     /// and replays its pass, in every tile it meets.
     pub damage: Vec<IRect>,
+    /// The paint operations to replay into the damage, in order.
     pub passes: Vec<Scene>,
     /// The shift from the layer's space to the canvas.
     pub offset: (i32, i32),
@@ -426,18 +428,37 @@ pub struct LayerFrame {
 pub enum Composite {
     /// Its tiles, blended at `alpha` (1 for a scroll layer), drawn through
     /// `transform` when it has one.
-    Blend { alpha: f32, transform: Option<LayerTransform> },
+    Blend {
+        /// The opacity, from 0 to 1.
+        alpha: f32,
+        /// The scale or rotation it is drawn through, if any.
+        transform: Option<LayerTransform>,
+    },
     /// One color over all of `rect` (canvas pixels) and nothing else (a
     /// dialog's backdrop): it has no tiles, and composites as that color at
     /// `alpha`.
-    Solid { color: Rgba, rect: IRect, alpha: f32 },
+    Solid {
+        /// The color.
+        color: Rgba,
+        /// Where it covers, in canvas pixels.
+        rect: IRect,
+        /// The opacity, from 0 to 1.
+        alpha: f32,
+    },
     /// A settled effect layer (opacity 1, not moved) composites with one
     /// blend, as painting it directly would: its tiles are copied only
     /// inside `interior` (canvas pixels its root paints opaquely, where a
     /// texel is the final color whatever lies below), and over `rim` (the
     /// rest of the composite rectangles it shows in) its operations,
     /// `rim_passes`, are drawn straight onto the canvas instead.
-    Split { interior: Vec<IRect>, rim: Vec<IRect>, rim_passes: Vec<Scene> },
+    Split {
+        /// Where its tiles are copied: what its root paints opaquely, in canvas pixels.
+        interior: Vec<IRect>,
+        /// The rest of where it shows, in canvas pixels.
+        rim: Vec<IRect>,
+        /// The operations drawn straight onto the canvas over `rim`.
+        rim_passes: Vec<Scene>,
+    },
 }
 
 impl Composite {

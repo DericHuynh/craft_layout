@@ -76,6 +76,7 @@ pub fn open(request: OpenRequest) -> bool {
 
 /// A window the app asked the host to open ([`open_window`]).
 pub struct WindowRequest {
+    /// The window's title.
     pub title: String,
     /// Its size in logical pixels.
     pub size: (f32, f32),

@@ -54,7 +54,9 @@ impl crate::name::Names<crate::name::kind::Token<f32>> for RadiusToken {}
 /// A step of the type scale: a font size and its line height, in pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TypeStep {
+    /// The font size in pixels.
     pub size: f32,
+    /// The line height in pixels.
     pub line_height: f32,
 }
 
@@ -157,18 +159,22 @@ fn font_index(token: FontToken) -> usize {
 }
 
 impl super::Theme {
+    /// `token`'s spacing, in pixels.
     pub fn space(&self, token: SpaceToken) -> f32 {
         self.scales.space[space_index(token)]
     }
 
+    /// `token`'s corner radius, in pixels.
     pub fn radius_of(&self, token: RadiusToken) -> f32 {
         self.scales.radius[radius_index(token)]
     }
 
+    /// `token`'s font size and line height.
     pub fn text_step(&self, token: TextToken) -> TypeStep {
         self.scales.text[text_index(token)]
     }
 
+    /// The font families `token` names.
     pub fn font(&self, token: FontToken) -> &FontStack {
         &self.scales.fonts[font_index(token)]
     }
@@ -179,6 +185,8 @@ impl super::Theme {
         self
     }
 
+    /// This theme with `token`'s radius set to `px` pixels (`Md` also sets the
+    /// theme radius).
     pub fn with_radius(mut self, token: RadiusToken, px: f32) -> Self {
         self.scales.radius[radius_index(token)] = px;
         if token == RadiusToken::Md {
@@ -187,11 +195,13 @@ impl super::Theme {
         self
     }
 
+    /// This theme with `token`'s type step set to `step`.
     pub fn with_text(mut self, token: TextToken, step: TypeStep) -> Self {
         self.scales.text[text_index(token)] = step;
         self
     }
 
+    /// This theme with `token`'s fonts set to `stack`.
     pub fn with_font(mut self, token: FontToken, stack: FontStack) -> Self {
         self.scales.fonts[font_index(token)] = stack;
         self

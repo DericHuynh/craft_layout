@@ -1,12 +1,3 @@
-//! A color picked from a palette, set with sliders or typed as a hex code,
-//! after the kit's `ColorPicker`.
-//!
-//! A swatch opens a panel: a palette (a press picks a color and closes the
-//! panel; hovering previews it on the swatch without picking it), sliders
-//! for hue, saturation, lightness and opacity (which change the color as
-//! they move and leave the panel open), and a hex field (Enter takes a
-//! valid code and closes the panel; an invalid one changes nothing).
-
 use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Labeled, Ui, View, div};
 use crate::style::{StyleRefinement, Styled};
 use crate::a11y::{Role, State};
@@ -33,7 +24,16 @@ const PALETTE: [u32; 16] = [
     0x22c55e, 0x14b8a6, 0x06b6d4, 0x3b82f6, 0x6366f1, 0x8b5cf6, 0xd946ef, 0xec4899,
 ];
 
-/// A color picker ([module docs](self)).
+/// A color picker.
+///
+/// A color picked from a palette, set with sliders or typed as a hex code,
+/// after the kit's `ColorPicker`.
+///
+/// A swatch opens a panel: a palette (a press picks a color and closes the
+/// panel; hovering previews it on the swatch without picking it), sliders
+/// for hue, saturation, lightness and opacity (which change the color as
+/// they move and leave the panel open), and a hex field (Enter takes a
+/// valid code and closes the panel; an invalid one changes nothing).
 pub struct ColorPicker<'b> {
     value: Binding<'b, Option<Rgba>>,
     palette: Vec<Rgba>,
@@ -49,6 +49,7 @@ impl<'b> Styled for ColorPicker<'b> {
 }
 
 impl<'b> ColorPicker<'b> {
+    /// A color picker bound to the cell holding the picked color (`None`: none yet).
     pub fn new(value: impl IntoBinding<'b, Option<Rgba>>) -> Self {
         ColorPicker { value: value.into_binding(), palette: PALETTE.iter().map(|&c| crate::style::rgb(c)).collect(), open: None, on_change: None, name: None, id: None, style: StyleRefinement::default() }
     }

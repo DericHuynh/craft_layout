@@ -43,9 +43,13 @@ use crate::open_enum;
 /// A color with straight alpha, channels in `0..=1`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Rgba {
+    /// Red, 0 to 1.
     pub r: f32,
+    /// Green, 0 to 1.
     pub g: f32,
+    /// Blue, 0 to 1.
     pub b: f32,
+    /// Opacity, 0 (transparent) to 1 (opaque).
     pub a: f32,
 }
 
@@ -64,10 +68,14 @@ pub const fn rgb(hex: u32) -> Rgba {
 // `hsla()` should never have been separate functions).
 
 impl Rgba {
+    /// Opaque white.
     pub const WHITE: Rgba = rgb(0xffffff);
+    /// Opaque black.
     pub const BLACK: Rgba = rgb(0x000000);
+    /// No color at all: fully transparent.
     pub const TRANSPARENT: Rgba = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
 
+    /// This color with its opacity multiplied by `a` (0 to 1).
     pub fn with_alpha(self, a: f32) -> Rgba {
         Rgba { a: self.a * a, ..self }
     }
@@ -102,9 +110,13 @@ impl Rgba {
 /// (each 0 to 1): how a color picker's sliders set it.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Hsla {
+    /// Hue in degrees, 0 to 360.
     pub h: f32,
+    /// Saturation, 0 (gray) to 1.
     pub s: f32,
+    /// Lightness, 0 (black) to 1 (white).
     pub l: f32,
+    /// Opacity, 0 (transparent) to 1 (opaque).
     pub a: f32,
 }
 
@@ -138,6 +150,7 @@ pub enum Length {
     /// Sized by the parent's layout: stretched or fitted to content.
     #[default]
     Auto,
+    /// Logical pixels.
     Px(f32),
     /// A fraction of the parent.
     Frac(f32),
@@ -195,9 +208,13 @@ pub enum RuleExtent {
 /// A gap rule with its color resolved.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct ResolvedRule {
+    /// The line's thickness in logical pixels.
     pub width: f32,
+    /// Its color.
     pub color: Rgba,
+    /// How far each line stops short of its ends.
     pub inset: f32,
+    /// Whether a line breaks where an item spans across its gap.
     pub extent: RuleExtent,
 }
 
@@ -231,6 +248,7 @@ impl WrapLines {
     pub const DEFAULT: WrapLines = WrapLines { balance: false, last_line: craft_layout::LastLine::Same };
 }
 
+/// How an element lays out its children, or whether it is shown.
 #[open_enum]
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Display {
@@ -238,64 +256,91 @@ pub enum Display {
     /// `direction`.
     #[default]
     Block,
+    /// A sequence, as `Block`.
     Flex,
+    /// A grid of rows and columns.
     Grid,
     /// Each child alone in the content box (`overlay`).
     Overlay,
+    /// Not shown: no box at all.
     Hidden,
 }
 
+/// Which way a sequence runs.
 #[open_enum]
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Direction {
+    /// Children side by side (`row`).
     Row,
     /// The default: a plain element (`column`, `div`) stacks its children.
     #[default]
     Column,
 }
 
+/// Where children go along a sequence's direction (CSS `justify-content`).
 #[open_enum]
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Justify {
+    /// Packed at the start.
     #[default]
     Start,
+    /// Packed at the end.
     End,
+    /// Packed in the middle.
     Center,
+    /// The free space between them, none at the ends.
     Between,
+    /// The free space around each, half-size at the ends.
     Around,
+    /// The free space equal between them and at the ends.
     Evenly,
 }
 
+/// Where children go across a sequence's direction (CSS `align-items`).
 #[open_enum]
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Align {
+    /// Stretched to fill the line.
     #[default]
     Stretch,
+    /// At the start.
     Start,
+    /// In the middle.
     Center,
+    /// At the end.
     End,
 }
 
+/// Whether an element is laid out in flow or placed by its insets.
 #[open_enum]
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Position {
+    /// In the flow: laid out by its parent.
     #[default]
     Static,
+    /// In the flow (CSS `relative`).
     Relative,
+    /// Out of the flow, placed in its parent by its insets.
     Absolute,
 }
 
+/// An inset: how far an element sits from a side of its parent.
 #[open_enum]
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Inset {
+    /// Logical pixels.
     Px(f32),
+    /// A fraction of the parent.
     Frac(f32),
 }
 
+/// A margin: pixels or auto.
 #[open_enum]
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum MarginValue {
+    /// Logical pixels.
     Px(f32),
+    /// Auto: on both the left and right, it centers the element in a column; alone, no space.
     Auto,
 }
 
@@ -321,36 +366,51 @@ pub enum Dir {
     Rtl,
 }
 
+/// Where lines of text sit in their box.
 #[open_enum]
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum TextAlign {
+    /// Against the left (the right in right-to-left text).
     Left,
+    /// Centered.
     Center,
+    /// Against the right (the left in right-to-left text).
     Right,
 }
 
+/// A line drawn with text.
 #[open_enum]
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Decoration {
+    /// No line.
     None,
+    /// A line under the text.
     Underline,
+    /// A line through the text.
     LineThrough,
 }
 
+/// A change of case for display, as CSS `text-transform`.
 #[open_enum]
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Transform {
+    /// As written.
     None,
+    /// All uppercase.
     Upper,
+    /// All lowercase.
     Lower,
+    /// Each word's first letter uppercase.
     Capitalize,
 }
 
+/// The height of a line of text.
 #[open_enum]
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum LineHeight {
     /// A multiple of the font size.
     Relative(f32),
+    /// Logical pixels.
     Px(f32),
 }
 
@@ -358,8 +418,11 @@ pub enum LineHeight {
 /// an origin given as fractions of the element's box.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Transform2 {
+    /// The offset in logical pixels, x and y.
     pub translate: [f32; 2],
+    /// The scale factor along x and y (1: unscaled).
     pub scale: [f32; 2],
+    /// The point it scales about, as fractions of the box (0.5: the center).
     pub origin: [f32; 2],
     /// Degrees, clockwise (CSS `rotate`), about the origin, after the
     /// translation and scale.
@@ -376,11 +439,17 @@ impl Default for Transform2 {
 /// color; `inset` draws it inside the box.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Shadow {
+    /// The horizontal offset in logical pixels.
     pub x: f32,
+    /// The vertical offset in logical pixels.
     pub y: f32,
+    /// The blur radius in logical pixels.
     pub blur: f32,
+    /// How far the shadow grows past the box before it blurs.
     pub spread: f32,
+    /// The shadow's color.
     pub color: Rgba,
+    /// Drawn inside the box instead of behind it.
     pub inset: bool,
 }
 
@@ -395,17 +464,27 @@ impl Shadow {
 /// Inherited text properties. `None` inherits from the parent.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct TextStyle {
+    /// Font size in logical pixels.
     pub size: Option<f32>,
+    /// Line box height.
     pub line_height: Option<LineHeight>,
+    /// Font weight, 100 to 900 (400 regular, 700 bold).
     pub weight: Option<u16>,
+    /// Text color.
     pub color: Option<Rgba>,
+    /// Horizontal alignment of the lines.
     pub align: Option<TextAlign>,
+    /// Italic.
     pub italic: Option<bool>,
+    /// Underline or strikethrough.
     pub decoration: Option<Decoration>,
+    /// Case change: upper, lower or capitalized.
     pub transform: Option<Transform>,
     /// Letter spacing in em.
     pub tracking: Option<f32>,
+    /// Kept on one line instead of wrapping.
     pub no_wrap: Option<bool>,
+    /// Cut to one line ending in an ellipsis when it does not fit (`truncate`).
     pub ellipsis: Option<bool>,
     /// At most this many lines, the last ending in an ellipsis when text was
     /// cut (`line_clamp`); 0 for no limit.
@@ -475,25 +554,42 @@ pub(crate) fn default_leading(size: f32) -> f32 {
 /// Text properties with inheritance applied.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct ResolvedText {
+    /// Font size in logical pixels.
     pub size: f32,
+    /// Line box height in logical pixels.
     pub line_height: f32,
+    /// Font weight, 100 to 900.
     pub weight: u16,
+    /// Text color.
     pub color: Rgba,
+    /// Horizontal alignment of the lines.
     pub align: TextAlign,
+    /// Italic.
     pub italic: bool,
+    /// Underline or strikethrough.
     pub decoration: Decoration,
+    /// Case change.
     pub transform: Transform,
+    /// Letter spacing in em.
     pub tracking: f32,
+    /// Kept on one line instead of wrapping.
     pub no_wrap: bool,
+    /// Cut to one line ending in an ellipsis when it does not fit.
     pub ellipsis: bool,
     /// At most this many lines (0: no limit).
     pub line_clamp: u16,
+    /// How wrapping lines are chosen.
     pub wrap: crate::text::TextWrap,
+    /// An ellipsis in the middle instead of at the end.
     pub middle: bool,
+    /// The font shrinks so the text fits on one line.
     pub fit: bool,
     /// A [`font_stack`](crate::text::font_stack) key; 0 for any face.
     pub font: u16,
+    /// OpenType features turned on ([`FontFeature`](crate::text::FontFeature)
+    /// bits).
     pub features: u32,
+    /// The width axis, in percent (100: normal).
     pub stretch: f32,
 }
 
@@ -549,14 +645,19 @@ impl Default for ResolvedText {
 /// An element's computed style.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Style {
+    /// How its children are laid out: a sequence, a grid or an overlay.
     pub display: Display,
+    /// Whether a sequence runs as a row or a column.
     pub direction: Direction,
+    /// Its children in reverse order along the direction.
     pub reverse: bool,
+    /// Its children wrap onto further lines when they do not fit.
     pub wrap: bool,
     /// A grid's columns (`grid_cols`); `None` is one column.
     pub grid_columns: Option<craft_layout::MainAxisCellSize>,
     /// A grid's rows (`grid_rows`); `None` is equal rows.
     pub grid_rows: Option<craft_layout::GridTracks>,
+    /// How many grid columns the item spans (1 by default).
     pub col_span: u16,
     /// Explicit placement: start lines, row span, named area.
     pub grid_place: GridPlace,
@@ -569,31 +670,47 @@ pub struct Style {
     /// A wrap's line breaking and last line (`flex_wrap_balance`,
     /// `wrap_last_line`).
     pub wrap_lines: crate::style::WrapLines,
+    /// Whether it is laid out in flow or placed by its insets.
     pub position: Position,
     /// Top, right, bottom, left.
     pub inset: [Option<Inset>; 4],
     /// `-translate-x-1/2` and `-translate-y-1/2`: anchor at the center.
     pub center_anchor: [bool; 2],
+    /// Its width.
     pub width: Length,
+    /// Its height.
     pub height: Length,
+    /// Its smallest width.
     pub min_w: Option<Length>,
+    /// Its smallest height.
     pub min_h: Option<Length>,
+    /// Its largest width.
     pub max_w: Option<Length>,
+    /// Its largest height.
     pub max_h: Option<Length>,
     /// Width over height.
     pub aspect: Option<f32>,
     /// Top, right, bottom, left.
     pub padding: [f32; 4],
+    /// Top, right, bottom, left.
     pub margin: [MarginValue; 4],
     /// Column gap and row gap.
     pub gap: [f32; 2],
+    /// How its children are spaced along the main axis.
     pub justify: Justify,
+    /// How its children are aligned across the main axis.
     pub items: Align,
     /// Alignment of its children along x and y, whatever its direction
     /// (`align_x`, `align_y`): over `justify` and `items` on that axis.
     pub align_x: Option<Align>,
+    /// Alignment of its children along y, whatever its direction (see
+    /// `align_x`).
     pub align_y: Option<Align>,
+    /// Its own alignment across its parent's main axis, over the parent's
+    /// `items`.
     pub self_align: Option<Align>,
+    /// How much of its parent's free space it takes, as a share against its
+    /// siblings (0: none).
     pub grow: f32,
     /// Where the item goes among its siblings for layout and paint: by
     /// `order`, ties in source order. Reading and Tab order stay in source
@@ -617,14 +734,18 @@ pub struct Style {
     /// The item's size along its parent's main axis before it grows or
     /// shrinks, over its width or height there.
     pub basis: Option<Length>,
+    /// Its stacking order among its siblings: higher paints on top.
     pub z: i32,
+    /// Its background fill; `None` is transparent.
     pub bg: Option<Background>,
     /// The tint mixed into `bg` (`Styled::tint`; a kit state's over an
     /// app's own background), and how much: kept for the inspector.
     pub tint: Option<(Rgba, f32)>,
+    /// Border widths: top, right, bottom, left.
     pub border: [f32; 4],
     /// Top, right, bottom, left; `None` is the theme's border color.
     pub border_color: [Option<Rgba>; 4],
+    /// The border is drawn dashed.
     pub dashed: bool,
     /// Top-left, top-right, bottom-right, bottom-left.
     pub radius: [f32; 4],
@@ -665,12 +786,20 @@ pub struct Style {
     pub outline: [f32; 4],
     /// The gap between the border box and the outline (`outline-offset`).
     pub outline_offset: f32,
+    /// The outline's color; `None` is the theme's ring color.
     pub outline_color: Option<Rgba>,
+    /// The outline is drawn dashed.
     pub outline_dashed: bool,
+    /// How opaque it and its subtree are, 0 to 1.
     pub opacity: f32,
+    /// What overflows it is clipped (`overflow_hidden`).
     pub clip: bool,
+    /// Its text properties, inherited by its descendants.
     pub text: TextStyle,
+    /// A pointing-hand cursor over it.
     pub cursor_pointer: bool,
+    /// Whether it takes pointer events (on by default; off, they pass through
+    /// to what is under it).
     pub pointer_events: bool,
     /// How far, in logical pixels, the area that takes pointer events
     /// reaches past the painted shape on every side (`hit_slop`).
@@ -685,6 +814,7 @@ pub struct Style {
 #[open_enum]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Background {
+    /// A solid color.
     Solid(Rgba),
     /// A CSS linear gradient: its angle in degrees and its color stops.
     Linear(f32, Vec<(f32, Rgba)>),
@@ -858,12 +988,19 @@ pub(crate) use crate::inherit::{Inherit, Lookup, Terminal};
 /// every rule.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct LayoutEdit {
+    /// Replaces `LayoutDefaults::row_items`.
     pub row_items: Option<Shrink>,
+    /// Replaces `LayoutDefaults::row_items_keep_content`.
     pub row_items_keep_content: Option<bool>,
+    /// Replaces `LayoutDefaults::column_items`.
     pub column_items: Option<Shrink>,
+    /// Replaces `LayoutDefaults::stretch_in_fitted_parent`.
     pub stretch_in_fitted_parent: Option<bool>,
+    /// Replaces `LayoutDefaults::min_content_inherits`.
     pub min_content_inherits: Option<bool>,
+    /// Replaces `LayoutDefaults::scroll_containers_shrink`.
     pub scroll_containers_shrink: Option<bool>,
+    /// Replaces `LayoutDefaults::dir`.
     pub dir: Option<Dir>,
     /// How the element inherits (and, passing down, its descendants).
     pub inherit: Option<Inherit<LayoutDefaults>>,

@@ -13,105 +13,205 @@ use crate::open_enum;
 #[open_enum]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum ColorToken {
+    ///     pub accent: crate::style::Color,
     Accent,
+    ///     pub accent_foreground: crate::style::Color,
     AccentForeground,
+    ///     pub accordion: crate::style::Color,
     Accordion,
+    ///     pub background: crate::style::Color,
     Background,
+    ///     pub blue: crate::style::Color,
     BaseBlue,
+    ///     pub blue_light: crate::style::Color,
     BaseBlueLight,
+    ///     pub cyan: crate::style::Color,
     BaseCyan,
+    ///     pub cyan_light: crate::style::Color,
     BaseCyanLight,
+    ///     pub green: crate::style::Color,
     BaseGreen,
+    ///     pub green_light: crate::style::Color,
     BaseGreenLight,
+    ///     pub magenta: crate::style::Color,
     BaseMagenta,
+    ///     pub magenta_light: crate::style::Color,
     BaseMagentaLight,
+    ///     pub red: crate::style::Color,
     BaseRed,
+    ///     pub red_light: crate::style::Color,
     BaseRedLight,
+    ///     pub yellow: crate::style::Color,
     BaseYellow,
+    ///     pub yellow_light: crate::style::Color,
     BaseYellowLight,
+    ///     pub border: crate::style::Color,
     Border,
+    ///     pub caret: crate::style::Color,
     Caret,
+    ///     pub chart_1: crate::style::Color,
     Chart1,
+    ///     pub chart_2: crate::style::Color,
     Chart2,
+    ///     pub chart_3: crate::style::Color,
     Chart3,
+    ///     pub chart_4: crate::style::Color,
     Chart4,
+    ///     pub chart_5: crate::style::Color,
     Chart5,
+    ///     pub chart_bearish: crate::style::Color,
     ChartBearish,
+    ///     pub chart_bullish: crate::style::Color,
     ChartBullish,
+    ///     pub chart_grid: crate::style::Color,
     ChartGrid,
+    ///     pub danger: crate::style::Color,
     Danger,
+    ///     pub danger_foreground: crate::style::Color,
     DangerForeground,
+    ///     pub description_list_label_foreground: crate::style::Color,
     DescriptionListLabelForeground,
+    ///     pub drag_border: crate::style::Color,
     DragBorder,
+    ///     pub drop_target: crate::style::Color,
     DropTarget,
+    ///     pub foreground: crate::style::Color,
     Foreground,
+    ///     pub group_box: crate::style::Color,
     GroupBox,
+    ///     pub group_box_foreground: crate::style::Color,
     GroupBoxForeground,
+    ///     pub info: crate::style::Color,
     Info,
+    ///     pub info_foreground: crate::style::Color,
     InfoForeground,
+    ///     pub input: crate::style::Color,
     InputBorder,
+    ///     pub link_active: crate::style::Color,
     LinkActiveForeground,
+    ///     pub link: crate::style::Color,
     LinkForeground,
+    ///     pub link_hover: crate::style::Color,
     LinkHoverForeground,
+    ///     pub list_active: crate::style::Color,
     ListActive,
+    ///     pub list_active_border: crate::style::Color,
     ListActiveBorder,
+    ///     pub list: crate::style::Color,
     List,
+    ///     pub list_even: crate::style::Color,
     ListEven,
+    ///     pub list_head: crate::style::Color,
     ListHead,
+    ///     pub list_highlight_foreground: crate::style::Color,
     ListHighlightForeground,
+    ///     pub list_hover: crate::style::Color,
     ListHover,
+    ///     pub muted: crate::style::Color,
     Muted,
+    ///     pub muted_foreground: crate::style::Color,
     MutedForeground,
+    ///     pub overlay: crate::style::Color,
     Overlay,
+    ///     pub popover: crate::style::Color,
     Popover,
+    ///     pub popover_foreground: crate::style::Color,
     PopoverForeground,
+    ///     pub primary_active: crate::style::Color,
     PrimaryActive,
+    ///     pub primary: crate::style::Color,
     Primary,
+    ///     pub primary_foreground: crate::style::Color,
     PrimaryForeground,
+    ///     pub primary_hover: crate::style::Color,
     PrimaryHover,
+    ///     pub progress_bar: crate::style::Color,
     ProgressBar,
+    ///     pub ring: crate::style::Color,
     Ring,
+    ///     pub scrollbar: crate::style::Color,
     Scrollbar,
+    ///     pub scrollbar_thumb: crate::style::Color,
     ScrollbarThumb,
+    ///     pub scrollbar_thumb_hover: crate::style::Color,
     ScrollbarThumbHover,
+    ///     pub secondary_active: crate::style::Color,
     SecondaryActive,
+    ///     pub secondary: crate::style::Color,
     Secondary,
+    ///     pub secondary_foreground: crate::style::Color,
     SecondaryForeground,
+    ///     pub secondary_hover: crate::style::Color,
     SecondaryHover,
+    ///     pub selection: crate::style::Color,
     Selection,
+    ///     pub sidebar_accent: crate::style::Color,
     SidebarAccent,
+    ///     pub sidebar_accent_foreground: crate::style::Color,
     SidebarAccentForeground,
+    ///     pub sidebar: crate::style::Color,
     Sidebar,
+    ///     pub sidebar_border: crate::style::Color,
     SidebarBorder,
+    ///     pub sidebar_foreground: crate::style::Color,
     SidebarForeground,
+    ///     pub sidebar_primary: crate::style::Color,
     SidebarPrimary,
+    ///     pub sidebar_primary_foreground: crate::style::Color,
     SidebarPrimaryForeground,
+    ///     pub skeleton: crate::style::Color,
     Skeleton,
+    ///     pub slider_bar: crate::style::Color,
     SliderBar,
+    ///     pub slider_thumb: crate::style::Color,
     SliderThumb,
+    ///     pub status_bar: crate::style::Color,
     StatusBar,
+    ///     pub status_bar_border: crate::style::Color,
     StatusBarBorder,
+    ///     pub success: crate::style::Color,
     Success,
+    ///     pub success_foreground: crate::style::Color,
     SuccessForeground,
+    ///     pub switch: crate::style::Color,
     Switch,
+    ///     pub tab_active: crate::style::Color,
     TabActive,
+    ///     pub tab_active_foreground: crate::style::Color,
     TabActiveForeground,
+    ///     pub tab: crate::style::Color,
     Tab,
+    ///     pub tab_foreground: crate::style::Color,
     TabForeground,
+    ///     pub tab_bar: crate::style::Color,
     TabBar,
+    ///     pub tab_bar_segmented: crate::style::Color,
     TabBarSegmented,
+    ///     pub table_active: crate::style::Color,
     TableActive,
+    ///     pub table_active_border: crate::style::Color,
     TableActiveBorder,
+    ///     pub table: crate::style::Color,
     Table,
+    ///     pub table_even: crate::style::Color,
     TableEven,
+    ///     pub table_head: crate::style::Color,
     TableHead,
+    ///     pub table_head_foreground: crate::style::Color,
     TableHeadForeground,
+    ///     pub table_hover: crate::style::Color,
     TableHover,
+    ///     pub table_row_border: crate::style::Color,
     TableRowBorder,
+    ///     pub title_bar: crate::style::Color,
     TitleBar,
+    ///     pub title_bar_border: crate::style::Color,
     TitleBarBorder,
+    ///     pub warning: crate::style::Color,
     Warning,
+    ///     pub warning_foreground: crate::style::Color,
     WarningForeground,
+    ///     pub window_border: crate::style::Color,
     WindowBorder,
 }
 
@@ -547,105 +647,205 @@ pub(crate) const DARK: &[(u32, f32)] = &[
 /// Each is a token resolved against the current theme where it is used.
 #[derive(Clone, Copy, Debug)]
 pub struct ThemeColors {
+    /// Background for hovered or highlighted items, such as menu rows.
     pub accent: crate::style::Color,
+    /// Text on an accent background.
     pub accent_foreground: crate::style::Color,
+    /// Background of an accordion.
     pub accordion: crate::style::Color,
+    /// Background of the window.
     pub background: crate::style::Color,
+    /// Base blue.
     pub blue: crate::style::Color,
+    /// Light tint of the base blue.
     pub blue_light: crate::style::Color,
+    /// Base cyan.
     pub cyan: crate::style::Color,
+    /// Light tint of the base cyan.
     pub cyan_light: crate::style::Color,
+    /// Base green.
     pub green: crate::style::Color,
+    /// Light tint of the base green.
     pub green_light: crate::style::Color,
+    /// Base magenta.
     pub magenta: crate::style::Color,
+    /// Light tint of the base magenta.
     pub magenta_light: crate::style::Color,
+    /// Base red.
     pub red: crate::style::Color,
+    /// Light tint of the base red.
     pub red_light: crate::style::Color,
+    /// Base yellow.
     pub yellow: crate::style::Color,
+    /// Light tint of the base yellow.
     pub yellow_light: crate::style::Color,
+    /// Default border color.
     pub border: crate::style::Color,
+    /// The text cursor in inputs.
     pub caret: crate::style::Color,
+    /// First chart series color.
     pub chart_1: crate::style::Color,
+    /// Second chart series color.
     pub chart_2: crate::style::Color,
+    /// Third chart series color.
     pub chart_3: crate::style::Color,
+    /// Fourth chart series color.
     pub chart_4: crate::style::Color,
+    /// Fifth chart series color.
     pub chart_5: crate::style::Color,
+    /// Falling values in a chart, such as a down candle.
     pub chart_bearish: crate::style::Color,
+    /// Rising values in a chart, such as an up candle.
     pub chart_bullish: crate::style::Color,
+    /// Grid lines in a chart.
     pub chart_grid: crate::style::Color,
+    /// Destructive actions and errors.
     pub danger: crate::style::Color,
+    /// Text on a danger background.
     pub danger_foreground: crate::style::Color,
+    /// Label text in a description list.
     pub description_list_label_foreground: crate::style::Color,
+    /// Border shown on an item while it is dragged.
     pub drag_border: crate::style::Color,
+    /// Highlight of a place where a dragged item can be dropped.
     pub drop_target: crate::style::Color,
+    /// Default text color.
     pub foreground: crate::style::Color,
+    /// Background of a group box.
     pub group_box: crate::style::Color,
+    /// Text in a group box.
     pub group_box_foreground: crate::style::Color,
+    /// Informational messages.
     pub info: crate::style::Color,
+    /// Text on an info background.
     pub info_foreground: crate::style::Color,
+    /// Border of text inputs and other form controls.
     pub input: crate::style::Color,
+    /// Link text while it is pressed.
     pub link_active: crate::style::Color,
+    /// Link text.
     pub link: crate::style::Color,
+    /// Link text under the pointer.
     pub link_hover: crate::style::Color,
+    /// Background of the selected list row.
     pub list_active: crate::style::Color,
+    /// Border of the selected list row.
     pub list_active_border: crate::style::Color,
+    /// Background of a list.
     pub list: crate::style::Color,
+    /// Background of even list rows, for striping.
     pub list_even: crate::style::Color,
+    /// Background of a list header.
     pub list_head: crate::style::Color,
+    /// Matched text in a filtered list.
     pub list_highlight_foreground: crate::style::Color,
+    /// Background of the list row under the pointer.
     pub list_hover: crate::style::Color,
+    /// Background of subdued areas.
     pub muted: crate::style::Color,
+    /// Secondary, de-emphasized text.
     pub muted_foreground: crate::style::Color,
+    /// Backdrop behind modal dialogs and sheets.
     pub overlay: crate::style::Color,
+    /// Background of popovers, menus and tooltips.
     pub popover: crate::style::Color,
+    /// Text in popovers, menus and tooltips.
     pub popover_foreground: crate::style::Color,
+    /// Primary buttons while pressed.
     pub primary_active: crate::style::Color,
+    /// Background of primary buttons and other main actions.
     pub primary: crate::style::Color,
+    /// Text on a primary background.
     pub primary_foreground: crate::style::Color,
+    /// Primary buttons under the pointer.
     pub primary_hover: crate::style::Color,
+    /// The filled part of a progress bar.
     pub progress_bar: crate::style::Color,
+    /// Focus ring around the focused control.
     pub ring: crate::style::Color,
+    /// Scrollbar track.
     pub scrollbar: crate::style::Color,
+    /// Scrollbar thumb.
     pub scrollbar_thumb: crate::style::Color,
+    /// Scrollbar thumb under the pointer.
     pub scrollbar_thumb_hover: crate::style::Color,
+    /// Secondary buttons while pressed.
     pub secondary_active: crate::style::Color,
+    /// Background of secondary buttons.
     pub secondary: crate::style::Color,
+    /// Text on a secondary background.
     pub secondary_foreground: crate::style::Color,
+    /// Secondary buttons under the pointer.
     pub secondary_hover: crate::style::Color,
+    /// Background of selected text.
     pub selection: crate::style::Color,
+    /// Background of the active or hovered sidebar item.
     pub sidebar_accent: crate::style::Color,
+    /// Text on a sidebar accent background.
     pub sidebar_accent_foreground: crate::style::Color,
+    /// Background of a sidebar.
     pub sidebar: crate::style::Color,
+    /// Border of a sidebar.
     pub sidebar_border: crate::style::Color,
+    /// Text in a sidebar.
     pub sidebar_foreground: crate::style::Color,
+    /// Primary accents in a sidebar.
     pub sidebar_primary: crate::style::Color,
+    /// Text on a sidebar primary background.
     pub sidebar_primary_foreground: crate::style::Color,
+    /// Placeholder blocks shown while content loads.
     pub skeleton: crate::style::Color,
+    /// The filled track of a slider.
     pub slider_bar: crate::style::Color,
+    /// The handle of a slider.
     pub slider_thumb: crate::style::Color,
+    /// Background of a status bar.
     pub status_bar: crate::style::Color,
+    /// Border of a status bar.
     pub status_bar_border: crate::style::Color,
+    /// Success messages and states.
     pub success: crate::style::Color,
+    /// Text on a success background.
     pub success_foreground: crate::style::Color,
+    /// Track of a switch when it is off.
     pub switch: crate::style::Color,
+    /// Background of the selected tab.
     pub tab_active: crate::style::Color,
+    /// Text of the selected tab.
     pub tab_active_foreground: crate::style::Color,
+    /// Background of an unselected tab.
     pub tab: crate::style::Color,
+    /// Text of an unselected tab.
     pub tab_foreground: crate::style::Color,
+    /// Background of a tab bar.
     pub tab_bar: crate::style::Color,
+    /// Background of a segmented tab bar.
     pub tab_bar_segmented: crate::style::Color,
+    /// Background of the selected table row.
     pub table_active: crate::style::Color,
+    /// Border of the selected table row.
     pub table_active_border: crate::style::Color,
+    /// Background of a table.
     pub table: crate::style::Color,
+    /// Background of even table rows, for striping.
     pub table_even: crate::style::Color,
+    /// Background of a table header.
     pub table_head: crate::style::Color,
+    /// Text in a table header.
     pub table_head_foreground: crate::style::Color,
+    /// Background of the table row under the pointer.
     pub table_hover: crate::style::Color,
+    /// Lines between table rows.
     pub table_row_border: crate::style::Color,
+    /// Background of the title bar.
     pub title_bar: crate::style::Color,
+    /// Border under the title bar.
     pub title_bar_border: crate::style::Color,
+    /// Warning messages and states.
     pub warning: crate::style::Color,
+    /// Text on a warning background.
     pub warning_foreground: crate::style::Color,
+    /// Border around the window.
     pub window_border: crate::style::Color,
 }
 

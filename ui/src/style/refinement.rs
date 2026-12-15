@@ -19,7 +19,9 @@ use crate::open_enum;
 #[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Color {
+    /// A fixed color.
     Fixed(Rgba),
+    /// A theme token, at an alpha.
     Token(crate::theme::ColorToken, f32),
     /// A color computed from others when the theme resolves it: a mix
     /// ([`Color::mix`]) or a contrast ([`contrast_color`](super::contrast_color)).
@@ -31,6 +33,7 @@ pub enum Color {
 #[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FontChoice {
+    /// A theme's font role.
     Token(crate::theme::FontToken),
     /// A [`font_stack`](crate::text::font_stack) key.
     Stack(u16),
@@ -40,7 +43,9 @@ pub enum FontChoice {
 #[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum BaseColor {
+    /// A fixed color.
     Fixed(Rgba),
+    /// A theme token, at an alpha.
     Token(crate::theme::ColorToken, f32),
 }
 
@@ -86,6 +91,7 @@ impl Color {
         }
     }
 
+    /// The concrete color under `theme`.
     pub fn resolve(self, theme: &Theme) -> Rgba {
         match self {
             Color::Fixed(color) => color,
@@ -121,6 +127,7 @@ impl From<Rgba> for Color {
 #[open_enum]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fill {
+    /// A solid color.
     Color(Color),
     /// The angle in degrees (CSS convention: 90 is left to right) and the
     /// color stops.
@@ -165,22 +172,34 @@ fn resolve_stops(stops: &[(f32, Color)], theme: &Theme) -> Vec<(f32, Rgba)> {
 pub struct FontWeight(pub u16);
 
 impl FontWeight {
+    /// Weight 100.
     pub const THIN: FontWeight = FontWeight(100);
+    /// Weight 200.
     pub const EXTRA_LIGHT: FontWeight = FontWeight(200);
+    /// Weight 300.
     pub const LIGHT: FontWeight = FontWeight(300);
+    /// Weight 400, the regular weight.
     pub const NORMAL: FontWeight = FontWeight(400);
+    /// Weight 500.
     pub const MEDIUM: FontWeight = FontWeight(500);
+    /// Weight 600.
     pub const SEMIBOLD: FontWeight = FontWeight(600);
+    /// Weight 700, bold.
     pub const BOLD: FontWeight = FontWeight(700);
+    /// Weight 800.
     pub const EXTRA_BOLD: FontWeight = FontWeight(800);
+    /// Weight 900, the heaviest.
     pub const BLACK: FontWeight = FontWeight(900);
 }
 
 /// The value of an inset side.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum InsetValue {
+    /// Left to layout: the side is not pinned.
     Auto,
+    /// A distance in logical pixels.
     Px(f32),
+    /// A fraction of the containing block's size (0.5 is half).
     Frac(f32),
 }
 
@@ -424,60 +443,107 @@ impl RareText {
 /// directly; nothing is allocated except gradient stops.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StyleRefinement {
+    /// How the element lays out its children: a sequence, a grid, or none.
     pub display: Option<Display>,
+    /// The main axis, and whether it runs reversed.
     pub direction: Option<(Direction, bool)>,
+    /// Whether children wrap onto more lines.
     pub wrap: Option<bool>,
+    /// How many grid columns the element spans.
     pub col_span: Option<u16>,
+    /// Static, relative or absolute positioning.
     pub position: Option<Position>,
+    /// Top, right, bottom, left insets.
     pub inset: [Option<InsetValue>; 4],
+    /// Anchor at the center on x and y (`-translate-x-1/2`, `-translate-y-1/2`).
     pub center_anchor: [bool; 2],
+    /// The width.
     pub width: Option<Length>,
+    /// The height.
     pub height: Option<Length>,
+    /// The minimum width; `Some(None)` clears it.
     pub min_w: Option<Option<Length>>,
+    /// The minimum height; `Some(None)` clears it.
     pub min_h: Option<Option<Length>>,
+    /// The maximum width; `Some(None)` clears it.
     pub max_w: Option<Option<Length>>,
+    /// The maximum height; `Some(None)` clears it.
     pub max_h: Option<Option<Length>>,
+    /// Width over height; `Some(None)` clears it.
     pub aspect: Option<Option<f32>>,
+    /// Top, right, bottom, left padding, in logical pixels.
     pub padding: [Option<f32>; 4],
+    /// Top, right, bottom, left margins.
     pub margin: [Option<MarginValue>; 4],
     /// Column and row gaps: a length, or a spacing token the element's
     /// theme resolves when its style is.
     pub gap: [Option<super::Spacing>; 2],
+    /// How children are spaced along the main axis.
     pub justify: Option<Justify>,
+    /// How children are aligned on the cross axis.
     pub items: Option<Align>,
+    /// Alignment of the children along x, whatever the direction.
     pub align_x: Option<Align>,
+    /// Alignment of the children along y, whatever the direction.
     pub align_y: Option<Align>,
+    /// The element's own cross-axis alignment, over its parent's; `Some(None)` clears it.
     pub self_align: Option<Option<Align>>,
+    /// How much of the free space along the main axis the element takes.
     pub grow: Option<f32>,
+    /// The stacking order: higher draws on top.
     pub z: Option<i32>,
+    /// The background fill; `Some(None)` removes it.
     pub bg: Option<Option<Fill>>,
+    /// Top, right, bottom, left border widths, in logical pixels.
     pub border: [Option<f32>; 4],
     /// Every side's border color.
     pub border_color: Option<Color>,
     /// What few styles set, boxed: single sides' border colors and box
     /// shadows.
     pub rare: Option<Box<Rare>>,
+    /// Whether the border is dashed.
     pub dashed: Option<bool>,
+    /// Top-left, top-right, bottom-right, bottom-left corner radii.
     pub radius: [Option<CornerRadius>; 4],
+    /// Top, right, bottom, left outline widths, in logical pixels.
     pub outline: [Option<f32>; 4],
+    /// The gap between the border box and the outline.
     pub outline_offset: Option<f32>,
+    /// The outline's color.
     pub outline_color: Option<Color>,
+    /// Whether the outline is dashed.
     pub outline_dashed: Option<bool>,
+    /// The element's opacity, from 0 to 1.
     pub opacity: Option<f32>,
+    /// Whether children are clipped to the element's box.
     pub clip: Option<bool>,
+    /// The font size, and the line height it brings if any.
     pub text_size: Option<(f32, Option<f32>)>,
+    /// The line height.
     pub leading: Option<LineHeight>,
+    /// The font weight (100 to 900).
     pub weight: Option<u16>,
+    /// The text color.
     pub text_color: Option<Color>,
+    /// The text alignment.
     pub text_align: Option<TextAlign>,
+    /// Whether the text is italic.
     pub italic: Option<bool>,
+    /// Underline, line-through or none.
     pub decoration: Option<Decoration>,
+    /// Uppercase, lowercase, capitalize or none.
     pub transform: Option<Transform>,
+    /// Letter spacing, in ems.
     pub tracking: Option<f32>,
+    /// Whether text stays on one line.
     pub no_wrap: Option<bool>,
+    /// Whether text that overflows ends in an ellipsis.
     pub ellipsis: Option<bool>,
+    /// Whether the pointer shows a hand over the element.
     pub cursor_pointer: Option<bool>,
+    /// Whether the element takes pointer events.
     pub pointer_events: Option<bool>,
+    /// Whether the element is painted and hit: `false` is `invisible()`.
     pub visible: Option<bool>,
 }
 
@@ -905,6 +971,7 @@ impl StyleRefinement {
         layers
     }
 
+    /// Whether the refinement sets nothing.
     pub fn is_empty(&self) -> bool {
         *self == StyleRefinement::default()
     }

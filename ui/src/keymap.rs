@@ -47,13 +47,18 @@ pub enum KitAction {
     FocusNext,
     /// Move focus to the previous stop (Shift-Tab).
     FocusPrevious,
-    /// Move within a widget: a menu, list, tab bar, radio group or slider.
+    /// Move up (Up arrow) within a widget: a menu, list, tab bar, radio
+    /// group or slider.
     Up,
+    /// Move down (Down arrow).
     Down,
+    /// Move left (Left arrow).
     Left,
+    /// Move right (Right arrow).
     Right,
-    /// To the first or last item.
+    /// To the first item.
     First,
+    /// To the last item.
     Last,
     /// Open the focused element's context menu (Menu, Shift-F10).
     ContextMenu,
@@ -94,11 +99,13 @@ impl Shortcut {
         Shortcut { primary: true, ..Shortcut::new(key) }
     }
 
+    /// With Shift held too.
     pub const fn shift(mut self) -> Self {
         self.shift = true;
         self
     }
 
+    /// With Alt (Option on macOS) held too.
     pub const fn alt(mut self) -> Self {
         self.alt = true;
         self
@@ -116,6 +123,7 @@ impl Shortcut {
         self
     }
 
+    /// The key pressed, without its modifiers.
     pub const fn key(&self) -> &Key {
         &self.key
     }

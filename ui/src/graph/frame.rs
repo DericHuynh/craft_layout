@@ -100,7 +100,9 @@ pub(crate) use self::index::*;
 /// them (`proofs/repaint.rs`, `moved_repaint_is_full_repaint`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PixelMove {
+    /// The device-pixel rectangle the pixels are copied from.
     pub src: IRect,
+    /// How far they move, in device pixels.
     pub by: (i32, i32),
 }
 
@@ -134,6 +136,7 @@ pub struct Frame {
     /// texture of its own and shows the canvas with the layers over it,
     /// composited again within `composite`.
     pub composited: bool,
+    /// With compositing on: the device-pixel rectangles where the canvas and its layers are composited again.
     pub composite: Vec<IRect>,
 }
 

@@ -22,6 +22,7 @@ impl<'b> Styled for Field<'b> {
 }
 
 impl<'b> Field<'b> {
+    /// A field labelled `label` over `input`.
     pub fn new(label: impl Into<crate::rx::Text>, input: crate::rx::text_input::TextInput<'b>) -> Self { Field { label: label.into(), input, description: None, id: None, style: StyleRefinement::default() } }
 }
 
@@ -195,6 +196,7 @@ impl<V: 'static> Styled for RadioGroup<'_, V> {
 }
 
 impl<'b, V: Clone + PartialEq + 'static> RadioGroup<'b, V> {
+    /// A group choosing into `value`, stacked vertically, with no options yet.
     pub fn new(value: impl super::IntoBinding<'b, Option<V>>) -> Self {
         RadioGroup {
             options: Vec::new(),
@@ -202,8 +204,11 @@ impl<'b, V: Clone + PartialEq + 'static> RadioGroup<'b, V> {
             vertical: true, disabled: None, id: None, style: StyleRefinement::default(),
         }
     }
+    /// A radio choosing `value`, labelled `label`.
     pub fn option(mut self, value: V, label: impl Into<crate::rx::Text>) -> Self { self.options.push((value, label.into())); self }
+    /// Options side by side.
     pub fn horizontal(mut self) -> Self { self.vertical = false; self }
+    /// Options stacked (the default).
     pub fn vertical(mut self) -> Self { self.vertical = true; self }
 }
 
@@ -284,12 +289,14 @@ impl Styled for Radio<'_> {
 }
 
 impl<'b> Radio<'b> {
+    /// A radio that shows checked while `checked` holds.
     pub fn new(checked: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { Radio { checked: Box::new(checked), on_click: None, label: None, accessibility_label: None, disabled: None, id: None, style: StyleRefinement::default() } }
     /// What assistive technology reads, instead of the visible label.
     pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.accessibility_label = Some(super::Prop::Const(text.into())); self }
     /// What assistive technology reads, following cells: a row's control
     /// named after its record (`move |cx| Msg::MarkDone { title: cx[t.title].clone() }`).
     pub fn accessibility_label_with<W: Into<crate::rx::Text>>(mut self, name: impl Fn(&Ctx<'b>) -> W + 'b) -> Self { self.accessibility_label = Some(super::Prop::Rule(Box::new(move |cx| name(cx).into()))); self }
+    /// Runs `f` when chosen (a click on a radio already checked does nothing).
     pub fn on_click(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click = Some(Box::new(f)); self }
 }
 
@@ -337,12 +344,17 @@ impl Styled for Slider<'_> {
 }
 
 impl<'b> Slider<'b> {
+    /// A slider over `value`, from 0 to 100 in steps of 1.
     pub fn new(value: impl super::IntoBinding<'b, f32>) -> Self {
         Slider { value: value.into_binding(), min: 0.0, max: 100.0, step: 1.0, disabled: None, name: None, id: None, style: StyleRefinement::default() }
     }
+    /// From `min` to `max`.
     pub fn range(mut self, min: f32, max: f32) -> Self { self.min = min; self.max = max; self }
+    /// Its lowest value (0 by default).
     pub fn min(mut self, min: f32) -> Self { self.min = min; self }
+    /// Its highest value (100 by default).
     pub fn max(mut self, max: f32) -> Self { self.max = max; self }
+    /// How far one step moves it (1 by default).
     pub fn step(mut self, step: f32) -> Self { self.step = step; self }
     /// What assistive technology calls it: a slider shows no words of its
     /// own, so one without a name is read as just "slider".
@@ -405,6 +417,7 @@ impl<'b> From<Slider<'b>> for View<'b> {
 /// replaces and which closes the list) or several (`Vec<T>`, the kit's
 /// `Combobox`: a choice adds or removes an item and the list stays open).
 pub trait Choice: Clone + PartialEq + 'static {
+    /// What is chosen from: the type of one item.
     type Item: Clone + PartialEq + 'static;
     /// Several items (the list stays open while choosing).
     const MANY: bool;
@@ -497,10 +510,12 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> Select<'b, T, V> {
     pub fn clearable(mut self) -> Self { self.clearable = true; self }
     /// Names items with `label` instead of their [`ItemText`](crate::rx::ItemText).
     pub fn label_with<L: Into<crate::rx::Text>>(mut self, label: impl Fn(&Ctx<'b>, &T) -> L + 'b) -> Self { self.label = Box::new(move |cx, item| label(cx, item).into()); self }
+    /// The items to choose from, fixed.
     pub fn items(mut self, items: impl IntoIterator<Item = T>) -> Self { let items: Vec<T> = items.into_iter().collect(); self.items = Box::new(move |_: &Ctx<'b>| items.clone()); self }
     /// Items that follow cells; a chosen value no longer among them is
     /// cleared.
     pub fn items_with(mut self, f: impl Fn(&Ctx<'b>) -> Vec<T> + 'b) -> Self { self.items = Box::new(f); self }
+    /// Items shown but not choosable while `f` holds for them.
     pub fn disabled_items(mut self, f: impl Fn(&T) -> bool + 'b) -> Self { self.disabled_items = Some(Box::new(f)); self }
     /// What assistive technology reads instead of the placeholder (which
     /// still shows).
@@ -518,6 +533,8 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> Select<'b, T, V> {
     /// where the app says (else it starts empty each time the list opens):
     /// the app reads what is typed, or fills it in.
     pub fn query(mut self, query: impl super::IntoBinding<'b, String>) -> Self { self.query = Some(query.into_binding()); self }
+    /// What the trigger shows while nothing is chosen (the kit's "Select" by
+    /// default).
     pub fn placeholder(mut self, text: impl Into<crate::rx::Text>) -> Self { self.placeholder = text.into(); self }
     /// This select's `part` restyled over the recipe's look (the
     /// environment's, else the kit's): `.style_part(SelectPart::Option,
@@ -731,6 +748,8 @@ impl<'b> Styled for NumberInput<'b> {
 }
 
 impl<'b> NumberInput<'b> {
+    /// A number field over `value`: a number, or an `Option` of one, emptied as
+    /// `None`.
     pub fn new<T: Numeric>(value: impl super::IntoBinding<'b, T>) -> Self {
         let model = value.into_binding();
         let resolve = move |cx: &mut Ui<'b>| -> (Rule<'b, Option<f64>>, Box<dyn Fn(&mut Ctx<'b>, Option<f64>) + 'b>) {

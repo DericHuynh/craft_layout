@@ -33,6 +33,7 @@ pub use wasm_bindgen;
 #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
 pub use crate::local::Global;
 
+/// The frame buffer's command codes, each with the operands that follow it.
 pub mod op {
     /// `color full n`, then `n` passes `x0 y0 x1 y1 words` followed by
     /// `words` words of commands: the frame's damage, in device pixels. Each
@@ -52,9 +53,11 @@ pub mod op {
     pub const ICON: u32 = crate::wire::ICON;
     /// `x y w h r0 r1 r2 r3`.
     pub const PUSH_CLIP: u32 = crate::wire::PUSH_CLIP;
+    /// No operands: closes the innermost open clip, layer or transform.
     pub const POP_CLIP: u32 = crate::wire::POP_CLIP;
     /// `alpha`: a group composited at `alpha`, closed by `POP_CLIP`.
     pub const PUSH_LAYER: u32 = crate::wire::PUSH_LAYER;
+    /// `a b c d e f`: what follows, up to its `POP_CLIP`, is drawn through that matrix.
     pub const PUSH_TRANSFORM: u32 = crate::wire::PUSH_TRANSFORM;
     /// `x y`: whole device pixels what follows moves by (`i32` bits).
     pub const SHIFT: u32 = crate::wire::SHIFT;
@@ -481,15 +484,19 @@ impl WebApp {
 
     pub fn resize(&mut self, width: f32, height: f32) { self.device(Input::Resize(width, height)) }
 
+    /// The pointer moved to `(x, y)`.
     pub fn pointer_move(&mut self, x: f32, y: f32, modifiers: Modifiers) { self.device(Input::PointerMove { x, y, modifiers }) }
 
+    /// A mouse button went down at `(x, y)`.
     pub fn pointer_down(&mut self, x: f32, y: f32, button: MouseButton, modifiers: Modifiers) { self.device(Input::PointerDown { x, y, button, modifiers }) }
 
     /// The pointer left the canvas: nothing is hovered.
     pub fn pointer_leave(&mut self) { self.device(Input::PointerLeave) }
 
+    /// A mouse button came up at `(x, y)`.
     pub fn pointer_up(&mut self, x: f32, y: f32, button: MouseButton, modifiers: Modifiers) { self.device(Input::PointerUp { x, y, button, modifiers }) }
 
+    /// The wheel turned at `(x, y)` by `dx`, `dy` pixels (down and right positive).
     pub fn wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32, modifiers: Modifiers) { self.device(Input::Wheel { x, y, dx, dy, modifiers }) }
 
     /// A touch: `kind` 0 move, 1 down, 2 up, 3 cancel, at time `t`
@@ -499,8 +506,10 @@ impl WebApp {
         self.device(Input::Touch { phase, x, y, t })
     }
 
+    /// A key went down, with modifiers held.
     pub fn key_down(&mut self, key: Key, modifiers: Modifiers) { self.device(Input::Press(key, modifiers)) }
 
+    /// Text typed into the focused element.
     pub fn type_text(&mut self, text: &str) { self.device(Input::Type(text.into())) }
 
     /// A device's input: it names no element, so it always lands.
@@ -610,6 +619,7 @@ impl WebApp {
         }
     }
 
+    /// Repaint the whole canvas at the next frame.
     pub fn repaint_all(&mut self) {
         self.harness.enter_window();
         graph::with(|graph| graph.invalidate_all());
@@ -724,6 +734,7 @@ impl WebApp {
         crate::input::Host::send(self, Input::DropFiles { x, y, paths }).is_ok()
     }
 
+    /// The harness driving this app, for tests and scripts.
     pub fn harness(&mut self) -> &mut Harness {
         self.harness.enter_window();
         &mut self.harness

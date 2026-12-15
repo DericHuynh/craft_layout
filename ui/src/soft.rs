@@ -28,6 +28,7 @@ pub struct Glyphs {
 }
 
 impl Glyphs {
+    /// No glyph records yet.
     pub fn new() -> Self { Self::default() }
     fn record(&mut self, font: u32, id: u32, outline: &mut dyn FnMut(u32, u32) -> Rc<[f32]>) -> Option<&Record> {
         self.records.entry((font, id)).or_insert_with(|| {
@@ -38,6 +39,7 @@ impl Glyphs {
     }
     /// How many glyph records are kept.
     pub fn len(&self) -> usize { self.records.len() }
+    /// Whether no glyph records are kept.
     pub fn is_empty(&self) -> bool { self.records.is_empty() }
 }
 

@@ -637,6 +637,7 @@ pub enum Align {
 }
 
 impl<'b, K: Ord + Clone + 'static> KeyedVirtualList<'b, K> {
+    /// Its id: `key` under the id scope it mounts in.
     pub fn id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self { self.container = self.container.id(key); self }
     /// Keeps the last row showing in place instead of the first (a chat
     /// timeline): content growing or arriving above it pushes what is

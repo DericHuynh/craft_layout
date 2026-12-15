@@ -24,6 +24,7 @@ pub enum ToastTransitionStatus {
     /// Just added: entering.
     #[default]
     Starting,
+    /// Entered and showing.
     Present,
     /// Closing, mounted until its exit has run.
     Ending,
@@ -40,26 +41,32 @@ pub struct Notification {
 }
 
 impl Notification {
+    /// An info notification showing `message`, closing after 5 seconds.
     pub fn new(message: impl Into<crate::rx::Text>) -> Self {
         Self { id: None, kind: AlertVariant::Info, title: None, message: message.into(), autohide: Some(5000.0) }
     }
 
+    /// An info notification: the same as [`Notification::new`].
     pub fn info(message: impl Into<crate::rx::Text>) -> Self {
         Self::new(message)
     }
 
+    /// A notification that something succeeded.
     pub fn success(message: impl Into<crate::rx::Text>) -> Self {
         Self { kind: AlertVariant::Success, ..Self::new(message) }
     }
 
+    /// A warning notification.
     pub fn warning(message: impl Into<crate::rx::Text>) -> Self {
         Self { kind: AlertVariant::Warning, ..Self::new(message) }
     }
 
+    /// An error notification.
     pub fn error(message: impl Into<crate::rx::Text>) -> Self {
         Self { kind: AlertVariant::Error, ..Self::new(message) }
     }
 
+    /// A heading shown above the message.
     pub fn title(mut self, title: impl Into<crate::rx::Text>) -> Self {
         self.title = Some(title.into());
         self
@@ -78,6 +85,7 @@ impl Notification {
         self
     }
 
+    /// Its kind: info, success, warning or error.
     pub fn kind(&self) -> AlertVariant {
         self.kind
     }
@@ -86,7 +94,9 @@ impl Notification {
 /// A notification's key in the list, and its toast's id part.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ToastId {
+    /// A notification pushed without an id, by a number the toaster gives it.
     Auto(u64),
+    /// A notification pushed with `.id(key)`.
     Named(crate::name::Id),
 }
 

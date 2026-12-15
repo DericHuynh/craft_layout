@@ -20,9 +20,13 @@ pub struct Button;
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct ButtonOptions {
+    /// The button's color variant.
     pub variant: ButtonVariant,
+    /// Outlined instead of filled.
     pub outline: bool,
+    /// The button's size.
     pub size: Size,
+    /// Little horizontal padding, for tight spaces.
     pub compact: bool,
     /// Only an icon: square, named by its label or tooltip.
     pub icon_only: bool,
@@ -74,13 +78,19 @@ impl Recipe<Button> for Kit {
 #[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SurfaceKind {
+    /// A popover.
     Popover,
+    /// A menu.
     Menu,
     /// A select's list of options.
     Listbox,
+    /// A tooltip.
     Tooltip,
+    /// A hover card.
     HoverCard,
+    /// A dialog.
     Dialog,
+    /// A sheet, sliding in from an edge.
     Sheet,
     /// A notification.
     Toast,
@@ -137,6 +147,7 @@ pub struct Alert;
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct AlertOptions {
+    /// The alert's kind, which picks its color.
     pub variant: crate::components::AlertVariant,
     /// The box, or the icon beside the text.
     pub icon: bool,
@@ -159,12 +170,17 @@ impl Recipe<Alert> for Kit {
 /// A [`Tag`](crate::rx::components::Tag).
 pub struct Tag;
 
+/// What a tag's look depends on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct TagOptions {
+    /// The tag's color variant.
     pub variant: ButtonVariant,
+    /// The tag's size.
     pub size: Size,
+    /// Outlined instead of filled.
     pub outline: bool,
+    /// Fully rounded ends.
     pub rounded_full: bool,
 }
 
@@ -238,17 +254,22 @@ impl Recipe<Progress> for Kit {
 #[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BadgeMark {
+    /// A small dot.
     Dot,
+    /// An icon.
     Icon,
+    /// A number.
     Count,
 }
 
 /// A [`Badge`](crate::rx::components::Badge)'s mark on its child.
 pub struct Badge;
 
+/// What a badge's look depends on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct BadgeOptions {
+    /// Which mark it shows: a dot, an icon or a count.
     pub mark: BadgeMark,
     /// Its color (the danger color unless one was set).
     pub color: crate::style::Color,
@@ -278,11 +299,13 @@ pub enum ChoicePart {
     Row,
     /// A checkbox's box (its `selected` style while checked).
     Box,
-    /// A switch's track and thumb (their `selected` styles while on).
+    /// A switch's track (its `selected` style while on).
     Track,
+    /// A switch's thumb (its `selected` style while on).
     Thumb,
-    /// A radio button's circle and the dot inside it when chosen.
+    /// A radio button's circle.
     Circle,
+    /// The dot inside a chosen radio button.
     Dot,
 }
 
@@ -341,10 +364,13 @@ pub enum TabPart {
 /// A [`TabBar`](crate::rx::components::TabBar).
 pub struct Tabs;
 
+/// What a tab bar's look depends on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct TabsOptions {
+    /// The tab bar's variant.
     pub variant: crate::components::TabVariant,
+    /// Which part is styled.
     pub part: TabPart,
 }
 
@@ -380,11 +406,13 @@ impl Recipe<Tabs> for Kit {
 #[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AccordionPart {
+    /// The whole accordion.
     Root,
     /// Between a section and the next.
     Divider,
     /// A section's header (its `disabled` style while disabled).
     Header,
+    /// The chevron in a section's header.
     Chevron,
     /// A section's open content.
     Body,
@@ -393,10 +421,13 @@ pub enum AccordionPart {
 /// An [`Accordion`](crate::rx::components::Accordion).
 pub struct Accordion;
 
+/// What an accordion's look depends on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct AccordionOptions {
+    /// A border around the accordion and between its sections.
     pub bordered: bool,
+    /// Which part is styled.
     pub part: AccordionPart,
 }
 
@@ -423,9 +454,11 @@ impl Recipe<Accordion> for Kit {
 pub enum SliderPart {
     /// The whole control (its `disabled` style while disabled).
     Root,
+    /// The track the thumb moves along.
     Track,
     /// The part of the track up to the value.
     Fill,
+    /// The handle at the value.
     Thumb,
 }
 
@@ -453,7 +486,9 @@ impl Recipe<Slider> for Kit {
 #[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum GroupBoxPart {
+    /// The whole group box.
     Root,
+    /// Its title.
     Title,
     /// What it groups.
     Body,
@@ -462,10 +497,13 @@ pub enum GroupBoxPart {
 /// A [`GroupBox`](crate::rx::components::GroupBox).
 pub struct GroupBox;
 
+/// What a group box's look depends on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct GroupBoxOptions {
+    /// The group box's variant.
     pub variant: crate::components::GroupBoxVariant,
+    /// Which part is styled.
     pub part: GroupBoxPart,
 }
 
@@ -493,10 +531,13 @@ impl Recipe<GroupBox> for Kit {
 #[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum EmptyPart {
+    /// The whole empty state.
     Root,
     /// The title and description together.
     Header,
+    /// Its title.
     Title,
+    /// The text under the title.
     Description,
     /// The row of actions under them.
     Actions,
@@ -531,6 +572,7 @@ pub enum ListPart {
     Option,
     /// The icon before an item's label.
     ItemIcon,
+    /// A line between groups of items.
     Separator,
     /// A heading over a group of items.
     Label,
@@ -569,6 +611,7 @@ pub enum SelectPart {
     Trigger,
     /// The placeholder shown while nothing is chosen.
     Placeholder,
+    /// The chevron at the trigger's end.
     Chevron,
     /// An option in its list: over the kit's list option
     /// (`ListPart::Option`), for one instance's `.style_part`.
@@ -599,10 +642,13 @@ impl Recipe<Select> for Kit {
 #[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TextInputPart {
+    /// The field's box.
     Field,
     /// Behind selected text.
     Selection,
+    /// The placeholder shown while it is empty.
     Placeholder,
+    /// The text cursor.
     Caret,
 }
 
@@ -629,11 +675,13 @@ impl Recipe<TextInput> for Kit {
 #[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BreadcrumbPart {
+    /// The whole breadcrumb.
     Root,
     /// A step before the current one (`hover` while it is a link).
     Step,
     /// The current, last step.
     Current,
+    /// The mark between steps.
     Separator,
 }
 
@@ -700,7 +748,9 @@ pub enum AvatarKind {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct AvatarOptions {
+    /// Initials, a person icon or a count.
     pub kind: AvatarKind,
+    /// The avatar's size.
     pub size: Size,
     /// Which of eight colors the name picks (0 to 7), for `Initials`.
     pub tint: u8,
@@ -744,12 +794,15 @@ impl Recipe<Avatar> for Kit {
 #[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DescriptionListPart {
+    /// The whole list.
     Root,
     /// A row of items (its bottom border when the list is bordered).
     Row,
     /// The cell around one label and value.
     Cell,
+    /// An item's label.
     Label,
+    /// An item's value.
     Value,
     /// A line across the list between items.
     Divider,
@@ -759,7 +812,9 @@ pub enum DescriptionListPart {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct DescriptionListOptions {
+    /// Which part is styled.
     pub part: DescriptionListPart,
+    /// A border around the list and between its rows.
     pub bordered: bool,
 }
 
@@ -802,6 +857,7 @@ impl Recipe<Skeleton> for Kit {
 #[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LabelPart {
+    /// The label's row: its text and any secondary text.
     Root,
     /// The muted text after the label.
     Secondary,
@@ -889,6 +945,7 @@ impl Recipe<Rating> for Kit {
 pub enum StepPhase {
     /// Before the current step.
     Done,
+    /// The current step.
     Current,
     /// After it.
     Next,
@@ -904,8 +961,11 @@ pub enum StepperPart {
     Step,
     /// The circle with its number, icon or check.
     Marker,
+    /// The step's title and description together.
     Text,
+    /// The step's title.
     Title,
+    /// The step's description, under its title.
     Description,
     /// The line from a step to the next.
     Line,
@@ -916,9 +976,11 @@ pub enum StepperPart {
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct StepperOptions {
+    /// Which part is styled.
     pub part: StepperPart,
     /// The marker's and line's phase (a line is `Done` once its step is).
     pub phase: StepPhase,
+    /// Steps run down instead of across.
     pub vertical: bool,
 }
 

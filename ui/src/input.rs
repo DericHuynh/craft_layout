@@ -21,8 +21,11 @@ use core::fmt;
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum Input<'a> {
+    /// A click on the element at a target.
     Click(Target<'a>),
+    /// A right click on the element at a target.
     RightClick(Target<'a>),
+    /// The pointer resting on the element at a target.
     Hover(Target<'a>),
     /// A key, with modifiers held.
     Press(Key, Modifiers),
@@ -35,17 +38,62 @@ pub enum Input<'a> {
     /// Resize the window.
     Resize(f32, f32),
     /// The pointer moving to a window point.
-    PointerMove { x: f32, y: f32, modifiers: Modifiers },
+    PointerMove {
+        /// Window x, in pixels.
+        x: f32,
+        /// Window y, in pixels.
+        y: f32,
+        /// Modifier keys held.
+        modifiers: Modifiers,
+    },
     /// The pointer left the window: nothing under it is hovered (`leave`).
     PointerLeave,
     /// A button going down at a point.
-    PointerDown { x: f32, y: f32, button: MouseButton, modifiers: Modifiers },
+    PointerDown {
+        /// Window x, in pixels.
+        x: f32,
+        /// Window y, in pixels.
+        y: f32,
+        /// Which button.
+        button: MouseButton,
+        /// Modifier keys held.
+        modifiers: Modifiers,
+    },
     /// A button coming up at a point.
-    PointerUp { x: f32, y: f32, button: MouseButton, modifiers: Modifiers },
+    PointerUp {
+        /// Window x, in pixels.
+        x: f32,
+        /// Window y, in pixels.
+        y: f32,
+        /// Which button.
+        button: MouseButton,
+        /// Modifier keys held.
+        modifiers: Modifiers,
+    },
     /// The wheel turning at a point, by pixels (down and right positive).
-    Wheel { x: f32, y: f32, dx: f32, dy: f32, modifiers: Modifiers },
+    Wheel {
+        /// Window x, in pixels.
+        x: f32,
+        /// Window y, in pixels.
+        y: f32,
+        /// Horizontal distance, in pixels (right is positive).
+        dx: f32,
+        /// Vertical distance, in pixels (down is positive).
+        dy: f32,
+        /// Modifier keys held.
+        modifiers: Modifiers,
+    },
     /// A finger on the screen at a point, at a time in milliseconds.
-    Touch { phase: TouchPhase, x: f32, y: f32, t: f64 },
+    Touch {
+        /// Where the touch is in its life.
+        phase: TouchPhase,
+        /// Window x, in pixels.
+        x: f32,
+        /// Window y, in pixels.
+        y: f32,
+        /// When it happened, in milliseconds.
+        t: f64,
+    },
     /// Text an input method is composing (shown, not yet committed).
     Compose(Cow<'a, str>),
     /// Text an input method committed.
@@ -53,15 +101,26 @@ pub enum Input<'a> {
     /// Text pasted into the focused element.
     Paste(Cow<'a, str>),
     /// Files dropped at a point, by path.
-    DropFiles { x: f32, y: f32, paths: Vec<String> },
+    DropFiles {
+        /// Window x, in pixels.
+        x: f32,
+        /// Window y, in pixels.
+        y: f32,
+        /// The dropped files' paths.
+        paths: Vec<String>,
+    },
 }
 
 /// Where a touch is in its life.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TouchPhase {
+    /// The finger touched down.
     Start,
+    /// The finger moved.
     Move,
+    /// The finger lifted.
     End,
+    /// The system took the touch away, such as for a gesture.
     Cancel,
 }
 

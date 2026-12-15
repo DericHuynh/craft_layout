@@ -1,21 +1,3 @@
-//! A month to pick days from, after the kit's `Calendar`, and a field that
-//! opens one, after its `DatePicker`.
-//!
-//! The calendar shows a month's weeks from the region's first weekday. Its
-//! heading opens a view of the year's months, and from there of a page of
-//! years; picking a year shows its months, picking a month its days. The
-//! arrows beside the heading go back and on a month (a year, a page of
-//! years), within the calendar's years.
-//!
-//! The keys work as a date grid does: arrows move a day or a week, Page Up
-//! and Page Down a month (a year with Shift), Home and End to the week's
-//! ends, Enter or Space picks. Days the app rules out
-//! ([`Calendar::disabled_dates`]) show but cannot be picked.
-//!
-//! It picks into an `Option<Date>`, or a range into an `Option<DateRange>`:
-//! a first pick starts the range, a second ends it (before the start, it
-//! starts again there), and a pick after a whole range starts a new one.
-
 use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Ui, View, div};
 use crate::style::{StyleRefinement, Styled};
 use crate::rx::Nested;
@@ -32,7 +14,9 @@ const YEARS: i32 = 20;
 /// A span of days, from `start` to `end` (until it is picked, none).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DateRange {
+    /// The first day.
     pub start: Date,
+    /// The last day, once picked.
     pub end: Option<Date>,
 }
 
@@ -99,9 +83,34 @@ pub(crate) fn year_page(year: i32, years: (i32, i32)) -> i32 {
 
 /// Which grid the calendar shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CalendarView { Day, Month, Year }
+pub enum CalendarView {
+    /// A month's days.
+    Day,
+    /// A year's months.
+    Month,
+    /// A page of twenty years.
+    Year,
+}
 
-/// A month to pick days from ([module docs](self)).
+/// A month to pick days from.
+///
+/// A month to pick days from, after the kit's `Calendar`, and a field that
+/// opens one, after its `DatePicker`.
+///
+/// The calendar shows a month's weeks from the region's first weekday. Its
+/// heading opens a view of the year's months, and from there of a page of
+/// years; picking a year shows its months, picking a month its days. The
+/// arrows beside the heading go back and on a month (a year, a page of
+/// years), within the calendar's years.
+///
+/// The keys work as a date grid does: arrows move a day or a week, Page Up
+/// and Page Down a month (a year with Shift), Home and End to the week's
+/// ends, Enter or Space picks. Days the app rules out
+/// ([`Calendar::disabled_dates`]) show but cannot be picked.
+///
+/// It picks into an `Option<Date>`, or a range into an `Option<DateRange>`:
+/// a first pick starts the range, a second ends it (before the start, it
+/// starts again there), and a pick after a whole range starts a new one.
 pub struct Calendar<'b, V: DateValue> {
     value: Binding<'b, V>,
     disabled: Option<Box<dyn Fn(Date) -> bool + 'b>>,
@@ -355,6 +364,7 @@ impl<'b, V: DateValue> DatePicker<'b, V> {
     pub fn new(value: impl IntoBinding<'b, V>) -> Self {
         DatePicker { value: value.into_binding(), placeholder: crate::rx::Text::from(crate::strings::KitMessage::PickDate), disabled_dates: None, years: (1900, 2100), month: None, open: None, id: None, style: StyleRefinement::default() }
     }
+    /// What the field shows while no date is picked.
     pub fn placeholder(mut self, text: impl Into<crate::rx::Text>) -> Self { self.placeholder = text.into(); self }
     /// Days its calendar rules out ([`Calendar::disabled_dates`]).
     pub fn disabled_dates(mut self, f: impl Fn(Date) -> bool + 'b) -> Self { self.disabled_dates = Some(Box::new(f)); self }

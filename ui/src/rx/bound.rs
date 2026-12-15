@@ -11,6 +11,7 @@ use core::ops::{Index, IndexMut};
 
 /// A place of a `Value`, made in scope `'b`, read from scopes within it.
 pub trait Place<'b> {
+    /// The type of what it holds.
     type Value: ?Sized + 'static;
     /// Its value, read in `cx` (tracked, in a rule).
     fn get_in<'a, 'c>(&self, cx: &'a Ctx<'c>) -> &'a Self::Value where 'b: 'c;

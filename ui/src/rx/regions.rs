@@ -36,7 +36,9 @@ pub fn id_scope<'b>(key: impl crate::name::Names<crate::name::kind::Id>, view: i
 /// once it puts a parent value in the row's view, and rustc then asks for
 /// `'b: 'static`; named types, split lifetimes and turbofish do not help.)
 pub struct Row<'a, 'c, 'b, T: 'static> {
+    /// The row's scope, for building its view.
     pub cx: &'a mut Sub<'c, 'b>,
+    /// The row's item, read as a cell.
     pub item: Input<'c, T>,
     /// Where the row stands, from 0, as Solid's `For` index: it follows the
     /// list as rows move, and its readers re-run only when this row's place

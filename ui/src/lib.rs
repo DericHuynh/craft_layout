@@ -12,7 +12,7 @@
 //! the changed elements' operations and damages only what differs, leaving
 //! out what an unchanged opaque fill covers and the interior a resized solid
 //! fill keeps. Scrolling moves a container's cached content. Each damage
-//! rectangle replays just the operations meeting it ([`damage`], [`Frame`]).
+//! rectangle replays just the operations meeting it (`damage`, `Frame`).
 //! Verus proves this equals a full repaint (`proofs/repaint.rs`), given
 //! premises that `web::WebApp::check_frames` and `wasm-demo/www/pixels.html`
 //! check.
@@ -32,6 +32,7 @@
 
 #![no_std]
 #![deny(unsafe_code)]
+#![warn(missing_docs)]
 
 #[macro_use]
 // Public for the macros (`cases!`, `#[open_enum]`), which run in other crates.

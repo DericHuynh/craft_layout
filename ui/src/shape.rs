@@ -24,7 +24,9 @@
 /// bottom-right, bottom-left), clamped by `corner_radii`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shape {
+    /// The box `[x, y, width, height]`.
     pub rect: [f32; 4],
+    /// The corner radii: top-left, top-right, bottom-right, bottom-left.
     pub radii: [f32; 4],
     /// The corners' superellipse exponent `n` (`Style::corners`, CSS
     /// `corner-shape: superellipse(K)` with `n = 2^K`). From 1 up convex:

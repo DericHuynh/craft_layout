@@ -1,15 +1,3 @@
-//! Charts drawn on a canvas, after the kit's `chart`s: bars, lines (and
-//! the area under them), pie and donut slices, candlesticks and radars;
-//! [`Sankey`] draws flows between nodes.
-//!
-//! Each takes its rows (following cells), a label and a value for a row,
-//! and a color unless the theme's chart colors do. A bar or line chart
-//! has a value axis whose ticks fall on round numbers and take in zero,
-//! and a label under each row (fewer when they would crowd). The pointer
-//! over a chart shows the row under it in a tooltip of real text. A chart
-//! is an image to assistive technology, named by the app, its rows read as
-//! its value; a pie chart has a legend.
-
 use super::{Ctx, IntoView, View, div};
 use crate::style::{StyleRefinement, Styled};
 use crate::a11y::Role;
@@ -91,7 +79,19 @@ enum Kind { Bar, Line { area: bool, dots: bool }, Pie { inner: f32 }, Candle, Ra
 
 type Rule<'b, T> = Box<dyn Fn(&Ctx<'b>) -> Vec<T> + 'b>;
 
-/// A chart ([module docs](self)): [`Chart::bar`], [`Chart::line`],
+/// A chart: [`Chart::bar`], [`Chart::line`],
+///
+/// Charts drawn on a canvas, after the kit's `chart`s: bars, lines (and
+/// the area under them), pie and donut slices, candlesticks and radars;
+/// [`Sankey`] draws flows between nodes.
+///
+/// Each takes its rows (following cells), a label and a value for a row,
+/// and a color unless the theme's chart colors do. A bar or line chart
+/// has a value axis whose ticks fall on round numbers and take in zero,
+/// and a label under each row (fewer when they would crowd). The pointer
+/// over a chart shows the row under it in a tooltip of real text. A chart
+/// is an image to assistive technology, named by the app, its rows read as
+/// its value; a pie chart has a legend.
 /// [`Chart::area`] or [`Chart::pie`].
 pub struct Chart<'b, T: 'static> {
     kind: Kind,

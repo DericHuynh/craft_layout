@@ -50,10 +50,15 @@ pub fn units_for(extent: f32) -> f32 {
 /// One path element, in local units.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Element {
+    /// Starts a new contour at a point.
     Move([f32; 2]),
+    /// A straight line to a point.
     Line([f32; 2]),
+    /// A quadratic curve through a control point to an end point.
     Quad([f32; 2], [f32; 2]),
+    /// A cubic curve through two control points to an end point.
     Cubic([f32; 2], [f32; 2], [f32; 2]),
+    /// Closes the contour back to its start.
     Close,
 }
 
@@ -356,7 +361,9 @@ pub fn overlaps(pieces: &[Quad]) -> bool {
 /// A prepared record and its bounds in local units.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Record {
+    /// The encoded record, as the renderer reads it.
     pub words: Vec<f32>,
+    /// Its bounds: left, top, right, bottom.
     pub bounds: [f32; 4],
 }
 

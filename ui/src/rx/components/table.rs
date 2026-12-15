@@ -1,16 +1,3 @@
-//! Rows of data in columns, after the kit's `Table` and `DataTable`: a
-//! header that stays while the rows scroll under it, columns that sort
-//! (a press on a sortable heading sorts up, then down, then back), widths
-//! a drag on a heading's edge changes within the column's bounds, and a
-//! selected row: a click selects one, Up and Down move the selection
-//! (Home and End to the ends), Enter runs the table's action on it.
-//!
-//! Its rows are a collection's entries, all or a selection of them
-//! (`Table::new(issues)`, `Table::new(cx.filter(issues, ..))`), keyed as
-//! the collection is: a sort moves them, a cell is built once per row and
-//! follows its own entry alone (an edit redraws that row's cells, not the
-//! table), and the selection is the row's key.
-
 use super::{Binding, Bound, Ctx, IntoBinding, IntoView, ScrollArea, Ui, View, div};
 use crate::style::{StyleRefinement, Styled};
 use crate::rx::{Entry, Shown};
@@ -25,7 +12,12 @@ use crate::rx::{Keyed};
 
 /// Which way a column sorts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum SortOrder { Ascending, Descending }
+pub enum SortOrder {
+    /// Smallest first.
+    Ascending,
+    /// Largest first.
+    Descending,
+}
 
 /// The next sort of a column pressed while it sorts `now`: up, down, none.
 pub(crate) fn next_sort(now: Option<SortOrder>) -> Option<SortOrder> {
@@ -111,7 +103,20 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Column<'b, K, V> {
     pub fn align(mut self, align: Align) -> Self { self.align = align; self }
 }
 
-/// A table ([module docs](self)).
+/// A table.
+///
+/// Rows of data in columns, after the kit's `Table` and `DataTable`: a
+/// header that stays while the rows scroll under it, columns that sort
+/// (a press on a sortable heading sorts up, then down, then back), widths
+/// a drag on a heading's edge changes within the column's bounds, and a
+/// selected row: a click selects one, Up and Down move the selection
+/// (Home and End to the ends), Enter runs the table's action on it.
+///
+/// Its rows are a collection's entries, all or a selection of them
+/// (`Table::new(issues)`, `Table::new(cx.filter(issues, ..))`), keyed as
+/// the collection is: a sort moves them, a cell is built once per row and
+/// follows its own entry alone (an edit redraws that row's cells, not the
+/// table), and the selection is the row's key.
 pub struct Table<'b, K: 'static, V: 'static> {
     collection: Keyed<'b, K, V>,
     /// The keys shown, in the source's order.

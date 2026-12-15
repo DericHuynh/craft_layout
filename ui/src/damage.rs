@@ -20,9 +20,13 @@ use crate::memory::VecMemory;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct IRect {
+    /// The left edge, included.
     pub x0: i32,
+    /// The top edge, included.
     pub y0: i32,
+    /// The right edge, excluded.
     pub x1: i32,
+    /// The bottom edge, excluded.
     pub y1: i32,
 }
 
@@ -67,6 +71,7 @@ pub open spec fn within(r: IRect, d: Seq<IRect>) -> bool {
 
 } // verus!
 
+/// Whether `r` covers no pixel.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(verus_keep_ghost, verus_spec(empty => ensures empty == (r.x0 >= r.x1 || r.y0 >= r.y1), no_unwind))]

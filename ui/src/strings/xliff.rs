@@ -2,7 +2,7 @@
 //! (`ui/docs/design/REDESIGN.md` 3.10, fix 2): each message a unit, its English the
 //! source, the language's text the target, its doc comment the
 //! translator's note. Vendors never see Rust; their work comes back as a
-//! catalog ([`import`]), loaded and checked as any other.
+//! catalog ([`import`](crate::strings::xliff::import)), loaded and checked as any other.
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;

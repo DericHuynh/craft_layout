@@ -365,10 +365,13 @@ impl Graph<'_> {
 /// contrast ratio ([`crate::app::Harness::text_contrasts`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextContrast {
+    /// The text.
     pub text: String,
     /// The text's color as seen (its opacity applied over the background).
     pub color: Rgba,
+    /// The background color behind it.
     pub background: Rgba,
+    /// The contrast ratio, from 1 to 21.
     pub ratio: f32,
     /// WCAG's large text (24 px, or 18.67 px bold): it needs 3, not 4.5.
     pub large: bool,

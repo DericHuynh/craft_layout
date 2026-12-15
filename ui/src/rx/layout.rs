@@ -54,7 +54,7 @@ pub(super) enum Out {
 }
 
 /// Where bytes of a text are, relative to the element holding it
-/// ([`Element::caret_places`]): per byte asked about, the caret's place
+/// ([`Ui::caret_places_cell`](super::Ui::caret_places_cell)): per byte asked about, the caret's place
 /// before it, `(x, y, line height)`. The caret is a derived attribute of
 /// the text (`reactive/FAMILIES.md` §3.10).
 #[derive(Clone, PartialEq, Debug, Default)]

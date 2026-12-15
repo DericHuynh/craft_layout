@@ -22,6 +22,7 @@ use core::cell::RefCell;
 /// from it ([`Button::of`](super::components::Button::of),
 /// [`Command::of`](super::components::Command::of)) takes these words.
 pub trait NamedAction: Action {
+    /// The words it is shown by, as a button's label or a command's name.
     fn label(&self) -> Text;
 }
 

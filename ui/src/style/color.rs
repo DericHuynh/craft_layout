@@ -17,17 +17,24 @@ use super::Rgba;
 /// sRGB), hue in degrees, alpha `0..=1`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Oklch {
+    /// Lightness, `0..=1`.
     pub l: f32,
+    /// Chroma, from 0 (gray); about 0.37 at most in sRGB.
     pub c: f32,
+    /// Hue, in degrees.
     pub h: f32,
+    /// Alpha, `0..=1`.
     pub a: f32,
 }
 
 /// A color in OKLab: lightness and two opponent axes.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Oklab {
+    /// Lightness, `0..=1`.
     pub l: f32,
+    /// Green (negative) to red (positive).
     pub a: f32,
+    /// Blue (negative) to yellow (positive).
     pub b: f32,
 }
 

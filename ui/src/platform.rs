@@ -59,6 +59,7 @@ pub trait Platform: 'static {
 /// What the app asks of its window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum WindowOp {
+    /// Minimize it.
     Minimize,
     /// Maximize it, or restore it when it is maximized.
     ToggleMaximize,
@@ -75,7 +76,10 @@ pub enum WindowControls {
     /// The app does, at the title bar's end.
     Drawn,
     /// The system does, at the title bar's start, taking `inset` pixels.
-    System { inset: f32 },
+    System {
+        /// The width the system's buttons take, in logical pixels.
+        inset: f32,
+    },
     /// There are none (a browser tab).
     None,
 }

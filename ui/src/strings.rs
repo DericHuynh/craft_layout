@@ -60,6 +60,7 @@ pub enum MessagePart {
 }
 
 impl MessagePart {
+    /// Every part, in that order.
     pub const ALL: [MessagePart; 5] = [MessagePart::Tooltip, MessagePart::Label, MessagePart::Description, MessagePart::Placeholder, MessagePart::AccessKey];
 
     /// Its name in keys and resource files: `tooltip`, `access-key`.
@@ -76,6 +77,7 @@ impl MessagePart {
 
 /// Text for the messages of type `M`.
 pub trait Strings<M>: 'static {
+    /// The text for `message`.
     fn text(&self, message: &M) -> String;
 
     /// One of `message`'s other texts ([`MessagePart`]); `None` where
@@ -105,7 +107,9 @@ pub(crate) struct Language(pub(crate) &'static str);
 /// A translation of one message type into one language: what
 /// `translations!` makes, and what [`language_pack!`](crate::language_pack) bundles.
 pub trait Translation: Strings<Self::Message> + Sized {
+    /// The message type it translates.
     type Message: Message;
+    /// The language it is in, as a BCP 47 tag (`"de"`).
     const LANGUAGE: &'static str;
 }
 
@@ -514,7 +518,9 @@ pub trait MessageArg: Sized {
 /// one. What compiled resources (`craft_ui_strings`) are written against.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Arg {
+    /// Its text as shown in the message, marked for isolation.
     pub text: String,
+    /// Its number, when it is one, for plural rules.
     pub quantity: Option<crate::intl::Quantity>,
     /// Its field's name, in a struct variant (`Due { date }`), or a
     /// term's (`-Brand`).
@@ -524,6 +530,7 @@ pub struct Arg {
 }
 
 impl Arg {
+    /// The argument `value` gives.
     pub fn of<A: MessageArg>(value: &A) -> Self {
         Arg { text: isolate(value.english()), quantity: value.quantity(), name: None, case: value.case() }
     }
@@ -1455,6 +1462,7 @@ macro_rules! message_root {
 /// [`KitMessage::as_exhaustive`] to be told when the kit adds one.
 #[messages]
 pub enum KitMessage {
+    /// Closes a dialog, sheet or toast.
     #[text("Close")] Close,
     /// Clears a choice (a select's clear button).
     #[text("Clear")] Clear,
@@ -1464,8 +1472,11 @@ pub enum KitMessage {
     #[text("Type a command or search…")] CommandSearch,
     /// A window's buttons.
     #[text("Minimize")] Minimize,
+    /// A window's button that maximizes it.
     #[text("Maximize")] Maximize,
+    /// A window's button that restores it from maximized.
     #[text("Restore")] Restore,
+    /// A window's button that closes it.
     #[text("Close window")] CloseWindow,
     /// A handle between resizable panels.
     #[text("Resize")] ResizeHandle,
@@ -1475,33 +1486,48 @@ pub enum KitMessage {
     #[text("Pick a date")] PickDate,
     /// A time field's parts.
     #[text("Hour")] Hour,
+    /// A time field's minutes.
     #[text("Minute")] Minute,
+    /// A time field's seconds.
     #[text("Second")] Second,
+    /// A time field's AM/PM part.
     #[text("AM or PM")] Period,
     /// Before and after noon, in a twelve-hour time.
     #[text("AM")] Am,
+    /// After noon.
     #[text("PM")] Pm,
     /// Text written for the region (a date, a month's name): data,
     /// through a message.
     #[text("{0}")] Formatted(String),
     /// A color picker's swatch, and its panel's parts.
     #[text("Pick a color")] PickColor,
+    /// A color picker's hue slider.
     #[text("Hue")] Hue,
+    /// A color picker's saturation slider.
     #[text("Saturation")] Saturation,
+    /// A color picker's lightness slider.
     #[text("Lightness")] Lightness,
+    /// A color picker's opacity slider.
     #[text("Opacity")] Opacity,
+    /// A color picker's hex code field.
     #[text("Hex code")] HexCode,
     /// A carousel's name, and a slide's.
     #[text("Carousel")] Carousel,
+    /// A slide's name: its number and the count.
     #[text("Slide {0} of {1}")] SlideOf(usize, usize),
     /// How a table's column sorts, read with its heading.
     #[text("sorted ascending")] SortedAscending,
+    /// A column sorted from greatest to least.
     #[text("sorted descending")] SortedDescending,
     /// A chart's name unless the app gives one.
     #[text("Chart")] Chart,
+    /// A dialog's confirming button, unless the app names it.
     #[text("OK")] Ok,
+    /// A dialog's cancelling button, unless the app names it.
     #[text("Cancel")] Cancel,
+    /// A pagination or carousel control's step back.
     #[text("Previous")] Previous,
+    /// A pagination or carousel control's step forward.
     #[text("Next")] Next,
     /// A page's number, as a pagination control shows it.
     #[text("Page {0}")] Page(usize),
@@ -1524,21 +1550,34 @@ pub enum KitMessage {
     /// Keys named by a word in a shortcut (`Kbd`); key caps (letters,
     /// digits, F-keys) and symbols (⌘ ↵ ←) show as printed.
     #[text("Esc")] EscapeKey,
+    /// The space bar.
     #[text("Space")] SpaceKey,
+    /// The Home key.
     #[text("Home")] HomeKey,
+    /// The End key.
     #[text("End")] EndKey,
+    /// The Page Up key.
     #[text("PgUp")] PageUpKey,
+    /// The Page Down key.
     #[text("PgDn")] PageDownKey,
+    /// The context menu key.
     #[text("Menu")] MenuKey,
     /// Modifiers and keys as shortcuts name them off Apple platforms
     /// (`Ctrl+Shift+S`), where key-cap symbols are not the custom.
     #[text("Ctrl")] ControlKey,
+    /// The Alt (Option) key.
     #[text("Alt")] AltKey,
+    /// The Shift key.
     #[text("Shift")] ShiftKey,
+    /// The Super (Windows) key.
     #[text("Super")] SuperKey,
+    /// The Enter key.
     #[text("Enter")] EnterKey,
+    /// The Tab key.
     #[text("Tab")] TabKey,
+    /// The Backspace key.
     #[text("Backspace")] BackspaceKey,
+    /// The Delete key.
     #[text("Del")] DeleteKey,
     /// A rating's value as assistive technology reads it.
     #[text("{0} of {1}")] RatingOf(usize, usize),

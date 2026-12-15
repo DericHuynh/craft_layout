@@ -1,6 +1,6 @@
 //! URLs that may be opened: a newtype whose scheme is checked when it is
 //! made, so text from users (a comment linking to a site) can't open
-//! `javascript:` or `file:` URLs through a [`Link`](crate::components::Link)
+//! `javascript:` or `file:` URLs through a [`Link`](crate::rx::components::Link)
 //! or the [`Platform`](crate::platform::Platform).
 
 #[allow(unused_imports)]

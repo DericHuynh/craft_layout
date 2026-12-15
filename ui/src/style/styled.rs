@@ -75,6 +75,7 @@ pub trait Styled: Sized {
     /// The background: a color or a gradient.
     #[inline(always)]
     fn bg(self, fill: impl Into<Fill>) -> Self { self.op(Op::Bg(Some(fill.into()))) }
+    /// The text color.
     #[inline(always)]
     fn text_color(self, color: impl Into<Color>) -> Self { self.op(Op::TextColor(color.into())) }
     /// `color` mixed into the background it has here, by `amount` (0 none,
@@ -85,8 +86,10 @@ pub trait Styled: Sized {
         self.style_mut().rare.get_or_insert_with(Default::default).tint = Some(crate::style::Tint::Color(color.into(), amount));
         self
     }
+    /// The element's opacity, from 0 (invisible) to 1 (opaque).
     #[inline(always)]
     fn opacity(self, opacity: f32) -> Self { self.op(Op::Opacity(opacity)) }
+    /// The stacking order among siblings: higher draws on top.
     #[inline(always)]
     fn z_order(self, z: i32) -> Self { self.op(Op::Z(z)) }
     /// Take pointer events `px` logical pixels past the painted shape on
@@ -96,6 +99,7 @@ pub trait Styled: Sized {
     /// Where targets overlap, the one painted later wins, as always.
     #[inline(always)]
     fn hit_slop(self, px: f32) -> Self { self.op(Op::HitSlop(px)) }
+    /// The font weight.
     #[inline(always)]
     fn font_weight(self, weight: FontWeight) -> Self { self.op(Op::Weight(weight.0)) }
     /// The text's font families, tried in order: one family here (CSS
@@ -124,8 +128,10 @@ pub trait Styled: Sized {
     /// assistive technology follow the drawing.
     #[inline(always)]
     fn translate(self, x: f32, y: f32) -> Self { self.op(Op::Translate(0, x)).op(Op::Translate(1, y)) }
+    /// Move what the element draws by `x` pixels, at paint time.
     #[inline(always)]
     fn translate_x(self, x: f32) -> Self { self.op(Op::Translate(0, x)) }
+    /// Move what the element draws by `y` pixels, at paint time.
     #[inline(always)]
     fn translate_y(self, y: f32) -> Self { self.op(Op::Translate(1, y)) }
     /// Scale what the element draws about its origin (CSS `scale`, WPF
@@ -134,8 +140,10 @@ pub trait Styled: Sized {
     /// says which it is: `visual_` here (see `GEOMETRY.md` §2.1).
     #[inline(always)]
     fn visual_scale(self, factor: f32) -> Self { self.op(Op::Scale(3, factor)) }
+    /// Scale what the element draws horizontally, at paint time.
     #[inline(always)]
     fn visual_scale_x(self, factor: f32) -> Self { self.op(Op::Scale(1, factor)) }
+    /// Scale what the element draws vertically, at paint time.
     #[inline(always)]
     fn visual_scale_y(self, factor: f32) -> Self { self.op(Op::Scale(2, factor)) }
     /// Rotate what the element draws by `degrees` clockwise about its
@@ -214,6 +222,7 @@ pub trait Styled: Sized {
     /// Box shadows, as CSS `box-shadow` lists them (the first on top).
     #[inline(always)]
     fn shadows(self, shadows: impl IntoIterator<Item = Shadow>) -> Self { self.op(Op::Shadows(shadows.into_iter().collect())) }
+    /// The outline's color.
     #[inline(always)]
     fn outline_color(self, color: impl Into<Color>) -> Self { self.op(Op::OutlineColor(color.into())) }
     /// The gap between the border box and the outline (`outline-offset`);
@@ -514,6 +523,7 @@ pub trait Spans: ItemOps {
     /// The columns and rows it covers.
     #[inline(always)]
     fn span(self, columns: u16, rows: u16) -> Self { self.item_op(Op::ColSpan(columns)).item_op(Op::GridLine(2, rows)) }
+    /// Columns a grid item spans (Tailwind's `col-span-n`).
     #[inline(always)]
     fn col_span(self, span: u16) -> Self { self.item_op(Op::ColSpan(span)) }
 

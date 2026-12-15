@@ -34,6 +34,7 @@ pub enum HoleKind {
 pub struct Hole {
     /// The site it is at (an index into [`TemplateHoles::sites`]).
     pub site: usize,
+    /// What a row may hold differently here.
     pub kind: HoleKind,
     /// Whether a value of it can change a layout (a size or a place).
     pub layout: bool,
@@ -48,6 +49,7 @@ pub struct SiteHoles {
     pub depth: usize,
     /// Its kind, as `NodeKind` prints.
     pub kind: String,
+    /// Where it was built, for the inspector.
     pub made_at: &'static core::panic::Location<'static>,
     /// One past the last site of its subtree.
     pub end: usize,
@@ -62,6 +64,7 @@ pub struct SiteHoles {
 /// A template's sites and holes.
 #[derive(Clone, Debug, Default)]
 pub struct TemplateHoles {
+    /// Its elements, in preorder.
     pub sites: Vec<SiteHoles>,
     /// By site, in preorder.
     pub holes: Vec<Hole>,
@@ -236,6 +239,7 @@ pub(crate) fn shown_from() -> Option<usize> { SHOWN_FROM.with(|c| c.get()) }
 pub struct TemplateFragments {
     /// Rows read, and sites a row.
     pub rows: usize,
+    /// Sites in each row.
     pub sites: usize,
     /// Distinct keys of whole rows: the row fragments a list would keep.
     pub row_fragments: usize,

@@ -20,6 +20,7 @@ enum Entry<'b> {
 pub struct PopupMenu<'b> { entries: Vec<Entry<'b>>, min_width: f32 }
 
 impl<'b> PopupMenu<'b> {
+    /// An empty menu.
     pub fn new() -> Self { PopupMenu { entries: Vec::new(), min_width: 160.0 } }
     /// An item that runs `f` and closes the menu.
     pub fn item(mut self, label: impl Into<crate::rx::Text>, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.entries.push(Entry::Item { label: label.into(), on_click: Some(Box::new(f)), disabled: false, checked: None, action: None, extra: ItemExtra::default() }); self }
@@ -33,6 +34,7 @@ impl<'b> PopupMenu<'b> {
         self.entries.push(Entry::Submenu { label: label.into(), menu: build(PopupMenu::new()) });
         self
     }
+    /// An item shown but not clickable.
     pub fn disabled_item(mut self, label: impl Into<crate::rx::Text>) -> Self { self.entries.push(Entry::Item { label: label.into(), on_click: None, disabled: true, checked: None, action: None, extra: ItemExtra::default() }); self }
     /// An item that runs `action` (`keymap::Action`) and shows its
     /// shortcut, after the kit's `MenuItem::action`.
@@ -51,8 +53,11 @@ impl<'b> PopupMenu<'b> {
         self.entries.push(Entry::Item { label, on_click, disabled, checked: None, action: None, extra: ItemExtra { icon, shortcut, name } });
         self
     }
+    /// A line between groups of items.
     pub fn separator(mut self) -> Self { self.entries.push(Entry::Separator); self }
+    /// A heading over the items after it; it cannot be chosen.
     pub fn label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.entries.push(Entry::Label(text.into())); self }
+    /// The menu's minimum width (default 160 pixels).
     pub fn min_width(mut self, width: crate::style::Px) -> Self { self.min_width = width.0; self }
 }
 
@@ -78,9 +83,13 @@ pub struct MenuItem<'b> {
 }
 
 impl<'b> MenuItem<'b> {
+    /// An item showing `label`.
     pub fn new(label: impl Into<crate::rx::Text>) -> Self { MenuItem { label: label.into(), on_click: None, disabled: false, icon: None, shortcut: None, name: None } }
+    /// Runs `f` when the item is chosen; the menu then closes.
     pub fn on_click(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click = Some(Box::new(f)); self }
+    /// Shows the item but makes it unclickable.
     pub fn disabled(mut self, disabled: bool) -> Self { self.disabled = disabled; self }
+    /// An icon before the label.
     pub fn icon(mut self, icon: crate::components::IconName) -> Self { self.icon = Some(icon); self }
     /// A shortcut hint at the end of the row.
     pub fn shortcut(mut self, keys: crate::keymap::Shortcut) -> Self { self.shortcut = Some(keys); self }
@@ -101,11 +110,14 @@ impl<'b> Styled for DropdownMenu<'b> {
 }
 
 impl<'b> DropdownMenu<'b> {
+    /// A dropdown with no trigger and an empty menu.
     pub fn new() -> Self { DropdownMenu { trigger: None, menu: PopupMenu::new(), open: None, id: None, style: StyleRefinement::default() } }
     /// Whether its menu is open, kept where the app says: the app reads
     /// it, and writes it to open or close the menu.
     pub fn open(mut self, open: impl super::IntoBinding<'b, bool>) -> Self { self.open = Some(open.into_binding()); self }
+    /// The view that opens the menu when clicked, such as a button.
     pub fn trigger(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.trigger = Some(view.into_view()); self }
+    /// Builds the menu's entries.
     pub fn menu(mut self, build: impl FnOnce(PopupMenu<'b>) -> PopupMenu<'b>) -> Self { self.menu = build(self.menu); self }
 }
 
@@ -346,11 +358,14 @@ impl Styled for ContextMenu<'_> {
 }
 
 impl<'b> ContextMenu<'b> {
+    /// An empty area with an empty menu.
     pub fn new() -> Self { ContextMenu { children: Vec::new(), menu: PopupMenu::new(), open: None, id: None, style: StyleRefinement::default() } }
     /// Whether its menu is open, kept where the app says (written `true`
     /// from outside, it opens at the area's corner).
     pub fn open(mut self, open: impl super::IntoBinding<'b, bool>) -> Self { self.open = Some(open.into_binding()); self }
+    /// Adds a child to the area.
     pub fn child(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.children.push(view.into_view()); self }
+    /// Builds the menu's entries.
     pub fn menu(mut self, build: impl FnOnce(PopupMenu<'b>) -> PopupMenu<'b>) -> Self { self.menu = build(self.menu); self }
 }
 
@@ -419,6 +434,7 @@ impl<'b> Styled for MenuBar<'b> {
 }
 
 impl<'b> MenuBar<'b> {
+    /// An empty menu bar.
     pub fn new() -> Self { MenuBar { menus: Vec::new(), open: None, id: None, style: StyleRefinement::default() } }
     /// Which menu is open (by its place in the bar), kept where the app
     /// says.

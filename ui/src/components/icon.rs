@@ -10,7 +10,10 @@ macro_rules! icons {
     ($($name:ident => $data:expr),* $(,)?) => {
         /// An icon, as GPUI-Kit's `IconName`.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        pub enum IconName { $($name),* }
+        pub enum IconName { $(
+            /// The Lucide icon of this name.
+            $name
+        ),* }
 
         impl IconName {
             /// The icon's path data.
@@ -168,6 +171,7 @@ impl IconKey for IconName {
 /// The kit's icons restyled wholesale: a path for each [`IconName`] it
 /// draws differently (`None`: the kit's).
 pub trait IconSet: 'static {
+    /// `icon`'s path data in this set, or `None` for the kit's own.
     fn path(&self, icon: IconName) -> Option<&'static str>;
 }
 
@@ -203,6 +207,7 @@ pub struct Glyph {
 }
 
 impl Glyph {
+    /// `icon` resolved: its path, its right-to-left form and its name.
     pub fn of(icon: &impl IconKey) -> Self {
         Glyph { path: icon.path(), mirrored: icon.mirrored(), label: icon.label() }
     }

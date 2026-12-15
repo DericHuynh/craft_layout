@@ -1,13 +1,3 @@
-//! A command palette, after the kit's `Command`: a dialog with a search
-//! field over commands in groups. Typing narrows the commands (by label
-//! or keywords) and highlights the first usable match; Up and Down move
-//! the highlight past disabled commands, around the ends; Enter or a click
-//! runs a command and closes the palette; Escape closes it.
-//!
-//! A command runs a closure, or a keymap action (and shows its shortcut).
-//! The app opens the palette by setting its `open` cell, from a button or
-//! from a keymap action of its own.
-
 use super::{Binding, Ctx, IntoBinding, IntoView, Labeled, List, ListSection, Ui, View};
 use crate::style::{StyleRefinement, Styled};
 use crate::rx::Text;
@@ -57,7 +47,17 @@ impl<'b> Command<'b> {
     pub fn shortcut(mut self, shortcut: crate::keymap::Shortcut) -> Self { self.shortcut = Some(shortcut); self }
 }
 
-/// A command palette ([module docs](self)).
+/// A command palette.
+///
+/// A command palette, after the kit's `Command`: a dialog with a search
+/// field over commands in groups. Typing narrows the commands (by label
+/// or keywords) and highlights the first usable match; Up and Down move
+/// the highlight past disabled commands, around the ends; Enter or a click
+/// runs a command and closes the palette; Escape closes it.
+///
+/// A command runs a closure, or a keymap action (and shows its shortcut).
+/// The app opens the palette by setting its `open` cell, from a button or
+/// from a keymap action of its own.
 pub struct CommandPalette<'b> {
     open: Binding<'b, bool>,
     groups: Vec<(Option<Text>, Vec<Command<'b>>)>,

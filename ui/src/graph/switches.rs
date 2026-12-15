@@ -44,7 +44,9 @@ pub enum UpdateKind {
 /// there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Update {
+    /// The rectangle, in device pixels of the canvas.
     pub rect: crate::damage::IRect,
+    /// What happened there.
     pub kind: UpdateKind,
     /// The element it is of, a number unique to it (`Track` updates name
     /// it again); 0 for none (a full repaint, a removed element).

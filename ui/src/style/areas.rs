@@ -16,9 +16,13 @@ use crate::name::{Names, kind, NameId, intern, name_text};
 /// One area's cell and spans, from 0 (column, row, columns, rows).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct AreaRect {
+    /// The first column, from 0.
     pub col: u16,
+    /// The first row, from 0.
     pub row: u16,
+    /// How many columns it spans.
     pub cols: u16,
+    /// How many rows it spans.
     pub rows: u16,
 }
 
@@ -103,8 +107,11 @@ impl GridAreas {
 /// its row span and the area it names.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct GridPlace {
+    /// The column line it starts at, from 1 (0 for auto).
     pub col_start: u16,
+    /// The row line it starts at, from 1 (0 for auto).
     pub row_start: u16,
+    /// How many rows it spans (default 1).
     pub row_span: u16,
     pub(crate) area: Option<NameId>,
 }

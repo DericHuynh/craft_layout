@@ -160,7 +160,9 @@ pub enum Fact {
     Overflowing(bool),
     /// In a wrap container, on a line after the first.
     Wrapped,
+    /// In a wrap container, the first on its line.
     FirstInLine,
+    /// In a wrap container, the last on its line.
     LastInLine,
     /// On wrap line `n` (from 0).
     Line(u32),
@@ -361,11 +363,15 @@ struct PrefSlot {
 #[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Pref {
+    /// The user prefers a dark color scheme.
     Dark,
+    /// The user asked for less motion.
     ReducedMotion,
+    /// The user asked for more contrast.
     HighContrast,
     /// The pointer is a finger, not a mouse.
     CoarsePointer,
+    /// The page is being printed.
     Print,
 }
 
@@ -483,18 +489,22 @@ pub struct ContainerQuery {
 
 /// Size conditions on the nearest container named by this key.
 pub trait ContainerQueries: Names<kind::Container> {
+    /// Holds while the container is narrower than `px` logical pixels.
     fn width_below(&self, px: f32) -> ContainerQuery {
         ContainerQuery { name: Some(crate::name::intern(self)), horizontal: true, below: true, px }
     }
 
+    /// Holds while the container is at least `px` logical pixels wide.
     fn width_at_least(&self, px: f32) -> ContainerQuery {
         ContainerQuery { name: Some(crate::name::intern(self)), horizontal: true, below: false, px }
     }
 
+    /// Holds while the container is shorter than `px` logical pixels.
     fn height_below(&self, px: f32) -> ContainerQuery {
         ContainerQuery { name: Some(crate::name::intern(self)), horizontal: false, below: true, px }
     }
 
+    /// Holds while the container is at least `px` logical pixels tall.
     fn height_at_least(&self, px: f32) -> ContainerQuery {
         ContainerQuery { name: Some(crate::name::intern(self)), horizontal: false, below: false, px }
     }
@@ -507,18 +517,22 @@ impl<K: Names<kind::Container>> ContainerQueries for K {}
 pub struct AnyContainer;
 
 impl AnyContainer {
+    /// Holds while the container is narrower than `px` logical pixels.
     pub fn width_below(self, px: f32) -> ContainerQuery {
         ContainerQuery { name: None, horizontal: true, below: true, px }
     }
 
+    /// Holds while the container is at least `px` logical pixels wide.
     pub fn width_at_least(self, px: f32) -> ContainerQuery {
         ContainerQuery { name: None, horizontal: true, below: false, px }
     }
 
+    /// Holds while the container is shorter than `px` logical pixels.
     pub fn height_below(self, px: f32) -> ContainerQuery {
         ContainerQuery { name: None, horizontal: false, below: true, px }
     }
 
+    /// Holds while the container is at least `px` logical pixels tall.
     pub fn height_at_least(self, px: f32) -> ContainerQuery {
         ContainerQuery { name: None, horizontal: false, below: false, px }
     }

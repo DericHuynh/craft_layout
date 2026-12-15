@@ -26,7 +26,9 @@ impl Styled for Toolbar<'_> {
 }
 
 impl<'b> Toolbar<'b> {
+    /// An empty horizontal toolbar.
     pub fn new() -> Self { Toolbar { children: Vec::new(), vertical: false, disabled: None, label: None, id: None, style: StyleRefinement::default() } }
+    /// Adds a control at the end.
     pub fn child(mut self, child: impl IntoView<'b>) -> Self { self.children.push(child.into_view()); self }
     /// Controls run down, and Up and Down move between them.
     pub fn vertical(mut self) -> Self { self.vertical = true; self }
@@ -78,7 +80,9 @@ impl Styled for ToolbarGroup<'_> {
 }
 
 impl<'b> ToolbarGroup<'b> {
+    /// An empty group read out as `label`.
     pub fn new(label: impl Into<crate::rx::Text>) -> Self { ToolbarGroup { label: label.into(), children: Vec::new(), style: StyleRefinement::default() } }
+    /// Adds a control at the end.
     pub fn child(mut self, child: impl IntoView<'b>) -> Self { self.children.push(child.into_view()); self }
 }
 
@@ -103,9 +107,13 @@ impl Styled for StatusBar<'_> {
 }
 
 impl<'b> StatusBar<'b> {
+    /// An empty status bar.
     pub fn new() -> Self { StatusBar { left: Vec::new(), right: Vec::new(), children: Vec::new(), id: None, style: StyleRefinement::default() } }
+    /// Adds an item pinned at the start.
     pub fn left(mut self, item: impl IntoView<'b>) -> Self { self.left.push(item.into_view()); self }
+    /// Adds an item pinned at the end.
     pub fn right(mut self, item: impl IntoView<'b>) -> Self { self.right.push(item.into_view()); self }
+    /// Adds an item between the pinned ones.
     pub fn child(mut self, item: impl IntoView<'b>) -> Self { self.children.push(item.into_view()); self }
 }
 

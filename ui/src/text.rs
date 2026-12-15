@@ -2,7 +2,7 @@
 //! and glyph outlines (skrifa) for the renderers.
 //!
 //! Shaping runs once per distinct string and font instance and is shared by
-//! every node that shows it. A node's [`TextBlock`] scales that shaping to
+//! every node that shows it. A node's `TextBlock` scales that shaping to
 //! its size and caches the lines for the last wrap width, so the layout
 //! solver's measurements and the painter read the same lines.
 
@@ -55,7 +55,9 @@ pub fn clear_caches() {
 pub struct TextFormat {
     /// Font size in logical pixels.
     pub size: f32,
+    /// Font weight, 100 to 900 (400 regular, 700 bold).
     pub weight: u16,
+    /// Italic.
     pub italic: bool,
     /// Extra advance after each glyph, in ems (Tailwind's `tracking-*`).
     pub tracking: f32,
@@ -83,9 +85,13 @@ impl Default for TextFormat {
 /// element.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct SpanStyle {
+    /// Font weight, 100 to 900.
     pub weight: Option<u16>,
+    /// Italic, or upright.
     pub italic: Option<bool>,
+    /// Text color.
     pub color: Option<crate::style::Rgba>,
+    /// Underline or strikethrough.
     pub decoration: Option<crate::style::Decoration>,
 }
 
@@ -299,10 +305,13 @@ pub enum FontFeature {
     NoLigatures,
     /// Case-sensitive punctuation, for all caps (`case`).
     CaseSensitive,
-    /// The font's first four stylistic sets (`ss01`..`ss04`).
+    /// The font's first stylistic set (`ss01`).
     StylisticSet1,
+    /// The font's second stylistic set (`ss02`).
     StylisticSet2,
+    /// The font's third stylistic set (`ss03`).
     StylisticSet3,
+    /// The font's fourth stylistic set (`ss04`).
     StylisticSet4,
 }
 
@@ -1388,11 +1397,14 @@ pub enum TextWrap {
     Pretty,
 }
 
-/// A glyph placed by [`TextBlock::place`]: id and baseline position.
+/// A glyph placed by `TextBlock::place`: id and baseline position.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlacedGlyph {
+    /// The glyph's id in its font.
     pub id: u32,
+    /// Its baseline origin's x, in pixels.
     pub x: f32,
+    /// Its baseline's y, in pixels.
     pub y: f32,
 }
 
@@ -1400,24 +1412,31 @@ pub struct PlacedGlyph {
 /// arrays, which placement fills and the canvas encoder copies in bulk.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GlyphPlanes {
+    /// Each glyph's id in its font.
     pub ids: Vec<u32>,
+    /// Each glyph's baseline origin x, in pixels.
     pub x: Vec<f32>,
+    /// Each glyph's baseline y, in pixels.
     pub y: Vec<f32>,
 }
 
 impl GlyphPlanes {
+    /// Empty, with room for `capacity` glyphs.
     pub fn with_capacity(capacity: usize) -> Self {
         Self { ids: Vec::with_capacity(capacity), x: Vec::with_capacity(capacity), y: Vec::with_capacity(capacity) }
     }
 
+    /// How many glyphs it holds.
     pub fn len(&self) -> usize {
         self.ids.len()
     }
 
+    /// Whether it holds no glyphs.
     pub fn is_empty(&self) -> bool {
         self.ids.is_empty()
     }
 
+    /// The glyph at `index`; panics past the end.
     pub fn get(&self, index: usize) -> PlacedGlyph {
         PlacedGlyph { id: self.ids[index], x: self.x[index], y: self.y[index] }
     }

@@ -1,14 +1,3 @@
-//! A settings screen, after the kit's `Settings`: pages in a list down
-//! its side, the chosen page's groups of settings beside it, and a search
-//! over every setting's label and keywords.
-//!
-//! The list shows the chosen page's titled groups under it: choosing one
-//! scrolls to it, and while the settings scroll the group at the top is
-//! marked. A search shows the matching settings of the chosen page, keeps
-//! the page while it has some, and else moves to the first page that does;
-//! the list then shows only pages with matches. Escape in the search field
-//! clears it, and when it is empty passes on (to a dialog around it).
-
 use super::{Binding, Bound, Ctx, IntoBinding, IntoView, ScrollArea, View, div};
 use crate::style::{StyleRefinement, Styled};
 use crate::a11y::{Role, State};
@@ -28,6 +17,7 @@ pub struct SettingsItem<'b> {
 }
 
 impl<'b> SettingsItem<'b> {
+    /// A setting labeled `label`, set by `control`.
     pub fn new(label: impl Into<Text>, control: impl IntoView<'b>) -> Self {
         SettingsItem { label: label.into(), description: None, keywords: Vec::new(), control: control.into_view() }
     }
@@ -44,9 +34,13 @@ pub struct SettingsGroup<'b> {
 }
 
 impl<'b> SettingsGroup<'b> {
+    /// An empty group with no title.
     pub fn new() -> Self { SettingsGroup { title: None, items: Vec::new() } }
+    /// The group's title, above its settings.
     pub fn title(mut self, text: impl Into<Text>) -> Self { self.title = Some(text.into()); self }
+    /// Adds a setting.
     pub fn item(mut self, item: SettingsItem<'b>) -> Self { self.items.push(item); self }
+    /// Adds settings.
     pub fn items(mut self, items: impl IntoIterator<Item = SettingsItem<'b>>) -> Self { self.items.extend(items); self }
 }
 
@@ -62,13 +56,28 @@ pub struct SettingsPage<'b> {
 }
 
 impl<'b> SettingsPage<'b> {
+    /// An empty page titled `title`.
     pub fn new(title: impl Into<Text>) -> Self { SettingsPage { title: title.into(), icon: None, groups: Vec::new() } }
+    /// An icon beside the page's title in the list.
     pub fn icon(mut self, icon: crate::components::IconName) -> Self { self.icon = Some(icon); self }
+    /// Adds a group of settings.
     pub fn group(mut self, group: SettingsGroup<'b>) -> Self { self.groups.push(group); self }
+    /// Adds groups of settings.
     pub fn groups(mut self, groups: impl IntoIterator<Item = SettingsGroup<'b>>) -> Self { self.groups.extend(groups); self }
 }
 
-/// A settings screen ([module docs](self)).
+/// A settings screen.
+///
+/// A settings screen, after the kit's `Settings`: pages in a list down
+/// its side, the chosen page's groups of settings beside it, and a search
+/// over every setting's label and keywords.
+///
+/// The list shows the chosen page's titled groups under it: choosing one
+/// scrolls to it, and while the settings scroll the group at the top is
+/// marked. A search shows the matching settings of the chosen page, keeps
+/// the page while it has some, and else moves to the first page that does;
+/// the list then shows only pages with matches. Escape in the search field
+/// clears it, and when it is empty passes on (to a dialog around it).
 pub struct Settings<'b> {
     pages: Vec<SettingsPage<'b>>,
     page: Option<Binding<'b, usize>>,
@@ -83,8 +92,11 @@ impl<'b> Styled for Settings<'b> {
 }
 
 impl<'b> Settings<'b> {
+    /// A settings screen with no pages yet.
     pub fn new() -> Self { Settings { pages: Vec::new(), page: None, query: None, name: None, id: None, style: StyleRefinement::default() } }
+    /// Adds a page.
     pub fn page(mut self, page: SettingsPage<'b>) -> Self { self.pages.push(page); self }
+    /// Adds pages.
     pub fn pages(mut self, pages: impl IntoIterator<Item = SettingsPage<'b>>) -> Self { self.pages.extend(pages); self }
     /// The chosen page's index, kept where the app says.
     pub fn selected(mut self, page: impl IntoBinding<'b, usize>) -> Self { self.page = Some(page.into_binding()); self }

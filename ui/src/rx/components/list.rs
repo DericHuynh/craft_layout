@@ -1,9 +1,3 @@
-//! A list to choose from, after the kit's `List` and `SearchableList`:
-//! items, in sections or not, one selected; arrows move the selection
-//! (across sections, past empty ones, around the ends), Enter or a click
-//! confirms it, and an optional search field keeps the items whose label
-//! matches.
-
 use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Ui, View, div, kit};
 use crate::style::{StyleRefinement, Styled};
 #[allow(unused_imports)]
@@ -18,7 +12,9 @@ use alloc::vec::Vec;
 /// Where an item is: its section, and its row in that section.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct IndexPath {
+    /// The section, from 0.
     pub section: usize,
+    /// The row within its section, from 0.
     pub row: usize,
 }
 
@@ -50,7 +46,9 @@ pub(crate) fn step(usable: &[Vec<bool>], from: Option<IndexPath>, forward: bool)
 /// A titled group of items.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ListSection<T> {
+    /// The heading over the items, if any.
     pub title: Option<Text>,
+    /// The items, in order.
     pub items: Vec<T>,
 }
 
@@ -74,7 +72,13 @@ pub(crate) fn search<T: Clone>(sections: &[ListSection<T>], query: &str, label: 
     }).collect()
 }
 
-/// A list to choose from ([module docs](self)).
+/// A list to choose from.
+///
+/// A list to choose from, after the kit's `List` and `SearchableList`:
+/// items, in sections or not, one selected; arrows move the selection
+/// (across sections, past empty ones, around the ends), Enter or a click
+/// confirms it, and an optional search field keeps the items whose label
+/// matches.
 pub struct List<'b, T: 'static> {
     sections: Box<dyn Fn(&Ctx<'b>) -> Vec<ListSection<T>> + 'b>,
     selected: Binding<'b, Option<T>>,

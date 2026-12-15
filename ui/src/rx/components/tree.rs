@@ -1,13 +1,3 @@
-//! A tree of items to choose from, after the kit's `Tree`: folders open
-//! and close, one item is selected. A click selects an item and opens or
-//! closes a folder; Up and Down move through what shows (around the
-//! ends), Right opens a folder (or goes to its first child), Left closes
-//! it (or goes to its parent), Enter opens or closes a folder or confirms
-//! an item. Selecting an item inside closed folders opens them.
-//!
-//! Which folders are open is a set of keys, the tree's own or kept where
-//! the app says ([`Tree::expanded`]).
-
 use crate::rx::Nested;
 use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Ui, View, div, kit};
 use crate::a11y::{Role, State};
@@ -22,8 +12,11 @@ use alloc::vec::Vec;
 /// An item in a tree, and the items under it (which make it a folder).
 #[derive(Clone, Debug, PartialEq)]
 pub struct TreeItem<K> {
+    /// The key the tree's selection and open folders name it by.
     pub key: K,
+    /// The text shown for it.
     pub label: Text,
+    /// The items under it; with any, it is a folder.
     pub children: Vec<TreeItem<K>>,
     /// Open when the tree starts with its own set of open folders.
     pub expanded: bool,
@@ -97,7 +90,17 @@ fn initially_open<K: Ord + Clone>(items: &[TreeItem<K>], out: &mut BTreeSet<K>) 
     }
 }
 
-/// A tree to choose from ([module docs](self)).
+/// A tree to choose from.
+///
+/// A tree of items to choose from, after the kit's `Tree`: folders open
+/// and close, one item is selected. A click selects an item and opens or
+/// closes a folder; Up and Down move through what shows (around the
+/// ends), Right opens a folder (or goes to its first child), Left closes
+/// it (or goes to its parent), Enter opens or closes a folder or confirms
+/// an item. Selecting an item inside closed folders opens them.
+///
+/// Which folders are open is a set of keys, the tree's own or kept where
+/// the app says ([`Tree::expanded`]).
 pub struct Tree<'b, K: 'static> {
     items: Box<dyn Fn(&Ctx<'b>) -> Vec<TreeItem<K>> + 'b>,
     selected: Binding<'b, Option<K>>,

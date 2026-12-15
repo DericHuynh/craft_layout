@@ -19,6 +19,7 @@ use core::ops::Range;
 /// What a pagination shows in a slot.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PaginationItem {
+    /// A page number, from 1.
     Page(usize),
     /// The pages it stands for.
     Ellipsis(Range<usize>),
@@ -62,27 +63,33 @@ impl PaginationState {
         self
     }
 
+    /// Whether moving between pages is turned off.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
     }
 
+    /// The current page, from 1.
     pub fn current_page(&self) -> usize {
         self.current_page
     }
 
+    /// How many pages there are, at least 1.
     pub fn total_pages(&self) -> usize {
         self.total_pages
     }
 
+    /// Whether moving between pages is turned off.
     pub fn is_disabled(&self) -> bool {
         self.disabled
     }
 
+    /// The page before the current one, if moving there is allowed.
     pub fn previous_page(&self) -> Option<usize> {
         (!self.disabled && self.current_page > 1).then(|| self.current_page - 1)
     }
 
+    /// The page after the current one, if moving there is allowed.
     pub fn next_page(&self) -> Option<usize> {
         (!self.disabled && self.current_page < self.total_pages).then(|| self.current_page + 1)
     }
@@ -93,6 +100,7 @@ impl PaginationState {
         (!self.disabled && page != self.current_page && (1..=self.total_pages).contains(&page)).then_some(page)
     }
 
+    /// What each slot shows, in order: page numbers and ellipses.
     pub fn items(&self) -> Vec<PaginationItem> {
         calculate_items(self.current_page, self.total_pages, self.visible_pages)
     }
