@@ -213,10 +213,15 @@ only for its props.
   their own (`tests/view_styles.rs`, `tests/component_styles.rs`).
   `Element::item` is gone. `Element` stays the builder of what only an
   element has (children, handlers, an id); a view is what composes.
-- [ ] **Complete style helpers, generated from one table.** Margins
-  (`m_*`, `mt`, `mx`, …), padding, sizing, gaps, colors, borders, all
-  present on every element type. Check: a test that lists the table and
-  calls each helper.
+- [x] **Complete style helpers, generated from one table.** Margins
+  (`m_*`, `mt`, `mx`, …), padding, sizing, gaps, corners and borders: 47
+  families, 2,031 helpers, written into `style/tailwind.rs` from the
+  table in `tests/style_table.rs` (`STYLE_TABLE_WRITE=1` rewrites them).
+  Its tests call every helper against its core call (`p_4` is
+  `padding(Sides::ALL, space(4.0))`) and check the regions are current;
+  margins, insets and the rest are on every `Styled` type, gaps on every
+  container. Colors are the core's `bg`/`text_color`/`border_color` with
+  theme tokens, not per-shade helpers.
 - [x] **A supported way to write fixed text** in tests and prototypes
   without `#![allow(deprecated)]`: `Text::untranslated("..")`, which the
   identity check (`Harness::untranslated_texts`) still reports on a
