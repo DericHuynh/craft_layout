@@ -16,11 +16,18 @@
 //!   comes and goes with its key, so it keeps its state while it shows.
 //! - **Heights from layout.** Before each flush round the layout measures
 //!   the mounted rows and tells the list the heights that changed in one batch
-//!   (`layout::measurer`): no cell or effect per row. Unmeasured rows take
-//!   the estimate.
+//!   (`layout::measurer`): no cell or effect per row. A row never mounted
+//!   takes the estimate, the measured rows' mean (`Measured::set_estimate`,
+//!   O(1)); a row out of the window keeps its last height until it is
+//!   mounted again (as `content-visibility: auto` with
+//!   `contain-intrinsic-size: auto`), whatever changed meanwhile. No frame
+//!   measures rows nobody sees, so no change costs more than the rows it
+//!   touches and the window's.
 //! - **The reader's place.** When rows above the one the reader sees
 //!   change (are measured, inserted, removed), the offset moves by as much
-//!   as its top did (`anchored_offset`'s rule), in the same update.
+//!   as its top did (`anchored_offset`'s rule), in the same update; a list
+//!   following the page scrolls the page by as much when its rows are
+//!   measured.
 //! - **Out of view, still there.** A row holding focus stays mounted out
 //!   of flow at its place when it leaves the window; focusing or scrolling
 //!   to a key mounts its row.
@@ -70,7 +77,6 @@ pub(crate) struct Window<'b, K: 'static> {
     stamp: Input<'b, u64>,
     offset: Input<'b, (f32, f32)>,
     viewport: Derived<'b, Bounds>,
-    estimate: i64,
     anchor_end: Cell<bool>,
     /// A row asked to take focus (`ListHandle::focus`).
     want: Input<'b, Option<K>>,
@@ -82,127 +88,48 @@ pub(crate) struct Window<'b, K: 'static> {
 
 /// A list that follows the page: its viewport is the window, its offset
 /// how far the window's top is below the list's (`viewport` holds the
-/// list's bounds in the window), and every row is measured, so the list
-/// is as tall as all its rows mounted: a new row before the frame shows,
-/// a row whose value or width changed out of the window over the next
-/// frames (it keeps its last height until then).
+/// list's bounds in the window). It keeps the heights of rows it no longer
+/// shows (filtered out) until their values change or the rows' width
+/// does: a row coming back as it left takes its height, and is not
+/// measured again unless it shows.
 struct Follow<K> {
-    measured: RefCell<BTreeSet<K>>,
-    /// Rows whose height is the estimate: mounted a batch a round beside
-    /// the window's until measured, before the frame shows.
-    unmeasured: RefCell<BTreeSet<K>>,
-    /// Rows out of the window holding a height that may no longer be
-    /// theirs (their value changed, or the rows' width): they keep it
-    /// and are measured again a sweep a frame, so an input's frame does
-    /// not wait for rows nobody sees (as `contain-intrinsic-size: auto`
-    /// keeps an unseen box's last size).
-    stale: RefCell<BTreeSet<K>>,
-    /// The stale rows this frame measures, and the frame's clock.
-    sweep: RefCell<(Option<f64>, Vec<K>)>,
-    /// The measured heights of rows the list no longer shows (filtered
-    /// out), kept until their values change: a row coming back as it left
-    /// takes its height and is not measured again.
-    kept: RefCell<BTreeMap<K, i64>>,
+    /// Rows gone from the list: their measured heights and the width's
+    /// generation they were measured at.
+    kept: RefCell<BTreeMap<K, (i64, u32)>>,
+    /// The rows' width's generation: a kept height from another is stale.
+    width: Cell<u32>,
+    /// The list's element: the page around it scrolls to keep the
+    /// reader's place.
+    el: Cell<Option<El>>,
 }
 
-/// How many stale rows a frame measures again.
-const STALE_SWEEP: usize = 64;
-
 impl<K: Ord + Clone> Follow<K> {
-    fn new() -> Self {
-        Follow { measured: RefCell::default(), unmeasured: RefCell::default(), stale: RefCell::default(), sweep: RefCell::default(), kept: RefCell::default() }
-    }
-    /// `key` came in with no height: measured before the frame shows.
-    fn fresh(&self, key: &K) { self.measured.borrow_mut().remove(key); self.stale.borrow_mut().remove(key); self.unmeasured.borrow_mut().insert(key.clone()); }
-    /// `key`'s value changed out of the window: measured again, in a
-    /// sweep (an unmeasured row stays unmeasured).
-    fn stale(&self, key: &K) { if self.measured.borrow_mut().remove(key) { self.stale.borrow_mut().insert(key.clone()); } }
-    /// The layout measured `key`.
-    fn measured(&self, key: &K) {
-        self.unmeasured.borrow_mut().remove(key);
-        self.stale.borrow_mut().remove(key);
-        self.measured.borrow_mut().insert(key.clone());
-    }
-    /// `key` left the list, `h` its height: kept if measured.
+    fn new() -> Self { Follow { kept: RefCell::default(), width: Cell::new(0), el: Cell::new(None) } }
+    /// `key` left the list, `h` its measured height (none: estimated).
     fn gone(&self, key: &K, h: Option<i64>) {
-        self.unmeasured.borrow_mut().remove(key);
-        self.stale.borrow_mut().remove(key);
-        if self.measured.borrow_mut().remove(key) && let Some(h) = h { self.kept.borrow_mut().insert(key.clone(), h); }
+        if let Some(h) = h { self.kept.borrow_mut().insert(key.clone(), (h, self.width.get())); }
     }
-    /// `key` comes into the list: its kept height (it is measured), or
-    /// none (it is measured from now on).
+    /// `key` comes into the list: its kept height, if it has one still.
     fn back(&self, key: &K) -> Option<i64> {
-        let h = self.kept.borrow_mut().remove(key);
-        match h {
-            Some(_) => { self.measured.borrow_mut().insert(key.clone()); }
-            None => self.fresh(key),
-        }
-        h
+        self.kept.borrow_mut().remove(key).and_then(|(h, w)| (w == self.width.get()).then_some(h))
     }
     /// `key`'s value changed while the list does not show it: its kept
     /// height is no longer its own.
     fn changed_out(&self, key: &K) { self.kept.borrow_mut().remove(key); }
-    /// The rows' width changed: every measured row not mounted is stale
-    /// (the mounted ones are as the layout lays them out).
-    fn widened(&self, mounted: &dyn Fn(&K) -> bool) {
-        self.kept.borrow_mut().clear();
-        let mut measured = self.measured.borrow_mut();
-        let mut stale = self.stale.borrow_mut();
-        measured.retain(|k| mounted(k) || { stale.insert(k.clone()); false });
-    }
     /// Before the tree is built again: every measured row's height, kept
     /// for the rows the new tree drops (`all`).
     fn keep_all(&self, t: &Measured<K>) {
+        let w = self.width.get();
         let mut kept = self.kept.borrow_mut();
-        for k in self.measured.borrow().iter() { if let Some(h) = t.height(k) { kept.insert(k.clone(), h); } }
+        for k in t.all() { if let Some(h) = t.measured(&k) { kept.insert(k, (h, w)); } }
     }
     /// After the tree is built again: rows that came back take their kept
-    /// heights; the rest of the new rows are measured.
+    /// heights (the rest are estimated); rows that stayed drop theirs.
     fn all(&self, t: &mut Measured<K>) {
-        let (mut measured, mut stale, mut kept) = (self.measured.borrow_mut(), self.stale.borrow_mut(), self.kept.borrow_mut());
-        measured.retain(|k| t.contains(k));
-        stale.retain(|k| t.contains(k));
-        let mut unmeasured = BTreeSet::new();
         for k in t.all() {
-            if measured.contains(&k) || stale.contains(&k) { kept.remove(&k); continue; }
-            match kept.remove(&k) {
-                Some(h) => { t.set(&k, h); measured.insert(k); }
-                None => { unmeasured.insert(k); }
-            }
+            if t.measured(&k).is_some() { self.kept.borrow_mut().remove(&k); }
+            else if let Some(h) = self.back(&k) { t.set(&k, h); }
         }
-        *self.unmeasured.borrow_mut() = unmeasured;
-    }
-    /// `keys`, the window's rows from `a` to `b`, with the next batch of
-    /// unmeasured rows, else this frame's sweep of stale rows (`now`
-    /// reads the clock: the sweeps go on a frame each while any is stale),
-    /// in list order.
-    fn batch(&self, t: &Measured<K>, a: usize, b: usize, keys: &mut Vec<K>, now: &dyn Fn() -> f64) {
-        let outside = |set: &BTreeSet<K>, size: usize| -> Vec<(usize, K)> {
-            set.iter().filter_map(|k| { let i = t.index_of(k)?; (i < a || i >= b).then(|| (i, k.clone())) }).take(size).collect()
-        };
-        let mut extra = outside(&self.unmeasured.borrow(), t.len().div_ceil(8).max(256));
-        if extra.is_empty() && !self.stale.borrow().is_empty() {
-            let now = now();
-            let stale = self.stale.borrow();
-            let mut sweep = self.sweep.borrow_mut();
-            // A row stays in the sweep until the layout reports it (a
-            // reused row's height comes rounds after its new key): a new
-            // frame tops the sweep up, not over.
-            sweep.1.retain(|k| stale.contains(k));
-            if sweep.0 != Some(now) {
-                sweep.0 = Some(now);
-                let more = STALE_SWEEP.saturating_sub(sweep.1.len());
-                let have: BTreeSet<K> = sweep.1.iter().cloned().collect();
-                let next: Vec<K> = stale.iter().filter(|k| !have.contains(k) && t.index_of(k).is_some_and(|i| i < a || i >= b)).take(more).cloned().collect();
-                sweep.1.extend(next);
-            }
-            extra = sweep.1.iter().filter_map(|k| { let i = t.index_of(k)?; (i < a || i >= b).then(|| (i, k.clone())) }).collect();
-        }
-        if extra.is_empty() { return; }
-        let mut all: Vec<(usize, K)> = keys.drain(..).enumerate().map(|(j, k)| (a + j, k)).collect();
-        all.append(&mut extra);
-        all.sort_by_key(|(i, _)| *i);
-        *keys = all.into_iter().map(|(_, k)| k).collect();
     }
 }
 
@@ -225,12 +152,13 @@ impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
     }
 
     fn make(cx: &mut Ui<'b>, estimate: f32, follow: Option<Follow<K>>) -> &'b Self {
+        let mut tree = Measured::new();
+        tree.set_estimate(units(estimate));
         let window = Window {
-            tree: RefCell::new(Measured::new()),
+            tree: RefCell::new(tree),
             stamp: cx.input(0),
             offset: cx.input((0.0f32, 0.0f32)),
             viewport: cx.bounds_cell(),
-            estimate: units(estimate),
             anchor_end: Cell::new(false),
             want: cx.input(None),
             pinned: cx.input(None),
@@ -264,10 +192,20 @@ impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
         self.read(cx, |t| t.meeting(at - height / 2, at + height + height / 2))
     }
 
-    /// Before the rows change: the row the reader sees and where.
-    fn hold(&self, cx: &Ctx<'b>) -> Hold<K> {
-        // The page keeps its own place.
-        if self.follow.is_some() { return Hold::Stay; }
+    /// Before the rows change: the row the reader sees and where. A list
+    /// following the page holds it only while rows are measured (the page
+    /// keeps its own place as rows come and go, as when all are mounted).
+    fn hold(&self, cx: &Ctx<'b>, measuring: bool) -> Hold<K> {
+        if self.follow.is_some() {
+            let (at, height) = self.view(cx);
+            if !measuring || at <= 0 { return Hold::Stay; }
+            let t = self.tree.borrow();
+            // The first row wholly in the window: rows above it, the row
+            // the window's top cuts included, may be measured.
+            let first = t.first_starting_at(at).min(t.len().saturating_sub(1));
+            let _ = height;
+            return match t.key_at(first) { Some(key) => Hold::Row(key.clone(), t.top_at(first), at), None => Hold::Stay };
+        }
         let (at, height) = self.view(cx);
         let t = self.tree.borrow();
         let end = self.anchor_end.get();
@@ -284,6 +222,12 @@ impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
     /// After: the offset moved by as much as the held row's top did
     /// (`virtual_window::anchored_offset`), and the tree's readers told.
     fn restore(&self, cx: &mut Ctx<'b>, hold: Hold<K>) {
+        if let (Some(f), Hold::Row(key, old, _)) = (&self.follow, &hold) {
+            let new = self.tree.borrow().top_of(key);
+            if let (Some(new), Some(el)) = (new, f.el.get()) && new != *old { scroll_page(el, pixels(new - old)); }
+            cx[self.stamp] += 1;
+            return;
+        }
         let (at, height) = self.view(cx);
         let next = {
             let t = self.tree.borrow();
@@ -303,7 +247,7 @@ impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
     /// end stays; only the rows between are taken out and put in (an
     /// append, a prepend or an edit in place touches the rows it changed).
     fn take_keys(&self, cx: &mut Ctx<'b>, keys: &[K]) {
-        let hold = self.hold(cx);
+        let hold = self.hold(cx, false);
         {
             let mut t = self.tree.borrow_mut();
             let old = t.all();
@@ -313,22 +257,22 @@ impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
             // Much between them changed: one pass over the whole order.
             if (old.len().max(keys.len()) - start - end) * BULK >= old.len() {
                 if let Some(f) = &self.follow { f.keep_all(&t); }
-                t.rebuild(keys, self.estimate);
+                t.rebuild(keys);
                 if let Some(f) = &self.follow { f.all(&mut t); }
                 drop(t);
                 return self.restore(cx, hold);
             }
-            let heights: BTreeMap<K, i64> = old[start..old.len() - end].iter().map(|k| (k.clone(), t.height(k).unwrap_or(self.estimate))).collect();
+            let heights: BTreeMap<K, Option<i64>> = old[start..old.len() - end].iter().map(|k| (k.clone(), t.measured(k))).collect();
             let kept: BTreeSet<&K> = if self.follow.is_some() { keys[start..keys.len() - end].iter().collect() } else { BTreeSet::new() };
             for key in &old[start..old.len() - end] {
                 t.remove(key);
-                if let Some(f) = &self.follow && !kept.contains(key) { f.gone(key, heights.get(key).copied()); }
+                if let Some(f) = &self.follow && !kept.contains(key) { f.gone(key, heights.get(key).copied().flatten()); }
             }
             let before = keys.get(keys.len() - end);
             for key in &keys[start..keys.len() - end] {
-                let h = heights.get(key).copied().or_else(|| t.height(key));
+                let h = heights.get(key).copied().flatten().or_else(|| t.measured(key));
                 let h = match (&self.follow, h) { (Some(f), None) => f.back(key), (_, h) => h };
-                t.insert(key.clone(), h.unwrap_or(self.estimate), before);
+                match h { Some(h) => t.insert(key.clone(), h, before), None => t.insert_estimated(key.clone(), before) }
             }
         }
         self.restore(cx, hold);
@@ -349,16 +293,16 @@ impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
         // for each.
         if changed.len() * BULK >= self.tree.borrow().len() {
             let keys = order.keys(cx);
-            let hold = self.hold(cx);
+            let hold = self.hold(cx, false);
             {
                 let mut t = self.tree.borrow_mut();
                 if let Some(f) = &self.follow { f.keep_all(&t); }
-                t.rebuild(&keys, self.estimate);
+                t.rebuild(&keys);
                 if let Some(f) = &self.follow { f.all(&mut t); }
             }
             return self.restore(cx, hold);
         }
-        let hold = self.hold(cx);
+        let hold = self.hold(cx, false);
         {
             let mut t = self.tree.borrow_mut();
             let mut shown = Vec::new();
@@ -366,28 +310,28 @@ impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
             for key in changed {
                 match order.next(cx, &key) {
                     Some(after) => { next.insert(key.clone(), after); shown.push(key); }
-                    None => { let h = t.height(&key); t.remove(&key); if let Some(f) = &self.follow { f.gone(&key, h); } }
+                    None => { let h = t.measured(&key); t.remove(&key); if let Some(f) = &self.follow { f.gone(&key, h); } }
                 }
             }
             // Last first: the key after each is in place when it is placed.
             order.sort(cx, &mut shown);
             for key in shown.iter().rev() {
-                let h = match (&self.follow, t.height(key)) { (Some(f), None) => f.back(key), (_, h) => h };
-                t.insert(key.clone(), h.unwrap_or(self.estimate), next.get(key).and_then(|k| k.as_ref()));
+                let h = match (&self.follow, t.measured(key)) { (Some(f), None) => f.back(key), (_, h) => h };
+                let before = next.get(key).and_then(|k| k.as_ref());
+                match h { Some(h) => t.insert(key.clone(), h, before), None => t.insert_estimated(key.clone(), before) }
             }
         }
         self.restore(cx, hold);
     }
 
-    /// Heights the layout measured, by key.
+    /// Heights the layout measured, by key: the rows not yet measured
+    /// are estimated at the measured rows' mean.
     fn take_heights(&self, cx: &mut Ctx<'b>, heights: impl IntoIterator<Item = (K, f32)>) {
-        let hold = self.hold(cx);
+        let hold = self.hold(cx, true);
         {
             let mut t = self.tree.borrow_mut();
-            for (key, h) in heights {
-                t.set(&key, units(h));
-                if let Some(f) = &self.follow && t.contains(&key) { f.measured(&key); }
-            }
+            for (key, h) in heights { t.set(&key, units(h)); }
+            if let Some(mean) = t.mean() { t.set_estimate(mean); }
         }
         self.restore(cx, hold);
     }
@@ -471,36 +415,22 @@ fn region<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, source: Sourc
                 let order: &'b dyn Order<'b, K> = &**cx.alloc(order);
                 let since: &'b Cell<u64> = cx.alloc(Cell::new(0));
                 cx.rule_effect(move |cx| order.stamp(cx), move |cx, _| { window.take_changes(cx, order, since); drop_gone(cx); });
-                // Following the page: a row out of the window whose value
-                // changed is measured again (its height may have), in a
-                // sweep over the next frames.
+                // Following the page: a row filtered out whose value
+                // changed forgets its height; one whose width changed too.
                 if let Some(f) = &window.follow {
                     let seen: &'b Cell<Option<u64>> = cx.alloc(Cell::new(None));
                     cx.rule_effect(move |cx| order.source_stamp(cx), move |cx, _| {
                         let Some(was) = seen.get() else { seen.set(Some(order.source_changed(cx, u64::MAX).1)); return };
                         let (changed, now) = order.source_changed(cx, was);
                         seen.set(Some(now));
-                        let out: Vec<K> = {
-                            let (t, mounted) = (window.tree.borrow(), rows.borrow());
-                            match changed {
-                                // A key that left in this flush too forgets its
-                                // height (`take_changes` ran first).
-                                Some(keys) => keys.into_iter().filter(|k| { f.changed_out(k); t.contains(k) && !mounted.contains_key(k) }).collect(),
-                                None => { f.kept.borrow_mut().clear(); t.all().into_iter().filter(|k| !mounted.contains_key(k)).collect() }
-                            }
-                        };
-                        if out.is_empty() { return; }
-                        for key in &out { f.stale(key); }
-                        cx[window.stamp] += 1;
+                        match changed {
+                            Some(keys) => for k in &keys { f.changed_out(k) },
+                            None => f.kept.borrow_mut().clear(),
+                        }
                     });
-                    // A row's height depends on its width: a list that
-                    // narrows or widens measures every row again.
                     let width: &'b Cell<Option<f32>> = cx.alloc(Cell::new(None));
-                    cx.rule_effect(move |cx| cx[window.viewport].width, move |cx, w| {
-                        let was = width.replace(Some(w));
-                        if was.is_none_or(|was| was == w || was == 0.0) { return; }
-                        { let mounted = rows.borrow(); f.widened(&|k| mounted.contains_key(k)); }
-                        cx[window.stamp] += 1;
+                    cx.rule_effect(move |cx| cx[window.viewport].width, move |_, w| {
+                        if width.replace(Some(w)).is_some_and(|was| was != w) { f.width.set(f.width.get() + 1); }
                     });
                 }
             }
@@ -519,8 +449,7 @@ fn region<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, source: Sourc
         // The rows out.
         cx.rule_effect(move |cx| {
             let (a, b) = window.shown(cx);
-            let mut keys = window.read(cx, |t| t.keys(a, b));
-            if let Some(f) = &window.follow { window.read(cx, |t| f.batch(t, a, b, &mut keys, &|| super::root::time(cx))); }
+            let keys = window.read(cx, |t| t.keys(a, b));
             (keys, cx[pinned_place].as_ref().map(|(k, _)| k.clone()), cx[window.stamp], cx[window.want].clone())
         }, move |cx, (mut keys, pinned, _, want)| {
             if let Some(pinned) = pinned { keys.push(pinned); }
@@ -639,10 +568,10 @@ fn container<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, region: Vi
 /// stacks its children in a plain column (no gap, wrap or reversal,
 /// stretched across, from the start), only the rows meeting the window
 /// (widened by half of it each way) are mounted, with room above and below
-/// for the rest, each row measured (a batch a round, reusing the rows):
-/// the list is as tall, and its rows where, they would be all mounted,
-/// once rows changed out of the window are measured again (a sweep a
-/// frame, `Follow::stale`). Else every row is mounted (`delta_region`).
+/// for the rest at their last heights or the estimate (reusing the rows).
+/// The rows in the window are where they would be all mounted, below the
+/// first row the reader sees; the rest of the page moves as the rows'
+/// heights become known. Else every row is mounted (`delta_region`).
 pub(crate) fn follow<'b, K: Ord + Clone + 'static>(order: Box<dyn Order<'b, K> + 'b>, row: RowFn<'b, K>, rekey: &'b dyn super::template::Rekey<'b, K>, presence: Option<crate::motion::Motion>) -> View<'b> {
     View(Inner::Keyed(Box::new(move |cx: &mut Ui<'b>, parent: El, anchor: El| {
         let on = presence.is_none() && super::holes::shown_from().is_some_and(|from| order.keys(cx).len() >= from) && stacks(parent);
@@ -665,7 +594,23 @@ pub(crate) fn follow<'b, K: Ord + Clone + 'static>(order: Box<dyn Order<'b, K> +
             .child(div().style_with(move |cx, s| s.h(px(pixels(room(cx).1)))))
             .into();
         with_insert(Some((parent, anchor)), || mount_view(cx, view, parent));
+        if let Some(f) = &window.follow { f.el.set(graph::with(|g| g.prev_sibling(anchor)).flatten()); }
     })))
+}
+
+/// Scrolls the page around `el` (its nearest ancestor scrolling down) by
+/// `dy`: rows above the reader's grew or shrank by as much.
+fn scroll_page(el: El, dy: f32) {
+    graph::with(|g| {
+        let mut at = g.parent(el);
+        while let Some(p) = at {
+            if g.data(p).and_then(|d| d.scroll()).is_some_and(|s| s.y) {
+                crate::events::scroll_by(g, p, (0.0, dy));
+                return;
+            }
+            at = g.parent(p);
+        }
+    });
 }
 
 /// A row's height until it is measured, in a list following the page.

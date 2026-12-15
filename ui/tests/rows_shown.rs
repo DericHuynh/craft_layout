@@ -1,7 +1,10 @@
 //! Rows without elements (`docs/design/HoleComponentRearchictecture.md`,
 //! step 3): a long list of a template's rows mounts only the rows near
-//! the window, and the page is laid out as with every row mounted. Each
-//! test compares the two (`holes::rows_shown_from`).
+//! the window, and measures only those: the rows in the window are laid
+//! out as with every row mounted, the rows out of it keep their last
+//! heights (or the measured rows' mean) until they show, and the reader's
+//! place holds as they are measured. Each test compares the two
+//! (`holes::rows_shown_from`).
 use craft_ui::prelude::*;
 use craft_ui::rx::components::Button;
 use craft_ui::rx::holes::rows_shown_from;
@@ -63,45 +66,96 @@ fn both(n: u32) -> [Harness; 2] {
     })
 }
 
+/// A frame, after which nothing is owed: no frame measures rows nobody
+/// sees.
+fn settle(app: &mut Harness, when: &str) {
+    let _ = app.frame();
+    let w = app.next_wakeup();
+    assert!(matches!(w, craft_ui::app::Wakeup::Idle), "{when}: nothing left to do: {w:?}");
+}
+
+/// The rows' texts in the window, each with where its element is.
+fn rows_seen(app: &Harness) -> Vec<(String, [f32; 4])> {
+    seen(app).into_iter().filter(|(t, _)| t.starts_with("Sender") || t.starts_with("Subject")).map(|(t, _)| {
+        let b = app.bounds(t.as_str());
+        (t, [b.x, b.y, b.width, b.height])
+    }).collect()
+}
+
+/// The rows in the shown app's window are laid out as in the app with
+/// every row mounted, from the first of them: the same rows, one under
+/// the other, each where it is there.
 fn same(apps: &mut [Harness; 2], when: &str) {
-    // Frames until nothing is due: rows changed out of the window are
-    // measured again a sweep a frame.
-    for app in apps.iter_mut() {
-        let _ = app.frame();
-        for _ in 0..200 { if matches!(app.next_wakeup(), craft_ui::app::Wakeup::Idle) { break; } app.advance(16.0); let _ = app.frame(); }
-        let w = app.next_wakeup();
-        assert!(matches!(w, craft_ui::app::Wakeup::Idle), "{when}: the sweeps end: {w:?}");
-    }
+    for app in apps.iter_mut() { settle(app, when); }
     let (all, shown) = (&apps[0], &apps[1]);
-    assert_eq!(seen(all), seen(shown), "{when}: the window's texts and places");
-    assert!(!seen(shown).is_empty(), "{when}: something shows");
-    // Where the footer is: the list is as tall.
-    if all.exists("Bottom") { assert_eq!(all.bounds("Bottom"), shown.bounds("Bottom"), "{when}: the footer"); }
+    let rows = rows_seen(shown);
+    assert!(rows.len() >= 4, "{when}: rows show");
+    let at = |t: &str| { let b = all.bounds(t); [b.x, b.y, b.width, b.height] };
+    let dy = at(&rows[0].0)[1] - rows[0].1[1];
+    for (t, b) in &rows {
+        let a = at(t);
+        assert_eq!([a[0], a[1] - dy, a[2], a[3]], *b, "{when}: {t} as with every row mounted");
+    }
+    // The rows just past the window's ends are mounted too: it is full.
+    let (first, last) = (&rows[0].0, &rows[rows.len() - 1].0);
+    let n = |t: &str| t.split(' ').nth(1).and_then(|n| n.parse::<u32>().ok()).expect("a row's number");
+    for k in [n(first).saturating_sub(1), n(last) + 1] {
+        let t = format!("Sender {k}");
+        if all.exists(t.as_str()) && shown.exists(t.as_str()) { assert_eq!(at(&t)[1] - dy, shown.bounds(t.as_str()).y, "{when}: {t} beside the window"); }
+    }
+}
+
+/// At the top of the list nothing above is estimated: everything in the
+/// window shows as with every row mounted.
+fn same_at_top(apps: &mut [Harness; 2], when: &str) {
+    for app in apps.iter_mut() { settle(app, when); }
+    assert_eq!(seen(&apps[0]), seen(&apps[1]), "{when}: the window's texts and places");
+}
+
+/// Scrolling up through rows measured only as they come: each step moves
+/// what shows by just as much (the page keeps the reader's place as the
+/// rows above are measured).
+fn scroll_up_evenly(app: &mut Harness, steps: usize) {
+    for step in 0..steps {
+        let before = rows_seen(app);
+        // At a row wholly shown (the harness reveals its target first).
+        app.scroll(before[before.len() / 2].0.as_str(), -150.0);
+        settle(app, "scrolling up");
+        let after: std::collections::BTreeMap<String, f32> = rows_seen(app).into_iter().map(|(t, b)| (t, b[1])).collect();
+        let (t, b) = before.iter().find(|(t, _)| after.contains_key(t)).expect("a row still shows");
+        assert!((after[t] - b[1] - 150.0).abs() < 0.5, "step {step}: {t} moved {} for 150", after[t] - b[1]);
+    }
 }
 
 #[test]
 fn a_long_list_mounts_the_window_and_lays_out_the_same() {
     let mut apps = both(2000);
-    same(&mut apps, "at the top");
+    same_at_top(&mut apps, "at the top");
     let (all, shown) = (apps[0].element_count(), apps[1].element_count());
     println!("elements: every row {all}, rows shown {shown}");
     assert!(shown * 10 < all, "far fewer elements: {shown} of {all}");
     for app in apps.iter_mut() { app.scroll("Top", 30_000.0); }
     same(&mut apps, "in the middle");
-    let target = seen(&apps[0])[1].0.clone();
-    for app in apps.iter_mut() { app.scroll(target.as_str(), 1.0e9); }
+    scroll_up_evenly(&mut apps[1], 20);
+    same(&mut apps, "scrolled up");
+    for app in apps.iter_mut() { let t = seen(app)[1].0.clone(); app.scroll(t.as_str(), 1.0e9); }
     same(&mut apps, "at the end");
+    let target = rows_seen(&apps[1])[0].0.clone();
+    apps[1].scroll(target.as_str(), 1.0e9);
+    settle(&mut apps[1], "at the end, measured");
     assert!(apps[1].exists("Bottom"), "the footer shows at the end");
+    assert_eq!(seen(&apps[0]), seen(&apps[1]), "at the end: as with every row mounted");
 }
 
 #[test]
-fn edits_out_of_the_window_keep_the_heights_exact() {
+fn edits_out_of_the_window_change_nothing_shown() {
     let mut apps = both(1200);
-    same(&mut apps, "before");
+    same_at_top(&mut apps, "before");
+    let before = seen(&apps[1]);
     for app in apps.iter_mut() { app.click(Ids::Edit); }
-    same(&mut apps, "after edits below");
-    let target = seen(&apps[0])[1].0.clone();
-    for app in apps.iter_mut() { app.scroll(target.as_str(), 1.0e9); }
+    same_at_top(&mut apps, "after edits below");
+    assert_eq!(seen(&apps[1]), before, "nothing shown moved");
+    for app in apps.iter_mut() { let t = seen(app)[1].0.clone(); app.scroll(t.as_str(), 1.0e9); }
     same(&mut apps, "at the end");
 }
 
@@ -178,34 +232,33 @@ fn filtered(n: u32) -> [Harness; 2] {
 #[test]
 fn rows_filtered_out_and_back_keep_their_heights_unless_changed() {
     let mut apps = filtered(1200);
-    same(&mut apps, "before");
+    same_at_top(&mut apps, "before");
     for app in apps.iter_mut() { app.click(Filter::Toggle); }
-    same(&mut apps, "odd rows hidden");
+    same_at_top(&mut apps, "odd rows hidden");
     for app in apps.iter_mut() { app.click(Filter::Toggle); }
-    same(&mut apps, "odd rows back");
+    same_at_top(&mut apps, "odd rows back");
     for app in apps.iter_mut() { app.click(Filter::Toggle); }
     // Taller while hidden: measured again when they come back.
     for app in apps.iter_mut() { app.click(Filter::Grow); }
     for app in apps.iter_mut() { app.click(Filter::Toggle); }
-    same(&mut apps, "odd rows back, some taller");
-    let target = seen(&apps[0])[1].0.clone();
-    for app in apps.iter_mut() { app.scroll(target.as_str(), 1.0e9); }
+    same_at_top(&mut apps, "odd rows back, some taller");
+    for app in apps.iter_mut() { let t = seen(app)[1].0.clone(); app.scroll(t.as_str(), 1.0e9); }
     same(&mut apps, "at the end");
 }
 
 #[test]
-fn a_narrower_window_measures_the_rows_again() {
+fn a_narrower_window_measures_the_rows_it_shows() {
     let mut apps = both(1200);
-    same(&mut apps, "before");
-    // Senders and subjects wrap: every row is taller.
+    same_at_top(&mut apps, "before");
+    for app in apps.iter_mut() { app.scroll("Top", 20_000.0); }
+    same(&mut apps, "in the middle");
+    // Senders and subjects wrap: every row is taller. The frame measures
+    // the rows it shows; the others when they show.
     for app in apps.iter_mut() { app.resize(60.0, 400.0); }
-    // The resize's frame measures the rows it mounts; the rest follow,
-    // a sweep a frame.
-    let _ = apps[1].frame();
-    assert!(matches!(apps[1].next_wakeup(), craft_ui::app::Wakeup::Frame), "rows out of the window still to measure");
     same(&mut apps, "narrow");
-    let target = seen(&apps[0])[1].0.clone();
-    for app in apps.iter_mut() { app.scroll(target.as_str(), 1.0e9); }
+    scroll_up_evenly(&mut apps[1], 10);
+    same(&mut apps, "narrow, scrolled up");
+    for app in apps.iter_mut() { let t = seen(app)[1].0.clone(); app.scroll(t.as_str(), 1.0e9); }
     same(&mut apps, "narrow, at the end");
 }
 
@@ -214,7 +267,7 @@ enum Mark { Rows }
 impl Names<kind::Id> for Mark {}
 
 #[test]
-fn rows_measured_again_above_the_window_move_nothing_shown() {
+fn rows_changed_above_the_window_move_nothing_shown() {
     let mut apps = [None, Some(0)].map(|from| {
         rows_shown_from(from);
         let mut app = Harness::rx(500.0, 400.0, move |cx| {
@@ -245,18 +298,9 @@ fn rows_measured_again_above_the_window_move_nothing_shown() {
     });
     for app in apps.iter_mut() { app.scroll("Top", 30_000.0); }
     same(&mut apps, "in the middle");
+    let before = seen(&apps[1]);
     for app in apps.iter_mut() { app.click(Mark::Rows); }
-    let _ = apps[0].frame();
-    let want = seen(&apps[0]);
-    // Each frame of the sweeps shows what every row mounted shows.
-    let mut frames = 0;
-    loop {
-        let _ = apps[1].frame();
-        assert_eq!(seen(&apps[1]), want, "frame {frames} of the sweeps");
-        if matches!(apps[1].next_wakeup(), craft_ui::app::Wakeup::Idle) { break; }
-        apps[1].advance(16.0);
-        frames += 1;
-        assert!(frames < 100, "the sweeps end");
-    }
-    assert!(frames >= 1, "the marked rows are measured over frames: {frames}");
+    settle(&mut apps[1], "marked");
+    assert_eq!(seen(&apps[1]), before, "nothing shown moved");
+    same(&mut apps, "marked");
 }

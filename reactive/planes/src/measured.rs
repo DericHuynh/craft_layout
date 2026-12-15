@@ -11,6 +11,11 @@
 //!
 //! Heights are integers (fixed-point pixels, as `virtual_window`'s tops):
 //! sums are exact, so a top read twice is the same top.
+//!
+//! A row not measured yet is *estimated*: it is as tall as the tree's one
+//! estimate (`set_estimate`), which each node counts in its subtree beside
+//! the measured rows' sum, so changing it (to the measured rows' mean, as
+//! more are measured) is O(1), not a pass over the estimated rows.
 
 use alloc::vec::Vec;
 use crate::sorted::Sorted;
@@ -19,12 +24,15 @@ const NIL: u32 = u32::MAX;
 
 struct Node<K> {
     key: Option<K>,
-    /// Its own height.
+    /// Its own height, if measured.
     h: i64,
-    /// Its subtree's height.
+    /// Whether it is estimated (`h` unused).
+    est: bool,
+    /// Its subtree's measured rows' height.
     sum: i64,
-    /// Its subtree's rows.
+    /// Its subtree's rows, and of them the estimated.
     n: u32,
+    e: u32,
     prio: u64,
     l: u32,
     r: u32,
@@ -38,6 +46,8 @@ pub struct Measured<K> {
     root: u32,
     at: Sorted<K>,
     seed: u64,
+    /// An estimated row's height.
+    est: i64,
 }
 
 impl<K: Ord + Clone> Default for Measured<K> {
@@ -45,7 +55,7 @@ impl<K: Ord + Clone> Default for Measured<K> {
 }
 
 impl<K: Ord + Clone> Measured<K> {
-    pub fn new() -> Self { Measured { nodes: Vec::new(), free: Vec::new(), root: NIL, at: Sorted::new(), seed: 0x9e37_79b9_7f4a_7c15 } }
+    pub fn new() -> Self { Measured { nodes: Vec::new(), free: Vec::new(), root: NIL, at: Sorted::new(), seed: 0x9e37_79b9_7f4a_7c15, est: 0 } }
 
     /// How many rows.
     pub fn len(&self) -> usize { self.size(self.root) as usize }
@@ -54,8 +64,19 @@ impl<K: Ord + Clone> Measured<K> {
     pub fn total(&self) -> i64 { self.sum(self.root) }
     /// Whether `key` is a row.
     pub fn contains(&self, key: &K) -> bool { self.at.get(key).is_some() }
-    /// `key`'s height.
-    pub fn height(&self, key: &K) -> Option<i64> { self.at.get(key).map(|x| self.nodes[x as usize].h) }
+    /// `key`'s height (the estimate, if not measured).
+    pub fn height(&self, key: &K) -> Option<i64> { self.at.get(key).map(|x| self.own(x)) }
+    /// `key`'s measured height: none if it is estimated (or not a row).
+    pub fn measured(&self, key: &K) -> Option<i64> { self.at.get(key).and_then(|x| (!self.nodes[x as usize].est).then(|| self.nodes[x as usize].h)) }
+    /// An estimated row's height.
+    pub fn estimate(&self) -> i64 { self.est }
+    /// Every estimated row is `h` tall from now: O(1).
+    pub fn set_estimate(&mut self, h: i64) { self.est = h; }
+    /// The measured rows' mean height, if any is measured.
+    pub fn mean(&self) -> Option<i64> {
+        let measured = self.size(self.root) - self.estimated(self.root);
+        (measured > 0).then(|| self.raw(self.root) / measured as i64)
+    }
 
     /// Empties it.
     pub fn clear(&mut self) {
@@ -67,7 +88,12 @@ impl<K: Ord + Clone> Measured<K> {
 
     /// `key` as a row of height `h`, before `before`'s row (last when
     /// `None`, or when `before` is not a row). A row already there moves.
-    pub fn insert(&mut self, key: K, h: i64, before: Option<&K>) {
+    pub fn insert(&mut self, key: K, h: i64, before: Option<&K>) { self.insert_as(key, Some(h), before) }
+
+    /// `key` as an estimated row before `before`'s (as `insert`).
+    pub fn insert_estimated(&mut self, key: K, before: Option<&K>) { self.insert_as(key, None, before) }
+
+    fn insert_as(&mut self, key: K, h: Option<i64>, before: Option<&K>) {
         if self.contains(&key) { self.remove(&key); }
         let at = before.and_then(|b| self.index_of(b)).unwrap_or(self.len());
         let x = self.alloc(key.clone(), h);
@@ -79,10 +105,10 @@ impl<K: Ord + Clone> Measured<K> {
     }
 
     /// The rows become `keys`, in that order: a key already a row keeps
-    /// its height, a new one is `h` tall, a row not among them goes. O(n)
+    /// its height, a new one is estimated, a row not among them goes. O(n)
     /// in the rows (a linear build, no split or merge per row): for a
     /// change that touches a good share of them. `keys` holds no repeats.
-    pub fn rebuild(&mut self, keys: &[K], h: i64) {
+    pub fn rebuild(&mut self, keys: &[K]) {
         // The keys by key, merged with the map's (no lookup a key): a key
         // in both keeps its node, one only new gets a node, one only old
         // goes. The map is then built whole from the merged run.
@@ -101,7 +127,7 @@ impl<K: Ord + Clone> Measured<K> {
             }
             let x = match old.peek() {
                 Some(&(k, _)) if k == key => old.next().expect("peeked").1,
-                _ => self.alloc(key.clone(), h),
+                _ => self.alloc(key.clone(), None),
             };
             debug_assert!(at.last().is_none_or(|(k, _): &(K, u32)| k < key), "a key twice");
             xs[i as usize] = x;
@@ -141,7 +167,7 @@ impl<K: Ord + Clone> Measured<K> {
         root
     }
 
-    /// `key` as the last row, height `h` (a row already there moves).
+    /// `key` as the last row, measured `h` tall (a row already there moves).
     pub fn push(&mut self, key: K, h: i64) { self.insert(key, h, None) }
 
     /// Takes `key`'s row out; its height.
@@ -153,22 +179,22 @@ impl<K: Ord + Clone> Measured<K> {
         debug_assert_eq!(m, x);
         self.root = self.merge(a, c);
         self.orphan_root();
-        let h = self.nodes[x as usize].h;
+        let h = self.own(x);
         self.nodes[x as usize].key = None;
         self.free.push(x);
         Some(h)
     }
 
-    /// Sets `key`'s height; whether it is a row.
+    /// Sets `key`'s measured height; whether it is a row.
     pub fn set(&mut self, key: &K, h: i64) -> bool {
         let Some(x) = self.at.get(key) else { return false };
-        if self.nodes[x as usize].h == h { return true; }
-        self.nodes[x as usize].h = h;
+        let node = &mut self.nodes[x as usize];
+        if !node.est && node.h == h { return true; }
+        node.h = h;
+        node.est = false;
         let mut y = x;
         while y != NIL {
-            let (l, r) = (self.nodes[y as usize].l, self.nodes[y as usize].r);
-            let s = self.sum(l) + self.sum(r) + self.nodes[y as usize].h;
-            self.nodes[y as usize].sum = s;
+            self.pull(y);
             y = self.nodes[y as usize].p;
         }
         true
@@ -184,7 +210,7 @@ impl<K: Ord + Clone> Measured<K> {
         loop {
             let p = self.nodes[x as usize].p;
             if p == NIL { break; }
-            if self.nodes[p as usize].r == x { top += self.sum(self.nodes[p as usize].l) + self.nodes[p as usize].h; }
+            if self.nodes[p as usize].r == x { top += self.sum(self.nodes[p as usize].l) + self.own(p); }
             x = p;
         }
         Some(top)
@@ -205,7 +231,7 @@ impl<K: Ord + Clone> Measured<K> {
             let ls = self.size(n.l);
             if i < ls { x = n.l; }
             else if i == ls { return top + self.sum(n.l); }
-            else { top += self.sum(n.l) + n.h; i -= ls + 1; x = n.r; }
+            else { top += self.sum(n.l) + self.own(x); i -= ls + 1; x = n.r; }
         }
     }
 
@@ -249,16 +275,24 @@ impl<K: Ord + Clone> Measured<K> {
     // ------------------------------------------------------------ the tree
 
     fn size(&self, x: u32) -> u32 { if x == NIL { 0 } else { self.nodes[x as usize].n } }
-    fn sum(&self, x: u32) -> i64 { if x == NIL { 0 } else { self.nodes[x as usize].sum } }
+    /// `x`'s subtree's height, its estimated rows at the estimate.
+    fn sum(&self, x: u32) -> i64 { if x == NIL { 0 } else { self.nodes[x as usize].sum + self.nodes[x as usize].e as i64 * self.est } }
+    /// `x`'s subtree's measured rows' height.
+    fn raw(&self, x: u32) -> i64 { if x == NIL { 0 } else { self.nodes[x as usize].sum } }
+    fn estimated(&self, x: u32) -> u32 { if x == NIL { 0 } else { self.nodes[x as usize].e } }
+    /// Row `x`'s height.
+    fn own(&self, x: u32) -> i64 { let n = &self.nodes[x as usize]; if n.est { self.est } else { n.h } }
 
-    fn alloc(&mut self, key: K, h: i64) -> u32 {
+    fn alloc(&mut self, key: K, h: Option<i64>) -> u32 {
         // splitmix64: priorities independent of the keys and their order.
         self.seed = self.seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = self.seed;
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         let prio = z ^ (z >> 31);
-        let node = Node { key: Some(key), h, sum: h, n: 1, prio, l: NIL, r: NIL, p: NIL };
+        let est = h.is_none();
+        let h = h.unwrap_or(0);
+        let node = Node { key: Some(key), h, est, sum: h, n: 1, e: est as u32, prio, l: NIL, r: NIL, p: NIL };
         match self.free.pop() {
             Some(x) => { self.nodes[x as usize] = node; x }
             None => { self.nodes.push(node); (self.nodes.len() - 1) as u32 }
@@ -268,10 +302,13 @@ impl<K: Ord + Clone> Measured<K> {
     fn pull(&mut self, x: u32) {
         let (l, r) = (self.nodes[x as usize].l, self.nodes[x as usize].r);
         let n = self.size(l) + self.size(r) + 1;
-        let s = self.sum(l) + self.sum(r) + self.nodes[x as usize].h;
+        let own = &self.nodes[x as usize];
+        let s = self.raw(l) + self.raw(r) + if own.est { 0 } else { own.h };
+        let e = self.estimated(l) + self.estimated(r) + own.est as u32;
         let node = &mut self.nodes[x as usize];
         node.n = n;
         node.sum = s;
+        node.e = e;
         if l != NIL { self.nodes[l as usize].p = x; }
         if r != NIL { self.nodes[r as usize].p = x; }
     }
@@ -365,7 +402,7 @@ impl<K: Ord + Clone> Measured<K> {
             let n = &self.nodes[x as usize];
             let left_end = base + self.sum(n.l);
             if n.l != NIL && holds(left_end) { x = n.l; continue; }
-            let end = left_end + n.h;
+            let end = left_end + self.own(x);
             if holds(end) { best = before + self.size(n.l); break; }
             base = end;
             before += self.size(n.l) + 1;
@@ -468,8 +505,16 @@ mod tests {
             for i in (1..keys.len()).rev() { let j = (next() as usize) % (i + 1); keys.swap(i, j); }
             let h = (round % 7) as i64 * 5;
             let old: alloc::collections::BTreeMap<u32, i64> = model.iter().cloned().collect();
-            model = keys.iter().map(|k| (*k, old.get(k).copied().unwrap_or(h))).collect();
-            m.rebuild(&keys, h);
+            // New keys estimated: every estimated row takes the new estimate.
+            let measured: alloc::collections::BTreeSet<u32> = keys.iter().copied().filter(|k| m.measured(k).is_some()).collect();
+            m.set_estimate(h);
+            m.rebuild(&keys);
+            model = keys.iter().map(|k| (*k, if measured.contains(k) { old[k] } else { h })).collect();
+            if round % 3 == 0 && !model.is_empty() {
+                let at = (next() as usize) % model.len();
+                model[at].1 = 9;
+                m.set(&model[at].0, 9);
+            }
             if next() % 2 == 0 && !model.is_empty() {
                 let at = (next() as usize) % model.len();
                 let k = 1000 + round as u32;
@@ -492,6 +537,7 @@ mod tests {
     fn a_hundred_thousand_rows() {
         let mut m = Measured::new();
         for k in 0..100_000u32 { m.push(k, 64 * 20); }
+        assert_eq!(m.mean(), Some(64 * 20));
         assert_eq!(m.total(), 100_000 * 64 * 20);
         assert_eq!(m.index_of(&54_321), Some(54_321));
         assert_eq!(m.meeting(64 * 20 * 500, 64 * 20 * 510), (500, 510));
@@ -500,5 +546,24 @@ mod tests {
         m.insert(1_000_000, 64, Some(&0));
         assert_eq!(m.index_of(&0), Some(1));
         assert_eq!(m.key_at(0), Some(&1_000_000));
+    }
+
+    /// Estimated rows: the estimate moves every one of them at once, and
+    /// a measured row leaves it.
+    #[test]
+    fn estimated_rows_follow_the_estimate() {
+        let mut m = Measured::new();
+        m.set_estimate(10);
+        m.rebuild(&[1u32, 2, 3, 4]);
+        assert_eq!((m.total(), m.mean(), m.measured(&2)), (40, None, None));
+        m.set(&2, 30);
+        assert_eq!((m.total(), m.mean(), m.measured(&2)), (60, Some(30), Some(30)));
+        m.set_estimate(30);
+        assert_eq!((m.total(), m.top_of(&4), m.top_at(3)), (120, Some(90), 90));
+        assert_eq!(m.meeting(31, 61), (1, 3));
+        m.insert_estimated(5, Some(&1));
+        assert_eq!((m.index_of(&1), m.top_of(&1), m.height(&5)), (Some(1), Some(30), Some(30)));
+        assert_eq!(m.remove(&2), Some(30));
+        assert_eq!((m.mean(), m.total()), (None, 120));
     }
 }
