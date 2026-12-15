@@ -50,7 +50,7 @@ Heap held (counting allocator), MB:
 | after mount | 9.7 | 124 | 20.3 | 27.2 | 618 | 130 |
 | peak at mount | 11.3 | 124 | 21.6 | 32.4 | 628 | 134 |
 | after the ops | 14.8 | 377 | 20.6 | 33.5 | 1,155 | 131 |
-| resident set | 34.9 | 409 | 37.3 | 60.3 | 1,178 | 171 |
+| resident set | 35.7 | 419 | 38.2 | 61.8 | 1,206 | 175 |
 
 First window in the process: craft_ui 3.2 ms, egui 4.3 ms, zgui 6.5–9.6 ms.
 
