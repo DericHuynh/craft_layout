@@ -16,14 +16,8 @@
 //! cargo test --release --test wpt -- --unsupported      # every unsupported case's reason
 //! ```
 
-#[path = "../../tests/conformance/ahem.rs"]
-mod ahem;
-#[path = "../../tests/conformance/css.rs"]
-mod css;
-#[path = "../../tests/conformance/grid_lines.rs"]
-mod grid_lines;
-#[path = "../../tests/conformance/translate.rs"]
-mod translate;
+// The translation, compiled with craft_layout's solver in the oracle.
+use craft_flat_oracle::{ahem, translate};
 mod common;
 
 use craft_flat::layout_params::Content;
@@ -113,12 +107,6 @@ fn flat_of(tree: &translate::Tree) -> Result<(craft_flat::Tree, Vec<(NodeId, Nod
     Ok((flat, pairs))
 }
 
-fn measure(_: NodeId, text: Option<&mut ahem::AhemText>, wrap: Option<Lu>) -> Xy<Lu> {
-    let Some(text) = text else { return Xy::new(Lu::ZERO, Lu::ZERO) };
-    let (width, height) = text.wrap(wrap.unwrap_or(Lu::INFINITY));
-    Xy::new(width, height)
-}
-
 /// The built nodes and their XML elements in preorder.
 fn preorder<'a, 'i>(built: &'a Built, xml: roxmltree::Node<'a, 'i>, out: &mut Vec<(&'a Built, roxmltree::Node<'a, 'i>)>) {
     out.push((built, xml));
@@ -205,7 +193,7 @@ fn run_case(case: roxmltree::Node) -> (Outcome, Option<Outcome>) {
     let flat = flat_of(&tree);
     // LayoutTree, as the conformance runner solves it.
     tree.set_pixel_scale(Some(PixelScale::ONE));
-    let theirs = match tree.solve_layout_with_measure(Xy::new(UNBOUNDED, UNBOUNDED), measure) {
+    let theirs = match craft_flat_oracle::solve_ahem(&mut tree, Xy::new(UNBOUNDED, UNBOUNDED)) {
         Err(error) => Outcome::Fail(format!("solve: {error:?}")),
         Ok(_) => {
             let origin = tree.layout(&nodes[0].0.node).map(|r| [r.x[0], r.y[0]]).unwrap_or([Lu::ZERO; 2]);

@@ -105,9 +105,7 @@ impl Engine for Layout_ {
         self.tree.update_node_context(&id, Some(Content::Words { words: words.to_vec(), space, line })).unwrap();
     }
     fn solve(&mut self, window: [Len; 2]) {
-        self.tree.solve_layout_with_measure(Xy::new(lu(window[0]), lu(window[1])), |_, content, wrap| {
-            content.map_or(Xy::new(Lu::ZERO, Lu::ZERO), |c| measure(c, wrap))
-        }).unwrap();
+        craft_flat_oracle::solve(&mut self.tree, Xy::new(lu(window[0]), lu(window[1]))).unwrap();
     }
     fn rects(&self) -> Vec<[Len; 4]> {
         self.nodes.iter().map(|id| { let r = self.tree.layout(id).unwrap(); [r.x[0], r.x[1], r.y[0], r.y[1]].map(|v| v.units()) }).collect()

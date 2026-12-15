@@ -2,7 +2,7 @@
 //! trees, and the same random edits to them, give the same rectangles.
 
 use craft_flat::{Align, Bound, Rule, Arrange as FlatArrange, Decl, Frame, Grid, Item, Leaf, Len, Node, PX, Size, Spec, Stack, Text, Tree};
-use craft_layout::{Destination, LayoutTree, Lu, NodeId, Xy};
+use craft_layout::{Destination, LayoutTree, NodeId, Xy};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use std::collections::HashMap;
@@ -370,9 +370,7 @@ impl Pair {
                 stack.push(c);
             }
         }
-        tree.solve_layout_with_measure(Xy::new(lu(window[0]), lu(window[1])), |_, content, wrap| {
-            content.map_or(Xy::new(Lu::ZERO, Lu::ZERO), |c| measure(c, wrap))
-        }).unwrap();
+        craft_flat_oracle::solve(&mut tree, Xy::new(lu(window[0]), lu(window[1]))).unwrap();
         ids.iter().filter_map(|(&n, id)| tree.layout(id).ok().map(|r| (n, [r.x[0], r.x[1], r.y[0], r.y[1]].map(|v| v.units())))).collect()
     }
 
@@ -446,9 +444,7 @@ impl Pair {
                 panic!("{context}{}: incremental {:?} from scratch {fresh:?}\n path (node first):\n  {}", if converged { "" } else { " (the incremental solve did not converge)" }, incremental[k], path.join("\n  "));
             }
         }
-        self.tree.solve_layout_with_measure(Xy::new(lu(window[0]), lu(window[1])), |_, content, wrap| {
-            content.map_or(Xy::new(Lu::ZERO, Lu::ZERO), |c| measure(c, wrap))
-        }).unwrap();
+        craft_flat_oracle::solve(&mut self.tree, Xy::new(lu(window[0]), lu(window[1]))).unwrap();
         let mut rects = HashMap::new();
         self.flat.walk(|node, rect| { rects.insert(node, rect); });
         let shown = self.shown();
@@ -634,7 +630,7 @@ fn differ_rects(nodes: &[(Option<usize>, Spec, Vec<Len>)], window: [Len; 2]) -> 
         handles.push((node, id));
     }
     flat.solve(window);
-    tree.solve_layout_with_measure(Xy::new(lu(window[0]), lu(window[1])), |_, content, wrap| content.map_or(Xy::new(Lu::ZERO, Lu::ZERO), |c| measure(c, wrap))).unwrap();
+    craft_flat_oracle::solve(&mut tree, Xy::new(lu(window[0]), lu(window[1]))).unwrap();
     let cycle = tree.warnings().iter().any(|w| format!("{w:?}").contains("Cycle"));
     let mut ours = HashMap::new();
     flat.walk(|n, rect| { ours.insert(n, rect); });
@@ -825,7 +821,7 @@ fn snapped_to_a_pixel_grid_the_rectangles_are_ours_snapped_edge_by_edge() {
         let factor = craft_layout::Factor::from_f64(scale);
         pair.tree.set_pixel_scale(craft_layout::PixelScale::new(factor));
         pair.flat.solve(window);
-        pair.tree.solve_layout_with_measure(Xy::new(lu(window[0]), lu(window[1])), |_, content, wrap| content.map_or(Xy::new(Lu::ZERO, Lu::ZERO), |c| measure(c, wrap))).unwrap();
+        craft_flat_oracle::solve(&mut pair.tree, Xy::new(lu(window[0]), lu(window[1]))).unwrap();
         if pair.tree.warnings().iter().any(|w| matches!(w, craft_layout::LayoutWarning::Cycle { .. })) { cycles += 1; continue; }
         let mut rects = HashMap::new();
         pair.flat.walk(|node, rect| { rects.insert(node, rect.map(|e| craft_flat::snap_edge(e, factor.units()))); });

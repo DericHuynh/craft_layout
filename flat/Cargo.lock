@@ -27,10 +27,20 @@ version = "0.1.0"
 dependencies = [
  "craft_css",
  "craft_flat",
+ "craft_flat_oracle",
  "craft_layout",
  "craft_space",
  "rand",
  "rayon-core",
+ "roxmltree",
+]
+
+[[package]]
+name = "craft_flat_oracle"
+version = "0.1.0"
+dependencies = [
+ "craft_css",
+ "craft_layout",
  "roxmltree",
 ]
 
