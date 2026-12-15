@@ -264,12 +264,12 @@ only for its props.
   `no_std` module (7.25 MB) that draws with the 2D canvas; `index.html`
   takes the GPU path only when the module exports it. Float rounding goes
   through `libm`, as `f32::round` is `std`-only.
-- [ ] **Wasm under 3 MB** (now 7.18 MB, 6.25 MB after `wasm-opt
-  -Oz`; `build.sh` prints the size and runs wasm-opt when it is
+- [ ] **Wasm under 3 MB** (now 4.99 MB after `wasm-opt -Oz`, from 6.25 MB before
+  craft_layout was deleted; `build.sh` prints the size and runs wasm-opt when it is
   installed). Done:
-  - `compact` keeps one copy of craft_layout's placement (it was eight,
-    by const switches: 1.5 MB) and no type names in craft_planes'
-    columns (0.2 MB).
+  - craft_layout deleted: craft_flat is the only layout engine (1.3 MB
+    after wasm-opt).
+  - `compact` keeps no type names in craft_planes' columns (0.2 MB).
   - Rules share their column's code: a family's rules sit behind one
     vtable (`SlotRules`, `EffectRules`), so a column's code is its value
     type's, and a rule's own code is its call and its drop. `run_block`
@@ -283,9 +283,7 @@ only for its props.
     `.cargo/config.toml`), in place of every locale's. 0.67 MB.
 
   What is left is mostly code that is the app's own: rule and handler
-  bodies, boxed-closure shims (the gallery's 1,585), craft_ui (1.5 MB),
-  and craft_layout (1.4 MB), which stays for the elements craft_flat
-  cannot lay out yet (§1: grow craft_flat, then drop it). Fonts and
+  bodies, boxed-closure shims (the gallery's 1,585), and craft_ui (1.5 MB). Fonts and
   shaping code (skrifa, read-fonts, harfrust) is 0.8 MB.
 
   The data (1.3 MB before the ICU cut, from the link map): ICU4X locale
