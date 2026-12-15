@@ -451,7 +451,7 @@ impl Node {
 
     /// Its text's size, wrapped at `wrap` or on one line: what layout
     /// measures it by.
-    pub(crate) fn text_size(&self, wrap: Option<craft_layout::Lu>) -> Xy<craft_layout::Lu> {
+    pub(crate) fn text_size(&self, wrap: Option<craft_flat::declare::Lu>) -> Xy<craft_flat::declare::Lu> {
         text_size_of(self.block(), self.text_style(), wrap, false)
     }
 
@@ -459,8 +459,8 @@ impl Node {
     /// at which it is other (`None`: none): one breaking, where a size
     /// alone would take a search for that width. `None` for a text whose
     /// size follows its room otherwise (`text_fit`).
-    pub(crate) fn text_size_next(&self, wrap: craft_layout::Lu) -> Option<(Xy<craft_layout::Lu>, Option<craft_layout::Lu>)> {
-        use craft_layout::Lu;
+    pub(crate) fn text_size_next(&self, wrap: craft_flat::declare::Lu) -> Option<(Xy<craft_flat::declare::Lu>, Option<craft_flat::declare::Lu>)> {
+        use craft_flat::declare::Lu;
         let Some(block) = self.block() else { return Some((self.text_size(Some(wrap)), None)) };
         if self.text_style().fit { return None; }
         let size = self.text_size(Some(wrap));
@@ -478,7 +478,7 @@ impl Node {
 
     /// Its text's min-content width: a line that does not wrap stays
     /// whole, and wrapping text keeps its longest word (CSS's min-content).
-    pub(crate) fn text_min_width(&self) -> craft_layout::Lu {
+    pub(crate) fn text_min_width(&self) -> craft_flat::declare::Lu {
         text_min_width_of(self.block(), self.text_style(), false)
     }
 
@@ -503,7 +503,7 @@ impl Node {
 
     /// Its layout parameters, as the scene resolved them.
     #[inline]
-    pub(crate) fn params(&self) -> Option<&craft_layout::LayoutParams> {
+    pub(crate) fn params(&self) -> Option<&craft_flat::declare::LayoutParams> {
         self.resolved.as_ref().map(|r| &*r.params)
     }
 

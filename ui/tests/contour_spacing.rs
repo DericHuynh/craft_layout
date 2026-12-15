@@ -21,10 +21,10 @@ fn a_small_badge_nestles_into_a_round_avatars_curve() {
     app.frame(0.0);
     let big = app.harness().bounds(Ids::Big);
     let small = app.harness().bounds(Ids::Small);
-    let round = craft_layout::Outline::Rounded([craft_layout::Lu::px(9999); 4]);
-    let lu = |v: f32| craft_layout::Lu::from_px(v as f64);
-    let expected = craft_layout::contour_start(round, [[lu(big.x), lu(big.right())], [lu(big.y), lu(big.bottom())]], round,
-        [[lu(big.right() + 10.0), lu(big.right() + 30.0)], [lu(small.y), lu(small.bottom())]], true).to_px() as f32;
+    let round = craft_flat::geometry::Outline::Rounded([9999 * craft_flat::PX; 4]);
+    let len = |v: f32| craft_flat::declare::Lu::from_px(v as f64).units();
+    let expected = craft_flat::geometry::contour_start(round, [[len(big.x), len(big.right())], [len(big.y), len(big.bottom())]], round,
+        [[len(big.right() + 10.0), len(big.right() + 30.0)], [len(small.y), len(small.bottom())]], true, None) as f32 / craft_flat::PX as f32;
     assert!(expected < big.right() + 10.0, "it moves back: {expected}");
     assert!((small.x - expected).abs() < 0.51, "{small:?} vs {expected}");
     // The shapes keep the gap.

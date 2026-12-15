@@ -12,14 +12,14 @@
 //! and reads its columns as they stand (`pass`); an edit made while it is
 //! lent marks it to be built again.
 //!
-//! The scene is craft_ui's only layout: it lays out with craft_flat, and
-//! with craft_layout inside the scene where an element uses what
-//! craft_flat lacks (`Grammar::refused`). The store keeps no solver.
+//! The scene is craft_ui's only layout: it lays out with craft_flat. An
+//! element that uses what craft_flat does not carry is laid out as a plain
+//! stack, with a warning once per reason. The store keeps no solver.
 
 use super::{El, Elements, Graph};
 use crate::alloc_prelude::*;
 use core::cell::RefCell;
-use craft_layout::{LayoutParams, Lu, Xy, XyRect};
+use craft_flat::declare::{LayoutParams, Lu, Xy, XyRect};
 use craft_scene::{Grammar, Scene};
 
 /// craft_ui's layout as a scene's style language, at the parameter level:
@@ -169,7 +169,7 @@ impl Grammar for Params {
             return interned(Values { window: passed.window, rules, text: crate::style::ResolvedText::default(), style: None, params: shared(LayoutParams::DEFAULT), floor: crate::style::ContentFloor::None });
         };
         let text = own.style.text.inherit(&passed.text);
-        let fits = |p: &LayoutParams| [crate::style::content_sized(p, craft_layout::Axis::X), crate::style::content_sized(p, craft_layout::Axis::Y)];
+        let fits = |p: &LayoutParams| [crate::style::content_sized(p, craft_flat::declare::Axis::X), crate::style::content_sized(p, craft_flat::declare::Axis::Y)];
         let context = crate::style::ParamsContext {
             kind: own.kind, viewport: own.viewport.unwrap_or(Xy::new(0.0, 0.0)), hidden: false,
             no_wrap: own.kind == crate::style::NodeKind::Text && text.no_wrap,
@@ -179,7 +179,7 @@ impl Grammar for Params {
         let mut params = crate::style::layout_params(&own.style, passed.style.as_deref(), &context);
         let floor = crate::style::content_floor(&params);
         if let Some((x, y)) = own.anchor {
-            use craft_layout::{Anchor, Pos, Size};
+            use craft_flat::declare::{Anchor, Pos, Size};
             params.item.free_placement = true;
             params.item.position = Xy::new(Pos::Pixels(crate::math::lu(x)), Pos::Pixels(crate::math::lu(y)));
             params.item.anchor = Xy::new(Anchor::Start, Anchor::Start);
@@ -192,8 +192,6 @@ impl Grammar for Params {
     fn params<'a>(&self, _: &'a Styled, _: Option<&Measured>, resolved: &'a Resolved) -> craft_scene::Lent<'a> {
         craft_scene::Lent::Borrowed(&resolved.params)
     }
-
-    fn flat(&self) -> bool { true }
 
     /// Interned (`shared`): craft_flat's glue finds a declaration by it.
     fn shared_params(&self, resolved: &Resolved) -> Option<alloc::sync::Arc<LayoutParams>> { Some(resolved.params.clone()) }
@@ -233,7 +231,7 @@ impl Grammar for Params {
 
 /// Whether an element's text wraps: unless it is text that does not.
 fn wraps(resolved: &Resolved) -> bool {
-    !(resolved.params.measure.text != craft_layout::TextContent::None && resolved.text.no_wrap)
+    !(resolved.params.measure.text != craft_flat::declare::TextContent::None && resolved.text.no_wrap)
 }
 
 /// Whether a text's style changes nothing of its block's size: it neither
@@ -387,7 +385,7 @@ impl Live {
     }
 
     /// The window's inputs, as the store has them.
-    fn inputs(&mut self, window: Xy<Lu>, scale: Option<craft_layout::PixelScale>, defaults: crate::style::LayoutDefaults) {
+    fn inputs(&mut self, window: Xy<Lu>, scale: Option<craft_flat::declare::PixelScale>, defaults: crate::style::LayoutDefaults) {
         self.scene.set_window(window);
         self.scene.set_scale(scale);
         if self.scene.root_value().window != defaults { self.scene.set_root_value(Resolved::above_root(defaults)); }
@@ -526,7 +524,6 @@ pub(crate) fn pass(window: Xy<Lu>) -> Option<super::Laid> {
         }
         laid
     })?;
-    #[cfg(feature = "std")]
     report();
     check_layout();
     Some(laid)
@@ -613,25 +610,37 @@ fn check_layout() {
     }
 }
 
-/// With `CRAFT_FLAT_REPORT` set, which engine laid the pass out: craft_flat,
-/// or craft_layout with the elements craft_flat refused and why.
-#[cfg(feature = "std")]
+crate::local::ui_local! {
+    /// The reasons last warned of (`report`).
+    static WARNED: core::cell::RefCell<alloc::collections::BTreeSet<String>> = core::cell::RefCell::new(alloc::collections::BTreeSet::new());
+}
+
+/// Warns, once per reason, of elements whose declarations craft_flat does
+/// not carry (each laid out as a plain stack). With `CRAFT_FLAT_REPORT`
+/// set, says after each pass what it did not carry.
 fn report() {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*ON.get_or_init(|| std::env::var_os("CRAFT_FLAT_REPORT").is_some()) { return; }
     with_live(|l| {
-        let st = &l.scene;
-        if st.flat_laid_out() { std::eprintln!("flat: laid out"); return; }
-        let uncarried = st.flat_uncarried();
-        let mut reasons = std::collections::BTreeMap::<String, usize>::new();
+        let uncarried = l.scene.flat_uncarried();
+        let mut reasons = alloc::collections::BTreeMap::<String, usize>::new();
         for (_, r) in &uncarried { *reasons.entry(r.clone()).or_default() += 1; }
-        std::eprintln!("flat: craft_layout for {} refused: {reasons:?}", uncarried.len());
+        #[cfg(feature = "std")]
+        {
+            static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if *ON.get_or_init(|| std::env::var_os("CRAFT_FLAT_REPORT").is_some()) {
+                if reasons.is_empty() { std::eprintln!("flat: laid out"); } else { std::eprintln!("flat: {} not carried: {reasons:?}", uncarried.len()); }
+            }
+        }
+        for (reason, count) in reasons {
+            if WARNED.with(|w| w.borrow_mut().insert(reason.clone())) {
+                crate::log::warn(alloc::format!("layout does not carry {reason} ({count} elements): laid out as a stack"));
+            }
+        }
     });
 }
 
 /// The grid `el` lays its children out in, as the scene's last layout
 /// says (where the scene lays the store out).
-pub(crate) fn grid_geometry(tree: &Elements, el: El) -> Option<craft_layout::GridGeometry> {
+pub(crate) fn grid_geometry(tree: &Elements, el: El) -> Option<craft_flat::declare::GridGeometry> {
     tree.scene.as_ref().and_then(|l| { let s = sid(el); if l.has(s) { l.scene.grid_geometry(s) } else { None } })
 }
 

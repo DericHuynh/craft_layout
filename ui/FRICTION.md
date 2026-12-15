@@ -50,9 +50,8 @@ resize, undo. About 620 lines.
    is no floor while the basis holds, so the phone's canvas fits its card.
    Still not CSS: several growing items whose bases overflow a line that
    does not wrap each stop at the line instead of sharing the shrink in
-   proportion to their bases. That needs a base offset in the fill
-   solver's children (`FillChild`, `craft_layout/src/fill_compaction.rs`),
-   which is verified; it is not done.
+   proportion to their bases. That needs a base offset in craft_flat's
+   fill shares; it is not done.
 8. **Writing an entry from outside its rows:** `Scratch::new().entry(keyed,
    key)` gives an entry's cells that borrow the scratch and are freed with
    it; the page's `set_children` writes a parent's `children` alone.

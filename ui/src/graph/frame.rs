@@ -53,7 +53,7 @@ use crate::text::{GlyphPlanes, TextFormat, TextSystem};
 use alloc::rc::Rc;
 use super::{ElView, Elements};
 use super::elements::Move;
-use craft_layout::{Lu, XyRect};
+use craft_flat::declare::{Lu, XyRect};
 
 #[cfg(feature = "std")]
 mod check;

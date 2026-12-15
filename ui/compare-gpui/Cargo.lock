@@ -695,10 +695,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "craft_layout"
+name = "craft_flat"
 version = "0.1.0"
 dependencies = [
- "arrayvec",
+ "craft_space",
  "libm",
 ]
 
@@ -712,19 +712,35 @@ dependencies = [
 ]
 
 [[package]]
-name = "craft_reactive"
+name = "craft_planes"
 version = "0.1.0"
 dependencies = [
  "craft_macros",
+ "rayon-core",
 ]
+
+[[package]]
+name = "craft_scene"
+version = "0.1.0"
+dependencies = [
+ "craft_flat",
+ "craft_planes",
+ "craft_space",
+]
+
+[[package]]
+name = "craft_space"
+version = "0.1.0"
 
 [[package]]
 name = "craft_ui"
 version = "0.1.0"
 dependencies = [
- "craft_layout",
+ "craft_flat",
  "craft_macros",
- "craft_reactive",
+ "craft_planes",
+ "craft_scene",
+ "craft_space",
  "fixed_decimal",
  "harfrust 0.12.0",
  "hashbrown 0.16.1",

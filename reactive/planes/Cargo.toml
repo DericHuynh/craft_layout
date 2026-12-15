@@ -2,6 +2,7 @@
 name = "craft_planes"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 description = "Prototype: craft_reactive's model on families, bit planes and typed columns (no node per cell)"
 publish = false
 

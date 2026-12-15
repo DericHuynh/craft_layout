@@ -17,9 +17,8 @@ oracle = ["craft_planes/oracle"]
 parallel = ["craft_planes/std", "craft_flat/std", "craft_space/std"]
 
 [dependencies]
-craft_layout = { path = "../..", default-features = false }
 craft_planes = { path = "../../reactive/planes" }
-craft_flat = { path = "../../flat", features = ["layout"] }
+craft_flat = { path = "../../flat" }
 craft_space = { path = "../../space", default-features = false }
 
 [dev-dependencies]

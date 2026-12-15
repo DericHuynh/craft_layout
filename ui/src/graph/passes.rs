@@ -39,7 +39,7 @@ impl Graph<'_> {
     /// pixel (`None` for unsnapped), as a canvas at `devicePixelRatio` wants
     /// for crisp edges.
     pub(crate) fn set_pixel_scale(&mut self, scale: Option<f32>) {
-        self.pixel_scale = scale.and_then(|scale| craft_layout::PixelScale::new(crate::math::factor(scale)));
+        self.pixel_scale = scale.and_then(|scale| craft_flat::declare::PixelScale::new(crate::math::factor(scale)));
         self.scale = scale.filter(|scale| scale.is_finite() && *scale > 0.0).unwrap_or(1.0);
         frame::set_frame_scale(self.scale);
         self.layout_dirty = true;
@@ -54,7 +54,7 @@ impl Graph<'_> {
     }
 
     /// A layout pass starts, if one is due: the window it lays out in.
-    pub(crate) fn pass_begin(&mut self) -> Option<Xy<craft_layout::Lu>> {
+    pub(crate) fn pass_begin(&mut self) -> Option<Xy<craft_flat::declare::Lu>> {
         if !self.layout_dirty { return None; }
         self.layout_dirty = false;
         self.paint_dirty = true;
@@ -74,18 +74,15 @@ impl Graph<'_> {
         if !rects.is_empty() || !shifted.is_empty() {
             self.geometry_epoch += 1;
         }
-        let stats = self.tree.publish(rects.into_iter().map(|(el, (old, new))| (el, old, new)).collect(), shifted);
-        self.pass_end(Ok(stats));
+        let computed = self.tree.publish(rects.into_iter().map(|(el, (old, new))| (el, old, new)).collect(), shifted);
+        self.pass_end(computed);
     }
 
-    /// A layout pass's end: its result counted, anchored overlays placed
-    /// (which may make another pass due).
-    pub(crate) fn pass_end(&mut self, result: Result<craft_layout::BatchLayoutStats, craft_layout::BatchLayoutError>) {
+    /// A layout pass's end: the rectangles it computed counted, anchored
+    /// overlays placed (which may make another pass due).
+    pub(crate) fn pass_end(&mut self, computed: usize) {
         self.passes += 1;
-        match result {
-            Ok(stats) => self.tools.work.layout += stats.computed as u64,
-            Err(error) => crate::log::warn(alloc::format!("layout failed: {error:?}")),
-        }
+        self.tools.work.layout += computed as u64;
         self.place_anchored();
     }
 

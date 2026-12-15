@@ -84,7 +84,7 @@ impl Graph<'_> {
         // How far each element is from the defaults (`docs/history/STORAGE.md`): its
         // style and params as leaves, compared one by one.
         let style_default = leaves(&format!("{:#?}", Style::default()));
-        let params_default = leaves(&format!("{:#?}", craft_layout::LayoutParams::DEFAULT));
+        let params_default = leaves(&format!("{:#?}", craft_flat::declare::LayoutParams::DEFAULT));
         let mut deviating: BTreeMap<alloc::string::String, usize> = BTreeMap::new();
         let (mut style_off, mut params_off) = (0usize, 0usize);
         let mut stack = alloc::vec![self.body];
@@ -116,7 +116,7 @@ impl Graph<'_> {
         }
         out += &format!("  bytes: Node {}, Extra {}, TextPart {}, tree slot {}, LayoutParams {}\n",
             core::mem::size_of::<Node>(), core::mem::size_of::<Extra>(), core::mem::size_of::<TextPart>(),
-            elements::SLOT_BYTES, core::mem::size_of::<craft_layout::LayoutParams>());
+            elements::SLOT_BYTES, core::mem::size_of::<craft_flat::declare::LayoutParams>());
         out += &format!("  kinds: {kinds:?}\n");
         out += &format!("  caches: styles table {} buckets\n", self.styles.table.len());
         out += &format!("  distinct styles: {}\n", styles.len());

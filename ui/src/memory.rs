@@ -1,5 +1,5 @@
 //! Vectors at the standard library boundary, for the verified modules
-//! (`damage`, `prune`, `plan`). As in craft_layout's `vec_memory`, the
+//! (`damage`, `prune`, `plan`). The
 //! contracts carry the allocation premise: growing a vector by one element
 //! succeeds (sufficient addressable heap, and lengths far below
 //! `isize::MAX`, which damage sets, child lists and unit lists are). Under

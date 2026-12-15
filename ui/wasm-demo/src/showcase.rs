@@ -186,7 +186,7 @@ pub fn app<'b>(cx: &mut Ui<'b>) -> View<'b> {
                 .child(
                     column()
                         .text_color(colors().muted_foreground)
-                        .child(Text::untranslated("No DOM: layout by craft_layout's graph, text shaped with HarfBuzz rules, one <canvas>.")),
+                        .child(Text::untranslated("No DOM: layout by craft_flat, text shaped with HarfBuzz rules, one <canvas>.")),
                 ),
         )
         .child(row().gap_6().items_start().child(counter(cx)).child(components().flex_1()))

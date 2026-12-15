@@ -283,12 +283,12 @@ impl Graph<'_> {
             // The last row its shape leaves room on, when its lines follow it.
             let mut shape_last = None;
             let lines = if resolved.no_wrap || resolved.fit { block.lines(None) }
-                else if matches!(style.containment, craft_layout::Containment::FollowShape | craft_layout::Containment::FollowShapeCenter) {
+                else if matches!(style.containment, craft_flat::declare::Containment::FollowShape | craft_flat::declare::Containment::FollowShapeCenter) {
                     let height = bounds.height - style.padding[0] - style.padding[2] - style.border[0] - style.border[2];
                     let rows = crate::text::shaped_rows(style.radius, style.corners, [bounds.width, bounds.height],
                         [content_x - bounds.x, content_y - bounds.y, width, height], block.format.line_height);
                     shape_last = rows.last().map(|row| row.row);
-                    if style.containment == craft_layout::Containment::FollowShapeCenter { block.centred_shaped_lines(&rows, width, self.scale) }
+                    if style.containment == craft_flat::declare::Containment::FollowShapeCenter { block.centred_shaped_lines(&rows, width, self.scale) }
                     else { block.shaped_lines(&rows, width, self.scale) }
                 }
                 else { block.wrapped_lines(width, self.scale, resolved.wrap) };

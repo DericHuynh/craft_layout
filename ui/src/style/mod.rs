@@ -3,7 +3,7 @@
 //!
 //! An element's computed [`Style`] is the default style refined by the
 //! operations its builder recorded ([`StyleRefinement`]). Layout fields
-//! become [`craft_layout::LayoutParams`]; the rest are painted.
+//! become [`craft_flat::declare::LayoutParams`]; the rest are painted.
 
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
@@ -37,7 +37,7 @@ pub(crate) mod color;
 pub use color::{Derived, DerivedColor, Oklab, Oklch, contrast_color, oklch};
 
 
-use craft_layout::{Anchor, Arrange, Axis, ChildrenLayout, LayoutParams, MainAxisCellSize, Margin, Pos, Size, TextContent, Xy};
+use craft_flat::declare::{Anchor, Arrange, Axis, ChildrenLayout, LayoutParams, MainAxisCellSize, Margin, Pos, Size, TextContent, Xy};
 use crate::open_enum;
 
 /// A color with straight alpha, channels in `0..=1`.
@@ -234,18 +234,18 @@ pub enum ReadingOrder {
 
 /// How a wrapping container breaks and arranges its lines beyond the greedy
 /// default (`flex_wrap_balance`, `wrap_last_line`); the line gap comes from
-/// the gap. Lowered into `craft_layout::Lines`.
+/// the gap. Lowered into `craft_flat::declare::Lines`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WrapLines {
-    /// Lines of similar length (`craft_layout::Lines::balance`).
+    /// Lines of similar length (`craft_flat::declare::Lines::balance`).
     pub balance: bool,
     /// How the last line is arranged when there is more than one.
-    pub last_line: craft_layout::LastLine,
+    pub last_line: craft_flat::declare::LastLine,
 }
 
 impl WrapLines {
     /// Greedy lines, the last arranged like the others.
-    pub const DEFAULT: WrapLines = WrapLines { balance: false, last_line: craft_layout::LastLine::Same };
+    pub const DEFAULT: WrapLines = WrapLines { balance: false, last_line: craft_flat::declare::LastLine::Same };
 }
 
 /// How an element lays out its children, or whether it is shown.
@@ -654,9 +654,9 @@ pub struct Style {
     /// Its children wrap onto further lines when they do not fit.
     pub wrap: bool,
     /// A grid's columns (`grid_cols`); `None` is one column.
-    pub grid_columns: Option<craft_layout::MainAxisCellSize>,
+    pub grid_columns: Option<craft_flat::declare::MainAxisCellSize>,
     /// A grid's rows (`grid_rows`); `None` is equal rows.
-    pub grid_rows: Option<craft_layout::GridTracks>,
+    pub grid_rows: Option<craft_flat::declare::GridTracks>,
     /// How many grid columns the item spans (1 by default).
     pub col_span: u16,
     /// Explicit placement: start lines, row span, named area.
@@ -767,11 +767,11 @@ pub struct Style {
     pub transform: Option<Transform2>,
     /// Its layout transform (WPF's `LayoutTransform`, `GEOMETRY.md` §2):
     /// the linear map its layout ops compose, about its centre.
-    pub layout_linear: Option<craft_layout::Linear>,
+    pub layout_linear: Option<craft_flat::declare::Linear>,
     /// How its layout transform fills its parent (`Styled::layout_fit`).
-    pub layout_fit: craft_layout::Fit,
+    pub layout_fit: craft_flat::declare::Fit,
     /// What its children are kept inside (`Styled::avoid_corners`).
-    pub containment: craft_layout::Containment,
+    pub containment: craft_flat::declare::Containment,
     /// Its sequence's gaps are between its children's shapes
     /// (`SequenceStyle::contour_spacing`).
     pub contour_spacing: bool,
@@ -880,8 +880,8 @@ impl Default for Style {
             shadows: Vec::new(),
             transform: None,
             layout_linear: None,
-            layout_fit: craft_layout::Fit::MaxArea,
-            containment: craft_layout::Containment::Box,
+            layout_fit: craft_flat::declare::Fit::MaxArea,
+            containment: craft_flat::declare::Containment::Box,
             contour_spacing: false,
             sticky: None,
             outline: [0.0; 4],
@@ -1263,12 +1263,12 @@ fn layout_frame(params: &mut LayoutParams, style: &Style, parent: Option<&Style>
     // Its shape as layout reads it: its rounded (or superellipse) corners.
     // `rounded_full` (every radius 9999 px, as Tailwind's) is a capsule:
     // half its shorter side, whichever that is.
-    let outline = if !style.radius.iter().any(|&r| r > 0.0) { craft_layout::Outline::Rect }
-        else if style.corners == 2.0 && style.radius.iter().all(|&r| r >= 9999.0) { craft_layout::Outline::Capsule }
-        else if style.corners == 2.0 { craft_layout::Outline::Rounded((style.radius).map(crate::math::lu)) }
-        else { craft_layout::Outline::Superellipse((style.radius).map(crate::math::lu), crate::math::factor(style.corners)) };
+    let outline = if !style.radius.iter().any(|&r| r > 0.0) { craft_flat::declare::Outline::Rect }
+        else if style.corners == 2.0 && style.radius.iter().all(|&r| r >= 9999.0) { craft_flat::declare::Outline::Capsule }
+        else if style.corners == 2.0 { craft_flat::declare::Outline::Rounded((style.radius).map(crate::math::len)) }
+        else { craft_flat::declare::Outline::Superellipse((style.radius).map(crate::math::len), crate::math::factor(style.corners).units()) };
     params.layout.contour_spacing = style.contour_spacing;
-    if style.containment != craft_layout::Containment::Box {
+    if style.containment != craft_flat::declare::Containment::Box {
         params.layout.containment = style.containment;
         params.node.outline = outline;
         // A capsule sized by its content is never narrower than it is tall:
@@ -1277,11 +1277,11 @@ fn layout_frame(params: &mut LayoutParams, style: &Style, parent: Option<&Style>
         // height is its floor in place of its min-content: a capsule's
         // label is no wider than it, shrunk or not. Only where its height is
         // its own (not stretched to its row's), which its width then reads.
-        if outline == craft_layout::Outline::Capsule && style.containment.avoids_corners()
+        if outline == craft_flat::declare::Outline::Capsule && style.containment.avoids_corners()
             && params.rules.size.x == Size::FitContent && matches!(params.rules.min.x, None | Some(Size::MinContent)) && style.aspect.is_none()
             && params.rules.size.y == Size::FitContent && params.rules.min.y.is_none()
         {
-            params.rules.min.x = Some(Size::AspectRatio(craft_layout::Factor::ONE));
+            params.rules.min.x = Some(Size::AspectRatio(craft_flat::declare::Factor::ONE));
         }
     }
     // Its contour-spaced siblings read its shape.
@@ -1292,7 +1292,7 @@ fn layout_frame(params: &mut LayoutParams, style: &Style, parent: Option<&Style>
     match axis_map(linear) {
         Some(swaps) => params.node.turned = swaps,
         None => {
-            params.node.transform = Some(craft_layout::LayoutTransform { linear, fit: style.layout_fit });
+            params.node.transform = Some(craft_flat::declare::LayoutTransform { linear, fit: style.layout_fit });
             params.node.outline = outline;
         }
     }
@@ -1300,11 +1300,11 @@ fn layout_frame(params: &mut LayoutParams, style: &Style, parent: Option<&Style>
 
 /// Whether `linear` maps axes to axes keeping lengths (entries 0 and ±1):
 /// `Some(true)` when it swaps them, `Some(false)` when it keeps them.
-pub(crate) fn axis_map(linear: craft_layout::Linear) -> Option<bool> {
-    let unit = |v: f32| v == 1.0 || v == -1.0;
+pub(crate) fn axis_map(linear: craft_flat::declare::Linear) -> Option<bool> {
+    let unit = |v: craft_flat::Len| v == craft_flat::PX || v == -craft_flat::PX;
     let (a, b, c, d) = (linear.a, linear.b, linear.c, linear.d);
-    if unit(crate::math::number(a)) && unit(crate::math::number(d)) && b == craft_layout::Factor::ZERO && c == craft_layout::Factor::ZERO { Some(false) }
-    else if unit(crate::math::number(b)) && unit(crate::math::number(c)) && a == craft_layout::Factor::ZERO && d == craft_layout::Factor::ZERO { Some(true) }
+    if unit(a) && unit(d) && b == 0 && c == 0 { Some(false) }
+    else if unit(b) && unit(c) && a == 0 && d == 0 { Some(true) }
     else { None }
 }
 
@@ -1314,7 +1314,7 @@ fn leaf_params(style: &Style, context: &ParamsContext) -> LayoutParams {
     let mut params = LayoutParams::DEFAULT;
     if context.kind == NodeKind::Anchor {
         params.node.disabled = true;
-        params.rules.size = Xy::new(Size::Pixels(craft_layout::Lu::ZERO), Size::Pixels(craft_layout::Lu::ZERO));
+        params.rules.size = Xy::new(Size::Pixels(craft_flat::declare::Lu::ZERO), Size::Pixels(craft_flat::declare::Lu::ZERO));
         return params;
     }
     params.node.disabled = context.hidden || style.display == Display::Hidden;
@@ -1387,9 +1387,9 @@ fn arrangement(params: &mut LayoutParams, style: &Style) {
             lanes: style.lanes,
         },
         (Display::Block | Display::Flex, Some(axis)) if style.wrap => {
-            let lines = craft_layout::Lines {
+            let lines = craft_flat::declare::Lines {
                 balance: style.wrap_lines.balance, last_line: style.wrap_lines.last_line,
-                ..craft_layout::Lines::new(crate::math::lu(gap[axis.other()]))
+                ..craft_flat::declare::Lines::new(crate::math::lu(gap[axis.other()]))
             };
             ChildrenLayout::Sequence { axis, arrange, spacing: crate::math::lu(gap[axis]), lines: Some(lines) }
         }
@@ -1404,7 +1404,7 @@ fn arrangement(params: &mut LayoutParams, style: &Style) {
 }
 
 /// Padding and border, left and right then top and bottom.
-fn padding_of(style: &Style) -> Xy<[craft_layout::Lu; 2]> {
+fn padding_of(style: &Style) -> Xy<[craft_flat::declare::Lu; 2]> {
     let [top, right, bottom, left] = style.padding;
     let [border_top, border_right, border_bottom, border_left] = style.border;
     let lu = crate::math::lu;
@@ -1494,7 +1494,7 @@ fn translate<'s>(style: &Style, parent: Option<&'s Style>, context: &ParamsConte
         // the whole leaves nothing to solve with: it is its content toward
         // the parent's size, then fills the size the parent comes to, as
         // Chrome lays a stretched item's children out again to do.
-        if let (Some(Size::Frac(share)), true) = (explicit, context.parent_fit[axis_index(axis)] && !absolute) && share >= craft_layout::Factor::ONE && basis.is_none() && params.rules.min[axis].is_none() {
+        if let (Some(Size::Frac(share)), true) = (explicit, context.parent_fit[axis_index(axis)] && !absolute) && share >= craft_flat::declare::Factor::ONE && basis.is_none() && params.rules.min[axis].is_none() {
             params.rules.size[axis] = Size::FitContent;
             params.rules.min[axis] = Some(Size::Frac(share));
         }
@@ -1520,7 +1520,7 @@ fn translate<'s>(style: &Style, parent: Option<&'s Style>, context: &ParamsConte
                 (_, own) => own,
             });
         }
-        if capped { params.rules.max[axis] = Some(Size::Frac(craft_layout::Factor::ONE)); }
+        if capped { params.rules.max[axis] = Some(Size::Frac(craft_flat::declare::Factor::ONE)); }
         // Whether it shrinks with its line: its own `flex_shrink`, or the
         // rule for its parent's axis when it has no size of its own (a
         // content-sized `Length::Fit` shrinks as an auto one does).
@@ -1664,7 +1664,7 @@ fn shrink_items(term: &mut Term<'_>, style: &Style, context: &ParamsContext) {
             let default_shrink = if axis == Axis::X { context.defaults.row_items } else { context.defaults.column_items };
             // An explicit `flex_shrink()` shrinks in proportion, as CSS's does.
             if default_shrink != Shrink::Equal || style.shrink.is_some() {
-                params.rules.rule[axis].fill_unit = craft_layout::FillUnit::Content;
+                params.rules.rule[axis].fill_unit = craft_flat::declare::FillUnit::Content;
             }
         }
     }
@@ -1717,7 +1717,7 @@ fn stretch_in_fitted_parent(term: &mut Term<'_>, style: &Style, context: &Params
         if stretched && context.parent_fit[axis_index(axis)] && own_min && params.rules.max[axis].is_none() {
             params.rules.size[axis] = Size::FitContent;
             params.rules.max[axis] = Some(Size::Fill);
-            params.rules.rule[axis].base = craft_layout::SizeBase::Maximum;
+            params.rules.rule[axis].base = craft_flat::declare::SizeBase::Maximum;
             continue;
         }
         if stretched && context.parent_fit[axis_index(axis)] && params.rules.min[axis].is_none() && (params.rules.max[axis].is_none() || capped) {
@@ -1728,7 +1728,7 @@ fn stretch_in_fitted_parent(term: &mut Term<'_>, style: &Style, context: &Params
                 // space is its size (`SizeBase::Maximum`), which leaves the
                 // minimum for its min-content to reach the parent's.
                 params.rules.min[axis] = Some(Size::MinContent);
-                params.rules.rule[axis].base = craft_layout::SizeBase::Maximum;
+                params.rules.rule[axis].base = craft_flat::declare::SizeBase::Maximum;
             } else {
                 params.rules.min[axis] = Some(Size::Fill);
             }

@@ -150,7 +150,7 @@ impl From<Fact> for Condition {
     }
 }
 
-/// What the solved layout says about an element (`craft_layout::LayoutFacts`),
+/// What the solved layout says about an element (`craft_flat::declare::LayoutFacts`),
 /// as conditions: kept after each layout with its bounds, under the same
 /// depth rule, so a style that changes them settles or is reported.
 #[open_enum]

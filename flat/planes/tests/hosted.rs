@@ -13,9 +13,6 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-#[path = "../../tests/common/mod.rs"]
-mod common;
-
 fn length(rng: &mut StdRng) -> Len { PX * rng.random_range(0..60) + rng.random_range(0..4) * (PX / 4) }
 
 fn random_frame(rng: &mut StdRng) -> Frame {
@@ -84,9 +81,9 @@ fn random_grid(rng: &mut StdRng) -> Grid {
     };
     let template = (rng.random_range(0..2) == 0).then(|| [track(rng), track(rng), track(rng), track(rng)]);
     let mut frame = random_frame(rng);
-    // A template's grid fills or is fixed across: how craft_layout sizes a
-    // template that fits its content (flexible and content columns at once)
-    // is its own, not pinned here.
+    // A template's grid fills or is fixed across: how a template that
+    // fits its content (flexible and content columns at once) sizes is not
+    // pinned here.
     if template.is_some() && frame.size[0] == Size::Fit { frame.size[0] = Size::Fill; }
     let columns = rng.random_range(1..5);
     // The template's first `columns` tracks, as the grid once read them.
@@ -257,8 +254,8 @@ fn edits_publish_what_the_engine_walks_and_equal_a_tree_from_scratch() {
                 // what differs; else the rule built another tree.
                 let own = stats.__solved_from_scratch();
                 if own == scratch {
-                    // A cycle LayoutTree reports: a fixed point that depends
-                    // on history, not compared. Else craft_flat's defect.
+                    // A cycle: a fixed point that depends on history, not
+                    // compared. Else craft_flat's defect.
                     let now = snapshot(&cx, &layout);
                     if cyclic(&now, window) { cycles += 1; } else { solve_differs += 1; }
                     if std::env::var("MINIMIZE").is_ok() { minimize(before.0, before.1, now, window); }
@@ -278,7 +275,7 @@ fn edits_publish_what_the_engine_walks_and_equal_a_tree_from_scratch() {
             }
         }
     }
-    println!("{steps} steps: {walked_total} rectangles walked, {published_total} published; {engine_differs} incremental trees differing from scratch: {cycles} where LayoutTree reports a cycle, {solve_differs} by craft_flat's incremental solve, {structure_differs} by the rule's tree");
+    println!("{steps} steps: {walked_total} rectangles walked, {published_total} published; {engine_differs} incremental trees differing from scratch: {cycles} in a cycle, {solve_differs} by craft_flat's incremental solve, {structure_differs} by the rule's tree");
     assert_eq!(structure_differs, 0, "the rule's tree is the inputs' tree");
     assert_eq!(solve_differs, 0, "craft_flat's incremental solve equals its solve from scratch where there is no cycle");
 }
@@ -452,35 +449,19 @@ fn minimize(mut before: Snapshot, wb: [Len; 2], mut after: Snapshot, wa: [Len; 2
     let quiet = !craft_flat::engine::NOT_CONVERGED.load(Relaxed);
     differs(&before, wb, &after, wa);
     eprintln!("  first solve converged: {quiet}; incremental converged: {}", !craft_flat::engine::NOT_CONVERGED.load(Relaxed));
-    eprintln!("  LayoutTree reports a cycle: {}", cyclic(&after, wa));
+    eprintln!("  from scratch does not converge: {}", cyclic(&after, wa));
     let _ = (&mut t, a);
 }
 
-/// Whether craft_layout's `LayoutTree` reports a cycle laying `nodes` out
-/// in `window`: lengths that read each other (a column wrap whose children
-/// fill across, `docs/history/STORAGE.md` §6e), whose fixed point can depend on where a
-/// solve starts, so incremental and from-scratch solves are not compared
-/// there (as `flat/tests/parity.rs` does not compare them).
+/// Whether laying `nodes` out in `window` from scratch does not converge:
+/// lengths that read each other across the axes (a column wrap whose
+/// children fill across, `docs/history/STORAGE.md` §6e), whose fixed point
+/// can depend on where a solve starts, so incremental and from-scratch
+/// solves are not compared there.
 fn cyclic(nodes: &Snapshot, window: [Len; 2]) -> bool {
-    use craft_layout::{LayoutTree, Lu, NodeId, Xy};
-    let mut lt: LayoutTree<common::Content> = LayoutTree::new();
-    let r = lt.root();
-    lt.update_node_params(&r, common::params(&nodes[0].2)).unwrap();
-    let mut handles: BTreeMap<Id, NodeId> = BTreeMap::new();
-    handles.insert(nodes[0].0, r.into());
-    for (id, parent, spec, words) in &nodes[1..] {
-        // Under a node that holds no children: laid out by neither.
-        let Some(p) = *parent else { continue };
-        let Some(&q) = handles.get(&p) else { continue };
-        if !nodes.iter().any(|n| n.0 == p && container(&n.2)) { continue; }
-        let content = match spec.decl {
-            Decl::Text(text) => Some(common::Content::Words { words: words.clone(), space: text.space, line: text.line }),
-            Decl::Leaf(Leaf { content: Some(size), .. }) => Some(common::Content::Fixed(size)),
-            _ => None,
-        };
-        let n: NodeId = match content { Some(c) => lt.add_node_with_context(&q, common::params(spec), c), None => lt.add_node(&q, common::params(spec)) }.unwrap().into();
-        handles.insert(*id, n);
-    }
-    lt.solve_layout_with_measure(Xy::new(common::lu(window[0]), common::lu(window[1])), |_, c, wrap| c.map_or(Xy::new(Lu::ZERO, Lu::ZERO), |c| common::measure(c, wrap))).is_err()
-        || lt.warnings().iter().any(|w| format!("{w:?}").contains("Cycle"))
+    use std::sync::atomic::Ordering::Relaxed;
+    let (mut tree, _) = build_tree(nodes);
+    craft_flat::engine::NOT_CONVERGED.store(false, Relaxed);
+    tree.solve(window);
+    craft_flat::engine::NOT_CONVERGED.load(Relaxed)
 }

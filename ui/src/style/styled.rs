@@ -161,21 +161,21 @@ pub trait Styled: Sized {
     /// bounds fit. It is drawn and hit rotated. Changing it is a layout
     /// change; `visual_rotate` is the one to animate.
     #[inline(always)]
-    fn layout_rotate(self, degrees: f32) -> Self { self.op(Op::LayoutLinear(craft_layout::Linear::rotation(crate::math::factor(degrees)))) }
+    fn layout_rotate(self, degrees: f32) -> Self { self.op(Op::LayoutLinear(craft_flat::declare::Linear::rotation(crate::math::factor(degrees)))) }
     /// Scale the element's layout (WPF `LayoutTransform`): it is laid out
     /// at its own size and takes its scaled footprint in its parent.
     #[inline(always)]
-    fn layout_scale(self, factor: f32) -> Self { self.op(Op::LayoutLinear(craft_layout::Linear::scale(crate::math::factor(factor), crate::math::factor(factor)))) }
+    fn layout_scale(self, factor: f32) -> Self { self.op(Op::LayoutLinear(craft_flat::declare::Linear::scale(crate::math::factor(factor), crate::math::factor(factor)))) }
     /// `layout_scale` across only.
     #[inline(always)]
-    fn layout_scale_x(self, factor: f32) -> Self { self.op(Op::LayoutLinear(craft_layout::Linear::scale(crate::math::factor(factor), craft_layout::Factor::ONE))) }
+    fn layout_scale_x(self, factor: f32) -> Self { self.op(Op::LayoutLinear(craft_flat::declare::Linear::scale(crate::math::factor(factor), craft_flat::declare::Factor::ONE))) }
     /// `layout_scale` down only.
     #[inline(always)]
-    fn layout_scale_y(self, factor: f32) -> Self { self.op(Op::LayoutLinear(craft_layout::Linear::scale(craft_layout::Factor::ONE, crate::math::factor(factor)))) }
+    fn layout_scale_y(self, factor: f32) -> Self { self.op(Op::LayoutLinear(craft_flat::declare::Linear::scale(craft_flat::declare::Factor::ONE, crate::math::factor(factor)))) }
     /// Skew the element's layout by angles from the y axis (`x_degrees`) and
     /// the x axis (`y_degrees`), as CSS `skew`, before layout.
     #[inline(always)]
-    fn layout_skew(self, x_degrees: f32, y_degrees: f32) -> Self { self.op(Op::LayoutLinear(craft_layout::Linear::skew(crate::math::factor(x_degrees), crate::math::factor(y_degrees)))) }
+    fn layout_skew(self, x_degrees: f32, y_degrees: f32) -> Self { self.op(Op::LayoutLinear(craft_flat::declare::Linear::skew(crate::math::factor(x_degrees), crate::math::factor(y_degrees)))) }
     /// The shape of the element's rounded corners, as CSS `corner-shape:
     /// superellipse(K)`: each corner is the curve `|x/r|ⁿ + |y/r|ⁿ = 1` with
     /// `n = 2^K`. `K = 1` is round (the default), 2 a squircle, 0 a bevel,
@@ -192,12 +192,12 @@ pub trait Styled: Sized {
     /// largest of its aspect ratio (`aspect_ratio`), so fixed-aspect content
     /// scales uniformly. Its `Fill` sizes read the box.
     #[inline(always)]
-    fn layout_fit(self, fit: craft_layout::Fit) -> Self { self.op(Op::LayoutFit(fit)) }
+    fn layout_fit(self, fit: craft_flat::declare::Fit) -> Self { self.op(Op::LayoutFit(fit)) }
     /// Apply a linear map to the element's layout (WPF `LayoutTransform`
     /// without its offset): the general form of `layout_rotate`,
     /// `layout_scale` and `layout_skew`, applied after any before it.
     #[inline(always)]
-    fn layout_transform(self, linear: craft_layout::Linear) -> Self { self.op(Op::LayoutLinear(linear)) }
+    fn layout_transform(self, linear: craft_flat::declare::Linear) -> Self { self.op(Op::LayoutLinear(linear)) }
     /// Sticky at the top (CSS `position: sticky; top: …`): shown where it is
     /// laid out until scrolling its nearest scroll container would take its
     /// top above `inset` from the container's top, then held there while
@@ -292,7 +292,7 @@ pub trait Styled: Sized {
     fn pointer_events(self, on: bool) -> Self { self.op(Op::PointerEvents(on)) }
     /// How its content keeps off its rounded corners.
     #[inline(always)]
-    fn containment(self, containment: craft_layout::Containment) -> Self { self.op(Op::Containment(containment)) }
+    fn containment(self, containment: craft_flat::declare::Containment) -> Self { self.op(Op::Containment(containment)) }
     /// Its text's size, in pixels; the line height stays the font's.
     #[inline(always)]
     fn font_size(self, size: impl Into<Px>) -> Self { self.op(Op::TextSize(size.into().0, None)) }
@@ -364,14 +364,14 @@ pub trait SequenceStyle: Styled {
 
     /// Along `axis`: a row (`Axis::X`) or a column (`Axis::Y`).
     #[inline(always)]
-    fn axis(self, axis: craft_layout::Axis) -> Self {
-        self.op(Op::Direction(match axis { craft_layout::Axis::X => Direction::Row, craft_layout::Axis::Y => Direction::Column }, false))
+    fn axis(self, axis: craft_flat::declare::Axis) -> Self {
+        self.op(Op::Direction(match axis { craft_flat::declare::Axis::X => Direction::Row, craft_flat::declare::Axis::Y => Direction::Column }, false))
     }
     /// How a wrap's last line is arranged when lines come before it
     /// (`LastLine::Start` keeps an incomplete last row of a centered or
     /// spread wrap at the start, like a grid's).
     #[inline(always)]
-    fn wrap_last_line(self, last: craft_layout::LastLine) -> Self { self.op(Op::WrapLines(crate::style::WrapLines { last_line: last, ..crate::style::WrapLines::DEFAULT })) }
+    fn wrap_last_line(self, last: craft_flat::declare::LastLine) -> Self { self.op(Op::WrapLines(crate::style::WrapLines { last_line: last, ..crate::style::WrapLines::DEFAULT })) }
     /// Its children's horizontal alignment, whatever its direction: in a
     /// row along it, in a column across it (`justify_*` and `items_*`
     /// follow the direction instead; the CSS WG lists flexbox alignment
@@ -404,18 +404,18 @@ pub trait GridStyle: Styled {
     /// `minmax`, `repeat`, `auto_fill`, `auto_fit`, `subgrid`). A `Track::fr`
     /// shrinks to nothing rather than to its content, unlike CSS's `1fr`.
     #[inline(always)]
-    fn grid_cols(self, columns: impl Into<craft_layout::GridTemplate>) -> Self { self.op(Op::GridColumns(columns.into().columns())) }
+    fn grid_cols(self, columns: impl Into<craft_flat::declare::GridTemplate>) -> Self { self.op(Op::GridColumns(columns.into().columns())) }
     /// The grid's rows, sized from its height as its columns are from its
     /// width: `Track::px`, `fr` and `minmax` (CSS `grid-template-rows`). In a
     /// grid sized by its content each `fr` row is as tall as its tallest
     /// item per `fr`. Without it the rows share the grid evenly.
     #[inline(always)]
     #[track_caller]
-    fn grid_rows(self, rows: &[craft_layout::Track]) -> Self {
-        match craft_layout::GridTracks::new(rows) {
+    fn grid_rows(self, rows: &[craft_flat::declare::Track]) -> Self {
+        match craft_flat::declare::GridTracks::new(rows) {
             Some(rows) => self.op(Op::GridRows(rows)),
             None => {
-                crate::log::warn_here(alloc::format!("grid_rows takes 1 to {} tracks", craft_layout::MAX_GRID_TRACKS));
+                crate::log::warn_here(alloc::format!("grid_rows takes 1 to {} tracks", craft_flat::declare::MAX_GRID_TRACKS));
                 self
             }
         }

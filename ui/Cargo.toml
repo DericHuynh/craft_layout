@@ -1,30 +1,30 @@
 [package]
 name = "craft_ui"
-description = "A GPUI-style UI framework with SolidJS 2.0 reactivity, styled with GPUI's Tailwind-named builders, laid out by craft_layout"
+description = "A GPUI-style UI framework with SolidJS 2.0 reactivity, styled with GPUI's Tailwind-named builders, laid out by craft_flat"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
 
-# Its own workspace, so the layout engine's builds and proofs are unaffected.
+# Its own workspace.
 [workspace]
 
 [features]
 default = ["std", "font-inter"]
 # Thread-local runtimes (one per thread, as tests need), stderr diagnostics,
 # SVG files from the harness, frame checking against full repaints
-# (`WebApp::check_frames`) and run-time CPU detection in craft_layout.
+# (`WebApp::check_frames`) and layout split over threads.
 # Without it the crate is `no_std` + `alloc` for single-threaded targets
 # such as `wasm32-unknown-unknown`.
-std = ["craft_layout/std", "slotmap/std", "harfrust/std", "skrifa/std", "craft_planes/std", "craft_scene/parallel", "craft_space/std"]
+std = ["slotmap/std", "harfrust/std", "skrifa/std", "craft_planes/std", "craft_scene/parallel", "craft_space/std"]
 # Bundle Inter (variable weight, Latin subset, 122 KB) as the default font.
 # Without it, add fonts with `text::add_font` before rendering text.
 font-inter = []
 # `CRAFT_AUDIT`: each settled frame checks every rule against its
 # recomputation (craft_planes' `__audit`, a second call site per rule).
 audit = ["std", "craft_planes/audit"]
-# Smaller code for the web; see craft_layout's and craft_planes' `compact`.
-compact = ["craft_layout/compact", "craft_planes/compact"]
+# Smaller code for the web; see craft_planes' `compact`.
+compact = ["craft_planes/compact"]
 # Export an app to the browser with `export_app!`, through `wasm-bindgen`
 # (built without std). The module is then built with the `wasm-bindgen`
 # CLI, at the version in Cargo.lock.
@@ -34,13 +34,12 @@ bindgen = ["dep:wasm-bindgen"]
 tailwind = []
 
 [dependencies]
-craft_layout = { path = "..", default-features = false }
 # The reactive engine (`../reactive/planes/README.md`): cells, rules,
 # keyed families, effects, scopes and tasks.
 craft_planes = { path = "../reactive/planes" }
 # The layout engine (`../flat`): craft_scene lays out with it, and craft_ui
 # measures text for it (`graph/scene.rs`).
-craft_flat = { path = "../flat", features = ["layout"] }
+craft_flat = { path = "../flat" }
 # The element tree, styles and layout as keys of the reactive graph
 # (`scene/README.md`): craft_ui's style and layout (`ARCHITECTURE.md`).
 craft_scene = { path = "scene" }

@@ -13,8 +13,9 @@ have, which parts change shape to fit, and in what order to build them.
 
 ## 1. What the engine already is, and what that implies
 
-Five properties of `craft_layout` and `craft_ui` decide how geometry can
-enter:
+Five properties of the layout engine and `craft_ui` decide how geometry can
+enter (written for `craft_layout`, the engine before craft_flat; craft_flat
+carries the same geometry, in `flat/src/geometry.rs`):
 
 1. **Layout is an attribute grammar** (`docs/history/LAYOUT.md` §2): synthesized
    attributes go up (intrinsic sizes, contributions), inherited ones go
@@ -472,8 +473,8 @@ The text measure (host side, `TextSystem`) must accept the width function.
 Last, because it changes the text measure interface.
 
 As built (2026-12-01): the breaker is the host's (`ui/src/text.rs`), and
-its per-line rule is a verified kernel, `craft_layout::shaped_lines`
-(`proofs/shaped_lines.rs`): greedy breaking with a limit per row. A line's
+its per-line rule is a kernel, `ui/src/text/shaped_lines.rs` (verified
+with Verus while it was craft_layout's; the proof is in git history): greedy breaking with a limit per row. A line's
 row is its band of the content box, one line height tall, and its span is
 the interval the outline allows over the whole band (`geometry::band_span`:
 a convex shape's left edge is a convex function of height and its right

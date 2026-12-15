@@ -1,11 +1,10 @@
 //! Grids: a template's tracks, where the items go, and how long the tracks
-//! they span are, as craft_layout lays them out (its `grid_template`,
-//! `grid_place` and `GridTrack`).
+//! they span are.
 
 use crate::{Len, Track, nearest_even};
 use alloc::vec::Vec;
 
-/// The most tracks a template has, as craft_layout's.
+/// The most tracks a template has.
 pub const MAX_TRACKS: usize = 8;
 
 /// A template: one to [`MAX_TRACKS`] tracks.
@@ -213,7 +212,7 @@ pub(crate) fn place(items: &[Placing], columns: usize) -> (Vec<[usize; 2]>, usiz
     (placed, board.rows.len())
 }
 
-/// The most lanes a grid lays out, as craft_layout's.
+/// The most lanes a grid lays out.
 pub const MAX_LANES: usize = 64;
 
 /// Lanes: where each of `items` (its extent across the lanes and how many
@@ -221,7 +220,7 @@ pub const MAX_LANES: usize = 64;
 /// lanes it spans whose highest end is lowest, the earliest on a tie; in
 /// `count` lanes `gap` apart; and how far the lanes reach. A lane's end is
 /// read as at least its start (an item's negative margins pull it back no
-/// further), as craft_layout's.
+/// further).
 pub(crate) fn lanes(count: usize, items: impl Iterator<Item = (Len, u16)>, gap: Len) -> (Vec<(usize, Len)>, Len) {
     let items: Vec<(Len, u16)> = items.collect();
     lanes_by(count, items.iter().map(|i| i.1), gap, |k, _| items[k].0)

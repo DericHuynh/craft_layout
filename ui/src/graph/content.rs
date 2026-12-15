@@ -402,8 +402,8 @@ pub(crate) fn image_changed(image: crate::image::ImageId) {
 /// A text's size, its block and style as they are: wrapped at `wrap` or on
 /// one line. What layout measures it by, on whichever thread (`apart`:
 /// not through the block's kept lines, shared with other elements).
-pub(crate) fn text_size_of(block: Option<&TextBlock>, style: ResolvedText, wrap: Option<craft_layout::Lu>, apart: bool) -> Xy<craft_layout::Lu> {
-    let Some(block) = block else { return Xy::new(craft_layout::Lu::ZERO, craft_layout::Lu::ZERO) };
+pub(crate) fn text_size_of(block: Option<&TextBlock>, style: ResolvedText, wrap: Option<craft_flat::declare::Lu>, apart: bool) -> Xy<craft_flat::declare::Lu> {
+    let Some(block) = block else { return Xy::new(craft_flat::declare::Lu::ZERO, craft_flat::declare::Lu::ZERO) };
     let measure = |wrap: Option<f32>| if apart { block.measure_apart(wrap) } else { block.measure(wrap) };
     // `text_fit`: one line, as wide as the box allows, its height
     // shrunk with the font.
@@ -423,11 +423,11 @@ pub(crate) fn text_size_of(block: Option<&TextBlock>, style: ResolvedText, wrap:
 /// A text's min-content width, its block and style as they are: a line
 /// that does not wrap stays whole, and wrapping text keeps its longest word
 /// (CSS's min-content).
-pub(crate) fn text_min_width_of(block: Option<&TextBlock>, style: ResolvedText, apart: bool) -> craft_layout::Lu {
-    let Some(block) = block else { return craft_layout::Lu::ZERO };
+pub(crate) fn text_min_width_of(block: Option<&TextBlock>, style: ResolvedText, apart: bool) -> craft_flat::declare::Lu {
+    let Some(block) = block else { return craft_flat::declare::Lu::ZERO };
     if style.fit {
         // A fitting text shrinks to whatever room it gets.
-        craft_layout::Lu::ZERO
+        craft_flat::declare::Lu::ZERO
     } else if style.no_wrap {
         crate::math::lu(if apart { block.measure_apart(None) } else { block.measure(None) }.0)
     } else {

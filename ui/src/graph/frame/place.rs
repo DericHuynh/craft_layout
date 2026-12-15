@@ -291,7 +291,7 @@ pub(crate) fn rotation_of(data: &Node, bounds: &Bounds, scale: f32) -> Option<Ma
     }
     let (cx, cy) = ((bounds.x + bounds.width * 0.5) * scale, (bounds.y + bounds.height * 0.5) * scale);
     // The layout map's entries as paint reads them.
-    let layout = layout.map(|l| [l.a, l.b, l.c, l.d].map(crate::math::number));
+    let layout = layout.map(|l| [l.a, l.b, l.c, l.d].map(crate::math::ratio));
     let turn = layout.map(|[a, b, c, d]| Mat { a, b, c, d, e: cx - (a * cx + c * cy), f: cy - (b * cx + d * cy) });
     let Some(t) = visual else { return turn };
     // Its slot: the bounds of its box mapped, about its centre.
@@ -546,7 +546,7 @@ pub(super) fn gap_rules_in_window(tree: &Elements, el: El, style: &crate::style:
     let in_flow = |child: &ElView<'_>| !child.params().node.disabled && !child.params().item.free_placement;
     if let Some(geometry) = view.grid_geometry() {
         // Each in-flow item's columns and rows, `[start, end)`.
-        let x_main = matches!(geometry.main_axis, craft_layout::Axis::X);
+        let x_main = matches!(geometry.main_axis, craft_flat::declare::Axis::X);
         let items: Vec<[[u32; 2]; 2]> = view.children().filter(in_flow).filter_map(|child| {
             let [main, cross] = child.grid_cell()?;
             let span = child.params().item.grid_span;
@@ -559,7 +559,7 @@ pub(super) fn gap_rules_in_window(tree: &Elements, el: El, style: &crate::style:
             let (across, along) = (tracks[axis], tracks[1 - axis]);
             if along.is_empty() { continue; }
             for gap in 1..across.len() {
-                let at = (across[gap - 1][1] + across[gap][0]) / craft_layout::Lu::px(2);
+                let at = (across[gap - 1][1] + across[gap][0]) / craft_flat::declare::Lu::px(2);
                 if rule.extent == RuleExtent::Full {
                     quad(ops, &rule, axis == 0, crate::math::px(at), crate::math::px(along[0][0]), crate::math::px(along[along.len() - 1][1]));
                     continue;
@@ -585,7 +585,7 @@ pub(super) fn gap_rules_in_window(tree: &Elements, el: El, style: &crate::style:
     }
     // A stack: between consecutive items, across its content box.
     let Some(axis) = style.main_axis() else { return };
-    let main = if axis == craft_layout::Axis::X { 0 } else { 1 };
+    let main = if axis == craft_flat::declare::Axis::X { 0 } else { 1 };
     let Some(rule) = style.gap_rules[main] else { return };
     let Some(own) = view.layout() else { return };
     let pad = [[style.padding[3] + style.border[3], style.padding[1] + style.border[1]], [style.padding[0] + style.border[0], style.padding[2] + style.border[2]]];

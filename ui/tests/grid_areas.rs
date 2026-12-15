@@ -155,7 +155,7 @@ fn lanes_over_a_template_size_each_item_by_its_lane() {
         let app = Harness::rx(400.0, 600.0, |cx| {
         // Lanes of 100 and 200: a square is as tall as the lane it lands in
         // is wide, and the next one's lane follows from that.
-        let template = craft_layout::GridTemplate::list(&[craft_layout::Track::px(craft_layout::Lu::px(100)), craft_layout::Track::px(craft_layout::Lu::px(200))]).unwrap();
+        let template = craft_flat::declare::GridTemplate::list(&[craft_flat::declare::Track::px(craft_flat::declare::Lu::px(100)), craft_flat::declare::Track::px(craft_flat::declare::Lu::px(200))]).unwrap();
         let square = |n: u8| column().id(Ids::Item(n)).w_full().aspect_square();
                 let view: View<'_> = grid().id(Ids::Grid).grid_cols(template).grid_lanes().w(px(300.0))
             .child(square(0)).child(square(1)).child(square(2)).child(square(3)).child(square(4))
@@ -176,14 +176,14 @@ fn lanes_over_a_template_size_each_item_by_its_lane() {
 fn a_cards_parts_line_up_on_the_parents_rows() {
     {
         let app = Harness::rx(400.0, 300.0, |cx| {
-        use craft_layout::Track;
+        use craft_flat::declare::Track;
         // Two cards side by side, each a grid of three parts spanning the
         // parent's three rows: title 30, body 50, footer 20, 10 apart.
         let card = |n: u8| grid().id(Ids::Item(n)).grid_cols(1).grid_rows_subgrid().w_full().h_full()
             .child(column().id(Ids::Item(10 + n)).w_full().h_full())
             .child(column().id(Ids::Item(20 + n)).w_full().h_full())
             .child(column().id(Ids::Item(30 + n)).w_full().h_full());
-                let view: View<'_> = grid().id(Ids::Grid).grid_cols(2).grid_rows(&[Track::px(craft_layout::Lu::px(30)), Track::px(craft_layout::Lu::px(50)), Track::px(craft_layout::Lu::px(20))])
+                let view: View<'_> = grid().id(Ids::Grid).grid_cols(2).grid_rows(&[Track::px(craft_flat::declare::Lu::px(30)), Track::px(craft_flat::declare::Lu::px(50)), Track::px(craft_flat::declare::Lu::px(20))])
             .gap(Axes::BOTH, px(10.0)).w(px(210.0))
             .child(card(0).row_span(3)).child(card(1).row_span(3))
             .into();

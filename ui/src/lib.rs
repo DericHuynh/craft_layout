@@ -1,8 +1,9 @@
 //! craft_ui: a GPUI-style UI framework with SolidJS 2.0 reactivity, styled
-//! with GPUI's Tailwind-named builder methods and laid out by craft_layout.
+//! with GPUI's Tailwind-named builder methods and laid out by craft_flat.
 //!
-//! Elements are nodes of craft_layout's layout graph, each carrying its
-//! visual data as the node's context; there is no separate element tree.
+//! Elements are records over one element space (`craft_space`); their
+//! styles and layout are stages of craft_scene, which lays them out with
+//! craft_flat.
 //! Text is shaped with HarfBuzz rules ([`text`]), and a frame is a [`paint::Scene`]
 //! of quads, glyph runs, paths and clips. On the web, [`web`] draws scenes
 //! into one `<canvas>` (see `web/craft-canvas.js` and `wasm-demo`).
@@ -21,8 +22,8 @@
 //! thread-local runtimes (so tests run in parallel), stderr diagnostics and
 //! SVG files from the harness; `font-inter` (default) bundles Inter. Build
 //! for the web with `--no-default-features --features font-inter --target
-//! wasm32-unknown-unknown`. The `compact` feature trades some layout speed
-//! on deep trees for less code (see craft_layout's `compact`).
+//! wasm32-unknown-unknown`. The `compact` feature trades some speed for less
+//! code (see craft_planes' `compact`).
 //!
 //! # Unsafe code
 //!
@@ -344,7 +345,7 @@ pub mod prelude {
     pub use crate::style::{Axes, BorderStyle, Corners, Cursor, FontStyle, Px, Radius, Relative, Sides, TextOverflow, Visibility, WhiteSpace, space};
     #[cfg(feature = "tailwind")]
     pub use crate::style::tailwind::{Tailwind, TailwindAligns, TailwindContainer, TailwindGrid, TailwindGrows, TailwindInsets, TailwindMargins, TailwindSequence, TailwindSpans};
-    pub use craft_layout::{Axis, GridTemplate, LastLine, Lu, Track};
+    pub use craft_flat::declare::{Axis, GridTemplate, LastLine, Lu, Track};
     pub use crate::motion::{Motion, Props};
     pub use crate::theme::{ColorToken, Theme, ThemeEdit, colors, theme};
     pub use crate::view::{AnyItem, ElementRef, FluentBuilder, Grid, GridItem, Overlay, OverlayItem, Sequence, SequenceItem};

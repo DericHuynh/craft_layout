@@ -1,16 +1,16 @@
-//! Geometry in layout (craft_layout's `GEOMETRY.md`): a node's outline,
+//! Geometry in layout: a node's outline,
 //! what it keeps its children inside, how its children are spaced by their
 //! shapes, and how its parent sees its frame (turned, or through a linear
 //! map).
 //!
-//! The numerics are craft_layout's (`geometry`), step for step, so both give
-//! the same units: curves in `f64` pixels (`libm`), rounded outward where a
+//! The numerics, step for step, are those GEOMETRY.md describes: curves in `f64` pixels (`libm`), rounded outward where a
 //! box must hold a shape and inward where it must fit inside one. A length
-//! of [`INF`] is an unbounded one (craft_layout's `Lu::INFINITY`).
+//! of [`INF`] is an unbounded one.
 
 use crate::{Align, Axis, Bound, Frame, Kind, Len, NONE, PX, Size, Stack, Tree, nearest_even};
+use crate::declare::Factor;
 
-/// A node's shape as layout reads it (craft_layout's `Outline`).
+/// A node's shape as layout reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub enum Outline {
     /// Its box.
@@ -28,7 +28,7 @@ pub enum Outline {
     Ellipse,
 }
 
-/// What a node keeps its children inside (craft_layout's `Containment`).
+/// What a node keeps its children inside.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub enum Containment {
     /// Its padding box.
@@ -53,8 +53,7 @@ pub enum Containment {
 }
 
 /// A linear map from a node's frame to its parent's, entries of 65536: a
-/// local `(x, y)` lands at `(a·x + c·y, b·x + d·y)` (craft_layout's
-/// `Linear`).
+/// local `(x, y)` lands at `(a·x + c·y, b·x + d·y)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Linear {
     pub a: Len,
@@ -63,9 +62,68 @@ pub struct Linear {
     pub d: Len,
 }
 
-/// How a transformed node's local box would follow its parent's room
-/// (craft_layout's `Fit`): carried, not read, as a turn applies only to a
-/// node its declarations size ([`Shape::turn`]).
+impl Linear {
+    /// The identity.
+    pub const IDENTITY: Linear = Linear { a: PX, b: 0, c: 0, d: PX };
+
+    /// Rotation by `degrees`, clockwise (CSS `rotate` on a y-down screen).
+    /// Multiples of 90° are exact.
+    pub fn rotation(degrees: Factor) -> Linear {
+        let (sin, cos) = sin_cos_degrees(degrees);
+        Linear { a: cos.units(), b: sin.units(), c: -sin.units(), d: cos.units() }
+    }
+
+    /// Scale by `x` and `y`.
+    pub const fn scale(x: Factor, y: Factor) -> Linear {
+        Linear { a: x.units(), b: 0, c: 0, d: y.units() }
+    }
+
+    /// Skew by angles from the y axis (`x_degrees`) and the x axis
+    /// (`y_degrees`), as CSS `skew`.
+    pub fn skew(x_degrees: Factor, y_degrees: Factor) -> Linear {
+        let tan = |degrees: Factor| Factor::from_f64(libm::tan(degrees.to_f64().to_radians())).units();
+        Linear { a: PX, b: tan(y_degrees), c: tan(x_degrees), d: PX }
+    }
+
+    /// `inner`, then this.
+    pub fn then(self, inner: Linear) -> Linear {
+        let m = |x: Len, y: Len| Factor::from_units(x).mul(Factor::from_units(y));
+        Linear {
+            a: (m(self.a, inner.a) + m(self.c, inner.b)).units(),
+            b: (m(self.b, inner.a) + m(self.d, inner.b)).units(),
+            c: (m(self.a, inner.c) + m(self.c, inner.d)).units(),
+            d: (m(self.b, inner.c) + m(self.d, inner.d)).units(),
+        }
+    }
+}
+
+/// `sin` and `cos` of `degrees`, exact at multiples of 90°.
+pub fn sin_cos_degrees(degrees: Factor) -> (Factor, Factor) {
+    let quarter = Factor::whole(90).units();
+    let minus_one = Factor::ZERO - Factor::ONE;
+    if degrees.units() % quarter == 0 {
+        match (degrees.units() / quarter).rem_euclid(4) {
+            0 => (Factor::ZERO, Factor::ONE),
+            1 => (Factor::ONE, Factor::ZERO),
+            2 => (Factor::ZERO, minus_one),
+            _ => (minus_one, Factor::ZERO),
+        }
+    } else {
+        let radians = degrees.to_f64().to_radians();
+        (Factor::from_f64(libm::sin(radians)), Factor::from_f64(libm::cos(radians)))
+    }
+}
+
+impl Containment {
+    /// Whether it keeps its children off its corners, item by item or not.
+    pub fn avoids_corners(self) -> bool { matches!(self, Containment::AvoidCorners | Containment::AvoidCornersPerItem) }
+}
+
+/// How a transformed node whose size reads its parent's room (a `Fill` or
+/// a fraction) takes its local box from that room
+/// ([`fit_budget`]): the largest box in area; the largest of its ratio; or,
+/// for a text, the widest width whose wrapped height fits
+/// ([`reflow_width`]), its height the largest box's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Fit {
     MaxArea,
@@ -106,9 +164,11 @@ pub struct Shape {
     /// that saves where its children's sizes are their declarations'.
     pub contour: bool,
     /// How its parent sees its frame: it takes a slot of its turned size or
-    /// footprint, and is laid out as its own box centred there. Only for a
-    /// node whose declarations fix its size on both axes ([`exact_extent`]);
-    /// elsewhere none.
+    /// footprint, and is laid out as its own box centred there. A quarter
+    /// turn only for a node whose declarations fix its size on both axes
+    /// ([`exact_extent`]), elsewhere none; a linear map also on a node whose
+    /// size reads its parent's content box, its local box then fitted there
+    /// ([`Fit`], `Tree::local_box`).
     pub turn: Turn,
 }
 
@@ -120,9 +180,9 @@ impl Shape {
     pub fn avoids_corners(&self) -> bool { matches!(self.containment, Containment::AvoidCorners | Containment::AvoidCornersPerItem) }
 }
 
-// --- Lengths as craft_layout's `Lu` ----------------------------------------
+// --- Lengths as `declare::Lu` ----------------------------------------
 
-/// Unbounded (craft_layout's `Lu::INFINITY`).
+/// Unbounded.
 pub const INF: Len = Len::MAX;
 /// Its negative.
 const NEG_INF: Len = Len::MIN;
@@ -136,14 +196,14 @@ fn to_px(v: Len) -> f64 {
     match v { INF => f64::INFINITY, NEG_INF => f64::NEG_INFINITY, u => u as f64 / PX as f64 }
 }
 
-/// craft_layout's `Lu::add`: infinities absorb, finite sums saturate.
+/// A sum as `declare::Lu`'s: infinities absorb, finite sums saturate.
 fn add(a: Len, b: Len) -> Len {
     const LIMIT: Len = 0x4000_0000_0000_0000;
     if -LIMIT < a && a < LIMIT && -LIMIT < b && b < LIMIT { return a + b; }
     if a == INF || b == INF { INF } else if a == NEG_INF || b == NEG_INF { NEG_INF } else { (a as i128 + b as i128).clamp(-(MAX as i128), MAX as i128) as Len }
 }
 
-/// craft_layout's `Lu::sub`.
+/// A difference as `declare::Lu`'s.
 fn sub(a: Len, b: Len) -> Len {
     const LIMIT: Len = 0x4000_0000_0000_0000;
     if -LIMIT < a && a < LIMIT && -LIMIT < b && b < LIMIT { return a - b; }
@@ -330,7 +390,7 @@ const LEFT: Len = NEG_INF;
 
 /// The insets along one axis at a box of extent `outer` there and at most
 /// `across` on the other, the children's own clearance `clearance` read, in
-/// `f64` (craft_layout's `side_insets_clear`).
+/// `f64`.
 fn side_insets(outline: Outline, padding: [[Len; 2]; 2], clearance: [[Len; 2]; 2], outer: f64, across: f64, vertical: bool) -> [f64; 2] {
     let curve = curve(outline);
     let corners = corners(outline, outer, across);
@@ -345,7 +405,7 @@ fn side_insets(outline: Outline, padding: [[Len; 2]; 2], clearance: [[Len; 2]; 2
 }
 
 /// A middle item's insets across a sequence, with a gap past each end
-/// along it (craft_layout's `item_sides_gaps`).
+/// along it.
 fn item_sides_gaps(outline: Outline, padding: [[Len; 2]; 2], own: [[Len; 2]; 2], gaps: [f64; 2], cross: f64, main: f64, cross_vertical: bool) -> [f64; 2] {
     let full = side_insets(outline, padding, own, cross, main, cross_vertical);
     if !(gaps[0] >= 0.0 && gaps[1] >= 0.0) { return full; }
@@ -380,8 +440,8 @@ fn item_sides(outline: Outline, padding: [[Len; 2]; 2], clearance: [[Len; 2]; 2]
 
 /// The least extent whose region (`region`) holds `content`: by bisection,
 /// after doubling from the content with its paddings and radii until one
-/// does (craft_layout's `contain_clear`).
-fn contain(outline: Outline, padding: [[Len; 2]; 2], clearance: [[Len; 2]; 2], content: Len, across: Len, vertical: bool) -> Len {
+/// does.
+pub fn contain(outline: Outline, padding: [[Len; 2]; 2], clearance: [[Len; 2]; 2], content: Len, across: Len, vertical: bool) -> Len {
     if !finite(content) { return content.max(0); }
     let c = content.max(0);
     let holds = |e: Len| region(outline, padding, clearance, e, across, vertical) >= c;
@@ -408,7 +468,7 @@ fn contain(outline: Outline, padding: [[Len; 2]; 2], clearance: [[Len; 2]; 2], c
 
 /// A contained node's content extent along one axis at a box of extent
 /// `outer`: the box less both insets, rounded down, at least zero
-/// (craft_layout's `region_clear`).
+///.
 fn region(outline: Outline, padding: [[Len; 2]; 2], clearance: [[Len; 2]; 2], outer: Len, across: Len, vertical: bool) -> Len {
     if !finite(outer) { return outer.max(0); }
     let [start, end] = side_insets(outline, padding, clearance, to_px(outer), to_px(across), vertical);
@@ -416,7 +476,7 @@ fn region(outline: Outline, padding: [[Len; 2]; 2], clearance: [[Len; 2]; 2], ou
 }
 
 /// An upper bound on a node's length along `axis` from its declarations
-/// alone (craft_layout's `declared_bound`): its fixed size, or its fixed
+/// alone: its fixed size, or its fixed
 /// maximum where smaller, or that maximum alone, raised to a fixed minimum,
 /// where nothing else can grow it (a `Fill` minimum stops at a fixed
 /// maximum); [`INF`] otherwise. What a corner-avoiding node's corners read
@@ -441,7 +501,7 @@ pub fn declared_bound(frame: &Frame, axis: Axis) -> Len {
 
 /// A node's length along `axis` where its declarations fix it: its fixed
 /// size within fixed bounds (the maximum, then the minimum), not stretched
-/// (craft_layout's `exact_extent`).
+///.
 pub fn exact_extent(frame: &Frame, axis: Axis) -> Option<Len> {
     let Size::Px(size) = frame.size[axis] else { return None };
     if !finite(size) || frame.rule[axis].stretch { return None; }
@@ -464,7 +524,7 @@ struct Corners {
 
 impl Corners {
     /// Whether its insets along `vertical` keep its content off its corners
-    /// (craft_layout's `carries`): one axis of a capsule may leave them to
+    ///: one axis of a capsule may leave them to
     /// the other.
     fn carries(&self, vertical: bool) -> bool {
         if self.outline != Outline::Capsule { return true; }
@@ -477,7 +537,7 @@ impl Corners {
     }
 
     /// Its children's clearance as its insets along `vertical` read it
-    /// (craft_layout's `clearances_on`).
+    ///.
     fn clearance_on(&self, vertical: bool) -> [[Len; 2]; 2] {
         let mut clearance = self.clearance;
         if !self.carries(vertical) {
@@ -502,7 +562,7 @@ impl Corners {
     }
 
     /// Its middle items' extent across, `axis`, at a box of extent `outer`
-    /// there, its children `gap` apart (craft_layout's `item_region`).
+    /// there, its children `gap` apart.
     fn item_region(&self, axis: Axis, outer: Len, gap: Len) -> Len {
         if !finite(outer) { return outer.max(0); }
         let vertical = axis == 1;
@@ -511,7 +571,7 @@ impl Corners {
     }
 
     /// Its middle items' insets across, `axis`, on a box of extent `outer`
-    /// there (craft_layout's `middle_insets`).
+    /// there.
     fn item_insets(&self, axis: Axis, outer: Len, gap: Len) -> [Len; 2] {
         let vertical = axis == 1;
         item_sides(self.outline, self.padding, self.clearance_on(vertical), gap, to_px(outer), to_px(self.bound[1 - axis]), vertical).map(round_up)
@@ -534,9 +594,170 @@ fn drawn_radii(outline: Outline, w: f64, h: f64) -> Option<[f64; 4]> {
 
 /// Where a sequence child of box `rect` (`[x, y]` each `[start, end]`) may
 /// start along x (`x`) or y after `previous`'s shape on `previous_rect`,
+/// The largest box of aspect `ratio` (`width / height`, of 65536) whose
+/// bounds under `linear` fit `budget`: on the line `h = w / ratio` the
+/// bounds are `w·(|a| + |c|/ratio)` across and `w·(|b| + |d|/ratio)` down,
+/// so `w = min(W / (|a| + |c|/ratio), H / (|b| + |d|/ratio))`. A
+/// non-positive ratio, or a singular map, gives the empty box; an unbounded
+/// budget is the other's (WPF's assumption of a square).
+pub fn aspect_area(linear: Linear, ratio: Len, budget: [Len; 2]) -> [Len; 2] {
+    let ratio = to_px(ratio);
+    if !(ratio.is_finite() && ratio > 0.0) { return [0; 2]; }
+    let [mut bw, mut bh] = budget.map(px);
+    match (bw.is_finite(), bh.is_finite()) {
+        (false, false) => return [INF; 2],
+        (false, true) => bw = bh,
+        (true, false) => bh = bw,
+        _ => {}
+    }
+    let [a, b, c, d] = [linear.a, linear.b, linear.c, linear.d].map(to_px);
+    if a * d == b * c { return [0; 2]; }
+    let [a, b, c, d] = [a, b, c, d].map(f64::abs);
+    let across = a + c / ratio;
+    let down = b + d / ratio;
+    let w = [(across, bw), (down, bh)].into_iter().filter(|&(k, _)| k > 0.0).map(|(k, s)| s / k).fold(f64::INFINITY, f64::min);
+    if !w.is_finite() { return [0; 2]; }
+    [round_down(w), round_down(w / ratio)]
+}
+
+/// The largest-area local box `(w, h)` whose transformed bounds,
+/// `(|a|w + |c|h, |b|w + |d|h)`, fit `budget` (WPF's
+/// `FindMaximalAreaLocalSpaceRect`),: the
+/// area along each constraint line is a concave parabola, so the best box
+/// is a line's midpoint or a vertex of the feasible polygon; of those
+/// inside both constraints the largest wins. An unbounded budget on one
+/// axis is the other's (WPF's assumption of a square); a singular map, or
+/// an empty budget, gives the empty box.
+pub fn max_area(linear: Linear, budget: [Len; 2]) -> [Len; 2] {
+    let [mut bw, mut bh] = budget.map(px);
+    match (bw.is_finite(), bh.is_finite()) {
+        (false, false) => return [INF; 2],
+        (false, true) => bw = bh,
+        (true, false) => bh = bw,
+        _ => {}
+    }
+    if bw == 0.0 || bh == 0.0 { return [0; 2]; }
+    let [a, b, c, d] = [linear.a, linear.b, linear.c, linear.d].map(to_px);
+    if a * d == b * c { return [0; 2]; }
+    let [a, b, c, d] = [a, b, c, d].map(f64::abs);
+    let fits = |w: f64, h: f64| w >= 0.0 && h >= 0.0 && a * w + c * h <= bw * (1.0 + 1e-12) && b * w + d * h <= bh * (1.0 + 1e-12);
+    let mut best: Option<(f64, f64)> = None;
+    let mut offer = |w: f64, h: f64| {
+        if w.is_finite() && h.is_finite() && fits(w, h) && best.is_none_or(|(bw, bh)| w * h > bw * bh) { best = Some((w, h)); }
+    };
+    // Each constraint line's midpoint.
+    if a > 0.0 && c > 0.0 { offer(bw / (2.0 * a), bw / (2.0 * c)); }
+    if b > 0.0 && d > 0.0 { offer(bh / (2.0 * b), bh / (2.0 * d)); }
+    // The lines' intersection.
+    let det = a * d - c * b;
+    if det != 0.0 { offer((bw * d - c * bh) / det, (a * bh - b * bw) / det); }
+    // Where a line meets the other coordinate's bound.
+    let w_limit = [(a, bw), (b, bh)].into_iter().filter(|&(k, _)| k > 0.0).map(|(k, s)| s / k).fold(f64::INFINITY, f64::min);
+    let h_limit = [(c, bw), (d, bh)].into_iter().filter(|&(k, _)| k > 0.0).map(|(k, s)| s / k).fold(f64::INFINITY, f64::min);
+    offer(w_limit, h_limit);
+    if w_limit.is_finite() {
+        let h_at = [(c, bw - a * w_limit), (d, bh - b * w_limit)].into_iter().filter(|&(k, _)| k > 0.0).map(|(k, s)| s / k).fold(f64::INFINITY, f64::min);
+        offer(w_limit, h_at.max(0.0));
+    }
+    if h_limit.is_finite() {
+        let w_at = [(a, bw - c * h_limit), (b, bh - d * h_limit)].into_iter().filter(|&(k, _)| k > 0.0).map(|(k, s)| s / k).fold(f64::INFINITY, f64::min);
+        offer(w_at.max(0.0), h_limit);
+    }
+    match best {
+        // Rounded down: the box stays inside the budget.
+        Some((w, h)) => [round_down(w), round_down(h)],
+        None => [0; 2],
+    }
+}
+
+/// `Fit::Reflow`'s width for a text under `linear` in `budget`: the widest local width `w` whose
+/// footprint with the text's height there, `(|a|w + |c|h(w), |b|w +
+/// |d|h(w))`, fits. `height` (non-increasing in the width, constant
+/// between the widths where its lines change) is tried on its steps from
+/// the widest (one line, at `max_width`) down, each step's narrowest width
+/// found by bisection; on the first step whose narrowest width fits, the
+/// widest width that fits there. Never below `min_width` (the longest
+/// word), which is the answer where nothing fits.
+pub fn reflow_width(linear: Linear, budget: [Len; 2], min_width: Len, max_width: Len, mut height: impl FnMut(Len) -> Len) -> Len {
+    let [a, b, c, d] = [linear.a, linear.b, linear.c, linear.d].map(|v| to_px(v).abs());
+    let [bw, bh] = budget.map(to_px);
+    let min_width = if finite(min_width) { min_width.max(0) } else { 0 };
+    let max_width = if finite(max_width) { max_width.max(min_width) } else { min_width };
+    let limit = |k: f64, free: f64, h: f64, along: f64| if k > 0.0 { (free - along * h) / k } else if along * h <= free { f64::INFINITY } else { f64::NEG_INFINITY };
+    let bound = |h: f64| limit(a, bw, h, c).min(limit(b, bh, h, d));
+    let fits = |w: Len, h: Len| to_px(w) <= bound(to_px(h));
+    // The narrowest width in `[lo, hi]` whose height is at most `h`, given
+    // that `hi`'s is: bisection over the units.
+    let narrowest = |lo: Len, hi: Len, h: Len, height: &mut dyn FnMut(Len) -> Len| -> Len {
+        if height(lo) <= h { return lo; }
+        let (mut lo, mut hi) = (lo, hi);
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2;
+            if height(mid) <= h { hi = mid } else { lo = mid }
+        }
+        hi
+    };
+    // A hair past the text's width: one line there whatever the host's
+    // rounding of that width.
+    let mut w = add(add(max_width, max_width / 10_000), PX);
+    let mut upper = INF;
+    for _ in 0..100_000 {
+        let h = height(w);
+        let low = narrowest(min_width, w, h, &mut height);
+        if fits(low, h) {
+            let widest = bound(to_px(h)).min(if finite(upper) { to_px(upper - 1) } else { f64::INFINITY });
+            let widest = if widest.is_finite() { round_down(widest) } else { max_width.max(w) };
+            return widest.max(low);
+        }
+        if low <= min_width { return min_width; }
+        upper = low;
+        w = low - 1;
+    }
+    min_width
+}
+
+/// The local box a transformed node may take in `budget` (its parent's
+/// content box less its margins),: its
+/// fit's box (the largest of its `ratio`, width over height, for
+/// `Fit::Scale`; else the largest in area), kept only where its
+/// footprint fits, whatever the rounding; else the empty box.
+pub fn fit_budget(outline: Outline, transform: Transform, ratio: Len, budget: [Len; 2]) -> [Len; 2] {
+    let linear = transform.linear;
+    let candidate = match transform.fit {
+        Fit::Scale => aspect_area(linear, ratio, budget),
+        Fit::MaxArea | Fit::Reflow => max_area(linear, budget),
+    };
+    let fits = [false, true].into_iter().zip(budget).all(|(vertical, room)| footprint(outline, linear, candidate, vertical) <= room);
+    if fits { candidate } else { [0; 2] }
+}
+
+/// The interval inside `outline` on a `w × h` box at every height in the
+/// band `[y0, y1]` (from the box's top), as offsets from its left edge;
+/// `None` when the band leaves the box or has no room. Each side is in by
+/// its top corner's clearance at the height, which only shrinks going down,
+/// or its bottom corner's, which only grows: over a band each side is
+/// furthest in at an end of it, convex corners or concave. Rounded inward.
+/// Text that follows its shape breaks its lines in these intervals.
+pub fn band_span(outline: Outline, w: Len, h: Len, y0: Len, y1: Len) -> Option<[Len; 2]> {
+    let (w, h, y0, y1) = (to_px(w), to_px(h), to_px(y0), to_px(y1));
+    if !(w > 0.0 && h > 0.0 && 0.0 <= y0 && y0 <= y1 && y1 <= h) { return None; }
+    let curve = curve(outline);
+    let corners = corners(outline, w, h);
+    // How far in each side is at height `y`: corners 0 top left, 1 top
+    // right, 2 bottom right, 3 bottom left.
+    let at = |c: usize, depth: f64| {
+        let [rx, ry] = corners[c];
+        if rx > 0.0 && ry > 0.0 { rx * clearance(curve, depth / ry) } else { 0.0 }
+    };
+    let inset = |y: f64| [at(0, y).max(at(3, h - y)), at(1, y).max(at(2, h - y))];
+    let ([l0, r0], [l1, r1]) = (inset(y0), inset(y1));
+    let (left, right) = (round_up(l0.max(l1)), round_down(w - r0.max(r1)));
+    (left < right).then_some([left, right])
+}
+
 /// keeping the boxes' gap, and past `earlier` (the furthest end of the
-/// boxes before that one) by it too (craft_layout's `contour_start_after`).
-fn contour_start(previous: Outline, previous_rect: [[Len; 2]; 2], outline: Outline, rect: [[Len; 2]; 2], x: bool, earlier: Option<Len>) -> Len {
+/// boxes before that one) by it too.
+pub fn contour_start(previous: Outline, previous_rect: [[Len; 2]; 2], outline: Outline, rect: [[Len; 2]; 2], x: bool, earlier: Option<Len>) -> Len {
     let start = nestled_start(previous, previous_rect, outline, rect, x);
     let m = if x { 0 } else { 1 };
     let d = sub(rect[m][0], previous_rect[m][1]);
@@ -552,8 +773,7 @@ fn furthest_end(earlier: Option<Len>, rect: [[Len; 2]; 2], x: bool) -> Option<Le
     Some(match earlier { Some(e) if e >= end => e, _ => end })
 }
 
-/// Where a child may start after `previous` alone (craft_layout's
-/// `nestled_start`): never after its box position, never before
+/// Where a child may start after `previous` alone: never after its box position, never before
 /// `previous`'s start.
 fn nestled_start(previous: Outline, previous_rect: [[Len; 2]; 2], outline: Outline, rect: [[Len; 2]; 2], x: bool) -> Len {
     let (m, c) = if x { (0, 1) } else { (1, 0) };
@@ -641,15 +861,96 @@ impl Tree {
         shape.contour || shape.containment == Containment::AvoidCornersPerItem
     }
 
-    /// Slot `s`'s own box where it is reframed: its declared size, as its
-    /// declarations fix it.
-    fn own_box(&self, s: usize) -> [Len; 2] {
+    /// Slot `s`'s own box where it is reframed and its declarations fix it:
+    /// its declared size. `None` for any other slot (a transformed one
+    /// whose size reads its parent: [`local_box`](Self::local_box)).
+    fn fixed_box(&self, s: usize) -> Option<[Len; 2]> {
+        if !self.reframed(s) || self.reads_room(s) { return None; }
         let frame = self.declared_frame(s);
-        [0, 1].map(|axis| exact_extent(frame, axis).unwrap_or(0))
+        Some([0, 1].map(|axis| exact_extent(frame, axis).unwrap_or(0)))
+    }
+
+    /// Whether slot `s` is transformed with a size its declarations do not
+    /// fix: its local box reads its parent's content box on both axes
+    /// ([`local_box`](Self::local_box)), and its parent gives it its
+    /// footprint there.
+    #[inline]
+    pub(crate) fn reads_room(&self, s: usize) -> bool {
+        // Seen so ([`Frame::seen`]): a fixed one is seen at its slot's size.
+        let frame = self.frame(s);
+        matches!(frame.shape.turn, Turn::Linear(_)) && frame.size == [Size::Fit; 2]
+    }
+
+    /// Transformed slot `s`'s local box in `budget` (its parent's content
+    /// box less its margins),: a `Fill` is
+    /// its fit's box there ([`fit_budget`]; for a reflowed text its width
+    /// is [`reflow_width`]'s), a fraction that part of it, a fixed length
+    /// itself, a ratio from the other length, and a text's height that fits
+    /// its content its wrapped height at its width.
+    pub(crate) fn local_box(&self, s: usize, budget: [Len; 2]) -> [Len; 2] {
+        let frame = self.declared_frame(s);
+        let Turn::Linear(transform) = frame.shape.turn else { return budget };
+        let ratio = match frame.size { [_, Size::Aspect(r)] | [Size::Aspect(r), _] => r, _ => PX };
+        let fitted = fit_budget(frame.shape.outline, transform, ratio, budget);
+        let text = self.kind[s] == Kind::Text;
+        let from = |axis: Axis, extent: &dyn Fn() -> Len| match frame.size[axis] {
+            Size::Px(v) => Some(v),
+            Size::Fill => Some(extent()),
+            Size::Frac(f) => Some(Frame::of(f, extent())),
+            Size::Fit | Size::Aspect(_) => None,
+        };
+        let width = || if text && transform.fit == Fit::Reflow {
+            let padding = frame.padding.map(|p| p[0] + p[1]);
+            let (min, max) = (self.text_min_width(s) + padding[0], self.text_size(s, None).0 + padding[0]);
+            reflow_width(transform.linear, budget, min, max, |w| self.text_size(s, Some((w - padding[0]).max(0))).1 + padding[1])
+        } else { fitted[0] };
+        let (x, y) = (from(0, &width), from(1, &|| fitted[1]));
+        let content = |axis: Axis, across: Option<Len>| match (frame.size[axis], across) {
+            (Size::Aspect(ratio), Some(across)) => crate::aspect(axis, across, ratio),
+            // A text's height at its width.
+            (Size::Fit, Some(width)) if text && axis == 1 => self.outer_length(s, 1, self.text_size(s, Some(self.content_length(s, 0, width))).1),
+            _ => 0,
+        };
+        match (x, y) {
+            (Some(x), Some(y)) => [x, y],
+            (Some(x), None) => [x, content(1, Some(x))],
+            (None, Some(y)) => [content(0, Some(y)), y],
+            (None, None) => [0; 2],
+        }
+    }
+
+    /// The budget slot `s` (whose size reads its parent's room) is fitted
+    /// in: its parent's content box less its margins (placed freely, the
+    /// whole box), the window at the root; its ancestors' lengths read by
+    /// `read` (a solve's, or the kept ones).
+    pub(crate) fn budget(&self, s: usize, read: &dyn Fn(u32, Axis) -> Len) -> [Len; 2] {
+        let parent = self.parent[s];
+        if parent == NONE { return self.window; }
+        let p = parent as usize;
+        let outer = self.own_lengths(p, read);
+        let free = self.placed_freely(s);
+        core::array::from_fn(|axis| {
+            let room = self.room_along(p, s as u32, axis, outer[axis]);
+            if free { room } else { (room - self.margins(s as u32, axis)).max(0) }
+        })
+    }
+
+    /// Slot `s`'s own box as `read` gives its ancestors' lengths: its local
+    /// box where its size reads its parent's room, else its lengths.
+    pub(crate) fn own_lengths(&self, s: usize, read: &dyn Fn(u32, Axis) -> Len) -> [Len; 2] {
+        if self.reads_room(s) { self.local_box(s, self.budget(s, read)) } else { [read(s as u32, 0), read(s as u32, 1)] }
+    }
+
+    /// Slot `s`'s slot in its parent where its size reads its parent's
+    /// room: its local box's footprint there, `read` giving its ancestors'
+    /// lengths.
+    pub(crate) fn slot_in(&self, s: usize, read: &dyn Fn(u32, Axis) -> Len) -> [Len; 2] {
+        let local = self.own_lengths(s, read);
+        slot_of(self.shape(s).outline, self.shape(s).turn, local)
     }
 
     /// The least padding of slot `s`'s shown children in its flow on each
-    /// side, `[x, y]` each `[start, end]` (craft_layout's `clearance_of`):
+    /// side, `[x, y]` each `[start, end]`:
     /// none for a reframed child; unbounded for a childless one that spans
     /// its parent (a band); none at all for a node of content of its own or
     /// of no such children.
@@ -689,9 +990,10 @@ impl Tree {
     /// Slot `s`'s content box along `axis` at its length `outer` there: less
     /// its padding (at least nothing), or its outline's insets where it
     /// keeps its children off its corners; a reframed node's from its own
-    /// box, whatever its slot.
+    /// box, whatever its slot (where its size reads its parent's room,
+    /// `outer` is that box: [`own_lengths`](Self::own_lengths)).
     pub(crate) fn content_length(&self, s: usize, axis: Axis, outer: Len) -> Len {
-        let outer = if self.reframed(s) { self.own_box(s)[axis] } else { outer };
+        let outer = self.fixed_box(s).map_or(outer, |own| own[axis]);
         if self.avoids(s) { return self.corners_of(s).region(axis, outer); }
         let padding = self.frame(s).padding[axis];
         (outer - padding[0] - padding[1]).max(0)
@@ -714,7 +1016,7 @@ impl Tree {
     }
 
     /// `length` capped at slot `s`'s declared bound along `axis` where it
-    /// keeps its children off its corners (craft_layout's `capped_extent`).
+    /// keeps its children off its corners.
     #[inline]
     pub(crate) fn capped(&self, s: usize, axis: Axis, length: Len) -> Len {
         if !self.avoids(s) || self.reframed(s) { return length; }
@@ -726,7 +1028,7 @@ impl Tree {
     /// even, the rest at the end. Any other slot's as given.
     pub(crate) fn unturned(&self, s: usize, origin: [Len; 2], size: [Len; 2]) -> ([Len; 2], [Len; 2]) {
         if !self.reframed(s) { return (origin, size); }
-        let own = self.own_box(s);
+        let own = self.fixed_box(s).unwrap_or_else(|| self.own_lengths(s, &|x, axis| self.length_at(x as usize, axis)));
         (core::array::from_fn(|axis| origin[axis] + nearest_even(size[axis] - own[axis], 2)), own)
     }
 
@@ -736,7 +1038,7 @@ impl Tree {
     /// and none pulls back along it (a negative margin).
     pub(crate) fn middle_room(&self, s: usize, stack: &Stack, axis: Axis, own: Len) -> Option<(Len, [u32; 2])> {
         let edges = self.middle_edges(s, stack)?;
-        let outer = if self.reframed(s) { self.own_box(s)[axis] } else { own };
+        let outer = self.fixed_box(s).map_or(own, |box_| box_[axis]);
         Some((self.corners_of(s).item_region(axis, outer, stack.gap), edges))
     }
 
@@ -771,7 +1073,7 @@ impl Tree {
     /// its declarations fix the count across, rounded down; only off its
     /// first track, and its last where its declarations do not size its
     /// tracks along `axis` (no template there); none along an axis whose
-    /// tracks its items size (craft_layout's `grid_cell_extensions`).
+    /// tracks its items size.
     pub(crate) fn cell_reach(&self, s: usize, axis: Axis, outer: Len, cell: [usize; 2], span: [usize; 2], lines: [usize; 2]) -> [Len; 2] {
         let frame = self.frame(s);
         let Some(grid) = self.grid(s) else { return [0; 2] };
@@ -854,7 +1156,7 @@ impl Tree {
     }
 
     /// What contour spacing saves stack slot `s` along `axis` where it fits
-    /// its children (craft_layout's `contour_saving`): its shown children
+    /// its children: its shown children
     /// placed as its walk places them from nothing, against box spacing,
     /// less 2⁻¹⁰ px a child. Nothing but along a contour-spaced stack that
     /// does not wrap, is not mirrored nor kept off its corners item by
@@ -914,10 +1216,15 @@ impl Tree {
 impl Frame {
     /// The frame its parent sees: where it is turned or transformed (and
     /// its declarations fix its size), a fixed size of its slot
-    /// ([`slot_of`]) and no bounds; else as declared.
+    /// ([`slot_of`]) and no bounds; transformed with a size that reads its
+    /// parent, an item that fits its content (its footprint, which its
+    /// parent works out: `Tree::local_box`) with no bounds; else as declared.
     pub fn seen(&self) -> Frame {
         if self.shape.turn == Turn::None { return *self; }
-        let (Some(w), Some(h)) = (exact_extent(self, 0), exact_extent(self, 1)) else { return Frame { shape: Shape { turn: Turn::None, ..self.shape }, ..*self } };
+        let (Some(w), Some(h)) = (exact_extent(self, 0), exact_extent(self, 1)) else {
+            if let Turn::Linear(_) = self.shape.turn { return Frame { size: [Size::Fit; 2], min: [None; 2], max: [None; 2], rule: Default::default(), ..*self }; }
+            return Frame { shape: Shape { turn: Turn::None, ..self.shape }, ..*self };
+        };
         let slot = slot_of(self.shape.outline, self.shape.turn, [w, h]);
         Frame { size: slot.map(Size::Px), min: [None; 2], max: [None; 2], rule: Default::default(), ..*self }
     }

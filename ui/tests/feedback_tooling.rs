@@ -161,7 +161,7 @@ fn row91_the_documented_counter_runs() {
 #[test]
 fn row94_the_license_is_declared_where_tools_find_it() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    for manifest in ["Cargo.toml", "ui/Cargo.toml", "reactive/Cargo.toml"] {
+    for manifest in ["ui/Cargo.toml", "ui/scene/Cargo.toml", "flat/Cargo.toml", "flat/planes/Cargo.toml", "reactive/Cargo.toml", "reactive/planes/Cargo.toml", "space/Cargo.toml"] {
         let text = std::fs::read_to_string(root.join(manifest)).unwrap();
         assert!(text.lines().any(|l| l.trim() == "license = \"MIT\""), "{manifest} declares its license");
     }

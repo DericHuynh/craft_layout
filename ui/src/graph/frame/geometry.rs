@@ -185,7 +185,7 @@ pub(crate) fn offset_in(tree: &Elements, el: El, frame: (i32, i32)) -> (i32, i32
 /// `localized`'s 1/1024) and frames are
 /// the elements' corners, so that a subtree moved by it keeps what paint
 /// holds of it below its root.
-pub(crate) fn whole_px(by: (craft_layout::Lu, craft_layout::Lu)) -> Option<(i32, i32)> {
+pub(crate) fn whole_px(by: (craft_flat::declare::Lu, craft_flat::declare::Lu)) -> Option<(i32, i32)> {
     if !framed() {
         return None;
     }
@@ -194,7 +194,7 @@ pub(crate) fn whole_px(by: (craft_layout::Lu, craft_layout::Lu)) -> Option<(i32,
     // subtree carried keeps what is left of each corner, so a move a unit
     // short of a pixel (rounding in a flex share) is not one.
     let exact = exact_scale(scale);
-    let whole = |v: craft_layout::Lu| -> Option<i32> {
+    let whole = |v: craft_flat::declare::Lu| -> Option<i32> {
         if exact {
             let d = device_f64(v, scale);
             let r = libm::round(d);

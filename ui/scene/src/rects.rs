@@ -16,7 +16,7 @@
 use alloc::vec::Vec;
 use core::cell::{Cell, Ref, RefCell, RefMut};
 use craft_flat::Len;
-use craft_layout::{Lu, Xy, XyRect};
+use craft_flat::declare::{Lu, Xy, XyRect};
 use craft_planes::runs::SlotRuns;
 use craft_space::Column;
 

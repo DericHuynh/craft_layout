@@ -496,7 +496,7 @@ hit forests, targets and frames, each stage bound by its contract
 | Routing, handlers | `step` from state, transaction and hit | hover, click, Tab order on their own (`routing.rs`) | tests | `events.rs` ladder, portals |
 | Hit testing | target is the pruned `hit_at`; pruning only with extents `bounded` | `hit.rs`, in place | `bounded`, slop included (`check_frame`) | `HitSearch` implements the trusted `Hit` trait |
 | Style | units and forest are the UI's for its values | `attribute::resolve` (the checker's reference only) | `check_resolved` compares craft_scene's resolution with it | craft_scene's resolution itself |
-| Layout | as above | none for craft_flat (craft_layout's `incremental_matches_full` is the fallback engine) | `check_layout` compares craft_flat's incremental layout with a fresh one | |
+| Layout | as above | none for craft_flat | `check_layout` compares craft_flat's incremental layout with a fresh one | |
 | Paint segments | as above | | `check_frame` against a fresh paint | |
 | Canvas repaint, layers entering or leaving | `frame_ok`, chained frame to frame | `layer_change_repaint`, `incremental_repaint_is_full_repaint`, `plan.rs`, `diff_agrees` | passes and stacks (`check_frame`) | WHOLE_OPS and move shortcuts in `damage_change` are checked, not proven |
 | Layer tiles | each layer repainted from what it showed | `incremental_repaint_is_full_repaint` per layer | `check_composite` | a woken layer's `before` is a premise (`sleep_then_wake_is_full_repaint` is not chained); the checker treats a woken layer as new |

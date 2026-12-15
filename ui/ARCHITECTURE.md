@@ -17,7 +17,7 @@ each one a cache that recomputes only what changed:
 | reactive graph | craft_planes (`../reactive/planes`) | cells, rules, keyed families, effects; lazy pull with equality cutoff | Verus models (`../reactive/planes/verus`); `CRAFT_AUDIT` |
 | element store | `src/graph/elements.rs` | element records over a craft_space `Space` (links, generations), rectangles (`craft_scene::Rects`) | suites |
 | style | craft_scene (`scene/`), grammar `Params` in `src/graph/scene.rs` | inherited style per element as keys of the graph | `CRAFT_SCENE_STYLE=check` compares with `style::attribute::resolve` (verified) |
-| layout | craft_flat (`../flat`), inside craft_scene (`scene/src/flat.rs`); craft_layout for what craft_flat refuses | corners and sizes per element, runs of siblings that shift together | `CRAFT_SCENE_STYLE=check`: incremental layout equals a fresh one (`check_layout`) |
+| layout | craft_flat (`../flat`), inside craft_scene (`scene/src/flat.rs`) | corners and sizes per element, runs of siblings that shift together | `CRAFT_SCENE_STYLE=check`: incremental layout equals a fresh one (`check_layout`) |
 | geometry outputs | `src/rx/layout.rs` | bounds, scroll ranges, container conditions, caret places as reactive values | suites |
 | hit testing | `src/hit.rs`, `HitSearch` in `src/graph/hit.rs` | element extents, in device pixels | `hit` verified in place; extents checked to bound hits |
 | paint | `src/graph/frame.rs` and `src/graph/frame/`, `src/plan.rs`, `src/prune.rs`, `src/walk.rs` | per-element segments, extents, ink; damage | `proofs/repaint.rs`; `check_frame` against a fresh full paint |
@@ -51,9 +51,9 @@ edit through to it as it makes it; a layout pass borrows it.
 
 The scene holds the element tree's styles and layout as keys of the
 reactive graph, generic over the style language (`Grammar`; craft_ui's is
-`Params`). It resolves inherited styles, then lays out with craft_flat,
-falling back to craft_layout inside the scene for elements that use what
-craft_flat lacks. Rectangles are kept from each element's parent corner
+`Params`). It resolves inherited styles, then lays out with craft_flat
+(an element whose declarations craft_flat does not carry is laid out as a
+plain stack, with a warning). Rectangles are kept from each element's parent corner
 (`craft_scene::Rects`), so a subtree that moves keeps its own; long lists
 keep their rows in runs (`craft_planes::runs::SlotRuns`) that shift
 together, so inserting or removing a row moves the rows after it at once.

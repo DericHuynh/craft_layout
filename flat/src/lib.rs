@@ -18,7 +18,7 @@
 //!   declaration and its parent's size, and every position from its
 //!   siblings' sizes, so neither is stored.
 //!
-//! Lengths are in units of 1/65536 px, as `craft_layout`'s `Lu`.
+//! Lengths are in units of 1/65536 px, as `declare::Lu`.
 #![no_std]
 extern crate alloc;
 use craft_space::Paged;
@@ -40,7 +40,7 @@ pub use sync::Split;
 #[cfg(feature = "std")]
 pub use sync::Owned;
 pub use sync::Lock;
-#[cfg(feature = "layout")]
+pub mod declare;
 pub mod layout_params;
 
 /// A length in units of 1/65536 px.
@@ -75,7 +75,7 @@ pub enum Size {
 }
 
 /// A length along `axis` from the length along the other, `across`, by
-/// `ratio` (width over height): as craft_layout's, rounded half to even.
+/// `ratio` (width over height), rounded half to even.
 fn aspect(axis: Axis, across: Len, ratio: Len) -> Len {
     if axis == 0 { nearest_even(across * ratio, 1 << 16) } else if ratio > 0 { nearest_even(across << 16, ratio) } else { 0 }
 }
@@ -95,8 +95,7 @@ pub enum Arrange {
 }
 
 /// Where `n` items `total` long together start in `room` arranged by
-/// `arrange`, and the extra between them: as craft_layout's
-/// `line_start_and_gap`. `start`: where the room starts in window
+/// `arrange`, and the extra between them. `start`: where the room starts in window
 /// coordinates (centering rounds there).
 fn arranged(arrange: Arrange, start: Len, room: Len, total: Len, n: Len) -> (Len, Len) {
     let free = (room - total).max(0);
@@ -122,7 +121,7 @@ pub enum Align {
 }
 
 /// Where a free child's reference point is along an axis of its parent's
-/// content box (craft_layout's `Pos::{Pixels, PixelsFromEnd, Frac}`).
+/// content box.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum At {
     /// This far in from the start.
@@ -168,8 +167,8 @@ pub enum Bound {
     /// What it contributes to a parent sized by its content leaves it out,
     /// as a CSS percentage against a size not known yet.
     Frac(Len),
-    /// Its length along the other axis times a ratio, as [`Size::Aspect`]
-    /// (craft_layout's `AspectRatio` bound): a minimum only, along an axis
+    /// Its length along the other axis times a ratio, as [`Size::Aspect`]:
+    /// a minimum only, along an axis
     /// it fits its content, applied after its maximum as any minimum.
     Aspect(Len),
 }
@@ -198,8 +197,7 @@ pub struct Frame {
     pub shape: geometry::Shape,
 }
 
-/// How a node's size along an axis combines with its bounds: craft_layout's
-/// `SizeRule`.
+/// How a node's size along an axis combines with its bounds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct Rule {
     /// Where it shares its parent's room with its own size, its weight
@@ -391,7 +389,7 @@ pub struct Grid {
 }
 
 /// How many columns `track` wide, `gap` apart, fit in `inner`: at least
-/// one, the quotient rounded to a unit before its floor, as craft_layout's.
+/// one, the quotient rounded to a unit before its floor.
 fn fill_columns(inner: Len, track: Len, gap: Len) -> u32 {
     let step = track + gap;
     if step <= 0 { return 1; }
@@ -639,7 +637,7 @@ pub fn shape_sized(limit: usize, mut measure: impl FnMut(Option<Len>) -> [Len; 2
 }
 
 /// `edge` snapped to the device pixel grid at `scale` device pixels per
-/// pixel (of 65536), as craft_layout snaps a published edge: to the device
+/// pixel (of 65536), as a published edge is snapped: to the device
 /// pixel it lands on (ties away from zero), back in units (half to even).
 /// Each edge alone: snapping is a pass over the rectangles a walk gives.
 pub fn snap_edge(edge: Len, scale: Len) -> Len {
@@ -930,6 +928,10 @@ struct Summary {
     /// Shown children in flow that span or are placed in a grid
     /// ([`Item::placed`]).
     placed: u32,
+    /// Shown children, in flow or not, transformed with a size that reads
+    /// this one's content box (`Tree::reads_room`): given their footprints
+    /// from it on both axes.
+    reads_room: u32,
 }
 
 impl Summary {
@@ -937,6 +939,7 @@ impl Summary {
     /// where shown.
     fn count(&mut self, frame: &Frame, item: &Item, by: i32) {
         if frame.hidden { return; }
+        if matches!(frame.shape.turn, geometry::Turn::Linear(_)) && frame.size == [Size::Fit; 2] { self.reads_room = self.reads_room.wrapping_add_signed(by); }
         if item.free { self.free = self.free.wrapping_add_signed(by); return; }
         self.count = self.count.wrapping_add_signed(by);
         if item.placed() { self.placed = self.placed.wrapping_add_signed(by); }
@@ -1169,7 +1172,7 @@ pub struct Tree {
 }
 
 /// A box that fits `others` and the `fractions` of itself (each child's
-/// fraction and frame, whose bounds clamp it), as craft_layout solves it:
+/// fraction and frame, whose bounds clamp it), solved
 /// from an estimate of nothing, each fraction its bounds change at the
 /// estimate counts as that bound and the rest are free; the next estimate
 /// is the fixed part over what the free fractions leave (the fixed part
@@ -1193,13 +1196,12 @@ fn fit_fractions(others: Len, fractions: &[(Len, u32)], bound: &dyn Fn(u32, Len)
 }
 
 /// Violations summing to less than this (a thousandth of a pixel) freeze
-/// nothing: craft_layout's `EVEN_SHARE_EPSILON`.
+/// nothing.
 const EVEN_SHARE_EPSILON: Len = 66;
 
 /// The even share of `budget` among children of total weight `weight`, of
 /// which `active` are constrained (each the least and most it takes and
-/// its weight) and some, where `unconstrained`, are not: as craft_layout's
-/// `freeze_fill_share`, per unit of weight (65,536), before it is floored
+/// its weight) and some, where `unconstrained`, are not: per unit of weight (65,536), before it is floored
 /// at nothing.
 fn even_share(budget: Len, weight: Len, active: &mut Vec<(Len, Len, Len)>, unconstrained: bool) -> Len {
     let share = |left: Len, weight: Len| if weight > 0 { nearest_even(left * PX, weight) } else { 0 };
@@ -1247,7 +1249,7 @@ fn nearest_even(a: Len, b: Len) -> Len {
 }
 
 /// Where a box `size` long centered in `room` from `start` (in window
-/// coordinates) starts, from `start`: as craft_layout centers, the middle
+/// coordinates) starts, from `start`: the middle
 /// of the room and half the size each rounded half to even, so the result
 /// depends on where the room is.
 fn centered(start: Len, room: Len, size: Len) -> Len {
@@ -2000,7 +2002,7 @@ impl Tree {
         let flipped = self.frame(self.parent[c as usize] as usize).flipped[axis];
         let scale = |v: Len, f: Len| nearest_even(v * f, 1 << 16);
         let at = match item.place[axis] {
-            // As craft_layout's `resolve_position`: a reference point from
+            // A reference point from
             // the origin edge (the far one where flipped), its anchor there.
             Some(Place { at: reference, anchor }) => {
                 let (origin, far) = if flipped { (start + inner, start) } else { (start, start + inner) };
@@ -2263,6 +2265,8 @@ impl Tree {
 
     /// [`derived`](Self::derived), read from the declarations.
     fn derived_now(&self, s: usize, axis: Axis) -> bool {
+        // Transformed and fitted in its parent's room: its footprint, kept.
+        if self.reads_room(s) { return false; }
         // Bounded by its subtree, or by its other length: kept.
         if self.frame(s).min_content_bounded(axis) || matches!(self.frame(s).min[axis], Some(Bound::Aspect(_))) { return false; }
         // Placed freely: from its parent's content box alone, as across a
@@ -2413,7 +2417,10 @@ impl Tree {
         // first estimates lead to; this solve started from the lengths
         // kept, and may have reached another. Where it went back to x, the
         // tree is laid out from scratch, so that both give the same.
-        if scratch.fed_back() {
+        // A transformed node fitted in its parent's room laid out: its own
+        // box moves with that room, its slot not always, so what changed
+        // under it is read from scratch too.
+        if scratch.fed_back() || (0..2).any(|axis| scratch.lengths[axis].keys().any(|slot| (slot as usize) < self.kind.len() && self.kind[slot as usize] != Kind::Free && self.reads_room(slot as usize))) {
             self.scratch = Some(scratch);
             return self.solve_again(changed, before, dirty);
         }
@@ -2697,16 +2704,6 @@ impl Tree {
             .or_else(|| self.aspect_min(s, axis, || self.length_at(s, 1 - axis)))
     }
 
-    /// Slot `s`'s fixed minimum along `axis`.
-    fn fixed_min(&self, s: usize, axis: Axis) -> Option<Len> {
-        self.frame(s).min[axis].and_then(|b| self.resolve_bound(s, axis, b, None, None))
-    }
-
-    /// Slot `s`'s fixed maximum along `axis`.
-    fn fixed_max(&self, s: usize, axis: Axis) -> Option<Len> {
-        self.frame(s).max[axis].and_then(|b| self.resolve_bound(s, axis, b, None, None))
-    }
-
     /// Slot `s`'s min-content length along `axis`: as folded in this solve,
     /// else from the kept lengths (its subtree unchanged).
     fn min_content(&self, s: usize, axis: Axis) -> Len {
@@ -2736,8 +2733,7 @@ impl Tree {
     }
 
     /// Slot `s`'s min-content length along `axis`, its children's sizes
-    /// read by `child` (else from the kept lengths): as craft_layout's
-    /// `intrinsic_content` measuring min-content.
+    /// read by `child` (else from the kept lengths).
     fn min_content_with(&self, s: usize, axis: Axis, child: Option<&dyn Fn(u32) -> Len>, live: Option<(&dyn Fn(u32, Axis) -> Len, &dyn Fn(u32, Axis) -> Len)>) -> Len {
         // Its own length and its children's contents across, this solve's
         // where a fold reads them, else those kept.
@@ -3024,9 +3020,15 @@ impl Tree {
         }
         let room = match self.parent[s] {
             NONE => self.window[axis],
-            parent => self.room_along(parent as usize, s as u32, axis, self.length_at(parent as usize, axis)),
+            parent => self.room_along(parent as usize, s as u32, axis, self.solved_own(parent as usize, axis)),
         };
         self.derived_length(s, axis, room)
+    }
+
+    /// Slot `s`'s own box along `axis` as solved: its length, or where its
+    /// size reads its parent's room, its local box (`Tree::local_box`).
+    fn solved_own(&self, s: usize, axis: Axis) -> Len {
+        if self.reads_room(s) { self.own_lengths(s, &|x, a| self.length_at(x as usize, a))[axis] } else { self.length_at(s, axis) }
     }
 
     /// `size_at`, each size it reads of an ancestor kept in `memo` (one
@@ -3042,7 +3044,11 @@ impl Tree {
             } else {
                 let room = *room.get_or_insert_with(|| match self.parent[s] {
                     NONE => self.window,
-                    parent => { let p = self.size_memo(parent as usize, memo); self.room_for(parent as usize, s as u32, p) }
+                    parent => {
+                        let p = self.size_memo(parent as usize, memo);
+                        let own = if self.reads_room(parent as usize) { [0, 1].map(|axis| self.solved_own(parent as usize, axis)) } else { p };
+                        self.room_for(parent as usize, s as u32, own)
+                    }
                 });
                 self.derived_length(s, axis, room[axis])
             };
@@ -3060,7 +3066,10 @@ impl Tree {
             }
             let room = *room.get_or_insert_with(|| match self.parent[s] {
                 NONE => self.window,
-                parent => self.room_for(parent as usize, s as u32, self.size_at(parent as usize)),
+                parent => {
+                    let own = if self.reads_room(parent as usize) { [0, 1].map(|axis| self.solved_own(parent as usize, axis)) } else { self.size_at(parent as usize) };
+                    self.room_for(parent as usize, s as u32, own)
+                }
             });
             self.derived_length(s, axis, room[axis])
         })
@@ -3212,9 +3221,9 @@ impl Tree {
             let (origin, size) = self.unturned(s, origin, size);
             let step = visit(Node { slot: at, generation: self.generation[s] }, [origin[0], origin[0] + size[0], origin[1], origin[1] + size[1]]);
             // Spaced by shapes: a child with children of its own ends the
-            // run its next sibling nestles against (craft_layout places
-            // each such child's subtree between its siblings, and starts
-            // their spacing afresh after it).
+            // run its next sibling nestles against (each such
+            // child's subtree sits between its siblings, and their spacing
+            // starts afresh after it).
             if self.first_of(s) != NONE && let Some(Open { nestle: Some(nestle), .. }) = path.last_mut() { *nestle = geometry::Nestle::default(); }
             if step == WalkStep::Rest && let Some(open) = path.last_mut() && open.places.is_empty() {
                 open.child = NONE;
@@ -3333,8 +3342,8 @@ impl Tree {
     }
 
     /// Grid `grid`'s content along `axis`, padding aside, from its items'
-    /// footprints there (`outer`, margins in), as craft_layout sizes a grid
-    /// that fits its content: the cell each footprint asks of the tracks it
+    /// footprints there (`outer`, margins in), for a grid that
+    /// fits its content: the cell each footprint asks of the tracks it
     /// spans (the gaps between them aside), the largest, is each equal
     /// track and each flexible track's unit; lanes reach their tallest.
     fn grid_content(&self, grid: &Grid, plan: &Plan, axis: Axis, outer: &dyn Fn(u32) -> Len) -> Len {
@@ -3446,7 +3455,7 @@ impl Tree {
 
     /// Grid `node`'s tracks as laid out: its columns' and its rows'
     /// `[start, end]` from its box's corner (along a flipped axis,
-    /// mirrored), as craft_layout's `GridGeometry`: equal tracks at least
+    /// mirrored),: equal tracks at least
     /// one. Its rows are its row template's or its parent's it spans, lanes
     /// or not. `None` for a node that is not a grid.
     pub fn grid_tracks(&self, node: Node) -> Option<[Vec<[Len; 2]>; 2]> {
@@ -3534,8 +3543,7 @@ impl Tree {
     }
 
     /// Along `axis`, what `children` (in a line `gap` apart, in `room`) that
-    /// share it get: those that fill or have a `Fill` bound. As
-    /// craft_layout's fill budget: the room the others leave is shared by
+    /// share it get: those that fill or have a `Fill` bound: the room the others leave is shared by
     /// weight; one whose size its bounds (and its own size, where it has
     /// one) change is frozen there and the rest share again; the share
     /// left is the even share, and each one is then its size (the even
@@ -3697,8 +3705,7 @@ impl Tree {
 
     /// The length wrap slot `s` breaks its lines at, balanced, in `room`:
     /// the narrowest (to a bisection's 24 halvings from its widest child)
-    /// that breaks them into no more lines than `room` does, as
-    /// craft_layout's `balanced_limit`.
+    /// that breaks them into no more lines than `room` does.
     fn balanced(&self, s: usize, stack: &Stack, room: Len, outer: &dyn Fn(u32) -> [Len; 2]) -> Len {
         let main = stack.axis;
         let extents: Vec<Len> = self.shown(s).map(|c| outer(c)[main]).collect();
@@ -3788,6 +3795,10 @@ impl engine::Graph for Tree {
 
     fn fold(&self, s: u32, axis: Axis, other: &dyn Fn(u32, Axis) -> Len, content_of: &dyn Fn(u32, Axis) -> Len, child: &dyn Fn(u32) -> Len) -> Len {
         let i = s as usize;
+        // Transformed and fitted in its parent's room: its footprint there,
+        // from its parent's lengths as they stand (its parent gives it the
+        // same from its own: `give_out`).
+        if self.reads_room(i) { return self.slot_in(i, other)[axis]; }
         // Its min-content, where a bound reads it: folded with it.
         if self.frame(i).min_content_bounded(axis) {
             let v = self.min_content_with(i, axis, Some(child), Some((other, content_of)));
@@ -3807,8 +3818,8 @@ impl engine::Graph for Tree {
                 let grid = self.counted(i, &grid, if axis == 1 { other(s, 0) } else { 0 });
                 let plan = self.grid_plan(i, &grid);
                 // A template's flexible track takes an automatic minimum
-                // uncapped; equal columns, and lanes over a template (as
-                // craft_layout sizes them), capped.
+                // uncapped; equal columns, and lanes over a template,
+                // capped.
                 let outer = |c: u32| {
                     let inner = self.inner_contribution(c as usize, axis, || child(c));
                     (if axis == 0 && grid.template.is_some() && !grid.lanes { self.track_floor(c, axis, inner) } else { inner }) + self.margins(c, axis)
@@ -3854,8 +3865,8 @@ impl engine::Graph for Tree {
                 let gaps = gaps - self.contour_saving(i, axis);
                 // Children that are a fraction of this content box less its
                 // gaps (in a wrap too), along the axis: the box is what the
-                // others take plus those fractions of itself, solved as
-                // craft_layout does, from an estimate of nothing: each
+                // others take plus those fractions of itself, solved
+                // from an estimate of nothing: each
                 // fraction its bounds would change counts as that bound,
                 // the rest are free, and the box is the fixed part over
                 // what the free fractions leave; until it settles.
@@ -3881,7 +3892,224 @@ impl engine::Graph for Tree {
         floor.map_or(outer, |min| outer.max(min))
     }
 
+    /// Where `s` is transformed and fitted in its parent's room, or has
+    /// children that are, [`give_out`](Tree::give_out) reads its own box
+    /// (not its slot) as its lengths, and such a child's footprint as what
+    /// it asks.
     fn broadcast(&self, s: u32, axis: Axis, own: Len, other: &dyn Fn(u32, Axis) -> Len, content_of: &dyn Fn(u32, Axis) -> Len, child: &dyn Fn(u32) -> Len, out: &mut dyn FnMut(u32, Len)) {
+        let i = s as usize;
+        let reads = self.reads_room(i);
+        if !reads && (!self.container(i) || self.summary(i).reads_room == 0) { return self.give_out(s, axis, own, other, content_of, child, out); }
+        // The lengths as solved, `s`'s own the one it is given.
+        let solved = |x: u32, a: Axis| if x == s && a == axis { own } else { other(x, a) };
+        let local = self.own_lengths(i, &solved);
+        let other = |x: u32, a: Axis| if x == s { local[a] } else { other(x, a) };
+        let footprint = |c: u32| self.reads_room(c as usize).then(|| self.slot_in(c as usize, &solved));
+        let content_of = |c: u32, a: Axis| footprint(c).map_or_else(|| content_of(c, a), |slot| slot[a]);
+        let child = |c: u32| footprint(c).map_or_else(|| child(c), |slot| slot[axis]);
+        self.give_out(s, axis, local[axis], &other, &content_of, &child, out)
+    }
+
+    fn root(&self, axis: Axis, content: Len) -> Len {
+        let window = self.window[axis];
+        self.clamp_at(0, axis, match self.sized(0, axis) {
+            Size::Px(px) => px,
+            Size::Frac(f) => Frame::of(f, window),
+            Size::Fill => window,
+            Size::Fit | Size::Aspect(_) => content,
+        }, window, window)
+    }
+    fn reads_across(&self, s: u32, axis: Axis) -> bool {
+        // A length from a ratio reads the other; a text's height its width;
+        // a wrap's thickness, its length.
+        if matches!(self.frame(s as usize).size[axis], Size::Aspect(_)) || matches!(self.frame(s as usize).min[axis], Some(Bound::Aspect(_))) { return true; }
+        let at = self.payload[s as usize] as usize;
+        match self.kind[s as usize] {
+            Kind::Text => axis == 1,
+            Kind::Stack | Kind::Free => { let stack = &self.stacks.list[at]; stack.wrap.is_some() && axis != stack.axis }
+            // Filled columns: its rows, its width. Lanes over a template:
+            // its items' widths, their heights (those that follow its own).
+            Kind::Grid => (axis == 1 && self.grids.list[at].fill.is_some()) || (axis == 0 && self.grids.list[at].template_lanes()),
+            Kind::Leaf => false,
+        }
+    }
+
+    fn reads_children_across(&self, s: u32, axis: Axis) -> bool {
+        // A wrap's thickness: its children's lengths along its axis break
+        // its lines.
+        self.stack(s as usize).is_some_and(|stack| stack.wrap.is_some() && axis != stack.axis)
+    }
+
+    /// Where its parent gives its children their lengths along `axis`
+    /// from its content box along both: it has children transformed and
+    /// fitted in that box (`reads_room`).
+    fn gives_across(&self, s: u32, axis: Axis) -> bool {
+        let _ = axis;
+        self.container(s as usize) && self.summary(s as usize).reads_room > 0
+    }
+
+    /// A subgrid's rows (in lanes, their gap): its parent's it spans, from
+    /// the row its parent placed it in. Transformed and fitted in its
+    /// parent's room: its own box, from its parent's on both axes.
+    fn reads_parent(&self, s: u32, axis: Axis) -> bool {
+        self.reads_room(s as usize) || axis == 1 && self.grid(s as usize).is_some_and(|grid| grid.subgrid_rows) && self.in_grid(s as usize)
+    }
+
+    /// Fitting its content, or bounded by its min-content (folded with it).
+    fn min_kept(&self, s: u32, axis: Axis) -> Option<Len> {
+        let frame = self.frame(s as usize);
+        if matches!(frame.min[axis], Some(Bound::Aspect(_))) { self.aspect_floor(s as usize, axis) }
+        else if frame.min_content_bounded(axis) { self.min_got(s, axis) } else { None }
+    }
+
+    fn sized_by_content(&self, s: u32, axis: Axis) -> bool {
+        let frame = self.frame(s as usize);
+        matches!(frame.size[axis], Size::Fit | Size::Aspect(_)) || frame.min_content_bounded(axis)
+    }
+
+    /// Only its words changed: its parent reads nothing of it but its fold.
+    fn reshaped(&self, s: u32) -> bool {
+        self.is_reframed(s)
+    }
+
+    /// A wrap breaks lines at its children's hypothetical sizes, and a grid
+    /// in its template's lanes chooses each item's lane from the
+    /// hypothetical heights of the items before it; these move with their
+    /// subtrees though their folds stand: such a node reads its children
+    /// so, and every node inside a child it lays out hypothetically reads
+    /// its own children so for it.
+    fn reads_folds(&self, s: u32) -> bool {
+        // No stack wraps, no grid lays lanes over a template: none reads
+        // its children's folds.
+        if !self.any_wrap() { return false; }
+        let laned = |a: usize| self.grid(a).is_some_and(Grid::template_lanes);
+        let mut at = s;
+        loop {
+            let a = at as usize;
+            if self.stack(a).is_some_and(|stack| stack.wrap.is_some()) || laned(a) { return at == s; }
+            let parent = self.parent[a];
+            if parent == NONE { return false; }
+            if let Some(stack) = self.stack(parent as usize).filter(|stack| stack.wrap.is_some()) {
+                return self.asked_hypothetically(&stack, at);
+            }
+            if laned(parent as usize) { return true; }
+            at = parent;
+        }
+    }
+
+    /// A stack that does not wrap: along its axis, the content was the sum of
+    /// the children's contributions and the gaps, so it moves by theirs;
+    /// across, the largest, so it holds unless that one shrank. Not with
+    /// fractions along it (the content solves for itself), nor where its
+    /// bounds clamped it (what it fit is lost), nor where a child changed
+    /// its declaration or place.
+    fn fold_changed(&self, s: u32, axis: Axis, was: Len, changes: &[(u32, Len, Len)]) -> Option<Len> {
+        // A length from a ratio is no fold of its children; nor is one whose
+        // room or gaps read their shapes.
+        if matches!(self.frame(s as usize).size[axis], Size::Aspect(_)) || matches!(self.frame(s as usize).min[axis], Some(Bound::Aspect(_))) || self.reads_shapes(s as usize) || self.gives_across(s, axis) { return None; }
+        if self.frame(s as usize).min_content_bounded(axis) || self.keeps_content_at(s as usize, axis) || changes.iter().any(|&(c, _, _)| self.keeps_content_at(c as usize, axis)) { return None; }
+        // A child bounded by its min-content counts it as its fold left it,
+        // before and after alike: no difference to fold.
+        if changes.iter().any(|&(c, _, _)| self.frame(c as usize).min_content_bounded(axis)) { return None; }
+        if let Some(grid) = self.even_grid(s as usize, axis, changes) {
+            // Equal tracks, each the largest item's: the largest again.
+            let frame = &grid.frame;
+            if frame.px_min(axis).is_some_and(|min| was <= min) || frame.px_max(axis).is_some_and(|max| was >= max) { return None; }
+            let padding = frame.padding[axis][0] + frame.padding[axis][1];
+            let tracks = grid.even_tracks(axis, self.summary(s as usize).count as usize) as Len;
+            let gaps = grid.gap[axis] * (tracks - 1);
+            let spanned = was - padding - gaps;
+            if spanned % tracks != 0 { return None; }
+            let largest = self.largest_again(axis, spanned / tracks, changes)?;
+            return Some(self.bound_at(s as usize, axis, tracks * largest + gaps + padding));
+        }
+        let stack = self.plain_stack(s as usize, changes)?;
+        let frame = &stack.frame;
+        if frame.px_min(axis).is_some_and(|min| was <= min) || frame.px_max(axis).is_some_and(|max| was >= max) { return None; }
+        let padding = frame.padding[axis][0] + frame.padding[axis][1];
+        let count = self.summary(s as usize).count as Len;
+        // Children added since: no contribution before, and one gap each.
+        let added = changes.iter().filter(|&&(c, _, _)| self.is_added(c) && !self.frame(c as usize).hidden && !self.item_of(c).free).count() as Len;
+        let gaps_at = |count: Len| if axis == stack.axis { stack.gap * (count - 1).max(0) } else { 0 };
+        let content = was - padding - gaps_at(count - added);
+        // Children floored at nothing: what they summed is lost.
+        if content <= 0 { return None; }
+        let shown = changes.iter().filter(|&&(c, _, _)| !self.frame(c as usize).hidden && !self.item_of(c).free);
+        let contribution = |c: u32, length: Len| self.contribution(c as usize, axis, length);
+        let content = if axis == stack.axis {
+            if self.summary(s as usize).frac[axis] > 0 { return None; }
+            content + shown.map(|&(c, old, new)| if self.is_added(c) { contribution(c, new) } else { contribution(c, new) - contribution(c, old) }).sum::<Len>()
+        } else {
+            self.largest_again(axis, content, changes)?
+        };
+        Some(self.bound_at(s as usize, axis, content.max(0) + gaps_at(count) + padding))
+    }
+
+    /// A stack that does not wrap: each child's length follows from its own,
+    /// and from the room where it fills or is a fraction. With no such
+    /// children, or the room as it stood, the others' stand; except that a
+    /// share along the axis moves with every other's contribution.
+    fn broadcast_changed(&self, s: u32, axis: Axis, own: Len, room_same: bool, changes: &[(u32, Len, Len)], out: &mut dyn FnMut(u32, Len)) -> bool {
+        // Its room reads its children's shapes; or it gives children their
+        // footprints from its content box on both axes.
+        if self.reads_shapes(s as usize) || self.gives_across(s, axis) { return false; }
+        if changes.iter().any(|&(c, _, _)| { let f = self.frame(c as usize); f.fill_bounded(axis) || f.frac_bounded(axis) || f.min_content_bounded(axis) || matches!(f.min[axis], Some(Bound::Aspect(_))) || self.item_of(c).free }) { return false; }
+        if let Some(grid) = self.even_grid(s as usize, axis, changes) {
+            // Equal cells: each from the room alone.
+            let summary = self.summary(s as usize);
+            if !room_same && summary.fill[axis] + summary.frac[axis] + summary.free > 0 { return false; }
+            let padding = grid.frame.padding[axis];
+            let cell = Lines::even((own - padding[0] - padding[1]).max(0), grid.even_tracks(axis, summary.count as usize), grid.gap[axis]).extent(0, 1);
+            for &(c, _, new) in changes {
+                let frame = self.frame(c as usize);
+                if frame.hidden { continue; }
+                out(c, match frame.size[axis] {
+                    Size::Px(px) => frame.bound(axis, px),
+                    Size::Frac(f) => frame.bound(axis, Frame::of(f, cell)),
+                    Size::Fit | Size::Aspect(_) => new,
+                    Size::Fill => frame.bound(axis, (cell - self.margins(c, axis)).max(0)),
+                });
+            }
+            return true;
+        }
+        let Some(stack) = self.plain_stack(s as usize, changes) else { return false };
+        let main = stack.axis;
+        let padding = stack.frame.padding[axis];
+        let room = (own - padding[0] - padding[1]).max(0);
+        let summary = self.summary(s as usize);
+        if !room_same && summary.fill[axis] + summary.frac[axis] + summary.free > 0 { return false; }
+        let mut givens: Vec<(u32, Len)> = Vec::with_capacity(changes.len());
+        let mut moved = 0;
+        for &(c, old, new) in changes {
+            let frame = self.frame(c as usize);
+            if frame.hidden { continue; }
+            if self.is_added(c) {
+                // A new child: its contribution and a gap more along the
+                // axis, and a count more that fractions divide by.
+                if axis == main && summary.frac[axis] > 0 { return false; }
+                moved += self.contribution(c as usize, axis, new) + if axis == main { stack.gap } else { 0 };
+            } else {
+                moved += self.contribution(c as usize, axis, new) - self.contribution(c as usize, axis, old);
+            }
+            givens.push((c, match frame.size[axis] {
+                Size::Px(px) => frame.bound(axis, px),
+                Size::Frac(f) if axis == main => frame.bound(axis, Frame::of(f, room - stack.gap * (summary.count as Len - 1).max(0))),
+                Size::Frac(f) => frame.bound(axis, Frame::of(f, room)),
+                Size::Fit | Size::Aspect(_) => new,
+                Size::Fill if axis == main => return false,
+                Size::Fill => frame.bound(axis, (room - self.margins(c, axis)).max(0)),
+            }));
+        }
+        if axis == main && moved != 0 && summary.fill[axis] > 0 { return false; }
+        for (c, given) in givens { out(c, given); }
+        true
+    }
+}
+
+impl Tree {
+    /// The broadcast ([`engine::Graph::broadcast`]): `s`'s children's
+    /// lengths along `axis` from its own, `own`.
+    fn give_out(&self, s: u32, axis: Axis, own: Len, other: &dyn Fn(u32, Axis) -> Len, content_of: &dyn Fn(u32, Axis) -> Len, child: &dyn Fn(u32) -> Len, out: &mut dyn FnMut(u32, Len)) {
         let i = s as usize;
         // Free children: in the content box, as across a stack.
         {
@@ -3916,12 +4144,11 @@ impl engine::Graph for Tree {
             };
             // Lanes over a template: each item as wide as its lanes' tracks,
             // its lane where the items before it end at the heights their
-            // widths give them (as craft_layout chains them): its subtree's
+            // widths give them, chained: its subtree's
             // at its width, in its cell down the grid's rows as the grid is
             // high (its height changed, its items' widths are laid out
             // again: `reads_across`). Where the grid's height reads its
-            // lanes and the item's its cell (a cycle, as craft_layout finds
-            // it), its subtree's alone.
+            // lanes and the item's its cell (a cycle), its subtree's alone.
             if axis == 0 && grid.template_lanes() {
                 let fit = engine::Graph::sized_by_content(self, s, 1);
                 let pad = grid.frame.padding[1];
@@ -4039,194 +4266,6 @@ impl engine::Graph for Tree {
         self.put_kids(children);
     }
 
-    fn root(&self, axis: Axis, content: Len) -> Len {
-        let window = self.window[axis];
-        self.clamp_at(0, axis, match self.sized(0, axis) {
-            Size::Px(px) => px,
-            Size::Frac(f) => Frame::of(f, window),
-            Size::Fill => window,
-            Size::Fit | Size::Aspect(_) => content,
-        }, window, window)
-    }
-
-    fn reads_across(&self, s: u32, axis: Axis) -> bool {
-        // A length from a ratio reads the other; a text's height its width;
-        // a wrap's thickness, its length.
-        if matches!(self.frame(s as usize).size[axis], Size::Aspect(_)) || matches!(self.frame(s as usize).min[axis], Some(Bound::Aspect(_))) { return true; }
-        let at = self.payload[s as usize] as usize;
-        match self.kind[s as usize] {
-            Kind::Text => axis == 1,
-            Kind::Stack | Kind::Free => { let stack = &self.stacks.list[at]; stack.wrap.is_some() && axis != stack.axis }
-            // Filled columns: its rows, its width. Lanes over a template:
-            // its items' widths, their heights (those that follow its own).
-            Kind::Grid => (axis == 1 && self.grids.list[at].fill.is_some()) || (axis == 0 && self.grids.list[at].template_lanes()),
-            Kind::Leaf => false,
-        }
-    }
-
-    fn reads_children_across(&self, s: u32, axis: Axis) -> bool {
-        // A wrap's thickness: its children's lengths along its axis break
-        // its lines.
-        self.stack(s as usize).is_some_and(|stack| stack.wrap.is_some() && axis != stack.axis)
-    }
-
-    /// A subgrid's rows (in lanes, their gap): its parent's it spans, from
-    /// the row its parent placed it in.
-    fn reads_parent(&self, s: u32, axis: Axis) -> bool {
-        axis == 1 && self.grid(s as usize).is_some_and(|grid| grid.subgrid_rows) && self.in_grid(s as usize)
-    }
-
-    /// Fitting its content, or bounded by its min-content (folded with it).
-    fn min_kept(&self, s: u32, axis: Axis) -> Option<Len> {
-        let frame = self.frame(s as usize);
-        if matches!(frame.min[axis], Some(Bound::Aspect(_))) { self.aspect_floor(s as usize, axis) }
-        else if frame.min_content_bounded(axis) { self.min_got(s, axis) } else { None }
-    }
-
-    fn sized_by_content(&self, s: u32, axis: Axis) -> bool {
-        let frame = self.frame(s as usize);
-        matches!(frame.size[axis], Size::Fit | Size::Aspect(_)) || frame.min_content_bounded(axis)
-    }
-
-    /// Only its words changed: its parent reads nothing of it but its fold.
-    fn reshaped(&self, s: u32) -> bool {
-        self.is_reframed(s)
-    }
-
-    /// A wrap breaks lines at its children's hypothetical sizes, and a grid
-    /// in its template's lanes chooses each item's lane from the
-    /// hypothetical heights of the items before it; these move with their
-    /// subtrees though their folds stand: such a node reads its children
-    /// so, and every node inside a child it lays out hypothetically reads
-    /// its own children so for it.
-    fn reads_folds(&self, s: u32) -> bool {
-        // No stack wraps, no grid lays lanes over a template: none reads
-        // its children's folds.
-        if !self.any_wrap() { return false; }
-        let laned = |a: usize| self.grid(a).is_some_and(Grid::template_lanes);
-        let mut at = s;
-        loop {
-            let a = at as usize;
-            if self.stack(a).is_some_and(|stack| stack.wrap.is_some()) || laned(a) { return at == s; }
-            let parent = self.parent[a];
-            if parent == NONE { return false; }
-            if let Some(stack) = self.stack(parent as usize).filter(|stack| stack.wrap.is_some()) {
-                return self.asked_hypothetically(&stack, at);
-            }
-            if laned(parent as usize) { return true; }
-            at = parent;
-        }
-    }
-
-    /// A stack that does not wrap: along its axis, the content was the sum of
-    /// the children's contributions and the gaps, so it moves by theirs;
-    /// across, the largest, so it holds unless that one shrank. Not with
-    /// fractions along it (the content solves for itself), nor where its
-    /// bounds clamped it (what it fit is lost), nor where a child changed
-    /// its declaration or place.
-    fn fold_changed(&self, s: u32, axis: Axis, was: Len, changes: &[(u32, Len, Len)]) -> Option<Len> {
-        // A length from a ratio is no fold of its children; nor is one whose
-        // room or gaps read their shapes.
-        if matches!(self.frame(s as usize).size[axis], Size::Aspect(_)) || matches!(self.frame(s as usize).min[axis], Some(Bound::Aspect(_))) || self.reads_shapes(s as usize) { return None; }
-        if self.frame(s as usize).min_content_bounded(axis) || self.keeps_content_at(s as usize, axis) || changes.iter().any(|&(c, _, _)| self.keeps_content_at(c as usize, axis)) { return None; }
-        // A child bounded by its min-content counts it as its fold left it,
-        // before and after alike: no difference to fold.
-        if changes.iter().any(|&(c, _, _)| self.frame(c as usize).min_content_bounded(axis)) { return None; }
-        if let Some(grid) = self.even_grid(s as usize, axis, changes) {
-            // Equal tracks, each the largest item's: the largest again.
-            let frame = &grid.frame;
-            if frame.px_min(axis).is_some_and(|min| was <= min) || frame.px_max(axis).is_some_and(|max| was >= max) { return None; }
-            let padding = frame.padding[axis][0] + frame.padding[axis][1];
-            let tracks = grid.even_tracks(axis, self.summary(s as usize).count as usize) as Len;
-            let gaps = grid.gap[axis] * (tracks - 1);
-            let spanned = was - padding - gaps;
-            if spanned % tracks != 0 { return None; }
-            let largest = self.largest_again(axis, spanned / tracks, changes)?;
-            return Some(self.bound_at(s as usize, axis, tracks * largest + gaps + padding));
-        }
-        let stack = self.plain_stack(s as usize, changes)?;
-        let frame = &stack.frame;
-        if frame.px_min(axis).is_some_and(|min| was <= min) || frame.px_max(axis).is_some_and(|max| was >= max) { return None; }
-        let padding = frame.padding[axis][0] + frame.padding[axis][1];
-        let count = self.summary(s as usize).count as Len;
-        // Children added since: no contribution before, and one gap each.
-        let added = changes.iter().filter(|&&(c, _, _)| self.is_added(c) && !self.frame(c as usize).hidden && !self.item_of(c).free).count() as Len;
-        let gaps_at = |count: Len| if axis == stack.axis { stack.gap * (count - 1).max(0) } else { 0 };
-        let content = was - padding - gaps_at(count - added);
-        // Children floored at nothing: what they summed is lost.
-        if content <= 0 { return None; }
-        let shown = changes.iter().filter(|&&(c, _, _)| !self.frame(c as usize).hidden && !self.item_of(c).free);
-        let contribution = |c: u32, length: Len| self.contribution(c as usize, axis, length);
-        let content = if axis == stack.axis {
-            if self.summary(s as usize).frac[axis] > 0 { return None; }
-            content + shown.map(|&(c, old, new)| if self.is_added(c) { contribution(c, new) } else { contribution(c, new) - contribution(c, old) }).sum::<Len>()
-        } else {
-            self.largest_again(axis, content, changes)?
-        };
-        Some(self.bound_at(s as usize, axis, content.max(0) + gaps_at(count) + padding))
-    }
-
-    /// A stack that does not wrap: each child's length follows from its own,
-    /// and from the room where it fills or is a fraction. With no such
-    /// children, or the room as it stood, the others' stand; except that a
-    /// share along the axis moves with every other's contribution.
-    fn broadcast_changed(&self, s: u32, axis: Axis, own: Len, room_same: bool, changes: &[(u32, Len, Len)], out: &mut dyn FnMut(u32, Len)) -> bool {
-        // Its room reads its children's shapes.
-        if self.reads_shapes(s as usize) { return false; }
-        if changes.iter().any(|&(c, _, _)| { let f = self.frame(c as usize); f.fill_bounded(axis) || f.frac_bounded(axis) || f.min_content_bounded(axis) || matches!(f.min[axis], Some(Bound::Aspect(_))) || self.item_of(c).free }) { return false; }
-        if let Some(grid) = self.even_grid(s as usize, axis, changes) {
-            // Equal cells: each from the room alone.
-            let summary = self.summary(s as usize);
-            if !room_same && summary.fill[axis] + summary.frac[axis] + summary.free > 0 { return false; }
-            let padding = grid.frame.padding[axis];
-            let cell = Lines::even((own - padding[0] - padding[1]).max(0), grid.even_tracks(axis, summary.count as usize), grid.gap[axis]).extent(0, 1);
-            for &(c, _, new) in changes {
-                let frame = self.frame(c as usize);
-                if frame.hidden { continue; }
-                out(c, match frame.size[axis] {
-                    Size::Px(px) => frame.bound(axis, px),
-                    Size::Frac(f) => frame.bound(axis, Frame::of(f, cell)),
-                    Size::Fit | Size::Aspect(_) => new,
-                    Size::Fill => frame.bound(axis, (cell - self.margins(c, axis)).max(0)),
-                });
-            }
-            return true;
-        }
-        let Some(stack) = self.plain_stack(s as usize, changes) else { return false };
-        let main = stack.axis;
-        let padding = stack.frame.padding[axis];
-        let room = (own - padding[0] - padding[1]).max(0);
-        let summary = self.summary(s as usize);
-        if !room_same && summary.fill[axis] + summary.frac[axis] + summary.free > 0 { return false; }
-        let mut givens: Vec<(u32, Len)> = Vec::with_capacity(changes.len());
-        let mut moved = 0;
-        for &(c, old, new) in changes {
-            let frame = self.frame(c as usize);
-            if frame.hidden { continue; }
-            if self.is_added(c) {
-                // A new child: its contribution and a gap more along the
-                // axis, and a count more that fractions divide by.
-                if axis == main && summary.frac[axis] > 0 { return false; }
-                moved += self.contribution(c as usize, axis, new) + if axis == main { stack.gap } else { 0 };
-            } else {
-                moved += self.contribution(c as usize, axis, new) - self.contribution(c as usize, axis, old);
-            }
-            givens.push((c, match frame.size[axis] {
-                Size::Px(px) => frame.bound(axis, px),
-                Size::Frac(f) if axis == main => frame.bound(axis, Frame::of(f, room - stack.gap * (summary.count as Len - 1).max(0))),
-                Size::Frac(f) => frame.bound(axis, Frame::of(f, room)),
-                Size::Fit | Size::Aspect(_) => new,
-                Size::Fill if axis == main => return false,
-                Size::Fill => frame.bound(axis, (room - self.margins(c, axis)).max(0)),
-            }));
-        }
-        if axis == main && moved != 0 && summary.fill[axis] > 0 { return false; }
-        for (c, given) in givens { out(c, given); }
-        true
-    }
-}
-
-impl Tree {
     /// The largest of the shown children's contributions along `axis`, the
     /// `largest` before the `changes`: `None` where that one shrank (the next
     /// largest is not known).
@@ -4301,6 +4340,7 @@ impl engine::Graph for Sub<'_> {
     }
     fn reads_across(&self, s: u32, axis: Axis) -> bool { engine::Graph::reads_across(self.tree, s, axis) }
     fn reads_children_across(&self, s: u32, axis: Axis) -> bool { engine::Graph::reads_children_across(self.tree, s, axis) }
+    fn gives_across(&self, s: u32, axis: Axis) -> bool { engine::Graph::gives_across(self.tree, s, axis) }
     fn keeps_content(&self, s: u32, axis: Axis) -> bool { engine::Graph::keeps_content(self.tree, s, axis) }
     fn content(&self, s: u32, axis: Axis) -> Len { engine::Graph::content(self.tree, s, axis) }
 }

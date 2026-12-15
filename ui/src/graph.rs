@@ -1,11 +1,11 @@
-//! The element graph: craft_layout's [`LayoutTree`], with each element's
-//! visual data stored as its layout node's context. There is no separate
-//! element tree: structure, layout parameters and solved rectangles live in
-//! the layout graph, and painting and hit testing walk it directly.
+//! The element graph: the window's element store. Structure and each
+//! element's visual data live here; the scene (`graph/scene.rs`) declares
+//! them to craft_flat, which solves the rectangles that painting and hit
+//! testing read.
 //!
 //! Layout is incremental: a binding that changes an element's style updates
-//! that node's parameters, and the batch scheduler re-evaluates only the
-//! sizes they reach. Text is shaped once per string (see [`crate::text`]) and
+//! that element's declaration, and craft_flat re-solves only the sizes it
+//! reaches. Text is shaped once per string (see [`crate::text`]) and
 //! measured from the node's shaped block.
 //!
 //! This file holds the window's state (`Graph`, `WindowState`), the state
@@ -82,7 +82,7 @@ use crate::text::{TextBlock, TextFormat, TextSystem};
 use alloc::rc::Rc;
 use alloc::sync::Arc;
 use core::cell::{Cell, RefCell};
-use craft_layout::Xy;
+use craft_flat::declare::Xy;
 mod compositor;
 mod elements;
 pub(crate) mod scene;
@@ -90,7 +90,7 @@ pub(crate) use elements::{ElView, Elements};
 
 /// A layout pass's result: the rectangles that changed, and the rows
 /// shifted together (`Elements::publish`).
-pub(crate) type Laid = (Vec<(El, (Option<craft_layout::XyRect>, craft_layout::XyRect))>, Vec<(El, elements::Off)>);
+pub(crate) type Laid = (Vec<(El, (Option<craft_flat::declare::XyRect>, craft_flat::declare::XyRect))>, Vec<(El, elements::Off)>);
 
 mod frame;
 mod focus;
@@ -339,7 +339,7 @@ pub(crate) struct WindowState {
     /// Developer tools: where elements were built, and the work counted for `Harness::work`.
     pub(crate) tools: Tools,
     /// The pixel grid rectangles snap to (`set_pixel_scale`).
-    pub(crate) pixel_scale: Option<craft_layout::PixelScale>,
+    pub(crate) pixel_scale: Option<craft_flat::declare::PixelScale>,
 }
 
 impl crate::routing::Key for El {

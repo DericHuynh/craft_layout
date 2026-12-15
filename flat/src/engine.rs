@@ -323,6 +323,11 @@ pub trait Graph: Shared {
     /// the other axis (a row wrap's height, where its children's widths
     /// break its lines).
     fn reads_children_across(&self, s: u32, axis: Axis) -> bool;
+    /// Whether `s`'s broadcast along `axis` reads its member along the
+    /// other axis (children whose lengths along each axis read its room
+    /// along both: a transformed child's local box, fitted there): it gives
+    /// its children theirs again when its member along the other changes.
+    fn gives_across(&self, s: u32, axis: Axis) -> bool { let _ = (s, axis); false }
     /// Whether `s`'s broadcast along `axis` reads more of its parent than
     /// its own member: where its parent placed it among its siblings (a
     /// grid whose rows are its parent's it spans). It gives its children
@@ -559,10 +564,10 @@ pub fn propagate_in(graph: &impl Graph, stale: &[u32], scratch: &mut Scratch) {
             let from = scratch.changed.len();
             pass(graph, axis, scratch);
             // Members that read this axis across, where it changed: the
-            // member's own, or its parent's.
+            // member's own, or its parent's; and broadcasts that read it.
             for k in from..scratch.changed.len() {
                 let s = scratch.changed[k].0;
-                if graph.reads_across(s, 1 - axis) { scratch.pending[1 - axis].push(s); }
+                if graph.reads_across(s, 1 - axis) || graph.gives_across(s, 1 - axis) { scratch.pending[1 - axis].push(s); }
                 if let Some(parent) = graph.parent(s).filter(|&p| graph.reads_children_across(p, 1 - axis)) {
                     scratch.pending[1 - axis].push(parent);
                 }

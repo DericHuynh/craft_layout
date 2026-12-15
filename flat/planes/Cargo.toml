@@ -2,6 +2,7 @@
 name = "craft_flat_planes"
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 description = "craft_flat's engine hosted in craft_planes: a tree's rectangles as a keyed family whose refresh is the engine (docs/history/STORAGE.md §6d)"
 publish = false
 
@@ -19,9 +20,3 @@ craft_planes = { path = "../../reactive/planes" }
 
 [dev-dependencies]
 rand = "0.9"
-# Its specs to craft_layout's parameters and back (`layout_params`).
-craft_flat = { path = "..", features = ["layout"] }
-# The minimizer asks craft_layout's LayoutTree whether a tree is a cycle.
-craft_layout = { path = "../..", default-features = false }
-# What craft_flat's shared test code measures with (`../tests/common`).
-craft_flat_oracle = { path = "../oracle" }

@@ -9,7 +9,7 @@
 //! are made (`scene::linked`, `unlinked`, `restyled`, `content`).
 
 use alloc::vec::Vec;
-use craft_layout::{BatchLayoutStats, ChildrenLayout, LayoutParams, Lu, XyRect};
+use craft_flat::declare::{ChildrenLayout, LayoutParams, Lu, XyRect};
 
 use super::Node;
 
@@ -457,8 +457,9 @@ impl Elements {
     /// the root moved by whole device pixels, paint moves what it keeps of
     /// the subtree with it (`moves`), else its descendants are noted
     /// moved too. `shifted`: the rows the scene moved together, by runs
-    /// (their rectangles moved with their runs' shifts).
-    pub(crate) fn publish(&mut self, rects: Vec<(El, Option<XyRect>, XyRect)>, shifted: Vec<(El, Off)>) -> BatchLayoutStats {
+    /// (their rectangles moved with their runs' shifts). Returns how many
+    /// rectangles it took.
+    pub(crate) fn publish(&mut self, rects: Vec<(El, Option<XyRect>, XyRect)>, shifted: Vec<(El, Off)>) -> usize {
         let computed = rects.len();
         self.moved_any();
         // Rows shifted together first: the rectangles that follow are as
@@ -528,7 +529,7 @@ impl Elements {
             self.touch(el.index);
             self.note_moved(el);
         }
-        BatchLayoutStats { computed, ..BatchLayoutStats::default() }
+        computed
     }
 
     /// Slot `i`'s base, or what its overflow reads (its children, its
@@ -678,7 +679,7 @@ impl Elements {
     }
 
     /// Where grid `el`'s tracks are after the last layout.
-    pub(crate) fn grid_geometry(&self, el: El) -> Option<craft_layout::GridGeometry> {
+    pub(crate) fn grid_geometry(&self, el: El) -> Option<craft_flat::declare::GridGeometry> {
         self.slot(el)?;
         super::scene::grid_geometry(self, el)
     }
@@ -695,7 +696,7 @@ impl Elements {
         overflowing(self, el).unwrap_or_default()
     }
 
-    pub(crate) fn facts(&self, el: El) -> Option<craft_layout::LayoutFacts> {
+    pub(crate) fn facts(&self, el: El) -> Option<craft_flat::declare::LayoutFacts> {
         facts(self, el)
     }
 }
@@ -752,13 +753,13 @@ impl<'a> ElView<'a> {
         let tree = self.tree;
         tree.children(self.el).map(move |el| ElView { tree, el })
     }
-    pub(crate) fn grid_geometry(&self) -> Option<craft_layout::GridGeometry> {
+    pub(crate) fn grid_geometry(&self) -> Option<craft_flat::declare::GridGeometry> {
         self.tree.grid_geometry(self.el)
     }
     pub(crate) fn grid_cell(&self) -> Option<[u32; 2]> {
         self.tree.grid_cell(self.el)
     }
-    pub(crate) fn facts(&self) -> Option<craft_layout::LayoutFacts> {
+    pub(crate) fn facts(&self) -> Option<craft_flat::declare::LayoutFacts> {
         self.tree.facts(self.el)
     }
 }
@@ -768,8 +769,6 @@ fn same_bits(a: &XyRect, b: &XyRect) -> bool {
     a.x == b.x && a.y == b.y
 }
 
-/// `el`'s layout facts, from the store's rectangles alone (as craft_layout
-/// derives them, without its records).
 /// Whether `el`'s children in flow reach past its padding, across and
 /// down (`facts`' `overflowing`), without the rest of its facts.
 pub(crate) fn overflowing(store: &Elements, el: El) -> Option<[bool; 2]> {
@@ -790,8 +789,8 @@ pub(crate) fn overflowing(store: &Elements, el: El) -> Option<[bool; 2]> {
     Some(out)
 }
 
-pub(crate) fn facts(store: &Elements, el: El) -> Option<craft_layout::LayoutFacts> {
-    use craft_layout::{Axis, LayoutFacts};
+pub(crate) fn facts(store: &Elements, el: El) -> Option<craft_flat::declare::LayoutFacts> {
+    use craft_flat::declare::{Axis, LayoutFacts};
     let in_flow = |kid: El| store.params(kid).is_some_and(|p| !p.node.disabled && !p.item.free_placement);
     let rect_of = |kid: El| if store.params(kid).is_some_and(|p| p.node.disabled) { None } else { store.layout(kid) };
     let rect = store.layout(el)?;

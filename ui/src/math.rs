@@ -58,25 +58,34 @@ pub(crate) fn cos64(x: f64) -> f64 {
 /// A UI length (pixels, as the style and paint code keep them) as a layout
 /// length, at the nearest unit; NaN is zero.
 #[inline(always)]
-pub(crate) fn lu(px: f32) -> craft_layout::Lu {
-    craft_layout::Lu::from_px(px as f64)
+pub(crate) fn lu(px: f32) -> craft_flat::declare::Lu {
+    craft_flat::declare::Lu::from_px(px as f64)
+}
+
+/// A UI length as craft_flat's units (a [`craft_flat::Len`]), at the
+/// nearest unit; NaN is zero.
+#[inline(always)]
+pub(crate) fn len(px: f32) -> craft_flat::Len {
+    lu(px).units()
 }
 
 /// A layout length in UI pixels.
 #[inline(always)]
-pub(crate) fn px(length: craft_layout::Lu) -> f32 {
+pub(crate) fn px(length: craft_flat::declare::Lu) -> f32 {
     length.to_px() as f32
 }
 
 /// A UI factor (a fraction, ratio, weight, scale or angle) as a layout
 /// factor, at the nearest unit; NaN is zero.
 #[inline(always)]
-pub(crate) fn factor(value: f32) -> craft_layout::Factor {
-    craft_layout::Factor::from_f64(value as f64)
+pub(crate) fn factor(value: f32) -> craft_flat::declare::Factor {
+    craft_flat::declare::Factor::from_f64(value as f64)
 }
 
-/// A layout factor as a UI number.
+/// A ratio in craft_flat's units (of 65536, a [`craft_flat::Len`]) as a
+/// UI number.
 #[inline(always)]
-pub(crate) fn number(value: craft_layout::Factor) -> f32 {
-    value.to_f64() as f32
+pub(crate) fn ratio(units: craft_flat::Len) -> f32 {
+    craft_flat::declare::Factor::from_units(units).to_f64() as f32
 }
+

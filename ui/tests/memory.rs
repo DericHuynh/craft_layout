@@ -47,7 +47,7 @@ fn site() -> String {
                 frames.push(name.split("::h").next().unwrap_or(name).chars().take(150).collect());
                 continue;
             }
-            if (name.starts_with("craft_layout::") || name.starts_with("craft_ui::") || name.starts_with("craft_scene::") || name.starts_with("craft_planes::") || name.starts_with("craft_flat::")) && !name.contains("alloc") {
+            if (name.starts_with("craft_ui::") || name.starts_with("craft_scene::") || name.starts_with("craft_planes::") || name.starts_with("craft_flat::")) && !name.contains("alloc") {
                 frames.push(name.split("::h").next().unwrap_or(name).to_string());
                 if frames.len() == 4 {
                     break;
@@ -198,32 +198,6 @@ fn per_element(name: &str, item: for<'x> fn(&mut Ui<'x>, usize) -> View<'x>) -> 
     per
 }
 
-fn per_layout_node() -> f64 {
-    let count = |n: usize| {
-        let before = live();
-        let mut tree: craft_layout::LayoutTree = craft_layout::LayoutTree::new();
-        let root = tree.root();
-        for _ in 0..n {
-            tree.add_node(&root, craft_layout::LayoutParams::DEFAULT).unwrap();
-        }
-        let built = live();
-        TRACK.store(usize::from(n == 4000), Ordering::Relaxed);
-        let stats = tree.solve_layout(craft_layout::Xy::new(craft_layout::Lu::px(800), craft_layout::Lu::px(600))).unwrap();
-        TRACK.store(0, Ordering::Relaxed);
-        println!("  n={n}: scheduled slots per node {:.2}, edges per node {:.2}", stats.slots as f64 / n as f64, stats.edges as f64 / n as f64);
-        if n == 4000 {
-            big_report(n);
-        }
-        let after = live();
-        println!("  n={n}: tree {} solve {}", built - before, after - built);
-        drop(tree);
-        after - before
-    };
-    let per = (count(4000) - count(2000)) as f64 / 2000.0;
-    println!("craft_layout node: {per:.1} bytes per node");
-    per
-}
-
 /// Where the large live allocations of `n` empty divs come from.
 #[test]
 fn attribution() {
@@ -370,7 +344,6 @@ fn list_costs() {
 
 #[test]
 fn element_costs() {
-    if std::env::var_os("MEMORY_ONLY").is_none() { per_layout_node(); }
     per_element("empty div", |_, _| column().into());
     per_element("styled div", |_, _| column().w(px(40.0)).h(px(20.0)).bg(rgb(0x336699)).into());
     per_element("text", |_, i| label(Text::data(&format!("row {i}"))).into());

@@ -319,12 +319,12 @@ pub(crate) fn compute_segment_at(tree: &Elements, text: &mut TextSystem, el: El,
             // The last row its shape leaves room on, when its lines follow it.
             let mut shape_last = None;
             let lines = if resolved.no_wrap || resolved.fit { block.lines(None) }
-                else if matches!(style.containment, craft_layout::Containment::FollowShape | craft_layout::Containment::FollowShapeCenter) {
+                else if matches!(style.containment, craft_flat::declare::Containment::FollowShape | craft_flat::declare::Containment::FollowShapeCenter) {
                     // Its lines follow its outline (`GEOMETRY.md` §6).
                     let rows = crate::text::shaped_rows(style.radius, style.corners, [bounds.width, bounds.height],
                         [content.x - bounds.x, content.y - bounds.y, content.width, content.height], block.format.line_height);
                     shape_last = rows.last().map(|row| row.row);
-                    if style.containment == craft_layout::Containment::FollowShapeCenter { block.centred_shaped_lines(&rows, content.width, scale) }
+                    if style.containment == craft_flat::declare::Containment::FollowShapeCenter { block.centred_shaped_lines(&rows, content.width, scale) }
                     else { block.shaped_lines(&rows, content.width, scale) }
                 }
                 else { block.wrapped_lines(content.width, scale, resolved.wrap) };

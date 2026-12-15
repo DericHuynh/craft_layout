@@ -16,8 +16,7 @@
 //!   order, a level at a time, going below an element only when its value
 //!   changed; the slots whose value changed are listed for layout and for
 //!   the owner ([`Scene::take_resolved_changes`]).
-//! - **Layout** keeps craft_flat's tree (craft_layout's, `adapter.rs`, where
-//!   an element uses what craft_flat lacks), applies the elements, styles
+//! - **Layout** keeps craft_flat's tree (`flat.rs`), applies the elements, styles
 //!   and child lists changed since its last run, solves incrementally and
 //!   writes the rectangles that moved ([`Rects`]), each from its parent's
 //!   corner. Reading a rectangle ([`Scene::bounds_of`]) brings both stages
@@ -43,16 +42,14 @@ use alloc::rc::Rc;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use craft_layout::{LayoutParams, Lu, PixelScale, TreeAdapter, Xy, XyRect};
+use craft_flat::declare::{LayoutParams, Lu, PixelScale, Xy, XyRect};
 pub use craft_space::{Column, Space};
 
-mod adapter;
 mod flat;
 mod rects;
 #[doc(hidden)]
 pub mod stages;
 pub use rects::{Rects, Shift, shifted};
-use adapter::{At, SceneTree};
 
 
 /// Threads for pointwise work (`par_map`): 0, one per core.
@@ -230,10 +227,6 @@ pub trait Grammar: Sync + 'static {
     /// (the default): measured by its staircase.
     fn measurer(&self, _content: &Self::Content, _resolved: &Self::Inherited) -> Option<(craft_flat::Measurer, u64)> { None }
 
-    /// Whether the scene lays out with craft_flat wherever it carries the
-    /// tree (craft_layout where an element uses what craft_flat lacks).
-    fn flat(&self) -> bool { false }
-
     /// The layout parameters `params` lends for `resolved`, where they are
     /// one shared record (craft_ui's are interned): craft_flat's glue then
     /// finds an element's declaration by that record's identity
@@ -246,12 +239,6 @@ pub trait Grammar: Sync + 'static {
     /// out of [`Scene::bounds`] and reported as one stretch instead
     /// ([`SceneStats::take_shifted`]): for a reader that follows them.
     fn shifts(&self) -> bool { false }
-    /// Why the language keeps an element from craft_flat beyond its
-    /// parameters (`params`), if it does.
-    fn refused(&self, style: &Self::Style, content: Option<&Self::Content>, resolved: &Self::Inherited, params: &LayoutParams) -> Option<alloc::string::String> {
-        let _ = (style, content, resolved, params);
-        None
-    }
     /// Whether its content wraps (one that does not is one size, whatever
     /// its room).
     fn wraps(&self, content: &Self::Content, resolved: &Self::Inherited) -> bool {
@@ -390,7 +377,7 @@ pub const ROOT: El = El(0);
 pub struct LayoutRun {
     /// Elements whose layout node was added (or added again).
     pub added: usize,
-    /// Elements whose parameters were given to the tree again.
+    /// Elements whose declaration or content changed in the tree.
     pub updated: usize,
     /// Parents whose children were put back in order.
     pub reordered: usize,
@@ -403,17 +390,13 @@ pub struct LayoutRun {
 
 /// The layout stage's state: the trees it keeps.
 struct LayoutState {
-    tree: SceneTree,
     /// The tree is to be built from scratch on the next run.
     fresh: bool,
     last: LayoutRun,
     runs: usize,
     scale: Option<PixelScale>,
-    /// craft_flat's tree, when the grammar lays out with it.
+    /// craft_flat's tree, once built.
     flat: Option<flat::Flat>,
-    /// Whether `tree` was left behind while craft_flat carried the scene:
-    /// it is built from scratch when next needed.
-    stale: bool,
     /// The space's relink log's count this stage read up to.
     since: u64,
 }
@@ -444,7 +427,7 @@ impl<G: Grammar> Scene<G> {
             g: grammar, space, rects, owns, styles: Col::default(), contents: Col::default(), resolved: Col::default(), root_value, window, scale: None,
             restyled: Listed::default(), rerooted: true, resolve_since: 0, nodes_changed: Listed::default(), moved: Listed::default(), styles_changed: Listed::default(), resolved_out: Listed::default(),
             stale: true, next: 1,
-            layout: LayoutState { tree: SceneTree::new(LayoutParams::DEFAULT, None), fresh: true, last: LayoutRun::default(), runs: 0, scale: None, flat: None, stale: false, since: 0 },
+            layout: LayoutState { fresh: true, last: LayoutRun::default(), runs: 0, scale: None, flat: None, since: 0 },
             computed: 0,
         };
         scene.styles.set(ROOT.0, Some(style));
@@ -700,33 +683,23 @@ impl<G: Grammar> Scene<G> {
     pub fn last_run(&self) -> LayoutRun { self.layout.last }
     #[doc(hidden)]
     pub fn flat_describe(&self, el: El) -> Option<alloc::string::String> { self.layout.flat.as_ref()?.describe(el) }
-    /// Whether craft_flat laid the last run out (else craft_layout did).
-    pub fn flat_laid_out(&self) -> bool { self.layout.flat.as_ref().is_some_and(|f| f.published) }
-    /// Why craft_flat cannot carry the elements it cannot, as of the last
-    /// run (empty while it carries the scene or is not asked for).
+    /// The elements whose declarations craft_flat does not carry, as of
+    /// the last run, and why: each is laid out as a plain stack.
     pub fn flat_uncarried(&self) -> Vec<(El, alloc::string::String)> { self.layout.flat.as_ref().map(|f| f.uncarried.iter().map(|(e, r)| (*e, r.clone())).collect()).unwrap_or_default() }
     /// How many elements the style stage's last run computed.
     pub fn styles_computed(&self) -> usize { self.computed }
-    /// What the last layout says about `el`: overflow and its wrap line.
-    pub fn layout_facts(&self, el: El) -> Option<craft_layout::LayoutFacts> { if self.layout.stale { None } else { self.layout.tree.facts(el) } }
     /// The grid `el` lays its children out in, as of the last layout
-    /// (craft_flat's, where it laid it out), in window coordinates.
-    pub fn grid_geometry(&self, el: El) -> Option<craft_layout::GridGeometry> {
-        if self.layout.stale { self.layout.flat.as_ref()?.grid_geometry(el) } else { self.layout.tree.grid_geometry(el) }
-    }
+    /// in window coordinates.
+    pub fn grid_geometry(&self, el: El) -> Option<craft_flat::declare::GridGeometry> { self.layout.flat.as_ref()?.grid_geometry(el) }
     /// The cell grid child `el` was placed in, `[main, cross]` (its grid's
     /// main axis first).
-    pub fn grid_cell(&self, el: El) -> Option<[u32; 2]> {
-        if self.layout.stale { self.layout.flat.as_ref()?.grid_cell(el) } else { self.layout.tree.grid_cell(el) }
-    }
+    pub fn grid_cell(&self, el: El) -> Option<[u32; 2]> { self.layout.flat.as_ref()?.grid_cell(el) }
     /// The stretches of siblings the layout moved at once since the last
     /// call: each first child and how far it and every later sibling
     /// moved (by their runs' shifts, [`Rects`]).
     pub fn take_shifted(&mut self) -> Vec<(El, Xy<Lu>)> {
         self.layout.flat.as_mut().map(|f| f.take_shifted().into_iter().map(|(el, d)| (el, Xy::new(Lu::from_units(d[0]), Lu::from_units(d[1])))).collect()).unwrap_or_default()
     }
-    /// The layout tree as SVG, as of the last run.
-    pub fn svg(&mut self) -> alloc::string::String { self.layout.tree.svg() }
 
     /// Brings the resolved styles up to date.
     pub fn resolve(&mut self) {
@@ -868,14 +841,13 @@ impl<G: Grammar> flat::View for SceneView<'_, G> {
         let children = flat::View::children(self, el).take(2).count();
         let parent = flat::View::parent(self, el);
         let (Some(style), Some(resolved)) = (self.styles.get(el.0), inherited::<G>(self.resolved, el)) else {
-            return flat::Facts { shared: None, params: None, refused: None, parent_free: false, measurer: None, parent, children, content: false, wraps: true };
+            return flat::Facts { shared: None, params: None, parent_free: false, measurer: None, parent, children, content: false, wraps: true };
         };
         let content = self.contents.get(el.0);
         let params = self.g.params(style, content, resolved);
-        let text = params.measure.text != craft_layout::TextContent::None;
+        let text = params.measure.text != craft_flat::declare::TextContent::None;
         flat::Facts {
             shared: self.g.shared_params(resolved),
-            refused: self.g.refused(style, content, resolved, &params),
             parent_free: false,
             measurer: if text { content.and_then(|c| self.g.measurer(c, resolved)) } else { None },
             params: Some(params),
@@ -884,9 +856,6 @@ impl<G: Grammar> flat::View for SceneView<'_, G> {
             content: content.is_some(),
             wraps: content.is_none_or(|c| self.g.wraps(c, resolved)),
         }
-    }
-    fn refused(&self, el: El, params: &LayoutParams) -> Option<alloc::string::String> {
-        self.g.refused(self.styles.get(el.0)?, self.contents.get(el.0), inherited::<G>(self.resolved, el)?, params)
     }
 }
 
@@ -914,9 +883,6 @@ fn layout<G: Grammar>(scene: &mut Scene<G>) {
     st.runs += 1;
     let live = |el: &El| styles.get(el.0).is_some();
     let mut run = LayoutRun::default();
-    let params_of = |el: El| -> Option<LayoutParams> {
-        Some(g.params(styles.get(el.0)?, contents.get(el.0), inherited::<G>(resolved, el)?).into_owned())
-    };
     // Without inheritance a changed value is the root's, so every
     // element's.
     let shared = !G::INHERITS && !changed_styles.is_empty();
@@ -932,156 +898,28 @@ fn layout<G: Grammar>(scene: &mut Scene<G>) {
         // subtree's elements is a changed node).
         for el in &changed_nodes { if !live(el) { rects.put(el.0, None, Shift::default()); } }
     }
-    // craft_flat, where the grammar asks for it and it carries the tree:
-    // its rectangles, every one (a run of the adapter before it may have
-    // left others). craft_layout's tree is then left behind, built again
-    // when next needed.
-    if g.flat() {
-        let view = SceneView { g, styles, contents, space, resolved };
-        let built = match &mut st.flat {
-            Some(f) if !first => {
-                let touched: Vec<El> = changed_nodes.iter().chain(&changed_styles).chain(&changed_lists).copied().collect();
-                let _s = crate::stages::span("flat.apply");
-                f.apply(&view, touched, &changed_lists, &moved)
-            }
-            _ => false,
-        };
-        if !built { let _s = crate::stages::span("flat.build"); rects.fold_all(); st.flat = Some(flat::Flat::build(&view, ROOT, rects.clone(), space_arc.clone())); }
-        let f = st.flat.as_mut().expect("built");
-        if f.uncarried.is_empty() {
-            // Every rectangle when the adapter's run published last.
-            let all = !f.published;
-            run.published += f.solve(window, scale.map(|s| s.get().units()), all, g.shifts());
-            run.visited += f.visited;
-            #[cfg(feature = "parallel")]
-            { stages::add("flat.visited", f.visited as f64); stages::add("flat.published", run.published as f64); }
-            f.published = true;
-            st.fresh = false;
-            st.stale = true;
-            st.last = run;
-            return;
+    let view = SceneView { g, styles, contents, space, resolved };
+    let built = match &mut st.flat {
+        Some(f) if !first => {
+            let touched: Vec<El> = changed_nodes.iter().chain(&changed_styles).chain(&changed_lists).copied().collect();
+            let _s = crate::stages::span("flat.apply");
+            f.apply(&view, touched, &changed_lists, &moved)
         }
-    } else {
-        st.flat = None;
-    }
-    // Elements whose shown state may have changed (a `disabled` edit):
-    // their subtrees' entries are looked at again.
-    let mut rehide: Vec<El> = Vec::new();
-    // Parents whose children changed: each child is published again from
-    // its (new) parent's corner.
-    let mut relinked: Vec<El> = Vec::new();
-    if first || st.stale {
-        // From scratch: a fresh tree, built down from the root.
-        st.tree = SceneTree::new(params_of(ROOT).unwrap_or(LayoutParams::DEFAULT), scale);
-        st.fresh = false;
-        // Behind craft_flat's runs, every rectangle is published again
-        // below (`after_flat`), else here.
-        if st.stale && st.flat.as_ref().is_none_or(|f| !f.published) { rehide.push(ROOT); }
-        st.stale = false;
-        for (i, c) in space.children(ROOT.0).enumerate() { build(g, styles, contents, space, resolved, st, El(c), ROOT, At::Index(i), &mut run); }
-    } else {
-        // Removals first: a removed element's subtree goes with it.
-        for el in &changed_nodes {
-            if live(el) || !st.tree.live(*el) { continue; }
-            for gone in st.tree.remove(*el) { rects.put(gone.0, None, Shift::default()); }
-        }
-        // Child lists, from the top down: new elements attach (with their
-        // subtrees), moved ones go to their place.
-        let mut lists: Vec<(u32, El)> = changed_lists.iter().filter(|p| live(p)).map(|p| (space.depth(p.0), *p)).collect();
-        lists.sort_unstable();
-        lists.dedup();
-        for (_, p) in lists {
-            if !st.tree.live(p) { continue; }
-            relinked.push(p);
-            // The fewest edits: the children standing in order stay; the
-            // rest (new, from elsewhere or out of place) go before their
-            // successor, the last first. (A build may take live elements
-            // from this list into its subtree: places name a sibling, not
-            // an index.)
-            let want: Vec<El> = space.children(p.0).map(El).collect();
-            let have = st.tree.children_of(p);
-            if have == want { continue; }
-            let mut reordered = false;
-            for (c, before) in crate::reorder(&have, &want) {
-                if st.tree.live(c) { st.tree.place(c, p, At::Before(before)); reordered = true; } else { build(g, styles, contents, space, resolved, st, c, p, At::Before(before), &mut run); }
-            }
-            if reordered { run.reordered += 1; }
-        }
-        // Parameters and content of what is left.
-        let mut touched = BTreeSet::new();
-        for el in changed_nodes.iter().chain(&changed_styles) {
-            if st.tree.live(*el) { touched.insert(*el); }
-        }
-        for el in touched {
-            let Some(params) = params_of(el) else { continue };
-            let before = st.tree.node_layout_params(el).node.disabled;
-            st.tree.set_params(el, params);
-            if before != params.node.disabled { rehide.push(el); }
-            if contents.get(el.0).is_some() { st.tree.content_changed(el); }
-            run.updated += 1;
-        }
-    }
-    let after_flat = st.flat.as_mut().is_some_and(|f| core::mem::replace(&mut f.published, false));
-    st.tree.solve(window, &mut |el, wrap| {
-        (|| Some(g.measure(contents.get(el.0)?, inherited::<G>(resolved, el)?, wrap)))().unwrap_or(Xy::new(Lu::ZERO, Lu::ZERO))
-    }, &mut |el| {
-        (|| Some(g.min_width(contents.get(el.0)?, inherited::<G>(resolved, el)?)))().unwrap_or(Lu::ZERO)
-    });
-    // From its parent's corner, as the rectangles are kept.
-    let publish = |tree: &SceneTree, el: El, run: &mut LayoutRun| match tree.rect(el) {
-        Some(rect) => {
-            let corner = space.parent(el.0).and_then(|p| tree.rect(El(p))).map_or([Lu::ZERO, Lu::ZERO], |r| [r.x[0], r.y[0]]);
-            let local = Xy::new([rect.x[0] - corner[0], rect.x[1] - corner[0]], [rect.y[0] - corner[1], rect.y[1] - corner[1]]);
-            // (Less its run's shift, where craft_flat left runs.)
-            let shift = rects.shift_of(el.0);
-            if rects.put(el.0, Some(shifted(local, Shift::default() - shift)), shift) { run.published += 1; }
-        }
-        None => { rects.put(el.0, None, Shift::default()); }
+        _ => false,
     };
-    // A moved element's children are placed from its corner.
-    for el in st.tree.take_moved() {
-        publish(&st.tree, el, &mut run);
-        for c in st.tree.children_of(el) { publish(&st.tree, c, &mut run); }
-    }
-    for p in relinked {
-        for c in st.tree.children_of(p) { publish(&st.tree, c, &mut run); }
-    }
-    // After craft_flat's runs: every rectangle, the adapter's.
-    if after_flat { rehide.push(ROOT); }
-    for top in rehide {
-        let mut stack = alloc::vec![top];
-        while let Some(el) = stack.pop() {
-            publish(&st.tree, el, &mut run);
-            stack.extend(st.tree.children_of(el));
-        }
-    }
+    if !built { let _s = crate::stages::span("flat.build"); rects.fold_all(); st.flat = Some(flat::Flat::build(&view, ROOT, rects.clone(), space_arc.clone())); }
+    let f = st.flat.as_mut().expect("built");
+    (run.added, run.updated, run.reordered) = (f.edits.added, f.edits.updated, f.edits.reordered);
+    // Every rectangle after a build.
+    let all = !f.published;
+    run.published += f.solve(window, scale.map(|s| s.get().units()), all, g.shifts());
+    run.visited += f.visited;
+    #[cfg(feature = "parallel")]
+    { stages::add("flat.visited", f.visited as f64); stages::add("flat.published", run.published as f64); }
+    f.published = true;
+    st.fresh = false;
     st.last = run;
 }
-
-/// Adds `el` and its subtree as child `index` of `parent`, in the listed
-/// order.
-#[allow(clippy::too_many_arguments)]
-fn build<G: Grammar>(
-    g: &G, styles: &Col<G::Style>, contents: &Col<G::Content>, space: &Space, resolved: &Col<G::Inherited>, st: &mut LayoutState, el: El, parent: El, at: At,
-    run: &mut LayoutRun,
-) {
-    let mut stack = alloc::vec![(el, parent, at)];
-    while let Some((el, parent, at)) = stack.pop() {
-        let (Some(style), Some(value)) = (styles.get(el.0), inherited::<G>(resolved, el)) else { continue };
-        let params = g.params(style, contents.get(el.0), value).into_owned();
-        if st.tree.live(el) {
-            st.tree.set_params(el, params);
-            st.tree.place(el, parent, at);
-        } else {
-            st.tree.attach(el, parent, at, params);
-        }
-        run.added += 1;
-        let kids: Vec<u32> = space.children(el.0).collect();
-        for (i, &c) in kids.iter().enumerate().rev() { stack.push((El(c), el, At::Index(i))); }
-    }
-}
-
-
 
 /// The moves that make the list `have` read `want` (the same elements,
 /// `have` perhaps with others the moves leave be): each moved element and

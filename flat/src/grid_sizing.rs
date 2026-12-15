@@ -1,18 +1,18 @@
 //! Tracks sized by their items, as CSS sizes a grid's tracks (css-grid-2
-//! §12) and craft_layout's `grid_sizing` does: a template with a track as
+//! §12): a template with a track as
 //! long as its longest item ([`Track::Content`]), and the tracks an item
-//! reaches past it (automatic ones). Its arithmetic is craft_layout's
-//! lengths' to the unit: rounded half to even, infinities absorbing.
+//! reaches past it (automatic ones). Its arithmetic is `declare::Lu`'s
+//! to the unit: rounded half to even, infinities absorbing.
 
 use crate::{Len, Track};
 use alloc::vec::Vec;
 
-/// A length as craft_layout's `Lu`: `i64::MAX` is unbounded, and sums and
+/// A length: `i64::MAX` is unbounded, and sums and
 /// products saturate short of the infinities.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct L(i64);
 
-/// A ratio as craft_layout's `Factor`, in units of 1/65536.
+/// A ratio as `declare::Factor`, in units of 1/65536.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct F(i64);
 
@@ -38,7 +38,7 @@ fn round_div(n: i128, d: i128) -> i128 {
     if r < rest { q } else if r > rest || q % 2 != 0 { q + 1 } else { q }
 }
 
-/// `a · b / d`, as craft_layout's `mul_units`.
+/// `a · b / d`.
 fn mul_units(a: i64, b: i64, d: i64) -> i64 {
     if a == i64::MAX || a == i64::MIN || b == i64::MAX || b == i64::MIN {
         return if a == 0 || b == 0 { 0 } else if (a > 0) == (b > 0) { i64::MAX } else { i64::MIN };
@@ -46,7 +46,7 @@ fn mul_units(a: i64, b: i64, d: i64) -> i64 {
     finite(round_div(a as i128 * b as i128, d as i128))
 }
 
-/// `a · s / b`, as craft_layout's `div_units`.
+/// `a · s / b`.
 fn div_units(a: i64, s: i64, b: i64) -> i64 {
     if b == 0 { return if a == 0 { 0 } else if a > 0 { i64::MAX } else { i64::MIN }; }
     if a == i64::MAX || a == i64::MIN { return if (a > 0) == (b > 0) { i64::MAX } else { i64::MIN }; }
@@ -55,7 +55,7 @@ fn div_units(a: i64, s: i64, b: i64) -> i64 {
     finite(round_div(n, d))
 }
 
-/// A sum as craft_layout's: infinities absorbing, finite sums saturated.
+/// A sum: infinities absorbing, finite sums saturated.
 fn sum(a: i64, b: i64) -> i64 {
     if a == i64::MAX || b == i64::MAX { i64::MAX } else if a == i64::MIN || b == i64::MIN { i64::MIN } else { finite(a as i128 + b as i128) }
 }

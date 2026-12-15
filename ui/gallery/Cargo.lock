@@ -152,16 +152,7 @@ dependencies = [
 name = "craft_flat"
 version = "0.1.0"
 dependencies = [
- "craft_layout",
  "craft_space",
- "libm",
-]
-
-[[package]]
-name = "craft_layout"
-version = "0.1.0"
-dependencies = [
- "arrayvec",
  "libm",
 ]
 
@@ -187,7 +178,6 @@ name = "craft_scene"
 version = "0.1.0"
 dependencies = [
  "craft_flat",
- "craft_layout",
  "craft_planes",
  "craft_space",
 ]
@@ -201,7 +191,6 @@ name = "craft_ui"
 version = "0.1.0"
 dependencies = [
  "craft_flat",
- "craft_layout",
  "craft_macros",
  "craft_planes",
  "craft_scene",

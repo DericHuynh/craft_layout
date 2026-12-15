@@ -1,7 +1,7 @@
 //! Style and layout as stages over an element space: on demand, precise,
 //! and equal to a from-scratch build.
 
-use craft_layout::{Arrange, Axis, BoxRules, ChildrenLayout, ChildrenParams, ItemParams, LayoutParams, MainAxisCellSize, Lu, Measure, Size, TextContent, Xy, XyRect};
+use craft_flat::declare::{Arrange, Axis, BoxRules, ChildrenLayout, ChildrenParams, ItemParams, LayoutParams, MainAxisCellSize, Lu, Measure, Size, TextContent, Xy, XyRect};
 use craft_scene::{El, Grammar, Scene, ROOT};
 use rand::{Rng, SeedableRng};
 use std::collections::BTreeMap;
@@ -20,14 +20,11 @@ struct Resolved { font: i32, color: u32 }
 const BASE: Resolved = Resolved { font: 10, color: 0 };
 
 std::thread_local! {
-    /// Whether this test's scenes lay out with craft_flat.
-    static FLAT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Whether long lists' rows shift together in runs.
     static SHIFTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl Grammar for Toy {
-    fn flat(&self) -> bool { FLAT.with(|f| f.get()) }
     fn shifts(&self) -> bool { SHIFTS.with(|f| f.get()) }
 
     type Style = Style;
@@ -200,14 +197,6 @@ fn incremental_equals_from_scratch() {
     }
 }
 
-/// The same with craft_flat laying out: edited step by step, it equals a
-/// scene built at once (also by craft_flat).
-#[test]
-fn incremental_equals_from_scratch_on_craft_flat() {
-    FLAT.with(|f| f.set(true));
-    incremental_equals_from_scratch();
-}
-
 /// The same with every level resolved over four threads (a thread per
 /// item): the values one thread gives.
 #[test]
@@ -215,45 +204,33 @@ fn incremental_equals_from_scratch_on_threads() {
     craft_scene::set_threads(4);
     craft_scene::__set_least(1);
     incremental_equals_from_scratch();
-    FLAT.with(|f| f.set(true));
-    incremental_equals_from_scratch();
 }
 
-/// craft_flat and craft_layout give every scene the same rectangles: a
-/// scene edited step by step on craft_flat against one built at once on
-/// craft_layout.
+/// A grid's tracks and its items' cells, as gap rules read them: a scene
+/// edited step by step gives a fresh build's.
 #[test]
-fn craft_flat_equals_craft_layout() {
-    let (mut flat_runs, mut grids) = (0, 0);
+fn grids_equal_a_fresh_build() {
+    let mut grids = 0;
     for seed in 0..40u64 {
         let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
-        FLAT.with(|f| f.set(true));
         let mut scene = new_scene();
         let mut els = vec![ROOT];
         for step in 0..60 {
-            if std::env::var("EDITS").is_ok() { eprintln!("step {step}"); }
             for _ in 0..rng.random_range(1..4) { edit(&mut scene, &mut els, &mut rng); }
             if step % 2 == 0 {
-                let flat: Vec<_> = scene.preorder().into_iter().map(|el| (el, scene.bounds_of(el).map(px))).collect();
-                // Text with children: craft_layout's (and so equal).
-                if !scene.flat_laid_out() { assert!(!scene.flat_uncarried().is_empty()); continue; }
-                flat_runs += 1;
-                FLAT.with(|f| f.set(false));
+                let order = scene.preorder();
+                for el in &order { let _ = scene.bounds_of(*el); }
                 let mut fresh = rebuilt(&scene).0;
                 let fresh_order = fresh.preorder();
-                for ((el, rect), new) in flat.into_iter().zip(fresh_order) {
-                    assert_eq!(rect, fresh.bounds_of(new).map(px), "seed {seed} step {step}: bounds of {el:?}");
-                    // A grid's tracks and its items' cells, as gap rules
-                    // read them.
+                for (el, new) in order.into_iter().zip(fresh_order) {
+                    let _ = fresh.bounds_of(new);
                     if scene.grid_geometry(el).is_some() { grids += 1; }
                     assert_eq!(scene.grid_geometry(el), fresh.grid_geometry(new), "seed {seed} step {step}: tracks of {el:?}");
                     assert_eq!(scene.grid_cell(el), fresh.grid_cell(new), "seed {seed} step {step}: cell of {el:?}");
                 }
-                FLAT.with(|f| f.set(true));
             }
         }
     }
-    assert!(flat_runs > 100, "craft_flat laid out {flat_runs} of 1200 compared runs");
     assert!(grids > 50, "{grids} grids compared");
 }
 
@@ -344,12 +321,12 @@ fn one_edit_in_a_long_list_stays_local() {
     let first_y = scene.bounds_of(last).map(px).unwrap()[1];
     assert_eq!(scene.last_run().added, 1001);
 
-    // A color: one style, no node.
+    // A color: one style, no node changed.
     scene.set_style(rows[500], Style { color: Some(2), ..Style::default() });
     let _ = scene.bounds_of(last);
     let _ = scene.style_of(rows[500]);
     assert_eq!(scene.styles_computed(), 1);
-    assert_eq!((scene.last_run().added, scene.last_run().updated, scene.last_run().published), (0, 1, 0));
+    assert_eq!((scene.last_run().added, scene.last_run().updated, scene.last_run().published), (0, 0, 0));
 
     // A bigger font on row 500: it and the rows after it move down.
     scene.set_style(rows[500], Style { font: Some(20), ..Style::default() });
@@ -371,19 +348,12 @@ fn one_edit_in_a_long_list_stays_local() {
 /// of its new layout.
 #[test]
 fn a_parent_no_longer_free_takes_its_children_back() {
-    let mut out = Vec::new();
-    for flat in [false, true] {
-        FLAT.with(|f| f.set(flat));
-        let mut scene = <Scene<Toy>>::new(Toy, Style { pad: 4, ..Style::default() }, BASE, window());
-        let holder = scene.add(ROOT, Style { row: true, width: Some(48), pad: 3, ..Style::default() }, text("xxx"));
-        let inner = scene.add(holder, Style { row: true, fill: true, pad: 2, ..Style::default() }, None);
-        let _ = scene.bounds_of(holder);
-        scene.set_content(holder, None);
-        out.push((scene.bounds_of(holder).map(px), scene.bounds_of(inner).map(px)));
-        assert_eq!(scene.flat_laid_out(), flat);
-    }
-    assert_eq!(out[0], out[1]);
-    assert_eq!(out[0], (Some([4, 4, 48, 10]), Some([7, 7, 42, 4])));
+    let mut scene = <Scene<Toy>>::new(Toy, Style { pad: 4, ..Style::default() }, BASE, window());
+    let holder = scene.add(ROOT, Style { row: true, width: Some(48), pad: 3, ..Style::default() }, text("xxx"));
+    let inner = scene.add(holder, Style { row: true, fill: true, pad: 2, ..Style::default() }, None);
+    let _ = scene.bounds_of(holder);
+    scene.set_content(holder, None);
+    assert_eq!((scene.bounds_of(holder).map(px), scene.bounds_of(inner).map(px)), (Some([4, 4, 48, 10]), Some([7, 7, 42, 4])));
 }
 
 /// A row removed from a long list on craft_flat: the rows after it close
@@ -392,7 +362,6 @@ fn a_parent_no_longer_free_takes_its_children_back() {
 /// build's.
 #[test]
 fn a_removal_walks_the_same_wherever_it_is() {
-    FLAT.with(|f| f.set(true));
     SHIFTS.with(|f| f.set(true));
     let mut scene = new_scene();
     // Below the root, its size fixed, as a scrolled list is.

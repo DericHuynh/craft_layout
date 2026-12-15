@@ -360,7 +360,7 @@ Tests that count how often their rules run opt out of the audit
 ### 3.10 craft_ui's element graph in the same graph
 
 craft_ui keeps a second incremental engine: the element graph
-(`ui::graph::Graph`, the element tree as `craft_layout::LayoutTree`, with
+(`ui::graph::Graph`, the element tree as a layout tree, with
 its own dirty flags, caches as hash maps, stale lists and epochs), fed by a
 queue of 16 kinds of `Command`, and a frame pipeline (`pipeline.rs`) that
 loops up to 64 passes: focus, reactive, layout, then outputs written back
@@ -385,8 +385,7 @@ cells and the element attributes `(element, attribute)`.
 | feedback (container queries, scroll-follow, a virtual list measuring) as implicit passes | declared delayed reads (last frame's value), bounded (FRAMEWORK §13.3) |
 | the audit covers rules | it covers layout: rule 1 and FRAMEWORK's central theorem (§15.1) are one statement |
 
-What stays: craft_layout's evaluator (static visit orders, ordered plans,
-the Pearce–Kelly residue, and their Verus proofs) is a specialized
+What stays: the layout engine's own evaluator (craft_flat's passes) is a specialized
 scheduler for the layout stratum; the unification is of keys, change
 propagation and demand, not of that inner loop. The grammar's edges stay
 within a node, a parent and child, or two siblings (FRAMEWORK §4.1): the

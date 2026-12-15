@@ -149,8 +149,7 @@
 //!     compared with a fresh layout by `check_layout` (both under
 //!     `CRAFT_SCENE_STYLE=check`); segments are compared with a fresh paint
 //!     by `check_frame`. None is proven. (`attribute::resolve`, verified
-//!     here, is the checker's reference, and craft_layout's
-//!     `incremental_matches_full` is about the fallback engine.)
+//!     here, is the checker's reference.)
 //!   - extents bound hits, slop included: `check_frame`;
 //!   - each frame's repaint and composite premises: below.
 //!

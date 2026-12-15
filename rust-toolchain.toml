@@ -1,4 +1,4 @@
-# Stable Rust for craft_layout, craft_flat and craft_ui (ROADMAP §6).
+# Stable Rust for craft_flat and craft_ui (ui/ROADMAP.md §6).
 # `reactive/` pins its own nightly for its Polonius tests; craft_planes
 # itself builds on this toolchain as a dependency of craft_ui.
 [toolchain]

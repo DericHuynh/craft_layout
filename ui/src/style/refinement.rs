@@ -273,17 +273,17 @@ pub enum Op {
     Origin([f32; 2]),
     /// Paint-time rotation, degrees clockwise.
     Rotate(f32),
-    LayoutLinear(craft_layout::Linear),
-    LayoutFit(craft_layout::Fit),
-    Containment(craft_layout::Containment),
+    LayoutLinear(craft_flat::declare::Linear),
+    LayoutFit(craft_flat::declare::Fit),
+    Containment(craft_flat::declare::Containment),
     ContourSpacing(bool),
     Corners(f32),
     /// A sticky inset on one side (0 top, 1 right, 2 bottom, 3 left).
     Sticky(usize, f32),
     Shrink(bool),
     Basis(Length),
-    GridColumns(craft_layout::MainAxisCellSize),
-    GridRows(craft_layout::GridTracks),
+    GridColumns(craft_flat::declare::MainAxisCellSize),
+    GridRows(craft_flat::declare::GridTracks),
     /// Column start (0), row start (1) or row span (2).
     GridLine(u8, u16),
     #[allow(private_interfaces)]
@@ -352,11 +352,11 @@ pub struct Rare {
     pub origin: Option<[f32; 2]>,
     pub rotate: Option<f32>,
     /// The layout transform its layout ops compose (`layout_rotate`).
-    pub layout_linear: Option<craft_layout::Linear>,
+    pub layout_linear: Option<craft_flat::declare::Linear>,
     /// How the layout transform fills its parent (`layout_fit`).
-    pub layout_fit: Option<craft_layout::Fit>,
+    pub layout_fit: Option<craft_flat::declare::Fit>,
     /// What its children are kept inside (`avoid_corners`).
-    pub containment: Option<craft_layout::Containment>,
+    pub containment: Option<craft_flat::declare::Containment>,
     /// Gaps between its children's shapes (`contour_spacing`).
     pub contour_spacing: Option<bool>,
     /// Its corners' superellipse exponent (`corner_shape`).
@@ -366,9 +366,9 @@ pub struct Rare {
     pub shrink: Option<bool>,
     pub basis: Option<Length>,
     /// A grid's columns (`grid_cols`).
-    pub grid_columns: Option<craft_layout::MainAxisCellSize>,
+    pub grid_columns: Option<craft_flat::declare::MainAxisCellSize>,
     /// A grid's rows (`grid_rows`).
-    pub grid_rows: Option<craft_layout::GridTracks>,
+    pub grid_rows: Option<craft_flat::declare::GridTracks>,
     /// Column start, row start, row span; the area an item names; a grid's areas.
     pub grid_lines: [Option<u16>; 3],
     pub(crate) area: Option<crate::name::NameId>,
@@ -1108,7 +1108,7 @@ impl StyleRefinement {
             if let Some(n) = rare.corners { s.corners = crate::shape::exponent(n); }
             if let Some(linear) = rare.layout_linear {
                 // The identity is no transform.
-                s.layout_linear = (linear != craft_layout::Linear::IDENTITY).then_some(linear);
+                s.layout_linear = (linear != craft_flat::declare::Linear::IDENTITY).then_some(linear);
             }
             if let Some(px) = rare.hit_slop { s.hit_slop = px; }
             if rare.sticky.iter().any(Option::is_some) {

@@ -334,10 +334,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "craft_layout"
+name = "craft_flat"
 version = "0.1.0"
 dependencies = [
- "arrayvec",
+ "craft_space",
  "libm",
 ]
 
@@ -351,19 +351,35 @@ dependencies = [
 ]
 
 [[package]]
-name = "craft_reactive"
+name = "craft_planes"
 version = "0.1.0"
 dependencies = [
  "craft_macros",
+ "rayon-core",
 ]
+
+[[package]]
+name = "craft_scene"
+version = "0.1.0"
+dependencies = [
+ "craft_flat",
+ "craft_planes",
+ "craft_space",
+]
+
+[[package]]
+name = "craft_space"
+version = "0.1.0"
 
 [[package]]
 name = "craft_ui"
 version = "0.1.0"
 dependencies = [
- "craft_layout",
+ "craft_flat",
  "craft_macros",
- "craft_reactive",
+ "craft_planes",
+ "craft_scene",
+ "craft_space",
  "fixed_decimal",
  "harfrust",
  "hashbrown 0.16.1",
@@ -413,6 +429,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945"
 dependencies = [
  "cfg-if",
+]
+
+[[package]]
+name = "crossbeam-deque"
+version = "0.8.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "622f3fc73690be383c7214310406f28a90e6edeadc3cea882f9d71e495b9711a"
+dependencies = [
+ "crossbeam-epoch",
+ "crossbeam-utils",
+]
+
+[[package]]
+name = "crossbeam-epoch"
+version = "0.9.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc74980687109a3b14c72fd458107bf0baa1da1a1a805e178d15501ba9b86d9d"
+dependencies = [
+ "crossbeam-utils",
 ]
 
 [[package]]
@@ -1808,6 +1843,16 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-foundation 0.3.2",
  "objc2-quartz-core 0.3.2",
+]
+
+[[package]]
+name = "rayon-core"
+version = "1.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
+dependencies = [
+ "crossbeam-deque",
+ "crossbeam-utils",
 ]
 
 [[package]]

@@ -86,9 +86,9 @@ fn an_arbitrary_rotation_takes_its_footprint_and_is_hit_on_its_shape() {
     });
     app.check_frames();
     app.frame(0.0);
-    let linear = craft_layout::Linear::rotation(craft_layout::Factor::whole(30));
-    let fx = craft_layout::footprint(craft_layout::Outline::Rect, linear, [craft_layout::Lu::px(100), craft_layout::Lu::px(20)], false).to_px() as f32;
-    let fy = craft_layout::footprint(craft_layout::Outline::Rect, linear, [craft_layout::Lu::px(100), craft_layout::Lu::px(20)], true).to_px() as f32;
+    let linear = craft_flat::geometry::Linear::rotation(craft_flat::declare::Factor::whole(30));
+    let footprint = |vertical| craft_flat::geometry::footprint(craft_flat::geometry::Outline::Rect, linear, [100 * craft_flat::PX, 20 * craft_flat::PX], vertical) as f32 / craft_flat::PX as f32;
+    let (fx, fy) = (footprint(false), footprint(true));
     let after = app.harness().bounds(Ids::After);
     assert!((after.x - fx).abs() < 0.51, "the next sibling follows the footprint: {} vs {fx}", after.x);
     let t = app.harness().bounds(Ids::Turned);
@@ -127,15 +127,15 @@ fn a_layout_scale_takes_its_scaled_box() {
 fn a_scale_fit_rotates_fixed_aspect_content_into_its_parent() {
     let mut app = WebApp::rx(400.0, 300.0, |_| {
         column().w(px(200.0)).h(px(100.0))
-            .child(column().id(Ids::Turned).w_full().aspect_ratio(2.0).bg(rgb(0x0891b2)).layout_rotate(30.0).layout_fit(craft_layout::Fit::Scale))
+            .child(column().id(Ids::Turned).w_full().aspect_ratio(2.0).bg(rgb(0x0891b2)).layout_rotate(30.0).layout_fit(craft_flat::declare::Fit::Scale))
             .into()
     });
     app.check_frames();
     app.frame(0.0);
-    let linear = craft_layout::Linear::rotation(craft_layout::Factor::whole(30));
-    let [w, h] = craft_layout::aspect_area(linear, craft_layout::Factor::whole(2), [craft_layout::Lu::px(200), craft_layout::Lu::px(100)]);
-    let fx = craft_layout::footprint(craft_layout::Outline::Rect, linear, [w, h], false).to_px() as f32;
-    let fy = craft_layout::footprint(craft_layout::Outline::Rect, linear, [w, h], true).to_px() as f32;
+    let linear = craft_flat::geometry::Linear::rotation(craft_flat::declare::Factor::whole(30));
+    let size = craft_flat::geometry::aspect_area(linear, 2 * craft_flat::PX, [200 * craft_flat::PX, 100 * craft_flat::PX]);
+    let footprint = |vertical| craft_flat::geometry::footprint(craft_flat::geometry::Outline::Rect, linear, size, vertical) as f32 / craft_flat::PX as f32;
+    let (fx, fy) = (footprint(false), footprint(true));
     let t = app.harness().bounds(Ids::Turned);
     assert!((t.width - fx).abs() < 1.01 && (t.height - fy).abs() < 1.01, "shown over its footprint: {t:?} vs [{fx}, {fy}]");
     assert!(t.width <= 200.5 && t.height <= 100.5, "inside its parent: {t:?}");
@@ -147,7 +147,7 @@ fn reflowed_text_wraps_to_fit_its_parent_when_rotated() {
     let mut app = WebApp::rx(400.0, 300.0, |_| {
         column().w(px(300.0)).h(px(240.0))
             .child(label(Text::untranslated("A rotated label reflows to fit the space its parent gives."))
-                .id(Ids::Turned).w_full().layout_rotate(30.0).layout_fit(craft_layout::Fit::Reflow))
+                .id(Ids::Turned).w_full().layout_rotate(30.0).layout_fit(craft_flat::declare::Fit::Reflow))
             .into()
     });
     app.check_frames();

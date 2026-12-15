@@ -11,8 +11,7 @@
 //! the query: what emitting a pass, collecting shapes and finding covers
 //! need. The frame code implements `Walk` over the element tree; its
 //! contracts (children in paint order, ranks decreasing toward the leaves,
-//! extents and drawn rectangles of this frame) are the host's, as in
-//! craft_layout's tree walks. `extent::walk_covers` derives `covers` for
+//! extents and drawn rectangles of this frame) are the host's. `extent::walk_covers` derives `covers` for
 //! that view from what each element's stored extent keeps.
 #![allow(unexpected_cfgs)]
 

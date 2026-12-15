@@ -8,6 +8,7 @@
 
 pub(crate) mod sweep;
 pub(crate) mod outline;
+mod shaped_lines;
 
 /// A plain 16 px format, for tests.
 #[cfg(test)]
@@ -1297,19 +1298,19 @@ pub(crate) struct ShapedRow {
 /// The rows an element's outline leaves its text (`GEOMETRY.md` §6): each
 /// line band of the content box (`line_height` tall, from its top) that the
 /// shape (`radius`, corners of exponent `corners`, on the `outer` box) leaves room in, with its span inside
-/// the content box (`craft_layout::band_span`). `content` is the content
+/// the content box (`craft_flat::geometry::band_span`). `content` is the content
 /// box relative to the outer box: left, top, width, height.
 pub(crate) fn shaped_rows(radius: [f32; 4], corners: f32, outer: [f32; 2], content: [f32; 4], line_height: f32) -> Vec<ShapedRow> {
-    let outline = if !radius.iter().any(|&r| r > 0.0) { craft_layout::Outline::Rect }
-        else if corners == 2.0 { craft_layout::Outline::Rounded((radius).map(crate::math::lu)) }
-        else { craft_layout::Outline::Superellipse((radius).map(crate::math::lu), crate::math::factor(corners)) };
+    let outline = if !radius.iter().any(|&r| r > 0.0) { craft_flat::declare::Outline::Rect }
+        else if corners == 2.0 { craft_flat::declare::Outline::Rounded((radius).map(crate::math::len)) }
+        else { craft_flat::declare::Outline::Superellipse((radius).map(crate::math::len), crate::math::factor(corners).units()) };
     let [left, top, width, height] = content;
     let mut rows = Vec::new();
     if !(line_height > 0.0) { return rows; }
     let count = libm::floorf((height / line_height) + 1e-4).max(0.0) as u32;
     for row in 0..count {
         let y0 = top + row as f32 * line_height;
-        let Some([l, r]) = craft_layout::band_span(outline, crate::math::lu(outer[0]), crate::math::lu(outer[1]), crate::math::lu(y0), crate::math::lu((y0 + line_height).min(outer[1]))) else { continue };
+        let Some([l, r]) = craft_flat::geometry::band_span(outline, crate::math::len(outer[0]), crate::math::len(outer[1]), crate::math::len(y0), crate::math::len((y0 + line_height).min(outer[1]))).map(|s| s.map(craft_flat::declare::Lu::from_units)) else { continue };
         let (start, end) = (l.max(crate::math::lu(left)), r.min(crate::math::lu(left + width)));
         if end > start {
             rows.push(ShapedRow { row, offset: crate::math::px(start - crate::math::lu(left)), width: crate::math::px(end - start) });
@@ -1319,7 +1320,7 @@ pub(crate) fn shaped_rows(radius: [f32; 4], corners: f32, outer: [f32; 2], conte
 }
 
 /// A paragraph broken on the rows its element's outline leaves
-/// (`craft_layout::shaped_lines`): row `i` of the kernel is `rows[i]`, and
+/// (`craft_flat::declare::shaped_lines`): row `i` of the kernel is `rows[i]`, and
 /// rows past them take the content box's width.
 struct ShapedParagraph<'a> {
     paragraph: &'a Paragraph,
@@ -1328,7 +1329,7 @@ struct ShapedParagraph<'a> {
     slack: f32,
 }
 
-impl craft_layout::shaped_lines::BreakSource for ShapedParagraph<'_> {
+impl shaped_lines::BreakSource for ShapedParagraph<'_> {
     fn glyphs(&self) -> u32 { self.paragraph.shaped.len() as u32 }
 
     fn break_count(&self) -> usize { self.paragraph.shaped.breaks.len() }
@@ -1582,9 +1583,9 @@ impl TextBlock {
 
     /// The lines when they follow the element's outline (`GEOMETRY.md` §6):
     /// `rows` are the rows its shape leaves room on, in order, each with its
-    /// span in the content box (`craft_layout::band_span`); lines break
+    /// span in the content box (`craft_flat::declare::band_span`); lines break
     /// greedily on them through the verified kernel
-    /// (`craft_layout::shaped_lines`), and lines past them take `width`, the
+    /// (`craft_flat::declare::shaped_lines`), and lines past them take `width`, the
     /// content box's. A row too narrow for the next word is left empty when
     /// a later row holds it, so words split only where no row would. As
     /// `lines_within`, a device pixel of slack keeps the breaks of a snapped
@@ -1602,7 +1603,7 @@ impl TextBlock {
         };
         for (index, paragraph) in self.paragraphs.iter().enumerate() {
             let source = ShapedParagraph { paragraph, rows: rows.get(taken..).unwrap_or(&[]), width, slack };
-            let spans = craft_layout::shaped_lines::break_lines(&source, 0);
+            let spans = shaped_lines::break_lines(&source, 0);
             if spans.is_empty() {
                 lines.push(Line { paragraph: index as u32, start: 0, end: 0, width: 0.0, shape: Some(row_at(taken)) });
                 taken += 1;

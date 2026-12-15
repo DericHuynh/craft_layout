@@ -1,18 +1,15 @@
-//! craft_flat as the scene's layout engine, where it carries the tree.
+//! craft_flat as the scene's layout engine.
 //!
-//! The layout rule keeps a craft_flat [`Tree`] beside its craft_layout
-//! adapter and hands both the same edits. While craft_flat carries every
-//! element, a run solves with it ([`Tree::solve_changes`]) and publishes
-//! its rectangles, snapped to the pixel grid as craft_layout snaps them;
-//! while any element uses what craft_flat lacks, the run is the adapter's
-//! (which has every edit, so it is current whichever ran last). The two
-//! give the same rectangles wherever both carry a tree (craft_ui's suite).
+//! The layout rule keeps a craft_flat [`Tree`] and hands it the scene's
+//! edits; a run solves with it ([`Tree::solve_changes`]) and publishes its
+//! rectangles, snapped to the pixel grid.
 //!
 //! Each element's parameters become a declaration through
 //! `craft_flat::layout_params::spec_of`, which takes them only where the
 //! round trip gives them back exactly; its content becomes the staircase
-//! of its measured sizes. An element craft_flat cannot carry is held as a
-//! plain column, keeping the tree's shape.
+//! of its measured sizes. An element whose declarations craft_flat does
+//! not carry is held as a plain column, keeping the tree's shape, and
+//! listed with the reason ([`Flat::uncarried`]).
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -21,7 +18,7 @@ use alloc::vec::Vec;
 
 use craft_flat::layout_params::{spec_of, Content};
 use craft_flat::{Decl, Len, Node as FlatNode, Shaped, Spec, Stack, Tree, WalkStep};
-use craft_layout::{ChildrenLayout, LayoutParams, Lu, Size, TextContent, Xy, XyRect};
+use craft_flat::declare::{ChildrenLayout, LayoutParams, Lu, Size, TextContent, Xy, XyRect};
 
 use crate::{El, Lent};
 
@@ -54,8 +51,6 @@ pub(crate) trait View {
     fn measurer(&self, _el: El) -> Option<(craft_flat::Measurer, u64)> { None }
     /// Whether its content wraps.
     fn wraps(&self, el: El) -> bool;
-    /// Why the style language keeps it from craft_flat, if it does.
-    fn refused(&self, el: El, params: &LayoutParams) -> Option<String>;
     /// What a spec is made from, read at once.
     fn facts(&self, el: El) -> Facts<'_> {
         let params = self.params(el);
@@ -63,7 +58,6 @@ pub(crate) trait View {
         let text = params.as_ref().is_some_and(|p| p.measure.text != TextContent::None);
         Facts {
             shared: None,
-            refused: self.refused(el, params.as_deref().unwrap_or(&LayoutParams::DEFAULT)),
             parent_free: false,
             measurer: if text { self.measurer(el) } else { None },
             params, parent, children: self.children(el).take(2).count(), content: self.has_content(el), wraps: self.wraps(el),
@@ -84,9 +78,6 @@ pub(crate) struct Facts<'a> {
     /// Its parameters as one shared record, where the language shares
     /// them (`Grammar::shared_params`).
     pub shared: Option<alloc::sync::Arc<LayoutParams>>,
-    /// Why the language keeps it from craft_flat, as declared
-    /// (`View::refused` of its own parameters).
-    pub refused: Option<String>,
     /// Whether its parent lays its children out freely: given by
     /// [`Flat::declared`] (a parent is declared before its children).
     pub parent_free: bool,
@@ -96,6 +87,14 @@ pub(crate) struct Facts<'a> {
     pub children: usize,
     pub content: bool,
     pub wraps: bool,
+}
+
+/// What a build or apply did to the tree.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Edits {
+    pub added: usize,
+    pub updated: usize,
+    pub reordered: usize,
 }
 
 /// A child taken out of its place since the last solve (`Flat::lost`).
@@ -122,13 +121,20 @@ pub(crate) struct Flat {
     /// again where its key changed.
     /// `NO_KEY` where none (a key is a counter's value, never that).
     keys: craft_space::Paged<u64>,
-    /// Whether the last run's rectangles were craft_flat's.
+    /// Whether a run has published every rectangle since it was built.
     pub(crate) published: bool,
     /// Nodes the last solve's walks visited.
     pub(crate) visited: usize,
+    /// What the last build or apply did to the tree: nodes added,
+    /// declarations changed, parents whose children were put in order.
+    pub(crate) edits: Edits,
     /// Elements declared with a free layout: their children are free
     /// items, declared again when it stops being free.
     free: alloc::collections::BTreeSet<El>,
+    /// Elements declared with a layout transform: one whose size reads its
+    /// parent's room is carried as its parent's layout allows, so it is
+    /// declared again with its parent.
+    transformed: alloc::collections::BTreeSet<El>,
     /// A walk's scratch: the ancestors of the node it is at (the walk is
     /// in preorder), each with its corner now and before, and its
     /// published (snapped) corner; what a child reads of its parent.
@@ -200,7 +206,7 @@ impl Flat {
         debug_assert_eq!(root, crate::ROOT, "the root in slot 0");
         tree.share_links(space);
         rects.unplace_all();
-        let mut flat = Flat { specs, tree, uncarried, keys: craft_space::Paged::new(), published: false, visited: 0, free: alloc::collections::BTreeSet::new(), above: Vec::new(), open: Vec::new(), marked: Vec::new(), lost: Vec::new(), open_left: Vec::new(), steady: Vec::new(), rects, shifted: Vec::new(), pending: Vec::new(), run: 1, declared_in: Vec::new(), moved_in: Vec::new(), seen: Vec::new(), stamp: 0 };
+        let mut flat = Flat { specs, tree, uncarried, keys: craft_space::Paged::new(), published: false, visited: 0, edits: Edits::default(), free: alloc::collections::BTreeSet::new(), transformed: alloc::collections::BTreeSet::new(), above: Vec::new(), open: Vec::new(), marked: Vec::new(), lost: Vec::new(), open_left: Vec::new(), steady: Vec::new(), rects, shifted: Vec::new(), pending: Vec::new(), run: 1, declared_in: Vec::new(), moved_in: Vec::new(), seen: Vec::new(), stamp: 0 };
         if view.params(root).is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { flat.free.insert(root); }
         flat.map(root, node);
         flat.add_below(view, root);
@@ -283,7 +289,7 @@ impl Flat {
             }
             _ => self.tree.add(parent, before, spec),
         };
-        if let Some(node) = node { self.into_runs(node); }
+        if let Some(node) = node { self.into_runs(node); self.edits.added += 1; }
         match node {
             Some(node) => self.map(el, node),
             None => { self.uncarried.insert(el, "a child of a text".into()); }
@@ -347,6 +353,7 @@ impl Flat {
         facts.parent_free = facts.parent.is_some_and(|p| self.free.contains(&p));
         debug_assert_eq!(facts.parent_free, facts.parent.and_then(|p| view.params(p)).is_some_and(|pp| matches!(pp.layout.arrangement, ChildrenLayout::Free)), "{el:?}'s parent declared as it lays out");
         if facts.params.as_ref().is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { self.free.insert(el); } else { self.free.remove(&el); }
+        if facts.params.as_ref().is_some_and(|p| p.node.transform.is_some()) { self.transformed.insert(el); } else { self.transformed.remove(&el); }
         match spec(view, el, facts, &mut self.specs) {
             Ok(s) => { self.uncarried.remove(&el); s }
             Err(reason) => { self.uncarried.insert(el, reason); (placeholder(), None) }
@@ -358,6 +365,11 @@ impl Flat {
     /// (added, moved, or a parent whose children changed). `false`: the
     /// root changed kind, and the tree is to be built again.
     pub(crate) fn apply(&mut self, view: &impl View, mut touched: Vec<El>, relinked: &[El], moved: &[El]) -> bool {
+        // Elements craft_flat does not carry stand in as plain stacks, a
+        // stand-in an edit around them can leave stale: a tree holding any
+        // is built again, so that it is the inputs' (each one warned of).
+        if !self.uncarried.is_empty() { return false; }
+        self.edits = Edits::default();
         self.run = self.run.wrapping_add(1).max(1);
         for el in moved {
             let i = el.0 as usize;
@@ -382,6 +394,7 @@ impl Flat {
             self.forget_gone();
             self.uncarried.retain(|el, _| view.live(*el));
             self.free.retain(|el| view.live(*el));
+            self.transformed.retain(|el| view.live(*el));
         }
         // Each live touched element, its parent (whose children changed)
         // and, under a free layout, its children: declared again.
@@ -392,6 +405,12 @@ impl Flat {
             if let Some(p) = view.parent(el) { again.push(p); }
             // Free now, or until now (its children free items still).
             if self.free.contains(&el) || view.params(el).is_some_and(|p| matches!(p.layout.arrangement, ChildrenLayout::Free)) { again.extend(view.children(el)); }
+        }
+        // A transformed child of a touched parent: whether its parent's
+        // layout lets it read its room is read again.
+        if !self.transformed.is_empty() {
+            let touched: alloc::collections::BTreeSet<El> = touched.iter().copied().collect();
+            again.extend(self.transformed.iter().copied().filter(|&el| view.live(el) && view.parent(el).is_some_and(|p| touched.contains(&p))));
         }
         self.dedup(&mut again);
         // To place: each relinked element (added, or moved: its parent's
@@ -480,6 +499,7 @@ impl Flat {
             let have: Vec<FlatNode> = self.tree.children(pn).collect();
             if want != have {
                 // The fewest moves: what stands in order stays.
+                self.edits.reordered += 1;
                 self.fold_runs(pn.slot() as u32);
                 for (n, before) in crate::reorder(&have, &want) {
                     self.note_lost(n);
@@ -487,7 +507,7 @@ impl Flat {
                 }
             }
         }
-        true
+        self.uncarried.is_empty()
     }
 
     /// `n` leaves its place: its parent and its corner there, if placed;
@@ -575,18 +595,22 @@ impl Flat {
         let (spec, shape) = self.declared(view, el);
         let same_kind = matches!((self.tree.decl(n), spec.decl), (Decl::Stack(_), Decl::Stack(_)) | (Decl::Grid(_), Decl::Grid(_)) | (Decl::Leaf(_), Decl::Leaf(_)) | (Decl::Text(_), Decl::Text(_)));
         if same_kind {
-            if self.tree.decl(n) != spec.decl || self.tree.item(n) != spec.item { self.tree.set(n, spec); }
+            let mut changed = false;
+            if self.tree.decl(n) != spec.decl || self.tree.item(n) != spec.item { self.tree.set(n, spec); changed = true; }
             match shape {
                 Some(Shape::Steps(steps)) => if self.tree.is_measured(n) || self.tree.shape_of(n).as_deref() != Some(&steps[..]) {
                     self.set_key(el, None);
                     self.tree.set_shape(n, &steps);
+                    changed = true;
                 },
                 Some(Shape::Measured(measure, key)) => if !self.tree.is_measured(n) || self.key(el) != Some(key) {
                     self.set_key(el, Some(key));
                     self.tree.set_measure(n, measure);
+                    changed = true;
                 },
                 None => {}
             }
+            if changed { self.edits.updated += 1; }
             return true;
         }
         let Some(pn) = self.tree.parent(n) else { return false };
@@ -600,17 +624,17 @@ impl Flat {
     }
 
     /// Grid `el`'s tracks as the last solve laid them out, in window
-    /// coordinates (craft_layout's `GridGeometry`; craft_flat's grids fill
+    /// coordinates (craft_flat's grids fill
     /// along x). `None` for an element that is not a shown grid.
-    pub(crate) fn grid_geometry(&self, el: El) -> Option<craft_layout::GridGeometry> {
+    pub(crate) fn grid_geometry(&self, el: El) -> Option<craft_flat::declare::GridGeometry> {
         let [columns, rows] = self.tree.grid_tracks(self.node(el)?)?;
         let corner = self.window_corner(el)?;
         let at = |tracks: Vec<[Len; 2]>, axis: usize| tracks.into_iter().map(|t| t.map(|l| Lu::from_units(l + corner[axis]))).collect();
-        Some(craft_layout::GridGeometry { columns: at(columns, 0), rows: at(rows, 1), main_axis: craft_layout::Axis::X })
+        Some(craft_flat::declare::GridGeometry { columns: at(columns, 0), rows: at(rows, 1), main_axis: craft_flat::declare::Axis::X })
     }
 
     /// The cell grid item `el` was placed in, `[column, row]` (its grid's
-    /// main axis first, as craft_layout's: x).
+    /// main axis first: x).
     pub(crate) fn grid_cell(&self, el: El) -> Option<[u32; 2]> {
         self.window_corner(el)?;
         self.tree.grid_cell(self.node(el)?)
@@ -1000,9 +1024,6 @@ fn spec(view: &impl View, el: El, facts: Facts<'_>, specs: &mut Specs) -> Result
             changed = true;
         }
     }
-    // Refused as declared, or as laid out where that differs.
-    let refused = if changed { view.refused(el, &params) } else { facts.refused };
-    if let Some(reason) = refused { return Err(reason); }
     let text = params.measure.text != TextContent::None;
     if text && children > 0 { return Err("text with children".into()); }
     let content = if text { Content::Measured } else { Content::None };
@@ -1014,6 +1035,13 @@ fn spec(view: &impl View, el: El, facts: Facts<'_>, specs: &mut Specs) -> Result
         }
         _ => specs.of(&params, content, children)?,
     };
+    // Transformed with a size that reads its parent's room: only where
+    // that room does not read it.
+    if let Some(parent) = parent && craft_flat::layout_params::reads_room(&spec) {
+        let parent_params = view.params(parent);
+        let parent_params: &LayoutParams = parent_params.as_deref().unwrap_or(&LayoutParams::DEFAULT);
+        if let Some(reason) = craft_flat::layout_params::parent_refusal(&spec, parent_params) { return Err(reason.into()); }
+    }
     if !text { return Ok((spec, None)); }
     if !facts.content { return Err("text without content".into()) }
     // Measured as the solve asks, where the language can.

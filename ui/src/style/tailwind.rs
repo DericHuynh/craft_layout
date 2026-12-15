@@ -317,7 +317,7 @@ pub trait Tailwind: Styled {
     /// it a circle. Rows or images that should run to the edges want
     /// `overflow_hidden` instead: this rule keeps their boxes off the curve.
     #[inline(always)]
-    fn avoid_corners(self) -> Self { self.op(Op::Containment(craft_layout::Containment::AvoidCorners)) }
+    fn avoid_corners(self) -> Self { self.op(Op::Containment(craft_flat::declare::Containment::AvoidCorners)) }
     /// `avoid_corners`, item by item (`GEOMETRY.md` §4): in a row or
     /// column, only the first and last items clear the corners in full; the
     /// others take only what the rounded edge reaches past the first and
@@ -327,18 +327,18 @@ pub trait Tailwind: Styled {
     /// corners allow at its distance from them (where the grid's
     /// declarations fix how many tracks lie beyond it).
     #[inline(always)]
-    fn avoid_corners_by_item(self) -> Self { self.op(Op::Containment(craft_layout::Containment::AvoidCornersPerItem)) }
+    fn avoid_corners_by_item(self) -> Self { self.op(Op::Containment(craft_flat::declare::Containment::AvoidCornersPerItem)) }
     /// Flow the element's text along its outline (`GEOMETRY.md` §6): each
     /// line takes the width its rounded shape leaves over the line's band,
     /// starting at the shape's edge, so text in a round badge reads as a
-    /// round block. Its lines break greedily (`craft_layout::shaped_lines`,
+    /// round block. Its lines break greedily (`craft_flat::declare::shaped_lines`,
     /// verified); rows the shape leaves no room on are skipped, as is a row
     /// too narrow for the next word when a later row holds it, and lines
     /// past the shape take the full width. Text starts at the top: a block
     /// with more lines than the shape holds runs past it. Give it a definite
     /// height: a content-sized one is measured with box-wide lines.
     #[inline(always)]
-    fn follow_shape(self) -> Self { self.op(Op::Containment(craft_layout::Containment::FollowShape)) }
+    fn follow_shape(self) -> Self { self.op(Op::Containment(craft_flat::declare::Containment::FollowShape)) }
     /// `follow_shape`, with the text block centred down the shape: it starts
     /// on the row that keeps every line inside the shape with the most even
     /// room above and below, as a round sticker or badge sets its words. A
@@ -346,7 +346,7 @@ pub trait Tailwind: Styled {
     /// with `text_ellipsis` either ends inside the shape, its last line cut
     /// with an ellipsis.
     #[inline(always)]
-    fn follow_shape_center(self) -> Self { self.op(Op::Containment(craft_layout::Containment::FollowShapeCenter)) }
+    fn follow_shape_center(self) -> Self { self.op(Op::Containment(craft_flat::declare::Containment::FollowShapeCenter)) }
     /// A color for the top border only (`border-t-color`).
     #[inline(always)]
     fn border_t_color(self, color: impl Into<Color>) -> Self { self.op(Op::BorderColor(T, color.into())) }
