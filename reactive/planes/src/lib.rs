@@ -80,6 +80,8 @@ mod shared;
 mod measured;
 pub mod runs;
 pub use measured::Measured;
+mod ranked;
+pub use ranked::Ranked;
 #[cfg(feature = "std")]
 pub use shared::{SharedCx, Writer};
 #[cfg(feature = "std")]

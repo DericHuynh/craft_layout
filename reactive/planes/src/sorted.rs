@@ -130,27 +130,6 @@ impl<K: Ord + Clone> Sorted<K> {
         found.then(|| block.slots[i])
     }
 
-    /// The index of `pairs`, rising by key with no key twice: filled
-    /// block after block, no search.
-    pub(crate) fn from_sorted(pairs: impl IntoIterator<Item = (K, u32)>) -> Self {
-        let mut out = Sorted::new();
-        let mut block: Block<K> = Block { keys: Vec::with_capacity(BLOCK), slots: Vec::with_capacity(BLOCK) };
-        for (key, slot) in pairs {
-            if block.keys.len() == BLOCK {
-                let full = core::mem::replace(&mut block, Block { keys: Vec::with_capacity(BLOCK), slots: Vec::with_capacity(BLOCK) });
-                out.fences.push(full.keys.last().expect("a full block").clone());
-                out.blocks.push(full);
-            }
-            debug_assert!(block.keys.last().or(out.fences.last()).is_none_or(|last| *last < key), "keys rising");
-            block.keys.push(key);
-            block.slots.push(slot);
-        }
-        if let Some(last) = block.keys.last() {
-            out.fences.push(last.clone());
-            out.blocks.push(block);
-        }
-        out
-    }
 
     /// `key`'s slot, made by `make` if it has none; whether it was made.
     pub(crate) fn get_or_insert(&mut self, key: K, make: impl FnOnce() -> u32) -> (u32, bool) {

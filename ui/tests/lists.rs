@@ -377,3 +377,62 @@ fn queries_over_a_selection_do_only_the_work_their_entries_need() {
     assert_eq!(by_runs.get() - by0, 2, "an edit runs the key for the entries edited");
     assert_eq!(map_runs.get() - map0, 2);
 }
+
+/// An order's changes by place (`Order::splices`), replayed on a copy of
+/// its keys, give its keys: for a filter, a sort and a group, through
+/// inserts, removals and edits that move entries, a few or many at once.
+#[test]
+fn splices_replayed_give_the_order() {
+    use craft_ui::rx::{Order, Shown, Splice};
+    use std::cell::{Cell, RefCell};
+    #[derive(Clone, PartialEq, Debug)]
+    struct It { rank: u32, kind: u8 }
+    let checks = std::rc::Rc::new(Cell::new(0usize));
+    let replays = std::rc::Rc::new(Cell::new(0usize));
+    let (seen, replayed) = (checks.clone(), replays.clone());
+    let mut app = Harness::rx(400.0, 400.0, move |cx| {
+        let items = cx.keyed::<u32, It>();
+        for k in 0..40u32 { cx.insert(items, k, It { rank: (k * 7) % 13, kind: (k % 3) as u8 }); }
+        let open = cx.filter(items, |_, i| i.kind != 0);
+        let sorted = cx.sort_by(open, |_, i| i.rank);
+        let groups = cx.group_by(items, |_, i| i.kind);
+        let orders: Vec<Box<dyn Order<'_, u32> + '_>> = vec![open.order().unwrap(), sorted.order().unwrap(), groups.group(1).order().unwrap()];
+        for order in orders {
+            let order: &dyn Order<'_, u32> = &**cx.alloc(order);
+            let model: &RefCell<Vec<u32>> = cx.alloc(RefCell::new(Vec::new()));
+            let since: &Cell<u64> = cx.alloc(Cell::new(0));
+            let (seen, replayed) = (seen.clone(), replayed.clone());
+            cx.effect(move |cx| order.stamp(cx), move |cx, _| {
+                let (ops, now) = order.splices(cx, since.get());
+                since.set(now);
+                let mut m = model.borrow_mut();
+                match ops {
+                    Some(ops) => for op in ops { replayed.set(replayed.get() + 1); match op { Splice::Out(i) => { m.remove(i); } Splice::In(i, k) => m.insert(i, k) } },
+                    None => *m = order.keys(cx),
+                }
+                assert_eq!(*m, order.keys(cx));
+                assert_eq!(order.len(cx), m.len());
+                for (i, k) in m.iter().enumerate() { assert_eq!(order.place(cx, k), Some(i)); }
+                assert_eq!(order.keys_at(cx, 3, 9), m[3.min(m.len())..9.min(m.len())]);
+                seen.set(seen.get() + 1);
+            });
+        }
+        let step = cx.input(0u64);
+        column().child(Button::new(Text::untranslated("Step")).id(Ids::More).on_click(move |cx| {
+            cx[step] += 1;
+            let mut seed = cx[step].wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+            let mut rand = |n: u64| { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; seed % n };
+            // Mostly a few changes; now and then many (built whole).
+            let n = if rand(5) == 0 { 30 } else { 1 + rand(3) };
+            for _ in 0..n {
+                let k = rand(60) as u32;
+                match rand(3) {
+                    0 => { cx.remove(items, &k); }
+                    _ => { cx.insert(items, k, It { rank: rand(13) as u32, kind: rand(3) as u8 }); }
+                }
+            }
+        })).into()
+    });
+    for _ in 0..200 { app.click(Ids::More); }
+    assert!(checks.get() > 300 && replays.get() > 300, "the orders were checked: {}, ops replayed: {}", checks.get(), replays.get());
+}

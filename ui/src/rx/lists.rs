@@ -29,7 +29,7 @@
 
 #[allow(unused_imports)]
 use super::*;
-use alloc::collections::BTreeSet;
+use craft_planes::Ranked;
 
 /// A cell made in a view's scope, as a feature struct keeps it
 /// (`draft: InputRef<'b, String>`): `Input<'b, T>`, the same
@@ -78,22 +78,29 @@ pub struct Selection<'b, K: 'static, V: 'static, S: 'static = ()> {
     /// choice).
     kept: Projection<'b, K, ()>,
     /// The kept keys in order, caught up per changed entry.
-    order: RefCell<Tally<K, S, BTreeSet<(S, K)>>>,
+    order: RefCell<Tally<K, S, Ranked<(S, K)>>>,
+    /// Where keys went out and came in, as the order caught up.
+    log: RefCell<Log<Splice<K>>>,
 }
 
 impl<'b, K: Ord + Clone + 'static, V: 'static, S: Ord + Clone + 'static> Selection<'b, K, V, S> {
     /// Its order, caught up with the entries whose rank changed.
-    fn sorted<'c, R>(&self, cx: &Ctx<'c>, read: impl FnOnce(&BTreeSet<(S, K)>) -> R) -> R where 'b: 'c {
+    fn sorted<'c, R>(&self, cx: &Ctx<'c>, read: impl FnOnce(&Ranked<(S, K)>) -> R) -> R where 'b: 'c {
         self.catch_up(cx, false);
         read(&self.order.borrow().state)
     }
     /// Its order caught up; with `defer`, a change to many entries only
     /// marks it to build again when next read whole.
     fn catch_up<'c>(&self, cx: &Ctx<'c>, defer: bool) where 'b: 'c {
-        self.order.borrow_mut().catch_up_or(cx, self.ranks, |sorted, key, old, new| {
-            if let Some(old) = old { sorted.remove(&(old.clone(), key.clone())); }
-            if let Some(new) = new { sorted.insert((new.clone(), key.clone())); }
-        }, Some(|last: &BTreeMap<K, S>| last.iter().map(|(k, s)| (s.clone(), k.clone())).collect()), defer);
+        let mut order = self.order.borrow_mut();
+        let mut log = self.log.borrow_mut();
+        let from = order.since;
+        log.begin(from);
+        let per_key = order.catch_up_or(cx, self.ranks, |sorted, key, old, new| {
+            log.ops.extend(place(sorted, key, old, new));
+        }, Some(|last: &BTreeMap<K, S>| last.iter().map(|(k, s)| (s.clone(), k.clone())).collect::<Ranked<_>>()), defer);
+        let len = order.state.len();
+        log.end(order.since, per_key, len);
     }
     /// Whether its order is its keys' (a rank with one value: a type of
     /// no size has one value, and so every rank is equal).
@@ -112,7 +119,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static, S: Ord + Clone + 'static> Selecti
     /// Whether it keeps none.
     pub fn is_empty<'c>(&self, cx: &Ctx<'c>) -> bool where 'b: 'c { self.len(cx) == 0 }
     /// `n` of its keys from the `start`th, in order.
-    pub fn range<'c>(&self, cx: &Ctx<'c>, start: usize, n: usize) -> Vec<K> where 'b: 'c { self.sorted(cx, |s| s.iter().skip(start).take(n).map(|(_, k)| k.clone()).collect()) }
+    pub fn range<'c>(&self, cx: &Ctx<'c>, start: usize, n: usize) -> Vec<K> where 'b: 'c { self.sorted(cx, |s| s.iter_from(start).take(n).map(|(_, k)| k.clone()).collect()) }
 }
 
 /// Some entries of a selection by place ([`Ui::window`], [`Ui::first`]):
@@ -150,39 +157,106 @@ struct Tally<K, C, St> {
 impl<K: Ord + Clone + 'static, C: Clone + 'static, St: Default> Tally<K, C, St> {
     fn new() -> Self { Tally { since: 0, last: BTreeMap::new(), state: St::default(), stale: false } }
     fn catch_up<'b, 'c>(&mut self, cx: &Ctx<'c>, contributions: Projection<'b, K, C>, apply: impl FnMut(&mut St, &K, Option<&C>, Option<&C>)) where 'b: 'c {
-        self.catch_up_or(cx, contributions, apply, None::<fn(&BTreeMap<K, C>) -> St>, false)
+        self.catch_up_or(cx, contributions, apply, None::<fn(&BTreeMap<K, C>) -> St>, false);
     }
 
     /// As `catch_up`; with `whole`, a change to many entries (one in
     /// `WHOLE` or more) builds the state from every contribution at once
     /// instead of applying each, or with `defer` leaves it stale, to build
     /// when next caught up without.
-    fn catch_up_or<'b, 'c>(&mut self, cx: &Ctx<'c>, contributions: Projection<'b, K, C>, mut apply: impl FnMut(&mut St, &K, Option<&C>, Option<&C>), whole: Option<impl FnOnce(&BTreeMap<K, C>) -> St>, defer: bool) where 'b: 'c {
+    /// Whether it was caught up per changed entry (`apply` for each, in
+    /// turn), not built whole or left stale.
+    fn catch_up_or<'b, 'c>(&mut self, cx: &Ctx<'c>, contributions: Projection<'b, K, C>, mut apply: impl FnMut(&mut St, &K, Option<&C>, Option<&C>), whole: Option<impl FnOnce(&BTreeMap<K, C>) -> St>, defer: bool) -> bool where 'b: 'c {
         let (changed, now) = cx.changed_since(contributions, self.since);
         self.since = now;
         let changed = match (changed, whole) {
             (changed, Some(whole)) if self.stale || changed.as_ref().is_some_and(|keys| keys.len() * WHOLE >= self.last.len().max(1)) => {
-                if defer { self.stale = true; return; }
+                if defer { self.stale = true; return false; }
                 self.stale = false;
                 self.last = cx.iter(contributions).map(|(k, c)| (k.clone(), c.clone())).collect();
                 self.state = whole(&self.last);
-                return;
+                return false;
             }
             (changed, _) => changed,
         };
         match changed {
-            Some(keys) => for key in keys {
-                let old = self.last.remove(&key);
-                let new = cx.get(contributions, &key).cloned();
-                apply(&mut self.state, &key, old.as_ref(), new.as_ref());
-                if let Some(new) = new { self.last.insert(key, new); }
-            },
+            Some(keys) => {
+                for key in keys {
+                    let old = self.last.remove(&key);
+                    let new = cx.get(contributions, &key).cloned();
+                    apply(&mut self.state, &key, old.as_ref(), new.as_ref());
+                    if let Some(new) = new { self.last.insert(key, new); }
+                }
+                true
+            }
             None => {
                 self.state = St::default();
                 self.last = cx.iter(contributions).map(|(k, c)| (k.clone(), c.clone())).collect();
                 for (k, c) in &self.last { apply(&mut self.state, k, None, Some(c)); }
+                false
             }
         }
+    }
+}
+
+/// A change to a list's order by place, as a windowed list replays it on
+/// its rows' heights: the key at a place went out, or a key came in at
+/// one (each place in the order as it is just then).
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Splice<K> {
+    Out(usize),
+    In(usize, K),
+}
+
+/// `key`'s entry in `sorted` moved from rank `old` to rank `new` (either
+/// none): the splices that does.
+fn place<S: Ord + Clone, K: Ord + Clone>(sorted: &mut Ranked<(S, K)>, key: &K, old: Option<&S>, new: Option<&S>) -> impl Iterator<Item = Splice<K>> {
+    let out = old.and_then(|old| {
+        let item = (old.clone(), key.clone());
+        let i = sorted.rank_of(&item)?;
+        sorted.remove(&item);
+        Some(Splice::Out(i))
+    });
+    let put = new.map(|new| {
+        let item = (new.clone(), key.clone());
+        let i = sorted.rank_before(&item);
+        sorted.insert(item);
+        Splice::In(i, key.clone())
+    });
+    out.into_iter().chain(put)
+}
+
+/// The splices of an order's last catch-ups, to replay from any count
+/// they started at: none past a catch-up that built the order whole, nor
+/// more than a share of the order (a reader that far behind builds its
+/// rows again).
+struct Log<T> {
+    /// Each catch-up's count before it, and its first op.
+    marks: Vec<(u64, usize)>,
+    ops: Vec<T>,
+    /// The count after the last.
+    to: u64,
+}
+
+impl<T: Clone> Log<T> {
+    fn new() -> Self { Log { marks: Vec::new(), ops: Vec::new(), to: 0 } }
+    /// A catch-up from count `from`.
+    fn begin(&mut self, from: u64) {
+        if self.to != from { self.marks.clear(); self.ops.clear(); }
+        self.marks.push((from, self.ops.len()));
+    }
+    /// It ended at count `to`, per key or not, the order `len` long.
+    fn end(&mut self, to: u64, per_key: bool, len: usize) {
+        if !per_key || self.ops.len() > 64 + len / 4 { self.marks.clear(); self.ops.clear(); }
+        if let Some(&(from, at)) = self.marks.last() && from == to && at == self.ops.len() { self.marks.pop(); }
+        self.to = to;
+    }
+    /// The ops since count `since`: none when not kept.
+    fn since(&self, since: u64) -> Option<Vec<T>> {
+        if since == self.to { return Some(Vec::new()); }
+        let &(_, at) = self.marks.iter().find(|(from, _)| *from == since)?;
+        Some(self.ops[at..].to_vec())
     }
 }
 
@@ -192,19 +266,27 @@ impl<K: Ord + Clone + 'static, C: Clone + 'static, St: Default> Tally<K, C, St> 
 pub struct Groups<'b, K: 'static, V: 'static, G: 'static, R: 'static> {
     source: Keyed<'b, K, V>,
     of: Projection<'b, K, (G, R)>,
-    tally: RefCell<Tally<K, (G, R), BTreeMap<G, BTreeSet<(R, K)>>>>,
+    tally: RefCell<Tally<K, (G, R), BTreeMap<G, Ranked<(R, K)>>>>,
+    /// Where keys went out of a group and came in, as the groups caught up.
+    log: RefCell<Log<(G, Splice<K>)>>,
 }
 
 impl<'b, K: Ord + Clone + 'static, V: 'static, G: Ord + Clone + 'static, R: Ord + Clone + 'static> Groups<'b, K, V, G, R> {
-    fn read<T>(&self, cx: &Ctx<'b>, read: impl FnOnce(&BTreeMap<G, BTreeSet<(R, K)>>) -> T) -> T {
+    fn read<T>(&self, cx: &Ctx<'b>, read: impl FnOnce(&BTreeMap<G, Ranked<(R, K)>>) -> T) -> T {
         let mut tally = self.tally.borrow_mut();
-        tally.catch_up(cx, self.of, |groups, key, old, new| {
+        let mut log = self.log.borrow_mut();
+        log.begin(tally.since);
+        let per_key = tally.catch_up_or(cx, self.of, |groups, key, old, new| {
             if let Some((g, r)) = old && let Some(set) = groups.get_mut(g) {
-                set.remove(&(r.clone(), key.clone()));
+                log.ops.extend(place(set, key, Some(r), None).map(|op| (g.clone(), op)));
                 if set.is_empty() { groups.remove(g); }
             }
-            if let Some((g, r)) = new { groups.entry(g.clone()).or_default().insert((r.clone(), key.clone())); }
-        });
+            if let Some((g, r)) = new {
+                log.ops.extend(place(groups.entry(g.clone()).or_default(), key, None, Some(r)).map(|op| (g.clone(), op)));
+            }
+        }, None::<fn(&BTreeMap<K, (G, R)>) -> BTreeMap<G, Ranked<(R, K)>>>, false);
+        let len = tally.last.len();
+        log.end(tally.since, per_key, len);
         read(&tally.state)
     }
     #[doc(hidden)]
@@ -319,6 +401,15 @@ pub trait Order<'b, K> {
     fn source_changed(&self, cx: &Ctx<'b>, since: u64) -> (Option<Vec<K>>, u64);
     /// Whether the source holds `key`.
     fn in_source(&self, cx: &Ctx<'b>, key: &K) -> bool;
+    /// How many keys show.
+    fn len(&self, cx: &Ctx<'b>) -> usize;
+    /// The shown keys at places `a..b`.
+    fn keys_at(&self, cx: &Ctx<'b>, a: usize, b: usize) -> Vec<K>;
+    /// Where `key` shows, from 0: O(log n).
+    fn place(&self, cx: &Ctx<'b>, key: &K) -> Option<usize>;
+    /// The order's changes by place since count `since` (`None`: not
+    /// kept, read it whole), and the count now: the count is `stamp`'s.
+    fn splices(&self, cx: &Ctx<'b>, since: u64) -> (Option<Vec<Splice<K>>>, u64);
 }
 
 impl<'s: 'b, 'b, K: Ord + Clone + 'static, V: 'static, S: Ord + Clone + 'static> Order<'b, K> for &'s Selection<'s, K, V, S> {
@@ -328,8 +419,8 @@ impl<'s: 'b, 'b, K: Ord + Clone + 'static, V: 'static, S: Ord + Clone + 'static>
         cx.changed_since(self.ranks, since)
     }
     fn next(&self, cx: &Ctx<'b>, key: &K) -> Option<Option<K>> {
-        let rank = cx.get(self.ranks, key)?.clone();
-        Some(self.sorted(cx, |s| s.range((core::ops::Bound::Excluded((rank, key.clone())), core::ops::Bound::Unbounded)).next().map(|(_, k)| k.clone())))
+        let i = Order::place(self, cx, key)?;
+        Some(self.sorted(cx, |s| s.nth(i + 1).map(|(_, k)| k.clone())))
     }
     fn keys(&self, cx: &Ctx<'b>) -> Vec<K> { Selection::keys(self, cx) }
     fn is_empty(&self, cx: &Ctx<'b>) -> bool { Selection::is_empty(self, cx) }
@@ -339,6 +430,17 @@ impl<'s: 'b, 'b, K: Ord + Clone + 'static, V: 'static, S: Ord + Clone + 'static>
     fn source_stamp(&self, cx: &Ctx<'b>) -> u64 { cx.changed_since(self.source, u64::MAX).1 }
     fn source_changed(&self, cx: &Ctx<'b>, since: u64) -> (Option<Vec<K>>, u64) { cx.changed_since(self.source, since) }
     fn in_source(&self, cx: &Ctx<'b>, key: &K) -> bool { cx.get(self.source, key).is_some() }
+    fn len(&self, cx: &Ctx<'b>) -> usize { Selection::len(self, cx) }
+    fn keys_at(&self, cx: &Ctx<'b>, a: usize, b: usize) -> Vec<K> { self.range(cx, a, b.saturating_sub(a)) }
+    fn place(&self, cx: &Ctx<'b>, key: &K) -> Option<usize> {
+        let rank = cx.get(self.ranks, key)?.clone();
+        self.sorted(cx, |s| s.rank_of(&(rank, key.clone())))
+    }
+    fn splices(&self, cx: &Ctx<'b>, since: u64) -> (Option<Vec<Splice<K>>>, u64) {
+        self.catch_up(cx, false);
+        let log = self.log.borrow();
+        (log.since(since), log.to)
+    }
 }
 
 impl<'b, K: Ord + Clone + 'static, V: 'static, G: Ord + Clone + 'static, R: Ord + Clone + 'static> Order<'b, K> for Group<'b, K, V, G, R> {
@@ -350,7 +452,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static, G: Ord + Clone + 'static, R: Ord 
     fn next(&self, cx: &Ctx<'b>, key: &K) -> Option<Option<K>> {
         let (group, rank) = cx.get(self.groups.of, key)?.clone();
         if group != self.group { return None; }
-        Some(self.groups.read(cx, |g| g.get(&group).and_then(|s| s.range((core::ops::Bound::Excluded((rank, key.clone())), core::ops::Bound::Unbounded)).next().map(|(_, k)| k.clone()))))
+        Some(self.groups.read(cx, |g| g.get(&group).and_then(|s| s.nth(s.rank_of(&(rank, key.clone()))? + 1).map(|(_, k)| k.clone()))))
     }
     fn keys(&self, cx: &Ctx<'b>) -> Vec<K> { self.groups.keys_in(cx, &self.group) }
     fn is_empty(&self, cx: &Ctx<'b>) -> bool { self.groups.len_in(cx, &self.group) == 0 }
@@ -360,6 +462,20 @@ impl<'b, K: Ord + Clone + 'static, V: 'static, G: Ord + Clone + 'static, R: Ord 
     fn source_stamp(&self, cx: &Ctx<'b>) -> u64 { cx.changed_since(self.groups.source, u64::MAX).1 }
     fn source_changed(&self, cx: &Ctx<'b>, since: u64) -> (Option<Vec<K>>, u64) { cx.changed_since(self.groups.source, since) }
     fn in_source(&self, cx: &Ctx<'b>, key: &K) -> bool { cx.get(self.groups.source, key).is_some() }
+    fn len(&self, cx: &Ctx<'b>) -> usize { self.groups.len_in(cx, &self.group) }
+    fn keys_at(&self, cx: &Ctx<'b>, a: usize, b: usize) -> Vec<K> {
+        self.groups.read(cx, |g| g.get(&self.group).map(|s| s.iter_from(a).take(b.saturating_sub(a)).map(|(_, k)| k.clone()).collect()).unwrap_or_default())
+    }
+    fn place(&self, cx: &Ctx<'b>, key: &K) -> Option<usize> {
+        let (group, rank) = cx.get(self.groups.of, key)?.clone();
+        if group != self.group { return None; }
+        self.groups.read(cx, |g| g.get(&group)?.rank_of(&(rank, key.clone())))
+    }
+    fn splices(&self, cx: &Ctx<'b>, since: u64) -> (Option<Vec<Splice<K>>>, u64) {
+        self.groups.read(cx, |_| ());
+        let log = self.groups.log.borrow();
+        (log.since(since).map(|ops| ops.into_iter().filter(|(g, _)| *g == self.group).map(|(_, op)| op).collect()), log.to)
+    }
 }
 
 impl<'s: 'b, 'b, K: Ord + Clone + 'static, V: 'static> Shown<'b, K, V> for Keyed<'s, K, V> {
@@ -470,7 +586,7 @@ impl<'b> Ui<'b> {
     /// board's columns by status), each group in `source`'s order.
     pub fn group_by<Q: Query<'b>, G: Ord + Clone + 'static>(&mut self, source: Q, by: impl Fn(&Ctx<'b>, &Q::Value) -> G + 'b) -> &'b Groups<'b, Q::Key, Q::Value, G, Q::Rank> {
         let of = source.collection().iter().filter_map(move |cx, k, v| source.rank(cx, k).map(|r| (by(cx, v), r))).collect(&mut self.0);
-        self.alloc(Groups { source: source.collection(), of, tally: RefCell::new(Tally::new()) })
+        self.alloc(Groups { source: source.collection(), of, tally: RefCell::new(Tally::new()), log: RefCell::new(Log::new()) })
     }
     /// What `f` makes of each entry `source` keeps, per key, made again
     /// only for an entry that changed (or whose cells `f` read did):
@@ -489,6 +605,6 @@ impl<'b> Ui<'b> {
     fn ranked<K: Ord + Clone + 'static, V: 'static, S: Ord + Clone + 'static>(&mut self, source: Keyed<'b, K, V>, pick: impl Fn(&Ctx<'b>, &K, &V) -> Option<S> + 'b) -> &'b Selection<'b, K, V, S> {
         let ranks = source.iter().filter_map(move |cx, k, v| pick(cx, k, v)).collect(&mut self.0);
         let kept = ranks.iter().filter_map(|_, _, _| Some(())).collect(&mut self.0);
-        self.alloc(Selection { source, ranks, kept, order: RefCell::new(Tally::new()) })
+        self.alloc(Selection { source, ranks, kept, order: RefCell::new(Tally::new()), log: RefCell::new(Log::new()) })
     }
 }
