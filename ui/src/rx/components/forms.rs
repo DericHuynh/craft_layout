@@ -344,6 +344,9 @@ impl<'b> Slider<'b> {
     pub fn min(mut self, min: f32) -> Self { self.min = min; self }
     pub fn max(mut self, max: f32) -> Self { self.max = max; self }
     pub fn step(mut self, step: f32) -> Self { self.step = step; self }
+    /// What assistive technology calls it: a slider shows no words of its
+    /// own, so one without a name is read as just "slider".
+    pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.name = Some(text.into()); self }
 }
 
 impl<'b> From<Slider<'b>> for View<'b> {

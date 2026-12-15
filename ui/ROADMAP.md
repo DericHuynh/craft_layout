@@ -301,9 +301,15 @@ only for its props.
 
 - [ ] **Desktop renderer at parity** with web, tested with the same frame
   checks.
-- [ ] **Accessibility gate.** Every interactive element has a role and a
-  name; focus order matches reading order; contrast (done). Check: a
-  gallery test like the contrast test.
+- [x] **Accessibility gate.** `gallery/tests/accessibility.rs`, on every
+  page: each control a person acts on has a name, nothing takes focus
+  without a control's role, Tab visits every stop in tree order, and that
+  order reads top to bottom and left to right, a column at a time (a
+  stop scrolled out of a list counts where the list ends; a move to
+  another masonry lane may go up). It found unnamed sliders (`Slider`
+  had no way to be named: `accessibility_label`), settings switches, the
+  task list's checkboxes and the design canvas's shapes; all named now.
+  Contrast has its own gate (`contrast.rs`).
 - [ ] **Right-to-left and input methods** across the gallery pages, not
   only in unit tests.
 - [ ] **Screenshot tour** through the testing API on every page (task #63),

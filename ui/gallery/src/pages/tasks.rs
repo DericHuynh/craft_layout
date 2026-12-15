@@ -204,6 +204,7 @@ fn task_row<'c, 'b: 'c>(cx: &mut rx::Sub<'c, 'b>, tasks: rx::Input<'c, Vec<Task>
             rx::button()
                 .id(Ids::Toggle(id))
                 .role(craft_ui::a11y::Role::Checkbox)
+                .aria_label_with(move |cx| Text::data(cx[task].title.clone()))
                 .state(craft_ui::a11y::State::Checked, move |cx| done(cx))
                 .focusable()
                 .size_5()

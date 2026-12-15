@@ -336,12 +336,12 @@ fn ranges<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     let upload = cx.input(64.0f32);
     card()
         .child(card_title(M::Ranges, caption(rx::text(move |cx| M::Percent((cx[volume] + 0.5) as u32)))))
-        .child(Slider::new(volume).id(Ids::Volume).step(5.0))
+        .child(Slider::new(volume).id(Ids::Volume).step(5.0).accessibility_label(M::Volume))
         .child(Progress::new(move |cx| Some(cx[volume])).label(M::Volume))
         .child(Separator::horizontal())
         .child(rx::row().items_center().justify_between().child(caption(rx::label(M::Upload))).child(caption(rx::text(move |cx| M::Megabytes((cx[upload] + 0.5) as u32)))))
         .child(Progress::new(move |cx| Some(cx[upload])).label(M::Upload))
-        .child(Slider::new(upload).id(Ids::Upload).step(1.0))
+        .child(Slider::new(upload).id(Ids::Upload).step(1.0).accessibility_label(M::Upload))
         .child(Alert::new(AlertVariant::Success, M::SavedAsYouChange).title(M::Saved))
 }
 
@@ -540,13 +540,14 @@ fn dates<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
 fn preferences<'b>(cx: &mut rx::Ui<'b>) -> rx::Element<'b> {
     use crate::ui::rx::{caption, card, card_title};
     use rx::components::{Settings, SettingsGroup, SettingsItem, SettingsPage, Switch};
-    let switch = |cx: &mut rx::Ui<'b>, on: bool| Switch::new(cx.input(on));
-    let restore = switch(cx, true);
-    let updates = switch(cx, true);
-    let dark = switch(cx, false);
-    let compact = switch(cx, false);
-    let digest = switch(cx, true);
-    let mentions = switch(cx, true);
+    // Each named as its setting: a switch shows no words of its own.
+    let switch = |cx: &mut rx::Ui<'b>, on: bool, name: M| Switch::new(cx.input(on)).accessibility_label(name);
+    let restore = switch(cx, true, M::RestoreTabs);
+    let updates = switch(cx, true, M::CheckUpdates);
+    let dark = switch(cx, false, M::DarkMode);
+    let compact = switch(cx, false, M::CompactLists);
+    let digest = switch(cx, true, M::Digest);
+    let mentions = switch(cx, true, M::Mentions);
     card()
         .child(card_title(M::PreferencesTitle, caption(rx::label(M::PreferencesHint))))
         .child(rx::div().h(px(380.0)).rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()

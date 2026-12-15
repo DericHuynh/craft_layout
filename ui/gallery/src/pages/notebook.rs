@@ -217,7 +217,7 @@ fn toolbar<'b>(nb: Cells<'b>, whole: rx::Input<'b, bool>, counts: &'b Counts) ->
         .child(Toggle::new(nb.editor.wrap).label(M::Wrap).id(Nb::Wrap))
         .child(Toggle::new(nb.editor.spellcheck).label(M::Spellcheck).id(Nb::Spellcheck))
         .child(Separator::vertical())
-        .child(rx::components::Slider::new(nb.editor.size).range(12.0, 24.0).step(1.0).id(Nb::Size).w(px(96.0)))
+        .child(rx::components::Slider::new(nb.editor.size).range(12.0, 24.0).step(1.0).id(Nb::Size).accessibility_label(M::TextSize).w(px(96.0)))
         .child(rx::div().text_xs().text_color(colors().muted_foreground).child(rx::text(move |cx| {
             counts.bump(2);
             let size = read!(cx, nb, whole, editor.size);
@@ -337,7 +337,7 @@ fn settings<'b>(nb: Cells<'b>) -> rx::View<'b> {
         .content(move |_| rx::div().gap_4()
             .child(Switch::new(nb.editor.spellcheck).label(M::Spellcheck))
             .child(Switch::new(nb.sync.online).label(M::Online).id(Nb::Online))
-            .child(rx::div().gap_2().child(rx::div().text_sm().child(rx::label(M::TextSize))).child(Slider::new(nb.editor.size).range(12.0, 24.0).step(1.0)))
+            .child(rx::div().gap_2().child(rx::div().text_sm().child(rx::label(M::TextSize))).child(Slider::new(nb.editor.size).range(12.0, 24.0).step(1.0).accessibility_label(M::TextSize)))
             .into())
         .into()
 }

@@ -480,7 +480,10 @@ fn shape_view<'c, 'b: 'c>(cx: &mut rx::Ui<'c>, env: &'b Env<'b>, id: u32) -> rx:
     let kind = cx[s.kind];
     env.live[0].set(env.live[0].get() + 1);
     cx.on_cleanup(move |_| env.live[0].set(env.live[0].get() - 1));
+    // A shape is chosen as a button is pressed, and is called by its name
+    // in the layers list.
     let mut el = rx::div().id(Ds::Shape(id as usize)).cursor_pointer().focusable()
+        .role(craft_ui::a11y::Role::Button).aria_label_with(move |cx| rx::Text::data(cx[s.name].clone()))
         .place(At::overlay_with(move |cx, at| { env.bump(0); at.left(px(read!(cx, env, s.x))).top(px(read!(cx, env, s.y))) }))
         .style_with(move |cx, st| { env.bump(0); st.w(px(read!(cx, env, s.w))).h(px(read!(cx, env, s.h))) })
         .style_with(move |cx, st| {
