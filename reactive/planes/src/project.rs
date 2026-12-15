@@ -140,10 +140,29 @@ impl<M: Mode, B: Brand, K: Ord + Clone, V: PartialEq, F: Fn(&Cx<M, B>, &mut Draf
 }
 
 /// `collect` in key order: the chain's items, entry by entry (the noted
-/// entries since it ran; all of them when a cell the stages read changed).
+/// entries since it ran: those written, and those whose stages read a
+/// cell that changed; all of them when such a cell is read by many).
 /// `slots`: each source slot's output slot, as last found (checked by
 /// key before use): a full run writes its entries without a lookup each.
-struct CollectCol<K, V, S> { src: u32, from: Id, out: u32, stage: S, deltas: UnsafeCell<Vec<u32>>, noted: UnsafeCell<Plane>, slots: UnsafeCell<Vec<u32>>, dead: bool, unit: Chunks<MaybeUninit<()>>, _kv: PhantomData<fn() -> (K, V)> }
+struct CollectCol<K, V, S> { src: u32, from: Id, out: u32, stage: S, deltas: UnsafeCell<Vec<u32>>, noted: UnsafeCell<Plane>, slots: UnsafeCell<Vec<u32>>, reads: UnsafeCell<Reads>, dead: bool, unit: Chunks<MaybeUninit<()>>, _kv: PhantomData<fn() -> (K, V)> }
+
+/// Which entries' stages read which cells: `by_cell` (cell, source slot)
+/// pairs, `by_slot` each slot's cells (to drop its pairs when it runs
+/// again). Only stages that read cells fill them.
+#[derive(Default)]
+struct Reads { by_cell: alloc::collections::BTreeSet<(Id, u32)>, by_slot: Vec<Vec<Id>>, live: usize, new: alloc::collections::BTreeSet<Id>, scratch: Vec<Id> }
+
+impl Reads {
+    fn clear(&mut self) { self.by_cell.clear(); for v in &mut self.by_slot { v.clear(); } }
+    /// Slot `s`'s stages read `cells` (those of its run before, dropped).
+    fn set(&mut self, s: u32, cells: &[Id]) {
+        if self.by_slot.len() <= s as usize { if cells.is_empty() { return; } self.by_slot.resize_with(s as usize + 1, Vec::new); }
+        let mine = &mut self.by_slot[s as usize];
+        for &c in mine.iter() { self.by_cell.remove(&(c, s)); }
+        mine.clear();
+        for &c in cells { if self.by_cell.insert((c, s)) { mine.push(c); } }
+    }
+}
 
 impl<M: Mode, B: Brand, K: Ord + Clone, V, S: Stage<M, B, K, V>> Ops<M, B> for CollectCol<K, V, S> where S::Out: Clone + PartialEq {
     fn vals(&self) -> *const () { &self.unit as *const _ as *const () }
@@ -154,23 +173,37 @@ impl<M: Mode, B: Brand, K: Ord + Clone, V, S: Stage<M, B, K, V>> Ops<M, B> for C
         let col = cx.keyed_col::<K, V>(self.src);
         let deltas = unsafe { &mut *self.deltas.get() };
         let noted = unsafe { &mut *self.noted.get() };
+        let reads = unsafe { &mut *self.reads.get() };
+        let old = cx.gr().reads.len();
+        reads.new.clear();
+        // Entry `s`'s stages, what they read kept as its.
+        let apply = |s: u32, key: &K, v: &V, reads: &mut Reads| {
+            let mut into = core::mem::take(&mut reads.scratch);
+            let t = cx.reads_apart(old, &mut reads.new, &mut into, || self.stage.apply(cx, key, v, |t| t.clone()));
+            reads.set(s, &into);
+            reads.scratch = into;
+            t
+        };
         for &s in deltas.iter() { noted.remove(s); }
         if had && !full {
             for s in deltas.drain(..) {
                 let key = &col.keys[s as usize];
-                let now = if cx.g().fams[self.src as usize].marks.get(PRESENT, s) { self.stage.apply(cx, key, unsafe { col.vals[s as usize].assume_init_ref() }, |t| t.clone()) } else { None };
+                let now = if cx.g().fams[self.src as usize].marks.get(PRESENT, s) { apply(s, key, unsafe { col.vals[s as usize].assume_init_ref() }, reads) } else { reads.set(s, &[]); None };
                 cx.out_write::<K, S::Out>(self.out, key, now);
             }
         } else {
             deltas.clear();
+            reads.clear();
             let present = cx.g().fams[self.src as usize].marks.plane(PRESENT);
             let mut seen = Plane::default();
             let slots = unsafe { &mut *self.slots.get() };
             if slots.len() < col.vals.len() { slots.resize(col.vals.len(), u32::MAX); }
+            reads.live = 0;
             for (s, v) in col.vals.iter().enumerate() {
                 if !present.contains(s as u32) { continue; }
+                reads.live += 1;
                 let key = &col.keys[s];
-                if let Some(t) = self.stage.apply(cx, key, unsafe { v.assume_init_ref() }, |t| t.clone()) {
+                if let Some(t) = apply(s as u32, key, unsafe { v.assume_init_ref() }, reads) {
                     let o = {
                         let out = cx.keyed_col::<K, S::Out>(self.out);
                         let o = slots[s];
@@ -189,10 +222,22 @@ impl<M: Mode, B: Brand, K: Ord + Clone, V, S: Stage<M, B, K, V>> Ops<M, B> for C
         self.dead = true;
         self.deltas.get_mut().clear();
         *self.noted.get_mut() = Plane::default();
+        *self.reads.get_mut() = Reads::default();
     }
     fn note(&self, s: u32, _: Option<*const ()>) {
         if !unsafe { &mut *self.noted.get() }.insert(s) { return; }
         unsafe { (*self.deltas.get()).push(s) };
+    }
+    fn cell_changed(&self, x: Id) -> bool {
+        if self.dead { return false; }
+        let reads = unsafe { &*self.reads.get() };
+        // Read by a quarter of the entries or more (or by none of them: a
+        // read outside the stages): everything again, slot by slot.
+        let many = reads.live / 4;
+        let readers = reads.by_cell.range((x, 0)..=(x, u32::MAX));
+        if readers.clone().nth(many).is_some() || readers.clone().next().is_none() { return false; }
+        for &(_, s) in readers { self.note(s, None); }
+        true
     }
 }
 
@@ -297,7 +342,7 @@ impl<K: Ord + Clone, V, S, B: Brand, M: Mode> Chain<K, V, S, B, M> where S: Stag
     pub fn collect(self, cx: &mut Cx<M, B>) -> Projection<K, S::Out, B> where S::Out: Clone + PartialEq + Shares<M> + Outlives<B>, S: Holds<M> + Outlives<B>, V: Shares<M> + Outlives<B>, K: Shares<M> + Outlives<B> {
         let src = fam_of(self.c.id);
         let o = cx.new_output::<K, S::Out>(Sorted::new());
-        let col = Box::new(CollectCol::<K, V, S> { src, from: self.from, out: o, stage: self.s, deltas: UnsafeCell::new(Vec::new()), noted: UnsafeCell::new(Plane::default()), slots: UnsafeCell::new(Vec::new()), dead: false, unit: Chunks::new(), _kv: PhantomData });
+        let col = Box::new(CollectCol::<K, V, S> { src, from: self.from, out: o, stage: self.s, deltas: UnsafeCell::new(Vec::new()), noted: UnsafeCell::new(Plane::default()), slots: UnsafeCell::new(Vec::new()), reads: UnsafeCell::new(Reads::default()), dead: false, unit: Chunks::new(), _kv: PhantomData });
         col.unit.push(MaybeUninit::uninit());
         let p = cx.new_producer(o, col);
         // A sink of its source: noted on its writes; a sum for the marks

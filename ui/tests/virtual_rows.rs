@@ -160,6 +160,35 @@ fn measured_heights_replace_the_estimate() {
     assert_eq!(app.bounds("item 5").y - app.bounds(Ids::List).y, 150.0);
 }
 
+/// Rows filtered out and back keep their measured heights (not the
+/// estimate): the list's length in pixels is the same before and after.
+#[test]
+fn rows_filtered_out_and_back_keep_their_heights() {
+    let mut app = Harness::rx(400.0, 600.0, move |cx| {
+        let items = cx.keyed::<u32, u32>();
+        for k in 0..400u32 { cx.insert(items, k, k); }
+        let odd = cx.input(false);
+        let shown = cx.filter(items, move |cx, v| !cx[odd] || v % 2 == 1);
+        let list = for_each_in(shown).virtualized(10.0).row(cx, |EntryRow { cx, item, .. }| {
+            // Even rows 30 tall, odd rows 50: the estimate is neither.
+            let h = if cx[item] % 2 == 0 { 30.0 } else { 50.0 };
+            text(move |cx| Text::data(format!("item {}", cx[item]))).h(px(h)).into()
+        }).id(Ids::List).h(px(300.0));
+        let tops = list.tops();
+        column()
+            .child(Button::new(Text::untranslated("Odd")).id(Ids::Top).on_click(move |cx| cx[odd] = !cx[odd]))
+            .child(text(move |cx| Text::data(format!("{}", craft_ui::rx::top(cx, tops, 399)))).id(Ids::Full))
+            .child(list).into()
+    });
+    // Every row measured once: scrolled through to the end and back.
+    for _ in 0..90 { app.scroll(Ids::List, 200.0); }
+    for _ in 0..90 { app.scroll(Ids::List, -200.0); }
+    assert_eq!(app.text(Ids::Full), "15950", "row 399's top: 200 * 30 + 199 * 50");
+    app.click(Ids::Top);
+    app.click(Ids::Top);
+    assert_eq!(app.text(Ids::Full), "15950", "the even rows came back at their measured heights");
+}
+
 /// What a windowed selection's changes cost at 10,000 and 100,000 entries
 /// (`cargo test --release --test virtual_rows -- --ignored --nocapture`):
 /// mounting reads every key once; scrolling, inserting, moving and

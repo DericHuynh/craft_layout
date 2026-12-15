@@ -104,10 +104,29 @@ struct RowState<V> {
     landed: bool,
     /// Moves the row's index cell.
     place: crate::rx::HandlerId<usize>,
+    /// Its key left the items but still names an entry (`KeepIn`): kept,
+    /// hidden, to show again.
+    kept: bool,
     tops: Vec<El>,
     value: V,
     at: usize,
     seen: u64,
+}
+
+/// Whether a key that left a region's items still names an entry of the
+/// collection behind them (a page of a selection, a whole collection):
+/// its row is then kept, hidden, as a delta region keeps its rows
+/// (`KEEP`), and goes when the entry does.
+pub(crate) struct KeepIn<'b, K> {
+    has: Box<dyn Fn(&Ctx<'b>, &K) -> bool + 'b>,
+    changed: Box<dyn Fn(&Ctx<'b>, u64) -> (Option<Vec<K>>, u64) + 'b>,
+}
+
+impl<'b, K: Ord + Clone + 'static> KeepIn<'b, K> {
+    /// The entries of `source`.
+    pub(crate) fn entries<V: 'static>(source: Keyed<'b, K, V>) -> Self {
+        KeepIn { has: Box::new(move |cx, k| cx.get(source, k).is_some()), changed: Box::new(move |cx, since| cx.changed_since(source, since)) }
+    }
 }
 
 /// A region's items rule, erased.
@@ -123,10 +142,20 @@ pub(crate) fn region<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'stati
     row: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, V>) -> View<'c> + 'b,
     leave: Option<crate::motion::Motion>,
 ) -> View<'b> {
-    region_erased::<K, V>(Box::new(items), Box::new(row), leave)
+    region_erased::<K, V>(Box::new(items), Box::new(row), leave, None)
 }
 
-fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(items: Items<'b, K, V>, row: RowFn<'b, V>, leave: Option<crate::motion::Motion>) -> View<'b> {
+/// `region`, its rows kept while their keys name entries (`KeepIn`).
+pub(crate) fn region_kept<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(
+    items: impl Fn(&Ctx<'b>) -> Vec<((K, u32), V)> + 'b,
+    row: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, V>) -> View<'c> + 'b,
+    leave: Option<crate::motion::Motion>,
+    keep: Option<KeepIn<'b, K>>,
+) -> View<'b> {
+    region_erased::<K, V>(Box::new(items), Box::new(row), leave, keep)
+}
+
+fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(items: Items<'b, K, V>, row: RowFn<'b, V>, leave: Option<crate::motion::Motion>, keep: Option<KeepIn<'b, K>>) -> View<'b> {
     View(Inner::Keyed(Box::new(move |cx: &mut Ui<'b>, parent: El, anchor: El| {
         let this = cx.this();
         // Rows mount later, from the effect: under the id scope and the
@@ -142,13 +171,57 @@ fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(i
         // it: removal follows the row's own progress, on the animation
         // clock (at once under reduced motion), not a timer of its own.
         let landed: Input<'b, u64> = cx.input(0);
-        cx.rule_effect(move |cx| (items(cx), cx[landed]), move |cx, (items, _)| {
+        let keep: Option<&'b KeepIn<'b, K>> = keep.map(|k| &*cx.alloc(k));
+        // Kept rows' keys, the longest kept first (some may be shown again
+        // since), how many are kept, the most rows shown at once, and the
+        // source's count when kept rows were last checked against it.
+        let kept: &'b RefCell<(alloc::collections::VecDeque<(K, u32)>, usize)> = cx.alloc(RefCell::new((alloc::collections::VecDeque::new(), 0)));
+        let peak: &'b core::cell::Cell<usize> = cx.alloc(core::cell::Cell::new(0));
+        let source_since: &'b core::cell::Cell<u64> = cx.alloc(core::cell::Cell::new(0));
+        // A row that left: kept, hidden, while its key names an entry; else
+        // it goes.
+        let retire = move |cx: &mut Ctx<'b>, key: (K, u32)| {
+            if let Some(keep) = keep && (keep.has)(cx, &key.0) {
+                let tops = {
+                    let mut rows = rows.borrow_mut();
+                    let Some(row) = rows.get_mut(&key) else { return };
+                    row.kept = true;
+                    row.leaving = false;
+                    row.landed = false;
+                    row.tops.clone()
+                };
+                graph::with(|g| for &el in &tops { g.set_kept(el, true) });
+                let mut kept = kept.borrow_mut();
+                kept.0.push_back(key);
+                kept.1 += 1;
+                return;
+            }
+            if let Some(row) = { let r = rows.borrow_mut().remove(&key); r } { cx.dispose(unsafe { erase::<_, Child<'b>>(row.child) }); }
+        };
+        // Follows the source too: a kept row whose entry goes goes before
+        // its rules read the entry gone (this rule, its owner, runs first).
+        cx.rule_effect(move |cx| (items(cx), cx[landed], keep.map(|k| (k.changed)(cx, u64::MAX).1)), move |cx, (items, _, _)| {
             let now = update.get() + 1;
             update.set(now);
-            let done: Vec<(K, u32)> = rows.borrow().iter().filter(|(_, row)| row.leaving && row.landed).map(|(k, _)| k.clone()).collect();
-            for key in done {
-                if let Some(row) = { let r = rows.borrow_mut().remove(&key); r } { cx.dispose(unsafe { erase::<_, Child<'b>>(row.child) }); }
+            if let Some(keep) = keep {
+                let (changed, count) = (keep.changed)(cx, source_since.get());
+                source_since.set(count);
+                if kept.borrow().1 > 0 {
+                    let candidates: Vec<(K, u32)> = match changed {
+                        Some(keys) => { let rows = rows.borrow(); keys.into_iter().flat_map(|k| rows.range((k.clone(), 0)..=(k, u32::MAX)).filter(|(_, row)| row.kept).map(|(k, _)| k.clone()).collect::<Vec<_>>()).collect() }
+                        None => rows.borrow().iter().filter(|(_, row)| row.kept).map(|(k, _)| k.clone()).collect(),
+                    };
+                    for key in candidates {
+                        if (keep.has)(cx, &key.0) { continue; }
+                        if let Some(row) = { let r = rows.borrow_mut().remove(&key); r } {
+                            kept.borrow_mut().1 -= 1;
+                            cx.dispose(unsafe { erase::<_, Child<'b>>(row.child) });
+                        }
+                    }
+                }
             }
+            let done: Vec<(K, u32)> = rows.borrow().iter().filter(|(_, row)| row.leaving && row.landed).map(|(k, _)| k.clone()).collect();
+            for key in done { retire(cx, key); }
             // Whether rows must move: an existing row out of its old order,
             // or after a new one (new rows mount last, before the anchor).
             let (mut moved, mut last_at, mut new_seen) = (false, 0usize, false);
@@ -164,7 +237,7 @@ fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(i
             for (key, _) in items.iter() {
                 if let Some(row) = rows.borrow_mut().get_mut(key) { row.seen = now; }
             }
-            let gone: Vec<(K, u32)> = rows.borrow().iter().filter(|(_, row)| row.seen != now && !row.leaving).map(|(k, _)| k.clone()).collect();
+            let gone: Vec<(K, u32)> = rows.borrow().iter().filter(|(_, row)| row.seen != now && !row.leaving && !row.kept).map(|(k, _)| k.clone()).collect();
             for key in gone {
                 match leave {
                     // Animated: it eases out, then goes (when it lands),
@@ -178,8 +251,21 @@ fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(i
                         };
                         if let Some(open) = open { cx.call(local(open), &false); }
                     }
-                    None => if let Some(row) = { let r = rows.borrow_mut().remove(&key); r } { cx.dispose(unsafe { erase::<_, Child<'b>>(row.child) }); },
+                    None => retire(cx, key),
                 }
+            }
+            // Past what is kept, the longest kept rows go.
+            loop {
+                let key = {
+                    let mut kept = kept.borrow_mut();
+                    peak.set(peak.get().max(rows.borrow().len() - kept.1));
+                    if kept.1 <= KEEP.max(peak.get()) { break; }
+                    let Some(key) = kept.0.pop_front() else { break };
+                    key
+                };
+                if !rows.borrow().get(&key).is_some_and(|row| row.kept) { continue; }
+                kept.borrow_mut().1 -= 1;
+                if let Some(row) = { let r = rows.borrow_mut().remove(&key); r } { cx.dispose(unsafe { erase::<_, Child<'b>>(row.child) }); }
             }
             for (at, (key, value)) in items.iter().enumerate() {
                 let existing = rows.borrow_mut().get_mut(key).map(|row| {
@@ -187,6 +273,13 @@ fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(i
                     if row.leaving {
                         row.leaving = false;
                         row.landed = false;
+                    }
+                    // Back from kept: shown again where the items put it.
+                    if row.kept {
+                        row.kept = false;
+                        kept.borrow_mut().1 -= 1;
+                        graph::with(|g| for &el in &row.tops { g.set_kept(el, false) });
+                        new_seen = true;
                     }
                     let (was_at, changed) = (row.at, row.value != *value);
                     row.at = at;
@@ -259,7 +352,7 @@ fn region_erased<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static>(i
                             tops.reverse();
                             tops
                         }).unwrap_or_default();
-                        rows.borrow_mut().insert(key.clone(), RowState { child, set, open, leaving: false, landed: false, place, tops, value: value.clone(), at, seen: now });
+                        rows.borrow_mut().insert(key.clone(), RowState { child, set, open, leaving: false, landed: false, place, kept: false, tops, value: value.clone(), at, seen: now });
                     }
                 }
             }
@@ -457,8 +550,26 @@ pub(crate) fn delta_region<'b, K: Ord + Clone + 'static>(order: Box<dyn lists::O
             } else {
                 source_since.set(order.source_changed(cx, u64::MAX).1);
             }
+            // Rows done leaving: kept, hidden, as rows without motion are,
+            // while their keys are in the source (a key shown again eases
+            // its row back in); else they go.
             let done: Vec<K> = core::mem::take(&mut *gone_out.borrow_mut()).into_iter().filter(|k| rows.borrow().get(k).is_some_and(|row| row.leaving && row.landed)).collect();
             for key in done {
+                if order.in_source(cx, &key) {
+                    let tops = {
+                        let mut rows = rows.borrow_mut();
+                        let row = rows.get_mut(&key).expect("a row done leaving is a row");
+                        row.leaving = false;
+                        row.landed = false;
+                        row.kept = true;
+                        row.tops.clone()
+                    };
+                    graph::with(|g| for &el in &tops { g.set_kept(el, true) });
+                    let mut kept = kept.borrow_mut();
+                    kept.0.push_back(key);
+                    kept.1 += 1;
+                    continue;
+                }
                 if let Some(row) = { let r = rows.borrow_mut().remove(&key); r } {
                     { let mut spots = spots.borrow_mut(); spots.remove(row.slot); spots.free.push(row.slot); }
                     cx.dispose(unsafe { erase::<_, Child<'b>>(row.child) });
@@ -779,10 +890,10 @@ impl<'b, C: Branch> From<Show<'b, C>> for View<'b> {
             let now = cx.derive(when);
             let mut branches = Vec::new();
             if let Some(then) = then {
-                branches.push(region_erased::<(), C::Then>(Box::new(move |cx| cx[now].branch().ok().map(|t| (((), 0), t)).into_iter().collect()), then, presence));
+                branches.push(region_erased::<(), C::Then>(Box::new(move |cx| cx[now].branch().ok().map(|t| (((), 0), t)).into_iter().collect()), then, presence, None));
             }
             if let Some(otherwise) = otherwise {
-                branches.push(region_erased::<(), C::Else>(Box::new(move |cx| cx[now].branch().err().map(|e| (((), 0), e)).into_iter().collect()), otherwise, presence));
+                branches.push(region_erased::<(), C::Else>(Box::new(move |cx| cx[now].branch().err().map(|e| (((), 0), e)).into_iter().collect()), otherwise, presence, None));
             }
             View(Inner::Many(branches))
         });

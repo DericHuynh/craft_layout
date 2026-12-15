@@ -21,7 +21,7 @@ use crate::motion::Motion;
 /// `iter()`), by position until [`key`](ForEach::key) keys it; finished by
 /// [`row`](ForEach::row).
 pub fn for_each<'b, T: PartialEq + Clone + 'static, I: IntoIterator<Item = T>>(items: impl Fn(&Ctx<'b>) -> I + 'b) -> ForEach<'b, T, usize> {
-    ForEach { items: Box::new(move |cx| items(cx).into_iter().enumerate().collect()), empty: None, presence: None }
+    ForEach { items: Box::new(move |cx| items(cx).into_iter().enumerate().collect()), empty: None, presence: None, keep: None }
 }
 
 /// A list being built ([`for_each`]).
@@ -30,6 +30,9 @@ pub struct ForEach<'b, T, K> {
     items: Box<dyn Fn(&Ctx<'b>) -> Vec<(K, T)> + 'b>,
     empty: Option<Branch<'b>>,
     presence: Option<Motion>,
+    /// Over a collection's entries: rows whose keys leave the list but
+    /// are still entries are kept, hidden, to show again.
+    keep: Option<regions::KeepIn<'b, K>>,
 }
 
 /// A branch's builder.
@@ -40,7 +43,7 @@ impl<'b, T: PartialEq + Clone + 'static> ForEach<'b, T, usize> {
     /// stays in the list, wherever it moves.
     pub fn key<K: Ord + Clone + 'static>(self, key: impl Fn(&T) -> K + 'b) -> ForEach<'b, T, K> {
         let items = self.items;
-        ForEach { items: Box::new(move |cx| items(cx).into_iter().map(|(_, t)| (key(&t), t)).collect()), empty: self.empty, presence: self.presence }
+        ForEach { items: Box::new(move |cx| items(cx).into_iter().map(|(_, t)| (key(&t), t)).collect()), empty: self.empty, presence: self.presence, keep: None }
     }
 }
 
@@ -49,7 +52,7 @@ impl<'b, K: Ord + Clone + 'static, V: PartialEq + Clone + 'static> ForEach<'b, (
     /// getting the value as its item.
     pub fn pairs(self) -> ForEach<'b, V, K> {
         let items = self.items;
-        ForEach { items: Box::new(move |cx| items(cx).into_iter().map(|(_, pair)| pair).collect()), empty: self.empty, presence: self.presence }
+        ForEach { items: Box::new(move |cx| items(cx).into_iter().map(|(_, pair)| pair).collect()), empty: self.empty, presence: self.presence, keep: None }
     }
 }
 
@@ -63,7 +66,7 @@ impl<'b, T: PartialEq + Clone + 'static, K: Ord + Clone + PartialEq + 'static> F
     /// The list, each row built by `row`.
     #[track_caller]
     pub fn row(self, row: impl for<'a, 'c> Fn(Row<'a, 'c, 'b, T>) -> View<'c> + 'b) -> View<'b> {
-        let ForEach { items, empty, presence } = self;
+        let ForEach { items, empty, presence, keep } = self;
         // Analysis only (`holes`): whether its first row could be a
         // template's, and if not, why.
         let row: super::regions::RowFn<'b, T> = if super::holes::recording() {
@@ -78,12 +81,12 @@ impl<'b, T: PartialEq + Clone + 'static, K: Ord + Clone + PartialEq + 'static> F
             Box::new(row)
         };
         match empty {
-            None => regions::region(move |cx| regions::counted(items(cx)), row, presence),
+            None => regions::region_kept(move |cx| regions::counted(items(cx)), row, presence, keep),
             Some(empty) => view(move |cx| {
                 // Computed once, read by the rows and the empty state.
                 let all = cx.derive(items);
                 View(Inner::Many(alloc::vec![
-                    regions::region(move |cx| regions::counted(cx[all].iter().cloned()), row, presence),
+                    regions::region_kept(move |cx| regions::counted(cx[all].iter().cloned()), row, presence, keep),
                     show(move |cx| cx[all].is_empty()).then(move |row| empty(row.cx)).into(),
                 ]))
             }),
@@ -154,6 +157,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> ForEachIn<'b, K, V> {
                 let mut list = for_each(keys).key(|k: &K| k.clone());
                 list.empty = empty;
                 list.presence = presence;
+                list.keep = Some(regions::KeepIn::entries(source));
                 super::template::rows(source, build, move |row, _| list.row(row))
             }
         }
@@ -192,6 +196,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> ForEachIn<'b, K, V> {
         let mut list = for_each(keys).key(|k: &K| k.clone());
         list.empty = empty;
         list.presence = presence;
+        list.keep = Some(regions::KeepIn::entries(source));
         list.row(move |Row { cx, item, index, presence }| {
             let key = cx.untracked(item).clone();
             let entry: &Entry<'b, K, V> = cx.alloc(Entry::new(source, key));

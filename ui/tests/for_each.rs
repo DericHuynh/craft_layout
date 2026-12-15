@@ -83,3 +83,62 @@ fn rows_read_their_presence() {
     app.advance(1000.0);
     assert_eq!(app.text(Ids::Item(2)), "2 here", "a returning key keeps its row");
 }
+
+/// A selection's row that eased out and finished leaving is kept, hidden,
+/// while its entry is in the collection: shown again, it is the same row
+/// (its own state kept), easing back in.
+#[test]
+fn a_selection_row_that_left_comes_back_the_same_row() {
+    let mut app = Harness::rx(300.0, 300.0, |cx| {
+        let items = cx.keyed::<u32, bool>();
+        for k in 1..=3u32 { cx.insert(items, k, true); }
+        let shown = cx.filter(items, |_, on| *on);
+        column()
+            .child(column().id(Ids::Remove).w(px(40.0)).h(px(20.0)).on(Click, move |cx, _| { if let Some(on) = cx.get_mut(items, &2) { *on = !*on } }))
+            .child(for_each_in(shown).presence(Motion::Normal).row(|EntryRow { cx, item, .. }| {
+                let n = *item.key();
+                let clicks = cx.input(0u32);
+                text(move |cx| Text::data(format!("item {n} {}", cx[clicks]))).id(Ids::Item(n)).on(Click, move |cx, _| cx[clicks] += 1).into()
+            }))
+            .into()
+    });
+    app.click(Ids::Item(2)).click(Ids::Item(2));
+    assert_eq!(app.text(Ids::Item(2)), "item 2 2");
+    app.click(Ids::Remove);
+    app.advance(1000.0);
+    assert!(!app.exists(Ids::Item(2)), "gone from view once its exit lands");
+    app.click(Ids::Remove);
+    app.advance(1000.0);
+    assert_eq!(app.text(Ids::Item(2)), "item 2 2", "the same row, its clicks kept");
+}
+
+#[test]
+fn a_page_row_paged_away_and_back_is_the_same_row() {
+    let mut app = Harness::rx(300.0, 300.0, |cx| {
+        let items = cx.keyed::<u32, u32>();
+        for k in 1..=6u32 { cx.insert(items, k, k); }
+        let sorted = cx.sort_by(items, |_, v| *v);
+        let page = cx.input(0usize);
+        let shown = cx.window(sorted, move |cx| cx[page], 2);
+        column()
+            .child(column().id(Ids::Remove).w(px(40.0)).h(px(20.0)).on(Click, move |cx, _| { let p = cx[page]; cx[page] = if p == 0 { 2 } else { 0 } }))
+            .child(column().id(Ids::Item(100)).w(px(40.0)).h(px(20.0)).on(Click, move |cx, _| { if cx.get(items, &2).is_some() { cx.remove(items, &2); } else { cx.insert(items, 2, 2); } }))
+            .child(for_each_in(shown).row(|EntryRow { cx, item, .. }| {
+                let n = *item.key();
+                let clicks = cx.input(0u32);
+                text(move |cx| Text::data(format!("item {n} {}", cx[clicks]))).id(Ids::Item(n)).on(Click, move |cx, _| cx[clicks] += 1).into()
+            }))
+            .into()
+    });
+    app.click(Ids::Item(2)).click(Ids::Item(2));
+    assert_eq!(app.text(Ids::Item(2)), "item 2 2");
+    app.click(Ids::Remove);
+    assert!(!app.exists(Ids::Item(2)), "paged away");
+    assert_eq!(app.text(Ids::Item(3)), "item 3 0");
+    app.click(Ids::Remove);
+    assert_eq!(app.text(Ids::Item(2)), "item 2 2", "the same row, its clicks kept");
+    assert_eq!(app.text(Ids::Item(1)), "item 1 0");
+    // Its entry gone while paged away, it comes back a new row.
+    app.click(Ids::Remove).click(Ids::Item(100)).click(Ids::Item(100)).click(Ids::Remove);
+    assert_eq!(app.text(Ids::Item(2)), "item 2 0", "a new row for a new entry");
+}

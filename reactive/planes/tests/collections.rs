@@ -849,3 +849,49 @@ fn touched_keys_wake_their_readers() {
         assert_eq!(runs.get(), 2);
     });
 }
+
+/// A collect whose stages read a cell per entry (a join): a change to one
+/// such cell runs that entry's stages alone; a cell every entry reads
+/// runs them all; the entries read stay right through both.
+#[test]
+fn a_collect_runs_only_the_entries_that_read_a_changed_cell() {
+    let (runs, r) = counter();
+    craft_planes::root(|cx| {
+        let c = cx.keyed::<u32, u64>();
+        let n = 40u32;
+        let weights: Vec<_> = (0..n).map(|i| cx.input(i as u64)).collect();
+        let floor = cx.input(0u64);
+        for k in 0..n { cx.insert(c, k, 1); }
+        let w = weights.clone();
+        let p = c.iter().filter_map(move |cx: &craft_planes::Cx, k: &u32, v: &u64| {
+            r.set(r.get() + 1);
+            let x = v * cx[w[*k as usize]];
+            (x >= cx[floor]).then_some(x)
+        }).collect(cx);
+        let three = cx.derive(move |cx| cx.get(p, &3).copied());
+        let len = cx.derive(move |cx| cx.len(p));
+        assert_eq!((cx[three], cx[len]), (Some(3), 40));
+        assert_eq!(runs.get(), n);
+        cx[weights[3]] = 30;
+        assert_eq!(cx[three], Some(30));
+        assert_eq!(runs.get(), n + 1, "the one entry that read it");
+        cx[weights[7]] = 70;
+        cx[weights[9]] = 90;
+        assert_eq!(cx[len], 40);
+        assert_eq!(runs.get(), n + 3);
+        cx[floor] = 31;
+        assert_eq!((cx[three], cx[len]), (None, 9 + 2), "read by all: all again");
+        assert_eq!(runs.get(), 2 * n + 3);
+        // Moved by the full run, entry 3 still answers to its own cell.
+        cx[weights[3]] = 40;
+        assert_eq!((cx[three], cx[len]), (Some(40), 12));
+        assert_eq!(runs.get(), 2 * n + 4);
+        // An entry rewritten reads again what it reads now.
+        *cx.get_mut(c, &5).unwrap() = 10;
+        assert_eq!(cx[len], 13);
+        cx[weights[5]] = 6;
+        assert_eq!(cx[len], 13);
+        assert_eq!(cx.get(p, &5).copied(), Some(60));
+        assert_eq!(runs.get(), 2 * n + 6);
+    });
+}

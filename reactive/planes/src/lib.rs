@@ -489,6 +489,10 @@ trait Ops<M: Mode, B: Brand> {
     /// A sink: entry `slot` of its source is about to change (`old`: a
     /// pointer to its value before, if it had one).
     fn note(&self, _slot: u32, _old: Option<*const ()>) {}
+    /// A sink: cell `x`, which it read, changed. Whether it noted the
+    /// entries that read it (then it runs those alone; else it folds
+    /// everything again).
+    fn cell_changed(&self, _x: Id) -> bool { false }
     /// The oracle: a collection's key index against its keys (one-to-one:
     /// each key's slot holds that key, every slot's key is indexed).
     #[cfg(feature = "oracle")]
@@ -1368,6 +1372,30 @@ impl<M: Mode, B: Brand> Cx<M, B> {
 
     fn sources_of(g: &Graph<M, B>, x: Id) -> &[Id] { Self::sources_in(&g.fams, x) }
 
+    /// Runs `f` in the running rule with its reads apart: `into` gets
+    /// what `f` read; they stay the rule's reads (each once: `old`, the
+    /// rule's reads before, `new` those added since).
+    pub(crate) fn reads_apart<R>(&self, old: usize, new: &mut alloc::collections::BTreeSet<Id>, into: &mut Vec<Id>, f: impl FnOnce() -> R) -> R {
+        let g = self.g();
+        let a = g.reads.len();
+        let from = core::mem::replace(&mut g.running_from, a);
+        let r = f();
+        let g = self.g();
+        g.running_from = from;
+        into.clear();
+        let (head, tail) = g.reads.split_at(a);
+        let before = &head[from..old];
+        let mut keep = Vec::new();
+        for &x in tail {
+            into.push(x);
+            let had = if before.len() > SMALL { before.binary_search(&x).is_ok() } else { before.contains(&x) };
+            if !had && new.insert(x) { keep.push(x); }
+        }
+        g.reads.truncate(a);
+        g.reads.extend_from_slice(&keep);
+        r
+    }
+
     fn sources_in(fams: &Col<Fam<M, B>>, x: Id) -> &[Id] {
         let fam = &fams[fam_of(x) as usize];
         let w = &fam.sources[slot_of(x) as usize];
@@ -1531,9 +1559,11 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             let has_readers = fam.readers[rs as usize] != NONE;
             let (b, bit) = fam.marks.block(rs);
             if kind == Kind::Sum {
-                b[GENERAL] |= bit;
-                if b[COMPUTING] & bit != 0 { g.missed.push((w, x)); }
+                if b[COMPUTING] & bit != 0 { b[GENERAL] |= bit; g.missed.push((w, x)); }
+                else if b[GENERAL] & bit == 0 && !unsafe { (*fam.ops).cell_changed(x) } { fam.marks.set(GENERAL, rs); }
             }
+            let fam = &mut g.fams[rf as usize];
+            let (b, bit) = fam.marks.block(rs);
             if b[DIRTY] & bit == 0 {
                 let was_check = b[CHECK] & bit != 0;
                 b[DIRTY] |= bit;
@@ -1554,8 +1584,9 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 };
                 let one = |g: &mut Graph<M, B>, rs: u32| {
                     if g.fams[rf as usize].kind == Kind::Sum {
-                        g.fams[rf as usize].marks.set(GENERAL, rs);
-                        if g.fams[rf as usize].marks.get(COMPUTING, rs) { g.missed.push((id(rf, rs), x)); }
+                        let fam = &mut g.fams[rf as usize];
+                        if fam.marks.get(COMPUTING, rs) { fam.marks.set(GENERAL, rs); g.missed.push((id(rf, rs), x)); }
+                        else if !fam.marks.get(GENERAL, rs) && !unsafe { (*fam.ops).cell_changed(x) } { fam.marks.set(GENERAL, rs); }
                     }
                     if Self::raise(g, rf, rs, true) && g.fams[rf as usize].readers[rs as usize] != NONE { g.work.push(id(rf, rs)); }
                 };

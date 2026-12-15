@@ -100,29 +100,34 @@ pub(crate) struct Window<'b, K: 'static> {
     want: Input<'b, Option<K>>,
     /// The row holding focus: kept mounted when it leaves the window.
     pinned: Input<'b, Option<K>>,
+    /// The heights of rows it no longer shows.
+    kept: Kept<K>,
     /// Following the page (`follow`): no scroll of its own.
-    follow: Option<Follow<K>>,
+    follow: Option<Follow>,
 }
 
 /// A list that follows the page: its viewport is the window, its offset
 /// how far the window's top is below the list's (`viewport` holds the
-/// list's bounds in the window). It keeps the heights of rows it no longer
-/// shows (filtered out) until their values change or the rows' width
-/// does: a row coming back as it left takes its height, and is not
-/// measured again unless it shows.
-struct Follow<K> {
-    /// Rows gone from the list: their measured heights and the width's
-    /// generation they were measured at.
-    kept: RefCell<BTreeMap<K, (i64, u32)>>,
-    /// The rows' width's generation: a kept height from another is stale.
-    width: Cell<u32>,
+/// list's bounds in the window).
+struct Follow {
     /// The list's element: the page around it scrolls to keep the
     /// reader's place.
     el: Cell<Option<El>>,
 }
 
-impl<K: Ord + Clone> Follow<K> {
-    fn new() -> Self { Follow { kept: RefCell::default(), width: Cell::new(0), el: Cell::new(None) } }
+/// The heights of rows a list no longer shows (filtered out), kept until
+/// their values change or the rows' width does: a row coming back as it
+/// left takes its height, and is not measured again unless it shows.
+struct Kept<K> {
+    /// Rows gone from the list: their measured heights and the width's
+    /// generation they were measured at.
+    kept: RefCell<BTreeMap<K, (i64, u32)>>,
+    /// The rows' width's generation: a kept height from another is stale.
+    width: Cell<u32>,
+}
+
+impl<K: Ord + Clone> Kept<K> {
+    fn new() -> Self { Kept { kept: RefCell::default(), width: Cell::new(0) } }
     /// `key` left the list measured `h` tall.
     fn gone(&self, key: K, h: i64) { self.kept.borrow_mut().insert(key, (h, self.width.get())); }
     /// `key` comes into the list: its kept height, if it has one still.
@@ -165,10 +170,10 @@ impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
 
     /// A window following the page (`follow`).
     fn following(cx: &mut Ui<'b>, estimate: f32) -> &'b Self {
-        Self::make(cx, estimate, Some(Follow::new()))
+        Self::make(cx, estimate, Some(Follow { el: Cell::new(None) }))
     }
 
-    fn make(cx: &mut Ui<'b>, estimate: f32, follow: Option<Follow<K>>) -> &'b Self {
+    fn make(cx: &mut Ui<'b>, estimate: f32, follow: Option<Follow>) -> &'b Self {
         let mut tree = Measured::new();
         tree.set_estimate(units(estimate));
         let window = Window {
@@ -180,6 +185,7 @@ impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
             anchor_end: Cell::new(false),
             want: cx.input(None),
             pinned: cx.input(None),
+            kept: Kept::new(),
             follow,
         };
         cx.alloc(window)
@@ -302,11 +308,10 @@ impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
         cx[self.stamp] += 1;
     }
 
-    /// The tree built again for `n` rows from its measured rows (and,
-    /// following the page, the kept rows that came back), each at its
-    /// place now (`place`), the rest estimated: O(measured · log n),
-    /// whatever `n`. Measured rows no longer shown are kept (following
-    /// the page) or forgotten.
+    /// The tree built again for `n` rows from its measured rows and the
+    /// kept rows that came back, each at its place now (`place`), the rest
+    /// estimated: O(measured · log n), whatever `n`. Measured rows no
+    /// longer shown are kept (`Kept`).
     fn rebuild(&self, n: usize, place: impl Fn(&K) -> Option<usize>) {
         let mut t = self.tree.borrow_mut();
         let mut rows: Vec<(usize, K, i64)> = Vec::with_capacity(t.measured_len());
@@ -317,21 +322,18 @@ impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
                 None => gone.push((k.clone(), h)),
             }
         }
-        if let Some(f) = &self.follow {
-            let back: Vec<K> = f.kept.borrow().keys().filter(|k| t.measured(k).is_none() && place(k).is_some()).cloned().collect();
-            for k in back {
-                if let Some(h) = f.back(&k) && let Some(i) = place(&k) { rows.push((i, k, h)); }
-            }
-            for (k, h) in gone { f.gone(k, h); }
+        let back: Vec<K> = self.kept.kept.borrow().keys().filter(|k| t.measured(k).is_none() && place(k).is_some()).cloned().collect();
+        for k in back {
+            if let Some(h) = self.kept.back(&k) && let Some(i) = place(&k) { rows.push((i, k, h)); }
         }
+        for (k, h) in gone { self.kept.gone(k, h); }
         rows.sort_unstable_by_key(|r| r.0);
         t.rebuild(n, rows);
     }
 
     /// `ops` replayed on the tree, each O(log pieces): a measured row that
     /// goes out and comes back in (a move) keeps its height, as does a
-    /// kept row that comes back (following the page); the rest come in
-    /// estimated.
+    /// kept row that comes back; the rest come in estimated.
     fn replay(&self, ops: Vec<Splice<K>>, hold: &mut Hold<K>) {
         let mut t = self.tree.borrow_mut();
         let mut out: BTreeMap<K, i64> = BTreeMap::new();
@@ -340,12 +342,12 @@ impl<'b, K: Ord + Clone + 'static> Window<'b, K> {
             match op {
                 Splice::Out(i) => if let Some((k, h)) = t.remove(i) { out.insert(k, h); },
                 Splice::In(i, k) => {
-                    let h = out.remove(&k).or_else(|| self.follow.as_ref().and_then(|f| f.back(&k)));
+                    let h = out.remove(&k).or_else(|| self.kept.back(&k));
                     t.insert(i, h.map(|h| (k, h)));
                 }
             }
         }
-        if let Some(f) = &self.follow { for (k, h) in out { f.gone(k, h); } }
+        for (k, h) in out { self.kept.gone(k, h); }
     }
 
     /// The order's changes since the tree last followed it: replayed by
@@ -493,9 +495,10 @@ fn region<'b, K: Ord + Clone + 'static>(window: &'b Window<'b, K>, source: Sourc
                 let order: &'b dyn Order<'b, K> = &**cx.alloc(order);
                 window.places_from(Some(order));
                 cx.rule_effect(move |cx| order.stamp(cx), move |cx, _| { window.take_changes(cx); drop_gone(cx); });
-                // Following the page: a row filtered out whose value
-                // changed forgets its height; one whose width changed too.
-                if let Some(f) = &window.follow {
+                // A row filtered out whose value changed forgets its
+                // height; one whose width changed too.
+                {
+                    let f = &window.kept;
                     let seen: &'b Cell<Option<u64>> = cx.alloc(Cell::new(None));
                     cx.rule_effect(move |cx| order.source_stamp(cx), move |cx, _| {
                         let Some(was) = seen.get() else { seen.set(Some(order.source_changed(cx, u64::MAX).1)); return };

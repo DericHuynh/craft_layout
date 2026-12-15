@@ -366,11 +366,10 @@ fn queries_over_a_selection_do_only_the_work_their_entries_need() {
     let (by0, map0) = (by_runs.get(), map_runs.get());
     app.click(Ids::Add);
     assert_eq!(app.text(Ids::Range(1)), "75 75");
-    // The filter's input changed: the filter runs for every entry; a
-    // projection reading another refolds when that one changes, so the
-    // sort's key and the map run for each kept entry (not every entry).
-    assert_eq!(by_runs.get() - by0, 75, "a wider filter runs the key for the kept entries, not all");
-    assert_eq!(map_runs.get() - map0, 75, "and the map");
+    // The filter's input changed: the filter runs for every entry; the
+    // sort's key and the map run for the entries that came alone.
+    assert_eq!(by_runs.get() - by0, 25, "a wider filter runs the key for the entries that came, not all");
+    assert_eq!(map_runs.get() - map0, 25, "and the map");
     // An edit to two entries: their work alone.
     let (by0, map0) = (by_runs.get(), map_runs.get());
     app.click(Ids::Range(9));
