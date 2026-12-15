@@ -1,6 +1,6 @@
 # craft_ui against GPUI, zgui and egui
 
-Measured on 2026-12-15; the inbox (§1) at `ba6a978`, the rest at
+Measured on 2026-12-15; the inbox (§1) at `0979a6d`, the rest at
 `0d27f6f` (craft_flat the only layout engine),
 on a 4-core Xeon at 2.30 GHz, Rust 1.100.1, release builds, one thread.
 Each harness is in `ui/`: `tests/bench_compare.rs` (craft_ui),
@@ -22,42 +22,42 @@ the window rests, all timed. Medians in ms; lower is better.
 
 | op, 1,000 rows | craft_ui | craft_ui all mounted | zgui | egui |
 |---|---:|---:|---:|---:|
-| mount | **14** | 94 | 289 | 177 |
-| edit one preview | 0.70 | **0.46** | 18.4 | 21.8 |
-| move the selection | **0.04** | 0.13 | 0.82 | 20.4 |
-| mark 10% read | **0.67** | 5.0 | 341 | 21.0 |
-| insert at the top | 1.4 | **0.78** | 71 | 20.3 |
-| remove one | **0.47** | 0.63 | 17.9 | 20.5 |
-| filter to unread and back | **2.4** | 19.3 | 295 | 17.9 |
-| resize | **1.2** | 18.2 | 156 | 29.2 |
-| unmount | **0.89** | 6.1 | 392 | 1.6 |
-| wheel step and its frames | 0.15 | **0.12** | 2.9 | 328 |
-| pointer between rows | 0.033 | 0.041 | **0.013** | 65 |
+| mount | **7.6** | 88 | 289 | 177 |
+| edit one preview | 0.37 | **0.28** | 18.4 | 21.8 |
+| move the selection | **0.020** | 0.066 | 0.82 | 20.4 |
+| mark 10% read | **0.35** | 3.5 | 341 | 21.0 |
+| insert at the top | 0.69 | **0.58** | 71 | 20.3 |
+| remove one | **0.21** | 0.46 | 17.9 | 20.5 |
+| filter to unread and back | **1.3** | 17.2 | 295 | 17.9 |
+| resize | **0.67** | 15.0 | 156 | 29.2 |
+| unmount | **0.52** | 5.4 | 392 | 1.6 |
+| wheel step and its frames | **0.11** | 0.12 | 2.9 | 328 |
+| pointer between rows | 0.017 | 0.041 | **0.013** | 65 |
 
 | op, 5,000 rows | craft_ui | craft_ui all mounted | zgui | egui |
 |---|---:|---:|---:|---:|
-| mount | **15** | 476 | 1,651 | 979 |
-| edit one preview | **0.24** | 0.47 | 16.1 | 127 |
-| move the selection | **0.17** | 0.23 | 4.6 | 116 |
-| mark 10% read | **1.0** | 25 | 1,357 | 117 |
-| insert at the top | **1.0** | **1.0** | 273 | 116 |
-| remove one | **0.29** | 2.7 | 79 | 116 |
-| filter to unread and back | **2.0** | 103 | 1,392 | 104 |
-| resize | **0.85** | 103 | 772 | 169 |
-| unmount | **1.2** | 31 | 1,280 | 9.4 |
-| wheel step and its frames | **0.13** | 0.45 | 13.7 | 1,747 |
-| pointer between rows | **0.024** | 0.33 | 0.036 | 348 |
+| mount | **8.9** | 497 | 1,651 | 979 |
+| edit one preview | **0.13** | 0.31 | 16.1 | 127 |
+| move the selection | **0.11** | 0.18 | 4.6 | 116 |
+| mark 10% read | **0.74** | 23 | 1,357 | 117 |
+| insert at the top | **0.72** | 0.79 | 273 | 116 |
+| remove one | **0.21** | 2.3 | 79 | 116 |
+| filter to unread and back | **1.5** | 112 | 1,392 | 104 |
+| resize | **0.74** | 104 | 772 | 169 |
+| unmount | **0.88** | 31 | 1,280 | 9.4 |
+| wheel step and its frames | **0.11** | 0.53 | 13.7 | 1,747 |
+| pointer between rows | **0.018** | 0.38 | 0.036 | 348 |
 
 Heap held (counting allocator), MB:
 
 | | craft_ui 1k | all mounted 1k | zgui 1k | egui 1k | craft_ui 5k | all mounted 5k | zgui 5k | egui 5k |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| after mount | 3.0 | 20.4 | 124 | 20.3 | 7.2 | 117 | 618 | 130 |
-| peak at mount | 3.1 | 24.2 | 124 | 21.6 | 7.4 | 133 | 628 | 134 |
-| after the ops | 3.5 | 28.6 | 377 | 20.6 | 7.9 | 154 | 1,155 | 131 |
-| resident set | 13.9 | 53.1 | 419 | 38.2 | 17.5 | 180 | 1,206 | 175 |
+| after mount | 3.0 | 20.4 | 124 | 20.3 | 6.9 | 117 | 618 | 130 |
+| peak at mount | 3.1 | 24.2 | 124 | 21.6 | 7.0 | 133 | 628 | 134 |
+| after the ops | 3.5 | 28.4 | 377 | 20.6 | 7.6 | 153 | 1,155 | 131 |
+| resident set | 13.8 | 52.1 | 419 | 38.2 | 17.4 | 206 | 1,206 | 175 |
 
-First window in the process: craft_ui 3.2 ms, egui 4.3 ms, zgui 6.5–9.6 ms.
+First window in the process: craft_ui 3.9 ms, egui 4.3 ms, zgui 6.5–9.6 ms.
 
 Reading it:
 
@@ -68,12 +68,21 @@ Reading it:
   window keep their last heights (or the mean of those measured) until
   they show, so mount, resize and a mark measure only the window's rows,
   and the page scrolls by as much as rows above the reader change when
-  they are measured. From 1k to 20k rows: mount 15 → 32 ms (the app
-  copies every message in), resize 1.1 → 1.3, marking 100 rows 0.41 →
-  0.58, edit, remove, insert, select, scroll and hover flat; mark 10% and
-  filter grow with the rows they change (n/10, n/2). The trade: below
+  they are measured. From 1k to 20k rows: mount 7.6 → 19 ms (the app
+  copies every message in), resize 0.67 → 0.76, marking 100 rows 0.36 →
+  0.49, filter 1.3 → 2.1; edit, remove, insert, select, scroll and hover
+  flat; mark 10% grows with the rows it changes (n/10). The trade: below
   the window, the list's height is an estimate until its rows have
   shown, as a browser's `content-visibility: auto` is.
+- **Heights by runs.** The list keeps heights by place, in a tree whose
+  pieces are a measured row or a whole run of rows not yet measured: a
+  20k-row list that showed 60 rows is a few dozen pieces, mounted in one
+  step. Where a key is comes from the selection, which keeps its keys
+  ranked, and the list replays its changes by place, or rebuilds from
+  the measured rows alone when a filter flips half the rows. At 20k rows
+  that took filter 4.7 → 2.1 ms, insert 1.7 → 0.8, unmount 4.8 → 3.1
+  and mount 32 → 19; what is left in filter is the selection deciding
+  which of the 20k entries pass.
 - **egui pays the whole UI every frame**, as immediate mode does: every op,
   a hover and each frame of a smooth scroll cost the same 20 ms (1k rows)
   or 116 ms (5k). An app this size in egui would virtualize; its
