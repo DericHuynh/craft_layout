@@ -1,4 +1,4 @@
-use super::{Binding, Bound, Ctx, IntoBinding, IntoView, ScrollArea, Ui, View, div};
+use super::{Binding, Bound, Ctx, IntoBinding, IntoView, Ui, View, div};
 use crate::style::{StyleRefinement, Styled};
 use crate::rx::{Entry, Shown};
 use crate::a11y::{Role, State};
@@ -9,6 +9,9 @@ use crate::alloc_prelude::*;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use crate::rx::{Keyed};
+
+/// A row's height (`h_10`): the windowed body's estimate, exact.
+const ROW: f32 = 40.0;
 
 /// Which way a column sorts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -234,8 +237,9 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
                     .place(crate::rx::At::overlay(|at| at.right(crate::style::px(-3.0)).top(crate::style::px(0.0))));
                 header = header.child(cell.child(grip).flex_shrink_0());
             }
-            // The rows, keyed: each built once, moved by a sort.
-            let body = crate::rx::for_each(move |cx| cx[order].clone()).key(|k: &K| k.clone()).row(move |row| {
+            // The rows, keyed, windowed: only those near the viewport mount
+            // (a table of thousands), each built once and moved by a sort.
+            let body = crate::rx::for_each(move |cx| cx[order].clone()).key(|k: &K| k.clone()).virtualized(cx, ROW, move |row| {
                 let k = row.cx[row.item].clone();
                 let entry = &*row.cx.alloc(collection.entry(k.clone()));
                 let is_selected = { let k = k.clone(); row.cx.reader(move |cx| cx[selected].as_ref() == Some(&k)) };
@@ -258,8 +262,8 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
                 let _ = this;
                 line.into()
             });
-            // Up and Down move the selection; Enter activates it.
-            let rows_view = crate::rx::column().child(body);
+            let rows = body.handle();
+            // Up and Down move the selection, shown; Enter activates it.
             let mut root = crate::rx::column().size_full().role(Role::Table).focusable().overflow_hidden()
                 .on(crate::rx::KeyDown, move |cx, event| {
                     use crate::events::Key;
@@ -280,11 +284,14 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
                         }
                         _ => return,
                     };
-                    if let Some(to) = to { cx[selected] = Some(keys[to].clone()); }
+                    if let Some(to) = to {
+                        cx[selected] = Some(keys[to].clone());
+                        rows.scroll_to(cx, &keys[to], crate::rx::Align::Nearest);
+                    }
                     event.stop_propagation();
                 })
                 .child(header)
-                .child(div().w_full().min_h_0().child(ScrollArea::new(rows_view).both()).flex_1());
+                .child(div().w_full().min_h_0().child(body.size_full()).flex_1());
             if let Some(name) = name { root = root.aria_label(name); }
             root.id = id;
             root

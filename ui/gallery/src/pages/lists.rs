@@ -143,7 +143,7 @@ fn table<'b>() -> rx::View<'b> {
     rx::view(move |cx| {
         // The tickets, a collection keyed by number.
         let tickets = cx.keyed::<u32, u32>();
-        for n in 1..=24u32 { cx.insert(tickets, n, n); }
+        for n in 1..=ROWS { cx.insert(tickets, n, n); }
         card()
             .child(card_title(M::TableTitle, caption(rx::label(M::TableHint))))
             .child(rx::div().h(px(320.0)).rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()

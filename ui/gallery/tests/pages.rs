@@ -468,3 +468,46 @@ fn the_browse_sheet_scrolls_and_flings_under_a_finger() {
         for _ in 0..4 { now += 16.0; app.frame(now); }
     }
 }
+
+/// Scrolled down, the ticket list shows tickets from further down, all
+/// the way to the last.
+#[test]
+fn the_ticket_list_scrolls_to_its_last_row() {
+    let mut app = app();
+    app.harness().click("#Page::Lists");
+    let shown = |app: &mut WebApp| app.harness().texts().into_iter().filter(|t| t.starts_with("Ticket #")).collect::<Vec<_>>();
+    let mut last = 0u32;
+    for _ in 0..40 {
+        app.harness().scroll("#Ids::Tickets", 2_000.0);
+        step(&mut app, 32.0);
+        let rows = shown(&mut app);
+        let most = rows.iter().filter_map(|t| t[8..13].parse::<u32>().ok()).max().unwrap_or(0);
+        assert!(most > last || most == 9999, "scrolling moves on: {most} after {last}");
+        last = most;
+        if most == 9999 { break; }
+    }
+    app.harness().scroll("#Ids::Tickets", 1_000_000.0);
+    step(&mut app, 32.0);
+    assert!(app.harness().exists("Ticket #09999 — Platform") || shown(&mut app).iter().any(|t| t.contains("09999")), "{:?}", shown(&mut app));
+}
+
+/// The table holds every ticket and mounts a window of them: End selects
+/// the last and scrolls it into view; Home goes back to the first.
+#[test]
+fn the_ticket_table_windows_ten_thousand_rows() {
+    let mut app = app();
+    app.harness().click("#Page::Lists");
+    assert!(app.harness().element_count() < 1500, "{} elements", app.harness().element_count());
+    let tickets = |app: &mut WebApp| app.harness().texts().into_iter().filter(|t| t.len() == 6 && t.starts_with('#')).collect::<Vec<_>>();
+    let shown = tickets(&mut app);
+    assert!(shown.len() < 30 && shown[0] == "#00001", "{shown:?}");
+    app.harness().click("#Ids::TicketTable");
+    app.harness().press(craft_ui::events::Key::End);
+    step(&mut app, 32.0);
+    let shown = tickets(&mut app);
+    assert!(shown.last().map(String::as_str) == Some("#10000") && !shown.contains(&"#00002".into()), "the last row, selected, in view: {shown:?}");
+    app.harness().press(craft_ui::events::Key::Home);
+    step(&mut app, 32.0);
+    let shown = tickets(&mut app);
+    assert!(shown[0] == "#00001" && !shown.contains(&"#10000".into()), "{shown:?}");
+}
