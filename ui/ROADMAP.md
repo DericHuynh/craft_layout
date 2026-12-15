@@ -226,9 +226,19 @@ only for its props.
   without `#![allow(deprecated)]`: `Text::untranslated("..")`, which the
   identity check (`Harness::untranslated_texts`) still reports on a
   shipped screen.
-- [ ] **Errors that name the element.** A missing target, a panic in a
-  rule or effect, or a bad style report where the element was made
-  (`made_at`) and its id path.
+- [x] **Errors that name the element.** A panic in an element's style,
+  text or handler prints `craft_ui: in the style of the Box element
+  #Page / Row(3) made at src/page.rs:40:9 with text "…"` as it unwinds
+  (`src/blame.rs`; `made at` where sites are recorded, as in a harness),
+  and craft_planes names the rule or effect it unwound through; a stop
+  (an async read not yet answered) names nothing. A harness target that
+  matches nothing says what is there: the element exists but is not laid
+  out, or the ids, texts, or that role's names like it. `grid_rows` and
+  `tw` warnings give the caller's line; a duplicate id names both
+  elements. Still without the element: the two layout-time warnings (a
+  grid area outside its template, `grid_lanes` on a subgrid), which run
+  where the style is resolved, not where it was written.
+  `tests/blame.rs`, `reactive/planes/tests/trace.rs`.
 - [ ] **Built-in devtools.** One switch for an overlay with the update
   flashes (done: `flash_updates` scopes), an element inspector, the style
   layers, and a reactive graph view (who read what, what ran this frame).

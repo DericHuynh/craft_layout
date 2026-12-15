@@ -5,6 +5,7 @@
 #[allow(unused_imports)]
 use super::*;
 use craft_planes::Bindings;
+use crate::blame::Target;
 
 type Family<T, D> = Bindings<T, At<D>, Brand<'static>>;
 
@@ -21,8 +22,9 @@ pub(super) struct At<D> {
 
 /// Runs a binding's compute under the contexts it was built in (marked as
 /// a rule in debug builds).
-fn around<D>(at: &At<D>, compute: &mut dyn FnMut()) {
+fn around<D: Target>(at: &At<D>, compute: &mut dyn FnMut()) {
     let _rule = super::context::RuleRunning::enter();
+    let _within = crate::blame::Within::new(at.to.el(), D::WHAT);
     super::template::in_row(at.row, || if at.contexts.is_empty() { compute() } else { super::context::with_contexts(at.contexts.clone(), || compute()) })
 }
 
@@ -120,6 +122,11 @@ pub(super) struct StyleAt {
     pub(super) made_with: bool,
 }
 
+impl Target for StyleAt {
+    fn el(&self) -> El { self.el }
+    const WHAT: &'static str = "style";
+}
+
 /// A template's row table, and a site of it.
 pub(super) type Table<'b> = craft_planes::RowTable<Brand<'b>>;
 pub(super) type SiteOf<'b, T, D> = craft_planes::Site<T, D, Brand<'b>>;
@@ -185,6 +192,21 @@ pub(super) struct TextAt {
     pub(super) had: (bool, bool),
 }
 
+impl Target for TextAt {
+    fn el(&self) -> El { self.el }
+    const WHAT: &'static str = "text";
+}
+
+impl Target for TextTarget {
+    fn el(&self) -> El { self.el }
+    const WHAT: &'static str = "text";
+}
+
+impl Target for StyleTarget {
+    fn el(&self) -> El { self.el }
+    const WHAT: &'static str = "style";
+}
+
 /// Sends `text` to `el`: its words, its runs' colors under `own` (else the
 /// current theme), its message key; `had` what it last sent.
 pub(super) fn send_text(el: El, own: Option<&crate::theme::RxTheme>, had: &mut (bool, bool), text: &super::Text) {
@@ -215,10 +237,11 @@ impl<'b> Ui<'b> {
     /// A site of template rows `table` (`rows` its id for `Item`): its
     /// compute runs as its row's, under the contexts of this scope;
     /// `deliver` sends a value (each run, unless `keep`).
-    pub(super) fn site<T: PartialEq + 'static, D: 'static>(&mut self, table: Table<'b>, rows: u32, keep: bool, compute: impl Fn(&Ctx<'b>, &D) -> T + 'b, deliver: impl Fn(&mut Ctx<'b>, &mut D, &T) + 'b) -> SiteOf<'b, T, D> {
+    pub(super) fn site<T: PartialEq + 'static, D: Target + 'static>(&mut self, table: Table<'b>, rows: u32, keep: bool, compute: impl Fn(&Ctx<'b>, &D) -> T + 'b, deliver: impl Fn(&mut Ctx<'b>, &mut D, &T) + 'b) -> SiteOf<'b, T, D> {
         let contexts = super::context::captured();
         self.0.site(table, keep, move |cx, slot, at: &D| {
             let _rule = super::context::RuleRunning::enter();
+            let _within = crate::blame::Within::new(at.el(), D::WHAT);
             super::template::in_row(super::template::Row::new(rows, slot), || if contexts.is_empty() { compute(cx, at) } else { super::context::with_contexts(contexts.clone(), || compute(cx, at)) })
         }, deliver)
     }

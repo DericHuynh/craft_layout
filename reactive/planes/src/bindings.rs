@@ -48,6 +48,8 @@ struct BindCol<M: Mode, B: Brand, T, D> {
 
 impl<M: Mode, B: Brand, T: PartialEq, D> Ops<M, B> for BindCol<M, B, T, D> {
     fn vals(&self) -> *const () { &self.vals as *const _ as *const () }
+    /// Its targets' type: what its bindings are of.
+    fn site(&self) -> &'static str { crate::site_name::<D>() }
     fn run(&self, cx: &Cx<M, B>, _: u32, at: (usize, usize), had: bool, _: bool) -> bool {
         // SAFETY: the slot was pushed (at `at`).
         let (rule, target) = unsafe { &*self.rules.at_in(at) };

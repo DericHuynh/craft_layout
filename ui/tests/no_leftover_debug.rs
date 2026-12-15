@@ -13,11 +13,13 @@ const SOURCES: [&str; 6] = ["src", "scene/src", "gallery/src", "../flat/src", ".
 const TESTS: [&str; 2] = ["tests", "gallery/tests"];
 
 /// The prints that stay, by file: how many, and why.
-const PRINTS: [(&str, usize, &str); 4] = [
+const PRINTS: [(&str, usize, &str); 6] = [
     ("src/log.rs", 1, "warnings with no boundary to go to, on stderr under std"),
     ("src/graph/scene.rs", 2, "the engine report asked for with CRAFT_FLAT_REPORT"),
     ("src/text/outline.rs", 2, "the error measured by two rasteriser tests"),
     ("src/text.rs", 1, "a font test saying it skipped for want of the font"),
+    ("src/blame.rs", 1, "which element a panic unwound through"),
+    ("../reactive/planes/src/trace.rs", 1, "which rule or effect a panic unwound through"),
 ];
 
 fn files(dir: &Path, out: &mut Vec<PathBuf>) {

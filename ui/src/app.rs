@@ -222,9 +222,61 @@ impl Harness {
         .flatten()
     }
 
+    /// Why nothing matches `target`: what is there instead, so a test
+    /// that misses says what it would have found.
+    fn miss(target: &Target<'_>) -> String {
+        settle();
+        let why = graph::with(|graph| Self::diagnose(graph, target)).unwrap_or_default();
+        if why.is_empty() { alloc::format!("no element matches {target:?}") } else { alloc::format!("no element matches {target:?}: {why}") }
+    }
+
+    fn diagnose(graph: &mut graph::Graph, target: &Target<'_>) -> String {
+        fn listed(items: impl Iterator<Item = String>) -> String {
+            let items: Vec<String> = items.take(12).collect();
+            if items.is_empty() { String::from("(none)") } else { items.join(", ") }
+        }
+        let unplaced = |graph: &graph::Graph, el: graph::El| alloc::format!("{} exists but is not laid out (hidden, or not yet shown)", graph.describe(el));
+        let ids = |graph: &graph::Graph, near: &str| -> String {
+            let all: Vec<String> = graph.all().into_iter().filter_map(|el| graph.data(el).and_then(|d| d.id())).map(|id| alloc::format!("{id}")).collect();
+            let last = near.rsplit(" / ").next().unwrap_or(near);
+            let close: Vec<&String> = all.iter().filter(|id| id.contains(last) || last.contains(id.rsplit(" / ").next().unwrap_or(id))).collect();
+            if close.is_empty() { alloc::format!("ids now: {}", listed(all.iter().cloned())) } else { alloc::format!("ids like it: {}", listed(close.into_iter().cloned())) }
+        };
+        match target {
+            Target::Point(..) => String::new(),
+            Target::Id(id) => match graph.find_id(*id) {
+                Some(el) => unplaced(graph, el),
+                None => ids(graph, &alloc::format!("{id}")),
+            },
+            Target::IdText(text) => match graph.find_id_text(text) {
+                Some(el) => unplaced(graph, el),
+                None => ids(graph, text),
+            },
+            Target::Text(text) => {
+                if let Some(el) = graph.all().into_iter().find(|&el| graph.text_content(el) == *text) { return unplaced(graph, el) }
+                let lower = text.to_lowercase();
+                let texts = graph.texts();
+                let close: Vec<String> = texts.iter().filter(|t| t.to_lowercase().contains(&lower) || lower.contains(&t.to_lowercase())).map(|t| alloc::format!("{t:?}")).collect();
+                if close.is_empty() { alloc::format!("texts shown: {}", listed(texts.iter().map(|t| alloc::format!("{t:?}")))) } else { alloc::format!("texts like it: {}", listed(close.into_iter())) }
+            }
+            Target::Role(RoleTarget { role, name }) => {
+                let nodes = graph.accessibility();
+                let same_role: Vec<String> = nodes.iter().filter(|n| n.role == *role || (*role == crate::a11y::Role::Heading(0) && matches!(n.role, crate::a11y::Role::Heading(_)))).map(|n| match n.label_message {
+                    Some(m) => alloc::format!("{} (message)", crate::name::name_text(m)),
+                    None => alloc::format!("{:?}", n.name),
+                }).collect();
+                let named = |n: &&crate::a11y::A11yNode| match name { RoleName::Message(m) => n.label_message == Some(*m), RoleName::Text(t) => n.name == *t };
+                let same_name: Vec<String> = nodes.iter().filter(named).map(|n| alloc::format!("{:?}", n.role)).collect();
+                let mut out = alloc::format!("{role:?}s are named {}", listed(same_role.into_iter()));
+                if !same_name.is_empty() { out.push_str(&alloc::format!("; that name is on {}", listed(same_name.into_iter()))) }
+                out
+            }
+        }
+    }
+
     fn point<'t>(&self, target: impl Into<Target<'t>>) -> (f32, f32) {
         let target = target.into();
-        let (el, bounds) = Self::find_in(&target, None).unwrap_or_else(|| panic!("no element matches {target:?}"));
+        let (el, bounds) = Self::find_in(&target, None).unwrap_or_else(|| panic!("{}", Self::miss(&target)));
         // As a person would, and as browser test drivers do: scroll the
         // element into view first, so a pointer can reach it.
         let bounds = match el {
@@ -250,7 +302,7 @@ impl Harness {
     pub fn focus<'t>(&mut self, target: impl Into<Target<'t>>) -> &mut Self {
         self.window.enter();
         let target = target.into();
-        let Some((Some(el), _)) = Self::find_in(&target, None) else { panic!("no element matches {target:?}") };
+        let Some((Some(el), _)) = Self::find_in(&target, None) else { panic!("{}", Self::miss(&target)) };
         crate::events::focus(Some(el));
         settle();
         self
@@ -269,8 +321,8 @@ impl Harness {
     pub fn computed_style<'t>(&self, target: impl Into<Target<'t>>) -> crate::style::Style {
         self.window.enter();
         let target = target.into();
-        let Some((Some(el), _)) = Self::find_in(&target, None) else { panic!("no element matches {target:?}") };
-        graph::with(|graph| graph.data(el).map(|data| crate::style::Style::clone(&data.style))).flatten().unwrap_or_else(|| panic!("no element matches {target:?}"))
+        let Some((Some(el), _)) = Self::find_in(&target, None) else { panic!("{}", Self::miss(&target)) };
+        graph::with(|graph| graph.data(el).map(|data| crate::style::Style::clone(&data.style))).flatten().unwrap_or_else(|| panic!("{}", Self::miss(&target)))
     }
 
     /// Whether an element matches `target`.
@@ -284,7 +336,7 @@ impl Harness {
     pub fn bounds<'t>(&self, target: impl Into<Target<'t>>) -> Bounds {
         self.window.enter();
         let target = target.into();
-        self.locate(&target).unwrap_or_else(|| panic!("no element matches {target:?}"))
+        self.locate(&target).unwrap_or_else(|| panic!("{}", Self::miss(&target)))
     }
 
     /// Every visible text run in the window, in reading order: in the
@@ -329,7 +381,7 @@ impl Harness {
     #[track_caller]
     pub fn text<'t>(&self, target: impl Into<Target<'t>>) -> String {
         let target = target.into();
-        self.try_text(target.clone()).unwrap_or_else(|| panic!("no element matches {target:?}: nothing to read text from"))
+        self.try_text(target.clone()).unwrap_or_else(|| panic!("{}", Self::miss(&target)))
     }
 
     /// The text of the element `target` names, if there is one.
@@ -651,7 +703,7 @@ impl crate::input::Host for Harness {
         self.window.enter();
         let at = |this: &Self, target: &Target<'_>| -> Result<(f32, f32), String> {
             settle();
-            if this.locate(target).is_none() { return Err(alloc::format!("no element matches {target:?}")); }
+            if this.locate(target).is_none() { return Err(Self::miss(target)); }
             Ok(this.point(*target))
         };
         let none = Modifiers::default();

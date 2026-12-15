@@ -174,6 +174,32 @@ impl Graph<'_> {
         path
     }
 
+    /// `el` for a person reading an error: its kind, its id (else the
+    /// nearest ancestor's), where it was made (when sites are recorded,
+    /// [`record_sites`](crate::graph::record_sites)) and the start of its
+    /// text.
+    pub(crate) fn describe(&self, el: El) -> String {
+        let Some(data) = self.data(el) else { return alloc::format!("a removed element ({el:?})") };
+        let mut out = alloc::format!("the {:?} element", data.kind);
+        match data.id() {
+            Some(id) => out.push_str(&alloc::format!(" #{id}")),
+            None => match self.nearest_id(el) {
+                Some(id) => out.push_str(&alloc::format!(" inside #{id}")),
+                None => out.push_str(" (no id above it)"),
+            },
+        }
+        if let Some(site) = self.tools.made_at.get(&el) {
+            out.push_str(&alloc::format!(" made at {}:{}:{}", site.file(), site.line(), site.column()));
+        }
+        let text = data.text();
+        if !text.is_empty() {
+            let start: String = text.chars().take(40).collect();
+            let more = if start.len() < text.len() { "…" } else { "" };
+            out.push_str(&alloc::format!(" with text {start:?}{more}"));
+        }
+        out
+    }
+
     /// `el` and its ancestors, deepest first.
     pub(crate) fn path(&self, el: El) -> Vec<El> {
         let mut path = Vec::new();

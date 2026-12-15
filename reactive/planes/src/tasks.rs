@@ -47,7 +47,7 @@ use crate::*;
 use alloc::sync::Arc;
 use core::sync::atomic::{AtomicBool, Ordering};
 #[cfg(feature = "std")]
-use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 // ---------------------------------------------------------------- stops
 
@@ -66,7 +66,11 @@ pub(crate) enum Caught {}
 #[inline(always)]
 fn catch<R>(f: impl FnOnce() -> R) -> Result<R, Caught> {
     #[cfg(feature = "std")]
-    { catch_unwind(AssertUnwindSafe(f)) }
+    {
+        let r = catch_unwind(AssertUnwindSafe(f));
+        if r.is_err() { crate::trace::caught() }
+        r
+    }
     #[cfg(not(feature = "std"))]
     { Ok(f()) }
 }
@@ -74,7 +78,7 @@ fn catch<R>(f: impl FnOnce() -> R) -> Result<R, Caught> {
 /// Unwinds on with what was caught.
 fn rethrow(p: Caught) -> ! {
     #[cfg(feature = "std")]
-    { resume_unwind(p) }
+    { crate::trace::rethrow(p) }
     #[cfg(not(feature = "std"))]
     match p {}
 }
@@ -358,9 +362,10 @@ impl<F, Fut, T> AsyncCol<F, Fut, T> {
         let polled = polling(cx, || catch_unwind(AssertUnwindSafe(|| fut.poll(&mut tcx))));
         match polled {
             Err(p) => {
+                crate::trace::caught();
                 *slot = None;
                 cx.set_loading(x, false);
-                resume_unwind(p)
+                crate::trace::rethrow(p)
             }
             Ok(Poll::Pending) => {
                 cx.set_loading(x, true);
@@ -541,7 +546,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             panic!("an async cell read before it answered (read it in a rule or an effect, or use `latest`, `is_pending`, `try_read`)")
         }
         #[cfg(feature = "std")]
-        resume_unwind(Box::new(NotReady));
+        crate::trace::stop(Box::new(NotReady));
         // Without `std` there is no async cell to read.
         #[cfg(not(feature = "std"))]
         unreachable!()
@@ -567,7 +572,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         if p.is::<NotReady>() && outside(g.running) && g.tasks.catching == 0 && g.sc.flushing == 0 {
             panic!("an async cell read before it answered (read it in a rule or an effect, or use `latest`, `is_pending`, `try_read`)")
         }
-        resume_unwind(p)
+        crate::trace::rethrow(p)
     }
 
     /// Runs `f`, a stop caught: `None` if what it read has no answer yet.

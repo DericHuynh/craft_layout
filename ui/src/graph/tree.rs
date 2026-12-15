@@ -118,7 +118,7 @@ impl Graph<'_> {
             && other != el
             && self.data(other).is_some()
         {
-            crate::log::warn(alloc::format!("duplicate id {id} (2 live elements)"));
+            crate::log::warn(alloc::format!("duplicate id {id} (2 live elements): {} and {}", self.describe(other), self.describe(el)));
         }
         self.ids[id.index()] = Some(el);
     }

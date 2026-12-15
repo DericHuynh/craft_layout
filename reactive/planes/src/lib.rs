@@ -63,6 +63,9 @@ pub use craft_macros::Model;
 #[doc(hidden)]
 pub use alloc::vec::Vec as __Vec;
 mod tasks;
+mod trace;
+#[cfg(feature = "std")]
+pub use trace::panicking;
 pub use tasks::NotReady;
 #[cfg(feature = "std")]
 pub use tasks::{track, untrack};
@@ -520,6 +523,7 @@ trait Ops<M: Mode, B: Brand> {
 /// through the column's vtable, as its rule is through the rules'.
 #[cfg(feature = "std")]
 fn run_block<M: Mode, B: Brand>(ops: &dyn Ops<M, B>, cx: &Cx<M, B>, w: par::Work, r: &mut par::Run) {
+    let _through = trace::Through::new(ops, "rule");
     if w.block == 0 { return par::run_block(cx, w, r, |s, had| ops.run(cx, s, locate(s), had, false)); }
     let (c, o) = locate(w.block << 6);
     par::run_block(cx, w, r, |s, had| ops.run(cx, s, (c, o + (s & 63) as usize), had, false))
@@ -527,7 +531,7 @@ fn run_block<M: Mode, B: Brand>(ops: &dyn Ops<M, B>, cx: &Cx<M, B>, w: par::Work
 
 /// Type `T`'s name, for `Ops::site`. `compact` builds keep no type names:
 /// every site reads `?`.
-fn site_name<T: ?Sized>() -> &'static str {
+pub(crate) fn site_name<T: ?Sized>() -> &'static str {
     #[cfg(feature = "compact")]
     { "?" }
     #[cfg(not(feature = "compact"))]
@@ -1868,6 +1872,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
         } else { false };
         let outer = (core::mem::replace(&mut g.running, x), core::mem::replace(&mut g.running_from, start));
         // SAFETY: a family's column lives as long as the graph.
+        let through = trace::Through::new(unsafe { &*ops }, if kind == Kind::Effect { "effect" } else { "rule" });
         #[cfg(feature = "std")]
         let changed = if g.has_async {
             // A first run while a hold is open: it reads committed answers
@@ -1880,11 +1885,12 @@ impl<M: Mode, B: Brand> Cx<M, B> {
             if first { self.g().tasks.first_runs -= 1; }
             match r {
                 Ok(changed) => changed,
-                Err(p) => self.unwound(x, outer, start, had, p),
+                Err(p) => { trace::caught(); self.unwound(x, outer, start, had, p) }
             }
         } else { unsafe { (*ops).run(self, s, locate(s), had, full) } };
         #[cfg(not(feature = "std"))]
         let changed = unsafe { (*ops).run(self, s, locate(s), had, full) };
+        drop(through);
         let g = self.g();
         (g.running, g.running_from) = outer;
         let fam = &mut g.fams[f as usize];
@@ -2000,6 +2006,7 @@ impl<M: Mode, B: Brand> Cx<M, B> {
                 self.refresh(x);
                 if self.g.get_mut().fams[f as usize].marks.clear(DELIVER, s) {
                     let ops: *const dyn Ops<M, B> = self.g.get_mut().fams[f as usize].ops;
+                    let _through = trace::Through::new(unsafe { &*ops }, "effect");
                     unsafe { (*ops).apply(self, s) };
                 }
             }
@@ -3033,7 +3040,8 @@ impl<M: Mode, B: Brand, C: Fn(&Cx<M, B>) -> T, A: FnMut(&mut Cx<M, B>, T), T> Ef
         unsafe { ((*self.at(s)).1)(cx, v) }
     }
     fn drop_slot(&self, s: u32) { unsafe { core::ptr::drop_in_place(self.at(s)) } }
-    fn site(&self) -> &'static str { site_name::<(C, A)>() }
+    /// Its compute's type: the apply is made beside it.
+    fn site(&self) -> &'static str { site_name::<C>() }
 }
 
 struct EffectCol<'a, M: Mode, B: Brand, T> { rules: Box<dyn EffectRules<M, B, T> + 'a>, vals: Chunks<MaybeUninit<T>> }

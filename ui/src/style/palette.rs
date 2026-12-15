@@ -78,11 +78,12 @@ const MISSING: u32 = 0xff00ff;
 /// A Tailwind palette color, such as `tw("sky", 500)`. A name outside the
 /// palette logs a warning and draws magenta; [`tw!`](crate::tw) checks the
 /// name at compile time instead.
+#[track_caller]
 pub fn tw(family: &str, shade: u16) -> super::Rgba {
     match try_tw(family, shade) {
         Some(color) => color,
         None => {
-            crate::log::warn(alloc::format!("no Tailwind color {family}-{shade}"));
+            crate::log::warn_here(alloc::format!("no Tailwind color {family}-{shade}"));
             super::rgb(MISSING)
         }
     }

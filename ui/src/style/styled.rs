@@ -401,11 +401,12 @@ pub trait GridStyle: Styled {
     /// grid sized by its content each `fr` row is as tall as its tallest
     /// item per `fr`. Without it the rows share the grid evenly.
     #[inline(always)]
+    #[track_caller]
     fn grid_rows(self, rows: &[craft_layout::Track]) -> Self {
         match craft_layout::GridTracks::new(rows) {
             Some(rows) => self.op(Op::GridRows(rows)),
             None => {
-                crate::log::warn(alloc::format!("grid_rows takes 1 to {} tracks", craft_layout::MAX_GRID_TRACKS));
+                crate::log::warn_here(alloc::format!("grid_rows takes 1 to {} tracks", craft_layout::MAX_GRID_TRACKS));
                 self
             }
         }

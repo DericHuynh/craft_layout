@@ -212,6 +212,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                 // a count of changes: the effect compares the count, so the
                 // words are copied once a change, into the drawn text.
                 let words = cx.derive_in_place((0u64, String::new()), move |cx, (changes, buffer): &mut (u64, String)| {
+                    let _within = crate::blame::Within::new(el, "text");
                     let now = f(cx);
                     if buffer == now { return false; }
                     buffer.clear();
@@ -275,6 +276,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                 let moving: &'b RefCell<Option<crate::motion::Transition>> = cx.alloc(RefCell::new(None));
                 let clock = clock();
                 cx.rule_effect(move |cx| {
+                    let _within = crate::blame::Within::new(el, "style");
                     if themed { super::env::track(cx, super::env::Env::Theme); }
                     let refined = reactive.iter().fold((*base).clone(), |style, f| f(cx, style));
                     let mut style = resolve(&refined);

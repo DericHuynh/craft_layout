@@ -30,6 +30,8 @@ pub(crate) fn root_free() -> bool { ROOT.with(|root| root.borrow().is_some()) }
 
 pub(crate) fn with_root<R>(f: impl FnOnce(&mut Ctx<'static>) -> R) -> Option<R> {
     let mut root = ROOT.with(|root| root.borrow_mut().take())?;
+    // Dropped before `root` when a panic unwinds.
+    let _blame = crate::blame::Root;
     BUSY.with(|b| b.set(true));
     let out = f(&mut root);
     loop {

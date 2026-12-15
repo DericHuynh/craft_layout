@@ -26,7 +26,7 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::boxed::Box;
 use core::mem::ManuallyDrop;
-use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// A thread's state while it runs rules: its reads, rule after rule (the
 /// current one's from `start`), whole-collection reads, the running slot
@@ -78,7 +78,10 @@ struct Conflict;
 
 /// Stops the running rule (its thread catches it; no panic message).
 #[cold]
-pub(crate) fn conflict() -> ! { resume_unwind(Box::new(Conflict)) }
+pub(crate) fn conflict() -> ! { crate::trace::stop(Box::new(Conflict)) }
+
+/// Whether `p` is a conflict's stop.
+pub(crate) fn is_conflict(p: &crate::tasks::Caught) -> bool { p.is::<Conflict>() }
 
 /// Stops the running rule: it read `x`, which is not fresh.
 #[cold]
@@ -724,7 +727,7 @@ impl<B: Brand> Cx<Shared, B> {
         RAN.fetch_add(ran + waited + stopped.len(), Ordering::Relaxed);
         STOPS.fetch_add(stopped.len(), Ordering::Relaxed);
         WAITED.fetch_add(waited, Ordering::Relaxed);
-        if let Some(p) = panic { resume_unwind(p) }
+        if let Some(p) = panic { crate::trace::rethrow(p) }
         // Stopped rules run alone, after every value of the level is in.
         for x in stopped {
             if self.settle_one(x) { moved = true; settled.push((fam_of(x), slot_of(x) >> 6, 1 << (slot_of(x) & 63))); }
@@ -891,6 +894,7 @@ fn drive<M: Mode, B: Brand>(cx: &Cx<M, B>, ops: *const dyn Ops<M, B>, w: Work, r
         // rules write only their own values.
         let caught = catch_unwind(AssertUnwindSafe(|| unsafe { crate::run_block(&*ops, cx, w, r) }));
         if let Err(p) = caught {
+            crate::trace::caught();
             // The slot that stopped: the lowest left.
             let bit = r.todo & r.todo.wrapping_neg();
             r.todo &= !bit;

@@ -17,6 +17,14 @@ pub(crate) fn warn(message: String) {
     WARNINGS.with(|warnings| warnings.borrow_mut().push(message));
 }
 
+/// `message`, after where the app's code that caused it is: the caller of
+/// a `#[track_caller]` builder.
+#[track_caller]
+pub(crate) fn warn_here(message: String) {
+    let at = core::panic::Location::caller();
+    warn(alloc::format!("{}:{}:{}: {message}", at.file(), at.line(), at.column()));
+}
+
 /// The diagnostics recorded so far, removing them.
 pub fn take_warnings() -> Vec<String> {
     WARNINGS.with(|warnings| core::mem::take(&mut *warnings.borrow_mut()))

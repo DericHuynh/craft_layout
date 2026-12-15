@@ -429,6 +429,7 @@ struct Each<F>(F);
 impl<F: FnMut(El) -> bool> crate::routing::Deliver for Each<F> {
     type Id = El;
     fn deliver(&mut self, el: El) -> bool {
+        let _handling = crate::blame::Handling::new(el);
         (self.0)(el)
     }
 }
