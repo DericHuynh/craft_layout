@@ -15,10 +15,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
+name = "craft_css"
+version = "0.1.0"
+dependencies = [
+ "craft_layout",
+]
+
+[[package]]
 name = "craft_flat"
 version = "0.1.0"
 dependencies = [
  "craft_layout",
+ "craft_space",
+]
+
+[[package]]
+name = "craft_flat_oracle"
+version = "0.1.0"
+dependencies = [
+ "craft_css",
+ "craft_layout",
+ "roxmltree",
 ]
 
 [[package]]
@@ -26,6 +43,7 @@ name = "craft_flat_planes"
 version = "0.1.0"
 dependencies = [
  "craft_flat",
+ "craft_flat_oracle",
  "craft_layout",
  "craft_planes",
  "rand",
@@ -55,6 +73,10 @@ dependencies = [
  "craft_macros",
  "rayon-core",
 ]
+
+[[package]]
+name = "craft_space"
+version = "0.1.0"
 
 [[package]]
 name = "crossbeam-deque"
@@ -104,6 +126,12 @@ name = "libm"
 version = "0.2.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
+
+[[package]]
+name = "memchr"
+version = "2.8.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "ppv-lite86"
@@ -175,6 +203,15 @@ checksum = "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
 dependencies = [
  "crossbeam-deque",
  "crossbeam-utils",
+]
+
+[[package]]
+name = "roxmltree"
+version = "0.21.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]
