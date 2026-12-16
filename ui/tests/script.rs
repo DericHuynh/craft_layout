@@ -78,3 +78,40 @@ fn a_live_failure_stops_there() {
     assert!(p.done && matches!(p.steps[0].1, Outcome::Failed(_)) && p.steps[1].1 == Outcome::Waiting, "{p:?}");
     assert_eq!(app.text(Ids::Count), "1");
 }
+
+/// A run plays its scripts one after another, each from where the last
+/// left the app, and goes on past a failure; each outcome is kept.
+#[test]
+fn a_run_goes_on_past_a_failure_and_keeps_each_outcome() {
+    let mut app = counter();
+    let press = Script::new("press", vec![Step::new("click:#Ids::More", "Press More")]).in_suite("counter");
+    let wrong = Script::new("wrong", vec![
+        Step::new("click:#Ids::More", "Press More").check(Check::text("#Ids::Count", "9")),
+        Step::new("click:#Ids::More", "Never reached"),
+    ]).in_suite("counter");
+    let results = app.play_live(vec![press.clone(), wrong, press]);
+    let outcomes: Vec<_> = results.iter().map(|r| (r.name, matches!(r.outcome, Outcome::Failed(_)), r.step)).collect();
+    assert_eq!(outcomes, [("press", false, 1), ("wrong", true, 0), ("press", false, 1)]);
+    assert!(results.iter().all(|r| r.suite == "counter" && r.ms > 0.0));
+    assert_eq!(app.text(Ids::Count), "3", "each script acted");
+    assert!(!script::running());
+    let report = script::results_ctrf(&results);
+    assert!(report.contains(r#""summary":{"tests":3,"passed":2,"failed":1,"pending":0"#), "{report}");
+    assert!(report.contains(r#""message":"step 1: #Ids::Count says \"2\", not \"9\"""#), "{report}");
+}
+
+/// While a run plays, `Playing` names each script and its place in the
+/// run, so the app can open what it tests before it starts.
+#[test]
+fn a_run_says_which_script_plays() {
+    let mut app = counter();
+    let one = Script::new("one", vec![Step::see("Look")]).in_suite("a");
+    let two = Script::new("two", vec![Step::see("Look again")]).in_suite("b");
+    script::play_all(vec![one, two]);
+    let mut seen = Vec::new();
+    while script::running() {
+        app.advance(50.0);
+        if let Some(p) = script::progress() { if seen.last() != Some(&(p.suite, p.run)) { seen.push((p.suite, p.run)); } }
+    }
+    assert_eq!(seen, [("a", (0, 2)), ("b", (1, 2))]);
+}

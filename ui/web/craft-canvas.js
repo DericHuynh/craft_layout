@@ -557,6 +557,23 @@ export async function run(canvas, source, options = {}) {
       canvas.focus({ preventScroll: true });
     }
   };
+  // A delete the keyboard sends as an edit rather than as a key (a phone
+  // keyboard's backspace arrives as keyCode 229, so the key handler leaves
+  // it): the app's caret has the text, so it deletes, as the key would. A
+  // delete key the app took (preventDefault on keydown) fires no
+  // beforeinput, so nothing is deleted twice.
+  const DELETES = {
+    deleteContentBackward: NAMED_KEYS.Backspace, deleteContentForward: NAMED_KEYS.Delete,
+    deleteWordBackward: NAMED_KEYS.Backspace, deleteWordForward: NAMED_KEYS.Delete,
+  };
+  const deleteInput = (e) => {
+    const key = DELETES[e.inputType];
+    if (!key || composing || e.isComposing) return false;
+    e.preventDefault();
+    k.craft_key(key, 0);
+    openRequested();
+    return true;
+  };
   if (k.craft_compose && 'EditContext' in window) {
     const context = new EditContext();
     // Attached only while the app has a caret (`syncEditing`): an element
@@ -581,6 +598,9 @@ export async function run(canvas, source, options = {}) {
     };
     context.addEventListener('compositionend', () => finishComposition());
     dropComposition = () => { composing = false; clear(); };
+    // The context holds no committed text, so the keyboard's deletes have
+    // nothing to change there: they come as beforeinput on the canvas.
+    canvas.addEventListener('beforeinput', deleteInput);
     context.addEventListener('textformatupdate', () => {});
     context.addEventListener('characterboundsupdate', () => {
       const rect = caretRect();
@@ -599,6 +619,7 @@ export async function run(canvas, source, options = {}) {
     area.addEventListener('compositionend', (e) => { if (!composing) return; composing = false; sendText(e.data || '', k.craft_commit); area.value = ''; });
     finishComposition = () => { composing = false; if (area.value) sendText(area.value, k.craft_commit); area.value = ''; };
     dropComposition = () => { composing = false; area.value = ''; };
+    area.addEventListener('beforeinput', deleteInput);
     // Text typed outside a composition (a phone keyboard's insert, an
     // autocorrection, dictation): committed as it comes.
     area.addEventListener('input', (e) => {

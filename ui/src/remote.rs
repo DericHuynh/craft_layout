@@ -18,6 +18,13 @@
 //! - `locale` `{locale}`: switch the tool locale, `identity`, `pseudo`,
 //!   `pseudo-rtl` or `translated` (text already shown keeps its text; set
 //!   it before the app mounts).
+//! - `tests.list`: the app's test scripts (`script::catalog`), each
+//!   `{suite, name, steps}`;
+//! - `tests.run` `{suite?, name?}`: plays the scripts that match (all if
+//!   neither is given) live, one after another, as a person would watch
+//!   them; answers how many started;
+//! - `tests.results`: the last run as a CTRF report (`pending` for scripts
+//!   still to run), with `running` beside it.
 //!
 //! Params are an object or an array in that order. A batch (an array of
 //! requests) is answered with an array; a notification (no `id`) is not
@@ -100,11 +107,16 @@ type Outcome = Result<Value, (i32, String)>;
 
 /// The string param `name`, by name or at `position`.
 fn param<'p>(params: &'p Value, name: &str, position: usize) -> Result<&'p str, (i32, String)> {
+    optional(params, name, position).ok_or_else(|| (code::INVALID_PARAMS, alloc::format!("`{name}` (a string) is missing")))
+}
+
+/// The string param `name` if given.
+fn optional<'p>(params: &'p Value, name: &str, position: usize) -> Option<&'p str> {
     let value = match params {
         Value::Array(items) => items.get(position),
         object => object.get(name),
     };
-    value.and_then(Value::as_str).ok_or_else(|| (code::INVALID_PARAMS, alloc::format!("`{name}` (a string) is missing")))
+    value.and_then(Value::as_str)
 }
 
 fn call(harness: &mut Harness, method: &str, params: &Value) -> Outcome {
@@ -127,6 +139,25 @@ fn call(harness: &mut Harness, method: &str, params: &Value) -> Outcome {
             crate::env::set(crate::env::Locale, locale);
             Ok(Value::Null)
         }
+        "tests.list" => Ok(Value::Array(crate::script::scripts().iter().map(|s| Value::object([
+            ("suite", Value::str(s.suite)),
+            ("name", Value::str(s.name)),
+            ("steps", Value::Array(s.steps.iter().map(|step| Value::str(step.say)).collect())),
+        ])).collect())),
+        "tests.run" => {
+            let (suite, name) = (optional(params, "suite", 0), optional(params, "name", 1));
+            let chosen: Vec<_> = crate::script::scripts().into_iter()
+                .filter(|s| suite.is_none_or(|x| s.suite == x) && name.is_none_or(|x| s.name == x))
+                .collect();
+            if chosen.is_empty() { return Err((code::INVALID_PARAMS, String::from("no test matches"))); }
+            let started = chosen.len();
+            crate::script::play_all(chosen);
+            Ok(Value::object([("started", Value::Number(started as f64))]))
+        }
+        "tests.results" => Ok(Value::object([
+            ("running", Value::Bool(crate::script::running())),
+            ("report", Value::Raw(crate::script::results_ctrf(&crate::script::results()))),
+        ])),
         "initialize" => {
             let asked = params.get("protocolVersion").and_then(Value::as_str);
             let version = asked.filter(|v| MCP_VERSIONS.contains(v)).unwrap_or(MCP_VERSIONS[MCP_VERSIONS.len() - 1]);
@@ -159,7 +190,8 @@ fn call(harness: &mut Harness, method: &str, params: &Value) -> Outcome {
 }
 
 const INSTRUCTIONS: &str = "A craft_ui app. Read the screen with aria_snapshot (the accessibility tree as Playwright's ARIA \
-snapshot YAML); act with input (click:<text or #id>, key:<key>, type:<text>, scroll:<target>:<dy>); check with aria_match and audit.";
+snapshot YAML); act with input (click:<text or #id>, key:<key>, type:<text>, scroll:<target>:<dy>); check with aria_match and audit; \
+run the app's own tests with tests_list, tests_run and tests_results.";
 
 /// A method offered as an MCP tool.
 struct Tool {
@@ -168,12 +200,14 @@ struct Tool {
     description: &'static str,
     /// The string arguments it takes, each with what it is.
     arguments: &'static [(&'static str, &'static str)],
+    /// Those it may take.
+    optional: &'static [(&'static str, &'static str)],
 }
 
 impl Tool {
     fn describe(&self) -> Value {
         let properties = Value::Object(
-            self.arguments.iter().map(|(name, about)| (String::from(*name), Value::object([("type", Value::str("string")), ("description", Value::str(*about))]))).collect(),
+            self.arguments.iter().chain(self.optional).map(|(name, about)| (String::from(*name), Value::object([("type", Value::str("string")), ("description", Value::str(*about))]))).collect(),
         );
         let required = Value::Array(self.arguments.iter().map(|(name, _)| Value::str(*name)).collect());
         let schema = Value::object([("type", Value::str("object")), ("properties", properties), ("required", required)]);
@@ -187,30 +221,56 @@ const TOOLS: &[Tool] = &[
         method: "aria",
         description: "The app's accessibility tree as Playwright ARIA snapshot YAML: roles, names, states, text.",
         arguments: &[],
+        optional: &[],
     },
     Tool {
         name: "aria_match",
         method: "aria.match",
         description: "Check the tree against an ARIA snapshot template (partial, in order, as Playwright's toMatchAriaSnapshot).",
         arguments: &[("template", "ARIA snapshot YAML, for example `- button \"Save\"`")],
+        optional: &[],
     },
     Tool {
         name: "input",
         method: "input",
         description: "Do one input: click:<text or #id>, click:<x>,<y>, key:<key, e.g. shift-Tab>, type:<text>, scroll:<target>:<dy>.",
         arguments: &[("input", "the input in its text form")],
+        optional: &[],
     },
     Tool {
         name: "audit",
         method: "audit",
         description: "Accessibility audit (unnamed controls, focus order, WCAG AA contrast) as a SARIF 2.1.0 log.",
         arguments: &[],
+        optional: &[],
     },
     Tool {
         name: "semantics",
         method: "semantics",
         description: "The accessibility tree as JSON: every node with its id, role, name, bounds and states.",
         arguments: &[],
+        optional: &[],
+    },
+    Tool {
+        name: "tests_list",
+        method: "tests.list",
+        description: "The app's test scripts: each one's suite, name and steps.",
+        arguments: &[],
+        optional: &[],
+    },
+    Tool {
+        name: "tests_run",
+        method: "tests.run",
+        description: "Play test scripts live in the app, one after another (all, a suite's, or one). Read how they went with tests_results.",
+        arguments: &[],
+        optional: &[("suite", "only this suite's scripts"), ("name", "only the script with this name")],
+    },
+    Tool {
+        name: "tests_results",
+        method: "tests.results",
+        description: "The last test run as a CTRF report, and whether it is still running.",
+        arguments: &[],
+        optional: &[],
     },
 ];
 

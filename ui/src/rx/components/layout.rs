@@ -61,12 +61,15 @@ enum TabContent { Text(crate::rx::Text), Icon(crate::components::IconName, crate
 /// `TabBar`: Left, Right, Home and End move the choice and focus, skipping
 /// disabled tabs; the chosen tab is the bar's one Tab stop.
 pub struct TabBar<'b, V: 'static> {
-    tabs: Vec<(V, TabContent, bool)>,
+    /// Each tab: its value, what it shows, whether it is disabled, its id.
+    tabs: Vec<(V, TabContent, bool, Option<crate::name::NameId>)>,
     value: super::Binding<'b, V>,
     variant: crate::components::TabVariant,
     /// Before and after the tabs, in the bar.
     prefix: Option<View<'b>>,
     suffix: Option<View<'b>>,
+    /// The tabs go on to more lines when they do not fit.
+    wrap: bool,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -78,23 +81,32 @@ impl<V: 'static> Styled for TabBar<'_, V> {
 impl<'b, V: Clone + PartialEq + 'static> TabBar<'b, V> {
     /// A tab bar bound to the cell holding the selected tab's value.
     pub fn new(selected: impl super::IntoBinding<'b, V>) -> Self {
-        TabBar { tabs: Vec::new(), value: selected.into_binding(), variant: Default::default(), prefix: None, suffix: None, id: None, style: StyleRefinement::default() }
+        TabBar { tabs: Vec::new(), value: selected.into_binding(), variant: Default::default(), prefix: None, suffix: None, wrap: false, id: None, style: StyleRefinement::default() }
     }
     /// Adds a tab with `value` and a text label.
-    pub fn tab(mut self, value: V, label: impl Into<crate::rx::Text>) -> Self { self.tabs.push((value, TabContent::Text(label.into()), false)); self }
+    pub fn tab(mut self, value: V, label: impl Into<crate::rx::Text>) -> Self { self.tabs.push((value, TabContent::Text(label.into()), false, None)); self }
+    /// The id of the tab added last, for a test or a script to find it by
+    /// (`click:#Ids::CodeTab`) whatever its label says.
+    pub fn tab_id(mut self, key: impl crate::name::Names<crate::name::kind::Id>) -> Self {
+        if let Some(tab) = self.tabs.last_mut() { tab.3 = Some(crate::name::intern(&key)); }
+        self
+    }
     /// Shown in the bar before the tabs.
     pub fn prefix(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.prefix = Some(view.into_view()); self }
     /// Shown in the bar after the tabs.
     pub fn suffix(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.suffix = Some(view.into_view()); self }
     /// Adds a tab that cannot be selected.
-    pub fn disabled_tab(mut self, value: V, label: impl Into<crate::rx::Text>) -> Self { self.tabs.push((value, TabContent::Text(label.into()), true)); self }
+    pub fn disabled_tab(mut self, value: V, label: impl Into<crate::rx::Text>) -> Self { self.tabs.push((value, TabContent::Text(label.into()), true, None)); self }
     /// A disabled tab labelled by a message.
     /// A tab showing only an icon, named `name` for assistive technology.
-    pub fn icon_tab(mut self, value: V, icon: crate::components::IconName, name: impl Into<crate::rx::Text>) -> Self { self.tabs.push((value, TabContent::Icon(icon, name.into()), false)); self }
+    pub fn icon_tab(mut self, value: V, icon: crate::components::IconName, name: impl Into<crate::rx::Text>) -> Self { self.tabs.push((value, TabContent::Icon(icon, name.into()), false, None)); self }
     /// Tabs as pills.
     pub fn pill(self) -> Self { self.with_variant(crate::components::TabVariant::Pill) }
     /// Tabs as a segmented control.
     pub fn segmented(self) -> Self { self.with_variant(crate::components::TabVariant::Segmented) }
+    /// The tabs go on to more lines when the bar is narrower than they are
+    /// (a phone), rather than past its edge.
+    pub fn wrap(mut self) -> Self { self.wrap = true; self }
     /// The tab bar's variant.
     pub fn with_variant(mut self, variant: crate::components::TabVariant) -> Self { self.variant = variant; self }
 }
@@ -105,15 +117,15 @@ impl<'b, V: Clone + PartialEq + 'static> From<TabBar<'b, V>> for View<'b> {
 
 fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, V>) -> View<'b> {
     use crate::looks::{TabPart, TabsOptions};
-    let TabBar { tabs, value, variant, prefix, suffix, id, style } = bar;
+    let TabBar { tabs, value, variant, prefix, suffix, wrap, id, style } = bar;
     let value = cx.place(value);
     let get = move |cx: &Ctx<'b>| cx[value].clone();
     let set = move |cx: &mut Ui<'b>, v: V| cx[value] = v;
     
     let look = |part| kit::<crate::looks::Tabs>(&TabsOptions { variant, part });
     let tab_look = look(TabPart::Tab);
-    let values: &'b [V] = cx.alloc(tabs.iter().map(|(v, _, _)| v.clone()).collect::<Vec<V>>());
-    let disabled: &'b [bool] = cx.alloc(tabs.iter().map(|(_, _, off)| *off).collect::<Vec<bool>>());
+    let values: &'b [V] = cx.alloc(tabs.iter().map(|(v, ..)| v.clone()).collect::<Vec<V>>());
+    let disabled: &'b [bool] = cx.alloc(tabs.iter().map(|(_, _, off, _)| *off).collect::<Vec<bool>>());
     let refs: Vec<_> = tabs.iter().map(|_| cx.node_ref()).collect();
     let refs: &'b [_] = cx.alloc(refs);
     let set: &'b dyn Fn(&mut Ui<'b>, V) = cx.alloc(set);
@@ -142,7 +154,8 @@ fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, 
             }
             event.stop_propagation();
         });
-    for (index, (_, content, off)) in tabs.into_iter().enumerate() {
+    if wrap { list = list.flex_wrap().min_w_0(); }
+    for (index, (_, content, off, tab_id)) in tabs.into_iter().enumerate() {
         let selected_style = tab_look.selected.clone();
         let mut tab = crate::rx::row().items_center().role(Role::Tab).node_ref(refs[index]).look(&tab_look)
             .state(State::Selected, move |cx| cx[chosen] == index)
@@ -158,6 +171,7 @@ fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, 
         } else {
             tab = tab.focusable().cursor_pointer().on(crate::rx::Click, move |cx, _| set(cx, values[index].clone()));
         }
+        tab.id = tab_id;
         list = list.child(tab.flex_shrink_0());
     }
     let mut root = crate::rx::row().items_center().look(&look(TabPart::Bar));
