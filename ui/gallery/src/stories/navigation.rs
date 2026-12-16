@@ -6,7 +6,8 @@ use craft_ui::rx;
 use craft_ui::rx::components::*;
 use craft_ui::components::IconName;
 use crate::round;
-use super::{Spec, Case, Group, Parts, Arg, M, live, bool_arg, code_says, C, s};
+use alloc::string::String;
+use super::{Spec, Case, Group, Parts, Ids, Arg, M, live, choice, bool_arg, code_says, C, s};
 use alloc::vec;
 
 pub(super) const STEPPER: Spec = Spec {
@@ -43,5 +44,47 @@ const STEPPER_CASES: &[Case] = &[
     Case { name: "Vertical", steps: || [
         vec![s("click:#Arg::Vertical", "Stack the steps").check(C::checked("#Arg::Vertical", true))],
         code_says(&[".vertical()"]),
+    ].concat() },
+];
+
+pub(super) const BREADCRUMB: Spec = Spec {
+    group: Group::Navigation, title: M::Breadcrumb, name: "Breadcrumb", key: "breadcrumb path trail", icon: IconName::ChevronRight, about: M::BreadcrumbAbout,
+    parts: breadcrumb, cases: BREADCRUMB_CASES,
+};
+
+/// The separators, by the order of the separator control.
+const SEPARATORS: [(BreadcrumbSeparator, &str); 4] = [(BreadcrumbSeparator::Chevron, "Chevron"), (BreadcrumbSeparator::Slash, "Slash"), (BreadcrumbSeparator::Arrow, "Arrow"), (BreadcrumbSeparator::Dot, "Dot")];
+
+fn breadcrumb<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let separator = cx.input(0u8);
+    let went = cx.input(None::<M>);
+    let canvas = rx::div().gap_3()
+        .child(live(move |cx| cx[separator], move |_, separator| {
+            Breadcrumb::new().separator(SEPARATORS[separator as usize].0)
+                .step(M::Home, move |cx| cx[went] = Some(M::Home))
+                .step(M::Library, move |cx| cx[went] = Some(M::Library))
+                .current(M::Data)
+                .into()
+        }))
+        .child(rx::div().text_sm().id(Ids::Subject).child(rx::text(move |cx| match &cx[went] {
+            Some(page) => M::BackTo(craft_ui::strings::text(page)),
+            None => M::Data,
+        })))
+        .into();
+    let code = cx.derive(move |cx| format!(
+        "Breadcrumb::new(){}\n    .step(\"Home\", go_home)\n    .step(\"Library\", go_library)\n    .current(\"Data\")",
+        match cx[separator] { 0 => String::new(), v => format!(".separator(BreadcrumbSeparator::{})", SEPARATORS[v as usize].1) },
+    ));
+    Parts { canvas, code, controls: alloc::vec![choice(separator, Arg::Separator, &[M::Chevron, M::Slash, M::Arrow, M::DotSep])] }
+}
+
+const BREADCRUMB_CASES: &[Case] = &[
+    Case { name: "Go back a step", steps: || vec![
+        s("click:Library", "Back to the library").check(C::text("#Ids::Subject", "Back to: Library")),
+        s("click:Home", "Back to the top").check(C::text("#Ids::Subject", "Back to: Home")),
+    ] },
+    Case { name: "Separator", steps: || [
+        vec![s("click:Slash", "Slashes between the steps").check(C::selected("Slash"))],
+        code_says(&["BreadcrumbSeparator::Slash"]),
     ].concat() },
 ];

@@ -330,7 +330,7 @@ fn kit<C: crate::recipe::Styleable>(options: &C::Options) -> Look where Kit: Rec
 
 
 impl<'b> IntoView<'b> for Button<'b> { fn into_view(self) -> View<'b> { self.into() } }
-impl<'b> IntoView<'b> for Label { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Label<'b> { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b> IntoView<'b> for Field<'b> { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b> IntoView<'b> for Header<'b> { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b> IntoView<'b> for Kbd { fn into_view(self) -> View<'b> { self.into() } }
@@ -344,7 +344,8 @@ impl<'b> IntoView<'b> for Badge<'b> { fn into_view(self) -> View<'b> { self.into
 impl<'b> IntoView<'b> for Popover<'b> { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b> IntoView<'b> for Dialog<'b> { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b> IntoView<'b> for Progress<'b> { fn into_view(self) -> View<'b> { self.into() } }
-impl<'b> IntoView<'b> for Alert { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Alert<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Spinner<'b> { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b> IntoView<'b> for Link<'b> { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b> IntoView<'b> for Empty<'b> { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b> IntoView<'b> for GroupBox<'b> { fn into_view(self) -> View<'b> { self.into() } }

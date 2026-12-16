@@ -250,3 +250,47 @@ const COMBOBOX_CASES: &[Case] = &[
         s("key:Down", "Down does nothing").check(C::expanded("Language", false)),
     ] },
 ];
+
+pub(super) const LABEL: Spec = Spec {
+    group: Group::Inputs, title: M::LabelStory, name: "Label", key: "label caption required", icon: IconName::Pencil, about: M::LabelAbout,
+    parts: label, cases: LABEL_CASES,
+};
+
+fn label<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let text = cx.input(String::from("Email"));
+    let required = cx.input(true);
+    let disabled = cx.input(false);
+    // Built again when the text or the mark changes: the field with it,
+    // as the label names its own control.
+    let canvas = live(move |cx| (cx[text].clone(), cx[required]), move |cx, (text, required)| {
+        let email = cx.input(String::new());
+        let field = cx.node_ref();
+        let label = Label::new(Text::data(text)).for_control(field).disabled(move |cx| cx[disabled]);
+        rx::div().w_full().max_w(px(320.0)).gap_2()
+            .child(rx::div().id(Ids::Subject).child(if required { label.required() } else { label }))
+            .child(TextInput::new(email).node_ref(field).label(M::Email).id(Ids::Value).disabled(move |cx| cx[disabled]))
+            .into()
+    });
+    let code = cx.derive(move |cx| format!(
+        "let field = cx.node_ref();\nLabel::new({}){}{}\n    .for_control(field);\nTextInput::new(email).node_ref(field)",
+        quoted(&cx[text]), if cx[required] { ".required()" } else { "" }, if cx[disabled] { ".disabled(|_| true)" } else { "" },
+    ));
+    Parts { canvas, code, controls: alloc::vec![text_arg(text, Arg::Text), bool_arg(required, Arg::Required), bool_arg(disabled, Arg::Disabled)] }
+}
+
+const LABEL_CASES: &[Case] = &[
+    Case { name: "A press focuses the field", steps: || vec![
+        see("Marked required").check(C::shows("@required")),
+        s("click:#Ids::Subject", "Press the label").check(C::focused("#Ids::Value")),
+    ] },
+    Case { name: "Not required", steps: || [
+        vec![s("click:#Arg::Required", "Make it optional").check(C::hides("@required"))],
+        code_says(&["Label::new(\"Email\")\n"]),
+    ].concat() },
+    Case { name: "Disabled", steps: || [
+        vec![
+            s("click:#Arg::Disabled", "Disable the field and its label").check(C::checked("#Arg::Disabled", true)),
+        ],
+        code_says(&[".disabled(|_| true)"]),
+    ].concat() },
+];

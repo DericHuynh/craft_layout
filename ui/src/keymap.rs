@@ -204,41 +204,53 @@ impl Shortcut {
 
     /// `symbols` with Apple's key caps (`apple`) or words.
     pub fn written(&self, apple: bool) -> String {
+        self.caps_written(apple).join(if apple { "" } else { "+" })
+    }
+
+    /// The keys to press, one by one as the platform writes each
+    /// (`["⌘", "⇧", "S"]`, `["Ctrl", "Shift", "S"]`): for
+    /// [`Kbd::combo`](crate::rx::components::Kbd::combo).
+    pub fn caps(&self) -> Vec<String> {
+        self.caps_written(crate::platform::platform().primary_is_command())
+    }
+
+    /// `caps` with Apple's key caps (`apple`) or words.
+    pub fn caps_written(&self, apple: bool) -> Vec<String> {
         use crate::strings::KitMessage;
         let word = |message: KitMessage| crate::strings::text(&message);
         let command = self.command || (self.primary && apple);
         let control = self.control || (self.primary && !apple);
-        let mut out = String::new();
+        let mut caps = Vec::new();
         if apple {
             for (on, cap) in [(command, '⌘'), (control, '⌃'), (self.alt, '⌥'), (self.shift, '⇧')] {
-                if on { out.push(cap); }
+                if on { caps.push(String::from(cap)); }
             }
         } else {
             for (on, name) in [(control, KitMessage::ControlKey), (self.alt, KitMessage::AltKey), (self.shift, KitMessage::ShiftKey), (command, KitMessage::SuperKey)] {
-                if on { out.push_str(&word(name)); out.push('+'); }
+                if on { caps.push(word(name)); }
             }
         }
-        let named = |apple_cap: char, name: KitMessage| if apple { alloc::string::String::from(apple_cap) } else { word(name) };
-        match &self.key {
-            Key::Char(c) => out.extend(c.to_uppercase()),
-            Key::Enter => out.push_str(&named('↵', KitMessage::EnterKey)),
-            Key::Escape => out.push_str(&word(KitMessage::EscapeKey)),
-            Key::Tab => out.push_str(&named('⇥', KitMessage::TabKey)),
-            Key::Backspace => out.push_str(&named('⌫', KitMessage::BackspaceKey)),
-            Key::Delete => out.push_str(&named('⌦', KitMessage::DeleteKey)),
-            Key::Space => out.push_str(&word(KitMessage::SpaceKey)),
-            Key::Left => out.push('←'),
-            Key::Right => out.push('→'),
-            Key::Up => out.push('↑'),
-            Key::Down => out.push('↓'),
-            Key::Home => out.push_str(&word(KitMessage::HomeKey)),
-            Key::End => out.push_str(&word(KitMessage::EndKey)),
-            Key::PageUp => out.push_str(&word(KitMessage::PageUpKey)),
-            Key::PageDown => out.push_str(&word(KitMessage::PageDownKey)),
-            Key::ContextMenu => out.push_str(&word(KitMessage::MenuKey)),
-            Key::F(n) => out.push_str(&alloc::format!("F{n}")),
-        }
-        out
+        let named = |apple_cap: char, name: KitMessage| if apple { String::from(apple_cap) } else { word(name) };
+        caps.push(match &self.key {
+            Key::Char(c) => c.to_uppercase().collect(),
+            Key::Enter => named('↵', KitMessage::EnterKey),
+            Key::Escape => word(KitMessage::EscapeKey),
+            Key::Tab => named('⇥', KitMessage::TabKey),
+            Key::Backspace => named('⌫', KitMessage::BackspaceKey),
+            Key::Delete => named('⌦', KitMessage::DeleteKey),
+            Key::Space => word(KitMessage::SpaceKey),
+            Key::Left => String::from('←'),
+            Key::Right => String::from('→'),
+            Key::Up => String::from('↑'),
+            Key::Down => String::from('↓'),
+            Key::Home => word(KitMessage::HomeKey),
+            Key::End => word(KitMessage::EndKey),
+            Key::PageUp => word(KitMessage::PageUpKey),
+            Key::PageDown => word(KitMessage::PageDownKey),
+            Key::ContextMenu => word(KitMessage::MenuKey),
+            Key::F(n) => alloc::format!("F{n}"),
+        });
+        caps
     }
 }
 

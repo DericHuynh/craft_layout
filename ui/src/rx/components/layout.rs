@@ -222,7 +222,21 @@ impl<'b> From<Collapsible<'b>> for View<'b> {
 
 /// Where the user is, as steps they can go back to, after the kit's
 /// `Breadcrumb`. The last step is the current page.
-pub struct Breadcrumb<'b> { steps: Vec<(Step<'b>, Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>)>, label: Option<crate::rx::Text>, style: StyleRefinement }
+pub struct Breadcrumb<'b> { steps: Vec<(Step<'b>, Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>)>, label: Option<crate::rx::Text>, separator: BreadcrumbSeparator, style: StyleRefinement }
+
+/// What stands between a breadcrumb's steps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BreadcrumbSeparator {
+    /// `›`
+    #[default]
+    Chevron,
+    /// `/`
+    Slash,
+    /// `→`
+    Arrow,
+    /// `·`
+    Dot,
+}
 
 /// A breadcrumb step's text, and its icon.
 struct Step<'b> { text: Option<crate::rx::Text>, text_with: Option<Box<dyn Fn(&Ctx<'b>) -> crate::rx::Text + 'b>>, icon: Option<crate::components::IconName> }
@@ -233,7 +247,9 @@ impl Styled for Breadcrumb<'_> {
 
 impl<'b> Breadcrumb<'b> {
     /// An empty breadcrumb.
-    pub fn new() -> Self { Breadcrumb { steps: Vec::new(), label: None, style: StyleRefinement::default() } }
+    pub fn new() -> Self { Breadcrumb { steps: Vec::new(), label: None, separator: BreadcrumbSeparator::Chevron, style: StyleRefinement::default() } }
+    /// What stands between its steps (a chevron by default).
+    pub fn separator(mut self, separator: BreadcrumbSeparator) -> Self { self.separator = separator; self }
     /// A step that goes back when clicked.
     pub fn step(mut self, text: impl Into<crate::rx::Text>, on_click: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.steps.push((Step { text: Some(text.into()), text_with: None, icon: None }, Some(Box::new(on_click)))); self }
     /// A step with an icon before its text.
@@ -254,6 +270,7 @@ impl<'b> From<Breadcrumb<'b>> for View<'b> {
         let look = |part| kit::<crate::looks::Breadcrumb>(&part);
         let (step_look, current_look, separator_look) = (look(BreadcrumbPart::Step), look(BreadcrumbPart::Current), look(BreadcrumbPart::Separator));
         let count = b.steps.len();
+        let separator = b.separator;
         let mut root = crate::rx::row().items_center().role(Role::Navigation).look(&look(BreadcrumbPart::Root));
         // Its landmark's name: the app's, else the kit's message.
         root = root.aria_label(b.label.clone().unwrap_or_else(|| crate::strings::KitMessage::Breadcrumb.into()));
@@ -272,7 +289,13 @@ impl<'b> From<Breadcrumb<'b>> for View<'b> {
             }
             root = root.child(step);
             if !last {
-                root = root.child(div().look(&separator_look).child(crate::rx::icon(crate::components::IconName::ChevronRight).size(crate::style::Axes::BOTH, crate::style::px(14.0))));
+                let mark = match separator {
+                    BreadcrumbSeparator::Chevron => crate::rx::icon(crate::components::IconName::ChevronRight).size(crate::style::Axes::BOTH, crate::style::px(14.0)),
+                    BreadcrumbSeparator::Arrow => crate::rx::icon(crate::components::IconName::ArrowRight).size(crate::style::Axes::BOTH, crate::style::px(14.0)),
+                    BreadcrumbSeparator::Slash => crate::rx::Text::data("/").element(),
+                    BreadcrumbSeparator::Dot => crate::rx::Text::data("·").element(),
+                };
+                root = root.child(div().look(&separator_look).role(Role::Presentation).child(mark));
             }
         }
         root.style.refine(&b.style);

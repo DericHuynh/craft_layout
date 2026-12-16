@@ -41,9 +41,10 @@ macro_rules! stories {
 stories! {
     Button => actions::BUTTON, Tabs => actions::TABS, ToggleGroup => actions::TOGGLE_GROUP,
     Switch => inputs::SWITCH, Checkbox => inputs::CHECKBOX, Slider => inputs::SLIDER, Rating => inputs::RATING, TextField => inputs::TEXT_FIELD, Combobox => inputs::COMBOBOX,
-    Tag => display::TAG, Progress => display::PROGRESS, Alert => display::ALERT, Avatar => display::AVATAR, Kbd => display::KBD, Typography => display::TYPOGRAPHY,
+    Label => inputs::LABEL,
+    Tag => display::TAG, Progress => display::PROGRESS, Spinner => display::SPINNER, Alert => display::ALERT, Avatar => display::AVATAR, Kbd => display::KBD, Typography => display::TYPOGRAPHY,
     Card => layout::CARD, AspectRatio => layout::ASPECT_RATIO,
-    Stepper => navigation::STEPPER,
+    Stepper => navigation::STEPPER, Breadcrumb => navigation::BREADCRUMB,
 }
 
 impl Names<kind::Id> for Story {}
@@ -93,6 +94,28 @@ pub enum StoryMsg {
     #[text("Card")] Card,
     #[text("Typography")] Typography,
     #[text("Aspect ratio")] AspectRatio,
+    #[text("Label")] LabelStory,
+    #[text("A control's caption: a press on it focuses the control; it can say the control is required.")] LabelAbout,
+    #[text("Email")] Email,
+    #[text("Spinner")] Spinner,
+    #[text("Work under way for a time no one can say: an arc, dots, or text frames.")] SpinnerAbout,
+    #[text("Arc")] Arc,
+    #[text("Dots")] Dots,
+    #[text("Braille")] Braille,
+    #[text("Ellipsis")] EllipsisFrames,
+    #[text("Breadcrumb")] Breadcrumb,
+    #[text("Where a page is, step by step from the top: each step but the last goes back to it.")] BreadcrumbAbout,
+    #[text("Home")] Home,
+    #[text("Library")] Library,
+    #[text("Data")] Data,
+    #[text("Back to: {0}")] BackTo(String),
+    #[text("Chevron")] Chevron,
+    #[text("Slash")] Slash,
+    #[text("Arrow")] Arrow,
+    #[text("Dot")] DotSep,
+    #[text("Neutral")] Neutral,
+    #[text("Default")] DefaultTone,
+    #[text("Inline code")] CodeKind,
     #[text("A press that does something: a label, an icon, a variant for how much it matters, a size, and a busy state.")] ButtonAbout,
     #[text("One of a few views: underlined, as pills, or as a segmented control.")] TabsAbout,
     #[text("An on and off setting that takes effect at once.")] SwitchAbout,
@@ -161,6 +184,12 @@ pub enum StoryMsg {
     #[text("contain")] ArgContain,
     #[text("unmatched")] ArgUnmatched,
     #[text("disabled")] ArgDisabled,
+    #[text("dismissible")] ArgDismissible,
+    #[text("keys one by one")] ArgCombo,
+    #[text("bold")] ArgBold,
+    #[text("paused")] ArgPaused,
+    #[text("marked required")] ArgRequired,
+    #[text("separator")] ArgSeparator,
     #[text("Primary")] Primary,
     #[text("Secondary")] Secondary,
     #[text("Ghost")] Ghost,
@@ -262,7 +291,7 @@ impl Names<kind::Id> for Ids {}
 /// A story's argument: what its control is labelled, and the control's id
 /// (`click:#Arg::Label`), so a test finds it whatever else the page holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled }
+pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator }
 
 impl Names<kind::Id> for Arg {}
 
@@ -275,6 +304,8 @@ impl Arg {
             Arg::Vertical => M::ArgVertical, Arg::Description => M::ArgDescription, Arg::Footer => M::ArgFooter, Arg::Ratio => M::ArgRatio,
             Arg::Choose => M::ArgChoose, Arg::Kind => M::ArgKind, Arg::Tone => M::ArgTone, Arg::Text => M::ArgText, Arg::Truncate => M::ArgTruncate,
             Arg::Contain => M::ArgContain, Arg::Unmatched => M::ArgUnmatched, Arg::Disabled => M::ArgDisabled,
+            Arg::Dismissible => M::ArgDismissible, Arg::Combo => M::ArgCombo, Arg::Bold => M::ArgBold, Arg::Paused => M::ArgPaused,
+            Arg::Required => M::ArgRequired, Arg::Separator => M::ArgSeparator,
         }
     }
 }

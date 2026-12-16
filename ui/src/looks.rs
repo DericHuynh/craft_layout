@@ -602,6 +602,7 @@ impl Recipe<Typography> for Kit {
             TextKind::Lead => look.text_xl(),
             TextKind::Small => look.text_sm().font_medium().leading_none(),
             TextKind::Blockquote => look.text_base().italic().pl_4().border_l_2().border_color(crate::style::Sides::ALL, c.border),
+            TextKind::Code => look.font_mono().text_sm().px_1().rounded_sm().bg(c.muted).w_fit(),
         };
         match o.tone {
             TextTone::Default => look,
@@ -946,6 +947,8 @@ pub enum LabelPart {
     Root,
     /// The muted text after the label.
     Secondary,
+    /// The mark of a required field.
+    Required,
 }
 
 /// A [`Label`](crate::rx::components::Label).
@@ -960,6 +963,7 @@ impl Recipe<Label> for Kit {
         match part {
             LabelPart::Root => look.items_center().gap_1(),
             LabelPart::Secondary => look.text_color(colors().muted_foreground),
+            LabelPart::Required => look.text_color(colors().danger),
         }
     }
 }

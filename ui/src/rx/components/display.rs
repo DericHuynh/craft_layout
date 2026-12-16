@@ -7,34 +7,61 @@ use super::*;
 #[allow(unused_imports)]
 use crate::rx::{IntoView, Sub};
 
-/// A label, with optional muted secondary text, after the kit's `Label`.
-pub struct Label { text: crate::rx::Text, secondary: Option<crate::rx::Text>, style: StyleRefinement }
+/// A label, with optional muted secondary text, after the kit's `Label`:
+/// marked required, dimmed while disabled, and focusing the control it
+/// names when pressed (`for_control`).
+pub struct Label<'b> {
+    text: crate::rx::Text,
+    secondary: Option<crate::rx::Text>,
+    required: bool,
+    disabled: Option<Prop<'b, bool>>,
+    control: Option<crate::rx::Input<'b, Option<crate::view::ElementRef>>>,
+    style: StyleRefinement,
+}
 
-impl Styled for Label {
+impl Styled for Label<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
-impl Label {
+impl<'b> Label<'b> {
     /// A label showing `text`.
-    pub fn new(text: impl Into<crate::rx::Text>) -> Self { Label { text: text.into(), secondary: None, style: StyleRefinement::default() } }
+    pub fn new(text: impl Into<crate::rx::Text>) -> Self { Label { text: text.into(), secondary: None, required: false, disabled: None, control: None, style: StyleRefinement::default() } }
     /// Muted text after the label.
     pub fn secondary(mut self, text: impl Into<crate::rx::Text>) -> Self { self.secondary = Some(text.into()); self }
+    /// Marks what it names as required: an asterisk in the danger color,
+    /// read as "required".
+    pub fn required(mut self) -> Self { self.required = true; self }
+    /// A press on it focuses the control `slot` holds (filled by the
+    /// control's `.node_ref(slot)`), as an HTML `<label for>` does.
+    pub fn for_control(mut self, slot: crate::rx::Input<'b, Option<crate::view::ElementRef>>) -> Self { self.control = Some(slot); self }
 }
 
-impl<'b> From<Label> for View<'b> {
-    fn from(l: Label) -> View<'b> {
+impl<'b> From<Label<'b>> for View<'b> {
+    fn from(l: Label<'b>) -> View<'b> {
         use crate::looks::LabelPart;
-        let mut row = crate::rx::row().look(&kit::<crate::looks::Label>(&LabelPart::Root)).child(l.text.element());
-        if let Some(secondary) = l.secondary {
-            row = row.child(div().look(&kit::<crate::looks::Label>(&LabelPart::Secondary)).child(secondary.element()));
-        }
-        row.style.refine(&l.style);
-        row.into()
+        let Label { text, secondary, required, disabled, control, style } = l;
+        crate::rx::view(move |cx| {
+            let disabled = cx.disabled_flag(disabled);
+            let mut row = crate::rx::row().look(&kit::<crate::looks::Label>(&LabelPart::Root)).child(text.element())
+                .style_with(move |cx, s| if disabled.holds(cx) { s.opacity(0.5) } else { s });
+            if required {
+                row = row.child(div().look(&kit::<crate::looks::Label>(&LabelPart::Required)).role(Role::Text).aria_label(crate::strings::KitMessage::Required).child(crate::rx::Text::data("*").element()));
+            }
+            if let Some(secondary) = secondary {
+                row = row.child(div().look(&kit::<crate::looks::Label>(&LabelPart::Secondary)).child(secondary.element()));
+            }
+            if let Some(slot) = control {
+                row = row.cursor_pointer().on(crate::rx::Click, move |cx, _| if !disabled.holds(cx) && let Some(el) = cx[slot] { el.focus(); });
+            }
+            row.style.refine(&style);
+            row
+        })
     }
 }
 
-/// A key or shortcut, after the kit's `Kbd`.
-pub struct Kbd { keys: crate::rx::Text, style: StyleRefinement }
+/// A key or shortcut, after the kit's `Kbd`: one cap, or one per key of a
+/// combination (`Kbd::combo(["Ctrl", "K"])`).
+pub struct Kbd { keys: Vec<crate::rx::Text>, style: StyleRefinement }
 
 impl Styled for Kbd {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -42,12 +69,16 @@ impl Styled for Kbd {
 
 impl Kbd {
     /// A key or shortcut showing `keys`.
-    pub fn new(keys: impl Into<crate::rx::Text>) -> Self { Kbd { keys: keys.into(), style: StyleRefinement::default() } }
+    pub fn new(keys: impl Into<crate::rx::Text>) -> Self { Kbd { keys: alloc::vec![keys.into()], style: StyleRefinement::default() } }
+    /// A combination, a cap for each key in order (`["Ctrl", "Shift", "P"]`).
+    pub fn combo(keys: impl IntoIterator<Item = impl Into<crate::rx::Text>>) -> Self { Kbd { keys: keys.into_iter().map(Into::into).collect(), style: StyleRefinement::default() } }
 }
 
 impl<'b> From<Kbd> for View<'b> {
     fn from(k: Kbd) -> View<'b> {
-        let mut row = crate::rx::row().items_center().look(&kit::<crate::looks::Kbd>(&())).text_no_wrap().child(k.keys.element());
+        let cap = |key: crate::rx::Text| crate::rx::row().items_center().look(&kit::<crate::looks::Kbd>(&())).text_no_wrap().child(key.element());
+        let mut keys = k.keys;
+        let mut row = if keys.len() == 1 { cap(keys.remove(0)) } else { keys.into_iter().fold(crate::rx::row().items_center().gap_1(), |row, key| row.child(cap(key))) };
         row.style.refine(&k.style);
         row.into()
     }
@@ -209,7 +240,21 @@ impl<'b> From<Badge<'b>> for View<'b> {
 
 /// A progress bar, after the kit's `Progress`: a share of 0 to 100 that
 /// follows cells, or indeterminate (`None`).
-pub struct Progress<'b> { value: Rule<'b, Option<f32>>, label: Option<crate::rx::Text>, id: Option<crate::name::NameId>, style: StyleRefinement }
+pub struct Progress<'b> { value: Rule<'b, Option<f32>>, label: Option<crate::rx::Text>, variant: ProgressVariant, id: Option<crate::name::NameId>, style: StyleRefinement }
+
+/// What a progress bar's fill says by its color.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProgressVariant {
+    /// The theme's progress color.
+    #[default]
+    Default,
+    /// Done, or going well.
+    Success,
+    /// Close to a limit.
+    Warning,
+    /// Over a limit, or failing.
+    Danger,
+}
 
 impl Styled for Progress<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -219,23 +264,26 @@ impl<'b> Progress<'b> {
     /// A bar at `value` percent, 0 to 100 (`None`: indeterminate). For a
     /// share from 0 to 1 use [`fraction`](Self::fraction).
     /// The closure may give a plain number (`cx[done]`) or an `Option`.
-    pub fn new<P: Into<Option<f32>>>(value: impl Fn(&Ctx<'b>) -> P + 'b) -> Self { Progress { value: Box::new(move |cx| value(cx).into()), label: None, id: None, style: StyleRefinement::default() } }
+    pub fn new<P: Into<Option<f32>>>(value: impl Fn(&Ctx<'b>) -> P + 'b) -> Self { Progress { value: Box::new(move |cx| value(cx).into()), label: None, variant: ProgressVariant::Default, id: None, style: StyleRefinement::default() } }
     /// A bar at `share` of the way, 0 to 1 (`None`: indeterminate).
     pub fn fraction(share: impl Fn(&Ctx<'b>) -> Option<f32> + 'b) -> Self { Progress::new(move |cx| share(cx).map(|f| f * 100.0)) }
+    /// Its fill's color, by what it says.
+    pub fn variant(mut self, variant: ProgressVariant) -> Self { self.variant = variant; self }
 }
 
 fn share(value: f32) -> f32 { if value.is_nan() { 0.0 } else { value.clamp(0.0, 100.0) / 100.0 } }
 
 impl<'b> From<Progress<'b>> for View<'b> {
     fn from(p: Progress<'b>) -> View<'b> {
-        let Progress { value, label, id, style } = p;
+        let Progress { value, label, variant, id, style } = p;
         crate::rx::view(move |cx| {
             let value = cx.derive(value);
             let mut bar = div().role(Role::ProgressBar).look(&kit::<crate::looks::Progress>(&false))
                 .aria_value(move |cx| cx[value].map(|v| [share(v) * 100.0, 0.0, 100.0]))
-                .child(div().look(&kit::<crate::looks::Progress>(&true)).style_with(move |cx, s| match cx[value] {
-                    Some(v) => s.w(crate::style::relative(share(v))),
-                    None => s.w(crate::style::relative(1.0 / 3.0)),
+                .child(div().look(&kit::<crate::looks::Progress>(&true)).style_with(move |cx, s| {
+                    let c = crate::theme::colors();
+                    let s = match variant { ProgressVariant::Default => s, ProgressVariant::Success => s.bg(c.success), ProgressVariant::Warning => s.bg(c.warning), ProgressVariant::Danger => s.bg(c.danger) };
+                    match cx[value] { Some(v) => s.w(crate::style::relative(share(v))), None => s.w(crate::style::relative(1.0 / 3.0)) }
                 }));
             if let Some(label) = label { bar = bar.aria_label(label.clone()); }
             bar.take_app_style(&style);
@@ -245,31 +293,62 @@ impl<'b> From<Progress<'b>> for View<'b> {
     }
 }
 
-/// A message with an icon by its kind, after the kit's `Alert`.
-pub struct Alert { variant: crate::components::AlertVariant, title: Option<crate::rx::Text>, message: crate::rx::Text, style: StyleRefinement }
+/// A message with an icon by its kind, after the kit's `Alert`: its
+/// icon replaced or left out, and a close button when dismissible.
+pub struct Alert<'b> {
+    variant: crate::components::AlertVariant,
+    title: Option<crate::rx::Text>,
+    message: crate::rx::Text,
+    /// The variant's icon (`None`), another, or none (`Some(None)`).
+    icon: Option<Option<crate::components::IconName>>,
+    dismissible: bool,
+    on_dismiss: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
+    style: StyleRefinement,
+}
 
-impl Styled for Alert {
+impl Styled for Alert<'_> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
 }
 
-impl Alert {
+impl<'b> Alert<'b> {
     /// An alert of `variant` with `message`.
-    pub fn new(variant: crate::components::AlertVariant, message: impl Into<crate::rx::Text>) -> Self { Alert { variant, title: None, message: message.into(), style: StyleRefinement::default() } }
+    pub fn new(variant: crate::components::AlertVariant, message: impl Into<crate::rx::Text>) -> Self { Alert { variant, title: None, message: message.into(), icon: None, dismissible: false, on_dismiss: None, style: StyleRefinement::default() } }
     /// A bold title above the message.
     pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into()); self }
+    /// `icon` in place of the variant's.
+    pub fn icon(mut self, icon: crate::components::IconName) -> Self { self.icon = Some(Some(icon)); self }
+    /// No icon.
+    pub fn no_icon(mut self) -> Self { self.icon = Some(None); self }
+    /// A close button that hides it.
+    pub fn dismissible(mut self) -> Self { self.dismissible = true; self }
+    /// A close button that hides it and runs `f`.
+    pub fn on_dismiss(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.dismissible = true; self.on_dismiss = Some(Box::new(f)); self }
 }
 
-impl<'b> From<Alert> for View<'b> {
-    fn from(a: Alert) -> View<'b> {
-        let look = |icon| kit::<crate::looks::Alert>(&crate::looks::AlertOptions { variant: a.variant, icon });
-        let mut text_column = div().gap_1();
-        if let Some(title) = &a.title { text_column = text_column.child(div().text_sm().font_semibold().child(title.element())); }
-        text_column = text_column.child(div().text_sm().child(a.message.element()));
-        let mut root = crate::rx::row().items_center().role(Role::Alert).look(&look(false))
-            .child(div().look(&look(true)).child(crate::rx::icon(a.variant.icon())))
-            .child(text_column.flex_1());
-        root.style.refine(&a.style);
-        root.into()
+impl<'b> From<Alert<'b>> for View<'b> {
+    fn from(a: Alert<'b>) -> View<'b> {
+        let Alert { variant, title, message, icon, dismissible, on_dismiss, style } = a;
+        crate::rx::view(move |cx| {
+            let look = |icon| kit::<crate::looks::Alert>(&crate::looks::AlertOptions { variant, icon });
+            let mut text_column = div().gap_1();
+            if let Some(title) = &title { text_column = text_column.child(div().text_sm().font_semibold().child(title.element())); }
+            text_column = text_column.child(div().text_sm().child(message.element()));
+            let mut root = crate::rx::row().items_center().role(Role::Alert).look(&look(false));
+            if let Some(icon) = icon.unwrap_or(Some(variant.icon())) { root = root.child(div().look(&look(true)).child(crate::rx::icon(icon))); }
+            root = root.child(text_column.flex_1());
+            if dismissible {
+                let gone = cx.input(false);
+                let on_dismiss: Option<&'b dyn Fn(&mut Ui<'b>)> = match on_dismiss { Some(f) => { let f: &'b Box<dyn Fn(&mut Ui<'b>) + 'b> = cx.alloc(f); Some(&**f) } None => None };
+                root = root.style_with(move |cx, s| if cx[gone] { s.hidden() } else { s })
+                    .child(div().role(Role::Button).focusable().cursor_pointer().rounded_sm().p_0p5().self_start().text_color(crate::theme::colors().muted_foreground)
+                        .aria_label(crate::strings::KitMessage::Dismiss)
+                        .on(crate::rx::Click, move |cx, _| { cx[gone] = true; if let Some(f) = on_dismiss { f(cx) } })
+                        .on(crate::rx::KeyDown, move |cx, event| if matches!(event.key, crate::events::Key::Enter | crate::events::Key::Space) { cx[gone] = true; if let Some(f) = on_dismiss { f(cx) } event.stop_propagation(); })
+                        .child(crate::rx::icon(crate::components::IconName::Close)));
+            }
+            root.style.refine(&style);
+            root
+        })
     }
 }
 
@@ -453,7 +532,7 @@ impl<'b> From<Card<'b>> for View<'b> {
 /// lead, fine print or a quote; after GPUI-Kit's typography. Headings are
 /// headings for assistive technology too. Align it as any element
 /// (`.text_center()`).
-pub struct Typography { kind: crate::components::TextKind, tone: Option<crate::components::TextTone>, text: crate::rx::Text, truncate: bool, style: StyleRefinement }
+pub struct Typography { kind: crate::components::TextKind, tone: Option<crate::components::TextTone>, text: crate::rx::Text, truncate: bool, bold: bool, style: StyleRefinement }
 
 impl Styled for Typography {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -461,7 +540,7 @@ impl Styled for Typography {
 
 impl Typography {
     /// `text`, set as `kind`.
-    pub fn new(kind: crate::components::TextKind, text: impl Into<crate::rx::Text>) -> Self { Typography { kind, tone: None, text: text.into(), truncate: false, style: StyleRefinement::default() } }
+    pub fn new(kind: crate::components::TextKind, text: impl Into<crate::rx::Text>) -> Self { Typography { kind, tone: None, text: text.into(), truncate: false, bold: false, style: StyleRefinement::default() } }
     /// The page's title.
     pub fn h1(text: impl Into<crate::rx::Text>) -> Self { Self::new(crate::components::TextKind::H1, text) }
     /// A section's title.
@@ -478,6 +557,10 @@ impl Typography {
     pub fn small(text: impl Into<crate::rx::Text>) -> Self { Self::new(crate::components::TextKind::Small, text) }
     /// A quote, set off by a rule.
     pub fn blockquote(text: impl Into<crate::rx::Text>) -> Self { Self::new(crate::components::TextKind::Blockquote, text) }
+    /// Code in a line of text: monospaced, on a muted chip.
+    pub fn code(text: impl Into<crate::rx::Text>) -> Self { Self::new(crate::components::TextKind::Code, text) }
+    /// Heavier than its kind's weight.
+    pub fn bold(mut self) -> Self { self.bold = true; self }
     /// Its color, by what it says; a lead is muted, the rest take the
     /// color around them, unless given one.
     pub fn tone(mut self, tone: crate::components::TextTone) -> Self { self.tone = Some(tone); self }
@@ -498,6 +581,7 @@ impl<'b> From<Typography> for View<'b> {
         let mut root = div().look(&kit::<crate::looks::Typography>(&crate::looks::TypographyOptions { kind: t.kind, tone }));
         if let Some(level) = t.kind.heading_level() { root = root.role(Role::Heading(level)); }
         if t.truncate { root = root.truncate(); }
+        if t.bold { root = root.font_bold(); }
         root = root.child(t.text.element());
         root.take_app_style(&t.style);
         root.into()
@@ -506,7 +590,7 @@ impl<'b> From<Typography> for View<'b> {
 
 /// A person's initials on a color their name picks, or a person icon, after
 /// the kit's `Avatar`.
-pub struct Avatar { name: Option<crate::rx::Text>, size: Size, style: StyleRefinement }
+pub struct Avatar { name: Option<crate::rx::Text>, image: Option<crate::image::ImageId>, size: Size, style: StyleRefinement }
 
 impl Styled for Avatar {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -514,7 +598,10 @@ impl Styled for Avatar {
 
 impl Avatar {
     /// An avatar with no name: a person icon, medium-sized.
-    pub fn new() -> Self { Avatar { name: None, size: Size::Medium, style: StyleRefinement::default() } }
+    pub fn new() -> Self { Avatar { name: None, image: None, size: Size::Medium, style: StyleRefinement::default() } }
+    /// A picture of the person (`crate::image`), cut to the avatar's
+    /// shape; their initials show while it has not loaded.
+    pub fn image(mut self, image: crate::image::ImageId) -> Self { self.image = Some(image); self }
     /// The person's name, whose initials it shows.
     pub fn name(mut self, name: impl Into<crate::rx::Text>) -> Self { self.name = Some(name.into()); self }
     /// The avatar's size.
@@ -533,7 +620,11 @@ impl<'b> From<Avatar> for View<'b> {
         let hash = name.bytes().fold(7u32, |hash, byte| hash.wrapping_mul(31).wrapping_add(u32::from(byte)));
         let kind = if name.is_empty() { AvatarKind::Placeholder } else { AvatarKind::Initials };
         let mut root = crate::rx::row().look(&kit::<crate::looks::Avatar>(&AvatarOptions { kind, size: a.size, tint: (hash % 8) as u8 }));
-        root = if name.is_empty() {
+        let picture = a.image.filter(|&image| crate::image::size(image).is_some());
+        if !name.is_empty() { root = root.role(Role::Image).aria_label(name.clone()); }
+        root = if let Some(image) = picture {
+            root.child(div().size_full().image(image).role(Role::Presentation))
+        } else if name.is_empty() {
             root.child(crate::rx::icon(crate::components::IconName::User).size(crate::style::Axes::BOTH, crate::style::px(side * 0.55)))
         } else {
             root.child(crate::rx::label(crate::strings::KitMessage::Initials(crate::components::avatar::initials(&name))))
@@ -677,6 +768,97 @@ pub fn spinner<'b>() -> Element<'b> {
     })
 }
 
+/// How a [`Spinner`] turns.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpinnerVariant {
+    /// An arc going round a faint ring.
+    #[default]
+    Arc,
+    /// Three dots that brighten in turn.
+    Dots,
+    /// Braille dots running round a cell, as a terminal draws it.
+    Braille,
+    /// An ellipsis that fills and empties.
+    Ellipsis,
+}
+
+/// Something going on for an unknown time, after the kit's
+/// `LoadingIndicator`: one of several animations, from the clock, that
+/// stops (on a still frame, and asks for no more frames) while paused.
+/// Assistive technology reads it as a busy progress bar, named "Loading"
+/// unless given a label.
+pub struct Spinner<'b> { variant: SpinnerVariant, paused: Option<Prop<'b, bool>>, label: Option<crate::rx::Text>, style: StyleRefinement }
+
+impl Styled for Spinner<'_> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
+}
+
+impl<'b> Spinner<'b> {
+    /// An arc spinner.
+    pub fn new() -> Self { Spinner { variant: SpinnerVariant::Arc, paused: None, label: None, style: StyleRefinement::default() } }
+    /// How it turns.
+    pub fn variant(mut self, variant: SpinnerVariant) -> Self { self.variant = variant; self }
+    /// Still while `f` holds (the kit's `playing(false)`).
+    pub fn paused(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.paused = Some(Prop::Rule(Box::new(f))); self }
+}
+
+impl Default for Spinner<'_> {
+    fn default() -> Self { Self::new() }
+}
+
+/// The frames a text spinner steps through, and how long each shows.
+fn spinner_frames(variant: SpinnerVariant) -> (&'static [&'static str], f64) {
+    match variant {
+        SpinnerVariant::Braille => (&["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"], 80.0),
+        _ => (&["", ".", "..", "..."], 300.0),
+    }
+}
+
+impl<'b> From<Spinner<'b>> for View<'b> {
+    fn from(s: Spinner<'b>) -> View<'b> {
+        let Spinner { variant, paused, label, style } = s;
+        crate::rx::view(move |cx| {
+            let paused = cx.flag(paused);
+            // The clock, or a still frame while paused.
+            let now = move |cx: &Ctx<'b>| if paused.holds(cx) { 0.0 } else { crate::rx::loop_time(cx) };
+            let mut root = match variant {
+                SpinnerVariant::Arc => {
+                    div().size_4().paint(move |cx, canvas, bounds| {
+                        let theme = crate::theme::theme();
+                        let color = crate::theme::colors().muted_foreground.resolve(&theme);
+                        let r = (bounds.width.min(bounds.height) / 2.0 - 1.5).max(1.0);
+                        let (x, y) = (bounds.width / 2.0, bounds.height / 2.0);
+                        let start = (now(cx) / 1000.0 * core::f64::consts::TAU) as f32;
+                        let end = start + 1.5 * core::f32::consts::PI;
+                        canvas.circle(x, y, r).stroke(color.with_alpha(0.2), 2.0);
+                        canvas.move_to(x + r * crate::math::cos(start), y + r * crate::math::sin(start))
+                            .arc_to(r, r, true, true, x + r * crate::math::cos(end), y + r * crate::math::sin(end))
+                            .stroke(color, 2.0);
+                    })
+                }
+                SpinnerVariant::Dots => {
+                    let dot = move |i: u32| div().size_1p5().rounded_full().bg(crate::theme::colors().muted_foreground).style_with(move |cx, s| {
+                        // Each dot brightens a third of a cycle after the one before.
+                        let phase = (now(cx) / 900.0 - f64::from(i) / 3.0).rem_euclid(1.0);
+                        s.opacity(0.3 + 0.7 * (1.0 - crate::math::cos64(phase * core::f64::consts::TAU) as f32) / 2.0)
+                    });
+                    crate::rx::row().items_center().gap_1().h_4().child(dot(0)).child(dot(1)).child(dot(2))
+                }
+                SpinnerVariant::Braille | SpinnerVariant::Ellipsis => {
+                    let (frames, every) = spinner_frames(variant);
+                    let widest = frames.iter().map(|f| f.chars().count()).max().unwrap_or(1).max(1);
+                    crate::rx::row().items_center().h_4().font_mono().text_sm().text_color(crate::theme::colors().muted_foreground)
+                        .min_w(crate::style::px(widest as f32 * 8.0))
+                        .child(crate::rx::text(move |cx| crate::rx::Text::data(String::from(frames[(now(cx) / every) as usize % frames.len()]))))
+                }
+            };
+            root = root.role(Role::ProgressBar).aria_label(label.clone().unwrap_or_else(|| crate::strings::KitMessage::Loading.into()));
+            root.take_app_style(&style);
+            root
+        })
+    }
+}
+
 /// A placeholder block that pulses while content loads, after the kit's
 /// `Skeleton`, from the clock.
 pub fn skeleton<'b>() -> Element<'b> {
@@ -688,6 +870,8 @@ pub fn skeleton<'b>() -> Element<'b> {
 
 controls! {
     { [] Separator => label: label }
+    { ['b] Label<'b> => disabled: disabled }
+    { ['b] Spinner<'b> => label: label }
     { ['b] Progress<'b> => id: id; label: label }
     { ['b] Empty<'b> => description: description }
 }

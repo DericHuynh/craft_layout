@@ -108,7 +108,9 @@ pub enum Role {
     ScrollRegion,
     /// A group of related elements (`group`).
     Group,
-    /// Present only for its children: not exposed itself.
+    /// Present only for its look: not exposed itself, and the text in
+    /// it is not read (a separator, a caption that already names its
+    /// control); controls in it still are.
     Presentation,
     /// A live region whose changes are announced politely: a result
     /// count, the selected result (`Element::live`).

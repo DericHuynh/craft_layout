@@ -15,6 +15,8 @@ use crate::open_enum;
 #[open_enum]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AlertVariant {
+    /// Plain: the foreground's colors, for a note that is no kind.
+    Neutral,
     /// Information.
     #[default]
     Info,
@@ -29,7 +31,7 @@ pub enum AlertVariant {
 impl AlertVariant {
     pub(crate) fn icon(self) -> IconName {
         match self {
-            AlertVariant::Info => IconName::Info,
+            AlertVariant::Neutral | AlertVariant::Info => IconName::Info,
             AlertVariant::Success => IconName::CircleCheck,
             AlertVariant::Warning => IconName::TriangleAlert,
             AlertVariant::Error => IconName::CircleX,
@@ -39,6 +41,7 @@ impl AlertVariant {
     pub(crate) fn color(self) -> Color {
         let c = colors();
         match self {
+            AlertVariant::Neutral => c.muted_foreground,
             AlertVariant::Info => c.info,
             AlertVariant::Success => c.success,
             AlertVariant::Warning => c.warning,

@@ -45,6 +45,9 @@ impl Graph<'_> {
             });
             let mut next_parent = parent;
             let mut names_children = named_above;
+            // Decoration: what it shows is not read (a separator, a
+            // caption that already names its control).
+            if role == Some(Role::Presentation) { names_children = true; }
             if let Some(role) = role
                 && role != Role::Presentation
             {

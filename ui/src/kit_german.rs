@@ -48,6 +48,8 @@ pub KitGerman for KitMessage as "de" {
     KitMessage::Search => "Suchen…",
     KitMessage::NoMatches => "Keine Treffer",
     KitMessage::ShowOptions => "Optionen anzeigen",
+    KitMessage::Loading => "Wird geladen",
+    KitMessage::Required => "erforderlich",
     KitMessage::Dismiss => "Schließen",
     KitMessage::Icon(a0) => "{a0}",
     KitMessage::Initials(a0) => "{a0}",

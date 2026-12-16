@@ -346,6 +346,7 @@ fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, it
     }
     let colors = crate::theme::colors();
     let (color, icon) = match n.kind {
+        AlertVariant::Neutral => (colors.muted_foreground, IconName::Info),
         AlertVariant::Info => (colors.info, IconName::Info),
         AlertVariant::Success => (colors.success, IconName::CircleCheck),
         AlertVariant::Warning => (colors.warning, IconName::TriangleAlert),

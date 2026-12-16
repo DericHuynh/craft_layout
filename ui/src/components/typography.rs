@@ -28,6 +28,8 @@ pub enum TextKind {
     Small,
     /// Words quoted from elsewhere, set off by a rule.
     Blockquote,
+    /// Code in a line of text: monospaced, on a muted chip.
+    Code,
 }
 
 impl TextKind {

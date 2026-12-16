@@ -1543,6 +1543,10 @@ pub enum KitMessage {
     #[text("No matches")] NoMatches,
     /// A combobox's button that opens its list.
     #[text("Show options")] ShowOptions,
+    /// A spinner's name: something is loading.
+    #[text("Loading")] Loading,
+    /// The mark of a required field, as it is read.
+    #[text("required")] Required,
     /// A toast's or a dialog's close button.
     #[text("Dismiss")] Dismiss,
     /// An icon-only button with no other name, named by its icon.
