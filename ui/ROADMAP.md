@@ -264,9 +264,20 @@ only for its props.
   `no_std` module (7.25 MB) that draws with the 2D canvas; `index.html`
   takes the GPU path only when the module exports it. Float rounding goes
   through `libm`, as `f32::round` is `std`-only.
-- [ ] **Wasm under 3 MB** (now 4.99 MB after `wasm-opt -Oz`, from 6.25 MB before
-  craft_layout was deleted; `build.sh` prints the size and runs wasm-opt when it is
-  installed). Done:
+- [ ] **Wasm under 3 MB** (now 7.75 MB after `wasm-opt -Oz` with the GPU
+  renderer and the component tests; 6.31 MB without the tests, the
+  `component-tests` feature; the GPU renderer is 0.5 MB. It was 4.99 MB
+  before the gallery carried craft_ui's component tests and the kit grew
+  the Combobox, CodeEditor, Markdown and the P2–P5 options. `build.sh`
+  prints the size and runs wasm-opt, warning when it is not installed).
+  Where the code is now (before wasm-opt, from twiggy over a build with
+  names): craft_ui 1.9 MB in 10,300 functions; `alloc` 1.0 MB in 8,200
+  (Vec, BTreeMap and drop instantiations); craft_planes 0.9 MB, of which
+  `Cx`'s generic methods are 0.5 MB in 3,000 copies and `Chunks` 0.27 MB
+  in 780; the gallery 0.5 MB; fonts and shaping 0.8 MB. What would reach
+  3 MB is fewer instantiations: `Cx` and `Chunks` methods that take their
+  value type through a vtable rather than a type parameter, as rules
+  already do, and maps keyed through one erased BTreeMap. Done:
   - craft_layout deleted: craft_flat is the only layout engine (1.3 MB
     after wasm-opt).
   - `compact` keeps no type names in craft_planes' columns (0.2 MB).

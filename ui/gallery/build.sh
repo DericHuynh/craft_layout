@@ -15,6 +15,8 @@ cp ../web/craft-canvas.js www/
 # Smaller still with binaryen's wasm-opt, where it is installed.
 if command -v wasm-opt > /dev/null; then
   wasm-opt -Oz www/craft_ui_gallery_bg.wasm -o www/craft_ui_gallery_bg.wasm
+else
+  echo "warning: wasm-opt (binaryen) is not on PATH: the module is not size-optimized (about 1.4 MB larger)" >&2
 fi
 ls -l www
 # The module's size, against the 3 MB budget (ROADMAP §6).

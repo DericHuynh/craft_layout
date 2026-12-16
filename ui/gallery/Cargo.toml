@@ -12,6 +12,10 @@ description = "A gallery of craft_ui patterns: a dashboard, a task list, async d
 crate-type = ["cdylib", "rlib"]
 
 [features]
+default = ["component-tests"]
+# craft_ui's component tests in the page, run and replayed by each
+# component's Tests card (1.4 MB of the module after wasm-opt).
+component-tests = []
 # Draw with WebGPU (Vello on wgpu) where the browser has it. A std build
 # through wasm-bindgen; without it the module is no_std with no imports and
 # draws with the 2D canvas.
