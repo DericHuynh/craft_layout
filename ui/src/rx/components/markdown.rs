@@ -186,10 +186,9 @@ fn block<'c>(cx: &mut Ui<'c>, node: &Block, env: Env<'c>) -> crate::rx::Element<
             let mut list = crate::rx::column().gap_1().role(Role::List);
             for (n, item) in items.iter().enumerate() {
                 let marker = match (item.task, start) {
-                    (Some(true), _) => String::from("☑"),
-                    (Some(false), _) => String::from("☐"),
-                    (None, Some(start)) => alloc::format!("{}.", *start as usize + n),
-                    (None, None) => String::from("•"),
+                    (Some(done), _) => task_box(done),
+                    (None, Some(start)) => words(alloc::format!("{}.", *start as usize + n)),
+                    (None, None) => words(String::from("•")),
                 };
                 list = list.child(list_item(cx, item, marker, env));
             }
@@ -254,12 +253,30 @@ fn image<'c>(id: crate::image::ImageId, alt: String) -> crate::rx::Element<'c> {
         .image(id).aria_label(Text::data(alt))
 }
 
+/// A list item's marker in words: its number or bullet.
+fn words<'c>(marker: String) -> crate::rx::Element<'c> {
+    div().text_color(crate::theme::colors().muted_foreground).child(Text::data(marker).element())
+}
+
+/// A task's box, as the kit's checkbox draws it (a picture: the item is
+/// the checkbox to assistive technology).
+fn task_box<'c>(done: bool) -> crate::rx::Element<'c> {
+    let look = super::kit::<crate::looks::Choice>(&crate::looks::ChoicePart::Box);
+    let checked = look.selected.clone();
+    let mut b = div().mt(crate::style::px(3.0)).look(&look);
+    if done {
+        b = b.style_with(move |_, mut s| { s.refine(&checked); s })
+            .child(crate::rx::icon(crate::components::IconName::Check).size(crate::style::Axes::BOTH, crate::style::px(12.0)));
+    }
+    b
+}
+
 /// A list's item: its marker, then its blocks.
-fn list_item<'c>(cx: &mut Ui<'c>, item: &Item, marker: String, env: Env<'c>) -> crate::rx::Element<'c> {
+fn list_item<'c>(cx: &mut Ui<'c>, item: &Item, marker: crate::rx::Element<'c>, env: Env<'c>) -> crate::rx::Element<'c> {
     let mut body = crate::rx::column().gap_1().flex_1().min_w(crate::style::px(0.0));
     for b in &item.blocks { body = body.child(block(cx, b, env)); }
     let mut row = crate::rx::row().gap_2().items_start().role(Role::ListItem)
-        .child(div().flex_none().text_color(crate::theme::colors().muted_foreground).child(Text::data(marker).element()).role(Role::Presentation));
+        .child(marker.flex_none().role(Role::Presentation));
     // A task is a checkbox to assistive technology, named by its words.
     if let Some(done) = item.task {
         let name = item.blocks.first().map(|b| match b { Block::Paragraph(i) => crate::markdown::plain(i), _ => String::new() }).unwrap_or_default();
