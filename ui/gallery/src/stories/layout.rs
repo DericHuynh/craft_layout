@@ -187,3 +187,95 @@ const CONTROL_SIZES_CASES: &[Case] = &[
         s("click:Activity", "Choose a tab").check(C::selected("Activity")),
     ] },
 ];
+
+pub(super) const ACCORDION: Spec = Spec {
+    group: Group::Layout, title: M::AccordionStory, name: "Accordion", key: "accordion disclosure faq sections", icon: IconName::ChevronDown, about: M::AccordionAbout,
+    parts: accordion, cases: ACCORDION_CASES,
+};
+
+fn accordion<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let open = cx.input(alloc::vec::Vec::<u8>::new());
+    let (multiple, bordered) = (cx.input(false), cx.input(true));
+    let canvas = rx::div().w_full().max_w(px(420.0)).child(live(move |cx| (cx[multiple], cx[bordered]), move |_, (multiple, bordered)| Accordion::new(open).multiple(multiple).bordered(bordered)
+        .section(0u8, M::ShippingQ, |_| rx::label(M::ShippingA).into())
+        .section(1, M::ReturnsQ, |_| rx::label(M::ReturnsA).into())
+        .disabled_section(2, M::WarrantyQ)
+        .into())).into();
+    let code = cx.derive(move |cx| format!("Accordion::new(open){}{}\n    .section(0, \"Shipping\", |_| shipping())\n    .section(1, \"Returns\", |_| returns())\n    .disabled_section(2, \"Warranty\")",
+        if cx[multiple] { ".multiple(true)" } else { "" }, if cx[bordered] { "" } else { ".bordered(false)" }));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(multiple, Arg::Multiple), bool_arg(bordered, Arg::Bordered)] }
+}
+
+const ACCORDION_CASES: &[Case] = &[
+    Case { name: "One open at a time", steps: || vec![
+        see("All closed").check(C::expanded("Shipping", false)).check(C::hides("We ship within two working days.")),
+        s("click:Shipping", "Open a section").check(C::expanded("Shipping", true)).check(C::shows("We ship within two working days.")),
+        s("click:Returns", "Open another: the first closes").check(C::shows("Send it back within thirty days.")).check(C::hides("We ship within two working days.")),
+        s("click:Warranty", "A disabled section stays closed").check(C::expanded("Warranty", false)),
+    ] },
+    Case { name: "Several open", steps: || [
+        vec![
+            s("click:#Arg::Multiple", "Let several be open").check(C::checked("#Arg::Multiple", true)),
+            s("click:Shipping", "Open one"),
+            s("click:Returns", "And another").check(C::shows("We ship within two working days.")).check(C::shows("Send it back within thirty days.")),
+        ],
+        code_says(&[".multiple(true)"]),
+    ].concat() },
+];
+
+pub(super) const GROUP_BOX: Spec = Spec {
+    group: Group::Layout, title: M::GroupBoxStory, name: "Group box", key: "group box frame settings section", icon: IconName::Square, about: M::GroupBoxAbout,
+    parts: group_box, cases: GROUP_BOX_CASES,
+};
+
+fn group_box<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    use craft_ui::components::GroupBoxVariant;
+    let variant = cx.input(0u8);
+    let (wifi, agree) = (cx.input(true), cx.input(false));
+    let canvas = rx::div().w_full().max_w(px(360.0)).child(live(move |cx| cx[variant], move |_, variant| GroupBox::new()
+        .with_variant([GroupBoxVariant::Normal, GroupBoxVariant::Fill, GroupBoxVariant::Outline][variant as usize]).title(M::Connectivity)
+        .child(Switch::new(wifi).label(M::Wifi)).child(Checkbox::new(agree).label(M::Agree)).into())).into();
+    let code = cx.derive(move |cx| format!("GroupBox::new().with_variant(GroupBoxVariant::{}).title(\"Connectivity\")\n    .child(Switch::new(wifi).label(\"Wi-Fi\"))", ["Normal", "Fill", "Outline"][cx[variant] as usize]));
+    Parts { canvas, code, controls: alloc::vec![choice(variant, Arg::GroupVariant, &[M::Normal, M::Fill, M::Outline])] }
+}
+
+const GROUP_BOX_CASES: &[Case] = &[
+    Case { name: "Holds its controls", steps: || [
+        vec![
+            see("Its title and controls").check(C::shows("Connectivity")).check(C::checked("Wi-Fi", true)),
+            s("click:Wi-Fi", "Its controls work").check(C::checked("Wi-Fi", false)),
+            s("click:Outline", "Outline it").check(C::selected("Outline")),
+        ],
+        code_says(&["GroupBoxVariant::Outline"]),
+    ].concat() },
+];
+
+pub(super) const TOOLBAR: Spec = Spec {
+    group: Group::Layout, title: M::ToolbarStory, name: "Toolbar", key: "toolbar tools roving arrows", icon: IconName::Pencil, about: M::ToolbarAbout,
+    parts: toolbar, cases: TOOLBAR_CASES,
+};
+
+fn toolbar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let (bold, italic) = (cx.input(false), cx.input(false));
+    let undone = cx.input(false);
+    let canvas = rx::column().gap_3().items_start()
+        .child(Toolbar::new().id(Ids::Subject)
+            .child(ToolbarGroup::new(M::TextStyle)
+                .child(Toggle::new(bold).icon(IconName::Bold).label(M::Bold))
+                .child(Toggle::new(italic).icon(IconName::Italic).label(M::Italic)))
+            .child(Separator::vertical())
+            .child(Button::new(M::UndoTool).icon(IconName::Undo).ghost().on_click(move |cx| cx[undone] = true)))
+        .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| if cx[undone] { M::UndidIt } else { M::Waiting })))
+        .into();
+    let code = cx.derive(|_| String::from("Toolbar::new()\n    .child(ToolbarGroup::new(\"Text style\")\n        .child(Toggle::new(bold).icon(IconName::Bold))\n        .child(Toggle::new(italic).icon(IconName::Italic)))\n    .child(Separator::vertical())\n    .child(Button::new(\"Undo\").icon(IconName::Undo))"));
+    Parts { canvas, code, controls: alloc::vec![] }
+}
+
+const TOOLBAR_CASES: &[Case] = &[
+    Case { name: "Arrow keys move between tools", steps: || vec![
+        s("click:@Bold", "Press a tool").check(C::selected("Bold")).check(C::focused("@Bold")),
+        s("key:Right", "Right moves to the next").check(C::focused("@Italic")),
+        s("key:Right", "And the next").check(C::focused("@Undo")),
+        s("key:Enter", "Use it").check(C::text("#Ids::Value", "Undone")),
+    ] },
+];

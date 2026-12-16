@@ -229,3 +229,29 @@ const MENU_CASES: &[Case] = &[
         code_says(&["MenuItem::new(\"Delete\").icon(IconName::Trash))"]),
     ].concat() },
 ];
+
+pub(super) const TOGGLE: Spec = Spec {
+    group: Group::Actions, title: M::ToggleStory, name: "Toggle", key: "toggle pressed button", icon: IconName::Bold, about: M::ToggleAbout,
+    parts: toggle, cases: TOGGLE_CASES,
+};
+
+fn toggle<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let on = cx.input(false);
+    let outline = cx.input(false);
+    let canvas = rx::column().gap_3().items_start()
+        .child(live(move |cx| cx[outline], move |_, outline| {
+            let t = Toggle::new(on).icon(IconName::Bold).label(M::Bold);
+            if outline { t.outline().into() } else { t.into() }
+        }))
+        .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| if cx[on] { M::On } else { M::Off })))
+        .into();
+    let code = cx.derive(move |cx| format!("Toggle::new(bold).icon(IconName::Bold).label(\"Bold\"){}", if cx[outline] { ".outline()" } else { "" }));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(outline, Arg::Bordered)] }
+}
+
+const TOGGLE_CASES: &[Case] = &[
+    Case { name: "Press and release", steps: || vec![
+        s("click:@Bold", "Press it").check(C::selected("Bold")).check(C::text("#Ids::Value", "on")),
+        s("key:Space", "Space presses it again").check(C::text("#Ids::Value", "off")),
+    ] },
+];

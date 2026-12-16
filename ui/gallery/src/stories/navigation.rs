@@ -143,3 +143,82 @@ const SIDEBAR_CASES: &[Case] = &[
         code_says(&[".right()"]),
     ].concat() },
 ];
+
+pub(super) const PAGINATION: Spec = Spec {
+    group: Group::Navigation, title: M::PaginationStory, name: "Pagination", key: "pagination pages pager", icon: IconName::ChevronsRight, about: M::PaginationAbout,
+    parts: pagination, cases: PAGINATION_CASES,
+};
+
+fn pagination<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let page = cx.input(1usize);
+    let (pages, compact) = (cx.input(0u8), cx.input(false));
+    let canvas = rx::column().gap_3().w_full()
+        .child(live(move |cx| (cx[pages], cx[compact]), move |_, (pages, compact)| {
+            let p = Pagination::new(page, [10, 50][pages as usize]);
+            if compact { p.compact().into() } else { p.into() }
+        }))
+        .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| M::OnPage(cx[page]))))
+        .into();
+    let code = cx.derive(move |cx| format!("Pagination::new(page, {}){}", [10, 50][cx[pages] as usize], if cx[compact] { ".compact()" } else { "" }));
+    Parts { canvas, code, controls: alloc::vec![choice(pages, Arg::Pages, &[M::Ten, M::Fifty]), bool_arg(compact, Arg::Compact)] }
+}
+
+const PAGINATION_CASES: &[Case] = &[
+    Case { name: "Next, previous and a page", steps: || vec![
+        see("On the first page").check(C::text("#Ids::Value", "Page 1")).check(C::selected("1")),
+        s("click:Next", "Go to the next").check(C::text("#Ids::Value", "Page 2")).check(C::selected("2")),
+        s("click:10", "Jump to the last").check(C::text("#Ids::Value", "Page 10")),
+        s("click:Previous", "Back one").check(C::text("#Ids::Value", "Page 9")),
+    ] },
+];
+
+pub(super) const LINK: Spec = Spec {
+    group: Group::Navigation, title: M::LinkStory, name: "Link", key: "link anchor href", icon: IconName::ExternalLink, about: M::LinkAbout,
+    parts: link, cases: LINK_CASES,
+};
+
+fn link<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let opened = cx.input(false);
+    let canvas = rx::column().gap_3().items_start()
+        .child(Link::new(M::ReadDocs).on_click(move |cx| cx[opened] = true))
+        .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| if cx[opened] { M::Opened } else { M::NotOpened })))
+        .into();
+    let code = cx.derive(|_| String::from("Link::new(\"Read the docs\").on_click(|cx| open_docs(cx))\n// or to a page: .href(url)"));
+    Parts { canvas, code, controls: alloc::vec![] }
+}
+
+const LINK_CASES: &[Case] = &[
+    Case { name: "Follow it", steps: || vec![
+        s("click:Read the docs", "Follow the link").check(C::text("#Ids::Value", "Opened")),
+    ] },
+];
+
+pub(super) const MENU_BAR: Spec = Spec {
+    group: Group::Navigation, title: M::MenuBarStory, name: "Menu bar", key: "menu bar menubar file edit", icon: IconName::Menu, about: M::MenuBarAbout,
+    parts: menu_bar, cases: MENU_BAR_CASES,
+};
+
+fn menu_bar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let chosen = cx.input(None::<M>);
+    let item = move |label: M| { let pick = label.clone(); MenuItem::new(label).on_click(move |cx| cx[chosen] = Some(pick.clone())) };
+    let canvas = rx::column().gap_3().items_start()
+        .child(MenuBar::new().id(Ids::Subject)
+            .menu(M::FileStr, move |m| m.entry(item(M::NewStr)).entry(item(M::OpenStr)))
+            .menu(M::EditStr, move |m| m.entry(item(M::UndoTool)).entry(item(M::RedoStr))))
+        .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| match &cx[chosen] { Some(m) => M::Chosen(craft_ui::strings::text(m)), None => M::NothingChosen })))
+        .into();
+    let code = cx.derive(|_| String::from("MenuBar::new()\n    .menu(\"File\", |m| m.entry(MenuItem::new(\"New\")).entry(MenuItem::new(\"Open\")))\n    .menu(\"Edit\", |m| m.entry(MenuItem::new(\"Undo\")).entry(MenuItem::new(\"Redo\")))"));
+    Parts { canvas, code, controls: alloc::vec![] }
+}
+
+const MENU_BAR_CASES: &[Case] = &[
+    Case { name: "Open a menu and choose", steps: || vec![
+        s("click:File", "Open the File menu").check(C::shows("Open")).check(C::expanded("File", true)),
+        s("click:Open", "Choose an item").check(C::text("#Ids::Value", "Chosen: Open")).check(C::hides("New")),
+    ] },
+    Case { name: "Move between menus", steps: || vec![
+        s("click:File", "Open the File menu").check(C::shows("New")),
+        s("key:Right", "Right opens the next menu").check(C::shows("Redo")).check(C::hides("New")),
+        s("key:Escape", "Escape closes it").check(C::hides("Redo")),
+    ] },
+];

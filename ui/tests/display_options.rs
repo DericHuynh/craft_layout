@@ -175,3 +175,22 @@ fn a_dismissible_alert_in_a_keyed_row_hides() {
     app.click(Target::Named("Dismiss"));
     assert!(!app.exists(Target::Named("Dismiss")), "gone: {:?}", app.accessibility().iter().map(|n| (n.role, n.name.clone())).collect::<Vec<_>>());
 }
+
+#[test]
+fn a_dot_badge_shows_no_count_and_nothing_at_zero() {
+    let mut app = Harness::rx(300.0, 200.0, |cx| {
+        let n = cx.input(3usize);
+        rx::column().p_4()
+            .child(Badge::new().dot().count(move |cx| cx[n]).child(rx::div().w(px(20.0)).h(px(20.0))))
+            .child(Badge::new().count(move |cx| cx[n]).child(rx::div().w(px(20.0)).h(px(20.0))))
+            .child(Button::new(Text::untranslated("Clear")).on_click(move |cx| cx[n] = 0))
+            .into()
+    });
+    let count_shown = |app: &Harness| app.texts().iter().filter(|t| *t == "3").count();
+    assert_eq!(count_shown(&app), 1, "only the counting badge shows the number: {:?}", app.texts());
+    let marks = |app: &Harness| app.paint().ops.len();
+    let before = marks(&app);
+    app.click("Clear");
+    assert_eq!(count_shown(&app), 0);
+    assert!(marks(&app) < before, "at zero the dot goes too");
+}

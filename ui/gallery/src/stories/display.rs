@@ -437,3 +437,141 @@ const TABLE_CASES: &[Case] = &[
         s("click:#Arg::Empty", "Bring them back").check(C::hides("No plans yet")).check(C::shows("Hobby")),
     ] },
 ];
+
+pub(super) const BADGE: Spec = Spec {
+    group: Group::Display, title: M::BadgeStory, name: "Badge", key: "badge count notification dot", icon: IconName::Bell, about: M::BadgeAbout,
+    parts: badge, cases: BADGE_CASES,
+};
+
+fn badge<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let count = cx.input(3usize);
+    let dot = cx.input(false);
+    let canvas = rx::row().gap_6().items_center().p_4()
+        .child(live(move |cx| cx[dot], move |_, dot| {
+            let b = Badge::new().count(move |cx| cx[count]).max(9).child(Button::blank().icon(IconName::Bell).tooltip(M::InboxStr).ghost());
+            if dot { b.dot().into() } else { b.into() }
+        }))
+        .child(Button::new(M::AddMessage).outline().on_click(move |cx| cx[count] += 4))
+        .into();
+    let code = cx.derive(move |cx| format!("Badge::new().count(move |cx| cx[unread]).max(9){}\n    .child(Button::blank().icon(IconName::Bell))", if cx[dot] { ".dot()" } else { "" }));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(dot, Arg::Dot)] }
+}
+
+const BADGE_CASES: &[Case] = &[
+    Case { name: "Count and cap", steps: || vec![
+        see("It shows the count").check(C::shows("3")),
+        s("click:Add a message", "Add more").check(C::shows("7")),
+        s("click:Add a message", "Past its cap").check(C::shows("9+")).check(C::hides("11")),
+    ] },
+    Case { name: "Just a dot", steps: || [
+        vec![
+            s("click:Add a message", "Add more").check(C::shows("7")),
+            s("click:#Arg::Dot", "Show only a dot").check(C::hides("7")),
+        ],
+        code_says(&[".dot()"]),
+    ].concat() },
+];
+
+pub(super) const SEPARATOR: Spec = Spec {
+    group: Group::Display, title: M::SeparatorStory, name: "Separator", key: "separator divider rule line", icon: IconName::Minus, about: M::SeparatorAbout,
+    parts: separator, cases: SEPARATOR_CASES,
+};
+
+fn separator<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let (vertical, dashed) = (cx.input(false), cx.input(false));
+    let canvas = rx::div().w_full().max_w(px(320.0)).child(live(move |cx| (cx[vertical], cx[dashed]), move |_, (vertical, dashed)| {
+        let line = if vertical { Separator::vertical() } else { Separator::horizontal() };
+        let line = if dashed { line.dashed() } else { line };
+        let (a, b) = (rx::div().text_sm().child(rx::label(M::Above)), rx::div().text_sm().child(rx::label(M::Below)));
+        if vertical { rx::row().gap_3().h(px(40.0)).items_center().child(a).child(line).child(b).into() } else { rx::column().gap_3().child(a).child(line).child(b).into() }
+    })).into();
+    let code = cx.derive(move |cx| format!("Separator::{}(){}", if cx[vertical] { "vertical" } else { "horizontal" }, if cx[dashed] { ".dashed()" } else { "" }));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(vertical, Arg::Vertical), bool_arg(dashed, Arg::Dashed)] }
+}
+
+const SEPARATOR_CASES: &[Case] = &[
+    Case { name: "Across and down", steps: || [
+        vec![
+            see("A line between two blocks").check(C::shows("Above the line")).check(C::shows("Below the line")),
+            s("click:#Arg::Vertical", "Draw it down").check(C::checked("#Arg::Vertical", true)),
+            s("click:#Arg::Dashed", "Dash it").check(C::checked("#Arg::Dashed", true)),
+        ],
+        code_says(&["Separator::vertical().dashed()"]),
+    ].concat() },
+];
+
+pub(super) const SKELETON: Spec = Spec {
+    group: Group::Display, title: M::SkeletonStory, name: "Skeleton", key: "skeleton loading placeholder shimmer", icon: IconName::Loader, about: M::SkeletonAbout,
+    parts: skeleton_story, cases: SKELETON_CASES,
+};
+
+fn skeleton_story<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let loading = cx.input(true);
+    let canvas = rx::row().gap_3().items_center().w_full().max_w(px(320.0))
+        .child(rx::show(move |cx| cx[loading]).then(|_| rx::row().gap_3().items_center().w_full()
+            .child(skeleton().size(craft_ui::style::Axes::BOTH, px(40.0)).rounded_full())
+            .child(rx::column().gap_2().flex_1().child(skeleton().h(px(12.0)).w_full()).child(skeleton().h(px(12.0)).w(px(120.0)))).into()))
+        .child(rx::show(move |cx| !cx[loading]).then(|_| rx::row().gap_3().items_center()
+            .child(Avatar::new().name(M::AdaLovelace)).child(rx::div().text_sm().child(rx::label(M::Loaded))).into()))
+        .into();
+    let code = cx.derive(|_| String::from("row()\n    .child(skeleton().size(Axes::BOTH, px(40.0)).rounded_full())\n    .child(skeleton().h(px(12.0)).w_full())"));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(loading, Arg::Loading)] }
+}
+
+const SKELETON_CASES: &[Case] = &[
+    Case { name: "Loads", steps: || vec![
+        see("Blocks stand in for the content").check(C::hides("Ada Lovelace, mathematician")),
+        s("click:#Arg::Loading", "Finish loading").check(C::shows("Ada Lovelace, mathematician")),
+    ] },
+];
+
+pub(super) const EMPTY: Spec = Spec {
+    group: Group::Display, title: M::EmptyStory, name: "Empty", key: "empty state nothing placeholder", icon: IconName::Inbox, about: M::EmptyAbout,
+    parts: empty, cases: EMPTY_CASES,
+};
+
+fn empty<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let composing = cx.input(false);
+    let canvas = rx::column().gap_3().w_full().max_w(px(360.0))
+        .child(Empty::new().media(rx::icon(IconName::Inbox)).title(M::NoMessages).description(M::NoMessagesYet)
+            .action(Button::new(M::Compose).primary().on_click(move |cx| cx[composing] = true)))
+        .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| if cx[composing] { M::Composing } else { M::Waiting })))
+        .into();
+    let code = cx.derive(|_| String::from("Empty::new()\n    .media(icon(IconName::Inbox))\n    .title(\"No messages\")\n    .description(\"When someone writes to you, it shows here.\")\n    .action(Button::new(\"Compose\").primary())"));
+    Parts { canvas, code, controls: alloc::vec![] }
+}
+
+const EMPTY_CASES: &[Case] = &[
+    Case { name: "Says what to do", steps: || vec![
+        see("It says why it is empty").check(C::shows("No messages")).check(C::shows("When someone writes to you, it shows here.")),
+        s("click:Compose", "Do what it offers").check(C::text("#Ids::Value", "Composing")),
+    ] },
+];
+
+pub(super) const DESCRIPTION_LIST: Spec = Spec {
+    group: Group::Display, title: M::DescriptionListStory, name: "Description list", key: "description list details key value", icon: IconName::BookOpen, about: M::DescriptionListAbout,
+    parts: description_list, cases: DESCRIPTION_LIST_CASES,
+};
+
+fn description_list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let (vertical, bordered, columns) = (cx.input(false), cx.input(true), cx.input(1u8));
+    let canvas = rx::div().w_full().max_w(px(520.0)).child(live(move |cx| (cx[vertical], cx[bordered], cx[columns]), move |_, (vertical, bordered, columns)| {
+        let d = DescriptionList::new().columns(columns as usize + 1).bordered(bordered)
+            .item(M::NameLabel, rx::label(M::AdaLovelace), 1).item(M::BornLabel, rx::label(Text::data(String::from("1815"))), 1).item(M::KnownFor, rx::label(M::FirstProgram), 1);
+        if vertical { d.vertical().into() } else { d.into() }
+    })).into();
+    let code = cx.derive(move |cx| format!("DescriptionList::new().columns({}){}{}\n    .item(\"Name\", \"Ada Lovelace\", 1)\n    .item(\"Born\", \"1815\", 1)\n    .item(\"Known for\", \"The first program\", 1)",
+        cx[columns] + 1, if cx[bordered] { "" } else { ".bordered(false)" }, if cx[vertical] { ".vertical()" } else { "" }));
+    Parts { canvas, code, controls: alloc::vec![choice(columns, Arg::Columns, &[M::One, M::Two, M::Three]), bool_arg(vertical, Arg::Vertical), bool_arg(bordered, Arg::Bordered)] }
+}
+
+const DESCRIPTION_LIST_CASES: &[Case] = &[
+    Case { name: "Labels and values", steps: || [
+        vec![
+            see("Each label with its value").check(C::shows("Born")).check(C::shows("1815")),
+            s("click:#Arg::Vertical", "Values under their labels").check(C::checked("#Arg::Vertical", true)).check(C::shows("The first program")),
+            s("click:1", "One column").check(C::selected("1")),
+        ],
+        code_says(&[".columns(1)", ".vertical()"]),
+    ].concat() },
+];

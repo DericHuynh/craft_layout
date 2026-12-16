@@ -230,9 +230,11 @@ impl<'b> From<Badge<'b>> for View<'b> {
         let (dot_look, icon_look, count_look) = (look(BadgeMark::Dot), look(BadgeMark::Icon), look(BadgeMark::Count));
         // What the mark shows now: the dot, the icon, or the count's text.
         let shown = move |cx: &Ctx<'b>| -> Option<String> {
-            if dot || icon.is_some() { return Some(String::new()); }
+            // Zero shows nothing, whichever mark.
             let n = count(cx);
-            (n > 0).then(|| if n > max { format!("{max}+") } else { n.to_string() })
+            if n == 0 { return None; }
+            if dot || icon.is_some() { return Some(String::new()); }
+            Some(if n > max { format!("{max}+") } else { n.to_string() })
         };
         let mark = crate::rx::show(shown).then(move |row| {
             if dot { return div().look(&dot_look).into(); }
