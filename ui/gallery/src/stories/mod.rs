@@ -17,6 +17,7 @@ mod display;
 mod inputs;
 mod layout;
 mod navigation;
+mod overlays;
 
 /// The stories, in the explorer's order, each with its spec in the file of
 /// its group: one table, so a new story is one line here.
@@ -42,28 +43,30 @@ stories! {
     Button => actions::BUTTON, Tabs => actions::TABS, ToggleGroup => actions::TOGGLE_GROUP, Menu => actions::MENU,
     Switch => inputs::SWITCH, Checkbox => inputs::CHECKBOX, Slider => inputs::SLIDER, Rating => inputs::RATING, TextField => inputs::TEXT_FIELD, Combobox => inputs::COMBOBOX,
     Label => inputs::LABEL, Field => inputs::FIELD, RadioGroup => inputs::RADIO_GROUP, Fieldset => inputs::FIELDSET, Calendar => inputs::CALENDAR,
+    Select => inputs::SELECT, NumberInput => inputs::NUMBER_INPUT, OtpInput => inputs::OTP_INPUT, TimeField => inputs::TIME_FIELD, DatePicker => inputs::DATE_PICKER, ColorPicker => inputs::COLOR_PICKER,
     Tag => display::TAG, Progress => display::PROGRESS, Spinner => display::SPINNER, Alert => display::ALERT, Avatar => display::AVATAR, Kbd => display::KBD, Typography => display::TYPOGRAPHY, Toast => display::TOAST, Table => display::TABLE,
     Card => layout::CARD, AspectRatio => layout::ASPECT_RATIO, Collapsible => layout::COLLAPSIBLE, ControlSizes => layout::CONTROL_SIZES,
     Stepper => navigation::STEPPER, Breadcrumb => navigation::BREADCRUMB, Sidebar => navigation::SIDEBAR,
+    Dialog => overlays::DIALOG, AlertDialog => overlays::ALERT_DIALOG, Popover => overlays::POPOVER, Tooltip => overlays::TOOLTIP, HoverCard => overlays::HOVER_CARD, Sheet => overlays::SHEET, ContextMenu => overlays::CONTEXT_MENU, CommandPalette => overlays::COMMAND,
 }
 
 impl Names<kind::Id> for Story {}
 
 /// The explorer's groups of stories.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Group { Actions, Inputs, Display, Layout, Navigation }
+pub enum Group { Actions, Inputs, Display, Overlays, Layout, Navigation }
 
 impl Group {
-    pub const ALL: [Group; 5] = [Group::Actions, Group::Inputs, Group::Display, Group::Layout, Group::Navigation];
+    pub const ALL: [Group; 6] = [Group::Actions, Group::Inputs, Group::Display, Group::Overlays, Group::Layout, Group::Navigation];
     pub fn title(self) -> StoryMsg {
-        match self { Group::Actions => StoryMsg::Actions, Group::Inputs => StoryMsg::Inputs, Group::Display => StoryMsg::Display, Group::Layout => StoryMsg::Layout, Group::Navigation => StoryMsg::Navigation }
+        match self { Group::Actions => StoryMsg::Actions, Group::Inputs => StoryMsg::Inputs, Group::Display => StoryMsg::Display, Group::Overlays => StoryMsg::Overlays, Group::Layout => StoryMsg::Layout, Group::Navigation => StoryMsg::Navigation }
     }
 
     /// The gradient of its stories' icons in the explorer.
     pub fn colors(self) -> (u32, u32) {
         match self {
             Group::Actions => (0x6366f1, 0x8b5cf6), Group::Inputs => (0x0ea5e9, 0x22d3ee), Group::Display => (0xec4899, 0xf97316),
-            Group::Layout => (0xf59e0b, 0xef4444), Group::Navigation => (0x10b981, 0x84cc16),
+            Group::Overlays => (0x8b5cf6, 0xec4899), Group::Layout => (0xf59e0b, 0xef4444), Group::Navigation => (0x10b981, 0x84cc16),
         }
     }
 }
@@ -74,6 +77,7 @@ pub enum StoryMsg {
     #[text("Actions")] Actions,
     #[text("Inputs")] Inputs,
     #[text("Display")] Display,
+    #[text("Overlays")] Overlays,
     #[text("Layout")] Layout,
     #[text("Navigation")] Navigation,
     #[text("Components")] Components,
@@ -314,7 +318,85 @@ pub enum StoryMsg {
     #[text("week starts")] ArgFirstDay,
     #[text("right edge")] ArgEdge,
     #[text("checkboxes")] ArgCheckboxes,
+    #[text("Select")] SelectStory,
+    #[text("A button that opens a list of options to choose one from.")] SelectAbout,
+    #[text("Number input")] NumberInputStory,
+    #[text("A field for a number, shown the region's way once you leave it.")] NumberInputAbout,
+    #[text("Amount")] Amount,
+    #[text("One-time code")] OtpStory,
+    #[text("A box per digit of a code sent by text or email; pasting fills them all.")] OtpAbout,
+    #[text("Verification code")] VerifyCode,
+    #[text("Time field")] TimeFieldStory,
+    #[text("A time typed or stepped part by part: hours, minutes and seconds.")] TimeFieldAbout,
+    #[text("Start time")] StartTime,
+    #[text("Date picker")] DatePickerStory,
+    #[text("A field that opens a calendar to pick a day or a range of days.")] DatePickerAbout,
+    #[text("Color picker")] ColorPickerStory,
+    #[text("A swatch that opens a palette, sliders and a hex field.")] ColorPickerAbout,
+    #[text("Minutes")] Minutes,
+    #[text("Seconds")] Seconds,
+    #[text("12-hour")] Clock12,
+    #[text("24-hour")] Clock24,
+    #[text("4")] Four,
+    #[text("6")] Six,
+    #[text("0")] NoDecimals,
+    #[text("2")] TwoDecimals,
+    #[text("Dialog")] DialogStory,
+    #[text("A window over the page for a short task; Escape or a press outside closes it.")] DialogAbout,
+    #[text("Edit profile")] EditProfile,
+    #[text("Profile")] ProfileTitle,
+    #[text("Save")] SaveIt,
+    #[text("Saved: {0}")] SavedName(String),
+    #[text("Alert dialog")] AlertDialogStory,
+    #[text("Asks before something that can't be undone; its buttons answer.")] AlertDialogAbout,
+    #[text("Delete project")] DeleteProject,
+    #[text("Delete this project?")] DeleteProjectQ,
+    #[text("Deleted")] Deleted,
+    #[text("Not deleted")] NotDeleted,
+    #[text("Cancel")] CancelIt,
+    #[text("Popover")] PopoverStory,
+    #[text("Content that opens from a button and stays until you close it.")] PopoverAbout,
+    #[text("Filters")] Filters,
+    #[text("Only unread")] OnlyUnread,
+    #[text("Tooltip")] TooltipStory,
+    #[text("A short hint shown while the pointer rests on a control.")] TooltipAbout,
+    #[text("Copy link")] CopyLink,
+    #[text("Copies the page's address")] CopiesAddress,
+    #[text("Hover card")] HoverCardStory,
+    #[text("A preview card shown while the pointer rests on a name or a link.")] HoverCardAbout,
+    #[text("Ada Lovelace")] AdaLovelace,
+    #[text("Wrote the first program, in 1843.")] AdaCard,
+    #[text("Sheet")] SheetStory,
+    #[text("A panel that slides in from an edge of the window.")] SheetAbout,
+    #[text("Show cart")] ShowCart,
+    #[text("Your cart")] YourCart,
+    #[text("Two items, ready to order.")] TwoItems,
+    #[text("Left")] LeftEdge,
+    #[text("Right")] RightEdge,
+    #[text("Bottom")] BottomEdge,
+    #[text("Context menu")] ContextMenuStory,
+    #[text("A menu opened by a right-click or a long press on an area.")] ContextMenuAbout,
+    #[text("Right-click this card")] RightClickHere,
+    #[text("Command palette")] CommandStory,
+    #[text("Every command in one searchable list, run from the keyboard.")] CommandAbout,
+    #[text("Search commands")] SearchCommands,
+    #[text("New file")] NewFile,
+    #[text("Open recent")] OpenRecent,
+    #[text("Toggle theme")] ToggleTheme,
+    #[text("Ran: {0}")] Ran(String),
+    #[text("Ran: nothing")] RanNothing,
     #[text("no rows")] ArgEmpty,
+    #[text("edge")] ArgSheetEdge,
+    #[text("danger")] ArgDanger,
+    #[text("centered")] ArgCentered,
+    #[text("range")] ArgRange,
+    #[text("clock")] ArgCycle,
+    #[text("precision")] ArgPrecision,
+    #[text("masked")] ArgMasked,
+    #[text("length")] ArgLength,
+    #[text("decimals")] ArgDigits,
+    #[text("clearable")] ArgClearable,
+    #[text("searchable")] ArgSearchable,
 }
 
 use StoryMsg as M;
@@ -363,7 +445,7 @@ impl Names<kind::Id> for Ids {}
 /// A story's argument: what its control is labelled, and the control's id
 /// (`click:#Arg::Label`), so a test finds it whatever else the page holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty }
+pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable }
 
 impl Names<kind::Id> for Arg {}
 
@@ -381,7 +463,7 @@ impl Arg {
             Arg::Beside => M::ArgBeside, Arg::Error => M::ArgError, Arg::ReadOnly => M::ArgReadOnly, Arg::Affixes => M::ArgAffixes,
             Arg::ShowValue => M::ArgShowValue, Arg::Indicator => M::ArgIndicator,
             Arg::Position => M::ArgPosition, Arg::Action => M::ArgAction, Arg::Destructive => M::ArgDestructive, Arg::FirstDay => M::ArgFirstDay,
-            Arg::Edge => M::ArgEdge, Arg::Checkboxes => M::ArgCheckboxes, Arg::Empty => M::ArgEmpty,
+            Arg::Edge => M::ArgEdge, Arg::Checkboxes => M::ArgCheckboxes, Arg::Empty => M::ArgEmpty, Arg::SheetEdge => M::ArgSheetEdge, Arg::Danger => M::ArgDanger, Arg::Centered => M::ArgCentered, Arg::Range => M::ArgRange, Arg::Cycle => M::ArgCycle, Arg::Precision => M::ArgPrecision, Arg::Masked => M::ArgMasked, Arg::Length => M::ArgLength, Arg::Digits => M::ArgDigits, Arg::Clearable => M::ArgClearable, Arg::Searchable => M::ArgSearchable,
         }
     }
 }

@@ -493,3 +493,231 @@ const CALENDAR_CASES: &[Case] = &[
         code_says(&["Weekday::Sunday"]),
     ].concat() },
 ];
+
+pub(super) const SELECT: Spec = Spec {
+    group: Group::Inputs, title: M::SelectStory, name: "Select", key: "select dropdown picker options", icon: IconName::ChevronsUpDown, about: M::SelectAbout,
+    parts: select, cases: SELECT_CASES,
+};
+
+fn select<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let chosen = cx.input(None::<String>);
+    let (searchable, clearable, disabled) = (cx.input(false), cx.input(false), cx.input(false));
+    let canvas = rx::div().w_full().max_w(px(320.0)).gap_3()
+        .child(live(move |cx| (cx[searchable], cx[clearable], cx[disabled]), move |_, (search, clear, off)| {
+            let s = Select::labeled(chosen, |_, s: &String| Text::data(s.clone())).items(LANGUAGES.map(String::from))
+                .placeholder(M::PickLanguage).accessibility_label(M::Language).searchable(search).id(Ids::Subject).w_full();
+            let s = if clear { s.clearable() } else { s };
+            if off { s.disabled(|_| true).into() } else { s.into() }
+        }))
+        .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground)
+            .child(rx::text(move |cx| match &cx[chosen] { Some(name) => M::Chosen(name.clone()), None => M::NothingChosen })))
+        .into();
+    let code = cx.derive(move |cx| {
+        let mut s = String::from("let language = cx.input(None::<String>);\nSelect::new(language).items(LANGUAGES)\n    .placeholder(\"Pick a language\")");
+        if cx[searchable] { s += "\n    .searchable(true)"; }
+        if cx[clearable] { s += "\n    .clearable()"; }
+        if cx[disabled] { s += "\n    .disabled(|_| true)"; }
+        s
+    });
+    Parts { canvas, code, controls: alloc::vec![bool_arg(searchable, Arg::Searchable), bool_arg(clearable, Arg::Clearable), bool_arg(disabled, Arg::Disabled)] }
+}
+
+const SELECT_CASES: &[Case] = &[
+    Case { name: "Open and choose", steps: || vec![
+        see("Nothing is chosen").check(C::text("#Ids::Value", "Chosen: nothing")).check(C::expanded("Language", false)),
+        s("click:#Ids::Subject", "Open it").check(C::expanded("Language", true)).check(C::shows("Haskell")),
+        s("click:Go", "Choose an option").check(C::text("#Ids::Value", "Chosen: Go")).check(C::expanded("Language", false)),
+    ] },
+    Case { name: "Clear the choice", steps: || [
+        vec![
+            s("click:#Arg::Clearable", "Let it be cleared").check(C::checked("#Arg::Clearable", true)),
+            s("click:#Ids::Subject", "Open it"),
+            s("click:Rust", "Choose an option").check(C::text("#Ids::Value", "Chosen: Rust")),
+            s("click:@Clear", "Clear it").check(C::text("#Ids::Value", "Chosen: nothing")),
+        ],
+        code_says(&[".clearable()"]),
+    ].concat() },
+    Case { name: "Disabled", steps: || vec![
+        s("click:#Arg::Disabled", "Disable it").check(C::checked("#Arg::Disabled", true)),
+        s("click:#Ids::Subject", "A press does nothing").check(C::expanded("Language", false)),
+    ] },
+];
+
+pub(super) const NUMBER_INPUT: Spec = Spec {
+    group: Group::Inputs, title: M::NumberInputStory, name: "Number input", key: "number numeric amount decimal", icon: IconName::Keyboard, about: M::NumberInputAbout,
+    parts: number_input, cases: NUMBER_INPUT_CASES,
+};
+
+fn number_input<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let amount = cx.input(12.5f64);
+    let digits = cx.input(1u8);
+    let canvas = rx::div().w_full().max_w(px(240.0)).gap_3()
+        .child(live(move |cx| cx[digits], move |_, digits| NumberInput::new(amount).fraction_digits([0, 2][digits as usize]).label(M::Amount).id(Ids::Subject).into()))
+        .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::Chosen(format!("{}", cx[amount])))))
+        .into();
+    let code = cx.derive(move |cx| format!("let amount = cx.input(12.5);\nNumberInput::new(amount).label(\"Amount\"){}", if cx[digits] == 1 { "\n    .fraction_digits(2)" } else { "" }));
+    Parts { canvas, code, controls: alloc::vec![choice(digits, Arg::Digits, &[M::NoDecimals, M::TwoDecimals])] }
+}
+
+const NUMBER_INPUT_CASES: &[Case] = &[
+    Case { name: "Type a number", steps: || vec![
+        see("It shows its value the region's way").check(C::text("#Ids::Value", "Chosen: 12.5")).check(C::shows("12.50")),
+        s("click:@Amount", "Put the caret in it"),
+        s("key:shift-Home", "Select what it holds"),
+        s("type:42", "Type a number").check(C::text("#Ids::Value", "Chosen: 42")),
+        s("key:Tab", "Leave it").check(C::shows("42.00")),
+    ] },
+    Case { name: "Letters are not numbers", steps: || vec![
+        s("click:@Amount", "Put the caret in it"),
+        s("key:shift-Home", "Select what it holds"),
+        s("type:7x", "Type a digit and a letter: the value stays").check(C::text("#Ids::Value", "Chosen: 12.5")),
+        s("key:Backspace", "Take the letter back").check(C::text("#Ids::Value", "Chosen: 7")),
+    ] },
+];
+
+pub(super) const OTP_INPUT: Spec = Spec {
+    group: Group::Inputs, title: M::OtpStory, name: "One-time code", key: "otp one-time code verification pin", icon: IconName::Mail, about: M::OtpAbout,
+    parts: otp_input, cases: OTP_INPUT_CASES,
+};
+
+fn otp_input<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let code = cx.input(String::new());
+    let (length, masked) = (cx.input(0u8), cx.input(false));
+    let canvas = rx::div().gap_3()
+        .child(live(move |cx| (cx[length], cx[masked]), move |_, (length, masked)| {
+            let o = OtpInput::new(code).length([4, 6][length as usize]).label(M::VerifyCode).id(Ids::Subject);
+            if masked { o.masked().into() } else { o.into() }
+        }))
+        .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::Chosen(cx[code].clone()))))
+        .into();
+    let code = cx.derive(move |cx| format!("OtpInput::new(code).length({}){}\n    .on_complete(|cx, code| verify(cx, code))", [4, 6][cx[length] as usize], if cx[masked] { ".masked()" } else { "" }));
+    Parts { canvas, code, controls: alloc::vec![choice(length, Arg::Length, &[M::Four, M::Six]), bool_arg(masked, Arg::Masked)] }
+}
+
+const OTP_INPUT_CASES: &[Case] = &[
+    Case { name: "Type the digits", steps: || vec![
+        s("click:#Ids::Subject", "Focus it"),
+        s("type:12", "Type two digits").check(C::text("#Ids::Value", "Chosen: 12")),
+        s("key:Backspace", "Take one back").check(C::text("#Ids::Value", "Chosen: 1")),
+        s("type:a345", "A letter is dropped, and it stops at four").check(C::text("#Ids::Value", "Chosen: 1345")),
+    ] },
+    Case { name: "Masked", steps: || [
+        vec![
+            s("click:#Arg::Masked", "Hide the digits").check(C::checked("#Arg::Masked", true)),
+            s("click:#Ids::Subject", "Focus it"),
+            s("type:9", "Type a digit").check(C::text("#Ids::Value", "Chosen: 9")).check(C::shows("•")),
+        ],
+        code_says(&[".masked()"]),
+    ].concat() },
+];
+
+pub(super) const TIME_FIELD: Spec = Spec {
+    group: Group::Inputs, title: M::TimeFieldStory, name: "Time field", key: "time clock hour minute", icon: IconName::Clock, about: M::TimeFieldAbout,
+    parts: time_field, cases: TIME_FIELD_CASES,
+};
+
+fn time_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let time = cx.input(None::<Time>);
+    let (precision, cycle) = (cx.input(0u8), cx.input(1u8));
+    let canvas = rx::div().w_full().max_w(px(240.0)).gap_3()
+        .child(live(move |cx| (cx[precision], cx[cycle]), move |_, (precision, cycle)| TimeField::new(time)
+            .precision([TimePrecision::Minute, TimePrecision::Second][precision as usize])
+            .hour_cycle([HourCycle::H12, HourCycle::H24][cycle as usize])
+            .label(M::StartTime).id(Ids::Subject).into()))
+        .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| match cx[time] {
+            Some(t) => M::Chosen(format!("{:02}:{:02}:{:02}", t.hour, t.minute, t.second)),
+            None => M::NothingChosen,
+        })))
+        .into();
+    let code = cx.derive(move |cx| format!("TimeField::new(start)\n    .precision(TimePrecision::{})\n    .hour_cycle(HourCycle::{})", ["Minute", "Second"][cx[precision] as usize], ["H12", "H24"][cx[cycle] as usize]));
+    Parts { canvas, code, controls: alloc::vec![choice(precision, Arg::Precision, &[M::Minutes, M::Seconds]), choice(cycle, Arg::Cycle, &[M::Clock12, M::Clock24])] }
+}
+
+const TIME_FIELD_CASES: &[Case] = &[
+    Case { name: "Type a time", steps: || vec![
+        see("No time yet").check(C::text("#Ids::Value", "Chosen: nothing")),
+        s("click:@Hour", "Go to the hours").check(C::focused("@Hour")),
+        s("type:1430", "Type the hours and minutes").check(C::text("#Ids::Value", "Chosen: 14:30:00")),
+        s("key:Up", "Step the minutes up").check(C::text("#Ids::Value", "Chosen: 14:31:00")),
+    ] },
+    Case { name: "Seconds", steps: || [
+        vec![
+            s("click:Seconds", "Show the seconds").check(C::selected("Seconds")),
+            s("click:@Hour", "Go to the hours"),
+            s("type:0915", "Type the hours and minutes").check(C::focused("@Second")),
+            s("type:45", "And the seconds").check(C::text("#Ids::Value", "Chosen: 09:15:45")),
+        ],
+        code_says(&["TimePrecision::Second"]),
+    ].concat() },
+];
+
+pub(super) const DATE_PICKER: Spec = Spec {
+    group: Group::Inputs, title: M::DatePickerStory, name: "Date picker", key: "date picker calendar range", icon: IconName::Calendar, about: M::DatePickerAbout,
+    parts: date_picker, cases: DATE_PICKER_CASES,
+};
+
+fn date_picker<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    use craft_ui::intl::Date;
+    let september = Date::new(2026, 9, 1).unwrap_or_else(|| unreachable!("a date"));
+    let (day, days) = (cx.input(None::<Date>), cx.input(None::<DateRange>));
+    let range = cx.input(false);
+    let canvas = rx::div().w_full().max_w(px(320.0))
+        .child(live(move |cx| cx[range], move |_, range| if range {
+            DatePicker::new(days).month(september).id(Ids::Subject).into()
+        } else {
+            DatePicker::new(day).month(september).id(Ids::Subject).into()
+        }))
+        .into();
+    let code = cx.derive(move |cx| format!("let {0} = cx.input(None::<{1}>);\nDatePicker::new({0})", if cx[range] { "stay" } else { "day" }, if cx[range] { "DateRange" } else { "Date" }));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(range, Arg::Range)] }
+}
+
+const DATE_PICKER_CASES: &[Case] = &[
+    Case { name: "Pick a day", steps: || vec![
+        see("Nothing is picked").check(C::shows("Pick a date")),
+        s("click:#Ids::Subject", "Open the calendar").check(C::shows("September 2026")),
+        s("click:@Monday, September 7, 2026", "Pick a day").check(C::shows("Sep 7, 2026")).check(C::hides("September 2026")),
+    ] },
+    Case { name: "Pick a range", steps: || [
+        vec![
+            s("click:#Arg::Range", "Pick a range instead").check(C::checked("#Arg::Range", true)),
+            s("click:#Ids::Subject", "Open the calendar"),
+            s("click:@Monday, September 7, 2026", "Pick its start").check(C::shows("September 2026")),
+            s("click:@Friday, September 11, 2026", "And its end").check(C::shows("Sep 7, 2026 – Sep 11, 2026")).check(C::hides("September 2026")),
+        ],
+        code_says(&["DateRange"]),
+    ].concat() },
+];
+
+pub(super) const COLOR_PICKER: Spec = Spec {
+    group: Group::Inputs, title: M::ColorPickerStory, name: "Color picker", key: "color colour picker hex palette", icon: IconName::Palette, about: M::ColorPickerAbout,
+    parts: color_picker, cases: COLOR_PICKER_CASES,
+};
+
+fn color_picker<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let color = cx.input(Some(craft_ui::style::rgb(0xff0000)));
+    let canvas = rx::div().gap_3()
+        .child(ColorPicker::new(color).id(Ids::Subject))
+        .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| match cx[color] {
+            Some(c) => M::Chosen(hex_code(c)),
+            None => M::NothingChosen,
+        })))
+        .into();
+    let code = cx.derive(|_| String::from("let color = cx.input(Some(rgb(0xff0000)));\nColorPicker::new(color)\n    .on_change(|cx, color| preview(cx, color))"));
+    Parts { canvas, code, controls: alloc::vec![] }
+}
+
+const COLOR_PICKER_CASES: &[Case] = &[
+    Case { name: "Pick from the palette", steps: || vec![
+        see("It starts red").check(C::text("#Ids::Value", "Chosen: #FF0000")),
+        s("click:@Pick a color", "Open it").check(C::shows("@Hex code")).check(C::shows("@Lightness")),
+        s("click:@#3B82F6", "Pick a color from the palette").check(C::text("#Ids::Value", "Chosen: #3B82F6")),
+    ] },
+    Case { name: "Type a hex code", steps: || vec![
+        s("click:@Pick a color", "Open it"),
+        s("click:@Hex code", "Go to the hex field"),
+        s("key:shift-Home", "Select it"),
+        s("type:#00ff00", "Type a code"),
+        s("key:Enter", "Commit it").check(C::text("#Ids::Value", "Chosen: #00FF00")),
+    ] },
+];
