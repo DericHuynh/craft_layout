@@ -235,3 +235,46 @@ fn a_report_is_junit_xml_too_for_tools_that_read_only_that() {
         assert!(xml.contains(part), "{part}\nnot in\n{xml}");
     }
 }
+
+/// The report as Chrome trace events, which Perfetto opens: the test a
+/// process, each action a timed slice on its window's track with the
+/// engine's work, each check a mark on the test's track.
+#[test]
+fn a_report_opens_in_perfetto_as_trace_events() {
+    use craft_ui::json::{self, Value};
+    let ((), test) = trace::record(|| {
+        // Each click adds a row: the column lays out again.
+        let mut app = Harness::rx(300.0, 200.0, |cx| {
+            let n = cx.input(1usize);
+            column()
+                .child(Button::new(Text::untranslated("More")).id(Ids::More).on_click(move |cx| cx[n] += 1))
+                .child(for_each(move |cx| (0..cx[n]).collect::<Vec<usize>>()).key(|i: &usize| *i).row(|row| { let i = row.cx[row.item]; label(Text::data(format!("Row {i}"))).into() }))
+                .into()
+        });
+        app.click("#Ids::More");
+        trace::check("it counted", None);
+    });
+    let (_, click) = test.actions().nth(1).unwrap();
+    assert!(click.work.layout > 0, "the click laid the column out again: {:?}", click.work);
+    assert!(test.steps.windows(2).all(|w| w[0].at_us <= w[1].at_us), "steps are in time order");
+    let trace = trace::Report::new(vec![test.named("counts").in_suite(["kit"])]).to_chrome_trace();
+    let parsed = json::parse(&trace).expect("valid JSON");
+    let Some(Value::Array(events)) = parsed.get("traceEvents") else { panic!("no traceEvents: {trace}") };
+    let field = |e: &Value, k: &str| e.get(k).and_then(Value::as_str).map(String::from);
+    let slices: Vec<(String, String)> = events.iter().filter(|e| field(e, "ph").as_deref() == Some("X")).map(|e| (field(e, "cat").unwrap(), field(e, "name").unwrap())).collect();
+    assert_eq!(slices, [("test".into(), "kit::counts".into()), ("action".into(), "open 300x200".into()), ("action".into(), "click:#Ids::More".into())]);
+    let marks: Vec<String> = events.iter().filter(|e| field(e, "ph").as_deref() == Some("i")).filter_map(|e| field(e, "name")).collect();
+    assert_eq!(marks, ["it counted"]);
+    assert!(events.iter().any(|e| field(e, "ph").as_deref() == Some("M") && e.get("args").and_then(|a| field(a, "name")).as_deref() == Some("window 0")), "the window's track is named");
+    assert!(events.iter().any(|e| field(e, "ph").as_deref() == Some("C")), "work is a counter");
+}
+
+/// A step aimed by role reads as the role and name, as a person would say it.
+#[test]
+fn a_role_target_reads_as_its_role_and_name() {
+    let ((), test) = trace::record(|| {
+        let mut app = counter();
+        app.click(craft_ui::a11y::Role::Button.labeled("More"));
+    });
+    assert_eq!(actions(&test)[1], r#"click:button "More""#);
+}

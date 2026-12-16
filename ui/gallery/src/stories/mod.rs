@@ -181,6 +181,7 @@ pub enum StoryMsg {
     #[text("{0} tests")] Tests(usize),
     #[text("{0} of {1} passed")] PassedOf(usize, usize),
     #[text("After step {0}")] AfterStep(usize),
+    #[text("{0} laid out")] LaidOut(u64),
     #[text("Choose the step again to hide it")] ShotHint,
     #[text("Passed")] Passed,
     #[text("Failed")] Failed,

@@ -14,6 +14,8 @@ fn every_component_test_is_copied_and_holds_in_the_gallery() {
     if let Ok(dir) = std::env::var("CTRF_DIR") {
         let path = report.write(&dir).expect("write the CTRF report");
         std::fs::write(path.with_file_name("junit.xml"), report.to_junit()).expect("write the JUnit report");
+        // And as trace events, to open in Perfetto (ui.perfetto.dev).
+        std::fs::write(path.with_file_name("trace.json"), report.to_chrome_trace()).expect("write the trace events");
     }
     let mut failed = Vec::new();
     for test in &report.tests {

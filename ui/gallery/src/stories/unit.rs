@@ -199,14 +199,19 @@ fn steps<'c>(run: Option<Rc<trace::Test>>, test: &'static Test, n: u16, shown: r
                 let here = action;
                 action += 1;
                 let (scene, size, background, target) = (a.frame.clone(), a.size, a.background, a.target);
-                list = list.child(rx::button().id(Ids::UnitStep(n, here)).role(craft_ui::a11y::Role::Button).focusable().cursor_pointer()
+                let mut row = rx::button().id(Ids::UnitStep(n, here)).role(craft_ui::a11y::Role::Button).focusable().cursor_pointer()
                     .aria_label(Text::data(format!("{}. {}", here + 1, step.name)))
                     .flex_row().items_center().gap_2().px_2().py_1().rounded_md().text_left()
                     .style_with(move |cx, s| if cx[shown] == Some(here) { s.bg(colors().muted) } else { s })
                     .when(State::Hover, |s| s.bg(colors().muted))
                     .on(rx::Click, move |cx, _| cx[shown] = if cx[shown] == Some(here) { None } else { Some(here) })
                     .child(rx::icon(IconName::Image).size(Axes::BOTH, px(14.0)).text_color(colors().muted_foreground))
-                    .child(rx::div().text_xs().font_mono().min_w_0().flex_1().child(rx::label(Text::data(step.name.clone())))));
+                    .child(rx::div().text_xs().font_mono().min_w_0().flex_1().child(rx::label(Text::data(step.name.clone()))));
+                // What the engine did for it: the layout it cost.
+                if a.work.layout > 0 {
+                    row = row.child(rx::div().text_xs().flex_shrink_0().text_color(colors().muted_foreground).child(rx::label(Text::from(M::LaidOut(a.work.layout)))));
+                }
+                list = list.child(row);
                 // The window as the action left it, its target outlined.
                 list = list.child(rx::div().w_full().max_w(px(size.0)).overflow_hidden().rounded_md().border_1().border_color(Sides::ALL, colors().border)
                     .role(craft_ui::a11y::Role::Image).aria_label(Text::from(M::AfterStep(here as usize + 1)))

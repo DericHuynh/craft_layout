@@ -87,6 +87,17 @@ enum RoleName<'a> {
     Text(&'a str),
 }
 
+/// As a step reads in a trace: its ARIA role and name, `checkbox "Item 2"`
+/// (a message's name by its id, `button @Save`).
+impl core::fmt::Display for RoleTarget<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.name {
+            RoleName::Text(name) => write!(f, "{} {name:?}", self.role.aria()),
+            RoleName::Message(id) => write!(f, "{} @{id:?}", self.role.aria()),
+        }
+    }
+}
+
 impl crate::a11y::Role {
     /// The element with this role whose name is `message`, in any locale.
     pub fn named(self, message: impl crate::name::Message) -> RoleTarget<'static> {
@@ -176,6 +187,7 @@ impl Harness {
     }
 
     fn mount(width: f32, height: f32, inspected: bool, app: impl for<'b> FnOnce(&mut crate::rx::Ui<'b>) -> crate::rx::View<'b>) -> Self {
+        let began = crate::trace::micros();
         let window = crate::window::Window::new();
         graph::install(width, height);
         graph::record_sites(inspected);
@@ -186,19 +198,37 @@ impl Harness {
         });
         settle();
         let harness = Self { window, width, height, rx_app, traced: crate::trace::opened() };
-        harness.traced(alloc::format!("open {width}x{height}"), None);
+        harness.traced(alloc::format!("open {width}x{height}"), None, (began, Default::default()));
         harness
     }
 
-    /// Records a step taken (`did`, aimed at `target`) with the frame it
-    /// left, while a trace is recorded.
-    fn traced(&self, did: String, target: Option<Bounds>) {
+    /// Records a step taken (`did`, aimed at `target`, begun at `mark`)
+    /// with the frame it left, while a trace is recorded.
+    fn traced(&self, did: String, target: Option<Bounds>, mark: (u64, crate::graph::Work)) {
         if !crate::trace::recording() { return }
+        // The step's frame, painted: its layout and paint are its work.
+        let frame = alloc::rc::Rc::new(self.paint());
+        let (duration_us, work) = self.since(mark);
         let svg = crate::trace::capturing_svg().then(|| self.svg());
         crate::trace::step(did, crate::trace::Action {
             window: self.traced, target, size: (self.width, self.height),
-            background: self.background(), frame: alloc::rc::Rc::new(self.paint()), attachment: None,
-        }, svg);
+            background: self.background(), frame, attachment: None,
+            duration_us, work,
+        }, mark.0, svg);
+    }
+
+    /// Now and the engine's work so far, to time a step from.
+    fn mark(&self) -> (u64, crate::graph::Work) {
+        self.window.enter();
+        (crate::trace::micros(), graph::with(|graph| graph.tools.work).unwrap_or_default())
+    }
+
+    /// The time and work since `mark`.
+    fn since(&self, (began, before): (u64, crate::graph::Work)) -> (u64, crate::graph::Work) {
+        let (now, after) = self.mark();
+        // `Harness::work` takes the count: what is left is all since then.
+        let less = |a: u64, b: u64| if a >= b { a - b } else { a };
+        (now.saturating_sub(began), crate::graph::Work { layout: less(after.layout, before.layout), painted: less(after.painted, before.painted), reused: less(after.reused, before.reused) })
     }
 
     /// The element `target` names, as an app holds it from a `NodeRef`.
@@ -487,6 +517,7 @@ impl Harness {
     fn drag_from(&mut self, (x, y): (f32, f32), to: (f32, f32)) -> &mut Self {
         use crate::input::Input;
         let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        let mark = self.mark();
         crate::trace::quietly(|| {
             self.sent(Input::PointerMove { x, y, modifiers });
             self.sent(Input::PointerDown { x, y, button, modifiers });
@@ -496,7 +527,7 @@ impl Harness {
             }
             self.sent(Input::PointerUp { x: to.0, y: to.1, button, modifiers });
         });
-        self.traced(alloc::format!("drag from {x},{y} to {},{}", to.0, to.1), Some(Bounds::new(x, y, 0.0, 0.0)));
+        self.traced(alloc::format!("drag from {x},{y} to {},{}", to.0, to.1), Some(Bounds::new(x, y, 0.0, 0.0)), mark);
         self
     }
 
@@ -532,6 +563,7 @@ impl Harness {
         // Recorded: what it did, where its target was before, the frame after
         // (a wait records itself in `advance`).
         let traced = crate::trace::recording() && !matches!(input, Input::Wait(_));
+        let mark = if traced { self.mark() } else { Default::default() };
         let (did, target) = if traced {
             let target = match &input {
                 Input::Click(t) | Input::RightClick(t) | Input::Hover(t) | Input::Scroll(t, _) => self.locate(t),
@@ -541,7 +573,7 @@ impl Harness {
             (alloc::format!("{input}"), target)
         } else { (String::new(), None) };
         if let Err(error) = crate::input::Host::send(self, input) { panic!("{error}"); }
-        if traced { self.traced(did, target); }
+        if traced { self.traced(did, target, mark); }
         self
     }
 
@@ -568,7 +600,7 @@ impl Harness {
 
     /// Advance the UI clock by `ms`, firing timers in order.
     pub fn advance(&mut self, ms: f64) -> &mut Self {
-        self.window.enter();
+        let mark = self.mark();
         let end = crate::tasks::now() + ms;
         settle();
         // A fling after a touch pan scrolls on with the clock.
@@ -590,7 +622,7 @@ impl Harness {
             PLAYING.with(|p| p.set(false));
             settle();
         }
-        self.traced(alloc::format!("wait {ms}ms"), None);
+        self.traced(alloc::format!("wait {ms}ms"), None, mark);
         self.run_outside();
         self
     }

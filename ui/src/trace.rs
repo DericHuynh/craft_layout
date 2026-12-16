@@ -13,6 +13,14 @@
 //! frame is also an SVG [`Attachment`] that [`Report::write`] saves beside
 //! the report.
 //!
+//! Timed with a clock (native builds), each step also has when it ran and
+//! an action how long it took and the engine's work ([`Work`]): layout
+//! producers evaluated, elements repainted. [`Report::to_chrome_trace`]
+//! writes that as the Chrome trace event format, which
+//! [Perfetto](https://ui.perfetto.dev) and `chrome://tracing` open: a track
+//! per test and window, a slice per action, a counter of work, a mark per
+//! check.
+//!
 //! ```
 //! use craft_ui::prelude::*;
 //! use craft_ui::rx::components::Button;
@@ -95,6 +103,8 @@ pub struct Test {
     pub steps: Vec<Step>,
     /// Files that go with it: its frames as SVG, under [`Capture::svg`].
     pub attachments: Vec<Attachment>,
+    /// [`micros`] when it started: steps count from here.
+    origin_us: u64,
 }
 
 /// One step: an action a harness took, or a check after it.
@@ -108,6 +118,9 @@ pub struct Step {
     pub status: Status,
     /// An action or a check.
     pub kind: Kind,
+    /// When it ran, in microseconds from the test's start (0 without a
+    /// clock).
+    pub at_us: u64,
 }
 
 /// What a step was.
@@ -138,6 +151,13 @@ pub struct Action {
     pub frame: Rc<Scene>,
     /// The index in [`Test::attachments`] of that frame as SVG, if captured.
     pub attachment: Option<usize>,
+    /// How long the action took to settle, in microseconds (0 without a
+    /// clock).
+    pub duration_us: u64,
+    /// What the engine did for it: layout producers evaluated while it
+    /// settled, and elements repainted for frames taken meanwhile (a host's,
+    /// or `Harness::frame`; a harness alone paints no frames).
+    pub work: crate::graph::Work,
 }
 
 /// A file that goes with a test (a CTRF attachment).
@@ -156,7 +176,7 @@ pub struct Attachment {
 
 impl Test {
     fn new() -> Test {
-        Test { name: String::new(), status: Status::Passed, duration: 0, start: now(), stop: 0, suite: Vec::new(), file_path: None, line: None, message: None, trace: None, steps: Vec::new(), attachments: Vec::new() }
+        Test { name: String::new(), status: Status::Passed, duration: 0, start: now(), stop: 0, suite: Vec::new(), file_path: None, line: None, message: None, trace: None, steps: Vec::new(), attachments: Vec::new(), origin_us: micros() }
     }
 
     /// It, named.
@@ -204,6 +224,18 @@ impl Test {
 fn now() -> u64 {
     #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
     { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64) }
+    #[cfg(not(all(feature = "std", not(target_arch = "wasm32"))))]
+    { 0 }
+}
+
+/// A monotonic clock in microseconds, from the first call; 0 without one
+/// (`no_std`, or wasm, where steps are then laid out one after another).
+pub(crate) fn micros() -> u64 {
+    #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+    {
+        static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        ORIGIN.get_or_init(std::time::Instant::now).elapsed().as_micros() as u64
+    }
     #[cfg(not(all(feature = "std", not(target_arch = "wasm32"))))]
     { 0 }
 }
@@ -275,15 +307,17 @@ pub fn check(said: &str, failed: Option<String>) {
         let mut r = r.borrow_mut();
         let Some((test, _)) = r.as_mut() else { return };
         let status = if failed.is_some() { Status::Failed } else { Status::Passed };
-        test.steps.push(Step { name: said.into(), status, kind: Kind::Check { found: failed } });
+        let at_us = micros().saturating_sub(test.origin_us);
+        test.steps.push(Step { name: said.into(), status, kind: Kind::Check { found: failed }, at_us });
     });
 }
 
 /// A number for a window opening now, while recording.
 pub(crate) fn opened() -> usize { WINDOWS.with(|w| { let n = w.get(); w.set(n + 1); n }) }
 
-/// Records an action a harness took; `svg`, its frame as SVG.
-pub(crate) fn step(name: String, mut action: Action, svg: Option<String>) {
+/// Records an action a harness took, begun at [`micros`] `began`; `svg`,
+/// its frame as SVG.
+pub(crate) fn step(name: String, mut action: Action, began: u64, svg: Option<String>) {
     if !recording() { return }
     RECORDING.with(|r| if let Some((test, _)) = r.borrow_mut().as_mut() {
         let n = test.steps.len();
@@ -291,7 +325,8 @@ pub(crate) fn step(name: String, mut action: Action, svg: Option<String>) {
             action.attachment = Some(test.attachments.len());
             test.attachments.push(Attachment { name: alloc::format!("frame after step {n}: {name}"), content_type: "image/svg+xml".into(), path: String::new(), body: svg.into() });
         }
-        test.steps.push(Step { name, status: Status::Passed, kind: Kind::Action(action) });
+        let at_us = began.saturating_sub(test.origin_us);
+        test.steps.push(Step { name, status: Status::Passed, kind: Kind::Action(action), at_us });
     });
 }
 
@@ -372,6 +407,68 @@ impl Report {
             o.push('}');
         }
         o.push_str("}}");
+        o
+    }
+
+    /// The report in the Chrome trace event format (JSON), for
+    /// [Perfetto](https://ui.perfetto.dev) and `chrome://tracing`: each
+    /// test a process, its run a slice on a "test" thread with its checks
+    /// as marks there, each window a thread with a slice per action
+    /// (`args`: the engine's work) and a "work" counter. Without a clock
+    /// the steps are laid out a millisecond apart, in order.
+    pub fn to_chrome_trace(&self) -> String {
+        let mut o = String::from("{\"displayTimeUnit\":\"ms\",\"traceEvents\":[");
+        let mut first = true;
+        let mut event = |o: &mut String, body: core::fmt::Arguments<'_>| {
+            if !first { o.push(',') }
+            first = false;
+            let _ = o.write_fmt(body);
+        };
+        let earliest = self.tests.iter().map(|t| t.start).filter(|&s| s > 0).min();
+        let mut next = 0u64;
+        for (i, t) in self.tests.iter().enumerate() {
+            let pid = i + 1;
+            let timed = t.steps.iter().any(|s| s.at_us > 0 || matches!(&s.kind, Kind::Action(a) if a.duration_us > 0));
+            // Where each step starts and how long it lasts, in microseconds.
+            let spans: Vec<(u64, u64)> = t.steps.iter().enumerate().map(|(n, s)| match (&s.kind, timed) {
+                (Kind::Action(a), true) => (s.at_us, a.duration_us.max(1)),
+                (Kind::Check { .. }, true) => (s.at_us, 0),
+                (_, false) => (n as u64 * 1000, if matches!(s.kind, Kind::Action(_)) { 1000 } else { 0 }),
+            }).collect();
+            let length = spans.iter().map(|&(at, d)| at + d).max().unwrap_or(0).max(t.duration * 1000).max(1);
+            let base = match (earliest, t.start) { (Some(e), s) if s > 0 => (s - e) * 1000, _ => next };
+            next = base + length + 1000;
+            let name = if t.suite.is_empty() { t.name.clone() } else { alloc::format!("{}::{}", t.suite.join("::"), t.name) };
+            let mut s = String::new();
+            str(&mut s, &name);
+            event(&mut o, format_args!("{{\"ph\":\"M\",\"name\":\"process_name\",\"pid\":{pid},\"args\":{{\"name\":{s}}}}}"));
+            event(&mut o, format_args!("{{\"ph\":\"M\",\"name\":\"thread_name\",\"pid\":{pid},\"tid\":0,\"args\":{{\"name\":\"test\"}}}}"));
+            event(&mut o, format_args!("{{\"ph\":\"X\",\"cat\":\"test\",\"name\":{s},\"pid\":{pid},\"tid\":0,\"ts\":{base},\"dur\":{length},\"args\":{{\"status\":\"{}\"}}}}", t.status.as_str()));
+            let mut windows: Vec<usize> = Vec::new();
+            for (step, &(at, dur)) in t.steps.iter().zip(&spans) {
+                let mut s = String::new();
+                str(&mut s, &step.name);
+                let ts = base + at;
+                match &step.kind {
+                    Kind::Action(a) => {
+                        let tid = a.window + 1;
+                        if !windows.contains(&a.window) {
+                            windows.push(a.window);
+                            event(&mut o, format_args!("{{\"ph\":\"M\",\"name\":\"thread_name\",\"pid\":{pid},\"tid\":{tid},\"args\":{{\"name\":\"window {}\"}}}}", a.window));
+                        }
+                        let w = a.work;
+                        event(&mut o, format_args!("{{\"ph\":\"X\",\"cat\":\"action\",\"name\":{s},\"pid\":{pid},\"tid\":{tid},\"ts\":{ts},\"dur\":{dur},\"args\":{{\"layout\":{},\"painted\":{},\"reused\":{}}}}}", w.layout, w.painted, w.reused));
+                        event(&mut o, format_args!("{{\"ph\":\"C\",\"name\":\"work\",\"pid\":{pid},\"tid\":{tid},\"ts\":{ts},\"args\":{{\"layout\":{},\"painted\":{}}}}}", w.layout, w.painted));
+                    }
+                    Kind::Check { found } => {
+                        let mut f = String::new();
+                        if let Some(found) = found { f.push_str(",\"found\":"); str(&mut f, found); }
+                        event(&mut o, format_args!("{{\"ph\":\"i\",\"s\":\"t\",\"cat\":\"check\",\"name\":{s},\"pid\":{pid},\"tid\":0,\"ts\":{ts},\"args\":{{\"status\":\"{}\"{f}}}}}", step.status.as_str()));
+                    }
+                }
+            }
+        }
+        o.push_str("]}");
         o
     }
 

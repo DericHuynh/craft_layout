@@ -311,7 +311,7 @@ impl fmt::Display for Input<'_> {
             Target::Text(text) => f.write_str(text),
             Target::Named(name) => write!(f, "@{name}"),
             Target::Point(x, y) => write!(f, "{x},{y}"),
-            Target::Role(role) => write!(f, "{role:?}"),
+            Target::Role(role) => write!(f, "{role}"),
         };
         match self {
             Input::Click(at) => {
