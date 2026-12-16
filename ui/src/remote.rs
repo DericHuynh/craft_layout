@@ -24,7 +24,10 @@
 //!   neither is given) live, one after another, as a person would watch
 //!   them; answers how many started;
 //! - `tests.results`: the last run as a CTRF report (`pending` for scripts
-//!   still to run), with `running` beside it.
+//!   still to run), with `running` and `paused` beside it;
+//! - `tests.control` `{action}`: `pause` the run before its next step,
+//!   `step` it a step on, `resume` it or `stop` it; answers `{running,
+//!   paused}`.
 //!
 //! Params are an object or an array in that order. A batch (an array of
 //! requests) is answered with an array; a notification (no `id`) is not
@@ -154,8 +157,19 @@ fn call(harness: &mut Harness, method: &str, params: &Value) -> Outcome {
             crate::script::play_all(chosen);
             Ok(Value::object([("started", Value::Number(started as f64))]))
         }
+        "tests.control" => {
+            match param(params, "action", 0)? {
+                "pause" => crate::script::pause(),
+                "resume" => crate::script::resume(),
+                "step" => crate::script::step(),
+                "stop" => crate::script::stop(),
+                other => return Err((code::INVALID_PARAMS, alloc::format!("no action {other:?}: pause, resume, step or stop"))),
+            }
+            Ok(Value::object([("running", Value::Bool(crate::script::running())), ("paused", Value::Bool(crate::script::paused()))]))
+        }
         "tests.results" => Ok(Value::object([
             ("running", Value::Bool(crate::script::running())),
+            ("paused", Value::Bool(crate::script::paused())),
             ("report", Value::Raw(crate::script::results_ctrf(&crate::script::results()))),
         ])),
         "initialize" => {
@@ -191,7 +205,7 @@ fn call(harness: &mut Harness, method: &str, params: &Value) -> Outcome {
 
 const INSTRUCTIONS: &str = "A craft_ui app. Read the screen with aria_snapshot (the accessibility tree as Playwright's ARIA \
 snapshot YAML); act with input (click:<text or #id>, key:<key>, type:<text>, scroll:<target>:<dy>); check with aria_match and audit; \
-run the app's own tests with tests_list, tests_run and tests_results.";
+run the app's own tests with tests_list, tests_run and tests_results, pausing or stepping them with tests_control.";
 
 /// A method offered as an MCP tool.
 struct Tool {
@@ -268,8 +282,15 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "tests_results",
         method: "tests.results",
-        description: "The last test run as a CTRF report, and whether it is still running.",
+        description: "The last test run as a CTRF report, and whether it is still running or paused.",
         arguments: &[],
+        optional: &[],
+    },
+    Tool {
+        name: "tests_control",
+        method: "tests.control",
+        description: "Pause the test run before its next step, do one step, resume it, or stop it.",
+        arguments: &[("action", "pause, step, resume or stop")],
         optional: &[],
     },
 ];

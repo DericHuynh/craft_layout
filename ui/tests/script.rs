@@ -115,3 +115,55 @@ fn a_run_says_which_script_plays() {
     }
     assert_eq!(seen, [("a", (0, 2)), ("b", (1, 2))]);
 }
+
+/// Paused, a run waits before its next step until it is stepped (one
+/// step, then it waits again) or resumed.
+#[test]
+fn a_paused_run_waits_and_goes_a_step_at_a_time() {
+    let mut app = counter();
+    // The clock, a host's frames apart: a live step takes several.
+    let wait = |app: &mut Harness| for _ in 0..100 { app.advance(50.0); };
+    script::play(twice());
+    script::pause();
+    wait(&mut app);
+    let p = script::progress().unwrap();
+    assert!(p.paused && p.at == 0, "it waits before the first step: {p:?}");
+    script::step();
+    wait(&mut app);
+    let p = script::progress().unwrap();
+    assert_eq!((p.paused, p.at, p.steps[0].1.clone()), (true, 1, Outcome::Passed), "one step done, then it waits");
+    assert_eq!(app.text(Ids::Count), "0");
+    script::step();
+    wait(&mut app);
+    assert_eq!(app.text(Ids::Count), "1", "the second step pressed More");
+    assert!(script::running() && script::paused());
+    script::resume();
+    app.finish_run();
+    assert_eq!(app.text(Ids::Count), "2");
+    assert!(script::results()[0].outcome == Outcome::Passed && !script::paused());
+}
+
+/// Each step a run does leaves a picture of the window, the failed one
+/// too: what a person steps back through.
+#[test]
+fn a_run_keeps_the_window_after_each_step() {
+    let mut app = counter();
+    let wrong = Script::new("wrong", vec![
+        Step::new("click:#Ids::More", "Press More").check(Check::text("#Ids::Count", "3")),
+        Step::new("click:#Ids::More", "Press it again").check(Check::text("#Ids::Count", "9")),
+        Step::see("Never reached"),
+    ]);
+    let results = app.play_live(vec![twice(), wrong]);
+    assert_eq!(results.iter().map(|r| r.shots.len()).collect::<Vec<_>>(), [3, 2]);
+    let says = |shot: &script::Shot| shot.scene.ops.iter().any(|op| matches!(op, craft_ui::render::PaintOp::Glyphs { .. }));
+    assert!(results.iter().flat_map(|r| &r.shots).all(|s| s.size == (300.0, 200.0) && says(s)));
+    assert!(results[0].shots[0] != results[0].shots[1], "each its own");
+}
+
+/// A check reads as a test lists it.
+#[test]
+fn a_check_says_what_it_asks() {
+    assert_eq!(Check::text("#Ids::Count", "1").to_string(), r##"#Ids::Count has text "1""##);
+    assert_eq!(Check::checked("Wi-Fi", false).to_string(), "Wi-Fi is not checked");
+    assert_eq!(Check::value("Volume", 30.0).to_string(), "Volume has value 30");
+}

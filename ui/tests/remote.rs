@@ -78,7 +78,7 @@ fn the_endpoint_is_an_mcp_server() {
     let list = reply(&mut app, r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#);
     let Some(Value::Array(tools)) = list.get("result").and_then(|r| r.get("tools")) else { panic!("tools") };
     let names: Vec<&str> = tools.iter().filter_map(|t| t.get("name").and_then(Value::as_str)).collect();
-    assert_eq!(names, ["aria_snapshot", "aria_match", "input", "audit", "semantics", "tests_list", "tests_run", "tests_results"]);
+    assert_eq!(names, ["aria_snapshot", "aria_match", "input", "audit", "semantics", "tests_list", "tests_run", "tests_results", "tests_control"]);
     assert!(tools.iter().all(|t| t.get("inputSchema").and_then(|s| s.get("type")).and_then(Value::as_str) == Some("object")));
     let call = |app: &mut Harness, name: &str, arguments: &str| {
         let r = reply(app, &format!(r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"{name}","arguments":{arguments}}}}}"#));
@@ -125,4 +125,18 @@ fn the_apps_tests_are_listed_run_and_reported() {
     app.finish_run();
     assert_eq!(script::results().len(), 1);
     assert_eq!(error_code(&reply(&mut app, r#"{"jsonrpc":"2.0","id":5,"method":"tests.run","params":{"suite":"none"}}"#)), Some(code::INVALID_PARAMS as f64));
+    // Paused, stepped and stopped from outside.
+    reply(&mut app, r#"{"jsonrpc":"2.0","id":6,"method":"tests.run","params":{"suite":"counter"}}"#);
+    let paused = reply(&mut app, r#"{"jsonrpc":"2.0","id":7,"method":"tests.control","params":{"action":"pause"}}"#);
+    assert_eq!(paused.get("result").map(Value::to_json).as_deref(), Some(r#"{"running":true,"paused":true}"#));
+    for _ in 0..40 { app.advance(100.0); }
+    assert_eq!(script::progress().map(|p| (p.paused, p.at)), Some((true, 0)), "it waits before the first step");
+    reply(&mut app, r#"{"jsonrpc":"2.0","id":8,"method":"tests.control","params":["step"]}"#);
+    for _ in 0..40 { app.advance(100.0); }
+    // One step: the first test's only one, so it ended; the next waits.
+    let ran: Vec<_> = script::results().into_iter().map(|r| r.outcome).collect();
+    assert!(!matches!(ran[0], script::Outcome::Waiting | script::Outcome::Running) && script::progress().is_some_and(|p| p.paused && p.run.0 == 1), "{ran:?}");
+    let stopped = reply(&mut app, r#"{"jsonrpc":"2.0","id":9,"method":"tests.control","params":{"action":"stop"}}"#);
+    assert_eq!(stopped.get("result").map(Value::to_json).as_deref(), Some(r#"{"running":false,"paused":false}"#));
+    assert_eq!(error_code(&reply(&mut app, r#"{"jsonrpc":"2.0","id":10,"method":"tests.control","params":{"action":"rewind"}}"#)), Some(code::INVALID_PARAMS as f64));
 }
