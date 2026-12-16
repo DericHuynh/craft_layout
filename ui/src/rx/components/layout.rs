@@ -70,6 +70,7 @@ pub struct TabBar<'b, V: 'static> {
     suffix: Option<View<'b>>,
     /// The tabs go on to more lines when they do not fit.
     wrap: bool,
+    size: Option<Size>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -81,7 +82,7 @@ impl<V: 'static> Styled for TabBar<'_, V> {
 impl<'b, V: Clone + PartialEq + 'static> TabBar<'b, V> {
     /// A tab bar bound to the cell holding the selected tab's value.
     pub fn new(selected: impl super::IntoBinding<'b, V>) -> Self {
-        TabBar { tabs: Vec::new(), value: selected.into_binding(), variant: Default::default(), prefix: None, suffix: None, wrap: false, id: None, style: StyleRefinement::default() }
+        TabBar { tabs: Vec::new(), value: selected.into_binding(), variant: Default::default(), prefix: None, suffix: None, wrap: false, size: None, id: None, style: StyleRefinement::default() }
     }
     /// Adds a tab with `value` and a text label.
     pub fn tab(mut self, value: V, label: impl Into<crate::rx::Text>) -> Self { self.tabs.push((value, TabContent::Text(label.into()), false, None)); self }
@@ -117,13 +118,19 @@ impl<'b, V: Clone + PartialEq + 'static> From<TabBar<'b, V>> for View<'b> {
 
 fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, V>) -> View<'b> {
     use crate::looks::{TabPart, TabsOptions};
-    let TabBar { tabs, value, variant, prefix, suffix, wrap, id, style } = bar;
+    let TabBar { tabs, value, variant, prefix, suffix, wrap, size, id, style } = bar;
+    let size = crate::env::control_size(cx, size);
+    // At a size the bar is that tall: a segmented list's tabs sit inside
+    // its padding, underlined tabs over the bar's line.
+    let segmented = variant == crate::components::TabVariant::Segmented;
+    let inset = match variant { crate::components::TabVariant::Segmented => 8.0, crate::components::TabVariant::Underline => 1.0, _ => 0.0 };
+    let tab_height = move |size: Size| crate::style::px(size.height() - inset);
     let value = cx.place(value);
     let get = move |cx: &Ctx<'b>| cx[value].clone();
     let set = move |cx: &mut Ui<'b>, v: V| cx[value] = v;
     
     let look = |part| kit::<crate::looks::Tabs>(&TabsOptions { variant, part });
-    let tab_look = look(TabPart::Tab);
+    let tab_look = sized::maybe(look(TabPart::Tab), size, |l, size| sized::text(l.h(tab_height(size)), size).selected(|s| s.h(tab_height(size))));
     let values: &'b [V] = cx.alloc(tabs.iter().map(|(v, ..)| v.clone()).collect::<Vec<V>>());
     let disabled: &'b [bool] = cx.alloc(tabs.iter().map(|(_, _, off, _)| *off).collect::<Vec<bool>>());
     let refs: Vec<_> = tabs.iter().map(|_| cx.node_ref()).collect();
@@ -137,7 +144,7 @@ fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, 
         (1..=count).map(|k| (from as isize + step * k).rem_euclid(count) as usize).find(|&i| !disabled[i])
     };
     let count = tabs.len();
-    let mut list = crate::rx::row().items_center().role(Role::TabList).look(&look(TabPart::List))
+    let mut list = sized::maybe(crate::rx::row().items_center().role(Role::TabList).look(&look(TabPart::List)), size.filter(|_| segmented), |l, size| l.h(crate::style::px(size.height())))
         .on(crate::rx::KeyDown, move |cx, event| {
             if count == 0 { return; }
             let current = cx[chosen].min(count - 1);
@@ -509,7 +516,7 @@ fn pagination<'b>(cx: &mut Ui<'b>, p: Pagination<'b>) -> View<'b> {
 controls! {
     { ['b] Breadcrumb<'b> => label: label }
     { ['b] Header<'b> => id: id }
-    { ['b, V: Clone + PartialEq + 'static] TabBar<'b, V> => value(V): value; id: id }
+    { ['b, V: Clone + PartialEq + 'static] TabBar<'b, V> => value(V): value; id: id; size: size }
     { ['b] Pagination<'b> => value(usize): value; id: id; label: label }
 }
 

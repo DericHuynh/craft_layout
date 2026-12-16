@@ -186,6 +186,7 @@ pub struct Checkbox<'b> {
     /// What assistive technology reads instead of the visible label.
     accessibility_label: Option<super::Prop<'b, crate::rx::Text>>,
     disabled: Option<super::Prop<'b, bool>>,
+    size: Option<Size>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -201,7 +202,7 @@ impl<'b> Checkbox<'b> {
     pub fn new(checked: impl super::IntoBinding<'b, bool>) -> Self {
         Checkbox {
             value: checked.into_binding(), indeterminate: None, label: None, accessibility_label: None,
-            disabled: None, id: None, style: StyleRefinement::default(),
+            disabled: None, size: None, id: None, style: StyleRefinement::default(),
         }
     }
     /// Neither on nor off while `mixed` holds (some of its group): a dash,
@@ -216,8 +217,9 @@ impl<'b> Checkbox<'b> {
 
 impl<'b> From<Checkbox<'b>> for View<'b> {
     fn from(c: Checkbox<'b>) -> View<'b> {
-        let Checkbox { value, label: text, accessibility_label, indeterminate, disabled, id, style } = c;
+        let Checkbox { value, label: text, accessibility_label, indeterminate, disabled, size, id, style } = c;
         crate::rx::view(move |cx| {
+            let size = crate::env::control_size(cx, size);
             let value = cx.place(value);
             let checked = move |cx: &Ctx<'b>| cx[value].clone();
             let toggle = move |cx: &mut Ui<'b>, v: bool| cx[value] = v;
@@ -237,12 +239,13 @@ impl<'b> From<Checkbox<'b>> for View<'b> {
                 .state(State::Indeterminate, move |cx| mixed.holds(cx))
                 .state(State::Disabled, move |cx| disabled.holds(cx))
                 .on(crate::rx::Click, move |cx, _| if !disabled.holds(cx) { let next = !cx[on]; toggle(cx, next) })
-                .child(div().look(&box_look)
+                .child(sized::maybe(div().look(&box_look), size, sized::indicator)
                     .style_with(move |cx, s| { let mut s = s; if cx[on] || mixed.holds(cx) { s.refine(&box_checked) } s })
                     .child(crate::rx::show(move |cx| cx[on] && !mixed.holds(cx)).then(|_| crate::rx::icon(crate::components::IconName::Check).size(crate::style::Axes::BOTH, crate::style::px(12.0)).into()))
                     .child(crate::rx::show(move |cx| mixed.holds(cx)).then(|_| crate::rx::icon(crate::components::IconName::Minus).size(crate::style::Axes::BOTH, crate::style::px(12.0)).into())));
-            if let Some(text) = &text { root = root.child(div().text_sm().child(text.element())); }
+            if let Some(text) = &text { root = root.child(sized::maybe(div().text_sm(), size, sized::text).child(text.element())); }
             if let Some(name) = accessibility_label { root = root.aria_name(name); }
+            let mut root = sized::maybe(root, size, sized::row);
             root.take_app_style(&style);
             root.id = id;
             root
@@ -270,8 +273,9 @@ impl<'b> Switch<'b> {
 
 impl<'b> From<Switch<'b>> for View<'b> {
     fn from(s: Switch<'b>) -> View<'b> {
-        let Checkbox { value, label: text, accessibility_label, disabled, id, style, indeterminate: _ } = s.inner;
+        let Checkbox { value, label: text, accessibility_label, disabled, size, id, style, indeterminate: _ } = s.inner;
         crate::rx::view(move |cx| {
+            let size = crate::env::control_size(cx, size);
             let value = cx.place(value);
             let checked = move |cx: &Ctx<'b>| cx[value].clone();
             let toggle = move |cx: &mut Ui<'b>, v: bool| cx[value] = v;
@@ -291,11 +295,12 @@ impl<'b> From<Switch<'b>> for View<'b> {
                 // Disabled, it swallows the press (GPUI-Kit's switch blocks its
                 // parent; its checkbox lets the press through).
                 .on(crate::rx::Click, move |cx, event| if disabled.holds(cx) { event.stop_propagation() } else { let next = !cx[on]; toggle(cx, next) })
-                .child(div().look(&track)
+                .child(sized::maybe(div().look(&track), size, |t, size| { let i = size.indicator(); t.w(crate::style::px(i * 2.0 + 4.0)).h(crate::style::px(i + 4.0)) })
                     .style_with(move |cx, s| { let mut s = s; if cx[on] { s.refine(&track_on) } s })
-                    .child(div().look(&thumb).style_with(move |cx, s| { let mut s = s; if cx[on] { s.refine(&thumb_on) } s })));
-            if let Some(text) = &text { root = root.child(div().text_sm().child(text.element())); }
+                    .child(sized::maybe(div().look(&thumb), size, sized::indicator).style_with(move |cx, s| { let mut s = s; if cx[on] { s.refine(&thumb_on) } s })));
+            if let Some(text) = &text { root = root.child(sized::maybe(div().text_sm(), size, sized::text).child(text.element())); }
             if let Some(name) = accessibility_label { root = root.aria_name(name); }
+            let mut root = sized::maybe(root, size, sized::row);
             root.take_app_style(&style);
             root.id = id;
             root
@@ -315,6 +320,7 @@ pub struct RadioGroup<'b, V: 'static> {
     /// Options shown but not choosable.
     disabled_options: Option<Box<dyn Fn(&V) -> bool + 'b>>,
     disabled: Option<super::Prop<'b, bool>>,
+    size: Option<Size>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -329,7 +335,7 @@ impl<'b, V: Clone + PartialEq + 'static> RadioGroup<'b, V> {
         RadioGroup {
             options: Vec::new(),
             value: value.into_binding(),
-            vertical: true, disabled_options: None, disabled: None, id: None, style: StyleRefinement::default(),
+            vertical: true, disabled_options: None, disabled: None, size: None, id: None, style: StyleRefinement::default(),
         }
     }
     /// A radio choosing `value`, labelled `label`.
@@ -352,7 +358,8 @@ impl<'b, V: Clone + PartialEq + 'static> From<RadioGroup<'b, V>> for View<'b> {
 
 fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGroup<'b, V>) -> View<'b> {
     use crate::looks::ChoicePart;
-    let RadioGroup { options, value, vertical, disabled_options, disabled, id, style } = g;
+    let RadioGroup { options, value, vertical, disabled_options, disabled, size, id, style } = g;
+    let size = crate::env::control_size(cx, size);
     let value = cx.place(value);
     let get = move |cx: &Ctx<'b>| cx[value].clone();
     let set = move |cx: &mut Ui<'b>, v: V| cx[value] = Some(v);
@@ -389,17 +396,18 @@ fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGrou
     for (index, (_, text)) in options.into_iter().enumerate() {
         let (circle_on, dot, off_look) = (circle.selected.clone(), dot.clone(), row_look.disabled.clone());
         let off = blocked[index];
-        let mut radio = div().part(crate::name::Part::Item(index as u32)).role(Role::Radio).focusable().cursor_pointer().look(&row_look)
+        let radio = div().part(crate::name::Part::Item(index as u32)).role(Role::Radio).focusable().cursor_pointer().look(&row_look)
             .node_ref(refs[index])
             // One Tab stop: the chosen radio, or the first that can be chosen.
             .tab_stop(move |cx| !off && !disabled.holds(cx) && cx[chosen].unwrap_or(first_open) == index)
             .state(State::Disabled, move |cx| off || disabled.holds(cx))
             .state(State::Checked, move |cx| cx[chosen] == Some(index))
             .on(crate::rx::Click, move |cx, _| if !off { set(cx, values[index].clone()) })
-            .child(div().look(&circle)
+            .child(sized::maybe(div().look(&circle), size, sized::indicator)
                 .style_with(move |cx, s| { let mut s = s; if cx[chosen] == Some(index) { s.refine(&circle_on) } s })
                 .child(crate::rx::show(move |cx| cx[chosen] == Some(index)).then(move |_| div().look(&dot).into())))
-            .child(div().text_sm().child(text.element()));
+            .child(sized::maybe(div().text_sm(), size, sized::text).child(text.element()));
+        let mut radio = sized::maybe(radio, size, sized::row);
         if off { radio = radio.style_with(move |_, s| { let mut s = s; s.refine(&off_look); s }); }
         group = group.child(radio);
     }
@@ -417,6 +425,7 @@ pub struct Radio<'b> {
     label: Option<crate::rx::Text>,
     accessibility_label: Option<super::Prop<'b, crate::rx::Text>>,
     disabled: Option<super::Prop<'b, bool>>,
+    size: Option<Size>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -427,7 +436,7 @@ impl Styled for Radio<'_> {
 
 impl<'b> Radio<'b> {
     /// A radio that shows checked while `checked` holds.
-    pub fn new(checked: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { Radio { checked: Box::new(checked), on_click: None, label: None, accessibility_label: None, disabled: None, id: None, style: StyleRefinement::default() } }
+    pub fn new(checked: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { Radio { checked: Box::new(checked), on_click: None, label: None, accessibility_label: None, disabled: None, size: None, id: None, style: StyleRefinement::default() } }
     /// What assistive technology reads, instead of the visible label.
     pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.accessibility_label = Some(super::Prop::Const(text.into())); self }
     /// What assistive technology reads, following cells: a row's control
@@ -439,8 +448,9 @@ impl<'b> Radio<'b> {
 
 impl<'b> From<Radio<'b>> for View<'b> {
     fn from(r: Radio<'b>) -> View<'b> {
-        let Radio { checked, on_click, label: text, accessibility_label, disabled, id, style } = r;
+        let Radio { checked, on_click, label: text, accessibility_label, disabled, size, id, style } = r;
         crate::rx::view(move |cx| {
+            let size = crate::env::control_size(cx, size);
             use crate::looks::ChoicePart;
             let (on, disabled) = (cx.derive(checked), cx.disabled_flag(disabled));
             let (row_look, circle, dot) = (kit::<crate::looks::Choice>(&ChoicePart::Row), kit::<crate::looks::Choice>(&ChoicePart::Circle), kit::<crate::looks::Choice>(&ChoicePart::Dot));
@@ -448,13 +458,14 @@ impl<'b> From<Radio<'b>> for View<'b> {
             let mut root = div().role(Role::Radio).focusable().cursor_pointer().look(&row_look)
                 .state(State::Checked, move |cx| cx[on])
                 .state(State::Disabled, move |cx| disabled.holds(cx))
-                .child(div().look(&circle)
+                .child(sized::maybe(div().look(&circle), size, sized::indicator)
                     .style_with(move |cx, s| { let mut s = s; if cx[on] { s.refine(&circle_on) } s })
                     .child(crate::rx::show(move |cx| cx[on]).then(move |_| div().look(&dot).into())));
             // Choosing the chosen one, or a disabled one, does nothing.
             if let Some(f) = on_click { root = root.on(crate::rx::Click, move |cx, _| if !disabled.holds(cx) && !cx[on] { f(cx) }); }
-            if let Some(text) = &text { root = root.child(div().text_sm().child(text.element())); }
+            if let Some(text) = &text { root = root.child(sized::maybe(div().text_sm(), size, sized::text).child(text.element())); }
             if let Some(name) = accessibility_label { root = root.aria_name(name); }
+            let mut root = sized::maybe(root, size, sized::row);
             root.take_app_style(&style);
             root.id = id;
             root
@@ -474,6 +485,7 @@ pub struct Slider<'b> {
     disabled: Option<super::Prop<'b, bool>>,
     /// What assistive technology calls it.
     name: Option<crate::rx::Text>,
+    size: Option<Size>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -485,7 +497,7 @@ impl Styled for Slider<'_> {
 impl<'b> Slider<'b> {
     /// A slider over `value`, from 0 to 100 in steps of 1.
     pub fn new(value: impl super::IntoBinding<'b, f32>) -> Self {
-        Slider { value: value.into_binding(), min: 0.0, max: 100.0, step: 1.0, show_value: false, disabled: None, name: None, id: None, style: StyleRefinement::default() }
+        Slider { value: value.into_binding(), min: 0.0, max: 100.0, step: 1.0, show_value: false, disabled: None, name: None, size: None, id: None, style: StyleRefinement::default() }
     }
     /// From `min` to `max`.
     pub fn range(mut self, min: f32, max: f32) -> Self { self.min = min; self.max = max; self }
@@ -504,8 +516,9 @@ impl<'b> Slider<'b> {
 
 impl<'b> From<Slider<'b>> for View<'b> {
     fn from(s: Slider<'b>) -> View<'b> {
-        let Slider { value, min, max, step, show_value, disabled, name, id, style } = s;
+        let Slider { value, min, max, step, show_value, disabled, name, size, id, style } = s;
         crate::rx::view(move |cx| {
+            let size = crate::env::control_size(cx, size);
             let value = cx.place(value);
             let get = move |cx: &Ctx<'b>| cx[value].clone();
             let set = move |cx: &mut Ui<'b>, v: f32| cx[value] = v;
@@ -519,7 +532,7 @@ impl<'b> From<Slider<'b>> for View<'b> {
             let put: &'b dyn Fn(&mut Ui<'b>, f32) = cx.alloc(move |cx: &mut Ui<'b>, v: f32| if !disabled.holds(cx) { set(cx, snap(v, min, max, step)) });
             let look = |part| kit::<crate::looks::Slider>(&part);
             let at = move |event: &crate::events::PointerEvent| if event.bounds.width > 0.0 { event.local.0 / event.bounds.width } else { 0.0 };
-            let mut root = div().role(Role::Slider).focusable().look(&look(SliderPart::Root))
+            let root = div().role(Role::Slider).focusable().look(&look(SliderPart::Root))
                 .state(State::Disabled, move |cx| disabled.holds(cx))
                 .tab_stop(move |cx| !disabled.holds(cx))
                 .style_with(move |cx, s| if disabled.holds(cx) { s.opacity(0.5) } else { s })
@@ -543,7 +556,8 @@ impl<'b> From<Slider<'b>> for View<'b> {
             // The thumb, centered on the value along the track's middle.
             // Centered by layout (not a transform: an element with one
             // makes the window's first one repaint the whole canvas).
-            let thumb = div().look(&look(SliderPart::Thumb))
+            let mut root = sized::maybe(root, size, |r, size| r.h(crate::style::px(size.height())));
+            let thumb = sized::maybe(div().look(&look(SliderPart::Thumb)), size, sized::indicator)
                 .place(crate::rx::At::overlay_with(move |cx, at| { at.left(crate::style::relative(cx[share])) }));
             root = root.child(thumb.place(crate::rx::At::overlay(|at| at.top(crate::style::relative(0.5)).translate_center_x().translate_center_y())));
             if let Some(name) = name { root = root.aria_label(name); }
@@ -634,6 +648,7 @@ pub struct Select<'b, T: 'static, V: Choice<Item = T> = Option<T>> {
     disabled: Option<super::Prop<'b, bool>>,
     /// A button in the trigger that clears the choice.
     clearable: bool,
+    size: Option<Size>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
     /// This instance's part styles, over the recipe's, in order.
@@ -660,7 +675,7 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> Select<'b, T, V> {
     /// names: `|cx, id| cx.get(people, id).map(|p| p.name.clone()).unwrap_or_default()`).
     /// No `Display` and no newtype needed.
     pub fn labeled<L: Into<crate::rx::Text>>(value: impl super::IntoBinding<'b, V>, label: impl Fn(&Ctx<'b>, &T) -> L + 'b) -> Self {
-        Select { value: value.into_binding(), items: Box::new(|_: &Ctx<'b>| Vec::new()), label: Box::new(move |cx, item| label(cx, item).into()), disabled_items: None, placeholder: crate::rx::Text::from(crate::strings::KitMessage::Select), accessibility_label: None, searchable: false, open: None, query: None, disabled: None, clearable: false, id: None, style: StyleRefinement::default(), parts: Vec::new() }
+        Select { value: value.into_binding(), items: Box::new(|_: &Ctx<'b>| Vec::new()), label: Box::new(move |cx, item| label(cx, item).into()), disabled_items: None, placeholder: crate::rx::Text::from(crate::strings::KitMessage::Select), accessibility_label: None, searchable: false, open: None, query: None, disabled: None, clearable: false, size: None, id: None, style: StyleRefinement::default(), parts: Vec::new() }
     }
     /// A button in the trigger, while something is chosen, that clears it.
     pub fn clearable(mut self) -> Self { self.clearable = true; self }
@@ -705,7 +720,8 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> From<Select<'b, T,
 
 fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'b>, s: Select<'b, T, V>) -> View<'b> {
     use crate::looks::{ListPart, SelectPart};
-    let Select { value, items, label: name, disabled_items, placeholder, accessibility_label, searchable, open, query: bound_query, disabled, clearable, id, style, parts } = s;
+    let Select { value, items, label: name, disabled_items, placeholder, accessibility_label, searchable, open, query: bound_query, disabled, clearable, size, id, style, parts } = s;
+    let size = crate::env::control_size(cx, size);
     let value = cx.place(value);
     let get = move |cx: &Ctx<'b>| cx[value].clone();
     // What the view reads, once each: the choice, the items, whether it is
@@ -744,7 +760,7 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
         let words: Vec<String> = cx[chosen].chosen().iter().map(|v| name(cx, v).words()).collect();
         crate::rx::Text::data(crate::intl::list(&words, crate::intl::ListKind::And))
     };
-    let mut trigger = crate::rx::row().items_center().node_ref(anchor).role(Role::Combobox).aria_name(accessibility_label.unwrap_or_else(|| super::Prop::Const(placeholder.clone())))
+    let trigger = crate::rx::row().items_center().node_ref(anchor).role(Role::Combobox).aria_name(accessibility_label.unwrap_or_else(|| super::Prop::Const(placeholder.clone())))
         .aria_value_text(value_text)
         .state(State::Expanded, move |cx| cx[open])
         .state(State::Disabled, move |cx| disabled.holds(cx))
@@ -761,7 +777,7 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
         })
         .child(if V::MANY {
             // Several: a tag for each, or the placeholder.
-            let tags = crate::rx::for_each(move |cx| cx[chosen].chosen()).row(move |row| super::Tag::new(name(crate::rx::outer(row.cx), &row.cx[row.item])).with_size(super::Size::Small).into());
+            let tags = crate::rx::for_each(move |cx| cx[chosen].chosen()).row(move |row| super::Tag::new(name(crate::rx::outer(row.cx), &row.cx[row.item])).with_size(super::Size::XSmall).into());
             crate::rx::row().gap_1().flex_wrap().min_w_0()
                 .child(tags)
                 .child(crate::rx::show(move |cx| cx[chosen].chosen().is_empty()).then(move |_| div().look(&placeholder_look).child(shown_placeholder.clone().element()).into()))
@@ -776,6 +792,8 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
                 .child(crate::rx::icon(crate::components::IconName::Close)).into()
         }))
         .child(div().look(&look(SelectPart::Chevron)).child(crate::rx::icon(crate::components::IconName::ChevronsUpDown)));
+    // Several chosen wrap their tags: at least the size's height.
+    let mut trigger = if V::MANY { sized::maybe(trigger, size, |t, size| sized::text(t.min_h(crate::style::px(size.height())).h_auto(), size)) } else { sized::maybe(trigger, size, sized::boxed) };
     trigger.id = id;
     trigger.take_app_style(&style);
     crate::rx::row().child(trigger).child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
@@ -1002,11 +1020,11 @@ impl<'b> From<NumberInput<'b>> for View<'b> {
 controls! {
     { ['b] Field<'b> => id: id; description: description }
     { ['b] Fieldset<'b> => id: id; disabled: disabled }
-    { ['b] Checkbox<'b> => value(bool): value; id: id; disabled: disabled; label: label }
-    { ['b] Switch<'b> => value(bool): inner.value; id: inner.id; disabled: inner.disabled; label: inner.label }
-    { ['b, V: Clone + PartialEq + 'static] RadioGroup<'b, V> => value(Option<V>): value; id: id; disabled: disabled }
-    { ['b] Radio<'b> => id: id; disabled: disabled; label: label }
-    { ['b] Slider<'b> => value(f32): value; id: id; disabled: disabled; label: name }
-    { ['b, T: Clone + PartialEq + 'static, V: Choice<Item = T>] Select<'b, T, V> => value(V): value; id: id; disabled: disabled }
+    { ['b] Checkbox<'b> => value(bool): value; id: id; disabled: disabled; label: label; size: size }
+    { ['b] Switch<'b> => value(bool): inner.value; id: inner.id; disabled: inner.disabled; label: inner.label; size: inner.size }
+    { ['b, V: Clone + PartialEq + 'static] RadioGroup<'b, V> => value(Option<V>): value; id: id; disabled: disabled; size: size }
+    { ['b] Radio<'b> => id: id; disabled: disabled; label: label; size: size }
+    { ['b] Slider<'b> => value(f32): value; id: id; disabled: disabled; label: name; size: size }
+    { ['b, T: Clone + PartialEq + 'static, V: Choice<Item = T>] Select<'b, T, V> => value(V): value; id: id; disabled: disabled; size: size }
     { ['b] NumberInput<'b> => id: id; label: label }
 }

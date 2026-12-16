@@ -43,7 +43,7 @@ stories! {
     Switch => inputs::SWITCH, Checkbox => inputs::CHECKBOX, Slider => inputs::SLIDER, Rating => inputs::RATING, TextField => inputs::TEXT_FIELD, Combobox => inputs::COMBOBOX,
     Label => inputs::LABEL, Field => inputs::FIELD, RadioGroup => inputs::RADIO_GROUP, Fieldset => inputs::FIELDSET, Calendar => inputs::CALENDAR,
     Tag => display::TAG, Progress => display::PROGRESS, Spinner => display::SPINNER, Alert => display::ALERT, Avatar => display::AVATAR, Kbd => display::KBD, Typography => display::TYPOGRAPHY, Toast => display::TOAST, Table => display::TABLE,
-    Card => layout::CARD, AspectRatio => layout::ASPECT_RATIO, Collapsible => layout::COLLAPSIBLE,
+    Card => layout::CARD, AspectRatio => layout::ASPECT_RATIO, Collapsible => layout::COLLAPSIBLE, ControlSizes => layout::CONTROL_SIZES,
     Stepper => navigation::STEPPER, Breadcrumb => navigation::BREADCRUMB, Sidebar => navigation::SIDEBAR,
 }
 
@@ -163,6 +163,8 @@ pub enum StoryMsg {
     #[text("Buttons joined edge to edge that choose one value, or turn any number of them on and off.")] ToggleGroupAbout,
     #[text("Text set as what it is: headings by level, body text, a lead, fine print, a quote.")] TypographyAbout,
     #[text("A box whose height follows its width, for pictures and video.")] AspectRatioAbout,
+    #[text("Control sizes")] ControlSizesStory,
+    #[text("One size for a row of controls: every button, field, switch and tab on it is that size's height.")] ControlSizesAbout,
     #[text("Controls")] Controls,
     #[text("Code")] Code,
     #[text("Test")] Test,
@@ -225,6 +227,7 @@ pub enum StoryMsg {
     #[text("Info")] Info,
     #[text("Warning")] Warning,
     #[text("Error")] Error,
+    #[text("Extra small")] XSmall,
     #[text("Small")] Small,
     #[text("Medium")] Medium,
     #[text("Large")] Large,

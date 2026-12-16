@@ -60,6 +60,36 @@ pub trait Disable<'b>: Sized {
 }
 
 
+/// A control drawn at a [`Size`](crate::components::Size): its height,
+/// padding, text and indicator. Unset, it takes its subtree's
+/// [`ControlSize`](crate::env::ControlSize); controls of one size on a row
+/// are one height.
+pub trait Sizes: Sized {
+    /// Where it keeps its size.
+    fn size_slot(&mut self) -> &mut Option<crate::components::Size>;
+    /// At `size`: `Checkbox::new(on).with_size(Size::Small)`.
+    fn with_size(mut self, size: crate::components::Size) -> Self { *self.size_slot() = Some(size); self }
+}
+
+/// How a sized control draws at its [`Size`](crate::components::Size):
+/// every box of one size is that size's height.
+pub(crate) mod sized {
+    use crate::components::Size;
+    use crate::style::{px, Axes, tailwind::Tailwind};
+    /// A field's or trigger's box: the size's height and text.
+    pub fn boxed<S: Tailwind>(el: S, size: Size) -> S { text(el.h(px(size.height())), size) }
+    /// A bordered text field: the size's height, its line centered.
+    pub fn field<S: Tailwind>(el: S, size: Size) -> S { let (_, l) = size.text(); boxed(el, size).py(px(((size.height() - l - 2.0) / 2.0).max(0.0))) }
+    /// A row with an indicator and a label: at least the size's height.
+    pub fn row<S: Tailwind>(el: S, size: Size) -> S { text(el.min_h(px(size.height())), size) }
+    /// A checkbox's box, a radio's circle, a thumb.
+    pub fn indicator<S: Tailwind>(el: S, size: Size) -> S { el.size(Axes::BOTH, px(size.indicator())) }
+    /// The size's text and leading.
+    pub fn text<S: Tailwind>(el: S, size: Size) -> S { let (t, l) = size.text(); el.text_size(px(t)).line_height(px(l)) }
+    /// `el` sized when there is a size.
+    pub fn maybe<S>(el: S, size: Option<Size>, f: impl FnOnce(S, Size) -> S) -> S { match size { Some(size) => f(el, size), None => el } }
+}
+
 /// A control that changes a value: `.on_change(f)` runs `f` after each
 /// change the user makes (a click, a key, a drag), with the new value; the
 /// app's own writes to the place do not run it.

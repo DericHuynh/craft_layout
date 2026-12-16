@@ -62,7 +62,7 @@ impl<'b> From<Label<'b>> for View<'b> {
 
 /// A key or shortcut, after the kit's `Kbd`: one cap, or one per key of a
 /// combination (`Kbd::combo(["Ctrl", "K"])`).
-pub struct Kbd { keys: Vec<crate::rx::Text>, style: StyleRefinement }
+pub struct Kbd { keys: Vec<crate::rx::Text>, size: Option<Size>, style: StyleRefinement }
 
 impl Styled for Kbd {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -70,19 +70,27 @@ impl Styled for Kbd {
 
 impl Kbd {
     /// A key or shortcut showing `keys`.
-    pub fn new(keys: impl Into<crate::rx::Text>) -> Self { Kbd { keys: alloc::vec![keys.into()], style: StyleRefinement::default() } }
+    pub fn new(keys: impl Into<crate::rx::Text>) -> Self { Kbd { keys: alloc::vec![keys.into()], size: None, style: StyleRefinement::default() } }
     /// A combination, a cap for each key in order (`["Ctrl", "Shift", "P"]`).
-    pub fn combo(keys: impl IntoIterator<Item = impl Into<crate::rx::Text>>) -> Self { Kbd { keys: keys.into_iter().map(Into::into).collect(), style: StyleRefinement::default() } }
+    pub fn combo(keys: impl IntoIterator<Item = impl Into<crate::rx::Text>>) -> Self { Kbd { keys: keys.into_iter().map(Into::into).collect(), size: None, style: StyleRefinement::default() } }
 }
 
 impl<'b> From<Kbd> for View<'b> {
     fn from(k: Kbd) -> View<'b> {
-        let cap = |key: crate::rx::Text| crate::rx::row().items_center().look(&kit::<crate::looks::Kbd>(&())).text_no_wrap().child(key.element());
-        let mut keys = k.keys;
-        let mut row = if keys.len() == 1 { cap(keys.remove(0)) } else { keys.into_iter().fold(crate::rx::row().items_center().gap_1(), |row, key| row.child(cap(key))) };
-        row.style.refine(&k.style);
-        row.into()
+        // Unsized, it may take its subtree's size: read in a scope.
+        if k.size.is_some() { return kbd(k, None); }
+        crate::rx::view(move |cx| { let size = crate::env::control_size(cx, None); kbd(k, size) })
     }
+}
+
+fn kbd<'b>(k: Kbd, from_scope: Option<Size>) -> View<'b> {
+    let size = k.size.or(from_scope);
+    // At a size, each cap is that size's height (a cap's own text stays small).
+    let cap = |key: crate::rx::Text| sized::maybe(crate::rx::row().items_center().look(&kit::<crate::looks::Kbd>(&())).text_no_wrap(), size, |cap, size| cap.h(crate::style::px(size.height())).min_w(crate::style::px(size.height())).px(crate::style::px(size.padding_x() / 2.0))).child(key.element());
+    let mut keys = k.keys;
+    let mut row = if keys.len() == 1 { cap(keys.remove(0)) } else { keys.into_iter().fold(crate::rx::row().items_center().gap_1(), |row, key| row.child(cap(key))) };
+    row.style.refine(&k.style);
+    row.into()
 }
 
 /// A line between content, horizontal unless `vertical`, optionally
@@ -128,7 +136,7 @@ impl<'b> From<Separator> for View<'b> {
 
 
 /// A short label in a colored pill, after the kit's `Tag`.
-pub struct Tag { text: crate::rx::Text, variant: ButtonVariant, size: Size, outline: bool, rounded_full: bool, style: StyleRefinement }
+pub struct Tag { text: crate::rx::Text, variant: ButtonVariant, size: Option<Size>, outline: bool, rounded_full: bool, style: StyleRefinement }
 
 impl Styled for Tag {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -136,7 +144,7 @@ impl Styled for Tag {
 
 impl Tag {
     /// A tag showing `text`, secondary and medium-sized.
-    pub fn new(text: impl Into<crate::rx::Text>) -> Self { Tag { text: text.into(), variant: ButtonVariant::Secondary, size: Size::Medium, outline: false, rounded_full: false, style: StyleRefinement::default() } }
+    pub fn new(text: impl Into<crate::rx::Text>) -> Self { Tag { text: text.into(), variant: ButtonVariant::Secondary, size: None, outline: false, rounded_full: false, style: StyleRefinement::default() } }
     /// The tag's color variant.
     pub fn with_variant(mut self, variant: ButtonVariant) -> Self { self.variant = variant; self }
     /// The primary color.
@@ -153,18 +161,27 @@ impl Tag {
     pub fn outline(mut self) -> Self { self.outline = true; self }
     /// Fully rounded ends.
     pub fn rounded_full(mut self) -> Self { self.rounded_full = true; self }
-    /// The tag's size.
-    pub fn with_size(mut self, size: Size) -> Self { self.size = size; self }
+    /// At `size`: that size's height, as the controls of a row
+    /// (unsized, its subtree's [`ControlSize`](crate::env::ControlSize),
+    /// else a pill as tall as its text).
+    pub fn with_size(mut self, size: Size) -> Self { self.size = Some(size); self }
 }
 
 impl<'b> From<Tag> for View<'b> {
     fn from(t: Tag) -> View<'b> {
-        let options = crate::looks::TagOptions { variant: t.variant, size: t.size, outline: t.outline, rounded_full: t.rounded_full };
-        let content = t.text.element();
-        let mut row = crate::rx::row().items_center().look(&kit::<crate::looks::Tag>(&options)).child(content);
-        row.style.refine(&t.style);
-        row.into()
+        // Unsized, it may take its subtree's size: read in a scope.
+        if t.size.is_some() { return tag(t, None); }
+        crate::rx::view(move |cx| { let size = crate::env::control_size(cx, None); tag(t, size) })
     }
+}
+
+fn tag<'b>(t: Tag, from_scope: Option<Size>) -> View<'b> {
+    let size = t.size.or(from_scope);
+    let options = crate::looks::TagOptions { variant: t.variant, size: size.unwrap_or(Size::Medium), outline: t.outline, rounded_full: t.rounded_full };
+    let content = t.text.element();
+    let mut row = sized::maybe(crate::rx::row().items_center().look(&kit::<crate::looks::Tag>(&options)), size, |tag, size| tag.h(crate::style::px(size.height()))).child(content);
+    row.style.refine(&t.style);
+    row.into()
 }
 
 /// A count, dot or icon over the top-right corner of a child, after the

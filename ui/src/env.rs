@@ -22,7 +22,7 @@
 //! changes. `set` applies on the window's next settle pass, as every
 //! change from outside the app does.
 //!
-//! The kit's keys: [`Theme`], [`Locale`], [`Region`], [`Layout`], [`Disabled`],
+//! The kit's keys: [`Theme`], [`Locale`], [`Region`], [`Layout`], [`Disabled`], [`ControlSize`],
 //! [`ReducedMotion`], [`Pref`], [`Icons`], [`Messages`] and [`Looks`]. Some keys'
 //! values are refined rather than replaced: [`refine`] puts an edit over
 //! the value above (a [`ThemeEdit`](crate::theme::ThemeEdit) over the
@@ -179,6 +179,29 @@ pub struct Disabled;
 impl EnvKey for Disabled {
     type Value = bool;
     fn default() -> bool { false }
+}
+
+/// The size of the kit's controls in a subtree: a toolbar of small
+/// controls, or a large form. A control's own `with_size` wins over it;
+/// where neither is set, a control keeps its kit look (buttons at
+/// [`Size::Medium`](crate::components::Size::Medium)). A control reads it
+/// when it is built: provide a value, not a rule.
+///
+/// ```
+/// use craft_ui::prelude::*;
+/// use craft_ui::components::Size;
+/// let _ = Harness::rx(400.0, 100.0, |_| env::provide(env::ControlSize, Some(Size::Small), |_| row()));
+/// ```
+pub struct ControlSize;
+impl EnvKey for ControlSize {
+    type Value = Option<crate::components::Size>;
+    fn default() -> Option<crate::components::Size> { None }
+}
+
+/// A control's size: its own, else its subtree's [`ControlSize`], else none
+/// (the kit's look as it is).
+pub(crate) fn control_size(cx: &Ctx<'_>, own: Option<crate::components::Size>) -> Option<crate::components::Size> {
+    own.or_else(|| provided::<ControlSize>(cx).flatten())
 }
 
 /// How [`Disabled`] stands around the scope being built.

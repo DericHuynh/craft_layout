@@ -56,6 +56,8 @@ pub struct Combobox<'b, T: 'static> {
     text: Option<Binding<'b, String>>,
     open: Option<Binding<'b, bool>>,
     disabled: Option<Prop<'b, bool>>,
+    /// Its field's size.
+    size: Option<crate::components::Size>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -82,6 +84,7 @@ impl<'b, T: Clone + PartialEq + 'static> Combobox<'b, T> {
             disabled_items: None,
             placeholder: crate::rx::Text::from(crate::strings::KitMessage::Search),
             accessibility_label: None,
+            size: None,
             unmatched: Unmatched::Revert,
             on_create: None,
             text: None,
@@ -137,7 +140,7 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
     use crate::events::Key;
     use crate::keymap::KitAction;
     use crate::looks::{ListPart, SelectPart};
-    let Combobox { value, items, label: name, filter, disabled_items, placeholder, accessibility_label, unmatched, on_create, text, open, disabled, id, style } = c;
+    let Combobox { value, items, label: name, filter, disabled_items, placeholder, accessibility_label, unmatched, on_create, text, open, disabled, size, id, style } = c;
     let value = cx.place(value);
     let items = cx.derive(items);
     let disabled = cx.disabled_flag(disabled);
@@ -220,7 +223,9 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
         }
     };
 
-    let input = crate::rx::text_input::TextInput::new(text).placeholder(placeholder.clone()).node_ref(field).caret(caret).anchor(anchor_at)
+    let input = crate::rx::text_input::TextInput::new(text).placeholder(placeholder.clone()).node_ref(field).caret(caret).anchor(anchor_at);
+    let input = match size { Some(size) => super::Sizes::with_size(input, size), None => input };
+    let input = input
         .on_change(move |cx, now| {
             cx[typed] = true;
             if cx[value].is_some() { cx[value] = None; }
@@ -303,5 +308,5 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
 }
 
 controls! {
-    { ['b, T: Clone + PartialEq + 'static] Combobox<'b, T> => value(Option<T>): value; id: id; disabled: disabled }
+    { ['b, T: Clone + PartialEq + 'static] Combobox<'b, T> => value(Option<T>): value; id: id; disabled: disabled; size: size }
 }

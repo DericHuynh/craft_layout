@@ -54,6 +54,12 @@ macro_rules! controls {
             fn label_slot(&mut self) -> &mut Option<$crate::rx::Text> { &mut self.$($f).+ }
         }
     };
+    (@key [$($g:tt)*] $ty:ty, size, $($f:tt).+) => {
+        impl<$($g)*> $crate::rx::components::Sizes for $ty {
+            #[inline]
+            fn size_slot(&mut self) -> &mut Option<$crate::components::Size> { &mut self.$($f).+ }
+        }
+    };
     (@key [$($g:tt)*] $ty:ty, description, $($f:tt).+) => {
         impl<$($g)*> $crate::rx::components::Described for $ty {
             #[inline]

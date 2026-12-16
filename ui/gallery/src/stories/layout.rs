@@ -5,7 +5,7 @@ use alloc::string::String;
 use craft_ui::prelude::*;
 use craft_ui::rx;
 use craft_ui::rx::components::*;
-use craft_ui::components::IconName;
+use craft_ui::components::{IconName, Size};
 use super::{Spec, Case, Group, Parts, Ids, Arg, M, live, choice, text_arg, bool_arg, quoted, code_says, C, s, see};
 use alloc::vec;
 
@@ -138,4 +138,52 @@ const COLLAPSIBLE_CASES: &[Case] = &[
         vec![s("click:#Arg::Indicator", "Drop the chevron").check(C::checked("#Arg::Indicator", false))],
         code_says(&[".show_indicator(false)"]),
     ].concat() },
+];
+
+pub(super) const CONTROL_SIZES: Spec = Spec {
+    group: Group::Layout, title: M::ControlSizesStory, name: "Control sizes", key: "control size toolbar small large density", icon: IconName::Maximize, about: M::ControlSizesAbout,
+    parts: control_sizes, cases: CONTROL_SIZES_CASES,
+};
+
+const SIZES: [Size; 4] = [Size::XSmall, Size::Small, Size::Medium, Size::Large];
+
+fn control_sizes<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let size = cx.input(2u8);
+    let (agree, wifi, bold, plan, tab, level) = (cx.input(false), cx.input(true), cx.input(0u8), cx.input(Some(0u8)), cx.input(0u8), cx.input(40.0f32));
+    let name = cx.input(String::new());
+    // Every control unsized: the row's size reaches them all.
+    let canvas = rx::div().w_full().id(Ids::Subject).child(live(move |cx| cx[size], move |_, size| {
+        env::provide(env::ControlSize, Some(SIZES[size as usize]), move |_| rx::row().gap_2().flex_wrap().items_center()
+            .child(Button::new(M::Upgrade).primary())
+            .child(Tag::new(M::ProPlan).primary())
+            .child(Kbd::combo([Text::data(String::from("Ctrl")), Text::data(String::from("K"))]))
+            .child(Checkbox::new(agree).label(M::Agree))
+            .child(Switch::new(wifi).label(M::Wifi))
+            .child(ButtonGroup::new().selected(bold).option(0, Button::new(M::Bold)).option(1, Button::new(M::Italic)))
+            .child(RadioGroup::new(plan).horizontal().option(0, M::Free).option(1, M::TeamPlan))
+            .child(TabBar::new(tab).tab(0u8, M::Overview).tab(1, M::Activity).segmented())
+            .child(TextInput::new(name).placeholder(M::SayAName).w(px(160.0)))
+            .child(rx::div().w(px(140.0)).child(Slider::new(level).accessibility_label(M::ArgValue))))
+    })).into();
+    let code = cx.derive(move |cx| format!(
+        "env::provide(env::ControlSize, Some(Size::{:?}), |_| row()\n    .child(Button::new(\"Upgrade\"))\n    .child(Checkbox::new(agree))\n    .child(TextInput::new(name))\n    // .with_size(..) on one control wins\n)",
+        SIZES[cx[size] as usize]));
+    Parts { canvas, code, controls: alloc::vec![choice(size, Arg::Size, &[M::XSmall, M::Small, M::Medium, M::Large])] }
+}
+
+const CONTROL_SIZES_CASES: &[Case] = &[
+    Case { name: "Choose a size", steps: || [
+        vec![
+            see("The row is medium").check(C::selected("Medium")),
+            s("click:Large", "Make the row large").check(C::selected("Large")),
+            s("click:Extra small", "And extra small").check(C::selected("Extra small")),
+        ],
+        code_says(&["Size::XSmall", "env::ControlSize"]),
+    ].concat() },
+    Case { name: "Sized controls still work", steps: || vec![
+        s("click:Large", "Make the row large").check(C::selected("Large")),
+        s("click:I agree to the terms", "Tick the checkbox").check(C::checked("I agree to the terms", true)),
+        s("click:Italic", "Choose in the group").check(C::selected("Italic")),
+        s("click:Activity", "Choose a tab").check(C::selected("Activity")),
+    ] },
 ];

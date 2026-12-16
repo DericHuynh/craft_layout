@@ -46,7 +46,7 @@ pub struct Button<'b> {
     label_with: Option<Box<dyn Fn(&Ctx<'b>) -> crate::rx::Text + 'b>>,
     variant: ButtonVariant,
     outline: bool,
-    size: Size,
+    size: Option<Size>,
     compact: bool,
     disabled: Option<super::Prop<'b, bool>>,
     selected: Option<super::Prop<'b, bool>>,
@@ -74,7 +74,7 @@ impl<'b> Button<'b> {
     pub fn new(label: impl Into<crate::rx::Text>) -> Self {
         let label = label.into();
         let tooltip = label.tooltip_part();
-        Button { made_at: core::panic::Location::caller(), label: Some(label), icon: None, caret: false, tooltip, loading: None, label_with: None, variant: ButtonVariant::Secondary, outline: false, size: Size::Medium, compact: false, disabled: None, selected: None, on_click: None, action: None, part: None, node_ref: None, id: None, style: StyleRefinement::default() }
+        Button { made_at: core::panic::Location::caller(), label: Some(label), icon: None, caret: false, tooltip, loading: None, label_with: None, variant: ButtonVariant::Secondary, outline: false, size: None, compact: false, disabled: None, selected: None, on_click: None, action: None, part: None, node_ref: None, id: None, style: StyleRefinement::default() }
     }
     /// A button with no words yet: one whose label follows cells
     /// ([`label_with`](Self::label_with)), or an icon named by its
@@ -118,8 +118,9 @@ impl<'b> Button<'b> {
     pub fn outline(mut self) -> Self { self.outline = true; self }
     /// With less padding, for tight rows and toolbars.
     pub fn compact(mut self) -> Self { self.compact = true; self }
-    /// At `size` (medium by default): its height, padding and text size.
-    pub fn with_size(mut self, size: Size) -> Self { self.size = size; self }
+    /// At `size` (its subtree's [`ControlSize`](crate::env::ControlSize),
+    /// else medium): its height, padding and text size.
+    pub fn with_size(mut self, size: Size) -> Self { self.size = Some(size); self }
     /// Selected while `f` holds (a toggle, the chosen option).
     pub fn selected(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.selected = Some(super::Prop::Rule(Box::new(f))); self }
     /// Runs `f` when it is clicked.
@@ -148,6 +149,7 @@ impl<'b> From<Button<'b>> for View<'b> {
         let Button { label: text, icon, caret, tooltip, loading, label_with, variant, outline, size, compact, disabled, selected, on_click, action, part, node_ref, id, made_at, style } = button;
         crate::rx::view(move |cx| {
             let icon_only = icon.is_some() && text.as_ref().is_none_or(|t| t.is_empty()) && label_with.is_none();
+            let size = crate::env::control_size(cx, size).unwrap_or(Size::Medium);
             let options = crate::looks::ButtonOptions { variant, outline, size, compact, icon_only };
             let look: Look = kit::<crate::looks::Button>(&options);
             let (when_disabled, when_selected) = (look.disabled.clone(), look.selected.clone());
@@ -240,6 +242,8 @@ pub struct ButtonGroup<'b, V: 'static> {
     outline: bool,
     compact: bool,
     vertical: bool,
+    /// Every button's size, unless it has its own.
+    size: Option<Size>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -258,7 +262,7 @@ impl<V: 'static> Styled for ButtonGroup<'_, V> {
 
 impl<'b, V: Clone + PartialEq + 'static> ButtonGroup<'b, V> {
     /// An empty group.
-    pub fn new() -> Self { ButtonGroup { buttons: Vec::new(), choosing: None, variant: None, outline: false, compact: false, vertical: false, id: None, style: StyleRefinement::default() } }
+    pub fn new() -> Self { ButtonGroup { buttons: Vec::new(), choosing: None, variant: None, outline: false, compact: false, vertical: false, size: None, id: None, style: StyleRefinement::default() } }
     /// A plain button, not one of the options.
     pub fn child(mut self, button: Button<'b>) -> Self { self.buttons.push((None, button)); self }
     /// A button that chooses `value`.
@@ -287,7 +291,7 @@ impl<'b, V: Clone + PartialEq + 'static> Default for ButtonGroup<'b, V> {
 
 impl<'b, V: Clone + PartialEq + 'static> From<ButtonGroup<'b, V>> for View<'b> {
     fn from(g: ButtonGroup<'b, V>) -> View<'b> {
-        let ButtonGroup { buttons, choosing, variant, outline, compact, vertical, id, style } = g;
+        let ButtonGroup { buttons, choosing, variant, outline, compact, vertical, size, id, style } = g;
         crate::rx::view(move |cx| {
             // Whether an option is chosen, read by its button; and what
             // pressing it does.
@@ -314,6 +318,7 @@ impl<'b, V: Clone + PartialEq + 'static> From<ButtonGroup<'b, V>> for View<'b> {
             let mut group = if vertical { crate::rx::div().items_stretch() } else { crate::rx::row().items_center() };
             for (index, (value, mut button)) in buttons.into_iter().enumerate() {
                 if let Some(variant) = variant { button.variant = variant; }
+                if button.size.is_none() { button.size = size; }
                 button.outline |= outline;
                 button.compact |= compact;
                 if let (Some(value), Some((chosen, press))) = (value, choosing) {
@@ -345,7 +350,7 @@ impl<'b, V: Clone + PartialEq + 'static> From<ButtonGroup<'b, V>> for View<'b> {
 }
 
 controls! {
-    { ['b] Button<'b> => id: id; disabled: disabled; label: label }
-    { ['b] Toggle<'b> => value(bool): checked; id: button.id; disabled: button.disabled; label: button.label }
-    { ['b, V: Clone + PartialEq + 'static] ButtonGroup<'b, V> => id: id }
+    { ['b] Button<'b> => id: id; disabled: disabled; label: label; size: size }
+    { ['b] Toggle<'b> => value(bool): checked; id: button.id; disabled: button.disabled; label: button.label; size: button.size }
+    { ['b, V: Clone + PartialEq + 'static] ButtonGroup<'b, V> => id: id; size: size }
 }

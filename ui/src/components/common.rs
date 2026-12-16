@@ -50,6 +50,17 @@ impl Size {
         }
     }
 
+    /// A checkbox's box, a radio's circle and a slider's thumb, in pixels
+    /// (a switch's thumb too; its track is two wide).
+    pub fn indicator(self) -> f32 {
+        match self {
+            Size::XSmall => 12.0,
+            Size::Small => 14.0,
+            Size::Medium => 16.0,
+            Size::Large => 20.0,
+        }
+    }
+
     /// The icon size in pixels.
     pub fn icon(self) -> f32 {
         match self {

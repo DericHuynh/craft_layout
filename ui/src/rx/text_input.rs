@@ -53,6 +53,8 @@ struct Options<'b> {
     required: bool,
     /// Takes no input while this holds (or a scope around it disables).
     disabled: Option<crate::rx::components::Prop<'b, bool>>,
+    /// Its size (one line only): else its subtree's.
+    size: Option<crate::components::Size>,
     placeholder: crate::rx::Text,
     label: Option<crate::rx::Text>,
     id: Option<crate::name::NameId>,
@@ -297,6 +299,8 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let bad = cx.flag(options.invalid.take());
     let affixed = options.prefix.is_some() || options.suffix.is_some();
     let rows = options.rows;
+    // One line takes a size; several lines have no one height.
+    let size = if rows.is_none() { crate::env::control_size(cx, options.size) } else { None };
     let ed: &'b Editor<'b> = cx.alloc(Editor { value, caret, anchor, preedit, history, read_only });
     let text_ref = cx.node_ref();
     let text_bounds = cx.bounds_cell();
@@ -393,7 +397,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     if options.required { root = root.state(crate::a11y::State::Required, |_| true); }
     // Bare text has no field look; with a prefix or a suffix the frame
     // goes around them, and the text takes the room between.
-    let framed = |el: super::Element<'b>| el.look(&look(TextInputPart::Field))
+    let framed = |el: super::Element<'b>| crate::rx::components::sized::maybe(el.look(&look(TextInputPart::Field)), size, crate::rx::components::sized::field)
         .style_with(move |cx, s| if bad.holds(cx) { s.border_color(crate::style::Sides::ALL, crate::theme::colors().danger) } else { s })
         .style_with(move |cx, s| if read_only && !plain && !off.holds(cx) { s.bg(crate::theme::colors().muted) } else { s });
     if affixed { root = root.flex_1().min_w(px(0.0)); } else if !plain { root = framed(root); }
@@ -552,5 +556,5 @@ use super::IntoView;
 impl<'b> IntoView<'b> for TextInput<'b> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
-    { ['b] TextInput<'b> => id: options.id; disabled: options.disabled; label: options.label; description: options.description }
+    { ['b] TextInput<'b> => id: options.id; disabled: options.disabled; label: options.label; description: options.description; size: options.size }
 }
