@@ -36,7 +36,8 @@
 //   craft_copy() / craft_cut() -> bytes   craft_paste() craft_compose() craft_commit()
 //   craft_ime() -> 1 when a field has focus, craft_ime_ptr() -> [x, y, w, h]
 //   craft_script() -> bytes (the line in craft_text_buffer), craft_locale(code)
-//                                         the page gets window.craftScript)
+//                                         the page gets window.craftScript
+//                                         and window.craftCall)
 //   craft_pref(code, on)                  (optional: platform preferences)
 //   craft_updates() -> count, craft_updates_ptr() -> [x0, y0, x1, y1,
 //                                         kind, el_low, el_high] i32s
@@ -501,12 +502,20 @@ export async function run(canvas, source, options = {}) {
       e.preventDefault();
     });
   }
-  // Scripts (craft_ui_script over CDP): one protocol line in, one out.
+  // Scripts (craft_ui_script over CDP or BiDi): one JSON-RPC 2.0 message
+  // in, one out (craft_ui::remote). `craftCall(method, params)` is the
+  // same for a page script: the result, or a thrown error.
   if (k.craft_script) {
-    window.craftScript = (line) => {
+    window.craftScript = (message) => {
       let len = 0;
-      sendText(line, () => { len = k.craft_script(); });
+      sendText(message, () => { len = k.craft_script(); });
       return readText(len);
+    };
+    let calls = 0;
+    window.craftCall = (method, params = {}) => {
+      const reply = JSON.parse(window.craftScript(JSON.stringify({ jsonrpc: '2.0', id: ++calls, method, params })));
+      if (reply.error) throw new Error(reply.error.message);
+      return reply.result;
     };
   }
 

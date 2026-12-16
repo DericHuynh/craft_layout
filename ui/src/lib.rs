@@ -240,6 +240,7 @@ pub mod recipe;
 pub mod strings;
 mod kit_german;
 pub mod intl;
+pub mod json;
 pub mod remote;
 pub mod script;
 pub mod condition;

@@ -20,7 +20,10 @@ pub fn serve(listener: TcpListener, width: f32, height: f32, locale: craft_ui::s
             let response = craft_ui::remote::respond(app.harness(), &line?);
             now += 16.0;
             app.frame(now);
-            writeln!(writer, "{response}")?;
+            // A notification is not answered.
+            if !response.is_empty() {
+                writeln!(writer, "{response}")?;
+            }
         }
     }
     Ok(())

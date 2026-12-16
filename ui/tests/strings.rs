@@ -366,11 +366,12 @@ fn token_families_come_from_the_theme() {
 #[test]
 fn a_script_input_on_a_missing_target_is_an_error() {
     let mut app = Harness::rx(200.0, 100.0, |_| column().child(Text::untranslated("Here")).into());
-    let reply = craft_ui::remote::respond(&mut app, "input scroll:#Nothing::There:24");
-    assert!(reply.starts_with("error:"), "{reply}");
-    assert!(craft_ui::remote::respond(&mut app, "input click:Not here").starts_with("error:"));
-    assert_eq!(craft_ui::remote::respond(&mut app, "input click:Here"), "ok");
-    assert_eq!(craft_ui::remote::respond(&mut app, "input click:5,5"), "ok");
+    let input = |app: &mut Harness, form: &str| craft_ui::remote::respond(app, &format!(r#"{{"jsonrpc":"2.0","id":1,"method":"input","params":{{"input":"{form}"}}}}"#));
+    let reply = input(&mut app, "scroll:#Nothing::There:24");
+    assert!(reply.contains(r#""error":{"code":-32000"#), "{reply}");
+    assert!(input(&mut app, "click:Not here").contains(r#""code":-32000"#));
+    assert_eq!(input(&mut app, "click:Here"), r#"{"jsonrpc":"2.0","id":1,"result":null}"#);
+    assert_eq!(input(&mut app, "click:5,5"), r#"{"jsonrpc":"2.0","id":1,"result":null}"#);
 }
 
 /// Words say where they came from: the harness reports English written in

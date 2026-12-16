@@ -1,18 +1,32 @@
-//! The script protocol (`docs/history/STYLING.md` §4.10): what `craft_ui_script` says to
-//! a running app, one request per line and one response per line, the same
-//! over the desktop runner's socket and the web host's `craft_script`
-//! export (which a script reaches over CDP).
+//! The script protocol: what a tool says to a running app, as JSON-RPC 2.0,
+//! one message per line, the same over the desktop runner's socket and the
+//! web host's `craft_script` export (which a script reaches over CDP or
+//! WebDriver BiDi).
 //!
-//! - `semantics`: the accessibility tree as JSON (`a11y::to_json`, with
-//!   each element's id in `key`);
-//! - `aria`: the tree as an ARIA snapshot (`a11y::aria::snapshot`), its YAML
-//!   in a JSON string;
+//! Methods, each answering `result` or an `error`:
+//!
+//! - `ping`: `"pong"`;
+//! - `semantics`: the accessibility tree (`a11y::to_json`, each element's id
+//!   in `key`);
+//! - `aria`: the tree as an ARIA snapshot, its YAML (`a11y::aria`);
+//! - `aria.match` `{template}`: whether the tree matches an ARIA snapshot
+//!   template, as Playwright's `toMatchAriaSnapshot` matches; a mismatch is
+//!   an error whose message holds the snapshot;
 //! - `audit`: the accessibility audit (`a11y::audit`) as a SARIF 2.1.0 log;
-//! - `input FORM`: do an [`Input`](crate::input::Input) in its text form
-//!   (`input click:120,40`), answered `ok` or `error: …`;
-//! - `locale identity|pseudo|pseudo-rtl|translated`: switch the tool locale (text
-//!   already shown keeps its text; set it before the app mounts);
-//! - `ping`: `ok`.
+//! - `input` `{input}`: an [`Input`](crate::input::Input) in its text form
+//!   (`click:120,40`, `key:shift-Tab`, `type:Hello`);
+//! - `locale` `{locale}`: switch the tool locale, `identity`, `pseudo`,
+//!   `pseudo-rtl` or `translated` (text already shown keeps its text; set
+//!   it before the app mounts).
+//!
+//! Params are an object or an array in that order. A batch (an array of
+//! requests) is answered with an array; a notification (no `id`) is not
+//! answered.
+//!
+//! The same endpoint is a Model Context Protocol server: `initialize`,
+//! `tools/list` and `tools/call` answer as MCP says, each method above a
+//! tool, so an agent reaches the app through any stdio bridge to the
+//! socket or the page.
 //!
 //! A script runs the app in the identity locale, so labels are message keys
 //! (`⟦KitMessage::Close⟧`) it decodes into the app's message type.
@@ -20,38 +34,185 @@
 #[allow(unused_imports)]
 use crate::alloc_prelude::*;
 use crate::app::Harness;
-use alloc::string::String;
+use crate::json::Value;
 
-/// The response to one request line.
-pub fn respond(harness: &mut Harness, line: &str) -> String {
-    let line = line.trim_end_matches(['\r', '\n']);
-    let (verb, rest) = line.split_once(' ').unwrap_or((line, ""));
-    match verb {
-        "ping" => "ok".into(),
-        "semantics" => crate::a11y::to_json(&harness.accessibility()),
-        "aria" => {
-            let mut out = String::new();
-            crate::a11y::escape(&mut out, &harness.aria_snapshot());
-            out
+/// JSON-RPC's error codes.
+pub mod code {
+    /// The message is not JSON.
+    pub const PARSE: i32 = -32700;
+    /// The JSON is not a request.
+    pub const INVALID_REQUEST: i32 = -32600;
+    /// No such method.
+    pub const METHOD_NOT_FOUND: i32 = -32601;
+    /// The params are not what the method takes.
+    pub const INVALID_PARAMS: i32 = -32602;
+    /// The method ran and failed: an input found no target, a tree did not
+    /// match.
+    pub const FAILED: i32 = -32000;
+}
+
+/// The MCP protocol versions this answers, newest last.
+const MCP_VERSIONS: [&str; 4] = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
+
+/// The response to one message (a line): a JSON-RPC response, an array of
+/// them for a batch, or nothing for a notification.
+pub fn respond(harness: &mut Harness, message: &str) -> String {
+    let message = message.trim_end_matches(['\r', '\n']);
+    let reply = match crate::json::parse(message) {
+        Err(why) => Some(error(Value::Null, code::PARSE, &why)),
+        Ok(Value::Array(batch)) if batch.is_empty() => Some(error(Value::Null, code::INVALID_REQUEST, "an empty batch")),
+        Ok(Value::Array(batch)) => {
+            let replies: Vec<Value> = batch.iter().filter_map(|request| one(harness, request)).collect();
+            (!replies.is_empty()).then_some(Value::Array(replies))
         }
-        "audit" => crate::a11y::audit::to_sarif(&harness.audit(), "app"),
-        "input" => match crate::input::Input::parse(rest) {
-            Ok(input) => match crate::input::Host::send(harness, input) {
-                Ok(()) => "ok".into(),
-                Err(error) => alloc::format!("error: {error}"),
-            },
-            Err(error) => alloc::format!("error: {error}"),
-        },
-        "locale" => match parse_locale(rest) {
-            Some(locale) => {
-                crate::env::set(crate::env::Locale, locale);
-                "ok".into()
-            }
-            None => alloc::format!("error: unknown locale {rest:?}"),
-        },
-        _ => alloc::format!("error: unknown request {verb:?}"),
+        Ok(request) => one(harness, &request),
+    };
+    reply.map(|r| r.to_json()).unwrap_or_default()
+}
+
+/// A request as one line of JSON: `method` with `params`, numbered `id`.
+pub fn request(id: u64, method: &str, params: Value) -> String {
+    Value::object([("jsonrpc", Value::str("2.0")), ("id", Value::Number(id as f64)), ("method", Value::str(method)), ("params", params)]).to_json()
+}
+
+fn error(id: Value, code: i32, message: &str) -> Value {
+    let error = Value::object([("code", Value::Number(f64::from(code))), ("message", Value::str(message))]);
+    Value::object([("jsonrpc", Value::str("2.0")), ("id", id), ("error", error)])
+}
+
+fn one(harness: &mut Harness, request: &Value) -> Option<Value> {
+    let id = request.get("id").cloned();
+    let valid_id = matches!(id, None | Some(Value::Null | Value::Number(_) | Value::String(_)));
+    let (Some("2.0"), Some(method), true) = (request.get("jsonrpc").and_then(Value::as_str), request.get("method").and_then(Value::as_str), valid_id) else {
+        return Some(error(id.unwrap_or(Value::Null), code::INVALID_REQUEST, "a request has jsonrpc \"2.0\", a method, and a number or string id"));
+    };
+    let params = request.get("params").cloned().unwrap_or(Value::Object(Vec::new()));
+    let outcome = call(harness, method, &params);
+    // A notification is not answered.
+    let id = id?;
+    Some(match outcome {
+        Ok(result) => Value::object([("jsonrpc", Value::str("2.0")), ("id", id), ("result", result)]),
+        Err((code, message)) => error(id, code, &message),
+    })
+}
+
+type Outcome = Result<Value, (i32, String)>;
+
+/// The string param `name`, by name or at `position`.
+fn param<'p>(params: &'p Value, name: &str, position: usize) -> Result<&'p str, (i32, String)> {
+    let value = match params {
+        Value::Array(items) => items.get(position),
+        object => object.get(name),
+    };
+    value.and_then(Value::as_str).ok_or_else(|| (code::INVALID_PARAMS, alloc::format!("`{name}` (a string) is missing")))
+}
+
+fn call(harness: &mut Harness, method: &str, params: &Value) -> Outcome {
+    match method {
+        "ping" => Ok(Value::str("pong")),
+        "semantics" => Ok(Value::Raw(crate::a11y::to_json(&harness.accessibility()))),
+        "aria" => Ok(Value::str(harness.aria_snapshot())),
+        "aria.match" => {
+            let template = param(params, "template", 0)?;
+            crate::a11y::aria::matches(&harness.accessibility(), template).map(|()| Value::Bool(true)).map_err(|why| (code::FAILED, why))
+        }
+        "audit" => Ok(Value::Raw(crate::a11y::audit::to_sarif(&harness.audit(), "app"))),
+        "input" => {
+            let input = crate::input::Input::parse(param(params, "input", 0)?).map_err(|e| (code::INVALID_PARAMS, alloc::format!("{e}")))?;
+            crate::input::Host::send(harness, input).map(|()| Value::Null).map_err(|e| (code::FAILED, alloc::format!("{e}")))
+        }
+        "locale" => {
+            let name = param(params, "locale", 0)?;
+            let locale = parse_locale(name).ok_or_else(|| (code::INVALID_PARAMS, alloc::format!("unknown locale {name:?}")))?;
+            crate::env::set(crate::env::Locale, locale);
+            Ok(Value::Null)
+        }
+        "initialize" => {
+            let asked = params.get("protocolVersion").and_then(Value::as_str);
+            let version = asked.filter(|v| MCP_VERSIONS.contains(v)).unwrap_or(MCP_VERSIONS[MCP_VERSIONS.len() - 1]);
+            Ok(Value::object([
+                ("protocolVersion", Value::str(version)),
+                ("capabilities", Value::object([("tools", Value::Object(Vec::new()))])),
+                ("serverInfo", Value::object([("name", Value::str("craft_ui")), ("version", Value::str(env!("CARGO_PKG_VERSION")))])),
+                ("instructions", Value::str(INSTRUCTIONS)),
+            ]))
+        }
+        "notifications/initialized" | "notifications/cancelled" => Ok(Value::Null),
+        "tools/list" => Ok(Value::object([("tools", Value::Array(TOOLS.iter().map(Tool::describe).collect()))])),
+        "tools/call" => {
+            let name = param(params, "name", 0)?;
+            let tool = TOOLS.iter().find(|t| t.name == name).ok_or_else(|| (code::INVALID_PARAMS, alloc::format!("no tool {name:?}")))?;
+            let arguments = params.get("arguments").cloned().unwrap_or(Value::Object(Vec::new()));
+            // A tool that ran and failed is a result the agent reads, not a
+            // protocol error.
+            let (text, failed) = match call(harness, tool.method, &arguments) {
+                Ok(Value::String(s)) => (s, false),
+                Ok(Value::Null) => (String::from("done"), false),
+                Ok(value) => (value.to_json(), false),
+                Err((_, message)) => (message, true),
+            };
+            let content = Value::Array(vec![Value::object([("type", Value::str("text")), ("text", Value::String(text))])]);
+            Ok(Value::object([("content", content), ("isError", Value::Bool(failed))]))
+        }
+        _ => Err((code::METHOD_NOT_FOUND, alloc::format!("no method {method:?}"))),
     }
 }
+
+const INSTRUCTIONS: &str = "A craft_ui app. Read the screen with aria_snapshot (the accessibility tree as Playwright's ARIA \
+snapshot YAML); act with input (click:<text or #id>, key:<key>, type:<text>, scroll:<target>:<dy>); check with aria_match and audit.";
+
+/// A method offered as an MCP tool.
+struct Tool {
+    name: &'static str,
+    method: &'static str,
+    description: &'static str,
+    /// The string arguments it takes, each with what it is.
+    arguments: &'static [(&'static str, &'static str)],
+}
+
+impl Tool {
+    fn describe(&self) -> Value {
+        let properties = Value::Object(
+            self.arguments.iter().map(|(name, about)| (String::from(*name), Value::object([("type", Value::str("string")), ("description", Value::str(*about))]))).collect(),
+        );
+        let required = Value::Array(self.arguments.iter().map(|(name, _)| Value::str(*name)).collect());
+        let schema = Value::object([("type", Value::str("object")), ("properties", properties), ("required", required)]);
+        Value::object([("name", Value::str(self.name)), ("description", Value::str(self.description)), ("inputSchema", schema)])
+    }
+}
+
+const TOOLS: &[Tool] = &[
+    Tool {
+        name: "aria_snapshot",
+        method: "aria",
+        description: "The app's accessibility tree as Playwright ARIA snapshot YAML: roles, names, states, text.",
+        arguments: &[],
+    },
+    Tool {
+        name: "aria_match",
+        method: "aria.match",
+        description: "Check the tree against an ARIA snapshot template (partial, in order, as Playwright's toMatchAriaSnapshot).",
+        arguments: &[("template", "ARIA snapshot YAML, for example `- button \"Save\"`")],
+    },
+    Tool {
+        name: "input",
+        method: "input",
+        description: "Do one input: click:<text or #id>, click:<x>,<y>, key:<key, e.g. shift-Tab>, type:<text>, scroll:<target>:<dy>.",
+        arguments: &[("input", "the input in its text form")],
+    },
+    Tool {
+        name: "audit",
+        method: "audit",
+        description: "Accessibility audit (unnamed controls, focus order, WCAG AA contrast) as a SARIF 2.1.0 log.",
+        arguments: &[],
+    },
+    Tool {
+        name: "semantics",
+        method: "semantics",
+        description: "The accessibility tree as JSON: every node with its id, role, name, bounds and states.",
+        arguments: &[],
+    },
+];
 
 /// A tool locale by name: `identity`, `pseudo`, `pseudo-rtl` or `translated`.
 pub fn parse_locale(name: &str) -> Option<crate::strings::Locale> {

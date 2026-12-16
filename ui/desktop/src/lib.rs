@@ -16,7 +16,7 @@
 //! nothing is computed.
 //!
 //! `--script ADDR` (`127.0.0.1:7878`) serves the script protocol
-//! (`craft_ui::remote`) on a socket, one request per line, for
+//! (`craft_ui::remote`, JSON-RPC 2.0) on a socket, one message per line, for
 //! `craft_ui_script`; `--locale identity` (or `pseudo`) shows message keys
 //! (or pseudo-text) from the first frame.
 //!
@@ -195,7 +195,8 @@ fn serve(address: &str) -> Result<std::sync::mpsc::Receiver<Request>, String> {
                         return;
                     }
                     let Ok(response) = response.recv() else { return };
-                    if writeln!(writer, "{response}").is_err() {
+                    // A notification is not answered.
+                    if !response.is_empty() && writeln!(writer, "{response}").is_err() {
                         return;
                     }
                 }

@@ -8,7 +8,7 @@
 //! with `M::decode` into the same [`Semantic<M>`] a Rust test gets from
 //! `Harness::semantics::<M>()`.
 //!
-//! Two transports speak one protocol (`craft_ui::remote`):
+//! Two transports speak one protocol (`craft_ui::remote`, JSON-RPC 2.0):
 //!
 //! - [`Desktop`]: the desktop runner's socket (`--script 127.0.0.1:7878
 //!   --locale identity`), or [`headless::serve`] for a windowless app;
@@ -62,7 +62,8 @@ impl From<std::io::Error> for Error {
     }
 }
 
-/// A way to reach a running app: one protocol line out, one back.
+/// A way to reach a running app: one JSON-RPC message out (a line), its
+/// response back.
 pub trait Transport {
     fn request(&mut self, line: &str) -> Result<String, Error>;
 }
@@ -193,24 +194,49 @@ impl<M> Tree<M> {
 /// A script over one transport, reading labels as `M`'s messages.
 pub struct Script<M, T> {
     transport: T,
+    next: u64,
     _messages: PhantomData<fn() -> M>,
 }
 
 impl<M: Message, T: Transport> Script<M, T> {
     pub fn new(transport: T) -> Self {
-        Script { transport, _messages: PhantomData }
+        Script { transport, next: 1, _messages: PhantomData }
     }
 
-    fn ok(&mut self, line: &str) -> Result<(), Error> {
-        match self.transport.request(line)? {
-            response if response == "ok" => Ok(()),
-            response => Err(Error::App(response)),
+    /// Call `method` of the script protocol (`craft_ui::remote`) with
+    /// `params`: its result, or the app's error.
+    pub fn call(&mut self, method: &str, params: serde_json::Value) -> Result<serde_json::Value, Error> {
+        let id = self.next;
+        self.next += 1;
+        let request = serde_json::json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        let response = self.transport.request(&request.to_string())?;
+        let mut reply: serde_json::Value = serde_json::from_str(&response).map_err(|e| Error::App(format!("{method}: {e}: {response}")))?;
+        if reply["id"] != id {
+            return Err(Error::App(format!("{method}: the answer is to another request: {response}")));
+        }
+        match reply.get_mut("error") {
+            Some(error) => Err(Error::App(error["message"].as_str().unwrap_or("an error").to_string())),
+            None => Ok(reply["result"].take()),
         }
     }
 
     /// Do an input, in its text form (`click:#Page::Tasks`, `key:Tab`).
     pub fn input(&mut self, form: &str) -> Result<(), Error> {
-        self.ok(&format!("input {form}"))
+        self.call("input", serde_json::json!({ "input": form })).map(drop)
+    }
+
+    /// The tree as Playwright's ARIA snapshot YAML.
+    pub fn aria_snapshot(&mut self) -> Result<String, Error> {
+        match self.call("aria", serde_json::json!({}))? {
+            serde_json::Value::String(yaml) => Ok(yaml),
+            other => Err(Error::App(format!("aria answered {other}"))),
+        }
+    }
+
+    /// Whether the tree matches an ARIA snapshot template, as Playwright's
+    /// `toMatchAriaSnapshot` matches; the error holds the snapshot.
+    pub fn match_aria(&mut self, template: &str) -> Result<(), Error> {
+        self.call("aria.match", serde_json::json!({ "template": template })).map(drop)
     }
 
     /// Click the middle of `node`.
@@ -221,8 +247,8 @@ impl<M: Message, T: Transport> Script<M, T> {
 
     /// The tree now.
     pub fn tree(&mut self) -> Result<Tree<M>, Error> {
-        let json = self.transport.request("semantics")?;
-        parse_tree(&json)
+        let json = self.call("semantics", serde_json::json!({}))?;
+        parse_tree(&json.to_string())
     }
 }
 

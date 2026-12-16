@@ -1,5 +1,5 @@
 // Checks craft_ui's ARIA snapshots against Playwright's: for every gallery
-// page and story, the YAML the app gives (`craftScript('aria')`, from
+// page and story, the YAML the app gives (`craftCall('aria')`, from
 // craft_ui::a11y::aria) must equal the YAML Playwright gives for the web
 // mirror of the same frame. Build the gallery first (`./build.sh`), then
 // `node aria_check.mjs` (Playwright and Chromium installed).
@@ -28,7 +28,7 @@ try {
     // The application element is the mirror's root: its children are the
     // app's top-level nodes.
     const theirs = (await page.locator('[role=application]').ariaSnapshot()).split('\n').slice(1).map((l) => l.slice(2)).join('\n');
-    const ours = JSON.parse(await page.evaluate(() => craftScript('aria')));
+    const ours = await page.evaluate(() => craftCall('aria'));
     if (ours === theirs) {
       console.log(`${id}: ${ours.split('\n').length} lines agree`);
       continue;
