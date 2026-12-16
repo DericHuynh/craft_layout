@@ -447,8 +447,9 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                     ed.set_caret(cx, to, m.shift);
                     true
                 }
-                Key::Home if rows.is_some() => { let start = cx[value][..at].rfind('\n').map_or(0, |i| i + 1); ed.set_caret(cx, start, m.shift); true }
-                Key::End if rows.is_some() => { let end = cx[value][at..].find('\n').map_or(cx[value].len(), |i| at + i); ed.set_caret(cx, end, m.shift); true }
+                // Ctrl+Home and Ctrl+End go to the text's ends; alone, to the line's.
+                Key::Home if rows.is_some() && !command => { let start = cx[value][..at].rfind('\n').map_or(0, |i| i + 1); ed.set_caret(cx, start, m.shift); true }
+                Key::End if rows.is_some() && !command => { let end = cx[value][at..].find('\n').map_or(cx[value].len(), |i| at + i); ed.set_caret(cx, end, m.shift); true }
                 Key::Home => { ed.set_caret(cx, 0, m.shift); true }
                 Key::End => { let len = cx[value].len(); ed.set_caret(cx, len, m.shift); true }
                 _ => false,

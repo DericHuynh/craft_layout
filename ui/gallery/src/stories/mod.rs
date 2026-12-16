@@ -47,7 +47,7 @@ stories! {
     Label => inputs::LABEL, Field => inputs::FIELD, RadioGroup => inputs::RADIO_GROUP, Fieldset => inputs::FIELDSET, Calendar => inputs::CALENDAR,
     Select => inputs::SELECT, NumberInput => inputs::NUMBER_INPUT, OtpInput => inputs::OTP_INPUT, TimeField => inputs::TIME_FIELD, DatePicker => inputs::DATE_PICKER, ColorPicker => inputs::COLOR_PICKER, List => inputs::LIST,
     Tag => display::TAG, Progress => display::PROGRESS, Spinner => display::SPINNER, Alert => display::ALERT, Avatar => display::AVATAR, Kbd => display::KBD, Typography => display::TYPOGRAPHY, Toast => display::TOAST, Table => display::TABLE,
-    Badge => display::BADGE, Separator => display::SEPARATOR, Skeleton => display::SKELETON, Empty => display::EMPTY, DescriptionList => display::DESCRIPTION_LIST, Carousel => display::CAROUSEL, Chart => display::CHART,
+    Badge => display::BADGE, Separator => display::SEPARATOR, Skeleton => display::SKELETON, Empty => display::EMPTY, DescriptionList => display::DESCRIPTION_LIST, Carousel => display::CAROUSEL, Chart => display::CHART, Markdown => display::MARKDOWN,
     Card => layout::CARD, AspectRatio => layout::ASPECT_RATIO, Collapsible => layout::COLLAPSIBLE, ControlSizes => layout::CONTROL_SIZES, Accordion => layout::ACCORDION, GroupBox => layout::GROUP_BOX, Toolbar => layout::TOOLBAR, Resizable => layout::RESIZABLE, ScrollArea => layout::SCROLL_AREA, TitleBar => layout::TITLE_BAR, StatusBar => layout::STATUS_BAR, Header => layout::HEADER,
     Stepper => navigation::STEPPER, Breadcrumb => navigation::BREADCRUMB, Sidebar => navigation::SIDEBAR, Pagination => navigation::PAGINATION, Link => navigation::LINK, MenuBar => navigation::MENU_BAR, Tree => navigation::TREE, Settings => navigation::SETTINGS,
     Dialog => overlays::DIALOG, AlertDialog => overlays::ALERT_DIALOG, Popover => overlays::POPOVER, Tooltip => overlays::TOOLTIP, HoverCard => overlays::HOVER_CARD, Sheet => overlays::SHEET, ContextMenu => overlays::CONTEXT_MENU, CommandPalette => overlays::COMMAND,
@@ -531,7 +531,12 @@ pub enum StoryMsg {
     #[text("Component tests")] ComponentTests,
     #[text("craft_ui's own tests of this component, run here in the page. Open one to step through what it did, the window as each action left it, and what it checked.")] ComponentTestsAbout,
     #[text("{0} checks · {1}")] ChecksIn(usize, String),
+    #[text("Markdown")] MarkdownStory,
+    #[text("No link opened yet")] NoLinkYet,
+    #[text("A Markdown document shown as text: CommonMark with tables, task lists and strikethrough. Headings, lists and tables are what they are to assistive technology, links report their address, and a document streaming in rebuilds only the blocks that changed.")] MarkdownAbout,
+    #[text("# Release notes\n\nVersion **2.0** brings *faster* layout and ~~some~~ no flicker.\n\n[Read the guide](https://example.com/guide)\n\n## What is new\n\n- Markdown, with `inline code` and links\n- Tables and task lists\n  - nested lists too\n\n* [x] Write the parser\n* [ ] Color the syntax\n\n> Quotes, set off by a rule.\n\n| Part | Size |\n|:--|--:|\n| Parser | 600 lines |\n| View | 200 lines |\n\n---\n\n```rust\nlet doc = Markdown::new(source);\n```")] MarkdownSample,
     #[text("no rows")] ArgEmpty,
+    #[text("Markdown")] ArgSource,
     #[text("scrollbar")] ArgScrollbar,
     #[text("looping")] ArgLooping,
     #[text("pages")] ArgPages,
@@ -603,7 +608,7 @@ impl Names<kind::Id> for Ids {}
 /// A story's argument: what its control is labelled, and the control's id
 /// (`click:#Arg::Label`), so a test finds it whatever else the page holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable }
+pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable }
 
 impl Names<kind::Id> for Arg {}
 
@@ -621,7 +626,7 @@ impl Arg {
             Arg::Beside => M::ArgBeside, Arg::Error => M::ArgError, Arg::ReadOnly => M::ArgReadOnly, Arg::Affixes => M::ArgAffixes,
             Arg::ShowValue => M::ArgShowValue, Arg::Indicator => M::ArgIndicator,
             Arg::Position => M::ArgPosition, Arg::Action => M::ArgAction, Arg::Destructive => M::ArgDestructive, Arg::FirstDay => M::ArgFirstDay,
-            Arg::Edge => M::ArgEdge, Arg::Checkboxes => M::ArgCheckboxes, Arg::Empty => M::ArgEmpty, Arg::Scrollbar => M::ArgScrollbar, Arg::Looping => M::ArgLooping, Arg::Pages => M::ArgPages, Arg::Compact => M::ArgCompact, Arg::GroupVariant => M::ArgGroupVariant, Arg::Multiple => M::ArgMultiple, Arg::Columns => M::ArgColumns, Arg::Bordered => M::ArgBordered, Arg::Dashed => M::ArgDashed, Arg::Dot => M::ArgDot, Arg::SheetEdge => M::ArgSheetEdge, Arg::Danger => M::ArgDanger, Arg::Centered => M::ArgCentered, Arg::Range => M::ArgRange, Arg::Cycle => M::ArgCycle, Arg::Precision => M::ArgPrecision, Arg::Masked => M::ArgMasked, Arg::Length => M::ArgLength, Arg::Digits => M::ArgDigits, Arg::Clearable => M::ArgClearable, Arg::Searchable => M::ArgSearchable,
+            Arg::Edge => M::ArgEdge, Arg::Checkboxes => M::ArgCheckboxes, Arg::Empty => M::ArgEmpty, Arg::Source => M::ArgSource, Arg::Scrollbar => M::ArgScrollbar, Arg::Looping => M::ArgLooping, Arg::Pages => M::ArgPages, Arg::Compact => M::ArgCompact, Arg::GroupVariant => M::ArgGroupVariant, Arg::Multiple => M::ArgMultiple, Arg::Columns => M::ArgColumns, Arg::Bordered => M::ArgBordered, Arg::Dashed => M::ArgDashed, Arg::Dot => M::ArgDot, Arg::SheetEdge => M::ArgSheetEdge, Arg::Danger => M::ArgDanger, Arg::Centered => M::ArgCentered, Arg::Range => M::ArgRange, Arg::Cycle => M::ArgCycle, Arg::Precision => M::ArgPrecision, Arg::Masked => M::ArgMasked, Arg::Length => M::ArgLength, Arg::Digits => M::ArgDigits, Arg::Clearable => M::ArgClearable, Arg::Searchable => M::ArgSearchable,
         }
     }
 }

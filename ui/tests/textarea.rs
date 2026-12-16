@@ -57,6 +57,23 @@ fn up_and_down_move_between_lines_home_and_end_stay_on_one() {
     assert_eq!(app.text(Ids::Caret), "9", "the line's end");
 }
 
+/// Ctrl+Home and Ctrl+End go to the text's ends, past its lines.
+#[test]
+fn ctrl_home_and_end_go_to_the_texts_ends() {
+    let mut app = notes(Rc::new(Cell::new(0)));
+    app.click(Ids::Notes);
+    app.type_text("abc");
+    app.press(Key::Enter);
+    app.type_text("defgh");
+    let ctrl = Modifiers { control: true, ..Modifiers::default() };
+    app.press_with(Key::Home, ctrl);
+    assert_eq!(app.text(Ids::Caret), "0");
+    app.press(Key::End);
+    assert_eq!(app.text(Ids::Caret), "3", "End alone stays on its line");
+    app.press_with(Key::End, ctrl);
+    assert_eq!(app.text(Ids::Caret), "9");
+}
+
 #[test]
 fn it_is_as_tall_as_its_rows_and_one_line_fields_are_unchanged() {
     let app = notes(Rc::new(Cell::new(0)));

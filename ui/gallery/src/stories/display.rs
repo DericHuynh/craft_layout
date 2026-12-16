@@ -668,3 +668,36 @@ const CHART_CASES: &[Case] = &[
         code_says(&["Sankey::new"]),
     ].concat() },
 ];
+
+pub(super) const MARKDOWN: Spec = Spec {
+    group: Group::Display, title: M::MarkdownStory, name: "Markdown", key: "markdown commonmark gfm rich text document prose readme", icon: IconName::File, about: M::MarkdownAbout,
+    parts: markdown, cases: MARKDOWN_CASES,
+};
+
+fn markdown<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let source = cx.input(rx::Text::from(M::MarkdownSample).into_words());
+    let opened = cx.input(None::<String>);
+    let canvas = rx::column().gap_3().w_full().max_w(px(560.0))
+        .child(rx::div().id(Ids::Subject).w_full().child(Markdown::new(source).label(M::MarkdownStory).on_link(move |cx, url| cx[opened] = Some(String::from(url)))))
+        .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| match &cx[opened] { Some(url) => rx::Text::from(M::OpenedFile(url.clone())), None => rx::Text::from(M::NoLinkYet) })))
+        .into();
+    let code = cx.derive(move |_| String::from("Markdown::new(source)\n    .on_link(|cx, url| open(url))"));
+    let field = rx::components::TextInput::new(source).multiline(8).label(Arg::Source.label()).id(Arg::Source).into();
+    Parts { canvas, code, controls: alloc::vec![(Arg::Source, field)] }
+}
+
+const MARKDOWN_CASES: &[Case] = &[
+    Case { name: "Blocks are what they are", steps: || vec![
+        see("Headings, marks, lists, a quote, a table and code").check(C::shows("Release notes")).check(C::shows("What is new"))
+            .check(C::shows("nested lists too")).check(C::shows("Quotes, set off by a rule.")).check(C::shows("600 lines")),
+        see("Task items show their boxes").check(C::checked("Write the parser", true)).check(C::checked("Color the syntax", false)),
+    ] },
+    Case { name: "A link reports its address", steps: || vec![
+        s("click:Read the guide", "Click the link").check(C::text("#Ids::Value", "Opened https://example.com/guide")),
+    ] },
+    Case { name: "Edits show as typed", steps: || vec![
+        s("click:#Arg::Source", "Into the source").check(C::focused("#Arg::Source")),
+        s("key:ctrl-End", "To its end"),
+        s("type:\n\n## Typed heading", "Write a heading").check(C::shows("Typed heading")),
+    ] },
+];

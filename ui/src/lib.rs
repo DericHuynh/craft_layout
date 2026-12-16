@@ -251,6 +251,7 @@ pub mod motion;
 pub mod name;
 pub mod platform;
 pub mod url;
+pub mod markdown;
 pub(crate) mod damage;
 #[doc(hidden)]
 pub mod memory;

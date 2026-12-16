@@ -3898,3 +3898,67 @@ mod chart_more {
     }
 }
 
+
+mod markdown {
+    //! The kit's `Markdown` (markdown/): the parser's own cases are unit
+    //! tests in `craft_ui::markdown`.
+    use super::*;
+
+    const DOC: &str = "# Title\n\nSome **bold** text and [docs](https://example.com/docs).\n\n- one\n- two\n\n* [x] done\n* [ ] to do\n\n| Name | Size |\n|---|--:|\n| a | 1 |\n\n---\n\n```rust\nfn main() {}\n```";
+
+    fn markdown(source: HostCell<String>, links: Rc<std::cell::RefCell<Vec<String>>>) -> Harness {
+        Harness::rx(600.0, 800.0, move |cx| {
+            let doc = cx.input(source.peek());
+            let s = source.clone();
+            cx.effect(move |cx| s.get(cx), move |cx, v| cx[doc] = v);
+            let l = links.clone();
+            column().child(Markdown::new(doc).label(Text::untranslated("Notes")).on_link(move |_, url| l.borrow_mut().push(String::from(url)))).into()
+        })
+    }
+
+    /// Headings, lists, tables and rules are what they are to assistive
+    /// technology; a task's box is its item's checked state.
+    #[test]
+    fn blocks_take_their_roles() {
+        let app = markdown(HostCell::new(String::from(DOC)), Default::default());
+        let heading = node(&app, Role::Heading(1));
+        assert_eq!(heading.name, "Title");
+        assert_eq!(nodes(&app, Role::List).len(), 2, "another bullet starts another list");
+        let items = nodes(&app, Role::ListItem);
+        assert_eq!(items.len(), 4);
+        assert_eq!(items.iter().map(|i| i.checked).collect::<Vec<_>>(), [None, None, Some(true), Some(false)]);
+        assert_eq!(nodes(&app, Role::ColumnHeader).len(), 2);
+        assert_eq!(nodes(&app, Role::Cell).len(), 2);
+        assert_eq!(nodes(&app, Role::Separator).len(), 1);
+        assert_eq!(node(&app, Role::Region).name, "Notes");
+        assert!(app.exists("fn main() {}"), "code shows as written");
+        assert!(app.exists("rust"), "with its language");
+    }
+
+    /// A click on a link's words runs `on_link` with its address; a click
+    /// elsewhere in the paragraph does not.
+    #[test]
+    fn a_click_on_a_link_runs_on_link() {
+        let links: Rc<std::cell::RefCell<Vec<String>>> = Default::default();
+        let mut app = markdown(HostCell::new(String::from("[docs](https://example.com/docs) and more words after it")), links.clone());
+        let b = app.bounds("docs and more words after it");
+        app.click((b.x + 4.0, b.y + b.height / 2.0));
+        assert_eq!(*links.borrow(), ["https://example.com/docs"]);
+        app.click((b.x + b.width - 4.0, b.y + b.height / 2.0));
+        assert_eq!(links.borrow().len(), 1, "plain words are not the link");
+    }
+
+    /// A document streaming in rebuilds only the blocks that changed: the
+    /// heading above is the same element, and a fence still open is code.
+    #[test]
+    fn a_streaming_document_keeps_its_finished_blocks() {
+        let source = HostCell::new(String::from("# Title\n\nFirst"));
+        let mut app = markdown(source.clone(), Default::default());
+        let heading = node(&app, Role::Heading(1)).id;
+        source.set(String::from("# Title\n\nFirst words\n\n```\nlet x"));
+        app.advance(0.0);
+        assert_eq!(node(&app, Role::Heading(1)).id, heading, "the heading was kept");
+        assert!(app.exists("First words"));
+        assert!(app.exists("let x"), "an open fence shows as code");
+    }
+}

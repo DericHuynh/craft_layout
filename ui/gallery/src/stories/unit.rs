@@ -50,6 +50,7 @@ pub fn patterns(story: Story) -> &'static [&'static str] {
         Empty => &["kit::display::test_empty_builder", "kit::display::media_*"],
         DescriptionList => &["kit::display::description_*", "rx_components::a_description_list_*"],
         Carousel => &["kit::carousel::*"],
+        Markdown => &["kit::markdown::*"],
         Chart => &["kit::chart::*", "kit::chart_more::*"],
         Card => &["kit::display::a_card_*"],
         AspectRatio => &["kit::display::an_aspect_ratio_*", "kit::display::a_contained_child_*"],
