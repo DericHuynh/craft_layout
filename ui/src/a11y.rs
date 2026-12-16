@@ -20,6 +20,8 @@ use crate::alloc_prelude::*;
 use crate::paint::Bounds;
 use crate::open_enum;
 
+#[path = "a11y_audit.rs"]
+pub mod audit;
 #[cfg(feature = "accesskit")]
 #[path = "a11y_accesskit.rs"]
 mod accesskit_tree;

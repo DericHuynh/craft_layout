@@ -638,6 +638,15 @@ impl Harness {
         graph::with(|graph| graph.accessibility()).unwrap_or_default()
     }
 
+    /// The accessibility audit of the frame (`crate::a11y::audit`): unnamed
+    /// controls, focus on elements that are not controls, Tab stops out of
+    /// reading order, and text below WCAG AA contrast.
+    pub fn audit(&self) -> Vec<crate::a11y::audit::Finding> {
+        let mut out = crate::a11y::audit::tree(&self.accessibility());
+        out.extend(crate::a11y::audit::contrast(&self.text_contrasts()));
+        out
+    }
+
     /// The window's headless identity: every exposed element's id, role,
     /// label and states, as a tree, with labels from `M`'s messages typed
     /// (`docs/history/STYLING.md` §4.10).
