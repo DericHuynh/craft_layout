@@ -936,6 +936,8 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     }
     if (tag === 'div' || tag === 'span') attr(el, 'role', node.role === 'text' ? 'text' : node.role);
     if (tag === 'input') { const type = node.role === 'checkbox' ? 'checkbox' : 'text'; if (el.type !== type) el.type = type; }
+    // A native checkbox reads its `checked` property, not `aria-checked`.
+    if (el.type === 'checkbox' && el.checked !== !!node.checked) el.checked = !!node.checked;
     if (testId) attr(el, testId, node.key);
     attr(el, 'aria-checked', node.checked === undefined ? undefined : String(node.checked));
     attr(el, 'aria-selected', node.selected === undefined ? undefined : String(node.selected));
@@ -945,6 +947,8 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     attr(el, 'aria-valuetext', node.valueText);
     ['aria-valuenow', 'aria-valuemin', 'aria-valuemax'].forEach((name, i) => attr(el, name, node.value ? String(node.value[i]) : undefined));
     if (tag === 'a' && node.href && el.getAttribute('href') !== node.href) el.href = node.href;
+    // An anchor without a target is no link to the browser: say it is one.
+    if (tag === 'a') attr(el, 'role', node.href ? undefined : 'link');
     const named = node.role === 'text' || tag.startsWith('h') || tag === 'a' || tag === 'button';
     if (named) { if (el.textContent !== node.name) el.textContent = node.name; }
     else attr(el, 'aria-label', node.name || undefined);

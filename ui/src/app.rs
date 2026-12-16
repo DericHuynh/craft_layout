@@ -647,6 +647,21 @@ impl Harness {
         out
     }
 
+    /// The accessibility tree as Playwright's ARIA snapshot YAML of the web
+    /// mirror (`crate::a11y::aria`).
+    pub fn aria_snapshot(&self) -> String {
+        crate::a11y::aria::snapshot(&self.accessibility())
+    }
+
+    /// Asserts the accessibility tree matches `template`, an ARIA snapshot
+    /// as Playwright's `toMatchAriaSnapshot` takes it: partial, in order.
+    #[track_caller]
+    pub fn assert_aria_snapshot(&self, template: &str) {
+        if let Err(why) = crate::a11y::aria::matches(&self.accessibility(), template) {
+            panic!("{why}");
+        }
+    }
+
     /// The window's headless identity: every exposed element's id, role,
     /// label and states, as a tree, with labels from `M`'s messages typed
     /// (`docs/history/STYLING.md` §4.10).

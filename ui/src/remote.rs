@@ -5,6 +5,9 @@
 //!
 //! - `semantics`: the accessibility tree as JSON (`a11y::to_json`, with
 //!   each element's id in `key`);
+//! - `aria`: the tree as an ARIA snapshot (`a11y::aria::snapshot`), its YAML
+//!   in a JSON string;
+//! - `audit`: the accessibility audit (`a11y::audit`) as a SARIF 2.1.0 log;
 //! - `input FORM`: do an [`Input`](crate::input::Input) in its text form
 //!   (`input click:120,40`), answered `ok` or `error: …`;
 //! - `locale identity|pseudo|pseudo-rtl|translated`: switch the tool locale (text
@@ -26,6 +29,12 @@ pub fn respond(harness: &mut Harness, line: &str) -> String {
     match verb {
         "ping" => "ok".into(),
         "semantics" => crate::a11y::to_json(&harness.accessibility()),
+        "aria" => {
+            let mut out = String::new();
+            crate::a11y::escape(&mut out, &harness.aria_snapshot());
+            out
+        }
+        "audit" => crate::a11y::audit::to_sarif(&harness.audit(), "app"),
         "input" => match crate::input::Input::parse(rest) {
             Ok(input) => match crate::input::Host::send(harness, input) {
                 Ok(()) => "ok".into(),

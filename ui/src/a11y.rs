@@ -20,6 +20,8 @@ use crate::alloc_prelude::*;
 use crate::paint::Bounds;
 use crate::open_enum;
 
+#[path = "a11y_aria.rs"]
+pub mod aria;
 #[path = "a11y_audit.rs"]
 pub mod audit;
 #[cfg(feature = "accesskit")]
@@ -342,7 +344,7 @@ impl Semantics {
     }
 }
 
-fn escape(out: &mut String, s: &str) {
+pub(crate) fn escape(out: &mut String, s: &str) {
     out.push('"');
     for c in s.chars() {
         match c {
