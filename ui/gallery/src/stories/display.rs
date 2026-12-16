@@ -575,3 +575,96 @@ const DESCRIPTION_LIST_CASES: &[Case] = &[
         code_says(&[".columns(1)", ".vertical()"]),
     ].concat() },
 ];
+
+pub(super) const CAROUSEL: Spec = Spec {
+    group: Group::Display, title: M::CarouselStory, name: "Carousel", key: "carousel slides slideshow gallery swipe", icon: IconName::Image, about: M::CarouselAbout,
+    parts: carousel, cases: CAROUSEL_CASES,
+};
+
+fn carousel<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let index = cx.input(0usize);
+    let (vertical, looping) = (cx.input(false), cx.input(false));
+    let canvas = rx::column().gap_3().w_full().max_w(px(360.0))
+        .child(live(move |cx| (cx[vertical], cx[looping]), move |_, (vertical, looping)| {
+            let mut carousel = Carousel::new(index).label(M::Places)
+                .slide(slide(M::Mountains, 0x4f46e5)).slide(slide(M::Lakes, 0x0e7490)).slide(slide(M::Forests, 0x15803d));
+            if vertical { carousel = carousel.vertical(); }
+            if looping { carousel = carousel.looping(); }
+            rx::div().id(Ids::Subject).w_full().h(px(200.0)).child(carousel).into()
+        }))
+        .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| M::OnSlide(cx[index] + 1))))
+        .into();
+    let code = cx.derive(move |cx| format!("Carousel::new(index).label(\"Places\"){}{}\n    .slide(mountains)\n    .slide(lakes)\n    .slide(forests)",
+        if cx[vertical] { ".vertical()" } else { "" }, if cx[looping] { ".looping()" } else { "" }));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(vertical, Arg::Vertical), bool_arg(looping, Arg::Looping)] }
+}
+
+/// A carousel's slide: a name on a color.
+fn slide<'b>(name: M, color: u32) -> rx::Element<'b> {
+    rx::div().size_full().items_center().justify_center().rounded_lg().bg(rgb(color)).text_color(rgb(0xffffff)).text_xl().font_semibold().child(rx::label(name))
+}
+
+const CAROUSEL_CASES: &[Case] = &[
+    Case { name: "Arrows move and stop at the ends", steps: || vec![
+        see("The first slide").check(C::text("#Ids::Value", "Slide 1")).check(C::shows("Mountains")),
+        s("click:@Next", "Go to the next").check(C::text("#Ids::Value", "Slide 2")),
+        s("click:@Next", "And the last").check(C::text("#Ids::Value", "Slide 3")),
+        s("click:@Next", "At the end it stops").check(C::text("#Ids::Value", "Slide 3")),
+        s("click:@Previous", "Back one").check(C::text("#Ids::Value", "Slide 2")),
+    ] },
+    Case { name: "Looping goes around", steps: || [
+        vec![
+            s("click:#Arg::Looping", "Let it loop").check(C::checked("#Arg::Looping", true)),
+            s("click:@Previous", "Back from the first: the last").check(C::text("#Ids::Value", "Slide 3")),
+            s("click:@Next", "On from the last: the first").check(C::text("#Ids::Value", "Slide 1")),
+        ],
+        code_says(&[".looping()"]),
+    ].concat() },
+    Case { name: "Vertical", steps: || [
+        vec![
+            s("click:#Arg::Vertical", "Stack the slides").check(C::checked("#Arg::Vertical", true)),
+            s("click:@Next", "Its arrows still move").check(C::text("#Ids::Value", "Slide 2")),
+        ],
+        code_says(&[".vertical()"]),
+    ].concat() },
+];
+
+pub(super) const CHART: Spec = Spec {
+    group: Group::Display, title: M::ChartStory, name: "Chart", key: "chart graph bar line area pie radar sankey plot", icon: IconName::ChartBar, about: M::ChartAbout,
+    parts: chart, cases: CHART_CASES,
+};
+
+/// A week's visits, by day.
+const WEEK: [(M, f32); 5] = [(M::Mon, 12.0), (M::Tue, 18.0), (M::Wed, 9.0), (M::Thu, 22.0), (M::Fri, 15.0)];
+
+fn chart<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let kind = cx.input(0u8);
+    let canvas = rx::div().id(Ids::Subject).w_full().max_w(px(420.0)).h(px(240.0)).child(live(move |cx| cx[kind], move |_, kind| match kind {
+        0 => Chart::bars(|_| WEEK.to_vec()).into(),
+        1 => Chart::lines(|_| WEEK.to_vec()).into(),
+        2 => Chart::areas(|_| WEEK.to_vec()).into(),
+        3 => Chart::pies(|_| WEEK.to_vec()).inner_radius(0.5).into(),
+        4 => Chart::radars(|_| WEEK.to_vec()).into(),
+        _ => Sankey::new(|_| alloc::vec![(M::Visits, M::Signups, 40.0f32), (M::Visits, M::Left, 60.0), (M::Signups, M::Paid, 12.0)], |_, n: &M| n.clone()).into(),
+    })).into();
+    let code = cx.derive(move |cx| String::from(match cx[kind] {
+        0 => "Chart::bars(|_| week())", 1 => "Chart::lines(|_| week())", 2 => "Chart::areas(|_| week())",
+        3 => "Chart::pies(|_| week()).inner_radius(0.5)", 4 => "Chart::radars(|_| week())",
+        _ => "Sankey::new(|_| vec![(\"Visits\", \"Sign-ups\", 40.0), …], |_, n| n)",
+    }));
+    Parts { canvas, code, controls: alloc::vec![choice(kind, Arg::Kind, &[M::Bars, M::Lines, M::Areas, M::Pie, M::Radar, M::Flow])] }
+}
+
+const CHART_CASES: &[Case] = &[
+    Case { name: "Every kind draws", steps: || [
+        vec![
+            see("Bars, named for a reader").check(C::shows("@Chart")),
+            s("click:Lines", "Lines").check(C::selected("Lines")).check(C::shows("@Chart")),
+            s("click:Areas", "Areas").check(C::shows("@Chart")),
+            s("click:Pie", "A pie").check(C::shows("@Chart")),
+            s("click:Radar", "A radar").check(C::shows("@Chart")),
+            s("click:Flow", "A flow between stages").check(C::selected("Flow")),
+        ],
+        code_says(&["Sankey::new"]),
+    ].concat() },
+];

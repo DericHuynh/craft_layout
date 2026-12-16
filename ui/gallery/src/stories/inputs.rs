@@ -721,3 +721,50 @@ const COLOR_PICKER_CASES: &[Case] = &[
         s("key:Enter", "Commit it").check(C::text("#Ids::Value", "Chosen: #00FF00")),
     ] },
 ];
+
+pub(super) const LIST: Spec = Spec {
+    group: Group::Inputs, title: M::ListStory, name: "List", key: "list listbox sections search choose", icon: IconName::Menu, about: M::ListAbout,
+    parts: list, cases: LIST_CASES,
+};
+
+/// The list's items, by section.
+const PRODUCE: [M; 5] = [M::Apple, M::Banana, M::Cherry, M::Carrot, M::Pea];
+
+fn list<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let selected = cx.input(None::<u8>);
+    let confirmed = cx.input(None::<u8>);
+    let searchable = cx.input(true);
+    let canvas = rx::column().gap_3().w_full().max_w(px(320.0))
+        .child(live(move |cx| cx[searchable], move |_, searchable| {
+            let mut list = List::labeled(selected, |_, i: &u8| PRODUCE[*i as usize].clone()).label(M::Produce)
+                .sections(|_| alloc::vec![ListSection::titled(M::Fruit, [0u8, 1, 2]), ListSection::titled(M::Vegetables, [3u8, 4])])
+                .disabled_items(|_, i| *i == 2)
+                .on_confirm(move |cx, i| cx[confirmed] = Some(*i))
+                .id(Ids::Subject).h(px(260.0));
+            if searchable { list = list.searchable(); }
+            list.into()
+        }))
+        .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| match cx[confirmed] { Some(i) => PRODUCE[i as usize].clone(), None => M::NothingConfirmed })))
+        .into();
+    let code = cx.derive(move |cx| format!("List::labeled(selected, |_, i| name(i))\n    .sections(|_| vec![\n        ListSection::titled(\"Fruit\", [0, 1, 2]),\n        ListSection::titled(\"Vegetables\", [3, 4]),\n    ])\n    .disabled_items(|_, i| *i == 2){}\n    .on_confirm(|cx, i| …)",
+        if cx[searchable] { "\n    .searchable()" } else { "" }));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(searchable, Arg::Searchable)] }
+}
+
+const LIST_CASES: &[Case] = &[
+    Case { name: "Choose and confirm", steps: || vec![
+        see("Two sections").check(C::shows("Fruit")).check(C::shows("Vegetables")).check(C::text("#Ids::Value", "Nothing confirmed")),
+        s("click:Banana", "Choose one").check(C::selected("Banana")),
+        s("key:Down", "The arrows move the choice past a disabled one").check(C::selected("Carrot")),
+        s("key:Enter", "Enter confirms it").check(C::text("#Ids::Value", "Carrot")),
+    ] },
+    Case { name: "Search", steps: || vec![
+        s("click:#Ids::Subject / Part::Search", "Put the caret in the search"),
+        s("type:pe", "Type part of a name").check(C::shows("Pea")).check(C::hides("Banana")).check(C::hides("Apple")),
+        s("key:Backspace", "Take a letter back").check(C::shows("Apple")),
+    ] },
+    Case { name: "Without a search", steps: || [
+        vec![s("click:#Arg::Searchable", "Turn the search off").check(C::checked("#Arg::Searchable", false)).check(C::hides("#Ids::Subject / Part::Search"))],
+        code_says(&["List::labeled"]),
+    ].concat() },
+];

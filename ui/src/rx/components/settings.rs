@@ -66,6 +66,10 @@ impl<'b> SettingsPage<'b> {
     pub fn groups(mut self, groups: impl IntoIterator<Item = SettingsGroup<'b>>) -> Self { self.groups.extend(groups); self }
 }
 
+/// The width (logical pixels) under which the pages' list stacks above
+/// the settings.
+const STACKED: f32 = 520.0;
+
 /// A settings screen.
 ///
 /// A settings screen, after the kit's `Settings`: pages in a list down
@@ -78,6 +82,9 @@ impl<'b> SettingsPage<'b> {
 /// the page while it has some, and else moves to the first page that does;
 /// the list then shows only pages with matches. Escape in the search field
 /// clears it, and when it is empty passes on (to a dialog around it).
+///
+/// Narrower than 520 pixels (a phone), the list goes above the settings,
+/// as wide as they are.
 pub struct Settings<'b> {
     pages: Vec<SettingsPage<'b>>,
     page: Option<Binding<'b, usize>>,
@@ -167,14 +174,19 @@ impl<'b> From<Settings<'b>> for View<'b> {
                 found
             };
             // The list of pages, and under the chosen one its titled groups.
-            let search = div().on(crate::rx::KeyDown, move |cx, event| {
+            let search = div().part(crate::name::Part::Search).on(crate::rx::KeyDown, move |cx, event| {
                 if event.key == crate::events::Key::Escape && !cx[query].is_empty() {
                     cx[query].clear();
                     event.stop_propagation();
                 }
             }).child(crate::rx::text_input::TextInput::new(query).placeholder(crate::strings::KitMessage::Search));
-            let mut nav = crate::rx::column().gap_1().role(Role::Navigation).w(crate::style::px(220.0)).p_3()
-                .border_r_1().border_color(crate::style::Sides::ALL, colors.border)
+            // Narrower than `STACKED` (a phone), the pages' list goes above
+            // what they hold, full width, so neither is squeezed.
+            let frame = cx.bounds_cell();
+            let stacked = move |cx: &Ctx<'b>| { let w = cx[frame].width; w > 0.0 && w < STACKED };
+            let mut nav = crate::rx::column().gap_1().role(Role::Navigation).p_3().flex_shrink_0()
+                .border_color(crate::style::Sides::ALL, colors.border)
+                .style_with(move |cx, s| if stacked(cx) { s.w_full().border_b_1() } else { s.w(crate::style::px(220.0)).border_r_1() })
                 .child(search);
             if let Some(name) = name.clone() { nav = nav.aria_label(name); }
             let mut content = crate::rx::column().gap_6().p_6();
@@ -237,9 +249,11 @@ impl<'b> From<Settings<'b>> for View<'b> {
             }
             let nothing = move |cx: &Ctx<'b>| !cx[query].trim().is_empty() && !page_has(cx).iter().any(|&h| h);
             content = content.child(crate::rx::show(nothing).then(|_| div().text_sm().text_color(crate::theme::colors().muted_foreground).child(crate::rx::label(crate::strings::KitMessage::NoMatches)).into()));
-            let mut root = crate::rx::row().size_full()
+            let mut root = crate::rx::row().size_full().bounds(frame)
+                .style_with(move |cx, s| if stacked(cx) { s.flex_col() } else { s })
                 .child(nav)
-                .child(div().h_full().min_w_0().on(crate::rx::Wheel, move |cx, _| if cx[clicked].is_some() { cx[clicked] = None })
+                .child(div().min_w_0().min_h_0().on(crate::rx::Wheel, move |cx, _| if cx[clicked].is_some() { cx[clicked] = None })
+                    .style_with(move |cx, s| if stacked(cx) { s.w_full() } else { s.h_full() })
                     .child(ScrollArea::new(content).offset(offset)).flex_1());
             if let Some(name) = name { root = root.aria_label(name); }
             root.id = id;

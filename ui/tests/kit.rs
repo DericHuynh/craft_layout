@@ -2982,6 +2982,17 @@ mod resizable {
         assert_eq!(widths(&app), (300.0, 100.0), "the first panel's maximum");
     }
 
+    /// A press on the handle let go where it began (a click) resizes
+    /// nothing, so it reports nothing.
+    #[test]
+    fn a_click_on_the_handle_reports_no_resize() {
+        let resized: Rc<std::cell::RefCell<Vec<Vec<f32>>>> = Default::default();
+        let mut app = group(resized.clone(), HostCell::new(401.0));
+        app.click(Role::Separator.named(craft_ui::strings::KitMessage::ResizeHandle));
+        assert_eq!(widths(&app), (200.0, 200.0));
+        assert!(resized.borrow().is_empty(), "reported {:?}", resized.borrow());
+    }
+
     /// `fixed_panel_keeps_its_size_across_a_container_resize`.
     #[test]
     fn a_fixed_panel_keeps_its_size_when_the_group_widens() {
@@ -3079,6 +3090,26 @@ mod settings {
 
     fn item<'b>(label: &'static str, keyword: &'static str) -> SettingsItem<'b> {
         SettingsItem::new(Text::untranslated(label), div().w(px(40.0)).h(px(20.0))).keywords([Text::untranslated(keyword)])
+    }
+
+    /// On a phone the list of pages goes above the settings, full width,
+    /// and each setting's control stays in view.
+    #[test]
+    fn on_a_narrow_screen_the_pages_go_above() {
+        let app = Harness::rx(360.0, 600.0, |cx| {
+            let on = cx.input(false);
+            Settings::new()
+                .page(SettingsPage::new(Text::untranslated("General")).group(SettingsGroup::new()
+                    .item(SettingsItem::new(Text::untranslated("Notifications"), Switch::new(on).id(Ids::Value)))))
+                .page(SettingsPage::new(Text::untranslated("Editor")))
+                .into()
+        });
+        let (list, control) = (node(&app, Role::Navigation).bounds, app.bounds(Ids::Value));
+        assert_eq!(list.width, 360.0, "the list is as wide as the screen");
+        assert!(control.y >= list.y + list.height, "the settings are under it: {list:?} {control:?}");
+        assert!(control.x + control.width <= 360.0, "the control is in view: {control:?}");
+        let wide = Harness::rx(1000.0, 600.0, |_| Settings::new().page(SettingsPage::new(Text::untranslated("General"))).into());
+        assert_eq!(node(&wide, Role::Navigation).bounds.width, 220.0, "wide, it is down the side");
     }
 
     fn settings(dismissed: Rc<Cell<u32>>, tall: bool) -> Harness {

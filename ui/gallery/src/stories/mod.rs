@@ -43,11 +43,11 @@ stories! {
     Button => actions::BUTTON, Tabs => actions::TABS, ToggleGroup => actions::TOGGLE_GROUP, Menu => actions::MENU, Toggle => actions::TOGGLE,
     Switch => inputs::SWITCH, Checkbox => inputs::CHECKBOX, Slider => inputs::SLIDER, Rating => inputs::RATING, TextField => inputs::TEXT_FIELD, Combobox => inputs::COMBOBOX,
     Label => inputs::LABEL, Field => inputs::FIELD, RadioGroup => inputs::RADIO_GROUP, Fieldset => inputs::FIELDSET, Calendar => inputs::CALENDAR,
-    Select => inputs::SELECT, NumberInput => inputs::NUMBER_INPUT, OtpInput => inputs::OTP_INPUT, TimeField => inputs::TIME_FIELD, DatePicker => inputs::DATE_PICKER, ColorPicker => inputs::COLOR_PICKER,
+    Select => inputs::SELECT, NumberInput => inputs::NUMBER_INPUT, OtpInput => inputs::OTP_INPUT, TimeField => inputs::TIME_FIELD, DatePicker => inputs::DATE_PICKER, ColorPicker => inputs::COLOR_PICKER, List => inputs::LIST,
     Tag => display::TAG, Progress => display::PROGRESS, Spinner => display::SPINNER, Alert => display::ALERT, Avatar => display::AVATAR, Kbd => display::KBD, Typography => display::TYPOGRAPHY, Toast => display::TOAST, Table => display::TABLE,
-    Badge => display::BADGE, Separator => display::SEPARATOR, Skeleton => display::SKELETON, Empty => display::EMPTY, DescriptionList => display::DESCRIPTION_LIST,
-    Card => layout::CARD, AspectRatio => layout::ASPECT_RATIO, Collapsible => layout::COLLAPSIBLE, ControlSizes => layout::CONTROL_SIZES, Accordion => layout::ACCORDION, GroupBox => layout::GROUP_BOX, Toolbar => layout::TOOLBAR,
-    Stepper => navigation::STEPPER, Breadcrumb => navigation::BREADCRUMB, Sidebar => navigation::SIDEBAR, Pagination => navigation::PAGINATION, Link => navigation::LINK, MenuBar => navigation::MENU_BAR,
+    Badge => display::BADGE, Separator => display::SEPARATOR, Skeleton => display::SKELETON, Empty => display::EMPTY, DescriptionList => display::DESCRIPTION_LIST, Carousel => display::CAROUSEL, Chart => display::CHART,
+    Card => layout::CARD, AspectRatio => layout::ASPECT_RATIO, Collapsible => layout::COLLAPSIBLE, ControlSizes => layout::CONTROL_SIZES, Accordion => layout::ACCORDION, GroupBox => layout::GROUP_BOX, Toolbar => layout::TOOLBAR, Resizable => layout::RESIZABLE, ScrollArea => layout::SCROLL_AREA, TitleBar => layout::TITLE_BAR, StatusBar => layout::STATUS_BAR, Header => layout::HEADER,
+    Stepper => navigation::STEPPER, Breadcrumb => navigation::BREADCRUMB, Sidebar => navigation::SIDEBAR, Pagination => navigation::PAGINATION, Link => navigation::LINK, MenuBar => navigation::MENU_BAR, Tree => navigation::TREE, Settings => navigation::SETTINGS,
     Dialog => overlays::DIALOG, AlertDialog => overlays::ALERT_DIALOG, Popover => overlays::POPOVER, Tooltip => overlays::TOOLTIP, HoverCard => overlays::HOVER_CARD, Sheet => overlays::SHEET, ContextMenu => overlays::CONTEXT_MENU, CommandPalette => overlays::COMMAND,
 }
 
@@ -450,7 +450,85 @@ pub enum StoryMsg {
     #[text("Toggle")] ToggleStory,
     #[text("A button that stays pressed until it is pressed again.")] ToggleAbout,
     #[text("Undone")] UndidIt,
+    #[text("Carousel")] CarouselStory,
+    #[text("Slides shown one at a time: the arrows, the dots, the arrow keys and a drag move between them.")] CarouselAbout,
+    #[text("Places")] Places,
+    #[text("Mountains")] Mountains,
+    #[text("Lakes")] Lakes,
+    #[text("Forests")] Forests,
+    #[text("Slide {0}")] OnSlide(usize),
+    #[text("Chart")] ChartStory,
+    #[text("Bars, lines, areas, a pie, a radar or a flow from rows of data, with a tooltip on hover and a summary for screen readers.")] ChartAbout,
+    #[text("Mon")] Mon,
+    #[text("Tue")] Tue,
+    #[text("Wed")] Wed,
+    #[text("Thu")] Thu,
+    #[text("Fri")] Fri,
+    #[text("Visits")] Visits,
+    #[text("Sign-ups")] Signups,
+    #[text("Left")] Left,
+    #[text("Paid")] Paid,
+    #[text("Bars")] Bars,
+    #[text("Lines")] Lines,
+    #[text("Areas")] Areas,
+    #[text("Pie")] Pie,
+    #[text("Radar")] Radar,
+    #[text("Flow")] Flow,
+    #[text("List")] ListStory,
+    #[text("Items to choose from, in titled sections, moved through with the arrow keys and searched as you type.")] ListAbout,
+    #[text("Produce")] Produce,
+    #[text("Fruit")] Fruit,
+    #[text("Vegetables")] Vegetables,
+    #[text("Apple")] Apple,
+    #[text("Banana")] Banana,
+    #[text("Cherry")] Cherry,
+    #[text("Carrot")] Carrot,
+    #[text("Pea")] Pea,
+    #[text("Nothing confirmed")] NothingConfirmed,
+    #[text("Tree")] TreeStory,
+    #[text("Nested items that open and close, chosen with a click or the arrow keys, as a file explorer shows them.")] TreeAbout,
+    #[text("Files")] Files,
+    #[text("Opened {0}")] OpenedFile(String),
+    #[text("Nothing opened")] NothingOpened,
+    #[text("Settings")] SettingsStory,
+    #[text("Pages of settings in groups, with a search that finds a setting on any page by its name or keywords.")] SettingsAbout,
+    #[text("Preferences")] Preferences,
+    #[text("General")] General,
+    #[text("Sounds")] Sounds,
+    #[text("Show a banner when a message arrives.")] NotificationsAbout,
+    #[text("Appearance")] Appearance,
+    #[text("Theme")] Theme,
+    #[text("Dark mode")] DarkMode,
+    #[text("night")] Night,
+    #[text("Density")] Density,
+    #[text("Tight spacing")] TightSpacing,
+    #[text("Resizable")] ResizableStory,
+    #[text("Panels side by side or stacked, with a handle between them to drag or move with the arrow keys, each within its range.")] ResizableAbout,
+    #[text("Navigator")] Navigator,
+    #[text("Editor")] Editor,
+    #[text("Resized {0} times")] Resizes(usize),
+    #[text("Scroll area")] ScrollAreaStory,
+    #[text("Content that scrolls in a fixed space, with a thin scrollbar shown while it moves or always.")] ScrollAreaAbout,
+    #[text("Line {0}")] LineN(usize),
+    #[text("Scrolled {0} px")] ScrolledBy(u32),
+    #[text("While scrolling")] WhileScrolling,
+    #[text("Always")] Always,
+    #[text("Title bar")] TitleBarStory,
+    #[text("A window's own title bar: it moves the window, maximizes it on a double press, and draws the window's buttons where the system draws none.")] TitleBarAbout,
+    #[text("Status bar")] StatusBarStory,
+    #[text("A bar at the foot of a window with items at its start and end.")] StatusBarAbout,
+    #[text("Ready")] Ready,
+    #[text("Ln {0}, Col {1}")] LineCol(u32, u32),
+    #[text("Encoding")] Encoding,
+    #[text("UTF-8")] Utf8,
+    #[text("UTF-16")] Utf16,
+    #[text("Header")] HeaderStory,
+    #[text("A page's top bar: something at its start, a title, and actions at its end.")] HeaderAbout,
+    #[text("Back")] Back,
+    #[text("Went back")] WentBack,
     #[text("no rows")] ArgEmpty,
+    #[text("scrollbar")] ArgScrollbar,
+    #[text("looping")] ArgLooping,
     #[text("pages")] ArgPages,
     #[text("compact")] ArgCompact,
     #[text("variant")] ArgGroupVariant,
@@ -509,16 +587,18 @@ struct Case {
     steps: fn() -> Vec<ScriptStep>,
 }
 
-/// The ids this file names.
+/// The ids this file names. In a story's canvas: `Subject`, the component;
+/// `Value`, what it reports; `Control`, one control inside the component a
+/// test acts on where its name would match more than it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Ids { Stage, Panel, Width, CodeBlock, Subject, ControlsTab, CodeTab, RunAll, Run(u8), Case(u8), Step(u8, u8), Shot, Value }
+pub enum Ids { Stage, Panel, Width, CodeBlock, Subject, ControlsTab, CodeTab, RunAll, Run(u8), Case(u8), Step(u8, u8), Shot, Value, Control }
 
 impl Names<kind::Id> for Ids {}
 
 /// A story's argument: what its control is labelled, and the control's id
 /// (`click:#Arg::Label`), so a test finds it whatever else the page holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable }
+pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable }
 
 impl Names<kind::Id> for Arg {}
 
@@ -536,7 +616,7 @@ impl Arg {
             Arg::Beside => M::ArgBeside, Arg::Error => M::ArgError, Arg::ReadOnly => M::ArgReadOnly, Arg::Affixes => M::ArgAffixes,
             Arg::ShowValue => M::ArgShowValue, Arg::Indicator => M::ArgIndicator,
             Arg::Position => M::ArgPosition, Arg::Action => M::ArgAction, Arg::Destructive => M::ArgDestructive, Arg::FirstDay => M::ArgFirstDay,
-            Arg::Edge => M::ArgEdge, Arg::Checkboxes => M::ArgCheckboxes, Arg::Empty => M::ArgEmpty, Arg::Pages => M::ArgPages, Arg::Compact => M::ArgCompact, Arg::GroupVariant => M::ArgGroupVariant, Arg::Multiple => M::ArgMultiple, Arg::Columns => M::ArgColumns, Arg::Bordered => M::ArgBordered, Arg::Dashed => M::ArgDashed, Arg::Dot => M::ArgDot, Arg::SheetEdge => M::ArgSheetEdge, Arg::Danger => M::ArgDanger, Arg::Centered => M::ArgCentered, Arg::Range => M::ArgRange, Arg::Cycle => M::ArgCycle, Arg::Precision => M::ArgPrecision, Arg::Masked => M::ArgMasked, Arg::Length => M::ArgLength, Arg::Digits => M::ArgDigits, Arg::Clearable => M::ArgClearable, Arg::Searchable => M::ArgSearchable,
+            Arg::Edge => M::ArgEdge, Arg::Checkboxes => M::ArgCheckboxes, Arg::Empty => M::ArgEmpty, Arg::Scrollbar => M::ArgScrollbar, Arg::Looping => M::ArgLooping, Arg::Pages => M::ArgPages, Arg::Compact => M::ArgCompact, Arg::GroupVariant => M::ArgGroupVariant, Arg::Multiple => M::ArgMultiple, Arg::Columns => M::ArgColumns, Arg::Bordered => M::ArgBordered, Arg::Dashed => M::ArgDashed, Arg::Dot => M::ArgDot, Arg::SheetEdge => M::ArgSheetEdge, Arg::Danger => M::ArgDanger, Arg::Centered => M::ArgCentered, Arg::Range => M::ArgRange, Arg::Cycle => M::ArgCycle, Arg::Precision => M::ArgPrecision, Arg::Masked => M::ArgMasked, Arg::Length => M::ArgLength, Arg::Digits => M::ArgDigits, Arg::Clearable => M::ArgClearable, Arg::Searchable => M::ArgSearchable,
         }
     }
 }

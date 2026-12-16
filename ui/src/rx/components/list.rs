@@ -215,7 +215,7 @@ impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
                     event.stop_propagation();
                 });
             if let Some(q) = query {
-                root = root.child(crate::rx::text_input::TextInput::new(q).placeholder(placeholder));
+                root = root.child(div().part(crate::name::Part::Search).child(crate::rx::text_input::TextInput::new(q).placeholder(placeholder)));
             }
             let mut listbox = crate::rx::column().role(Role::Listbox).focusable();
             if let Some(name) = name { listbox = listbox.aria_label(name); }

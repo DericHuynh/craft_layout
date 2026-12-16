@@ -209,7 +209,7 @@ pub enum Part {
     Cancel,
     /// A list of options.
     List,
-    /// A search field.
+    /// A search field (a list's, a select's, a settings screen's).
     Search,
     /// The item at an index (a radio, an option).
     Item(u32),

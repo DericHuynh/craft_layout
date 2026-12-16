@@ -279,3 +279,173 @@ const TOOLBAR_CASES: &[Case] = &[
         s("key:Enter", "Use it").check(C::text("#Ids::Value", "Undone")),
     ] },
 ];
+
+pub(super) const RESIZABLE: Spec = Spec {
+    group: Group::Layout, title: M::ResizableStory, name: "Resizable", key: "resizable split panes panels splitter", icon: IconName::PanelLeft, about: M::ResizableAbout,
+    parts: resizable, cases: RESIZABLE_CASES,
+};
+
+fn resizable<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let vertical = cx.input(false);
+    let resized = cx.input(0usize);
+    let canvas = rx::column().gap_3().w_full().max_w(px(480.0))
+        .child(live(move |cx| cx[vertical], move |_, vertical| {
+            let group = if vertical { Resizable::vertical() } else { Resizable::horizontal() };
+            rx::div().id(Ids::Subject).w_full().h(px(200.0)).rounded_lg().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
+                .child(group
+                    .panel(ResizablePanel::new(pane(M::Navigator)).size(px(140.0)).range(80.0, 260.0))
+                    .panel(ResizablePanel::new(pane(M::Editor)))
+                    .on_resize(move |cx, _| cx[resized] += 1))
+                .into()
+        }))
+        .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| M::Resizes(cx[resized]))))
+        .into();
+    let code = cx.derive(move |cx| format!("Resizable::{}()\n    .panel(ResizablePanel::new(navigator).size(px(140.0)).range(80.0, 260.0))\n    .panel(ResizablePanel::new(editor))\n    .on_resize(|cx, sizes| …)",
+        if cx[vertical] { "vertical" } else { "horizontal" }));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(vertical, Arg::Vertical)] }
+}
+
+/// A resizable story's panel: its name, centered.
+fn pane<'b>(name: M) -> rx::Element<'b> {
+    rx::div().size_full().p_3().items_center().justify_center().bg(colors().muted).text_sm().child(rx::label(name))
+}
+
+const RESIZABLE_CASES: &[Case] = &[
+    Case { name: "Keys move the handle", steps: || vec![
+        see("Two panels and a handle").check(C::shows("Navigator")).check(C::shows("Editor")).check(C::shows("@Resize")),
+        s("click:@Resize", "Take the handle"),
+        s("key:Right", "Right widens the first panel").check(C::text("#Ids::Value", "Resized 1 times")),
+        s("key:Left", "Left narrows it").check(C::text("#Ids::Value", "Resized 2 times")),
+    ] },
+    Case { name: "Vertical", steps: || [
+        vec![
+            s("click:#Arg::Vertical", "Stack the panels").check(C::checked("#Arg::Vertical", true)),
+            s("click:@Resize", "Take the handle"),
+            s("key:Down", "Down moves it").check(C::text("#Ids::Value", "Resized 1 times")),
+        ],
+        code_says(&["Resizable::vertical()"]),
+    ].concat() },
+];
+
+pub(super) const SCROLL_AREA: Spec = Spec {
+    group: Group::Layout, title: M::ScrollAreaStory, name: "Scroll area", key: "scroll area scrollbar overflow", icon: IconName::ChevronsUpDown, about: M::ScrollAreaAbout,
+    parts: scroll_area, cases: SCROLL_AREA_CASES,
+};
+
+fn scroll_area<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let always = cx.input(0u8);
+    // Built again when the bar's setting changes: the area starts at the top.
+    let canvas = rx::div().w_full().max_w(px(320.0)).child(live(move |cx| cx[always], move |cx, always| {
+        let offset = cx.input((0.0f32, 0.0f32));
+        let mut lines = rx::column();
+        for i in 1..=30usize { lines = lines.child(rx::div().px_3().py_1().text_sm().child(rx::label(M::LineN(i)))); }
+        rx::column().gap_3()
+            .child(rx::div().id(Ids::Subject).w_full().h(px(180.0)).rounded_lg().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
+                .child(ScrollArea::new(lines).offset(offset).show(if always == 1 { ScrollbarShow::Always } else { ScrollbarShow::Scrolling })))
+            .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| M::ScrolledBy((cx[offset].1 + 0.5) as u32))))
+            .into()
+    })).into();
+    let code = cx.derive(move |cx| format!("ScrollArea::new(lines).offset(offset){}", if cx[always] == 1 { ".show(ScrollbarShow::Always)" } else { "" }));
+    Parts { canvas, code, controls: alloc::vec![choice(always, Arg::Scrollbar, &[M::WhileScrolling, M::Always])] }
+}
+
+const SCROLL_AREA_CASES: &[Case] = &[
+    Case { name: "Scrolls its content", steps: || vec![
+        see("At the top").check(C::text("#Ids::Value", "Scrolled 0 px")),
+        s("scroll:#Ids::Subject:120", "Scroll down").check(C::hides("Scrolled 0 px")),
+        s("scroll:#Ids::Subject:-1000", "And back to the top").check(C::text("#Ids::Value", "Scrolled 0 px")),
+    ] },
+    Case { name: "A scrollbar always shown", steps: || [
+        vec![s("click:Always", "Always show the bar").check(C::selected("Always"))],
+        code_says(&["ScrollbarShow::Always"]),
+    ].concat() },
+];
+
+pub(super) const TITLE_BAR: Spec = Spec {
+    group: Group::Layout, title: M::TitleBarStory, name: "Title bar", key: "title bar window chrome frame", icon: IconName::Maximize, about: M::TitleBarAbout,
+    parts: title_bar, cases: TITLE_BAR_CASES,
+};
+
+fn title_bar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let title = cx.input(String::from("Untitled"));
+    let canvas = rx::div().id(Ids::Subject).w_full().rounded_lg().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
+        .child(TitleBar::new().child(rx::div().flex_1().px_3().text_sm().font_medium().child(rx::text(move |cx| Text::data(cx[title].clone())))))
+        .child(rx::div().h(px(120.0)).bg(colors().muted))
+        .into();
+    let code = cx.derive(move |cx| format!("TitleBar::new().child(label({}))", quoted(&cx[title])));
+    Parts { canvas, code, controls: alloc::vec![text_arg(title, Arg::Title)] }
+}
+
+const TITLE_BAR_CASES: &[Case] = &[
+    Case { name: "Holds a title", steps: || [
+        vec![
+            see("Its title").check(C::shows("Untitled")),
+            s("click:#Arg::Title", "Put the caret in the title"),
+            s("key:End", "Go to its end"),
+            s("key:shift-Home", "Select all of it"),
+            s("type:Report.md", "Name the window").check(C::shows("Report.md")),
+        ],
+        code_says(&["\"Report.md\""]),
+    ].concat() },
+];
+
+pub(super) const STATUS_BAR: Spec = Spec {
+    group: Group::Layout, title: M::StatusBarStory, name: "Status bar", key: "status bar footer editor", icon: IconName::PanelBottom, about: M::StatusBarAbout,
+    parts: status_bar, cases: STATUS_BAR_CASES,
+};
+
+fn status_bar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let wide = cx.input(false);
+    let canvas = rx::div().id(Ids::Subject).w_full().rounded_lg().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
+        .child(rx::div().h(px(120.0)).bg(colors().background))
+        .child(StatusBar::new()
+            .left(rx::row().gap_1().items_center().text_xs().child(rx::icon(IconName::CircleCheck)).child(rx::label(M::Ready)))
+            .right(rx::div().text_xs().child(rx::label(M::LineCol(4, 12))))
+            .right(Button::new(rx::Text::from(M::Encoding)).ghost().with_size(Size::XSmall).id(Ids::Value)
+                .on_click(move |cx| cx[wide] = !cx[wide]))
+            .right(rx::div().text_xs().child(rx::text(move |cx| if cx[wide] { M::Utf16 } else { M::Utf8 }))))
+        .into();
+    let code = cx.derive(|_| String::from("StatusBar::new()\n    .left(row().child(icon(IconName::CircleCheck)).child(\"Ready\"))\n    .right(label(\"Ln 4, Col 12\"))\n    .right(Button::new(\"Encoding\").ghost())"));
+    Parts { canvas, code, controls: alloc::vec![] }
+}
+
+const STATUS_BAR_CASES: &[Case] = &[
+    Case { name: "Items at both ends", steps: || vec![
+        see("Its items").check(C::shows("Ready")).check(C::shows("Ln 4, Col 12")).check(C::shows("UTF-8")),
+        s("click:#Ids::Value", "Its controls work").check(C::shows("UTF-16")),
+    ] },
+];
+
+pub(super) const HEADER: Spec = Spec {
+    group: Group::Layout, title: M::HeaderStory, name: "Header", key: "header app bar top bar navigation", icon: IconName::PanelRight, about: M::HeaderAbout,
+    parts: header, cases: HEADER_CASES,
+};
+
+fn header<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let title = cx.input(String::from("Inbox"));
+    let back = cx.input(false);
+    let canvas = rx::column().gap_3().w_full().max_w(px(420.0))
+        .child(rx::div().id(Ids::Subject).w_full().rounded_lg().border_1().border_color(Sides::ALL, colors().border).overflow_hidden()
+            .child(live(move |cx| cx[title].clone(), move |_, title| Header::new()
+                .start(Button::new(M::Back).icon(IconName::ChevronLeft).ghost().on_click(move |cx| cx[back] = true))
+                .title(Text::data(title))
+                .end(Button::new(M::EditStr).ghost())
+                .into())))
+        .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| if cx[back] { M::WentBack } else { M::Waiting })))
+        .into();
+    let code = cx.derive(move |cx| format!("Header::new()\n    .start(Button::new(\"Back\").icon(IconName::ChevronLeft).ghost())\n    .title({})\n    .end(Button::new(\"Edit\").ghost())", quoted(&cx[title])));
+    Parts { canvas, code, controls: alloc::vec![text_arg(title, Arg::Title)] }
+}
+
+const HEADER_CASES: &[Case] = &[
+    Case { name: "Start, title and end", steps: || [
+        vec![
+            see("Its title").check(C::shows("Inbox")),
+            s("click:Back", "Its start button works").check(C::shows("Went back")),
+            s("click:#Arg::Title", "Put the caret in the title"),
+            s("key:End", "Go to its end"),
+            s("type: (3)", "Change the title").check(C::shows("Inbox (3)")),
+        ],
+        code_says(&[".title(\"Inbox (3)\")"]),
+    ].concat() },
+];

@@ -847,7 +847,7 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
                 event.stop_propagation();
             });
         if searchable {
-            list = list.child(crate::rx::text_input::TextInput::new(query).placeholder(crate::strings::KitMessage::Search));
+            list = list.child(div().part(crate::name::Part::Search).child(crate::rx::text_input::TextInput::new(query).placeholder(crate::strings::KitMessage::Search)));
         }
         let options = crate::rx::keyed(move |cx| matches(crate::rx::outer(cx)).into_iter().map(|i| (i, i)), move |row| {
             let at = row.cx[row.item];

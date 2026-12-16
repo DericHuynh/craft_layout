@@ -222,3 +222,76 @@ const MENU_BAR_CASES: &[Case] = &[
         s("key:Escape", "Escape closes it").check(C::hides("Redo")),
     ] },
 ];
+
+pub(super) const TREE: Spec = Spec {
+    group: Group::Navigation, title: M::TreeStory, name: "Tree", key: "tree file explorer folders outline", icon: IconName::Folder, about: M::TreeAbout,
+    parts: tree, cases: TREE_CASES,
+};
+
+fn tree<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let selected = cx.input(None::<&'static str>);
+    let opened = cx.input(None::<&'static str>);
+    let item = |name: &'static str| TreeItem::new(name, Text::data(String::from(name)));
+    let canvas = rx::column().gap_3().w_full().max_w(px(300.0))
+        .child(Tree::new(selected, move |_| alloc::vec![
+            item("src").child(item("main.rs")).child(item("ui").child(item("view.rs"))),
+            item("target").disabled(true),
+            item("README.md"),
+        ]).label(M::Files).on_confirm(move |cx, k| cx[opened] = Some(*k)).id(Ids::Subject))
+        .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| match cx[opened] { Some(k) => M::OpenedFile(String::from(k)), None => M::NothingOpened })))
+        .into();
+    let code = cx.derive(|_| String::from("Tree::new(selected, |_| vec![\n    TreeItem::new(\"src\", \"src\")\n        .child(TreeItem::new(\"main.rs\", \"main.rs\"))\n        .child(TreeItem::new(\"ui\", \"ui\").child(…)),\n    TreeItem::new(\"target\", \"target\").disabled(true),\n    TreeItem::new(\"README.md\", \"README.md\"),\n])\n.on_confirm(|cx, file| open(file))"));
+    Parts { canvas, code, controls: alloc::vec![] }
+}
+
+const TREE_CASES: &[Case] = &[
+    Case { name: "Open folders", steps: || vec![
+        see("Folders closed").check(C::expanded("src", false)).check(C::hides("main.rs")),
+        s("click:src", "Open a folder").check(C::expanded("src", true)).check(C::shows("main.rs")).check(C::selected("src")),
+        s("click:ui", "And one inside it").check(C::shows("view.rs")),
+        s("click:src", "Close the outer one").check(C::hides("main.rs")).check(C::hides("view.rs")),
+    ] },
+    Case { name: "Keys move and open", steps: || vec![
+        s("click:README.md", "Choose a file").check(C::selected("README.md")),
+        s("key:Enter", "Enter opens it").check(C::text("#Ids::Value", "Opened README.md")),
+        s("key:Home", "Home goes to the first").check(C::selected("src")),
+        s("key:Right", "Right opens a folder").check(C::expanded("src", true)),
+        s("key:Down", "Down goes into it").check(C::selected("main.rs")),
+    ] },
+];
+
+pub(super) const SETTINGS: Spec = Spec {
+    group: Group::Navigation, title: M::SettingsStory, name: "Settings", key: "settings preferences pages search", icon: IconName::Settings, about: M::SettingsAbout,
+    parts: settings, cases: SETTINGS_CASES,
+};
+
+fn settings<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let page = cx.input(0usize);
+    let (notify, sounds, dark, compact) = (cx.input(true), cx.input(false), cx.input(false), cx.input(false));
+    let canvas = rx::column().gap_3().w_full()
+        .child(rx::div().w_full().h(px(320.0)).child(Settings::new().selected(page).label(M::Preferences).id(Ids::Subject)
+            .page(SettingsPage::new(M::General).icon(IconName::Settings).group(SettingsGroup::new()
+                .item(SettingsItem::new(M::Notifications, Switch::new(notify).accessibility_label(M::Notifications)).description(M::NotificationsAbout))
+                .item(SettingsItem::new(M::Sounds, Switch::new(sounds).accessibility_label(M::Sounds)))))
+            .page(SettingsPage::new(M::Appearance).icon(IconName::Palette).groups([
+                SettingsGroup::new().title(M::Theme).item(SettingsItem::new(M::DarkMode, Switch::new(dark).accessibility_label(M::DarkMode).id(Ids::Control)).keywords([M::Night])),
+                SettingsGroup::new().title(M::Density).item(SettingsItem::new(M::TightSpacing, Switch::new(compact).accessibility_label(M::TightSpacing))),
+            ]))))
+        .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| M::OnPage(cx[page] + 1))))
+        .into();
+    let code = cx.derive(|_| String::from("Settings::new().selected(page)\n    .page(SettingsPage::new(\"General\").group(SettingsGroup::new()\n        .item(SettingsItem::new(\"Notifications\", Switch::new(notify)))))\n    .page(SettingsPage::new(\"Appearance\").groups([\n        SettingsGroup::new().title(\"Theme\")\n            .item(SettingsItem::new(\"Dark mode\", Switch::new(dark)).keywords([\"night\"])),\n    ]))"));
+    Parts { canvas, code, controls: alloc::vec![] }
+}
+
+const SETTINGS_CASES: &[Case] = &[
+    Case { name: "Pages", steps: || vec![
+        see("The first page").check(C::text("#Ids::Value", "Page 1")).check(C::shows("@Notifications")),
+        s("click:@Appearance", "Go to another page").check(C::text("#Ids::Value", "Page 2")).check(C::shows("@Dark mode")),
+        s("click:#Ids::Control", "Its controls work").check(C::checked("Dark mode", true)),
+    ] },
+    Case { name: "Search every page", steps: || vec![
+        s("click:#Ids::Subject / Part::Search", "Put the caret in the search"),
+        s("type:night", "Search a keyword: its page shows only what matches").check(C::shows("@Dark mode")).check(C::hides("@Tight spacing")).check(C::text("#Ids::Value", "Page 2")),
+        s("key:Escape", "Escape clears it").check(C::shows("@Tight spacing")),
+    ] },
+];

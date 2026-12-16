@@ -184,7 +184,8 @@ impl<'b> From<Resizable<'b>> for View<'b> {
                                 let next = drag(&cx[from], rules, i, delta);
                                 if next != cx[sizes] { cx[sizes] = next; }
                             }
-                            _ => if let Some(f) = on_resize { let now = cx[sizes].clone(); f(cx, &now); },
+                            // A press let go where it began resized nothing.
+                            _ => if let Some(f) = on_resize { let now = cx[sizes].clone(); if now != cx[from] { f(cx, &now); } },
                         }
                     })
                     .on(crate::rx::KeyDown, move |cx, event| {
