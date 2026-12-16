@@ -4181,3 +4181,79 @@ mod code_editor {
     }
 }
 
+
+// ---------------------------------------------------------------- toggle
+
+mod toggle {
+    //! A button that stays pressed while its cell holds.
+    use super::*;
+
+    fn harness(disabled: bool) -> (Harness, Rc<Cell<bool>>) {
+        let seen = Rc::new(Cell::new(false));
+        let s = seen.clone();
+        let app = Harness::rx(300.0, 100.0, move |cx| {
+            let on = cx.input(false);
+            cx.effect(move |cx| cx[on], move |_, v| s.set(v));
+            Toggle::new(on).icon(IconName::Bold).label(Text::untranslated("Bold")).id(Ids::Check).disabled(move |_| disabled).into()
+        });
+        (app, seen)
+    }
+
+    #[test]
+    fn a_press_flips_it_and_it_reads_as_pressed() {
+        let (mut app, on) = harness(false);
+        assert_eq!(node(&app, Role::Button).selected, Some(false));
+        app.click("Bold");
+        assert!(on.get());
+        assert_eq!(node(&app, Role::Button).selected, Some(true), "assistive technology hears it pressed");
+        app.click("Bold");
+        assert!(!on.get());
+    }
+
+    #[test]
+    fn space_flips_it_from_the_keyboard() {
+        let (mut app, on) = harness(false);
+        app.focus(Ids::Check).press(Key::Space);
+        assert!(on.get());
+        app.press(Key::Enter);
+        assert!(!on.get());
+    }
+
+    #[test]
+    fn disabled_it_stays_as_it_is() {
+        let (mut app, on) = harness(true);
+        app.click("Bold");
+        assert!(!on.get());
+        assert!(node(&app, Role::Button).disabled);
+    }
+}
+
+// ---------------------------------------------------------------- separator
+
+mod separator {
+    //! A line between content.
+    use super::*;
+
+    #[test]
+    fn a_horizontal_line_spans_its_row_and_a_vertical_one_its_column() {
+        let app = Harness::rx(300.0, 120.0, |_| {
+            column().w(px(300.0))
+                .child(Separator::horizontal().id(Ids::A))
+                .child(row().h(px(40.0)).child(Separator::vertical().id(Ids::B)))
+                .into()
+        });
+        let (h, v) = (app.bounds(Ids::A), app.bounds(Ids::B));
+        assert_eq!((h.width, h.height), (300.0, 1.0), "full width, one pixel tall");
+        assert_eq!((v.width, v.height), (1.0, 40.0), "one pixel wide, full height");
+    }
+
+    #[test]
+    fn it_is_a_separator_to_assistive_technology_named_by_its_label() {
+        let app = Harness::rx(300.0, 100.0, |_| {
+            column().child(Separator::horizontal()).child(Separator::horizontal().label(Text::untranslated("or"))).into()
+        });
+        let names: Vec<String> = app.accessibility().into_iter().filter(|n| n.role == Role::Separator).map(|n| n.name).collect();
+        assert_eq!(names, ["", "or"]);
+        assert_eq!(app.accessibility().iter().filter(|n| n.name == "or").count(), 1, "its words are read once");
+    }
+}

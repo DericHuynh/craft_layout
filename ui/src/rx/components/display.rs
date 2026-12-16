@@ -95,7 +95,7 @@ fn kbd<'b>(k: Kbd, from_scope: Option<Size>) -> View<'b> {
 
 /// A line between content, horizontal unless `vertical`, optionally
 /// labeled, after the kit's `Separator`.
-pub struct Separator { label: Option<crate::rx::Text>, vertical: bool, dashed: bool, style: StyleRefinement }
+pub struct Separator { label: Option<crate::rx::Text>, vertical: bool, dashed: bool, id: Option<crate::name::NameId>, style: StyleRefinement }
 
 impl Styled for Separator {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -103,7 +103,7 @@ impl Styled for Separator {
 
 impl Separator {
     /// A horizontal line.
-    pub fn horizontal() -> Self { Separator { label: None, vertical: false, dashed: false, style: StyleRefinement::default() } }
+    pub fn horizontal() -> Self { Separator { label: None, vertical: false, dashed: false, id: None, style: StyleRefinement::default() } }
     /// A vertical line.
     pub fn vertical() -> Self { Separator { vertical: true, ..Self::horizontal() } }
     /// A dashed line instead of a solid one.
@@ -119,7 +119,8 @@ impl<'b> From<Separator> for View<'b> {
             if dashed { line.border_dashed() } else { line }
         };
         let mut root = match s.label {
-            Some(text) if !s.vertical => crate::rx::row().items_center()
+            // Its words name it: read once, as the separator's name.
+            Some(text) if !s.vertical => crate::rx::row().items_center().aria_label(text.clone())
                 .look(&kit::<crate::looks::Separator>(&SeparatorPart::Labeled))
                 .child(line(false, s.dashed).flex_1())
                 .child(div().text_no_wrap().child(text.element()))
@@ -129,6 +130,10 @@ impl<'b> From<Separator> for View<'b> {
                 if s.vertical { line } else { line.w_full() }
             }
         };
+        // A separator to assistive technology (ARIA `separator`), not a
+        // stray box.
+        root = root.role(crate::a11y::Role::Separator);
+        root.id = s.id;
         root.style.refine(&s.style);
         root.into()
     }
@@ -890,7 +895,7 @@ pub fn skeleton<'b>() -> Element<'b> {
 }
 
 controls! {
-    { [] Separator => label: label }
+    { [] Separator => label: label; id: id }
     { ['b] Label<'b> => disabled: disabled }
     { ['b] Spinner<'b> => label: label }
     { ['b] Progress<'b> => id: id; label: label }

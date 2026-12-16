@@ -60,7 +60,9 @@ impl Graph<'_> {
                     None if role.named_by_content() || role == Role::ListItem || role == Role::Text => (self.text_content(el), self.content_message(el)),
                     None => (String::new(), None),
                 };
-                if role.named_by_content() || role == Role::Text {
+                // ARIA's "children presentational": a separator's words are
+                // its name, not text of their own.
+                if role.named_by_content() || role == Role::Text || role == Role::Separator {
                     names_children = true;
                 }
                 let id = self.a11y_id(el);

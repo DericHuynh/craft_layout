@@ -225,6 +225,7 @@ pub enum StoryMsg {
     #[text("error when empty")] ArgError,
     #[text("read only")] ArgReadOnly,
     #[text("prefix and suffix")] ArgAffixes,
+    #[text("several lines")] ArgMultiline,
     #[text("show value")] ArgShowValue,
     #[text("chevron")] ArgIndicator,
     #[text("Primary")] Primary,
@@ -617,7 +618,7 @@ impl Names<kind::Id> for Ids {}
 /// A story's argument: what its control is labelled, and the control's id
 /// (`click:#Arg::Label`), so a test finds it whatever else the page holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable }
+pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty, Language, Source, Scrollbar, Looping, Pages, Compact, GroupVariant, Multiple, Columns, Bordered, Dashed, Dot, SheetEdge, Danger, Centered, Range, Cycle, Precision, Masked, Length, Digits, Clearable, Searchable, Multiline }
 
 impl Names<kind::Id> for Arg {}
 
@@ -632,7 +633,7 @@ impl Arg {
             Arg::Contain => M::ArgContain, Arg::Unmatched => M::ArgUnmatched, Arg::Disabled => M::ArgDisabled,
             Arg::Dismissible => M::ArgDismissible, Arg::Combo => M::ArgCombo, Arg::Bold => M::ArgBold, Arg::Paused => M::ArgPaused,
             Arg::Required => M::ArgRequired, Arg::Separator => M::ArgSeparator,
-            Arg::Beside => M::ArgBeside, Arg::Error => M::ArgError, Arg::ReadOnly => M::ArgReadOnly, Arg::Affixes => M::ArgAffixes,
+            Arg::Beside => M::ArgBeside, Arg::Error => M::ArgError, Arg::ReadOnly => M::ArgReadOnly, Arg::Affixes => M::ArgAffixes, Arg::Multiline => M::ArgMultiline,
             Arg::ShowValue => M::ArgShowValue, Arg::Indicator => M::ArgIndicator,
             Arg::Position => M::ArgPosition, Arg::Action => M::ArgAction, Arg::Destructive => M::ArgDestructive, Arg::FirstDay => M::ArgFirstDay,
             Arg::Edge => M::ArgEdge, Arg::Checkboxes => M::ArgCheckboxes, Arg::Empty => M::ArgEmpty, Arg::Language => M::ArgLanguage, Arg::Source => M::ArgSource, Arg::Scrollbar => M::ArgScrollbar, Arg::Looping => M::ArgLooping, Arg::Pages => M::ArgPages, Arg::Compact => M::ArgCompact, Arg::GroupVariant => M::ArgGroupVariant, Arg::Multiple => M::ArgMultiple, Arg::Columns => M::ArgColumns, Arg::Bordered => M::ArgBordered, Arg::Dashed => M::ArgDashed, Arg::Dot => M::ArgDot, Arg::SheetEdge => M::ArgSheetEdge, Arg::Danger => M::ArgDanger, Arg::Centered => M::ArgCentered, Arg::Range => M::ArgRange, Arg::Cycle => M::ArgCycle, Arg::Precision => M::ArgPrecision, Arg::Masked => M::ArgMasked, Arg::Length => M::ArgLength, Arg::Digits => M::ArgDigits, Arg::Clearable => M::ArgClearable, Arg::Searchable => M::ArgSearchable,

@@ -26,6 +26,8 @@ pub fn patterns(story: Story) -> &'static [&'static str] {
         Button => &["rx_components::a_button_*"],
         Tabs => &["kit::tabs::*", "rx_components::a_tab_bar_*", "rx_components::message_and_icon_tabs_*"],
         ToggleGroup => &["rx_components::a_button_group_*"],
+        Toggle => &["kit::toggle::*"],
+        Separator => &["kit::separator::*"],
         Menu => &["kit::menu::*", "rx_components::a_dropdown_menu_*", "rx_components::an_action_runs_from_its_menu_item_*", "overlay_options::a_destructive_*"],
         Switch => &["kit::switch::*", "rx_components::a_switch_*"],
         Checkbox => &["kit::checkbox::*", "kit::checkbox_base::*", "rx_components::a_checkbox_*"],

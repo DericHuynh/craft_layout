@@ -283,3 +283,35 @@ fn the_component_tests_card_runs_and_replays_a_test() {
     app.frame(1800.0);
     assert!(app.harness().exists("@After step 1"), "the window it left shows");
 }
+
+/// Parity with GPUI-Kit (`gpuikit/src/elements.rs`): each of its public
+/// element modules has a story here that builds the kit's counterpart,
+/// with cases a person can run and the component's unit tests beside them.
+#[test]
+fn every_gpuikit_element_has_a_story_with_cases_and_tests() {
+    use Story as S;
+    // GPUI-Kit module → the story that shows the kit's counterpart.
+    const PARITY: &[(&str, Story)] = &[
+        ("accordion", S::Accordion), ("alert", S::Alert), ("aspect_ratio", S::AspectRatio), ("avatar", S::Avatar),
+        ("badge", S::Badge), ("breadcrumb", S::Breadcrumb), ("button", S::Button), ("button_group", S::ToggleGroup),
+        ("calendar", S::Calendar), ("card", S::Card), ("checkbox", S::Checkbox), ("collapsible", S::Collapsible),
+        ("combobox", S::Combobox), ("command", S::CommandPalette), ("context_menu", S::ContextMenu), ("dialog", S::Dialog),
+        ("empty", S::Empty), ("field", S::Field), ("form", S::Fieldset), ("icon_button", S::Button),
+        ("input", S::TextField), ("kbd", S::Kbd), ("label", S::Label), ("list", S::List),
+        ("loading_indicator", S::Spinner), ("popover", S::Popover), ("progress", S::Progress), ("radio_group", S::RadioGroup),
+        ("scroll_area", S::ScrollArea), ("select", S::Select), ("separator", S::Separator), ("sidebar", S::Sidebar),
+        ("slider", S::Slider), ("splitter", S::Resizable), ("switch", S::Switch), ("table", S::Table),
+        ("tabs", S::Tabs), ("text_field", S::TextField), ("textarea", S::TextField), ("toast", S::Toast),
+        ("toggle", S::Toggle), ("toggle_group", S::ToggleGroup), ("tooltip", S::Tooltip), ("typography", S::Typography),
+        // Beyond `elements`: its markdown view and its code editor.
+        ("markdown", S::Markdown), ("editor", S::CodeEditor),
+    ];
+    assert_eq!(PARITY.len(), 44 + 2, "every public module of gpuikit/src/elements.rs, and markdown and editor");
+    let mut missing = Vec::new();
+    for &(module, story) in PARITY {
+        let cases = craft_ui_gallery::scripts(story).len();
+        let tests = craft_ui_gallery::component_tests(story).len();
+        if cases == 0 || tests == 0 { missing.push(format!("{module} → {story:?}: {cases} cases, {tests} unit tests")); }
+    }
+    assert!(missing.is_empty(), "GPUI-Kit elements without a tested story:\n{}", missing.join("\n"));
+}

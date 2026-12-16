@@ -142,7 +142,7 @@ const RATING_CASES: &[Case] = &[
 ];
 
 pub(super) const TEXT_FIELD: Spec = Spec {
-    group: Group::Inputs, title: M::TextField, name: "Text field", key: "text field", icon: IconName::Pencil, about: M::TextFieldAbout,
+    group: Group::Inputs, title: M::TextField, name: "Text field", key: "text field input textarea multiline", icon: IconName::Pencil, about: M::TextFieldAbout,
     parts: text_field, cases: TEXT_FIELD_CASES,
 };
 
@@ -151,19 +151,23 @@ fn text_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let placeholder = cx.input(String::from("you@example.com"));
     let read_only = cx.input(false);
     let affixes = cx.input(false);
-    let args = move |cx: &rx::Ctx<'b>| (cx[placeholder].clone(), cx[read_only], cx[affixes]);
-    let canvas = rx::div().w_full().max_w(px(360.0)).child(live(args, move |_, (p, read_only, affixes)| {
+    // A text area: the same field, several lines tall.
+    let multiline = cx.input(false);
+    let args = move |cx: &rx::Ctx<'b>| (cx[placeholder].clone(), cx[read_only], cx[affixes], cx[multiline]);
+    let canvas = rx::div().w_full().max_w(px(360.0)).child(live(args, move |_, (p, read_only, affixes, multiline)| {
         let mut field = TextInput::new(value).placeholder(Text::data(p)).label(M::TextField).id(Ids::Subject);
         if read_only { field = field.read_only(); }
         if affixes { field = field.prefix(rx::icon(IconName::Mail)).suffix(Text::untranslated(".com")); }
+        if multiline { field = field.multiline(4); }
         field.into()
     })).into();
     let code = cx.derive(move |cx| {
-        let (p, read_only, affixes) = args(cx);
-        format!("let email = cx.input(String::new());\nTextInput::new(email).placeholder({}){}{}", quoted(&p),
-            if read_only { "\n    .read_only()" } else { "" }, if affixes { "\n    .prefix(icon(IconName::Mail))\n    .suffix(\".com\")" } else { "" })
+        let (p, read_only, affixes, multiline) = args(cx);
+        format!("let email = cx.input(String::new());\nTextInput::new(email).placeholder({}){}{}{}", quoted(&p),
+            if read_only { "\n    .read_only()" } else { "" }, if affixes { "\n    .prefix(icon(IconName::Mail))\n    .suffix(\".com\")" } else { "" },
+            if multiline { "\n    .multiline(4)" } else { "" })
     });
-    Parts { canvas, code, controls: alloc::vec![text_arg(placeholder, Arg::Placeholder), bool_arg(read_only, Arg::ReadOnly), bool_arg(affixes, Arg::Affixes)] }
+    Parts { canvas, code, controls: alloc::vec![text_arg(placeholder, Arg::Placeholder), bool_arg(read_only, Arg::ReadOnly), bool_arg(affixes, Arg::Affixes), bool_arg(multiline, Arg::Multiline)] }
 }
 
 const TEXT_FIELD_CASES: &[Case] = &[
@@ -200,6 +204,16 @@ const TEXT_FIELD_CASES: &[Case] = &[
             s("type:ada", "What is typed goes between them").check(C::shows("ada")),
         ],
         code_says(&[".prefix(", ".suffix("]),
+    ].concat() },
+    Case { name: "Several lines", steps: || [
+        vec![
+            s("click:#Arg::Multiline", "Make it a text area, four lines tall").check(C::checked("#Arg::Multiline", true)),
+            s("click:#Ids::Subject", "Press the field"),
+            s("type:First line", "Type a line"),
+            s("key:Enter", "Enter starts a new line, not a submit"),
+            s("type:Second line", "Type another").check(C::contains("#Ids::Subject", "First line\nSecond line")),
+        ],
+        code_says(&[".multiline(4)"]),
     ].concat() },
 ];
 
