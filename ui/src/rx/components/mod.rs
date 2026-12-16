@@ -246,16 +246,18 @@ impl<'b> Ui<'b> {
     /// A cell of this scope kept in step with `get`: the getter's changes
     /// come in, the component's writes go out through `set`, and if `set`
     /// refuses (the getter does not follow), the cell goes back to what
-    /// the getter says.
+    /// the getter says. Whether it followed is asked once the write has
+    /// settled: a getter that reads what the write changes through a rule
+    /// or a list's row follows only then.
     fn split_place<T: PartialEq + Clone + 'static>(&mut self, get: &'b dyn Fn(&Ctx<'b>) -> T, set: &'b dyn Fn(&mut Ui<'b>, T)) -> Bound<'b, T> {
         let now = get(self);
         let cell = self.input(now);
         self.effect(move |cx| get(cx), move |cx, v| if cx[cell] != v { cx[cell] = v });
+        let refused = self.handler(move |cx, _: &()| { let now = get(cx); if cx[cell] != now { cx[cell] = now; } });
         self.effect(move |cx| cx[cell].clone(), move |cx, v| {
             if get(cx) == v { return; }
             set(cx, v);
-            let now = get(cx);
-            if cx[cell] != now { cx[cell] = now; }
+            crate::rx::after_settle(refused);
         });
         self.alloc(cell)
     }

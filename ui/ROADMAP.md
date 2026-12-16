@@ -251,8 +251,13 @@ only for its props.
   component's guide is on its type rather than its private module, and
   `cargo doc` is clean for craft_ui and craft_planes. Left: an example on
   each builder.
-- [ ] **Examples.** A small set (counter, todo, form, data table, canvas
-  editor) each under 150 lines, built in CI.
+- [x] **Examples.** Counter, todo, form, data table and canvas editor in
+  `examples/`, each under 100 lines. Each `main` drives its app as a user
+  would and checks what it shows; `tests/examples.rs` runs them in the
+  suite. Writing the todo found a kit bug: a control bound with
+  `Binding::split` to a list row's item took its own write back as
+  refused, because the row's item follows a step later; the check now
+  waits until the write has settled.
 
 ## 6. Build and tooling (5 → 10)
 

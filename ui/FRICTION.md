@@ -4,6 +4,55 @@ What got in the way while building apps on `craft_ui::rx`, written down as
 it happened. Each entry: what happened, and what was done or what would
 fix it. Newest app first.
 
+## The examples (`examples/`, 2026-12-16)
+
+Todo, form, data table and canvas editor, each under 100 lines, each
+checking itself in `main` (run by `tests/examples.rs`).
+
+### Fixed in the framework
+
+1. **A control bound to a list row's item undid its own write.** The todo's
+   checkbox binds `Binding::split(|cx| cx[item].done, |cx, v| edit the
+   list)`. The binding checked whether the app refused the write by
+   reading the getter right after `set`; the row's item follows the list
+   a step later, so the getter still said the old value, the box was put
+   back, and that wrote the old value. The count never moved. The check
+   now runs once the write has settled (`rx::after_settle`, the queue
+   `on_settled` uses). Test:
+   `tests/kit.rs::a_rows_checkbox_bound_through_its_list_keeps_its_write`.
+
+### Open
+
+2. **A row's helpers cannot be named closures.** A closure taking the
+   row (`|row: &mut Row<..>|`) does not satisfy `.row(..)`'s higher-ranked
+   bound, and a closure over the page's cells that takes `&mut Ctx<'b>`
+   cannot be called with a row's `Ctx<'c>`. The canvas editor inlines its
+   row and writes its shape edit as a `fn` taking `Input<'c, _>`
+   (`shapes.within()`). A `Row` alias with the bound spelled out, or
+   helpers generic over the context, would read better.
+3. **A drag's release is also a click on what is under it.** The board's
+   click deselects, so a dragged shape deselected itself; the shape stops
+   its click. A click that follows a drag beyond a few pixels should not
+   be a click (as in browsers, where a moved press is not a `click` on a
+   different target, and many apps drop it after a drag threshold).
+4. **`Harness::text` of an empty field is its placeholder.** It reads what
+   the field shows; checking that a field emptied after Enter compares
+   with the placeholder. A `Harness::value` reading the field's value would
+   say what the test means.
+5. **`Checkbox::label` takes words, not a rule.** The todo's titles do not
+   change, so it reads the title at build; a renamable item would need
+   `label_with`, as `Select` has.
+6. **Placing an element at coordinates** is `.place(At::overlay_with(|cx,
+   at| at.left(..).top(..)))`; there is no `absolute()` to find by its CSS
+   name. A doc alias on `place` would help.
+
+### Worked well
+
+- `cx.filter(store, ..)` under a `Table`: the search narrows the table
+  and keeps its sort, with no code for either.
+- `Field::error` with a rule: errors that show only after a try are one
+  closure.
+
 ## Design page (`gallery/src/pages/design.rs`, 2026-12-03)
 
 A canvas editor after Figma: shapes as entries of one keyed collection,

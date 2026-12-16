@@ -59,7 +59,7 @@ fn counter<'b>(cx: &mut Ui<'b>, initial: i32) -> View<'b> {
         .into()
 }
 
-fn main() {
+pub fn main() {
     let mut app = Harness::rx(400.0, 280.0, |cx| column().p_8().child(counter(cx, 0)).into());
     app.save_svg("target/frames/counter-0.svg");
     app.click(Ids::Inc).click(Ids::Inc).click(Ids::Inc);

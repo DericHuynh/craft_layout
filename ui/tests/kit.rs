@@ -129,6 +129,30 @@ mod checkbox {
         Choice { checked, toggles, parent, app }
     }
 
+    /// A checkbox in a list's row, bound to its item through the list: the
+    /// row's item follows the write a step later, and the write stands
+    /// (it is not taken back as refused while the row catches up).
+    #[test]
+    fn a_rows_checkbox_bound_through_its_list_keeps_its_write() {
+        let mut app = Harness::rx(300.0, 200.0, |cx| {
+            let items = cx.input(vec![(1u32, false), (2, false)]);
+            let done = cx.derive(move |cx| cx[items].iter().filter(|i| i.1).count());
+            column()
+                .child(for_each(move |cx| cx[items].clone()).key(|i: &(u32, bool)| i.0).row(move |row| {
+                    let (id, item) = (row.cx[row.item].0, row.item);
+                    let on = Binding::split(move |cx| cx[item].1, move |cx, v| if let Some(i) = cx[items].iter_mut().find(|i| i.0 == id) { i.1 = v });
+                    Checkbox::new(on).label(Text::data(format!("Item {id}"))).into()
+                }))
+                .child(text(move |cx| Text::data(format!("{} done", cx[done]))).id(Ids::Value))
+                .into()
+        });
+        app.click(Role::Checkbox.labeled("Item 2"));
+        assert_eq!(app.text(Ids::Value), "1 done");
+        assert_eq!(app.accessibility().into_iter().find(|n| n.role == Role::Checkbox && n.name == "Item 2").and_then(|n| n.checked), Some(true));
+        app.click(Role::Checkbox.labeled("Item 2"));
+        assert_eq!(app.text(Ids::Value), "0 done");
+    }
+
     #[test]
     fn an_explicit_accessibility_label_replaces_the_visible_one() {
         let app = Harness::rx(300.0, 100.0, |cx| {

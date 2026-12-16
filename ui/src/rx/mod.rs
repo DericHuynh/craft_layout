@@ -399,7 +399,7 @@ impl<'b> Ui<'b> {
     pub fn on_settled(&mut self, f: impl FnOnce(&mut Ui<'b>) + 'b) {
         let once = core::cell::Cell::new(Some(f));
         let id = self.handler(move |cx, _: &()| if let Some(f) = once.take() { f(cx) });
-        SETTLED.with(|s| s.borrow_mut().push(id));
+        after_settle(id);
     }
     /// A value that shows `source`, or what an action wrote to it while the
     /// action runs (Solid 2.0's `createOptimistic`): a list showing an item
@@ -517,6 +517,11 @@ impl<'b> Ui<'b> {
         })
     }
 }
+
+/// Calls handler `id` once, after the current settle has nothing left to
+/// do (the queue [`Ui::on_settled`] uses): to look at what a write led to
+/// once every rule and list it reaches has followed.
+pub(crate) fn after_settle(id: HandlerId<()>) { SETTLED.with(|s| s.borrow_mut().push(id)); }
 
 /// Runs `f` in `scope` again, from one of its handlers or effects, so what
 /// it starts is the scope's (`None`: the root's). Nothing if the scope has
