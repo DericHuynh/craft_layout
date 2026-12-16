@@ -768,3 +768,64 @@ const LIST_CASES: &[Case] = &[
         code_says(&["List::labeled"]),
     ].concat() },
 ];
+
+pub(super) const CODE_EDITOR: Spec = Spec {
+    group: Group::Inputs, title: M::CodeEditorStory, name: "CodeEditor", key: "code editor source syntax highlight gutter line numbers textarea", icon: IconName::File, about: M::CodeEditorAbout,
+    parts: code_editor, cases: CODE_EDITOR_CASES,
+};
+
+/// The code each language starts with.
+const SAMPLES: [(craft_ui::highlight::Language, &str, &str); 4] = [
+    (craft_ui::highlight::Language::Rust, "Rust", "/// Greets each name.\nfn main() {\n    let names = vec![\"Ada\", \"Grace\"];\n    for (i, name) in names.iter().enumerate() {\n        println!(\"{i}: hello, {name}\");\n    }\n    // done\n}"),
+    (craft_ui::highlight::Language::Python, "Python", "def greet(names):\n    \"\"\"Greets each name.\"\"\"\n    for i, name in enumerate(names):\n        print(f\"{i}: hello, {name}\")  # one line each\n\ngreet([\"Ada\", \"Grace\"])"),
+    (craft_ui::highlight::Language::Json, "Json", "{\n  \"name\": \"craft_ui\",\n  \"version\": 2,\n  \"features\": [\"std\", \"web\"],\n  \"default\": true\n}"),
+    (craft_ui::highlight::Language::Plain, "Plain", "Plain text keeps its own color.\nEach line is still numbered."),
+];
+
+fn code_editor<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let (language, read_only) = (cx.input(0u8), cx.input(false));
+    let canvas = rx::column().gap_3().w_full().max_w(px(640.0))
+        .child(live(move |cx| (cx[language], cx[read_only]), move |cx, (language, read_only)| {
+            let (lang, _, sample) = SAMPLES[language as usize];
+            let code = cx.input(String::from(sample));
+            let mut editor = CodeEditor::new(code).language(lang).rows(9).label(M::Snippet);
+            if read_only { editor = editor.read_only(); }
+            rx::div().id(Ids::Subject).w_full().child(editor).into()
+        }))
+        .into();
+    let code = cx.derive(move |cx| format!("CodeEditor::new(code)\n    .label(\"Snippet\")\n    .language(Language::{})\n    .rows(9){}", SAMPLES[cx[language] as usize].1, if cx[read_only] { "\n    .read_only()" } else { "" }));
+    Parts { canvas, code, controls: alloc::vec![choice(language, Arg::Language, &[M::LangRust, M::LangPython, M::LangJson, M::LangPlain]), bool_arg(read_only, Arg::ReadOnly)] }
+}
+
+const CODE_EDITOR_CASES: &[Case] = &[
+    Case { name: "The status line follows the caret", steps: || vec![
+        s("click:@Snippet", "Into the code").check(C::focused("@Snippet")),
+        s("key:ctrl-Home", "To the start").check(C::shows("Ln 1, Col 1")).check(C::shows("Rust")),
+        s("key:Down", "A line down").check(C::shows("Ln 2, Col 1")),
+        s("key:shift-End", "Select the line").check(C::shows("11 selected")),
+        s("key:shift-Down", "And the next").check(C::shows("2 lines, 24 characters selected")).check(C::shows("Ln 3, Col 13")),
+    ] },
+    Case { name: "Typing edits the code", steps: || vec![
+        s("click:@Snippet", "Into the code"),
+        s("key:ctrl-End", "To the end").check(C::shows("Ln 8, Col 2")),
+        s("key:Enter", "A new line").check(C::shows("Ln 9, Col 1")),
+        s("type:// the end", "Add a comment").check(C::shows("Ln 9, Col 11")),
+        s("key:ctrl-z", "Undo it").check(C::shows("Ln 9, Col 1")),
+    ] },
+    Case { name: "Other languages", steps: || [
+        vec![
+            s("click:Python", "Python: the caret at the end").check(C::shows("Ln 6, Col 24")),
+            s("click:JSON", "JSON").check(C::shows("Ln 6, Col 2")),
+        ],
+        code_says(&[".language(Language::Json)"]),
+    ].concat() },
+    Case { name: "Read only", steps: || [
+        vec![
+            s("click:#Arg::ReadOnly", "Make it read only").check(C::checked("#Arg::ReadOnly", true)),
+            s("click:@Snippet", "Into the code"),
+            s("key:ctrl-End", "To the end").check(C::shows("Ln 8, Col 2")),
+            s("type:xyz", "Typing changes nothing").check(C::shows("Ln 8, Col 2")),
+        ],
+        code_says(&[".read_only()"]),
+    ].concat() },
+];

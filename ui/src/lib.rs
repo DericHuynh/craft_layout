@@ -252,6 +252,7 @@ pub mod name;
 pub mod platform;
 pub mod url;
 pub mod markdown;
+pub mod highlight;
 pub(crate) mod damage;
 #[doc(hidden)]
 pub mod memory;

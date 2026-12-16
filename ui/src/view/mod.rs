@@ -25,6 +25,7 @@ pub(crate) struct SpanRange {
     pub italic: Option<bool>,
     pub color: Option<crate::style::Color>,
     pub decoration: Option<crate::style::Decoration>,
+    pub font: Option<crate::style::FontChoice>,
 }
 
 impl SpanRange {
@@ -33,7 +34,8 @@ impl SpanRange {
         crate::text::TextSpan {
             start: self.start,
             end: self.end,
-            style: crate::text::SpanStyle { weight: self.weight, italic: self.italic, color: self.color.map(|color| color.resolve(theme)), decoration: self.decoration },
+            style: crate::text::SpanStyle { weight: self.weight, italic: self.italic, color: self.color.map(|color| color.resolve(theme)), decoration: self.decoration,
+                family: self.font.map(|font| match font { crate::style::FontChoice::Token(token) => crate::text::font_stack(&theme.font(token).0), crate::style::FontChoice::Stack(stack) => stack }) },
         }
     }
 }

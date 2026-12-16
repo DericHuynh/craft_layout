@@ -274,12 +274,13 @@ pub struct Span {
     italic: Option<bool>,
     color: Option<crate::style::Color>,
     decoration: Option<crate::style::Decoration>,
+    font: Option<crate::style::FontChoice>,
 }
 
 /// A run of text, in the element's style until it says otherwise:
 /// `span(M::Failed).font_bold().text_color(ColorToken::Destructive)`.
 pub fn span(text: impl Into<Text>) -> Span {
-    Span { text: text.into(), weight: None, italic: None, color: None, decoration: None }
+    Span { text: text.into(), weight: None, italic: None, color: None, decoration: None, font: None }
 }
 
 impl Span {
@@ -322,10 +323,19 @@ impl Span {
         self
     }
 
+    /// In the theme's monospaced font: code in a sentence.
+    pub fn font_mono(self) -> Self { self.font(crate::theme::FontToken::Mono) }
+
+    /// In one of the theme's fonts.
+    pub fn font(mut self, font: crate::theme::FontToken) -> Self {
+        self.font = Some(crate::style::FontChoice::Token(font));
+        self
+    }
+
     /// This span's style over bytes `start..end` of a text, if it has one.
     fn range(&self, start: u32, end: u32) -> Option<SpanRange> {
-        let styled = self.weight.is_some() || self.italic.is_some() || self.color.is_some() || self.decoration.is_some();
-        (styled && end > start).then(|| SpanRange { start, end, weight: self.weight, italic: self.italic, color: self.color, decoration: self.decoration })
+        let styled = self.weight.is_some() || self.italic.is_some() || self.color.is_some() || self.decoration.is_some() || self.font.is_some();
+        (styled && end > start).then(|| SpanRange { start, end, weight: self.weight, italic: self.italic, color: self.color, decoration: self.decoration, font: self.font })
     }
 }
 

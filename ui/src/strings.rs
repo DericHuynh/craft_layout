@@ -1521,6 +1521,11 @@ pub enum KitMessage {
     #[text("Hex code")] HexCode,
     /// A carousel's name, and a slide's.
     #[text("Carousel")] Carousel,
+    #[text("Code editor")] CodeEditor,
+    #[text("Ln {0}, Col {1}")] LineColumn(usize, usize),
+    #[text("{0} selected")] SelectedChars(usize),
+    #[text("{0} lines, {1} characters selected")] SelectedLines(usize, usize),
+    #[text("Plain text")] PlainText,
     /// A slide's name: its number and the count.
     #[text("Slide {0} of {1}")] SlideOf(usize, usize),
     /// How a table's column sorts, read with its heading.

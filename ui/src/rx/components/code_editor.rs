@@ -1,0 +1,146 @@
+//! A code editor: a text field for code, with syntax colors, numbered
+//! lines and a status line, after the kit's `Editor`.
+
+use super::{Binding, Bound, IntoBinding, IntoView, Labeled, Ui, View, div};
+use crate::a11y::Role;
+use crate::highlight::{Language, Token};
+use crate::rx::{span, Text};
+use crate::strings::KitMessage;
+use crate::style::{StyleRefinement, Styled};
+#[allow(unused_imports)]
+use crate::alloc_prelude::*;
+use alloc::boxed::Box;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+/// `text` in `language`'s syntax colors: keywords, strings, numbers,
+/// comments, types and calls each in their own, every one readable on the
+/// theme's background (WCAG AA) in light and dark.
+pub fn highlighted(language: Language, text: &str) -> Text {
+    let colors = crate::theme::colors();
+    let mut spans = Vec::new();
+    let mut at = 0;
+    for (range, token) in crate::highlight::tokens(language, text) {
+        if range.start > at { spans.push(span(Text::data(String::from(&text[at..range.start])))); }
+        let words = span(Text::data(String::from(&text[range.clone()])));
+        spans.push(match token {
+            Token::Keyword => words.text_color(colors.magenta),
+            Token::String => words.text_color(colors.red),
+            Token::Number | Token::Function => words.text_color(colors.blue),
+            Token::Comment => words.text_color(colors.muted_foreground).italic(),
+            Token::Type => words.font_semibold(),
+        });
+        at = range.end;
+    }
+    if at < text.len() || spans.is_empty() { spans.push(span(Text::data(String::from(&text[at..])))); }
+    Text::spans(spans)
+}
+
+/// Where `caret` is in `text`: its line and column, from 1, the column
+/// counted in characters.
+pub fn line_column(text: &str, caret: usize) -> (usize, usize) {
+    let caret = caret.min(text.len());
+    let before = &text[..caret];
+    let line_start = before.rfind('\n').map_or(0, |i| i + 1);
+    (before.matches('\n').count() + 1, before[line_start..].chars().count() + 1)
+}
+
+/// A field for code, after the kit's `Editor`: its text in a language's
+/// colors, each line numbered in a gutter and not wrapped (it scrolls
+/// sideways), the caret's line marked, and under it a status line with
+/// the caret's line and column, what is selected, and the language.
+///
+/// Editing is the kit's text field's: selection by keys and pointer,
+/// undo and redo, the clipboard, input methods, a character at a time
+/// (an emoji with its modifiers is one).
+pub struct CodeEditor<'b> {
+    value: Binding<'b, String>,
+    language: Language,
+    rows: u32,
+    read_only: bool,
+    caret: Option<Binding<'b, usize>>,
+    name: Option<Text>,
+    id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+impl Styled for CodeEditor<'_> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
+}
+
+impl<'b> CodeEditor<'b> {
+    /// An editor of the code `value` holds, as plain text until given a
+    /// [`language`](Self::language).
+    pub fn new(value: impl IntoBinding<'b, String>) -> Self {
+        CodeEditor { value: value.into_binding(), language: Language::Plain, rows: 12, read_only: false, caret: None, name: None, id: None, style: StyleRefinement::default() }
+    }
+    /// Colors its code as `language`.
+    pub fn language(mut self, language: Language) -> Self { self.language = language; self }
+    /// How many lines tall it is (12 unless set); longer code scrolls.
+    pub fn rows(mut self, rows: u32) -> Self { self.rows = rows.max(1); self }
+    /// Its code can be selected and copied, not changed.
+    pub fn read_only(mut self) -> Self { self.read_only = true; self }
+    /// Where the caret is (a byte offset), kept where the app says.
+    pub fn caret(mut self, at: impl IntoBinding<'b, usize>) -> Self { self.caret = Some(at.into_binding()); self }
+}
+
+impl<'b> From<CodeEditor<'b>> for View<'b> {
+    fn from(mut editor: CodeEditor<'b>) -> View<'b> {
+        let style = core::mem::take(&mut editor.style);
+        super::restyle(crate::rx::view(move |cx: &mut Ui<'b>| {
+            let CodeEditor { value, language, rows, read_only, caret, name, id, style: _ } = editor;
+            let value: Bound<'b, String> = cx.place(value);
+            let len = cx[value].len();
+            let caret: Bound<'b, usize> = cx.bound_or(caret, len);
+            let anchor = cx.input(len);
+            let colors = crate::theme::colors();
+            let mut field = crate::rx::text_input::TextInput::new(value).code().multiline(rows).caret(caret).anchor(anchor)
+                .highlight(move |text| highlighted(language, text))
+                .label(name.unwrap_or_else(|| Text::from(KitMessage::CodeEditor)));
+            if read_only { field = field.read_only(); }
+            field = field.w_full().rounded_b_none();
+            let language_name = move || match language { Language::Plain => Text::from(KitMessage::PlainText), other => Text::data(String::from(other.name())) };
+            let status = crate::rx::row().role(Role::Status).gap_3().px_3().py_1().text_xs().text_color(colors.muted_foreground)
+                .border_1().border_t_0().rounded_b_md().border_color(crate::style::Sides::ALL, colors.input)
+                .child(crate::rx::text(move |cx| { let (line, column) = line_column(&cx[value], cx[caret]); Text::from(KitMessage::LineColumn(line, column)) }))
+                .child(crate::rx::text(move |cx| {
+                    let (a, c) = (cx[anchor].min(cx[caret]), cx[anchor].max(cx[caret]));
+                    let Some(selected) = cx[value].get(a..c).filter(|s| !s.is_empty()) else { return Text::default() };
+                    let (lines, chars) = (selected.matches('\n').count(), selected.chars().count());
+                    Text::from(if lines > 0 { KitMessage::SelectedLines(lines + 1, chars) } else { KitMessage::SelectedChars(chars) })
+                }))
+                .child(div().flex_1())
+                .child(language_name().element());
+            let mut root = crate::rx::column().w_full().child(field).child(status);
+            root.id = id;
+            root
+        }), style)
+    }
+}
+
+impl<'b> IntoView<'b> for CodeEditor<'b> { fn into_view(self) -> View<'b> { self.into() } }
+
+controls! {
+    { ['b] CodeEditor<'b> => id: id; label: name }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_and_columns_count_from_one_in_characters() {
+        assert_eq!(line_column("", 0), (1, 1));
+        assert_eq!(line_column("ab\ncd", 3), (2, 1));
+        assert_eq!(line_column("ab\ncd", 5), (2, 3));
+        assert_eq!(line_column("é😀x", "é😀".len()), (1, 3));
+        assert_eq!(line_column("ab", 99), (1, 3), "past the end is the end");
+    }
+
+    #[test]
+    fn colors_keep_every_byte() {
+        let text = "fn main() { let s = \"x\"; } // done";
+        assert_eq!(highlighted(Language::Rust, text).words(), text);
+        assert_eq!(highlighted(Language::Plain, "").words(), "");
+    }
+}

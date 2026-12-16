@@ -78,7 +78,7 @@ fn text_of(inlines: &[Inline]) -> (Text, Links) {
         if marks.strong { s = s.font_bold(); }
         if marks.emphasis { s = s.italic(); }
         if marks.strike { s = s.line_through(); }
-        if marks.code { s = s.text_color(colors.magenta); }
+        if marks.code { s = s.text_color(colors.magenta).font_mono(); }
         if let Some(url) = link {
             s = s.text_color(colors.link).underline();
             match links.last_mut() {
@@ -95,21 +95,47 @@ fn text_of(inlines: &[Inline]) -> (Text, Links) {
 /// What a click on a link does: runs the app's handler, else opens it.
 type Open<'c> = &'c dyn Fn(&mut Ctx<'c>, &str);
 
-/// A paragraph's or heading's text: its links open on a click.
+/// A paragraph's or heading's text. Each link is also an element of its
+/// own over its words: in the tab order, a link to assistive technology,
+/// opened by a click or Enter. A click on a link's words past a line break
+/// finds the link by the byte under the pointer.
 fn prose<'c>(cx: &mut Ui<'c>, inlines: &[Inline], open: Open<'c>) -> crate::rx::Element<'c> {
     let (text, links) = text_of(inlines);
+    if links.is_empty() { return div().self_start().max_w_full().child(text.element()); }
+    let words = text.words();
+    let at = cx.node_ref();
+    let bounds = cx.bounds_cell();
+    let ends: Vec<usize> = links.iter().flat_map(|(range, _)| [range.start, range.end]).collect();
+    let asked = cx.derive(move |_| ends.clone());
+    let places = cx.caret_places_cell(at, asked);
     // As wide as its words (and no wider than the column), so what is
     // under a click is a word of it.
-    let mut el = div().self_start().max_w_full().child(text.element());
-    if !links.is_empty() {
-        let at = cx.node_ref();
-        el = el.node_ref(at).on(crate::rx::Click, move |cx, event| {
-            let Some(el) = cx[at] else { return };
-            let byte = crate::graph::with(|graph| graph.first_text_child(el.0).and_then(|text| graph.text_byte_at(text, event.position.0, event.position.1))).flatten();
-            if let Some((_, url)) = byte.and_then(|byte| links.iter().find(|(range, _)| range.contains(&byte))) { open(cx, url); }
-        });
+    let mut el = div().self_start().max_w_full().child(div().node_ref(at).bounds(bounds).child(text.element()));
+    for (range, url) in links.iter().cloned() {
+        let name = Text::data(String::from(&words[range.clone()]));
+        let (start, end) = (range.start, range.end);
+        let target = url.clone();
+        el = el.child(div().role(Role::Link).aria_label(name).focusable().look(&super::kit::<crate::looks::Link>(&()))
+            .style_with(move |cx, s| {
+                let Some(places) = cx[places].as_ref() else { return s.invisible() };
+                match (places.at(start), places.at(end)) {
+                    // On one line: over its words; across a break: to the line's end.
+                    (Some((x, y, h)), Some((x2, y2, _))) => {
+                        let right = if (y2 - y).abs() < 1.0 { x2 } else { cx[bounds].width };
+                        crate::rx::text_input::at(s.w(crate::style::px((right - x).max(1.0))).h(crate::style::px(h)), x, y)
+                    }
+                    _ => s.invisible(),
+                }
+            })
+            .on(crate::rx::Click, move |cx, event| { open(cx, &target); event.stop_propagation(); })
+            .on(crate::rx::KeyDown, move |cx, event| if matches!(event.key, crate::events::Key::Enter) { open(cx, &url); event.stop_propagation(); })
+            .place(crate::rx::At::overlay(|at| at)));
     }
-    el
+    el.on(crate::rx::Click, move |cx, event| {
+        let Some(el) = cx[at] else { return };
+        let byte = crate::graph::with(|graph| graph.first_text_child(el.0).and_then(|text| graph.text_byte_at(text, event.position.0, event.position.1))).flatten();
+        if let Some((_, url)) = byte.and_then(|byte| links.iter().find(|(range, _)| range.contains(&byte))) { open(cx, url); }
+    })
 }
 
 fn typography(kind: crate::components::TextKind) -> crate::recipe::Look {
@@ -127,12 +153,14 @@ fn block<'c>(cx: &mut Ui<'c>, node: &Block, open: Open<'c>) -> crate::rx::Elemen
         }
         Block::Paragraph(inlines) => prose(cx, inlines, open).look(&typography(TextKind::Paragraph)),
         Block::Code { language, text } => {
-            let mut code = crate::rx::column().gap_1().rounded_md().p_3().bg(colors.muted).role(Role::Group);
+            // On the page's own background, so every syntax color reads (WCAG AA).
+            let mut code = crate::rx::column().gap_1().rounded_md().p_3().border_1().border_color(crate::style::Sides::ALL, colors.border).role(Role::Group);
             if let Some(language) = language {
                 code = code.aria_label(Text::data(language.clone()))
                     .child(div().text_xs().text_color(colors.muted_foreground).child(Text::data(language.clone()).element()));
             }
-            code.child(div().font_mono().text_sm().child(Text::data(text.clone()).element()))
+            let colored = super::highlighted(crate::highlight::Language::from_name(language.as_deref().unwrap_or("")), text);
+            code.child(div().font_mono().text_sm().child(colored.element()))
         }
         Block::Quote(blocks) => {
             let mut quote = crate::rx::column().gap_2().border_l_2().border_color(crate::style::Sides::ALL, colors.border).pl_4().text_color(colors.muted_foreground).role(Role::Group);
@@ -223,4 +251,22 @@ impl<'b> IntoView<'b> for Markdown<'b> { fn into_view(self) -> View<'b> { self.i
 
 controls! {
     { ['b] Markdown<'b> => id: id; label: name }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Inline code is a run in the theme's monospaced font, and only the
+    /// code: the words around it keep the paragraph's font. (The test
+    /// fonts have no monospaced face, so this is not seen in widths.)
+    #[test]
+    fn inline_code_is_a_monospaced_run() {
+        let blocks = crate::markdown::parse("Run `cargo test` now");
+        let crate::markdown::Block::Paragraph(inlines) = &blocks[0] else { panic!("{blocks:?}") };
+        let (text, _) = text_of(inlines);
+        let mono = Some(crate::style::FontChoice::Token(crate::theme::FontToken::Mono));
+        let runs: Vec<_> = text.runs().iter().filter(|r| r.font == mono).map(|r| (r.start, r.end)).collect();
+        assert_eq!(runs, [(4, 14)], "{:?}", text.runs());
+    }
 }

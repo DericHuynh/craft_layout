@@ -14,7 +14,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 /// The test files, in `ui/tests/`.
-const FILES: &[&str] = &["kit", "rx_components"];
+const FILES: &[&str] = &["kit", "rx_components", "textarea", "combobox", "control_sizes", "display_options", "form_options", "overlay_options", "select_parts", "dialog_retain_focus"];
 
 fn main() {
     let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap();

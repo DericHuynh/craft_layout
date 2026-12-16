@@ -94,6 +94,8 @@ pub struct SpanStyle {
     pub color: Option<crate::style::Rgba>,
     /// Underline or strikethrough.
     pub decoration: Option<crate::style::Decoration>,
+    /// The font families to try ([`font_stack`]): code in a sentence.
+    pub family: Option<u16>,
 }
 
 /// A byte range of an element's text with its own style.
@@ -1036,8 +1038,8 @@ impl TextSystem {
         self.layout_rich(text, format, isolates, &[])
     }
 
-    /// Shape `text` with `isolates` and `spans`: byte ranges with a weight
-    /// or a slant of their own take their own font, inside one paragraph
+    /// Shape `text` with `isolates` and `spans`: byte ranges with a weight,
+    /// a slant or a family of their own take their own font, inside one paragraph
     /// (one bidi resolution, one set of break opportunities). Glyphs do not
     /// kern or join across a change of font, as in browsers. A span's color
     /// and decoration are the painter's (`TextBlock::placed`).
@@ -1051,9 +1053,9 @@ impl TextSystem {
         // The spans that change the font, with theirs.
         let mut fonts: Vec<(u32, u32, FontKey)> = Vec::new();
         for span in spans {
-            let (weight, italic) = (span.style.weight.unwrap_or(format.weight), span.style.italic.unwrap_or(format.italic));
-            if (weight, italic) == (format.weight, format.italic) || span.start >= span.end { continue; }
-            if let Some(key) = self.select(&TextFormat { weight, italic, ..format })
+            let (weight, italic, family) = (span.style.weight.unwrap_or(format.weight), span.style.italic.unwrap_or(format.italic), span.style.family.unwrap_or(format.family));
+            if (weight, italic, family) == (format.weight, format.italic, format.family) || span.start >= span.end { continue; }
+            if let Some(key) = self.select(&TextFormat { weight, italic, family, ..format })
                 && key != font
             {
                 fonts.push((span.start, span.end, key));

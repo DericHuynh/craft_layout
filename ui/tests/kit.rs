@@ -3948,6 +3948,27 @@ mod markdown {
         assert_eq!(links.borrow().len(), 1, "plain words are not the link");
     }
 
+    /// Each link is in the tab order, named by its words, and Enter opens
+    /// it; it sits over its words, so its focus ring circles them.
+    #[test]
+    fn links_are_reached_and_opened_by_keyboard() {
+        let links: Rc<std::cell::RefCell<Vec<String>>> = Default::default();
+        let mut app = markdown(HostCell::new(String::from("See [the docs](https://a.dev) or [the blog](https://b.dev).")), links.clone());
+        let named: Vec<String> = nodes(&app, Role::Link).into_iter().map(|n| n.name).collect();
+        assert_eq!(named, ["the docs", "the blog"]);
+        app.press(Key::Tab);
+        assert_eq!(focused(&app).as_deref(), Some("the docs"));
+        app.press(Key::Tab);
+        assert_eq!(focused(&app).as_deref(), Some("the blog"));
+        app.press(Key::Enter);
+        assert_eq!(*links.borrow(), ["https://b.dev"]);
+        let link = nodes(&app, Role::Link)[1].bounds;
+        let words = app.bounds("See the docs or the blog.");
+        assert!(link.width > 10.0 && link.width < words.width / 2.0, "over its words: {link:?} in {words:?}");
+        app.click((link.x + link.width / 2.0, link.y + link.height / 2.0));
+        assert_eq!(links.borrow().len(), 2, "a click on it opens it too");
+    }
+
     /// A document streaming in rebuilds only the blocks that changed: the
     /// heading above is the same element, and a fence still open is code.
     #[test]
@@ -3962,3 +3983,136 @@ mod markdown {
         assert!(app.exists("let x"), "an open fence shows as code");
     }
 }
+
+mod code_editor {
+    //! The kit's `Editor` (editor/tests): its editing cases, through the
+    //! field; the highlighter's own cases are unit tests in
+    //! `craft_ui::highlight`.
+    use super::*;
+    use craft_ui::highlight::Language;
+
+    fn editor(start: &str, build: impl for<'b> Fn(CodeEditor<'b>) -> CodeEditor<'b> + 'static) -> Harness {
+        let start = String::from(start);
+        let mut app = Harness::rx(600.0, 400.0, move |cx| {
+            let code = cx.input(start.clone());
+            column().child(build(CodeEditor::new(code).rows(6))).child(text(move |cx| Text::data(cx[code].clone())).id(Ids::Value)).into()
+        });
+        app.press(Key::Tab);
+        app
+    }
+
+    fn status(app: &Harness, text: &str) -> bool { app.exists(text) }
+    fn shift() -> Modifiers { Modifiers { shift: true, ..Modifiers::default() } }
+    fn ctrl() -> Modifiers { Modifiers { control: true, ..Modifiers::default() } }
+
+    /// `test_empty_buffer_*`: one line, the caret at its start, and
+    /// deleting or moving does nothing.
+    #[test]
+    fn an_empty_buffer_has_one_line_and_its_caret_at_the_start() {
+        let mut app = editor("", |e| e);
+        assert_eq!(focused(&app).as_deref(), Some("Code editor"));
+        assert!(status(&app, "Ln 1, Col 1"));
+        for key in [Key::Backspace, Key::Delete, Key::Left, Key::Right, Key::Up, Key::Down] { app.press(key); }
+        assert_eq!(shown(&app), "");
+        assert!(status(&app, "Ln 1, Col 1"));
+        assert!(app.exists("Plain text"), "the status line names the language");
+        app.type_text("a");
+        assert_eq!(shown(&app), "a");
+        assert!(status(&app, "Ln 1, Col 2"));
+    }
+
+    /// `test_insert_newline_splits_line`, `test_backspace_at_line_start_merges_lines`
+    /// and `test_delete_at_line_end_merges_lines`.
+    #[test]
+    fn enter_splits_a_line_and_deleting_the_break_joins_them() {
+        let mut app = editor("hello", |e| e);
+        app.press_with(Key::Home, ctrl());
+        app.press(Key::Right);
+        app.press(Key::Right);
+        app.press(Key::Enter);
+        assert_eq!(shown(&app), "he\nllo");
+        assert!(status(&app, "Ln 2, Col 1"));
+        assert!(app.exists("1\n2"), "the gutter numbers both lines");
+        app.press(Key::Backspace);
+        assert_eq!(shown(&app), "hello");
+        assert!(status(&app, "Ln 1, Col 3"));
+        app.press(Key::Enter);
+        app.press(Key::Left);
+        app.press(Key::Delete);
+        assert_eq!(shown(&app), "hello");
+    }
+
+    /// `test_consecutive_emoji_deletion`, `test_selection_with_zero_width_joiner`
+    /// and `test_cursor_movement_over_emoji`: a family emoji, a flag and a
+    /// skin tone are one character each to the caret and to Backspace.
+    #[test]
+    fn emoji_are_one_character_to_the_caret() {
+        let family = "👨\u{200d}👩\u{200d}👧";
+        let mut app = editor("", |e| e);
+        app.type_text(&format!("a{family}👍🏽🇫🇷b"));
+        app.press(Key::Left);
+        app.press(Key::Left);
+        assert!(status(&app, "Ln 1, Col 4") || status(&app, &format!("Ln 1, Col {}", 1 + format!("a{family}👍🏽").chars().count())), "past the flag");
+        app.press(Key::Backspace);
+        assert_eq!(shown(&app), format!("a{family}🇫🇷b"), "the toned thumb goes whole");
+        app.press(Key::Backspace);
+        assert_eq!(shown(&app), "a🇫🇷b", "the family goes whole");
+    }
+
+    /// `test_select_across_lines`, `test_selection_replacement` and
+    /// `test_selection_collapse_on_typing`; the status line counts it.
+    #[test]
+    fn a_selection_is_counted_and_typing_replaces_it() {
+        let mut app = editor("one\ntwo", |e| e);
+        app.press_with(Key::Left, shift());
+        app.press_with(Key::Left, shift());
+        assert!(status(&app, "2 selected"));
+        app.press_with(Key::Up, shift());
+        assert!(status(&app, "2 lines, 6 characters selected"), "from line 1's col 2 to the end");
+        app.type_text("X");
+        assert_eq!(shown(&app), "oX");
+        assert!(!app.exists("selected"));
+    }
+
+    /// `test_rapid_insertions` and undo after an emoji.
+    #[test]
+    fn undo_takes_back_what_was_typed() {
+        let mut app = editor("", |e| e);
+        app.type_text("fn main() {}");
+        app.press(Key::Enter);
+        app.type_text("🦀");
+        assert_eq!(shown(&app), "fn main() {}\n🦀");
+        app.press_with(Key::Char('z'), ctrl());
+        assert!(!shown(&app).contains('🦀'), "undone: {:?}", shown(&app));
+    }
+
+    /// Read-only code is selected and copied, not changed.
+    #[test]
+    fn read_only_code_is_not_changed() {
+        let mut app = editor("let x = 1;", |e| e.read_only().language(Language::Rust));
+        app.type_text("zz");
+        app.press(Key::Backspace);
+        assert_eq!(shown(&app), "let x = 1;");
+        assert!(app.exists("Rust"));
+    }
+
+    /// `test_very_long_line` and `test_line_wrapping_behavior`: code does
+    /// not wrap; the field scrolls sideways to keep the caret in view.
+    #[test]
+    fn a_long_line_does_not_wrap_and_the_field_follows_the_caret() {
+        let long = "x".repeat(300);
+        let start = long.clone();
+        let mut app = Harness::rx(600.0, 400.0, move |cx| {
+            let code = cx.input(start.clone());
+            column().child(CodeEditor::new(code).rows(6)).into()
+        });
+        app.press(Key::Tab);
+        let field = node(&app, Role::TextInput).bounds;
+        assert!(app.bounds(long.as_str()).width > field.width, "the line runs past the field: {:?} {field:?}", app.bounds(long.as_str()));
+        app.press(Key::End);
+        let line = app.bounds(long.as_str());
+        assert!(line.x + line.width <= field.x + field.width + 1.0, "scrolled to its end: line {line:?}, field {field:?}");
+        assert!(app.bounds(long.as_str()).height <= 24.0, "one line tall");
+    }
+}
+
