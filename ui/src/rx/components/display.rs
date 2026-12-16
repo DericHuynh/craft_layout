@@ -859,7 +859,8 @@ impl<'b> From<Spinner<'b>> for View<'b> {
                 SpinnerVariant::Dots => {
                     let dot = move |i: u32| div().size_1p5().rounded_full().bg(crate::theme::colors().muted_foreground).style_with(move |cx, s| {
                         // Each dot brightens a third of a cycle after the one before.
-                        let phase = (now(cx) / 900.0 - f64::from(i) / 3.0).rem_euclid(1.0);
+                        let x = now(cx) / 900.0 - f64::from(i) / 3.0;
+                        let phase = x - libm::floor(x);
                         s.opacity(0.3 + 0.7 * (1.0 - crate::math::cos64(phase * core::f64::consts::TAU) as f32) / 2.0)
                     });
                     crate::rx::row().items_center().gap_1().h_4().child(dot(0)).child(dot(1)).child(dot(2))
