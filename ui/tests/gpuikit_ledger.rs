@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// How many lines may still say `gap` or `todo`: lower it as they go.
-const OPEN_AT_MOST: usize = 512;
+const OPEN_AT_MOST: usize = 155;
 
 #[test]
 fn every_ported_gpuikit_test_names_a_test_that_exists() {

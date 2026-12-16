@@ -1,0 +1,55 @@
+markdown/mod.rs::a_fence_carries_its_language_without_leaking_it	gap	a fence's info string is not normalized: ```rust,ignore names the language "rust,ignore" (caption and group name) and ```text names "text", where GPUI-Kit gives "rust" and no language (a fence's language does not leak to the next one, which holds)
+markdown/mod.rs::two_documents_in_one_frame_get_disjoint_run_ids	ported	tests/gk_markdown_a.rs::two_documents_in_one_frame_get_disjoint_run_ids
+markdown/mod.rs::a_long_unordered_list_item_wraps	ported	tests/gk_markdown_a.rs::a_long_unordered_list_item_wraps
+markdown/mod.rs::a_long_ordered_list_item_wraps	ported	tests/gk_markdown_a.rs::a_long_ordered_list_item_wraps
+markdown/mod.rs::a_long_list_item_with_inline_styles_wraps	ported	tests/gk_markdown_a.rs::a_long_list_item_with_inline_styles_wraps
+markdown/mod.rs::a_long_nested_list_item_wraps	ported	tests/gk_markdown_a.rs::a_long_nested_list_item_wraps
+markdown/mod.rs::a_nested_list_does_not_swallow_its_parents_text	ported	tests/gk_markdown_a.rs::a_nested_list_does_not_swallow_its_parents_text
+markdown/mod.rs::an_ordered_list_nested_in_an_unordered_one	ported	tests/gk_markdown_a.rs::an_ordered_list_nested_in_an_unordered_one
+markdown/mod.rs::an_unordered_list_nested_in_an_ordered_one	ported	tests/gk_markdown_a.rs::an_unordered_list_nested_in_an_ordered_one
+markdown/mod.rs::three_levels_of_nesting_each_keep_their_own_row	ported	tests/gk_markdown_a.rs::three_levels_of_nesting_each_keep_their_own_row
+markdown/mod.rs::a_parent_with_inline_styles_keeps_its_own_row	ported	tests/gk_markdown_a.rs::a_parent_with_inline_styles_keeps_its_own_row
+markdown/mod.rs::a_nested_list_does_not_renumber_its_parents_siblings	ported	tests/gk_markdown_a.rs::a_nested_list_does_not_renumber_its_parents_siblings
+markdown/mod.rs::nested_task_items_keep_their_own_checkboxes	ported	tests/gk_markdown_a.rs::nested_task_items_keep_their_own_checkboxes
+markdown/mod.rs::a_parent_with_no_text_of_its_own_emits_no_row	ported	tests/gk_markdown_a.rs::a_parent_with_no_text_of_its_own_emits_no_row
+markdown/mod.rs::a_list_that_follows_a_paragraph_does_not_absorb_it	ported	tests/gk_markdown_a.rs::a_list_that_follows_a_paragraph_does_not_absorb_it
+markdown/mod.rs::a_nested_list_lays_out_as_many_rows_as_a_flat_one	ported	tests/gk_markdown_a.rs::a_nested_list_lays_out_as_many_rows_as_a_flat_one
+markdown/mod.rs::a_deeply_nested_list_lays_out_as_many_rows_as_a_flat_one	ported	tests/gk_markdown_a.rs::a_deeply_nested_list_lays_out_as_many_rows_as_a_flat_one
+markdown/mod.rs::a_loose_list_keeps_its_markers	ported	tests/gk_markdown_a.rs::a_loose_list_keeps_its_markers
+markdown/mod.rs::a_loose_ordered_list_keeps_its_numbers	ported	tests/gk_markdown_a.rs::a_loose_ordered_list_keeps_its_numbers
+markdown/mod.rs::loose_and_tight_lists_emit_the_same_rows	ported	tests/gk_markdown_a.rs::loose_and_tight_lists_emit_the_same_rows
+markdown/mod.rs::a_nested_loose_list_still_indents	ported	tests/gk_markdown_a.rs::a_nested_loose_list_still_indents
+markdown/mod.rs::a_loose_item_is_announced_as_a_list_item	ported	tests/gk_markdown_a.rs::a_loose_item_is_announced_as_a_list_item
+markdown/mod.rs::an_item_with_two_blocks_draws_one_marker	ported	tests/gk_markdown_a.rs::an_item_with_two_blocks_draws_one_marker
+markdown/mod.rs::an_items_second_paragraph_does_not_burn_a_number	ported	tests/gk_markdown_a.rs::an_items_second_paragraph_does_not_burn_a_number
+markdown/mod.rs::a_continuation_block_is_announced_as_a_paragraph	ported	tests/gk_markdown_a.rs::a_continuation_block_is_announced_as_a_paragraph
+markdown/mod.rs::a_paragraph_after_a_list_is_still_a_paragraph	ported	tests/gk_markdown_a.rs::a_paragraph_after_a_list_is_still_a_paragraph
+markdown/mod.rs::a_block_after_a_nested_list_belongs_to_the_item_that_held_it	ported	tests/gk_markdown_a.rs::a_block_after_a_nested_list_belongs_to_the_item_that_held_it
+markdown/mod.rs::a_loose_list_lays_out_like_a_tight_one	ported	tests/gk_markdown_a.rs::a_loose_list_lays_out_like_a_tight_one
+markdown/mod.rs::a_continuation_block_starts_in_the_items_text_column	ported	tests/gk_markdown_a.rs::a_continuation_block_starts_in_the_items_text_column
+markdown/mod.rs::a_long_table_cell_wraps	ported	tests/gk_markdown_a.rs::a_long_table_cell_wraps
+markdown/mod.rs::a_document_keeps_its_run_ids_across_frames	ported	tests/gk_markdown_a.rs::a_document_keeps_its_run_ids_across_frames
+markdown/mod.rs::an_explicit_id_separates_two_elements_over_one_entity	ported	tests/gk_markdown_a.rs::an_explicit_id_separates_two_elements_over_one_entity
+markdown/mod.rs::the_first_parse_is_synchronous	ported	tests/gk_markdown_a.rs::the_first_parse_is_synchronous
+markdown/mod.rs::append_extends_the_document	ported	tests/gk_markdown_a.rs::append_extends_the_document
+markdown/mod.rs::appending_nothing_is_inert	ported	tests/gk_markdown_a.rs::appending_nothing_is_inert
+markdown/mod.rs::the_old_parse_keeps_rendering_until_the_new_one_lands	n/a	about GPUI-Kit's background parse (is_parsing/parsed_source); craft_ui parses synchronously within the frame, so there is no in-flight parse whose old result stays up
+markdown/mod.rs::deltas_arriving_during_a_parse_coalesce	ported	tests/gk_markdown_a.rs::deltas_arriving_during_a_parse_coalesce
+markdown/mod.rs::a_long_stream_lands_on_the_final_source	ported	tests/gk_markdown_a.rs::a_long_stream_lands_on_the_final_source
+markdown/mod.rs::setting_the_same_source_does_not_reparse	ported	tests/gk_markdown_a.rs::setting_the_same_source_does_not_reparse
+markdown/mod.rs::append_keeps_the_selection	gap	Markdown has no text selection (no selection API or select-by-drag over its runs), so there is none to keep
+markdown/mod.rs::set_source_drops_the_selection	gap	Markdown has no text selection, so there is none to drop
+markdown/mod.rs::the_default_document_id_follows_the_entity	ported	tests/gk_markdown_a.rs::the_default_document_id_follows_the_entity
+markdown/mod.rs::every_run_kind_reports_a_role_and_its_text	ported	tests/gk_markdown_a.rs::every_run_kind_reports_a_role_and_its_text
+markdown/mod.rs::headings_report_their_level	ported	tests/gk_markdown_a.rs::headings_report_their_level
+markdown/mod.rs::heading_levels_are_numbered_one_through_six	ported	tests/gk_markdown_a.rs::heading_levels_are_numbered_one_through_six
+markdown/mod.rs::dropping_the_document_mid_parse_is_harmless	ported	tests/gk_markdown_a.rs::dropping_the_document_mid_parse_is_harmless
+markdown/mod.rs::partial_emphasis_renders_as_emphasis	gap	no partial-markup preprocessing for streaming: an unclosed `A **partially written` shows its asterisks literally rather than as strong text
+markdown/mod.rs::a_partial_link_is_not_a_link_yet	gap	no partial-markup preprocessing: `See [the docs](htt` is not a link (that holds) but shows its brackets and partial URL as text rather than reading "See the docs"
+markdown/mod.rs::a_complete_document_parses_the_same_either_way	gap	no switch for partial-markup preprocessing (GPUI-Kit's set_preprocess_partial); craft_ui has no such preprocessing
+markdown/mod.rs::preprocessing_can_be_turned_off	gap	no partial-markup preprocessing, so nothing to turn off (no preprocess_partial / set_preprocess_partial)
+markdown/mod.rs::an_unclosed_fence_is_drawn_plain	gap	a fence still open keeps its language and is highlighted (```rust\nfn main() {\n names "rust"); craft_ui does not draw an unclosed fence plain
+markdown/mod.rs::a_closed_fence_keeps_its_language	ported	tests/gk_markdown_a.rs::a_closed_fence_keeps_its_language
+markdown/mod.rs::only_the_open_block_loses_its_language	gap	an open fence keeps its language (the trailing ```python block still names "python" and is highlighted); craft_ui does not draw only the open block plain
+markdown/mod.rs::an_open_inline_marker_does_not_disturb_a_settled_fence	ported	tests/gk_markdown_a.rs::an_open_inline_marker_does_not_disturb_a_settled_fence
+markdown/mod.rs::a_streamed_fence_highlights_when_it_finishes	gap	a fence streaming in is highlighted with its language from the delta that names it, not only once its closer lands (no plain drawing for an open fence)

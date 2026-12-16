@@ -1,0 +1,60 @@
+markdown/code_highlight.rs::highlights_are_well_formed	ported	tests/gk_markdown_b.rs::highlights_are_well_formed
+markdown/code_highlight.rs::multibyte_highlights_are_well_formed	ported	tests/gk_markdown_b.rs::multibyte_highlights_are_well_formed
+markdown/code_highlight.rs::highlight_block_carries_state_across_lines	ported	tests/gk_markdown_b.rs::highlight_block_carries_state_across_lines
+markdown/code_highlight.rs::unknown_language_renders_plain	ported	tests/gk_markdown_b.rs::unknown_language_renders_plain
+markdown/code_highlight.rs::empty_and_newlineless_blocks_are_safe	ported	tests/gk_markdown_b.rs::empty_and_newlineless_blocks_are_safe
+markdown/code_highlight.rs::no_span_carries_a_background	ported	tests/gk_markdown_b.rs::no_span_carries_a_background
+markdown/code_highlight.rs::oversized_blocks_render_plain	gap	no size cap on highlighting: highlight::tokens tokenizes a 300 KB block in full (60000 tokens) rather than rendering it plain
+markdown/code_highlight.rs::a_repeated_block_is_only_highlighted_once	ported	tests/gk_markdown_b.rs::a_repeated_block_is_only_highlighted_once
+markdown/code_highlight.rs::theme_follows_the_block_background_unless_pinned	gap	no code-highlight theme of its own: code colors are the app theme's tokens, with no way to pin a syntax theme apart from the app's
+markdown/code_highlight.rs::changing_theme_re_highlights	ported	tests/gk_markdown_b.rs::changing_theme_re_highlights
+markdown/code_highlight.rs::highlighting_is_opt_in_per_app	gap	no per-app opt-in or list of highlight themes: Markdown code is always highlighted (no init_code_highlighting/code_highlight_themes counterpart)
+markdown/code_highlight.rs::common_fence_labels_resolve	gap	highlight::Language knows only Rust, Python, JavaScript, JSON, TOML and shell: yaml/yml, html, css, c, cpp, go/golang, ruby, sql, xml, markdown, java and php fences render plain
+markdown/code_highlight.rs::leading_word_only	gap	a fence info string is cut at whitespace only: ```rust,ignore and ```rust,linenos=1 keep the comma part, and Language::from_name gives Plain for them
+markdown/code_highlight.rs::case_is_folded	ported	tests/gk_markdown_b.rs::case_is_folded
+markdown/code_highlight.rs::aliases_map_to_one_grammar	gap	no Go, YAML or Objective-C grammar: Language::from_name("golang"/"yml"/"objc") is Plain (jsonc and the shell names do map)
+markdown/code_highlight.rs::no_language_is_none	ported	tests/gk_markdown_b.rs::no_language_is_none
+markdown/code_highlight.rs::typescript_is_not_aliased_to_javascript	n/a	deliberately the other way: craft_ui's JavaScript tokenizer covers TypeScript (interface, type) so ts maps to it; GPUI-Kit's concern is syntect's missing TS grammar
+markdown/inline_style.rs::test_inline_style_default	ported	tests/gk_markdown_b.rs::test_inline_style_default
+markdown/inline_style.rs::test_inline_style_builders	ported	tests/gk_markdown_b.rs::test_inline_style_builders
+markdown/inline_style.rs::test_inline_style_to_highlight	ported	tests/gk_markdown_b.rs::test_inline_style_to_highlight
+markdown/inline_style.rs::test_rich_text_empty	ported	tests/gk_markdown_b.rs::test_rich_text_empty
+markdown/inline_style.rs::test_rich_text_push_plain	ported	tests/gk_markdown_b.rs::test_rich_text_push_plain
+markdown/inline_style.rs::test_rich_text_merge_same_style	ported	tests/gk_markdown_b.rs::test_rich_text_merge_same_style
+markdown/inline_style.rs::test_rich_text_different_styles	ported	tests/gk_markdown_b.rs::test_rich_text_different_styles
+markdown/inline_style.rs::test_rich_text_highlights	ported	tests/gk_markdown_b.rs::test_rich_text_highlights
+markdown/inline_style.rs::test_rich_text_skip_empty	ported	tests/gk_markdown_b.rs::test_rich_text_skip_empty
+markdown/inline_style.rs::test_code_span_styles_without_backticks	ported	tests/gk_markdown_b.rs::test_code_span_styles_without_backticks
+markdown/inline_style.rs::test_link_spans_stay_inline_and_click_ranges_resolve	ported	tests/gk_markdown_b.rs::test_link_spans_stay_inline_and_click_ranges_resolve
+markdown/inline_style.rs::test_adjacent_spans_of_different_links_do_not_merge	ported	tests/gk_markdown_b.rs::test_adjacent_spans_of_different_links_do_not_merge
+markdown/inline_style.rs::test_split_link_spans_merge_into_one_range	ported	tests/gk_markdown_b.rs::test_split_link_spans_merge_into_one_range
+markdown/inline_style.rs::test_link_styling_applies_color_and_underline	ported	tests/gk_markdown_b.rs::test_link_styling_applies_color_and_underline
+markdown/inline_style.rs::test_clear_drops_links_too	ported	tests/gk_markdown_b.rs::test_clear_drops_links_too
+markdown/parser.rs::test_parse_basic	ported	tests/gk_markdown_b.rs::test_parse_basic
+markdown/parser.rs::test_code_block_language	ported	tests/gk_markdown_b.rs::test_code_block_language
+markdown/parser.rs::default_options_are_exactly_the_gfm_five	gap	of GFM's five, footnotes ([^1] stays literal text) and alerts (> [!NOTE]) are missing; tables, strikethrough and task lists are there
+markdown/parser.rs::single_tilde_is_strikethrough_not_subscript	gap	single tildes are not strikethrough: parse("~struck~") is the literal text (only ~~x~~ strikes)
+markdown/parser.rs::wikilinks_stay_literal_text	ported	tests/gk_markdown_b.rs::wikilinks_stay_literal_text
+markdown/parser.rs::gfm_alerts_reach_block_quote_kind	gap	no GFM alerts: Block::Quote has no kind, and > [!NOTE] is a plain quote with the literal text "[!NOTE]"
+markdown/parser.rs::task_list_markers_are_emitted	ported	tests/gk_markdown_b.rs::task_list_markers_are_emitted
+markdown/parser.rs::table_column_alignments_survive	ported	tests/gk_markdown_b.rs::table_column_alignments_survive
+markdown/parser.rs::offset_ranges_land_on_char_boundaries	ported	tests/gk_markdown_b.rs::offset_ranges_land_on_char_boundaries
+markdown/parser.rs::a_streamed_fence_reads_as_open_until_its_closer_arrives	gap	no open-fence detection: Block::Code does not say whether its fence closed, and a still-open fence is highlighted like a settled one (no plain-while-streaming)
+markdown/parser.rs::a_closer_must_match_the_opener	ported	tests/gk_markdown_b.rs::a_closer_must_match_the_opener
+markdown/parser.rs::indentation_decides_whether_a_run_is_a_fence_at_all	ported	tests/gk_markdown_b.rs::indentation_decides_whether_a_run_is_a_fence_at_all
+markdown/parser.rs::a_run_that_is_not_at_a_line_start_is_text	ported	tests/gk_markdown_b.rs::a_run_that_is_not_at_a_line_start_is_text
+markdown/parser.rs::only_the_last_fence_can_be_open	ported	tests/gk_markdown_b.rs::only_the_last_fence_can_be_open
+markdown/parser.rs::the_scan_only_ever_errs_towards_closed	n/a	craft_ui has one parser and no separate open-fence scan that could disagree with it
+markdown/selection.rs::a_drag_that_never_moved_is_not_a_selection	gap	the kit's Markdown has no text selection: a drag over its words selects nothing (editing::copy_text() is None), so no drag anchor/head, per-run ranges, selected-text join or clear
+markdown/selection.rs::range_normalizes_backwards_drags	gap	the kit's Markdown has no text selection: a drag over its words selects nothing (editing::copy_text() is None), so no drag anchor/head, per-run ranges, selected-text join or clear
+markdown/selection.rs::range_in_run_covers_middle_runs_fully_and_ends_partially	gap	the kit's Markdown has no text selection: a drag over its words selects nothing (editing::copy_text() is None), so no drag anchor/head, per-run ranges, selected-text join or clear
+markdown/selection.rs::range_in_run_clamps_to_run_length	gap	the kit's Markdown has no text selection: a drag over its words selects nothing (editing::copy_text() is None), so no drag anchor/head, per-run ranges, selected-text join or clear
+markdown/selection.rs::selected_text_joins_runs_in_document_order	gap	the kit's Markdown has no text selection: a drag over its words selects nothing (editing::copy_text() is None), so no drag anchor/head, per-run ranges, selected-text join or clear
+markdown/selection.rs::selected_text_survives_a_run_that_did_not_paint	gap	the kit's Markdown has no text selection: a drag over its words selects nothing (editing::copy_text() is None), so no drag anchor/head, per-run ranges, selected-text join or clear
+markdown/selection.rs::selected_text_clamps_offsets_to_char_boundaries	gap	the kit's Markdown has no text selection: a drag over its words selects nothing (editing::copy_text() is None), so no drag anchor/head, per-run ranges, selected-text join or clear
+markdown/selection.rs::double_click_word_ranges	gap	no double-click word selection: the Harness/input has no double click, Markdown has no selection, and word bounds (editing::word_before/after) are crate-private
+markdown/selection.rs::clearing_forgets_everything	gap	the kit's Markdown has no text selection: a drag over its words selects nothing (editing::copy_text() is None), so no drag anchor/head, per-run ranges, selected-text join or clear
+markdown/style.rs::test_typescale	ported	tests/gk_markdown_b.rs::test_typescale
+markdown/style.rs::test_soft_break_option_defaults_off	gap	Markdown has no soft_break_as_hard_break option (a soft break is always a space)
+markdown/style.rs::test_heading_sizes	gap	H5 and H6 render at H4's size (20px, text_xl), not body size (16px); H4 is 1.25x body, not one 1.2 step
+markdown/style.rs::test_line_heights	ported	tests/gk_markdown_b.rs::test_line_heights

@@ -1,0 +1,65 @@
+editor/buffer.rs::test_line_splitting_with_newlines	ported	tests/gk_editor_a.rs::test_line_splitting_with_newlines
+editor/buffer.rs::test_cursor_position_conversion	ported	tests/gk_editor_a.rs::test_cursor_position_conversion
+editor/buffer.rs::test_newline_insertion	ported	tests/gk_editor_a.rs::test_newline_insertion
+editor/buffer.rs::test_new_empty_buffer	ported	tests/gk_editor_a.rs::test_new_empty_buffer
+editor/buffer.rs::test_from_text	ported	tests/gk_editor_a.rs::test_from_text
+editor/buffer.rs::test_from_lines	ported	tests/gk_editor_a.rs::test_from_lines
+editor/buffer.rs::test_insert_char	ported	tests/gk_editor_a.rs::test_insert_char
+editor/buffer.rs::test_insert_text_various_positions	ported	tests/gk_editor_a.rs::test_insert_text_various_positions
+editor/buffer.rs::test_insert_multiline	ported	tests/gk_editor_a.rs::test_insert_multiline
+editor/buffer.rs::test_delete_backward	ported	tests/gk_editor_a.rs::test_delete_backward
+editor/buffer.rs::test_delete_forward	ported	tests/gk_editor_a.rs::test_delete_forward
+editor/buffer.rs::test_delete_range	ported	tests/gk_editor_a.rs::test_delete_range
+editor/buffer.rs::test_delete_range_edge_cases	ported	tests/gk_editor_a.rs::test_delete_range_edge_cases
+editor/buffer.rs::test_move_gap_to	ported	tests/gk_editor_a.rs::test_move_gap_to
+editor/buffer.rs::test_gap_movement_with_operations	ported	tests/gk_editor_a.rs::test_gap_movement_with_operations
+editor/buffer.rs::test_cursor_to_position	ported	tests/gk_editor_a.rs::test_cursor_to_position
+editor/buffer.rs::test_position_to_cursor	ported	tests/gk_editor_a.rs::test_position_to_cursor
+editor/buffer.rs::test_cursor_position_roundtrip	ported	tests/gk_editor_a.rs::test_cursor_position_roundtrip
+editor/buffer.rs::test_to_lines	ported	tests/gk_editor_a.rs::test_to_lines
+editor/buffer.rs::test_to_lines_with_endings	n/a	GapBuffer-internal helper (rows each with its newline, for painting); craft_ui's editor holds one String and has no per-row API; row count and round trip are ported in test_to_lines_with_endings_reproduces_the_buffer
+editor/buffer.rs::test_to_lines_with_endings_reproduces_the_buffer	ported	tests/gk_editor_a.rs::test_to_lines_with_endings_reproduces_the_buffer
+editor/buffer.rs::test_line_count	ported	tests/gk_editor_a.rs::test_line_count
+editor/buffer.rs::test_line_len	ported	tests/gk_editor_a.rs::test_line_len
+editor/buffer.rs::test_insert_at	ported	tests/gk_editor_a.rs::test_insert_at
+editor/buffer.rs::test_delete_at	ported	tests/gk_editor_a.rs::test_delete_at
+editor/buffer.rs::test_backspace_at	ported	tests/gk_editor_a.rs::test_backspace_at
+editor/buffer.rs::test_grow_gap	ported	tests/gk_editor_a.rs::test_grow_gap
+editor/buffer.rs::test_gap_movement_preserves_text	ported	tests/gk_editor_a.rs::test_gap_movement_preserves_text
+editor/buffer.rs::test_large_buffer_with_gap_movement	ported	tests/gk_editor_a.rs::test_large_buffer_with_gap_movement
+editor/buffer.rs::test_empty_buffer_operations	ported	tests/gk_editor_a.rs::test_empty_buffer_operations
+editor/buffer.rs::test_newline_handling	ported	tests/gk_editor_a.rs::test_newline_handling
+editor/buffer.rs::test_stress_random_operations	ported	tests/gk_editor_a.rs::test_stress_random_operations
+editor/buffer.rs::test_large_text	ported	tests/gk_editor_a.rs::test_large_text
+editor/buffer.rs::test_unicode_characters	ported	tests/gk_editor_a.rs::test_unicode_characters
+editor/buffer.rs::test_sequential_edits	ported	tests/gk_editor_a.rs::test_sequential_edits
+editor/editor.rs::test_set_scroll_row	gap	CodeEditor has no API to set or read its scroll row, and its scroll stops once the last line reaches the field's bottom (5 lines, 2 rows: top row 3), where GPUI-Kit scrolls on until the last line is the top row (4)
+editor/editor.rs::test_visible_row_range	ported	tests/gk_editor_a.rs::test_visible_row_range
+editor/editor.rs::test_visible_row_range_with_scroll	ported	tests/gk_editor_a.rs::test_visible_row_range_with_scroll
+editor/editor.rs::test_visible_row_range_at_end	gap	scrolling stops with the last line at the field's bottom (20 lines, 5 rows: rows 15..20 at most), so the last rows cannot be scrolled to the top to show 17..20 as GPUI-Kit does; no visible-row-range API either
+editor/editor.rs::test_scroll_by_positive	ported	tests/gk_editor_a.rs::test_scroll_by_positive
+editor/editor.rs::test_scroll_by_negative	ported	tests/gk_editor_a.rs::test_scroll_by_negative
+editor/editor.rs::test_scroll_by_beyond_bounds	gap	scrolling past the end clamps with the last line at the field's bottom (10 lines, 5 rows: top row 5), not GPUI-Kit's last-line-on-top maximum (top row 9)
+editor/editor.rs::test_empty_buffer_scroll	ported	tests/gk_editor_a.rs::test_empty_buffer_scroll
+editor/editor.rs::test_single_line_buffer_scroll	ported	tests/gk_editor_a.rs::test_single_line_buffer_scroll
+editor/editor.rs::test_scroll_preserves_cursor_visibility	ported	tests/gk_editor_a.rs::test_scroll_preserves_cursor_visibility
+editor/editor.rs::test_large_viewport_shows_all_lines	ported	tests/gk_editor_a.rs::test_large_viewport_shows_all_lines
+editor/editor.rs::test_tiny_viewport	ported	tests/gk_editor_a.rs::test_tiny_viewport
+editor/editor.rs::test_scroll_state_persists_through_edits	ported	tests/gk_editor_a.rs::test_scroll_state_persists_through_edits
+editor/editor.rs::test_ensure_cursor_visible	ported	tests/gk_editor_a.rs::test_ensure_cursor_visible
+editor/editor.rs::test_ensure_cursor_visible_scrolls_up	ported	tests/gk_editor_a.rs::test_ensure_cursor_visible_scrolls_up
+editor/editor.rs::test_ensure_cursor_visible_with_margin	ported	tests/gk_editor_a.rs::test_ensure_cursor_visible_with_margin
+editor/editor.rs::test_cursor_movement_auto_scrolls	ported	tests/gk_editor_a.rs::test_cursor_movement_auto_scrolls
+editor/editor.rs::test_ensure_cursor_visible_with_specific_height	ported	tests/gk_editor_a.rs::test_ensure_cursor_visible_with_specific_height
+editor/editor.rs::test_syntax_highlighting_consistency_when_scrolling	ported	tests/gk_editor_a.rs::test_syntax_highlighting_consistency_when_scrolling
+editor/editor.rs::test_page_up	gap	CodeEditor/TextInput ignore PageUp: the caret and scroll stay where they were (no page-up caret move)
+editor/editor.rs::test_page_down	gap	CodeEditor/TextInput ignore PageDown: the caret and scroll stay where they were (no page-down caret move)
+editor/editor.rs::test_home_key	ported	tests/gk_editor_a.rs::test_home_key
+editor/editor.rs::test_end_key	ported	tests/gk_editor_a.rs::test_end_key
+editor/editor.rs::test_document_start	ported	tests/gk_editor_a.rs::test_document_start
+editor/editor.rs::test_document_end	ported	tests/gk_editor_a.rs::test_document_end
+editor/editor.rs::test_navigation_with_selection	gap	no PageDown / Shift+PageDown in CodeEditor, so page navigation neither clears nor extends a selection (End and Shift+End do)
+editor/syntax_highlighter.rs::block_comment_opens_carries_and_closes	ported	tests/gk_editor_a.rs::block_comment_opens_carries_and_closes
+editor/syntax_highlighter.rs::line_by_line_matches_the_stateless_block_pass	gap	craft_ui::highlight's Rust block comments do not nest: in `/* a /* b */\nstill commented */` the second line is colored as code (no token), where the fixture's block pass keeps it a comment; no C language either (the other fixtures pass: tests/gk_editor_a.rs::cross_line_strings_and_comments_color_every_line_they_cover)
+editor/syntax_highlighter.rs::a_lone_line_is_unaffected	ported	tests/gk_editor_a.rs::a_lone_line_is_unaffected
+editor/syntax_highlighter.rs::unknown_language_falls_back_to_plain_text	ported	tests/gk_editor_a.rs::unknown_language_falls_back_to_plain_text
