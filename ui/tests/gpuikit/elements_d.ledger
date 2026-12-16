@@ -1,0 +1,71 @@
+elements/calendar.rs::the_grid_is_always_forty_two_days_starting_on_the_first_day_of_week	gap	the day grid shows five or six weeks (as few as four for a February starting on the first weekday), not always 42 days
+elements/calendar.rs::paging_from_the_thirty_first_clamps_and_changes_the_month_once	ported	tests/gk_elements_d.rs::paging_from_the_thirty_first_clamps_and_changes_the_month_once
+elements/calendar.rs::a_day_cell_announces_a_grid_cell_with_the_two_states_on_the_right_days	ported	tests/gk_elements_d.rs::a_day_cell_announces_a_grid_cell_with_the_two_states_on_the_right_days
+elements/calendar.rs::the_month_can_be_set_from_outside_and_says_so_once	gap	Calendar::month only sets the opening month; there is no bound visible month the app can change later, and no month-changed callback
+elements/calendar.rs::the_bound_actions_move_the_focused_day_and_select_it	ported	tests/gk_elements_d.rs::the_bound_actions_move_the_focused_day_and_select_it
+elements/calendar.rs::pagedown_from_the_thirty_first_clamps_and_brings_the_month_into_view	ported	tests/gk_elements_d.rs::pagedown_from_the_thirty_first_clamps_and_brings_the_month_into_view
+elements/calendar.rs::a_disabled_day_cannot_be_chosen	ported	tests/gk_elements_d.rs::a_disabled_day_cannot_be_chosen
+elements/sidebar.rs::the_trigger_announces_a_named_button_with_its_state	ported	tests/gk_elements_d.rs::the_trigger_announces_a_named_button_with_its_state
+elements/sidebar.rs::the_trigger_takes_focus_and_a_disabled_one_declines_it	gap	SidebarTrigger has no disabled state
+elements/sidebar.rs::the_region_is_not_asked_about_keyboard_focus	ported	tests/gk_elements_d.rs::the_region_is_not_asked_about_keyboard_focus
+elements/sidebar.rs::the_region_is_a_landmark_named_by_its_label	ported	tests/gk_elements_d.rs::the_region_is_a_landmark_named_by_its_label
+elements/sidebar.rs::a_collapsed_sidebar_is_a_rail_and_always_pushes	ported	tests/gk_elements_d.rs::a_collapsed_sidebar_is_a_rail_and_always_pushes
+elements/sidebar.rs::an_expanded_sidebar_pushes_in_a_wide_window	ported	tests/gk_elements_d.rs::an_expanded_sidebar_pushes_in_a_wide_window
+elements/sidebar.rs::an_expanded_sidebar_overlays_below_the_breakpoint	ported	tests/gk_elements_d.rs::an_expanded_sidebar_overlays_below_the_breakpoint
+elements/sidebar.rs::never_overlay_pushes_however_narrow_the_window_is	ported	tests/gk_elements_d.rs::never_overlay_pushes_however_narrow_the_window_is
+elements/sidebar.rs::the_width_is_clamped_into_the_window	gap	a Sidebar's width is not clamped into the window: 2000px stays 2000 in an 800px window, and 10px goes below the 56px rail
+elements/sidebar.rs::a_window_narrower_than_the_rail_does_not_panic	ported	tests/gk_elements_d.rs::a_window_narrower_than_the_rail_does_not_panic
+elements/sidebar.rs::the_rail_is_one_icon_control_plus_the_panels_padding	ported	tests/gk_elements_d.rs::the_rail_is_one_icon_control_plus_the_panels_padding
+elements/sidebar.rs::a_state_round_trips_through_bool_and_back	n/a	GPUI-Kit's SidebarState enum and its bool conversions; craft_ui's collapsed state is a plain bool
+elements/sidebar.rs::an_expanded_panel_draws_in_a_wide_window	ported	tests/gk_elements_d.rs::an_expanded_panel_draws_in_a_wide_window
+elements/sidebar.rs::a_collapsed_panel_draws_its_rail	ported	tests/gk_elements_d.rs::a_collapsed_panel_draws_its_rail
+elements/sidebar.rs::an_expanded_panel_draws_as_a_drawer_in_a_narrow_window	ported	tests/gk_elements_d.rs::an_expanded_panel_draws_as_a_drawer_in_a_narrow_window
+elements/sidebar.rs::the_documented_composition_draws_inside_a_drawer	ported	tests/gk_elements_d.rs::the_documented_composition_draws_inside_a_drawer
+elements/splitter.rs::the_band_is_taken_out_before_the_ratio_divides_anything	ported	tests/gk_elements_d.rs::the_band_is_taken_out_before_the_ratio_divides_anything
+elements/splitter.rs::the_floors_bound_the_range_at_both_ends	ported	tests/gk_elements_d.rs::the_floors_bound_the_range_at_both_ends
+elements/splitter.rs::clamping_holds_a_ratio_inside_the_floors	ported	tests/gk_elements_d.rs::clamping_holds_a_ratio_inside_the_floors
+elements/splitter.rs::a_position_reads_back_as_the_ratio_it_means	ported	tests/gk_elements_d.rs::a_position_reads_back_as_the_ratio_it_means
+elements/splitter.rs::a_drag_past_either_end_stops_at_the_floor	ported	tests/gk_elements_d.rs::a_drag_past_either_end_stops_at_the_floor
+elements/splitter.rs::unsatisfiable_floors_collapse_to_a_proportional_split	gap	when the panels' minimums do not fit the group, Resizable keeps both minimums and overflows (200+100 in 150px) instead of splitting proportionally
+elements/splitter.rs::a_container_smaller_than_the_band_does_not_panic	ported	tests/gk_elements_d.rs::a_container_smaller_than_the_band_does_not_panic
+elements/splitter.rs::with_no_floors_the_whole_range_is_available	ported	tests/gk_elements_d.rs::with_no_floors_the_whole_range_is_available
+elements/splitter.rs::one_arrow_press_is_a_fraction_of_the_usable_space	ported	tests/gk_elements_d.rs::one_arrow_press_is_a_fraction_of_the_usable_space
+elements/splitter.rs::negative_inputs_are_treated_as_zero	gap	a negative panel minimum is not treated as zero: Home drives the size to -50 (announced as -50, the other panel 450)
+elements/splitter.rs::every_dimension_comes_off_the_rung	gap	Resizable's grip (8px), arrow step (10px) and floor are constants, not derived from the control size scale
+elements/splitter.rs::the_band_is_much_wider_than_the_hairline_it_draws	ported	tests/gk_elements_d.rs::the_band_is_much_wider_than_the_hairline_it_draws
+elements/splitter.rs::the_metrics_grow_with_the_rung	gap	Resizable has no size variants: grip width and arrow step do not grow with control size
+elements/splitter.rs::the_default_floor_is_bigger_than_the_band	gap	a ResizablePanel has no default minimum (0), so a drag can shrink a panel to nothing
+elements/splitter.rs::the_arrows_on_the_split_axis_move_the_divider_one_step	ported	tests/gk_elements_d.rs::the_arrows_on_the_split_axis_move_the_divider_one_step
+elements/splitter.rs::the_cross_axis_arrows_are_not_this_elements	ported	tests/gk_elements_d.rs::the_cross_axis_arrows_are_not_this_elements
+elements/splitter.rs::home_and_end_go_to_the_two_floors	ported	tests/gk_elements_d.rs::home_and_end_go_to_the_two_floors
+elements/splitter.rs::the_arrows_stop_at_the_floors_too	ported	tests/gk_elements_d.rs::the_arrows_stop_at_the_floors_too
+elements/splitter.rs::a_splitter_announces_a_named_splitter_with_its_position	gap	a Resizable handle is always named by the generic resize-handle string; the app cannot give it a name (Resizable has no label)
+elements/splitter.rs::an_unmeasured_splitter_still_reports_a_range	n/a	GPUI measures the splitter during paint, so its first frame has no geometry; craft_ui lays out before the first frame (the announced range is pinned in the_announced_position_is_clamped_like_the_drawn_one)
+elements/splitter.rs::the_announced_position_is_clamped_like_the_drawn_one	ported	tests/gk_elements_d.rs::the_announced_position_is_clamped_like_the_drawn_one
+elements/splitter.rs::the_divider_announces_which_way_it_runs	gap	a Resizable handle exposes no orientation to assistive technology (A11yNode has no orientation)
+elements/splitter.rs::a_splitter_is_one_of_the_roles_that_must_be_named	ported	tests/gk_elements_d.rs::a_splitter_is_one_of_the_roles_that_must_be_named
+elements/splitter.rs::a_splitter_declares_that_it_takes_keyboard_focus	ported	tests/gk_elements_d.rs::a_splitter_declares_that_it_takes_keyboard_focus
+elements/splitter.rs::a_side_by_side_splitter_draws	ported	tests/gk_elements_d.rs::a_side_by_side_splitter_draws
+elements/splitter.rs::a_stacked_splitter_draws	ported	tests/gk_elements_d.rs::a_stacked_splitter_draws
+elements/splitter.rs::tab_reaches_the_band	ported	tests/gk_elements_d.rs::tab_reaches_the_band
+elements/splitter.rs::dragging_the_band_moves_the_boundary	ported	tests/gk_elements_d.rs::dragging_the_band_moves_the_boundary
+elements/splitter.rs::grabbing_the_band_off_centre_does_not_jump_the_divider	ported	tests/gk_elements_d.rs::grabbing_the_band_off_centre_does_not_jump_the_divider
+elements/splitter.rs::a_move_with_no_button_held_ends_the_drag	gap	the test API cannot send a pointer move without a held button mid-drag (Harness only sends whole drags), so a lost release ending the drag cannot be shown
+elements/splitter.rs::a_stacked_splitter_drags_vertically	ported	tests/gk_elements_d.rs::a_stacked_splitter_drags_vertically
+elements/splitter.rs::a_drag_past_the_end_stops_at_the_floor	ported	tests/gk_elements_d.rs::a_drag_past_the_end_stops_at_the_floor
+elements/splitter.rs::a_splitter_with_no_handler_does_not_move	ported	tests/gk_elements_d.rs::a_splitter_with_no_handler_does_not_move
+elements/table.rs::a_column_defaults_to_flexible_leading_and_inert	ported	tests/gk_elements_d.rs::a_column_defaults_to_flexible_leading_and_inert
+elements/table.rs::the_sort_toggle_reverses_one_column_and_starts_the_others_ascending	ported	tests/gk_elements_d.rs::the_sort_toggle_reverses_one_column_and_starts_the_others_ascending
+elements/table.rs::the_selection_column_appears_only_when_a_handler_asks_for_it	ported	tests/gk_elements_d.rs::the_selection_column_appears_only_when_a_handler_asks_for_it
+elements/table.rs::the_header_checkbox_has_three_states	ported	tests/gk_elements_d.rs::the_header_checkbox_has_three_states
+elements/table.rs::every_column_lines_up_in_the_header_and_in_every_row	ported	tests/gk_elements_d.rs::every_column_lines_up_in_the_header_and_in_every_row
+elements/table.rs::the_columns_still_line_up_when_the_body_scrolls	ported	tests/gk_elements_d.rs::the_columns_still_line_up_when_the_body_scrolls
+elements/table.rs::max_h_caps_the_body_and_leaves_the_header_above_it	ported	tests/gk_elements_d.rs::max_h_caps_the_body_and_leaves_the_header_above_it
+elements/table.rs::a_long_cell_wraps_instead_of_running_off_the_edge	gap	table cells are one line, ellipsized; a long cell does not wrap onto more lines
+elements/table.rs::the_empty_message_stands_in_for_the_rows	ported	tests/gk_elements_d.rs::the_empty_message_stands_in_for_the_rows
+elements/table.rs::clicking_a_sortable_header_asks_for_a_sort	ported	tests/gk_elements_d.rs::clicking_a_sortable_header_asks_for_a_sort
+elements/table.rs::a_header_with_nothing_to_ask_is_inert	ported	tests/gk_elements_d.rs::a_header_with_nothing_to_ask_is_inert
+elements/table.rs::a_sortable_column_without_a_handler_stays_inert	n/a	by design craft_ui's Table owns its sort when the app keeps none, so a sortable column sorts without a handler (sorting pinned in clicking_a_sortable_header_asks_for_a_sort)
+elements/table.rs::clicking_a_row_checkbox_asks_for_that_row	ported	tests/gk_elements_d.rs::clicking_a_row_checkbox_asks_for_that_row
+elements/table.rs::the_header_checkbox_asks_for_all_or_none_from_each_of_its_states	ported	tests/gk_elements_d.rs::the_header_checkbox_asks_for_all_or_none_from_each_of_its_states
+elements/table.rs::a_checkbox_click_selects_without_activating_the_row	ported	tests/gk_elements_d.rs::a_checkbox_click_selects_without_activating_the_row

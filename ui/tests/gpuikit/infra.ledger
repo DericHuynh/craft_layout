@@ -1,0 +1,57 @@
+build_profile_guard.rs::dev_builds_carry_line_tables_only	n/a	guards GPUI-Kit's Cargo build profile
+build_profile_guard.rs::the_wildcard_package_override_does_not_restore_debug_info	n/a	guards GPUI-Kit's Cargo build profile
+build_profile_guard.rs::linux_targets_keep_debug_info_out_of_the_linked_image	n/a	guards GPUI-Kit's Cargo build profile
+build_profile_guard.rs::split_debuginfo_stays_scoped_to_the_targets_that_can_take_it	n/a	guards GPUI-Kit's Cargo build profile
+build_profile_guard.rs::every_example_is_gated_behind_the_examples_feature	n/a	guards GPUI-Kit's Cargo build profile
+build_profile_guard.rs::the_gate_feature_exists_and_enables_nothing	n/a	guards GPUI-Kit's Cargo build profile
+build_profile_guard.rs::no_example_is_left_to_autodiscovery	n/a	guards GPUI-Kit's Cargo build profile
+build_profile_guard.rs::every_declared_example_path_exists	n/a	guards GPUI-Kit's Cargo build profile
+build_profile_guard.rs::the_examples_readme_runs_examples_through_the_gate	n/a	guards GPUI-Kit's Cargo build profile
+doctest_fence_guard.rs::every_doc_example_is_one_rustdoc_will_compile	n/a	guards GPUI-Kit's doc comment fences
+doctest_fence_guard.rs::the_scanner_reads_doc_fences_and_only_doc_fences	n/a	guards GPUI-Kit's doc comment fences
+fs.rs::test_file_metadata	n/a	GPUI-Kit's file-system helper, not a UI component
+fs.rs::test_file_changes	n/a	GPUI-Kit's file-system helper, not a UI component
+fs.rs::test_revert	n/a	GPUI-Kit's file-system helper, not a UI component
+fs.rs::test_new_file	n/a	GPUI-Kit's file-system helper, not a UI component
+fs.rs::test_file_with_contents	n/a	GPUI-Kit's file-system helper, not a UI component
+fs.rs::test_line_count	n/a	GPUI-Kit's file-system helper, not a UI component
+release_input_validation.rs::the_run_body_parser_sees_an_interpolated_body_and_only_that	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_input_validation.rs::no_run_body_in_a_release_workflow_interpolates_a_workflow_expression	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_input_validation.rs::every_workflow_in_the_directory_is_accounted_for	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_input_validation.rs::custom_version_reaches_the_shell_only_as_an_env_binding	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_input_validation.rs::the_validator_runs_before_anything_uses_the_version	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_input_validation.rs::the_validation_step_binds_the_input_and_passes_it_on	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_input_validation.rs::the_workflow_calls_a_validator_that_exists	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_input_validation.rs::the_validator_accepts_a_version_and_the_empty_value	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_input_validation.rs::the_validator_rejects_everything_that_is_not_a_version	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_input_validation.rs::the_validator_reports_a_usage_error_separately	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_input_validation.rs::prepare_checks_out_the_repository_before_it_validates	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_input_validation.rs::no_outside_value_reaches_a_run_body_in_release_deploy	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_input_validation.rs::the_deploy_validator_runs_before_anything_is_written_or_published	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_input_validation.rs::the_deploy_validation_step_binds_every_route_and_passes_both_values	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_input_validation.rs::the_registry_token_is_scoped_to_the_publish_job	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_input_validation.rs::the_deploy_validator_delegates_the_grammar_rather_than_restating_it	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_input_validation.rs::the_deploy_validator_accepts_a_version_and_its_tag	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_input_validation.rs::the_deploy_validator_rejects_everything_else	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_input_validation.rs::the_deploy_validator_reports_a_usage_error_separately	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_input_validation.rs::a_rejection_says_which_value_was_wrong	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_version_guard.rs::the_changelog_parses_at_all	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_version_guard.rs::changelog_names_the_version_cargo_toml_is_prepared_to_release	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_version_guard.rs::the_workflow_still_calls_the_guard	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_version_guard.rs::the_guard_runs_before_anything_is_written	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_version_guard.rs::the_guard_step_is_not_skipped_on_a_dry_run	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_version_guard.rs::the_script_agrees_with_this_file_about_the_top_heading	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_version_guard.rs::the_publish_job_runs_the_guard_before_it_installs_or_publishes_anything	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_version_guard.rs::the_publish_guard_step_takes_the_version_as_data	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_version_guard.rs::the_floor_sits_above_every_existing_tag_and_at_or_below_the_prepared_version	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_version_guard.rs::the_guard_runs_the_scripts_the_tag_carries	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_version_guard.rs::the_guard_refuses_a_version_the_tags_changelog_does_not_name	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_version_guard.rs::every_tag_that_predates_the_guard_publishes_with_a_warning	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_version_guard.rs::the_floor_and_everything_above_it_is_refused_when_the_script_is_absent	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+release_version_guard.rs::the_guard_passes_against_this_repository_as_it_stands	n/a	guards GPUI-Kit's release workflows and version, not UI behavior
+undying_thread_guard.rs::the_manifest_declares_no_async_runtime	n/a	guards GPUI-Kit's own thread lifetimes
+undying_thread_guard.rs::no_source_file_reaches_for_one	n/a	guards GPUI-Kit's own thread lifetimes
+undying_thread_guard.rs::the_two_delays_are_scheduled_on_the_executor	n/a	guards GPUI-Kit's own thread lifetimes
+utils/element_manager.rs::test_element_manager_next	n/a	GPUI's element-id counter; craft_ui ids are names (tests/ids.rs)
+utils/element_manager.rs::test_element_manager_thread_safe	n/a	GPUI's element-id counter; craft_ui ids are names (tests/ids.rs)
+wasm_compat_guard.rs::wasm_hostile_apis_appear_only_where_allowed	n/a	guards GPUI-Kit's wasm build
