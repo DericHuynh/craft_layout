@@ -70,14 +70,19 @@ pub(super) const SLIDER: Spec = Spec {
 fn slider<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let value = cx.input(40.0f32);
     let step = cx.input(0u8);
+    let shown = cx.input(false);
     let canvas = rx::div().w_full().max_w(px(360.0)).gap_3()
-        .child(live(move |cx| cx[step], move |_, step| Slider::new(value).range(0.0, 100.0).step([1.0, 10.0, 25.0][step as usize]).id(Ids::Subject).into()))
+        .child(live(move |cx| (cx[step], cx[shown]), move |_, (step, shown)| {
+            let slider = Slider::new(value).range(0.0, 100.0).step([1.0, 10.0, 25.0][step as usize]).id(Ids::Subject);
+            if shown { slider.show_value().into() } else { slider.into() }
+        }))
         .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::OutOf(round(cx[value]) as u32, 100))))
         .into();
-    let code = cx.derive(move |cx| format!("let value = cx.input({:.0}.0);\nSlider::new(value).range(0.0, 100.0).step({}.0)", cx[value], [1, 10, 25][cx[step] as usize]));
+    let code = cx.derive(move |cx| format!("let value = cx.input({:.0}.0);\nSlider::new(value).range(0.0, 100.0).step({}.0){}", cx[value], [1, 10, 25][cx[step] as usize], if cx[shown] { ".show_value()" } else { "" }));
     Parts { canvas, code, controls: alloc::vec![
         (Arg::Value, Slider::new(value).range(0.0, 100.0).id(Arg::Value).into()),
         choice(step, Arg::Step, &[M::Percent(1), M::Percent(10), M::Percent(25)]),
+        bool_arg(shown, Arg::ShowValue),
     ] }
 }
 
@@ -96,6 +101,10 @@ const SLIDER_CASES: &[Case] = &[
             s("key:Right", "The arrow key steps ten").check(C::shows("60 of 100")),
         ],
         code_says(&[".step(10.0)"]),
+    ].concat() },
+    Case { name: "Its value beside it", steps: || [
+        vec![s("click:#Arg::ShowValue", "Show the value").check(C::shows("40"))],
+        code_says(&[".show_value()"]),
     ].concat() },
 ];
 
@@ -140,9 +149,21 @@ pub(super) const TEXT_FIELD: Spec = Spec {
 fn text_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let value = cx.input(String::new());
     let placeholder = cx.input(String::from("you@example.com"));
-    let canvas = rx::div().w_full().max_w(px(360.0)).child(live(move |cx| cx[placeholder].clone(), move |_, p| TextInput::new(value).placeholder(Text::data(p)).label(M::TextField).id(Ids::Subject).into())).into();
-    let code = cx.derive(move |cx| format!("let email = cx.input(String::new());\nTextInput::new(email).placeholder({})", quoted(&cx[placeholder])));
-    Parts { canvas, code, controls: alloc::vec![text_arg(placeholder, Arg::Placeholder)] }
+    let read_only = cx.input(false);
+    let affixes = cx.input(false);
+    let args = move |cx: &rx::Ctx<'b>| (cx[placeholder].clone(), cx[read_only], cx[affixes]);
+    let canvas = rx::div().w_full().max_w(px(360.0)).child(live(args, move |_, (p, read_only, affixes)| {
+        let mut field = TextInput::new(value).placeholder(Text::data(p)).label(M::TextField).id(Ids::Subject);
+        if read_only { field = field.read_only(); }
+        if affixes { field = field.prefix(rx::icon(IconName::Mail)).suffix(Text::untranslated(".com")); }
+        field.into()
+    })).into();
+    let code = cx.derive(move |cx| {
+        let (p, read_only, affixes) = args(cx);
+        format!("let email = cx.input(String::new());\nTextInput::new(email).placeholder({}){}{}", quoted(&p),
+            if read_only { "\n    .read_only()" } else { "" }, if affixes { "\n    .prefix(icon(IconName::Mail))\n    .suffix(\".com\")" } else { "" })
+    });
+    Parts { canvas, code, controls: alloc::vec![text_arg(placeholder, Arg::Placeholder), bool_arg(read_only, Arg::ReadOnly), bool_arg(affixes, Arg::Affixes)] }
 }
 
 const TEXT_FIELD_CASES: &[Case] = &[
@@ -163,6 +184,22 @@ const TEXT_FIELD_CASES: &[Case] = &[
             s("type:name@work.com", "Type a new one").check(C::text("#Arg::Placeholder", "name@work.com")),
         ],
         code_says(&[".placeholder(\"name@work.com\")"]),
+    ].concat() },
+    Case { name: "Read only", steps: || [
+        vec![
+            s("click:#Arg::ReadOnly", "Make it read-only").check(C::checked("#Arg::ReadOnly", true)),
+            s("click:#Ids::Subject", "Press the field"),
+            s("type:ada", "Typing changes nothing").check(C::hides("ada")),
+        ],
+        code_says(&[".read_only()"]),
+    ].concat() },
+    Case { name: "Prefix and suffix", steps: || [
+        vec![
+            s("click:#Arg::Affixes", "An icon before, a domain after").check(C::shows(".com")),
+            s("click:#Ids::Subject", "Press the field"),
+            s("type:ada", "What is typed goes between them").check(C::shows("ada")),
+        ],
+        code_says(&[".prefix(", ".suffix("]),
     ].concat() },
 ];
 
@@ -290,6 +327,125 @@ const LABEL_CASES: &[Case] = &[
     Case { name: "Disabled", steps: || [
         vec![
             s("click:#Arg::Disabled", "Disable the field and its label").check(C::checked("#Arg::Disabled", true)),
+        ],
+        code_says(&[".disabled(|_| true)"]),
+    ].concat() },
+];
+
+pub(super) const FIELD: Spec = Spec {
+    group: Group::Inputs, title: M::FieldStory, name: "Field", key: "field form label error required", icon: IconName::Pencil, about: M::FieldAbout,
+    parts: field, cases: FIELD_CASES,
+};
+
+fn field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let name = cx.input(String::new());
+    let (required, check, beside) = (cx.input(true), cx.input(true), cx.input(false));
+    let args = move |cx: &rx::Ctx<'b>| (cx[required], cx[check], cx[beside]);
+    let canvas = rx::div().w_full().max_w(px(440.0)).child(live(args, move |_, (required, check, beside)| {
+        let mut field = Field::new(M::DisplayName, TextInput::new(name).id(Ids::Subject)).description(M::ShownToOthers);
+        if required { field = field.required(); }
+        if check { field = field.error(move |cx| cx[name].trim().is_empty().then_some(M::SayAName)); }
+        if beside { field = field.beside(); }
+        field.into()
+    })).into();
+    let code = cx.derive(move |cx| {
+        let (required, check, beside) = args(cx);
+        let mut s = String::from("Field::new(\"Display name\", TextInput::new(name))\n    .description(\"Shown to the people you work with.\")");
+        if required { s += "\n    .required()"; }
+        if check { s += "\n    .error(move |cx| cx[name].trim().is_empty()\n        .then_some(\"Say what to call you\"))"; }
+        if beside { s += "\n    .beside()"; }
+        s
+    });
+    Parts { canvas, code, controls: alloc::vec![bool_arg(required, Arg::Required), bool_arg(check, Arg::Error), bool_arg(beside, Arg::Beside)] }
+}
+
+const FIELD_CASES: &[Case] = &[
+    Case { name: "An error until it is filled", steps: || vec![
+        see("Empty, it says what is wrong").check(C::shows("Say what to call you")),
+        s("click:Display name", "A press on the label focuses the field").check(C::focused("#Ids::Subject")),
+        s("type:Ada", "Give a name").check(C::hides("Say what to call you")),
+        s("key:shift-Home", "Select it"),
+        s("key:Backspace", "Delete it: the error is back").check(C::shows("Say what to call you")),
+    ] },
+    Case { name: "Label beside", steps: || [
+        vec![s("click:#Arg::Beside", "Put the label beside the field").check(C::checked("#Arg::Beside", true))],
+        code_says(&[".beside()"]),
+    ].concat() },
+    Case { name: "No checks", steps: || [
+        vec![
+            s("click:#Arg::Error", "Stop checking the value").check(C::hides("Say what to call you")),
+            s("click:#Arg::Required", "Make it optional"),
+        ],
+        code_says(&["you work with.\")"]),
+    ].concat() },
+];
+
+pub(super) const RADIO_GROUP: Spec = Spec {
+    group: Group::Inputs, title: M::RadioGroupStory, name: "Radio group", key: "radio group choice option", icon: IconName::Circle, about: M::RadioGroupAbout,
+    parts: radio_group, cases: RADIO_GROUP_CASES,
+};
+
+fn radio_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let plan = cx.input(Some(0u8));
+    let (blocked, horizontal) = (cx.input(true), cx.input(false));
+    let canvas = rx::div().gap_3()
+        .child(live(move |cx| (cx[blocked], cx[horizontal]), move |_, (blocked, horizontal)| {
+            let group = RadioGroup::new(plan).option(0, M::Free).option(1, M::TeamPlan).option(2, M::Enterprise).id(Ids::Subject)
+                .disabled_options(move |&v| blocked && v == 1);
+            if horizontal { group.horizontal().into() } else { group.into() }
+        }))
+        .child(rx::div().text_sm().text_color(colors().muted_foreground).id(Ids::Value).child(rx::text(move |cx| match cx[plan] {
+            Some(v) => M::Chosen(craft_ui::strings::text(&[M::Free, M::TeamPlan, M::Enterprise][v as usize])),
+            None => M::NothingChosen,
+        })))
+        .into();
+    let code = cx.derive(move |cx| format!("RadioGroup::new(plan)\n    .option(Plan::Free, \"Free\")\n    .option(Plan::Team, \"Team\")\n    .option(Plan::Enterprise, \"Enterprise\"){}{}",
+        if cx[blocked] { "\n    .disabled_options(|p| *p == Plan::Team)" } else { "" }, if cx[horizontal] { "\n    .horizontal()" } else { "" }));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(blocked, Arg::Disabled), bool_arg(horizontal, Arg::Vertical)] }
+}
+
+const RADIO_GROUP_CASES: &[Case] = &[
+    Case { name: "Arrows pass over what can't be chosen", steps: || vec![
+        see("Free is chosen").check(C::checked("Free", true)),
+        s("click:Team", "Team can't be chosen").check(C::checked("Free", true)),
+        s("click:Free", "Back on Free"),
+        s("key:Down", "Down goes past Team").check(C::checked("Enterprise", true)).check(C::text("#Ids::Value", "Chosen: Enterprise")),
+        s("key:Up", "Up comes back past it").check(C::checked("Free", true)),
+    ] },
+    Case { name: "Every option", steps: || vec![
+        s("click:#Arg::Disabled", "Let Team be chosen"),
+        s("click:Team", "Choose Team").check(C::checked("Team", true)),
+    ] },
+];
+
+pub(super) const FIELDSET: Spec = Spec {
+    group: Group::Inputs, title: M::FieldsetStory, name: "Fieldset", key: "fieldset group legend form", icon: IconName::Inbox, about: M::FieldsetAbout,
+    parts: fieldset, cases: FIELDSET_CASES,
+};
+
+fn fieldset<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let (email, sms) = (cx.input(true), cx.input(false));
+    let disabled = cx.input(false);
+    let canvas = rx::div().w_full().max_w(px(420.0)).id(Ids::Subject).child(
+        Fieldset::new(M::Notifications).description(M::WhereWeReach)
+            .error(move |cx| (!cx[email] && !cx[sms]).then_some(M::ChooseOne))
+            .disabled(move |cx| cx[disabled])
+            .child(Checkbox::new(email).label(M::EmailChannel))
+            .child(Checkbox::new(sms).label(M::TextMessage))).into();
+    let code = cx.derive(move |cx| format!("Fieldset::new(\"Notifications\")\n    .description(\"Where we reach you about your account.\")\n    .error(move |cx| (!cx[email] && !cx[sms])\n        .then_some(\"Choose at least one\"))\n    .disabled(|_| {})\n    .child(Checkbox::new(email).label(\"Email\"))\n    .child(Checkbox::new(sms).label(\"Text message\"))", cx[disabled]));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(disabled, Arg::Disabled)] }
+}
+
+const FIELDSET_CASES: &[Case] = &[
+    Case { name: "An error for the group", steps: || vec![
+        see("One way is chosen").check(C::hides("Choose at least one")),
+        s("click:Email", "Turn off the last one").check(C::checked("Email", false)).check(C::shows("Choose at least one")),
+        s("click:Text message", "Choose another").check(C::hides("Choose at least one")),
+    ] },
+    Case { name: "Disabled together", steps: || [
+        vec![
+            s("click:#Arg::Disabled", "Disable the fieldset"),
+            s("click:Email", "Its boxes don't change").check(C::checked("Email", true)),
         ],
         code_says(&[".disabled(|_| true)"]),
     ].concat() },

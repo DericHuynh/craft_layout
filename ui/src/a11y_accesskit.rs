@@ -78,6 +78,15 @@ pub fn to_accesskit(update: &TreeUpdate, scale: f32, first: bool) -> accesskit::
         if n.disabled {
             node.set_disabled();
         }
+        if n.invalid {
+            node.set_invalid(accesskit::Invalid::True);
+        }
+        if n.read_only {
+            node.set_read_only();
+        }
+        if n.required {
+            node.set_required();
+        }
         if let Some([now, min, max]) = n.value {
             node.set_numeric_value(f64::from(now));
             node.set_min_numeric_value(f64::from(min));

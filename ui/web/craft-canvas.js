@@ -973,6 +973,9 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
     attr(el, 'aria-selected', node.selected === undefined ? undefined : String(node.selected));
     attr(el, 'aria-expanded', node.expanded === undefined ? undefined : String(node.expanded));
     attr(el, 'aria-disabled', node.disabled ? 'true' : undefined);
+    attr(el, 'aria-invalid', node.invalid ? 'true' : undefined);
+    attr(el, 'aria-readonly', node.readOnly ? 'true' : undefined);
+    attr(el, 'aria-required', node.required ? 'true' : undefined);
     attr(el, 'aria-live', node.live);
     attr(el, 'aria-valuetext', node.valueText);
     ['aria-valuenow', 'aria-valuemin', 'aria-valuemax'].forEach((name, i) => attr(el, name, node.value ? String(node.value[i]) : undefined));

@@ -41,9 +41,9 @@ macro_rules! stories {
 stories! {
     Button => actions::BUTTON, Tabs => actions::TABS, ToggleGroup => actions::TOGGLE_GROUP,
     Switch => inputs::SWITCH, Checkbox => inputs::CHECKBOX, Slider => inputs::SLIDER, Rating => inputs::RATING, TextField => inputs::TEXT_FIELD, Combobox => inputs::COMBOBOX,
-    Label => inputs::LABEL,
+    Label => inputs::LABEL, Field => inputs::FIELD, RadioGroup => inputs::RADIO_GROUP, Fieldset => inputs::FIELDSET,
     Tag => display::TAG, Progress => display::PROGRESS, Spinner => display::SPINNER, Alert => display::ALERT, Avatar => display::AVATAR, Kbd => display::KBD, Typography => display::TYPOGRAPHY,
-    Card => layout::CARD, AspectRatio => layout::ASPECT_RATIO,
+    Card => layout::CARD, AspectRatio => layout::ASPECT_RATIO, Collapsible => layout::COLLAPSIBLE,
     Stepper => navigation::STEPPER, Breadcrumb => navigation::BREADCRUMB,
 }
 
@@ -95,6 +95,27 @@ pub enum StoryMsg {
     #[text("Typography")] Typography,
     #[text("Aspect ratio")] AspectRatio,
     #[text("Label")] LabelStory,
+    #[text("Field")] FieldStory,
+    #[text("A control under its label, with a hint, a required mark, and an error while its value is wrong.")] FieldAbout,
+    #[text("Display name")] DisplayName,
+    #[text("Shown to the people you work with.")] ShownToOthers,
+    #[text("Say what to call you")] SayAName,
+    #[text("Radio group")] RadioGroupStory,
+    #[text("One of a few choices, all in sight; the arrows move between them, past any that can't be chosen.")] RadioGroupAbout,
+    #[text("Free")] Free,
+    #[text("Team")] TeamPlan,
+    #[text("Enterprise")] Enterprise,
+    #[text("Fieldset")] FieldsetStory,
+    #[text("Related fields under a legend, with a description and an error for them together.")] FieldsetAbout,
+    #[text("Notifications")] Notifications,
+    #[text("Where we reach you about your account.")] WhereWeReach,
+    #[text("Email")] EmailChannel,
+    #[text("Text message")] TextMessage,
+    #[text("Choose at least one")] ChooseOne,
+    #[text("Collapsible")] CollapsibleStory,
+    #[text("Content that opens and closes under a trigger that says whether it is open.")] CollapsibleAbout,
+    #[text("Order details")] OrderDetails,
+    #[text("Shipped in two boxes; the second leaves on Friday.")] OrderBody,
     #[text("A control's caption: a press on it focuses the control; it can say the control is required.")] LabelAbout,
     #[text("Email")] Email,
     #[text("Spinner")] Spinner,
@@ -190,6 +211,12 @@ pub enum StoryMsg {
     #[text("paused")] ArgPaused,
     #[text("marked required")] ArgRequired,
     #[text("separator")] ArgSeparator,
+    #[text("label beside")] ArgBeside,
+    #[text("error when empty")] ArgError,
+    #[text("read only")] ArgReadOnly,
+    #[text("prefix and suffix")] ArgAffixes,
+    #[text("show value")] ArgShowValue,
+    #[text("chevron")] ArgIndicator,
     #[text("Primary")] Primary,
     #[text("Secondary")] Secondary,
     #[text("Ghost")] Ghost,
@@ -291,7 +318,7 @@ impl Names<kind::Id> for Ids {}
 /// A story's argument: what its control is labelled, and the control's id
 /// (`click:#Arg::Label`), so a test finds it whatever else the page holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator }
+pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, ShowValue, Indicator }
 
 impl Names<kind::Id> for Arg {}
 
@@ -306,6 +333,8 @@ impl Arg {
             Arg::Contain => M::ArgContain, Arg::Unmatched => M::ArgUnmatched, Arg::Disabled => M::ArgDisabled,
             Arg::Dismissible => M::ArgDismissible, Arg::Combo => M::ArgCombo, Arg::Bold => M::ArgBold, Arg::Paused => M::ArgPaused,
             Arg::Required => M::ArgRequired, Arg::Separator => M::ArgSeparator,
+            Arg::Beside => M::ArgBeside, Arg::Error => M::ArgError, Arg::ReadOnly => M::ArgReadOnly, Arg::Affixes => M::ArgAffixes,
+            Arg::ShowValue => M::ArgShowValue, Arg::Indicator => M::ArgIndicator,
         }
     }
 }

@@ -43,6 +43,9 @@ impl Graph<'_> {
             } else {
                 None
             });
+            // Text inside what its words already name (a button's label,
+            // a decoration's mark) is not read again.
+            let role = if named_above && role == Some(Role::Text) { None } else { role };
             let mut next_parent = parent;
             let mut names_children = named_above;
             // Decoration: what it shows is not read (a separator, a
@@ -54,7 +57,7 @@ impl Graph<'_> {
                 let (name, label_message) = match semantics.and_then(|s| s.label.as_ref()) {
                     Some(label) => (label.as_str().to_string(), semantics.and_then(|s| s.label_message)),
                     None if data.kind == NodeKind::Text => (data.text().to_string(), semantics.and_then(|s| s.label_message)),
-                    None if role.named_by_content() || role == Role::ListItem => (self.text_content(el), self.content_message(el)),
+                    None if role.named_by_content() || role == Role::ListItem || role == Role::Text => (self.text_content(el), self.content_message(el)),
                     None => (String::new(), None),
                 };
                 if role.named_by_content() || role == Role::Text {
@@ -77,6 +80,9 @@ impl Graph<'_> {
                     selected: semantics.and_then(|s| s.selected),
                     expanded: semantics.and_then(|s| s.expanded),
                     disabled: semantics.is_some_and(|s| s.disabled),
+                    invalid: semantics.is_some_and(|s| s.invalid),
+                    read_only: semantics.is_some_and(|s| s.read_only),
+                    required: semantics.is_some_and(|s| s.required),
                     value: semantics.and_then(|s| s.value),
                     value_text: semantics.and_then(|s| s.value_text.as_ref()).map(|text| text.as_str().to_string()),
                     href: semantics.and_then(|s| s.href.as_ref()).map(|href| href.as_str().to_string()),

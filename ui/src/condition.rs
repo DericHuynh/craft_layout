@@ -336,7 +336,7 @@ pub(crate) fn state_bit<K: Names<kind::State>>(key: &K) -> u32 {
 fn state_name(bit: u32) -> String {
     let kit = [
         State::Checked, State::Selected, State::Expanded, State::Disabled, State::Hover, State::Pressed, State::Focus, State::FocusVisible, State::FocusWithin,
-        State::Indeterminate, State::Open, State::Invalid, State::Placeholder, State::Dragging,
+        State::Indeterminate, State::Open, State::Invalid, State::Placeholder, State::Dragging, State::ReadOnly, State::Required,
     ];
     if let Some(state) = kit.into_iter().find(|state| state.bit() == bit) {
         return alloc::format!("{state:?}");

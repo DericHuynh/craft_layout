@@ -37,8 +37,20 @@ struct Options<'b> {
     /// Its hint, read after its name (else the placeholder's, when it has
     /// a label of its own).
     description: Option<crate::rx::Text>,
-    /// Text to select and copy, not to edit (`selectable_text`).
+    /// Its text can be selected and copied, not edited.
     read_only: bool,
+    /// Bare text, without a field's frame (`selectable_text`).
+    plain: bool,
+    /// Its value is not accepted while this holds: a danger border, and
+    /// read as invalid.
+    invalid: Option<crate::rx::components::Prop<'b, bool>>,
+    /// Shown inside the frame before and after the text (an icon, a unit).
+    prefix: Option<View<'b>>,
+    suffix: Option<View<'b>>,
+    /// Several lines: grows with its text up to this many, then scrolls.
+    max_rows: Option<u32>,
+    /// A form needs its value: read as required.
+    required: bool,
     /// Takes no input while this holds (or a scope around it disables).
     disabled: Option<crate::rx::components::Prop<'b, bool>>,
     placeholder: crate::rx::Text,
@@ -90,6 +102,25 @@ impl<'b> TextInput<'b> {
     /// Up and Down move between the lines as they are shown, Home and End
     /// go to the ends of the line, and it scrolls down to follow the caret.
     pub fn multiline(mut self, rows: u32) -> Self { self.options.rows = Some(rows.max(1)); self }
+    /// Several lines that grow with the text from [`multiline`](Self::multiline)'s
+    /// rows up to `rows`, then scroll (the kit's `max_height`).
+    pub fn grows_to(mut self, rows: u32) -> Self { self.options.max_rows = Some(rows); self.options.rows.get_or_insert(1); self }
+    /// Its text can be selected and copied, not changed: a field still,
+    /// read as read-only.
+    pub fn read_only(mut self) -> Self { self.options.read_only = true; self }
+    /// Shown as not accepted while `bad` holds: a danger border, and read
+    /// as invalid (a [`Field`](crate::rx::components::Field)'s error sets it).
+    pub fn invalid(mut self, bad: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.options.invalid = Some(crate::rx::components::Prop::Rule(Box::new(bad))); self }
+    /// Shown inside the field's frame, before the text: an icon, a
+    /// currency sign. It is not part of the value.
+    pub fn prefix(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.options.prefix = Some(view.into_view()); self }
+    /// Shown inside the field's frame, after the text: a unit, a button.
+    pub fn suffix(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.options.suffix = Some(view.into_view()); self }
+    /// A form needs its value: read as required (a
+    /// [`Field`](crate::rx::components::Field)'s `required` sets it).
+    pub fn required(mut self) -> Self { self.options.required = true; self }
+    /// Whether it says yet when its value is not accepted.
+    pub(crate) fn has_invalid(&self) -> bool { self.options.invalid.is_some() }
     /// Runs `f` on Enter in the field: a form's submit.
     pub fn on_submit(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.options.submit = Some(Box::new(f)); self }
     /// Whether it has an accessible name of its own (a [`label`](Self::label)).
@@ -261,8 +292,10 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let (caret, anchor) = (cx.bound_or(options.caret.take(), len), cx.bound_or(options.anchor.take(), len));
     let (preedit, focused) = (cx.input(String::new()), cx.input(false));
     let history = cx.alloc(RefCell::new(History::default()));
-    let read_only = options.read_only;
+    let (read_only, plain) = (options.read_only || options.plain, options.plain);
     let off = cx.disabled_flag(options.disabled.take());
+    let bad = cx.flag(options.invalid.take());
+    let affixed = options.prefix.is_some() || options.suffix.is_some();
     let rows = options.rows;
     let ed: &'b Editor<'b> = cx.alloc(Editor { value, caret, anchor, preedit, history, read_only });
     let text_ref = cx.node_ref();
@@ -349,14 +382,21 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let name = options.label.clone().or_else(|| Some(options.placeholder.clone()).filter(|p| !p.is_empty()));
     let mut root = div()
         .focusable()
-        .role(if read_only { Role::Text } else { Role::TextInput })
+        .role(if plain { Role::Text } else { Role::TextInput })
         .overflow_hidden()
         // Disabled: out of the tab order and unfocusable, so no key or
         // host edit reaches it.
         .state(crate::a11y::State::Disabled, move |cx| off.holds(cx))
+        .state(crate::a11y::State::Invalid, move |cx| bad.holds(cx))
         .tab_stop(move |cx| !off.holds(cx));
-    // A read-only field is text: no field look.
-    if !read_only { root = root.look(&look(TextInputPart::Field)); }
+    if read_only && !plain { root = root.state(crate::a11y::State::ReadOnly, |_| true); }
+    if options.required { root = root.state(crate::a11y::State::Required, |_| true); }
+    // Bare text has no field look; with a prefix or a suffix the frame
+    // goes around them, and the text takes the room between.
+    let framed = |el: super::Element<'b>| el.look(&look(TextInputPart::Field))
+        .style_with(move |cx, s| if bad.holds(cx) { s.border_color(crate::style::Sides::ALL, crate::theme::colors().danger) } else { s })
+        .style_with(move |cx, s| if read_only && !plain && !off.holds(cx) { s.bg(crate::theme::colors().muted) } else { s });
+    if affixed { root = root.flex_1().min_w(px(0.0)); } else if !plain { root = framed(root); }
     root = root
         .on(crate::rx::KeyDown, move |cx, event| {
             // As a native field: a key that reaches the field (the input
@@ -436,6 +476,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         // One line tall even while empty, or `rows` lines for several; the
         // placeholder overlays it.
         .child(match rows {
+            // Growing, it starts this many lines tall and then follows its text.
             Some(rows) => div().w_full().min_h(px(20.0 * rows as f32)),
             None => div().text_no_wrap().min_h(px(20.0)),
         }.node_ref(text_ref).bounds(text_bounds).child(text(move |cx| Text::data(shown(cx)))))
@@ -454,10 +495,22 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     if let Some(slot) = options.node_ref { root = root.node_ref(slot); }
     root = root.scroll_offset(scroll).bounds(field_bounds);
     root.scrolling_part().scroll = Some(if rows.is_some() { (false, true) } else { (true, false) });
-    if let Some(rows) = rows { root = root.max_h(px(20.0 * rows as f32 + 16.0)); }
+    let pad = if affixed { 0.0 } else { 16.0 };
+    if let Some(rows) = options.max_rows.or(rows) { root = root.max_h(px(20.0 * rows as f32 + pad)); }
     root.id = options.id;
-    root.style.refine(&options.style);
-    root.into()
+    if !affixed {
+        root.style.refine(&options.style);
+        return root.into();
+    }
+    // The frame: what goes before the text, the text, what goes after.
+    let mut frame = framed(crate::rx::row().items_center().gap_2())
+        .state(crate::a11y::State::Disabled, move |cx| off.holds(cx))
+        .cursor_text();
+    if let Some(prefix) = options.prefix { frame = frame.child(div().flex_none().text_color(crate::theme::colors().muted_foreground).child(prefix)); }
+    frame = frame.child(root);
+    if let Some(suffix) = options.suffix { frame = frame.child(div().flex_none().text_color(crate::theme::colors().muted_foreground).child(suffix)); }
+    frame.style.refine(&options.style);
+    frame.into()
 }
 
 /// `style` placed at `x`, `y` in its overlay (insets follow cells here,
@@ -491,7 +544,7 @@ pub fn selectable_text<'b>(content: impl Into<crate::rx::Text>) -> View<'b> {
     super::view(move |cx| {
         let value = cx.input(content.to_string());
         let value = cx.alloc(value);
-        field(cx, value, Options { read_only: true, ..Options::default() })
+        field(cx, value, Options { plain: true, ..Options::default() })
     })
 }
 

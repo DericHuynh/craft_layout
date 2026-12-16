@@ -7,15 +7,36 @@ use super::*;
 #[allow(unused_imports)]
 use crate::rx::{IntoView, Sub};
 
-/// A form field: a visible label over its control, tied to it. The label
-/// names the control for assistive technology, and a click on it focuses
-/// the control, as an HTML `<label for>` does; a description below says
-/// what the field wants.
+/// A form field: a visible label over its control (or beside it), tied
+/// to it. A click on the label focuses the control, as an HTML
+/// `<label for>` does; a description below says what the field wants, and
+/// an error, while there is one, says what is wrong with its value.
+///
+/// A text field's label is its name; any other control
+/// ([`Field::control`]) is named by its own label, and the field groups it
+/// under the label's words.
 ///
 /// ```ignore
 /// Field::new("Display name", TextInput::new(name).on_submit(save))
+///     .required()
+///     .error(move |cx| cx[name].is_empty().then(|| Text::from("Say what to call you")))
 /// ```
-pub struct Field<'b> { label: crate::rx::Text, input: crate::rx::text_input::TextInput<'b>, description: Option<crate::rx::Text>, id: Option<crate::name::NameId>, style: StyleRefinement }
+pub struct Field<'b> {
+    label: crate::rx::Text,
+    control: FieldControl<'b>,
+    description: Option<crate::rx::Text>,
+    error: Option<Rule<'b, Option<crate::rx::Text>>>,
+    required: bool,
+    beside: bool,
+    id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+/// What a field holds: a text field it names, or any control.
+enum FieldControl<'b> {
+    Text(crate::rx::text_input::TextInput<'b>),
+    Any(View<'b>),
+}
 
 impl<'b> Styled for Field<'b> {
     fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
@@ -23,30 +44,135 @@ impl<'b> Styled for Field<'b> {
 
 impl<'b> Field<'b> {
     /// A field labelled `label` over `input`.
-    pub fn new(label: impl Into<crate::rx::Text>, input: crate::rx::text_input::TextInput<'b>) -> Self { Field { label: label.into(), input, description: None, id: None, style: StyleRefinement::default() } }
+    pub fn new(label: impl Into<crate::rx::Text>, input: crate::rx::text_input::TextInput<'b>) -> Self { Self::holding(label, FieldControl::Text(input)) }
+    /// A field labelled `label` over any control: a select, a slider, a
+    /// group of radios. A click on the label focuses its first control.
+    pub fn control(label: impl Into<crate::rx::Text>, control: impl IntoView<'b>) -> Self { Self::holding(label, FieldControl::Any(control.into_view())) }
+    fn holding(label: impl Into<crate::rx::Text>, control: FieldControl<'b>) -> Self {
+        Field { label: label.into(), control, description: None, error: None, required: false, beside: false, id: None, style: StyleRefinement::default() }
+    }
+    /// Its value is needed: an asterisk by the label, and the control is
+    /// read as required.
+    pub fn required(mut self) -> Self { self.required = true; self }
+    /// What is wrong with its value while `error` says something: shown
+    /// under the control in the danger color, announced, and the control
+    /// read as invalid.
+    pub fn error<T: Into<crate::rx::Text>>(mut self, error: impl Fn(&Ctx<'b>) -> Option<T> + 'b) -> Self { self.error = Some(Box::new(move |cx| error(cx).map(Into::into))); self }
+    /// The label beside the control rather than over it, as a settings
+    /// form lines them up.
+    pub fn beside(mut self) -> Self { self.beside = true; self }
 }
 
 impl<'b> From<Field<'b>> for View<'b> {
     fn from(f: Field<'b>) -> View<'b> {
-        let Field { label: text, input, description, id, style } = f;
+        let Field { label: text, control, description, error, required, beside, id, style } = f;
         super::restyle(crate::rx::view(move |cx| {
             let slot = cx.node_ref();
-            let input = if input.has_label() { input } else { input.label(text.clone()) };
-            let input = input.node_ref(slot);
-            // The description is read on the control, after its name.
-            let input = match &description { Some(d) => input.description(d.clone()), None => input };
-            use crate::looks::LabelPart;
-            // The label is the control's name: read once, through it.
-            let caption = div().look(&kit::<crate::looks::Label>(&LabelPart::Root)).role(Role::Presentation)
-                .on(crate::rx::Click, move |cx, _| if let Some(el) = cx[slot] { el.focus() })
-                .child(text.element());
-            let mut col = crate::rx::column().gap_1p5().child(caption).child(input);
+            let error = error.map(|rule| cx.derive(rule));
+            let wrong = move |cx: &Ctx<'b>| error.is_some_and(|e| cx[e].is_some());
+            let control: View<'b> = match control {
+                FieldControl::Text(input) => {
+                    let input = if input.has_label() { input } else { input.label(text.clone()) };
+                    // The description is read on the control, after its name.
+                    let input = match &description { Some(d) => input.description(d.clone()), None => input };
+                    let input = if error.is_some() && !input.has_invalid() { input.invalid(wrong) } else { input };
+                    let input = if required { input.required() } else { input };
+                    input.node_ref(slot).into()
+                }
+                FieldControl::Any(view) => {
+                    // Named by its own label; grouped under the field's.
+                    let group = div().role(Role::Group).aria_label(text.clone()).node_ref(slot).child(view);
+                    let group = if required { group.state(State::Required, |_| true) } else { group };
+                    let group = group.state(State::Invalid, wrong);
+                    group.into()
+                }
+            };
+            // The label is read once, through the control: decoration here.
+            let mut caption = Label::new(text.clone()).for_control(slot);
+            if required { caption = caption.required(); }
+            let caption = div().role(Role::Presentation).child(caption);
+            let mut body = crate::rx::column().gap_1p5().child(control);
             if let Some(d) = description {
-                col = col.child(div().text_sm().text_color(crate::theme::colors().muted_foreground).child(d.element()));
+                body = body.child(div().text_sm().text_color(crate::theme::colors().muted_foreground).child(d.element()));
             }
-            col.id = id;
-            col
+            if let Some(error) = error {
+                body = body.child(crate::rx::show(move |cx| cx[error].is_some()).then(move |_| div()
+                    .role(Role::Text).live().text_sm().text_color(crate::theme::colors().danger)
+                    .child(crate::rx::text(move |cx| cx[error].clone().unwrap_or_else(|| crate::rx::Text::data(String::new())))).into()));
+            }
+            let mut root = if beside {
+                crate::rx::row().items_start().gap_3().child(caption.w(crate::style::px(128.0)).flex_none().pt_2()).child(body.flex_1().min_w(crate::style::px(0.0)))
+            } else {
+                crate::rx::column().gap_1p5().child(caption).child(body)
+            };
+            root.id = id;
+            root
         }), style)
+    }
+}
+
+/// Related fields under a legend, after the kit's `Fieldset`: a group
+/// named by its legend, a description under it, and an error for the
+/// group as a whole (a choice that needs at least one of its boxes).
+pub struct Fieldset<'b> {
+    legend: crate::rx::Text,
+    description: Option<crate::rx::Text>,
+    error: Option<Rule<'b, Option<crate::rx::Text>>>,
+    children: Vec<View<'b>>,
+    disabled: Option<super::Prop<'b, bool>>,
+    id: Option<crate::name::NameId>,
+    style: StyleRefinement,
+}
+
+impl Styled for Fieldset<'_> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
+}
+
+impl<'b> Fieldset<'b> {
+    /// A fieldset under `legend`, holding nothing yet.
+    pub fn new(legend: impl Into<crate::rx::Text>) -> Self { Fieldset { legend: legend.into(), description: None, error: None, children: Vec::new(), disabled: None, id: None, style: StyleRefinement::default() } }
+    /// What its fields are for, under the legend.
+    pub fn description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.description = Some(text.into()); self }
+    /// What is wrong with its fields together while `error` says something:
+    /// shown under them in the danger color, and announced.
+    pub fn error<T: Into<crate::rx::Text>>(mut self, error: impl Fn(&Ctx<'b>) -> Option<T> + 'b) -> Self { self.error = Some(Box::new(move |cx| error(cx).map(Into::into))); self }
+    /// A field (or anything) in it.
+    pub fn child(mut self, view: impl IntoView<'b>) -> Self { self.children.push(view.into_view()); self }
+}
+
+impl<'b> From<Fieldset<'b>> for View<'b> {
+    fn from(f: Fieldset<'b>) -> View<'b> {
+        let Fieldset { legend, description, error, children, disabled, id, style } = f;
+        let view = crate::rx::view(move |cx| {
+            // What disables it disables everything in it: the scope below.
+            let off = cx.disabled_flag(None);
+            let error = error.map(|rule| cx.derive(rule));
+            let c = crate::theme::colors();
+            // The legend names the group: read once, through it.
+            let mut head = div().gap_1().role(Role::Presentation)
+                .child(div().text_sm().font_semibold().child(legend.element()));
+            if let Some(d) = &description { head = head.child(div().text_sm().text_color(c.muted_foreground).child(d.element())); }
+            let mut root = crate::rx::column().gap_4().role(Role::Group).aria_label(legend.clone())
+                .state(State::Disabled, move |cx| off.holds(cx))
+                .state(State::Invalid, move |cx| error.is_some_and(|e| cx[e].is_some()))
+                .child(head);
+            if let Some(d) = description { root = root.aria_description(d); }
+            for child in children { root = root.child(child); }
+            if let Some(error) = error {
+                root = root.child(crate::rx::show(move |cx| cx[error].is_some()).then(move |_| div()
+                    .role(Role::Text).live().text_sm().text_color(crate::theme::colors().danger)
+                    .child(crate::rx::text(move |cx| cx[error].clone().unwrap_or_else(|| crate::rx::Text::data(String::new())))).into()));
+            }
+            root.take_app_style(&style);
+            root.id = id;
+            root
+        });
+        // Disabled, every control in it is (`env::Disabled` below).
+        match disabled {
+            None => view,
+            Some(super::Prop::Const(on)) => crate::env::provide(crate::env::Disabled, on, move |_| view),
+            Some(super::Prop::Rule(rule)) => crate::env::provide_rule(crate::env::Disabled, rule, move |_| view),
+        }
     }
 }
 
@@ -186,6 +312,8 @@ pub struct RadioGroup<'b, V: 'static> {
     options: Vec<(V, crate::rx::Text)>,
     value: super::Binding<'b, Option<V>>,
     vertical: bool,
+    /// Options shown but not choosable.
+    disabled_options: Option<Box<dyn Fn(&V) -> bool + 'b>>,
     disabled: Option<super::Prop<'b, bool>>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
@@ -201,7 +329,7 @@ impl<'b, V: Clone + PartialEq + 'static> RadioGroup<'b, V> {
         RadioGroup {
             options: Vec::new(),
             value: value.into_binding(),
-            vertical: true, disabled: None, id: None, style: StyleRefinement::default(),
+            vertical: true, disabled_options: None, disabled: None, id: None, style: StyleRefinement::default(),
         }
     }
     /// A radio choosing `value`, labelled `label`.
@@ -210,6 +338,9 @@ impl<'b, V: Clone + PartialEq + 'static> RadioGroup<'b, V> {
     pub fn horizontal(mut self) -> Self { self.vertical = false; self }
     /// Options stacked (the default).
     pub fn vertical(mut self) -> Self { self.vertical = true; self }
+    /// Options shown, dimmed, but not choosable while `f` holds for their
+    /// value: a press does nothing, and the arrows pass over them.
+    pub fn disabled_options(mut self, f: impl Fn(&V) -> bool + 'b) -> Self { self.disabled_options = Some(Box::new(f)); self }
 }
 
 impl<'b, V: Clone + PartialEq + 'static> From<RadioGroup<'b, V>> for View<'b> {
@@ -221,7 +352,7 @@ impl<'b, V: Clone + PartialEq + 'static> From<RadioGroup<'b, V>> for View<'b> {
 
 fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGroup<'b, V>) -> View<'b> {
     use crate::looks::ChoicePart;
-    let RadioGroup { options, value, vertical, disabled, id, style } = g;
+    let RadioGroup { options, value, vertical, disabled_options, disabled, id, style } = g;
     let value = cx.place(value);
     let get = move |cx: &Ctx<'b>| cx[value].clone();
     let set = move |cx: &mut Ui<'b>, v: V| cx[value] = Some(v);
@@ -232,6 +363,9 @@ fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGrou
     let values: &'b [V] = cx.alloc(options.iter().map(|(v, _)| v.clone()).collect::<Vec<V>>());
     let refs: Vec<_> = options.iter().map(|_| cx.node_ref()).collect();
     let refs: &'b [_] = cx.alloc(refs);
+    // Which options can't be chosen.
+    let blocked: &'b [bool] = cx.alloc(values.iter().map(|v| disabled_options.as_ref().is_some_and(|f| f(v))).collect::<Vec<bool>>());
+    let first_open = blocked.iter().position(|b| !b).unwrap_or(0);
     // The chosen index, or none: what every radio reads.
     let chosen = cx.derive(move |cx| get(cx).and_then(|v| values.iter().position(|x| *x == v)));
     let mut group = div().role(Role::RadioGroup).gap_3()
@@ -243,8 +377,9 @@ fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGrou
             };
             let count = values.len() as isize;
             if count == 0 { return; }
-            let current = cx[chosen].map_or(-1, |i| i as isize);
-            let next = (current + step).rem_euclid(count) as usize;
+            // The next option that can be chosen, past those that can't.
+            let current = cx[chosen].map_or(if step > 0 { -1 } else { count }, |i| i as isize);
+            let Some(next) = (1..=count).map(|k| (current + step * k).rem_euclid(count) as usize).find(|&i| !blocked[i]) else { return };
             set(cx, values[next].clone());
             // Focus moves with the choice, as a native radio group's does.
             if let Some(el) = cx[refs[next]] { el.focus(); }
@@ -252,18 +387,20 @@ fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGrou
         });
     group = if vertical { group.flex_col() } else { group.flex_row() };
     for (index, (_, text)) in options.into_iter().enumerate() {
-        let (circle_on, dot) = (circle.selected.clone(), dot.clone());
-        let radio = div().part(crate::name::Part::Item(index as u32)).role(Role::Radio).focusable().cursor_pointer().look(&row_look)
+        let (circle_on, dot, off_look) = (circle.selected.clone(), dot.clone(), row_look.disabled.clone());
+        let off = blocked[index];
+        let mut radio = div().part(crate::name::Part::Item(index as u32)).role(Role::Radio).focusable().cursor_pointer().look(&row_look)
             .node_ref(refs[index])
-            // One Tab stop: the chosen radio, or the first if none is.
-            .tab_stop(move |cx| !disabled.holds(cx) && cx[chosen].unwrap_or(0) == index)
-            .state(State::Disabled, move |cx| disabled.holds(cx))
+            // One Tab stop: the chosen radio, or the first that can be chosen.
+            .tab_stop(move |cx| !off && !disabled.holds(cx) && cx[chosen].unwrap_or(first_open) == index)
+            .state(State::Disabled, move |cx| off || disabled.holds(cx))
             .state(State::Checked, move |cx| cx[chosen] == Some(index))
-            .on(crate::rx::Click, move |cx, _| set(cx, values[index].clone()))
+            .on(crate::rx::Click, move |cx, _| if !off { set(cx, values[index].clone()) })
             .child(div().look(&circle)
                 .style_with(move |cx, s| { let mut s = s; if cx[chosen] == Some(index) { s.refine(&circle_on) } s })
                 .child(crate::rx::show(move |cx| cx[chosen] == Some(index)).then(move |_| div().look(&dot).into())))
             .child(div().text_sm().child(text.element()));
+        if off { radio = radio.style_with(move |_, s| { let mut s = s; s.refine(&off_look); s }); }
         group = group.child(radio);
     }
     group.take_app_style(&style);
@@ -332,6 +469,8 @@ pub struct Slider<'b> {
     min: f32,
     max: f32,
     step: f32,
+    /// Its value shown beside it.
+    show_value: bool,
     disabled: Option<super::Prop<'b, bool>>,
     /// What assistive technology calls it.
     name: Option<crate::rx::Text>,
@@ -346,7 +485,7 @@ impl Styled for Slider<'_> {
 impl<'b> Slider<'b> {
     /// A slider over `value`, from 0 to 100 in steps of 1.
     pub fn new(value: impl super::IntoBinding<'b, f32>) -> Self {
-        Slider { value: value.into_binding(), min: 0.0, max: 100.0, step: 1.0, disabled: None, name: None, id: None, style: StyleRefinement::default() }
+        Slider { value: value.into_binding(), min: 0.0, max: 100.0, step: 1.0, show_value: false, disabled: None, name: None, id: None, style: StyleRefinement::default() }
     }
     /// From `min` to `max`.
     pub fn range(mut self, min: f32, max: f32) -> Self { self.min = min; self.max = max; self }
@@ -356,6 +495,8 @@ impl<'b> Slider<'b> {
     pub fn max(mut self, max: f32) -> Self { self.max = max; self }
     /// How far one step moves it (1 by default).
     pub fn step(mut self, step: f32) -> Self { self.step = step; self }
+    /// Its value shown beside it, with as many decimals as its step has.
+    pub fn show_value(mut self) -> Self { self.show_value = true; self }
     /// What assistive technology calls it: a slider shows no words of its
     /// own, so one without a name is read as just "slider".
     pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.name = Some(text.into()); self }
@@ -363,7 +504,7 @@ impl<'b> Slider<'b> {
 
 impl<'b> From<Slider<'b>> for View<'b> {
     fn from(s: Slider<'b>) -> View<'b> {
-        let Slider { value, min, max, step, disabled, name, id, style } = s;
+        let Slider { value, min, max, step, show_value, disabled, name, id, style } = s;
         crate::rx::view(move |cx| {
             let value = cx.place(value);
             let get = move |cx: &Ctx<'b>| cx[value].clone();
@@ -405,12 +546,27 @@ impl<'b> From<Slider<'b>> for View<'b> {
             let thumb = div().look(&look(SliderPart::Thumb))
                 .place(crate::rx::At::overlay_with(move |cx, at| { at.left(crate::style::relative(cx[share])) }));
             root = root.child(thumb.place(crate::rx::At::overlay(|at| at.top(crate::style::relative(0.5)).translate_center_x().translate_center_y())));
-            root.take_app_style(&style);
             if let Some(name) = name { root = root.aria_label(name); }
             root.id = id;
-            root
+            if !show_value {
+                root.take_app_style(&style);
+                return root;
+            }
+            // The value beside it: shown, not read (the slider reads it).
+            let decimals = slider_decimals(step);
+            let mut row = crate::rx::row().items_center().gap_3()
+                .child(root.flex_1().min_w(crate::style::px(0.0)))
+                .child(div().role(Role::Presentation).flex_none().text_sm().font_medium().tabular_nums()
+                    .child(crate::rx::text(move |cx| crate::rx::Text::data(alloc::format!("{:.*}", decimals, cx[value])))));
+            row.take_app_style(&style);
+            row
         })
     }
+}
+
+/// As many decimals as `step` has, up to three: a step of 0.25 shows two.
+fn slider_decimals(step: f32) -> usize {
+    (0..3).find(|&d| { let scaled = step * libm::powf(10.0, d as f32); (scaled - libm::roundf(scaled)).abs() < 1e-4 }).unwrap_or(3)
 }
 
 /// What a [`Select`] chooses into: one item (`Option<T>`, which a choice
@@ -845,6 +1001,7 @@ impl<'b> From<NumberInput<'b>> for View<'b> {
 
 controls! {
     { ['b] Field<'b> => id: id; description: description }
+    { ['b] Fieldset<'b> => id: id; disabled: disabled }
     { ['b] Checkbox<'b> => value(bool): value; id: id; disabled: disabled; label: label }
     { ['b] Switch<'b> => value(bool): inner.value; id: inner.id; disabled: inner.disabled; label: inner.label }
     { ['b, V: Clone + PartialEq + 'static] RadioGroup<'b, V> => value(Option<V>): value; id: id; disabled: disabled }

@@ -155,8 +155,12 @@ pub(crate) const PLACEHOLDER_SHOWN: u32 = 1 << 12;
 
 pub(crate) const DRAGGING: u32 = 1 << 13;
 
+pub(crate) const READ_ONLY: u32 = 1 << 14;
+
+pub(crate) const REQUIRED: u32 = 1 << 15;
+
 /// The first bit apps' `Names<kind::State>`s get (`crate::condition`).
-pub(crate) const FIRST_APP_STATE: u32 = 14;
+pub(crate) const FIRST_APP_STATE: u32 = 16;
 
 pub(crate) use crate::held::{ElementText, Held};
 

@@ -32,7 +32,8 @@ impl<'b> Label<'b> {
     /// read as "required".
     pub fn required(mut self) -> Self { self.required = true; self }
     /// A press on it focuses the control `slot` holds (filled by the
-    /// control's `.node_ref(slot)`), as an HTML `<label for>` does.
+    /// control's `.node_ref(slot)`), or the first control in it, as an
+    /// HTML `<label for>` does.
     pub fn for_control(mut self, slot: crate::rx::Input<'b, Option<crate::view::ElementRef>>) -> Self { self.control = Some(slot); self }
 }
 
@@ -51,7 +52,7 @@ impl<'b> From<Label<'b>> for View<'b> {
                 row = row.child(div().look(&kit::<crate::looks::Label>(&LabelPart::Secondary)).child(secondary.element()));
             }
             if let Some(slot) = control {
-                row = row.cursor_pointer().on(crate::rx::Click, move |cx, _| if !disabled.holds(cx) && let Some(el) = cx[slot] { el.focus(); });
+                row = row.cursor_pointer().on(crate::rx::Click, move |cx, _| if !disabled.holds(cx) && let Some(el) = cx[slot] { el.focus_within(); });
             }
             row.style.refine(&style);
             row

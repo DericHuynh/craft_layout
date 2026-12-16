@@ -109,3 +109,33 @@ const ASPECT_RATIO_CASES: &[Case] = &[
         code_says(&[".contain()"]),
     ].concat() },
 ];
+
+pub(super) const COLLAPSIBLE: Spec = Spec {
+    group: Group::Layout, title: M::CollapsibleStory, name: "Collapsible", key: "collapsible disclosure expand", icon: IconName::ChevronDown, about: M::CollapsibleAbout,
+    parts: collapsible, cases: COLLAPSIBLE_CASES,
+};
+
+fn collapsible<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let open = cx.input(false);
+    let indicator = cx.input(true);
+    let canvas = rx::div().w_full().max_w(px(420.0)).child(live(move |cx| cx[indicator], move |_, indicator| {
+        Collapsible::new(open).trigger_label(M::OrderDetails).show_indicator(indicator)
+            .content(|_| rx::div().pt_2().text_sm().id(Ids::Subject).child(rx::label(M::OrderBody)).into())
+            .into()
+    })).into();
+    let code = cx.derive(move |cx| format!("let open = cx.input({});\nCollapsible::new(open)\n    .trigger_label(\"Order details\"){}\n    .content(|_| details())", cx[open], if cx[indicator] { "" } else { "\n    .show_indicator(false)" }));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(open, Arg::Checked), bool_arg(indicator, Arg::Indicator)] }
+}
+
+const COLLAPSIBLE_CASES: &[Case] = &[
+    Case { name: "Open and close", steps: || vec![
+        see("Closed").check(C::expanded("Order details", false)).check(C::hides("#Ids::Subject")),
+        s("click:Order details", "Open it").check(C::expanded("Order details", true)).check(C::shows("#Ids::Subject")),
+        s("key:Enter", "Enter closes it").check(C::hides("#Ids::Subject")),
+        s("key:Space", "Space opens it").check(C::shows("#Ids::Subject")),
+    ] },
+    Case { name: "Without its chevron", steps: || [
+        vec![s("click:#Arg::Indicator", "Drop the chevron").check(C::checked("#Arg::Indicator", false))],
+        code_says(&[".show_indicator(false)"]),
+    ].concat() },
+];

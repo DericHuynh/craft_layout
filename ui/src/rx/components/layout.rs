@@ -184,10 +184,16 @@ fn tab_bar<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, bar: TabBar<'b, 
 }
 
 /// Content shown while a cell is true, under a trigger, after the kit's
-/// `Collapsible`. The content is built in its own scope while open.
+/// `Collapsible`. The content is built in its own scope while open. The
+/// trigger is the app's view ([`trigger`](Self::trigger), which opens it
+/// as it likes), or the kit's ([`trigger_label`](Self::trigger_label)): a
+/// button that opens and closes it, read as expanded or not, with a
+/// chevron that turns.
 pub struct Collapsible<'b> {
     open: super::Binding<'b, bool>,
     trigger: Option<View<'b>>,
+    label: Option<crate::rx::Text>,
+    indicator: bool,
     content: Option<Part<'b>>,
     style: StyleRefinement,
 }
@@ -198,9 +204,15 @@ impl Styled for Collapsible<'_> {
 
 impl<'b> Collapsible<'b> {
     /// A collapsible bound to the cell that says whether it is open.
-    pub fn new(open: impl super::IntoBinding<'b, bool>) -> Self { Collapsible { open: open.into_binding(), trigger: None, content: None, style: StyleRefinement::default() } }
+    pub fn new(open: impl super::IntoBinding<'b, bool>) -> Self { Collapsible { open: open.into_binding(), trigger: None, label: None, indicator: true, content: None, style: StyleRefinement::default() } }
     /// The view that sits above the content, such as a button.
     pub fn trigger(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.trigger = Some(view.into_view()); self }
+    /// The kit's trigger, saying `text`: a press, Enter or Space opens
+    /// and closes it.
+    pub fn trigger_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.label = Some(text.into()); self }
+    /// Whether the kit's trigger shows a chevron that turns as it opens
+    /// (it does by default).
+    pub fn show_indicator(mut self, show: bool) -> Self { self.indicator = show; self }
     /// Builds the content while open.
     pub fn content(mut self, f: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.content = Some(Box::new(f)); self }
 }
@@ -208,11 +220,25 @@ impl<'b> Collapsible<'b> {
 impl<'b> From<Collapsible<'b>> for View<'b> {
     fn from(c: Collapsible<'b>) -> View<'b> {
         crate::rx::view(move |cx| {
-            let Collapsible { open, trigger, content, style } = c;
+            let Collapsible { open, trigger, label, indicator, content, style } = c;
             let open = cx.place(open);
             let content = cx.alloc(content);
             let mut root = div();
             if let Some(trigger) = trigger { root = root.child(crate::rx::row().items_center().child(trigger)); }
+            if let Some(label) = label {
+                let mut button = crate::rx::row().items_center().gap_1().role(Role::Button).focusable().cursor_pointer()
+                    .text_sm().font_medium().rounded_sm()
+                    .state(State::Expanded, move |cx| cx[open])
+                    .on(crate::rx::Click, move |cx, _| { let next = !cx[open]; cx[open] = next; })
+                    .on(crate::rx::KeyDown, move |cx, event| if matches!(event.key, crate::events::Key::Enter | crate::events::Key::Space) { let next = !cx[open]; cx[open] = next; event.stop_propagation(); });
+                if indicator {
+                    // Right while closed, down while open.
+                    button = button.child(div().role(Role::Presentation).text_color(crate::theme::colors().muted_foreground)
+                        .child(crate::rx::show(move |cx| !cx[open]).then(|_| crate::rx::icon(crate::components::IconName::ChevronRight).into()))
+                        .child(crate::rx::show(move |cx| cx[open]).then(|_| crate::rx::icon(crate::components::IconName::ChevronDown).into())));
+                }
+                root = root.child(button.child(label.element()));
+            }
             root = root.child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| match content { Some(f) => f(cx), None => View::empty() }));
             root.take_app_style(&style);
             root

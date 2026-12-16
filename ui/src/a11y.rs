@@ -210,6 +210,12 @@ pub struct Semantics {
     pub expanded: Option<bool>,
     /// Shown but not usable (`aria-disabled`).
     pub disabled: bool,
+    /// Its value is not accepted (`aria-invalid`).
+    pub invalid: bool,
+    /// Its value cannot be changed (`aria-readonly`).
+    pub read_only: bool,
+    /// A form needs its value (`aria-required`).
+    pub required: bool,
     /// A range's value, minimum and maximum (`aria-valuenow`, `-min`,
     /// `-max`).
     pub value: Option<[f32; 3]>,
@@ -250,6 +256,12 @@ pub struct A11yNode {
     pub expanded: Option<bool>,
     /// Shown but not usable.
     pub disabled: bool,
+    /// Its value is not accepted.
+    pub invalid: bool,
+    /// Its value cannot be changed.
+    pub read_only: bool,
+    /// A form needs its value.
+    pub required: bool,
     /// Value, minimum, maximum.
     pub value: Option<[f32; 3]>,
     /// The value as text, as a select's chosen option.
@@ -302,6 +314,11 @@ pub enum State {
     Placeholder,
     /// Being dragged.
     Dragging,
+    /// Its value can be read, selected and copied, not changed
+    /// (`aria-readonly`).
+    ReadOnly,
+    /// A form can't be sent without its value (`aria-required`).
+    Required,
 }
 
 impl State {
@@ -323,12 +340,14 @@ impl State {
             state_views::Owned::Invalid => g::INVALID,
             state_views::Owned::Placeholder => g::PLACEHOLDER_SHOWN,
             state_views::Owned::Dragging => g::DRAGGING,
+            state_views::Owned::ReadOnly => g::READ_ONLY,
+            state_views::Owned::Required => g::REQUIRED,
         }
     }
 
     /// Whether assistive technology reads it.
     pub(crate) fn is_semantic(self) -> bool {
-        matches!(self, State::Checked | State::Selected | State::Expanded | State::Disabled)
+        matches!(self, State::Checked | State::Selected | State::Expanded | State::Disabled | State::Invalid | State::ReadOnly | State::Required)
     }
 }
 
@@ -341,6 +360,9 @@ impl Semantics {
             State::Selected => self.selected = Some(on),
             State::Expanded => self.expanded = Some(on),
             State::Disabled => self.disabled = on,
+            State::Invalid => self.invalid = on,
+            State::ReadOnly => self.read_only = on,
+            State::Required => self.required = on,
             _ => {}
         }
     }
@@ -420,6 +442,15 @@ fn node_json(out: &mut String, node: &A11yNode, children: Option<&[u64]>) {
     }
     if node.disabled {
         out.push_str(",\"disabled\":true");
+    }
+    if node.invalid {
+        out.push_str(",\"invalid\":true");
+    }
+    if node.read_only {
+        out.push_str(",\"readOnly\":true");
+    }
+    if node.required {
+        out.push_str(",\"required\":true");
     }
     if let Some(href) = &node.href {
         out.push_str(",\"href\":");
@@ -615,6 +646,12 @@ pub struct States {
     pub expanded: Option<bool>,
     /// Shown but not usable.
     pub disabled: bool,
+    /// Its value is not accepted.
+    pub invalid: bool,
+    /// Its value cannot be changed.
+    pub read_only: bool,
+    /// A form needs its value.
+    pub required: bool,
     /// Value, minimum, maximum.
     pub value: Option<[f32; 3]>,
     /// The value as text, as a select's chosen option.
@@ -721,6 +758,9 @@ pub(crate) fn semantic_tree<M: crate::name::Message>(nodes: &[A11yNode]) -> Sema
                     selected: node.selected,
                     expanded: node.expanded,
                     disabled: node.disabled,
+                    invalid: node.invalid,
+                    read_only: node.read_only,
+                    required: node.required,
                     value: node.value,
                     value_text: node.value_text.clone(),
                     description: (!node.description.is_empty()).then(|| node.description.clone()),
