@@ -1188,3 +1188,20 @@ fn moved_and_resized_boxes_repaint_their_children_exactly() {
         app.frame(now);
     }
 }
+
+/// What lies far down a translated box waits by where it shows, not
+/// where it is laid out: moved further down, its extent holds its bounds
+/// there; moved up into view, it is built.
+#[test]
+fn far_rows_wait_where_a_transform_shows_them() {
+    for by in [400.0, -1000.0] {
+        let mut app = WebApp::rx(390.0, 700.0, move |_| {
+            column().translate_y(by)
+                .child(column().h(px(1600.0)))
+                .child(text(|_| Text::untranslated("Far")))
+                .into()
+        });
+        app.check_frames();
+        app.frame(0.0);
+    }
+}

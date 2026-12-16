@@ -190,7 +190,9 @@ impl Graph<'_> {
         // Its own frame's place: what it keeps is from its corner.
         let mine = moved_by(place.clone(), at.offset);
         // Far outside what the frame shows, its segment waits (`Graph::cull_distance`).
-        let distance = self.cull_distance_at(at.raw, el, data, &mine, layer);
+        // Where it shows: an ancestor's transform (a sheet sliding in)
+        // moves it off its layout rectangle.
+        let distance = self.cull_distance_at(at.layout, el, data, &mine, layer);
         let culled = distance.is_some();
         // Waiting with children never built: a visit that builds it builds
         // them. Waiting, its descendants may wait with it, unvisited.
@@ -204,8 +206,9 @@ impl Graph<'_> {
             let mut waiting = Segment::default();
             // Its pixels grown by one: they hold its bounds however its
             // segment will round them (`device_bounds`), so its extent
-            // covers it until it is built.
-            if let Some(bounds) = at.raw { waiting.bounds = px_bounds(&bounds, 0.0, self.scale, 1); }
+            // covers it until it is built. Where it shows, as a built
+            // segment's are (`compute_segment_at`: through `transform_of`).
+            if let Some(bounds) = at.layout { waiting.bounds = px_bounds(&bounds, 0.0, self.scale, 1); }
             waiting
         } else if let Some(moved) = self.moved_segment(el, data, at.raw, scratch) {
             self.win.tools.work.reused += 1;
@@ -345,7 +348,7 @@ impl Graph<'_> {
                 return None;
             }
             let old = data.segment.bounds;
-            let new = px_bounds(&raw_bounds(&self.tree, el)?, 0.0, self.scale, 1);
+            let new = px_bounds(&layout_bounds(&self.tree, el)?, 0.0, self.scale, 1);
             if new.x1 - new.x0 != old.x1 - old.x0 || new.y1 - new.y0 != old.y1 - old.y0 {
                 return None;
             }
@@ -647,10 +650,10 @@ impl Graph<'_> {
         if layer.is_some() || place.matrix.is_some() || data.effect_root {
             return None;
         }
-        self.cull_distance_at(raw_bounds(&self.tree, el), el, data, &moved_by(place.clone(), offset_px(&self.tree, el)), layer)
+        self.cull_distance_at(layout_bounds(&self.tree, el), el, data, &moved_by(place.clone(), offset_px(&self.tree, el)), layer)
     }
 
-    /// `cull_distance` for an element whose `raw_bounds` are `bounds`.
+    /// `cull_distance` for an element whose `layout_bounds` are `bounds`.
     pub(super) fn cull_distance_at(&self, bounds: Option<Bounds>, el: El, data: &Node, place: &Place, layer: Option<usize>) -> Option<i64> {
         if layer.is_some() || place.matrix.is_some() || data.effect_root {
             return None;
