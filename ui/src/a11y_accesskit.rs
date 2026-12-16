@@ -1,0 +1,172 @@
+//! The accessibility tree as AccessKit sees it: a [`TreeUpdate`] of craft_ui
+//! becomes an `accesskit::TreeUpdate` for a platform adapter (UI
+//! Automation, AT-SPI, NSAccessibility through `accesskit_winit`).
+//!
+//! Each node's place is a translation from its parent's content, as
+//! craft_ui's updates give it, so a moved panel or a scroll changes one
+//! node here too: a scroll container's transform moves by its offset, and
+//! its own box moves back by the same amount, while its children's
+//! transforms stay as they were. The window node scales logical pixels to
+//! the physical ones AccessKit expects.
+
+use super::{ROOT, Role, TreeUpdate};
+use accesskit::{Affine, Node, NodeId, Rect, Toggled, TreeId, TreeInfo};
+#[allow(unused_imports)]
+use crate::alloc_prelude::*;
+
+/// What assistive technology asked a node to do, for
+/// `WebApp::a11y_action`: activate it or focus it. `None` for actions
+/// craft_ui does not take yet.
+pub fn accesskit_action(request: &accesskit::ActionRequest) -> Option<(u64, u32)> {
+    let action = match request.action {
+        accesskit::Action::Click => 0,
+        accesskit::Action::Focus => 1,
+        _ => return None,
+    };
+    Some((request.target_node.0, action))
+}
+
+/// `update` as AccessKit's tree update. `scale` is the window's physical
+/// pixels per logical pixel; `first` marks the update that starts the
+/// tree (it carries the tree's root and toolkit).
+pub fn to_accesskit(update: &TreeUpdate, scale: f32, first: bool) -> accesskit::TreeUpdate {
+    let mut nodes = Vec::with_capacity(update.nodes.len() + 1);
+    if let Some(children) = &update.root {
+        let mut window = Node::new(accesskit::Role::Window);
+        window.set_children(children.iter().map(|&id| NodeId(id)).collect::<Vec<_>>());
+        if scale != 1.0 {
+            window.set_transform(Affine::scale(f64::from(scale)));
+        }
+        nodes.push((NodeId(ROOT), window));
+    }
+    for entry in &update.nodes {
+        let n = &entry.node;
+        let mut node = Node::new(role(n.role));
+        let (sx, sy) = n.scroll.unwrap_or((0.0, 0.0));
+        let (x, y) = (f64::from(n.bounds.x - sx), f64::from(n.bounds.y - sy));
+        if x != 0.0 || y != 0.0 {
+            node.set_transform(Affine::translate((x, y)));
+        }
+        let (sx, sy) = (f64::from(sx), f64::from(sy));
+        node.set_bounds(Rect::new(sx, sy, sx + f64::from(n.bounds.width), sy + f64::from(n.bounds.height)));
+        if let Some((x, y)) = n.scroll {
+            node.set_scroll_x(f64::from(x));
+            node.set_scroll_y(f64::from(y));
+        }
+        if !entry.children.is_empty() {
+            node.set_children(entry.children.iter().map(|&id| NodeId(id)).collect::<Vec<_>>());
+        }
+        // A text's words are its value; everything else has a label.
+        if !n.name.is_empty() {
+            if n.role == Role::Text { node.set_value(n.name.as_str()) } else { node.set_label(n.name.as_str()) }
+        }
+        if !n.description.is_empty() {
+            node.set_description(n.description.as_str());
+        }
+        if let Role::Heading(level) = n.role {
+            node.set_level(usize::from(level.max(1)));
+        }
+        if let Some(checked) = n.checked {
+            node.set_toggled(if checked { Toggled::True } else { Toggled::False });
+        }
+        if let Some(selected) = n.selected {
+            node.set_selected(selected);
+        }
+        if let Some(expanded) = n.expanded {
+            node.set_expanded(expanded);
+        }
+        if n.disabled {
+            node.set_disabled();
+        }
+        if let Some([now, min, max]) = n.value {
+            node.set_numeric_value(f64::from(now));
+            node.set_min_numeric_value(f64::from(min));
+            node.set_max_numeric_value(f64::from(max));
+        }
+        if let Some(text) = &n.value_text {
+            node.set_value(text.as_str());
+        }
+        if let Some(href) = &n.href {
+            node.set_url(href.as_str());
+        }
+        if n.live {
+            node.set_live(accesskit::Live::Polite);
+        }
+        if let Some(id) = n.element_id {
+            node.set_author_id(alloc::format!("{id}"));
+        }
+        if n.focusable && !n.disabled {
+            node.add_action(accesskit::Action::Focus);
+        }
+        if activates(n.role) && !n.disabled {
+            node.add_action(accesskit::Action::Click);
+        }
+        nodes.push((NodeId(n.id), node));
+    }
+    accesskit::TreeUpdate {
+        nodes,
+        tree: first.then(|| {
+            let mut tree = TreeInfo::new(NodeId(ROOT));
+            tree.toolkit_name = Some(String::from("craft_ui"));
+            tree
+        }),
+        tree_id: TreeId::ROOT,
+        focus: NodeId(update.focus.unwrap_or(ROOT)),
+    }
+}
+
+/// Whether a node of `role` does something when activated (AccessKit's
+/// `Click`): what `WebApp::a11y_action(id, 0)` does.
+fn activates(role: Role) -> bool {
+    matches!(
+        role,
+        Role::Button | Role::Link | Role::Checkbox | Role::Switch | Role::Radio | Role::Tab | Role::MenuItem | Role::Option | Role::TreeItem | Role::Combobox
+    )
+}
+
+fn role(role: Role) -> accesskit::Role {
+    use accesskit::Role as A;
+    match role {
+        Role::Button => A::Button,
+        Role::Link => A::Link,
+        Role::Heading(_) => A::Heading,
+        Role::Text => A::Label,
+        Role::TextInput => A::TextInput,
+        Role::Checkbox => A::CheckBox,
+        Role::Switch => A::Switch,
+        Role::List => A::List,
+        Role::ListItem => A::ListItem,
+        Role::Image => A::Image,
+        Role::Dialog => A::Dialog,
+        Role::AlertDialog => A::AlertDialog,
+        Role::Alert => A::Alert,
+        Role::Status => A::Status,
+        Role::MenuBar => A::MenuBar,
+        Role::Toolbar => A::Toolbar,
+        Role::Radio => A::RadioButton,
+        Role::RadioGroup => A::RadioGroup,
+        Role::Slider => A::Slider,
+        Role::SpinButton => A::SpinButton,
+        Role::ProgressBar => A::ProgressIndicator,
+        Role::Tab => A::Tab,
+        Role::TabList => A::TabList,
+        Role::TabPanel => A::TabPanel,
+        Role::Navigation => A::Navigation,
+        Role::Menu => A::Menu,
+        Role::MenuItem => A::MenuItem,
+        Role::Listbox => A::ListBox,
+        Role::Option => A::ListBoxOption,
+        Role::Combobox => A::ComboBox,
+        Role::Table => A::Table,
+        Role::Row => A::Row,
+        Role::ColumnHeader => A::ColumnHeader,
+        Role::Cell => A::Cell,
+        Role::Tree => A::Tree,
+        Role::TreeItem => A::TreeItem,
+        Role::Separator => A::Splitter,
+        Role::Region => A::Region,
+        Role::ScrollRegion => A::ScrollView,
+        Role::Group => A::Group,
+        Role::Presentation => A::GenericContainer,
+    }
+}

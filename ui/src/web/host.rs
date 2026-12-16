@@ -208,7 +208,16 @@ pub fn a11y() -> usize {
     })
 }
 
-/// Where the last [`a11y`]'s JSON starts.
+/// What changed in the accessibility tree since the last call, as JSON
+/// at [`a11y_ptr`], its length (0: nothing); `reset` (1) sends it all.
+pub fn a11y_update(reset: u32) -> usize {
+    with_host(|host| {
+        host.a11y = host.app.as_mut().map(|app| app.accessibility_update(reset != 0)).unwrap_or_default();
+        host.a11y.len()
+    })
+}
+
+/// Where the last [`a11y`] or [`a11y_update`]'s JSON starts.
 pub fn a11y_ptr() -> *const u8 {
     with_host(|host| host.a11y.as_ptr())
 }
@@ -524,6 +533,10 @@ macro_rules! export_app {
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_a11y() -> usize {
                 h::a11y()
+            }
+            #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
+            pub fn craft_a11y_update(reset: u32) -> usize {
+                h::a11y_update(reset)
             }
             #[$crate::web::wasm_bindgen::prelude::wasm_bindgen(wasm_bindgen = $crate::web::wasm_bindgen)]
             pub fn craft_a11y_ptr() -> *const u8 {

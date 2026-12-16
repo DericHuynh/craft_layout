@@ -32,6 +32,10 @@ bindgen = ["dep:wasm-bindgen"]
 # Tailwind's names (`p_4`, `rounded_lg`, `items_center`) over the style
 # core (`padding(Sides::ALL, space(4.0))`), as `style::tailwind`'s traits.
 tailwind = []
+# The accessibility tree as AccessKit tree updates (`a11y::to_accesskit`),
+# for hosts that give it to the platform's screen readers and automation
+# through an AccessKit adapter (the desktop runner, with accesskit_winit).
+accesskit = ["dep:accesskit"]
 
 [dependencies]
 # The reactive engine (`../reactive/planes/README.md`): cells, rules,
@@ -57,6 +61,7 @@ unicode-bidi = { version = "0.3.18", default-features = false, features = ["hard
 # or a flag is one character to edit.
 unicode-segmentation = { version = "1.12", default-features = false }
 wasm-bindgen = { version = "0.2.130", default-features = false, optional = true }
+accesskit = { version = "0.25", optional = true, default-features = false }
 hashbrown = { version = "0.16", default-features = false, features = ["default-hasher", "inline-more"] }
 # Localization (`src/intl.rs`): CLDR's plural rules and its number, date and
 # list formats, through ICU4X with its compiled data. Only what an app calls
@@ -70,8 +75,10 @@ icu_calendar = "2.4"
 fixed_decimal = { version = "0.7", features = ["ryu"] }
 
 [dev-dependencies]
-# The tests and examples write Tailwind's names.
-craft_ui = { path = ".", features = ["tailwind"] }
+# The tests and examples write Tailwind's names; the accessibility tests
+# read the tree as AccessKit's platform adapters do.
+craft_ui = { path = ".", features = ["tailwind", "accesskit"] }
+accesskit_consumer = "0.39"
 # Compile-error snapshots: a mistake in a view names itself (`tests/errors`).
 trybuild = "1.0.115"
 

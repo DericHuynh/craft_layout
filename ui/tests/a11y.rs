@@ -56,7 +56,8 @@ fn the_tree_names_roles_and_follows_focus() {
     assert!(json.contains("\"role\":\"heading\",\"level\":1") && json.contains("\"name\":\"Close\""), "{json}");
     // The JS mirror builds the DOM a screen reader reads from it.
     let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("a11y-tree.json");
-    std::fs::write(&path, &json).unwrap();
+    let update = craft_ui::a11y::Retained::new().update(tree.clone());
+    std::fs::write(&path, format!("{{\"tree\":{json},\"update\":{}}}", update.to_json())).unwrap();
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/a11y_dom.mjs");
     match std::process::Command::new("node").arg(&script).arg(&path).output() {
         Ok(out) => assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)),
@@ -171,4 +172,94 @@ fn a_popover_menu_closes_on_outside_and_trigger_presses() {
     assert!(!app.exists("Rename"), "a press on the trigger closes it, and does not reopen it");
     app.click(Ids::Open);
     assert!(app.exists("Rename"), "the next click opens it");
+}
+
+/// The ids of the retained-update test.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Retain {
+    Count,
+    List,
+    Toggle,
+}
+
+impl Names<kind::Id> for Retain {}
+
+#[test]
+fn retained_updates_send_only_what_changed() {
+    use craft_ui::a11y::Retained;
+    let mut web = WebApp::rx(400.0, 300.0, |cx| {
+        let count = cx.input(0);
+        let shown = cx.input(false);
+        column()
+            .child(rx::button().id(Retain::Count).w_16().h_8().on(Click, move |cx, _| cx[count] += 1).child(Text::untranslated("Add")))
+            .child(rx::button().id(Retain::Toggle).w_16().h_8().on(Click, move |cx, _| cx[shown] = !cx[shown]).child(Text::untranslated("Toggle")))
+            .child(text(move |cx| Text::data(format!("count {}", cx[count]))))
+            .child(show(move |cx| cx[shown]).then(|_| column().role(Role::Region).aria_label(Text::untranslated("More")).child(Text::untranslated("Shown")).into()))
+            .child(column().id(Retain::List).h(px(100.0)).overflow_y_scroll().children((0..20).map(|i| rx::button().h(px(20.0)).child(Text::data(format!("row {i}"))))))
+            .into()
+    });
+    web.frame(0.0);
+    let mut retained = Retained::new();
+    // Each step: the update, the whole tree after it, and the update a new
+    // mirror would get, for the JS check below.
+    let mut steps = Vec::new();
+    let mut step = |web: &mut WebApp, retained: &mut Retained| {
+        let tree = web.harness().accessibility();
+        let update = retained.update(tree.clone());
+        let fresh = Retained::new().update(tree.clone());
+        steps.push(format!("{{\"update\":{},\"tree\":{},\"fresh\":{}}}", update.to_json(), craft_ui::a11y::to_json(&tree), fresh.to_json()));
+        (tree, update)
+    };
+    let (tree, first) = step(&mut web, &mut retained);
+    assert_eq!(first.nodes.len(), tree.len(), "the first update carries the whole tree");
+    assert!(first.root.as_ref().is_some_and(|root| !root.is_empty()));
+    let (_, again) = step(&mut web, &mut retained);
+    assert!(again.is_empty(), "nothing changed: {again:?}");
+
+    // A click changes one text: only it is sent.
+    let add = tree.iter().find(|n| n.name == "Add").unwrap().id;
+    web.a11y_action(add, 0);
+    web.frame(16.0);
+    let (_, click) = step(&mut web, &mut retained);
+    let names: Vec<_> = click.nodes.iter().map(|n| n.node.name.as_str()).collect();
+    assert_eq!(names, ["count 1"], "{click:?}");
+
+    // A scroll moves twenty rows on the canvas; the update is the scroll
+    // container's offset alone.
+    let list = tree.iter().find(|n| n.scroll.is_some()).unwrap().clone();
+    web.wheel(list.bounds.x + 10.0, list.bounds.y + 10.0, 0.0, 30.0, Modifiers::default());
+    web.frame(32.0);
+    let (_, scroll) = step(&mut web, &mut retained);
+    assert_eq!(scroll.nodes.len(), 1, "{scroll:?}");
+    assert_eq!(scroll.nodes[0].node.id, list.id);
+    assert!(scroll.nodes[0].node.scroll.is_some_and(|(_, y)| y > 0.0));
+
+    // A region appears: it, its text and the new top-level order; then it
+    // goes and is removed.
+    let toggle = tree.iter().find(|n| n.name == "Toggle").unwrap().id;
+    web.a11y_action(toggle, 0);
+    web.frame(48.0);
+    let (_, shown) = step(&mut web, &mut retained);
+    assert!(shown.root.is_some() && shown.nodes.iter().any(|n| n.node.name == "More"), "{shown:?}");
+    let region = shown.nodes.iter().find(|n| n.node.name == "More").unwrap().node.id;
+    web.a11y_action(toggle, 0);
+    web.frame(64.0);
+    let (_, hidden) = step(&mut web, &mut retained);
+    assert!(hidden.removed.contains(&region), "{hidden:?}");
+
+    // Focus moves: the two nodes whose focus changed.
+    web.a11y_action(add, 1);
+    web.frame(80.0);
+    let (_, focus) = step(&mut web, &mut retained);
+    assert_eq!(focus.focus, Some(add));
+
+    // The JS mirror applies the updates in turn and ends where a fresh
+    // mirror of each tree would be.
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("a11y-updates.json");
+    std::fs::write(&path, format!("[{}]", steps.join(","))).unwrap();
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/a11y_update.mjs");
+    match std::process::Command::new("node").arg(&script).arg(&path).output() {
+        Ok(out) => assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)),
+        Err(error) => eprintln!("skipping the JS mirror check: no node ({error})"),
+    }
 }

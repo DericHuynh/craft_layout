@@ -34,6 +34,77 @@ impl Graph<'_> {
         Some(Bounds::new(rect.x - dx, rect.y - dy, rect.width, rect.height))
     }
 
+    /// [`bounds`](Self::bounds) for many elements in a row: each ancestor's
+    /// scroll offsets and whether a rotation is on its path are found once
+    /// (`memo`), not again for every element below it. Run inside
+    /// `frame::transforms_kept`, which does the same for transforms.
+    pub(crate) fn bounds_memo(&self, el: El, memo: &mut BoundsMemo) -> Option<Bounds> {
+        let rect = self.layout_rect(el)?;
+        let rect = self.tree.view(el).map_or(rect, |view| frame::transform_of(view).rect(&rect));
+        let fast = if self.rotated(el, memo) {
+            let corners = frame::shown_corners(&self.tree, el, &rect, self.scale)?;
+            let (x0, x1) = corners.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| (lo.min(p.0), hi.max(p.0)));
+            let (y0, y1) = corners.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| (lo.min(p.1), hi.max(p.1)));
+            Bounds::new(x0, y0, x1 - x0, y1 - y0)
+        } else {
+            let (dx, dy) = self.scrolled(el, memo);
+            Bounds::new(rect.x - dx, rect.y - dy, rect.width, rect.height)
+        };
+        debug_assert_eq!(Some(fast), self.bounds(el), "bounds_memo differs from bounds");
+        Some(fast)
+    }
+
+    /// `scroll_offset(el)`: its ancestors' scroll offsets summed, each
+    /// ancestor's sum kept in `memo`.
+    fn scrolled(&self, el: El, memo: &mut BoundsMemo) -> (f32, f32) {
+        // Up to the nearest ancestor whose sum is known, then down.
+        let mut path = Vec::new();
+        let mut at = self.parent(el);
+        let mut sum = (0.0, 0.0);
+        while let Some(id) = at {
+            if let Some(&known) = memo.scroll.get(&id) {
+                sum = known;
+                break;
+            }
+            path.push(id);
+            at = self.parent(id);
+        }
+        // `sum` is what the topmost unknown ancestor's own offset adds to:
+        // its ancestors' scrolls. Each ancestor's entry is the sum below
+        // it, its own scroll included.
+        for &id in path.iter().rev() {
+            if let Some(scroll) = self.data(id).and_then(|data| data.scroll()) {
+                sum = (sum.0 + scroll.offset.0, sum.1 + scroll.offset.1);
+            }
+            memo.scroll.insert(id, sum);
+        }
+        sum
+    }
+
+    /// Whether a rotation is on `el`'s path (`frame::rotations_of` is
+    /// `Some`), each ancestor's answer kept in `memo`.
+    fn rotated(&self, el: El, memo: &mut BoundsMemo) -> bool {
+        if !frame::transformed() {
+            return false;
+        }
+        let mut path = Vec::new();
+        let mut at = Some(el);
+        let mut on = false;
+        while let Some(id) = at {
+            if let Some(&known) = memo.rotated.get(&id) {
+                on = known;
+                break;
+            }
+            path.push(id);
+            at = self.parent(id);
+        }
+        for &id in path.iter().rev() {
+            on = on || frame::rotation_at(&self.tree, id, self.scale).is_some();
+            memo.rotated.insert(id, on);
+        }
+        on
+    }
+
     /// The map from `el`'s own frame (its box's top-left at the origin,
     /// before its own and its ancestors' paint-time transforms) to window
     /// coordinates: through its translations and scales, then the scrolls
@@ -253,4 +324,13 @@ impl Graph<'_> {
         }
         None
     }
+}
+
+/// What [`Graph::bounds_memo`] keeps between elements: each ancestor's
+/// scroll offsets summed (its own included) and whether a rotation is on
+/// its path. Valid while layout, styles and scroll offsets hold still.
+#[derive(Default)]
+pub(crate) struct BoundsMemo {
+    scroll: hashbrown::HashMap<El, (f32, f32)>,
+    rotated: hashbrown::HashMap<El, bool>,
 }

@@ -9,6 +9,12 @@
 //! screenshot is the frame the window shows, read back from the GPU.
 //! `--quit` closes the window after the script.
 //!
+//! Screen readers and OS automation see each window's accessibility tree
+//! through AccessKit (`accesskit_winit`). The tree is built only while one
+//! is listening: after each frame, the changes since the last are sent
+//! (`craft_ui::a11y::Retained`), and with no assistive technology running
+//! nothing is computed.
+//!
 //! `--script ADDR` (`127.0.0.1:7878`) serves the script protocol
 //! (`craft_ui::remote`) on a socket, one request per line, for
 //! `craft_ui_script`; `--locale identity` (or `pseudo`) shows message keys
@@ -152,7 +158,7 @@ pub fn run(options: Options, app: impl for<'b> FnOnce(&mut Ui<'b>) -> View<'b> +
         Some(address) => Some(serve(address)?),
         None => None,
     };
-    let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
+    let event_loop = EventLoop::<Wake>::with_user_event().build().map_err(|e| e.to_string())?;
     // A task woken on another thread (a worker's result) wakes the loop,
     // which sleeps while the app is idle.
     let _ = PROXY.set(std::sync::Mutex::new(event_loop.create_proxy()));
@@ -236,6 +242,11 @@ struct State {
     /// Where the focused field's caret was last told to the input method
     /// (`None`: no field has the caret, and input methods are off).
     ime: Option<craft_ui::view::Bounds>,
+    /// The platform's accessibility adapter, the tree it was last sent,
+    /// and whether the next update starts a tree.
+    accessibility: accesskit_winit::Adapter,
+    sent: craft_ui::a11y::Retained,
+    first_update: bool,
 }
 
 impl State {
@@ -244,9 +255,13 @@ impl State {
     fn new(event_loop: &ActiveEventLoop, shared: &mut Option<Shared>, title: &str, size: (f32, f32), script: Vec<Step>, app: AppFn) -> Result<Self, String> {
         let window = Arc::new(
             event_loop
-                .create_window(Window::default_attributes().with_title(title).with_inner_size(LogicalSize::new(size.0, size.1)))
+                .create_window(Window::default_attributes().with_title(title).with_inner_size(LogicalSize::new(size.0, size.1)).with_visible(false))
                 .map_err(|e| e.to_string())?,
         );
+        // The adapter is made before the window shows, as AccessKit asks.
+        let proxy = PROXY.get().and_then(|proxy| proxy.lock().ok()).map(|proxy| proxy.clone()).ok_or("no event loop proxy")?;
+        let accessibility = accesskit_winit::Adapter::with_event_loop_proxy(event_loop, &window, proxy);
+        window.set_visible(true);
         let (surface, shared) = match shared {
             Some(shared) => (shared.instance.create_surface(window.clone()).map_err(|e| e.to_string())?, shared),
             None => {
@@ -292,6 +307,9 @@ impl State {
             script: script.into(),
             resume_at: None,
             ime: None,
+            accessibility,
+            sent: craft_ui::a11y::Retained::new(),
+            first_update: true,
         };
         state.present();
         Ok(state)
@@ -338,14 +356,48 @@ impl State {
         self.gpu.queue.present(frame);
     }
 
-    /// Advance the app; draw when something changed.
+    /// Advance the app; draw when something changed, and tell assistive
+    /// technology what changed with it.
     fn tick(&mut self) {
         let now = self.now();
         if self.app.frame(now).is_some() {
             self.present();
+            self.send_accessibility();
         }
         self.follow_ime();
         self.window.set_cursor(if self.app.pointer_cursor() { winit::window::CursorIcon::Pointer } else { winit::window::CursorIcon::Default });
+    }
+
+    /// What changed in the accessibility tree, to the platform's adapter:
+    /// only while assistive technology listens (`update_if_active` runs
+    /// the closure only then).
+    fn send_accessibility(&mut self) {
+        let scale = self.scale();
+        let (app, sent, first) = (&mut self.app, &mut self.sent, &mut self.first_update);
+        self.accessibility.update_if_active(|| {
+            let update = craft_ui::a11y::to_accesskit(&sent.update(app.harness().accessibility()), scale, *first);
+            *first = false;
+            update
+        });
+    }
+
+    /// The adapter asked for the tree (a screen reader started: the whole
+    /// tree), asked a node to act, or stopped listening.
+    fn accessibility_event(&mut self, event: accesskit_winit::WindowEvent) {
+        match event {
+            accesskit_winit::WindowEvent::InitialTreeRequested => {
+                self.sent.reset();
+                self.first_update = true;
+                self.send_accessibility();
+            }
+            accesskit_winit::WindowEvent::ActionRequested(request) => {
+                if let Some((id, action)) = craft_ui::a11y::accesskit_action(&request) {
+                    self.app.a11y_action(id, action);
+                    self.tick();
+                }
+            }
+            accesskit_winit::WindowEvent::AccessibilityDeactivated => {}
+        }
     }
 
     /// Input methods (dead keys, CJK, dictation) are on while a field has
@@ -403,11 +455,24 @@ impl State {
     }
 }
 
-static PROXY: std::sync::OnceLock<std::sync::Mutex<winit::event_loop::EventLoopProxy<()>>> = std::sync::OnceLock::new();
+/// What wakes the event loop besides the window system: a task woken on
+/// another thread, or the platform's accessibility adapter.
+enum Wake {
+    Task,
+    Accessibility(accesskit_winit::Event),
+}
+
+impl From<accesskit_winit::Event> for Wake {
+    fn from(event: accesskit_winit::Event) -> Self {
+        Wake::Accessibility(event)
+    }
+}
+
+static PROXY: std::sync::OnceLock<std::sync::Mutex<winit::event_loop::EventLoopProxy<Wake>>> = std::sync::OnceLock::new();
 
 fn wake_loop() {
     if let Some(proxy) = PROXY.get() && let Ok(proxy) = proxy.lock() {
-        let _ = proxy.send_event(());
+        let _ = proxy.send_event(Wake::Task);
     }
 }
 
@@ -427,9 +492,15 @@ impl Runner {
     }
 }
 
-impl ApplicationHandler for Runner {
-    fn user_event(&mut self, _: &ActiveEventLoop, (): ()) {
-        for state in &mut self.windows { state.tick(); }
+impl ApplicationHandler<Wake> for Runner {
+    fn user_event(&mut self, _: &ActiveEventLoop, wake: Wake) {
+        match wake {
+            Wake::Task => for state in &mut self.windows { state.tick(); },
+            Wake::Accessibility(event) => {
+                let Some(state) = self.windows.iter_mut().find(|state| state.window.id() == event.window_id) else { return };
+                state.accessibility_event(event.window_event);
+            }
+        }
     }
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
@@ -450,6 +521,7 @@ impl ApplicationHandler for Runner {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let Some(index) = self.windows.iter().position(|state| state.window.id() == id) else { return };
         let state = &mut self.windows[index];
+        state.accessibility.process_event(&state.window, &event);
         let scale = state.scale();
         match event {
             // The app may refuse (a document with unsaved changes asks to

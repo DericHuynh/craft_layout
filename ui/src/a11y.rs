@@ -5,8 +5,11 @@
 //! (`Graph::accessibility`): every element with meaning, its role, its
 //! accessible name, where it is, and whether it is focusable or focused.
 //! The web host mirrors that tree into an invisible DOM over the canvas
-//! (`web/craft-canvas.js`, `syncAccessibility`), as Google Docs and Flutter
+//! (`web/craft-canvas.js`, `applyAccessibility`), as Google Docs and Flutter
 //! do, and routes the DOM's focus and activation back (`WebApp::a11y_action`).
+//! The mirror is retained: after each frame the host sends only what changed
+//! ([`Retained`], [`TreeUpdate`], shaped as AccessKit's tree updates), so it
+//! is current at every frame.
 //!
 //! Roles are inferred where they are clear (a focusable box with a click
 //! handler is a button, a scroll container a scroll region, text is text)
@@ -16,6 +19,12 @@
 use crate::alloc_prelude::*;
 use crate::paint::Bounds;
 use crate::open_enum;
+
+#[cfg(feature = "accesskit")]
+#[path = "a11y_accesskit.rs"]
+mod accesskit_tree;
+#[cfg(feature = "accesskit")]
+pub use accesskit_tree::{accesskit_action, to_accesskit};
 
 /// What an element is, for assistive technology.
 #[open_enum]
@@ -247,6 +256,9 @@ pub struct A11yNode {
     pub(crate) label_message: Option<crate::name::NameId>,
     /// A live region: its changes are announced (`Element::live`).
     pub live: bool,
+    /// A scroll container's offset, in logical pixels; `None` for an
+    /// element that does not scroll.
+    pub scroll: Option<(f32, f32)>,
 }
 
 /// A state an element is in: what styles ask about (`.when(state, ..)`), and,
@@ -342,69 +354,227 @@ fn escape(out: &mut String, s: &str) {
     out.push('"');
 }
 
-/// The tree as JSON, for the web host.
+/// The tree as JSON, for the web host and test tools: every node, bounds
+/// in window coordinates.
 pub fn to_json(nodes: &[A11yNode]) -> String {
     let mut out = String::from("[");
     for (i, node) in nodes.iter().enumerate() {
         if i > 0 {
             out.push(',');
         }
-        out.push_str(&alloc::format!("{{\"id\":{},\"parent\":", node.id));
-        match node.parent {
-            Some(parent) => out.push_str(&alloc::format!("{parent}")),
-            None => out.push_str("null"),
-        }
-        out.push_str(",\"role\":");
-        escape(&mut out, node.role.aria());
-        if let Role::Heading(level) = node.role {
-            out.push_str(&alloc::format!(",\"level\":{level}"));
-        }
-        out.push_str(",\"name\":");
-        escape(&mut out, &node.name);
-        if !node.description.is_empty() {
-            out.push_str(",\"description\":");
-            escape(&mut out, &node.description);
-        }
-        let b = node.bounds;
-        out.push_str(&alloc::format!(",\"x\":{},\"y\":{},\"w\":{},\"h\":{}", b.x, b.y, b.width, b.height));
-        out.push_str(&alloc::format!(",\"focusable\":{},\"focused\":{}", node.focusable, node.focused));
-        if node.live {
-            out.push_str(",\"live\":\"polite\"");
-        }
-        if let Some(checked) = node.checked {
-            out.push_str(&alloc::format!(",\"checked\":{checked}"));
-        }
-        if let Some(selected) = node.selected {
-            out.push_str(&alloc::format!(",\"selected\":{selected}"));
-        }
-        if let Some(expanded) = node.expanded {
-            out.push_str(&alloc::format!(",\"expanded\":{expanded}"));
-        }
-        if let Some([now, min, max]) = node.value {
-            out.push_str(&alloc::format!(",\"value\":[{now},{min},{max}]"));
-        }
-        if let Some(text) = &node.value_text {
-            out.push_str(",\"valueText\":");
-            escape(&mut out, text);
-        }
-        if node.skip_tab {
-            out.push_str(",\"skipTab\":true");
-        }
-        if node.disabled {
-            out.push_str(",\"disabled\":true");
-        }
-        if let Some(href) = &node.href {
-            out.push_str(",\"href\":");
-            escape(&mut out, href);
-        }
-        if let Some(id) = node.element_id {
-            out.push_str(",\"key\":");
-            escape(&mut out, &alloc::format!("{id}"));
-        }
-        out.push('}');
+        node_json(&mut out, node, None);
     }
     out.push(']');
     out
+}
+
+/// One node as a JSON object; with `children` (a retained update) its
+/// child ids too.
+fn node_json(out: &mut String, node: &A11yNode, children: Option<&[u64]>) {
+    out.push_str(&alloc::format!("{{\"id\":{},\"parent\":", node.id));
+    match node.parent {
+        Some(parent) => out.push_str(&alloc::format!("{parent}")),
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"role\":");
+    escape(out, node.role.aria());
+    if let Role::Heading(level) = node.role {
+        out.push_str(&alloc::format!(",\"level\":{level}"));
+    }
+    out.push_str(",\"name\":");
+    escape(out, &node.name);
+    if !node.description.is_empty() {
+        out.push_str(",\"description\":");
+        escape(out, &node.description);
+    }
+    let b = node.bounds;
+    out.push_str(&alloc::format!(",\"x\":{},\"y\":{},\"w\":{},\"h\":{}", b.x, b.y, b.width, b.height));
+    out.push_str(&alloc::format!(",\"focusable\":{},\"focused\":{}", node.focusable, node.focused));
+    if node.live {
+        out.push_str(",\"live\":\"polite\"");
+    }
+    if let Some(checked) = node.checked {
+        out.push_str(&alloc::format!(",\"checked\":{checked}"));
+    }
+    if let Some(selected) = node.selected {
+        out.push_str(&alloc::format!(",\"selected\":{selected}"));
+    }
+    if let Some(expanded) = node.expanded {
+        out.push_str(&alloc::format!(",\"expanded\":{expanded}"));
+    }
+    if let Some([now, min, max]) = node.value {
+        out.push_str(&alloc::format!(",\"value\":[{now},{min},{max}]"));
+    }
+    if let Some(text) = &node.value_text {
+        out.push_str(",\"valueText\":");
+        escape(out, text);
+    }
+    if node.skip_tab {
+        out.push_str(",\"skipTab\":true");
+    }
+    if node.disabled {
+        out.push_str(",\"disabled\":true");
+    }
+    if let Some(href) = &node.href {
+        out.push_str(",\"href\":");
+        escape(out, href);
+    }
+    if let Some(id) = node.element_id {
+        out.push_str(",\"key\":");
+        escape(out, &alloc::format!("{id}"));
+    }
+    if let Some((x, y)) = node.scroll {
+        out.push_str(&alloc::format!(",\"scroll\":[{x},{y}]"));
+    }
+    if let Some(children) = children {
+        ids_json(out, "children", children);
+    }
+    out.push('}');
+}
+
+fn ids_json(out: &mut String, key: &str, ids: &[u64]) {
+    out.push_str(&alloc::format!(",\"{key}\":["));
+    for (i, id) in ids.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&alloc::format!("{id}"));
+    }
+    out.push(']');
+}
+
+/// The id of the tree's root: the window itself, parent of every node
+/// whose `parent` is `None`. Element ids start at 1.
+pub const ROOT: u64 = 0;
+
+/// A node as a retained update carries it: bounds relative to its
+/// parent's content (the parent's top-left, moved by the parent's scroll
+/// offset), and its children in reading order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UpdateNode {
+    /// The node, its `bounds` relative to its parent's content.
+    pub node: A11yNode,
+    /// Its children's ids, in reading order.
+    pub children: Vec<u64>,
+}
+
+/// What changed in the accessibility tree since the last update, shaped
+/// as AccessKit's `TreeUpdate`: every node that is new or differs (its
+/// properties, relative bounds or children), the root's children (the
+/// window, `ROOT`) when they change; the nodes no longer there; and where
+/// focus is. A node absent from every children list is gone, as in AccessKit;
+/// `removed` lists them for hosts that keep their own map.
+///
+/// Bounds relative to the parent make updates local: a moved panel
+/// changes one node, not its subtree, and a scroll changes only the
+/// scroll container's `scroll`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TreeUpdate {
+    /// The top-level nodes, when they changed (always in the first update).
+    pub root: Option<Vec<u64>>,
+    /// New and changed nodes, parents before children.
+    pub nodes: Vec<UpdateNode>,
+    /// Nodes that were in the tree and no longer are.
+    pub removed: Vec<u64>,
+    /// The focused node, if any.
+    pub focus: Option<u64>,
+}
+
+impl TreeUpdate {
+    /// Whether nothing changed.
+    pub fn is_empty(&self) -> bool {
+        self.root.is_none() && self.nodes.is_empty() && self.removed.is_empty()
+    }
+
+    /// The update as JSON for the web host (`craft_a11y_update`):
+    /// `{"nodes":[{...,"children":[..]}],"removed":[..],"focus":id|null}`;
+    /// the root is `{"id":0,"children":[..]}`.
+    pub fn to_json(&self) -> String {
+        let mut out = String::from("{\"nodes\":[");
+        if let Some(children) = &self.root {
+            out.push_str("{\"id\":0");
+            ids_json(&mut out, "children", children);
+            out.push('}');
+        }
+        for (i, entry) in self.nodes.iter().enumerate() {
+            if i > 0 || self.root.is_some() {
+                out.push(',');
+            }
+            node_json(&mut out, &entry.node, Some(&entry.children));
+        }
+        out.push(']');
+        ids_json(&mut out, "removed", &self.removed);
+        match self.focus {
+            Some(id) => out.push_str(&alloc::format!(",\"focus\":{id}}}")),
+            None => out.push_str(",\"focus\":null}"),
+        }
+        out
+    }
+}
+
+/// The accessibility tree as last sent, to send only what changes
+/// (`Retained::update`). Hosts that push the tree to the platform (the web
+/// mirror, AccessKit) keep one per window and update it after each frame.
+#[derive(Default)]
+pub struct Retained {
+    nodes: hashbrown::HashMap<u64, UpdateNode>,
+    root: Option<Vec<u64>>,
+}
+
+impl Retained {
+    /// Nothing sent yet: the next update carries the whole tree.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Forget what was sent: the next update carries the whole tree (a
+    /// host that rebuilt its mirror).
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// What changed between the tree last sent and `nodes` (the
+    /// accessibility list, parents first, bounds in window coordinates),
+    /// which becomes the tree sent. Only the changed nodes are copied.
+    pub fn update(&mut self, nodes: Vec<A11yNode>) -> TreeUpdate {
+        let mut next: hashbrown::HashMap<u64, UpdateNode> = hashbrown::HashMap::with_capacity(nodes.len());
+        let mut order = Vec::with_capacity(nodes.len());
+        let mut root = Vec::new();
+        // Each parent's content origin in window coordinates: its top-left
+        // moved by its scroll offset.
+        let mut origin: hashbrown::HashMap<u64, (f32, f32)> = hashbrown::HashMap::with_capacity(nodes.len());
+        let mut focus = None;
+        for mut node in nodes {
+            let (ox, oy) = node.parent.and_then(|p| origin.get(&p).copied()).unwrap_or((0.0, 0.0));
+            let (sx, sy) = node.scroll.unwrap_or((0.0, 0.0));
+            origin.insert(node.id, (node.bounds.x - sx, node.bounds.y - sy));
+            node.bounds = Bounds::new(node.bounds.x - ox, node.bounds.y - oy, node.bounds.width, node.bounds.height);
+            if node.focused {
+                focus = Some(node.id);
+            }
+            match node.parent.and_then(|p| next.get_mut(&p)) {
+                Some(parent) => parent.children.push(node.id),
+                None => root.push(node.id),
+            }
+            order.push(node.id);
+            next.insert(node.id, UpdateNode { node, children: Vec::new() });
+        }
+        let mut update = TreeUpdate { focus, ..TreeUpdate::default() };
+        if self.root.as_ref() != Some(&root) {
+            update.root = Some(root.clone());
+        }
+        for id in order {
+            let entry = &next[&id];
+            if self.nodes.get(&id) != Some(entry) {
+                update.nodes.push(entry.clone());
+            }
+        }
+        update.removed = self.nodes.keys().copied().filter(|id| !next.contains_key(id)).collect();
+        update.removed.sort_unstable();
+        self.nodes = next;
+        self.root = Some(root);
+        update
+    }
 }
 
 /// An element's headless identity: its id, role, label and states, the same

@@ -432,6 +432,8 @@ pub struct WebApp {
     time: Option<f64>,
     outline: Rc<[f32]>,
     pointer: (f32, f32),
+    /// The accessibility tree as the host's mirror last received it.
+    retained: crate::a11y::Retained,
 }
 
 impl WebApp {
@@ -460,6 +462,7 @@ impl WebApp {
             time: None,
             outline: Rc::from(Vec::new()),
             pointer: (0.0, 0.0),
+            retained: crate::a11y::Retained::new(),
         }
     }
 
@@ -663,12 +666,24 @@ impl WebApp {
         .unwrap_or(false)
     }
 
-    /// The accessibility tree as JSON, for the host to mirror into an
-    /// invisible DOM over the canvas (`syncAccessibility` in
-    /// `web/craft-canvas.js`).
+    /// The whole accessibility tree as JSON, bounds in window coordinates,
+    /// for test tools; the mirror takes updates (`accessibility_update`).
     pub fn accessibility_json(&mut self) -> String {
         self.harness.enter_window();
         crate::a11y::to_json(&self.harness.accessibility())
+    }
+
+    /// What changed in the accessibility tree since the last call, as JSON
+    /// (`TreeUpdate::to_json`); empty when nothing did. The host applies it
+    /// to its mirror right after the frame it follows, so the mirror never
+    /// lags the canvas. `reset` sends the whole tree.
+    pub fn accessibility_update(&mut self, reset: bool) -> String {
+        self.harness.enter_window();
+        if reset {
+            self.retained.reset();
+        }
+        let update = self.retained.update(self.harness.accessibility());
+        if update.is_empty() { String::new() } else { update.to_json() }
     }
 
     /// Assistive technology acted on node `id`: 0 activates it (a click at

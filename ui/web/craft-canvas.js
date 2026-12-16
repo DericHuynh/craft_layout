@@ -24,8 +24,13 @@
 //   craft_repaint_all()                   (optional: repaint everything next
 //                                         frame, for comparing with frames
 //                                         that repaint only what changed)
-//   craft_a11y() -> bytes, craft_a11y_ptr()  (optional: the accessibility
-//                                         tree as JSON, see craft_ui::a11y)
+//   craft_a11y_update(reset) -> bytes, craft_a11y_ptr()  (optional: what
+//                                         changed in the accessibility tree
+//                                         since the last call, as JSON, see
+//                                         craft_ui::a11y::TreeUpdate; reset 1
+//                                         sends all of it)
+//   craft_a11y() -> bytes                 (optional: the whole tree, bounds
+//                                         in window coordinates, for tools)
 //   craft_a11y_action(id, action)         0 activate, 1 focus
 //   craft_text_buffer(len) -> ptr, craft_text_ptr()   (optional: text editing)
 //   craft_copy() / craft_cut() -> bytes   craft_paste() craft_compose() craft_commit()
@@ -54,9 +59,21 @@
 // textarea at the caret), with the candidate window placed at the caret.
 //
 // Screen readers cannot read a canvas, so `run` mirrors the accessibility
-// tree into an invisible DOM over it (`syncAccessibility`): real buttons,
+// tree into an invisible DOM over it (`applyAccessibility`): real buttons,
 // links, headings and text at the elements' places, whose focus and
-// activation go back to the app. Keyboard focus follows the app's.
+// activation go back to the app. Keyboard focus follows the app's. The
+// mirror is retained: after each frame it applies only what changed, so
+// it is current at every frame, not some time after.
+//
+// For test tools, each mirrored element carries its id (`.id(Ids::Save)`)
+// in `data-testid` (or `options.testIdAttribute`), so Playwright's
+// `getByTestId('Ids::Save')` finds it beside `getByRole`; and
+// `window.craftSettled()` (also returned as `settled`) resolves once frames
+// stop and the mirror is current: `await page.evaluate(() => craftSettled())`
+// after an action, before a query. The canvas, not the mirror, takes real
+// pointer input, so Playwright clicks a mirrored element with
+// `click({ force: true })`: the click lands on the canvas at the element's
+// place and reaches the app as a person's would.
 //
 // Each frame repaints device-pixel rectangles, each with the operations
 // meeting it; pixels outside them keep the previous frame (see `draw`).
@@ -397,8 +414,7 @@ export async function run(canvas, source, options = {}) {
 
   // The accessibility mirror: an invisible layer over the canvas.
   let a11y = null;
-  let a11yJson = '';
-  if (k.craft_a11y) {
+  if (k.craft_a11y_update) {
     a11y = document.createElement('div');
     a11y.setAttribute('aria-label', options.label || 'Application');
     a11y.setAttribute('role', 'application');
@@ -415,41 +431,36 @@ export async function run(canvas, source, options = {}) {
       if (forwarded.defaultPrevented) e.preventDefault();
     });
   }
-  // The mirror follows the app outside its frames: A11Y_QUIET ms after
-  // frames stop coming, or every A11Y_INTERVAL ms while they keep coming
-  // (an animation moves bounds every frame). Serializing the tree and
-  // rewriting the mirror (which makes the browser lay it out) costs more
-  // than a frame on a phone, so it never runs inside one: the first frame of
-  // an interaction stays as quick as the rest.
-  const A11Y_QUIET = 120;
-  const A11Y_INTERVAL = 1000;
-  let a11yAt = -Infinity;
-  let a11yLater = 0;
-  const syncA11y = (now = performance.now()) => {
+  // The mirror follows the app frame by frame: after each frame that drew,
+  // the app sends what changed in its accessibility tree since the last
+  // (craft_ui::a11y::TreeUpdate: the nodes that changed, with bounds
+  // relative to their parents, and the ones removed), and the mirror
+  // applies it at once. A frame that changes a label writes one element;
+  // a scroll writes one transform. The whole tree is sent only at start.
+  let a11yReset = 1;
+  const syncA11y = () => {
     if (!a11y) return;
-    // Wait for a quiet moment; but once the mirror is a second behind, let
-    // the pending update run rather than pushing it back again.
-    if (a11yLater && now - a11yAt >= A11Y_INTERVAL) return;
-    clearTimeout(a11yLater);
-    a11yLater = setTimeout(() => { a11yLater = 0; a11yNow(); }, A11Y_QUIET);
-  };
-  const a11yNow = () => {
     const t = performance.now();
-    a11yAt = t;
-    const len = k.craft_a11y();
-    const json = new TextDecoder().decode(new Uint8Array(k.memory.buffer, k.craft_a11y_ptr(), len));
-    if (json === a11yJson) return;
-    a11yJson = json;
-    const r = canvas.getBoundingClientRect();
-    const host = a11y.parentElement.getBoundingClientRect();
-    a11y.style.left = `${r.left - host.left}px`;
-    a11y.style.top = `${r.top - host.top}px`;
-    syncAccessibility(a11y, JSON.parse(json), (id, action) => { k.craft_a11y_action(id, action); openRequested(); }, canvas);
-    hostWork.push({ t, a11y: performance.now() - t });
+    const len = k.craft_a11y_update(a11yReset);
+    const app = performance.now() - t;
+    if (len === 0) { work({ t, a11y: app, app, nodes: 0 }); return; }
+    const update = JSON.parse(new TextDecoder().decode(new Uint8Array(k.memory.buffer, k.craft_a11y_ptr(), len)));
+    if (a11yReset) {
+      a11yReset = 0;
+      const r = canvas.getBoundingClientRect();
+      const host = a11y.parentElement.getBoundingClientRect();
+      a11y.style.left = `${r.left - host.left}px`;
+      a11y.style.top = `${r.top - host.top}px`;
+    }
+    applyAccessibility(a11y, update, (id, action) => { k.craft_a11y_action(id, action); openRequested(); }, canvas, options.testIdAttribute ?? 'data-testid');
+    work({ t, a11y: performance.now() - t, app, nodes: update.nodes.length });
   };
-  // What the host did besides drawing, for benchmarks: when, and how long
-  // the accessibility mirror took.
+  // What the host did besides drawing, for benchmarks: when, how long the
+  // accessibility mirror took (`app` of it in the app's diff), and how many
+  // nodes it rewrote. The last HOST_WORK records are kept.
   const hostWork = [];
+  const HOST_WORK = 1000;
+  const work = (record) => { if (hostWork.length >= HOST_WORK) hostWork.shift(); hostWork.push(record); };
 
   // Links: the app asks the platform to open URLs; the page opens them
   // here, inside the input event, where browsers allow new windows.
@@ -812,7 +823,7 @@ export async function run(canvas, source, options = {}) {
     drawFlashes(now);
     if (drew) {
       syncEditing();
-      syncA11y(now);
+      syncA11y();
       if (ime) ime.place();
     }
     return drew;
@@ -824,15 +835,33 @@ export async function run(canvas, source, options = {}) {
   // later `drawImage` sees a blank one). Resolves to a PNG data URL.
   const captures = [];
   const capture = () => new Promise((resolve) => captures.push(resolve));
+  // Settling, for test tools (Playwright, craft_ui_script over CDP):
+  // `settled()` resolves once SETTLE_FRAMES ticks in a row drew nothing.
+  // The accessibility mirror is current after every frame, so a query made
+  // then sees what the app shows.
+  const SETTLE_FRAMES = 2;
+  let idleTicks = 0;
+  const settling = [];
+  const settled = () => new Promise((resolve) => settling.push(resolve));
   const tick = (now) => {
+    let drew;
     if (captures.length) {
       render(now, true);
       const url = canvas.toDataURL('image/png');
       captures.splice(0).forEach((resolve) => resolve(url));
-      return 1;
+      drew = true;
+    } else {
+      drew = render(now, false);
     }
-    return render(now, false) ? 1 : 0;
+    idleTicks = drew ? 0 : idleTicks + 1;
+    if (settling.length && idleTicks >= SETTLE_FRAMES) {
+      // A change no frame showed (a label alone): sent now.
+      syncA11y();
+      settling.splice(0).forEach((resolve) => resolve());
+    }
+    return drew ? 1 : 0;
   };
+  window.craftSettled = settled;
 
   // A resize lays out and draws the new frame in the same task, before the
   // browser shows the resized canvas: it never shows one cleared or
@@ -855,101 +884,150 @@ export async function run(canvas, source, options = {}) {
   // requestVideoFrameCallback): the elements showing it repaint.
   const setImageSource = (id, source) => { external.set(id, source); if (k.craft_image_changed) k.craft_image_changed(id); };
   const imageChanged = (id) => { if (k.craft_image_changed) k.craft_image_changed(id); };
-  return { exports: k, frames: () => frames, tick, capture, setImageSource, imageChanged, flashUpdates, flashStats, renderer: gpu ? 'webgpu' : '2d', hostWork: () => hostWork.splice(0) };
+  return { exports: k, frames: () => frames, tick, capture, settled, setImageSource, imageChanged, flashUpdates, flashStats, renderer: gpu ? 'webgpu' : '2d', hostWork: () => hostWork.splice(0) };
 }
 
 const A11Y_TAGS = { button: 'button', link: 'a', heading: 'h', text: 'span', textbox: 'input', checkbox: 'input' };
 
-// Mirror `nodes` (craft_ui::a11y's JSON) into `layer`: one invisible DOM
-// element per node, at its bounds, keyed by id so focus survives updates.
-// Focus and activation of a mirror element call `act(id, 0 | 1)`; the
-// app's focused node takes DOM focus, so screen readers announce it.
-export function syncAccessibility(layer, nodes, act, canvas = null) {
-  // DOM focus is the app's to move when it is on the app (the canvas or
-  // the mirror) or nowhere in particular, never when the page has it.
+// Apply `update` (craft_ui::a11y's TreeUpdate as JSON) to the mirror in
+// `layer`: create or rewrite the nodes it carries, drop the ones it removes,
+// and reorder the children of each node it carries. A node's box is relative
+// to its parent's content; a scroll container's children sit in a content
+// element moved by its scroll offset, so a scroll rewrites one transform.
+// Elements that cannot hold others (a button, a link, text, an input) put
+// their children right after themselves in their own container, placed by
+// their own box. A click on an element activates its node (`act(id, 0)`),
+// DOM focus focuses it (`act(id, 1)`), and the app's focus takes DOM focus
+// (a focused text box points the canvas at it instead, where typing
+// arrives). Each element carries its element id in `testId`.
+export function applyAccessibility(layer, update, act, canvas = null, testId = 'data-testid') {
   const active = document.activeElement;
   const appHasFocus = !active || active === document.body || active === canvas || layer.contains(active);
   const byId = layer._craft || (layer._craft = new Map());
-  const seen = new Set();
-  // Write only what changed: every DOM write makes the browser redo style,
-  // layout and its own accessibility tree for the mirror, and most syncs
-  // change a few boxes, not hundreds of nodes.
+  if (!byId.has(0)) { byId.set(0, layer); layer._craftKids = []; layer._craftRel = [0, 0]; }
   const attr = (el, name, value) => {
     if (value === undefined || value === null) { if (el.hasAttribute(name)) el.removeAttribute(name); }
     else if (el.getAttribute(name) !== value) el.setAttribute(name, value);
   };
-  // The last child placed under each parent, to keep tree order with as
-  // few moves as possible.
-  const placed = new Map();
-  for (const node of nodes) {
-    seen.add(node.id);
+  for (const id of update.removed) {
+    const el = byId.get(id);
+    if (el) { el.remove(); byId.delete(id); }
+  }
+  const touched = [];
+  for (const node of update.nodes) {
+    if (node.id === 0) { layer._craftKids = node.children; touched.push(layer); continue; }
     let tag = A11Y_TAGS[node.role] || 'div';
     if (tag === 'h') tag = `h${Math.min(Math.max(node.level || 2, 1), 6)}`;
     let el = byId.get(node.id);
     if (!el || el.tagName.toLowerCase() !== tag) {
-      if (el) el.remove();
+      // A new element for a node that was there: its parent puts it back.
+      if (el) { el.remove(); const parent = byId.get(node.parent ?? 0); if (parent) touched.push(parent); }
       el = document.createElement(tag);
-      el.addEventListener('click', (e) => { e.preventDefault(); act(node.id, 0); });
-      el.addEventListener('focus', () => { if (!el._craftFocusing) act(node.id, 1); });
+      const id = node.id;
+      el.addEventListener('click', (e) => { e.preventDefault(); act(id, 0); });
+      el.addEventListener('focus', () => { if (!el._craftFocusing) act(id, 1); });
+      Object.assign(el.style, { position: 'absolute', opacity: '0', margin: '0', padding: '0', border: '0', overflow: 'hidden', pointerEvents: 'none', fontSize: '1px' });
+      // Clipped but never scrolled: the browser scrolls a hidden overflow
+      // to bring a focused or clicked descendant into view, which would
+      // move the mirror away from the canvas. Where `clip` is unknown the
+      // assignment is ignored and `hidden` stays.
+      el.style.overflow = 'clip';
       byId.set(node.id, el);
     }
     if (tag === 'div' || tag === 'span') attr(el, 'role', node.role === 'text' ? 'text' : node.role);
     if (tag === 'input') { const type = node.role === 'checkbox' ? 'checkbox' : 'text'; if (el.type !== type) el.type = type; }
+    if (testId) attr(el, testId, node.key);
     attr(el, 'aria-checked', node.checked === undefined ? undefined : String(node.checked));
     attr(el, 'aria-selected', node.selected === undefined ? undefined : String(node.selected));
     attr(el, 'aria-expanded', node.expanded === undefined ? undefined : String(node.expanded));
     attr(el, 'aria-disabled', node.disabled ? 'true' : undefined);
+    attr(el, 'aria-live', node.live);
     attr(el, 'aria-valuetext', node.valueText);
     ['aria-valuenow', 'aria-valuemin', 'aria-valuemax'].forEach((name, i) => attr(el, name, node.value ? String(node.value[i]) : undefined));
     if (tag === 'a' && node.href && el.getAttribute('href') !== node.href) el.href = node.href;
-    if (node.role === 'text' || tag.startsWith('h') || tag === 'a' || tag === 'button') { if (el.textContent !== node.name) el.textContent = node.name; }
-    else if (node.name) attr(el, 'aria-label', node.name);
-    if (node.description) attr(el, 'aria-description', node.description);
-    // A roving tab stop (`skipTab`) is focusable but out of the Tab order.
+    const named = node.role === 'text' || tag.startsWith('h') || tag === 'a' || tag === 'button';
+    if (named) { if (el.textContent !== node.name) el.textContent = node.name; }
+    else attr(el, 'aria-label', node.name || undefined);
+    attr(el, 'aria-description', node.description);
     const tabIndex = node.focusable && !node.skipTab ? 0 : -1;
     if (el.tabIndex !== tabIndex) el.tabIndex = tabIndex;
-    if (!el._craftStyled) {
-      el._craftStyled = true;
-      Object.assign(el.style, { position: 'absolute', opacity: '0', margin: '0', padding: '0', border: '0', overflow: 'hidden', pointerEvents: 'none', fontSize: '1px' });
+    if (el.style.width !== `${node.w}px`) el.style.width = `${node.w}px`;
+    if (el.style.height !== `${node.h}px`) el.style.height = `${node.h}px`;
+    el._craftRel = [node.x, node.y];
+    el._craftKids = node.children;
+    // A scroll container's children go in a content element that moves
+    // with its offset: a scroll is one write.
+    if (node.scroll && HOLDS(el)) {
+      let content = el._craftContent;
+      if (!content) {
+        content = el._craftContent = document.createElement('div');
+        attr(content, 'role', 'none');
+        Object.assign(content.style, { position: 'absolute', left: '0', top: '0', width: '0', height: '0', overflow: 'visible' });
+        el.insertBefore(content, el.firstChild);
+      }
     }
-    const parent = node.parent != null && byId.get(node.parent) && !['button', 'a', 'span', 'input'].includes(byId.get(node.parent).tagName.toLowerCase())
-      ? byId.get(node.parent) : layer;
-    // Its box in the layer, kept for its children; placed relative to the
-    // element it is nested in (itself placed absolutely).
-    el._craftAt = [node.x, node.y];
-    const [px, py] = parent === layer ? [0, 0] : parent._craftAt;
-    // Only a box that moved is written: an animation moves a few.
-    const box = `${node.x - px},${node.y - py},${node.w},${node.h}`;
-    if (el._craftBox !== box) {
-      el._craftBox = box;
-      Object.assign(el.style, { left: `${node.x - px}px`, top: `${node.y - py}px`, width: `${node.w}px`, height: `${node.h}px` });
+    if (el._craftContent) {
+      const [sx, sy] = node.scroll || [0, 0];
+      const transform = `translate(${-sx}px,${-sy}px)`;
+      if (el._craftContent.style.transform !== transform) el._craftContent.style.transform = transform;
     }
-    // Tree order: right after the last child placed under the same parent
-    // (or first), moving it only when it is not there already.
-    const before = placed.get(parent);
-    const want = before ? before.nextSibling : parent.firstChild;
-    if (want !== el) parent.insertBefore(el, want);
-    placed.set(parent, el);
-    // A focused text box keeps DOM focus on the canvas, where typing and
-    // input methods arrive (a hidden <input> would take the phone's
-    // keyboard and lose the text); the canvas points screen readers at it.
-    if (node.focused && node.role === 'textbox' && canvas) {
-      if (!el.id) el.id = `craft-a11y-${node.id}`;
+    el._craftScroll = node.scroll || [0, 0];
+    if (el._craftAt) place(el, el._craftAt);
+    touched.push(el);
+  }
+  // Children into their containers, in order: parents before children, as
+  // the update lists them.
+  for (const el of touched) arrange(el);
+  if (update.focus != null) {
+    const el = byId.get(update.focus);
+    const node = update.nodes.find((n) => n.id === update.focus);
+    if (el && node && node.role === 'textbox' && canvas) {
+      if (!el.id) el.id = `craft-a11y-${update.focus}`;
       canvas.setAttribute('aria-activedescendant', el.id);
       if (appHasFocus && document.activeElement !== canvas) canvas.focus({ preventScroll: true });
-    } else if (node.focused && canvas) {
-      canvas.removeAttribute('aria-activedescendant');
-    }
-    if (node.focused && node.role !== 'textbox' && appHasFocus && document.activeElement !== el) {
-      el._craftFocusing = true;
-      el.focus({ preventScroll: true });
-      el._craftFocusing = false;
+    } else if (el && node) {
+      if (canvas) canvas.removeAttribute('aria-activedescendant');
+      if (appHasFocus && document.activeElement !== el) {
+        el._craftFocusing = true;
+        el.focus({ preventScroll: true });
+        el._craftFocusing = false;
+      }
     }
   }
-  for (const [id, el] of byId) {
-    if (!seen.has(id)) { el.remove(); byId.delete(id); }
+
+  // Where `el`'s children go, and their origin there.
+  function container(el) {
+    if (el === layer) return [layer, 0, 0, null];
+    if (HOLDS(el)) return [el._craftContent || el, 0, 0, null];
+    const [host, ox, oy] = el._craftAt;
+    return [host, ox + el._craftRel[0] - el._craftScroll[0], oy + el._craftRel[1] - el._craftScroll[1], el];
+  }
+  // `el` in `host` at `at` = [host, ox, oy]: its box from its own.
+  function place(el, at) {
+    el._craftAt = at;
+    const left = `${at[1] + el._craftRel[0]}px`, top = `${at[2] + el._craftRel[1]}px`;
+    if (el.style.left !== left) el.style.left = left;
+    if (el.style.top !== top) el.style.top = top;
+  }
+  // `el`'s children in its container, in order after `anchor` (an element
+  // that cannot hold them) or first; returns the last DOM element its
+  // subtree put there.
+  function arrange(el) {
+    const [host, ox, oy, anchor] = container(el);
+    let last = anchor;
+    for (const id of el._craftKids || []) {
+      const child = byId.get(id);
+      if (!child) continue;
+      const want = last ? last.nextSibling : host.firstChild;
+      if (want !== child) host.insertBefore(child, want);
+      const at = child._craftAt;
+      if (!at || at[0] !== host || at[1] !== ox || at[2] !== oy) place(child, [host, ox, oy]);
+      last = HOLDS(child) || !(child._craftKids || []).length ? child : arrange(child);
+    }
+    return last;
   }
 }
+const HOLDS = (el) => !['BUTTON', 'A', 'SPAN', 'INPUT'].includes(el.tagName);
 
 // Every command sets all the canvas state it draws with, so an operation
 // paints the same pixels whatever was drawn before it in the frame: the

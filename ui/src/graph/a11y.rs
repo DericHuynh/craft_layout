@@ -7,7 +7,15 @@ impl Graph<'_> {
     /// The accessibility tree: every shown element with meaning, in tree
     /// order, under its nearest exposed ancestor (see `crate::a11y`).
     pub(crate) fn accessibility(&mut self) -> Vec<crate::a11y::A11yNode> {
+        // Walking the tree changes no layout, style or scroll offset: the
+        // transforms and ancestors' offsets are found once for all.
+        frame::transforms_kept(|| self.accessibility_walk())
+    }
+
+    fn accessibility_walk(&mut self) -> Vec<crate::a11y::A11yNode> {
         use crate::a11y::{A11yNode, Role};
+        let mut memo = super::queries::BoundsMemo::default();
+        let mut kids = Vec::new();
         let mut out = Vec::new();
         // In reading order (`reading_children`): an overlay is read under
         // what it is anchored to.
@@ -58,7 +66,7 @@ impl Graph<'_> {
                     role,
                     name,
                     description: semantics.and_then(|s| s.description.as_ref()).map_or("", ElementText::as_str).to_string(),
-                    bounds: self.bounds(el).unwrap_or_default(),
+                    bounds: self.bounds_memo(el, &mut memo).unwrap_or_default(),
                     focusable: Self::takes_focus(data),
                     skip_tab: data.skip_tab,
                     focused: self.focus.focused == Some(el),
@@ -73,12 +81,16 @@ impl Graph<'_> {
                     element_id: data.id(),
                     label_message,
                     live: data.extra().is_some_and(|extra| extra.live),
+                    scroll: data.scroll().map(|scroll| scroll.offset),
                 });
                 next_parent = Some(id);
             }
-            for child in self.reading_children(el, &anchored).into_iter().rev() {
-                stack.push((child, next_parent, names_children));
-            }
+            // Children onto the stack in reverse, so the first is read first.
+            let from = stack.len();
+            kids.clear();
+            self.reading_children_into(el, &anchored, &mut kids);
+            stack.extend(kids.iter().map(|&child| (child, next_parent, names_children)));
+            stack[from..].reverse();
         }
         out
     }
@@ -164,16 +176,23 @@ impl Graph<'_> {
     /// right under what opened it. The overlay layer itself keeps only the
     /// overlays anchored to nothing (dialogs).
     pub(super) fn reading_children(&self, el: El, anchored: &[(El, El)]) -> Vec<El> {
+        let mut out = Vec::new();
+        self.reading_children_into(el, anchored, &mut out);
+        out
+    }
+
+    /// [`reading_children`](Self::reading_children), appended to `out`.
+    pub(super) fn reading_children_into(&self, el: El, anchored: &[(El, El)], out: &mut Vec<El>) {
         if el == self.overlay {
-            return self.children(el).into_iter().filter(|root| !anchored.iter().any(|(_, anchored)| anchored == root)).collect();
+            out.extend(self.tree.children(el).filter(|root| !anchored.iter().any(|(_, anchored)| anchored == root)));
+            return;
         }
         let visual = self.data(el).is_some_and(|data| data.style.reading_order == crate::style::ReadingOrder::Visual);
-        let mut children = match self.reading(el) {
-            Some(list) if !visual => list.iter().copied().filter(|&child| self.data(child).is_some()).collect(),
-            _ => self.children(el),
-        };
-        children.extend(anchored.iter().filter(|(to, _)| *to == el).map(|&(_, root)| root));
-        children
+        match self.reading(el) {
+            Some(list) if !visual => out.extend(list.iter().copied().filter(|&child| self.data(child).is_some())),
+            _ => out.extend(self.tree.children(el)),
+        }
+        out.extend(anchored.iter().filter(|(to, _)| *to == el).map(|&(_, root)| root));
     }
 
     /// If `el` is in a live region, the region's text is announced when it

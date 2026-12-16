@@ -335,6 +335,12 @@ pub(crate) fn rotation_at(tree: &Elements, el: El, scale: f32) -> Option<Mat> {
 /// The rotations of `el` and its ancestors, composed (outermost last
 /// applied), in device pixels: where it shows, as `Place::matrix` and its
 /// own rotation give it.
+/// Whether any element has a transform: without one, nothing rotates or
+/// moves at paint time.
+pub(crate) fn transformed() -> bool {
+    TRANSFORMED.with(core::cell::Cell::get) != 0
+}
+
 pub(crate) fn rotations_of(tree: &Elements, el: El, scale: f32) -> Option<Mat> {
     if TRANSFORMED.with(core::cell::Cell::get) == 0 {
         return None;

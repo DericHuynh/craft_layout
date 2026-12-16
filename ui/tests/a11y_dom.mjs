@@ -1,4 +1,4 @@
-// Checks web/craft-canvas.js's accessibility mirror against a minimal DOM:
+// Checks web/craft-canvas.js's accessibility mirror (`applyAccessibility`) against a minimal DOM:
 // the right elements, names and roles, focus following the app, and DOM
 // focus and clicks going back to the app.
 //
@@ -31,12 +31,15 @@ class El {
 // DOM writes, to check that a sync that changes nothing writes nothing.
 let writes = 0;
 globalThis.document = { createElement: (t) => new El(t), activeElement: null };
-const { syncAccessibility } = await import('../web/craft-canvas.js');
+const { applyAccessibility } = await import('../web/craft-canvas.js');
 
-const nodes = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+// The whole tree (bounds in window coordinates) and the first update a
+// mirror gets (bounds relative to parents).
+const { tree: nodes, update } = JSON.parse(readFileSync(process.argv[2], 'utf8'));
 const layer = new El('div');
 const actions = [];
-syncAccessibility(layer, nodes, (id, a) => actions.push([id, a]));
+applyAccessibility(layer, update, (id, a) => actions.push([id, a]));
+const entry = (id) => update.nodes.find((n) => n.id === id);
 const all = [];
 const walk = (e) => { for (const c of e.children) { all.push(c); walk(c); } };
 walk(layer);
@@ -56,14 +59,15 @@ if (!actions.some(([id, a]) => id === saveId && a === 1)) fail('DOM focus did no
 // The app focuses "Save": the mirror moves DOM focus there, without echoing.
 actions.length = 0;
 document.activeElement = null;
-syncAccessibility(layer, nodes.map((n) => ({ ...n, focused: n.id === saveId })), (id, a) => actions.push([id, a]));
+applyAccessibility(layer, { nodes: [{ ...entry(saveId), focused: true }], removed: [], focus: saveId }, (id, a) => actions.push([id, a]));
 if (document.activeElement !== save) fail('app focus did not move DOM focus');
 if (actions.length) fail('moving DOM focus echoed back to the app');
-// The same tree again changes nothing in the DOM: no moves, no attribute
-// or text writes (each would make the browser redo the mirror).
-const settled = nodes.map((n) => ({ ...n, focused: n.id === saveId }));
+// An empty update, or a node sent again unchanged, changes nothing in the
+// DOM: no moves, no attribute or text writes (each would make the browser
+// redo the mirror).
 const writesBefore = writes;
-syncAccessibility(layer, settled, () => {});
+applyAccessibility(layer, { nodes: [], removed: [], focus: saveId }, () => {});
+applyAccessibility(layer, { nodes: [{ ...entry(saveId), focused: true }], removed: [], focus: saveId }, () => {});
 if (writes !== writesBefore) fail(`an unchanged tree wrote to the DOM ${writes - writesBefore} times`);
 // The tree order holds after a sync.
 const order = [];
@@ -80,6 +84,8 @@ for (const n of nodes) {
 }
 if (!all.some((e) => e.parentElement !== layer)) fail('the tree has no nested element to check placement with');
 // Removed nodes leave the mirror.
-syncAccessibility(layer, nodes.filter((n) => n.name !== 'Docs'), () => {});
+const docsNode = nodes.find((n) => n.name === 'Docs');
+const holder = docsNode.parent == null ? { id: 0, children: update.nodes[0].children } : entry(docsNode.parent);
+applyAccessibility(layer, { nodes: [{ ...holder, children: holder.children.filter((id) => id !== docsNode.id) }], removed: [docsNode.id], focus: saveId }, () => {});
 if (docs.parentElement) fail('a removed node stayed');
 console.log('a11y mirror ok');
