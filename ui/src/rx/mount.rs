@@ -322,7 +322,7 @@ pub(super) fn mount_step<'b>(cx: &mut Ui<'b>, view: View<'b>, parent: El, work: 
                     graph::send(Command::Anchor(el, Some(crate::graph::AnchorSpec { to, placement, gap, point })));
                 });
             }
-            if let Some(trap) = modal { graph::send(Command::FocusScope(el, trap)); }
+            if let Some(kind) = modal { graph::send(Command::FocusScope(el, kind)); }
             if let Some(f) = dismiss {
                 let id = cx.handler(move |cx, (): &()| f(cx));
                 let dismiss: Box<dyn Fn()> = Box::new(move || call(id, &()));

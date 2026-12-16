@@ -11,7 +11,7 @@
 
 use super::*;
 
-crate::local::ui_local! {
+crate::local::app_local! {
     pub(super) static COMPOSITING: core::cell::Cell<bool> = core::cell::Cell::new(false);
     pub(super) static CLIPS_CUT: core::cell::Cell<bool> = core::cell::Cell::new(false);
     pub(super) static PIXEL_MOVES: core::cell::Cell<bool> = core::cell::Cell::new(pixel_moves_by_default());
@@ -161,7 +161,7 @@ pub fn set_compositing(on: bool) {
     });
 }
 
-crate::local::ui_local! {
+crate::local::app_local! {
     pub(super) static RECORD_SITES: core::cell::Cell<bool> = core::cell::Cell::new(false);
 }
 

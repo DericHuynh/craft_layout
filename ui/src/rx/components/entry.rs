@@ -51,7 +51,7 @@ impl<'b> From<Rating<'b>> for View<'b> {
             use crate::looks::RatingPart;
             let max_now = max;
             let value = cx.derive(move |cx| get(cx).min(max_now));
-            let disabled = cx.flag(disabled);
+            let disabled = cx.disabled_flag(disabled);
             // The star the pointer is over (1-based; 0: none): a preview.
             let hovered = cx.bound_or(hovered, 0);
             let put: &'b dyn Fn(&mut Ui<'b>, usize) = cx.alloc(move |cx: &mut Ui<'b>, v: usize| if !disabled.holds(cx) { set(cx, v.min(max)) });
@@ -153,7 +153,7 @@ impl<'b> From<Stepper<'b>> for View<'b> {
             let set = move |cx: &mut Ui<'b>, v: usize| cx[value] = v;
             
             let current = cx.derive(get);
-            let disabled = cx.flag(disabled);
+            let disabled = cx.disabled_flag(disabled);
             let set: &'b dyn Fn(&mut Ui<'b>, usize) = cx.alloc(set);
             let look = move |part, phase| kit::<crate::looks::Stepper>(&StepperOptions { part, phase, vertical });
             let count = steps.len();

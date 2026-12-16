@@ -197,7 +197,7 @@ impl Untranslated {
     pub fn type_name(&self) -> &'static str { self.type_name }
 }
 
-crate::local::ui_local! {
+crate::local::app_local! {
     static UNTRANSLATED: core::cell::RefCell<Vec<Untranslated>> = core::cell::RefCell::new(Vec::new());
 }
 
@@ -299,7 +299,7 @@ impl Locale {
     }
 }
 
-crate::local::ui_local! {
+crate::local::app_local! {
     static LOCALE: Cell<Locale> = Cell::new(Locale::Translated);
 }
 
@@ -1541,6 +1541,8 @@ pub enum KitMessage {
     #[text("Search…")] Search,
     /// A filtered list with nothing in it.
     #[text("No matches")] NoMatches,
+    /// A combobox's button that opens its list.
+    #[text("Show options")] ShowOptions,
     /// A toast's or a dialog's close button.
     #[text("Dismiss")] Dismiss,
     /// An icon-only button with no other name, named by its icon.

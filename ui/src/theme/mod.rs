@@ -130,7 +130,7 @@ impl PartialEq for ThemeRef {
     }
 }
 
-crate::local::ui_local! {
+crate::local::app_local! {
     // The window's theme. Who follows it reads `rx`'s theme version
     // (bumped by `env::set(env::Theme, ..)`).
     static THEME: core::cell::RefCell<Option<Rc<Theme>>> = core::cell::RefCell::new(None);

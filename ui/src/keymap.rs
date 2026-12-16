@@ -396,7 +396,7 @@ impl Keymap {
     }
 }
 
-crate::local::ui_local! {
+crate::local::app_local! {
     static KEYMAP: RefCell<Keymap> = RefCell::new(Keymap::kit());
 }
 

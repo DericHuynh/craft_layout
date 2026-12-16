@@ -42,7 +42,7 @@ impl<'b> From<Toolbar<'b>> for View<'b> {
     fn from(t: Toolbar<'b>) -> View<'b> {
         let Toolbar { children, vertical, disabled, label, id, style } = t;
         crate::rx::view(move |cx| {
-            let disabled = cx.flag(disabled);
+            let disabled = cx.disabled_flag(disabled);
             let mut bar = roving(cx, div().role(Role::Toolbar).look(&kit::<crate::looks::Toolbar>(&vertical)), vertical, disabled);
             if let Some(label) = label { bar = bar.aria_label(label.clone()); }
             for child in children { bar = bar.child(child); }

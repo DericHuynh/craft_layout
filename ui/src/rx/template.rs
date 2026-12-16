@@ -220,7 +220,7 @@ pub(super) struct Site<'b> {
     /// and whether a row's element is made with the style it first gives.
     style: Option<(SiteOf<'b, StyleValue, StyleAt>, bool)>,
     focusable: bool,
-    modal: Option<bool>,
+    modal: Option<crate::graph::FocusScope>,
     icon: Option<(&'static str, Option<&'static str>, f32, bool)>,
     semantics: Option<(Option<crate::a11y::Role>, Option<String>, Option<crate::name::NameId>, Option<String>, Option<String>)>,
     binds: Vec<Bind<'b>>,
@@ -475,7 +475,7 @@ fn instantiate<'b, 'c>(cx: &mut Ui<'c>, sites: &[Site<'b>], parent: El, row: Row
             }
         }
         if site.focusable { graph::with(|graph| if let Some(data) = graph.data_mut(el) { data.focusable = true }); }
-        if let Some(trap) = site.modal { graph::send(Command::FocusScope(el, trap)); }
+        if let Some(kind) = site.modal { graph::send(Command::FocusScope(el, kind)); }
         if let Some((data, mirrored, stroke_width, fill)) = site.icon {
             graph::with(|graph| graph.set_icon(el, Some(crate::graph::IconPaint { data, mirrored, stroke_width, fill })));
         }

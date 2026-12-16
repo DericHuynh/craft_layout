@@ -98,7 +98,7 @@ impl<'b> From<Checkbox<'b>> for View<'b> {
             
             use crate::looks::ChoicePart;
             // One cell each, read from every place that shows it.
-            let (on, mixed, disabled) = (cx.derive(checked), cx.flag(indeterminate), cx.flag(disabled));
+            let (on, mixed, disabled) = (cx.derive(checked), cx.flag(indeterminate), cx.disabled_flag(disabled));
             let (row_look, box_look) = (kit::<crate::looks::Choice>(&ChoicePart::Row), kit::<crate::looks::Choice>(&ChoicePart::Box));
             let (row_disabled, box_checked) = (row_look.disabled.clone(), box_look.selected.clone());
             let mut root = div()
@@ -151,7 +151,7 @@ impl<'b> From<Switch<'b>> for View<'b> {
             let toggle = move |cx: &mut Ui<'b>, v: bool| cx[value] = v;
             
             use crate::looks::ChoicePart;
-            let (on, disabled) = (cx.derive(checked), cx.flag(disabled));
+            let (on, disabled) = (cx.derive(checked), cx.disabled_flag(disabled));
             let (row_look, track, thumb) = (kit::<crate::looks::Choice>(&ChoicePart::Row), kit::<crate::looks::Choice>(&ChoicePart::Track), kit::<crate::looks::Choice>(&ChoicePart::Thumb));
             let (row_disabled, track_on, thumb_on) = (row_look.disabled.clone(), track.selected.clone(), thumb.selected.clone());
             let mut root = div()
@@ -226,7 +226,7 @@ fn radio_group<'b, V: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, g: RadioGrou
     let get = move |cx: &Ctx<'b>| cx[value].clone();
     let set = move |cx: &mut Ui<'b>, v: V| cx[value] = Some(v);
     
-    let disabled = cx.flag(disabled);
+    let disabled = cx.disabled_flag(disabled);
     let set: &'b dyn Fn(&mut Ui<'b>, V) = cx.alloc(move |cx: &mut Ui<'b>, v: V| if !disabled.holds(cx) { set(cx, v) });
     let (row_look, circle, dot) = (kit::<crate::looks::Choice>(&ChoicePart::Row), kit::<crate::looks::Choice>(&ChoicePart::Circle), kit::<crate::looks::Choice>(&ChoicePart::Dot));
     let values: &'b [V] = cx.alloc(options.iter().map(|(v, _)| v.clone()).collect::<Vec<V>>());
@@ -305,7 +305,7 @@ impl<'b> From<Radio<'b>> for View<'b> {
         let Radio { checked, on_click, label: text, accessibility_label, disabled, id, style } = r;
         crate::rx::view(move |cx| {
             use crate::looks::ChoicePart;
-            let (on, disabled) = (cx.derive(checked), cx.flag(disabled));
+            let (on, disabled) = (cx.derive(checked), cx.disabled_flag(disabled));
             let (row_look, circle, dot) = (kit::<crate::looks::Choice>(&ChoicePart::Row), kit::<crate::looks::Choice>(&ChoicePart::Circle), kit::<crate::looks::Choice>(&ChoicePart::Dot));
             let circle_on = circle.selected.clone();
             let mut root = div().role(Role::Radio).focusable().cursor_pointer().look(&row_look)
@@ -371,7 +371,7 @@ impl<'b> From<Slider<'b>> for View<'b> {
             
             use crate::components::slider::{snap, value_at};
             use crate::looks::SliderPart;
-            let (value, disabled) = (cx.derive(get), cx.flag(disabled));
+            let (value, disabled) = (cx.derive(get), cx.disabled_flag(disabled));
             // The value as a share of the track, 0 to 1.
             let share = cx.derive(move |cx| { let span = max - min; if span == 0.0 { 0.0 } else { ((cx[value] - min) / span).clamp(0.0, 1.0) } });
             // Every way in goes through `put`, which snaps, and does nothing while disabled.
@@ -554,7 +554,7 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
     let get = move |cx: &Ctx<'b>| cx[value].clone();
     // What the view reads, once each: the choice, the items, whether it is
     // disabled; and what it calls, kept in the scope.
-    let (chosen, items, disabled) = (cx.derive(get), cx.derive(items), cx.flag(disabled));
+    let (chosen, items, disabled) = (cx.derive(get), cx.derive(items), cx.disabled_flag(disabled));
     let name: &'b dyn Fn(&Ctx<'b>, &T) -> crate::rx::Text = cx.alloc(name);
     let usable: &'b dyn Fn(&T) -> bool = match disabled_items { Some(f) => cx.alloc(move |item: &T| !f(item)), None => &|_: &T| true };
     let open = cx.bound_or(open, false);

@@ -7,7 +7,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-crate::local::ui_local! {
+crate::local::app_local! {
     static WARNINGS: RefCell<Vec<String>> = RefCell::new(Vec::new());
 }
 

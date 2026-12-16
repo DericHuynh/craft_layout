@@ -10,27 +10,60 @@ use alloc::vec::Vec;
 use craft_ui::components::*;
 use craft_ui::prelude::*;
 use craft_ui::rx;
-use craft_ui::script::{Check as C, Script, Step as ScriptStep};
+use craft_ui::script::{self, Check as C, Outcome, Playing, Results, Script, Step as ScriptStep};
 
 mod actions;
 mod display;
 mod inputs;
+mod layout;
 mod navigation;
 
-/// A story: its id is also its link's in the explorer (`Story::Button`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Story { Button, Tabs, Switch, Checkbox, Slider, Rating, TextField, Tag, Progress, Alert, Avatar, Kbd, Stepper }
+/// The stories, in the explorer's order, each with its spec in the file of
+/// its group: one table, so a new story is one line here.
+macro_rules! stories {
+    ($($story:ident => $file:ident::$spec:ident),* $(,)?) => {
+        /// A story: its id is also its link's in the explorer (`Story::Button`).
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum Story { $($story),* }
+
+        impl Story {
+            pub const ALL: &'static [Story] = &[$(Story::$story),*];
+
+            /// Everything about the story: where it is listed, what it
+            /// shows, and its tests.
+            fn spec(self) -> &'static Spec {
+                match self { $(Story::$story => &$file::$spec),* }
+            }
+        }
+    };
+}
+
+stories! {
+    Button => actions::BUTTON, Tabs => actions::TABS, ToggleGroup => actions::TOGGLE_GROUP,
+    Switch => inputs::SWITCH, Checkbox => inputs::CHECKBOX, Slider => inputs::SLIDER, Rating => inputs::RATING, TextField => inputs::TEXT_FIELD, Combobox => inputs::COMBOBOX,
+    Tag => display::TAG, Progress => display::PROGRESS, Alert => display::ALERT, Avatar => display::AVATAR, Kbd => display::KBD, Typography => display::TYPOGRAPHY,
+    Card => layout::CARD, AspectRatio => layout::ASPECT_RATIO,
+    Stepper => navigation::STEPPER,
+}
 
 impl Names<kind::Id> for Story {}
 
 /// The explorer's groups of stories.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Group { Actions, Inputs, Display, Navigation }
+pub enum Group { Actions, Inputs, Display, Layout, Navigation }
 
 impl Group {
-    pub const ALL: [Group; 4] = [Group::Actions, Group::Inputs, Group::Display, Group::Navigation];
+    pub const ALL: [Group; 5] = [Group::Actions, Group::Inputs, Group::Display, Group::Layout, Group::Navigation];
     pub fn title(self) -> StoryMsg {
-        match self { Group::Actions => StoryMsg::Actions, Group::Inputs => StoryMsg::Inputs, Group::Display => StoryMsg::Display, Group::Navigation => StoryMsg::Navigation }
+        match self { Group::Actions => StoryMsg::Actions, Group::Inputs => StoryMsg::Inputs, Group::Display => StoryMsg::Display, Group::Layout => StoryMsg::Layout, Group::Navigation => StoryMsg::Navigation }
+    }
+
+    /// The gradient of its stories' icons in the explorer.
+    pub fn colors(self) -> (u32, u32) {
+        match self {
+            Group::Actions => (0x6366f1, 0x8b5cf6), Group::Inputs => (0x0ea5e9, 0x22d3ee), Group::Display => (0xec4899, 0xf97316),
+            Group::Layout => (0xf59e0b, 0xef4444), Group::Navigation => (0x10b981, 0x84cc16),
+        }
     }
 }
 
@@ -40,10 +73,12 @@ pub enum StoryMsg {
     #[text("Actions")] Actions,
     #[text("Inputs")] Inputs,
     #[text("Display")] Display,
+    #[text("Layout")] Layout,
     #[text("Navigation")] Navigation,
     #[text("Components")] Components,
     #[text("Button")] Button,
     #[text("Tabs")] Tabs,
+    #[text("Toggle group")] ToggleGroup,
     #[text("Switch")] Switch,
     #[text("Checkbox")] Checkbox,
     #[text("Slider")] Slider,
@@ -55,6 +90,9 @@ pub enum StoryMsg {
     #[text("Avatar")] Avatar,
     #[text("Keyboard key")] Kbd,
     #[text("Stepper")] Stepper,
+    #[text("Card")] Card,
+    #[text("Typography")] Typography,
+    #[text("Aspect ratio")] AspectRatio,
     #[text("A press that does something: a label, an icon, a variant for how much it matters, a size, and a busy state.")] ButtonAbout,
     #[text("One of a few views: underlined, as pills, or as a segmented control.")] TabsAbout,
     #[text("An on and off setting that takes effect at once.")] SwitchAbout,
@@ -62,17 +100,35 @@ pub enum StoryMsg {
     #[text("A number in a range, dragged or stepped with the arrow keys.")] SliderAbout,
     #[text("A score out of a number of stars, chosen with a press or the arrow keys.")] RatingAbout,
     #[text("Text typed in a line, with a placeholder while it is empty.")] TextFieldAbout,
+    #[text("Combobox")] Combobox,
+    #[text("A field that filters a list as you type: arrows to move, Enter to choose.")] ComboboxAbout,
+    #[text("Language")] Language,
+    #[text("Pick a language")] PickLanguage,
+    #[text("Chosen: {0}")] Chosen(String),
+    #[text("Chosen: nothing")] NothingChosen,
+    #[text("Put back")] PutBack,
+    #[text("Keep")] KeepText,
+    #[text("Create")] CreateIt,
     #[text("A short label for a status or a category.")] TagAbout,
     #[text("How much of a task is done.")] ProgressAbout,
     #[text("A message that asks for attention, in the tone of what it says.")] AlertAbout,
     #[text("A person, shown by their initials.")] AvatarAbout,
     #[text("Keys to press, as the platform writes them.")] KbdAbout,
     #[text("Where a person is in a sequence of steps.")] StepperAbout,
+    #[text("A framed panel with a title, a description, what it holds and actions under it.")] CardAbout,
+    #[text("Buttons joined edge to edge that choose one value, or turn any number of them on and off.")] ToggleGroupAbout,
+    #[text("Text set as what it is: headings by level, body text, a lead, fine print, a quote.")] TypographyAbout,
+    #[text("A box whose height follows its width, for pictures and video.")] AspectRatioAbout,
     #[text("Controls")] Controls,
     #[text("Code")] Code,
     #[text("Test")] Test,
-    #[text("Run test")] RunTest,
-    #[text("Each step acts on the canvas as a person would, then checks what it shows. The same script runs in the test suite.")] TestAbout,
+    #[text("Run")] Run,
+    #[text("Run all")] RunAll,
+    #[text("Each test acts on the canvas as a person would, then checks what it shows, starting from the story as it opens. The same tests run in the test suite and over the script protocol.")] TestAbout,
+    #[text("{0} tests")] Tests(usize),
+    #[text("{0} of {1} passed")] PassedOf(usize, usize),
+    #[text("After step {0}")] AfterStep(usize),
+    #[text("Choose the step again to hide it")] ShotHint,
     #[text("Passed")] Passed,
     #[text("Failed")] Failed,
     #[text("Canvas")] Canvas,
@@ -94,6 +150,17 @@ pub enum StoryMsg {
     #[text("name")] ArgName,
     #[text("keys")] ArgKeys,
     #[text("vertical")] ArgVertical,
+    #[text("description")] ArgDescription,
+    #[text("footer")] ArgFooter,
+    #[text("ratio")] ArgRatio,
+    #[text("choose")] ArgChoose,
+    #[text("kind")] ArgKind,
+    #[text("tone")] ArgTone,
+    #[text("text")] ArgText,
+    #[text("truncate")] ArgTruncate,
+    #[text("contain")] ArgContain,
+    #[text("unmatched")] ArgUnmatched,
+    #[text("disabled")] ArgDisabled,
     #[text("Primary")] Primary,
     #[text("Secondary")] Secondary,
     #[text("Ghost")] Ghost,
@@ -117,6 +184,32 @@ pub enum StoryMsg {
     #[text("Done")] DoneStep,
     #[text("Wi-Fi")] Wifi,
     #[text("I agree to the terms")] Agree,
+    #[text("Pro plan")] ProPlan,
+    #[text("Billed monthly. Cancel at any time.")] BilledMonthly,
+    #[text("Unlimited projects, and help within a day.")] ProPerks,
+    #[text("You're on Pro.")] OnPro,
+    #[text("Upgrade")] Upgrade,
+    #[text("Square")] Square,
+    #[text("Any number")] AnyNumber,
+    #[text("One")] OneOf,
+    #[text("Bold")] Bold,
+    #[text("Italic")] Italic,
+    #[text("H1")] H1,
+    #[text("H2")] H2,
+    #[text("H3")] H3,
+    #[text("H4")] H4,
+    #[text("Paragraph")] Paragraph,
+    #[text("Lead")] Lead,
+    #[text("Quote")] Quote,
+    #[text("Plain")] Plain,
+    #[text("Muted")] Muted,
+    #[text("Accent")] Accent,
+    #[text("Standard")] Standard,
+    #[text("Video")] Video,
+    #[text("Portrait")] Portrait,
+    #[text("Ultrawide")] Ultrawide,
+    #[text("{0} : {1}")] Ratio(u32, u32),
+    #[text("Not now")] NotNow,
     #[text("{0} of {1}")] OutOf(u32, u32),
     #[text("{0}%")] Percent(u32),
     #[text("on")] On,
@@ -126,21 +219,12 @@ pub enum StoryMsg {
 use StoryMsg as M;
 
 impl Story {
-    pub const ALL: [Story; 13] = [Story::Button, Story::Tabs, Story::Switch, Story::Checkbox, Story::Slider, Story::Rating, Story::TextField, Story::Tag, Story::Progress, Story::Alert, Story::Avatar, Story::Kbd, Story::Stepper];
-
-    /// Everything about the story: where it is listed, what it shows, and
-    /// its test.
-    fn spec(self) -> &'static Spec {
-        match self {
-            Story::Button => &actions::BUTTON, Story::Tabs => &actions::TABS,
-            Story::Switch => &inputs::SWITCH, Story::Checkbox => &inputs::CHECKBOX, Story::Slider => &inputs::SLIDER, Story::Rating => &inputs::RATING, Story::TextField => &inputs::TEXT_FIELD,
-            Story::Tag => &display::TAG, Story::Progress => &display::PROGRESS, Story::Alert => &display::ALERT, Story::Avatar => &display::AVATAR, Story::Kbd => &display::KBD,
-            Story::Stepper => &navigation::STEPPER,
-        }
-    }
-
     pub fn group(self) -> Group { self.spec().group }
     pub fn title(self) -> StoryMsg { self.spec().title.clone() }
+    /// Its name, which is its test suite's (`Toggle group`).
+    pub fn name(self) -> &'static str { self.spec().name }
+    /// The story whose suite is `name`.
+    pub fn named(name: &str) -> Option<Story> { Story::ALL.iter().copied().find(|s| s.name() == name) }
     /// What the explorer's search matches.
     pub fn key(self) -> &'static str { self.spec().key }
     pub fn icon(self) -> IconName { self.spec().icon }
@@ -151,27 +235,55 @@ impl Story {
 struct Spec {
     group: Group,
     title: StoryMsg,
+    /// Its name in English: its test suite's.
+    name: &'static str,
     /// What the explorer's search matches.
     key: &'static str,
     icon: IconName,
     about: StoryMsg,
     /// The canvas, its controls and its code.
     parts: for<'b> fn(&mut rx::Ui<'b>) -> Parts<'b>,
-    /// The steps of its test.
-    script: fn() -> Vec<ScriptStep>,
+    /// Its tests, each from the story as it opens.
+    cases: &'static [Case],
+}
+
+/// One test of a story: its name (unique in the story) and its steps.
+struct Case {
+    name: &'static str,
+    steps: fn() -> Vec<ScriptStep>,
 }
 
 /// The ids this file names.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Ids { Stage, Panel, Width, CodeBlock, Subject, Arg(u8), Run, Steps }
+pub enum Ids { Stage, Panel, Width, CodeBlock, Subject, ControlsTab, CodeTab, RunAll, Run(u8), Case(u8), Step(u8, u8), Shot, Value }
 
 impl Names<kind::Id> for Ids {}
 
-/// A story's parts: the component, its controls (each named by its
-/// argument), and the code that builds it now.
+/// A story's argument: what its control is labelled, and the control's id
+/// (`click:#Arg::Label`), so a test finds it whatever else the page holds.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled }
+
+impl Names<kind::Id> for Arg {}
+
+impl Arg {
+    fn label(self) -> StoryMsg {
+        match self {
+            Arg::Label => M::ArgLabel, Arg::Variant => M::ArgVariant, Arg::Size => M::ArgSize, Arg::Icon => M::ArgIcon, Arg::Loading => M::ArgLoading,
+            Arg::Style => M::ArgStyle, Arg::Checked => M::ArgChecked, Arg::Mixed => M::ArgMixed, Arg::Value => M::ArgValue, Arg::Step => M::ArgStep,
+            Arg::Stars => M::ArgStars, Arg::Placeholder => M::ArgPlaceholder, Arg::Title => M::ArgTitle, Arg::Name => M::ArgName, Arg::Keys => M::ArgKeys,
+            Arg::Vertical => M::ArgVertical, Arg::Description => M::ArgDescription, Arg::Footer => M::ArgFooter, Arg::Ratio => M::ArgRatio,
+            Arg::Choose => M::ArgChoose, Arg::Kind => M::ArgKind, Arg::Tone => M::ArgTone, Arg::Text => M::ArgText, Arg::Truncate => M::ArgTruncate,
+            Arg::Contain => M::ArgContain, Arg::Unmatched => M::ArgUnmatched, Arg::Disabled => M::ArgDisabled,
+        }
+    }
+}
+
+/// A story's parts: the component, its controls (each with its argument),
+/// and the code that builds it now.
 struct Parts<'b> {
     canvas: rx::View<'b>,
-    controls: Vec<(StoryMsg, rx::View<'b>)>,
+    controls: Vec<(Arg, rx::View<'b>)>,
     code: rx::Derived<'b, String>,
 }
 
@@ -184,19 +296,20 @@ fn live<'b, A: Ord + Clone + 'static>(args: impl Fn(&rx::Ctx<'b>) -> A + 'b, bui
     })
 }
 
-/// A choice among `options`, as pills.
-fn choice<'b>(value: rx::Input<'b, u8>, options: &[StoryMsg]) -> rx::View<'b> {
-    let mut tabs = rx::components::TabBar::new(value).pill();
+/// A choice among `options`, as pills, going on to more lines on a
+/// narrow screen.
+fn choice<'b>(value: rx::Input<'b, u8>, arg: Arg, options: &[StoryMsg]) -> (Arg, rx::View<'b>) {
+    let mut tabs = rx::components::TabBar::new(value).pill().wrap().id(arg);
     for (i, option) in options.iter().enumerate() { tabs = tabs.tab(i as u8, option.clone()); }
-    tabs.into()
+    (arg, tabs.into())
 }
 
-fn text_arg<'b>(value: rx::Input<'b, String>, name: StoryMsg) -> rx::View<'b> {
-    rx::components::TextInput::new(value).label(name).id(Ids::Arg(0)).into()
+fn text_arg<'b>(value: rx::Input<'b, String>, arg: Arg) -> (Arg, rx::View<'b>) {
+    (arg, rx::components::TextInput::new(value).label(arg.label()).id(arg).into())
 }
 
-fn bool_arg<'b>(value: rx::Input<'b, bool>, name: StoryMsg) -> rx::View<'b> {
-    rx::components::Switch::new(value).accessibility_label(name).into()
+fn bool_arg<'b>(value: rx::Input<'b, bool>, arg: Arg) -> (Arg, rx::View<'b>) {
+    (arg, rx::components::Switch::new(value).accessibility_label(arg.label()).id(arg).into())
 }
 
 fn quoted(s: &str) -> String { format!("{s:?}") }
@@ -204,7 +317,7 @@ fn quoted(s: &str) -> String { format!("{s:?}") }
 
 /// A story's page: where it is, its title and what it is for, the stage
 /// with the component, and the panel of its controls and code.
-pub fn view<'b>(cx: &mut rx::Ui<'b>, story: Story, narrow: rx::Derived<'b, bool>, themes: crate::themes::Themes<'b>, runs: rx::Input<'b, u32>) -> rx::View<'b> {
+pub fn view<'b>(cx: &mut rx::Ui<'b>, story: Story, narrow: rx::Derived<'b, bool>, themes: crate::themes::Themes<'b>) -> rx::View<'b> {
     use rx::components::TabBar;
     let Parts { canvas, controls, code } = (story.spec().parts)(cx);
     // The stage's width: the page's, or a phone's.
@@ -228,22 +341,22 @@ pub fn view<'b>(cx: &mut rx::Ui<'b>, story: Story, narrow: rx::Derived<'b, bool>
                 .style_with(move |cx, s| if cx[width] == 1 && !cx[narrow] { s.max_w(px(375.0)) } else { s })
                 .child(canvas))));
     let mut rows = rx::div();
-    for (i, (name, control)) in controls.into_iter().enumerate() {
+    for (i, (arg, control)) in controls.into_iter().enumerate() {
         rows = rows.child(rx::row().items_center().gap_4().flex_wrap().py_3().px_4()
             .style_with(move |_, s| if i > 0 { s.border_t_1().border_color(Sides::ALL, colors().border) } else { s })
-            .child(rx::div().w(px(110.0)).text_sm().font_mono().text_color(colors().muted_foreground).child(rx::label(name)).flex_shrink_0())
+            .child(rx::div().w(px(110.0)).text_sm().font_mono().text_color(colors().muted_foreground).child(rx::label(arg.label())).flex_shrink_0())
             .child(rx::div().min_w(px(180.0)).child(control).flex_1()));
     }
     let code_block = env::provide(env::Theme, Theme::dark().into(), move |_| rx::div().id(Ids::CodeBlock).p_4().bg(rgb(0x0f172a)).text_color(rgb(0xe2e8f0)).font_mono().text_sm()
         .child(rx::text(move |cx| Text::data(cx[code].clone()))));
     let addons = rx::div().id(Ids::Panel).rounded_2xl().border_1().border_color(Sides::ALL, colors().border).overflow_hidden().bg(colors().background).shadow_sm()
         .child(rx::div().px_2().pt_1().border_b_1().border_color(Sides::ALL, colors().border)
-            .child(TabBar::new(panel).tab(0u8, M::Controls).tab(1, M::Code)))
+            .child(TabBar::new(panel).tab(0u8, M::Controls).tab_id(Ids::ControlsTab).tab(1, M::Code).tab_id(Ids::CodeTab)))
         .child(rx::div().style_with(move |cx, s| if cx[panel] == 0 { s } else { s.hidden() }).child(rows))
         .child(rx::div().style_with(move |cx, s| if cx[panel] == 1 { s } else { s.hidden() }).child(code_block));
     let test = rx::div().rounded_2xl().border_1().border_color(Sides::ALL, colors().border).overflow_hidden().bg(colors().background).shadow_sm()
         .child(rx::div().px_4().py_3().border_b_1().border_color(Sides::ALL, colors().border).text_sm().font_semibold().child(rx::label(M::Test)))
-        .child(test_panel(story, runs));
+        .child(test_panel(story));
     rx::div().gap_5()
         .child(rx::div().gap_2()
             .child(rx::row().items_center().gap_1p5().text_xs().font_semibold().tracking_wide().text_color(colors().muted_foreground)
@@ -261,12 +374,16 @@ pub fn view<'b>(cx: &mut rx::Ui<'b>, story: Story, narrow: rx::Derived<'b, bool>
         .into()
 }
 
-/// A story's test: each step, done to the canvas and checked. The suite
-/// runs it (`tests/stories.rs`), and the Test tab plays it live, the
-/// window following each step (`craft_ui::script::follow`).
-pub fn script(story: Story) -> Script {
-    Script::new(story.key(), (story.spec().script)())
+/// A story's tests, each a script in the story's suite (its name): the
+/// suite runs them (`tests/stories.rs`), and the Test card plays them live,
+/// the window following each step (`craft_ui::script::follow`).
+pub fn scripts(story: Story) -> Vec<Script> {
+    story.spec().cases.iter().map(|case| Script::new(case.name, (case.steps)()).in_suite(story.name())).collect()
 }
+
+/// Every story's tests, in the explorer's order: what Run all plays, and
+/// what the script protocol lists (`tests.list`).
+pub fn all_scripts() -> Vec<Script> { Story::ALL.iter().copied().flat_map(scripts).collect() }
 
 /// A step that acts on the canvas: an input in the harness's text form,
 /// and what it does in words.
@@ -275,46 +392,169 @@ fn s(input: &'static str, say: &'static str) -> ScriptStep { ScriptStep::new(inp
 /// A step that only looks.
 fn see(say: &'static str) -> ScriptStep { ScriptStep::see(say) }
 
-/// The test card: what the test does, a button to play it live, and each
-/// step with how it went.
-fn test_panel<'b>(story: Story, runs: rx::Input<'b, u32>) -> rx::View<'b> {
-    use rx::components::Button;
-    use craft_ui::script::{self, Outcome, Playing};
-    let script = script(story);
-    let name = script.name;
-    let mut list = rx::div().id(Ids::Steps).gap_1();
-    for (i, step) in script.steps.iter().enumerate() {
-        let say = step.say;
-        // This step's outcome, while this story's script plays.
-        let outcome = move |cx: &rx::Ctx<'b>| env::get(cx, Playing).filter(|p| p.name == name).map(|p| p.steps[i].1.clone()).unwrap_or(Outcome::Waiting);
-        list = list.child(rx::row().items_center().gap_3().px_2().py_1p5().rounded_md()
-            .style_with(move |cx, s| match outcome(cx) { Outcome::Running => s.bg(colors().accent), _ => s })
-            .child(rx::div().size_5().rounded_full().items_center().justify_center().text_xs().font_semibold().flex_shrink_0()
-                .style_with(move |cx, s| match outcome(cx) {
-                    Outcome::Passed => s.bg(rgb(0x22c55e)).text_color(rgb(0xffffff)),
-                    Outcome::Failed(_) => s.bg(rgb(0xef4444)).text_color(rgb(0xffffff)),
-                    Outcome::Running => s.bg(colors().primary).text_color(colors().primary_foreground),
-                    Outcome::Waiting => s.bg(colors().muted).text_color(colors().muted_foreground),
-                })
-                .child(rx::text(move |cx| Text::data(match outcome(cx) { Outcome::Passed => "✓".into(), Outcome::Failed(_) => "✗".into(), _ => format!("{}", i + 1) }))))
-            .child(rx::div().gap_0p5().min_w_0().flex_1()
-                .child(rx::div().text_sm().child(rx::label(Text::data(say))))
-                .child(rx::div().text_xs().text_color(rgb(0xef4444)).child(rx::text(move |cx| match outcome(cx) { Outcome::Failed(why) => Text::data(why), _ => Text::default() })))));
+/// Opens the code, checks that it says each of `says`, and goes back to
+/// the controls: the end of a test that changed an argument.
+fn code_says(says: &[&'static str]) -> Vec<ScriptStep> {
+    let mut open = s("click:#Ids::CodeTab", "Open the code");
+    for say in says { open = open.check(C::contains("#Ids::CodeBlock", say)); }
+    alloc::vec![open, s("click:#Ids::ControlsTab", "Back to the controls").check(C::selected("#Ids::ControlsTab"))]
+}
+
+/// How a test went: live while it plays, else as the last run left it.
+fn outcome<'b>(cx: &rx::Ctx<'b>, suite: &'static str, name: &'static str) -> Outcome {
+    if let Some(p) = env::get(cx, Playing).filter(|p| p.suite == suite && p.name == name) {
+        if !p.done { return Outcome::Running; }
     }
-    rx::div().p_4().gap_4()
-        .child(rx::row().items_center().justify_between().gap_4().flex_wrap()
-            .child(rx::div().text_sm().text_color(colors().muted_foreground).max_w(px(560.0)).child(rx::label(M::TestAbout)))
-            .child(rx::row().items_center().gap_3()
-                .child(rx::div().text_sm().font_semibold().child(rx::text(move |cx| match env::get(cx, Playing).filter(|p| p.name == name) {
-                    Some(p) if p.passed() => Text::from(M::Passed),
-                    Some(p) if p.done => Text::from(M::Failed),
+    ran(cx, suite, name).map(|r| r.outcome).unwrap_or(Outcome::Waiting)
+}
+
+/// The last run's record of a test, if it was in it.
+fn ran<'b>(cx: &rx::Ctx<'b>, suite: &'static str, name: &'static str) -> Option<script::Ran> {
+    env::get(cx, Results).into_iter().find(|r| r.suite == suite && r.name == name)
+}
+
+/// How a story's tests went in the last run, as the explorer marks it:
+/// `Running` while one plays, `Failed` if any failed, `Passed` if all
+/// ran and passed, else `Waiting` (none ran).
+pub fn status<'b>(cx: &rx::Ctx<'b>, story: Story) -> Outcome {
+    let suite = story.name();
+    if env::get(cx, Playing).is_some_and(|p| p.suite == suite && !p.done) { return Outcome::Running; }
+    let ran: Vec<Outcome> = env::get(cx, Results).into_iter().filter(|r| r.suite == suite).map(|r| r.outcome).collect();
+    if let Some(why) = ran.iter().find_map(|o| match o { Outcome::Failed(why) => Some(why.clone()), _ => None }) { return Outcome::Failed(why); }
+    if !ran.is_empty() && ran.iter().all(|o| *o == Outcome::Passed) { return Outcome::Passed; }
+    if ran.iter().any(|o| *o == Outcome::Running) { return Outcome::Running; }
+    Outcome::Waiting
+}
+
+/// A step's or a test's mark: its number while waiting, ✓ or ✗.
+pub fn mark<'b>(label: String, outcome: impl Fn(&rx::Ctx<'b>) -> Outcome + Copy + 'b) -> rx::Element<'b> {
+    rx::div().size_5().rounded_full().items_center().justify_center().text_xs().font_semibold().flex_shrink_0()
+        .style_with(move |cx, s| match outcome(cx) {
+            Outcome::Passed => s.bg(rgb(0x15803d)).text_color(rgb(0xffffff)),
+            Outcome::Failed(_) => s.bg(rgb(0xdc2626)).text_color(rgb(0xffffff)),
+            Outcome::Running => s.bg(colors().primary).text_color(colors().primary_foreground),
+            Outcome::Waiting => s.bg(colors().muted).text_color(colors().muted_foreground),
+        })
+        .child(rx::text(move |cx| Text::data(match outcome(cx) { Outcome::Passed => "✓".into(), Outcome::Failed(_) => "✗".into(), _ => label.clone() })))
+}
+
+/// A duration as a test runner says it: `850 ms`, `2.4 s`.
+pub fn duration(ms: f64) -> String {
+    if ms < 1000.0 { format!("{} ms", ms as u32) } else { format!("{:.1} s", ms / 1000.0) }
+}
+
+/// What a step does, as an action list shows it: its input, then each
+/// check (`expect #Ids::Count has text "1"`).
+fn action(step: &ScriptStep) -> String {
+    let mut lines: Vec<String> = step.input.map(|i| i.replacen(':', " ", 1)).into_iter().collect();
+    lines.extend(step.checks.iter().map(|c| format!("expect {c}")));
+    lines.join("\n")
+}
+
+/// How step `i` of a test went: live while it plays, else as the last run
+/// left it (the steps it took passed but its last, which went as the test
+/// did).
+fn step_outcome(cx: &rx::Ctx<'_>, suite: &'static str, name: &'static str, i: usize) -> Outcome {
+    match env::get(cx, Playing).filter(|p| p.suite == suite && p.name == name) {
+        Some(p) => p.steps[i].1.clone(),
+        None => match ran(cx, suite, name) {
+            Some(r) if i < r.shots.len() => if i + 1 == r.shots.len() { r.outcome } else { Outcome::Passed },
+            _ => Outcome::Waiting,
+        },
+    }
+}
+
+/// The picture step `i` of a test left, if the last run took it.
+fn shot(cx: &rx::Ctx<'_>, suite: &'static str, name: &'static str, i: usize) -> Option<script::Shot> {
+    ran(cx, suite, name).and_then(|r| r.shots.get(i).cloned())
+}
+
+/// The Test card: Run all, then each test with its own Run, its outcome
+/// and time, and its steps, each marked as it goes with what it does and
+/// checks. A step that ran opens the canvas as it left it.
+fn test_panel<'b>(story: Story) -> rx::View<'b> {
+    rx::view(move |cx| test_card(cx, story))
+}
+
+fn test_card<'b>(cx: &mut rx::Ui<'b>, story: Story) -> rx::Element<'b> {
+    use rx::components::Button;
+    let suite = story.name();
+    let all = scripts(story);
+    // The step whose picture shows: (test, step).
+    let shown = cx.input(None::<(u8, u8)>);
+    let mut list = rx::div().gap_3();
+    for (n, script) in all.iter().enumerate() {
+        let name = script.name;
+        let mut steps = rx::div().gap_0p5();
+        for (i, st) in script.steps.iter().enumerate() {
+            let say = st.say;
+            let here = (n as u8, i as u8);
+            steps = steps.child(rx::button().id(Ids::Step(here.0, here.1)).role(craft_ui::a11y::Role::Button).focusable()
+                .aria_label(Text::data(format!("{}. {say}", i + 1)))
+                .flex_row().items_start().gap_3().px_2().py_1p5().rounded_md().text_left()
+                .style_with(move |cx, s| {
+                    let s = match step_outcome(cx, suite, name, i) { Outcome::Running => s.bg(colors().accent), _ if cx[shown] == Some(here) => s.bg(colors().muted), _ => s };
+                    if shot(cx, suite, name, i).is_some() { s.cursor_pointer() } else { s }
+                })
+                .when(State::Hover, |s| s.bg(colors().muted))
+                .on(Click, move |cx, _| if shot(cx, suite, name, i).is_some() { cx[shown] = if cx[shown] == Some(here) { None } else { Some(here) } })
+                .child(mark(format!("{}", i + 1), move |cx| step_outcome(cx, suite, name, i)))
+                .child(rx::div().gap_0p5().min_w_0().flex_1()
+                    .child(rx::div().text_sm().child(rx::label(Text::data(say))))
+                    .child(rx::div().text_xs().font_mono().text_color(colors().muted_foreground).child(rx::label(Text::data(action(st)))))
+                    .child(rx::div().text_xs().text_color(rgb(0xef4444))
+                        .style_with(move |cx, s| if matches!(step_outcome(cx, suite, name, i), Outcome::Failed(_)) { s } else { s.hidden() })
+                        .child(rx::text(move |cx| match step_outcome(cx, suite, name, i) { Outcome::Failed(why) => Text::data(why), _ => Text::default() })))));
+        }
+        // The picture of this test's step that is shown, if one is.
+        let picture = rx::show(move |cx| cx[shown].filter(|(t, _)| *t == n as u8).map(|(_, i)| i))
+            .then(move |rx::Row { item, .. }| shot_view(suite, name, item).into());
+        let one = script.clone();
+        list = list.child(rx::div().id(Ids::Case(n as u8)).gap_1().rounded_lg().border_1().border_color(Sides::ALL, colors().border).p_2()
+            .style_with(move |cx, s| match outcome(cx, suite, name) { Outcome::Failed(_) => s.border_color(Sides::ALL, rgb(0xef4444)), _ => s })
+            .child(rx::row().items_center().gap_3().px_1()
+                .child(mark(String::from("·"), move |cx| outcome(cx, suite, name)))
+                .child(rx::div().text_sm().font_semibold().min_w_0().flex_1().child(rx::label(Text::data(name))))
+                .child(rx::div().text_xs().text_color(colors().muted_foreground).child(rx::text(move |cx| match (outcome(cx, suite, name), ran(cx, suite, name)) {
+                    (Outcome::Passed | Outcome::Failed(_), Some(r)) => Text::data(duration(r.ms)),
                     _ => Text::default(),
                 })))
-                .child(Button::new(M::RunTest).primary().icon(IconName::Play).id(Ids::Run).on_click(move |cx| {
-                    // Afresh, as the suite opens it; then each step.
-                    cx[runs] += 1;
-                    script::play(script.clone());
-                }))))
+                .child(Button::new(M::Run).ghost().with_size(craft_ui::components::Size::Small).icon(IconName::Play).id(Ids::Run(n as u8))
+                    .on_click(move |_| script::play(one.clone()))))
+            .child(steps)
+            .child(picture));
+    }
+    let count = all.len();
+    rx::div().p_4().gap_4()
+        .child(rx::row().items_center().justify_between().gap_4().flex_wrap()
+            .child(rx::div().text_sm().text_color(colors().muted_foreground).min_w(px(200.0)).max_w(px(560.0)).flex_1().child(rx::label(M::TestAbout)))
+            .child(rx::row().items_center().gap_3()
+                .child(rx::div().text_sm().font_semibold().child(rx::text(move |cx| {
+                    let ran: Vec<Outcome> = all_names(story).map(|n| outcome(cx, suite, n)).collect();
+                    let passed = ran.iter().filter(|o| **o == Outcome::Passed).count();
+                    if ran.iter().any(|o| matches!(o, Outcome::Passed | Outcome::Failed(_))) { Text::from(M::PassedOf(passed, count)) } else { Text::from(M::Tests(count)) }
+                })))
+                .child(Button::new(M::RunAll).primary().icon(IconName::Play).id(Ids::RunAll).on_click(move |_| script::play_all(scripts(story))))))
         .child(list)
-        .into()
 }
+
+/// The canvas as step `step` of test `name` left it, drawn again at the
+/// card's width: what a person steps back through.
+fn shot_view<'c>(suite: &'static str, name: &'static str, step: rx::Input<'c, u8>) -> rx::Element<'c> {
+    rx::div().gap_2().mt_1().p_2().rounded_md().bg(colors().muted)
+        .child(rx::row().items_center().gap_2()
+            .child(rx::icon(IconName::Image).size(Axes::BOTH, px(14.0)).text_color(colors().muted_foreground))
+            .child(rx::div().text_xs().font_semibold().flex_1().child(rx::text(move |cx| Text::from(M::AfterStep(cx[step] as usize + 1)))))
+            .child(rx::div().text_xs().text_color(colors().muted_foreground).child(rx::label(M::ShotHint))))
+        .child(rx::div().id(Ids::Shot).w_full().overflow_hidden().rounded_md().border_1().border_color(Sides::ALL, colors().border)
+            .role(craft_ui::a11y::Role::Image)
+            .aria_label_with(move |cx| Text::from(M::AfterStep(cx[step] as usize + 1)))
+            .style_with(move |cx, s| match shot(cx, suite, name, cx[step] as usize) { Some(shot) => s.aspect_ratio(shot.size.0 / shot.size.1.max(1.0)), None => s.h(px(0.0)) })
+            .paint(move |cx, canvas, bounds| if let Some(shot) = shot(cx, suite, name, cx[step] as usize) {
+                canvas.rect(bounds.x, bounds.y, bounds.width, bounds.height).fill(shot.background);
+                canvas.scene(shot.scene.clone(), bounds.x, bounds.y, bounds.width / shot.size.0.max(1.0));
+            }))
+}
+
+/// The names of `story`'s tests.
+fn all_names(story: Story) -> impl Iterator<Item = &'static str> { story.spec().cases.iter().map(|c| c.name) }

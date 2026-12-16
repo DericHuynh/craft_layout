@@ -297,7 +297,7 @@ pub(crate) struct Overlay<'b> {
     pub(crate) anchor_point: Option<Input<'b, (f32, f32)>>,
     /// Whether it is a focus scope: focus enters it when it opens and
     /// returns when it goes; `true` keeps Tab inside (a modal).
-    pub(crate) modal: Option<bool>,
+    pub(crate) modal: Option<crate::graph::FocusScope>,
     /// What an outside press or Escape does (an overlay's).
     pub(crate) dismiss: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
     /// While it holds: no pointer, focus or reading (a dialog leaving).
@@ -696,10 +696,14 @@ impl<'b> Element<'b> {
     pub fn scroll_offset<'a: 'b>(mut self, cell: Input<'a, (f32, f32)>) -> Self { self.scrolling_part().scroll_offset = Some(cell.within()); if self.scrolling_part().scroll.is_none() { self.scrolling_part().scroll = Some((false, true)); } self }
     /// A modal: focus enters it, Tab stays inside, and focus goes back to
     /// what opened it when it goes.
-    pub fn modal(mut self) -> Self { self.overlay_part().modal = Some(true); self }
+    pub fn modal(mut self) -> Self { self.overlay_part().modal = Some(crate::graph::FocusScope::Modal); self }
     /// A focus scope that does not keep Tab inside (a menu): focus enters
     /// it when it opens and returns when it goes.
-    pub fn focus_scope(mut self) -> Self { self.overlay_part().modal = Some(false); self }
+    pub fn focus_scope(mut self) -> Self { self.overlay_part().modal = Some(crate::graph::FocusScope::Enter); self }
+    /// A list that answers a field it belongs to (a combobox's): focus
+    /// stays in the field when it opens, and a press inside it does not
+    /// move focus, so typing goes on while the pointer chooses.
+    pub fn keeps_focus_outside(mut self) -> Self { self.overlay_part().modal = Some(crate::graph::FocusScope::Stay); self }
     /// Writes its laid-out bounds to `cell` after each layout that moves it
     /// ([`Ui::bounds_cell`]).
     pub fn bounds<'a: 'b>(mut self, cell: Derived<'a, crate::paint::Bounds>) -> Self { self.bounds = Some(Box::new((cell.within(), false))); self }

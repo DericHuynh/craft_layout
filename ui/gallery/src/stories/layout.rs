@@ -1,0 +1,111 @@
+//! The layout stories.
+
+use alloc::format;
+use alloc::string::String;
+use craft_ui::prelude::*;
+use craft_ui::rx;
+use craft_ui::rx::components::*;
+use craft_ui::components::IconName;
+use super::{Spec, Case, Group, Parts, Ids, Arg, M, live, choice, text_arg, bool_arg, quoted, code_says, C, s, see};
+use alloc::vec;
+
+pub(super) const CARD: Spec = Spec {
+    group: Group::Layout, title: M::Card, name: "Card", key: "card panel", icon: IconName::LayoutDashboard, about: M::CardAbout,
+    parts: card, cases: CARD_CASES,
+};
+
+fn card<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let title = cx.input(String::from("Pro plan"));
+    let description = cx.input(String::from("Billed monthly. Cancel at any time."));
+    let footer = cx.input(true);
+    let upgraded = cx.input(false);
+    let args = move |cx: &rx::Ctx<'b>| (cx[title].clone(), cx[description].clone(), cx[footer]);
+    let canvas = rx::div().w_full().max_w(px(380.0)).id(Ids::Subject).child(live(args, move |_, (title, description, footer)| {
+        let card = Card::new().title(Text::data(title)).description(Text::data(description))
+            .child(rx::div().text_sm().child(rx::text(move |cx| if cx[upgraded] { M::OnPro } else { M::ProPerks })));
+        if !footer { return card.into(); }
+        card.footer(rx::row().gap_2()
+            .child(Button::new(M::NotNow).ghost().on_click(move |cx| cx[upgraded] = false))
+            .child(Button::new(M::Upgrade).primary().on_click(move |cx| cx[upgraded] = true)))
+            .into()
+    })).into();
+    let code = cx.derive(move |cx| {
+        let (title, description, footer) = args(cx);
+        let mut s = format!("Card::new()\n    .title({})\n    .description({})\n    .child(perks)", quoted(&title), quoted(&description));
+        if footer { s += "\n    .footer(row().gap_2()\n        .child(Button::new(\"Not now\").ghost())\n        .child(Button::new(\"Upgrade\").primary()))"; }
+        s
+    });
+    Parts { canvas, code, controls: alloc::vec![
+        text_arg(title, Arg::Title),
+        text_arg(description, Arg::Description),
+        bool_arg(footer, Arg::Footer),
+    ] }
+}
+
+const CARD_CASES: &[Case] = &[
+    Case { name: "Actions", steps: || vec![
+        see("The card shows its title and description").check(C::shows("Pro plan")).check(C::shows("Billed monthly. Cancel at any time.")),
+        s("click:Upgrade", "Press its footer's action").check(C::shows("You're on Pro.")),
+        s("click:Not now", "And the other one").check(C::shows("Unlimited projects, and help within a day.")),
+    ] },
+    Case { name: "Title and description", steps: || [
+        vec![
+            s("click:#Arg::Title", "Put the caret in the title"),
+            s("key:End", "Go to its end"),
+            s("type: (yearly)", "Type more").check(C::shows("Pro plan (yearly)")),
+            s("click:#Arg::Description", "Put the caret in the description").check(C::focused("#Arg::Description")),
+            s("key:End", "Go to its end"),
+            s("key:shift-Home", "Select all of it"),
+            s("type:Billed yearly.", "Type a new one").check(C::shows("Billed yearly.")).check(C::shows("Pro plan (yearly)")),
+        ],
+        code_says(&[".title(\"Pro plan (yearly)\")", ".description(\"Billed yearly.\")"]),
+    ].concat() },
+    Case { name: "No footer", steps: || vec![
+        s("click:#Arg::Footer", "Turn the footer off").check(C::hides("Upgrade")),
+        s("click:#Arg::Footer", "And on again").check(C::shows("Upgrade")),
+    ] },
+];
+
+pub(super) const ASPECT_RATIO: Spec = Spec {
+    group: Group::Layout, title: M::AspectRatio, name: "Aspect ratio", key: "aspect ratio video image", icon: IconName::Image, about: M::AspectRatioAbout,
+    parts: aspect_ratio, cases: ASPECT_RATIO_CASES,
+};
+
+/// The presets, by the order of the ratio control: each one's sides, and
+/// its constructor.
+const RATIOS: [(u32, u32, &str); 5] = [(1, 1, "square"), (4, 3, "standard"), (16, 9, "video"), (3, 4, "portrait"), (21, 9, "ultrawide")];
+
+fn aspect_ratio<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let ratio = cx.input(2u8);
+    let contain = cx.input(false);
+    let args = move |cx: &rx::Ctx<'b>| (cx[ratio], cx[contain]);
+    let canvas = rx::div().w_full().max_w(px(420.0)).child(live(args, |_, (ratio, contain)| {
+        let (w, h, _) = RATIOS[ratio as usize];
+        let picture = rx::row().id(Ids::Subject).items_center().justify_center().p_4().rounded_lg()
+            .bg(linear_gradient(135.0, rgb(0x4f46e5), rgb(0xdb2777))).text_color(rgb(0xffffff)).font_semibold()
+            .child(rx::label(M::Ratio(w, h)));
+        let a = AspectRatio::new(w as f32 / h as f32).rounded_lg().bg(colors().muted).child(picture);
+        if contain { a.contain().into() } else { a.into() }
+    })).into();
+    let code = cx.derive(move |cx| format!("AspectRatio::{}(){}\n    .child(picture)", RATIOS[cx[ratio] as usize].2, if cx[contain] { "\n    .contain()" } else { "" }));
+    Parts { canvas, code, controls: alloc::vec![
+        choice(ratio, Arg::Ratio, &[M::Square, M::Standard, M::Video, M::Portrait, M::Ultrawide]),
+        bool_arg(contain, Arg::Contain),
+    ] }
+}
+
+const ASPECT_RATIO_CASES: &[Case] = &[
+    Case { name: "Presets", steps: || [
+        vec![
+            see("Video: 16 by 9").check(C::aspect("#Ids::Subject", 16.0 / 9.0)),
+            s("click:Square", "Make it square").check(C::aspect("#Ids::Subject", 1.0)).check(C::shows("1 : 1")),
+            s("click:Portrait", "Stand it up").check(C::aspect("#Ids::Subject", 3.0 / 4.0)),
+            s("click:Ultrawide", "Make it as wide as cinema").check(C::aspect("#Ids::Subject", 21.0 / 9.0)),
+        ],
+        code_says(&["AspectRatio::ultrawide()"]),
+    ].concat() },
+    Case { name: "Contain", steps: || [
+        vec![s("click:#Arg::Contain", "Keep the picture's own size").check(C::checked("#Arg::Contain", true))],
+        code_says(&[".contain()"]),
+    ].concat() },
+];

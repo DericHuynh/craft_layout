@@ -210,6 +210,9 @@ impl Graph<'_> {
         let place = &own;
         let mut units = Vec::new();
         segment.units(&mut units);
+        // A recorded scene's clips and layers (`CanvasOp::Scene`) open
+        // groups, not units, as `scene_units` reads them.
+        units.retain(|unit| !matches!(segment.ops[unit.op as usize], PaintOp::PushClip { .. } | PaintOp::PushLayer { .. } | PaintOp::PushTransform { .. } | PaintOp::PopClip | PaintOp::Shift { .. }));
         // The clips as the resolved frame draws them.
         let resolved_clips: Rc<[PaintOp]> = Scene { ops: place.clips.to_vec(), glyphs: Default::default() }.resolved(self.scale).ops.into();
         scene.ops.push(PaintOp::Shift { x: mine.shift.0, y: mine.shift.1 });
@@ -221,20 +224,26 @@ impl Graph<'_> {
         let scene = scene.resolved(self.scale);
         let chain = clip_chain(&place.clips);
         // `scene` holds this segment's units in order, as drawn.
-        for (((op, glyph, _), (local_op, local_glyph, _)), unit) in scene_units(&scene).into_iter().zip(scene_units(&local)).zip(&units) {
+        for (((op, glyph, inner), (local_op, local_glyph, local_inner)), unit) in scene_units(&scene).into_iter().zip(scene_units(&local)).zip(&units) {
+            // Under its place's clips and then those its segment opens.
+            let (clips, chain) = if inner.is_empty() {
+                (resolved_clips.clone(), chain.clone())
+            } else {
+                (resolved_clips.iter().chain(inner.iter()).cloned().collect(), chain.iter().cloned().chain(local_inner.iter().map(|clip| (mine.shift, clip.clone()))).collect())
+            };
             // Units with no footprint draw nothing, but the replay holds them.
             let footprint = place.device(segment.unit_footprint(*unit, &mut self.win.text, self.win.scale));
             let (opaque, color) = segment.unit_opaque(*unit);
             paint.units.push(ModelUnit {
                 op,
                 glyph,
-                clips: resolved_clips.clone(),
+                clips,
                 footprint,
                 opaque: place.device_opaque(opaque),
                 color,
                 shift: mine.shift,
                 local: (local_op, local_glyph),
-                chain: chain.clone(),
+                chain,
                 flashing: Flashing(self.in_flash_scope(el), el),
             });
         }

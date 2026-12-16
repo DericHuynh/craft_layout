@@ -270,6 +270,8 @@ pub(crate) fn compute_segment_at(tree: &Elements, text: &mut TextSystem, el: El,
     let mut body = SegmentBody::default();
     let ops = &mut body.ops;
     let glyphs = &mut body.glyphs;
+    // Whether a recorded scene brought clips or layers (`CanvasOp::Scene`).
+    let mut groups = false;
     if style.visible.unwrap_or(!inherited.hidden) {
         let has_border = style.border.iter().any(|&w| w > 0.0);
         if style.bg.is_some() || has_border || !style.shadows.is_empty() {
@@ -478,6 +480,37 @@ pub(crate) fn compute_segment_at(tree: &Elements, text: &mut TextSystem, el: El,
                         let end = glyphs.len() as u32;
                         ops.push(PaintOp::Glyphs { font, size: *size, color: *color, skew: 0.0, opacity, start, end });
                     }
+                    CanvasOp::Scene { scene, x, y, scale } => {
+                        // Its operations mapped into place; its glyphs after ours.
+                        let at = Affine2 { sx: *scale, sy: *scale, tx: bounds.x + x, ty: bounds.y + y };
+                        let offset = glyphs.len() as u32;
+                        // Its clips and layers stay, balanced (a group left
+                        // open would hold the rest of the frame). A rotation
+                        // draws unrotated and a `Shift` goes: an element's
+                        // operations stay axis-aligned, landing at its own
+                        // shift (`append_op`, `PaintOp::Shift`).
+                        let mut open: Vec<bool> = Vec::new();
+                        for op in scene.iter() {
+                            match op {
+                                PaintOp::PushTransform { .. } => { open.push(false); continue; }
+                                PaintOp::PushClip { .. } | PaintOp::PushLayer { .. } => { open.push(true); groups = true; }
+                                PaintOp::PopClip => if open.pop() != Some(true) { continue },
+                                PaintOp::Shift { .. } => continue,
+                                _ => {}
+                            }
+                            ops.push(match mapped(op, at) {
+                                PaintOp::Glyphs { font, size, color, skew, opacity: own, start, end } => {
+                                    PaintOp::Glyphs { font, size, color, skew, opacity: own * opacity, start: start + offset, end: end + offset }
+                                }
+                                other => other,
+                            });
+                        }
+                        ops.extend(open.into_iter().filter(|&kept| kept).map(|_| PaintOp::PopClip));
+                        let placed = &scene.glyphs;
+                        glyphs.ids.extend_from_slice(&placed.ids);
+                        glyphs.x.extend(placed.x.iter().map(|x| at.sx * x + at.tx));
+                        glyphs.y.extend(placed.y.iter().map(|y| at.sy * y + at.ty));
+                    }
                 }
             }
         }
@@ -508,6 +541,9 @@ pub(crate) fn compute_segment_at(tree: &Elements, text: &mut TextSystem, el: El,
         .collect();
     body.opaque = body.ops.iter().map(|op| opaque_of(op, scale)).collect();
     body.flat = body.ops.iter().zip(&body.opaque).map(|(op, &(opaque, _))| flat_of(op, opaque, scale)).collect();
+    if groups {
+        nested_groups(&mut body);
+    }
     segment.drawn = body.footprints.iter().fold(IRect::default(), |drawn, footprint| damage::union(&drawn, footprint));
     if clips(data) {
         body.clip = Some(segment_clip(&absolute, data, &shown));
@@ -528,6 +564,31 @@ pub(crate) fn compute_segment_at(tree: &Elements, text: &mut TextSystem, el: El,
     segment.set_local(local);
     segment.translate(origin.0, origin.1);
     segment
+}
+
+/// A recorded scene's clips and layers inside a segment: each `PushClip`
+/// or `PushLayer` and its `PopClip` take the footprint of what they hold,
+/// so that a clip changing damages what it shapes (a unit's identity holds
+/// no clip). What they hold covers nothing wholly: a clip may cut it.
+fn nested_groups(body: &mut SegmentBody) {
+    let mut open = Vec::new();
+    for i in 0..body.ops.len() {
+        match body.ops[i] {
+            PaintOp::PushClip { .. } | PaintOp::PushLayer { .. } => open.push(i),
+            PaintOp::PopClip => {
+                if let Some(start) = open.pop() {
+                    let held = body.footprints[start + 1..i].iter().fold(IRect::default(), |held, footprint| damage::union(&held, footprint));
+                    body.footprints[start] = held;
+                    body.footprints[i] = held;
+                }
+            }
+            _ if !open.is_empty() => {
+                body.opaque[i] = (IRect::default(), 0);
+                body.flat[i] = [IRect::default(); 2];
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The clip an element applies to its children, in content space.

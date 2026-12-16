@@ -21,6 +21,7 @@ pub(crate) mod pagination;
 pub(crate) mod slider;
 pub(crate) mod tabs;
 pub(crate) mod tooltip;
+pub(crate) mod typography;
 
 pub use alert::AlertVariant;
 pub use button::ButtonVariant;
@@ -38,3 +39,4 @@ pub use tooltip::tooltip_delay;
 #[doc(hidden)]
 pub use {alert::alert_variant_views, button::button_variant_views, description_list::description_layout_views, dialog::{close_reason_views, dialog_entrance_views, edge_views}, group_box::group_box_variant_views, notification::toast_transition_status_views, tabs::tab_variant_views};
 pub use tabs::TabVariant;
+pub use typography::{TextKind, TextTone};

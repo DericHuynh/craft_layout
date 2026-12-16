@@ -57,6 +57,7 @@ mod window;
 #[allow(unused_imports)]
 pub use self::window::*;
 mod commands;
+pub(crate) use commands::FocusScope;
 #[allow(unused_imports)]
 pub use self::commands::*;
 mod tree;

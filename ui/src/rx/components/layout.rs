@@ -463,3 +463,44 @@ controls! {
     { ['b, V: Clone + PartialEq + 'static] TabBar<'b, V> => value(V): value; id: id }
     { ['b] Pagination<'b> => value(usize): value; id: id; label: label }
 }
+
+/// A box whose height follows its width at a fixed ratio, after GPUI-Kit's
+/// `AspectRatio`: as wide as its parent unless styled otherwise. Its child
+/// covers it, clipped at its edges, or with [`contain`](Self::contain)
+/// sits whole in its middle.
+pub struct AspectRatio<'b> { ratio: f32, child: Option<View<'b>>, contain: bool, style: StyleRefinement }
+
+impl Styled for AspectRatio<'_> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
+}
+
+impl<'b> AspectRatio<'b> {
+    /// A box `ratio` times as wide as it is tall (`16.0 / 9.0`).
+    pub fn new(ratio: f32) -> Self { AspectRatio { ratio, child: None, contain: false, style: StyleRefinement::default() } }
+    /// As wide as it is tall.
+    pub fn square() -> Self { Self::new(1.0) }
+    /// 16 by 9, as video is.
+    pub fn video() -> Self { Self::new(16.0 / 9.0) }
+    /// 4 by 3, as photographs and older screens are.
+    pub fn standard() -> Self { Self::new(4.0 / 3.0) }
+    /// 3 by 4: taller than it is wide.
+    pub fn portrait() -> Self { Self::new(3.0 / 4.0) }
+    /// 21 by 9, as cinema is.
+    pub fn ultrawide() -> Self { Self::new(21.0 / 9.0) }
+    /// What it frames.
+    pub fn child(mut self, view: impl IntoView<'b>) -> Self { self.child = Some(view.into_view()); self }
+    /// The child keeps its own size, at most the box's, in the box's
+    /// middle, rather than covering it.
+    pub fn contain(mut self) -> Self { self.contain = true; self }
+}
+
+impl<'b> From<AspectRatio<'b>> for View<'b> {
+    fn from(a: AspectRatio<'b>) -> View<'b> {
+        let mut root = crate::rx::row().w_full().aspect_ratio(a.ratio).overflow_hidden().items_center().justify_center();
+        if let Some(child) = a.child {
+            root = root.child(if a.contain { child.max_w_full().max_h_full() } else { child.size_full() });
+        }
+        root.take_app_style(&a.style);
+        root.into()
+    }
+}

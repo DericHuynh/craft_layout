@@ -28,9 +28,10 @@ mod pages;
 mod stories;
 mod themes;
 mod ui;
+pub mod tests;
 
 pub use app::{GalleryMessage, Page, ShellMsg, TAB_PAGES, app};
-pub use stories::{Story, StoryMsg, script};
+pub use stories::{Story, StoryMsg, Arg, scripts, all_scripts};
 pub use themes::{FlashScope, Preset, Scope, ThemeIds, ThemeMsg};
 pub use pages::controls::ControlsMsg;
 pub use pages::notebook::Nb;

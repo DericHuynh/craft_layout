@@ -84,10 +84,13 @@ pub(crate) type Store<T> = Local<T>;
 pub(crate) struct WindowKey<T: Exchange> {
     store: &'static Store<Pair<T>>,
     init: fn() -> T,
+    /// An app-wide setting ([`app_local`]), not a window's.
+    app: bool,
 }
 
 impl<T: Exchange> WindowKey<T> {
-    pub(crate) const fn new(store: &'static Store<Pair<T>>, init: fn() -> T) -> Self { WindowKey { store, init } }
+    pub(crate) const fn new(store: &'static Store<Pair<T>>, init: fn() -> T) -> Self { WindowKey { store, init, app: false } }
+    pub(crate) const fn app(store: &'static Store<Pair<T>>, init: fn() -> T) -> Self { WindowKey { store, init, app: true } }
 
     /// Call `f` with the current window's value.
     #[inline(always)]
@@ -114,7 +117,7 @@ impl<T: Exchange> WindowKey<T> {
     #[inline(never)]
     fn first_use(&'static self, pair: &Pair<T>) {
         pair.seen.set(true);
-        crate::window::register(self);
+        if self.app { crate::window::register_app(self) } else { crate::window::register(self) }
     }
 }
 
@@ -152,6 +155,26 @@ macro_rules! window_local {
 }
 
 pub(crate) use window_local;
+
+/// Declare app-wide settings (theme, keymap, locale, reduced motion, the
+/// renderer's switches): one value for every window, as [`ui_local`], but
+/// [`window::apart`](crate::window::apart) runs code as a new app on the
+/// thread would, with them at their defaults, and puts them back after (a
+/// test run inside a running app). The type is a `Cell`, a `RefCell` or
+/// another [`Exchange`] type.
+macro_rules! app_local {
+    ($($(#[$meta:meta])* $vis:vis static $name:ident: $ty:ty = $init:expr;)*) => {$(
+        $(#[$meta])*
+        $vis static $name: $crate::local::WindowKey<$ty> = {
+            $crate::local::ui_local! {
+                static STORE: $crate::local::Pair<$ty> = $crate::local::Pair::new($init);
+            }
+            $crate::local::WindowKey::app(&STORE, || $init)
+        };
+    )*};
+}
+
+pub(crate) use app_local;
 
 /// A global for a web app's exported functions (`wasm32` without threads,
 /// so one thread): created by `init` on first use, reached mutably with

@@ -35,6 +35,23 @@ fn a_script_runs_in_a_test() {
 }
 
 #[test]
+fn a_step_names_a_control_by_its_accessible_name() {
+    use craft_ui::components::IconName;
+    let mut app = Harness::rx(300.0, 200.0, |cx| {
+        let n = cx.input(0u32);
+        column()
+            .child(Button::blank().icon(IconName::Plus).tooltip(Text::untranslated("Add one")).on_click(move |cx| cx[n] += 1))
+            .child(text(move |cx| Text::data(cx[n].to_string())).id(Ids::Count))
+            .into()
+    });
+    let add = Script::new("named", vec![Step::new("click:@Add one", "Press the icon button").check(Check::text("#Ids::Count", "1"))]);
+    app.play(&add).unwrap();
+    let wrong = Script::new("named", vec![Step::new("click:@Remove", "Press what is not there")]);
+    let error = app.play(&wrong).unwrap_err();
+    assert!(error.contains("\"Add one\""), "the names there: {error}");
+}
+
+#[test]
 fn a_failing_step_says_which_and_what_was_found() {
     let mut app = counter();
     let wrong = Script::new("counter", vec![Step::new("click:#Ids::More", "Press More").check(Check::text("#Ids::Count", "5"))]);

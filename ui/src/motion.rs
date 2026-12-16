@@ -96,7 +96,7 @@ impl Motion {
     }
 }
 
-crate::local::ui_local! {
+crate::local::app_local! {
     static REDUCED: core::cell::Cell<bool> = core::cell::Cell::new(false);
 }
 

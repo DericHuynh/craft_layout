@@ -710,6 +710,29 @@ fn a_button_group_chooses_a_toggle_toggles_and_both_match_the_old_ones() {
     assert_eq!(app.text(Grp::State), "Open false");
 }
 
+#[test]
+fn a_button_group_chooses_many_in_the_options_order_and_stacks_when_vertical() {
+    use craft_ui::rx::components::ButtonGroup;
+    let mut app = Harness::rx(600.0, 300.0, |_| column().id(Grp::Root).items_start().child(rx::view(|cx| {
+        let chosen = cx.input(Vec::<Filter>::new());
+        div().items_start()
+            .child(rx::row().id(Grp::NewGroup).child(ButtonGroup::new().outline().vertical().selected_all(chosen)
+                .option(Filter::All, Button::new(Text::untranslated("All"))).option(Filter::Open, Button::new(Text::untranslated("Open"))).option(Filter::Done, Button::new(Text::untranslated("Done")))))
+            .child(div().id(Grp::State).child(text(move |cx| Text::data(format!("{:?}", cx[chosen])))))
+    })).into());
+    let button = |app: &Harness, name: &str| app.accessibility().into_iter().find(|n| n.role == Role::Button && n.name == name).unwrap();
+    let (all, open, done) = (button(&app, "All").bounds, button(&app, "Open").bounds, button(&app, "Done").bounds);
+    assert!(all.y < open.y && open.y < done.y && all.x == open.x, "stacked: {all:?} {open:?} {done:?}");
+    assert!(all.width == open.width && open.width == done.width, "as wide as the widest");
+    assert_eq!(open.y, all.bottom() - 1.0, "borders overlap");
+    app.click(done.center());
+    app.click(all.center());
+    assert_eq!(app.text(Grp::State), "[All, Done]", "in the options' order");
+    assert!(button(&app, "All").selected == Some(true) && button(&app, "Open").selected != Some(true));
+    app.click(all.center());
+    assert_eq!(app.text(Grp::State), "[Done]", "pressed again, taken away");
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Over { Root, Open, Person, Away, Body }
 impl Names<kind::Id> for Over {}

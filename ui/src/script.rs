@@ -71,6 +71,9 @@ pub enum Check {
     Expanded(&'static str, bool),
     /// The control named this has this value (a slider, a rating).
     Value(&'static str, f32),
+    /// The target is laid out this many times as wide as it is tall,
+    /// within a hundredth.
+    Aspect(&'static str, f32),
 }
 
 impl Check {
@@ -93,6 +96,8 @@ impl Check {
     pub const fn expanded(name: &'static str, open: bool) -> Check { Check::Expanded(name, open) }
     /// The control named `name` has `value`.
     pub const fn value(name: &'static str, value: f32) -> Check { Check::Value(name, value) }
+    /// The target is `ratio` times as wide as it is tall.
+    pub const fn aspect(target: &'static str, ratio: f32) -> Check { Check::Aspect(target, ratio) }
 
     /// Whether it holds in `harness` now; if not, what was found.
     pub fn holds(&self, harness: &Harness) -> Result<(), String> {
@@ -127,6 +132,12 @@ impl Check {
             },
             Check::Shows(target) => if harness.exists(target_of(target)) { Ok(()) } else { Err(alloc::format!("nothing matches {target}")) },
             Check::Hides(target) => if harness.exists(target_of(target)) { Err(alloc::format!("{target} is still shown")) } else { Ok(()) },
+            Check::Aspect(target, want) => {
+                if !harness.exists(target_of(target)) { return Err(alloc::format!("nothing matches {target}")); }
+                let b = harness.bounds(target_of(target));
+                let got = if b.height > 0.0 { b.width / b.height } else { f32::INFINITY };
+                if (got - want).abs() <= want * 0.01 { Ok(()) } else { Err(alloc::format!("{target} is {} by {}, {got:.3} to 1, not {want:.3}", b.width, b.height)) }
+            }
             Check::Focused(target) => if harness.exists(target_of(target)) && harness.is_focused(target_of(target)) { Ok(()) } else { Err(alloc::format!("{target} does not have focus")) },
         }
     }
@@ -145,6 +156,7 @@ impl core::fmt::Display for Check {
             Check::Checked(name, on) => write!(f, "{name} is {}", if on { "checked" } else { "not checked" }),
             Check::Expanded(name, open) => write!(f, "{name} is {}", if open { "expanded" } else { "collapsed" }),
             Check::Value(name, value) => write!(f, "{name} has value {value}"),
+            Check::Aspect(target, ratio) => write!(f, "{target} is {ratio} to 1"),
         }
     }
 }

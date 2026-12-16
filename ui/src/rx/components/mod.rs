@@ -115,13 +115,15 @@ impl<'b, T: 'static> Val<'b, T> {
 
 /// A yes-or-no prop as the view reads it: unset (never) or a value or cell
 /// of this scope. `Copy`, so any number of closures read it.
+/// A control's disabled flag also holds while a scope around it disables
+/// ([`env::Disabled`](crate::env::Disabled)).
 #[derive(Clone, Copy)]
-pub(crate) struct Flag<'b>(Option<Val<'b, bool>>);
+pub(crate) struct Flag<'b>(Option<Val<'b, bool>>, Option<crate::env::DisabledHere>);
 
 impl<'b> Flag<'b> {
     /// Whether it holds now.
     #[inline]
-    pub(crate) fn holds(self, cx: &Ctx<'b>) -> bool { self.0.is_some_and(|v| *v.get(cx)) }
+    pub(crate) fn holds(self, cx: &Ctx<'b>) -> bool { self.0.is_some_and(|v| *v.get(cx)) || self.1.is_some_and(|scope| scope.holds(cx)) }
 }
 
 impl<'b> Ui<'b> {
@@ -131,7 +133,10 @@ impl<'b> Ui<'b> {
         match prop { Prop::Const(v) => Val::Const(self.alloc(v)), Prop::Rule(rule) => Val::Cell(self.derive(rule)) }
     }
     /// `prop` as a [`Flag`]: nothing when unset.
-    pub(crate) fn flag(&mut self, prop: Option<Prop<'b, bool>>) -> Flag<'b> { Flag(prop.map(|p| self.val(p))) }
+    pub(crate) fn flag(&mut self, prop: Option<Prop<'b, bool>>) -> Flag<'b> { Flag(prop.map(|p| self.val(p)), None) }
+    /// A control's disabled `prop` as a [`Flag`]: it, or a scope around
+    /// the control that disables ([`env::Disabled`](crate::env::Disabled)).
+    pub(crate) fn disabled_flag(&mut self, prop: Option<Prop<'b, bool>>) -> Flag<'b> { Flag(prop.map(|p| self.val(p)), crate::env::disabled_here()) }
 }
 
 /// Where a component keeps a value it shows and changes (a checkbox's
@@ -273,6 +278,7 @@ mod calendar;
 mod carousel;
 mod chart;
 mod color_picker;
+mod combobox;
 mod command;
 mod display;
 mod entry;
@@ -295,6 +301,7 @@ pub use calendar::{Calendar, CalendarView, DatePicker, DateRange, DateValue};
 pub use carousel::Carousel;
 pub use chart::{Chart, Sankey};
 pub use color_picker::{ColorPicker, hex_code};
+pub use combobox::{Combobox, Unmatched};
 pub use command::{Command, CommandPalette};
 pub use display::*;
 pub use entry::*;
@@ -341,6 +348,9 @@ impl<'b> IntoView<'b> for Alert { fn into_view(self) -> View<'b> { self.into() }
 impl<'b> IntoView<'b> for Link<'b> { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b> IntoView<'b> for Empty<'b> { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b> IntoView<'b> for GroupBox<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Card<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for AspectRatio<'b> { fn into_view(self) -> View<'b> { self.into() } }
+impl<'b> IntoView<'b> for Typography { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b> IntoView<'b> for Avatar { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b, V: Clone + PartialEq + 'b> IntoView<'b> for TabBar<'b, V> { fn into_view(self) -> View<'b> { self.into() } }
 impl<'b> IntoView<'b> for Collapsible<'b> { fn into_view(self) -> View<'b> { self.into() } }

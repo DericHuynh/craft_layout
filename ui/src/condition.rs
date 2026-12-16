@@ -345,7 +345,7 @@ fn state_name(bit: u32) -> String {
     APP_STATES.with(|states| states.borrow().get(index).map_or_else(|| alloc::format!("state bit {bit}"), |&name| crate::name::name_text(name)))
 }
 
-crate::local::ui_local! {
+crate::local::app_local! {
     /// Bumped when a preference changes: pref conditions check again.
     static PREF_EPOCH: core::cell::Cell<u64> = core::cell::Cell::new(0);
     static RECORD_LAYERS: core::cell::Cell<bool> = core::cell::Cell::new(cfg!(debug_assertions));

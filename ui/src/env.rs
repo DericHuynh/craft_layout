@@ -22,7 +22,7 @@
 //! changes. `set` applies on the window's next settle pass, as every
 //! change from outside the app does.
 //!
-//! The kit's keys: [`Theme`], [`Locale`], [`Region`], [`Layout`],
+//! The kit's keys: [`Theme`], [`Locale`], [`Region`], [`Layout`], [`Disabled`],
 //! [`ReducedMotion`], [`Pref`], [`Icons`], [`Messages`] and [`Looks`]. Some keys'
 //! values are refined rather than replaced: [`refine`] puts an edit over
 //! the value above (a [`ThemeEdit`](crate::theme::ThemeEdit) over the
@@ -168,6 +168,44 @@ fn provided<K: EnvKey>(cx: &Ctx<'_>) -> Option<K::Value> {
         // SAFETY: see `provide_rule`.
         Provided::Cell(cell) => cx[cell.within()].clone(),
     })
+}
+
+/// Whether the controls in a subtree are disabled: a fieldset's, or a
+/// form's while it saves. Every kit control built below a scope that
+/// provides `true` (or a rule while it holds) is disabled, whatever its own
+/// rule says. For subtrees: [`provide`] it, [`provide_rule`] it, or use a
+/// [`Fieldset`](crate::rx::components::Fieldset).
+pub struct Disabled;
+impl EnvKey for Disabled {
+    type Value = bool;
+    fn default() -> bool { false }
+}
+
+/// How [`Disabled`] stands around the scope being built.
+#[derive(Clone, Copy)]
+pub(crate) enum DisabledHere {
+    /// Disabled for good.
+    Always,
+    /// Disabled while the cell holds.
+    While(crate::rx::Derived<'static, bool>),
+}
+
+impl DisabledHere {
+    /// Whether it disables now (in a rule, followed).
+    pub(crate) fn holds(self, cx: &Ctx<'_>) -> bool {
+        match self { DisabledHere::Always => true, DisabledHere::While(cell) => cx[cell.within()] }
+    }
+}
+
+/// How [`Disabled`] stands where controls are being built: none where no
+/// scope disables, so controls outside one read nothing more.
+pub(crate) fn disabled_here() -> Option<DisabledHere> {
+    let p = crate::rx::context::<Provided<Disabled>>()?;
+    match &*p {
+        Provided::Value(true) => Some(DisabledHere::Always),
+        Provided::Value(false) => None,
+        Provided::Cell(cell) => Some(DisabledHere::While(*cell)),
+    }
 }
 
 crate::local::window_local! {

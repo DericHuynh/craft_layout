@@ -153,7 +153,7 @@ impl<'b> From<Button<'b>> for View<'b> {
             let (when_disabled, when_selected) = (look.disabled.clone(), look.selected.clone());
             // The states, shared by the style, assistive technology and the
             // click. Loading counts as disabled.
-            let (loading, disabled, selected) = (cx.flag(loading), cx.flag(disabled), cx.flag(selected));
+            let (loading, disabled, selected) = (cx.flag(loading), cx.disabled_flag(disabled), cx.flag(selected));
             let off = move |cx: &Ctx<'b>| disabled.holds(cx) || loading.holds(cx) || action.is_some_and(|name| !crate::rx::enabled(cx, name));
             let mut root: Element<'b> = div()
                 .made_at(made_at)
@@ -228,17 +228,28 @@ impl<'b> From<Toggle<'b>> for View<'b> {
     }
 }
 
-/// Buttons joined edge to edge, after the kit's `ButtonGroup`; with
-/// `options`, a choice of one value of the app's type `V` held in a cell,
-/// the chosen button selected.
+/// Buttons joined edge to edge, after the kit's `ButtonGroup`. With
+/// `options`, a choice held in a cell, each chosen button selected: of one
+/// value of the app's type `V` ([`selected`](Self::selected)), or of any
+/// number of them, as GPUI-Kit's `ToggleGroup` in its multiple mode
+/// ([`selected_all`](Self::selected_all)).
 pub struct ButtonGroup<'b, V: 'static> {
     buttons: Vec<(Option<V>, Button<'b>)>,
-    selected: Option<super::Binding<'b, V>>,
+    choosing: Option<Choosing<'b, V>>,
     variant: Option<ButtonVariant>,
     outline: bool,
     compact: bool,
+    vertical: bool,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
+}
+
+/// How a group's options are chosen.
+enum Choosing<'b, V: 'static> {
+    /// One at a time.
+    One(super::Binding<'b, V>),
+    /// Any number, each pressed on and off.
+    Many(super::Binding<'b, Vec<V>>),
 }
 
 impl<V: 'static> Styled for ButtonGroup<'_, V> {
@@ -247,13 +258,17 @@ impl<V: 'static> Styled for ButtonGroup<'_, V> {
 
 impl<'b, V: Clone + PartialEq + 'static> ButtonGroup<'b, V> {
     /// An empty group.
-    pub fn new() -> Self { ButtonGroup { buttons: Vec::new(), selected: None, variant: None, outline: false, compact: false, id: None, style: StyleRefinement::default() } }
+    pub fn new() -> Self { ButtonGroup { buttons: Vec::new(), choosing: None, variant: None, outline: false, compact: false, vertical: false, id: None, style: StyleRefinement::default() } }
     /// A plain button, not one of the options.
     pub fn child(mut self, button: Button<'b>) -> Self { self.buttons.push((None, button)); self }
     /// A button that chooses `value`.
     pub fn option(mut self, value: V, button: Button<'b>) -> Self { self.buttons.push((Some(value), button)); self }
     /// The cell holding the chosen value: the matching button shows selected.
-    pub fn selected(mut self, value: impl super::IntoBinding<'b, V>) -> Self { self.selected = Some(value.into_binding()); self }
+    pub fn selected(mut self, value: impl super::IntoBinding<'b, V>) -> Self { self.choosing = Some(Choosing::One(value.into_binding())); self }
+    /// The cell holding the chosen values, any number of them: pressing an
+    /// option adds it or takes it away, and the cell keeps them in the
+    /// options' order.
+    pub fn selected_all(mut self, values: impl super::IntoBinding<'b, Vec<V>>) -> Self { self.choosing = Some(Choosing::Many(values.into_binding())); self }
     /// Every button in the primary color.
     pub fn primary(mut self) -> Self { self.variant = Some(ButtonVariant::Primary); self }
     /// Every button with no background until hovered.
@@ -262,6 +277,8 @@ impl<'b, V: Clone + PartialEq + 'static> ButtonGroup<'b, V> {
     pub fn outline(mut self) -> Self { self.outline = true; self }
     /// Every button with less padding.
     pub fn compact(mut self) -> Self { self.compact = true; self }
+    /// The buttons stacked top to bottom, as wide as the widest.
+    pub fn vertical(mut self) -> Self { self.vertical = true; self }
 }
 
 impl<'b, V: Clone + PartialEq + 'static> Default for ButtonGroup<'b, V> {
@@ -270,36 +287,59 @@ impl<'b, V: Clone + PartialEq + 'static> Default for ButtonGroup<'b, V> {
 
 impl<'b, V: Clone + PartialEq + 'static> From<ButtonGroup<'b, V>> for View<'b> {
     fn from(g: ButtonGroup<'b, V>) -> View<'b> {
-        let ButtonGroup { buttons, selected, variant, outline, compact, id, style } = g;
+        let ButtonGroup { buttons, choosing, variant, outline, compact, vertical, id, style } = g;
         crate::rx::view(move |cx| {
-            // The chosen value, read by every option's button; and its setter.
-            let selected = selected.map(|model| {
-                let value = cx.place(model);
-                let set: &'b dyn Fn(&mut Ui<'b>, V) = cx.alloc(move |cx: &mut Ui<'b>, v: V| cx[value] = v);
-                (cx.derive(move |cx| cx[value].clone()), set)
-            });
+            // Whether an option is chosen, read by its button; and what
+            // pressing it does.
+            type Chosen<'b, V> = &'b dyn Fn(&Ctx<'b>, &V) -> bool;
+            type Press<'b, V> = &'b dyn Fn(&mut Ui<'b>, &V);
+            let choosing: Option<(Chosen<'b, V>, Press<'b, V>)> = match choosing {
+                None => None,
+                Some(Choosing::One(model)) => {
+                    let value = cx.place(model);
+                    let chosen = cx.derive(move |cx| cx[value].clone());
+                    Some((cx.alloc(move |cx: &Ctx<'b>, v: &V| cx[chosen] == *v), cx.alloc(move |cx: &mut Ui<'b>, v: &V| cx[value] = v.clone())))
+                }
+                Some(Choosing::Many(model)) => {
+                    let values = cx.place(model);
+                    let order: &'b [V] = cx.alloc(buttons.iter().filter_map(|(v, _)| v.clone()).collect::<Vec<V>>());
+                    Some((cx.alloc(move |cx: &Ctx<'b>, v: &V| cx[values].contains(v)), cx.alloc(move |cx: &mut Ui<'b>, v: &V| {
+                        // The options chosen now, but for the one pressed.
+                        let next: Vec<V> = order.iter().filter(|o| cx[values].contains(o) != (*o == v)).cloned().collect();
+                        cx[values] = next;
+                    })))
+                }
+            };
             let count = buttons.len();
-            let mut row = crate::rx::row().items_center();
+            let mut group = if vertical { crate::rx::div().items_stretch() } else { crate::rx::row().items_center() };
             for (index, (value, mut button)) in buttons.into_iter().enumerate() {
                 if let Some(variant) = variant { button.variant = variant; }
                 button.outline |= outline;
                 button.compact |= compact;
-                if let (Some(value), Some((chosen, set))) = (value, selected) {
+                if let (Some(value), Some((chosen, press))) = (value, choosing) {
                     let inner = button.on_click.take();
                     let value: &'b V = cx.alloc(value);
-                    button = button.selected(move |cx| cx[chosen] == *value).on_click_event(move |cx, event| {
-                        set(cx, value.clone());
+                    button = button.selected(move |cx| chosen(cx, value)).on_click_event(move |cx, event| {
+                        press(cx, value);
                         if let Some(inner) = &inner { inner(cx, event); }
                     });
                 }
+                // Joined: no rounding where buttons meet, and their borders
+                // overlapping.
                 let (first, last) = (index == 0, index + 1 == count);
-                if !first { button = button.rounded_l_none(); }
-                if !last { button = button.rounded_r_none(); }
-                row = if first { row.child(button) } else { row.child(div().child(button).ml_neg_px()) };
+                group = if vertical {
+                    if !first { button = button.rounded_t_none(); }
+                    if !last { button = button.rounded_b_none(); }
+                    if first { group.child(button) } else { group.child(div().child(button).mt_neg_px()) }
+                } else {
+                    if !first { button = button.rounded_l_none(); }
+                    if !last { button = button.rounded_r_none(); }
+                    if first { group.child(button) } else { group.child(div().child(button).ml_neg_px()) }
+                };
             }
-            row.take_app_style(&style);
-            row.id = id;
-            row
+            group.take_app_style(&style);
+            group.id = id;
+            group
         })
     }
 }

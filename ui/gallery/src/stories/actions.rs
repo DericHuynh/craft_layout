@@ -7,11 +7,12 @@ use craft_ui::prelude::*;
 use craft_ui::rx;
 use craft_ui::rx::components::*;
 use craft_ui::components::{IconName, Size};
-use super::{Spec, Group, Parts, M, live, choice, text_arg, bool_arg, quoted, C, s, see, ScriptStep};
+use super::{Spec, Case, Group, Parts, Ids, Arg, M, live, choice, text_arg, bool_arg, quoted, code_says, C, s, see};
+use alloc::vec;
 
 pub(super) const BUTTON: Spec = Spec {
-    group: Group::Actions, title: M::Button, key: "button", icon: IconName::Square, about: M::ButtonAbout,
-    parts: button, script: button_script,
+    group: Group::Actions, title: M::Button, name: "Button", key: "button", icon: IconName::Square, about: M::ButtonAbout,
+    parts: button, cases: BUTTON_CASES,
 };
 
 fn button<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -38,30 +39,49 @@ fn button<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         s + "\n    .on_click(move |cx| save(cx))"
     });
     Parts { canvas, code, controls: alloc::vec![
-        (M::ArgLabel, text_arg(label, M::ArgLabel)),
-        (M::ArgVariant, choice(variant, &[M::Primary, M::Secondary, M::Ghost, M::Danger])),
-        (M::ArgSize, choice(size, &[M::Small, M::Medium, M::Large])),
-        (M::ArgIcon, bool_arg(icon, M::ArgIcon)),
-        (M::ArgLoading, bool_arg(loading, M::ArgLoading)),
+        text_arg(label, Arg::Label),
+        choice(variant, Arg::Variant, &[M::Primary, M::Secondary, M::Ghost, M::Danger]),
+        choice(size, Arg::Size, &[M::Small, M::Medium, M::Large]),
+        bool_arg(icon, Arg::Icon),
+        bool_arg(loading, Arg::Loading),
     ] }
 }
 
-fn button_script() -> Vec<ScriptStep> {
-    alloc::vec![
-        see("The button shows its label").check(C::shows("Save changes")),
-        s("click:Danger", "Choose the danger variant").check(C::selected("Danger")),
-        s("click:Large", "Make it large").check(C::selected("Large")),
-        s("click:#Ids::Arg(0)", "Edit the label"),
-        s("key:End", "Go to the label's end"),
-        s("type: now", "Type more of it").check(C::shows("Save changes now")),
-        s("click:Code", "Open the code").check(C::contains("#Ids::CodeBlock", ".danger()")).check(C::contains("#Ids::CodeBlock", "Size::Large")).check(C::contains("#Ids::CodeBlock", "Save changes now")),
-        s("click:Controls", "Back to the controls").check(C::selected("Controls")),
-    ]
-}
+const BUTTON_CASES: &[Case] = &[
+    Case { name: "Shows its label", steps: || vec![see("The button shows its label").check(C::shows("Save changes")).check(C::selected("Primary"))] },
+    Case { name: "Variant and size", steps: || [
+        vec![
+            s("click:Danger", "Choose the danger variant").check(C::selected("Danger")),
+            s("click:Large", "Make it large").check(C::selected("Large")),
+        ],
+        code_says(&[".danger()", "Size::Large"]),
+    ].concat() },
+    Case { name: "Edit the label", steps: || [
+        vec![
+            s("click:#Arg::Label", "Put the caret in the label").check(C::focused("#Arg::Label")),
+            s("key:End", "Go to its end"),
+            s("type: now", "Type more of it").check(C::shows("Save changes now")),
+            s("key:Backspace", "Delete a letter").check(C::shows("Save changes no")),
+            s("key:Backspace", "And another"),
+            s("key:Backspace", "And another"),
+            s("key:Backspace", "And the space").check(C::shows("Save changes")),
+            s("key:shift-Home", "Select all of it"),
+            s("type:Send", "Type over it").check(C::shows("Send")).check(C::hides("Save changes")),
+        ],
+        code_says(&["Button::new(\"Send\")"]),
+    ].concat() },
+    Case { name: "Icon and busy", steps: || [
+        vec![
+            s("click:#Arg::Icon", "Take the icon off").check(C::checked("#Arg::Icon", false)),
+            s("click:#Arg::Loading", "Make it busy").check(C::checked("#Arg::Loading", true)),
+        ],
+        code_says(&[".loading("]),
+    ].concat() },
+];
 
 pub(super) const TABS: Spec = Spec {
-    group: Group::Actions, title: M::Tabs, key: "tabs", icon: IconName::Folder, about: M::TabsAbout,
-    parts: tabs, script: tabs_script,
+    group: Group::Actions, title: M::Tabs, name: "Tabs", key: "tabs", icon: IconName::Folder, about: M::TabsAbout,
+    parts: tabs, cases: TABS_CASES,
 };
 
 fn tabs<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
@@ -72,15 +92,87 @@ fn tabs<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         match style { 1 => t.pill(), 2 => t.segmented(), _ => t }.into()
     });
     let code = cx.derive(move |cx| format!("TabBar::new(tab){}\n    .tab(0, \"Overview\")\n    .tab(1, \"Activity\")\n    .tab(2, \"Settings\")", ["", ".pill()", ".segmented()"][cx[style] as usize]));
-    Parts { canvas, code, controls: alloc::vec![(M::ArgStyle, choice(style, &[M::Underline, M::Pill, M::Segmented]))] }
+    Parts { canvas, code, controls: alloc::vec![choice(style, Arg::Style, &[M::Underline, M::Pill, M::Segmented])] }
 }
 
-fn tabs_script() -> Vec<ScriptStep> {
-    alloc::vec![
+const TABS_CASES: &[Case] = &[
+    Case { name: "Choose a tab", steps: || vec![
         see("The first tab is chosen").check(C::selected("Overview")),
         s("click:Activity", "Choose a tab").check(C::selected("Activity")),
         s("key:Right", "The arrow key moves to the next").check(C::selected("Settings")),
-        s("click:Pill", "Show them as pills").check(C::selected("Pill")),
-        s("click:Overview", "Choose the first again").check(C::selected("Overview")),
-    ]
+        s("key:Right", "And from the last, round to the first").check(C::selected("Overview")),
+        s("key:End", "End goes to the last").check(C::selected("Settings")),
+    ] },
+    Case { name: "Style", steps: || [
+        vec![
+            s("click:Pill", "Show them as pills").check(C::selected("Pill")),
+            s("click:Overview", "The tabs still choose").check(C::selected("Overview")),
+            s("click:Segmented", "Show them segmented").check(C::selected("Segmented")),
+        ],
+        code_says(&[".segmented()"]),
+    ].concat() },
+];
+
+pub(super) const TOGGLE_GROUP: Spec = Spec {
+    group: Group::Actions, title: M::ToggleGroup, name: "Toggle group", key: "toggle group button group segmented", icon: IconName::Bold, about: M::ToggleGroupAbout,
+    parts: toggle_group, cases: TOGGLE_GROUP_CASES,
+};
+
+/// A format the toggle group turns on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Format { Bold, Italic, Underline }
+
+fn toggle_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let many = cx.input(Vec::<Format>::new());
+    let one = cx.input(Format::Bold);
+    let choose = cx.input(0u8);
+    let vertical = cx.input(false);
+    let args = move |cx: &rx::Ctx<'b>| (cx[choose], cx[vertical]);
+    let group = live(args, move |_, (choose, vertical)| {
+        let mut g = ButtonGroup::new().outline()
+            .option(Format::Bold, Button::blank().icon(IconName::Bold).tooltip(M::Bold))
+            .option(Format::Italic, Button::blank().icon(IconName::Italic).tooltip(M::Italic))
+            .option(Format::Underline, Button::blank().icon(IconName::Underline).tooltip(M::Underline));
+        g = if choose == 0 { g.selected_all(many) } else { g.selected(one) };
+        if vertical { g.vertical().into() } else { g.into() }
+    });
+    let chosen = move |cx: &rx::Ctx<'b>| -> String {
+        let formats: Vec<Format> = if cx[choose] == 0 { cx[many].clone() } else { alloc::vec![cx[one]] };
+        if formats.is_empty() { String::from("Plain") } else { formats.iter().map(|f| format!("{f:?}")).collect::<Vec<_>>().join(", ") }
+    };
+    let canvas = rx::div().items_center().gap_4()
+        .child(group)
+        .child(rx::div().id(Ids::Subject).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| Text::data(chosen(cx)))))
+        .into();
+    let code = cx.derive(move |cx| {
+        let (choose, vertical) = args(cx);
+        format!("ButtonGroup::new().outline(){}{}\n    .option(Format::Bold, Button::blank().icon(IconName::Bold).tooltip(\"Bold\"))\n    .option(Format::Italic, ..)\n    .option(Format::Underline, ..)",
+            if choose == 0 { "\n    .selected_all(formats)" } else { "\n    .selected(format)" }, if vertical { "\n    .vertical()" } else { "" })
+    });
+    Parts { canvas, code, controls: alloc::vec![
+        choice(choose, Arg::Choose, &[M::AnyNumber, M::OneOf]),
+        bool_arg(vertical, Arg::Vertical),
+    ] }
 }
+
+const TOGGLE_GROUP_CASES: &[Case] = &[
+    Case { name: "Any number", steps: || vec![
+        see("Nothing is on").check(C::text("#Ids::Subject", "Plain")),
+        s("click:@Bold", "Turn bold on").check(C::selected("Bold")).check(C::text("#Ids::Subject", "Bold")),
+        s("click:@Underline", "And underline").check(C::text("#Ids::Subject", "Bold, Underline")),
+        s("click:@Italic", "And italic: kept in the buttons' order").check(C::text("#Ids::Subject", "Bold, Italic, Underline")),
+        s("click:@Bold", "Turn bold off again").check(C::text("#Ids::Subject", "Italic, Underline")),
+    ] },
+    Case { name: "One at a time", steps: || [
+        vec![
+            s("click:One", "Choose one at a time").check(C::selected("One")).check(C::text("#Ids::Subject", "Bold")),
+            s("click:@Italic", "Choose italic").check(C::selected("Italic")).check(C::text("#Ids::Subject", "Italic")),
+            s("click:@Underline", "Choose underline: italic goes").check(C::text("#Ids::Subject", "Underline")),
+        ],
+        code_says(&[".selected(format)"]),
+    ].concat() },
+    Case { name: "Stacked", steps: || [
+        vec![s("click:#Arg::Vertical", "Stack them").check(C::checked("#Arg::Vertical", true))],
+        code_says(&[".vertical()"]),
+    ].concat() },
+];

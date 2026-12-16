@@ -19,6 +19,19 @@ crate::local::window_local! {
     /// A live script's step is being done (its input advances the clock
     /// too: no step within a step).
     static PLAYING: core::cell::Cell<bool> = core::cell::Cell::new(false);
+    /// Work asked for with [`outside`], to run once the input is handled.
+    static OUTSIDE: core::cell::RefCell<Vec<Box<dyn FnOnce() -> Box<dyn FnOnce()>>>> = core::cell::RefCell::new(Vec::new());
+}
+
+/// Runs `work` once the input being handled is done, outside the window
+/// (so it may open windows of its own: a test's harnesses), then `then`
+/// with its result back in this window, before its next frame. A handler
+/// cannot open a window: its own is in use until it returns.
+pub fn outside<T: 'static>(work: impl FnOnce() -> T + 'static, then: impl FnOnce(T) + 'static) {
+    OUTSIDE.with(|jobs| jobs.borrow_mut().push(Box::new(move || {
+        let out = work();
+        Box::new(move || then(out))
+    })));
 }
 
 /// The animation clock in milliseconds: `rx` copies it into the root's
@@ -50,6 +63,10 @@ pub enum Target<'a> {
     IdText(&'a str),
     /// The smallest element whose text is exactly this.
     Text(&'a str),
+    /// The first control in reading order whose accessible name is this,
+    /// whatever its role: an icon button by its name (`@Bold` in the text
+    /// form).
+    Named(&'a str),
     /// A window point.
     Point(f32, f32),
     /// The first element in reading order with a role and a name:
@@ -90,10 +107,12 @@ impl<'a> From<RoleTarget<'a>> for Target<'a> {
 
 impl<'a> From<&'a str> for Target<'a> {
     /// `"#Page::Issues / Issues::Row(42)"` targets an id by its text form
-    /// (for scripts); anything else targets text.
+    /// (for scripts), `"@Bold"` a control by its accessible name; anything
+    /// else targets text.
     fn from(target: &'a str) -> Self {
-        match target.strip_prefix('#') {
-            Some(id) => Target::IdText(id),
+        if let Some(id) = target.strip_prefix('#') { return Target::IdText(id) }
+        match target.strip_prefix('@') {
+            Some(name) => Target::Named(name),
             None => Target::Text(target),
         }
     }
@@ -133,6 +152,8 @@ pub struct Harness {
     height: f32,
     /// The app, ended with the harness.
     rx_app: Option<crate::rx::Child<'static>>,
+    /// Its number in a recorded trace (`trace::record`).
+    traced: usize,
 }
 
 impl Harness {
@@ -164,7 +185,20 @@ impl Harness {
             app(cx)
         });
         settle();
-        Self { window, width, height, rx_app }
+        let harness = Self { window, width, height, rx_app, traced: crate::trace::opened() };
+        harness.traced(alloc::format!("open {width}x{height}"), None);
+        harness
+    }
+
+    /// Records a step taken (`did`, aimed at `target`) with the frame it
+    /// left, while a trace is recorded.
+    fn traced(&self, did: String, target: Option<Bounds>) {
+        if !crate::trace::recording() { return }
+        let svg = crate::trace::capturing_svg().then(|| self.svg());
+        crate::trace::step(did, crate::trace::Action {
+            window: self.traced, target, size: (self.width, self.height),
+            background: self.background(), frame: alloc::rc::Rc::new(self.paint()), attachment: None,
+        }, svg);
     }
 
     /// The element `target` names, as an app holds it from a `NodeRef`.
@@ -204,6 +238,9 @@ impl Harness {
                         }
                         && inside(graph, node.element)
                 })
+                .map(|node| (Some(node.element), node.bounds)),
+            Target::Named(name) => graph.accessibility().into_iter()
+                .find(|node| node.name == *name && inside(graph, node.element))
                 .map(|node| (Some(node.element), node.bounds)),
             Target::Text(text) => {
                 let mut best: Option<(f32, graph::El, Bounds)> = None;
@@ -261,6 +298,10 @@ impl Harness {
                 let texts = graph.texts();
                 let close: Vec<String> = texts.iter().filter(|t| t.to_lowercase().contains(&lower) || lower.contains(&t.to_lowercase())).map(|t| alloc::format!("{t:?}")).collect();
                 if close.is_empty() { alloc::format!("texts shown: {}", listed(texts.iter().map(|t| alloc::format!("{t:?}")))) } else { alloc::format!("texts like it: {}", listed(close.into_iter())) }
+            }
+            Target::Named(_) => {
+                let names: Vec<String> = graph.accessibility().iter().filter(|n| !n.name.is_empty()).map(|n| alloc::format!("{:?}", n.name)).collect();
+                alloc::format!("controls are named {}", listed(names.into_iter()))
             }
             Target::Role(RoleTarget { role, name }) => {
                 let nodes = graph.accessibility();
@@ -433,13 +474,17 @@ impl Harness {
     fn drag_from(&mut self, (x, y): (f32, f32), to: (f32, f32)) -> &mut Self {
         use crate::input::Input;
         let (button, modifiers) = (MouseButton::Left, Modifiers::default());
-        self.sent(Input::PointerMove { x, y, modifiers });
-        self.sent(Input::PointerDown { x, y, button, modifiers });
-        for step in 1..=4 {
-            let t = step as f32 / 4.0;
-            self.sent(Input::PointerMove { x: x + (to.0 - x) * t, y: y + (to.1 - y) * t, modifiers });
-        }
-        self.sent(Input::PointerUp { x: to.0, y: to.1, button, modifiers })
+        crate::trace::quietly(|| {
+            self.sent(Input::PointerMove { x, y, modifiers });
+            self.sent(Input::PointerDown { x, y, button, modifiers });
+            for step in 1..=4 {
+                let t = step as f32 / 4.0;
+                self.sent(Input::PointerMove { x: x + (to.0 - x) * t, y: y + (to.1 - y) * t, modifiers });
+            }
+            self.sent(Input::PointerUp { x: to.0, y: to.1, button, modifiers });
+        });
+        self.traced(alloc::format!("drag from {x},{y} to {},{}", to.0, to.1), Some(Bounds::new(x, y, 0.0, 0.0)));
+        self
     }
 
     /// Scroll the wheel by `dy` over `target`.
@@ -470,7 +515,20 @@ impl Harness {
     /// element (a test's mistake).
     #[track_caller]
     fn sent(&mut self, input: crate::input::Input<'_>) -> &mut Self {
+        use crate::input::Input;
+        // Recorded: what it did, where its target was before, the frame after
+        // (a wait records itself in `advance`).
+        let traced = crate::trace::recording() && !matches!(input, Input::Wait(_));
+        let (did, target) = if traced {
+            let target = match &input {
+                Input::Click(t) | Input::RightClick(t) | Input::Hover(t) | Input::Scroll(t, _) => self.locate(t),
+                Input::PointerMove { x, y, .. } | Input::PointerDown { x, y, .. } | Input::PointerUp { x, y, .. } => Some(Bounds::new(*x, *y, 0.0, 0.0)),
+                _ => None,
+            };
+            (alloc::format!("{input}"), target)
+        } else { (String::new(), None) };
         if let Err(error) = crate::input::Host::send(self, input) { panic!("{error}"); }
+        if traced { self.traced(did, target); }
         self
     }
 
@@ -519,7 +577,23 @@ impl Harness {
             PLAYING.with(|p| p.set(false));
             settle();
         }
+        self.traced(alloc::format!("wait {ms}ms"), None);
+        self.run_outside();
         self
+    }
+
+    /// Runs the work its app asked to run `outside` its window, then each
+    /// result's follow-up back in it.
+    fn run_outside(&self) {
+        loop {
+            self.window.enter();
+            let jobs = OUTSIDE.with(|jobs| core::mem::take(&mut *jobs.borrow_mut()));
+            if jobs.is_empty() { return }
+            let thens: Vec<Box<dyn FnOnce()>> = jobs.into_iter().map(|job| job()).collect();
+            self.window.enter();
+            for then in thens { then(); }
+            settle();
+        }
     }
 
     /// Where `target` is once scrolled into view, as a pointer reaching for
@@ -799,6 +873,7 @@ impl crate::input::Host for Harness {
                 settle();
             }
         }
+        self.run_outside();
         Ok(())
     }
 

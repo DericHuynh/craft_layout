@@ -23,6 +23,18 @@ use alloc::boxed::Box;
 #[allow(dead_code)]
 enum Ids {
     Theme,
+    /// The phone's app bar's theme switch (the settings in Browse have
+    /// their own).
+    BarTheme,
+    RunEvery,
+    RunStrip,
+    StopRun,
+    CloseRun,
+    PauseRun,
+    StepRun,
+    RerunFailed,
+    RunCounts,
+    Failure(u16),
     Density,
     Flash,
     Content,
@@ -53,6 +65,20 @@ pub enum ShellMsg {
     #[text("Everything in the storybook")] BrowseAll,
     #[text("Settings")] Settings,
     #[text("Nothing matches")] NoMatch,
+    #[text("Run every test")] RunEvery,
+    #[text("Testing {0} of {1}")] Testing(usize, usize),
+    #[text("{0} of {1} tests passed")] TestsPassed(usize, usize),
+    #[text("Stopped: {0} of {1} tests passed")] TestsStopped(usize, usize),
+    #[text("Stop")] Stop,
+    #[text("Close")] Close,
+    #[text("Pause")] Pause,
+    #[text("Resume")] Resume,
+    #[text("Next step")] NextStep,
+    #[text("Re-run failed")] RerunFailed,
+    #[text("Paused before step {0} of {1}")] PausedAt(usize, usize),
+    #[text("{0} passed")] PassedCount(usize),
+    #[text("{0} failed")] FailedCount(usize),
+    #[text("{0} to go")] LeftCount(usize),
 }
 
 /// What every page's view may take from the shell.
@@ -122,6 +148,8 @@ pub const TAB_PAGES: [Page; 4] = [Page::Dashboard, Page::Tasks, Page::Controls, 
 /// The gallery app (`craft_ui::rx`), for a host that runs one
 /// (`Harness::rx`, `WebApp::rx`, `export_app!`).
 pub fn app<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
+    // Every story's tests, for the script protocol (`tests.list`).
+    craft_ui::script::catalog(stories::all_scripts);
     shell(cx)
 }
 
@@ -216,13 +244,25 @@ fn shell<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
         }));
         content = content.child(rx::div().style_with(move |cx, s| if cx[open] == Open::Page(this) { s } else { s.hidden() }).child(mounted));
     }
-    // A story is built afresh when its test runs (`runs`), so the test
-    // starts where the suite's does.
+    // A story is built afresh each time one of its tests starts (`runs`),
+    // so every test starts from the story as it opens, whoever started it:
+    // its Run, Run all, Run every test, or the script protocol.
     let runs = cx.input(0u32);
-    for story in Story::ALL {
-        content = content.child(rx::for_each(move |cx| if cx[open] == Open::Story(story) { alloc::vec![cx[runs]] } else { alloc::vec![] }).key(|r: &u32| *r)
-            .row(move |rx::Row { cx, .. }| stories::view(cx, story, narrow.within(), themes.within(), runs.within())));
-    }
+    let strip = cx.input(false);
+    use craft_ui::script::Playing;
+    cx.effect(move |cx| env::get(cx, Playing).map(|p| (p.suite, p.name, p.run)), move |cx, now| {
+        let Some((suite, _, (index, _))) = now else { return };
+        if let Some(story) = Story::named(suite) {
+            go(cx, nav, Open::Story(story));
+            cx[runs] += 1;
+        }
+        if index == 0 { cx[strip] = true; }
+    });
+    // One region for every story, so opening another replaces the one
+    // open (never two at once, with the same ids).
+    content = content.child(rx::for_each(move |cx| match cx[open] { Open::Story(story) => alloc::vec![(story, cx[runs])], _ => alloc::vec![] })
+        .key(|open: &(Story, u32)| *open)
+        .row(move |rx::Row { cx, item, .. }| { let (story, _) = *cx.untracked(item); stories::view(cx, story, narrow.within(), themes.within()) }));
     content = content.child(rx::show(move |cx| cx[open] == Open::Designer).then(move |rx::Row { cx, .. }| themes::designer(cx, themes.within())));
     let settings = Settings { themes, compact };
     themes.ui(move |_| rx::row()
@@ -235,10 +275,12 @@ fn shell<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
         .style_with(move |cx, s| if cx[narrow] { s.flex_col() } else { s })
         .child(rx::show(move |cx| !cx[narrow]).then(move |_| sidebar(nav.within(), settings.within()).into()))
         .child(rx::show(move |cx| cx[narrow]).then(move |_| app_bar(nav.within(), settings.within()).into()))
-        .child(rx::div().id(Ids::Content).min_w_0().min_h_0().scroll_y()
-            .child(rx::div().w_full().max_w(px(1120.0)).px_10().pt_8().pb_16()
-                .style_with(move |cx, s| if cx[narrow] { s.px_4().pt_5().pb_8() } else { s })
-                .child(content).mx_auto()).flex_1())
+        .child(rx::div().min_w_0().min_h_0().flex_1()
+            .child(rx::show(move |cx| cx[strip]).then(move |_| run_strip(nav.within(), strip.within()).into()))
+            .child(rx::div().id(Ids::Content).min_w_0().min_h_0().scroll_y()
+                .child(rx::div().w_full().max_w(px(1120.0)).px_10().pt_8().pb_16()
+                    .style_with(move |cx, s| if cx[narrow] { s.px_4().pt_5().pb_8() } else { s })
+                    .child(content).mx_auto()).flex_1()))
         .child(rx::show(move |cx| cx[narrow]).then(move |_| tab_bar(nav.within()).into()))
         .child(rx::show(move |cx| cx[narrow]).then(move |_| browse_sheet(nav.within(), settings.within())))
         .child(rx::components::toaster(toasts))
@@ -311,7 +353,7 @@ fn link<'b>(nav: Nav<'b>, to: Open, icon: IconName, colors_of: (u32, u32), title
                     .child(rx::text(move |cx| ShellMsg::Count(cx[nav.tasks].iter().filter(|task| !task.done).count()))));
             }
         }
-        Open::Story(story) => link = link.id(story),
+        Open::Story(story) => link = link.id(story).child(story_status(story)),
         Open::Designer => link = link.id(themes::ThemeIds::Designer),
     }
     link
@@ -327,15 +369,16 @@ fn explorer<'b>(nav: Nav<'b>, except: &'static [Page]) -> rx::Element<'b> {
     }
     list = list.child(group_heading(themes::ThemeMsg::ThemeLabel))
         .child(link(nav, Open::Designer, IconName::Palette, (0x8b5cf6, 0xec4899), themes::ThemeMsg::Designer.into(), "theme designer colors palette"));
-    list = list.child(group_heading(stories::StoryMsg::Components));
-    let palette = [(0x6366f1, 0x8b5cf6), (0x0ea5e9, 0x22d3ee), (0xec4899, 0xf97316), (0x10b981, 0x84cc16)];
-    for (g, group) in Group::ALL.into_iter().enumerate() {
+    list = list.child(group_heading(stories::StoryMsg::Components))
+        .child(rx::div().px_2().pb_1().child(rx::components::Button::new(ShellMsg::RunEvery).outline().with_size(Size::Small).icon(IconName::Play).id(Ids::RunEvery).w_full()
+            .on_click(|_| craft_ui::script::play_all(stories::all_scripts()))));
+    for group in Group::ALL {
         let any = move |cx: &rx::Ctx<'b>| Story::ALL.iter().any(|s| s.group() == group && matches(&cx[nav.query], s.key()));
         list = list.child(rx::div().px_2().pt_2().pb_0p5().text_xs().font_semibold().text_color(colors().muted_foreground)
             .style_with(move |cx, s| if any(cx) { s } else { s.hidden() })
             .child(rx::label(group.title())));
-        for story in Story::ALL.into_iter().filter(|s| s.group() == group) {
-            list = list.child(link(nav, Open::Story(story), story.icon(), palette[g], story.title().into(), story.key()));
+        for story in Story::ALL.iter().copied().filter(|s| s.group() == group) {
+            list = list.child(link(nav, Open::Story(story), story.icon(), group.colors(), story.title().into(), story.key()));
         }
     }
     let none = move |cx: &rx::Ctx<'b>| !Page::ALL.iter().any(|p| matches(&cx[nav.query], p.key())) && !matches(&cx[nav.query], "theme designer colors palette") && !Story::ALL.iter().any(|s| matches(&cx[nav.query], s.key()));
@@ -406,7 +449,97 @@ fn app_bar<'b>(nav: Nav<'b>, settings: Settings<'b>) -> rx::Element<'b> {
         .child(rx::div().min_w_0()
             .child(rx::div().text_xs().font_semibold().text_color(colors().muted_foreground).child(rx::label(ShellMsg::Product)))
             .child(rx::div().text_base().font_bold().truncate().child(rx::text(title))).flex_1())
-        .child(settings.themes.dark_toggle().id(Ids::Theme).icon(IconName::Moon))
+        .child(settings.themes.dark_toggle().id(Ids::BarTheme).icon(IconName::Moon))
+}
+
+/// A story's mark in the explorer: how its tests went in the last run
+/// (a dot while one plays), nothing before they ran.
+fn story_status<'b>(story: Story) -> rx::Element<'b> {
+    use craft_ui::script::Outcome;
+    let status = move |cx: &rx::Ctx<'b>| stories::status(cx, story);
+    rx::div().size_2().rounded_full().flex_shrink_0()
+        .style_with(move |cx, s| match status(cx) {
+            Outcome::Passed => s.bg(rgb(0x22c55e)),
+            Outcome::Failed(_) => s.bg(rgb(0xef4444)),
+            Outcome::Running => s.bg(colors().primary),
+            Outcome::Waiting => s.hidden(),
+        })
+}
+
+/// The run of every test, above the content while it plays and after: how
+/// far it is and how it goes (passed, failed, to go, time), the test
+/// playing, controls to pause it, step it a step at a time, stop it or run
+/// its failures again, and the failures, each opening its story.
+fn run_strip<'b>(nav: Nav<'b>, shown: rx::Input<'b, bool>) -> rx::Element<'b> {
+    use craft_ui::script::{self, Outcome, Playing, Results};
+    use rx::components::{Button, Progress};
+    let running = move |cx: &rx::Ctx<'b>| env::get(cx, Playing).is_some_and(|p| !(p.done && p.run.0 + 1 == p.run.1));
+    let paused = move |cx: &rx::Ctx<'b>| running(cx) && env::get(cx, Playing).is_some_and(|p| p.paused);
+    let tally = move |cx: &rx::Ctx<'b>, want: fn(&Outcome) -> bool| env::get(cx, Results).iter().filter(|r| want(&r.outcome)).count();
+    let passed = move |cx: &rx::Ctx<'b>| tally(cx, |o| *o == Outcome::Passed);
+    let failed = move |cx: &rx::Ctx<'b>| tally(cx, |o| matches!(o, Outcome::Failed(_)));
+    let count = move |cx: &rx::Ctx<'b>| env::get(cx, Results).len();
+    let summary = move |cx: &rx::Ctx<'b>| -> rx::Text {
+        match env::get(cx, Playing) {
+            Some(p) if paused(cx) => ShellMsg::PausedAt(p.at + 1, p.steps.len()).into(),
+            Some(p) if running(cx) => rx::Text::from(ShellMsg::Testing(p.run.0 + 1, p.run.1)),
+            Some(_) => ShellMsg::TestsPassed(passed(cx), count(cx)).into(),
+            None => ShellMsg::TestsStopped(passed(cx), count(cx)).into(),
+        }
+    };
+    let now = move |cx: &rx::Ctx<'b>| -> rx::Text {
+        match env::get(cx, Playing) { Some(p) if running(cx) => rx::Text::data(alloc::format!("{} › {}", p.suite, p.name)), _ => rx::Text::default() }
+    };
+    // Passed, failed and to go, each in its color, and the time so far.
+    let pill = |text: Box<dyn Fn(&rx::Ctx<'b>) -> rx::Text + 'b>, color: u32| rx::row().items_center().gap_1().text_xs().font_semibold()
+        .child(rx::div().size_2().rounded_full().bg(rgb(color)))
+        .child(rx::text(move |cx| text(cx)));
+    let counts = rx::row().id(Ids::RunCounts).items_center().gap_3().flex_wrap()
+        .child(pill(Box::new(move |cx| ShellMsg::PassedCount(passed(cx)).into()), 0x22c55e))
+        .child(pill(Box::new(move |cx| ShellMsg::FailedCount(failed(cx)).into()), 0xef4444))
+        .child(pill(Box::new(move |cx| ShellMsg::LeftCount(count(cx) - passed(cx) - failed(cx)).into()), 0x94a3b8))
+        .child(rx::row().items_center().gap_1().text_xs().text_color(colors().muted_foreground)
+            .child(rx::icon(IconName::Clock).size(Axes::BOTH, px(12.0)))
+            .child(rx::text(move |cx| rx::Text::data(stories::duration(env::get(cx, Results).iter().map(|r| r.ms).sum())))));
+    // The failures, each opening its story; a few shown, the rest scroll.
+    let failures = rx::for_each(move |cx| env::get(cx, Results).iter().enumerate()
+        .filter_map(|(i, r)| match &r.outcome { Outcome::Failed(why) => Some((i as u16, r.suite, r.name, alloc::format!("step {}: {why}", r.step + 1))), _ => None })
+        .collect::<Vec<_>>())
+        .key(|f: &(u16, &'static str, &'static str, String)| f.0)
+        .row(move |rx::Row { cx, item, .. }| {
+            let (i, suite, name, why) = cx.untracked(item).clone();
+            rx::button().id(Ids::Failure(i)).role(craft_ui::a11y::Role::Button).focusable().cursor_pointer()
+                .flex_row().items_start().gap_2().px_2().py_1().rounded_md().text_sm().text_left()
+                .when(State::Hover, |s| s.bg(colors().accent))
+                .on(Click, move |cx, _| if let Some(story) = Story::named(suite) { go(cx, nav, Open::Story(story)) })
+                .child(rx::div().text_color(rgb(0xef4444)).font_semibold().flex_shrink_0().child(rx::label(rx::Text::data(alloc::format!("✗ {suite} › {name}")))))
+                .child(rx::div().text_color(colors().muted_foreground).min_w_0().flex_1().child(rx::label(rx::Text::data(why))))
+                .into()
+        });
+    fn small<'c>(label: ShellMsg, icon: IconName, id: Ids) -> rx::components::Button<'c> { rx::components::Button::new(label).ghost().with_size(Size::Small).icon(icon).id(id) }
+    let controls = rx::row().items_center().gap_1().flex_shrink_0()
+        .child(rx::show(move |cx| running(cx) && !paused(cx)).then(move |_| small(ShellMsg::Pause, IconName::Pause, Ids::PauseRun).on_click(|_| script::pause()).into()))
+        .child(rx::show(move |cx| paused(cx)).then(move |_| small(ShellMsg::Resume, IconName::Play, Ids::PauseRun).on_click(|_| script::resume()).into()))
+        .child(rx::show(move |cx| paused(cx)).then(move |_| small(ShellMsg::NextStep, IconName::ChevronsRight, Ids::StepRun).on_click(|_| script::step()).into()))
+        .child(rx::show(move |cx| running(cx)).then(|_| Button::new(ShellMsg::Stop).with_size(Size::Small).id(Ids::StopRun).on_click(|_| script::stop()).into()))
+        .child(rx::show(move |cx| !running(cx) && failed(cx) > 0).then(move |_| small(ShellMsg::RerunFailed, IconName::Refresh, Ids::RerunFailed)
+            .on_click(|cx| {
+                let failed: Vec<(&str, &str)> = env::get(cx, Results).iter().filter(|r| matches!(r.outcome, Outcome::Failed(_))).map(|r| (r.suite, r.name)).collect();
+                script::play_all(stories::all_scripts().into_iter().filter(|s| failed.contains(&(s.suite, s.name))).collect());
+            }).into()))
+        .child(rx::show(move |cx| !running(cx)).then(move |_| Button::new(ShellMsg::Close).ghost().with_size(Size::Small).id(Ids::CloseRun).on_click(move |cx| cx[shown] = false).into()));
+    rx::div().id(Ids::RunStrip).flex_shrink_0().gap_1p5().px_4().py_2().bg(colors().background).border_b_1().border_color(Sides::ALL, colors().border)
+        .child(rx::row().items_center().gap_3()
+            .child(rx::icon(IconName::Play).size(Axes::BOTH, px(16.0)).text_color(colors().primary).flex_shrink_0())
+            .child(rx::div().text_sm().font_semibold().min_w_0().truncate().flex_1().child(rx::text(summary)))
+            .child(controls))
+        // The test playing, under: the controls keep their place.
+        .child(rx::div().text_sm().text_color(colors().muted_foreground).truncate()
+            .style_with(move |cx, s| if running(cx) { s } else { s.hidden() })
+            .child(rx::text(now)))
+        .child(Progress::fraction(move |cx| { let n = count(cx); Some(if n == 0 { 0.0 } else { (passed(cx) + failed(cx)) as f32 / n as f32 }) }))
+        .child(counts)
+        .child(rx::div().gap_0p5().max_h(px(160.0)).scroll_y().child(failures))
 }
 
 /// The phone's bar at the bottom: the pages used most, and Browse.

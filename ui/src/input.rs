@@ -309,6 +309,7 @@ impl fmt::Display for Input<'_> {
             Target::Id(id) => write!(f, "#{id}"),
             Target::IdText(text) => write!(f, "#{text}"),
             Target::Text(text) => f.write_str(text),
+            Target::Named(name) => write!(f, "@{name}"),
             Target::Point(x, y) => write!(f, "{x},{y}"),
             Target::Role(role) => write!(f, "{role:?}"),
         };

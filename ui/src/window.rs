@@ -116,6 +116,8 @@ type Table = Rc<RefCell<Vec<Option<Box<dyn core::any::Any>>>>>;
 crate::local::ui_local! {
     /// Every window-local static used so far on this thread.
     static SLOTS: RefCell<Vec<&'static dyn crate::local::Slot>> = RefCell::new(Vec::new());
+    /// Every app-wide setting (`app_local!`) used so far on this thread.
+    static APP_SLOTS: RefCell<Vec<&'static dyn crate::local::Slot>> = RefCell::new(Vec::new());
     /// The current window, and the table its values go to when another
     /// becomes current.
     static CURRENT: RefCell<Option<(u64, Table)>> = RefCell::new(None);
@@ -124,6 +126,26 @@ crate::local::ui_local! {
 /// Put a window-local static on the list (its first use).
 pub(crate) fn register(slot: &'static dyn crate::local::Slot) {
     SLOTS.with(|slots| slots.borrow_mut().push(slot));
+}
+
+/// Put an app-wide setting on the list (its first use).
+pub(crate) fn register_app(slot: &'static dyn crate::local::Slot) {
+    APP_SLOTS.with(|slots| slots.borrow_mut().push(slot));
+}
+
+/// Runs `f` as a new app on this thread would: the app-wide settings
+/// (theme, keymap, locale, reduced motion, the renderer's switches) at
+/// their defaults, whatever the app around it set, and put back after,
+/// whatever `f` set. Windows are `f`'s own to open; enter the caller's
+/// again after. What a gallery runs a component's test in.
+pub fn apart<R>(f: impl FnOnce() -> R) -> R {
+    let app_slots = || APP_SLOTS.with(|slots| slots.borrow().clone());
+    let saved: Vec<Box<dyn core::any::Any>> = app_slots().into_iter().map(|slot| slot.swap(None)).collect();
+    let out = f();
+    // Settings first used inside `f` go back to their defaults.
+    let mut saved = saved.into_iter();
+    for slot in app_slots() { drop(slot.swap(saved.next())); }
+    out
 }
 
 fn slots() -> Vec<&'static dyn crate::local::Slot> {

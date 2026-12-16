@@ -215,8 +215,8 @@ struct RegionPart(Language);
 /// The value `env::provide(env::Region, ..)` provides.
 pub(crate) fn rx_region(region: Language) -> impl core::any::Any { RegionPart(region) }
 
-crate::local::ui_local! {
-    static HOST_REGION: RefCell<Option<Language>> = const { RefCell::new(None) };
+crate::local::app_local! {
+    static HOST_REGION: RefCell<Option<Language>> = RefCell::new(None);
 }
 
 /// The region numbers, dates and lists are written for where no scope

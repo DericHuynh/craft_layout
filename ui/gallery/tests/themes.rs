@@ -159,7 +159,7 @@ fn mixed_themes_keep_every_text_legible() {
             step(&mut app, &mut now, 600.0);
             check(&mut app, format!("{page:?}"));
         }
-        for story in craft_ui_gallery::Story::ALL {
+        for &story in craft_ui_gallery::Story::ALL {
             app.harness().click(story);
             step(&mut app, &mut now, 400.0);
             check(&mut app, format!("{story:?}"));

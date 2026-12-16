@@ -527,6 +527,91 @@ impl Recipe<GroupBox> for Kit {
     }
 }
 
+/// The parts of a card.
+#[open_enum]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CardPart {
+    /// The whole card.
+    Root,
+    /// What is above the title.
+    Header,
+    /// The heading and the body, in one padded column.
+    Content,
+    /// The title and description together.
+    Heading,
+    /// Its title.
+    Title,
+    /// The text under the title.
+    Description,
+    /// What it holds.
+    Body,
+    /// What is below the body.
+    Footer,
+}
+
+/// A [`Card`](crate::rx::components::Card).
+pub struct Card;
+
+impl Styleable for Card {
+    type Options = CardPart;
+}
+
+impl Recipe<Card> for Kit {
+    fn look(&self, part: &CardPart, look: Look) -> Look {
+        let c = colors();
+        match part {
+            CardPart::Root => look.rounded_lg().border_1().border_color(crate::style::Sides::ALL, c.border).bg(c.background).text_color(c.foreground).overflow_hidden().shadow_xs(),
+            CardPart::Header => look.p_3().border_b_1().border_color(crate::style::Sides::ALL, c.border),
+            CardPart::Content => look.p_3().gap_3(),
+            CardPart::Heading => look.gap_1(),
+            CardPart::Title => look.text_sm().font_semibold(),
+            CardPart::Description => look.text_xs().text_color(c.muted_foreground),
+            CardPart::Body => look.gap_2(),
+            CardPart::Footer => look.p_3().gap_2().justify_end().border_t_1().border_color(crate::style::Sides::ALL, c.border),
+        }
+    }
+}
+
+/// A run of [`Typography`](crate::rx::components::Typography).
+pub struct Typography;
+
+/// What a run of typography's look depends on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct TypographyOptions {
+    /// What the text is.
+    pub kind: crate::components::TextKind,
+    /// Its color, by what it says.
+    pub tone: crate::components::TextTone,
+}
+
+impl Styleable for Typography {
+    type Options = TypographyOptions;
+}
+
+impl Recipe<Typography> for Kit {
+    fn look(&self, o: &TypographyOptions, look: Look) -> Look {
+        use crate::components::{TextKind, TextTone};
+        let c = colors();
+        let look = match o.kind {
+            TextKind::H1 => look.text_4xl().font_extrabold().tracking_tight(),
+            TextKind::H2 => look.text_3xl().font_semibold().tracking_tight(),
+            TextKind::H3 => look.text_2xl().font_semibold().tracking_tight(),
+            TextKind::H4 => look.text_xl().font_semibold(),
+            TextKind::Paragraph => look.text_base().leading_relaxed(),
+            TextKind::Lead => look.text_xl(),
+            TextKind::Small => look.text_sm().font_medium().leading_none(),
+            TextKind::Blockquote => look.text_base().italic().pl_4().border_l_2().border_color(crate::style::Sides::ALL, c.border),
+        };
+        match o.tone {
+            TextTone::Default => look,
+            TextTone::Muted => look.text_color(c.muted_foreground),
+            TextTone::Danger => look.text_color(c.danger),
+            TextTone::Accent => look.text_color(c.primary),
+        }
+    }
+}
+
 /// The parts of an empty state.
 #[open_enum]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -663,7 +748,7 @@ impl Recipe<TextInput> for Kit {
     fn look(&self, part: &TextInputPart, look: Look) -> Look {
         let c = colors();
         match part {
-            TextInputPart::Field => look.px_3().py_2().text_sm().line_height(px(20.0)).border_1().rounded_md().border_color(crate::style::Sides::ALL, c.input).bg(c.background),
+            TextInputPart::Field => look.px_3().py_2().text_sm().line_height(px(20.0)).border_1().rounded_md().border_color(crate::style::Sides::ALL, c.input).bg(c.background).disabled(|s| s.opacity(0.5).cursor_not_allowed()),
             TextInputPart::Selection => look.bg(c.selection),
             TextInputPart::Placeholder => look.text_color(c.muted_foreground),
             TextInputPart::Caret => look.w(px(1.0)).bg(c.caret),

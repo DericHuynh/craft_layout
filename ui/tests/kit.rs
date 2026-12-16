@@ -834,6 +834,72 @@ mod display {
         assert!(app.bounds("Notifications").y < app.bounds("Email").y);
         assert_eq!(nodes(&app, Role::Group).len(), 1);
     }
+
+    #[test]
+    fn a_card_stacks_its_parts_and_is_named_by_its_title() {
+        let app = Harness::rx(400.0, 400.0, |_| Card::new()
+            .header(Text::untranslated("Header"))
+            .title(Text::untranslated("Plan"))
+            .description(Text::untranslated("Billed monthly"))
+            .child(Text::untranslated("Body"))
+            .footer(Text::untranslated("Footer"))
+            .into());
+        let ys: Vec<f32> = ["Header", "Plan", "Billed monthly", "Body", "Footer"].iter().map(|t| app.bounds(*t).y).collect();
+        assert!(ys.windows(2).all(|w| w[0] < w[1]), "top to bottom: {ys:?}");
+        let group = nodes(&app, Role::Group);
+        assert_eq!(group.len(), 1);
+        assert_eq!(group[0].name, "Plan");
+    }
+
+    #[test]
+    fn an_aspect_ratio_box_is_as_tall_as_its_ratio_says() {
+        for ratio in [16.0 / 9.0, 1.0, 3.0 / 4.0] {
+            let app = Harness::rx(320.0, 600.0, move |_| div().w(px(320.0)).child(AspectRatio::new(ratio).child(div().id(Ids::Value))).into());
+            let b = app.bounds(Ids::Value);
+            assert_eq!(b.width, 320.0, "it covers the box");
+            assert!((b.height - 320.0 / ratio).abs() < 0.5, "{ratio}: {b:?}");
+        }
+    }
+
+    #[test]
+    fn a_contained_child_keeps_its_size_in_the_middle() {
+        let app = Harness::rx(320.0, 600.0, |_| div().w(px(320.0)).child(AspectRatio::square().contain().child(div().id(Ids::Value).size(Axes::BOTH, px(40.0)))).into());
+        let b = app.bounds(Ids::Value);
+        assert_eq!((b.x, b.y, b.width, b.height), (140.0, 140.0, 40.0, 40.0));
+    }
+
+    #[test]
+    fn typography_sets_headings_as_headings_and_sizes_them_by_level() {
+        let app = Harness::rx(600.0, 600.0, |_| div()
+            .child(Typography::h1(Text::untranslated("One")))
+            .child(Typography::h2(Text::untranslated("Two")))
+            .child(Typography::h4(Text::untranslated("Four")))
+            .child(Typography::paragraph(Text::untranslated("Body")))
+            .child(Typography::small(Text::untranslated("Fine")))
+            .into());
+        let levels: Vec<_> = app.accessibility().into_iter().filter_map(|n| match n.role { Role::Heading(l) => Some((l, n.name)), _ => None }).collect();
+        assert_eq!(levels, [(1, "One".to_string()), (2, "Two".to_string()), (4, "Four".to_string())]);
+        let heights: Vec<f32> = ["One", "Two", "Four", "Body", "Fine"].iter().map(|t| app.bounds(*t).height).collect();
+        assert!(heights.windows(2).all(|w| w[0] >= w[1]), "larger by level: {heights:?}");
+    }
+
+    #[test]
+    fn truncated_typography_stays_on_one_line() {
+        let long = "A sentence long enough to wrap several times in a narrow column of text";
+        let app = Harness::rx(600.0, 600.0, move |_| div().w(px(120.0))
+            .child(div().id(Ids::Value).child(Typography::paragraph(Text::untranslated(long)).truncate()))
+            .child(div().id(Ids::B).child(Typography::paragraph(Text::untranslated(long))))
+            .into());
+        assert!(app.bounds(Ids::Value).height * 2.0 < app.bounds(Ids::B).height);
+    }
+
+    #[test]
+    fn a_card_leaves_out_the_parts_it_is_not_given() {
+        let app = Harness::rx(400.0, 400.0, |_| Card::new().child(div().id(Ids::Value).h(px(20.0))).into());
+        let (card, body) = (nodes(&app, Role::Group)[0].bounds, app.bounds(Ids::Value));
+        // Only the body: the card's padding all round it, and nothing else.
+        assert!((body.y - card.y - 13.0).abs() < 0.5 && (card.y + card.height - body.y - body.height - 13.0).abs() < 0.5, "{card:?} {body:?}");
+    }
 }
 
 mod dialog {
@@ -3800,3 +3866,4 @@ mod chart_more {
         assert!(app.exists("Visits") && app.exists("100"), "{:?}", app.texts());
     }
 }
+

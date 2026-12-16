@@ -14,6 +14,7 @@ help: the trait `IntoView<'_>` is not implemented for `Invoice`
   = note: a child is an element (`column()`, `label(..)`, `text(|cx| ..)`), a component (`Button::new(..)`), or text: `label(M::Save)` for a message, `Text::data(..)` for the user's words, or `Text::untranslated("..")` for English not yet a message
   = note: to show your own type, write `impl IntoView<'_> for Invoice`, or build it into an element where it is used
   = help: the following other types implement trait `IntoView<'b>`:
+            AspectRatio<'b>
             ButtonGroup<'b, V>
             Collapsible<'b>
             ColorPicker<'b>
@@ -21,7 +22,6 @@ help: the trait `IntoView<'_>` is not implemented for `Invoice`
             DatePicker<'b, V>
             DropdownMenu<'b>
             KeyedVirtualList<'b, K>
-            NumberInput<'b>
           and $N others
 note: required by a bound in `craft_ui::rx::Element::<'b>::child`
  --> src/rx/element.rs

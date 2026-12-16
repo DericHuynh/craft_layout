@@ -134,7 +134,7 @@ impl<'b> From<TimeField<'b>> for View<'b> {
         super::restyle(crate::rx::view(move |cx| {
             let TimeField { value, precision, cycle, disabled, name, id, style: _ } = field;
             let value: Bound<'b, Option<Time>> = cx.place(value);
-            let disabled = cx.flag(disabled);
+            let disabled = cx.disabled_flag(disabled);
             let mut parts = alloc::vec![Part::Hour, Part::Minute];
             if precision == TimePrecision::Second { parts.push(Part::Second); }
             if cycle == HourCycle::H12 { parts.push(Part::Period); }

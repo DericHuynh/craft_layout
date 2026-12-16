@@ -383,6 +383,127 @@ impl<'b> From<GroupBox<'b>> for View<'b> {
     }
 }
 
+/// A framed panel: an optional header, a title and description, a body and
+/// a footer, after GPUI-Kit's `Card`. The parts it is not given are left
+/// out; the title names it for assistive technology.
+pub struct Card<'b> {
+    header: Option<View<'b>>,
+    title: Option<crate::rx::Text>,
+    description: Option<crate::rx::Text>,
+    body: Vec<View<'b>>,
+    footer: Option<View<'b>>,
+    style: StyleRefinement,
+}
+
+impl Styled for Card<'_> {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
+}
+
+impl<'b> Card<'b> {
+    /// An empty card.
+    pub fn new() -> Self { Card { header: None, title: None, description: None, body: Vec::new(), footer: None, style: StyleRefinement::default() } }
+    /// What goes above the title, set off by a line.
+    pub fn header(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.header = Some(view.into_view()); self }
+    /// The title, which also names the card.
+    pub fn title(mut self, text: impl Into<crate::rx::Text>) -> Self { self.title = Some(text.into()); self }
+    /// The text under the title.
+    pub fn description(mut self, text: impl Into<crate::rx::Text>) -> Self { self.description = Some(text.into()); self }
+    /// Adds a child to the body.
+    pub fn child(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.body.push(view.into_view()); self }
+    /// What goes below the body, set off by a line: actions, most often.
+    pub fn footer(mut self, view: impl crate::rx::IntoView<'b>) -> Self { self.footer = Some(view.into_view()); self }
+}
+
+impl Default for Card<'_> {
+    fn default() -> Self { Self::new() }
+}
+
+impl<'b> From<Card<'b>> for View<'b> {
+    fn from(c: Card<'b>) -> View<'b> {
+        use crate::looks::CardPart;
+        let look = |part| kit::<crate::looks::Card>(&part);
+        let mut root = div().role(Role::Group).look(&look(CardPart::Root));
+        if let Some(t) = &c.title { root = root.aria_label(t.clone()); }
+        if let Some(h) = c.header { root = root.child(div().look(&look(CardPart::Header)).child(h)); }
+        // The title and the body share one padded column, so the space
+        // between them is the column's gap whichever is left out.
+        let titled = c.title.is_some() || c.description.is_some();
+        if titled || !c.body.is_empty() {
+            let mut content = div().look(&look(CardPart::Content));
+            if titled {
+                let mut heading = div().look(&look(CardPart::Heading));
+                if let Some(t) = &c.title { heading = heading.child(div().look(&look(CardPart::Title)).child(t.element())); }
+                if let Some(d) = &c.description { heading = heading.child(div().look(&look(CardPart::Description)).child(d.element())); }
+                content = content.child(heading);
+            }
+            if !c.body.is_empty() {
+                let mut body = div().look(&look(CardPart::Body));
+                for v in c.body { body = body.child(v); }
+                content = content.child(body);
+            }
+            root = root.child(content);
+        }
+        if let Some(f) = c.footer { root = root.child(crate::rx::row().items_center().look(&look(CardPart::Footer)).child(f)); }
+        root.take_app_style(&c.style);
+        root.into()
+    }
+}
+
+/// A run of text set as what it is: a heading of a level, body text, a
+/// lead, fine print or a quote; after GPUI-Kit's typography. Headings are
+/// headings for assistive technology too. Align it as any element
+/// (`.text_center()`).
+pub struct Typography { kind: crate::components::TextKind, tone: Option<crate::components::TextTone>, text: crate::rx::Text, truncate: bool, style: StyleRefinement }
+
+impl Styled for Typography {
+    fn style_mut(&mut self) -> &mut StyleRefinement { &mut self.style }
+}
+
+impl Typography {
+    /// `text`, set as `kind`.
+    pub fn new(kind: crate::components::TextKind, text: impl Into<crate::rx::Text>) -> Self { Typography { kind, tone: None, text: text.into(), truncate: false, style: StyleRefinement::default() } }
+    /// The page's title.
+    pub fn h1(text: impl Into<crate::rx::Text>) -> Self { Self::new(crate::components::TextKind::H1, text) }
+    /// A section's title.
+    pub fn h2(text: impl Into<crate::rx::Text>) -> Self { Self::new(crate::components::TextKind::H2, text) }
+    /// A subsection's title.
+    pub fn h3(text: impl Into<crate::rx::Text>) -> Self { Self::new(crate::components::TextKind::H3, text) }
+    /// The smallest heading.
+    pub fn h4(text: impl Into<crate::rx::Text>) -> Self { Self::new(crate::components::TextKind::H4, text) }
+    /// Body text.
+    pub fn paragraph(text: impl Into<crate::rx::Text>) -> Self { Self::new(crate::components::TextKind::Paragraph, text) }
+    /// The larger, muted text under a page's title.
+    pub fn lead(text: impl Into<crate::rx::Text>) -> Self { Self::new(crate::components::TextKind::Lead, text) }
+    /// Fine print.
+    pub fn small(text: impl Into<crate::rx::Text>) -> Self { Self::new(crate::components::TextKind::Small, text) }
+    /// A quote, set off by a rule.
+    pub fn blockquote(text: impl Into<crate::rx::Text>) -> Self { Self::new(crate::components::TextKind::Blockquote, text) }
+    /// Its color, by what it says; a lead is muted, the rest take the
+    /// color around them, unless given one.
+    pub fn tone(mut self, tone: crate::components::TextTone) -> Self { self.tone = Some(tone); self }
+    /// Less important than the text around it.
+    pub fn muted(self) -> Self { self.tone(crate::components::TextTone::Muted) }
+    /// About something that went wrong.
+    pub fn danger(self) -> Self { self.tone(crate::components::TextTone::Danger) }
+    /// In the primary color.
+    pub fn accent(self) -> Self { self.tone(crate::components::TextTone::Accent) }
+    /// On one line, cut off with an ellipsis where it does not fit.
+    pub fn truncate(mut self) -> Self { self.truncate = true; self }
+}
+
+impl<'b> From<Typography> for View<'b> {
+    fn from(t: Typography) -> View<'b> {
+        use crate::components::{TextKind, TextTone};
+        let tone = t.tone.unwrap_or(if t.kind == TextKind::Lead { TextTone::Muted } else { TextTone::Default });
+        let mut root = div().look(&kit::<crate::looks::Typography>(&crate::looks::TypographyOptions { kind: t.kind, tone }));
+        if let Some(level) = t.kind.heading_level() { root = root.role(Role::Heading(level)); }
+        if t.truncate { root = root.truncate(); }
+        root = root.child(t.text.element());
+        root.take_app_style(&t.style);
+        root.into()
+    }
+}
+
 /// A person's initials on a color their name picks, or a person icon, after
 /// the kit's `Avatar`.
 pub struct Avatar { name: Option<crate::rx::Text>, size: Size, style: StyleRefinement }

@@ -39,6 +39,8 @@ struct Options<'b> {
     description: Option<crate::rx::Text>,
     /// Text to select and copy, not to edit (`selectable_text`).
     read_only: bool,
+    /// Takes no input while this holds (or a scope around it disables).
+    disabled: Option<crate::rx::components::Prop<'b, bool>>,
     placeholder: crate::rx::Text,
     label: Option<crate::rx::Text>,
     id: Option<crate::name::NameId>,
@@ -260,6 +262,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let (preedit, focused) = (cx.input(String::new()), cx.input(false));
     let history = cx.alloc(RefCell::new(History::default()));
     let read_only = options.read_only;
+    let off = cx.disabled_flag(options.disabled.take());
     let rows = options.rows;
     let ed: &'b Editor<'b> = cx.alloc(Editor { value, caret, anchor, preedit, history, read_only });
     let text_ref = cx.node_ref();
@@ -347,7 +350,11 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let mut root = div()
         .focusable()
         .role(if read_only { Role::Text } else { Role::TextInput })
-        .overflow_hidden();
+        .overflow_hidden()
+        // Disabled: out of the tab order and unfocusable, so no key or
+        // host edit reaches it.
+        .state(crate::a11y::State::Disabled, move |cx| off.holds(cx))
+        .tab_stop(move |cx| !off.holds(cx));
     // A read-only field is text: no field look.
     if !read_only { root = root.look(&look(TextInputPart::Field)); }
     root = root
@@ -492,5 +499,5 @@ use super::IntoView;
 impl<'b> IntoView<'b> for TextInput<'b> { fn into_view(self) -> View<'b> { self.into() } }
 
 controls! {
-    { ['b] TextInput<'b> => id: options.id; label: options.label; description: options.description }
+    { ['b] TextInput<'b> => id: options.id; disabled: options.disabled; label: options.label; description: options.description }
 }

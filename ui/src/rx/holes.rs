@@ -153,7 +153,7 @@ const PAINT_ONLY: &[&str] = &[
 /// Whether a style with these fields set can change a layout.
 pub(crate) fn sets_layout(fields: &[&'static str]) -> bool { fields.iter().any(|f| !PAINT_ONLY.contains(f)) }
 
-crate::local::ui_local! {
+crate::local::app_local! {
     static RECORD: Cell<bool> = Cell::new(false);
     static RECORDED: RefCell<Vec<TemplateHoles>> = RefCell::new(Vec::new());
 }
@@ -207,7 +207,7 @@ impl Checked {
     pub(crate) fn remove(&self, row: u32) { self.rows.borrow_mut().remove(&row); }
 }
 
-crate::local::ui_local! {
+crate::local::app_local! {
     static CHECK: Cell<bool> = Cell::new(false);
     static CHECKED: RefCell<Vec<alloc::rc::Weak<Checked>>> = RefCell::new(Vec::new());
 }
@@ -218,7 +218,7 @@ pub fn check_fragments(on: bool) { CHECK.with(|c| c.set(on)); }
 
 pub(crate) fn checking() -> bool { CHECK.with(|c| c.get()) }
 
-crate::local::ui_local! {
+crate::local::app_local! {
     static SHOWN_FROM: Cell<Option<usize>> = Cell::new(Some(SHOWN_FROM_ROWS));
 }
 

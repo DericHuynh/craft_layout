@@ -66,6 +66,7 @@ impl Strings<KitMessage> for French {
             exhaustive::KitMessageRef::Select => "Choisir…".into(),
             exhaustive::KitMessageRef::Search => "Rechercher…".into(),
             exhaustive::KitMessageRef::NoMatches => "Aucun résultat".into(),
+            exhaustive::KitMessageRef::ShowOptions => "Afficher les options".into(),
             exhaustive::KitMessageRef::Dismiss => "Ignorer".into(),
             exhaustive::KitMessageRef::Icon(icon) => format!("Icône {}", icon.name()),
             exhaustive::KitMessageRef::Initials(initials) => initials.clone(),

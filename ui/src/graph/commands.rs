@@ -25,9 +25,21 @@ pub(crate) enum Command {
     /// The style layers that resolve an element's style and what each
     /// sets, in resolution order, for the inspector.
     Layers(El, Vec<(String, Vec<&'static str>)>),
-    /// An overlay that takes focus when it opens and gives it back when
-    /// it goes; with `trap`, Tab stays inside it meanwhile (a modal).
-    FocusScope(El, bool),
+    /// An overlay that is a focus scope of this kind: a press inside
+    /// keeps focus in or before it, and it gives focus back when it goes.
+    FocusScope(El, FocusScope),
+}
+
+/// What kind of focus scope an overlay is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FocusScope {
+    /// Focus enters it, Tab stays inside, and focus goes back when it goes.
+    Modal,
+    /// Focus enters it and goes back when it goes; Tab may leave (a menu).
+    Enter,
+    /// Focus stays where it was (a combobox's field) and a press inside
+    /// does not move it: a list that answers a field it belongs to.
+    Stay,
 }
 
 /// An element's property a binding sets (`reactive/FAMILIES.md` §3.10, U1):
@@ -95,10 +107,10 @@ impl Graph<'_> {
                 Command::Canvas(el, canvas) => self.set_canvas(el, canvas),
                 Command::Anchor(el, anchor) => self.set_anchor(el, anchor),
                 Command::Remove(el) => self.remove(el),
-                Command::FocusScope(el, trap) => {
+                Command::FocusScope(el, kind) => {
                     let visible = self.focus.focused.and_then(|focused| self.data(focused)).is_some_and(|data| data.state & FOCUS_VISIBLE != 0);
-                    self.win.focus.modals.push((el, self.win.focus.focused, visible, trap));
-                    self.focus.modal_focus = Some((el, visible));
+                    self.win.focus.modals.push((el, self.win.focus.focused, visible, kind == FocusScope::Modal));
+                    if kind != FocusScope::Stay { self.focus.modal_focus = Some((el, visible)); }
                 }
                 Command::Layers(el, layers) => {
                     if self.data(el).is_some() {

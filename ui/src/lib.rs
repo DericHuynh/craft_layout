@@ -243,6 +243,7 @@ pub mod intl;
 pub mod json;
 pub mod remote;
 pub mod script;
+pub mod trace;
 pub mod condition;
 pub mod design;
 pub mod inherit;

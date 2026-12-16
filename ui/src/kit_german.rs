@@ -47,6 +47,7 @@ pub KitGerman for KitMessage as "de" {
     KitMessage::Select => "Auswählen…",
     KitMessage::Search => "Suchen…",
     KitMessage::NoMatches => "Keine Treffer",
+    KitMessage::ShowOptions => "Optionen anzeigen",
     KitMessage::Dismiss => "Schließen",
     KitMessage::Icon(a0) => "{a0}",
     KitMessage::Initials(a0) => "{a0}",

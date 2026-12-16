@@ -360,6 +360,8 @@ pub struct Canvas {
 pub(crate) enum CanvasOp {
     Path { commands: Vec<PathCommand>, fill: Option<Rgba>, stroke: Option<(Rgba, f32)> },
     Text { x: f32, y: f32, text: String, size: f32, color: Rgba, align: TextAlign },
+    /// A recorded frame, its corner at `x`, `y`, scaled by `scale`.
+    Scene { scene: Rc<Scene>, x: f32, y: f32, scale: f32 },
 }
 
 impl Canvas {
@@ -420,6 +422,13 @@ impl Canvas {
     pub fn stroke(&mut self, color: Rgba, width: f32) -> &mut Self {
         let commands = core::mem::take(&mut self.path);
         self.ops.push(CanvasOp::Path { commands, fill: None, stroke: Some((color, width)) });
+        self
+    }
+
+    /// Draw a recorded frame (`Harness::paint`, a `trace` step's) with its
+    /// corner at `x`, `y`, scaled by `scale`: a test's window, inset.
+    pub fn scene(&mut self, scene: Rc<Scene>, x: f32, y: f32, scale: f32) -> &mut Self {
+        self.ops.push(CanvasOp::Scene { scene, x, y, scale });
         self
     }
 
