@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 use craft_ui::components::*;
 use craft_ui::prelude::*;
 use craft_ui::rx;
-use craft_ui::script::{self, Check as C, Outcome, Playing, Results, Script, Step as ScriptStep};
+use craft_ui::script::{self, Check as C, Outcome, Playing, Results, Script, Side, Step as ScriptStep};
 
 mod actions;
 mod display;
@@ -280,6 +280,8 @@ pub enum StoryMsg {
     #[text("Not now")] NotNow,
     #[text("{0} of {1}")] OutOf(u32, u32),
     #[text("{0}%")] Percent(u32),
+    #[text("Volume")] Volume,
+    #[text("Your rating")] YourRating,
     #[text("on")] On,
     #[text("off")] Off,
     #[text("Menu")] MenuStory,

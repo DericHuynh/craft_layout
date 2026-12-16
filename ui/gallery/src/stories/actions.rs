@@ -216,7 +216,8 @@ fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 
 const MENU_CASES: &[Case] = &[
     Case { name: "Choose an item", steps: || vec![
-        s("click:File", "Open the menu").check(C::shows("Rename")).check(C::focused("@Rename")),
+        s("click:File", "Open the menu").check(C::shows("Rename")).check(C::focused("@Rename"))
+            .check(C::painted("@Delete", ColorToken::Danger)).check(C::unpainted("@Rename", ColorToken::Danger)).check(C::icons("@Rename", 1)),
         s("click:Delete", "Choose Delete").check(C::text("#Ids::Subject", "Chosen: Delete")).check(C::hides("Rename")),
     ] },
     Case { name: "From the keyboard", steps: || vec![
@@ -225,8 +226,20 @@ const MENU_CASES: &[Case] = &[
         s("key:Enter", "Choose it").check(C::text("#Ids::Subject", "Chosen: Duplicate")),
     ] },
     Case { name: "Not destructive", steps: || [
-        vec![s("click:#Arg::Destructive", "Draw Delete as the others").check(C::checked("#Arg::Destructive", false))],
+        vec![
+            s("click:#Arg::Destructive", "Draw Delete as the others").check(C::checked("#Arg::Destructive", false)),
+            s("click:File", "Open the menu").check(C::unpainted("@Delete", ColorToken::Danger)),
+            s("key:Escape", "Close it").check(C::hides("Rename")),
+        ],
         code_says(&["MenuItem::new(\"Delete\").icon(IconName::Trash))"]),
+    ].concat() },
+    Case { name: "Without icons", steps: || [
+        vec![
+            s("click:#Arg::Icon", "Take the icons off").check(C::checked("#Arg::Icon", false)),
+            s("click:File", "Open the menu").check(C::icons("@Rename", 0)).check(C::icons("@Delete", 0)),
+            s("key:Escape", "Close it").check(C::hides("Rename")),
+        ],
+        code_says(&["MenuItem::new(\"Rename\"))"]),
     ].concat() },
 ];
 

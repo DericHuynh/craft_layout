@@ -284,7 +284,7 @@ pub fn designer<'b>(cx: &mut rx::Ui<'b>, themes: Themes<'b>) -> rx::View<'b> {
         .child(row(ThemeMsg::Base, rx::div().child(TabBar::new(themes.base).id(ThemeIds::Base).segmented().tab(0u8, ThemeMsg::Light).tab(1, ThemeMsg::Dark))))
         .child(row(ThemeMsg::Accent, rx::div().gap_3().child(chips).child(ColorPicker::new(themes.accent).id(ThemeIds::Accent(0)))))
         .child(row(ThemeMsg::Radius, rx::row().items_center().gap_3()
-            .child(Slider::new(themes.radius).id(ThemeIds::Radius).range(0.0, 20.0).step(1.0).flex_1())
+            .child(Slider::new(themes.radius).label(ThemeMsg::Radius).id(ThemeIds::Radius).range(0.0, 20.0).step(1.0).flex_1())
             .child(rx::div().w(px(48.0)).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| ThemeMsg::Px(round(cx[themes.radius]) as u32))))))
         .child(row(ThemeMsg::ApplyTo, rx::row().gap_2().flex_wrap()
             .child(Button::new(ThemeMsg::UseUi).id(ThemeIds::UseUi).outline().icon(IconName::PanelLeft).on_click(move |cx| cx[themes.ui] = Preset::Custom))

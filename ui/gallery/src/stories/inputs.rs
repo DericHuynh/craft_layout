@@ -73,14 +73,14 @@ fn slider<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let shown = cx.input(false);
     let canvas = rx::div().w_full().max_w(px(360.0)).gap_3()
         .child(live(move |cx| (cx[step], cx[shown]), move |_, (step, shown)| {
-            let slider = Slider::new(value).range(0.0, 100.0).step([1.0, 10.0, 25.0][step as usize]).id(Ids::Subject);
+            let slider = Slider::new(value).range(0.0, 100.0).step([1.0, 10.0, 25.0][step as usize]).label(M::Volume).id(Ids::Subject);
             if shown { slider.show_value().into() } else { slider.into() }
         }))
         .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::OutOf(round(cx[value]) as u32, 100))))
         .into();
     let code = cx.derive(move |cx| format!("let value = cx.input({:.0}.0);\nSlider::new(value).range(0.0, 100.0).step({}.0){}", cx[value], [1, 10, 25][cx[step] as usize], if cx[shown] { ".show_value()" } else { "" }));
     Parts { canvas, code, controls: alloc::vec![
-        (Arg::Value, Slider::new(value).range(0.0, 100.0).id(Arg::Value).into()),
+        (Arg::Value, Slider::new(value).range(0.0, 100.0).label(Arg::Value.label()).id(Arg::Value).into()),
         choice(step, Arg::Step, &[M::Percent(1), M::Percent(10), M::Percent(25)]),
         bool_arg(shown, Arg::ShowValue),
     ] }
@@ -102,6 +102,14 @@ const SLIDER_CASES: &[Case] = &[
         ],
         code_says(&[".step(10.0)"]),
     ].concat() },
+    Case { name: "Quarters", steps: || [
+        vec![
+            s("click:25%", "Step by quarters").check(C::selected("25%")),
+            s("click:#Ids::Subject", "Press the middle of the track").check(C::shows("50 of 100")),
+            s("key:Right", "The arrow key steps a quarter").check(C::shows("75 of 100")).check(C::value("Volume", 75.0)),
+        ],
+        code_says(&[".step(25.0)"]),
+    ].concat() },
     Case { name: "Its value beside it", steps: || [
         vec![s("click:#Arg::ShowValue", "Show the value").check(C::shows("40"))],
         code_says(&[".show_value()"]),
@@ -117,11 +125,11 @@ fn rating<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let value = cx.input(3usize);
     let stars = cx.input(5.0f32);
     let canvas = live(move |cx| round(cx[stars]) as u32, move |_, max| rx::div().gap_2().items_center()
-        .child(Rating::new(value).max(max as usize).color(rgb(0xf59e0b)).id(Ids::Subject))
+        .child(Rating::new(value).max(max as usize).color(rgb(0xf59e0b)).label(M::YourRating).id(Ids::Subject))
         .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::OutOf(cx[value] as u32, max))))
         .into());
-    let code = cx.derive(move |cx| format!("let value = cx.input({});\nRating::new(value).max({}).color(rgb(0xf59e0b))", cx[value], round(cx[stars]) as u32));
-    Parts { canvas, code, controls: alloc::vec![(Arg::Stars, Slider::new(stars).range(3.0, 10.0).step(1.0).id(Arg::Stars).into())] }
+    let code = cx.derive(move |cx| format!("let value = cx.input({});\nRating::new(value).max({}).color(rgb(0xf59e0b))\n    .label(\"Your rating\")", cx[value], round(cx[stars]) as u32));
+    Parts { canvas, code, controls: alloc::vec![(Arg::Stars, Slider::new(stars).range(3.0, 10.0).step(1.0).label(Arg::Stars.label()).id(Arg::Stars).into())] }
 }
 
 const RATING_CASES: &[Case] = &[
@@ -550,6 +558,15 @@ const SELECT_CASES: &[Case] = &[
             s("click:@Clear", "Clear it").check(C::text("#Ids::Value", "Chosen: nothing")),
         ],
         code_says(&[".clearable()"]),
+    ].concat() },
+    Case { name: "Search the options", steps: || [
+        vec![
+            s("click:#Arg::Searchable", "Let it be searched").check(C::checked("#Arg::Searchable", true)),
+            s("click:#Ids::Subject", "Open it").check(C::shows("Go")),
+            s("type:has", "Type part of a name").check(C::shows("Haskell")).check(C::hides("Go")),
+            s("key:Enter", "Choose the match").check(C::text("#Ids::Value", "Chosen: Haskell")),
+        ],
+        code_says(&[".searchable(true)"]),
     ].concat() },
     Case { name: "Disabled", steps: || vec![
         s("click:#Arg::Disabled", "Disable it").check(C::checked("#Arg::Disabled", true)),

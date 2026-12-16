@@ -115,6 +115,19 @@ impl Graph<'_> {
         scene
     }
 
+    /// `el`'s subtree alone, painted as the full scene paints it but from
+    /// the window's corner: what a test compares to see that a change
+    /// reached one part of the window.
+    pub(crate) fn paint_subtree(&mut self, el: El) -> Scene {
+        self.flush_texts();
+        let roots = self.flatten_effects();
+        let mut scene = Scene::default();
+        let place = Place::root(self.viewport_px());
+        self.scene_node(el, &Inherited::root(), &place, &mut scene);
+        self.restore_effects(roots);
+        scene
+    }
+
     /// Clear the effect-root marks for a flat paint; `restore_effects` puts
     /// them back.
     pub(crate) fn flatten_effects(&mut self) -> Vec<El> {

@@ -40,7 +40,11 @@ fn create_with(kind: NodeKind, parent: El, style: impl FnOnce(&mut crate::graph:
         let style = style(graph);
         let el = graph.create_shared(kind, parent, before, style)?;
         // A portal's top element: it goes on to where it was opened.
-        if let Some(opener) = opener && graph.overlay == parent { graph.data_mut(el)?.extra_mut().opened_by = Some(opener); }
+        if let Some(opener) = opener && graph.overlay == parent {
+            let extra = graph.data_mut(el)?.extra_mut();
+            extra.opened_by = Some(opener);
+            extra.opened_under = crate::rx::context::subtree_theme();
+        }
         Some(el)
     }).flatten()
 }

@@ -663,6 +663,28 @@ impl Harness {
         graph::with(|graph| graph.paint().resolved(graph.scale)).unwrap_or_default()
     }
 
+    /// What the element `target` names and its subtree paint, alone: a
+    /// visual snapshot of one part of the window, to compare before and
+    /// after a change (`assert_ne!(before, app.paint_of(id))`).
+    #[track_caller]
+    pub fn paint_of<'t>(&self, target: impl Into<Target<'t>>) -> Scene {
+        self.window.enter();
+        settle();
+        let target = target.into();
+        let el = Self::find_in(&target, None).and_then(|f| f.0).unwrap_or_else(|| panic!("{}", Self::miss(&target)));
+        graph::with(|graph| graph.paint_subtree(el).resolved(graph.scale)).unwrap_or_default()
+    }
+
+    /// The theme `target` is styled under: its subtree's
+    /// (`env::provide(env::Theme, ..)`), else the window's.
+    #[track_caller]
+    pub fn theme_at<'t>(&self, target: impl Into<Target<'t>>) -> alloc::rc::Rc<crate::theme::Theme> {
+        self.window.enter();
+        let target = target.into();
+        let el = Self::find_in(&target, None).and_then(|f| f.0).unwrap_or_else(|| panic!("{}", Self::miss(&target)));
+        graph::with(|graph| graph.theme_of(el)).unwrap_or_else(crate::theme::current_theme)
+    }
+
     /// The full scene with scroll offsets kept as whole-device-pixel
     /// `PaintOp::Shift`s, for a renderer that moves operations exactly
     /// (the GPU one).

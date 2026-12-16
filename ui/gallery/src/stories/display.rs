@@ -7,7 +7,7 @@ use craft_ui::rx;
 use craft_ui::rx::components::*;
 use craft_ui::components::{AlertVariant, IconName, Size};
 use crate::round;
-use super::{Spec, Case, Group, Parts, Ids, Arg, M, live, choice, text_arg, bool_arg, quoted, code_says, C, s, see};
+use super::{Spec, Case, Group, Parts, Ids, Arg, M, live, choice, text_arg, bool_arg, quoted, code_says, C, Side, s, see};
 use alloc::vec;
 
 pub(super) const TAG: Spec = Spec {
@@ -70,7 +70,7 @@ fn progress<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         format!("Progress::new(move |cx| cx[done]){variant} // {:.0}", cx[value])
     });
     Parts { canvas, code, controls: alloc::vec![
-        (Arg::Value, Slider::new(value).range(0.0, 100.0).id(Arg::Value).into()),
+        (Arg::Value, Slider::new(value).range(0.0, 100.0).label(Arg::Value.label()).id(Arg::Value).into()),
         choice(variant, Arg::Variant, &[M::DefaultTone, M::Success, M::Warning, M::Danger]),
     ] }
 }
@@ -294,11 +294,16 @@ const TYPOGRAPHY_CASES: &[Case] = &[
         vec![
             see("A section's heading").check(C::shows("The quick brown fox jumps over the lazy dog")),
             s("click:H1", "Make it the page's title").check(C::selected("H1")),
-            s("click:Danger", "In the danger tone").check(C::selected("Danger")),
+            s("click:Danger", "In the danger tone").check(C::selected("Danger")).check(C::painted("#Ids::Subject", ColorToken::Danger)),
             s("click:Quote", "Set it as a quote").check(C::selected("Quote")),
         ],
         code_says(&["Typography::blockquote(", ".danger()"]),
     ].concat() },
+    Case { name: "Muted and accent tones", steps: || vec![
+        see("In the text's own color").check(C::unpainted("#Ids::Subject", ColorToken::MutedForeground)),
+        s("click:Muted", "In the muted tone").check(C::painted("#Ids::Subject", ColorToken::MutedForeground)),
+        s("click:Accent", "In the accent tone").check(C::painted("#Ids::Subject", ColorToken::LinkForeground)).check(C::unpainted("#Ids::Subject", ColorToken::MutedForeground)),
+    ] },
     Case { name: "Edit the text", steps: || vec![
         s("click:#Arg::Text", "Put the caret in the text"),
         s("key:End", "Go to its end"),
@@ -365,14 +370,38 @@ fn toast<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     ] }
 }
 
+/// The first toast shown since the corner was last picked.
+const FIRST_TOAST: &str = "#Ids::Stage / Part::Toaster / ToastId::Auto(1)";
+
 const TOAST_CASES: &[Case] = &[
     Case { name: "Show and undo", steps: || vec![
         s("click:Show toast", "Show a toast").check(C::shows("Moved to trash")),
         s("click:Undo", "Undo from it").check(C::text("#Ids::Subject", "Undone: 1")).check(C::hides("Moved to trash")),
     ] },
     Case { name: "Corner", steps: || [
-        vec![s("click:Top left", "Show toasts at the top left").check(C::selected("Top left"))],
+        vec![
+            s("click:Show toast", "At the bottom right first").check(C::near(FIRST_TOAST, Side::Bottom)).check(C::near(FIRST_TOAST, Side::Right)),
+            s("click:Top left", "Show toasts at the top left").check(C::selected("Top left")),
+            s("click:Show toast", "Show one there").check(C::near(FIRST_TOAST, Side::Top)).check(C::near(FIRST_TOAST, Side::Left)),
+        ],
         code_says(&["ToastPosition::TopLeft"]),
+    ].concat() },
+    Case { name: "Other corners", steps: || [
+        vec![
+            s("click:Bottom left", "At the bottom left").check(C::selected("Bottom left")),
+            s("click:Show toast", "Show one there").check(C::near(FIRST_TOAST, Side::Bottom)).check(C::near(FIRST_TOAST, Side::Left)),
+            s("click:Top right", "At the top right").check(C::selected("Top right")),
+            s("click:Show toast", "Show one there").check(C::near(FIRST_TOAST, Side::Top)).check(C::near(FIRST_TOAST, Side::Right)),
+        ],
+        code_says(&["ToastPosition::TopRight"]),
+    ].concat() },
+    Case { name: "Without its icon", steps: || [
+        vec![
+            s("click:Show toast", "With its icon, in the success color").check(C::painted(FIRST_TOAST, ColorToken::Success)),
+            s("click:#Arg::Icon", "No icon").check(C::checked("#Arg::Icon", false)),
+            s("click:Show toast", "Show one without").check(C::unpainted("#Ids::Stage / Part::Toaster / ToastId::Auto(2)", ColorToken::Success)),
+        ],
+        code_says(&[".no_icon()"]),
     ].concat() },
     Case { name: "Without its button", steps: || vec![
         s("click:#Arg::Action", "No undo button").check(C::checked("#Arg::Action", false)),

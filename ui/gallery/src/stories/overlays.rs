@@ -6,7 +6,7 @@ use craft_ui::prelude::*;
 use craft_ui::rx;
 use craft_ui::rx::components::*;
 use craft_ui::components::{Edge, IconName};
-use super::{Spec, Case, Group, Parts, Ids, Arg, M, live, choice, bool_arg, code_says, C, s, see};
+use super::{Spec, Case, Group, Parts, Ids, Arg, M, live, choice, bool_arg, code_says, C, Side, s, see};
 use alloc::vec;
 
 /// What the last action did, under the canvas.
@@ -54,6 +54,16 @@ const DIALOG_CASES: &[Case] = &[
         s("click:Edit profile", "Open it again").check(C::shows("Profile")),
         s("click:Cancel", "Cancel closes it too").check(C::hides("Profile")).check(C::text("#Ids::Value", "Chosen: nothing")),
     ] },
+    Case { name: "Near the top, or centered", steps: || [
+        vec![
+            s("click:Edit profile", "Open the dialog").check(C::near("@Profile", Side::Top)),
+            s("key:Escape", "Close it").check(C::hides("Profile")),
+            s("click:#Arg::Centered", "Center it").check(C::checked("#Arg::Centered", true)),
+            s("click:Edit profile", "Open it again").check(C::near("@Profile", Side::Middle)),
+            s("key:Escape", "Close it").check(C::hides("Profile")),
+        ],
+        code_says(&[".centered()"]),
+    ].concat() },
 ];
 
 pub(super) const ALERT_DIALOG: Spec = Spec {
@@ -88,6 +98,16 @@ const ALERT_DIALOG_CASES: &[Case] = &[
         s("click:Delete project", "Ask to delete").check(C::shows("Delete this project?")),
         s("click:Delete", "Confirm").check(C::hides("Delete this project?")).check(C::text("#Ids::Value", "Deleted")),
     ] },
+    Case { name: "Danger, or not", steps: || [
+        vec![
+            s("click:Delete project", "Ask to delete").check(C::painted("@Delete", ColorToken::Danger)),
+            s("key:Escape", "Close it").check(C::hides("Delete this project?")),
+            s("click:#Arg::Danger", "Not a dangerous action").check(C::checked("#Arg::Danger", false)),
+            s("click:Delete project", "Ask again").check(C::unpainted("@Delete", ColorToken::Danger)),
+            s("key:Escape", "Close it").check(C::hides("Delete this project?")),
+        ],
+        code_says(&[".ok_text(\"Delete\")\n"]),
+    ].concat() },
 ];
 
 pub(super) const POPOVER: Spec = Spec {
@@ -172,16 +192,24 @@ fn sheet<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
 
 const SHEET_CASES: &[Case] = &[
     Case { name: "Open and close", steps: || vec![
-        s("click:Show cart", "Open the sheet").check(C::shows("Your cart")).check(C::shows("Two items, ready to order.")),
+        s("click:Show cart", "Open the sheet").check(C::shows("Your cart")).check(C::shows("Two items, ready to order.")).check(C::near("@Your cart", Side::Right)),
         s("key:Escape", "Escape closes it").check(C::hides("Two items, ready to order.")),
     ] },
     Case { name: "From another edge", steps: || [
         vec![
             s("click:Bottom", "Slide it up from the bottom").check(C::selected("Bottom")),
-            s("click:Show cart", "Open the sheet").check(C::shows("Your cart")),
+            s("click:Show cart", "Open the sheet").check(C::shows("Your cart")).check(C::near("@Your cart", Side::Bottom)),
             s("key:Escape", "Close it").check(C::hides("Your cart")),
         ],
         code_says(&["Edge::Bottom"]),
+    ].concat() },
+    Case { name: "From the left", steps: || [
+        vec![
+            s("click:Left", "Slide it in from the left").check(C::selected("Left")),
+            s("click:Show cart", "Open the sheet").check(C::near("@Your cart", Side::Left)),
+            s("key:Escape", "Close it").check(C::hides("Your cart")),
+        ],
+        code_says(&["Edge::Left"]),
     ].concat() },
 ];
 

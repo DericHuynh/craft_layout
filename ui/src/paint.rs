@@ -302,6 +302,33 @@ pub struct Scene {
 }
 
 impl Scene {
+    /// Every color it draws with, in paint order: fills (a gradient's
+    /// stops), visible borders, shadows, text, paths and icons. What a test
+    /// checks a part's appearance against (`Check::Painted`).
+    pub fn colors(&self) -> Vec<Rgba> {
+        let mut out = Vec::new();
+        for op in &self.ops {
+            match op {
+                PaintOp::Quad { background, border, border_color, shadows, .. } => {
+                    match background {
+                        Some(Background::Solid(c)) => out.push(*c),
+                        Some(Background::Linear(_, stops) | Background::Radial(_, stops) | Background::Conic(_, _, stops)) => out.extend(stops.iter().map(|s| s.1)),
+                        None => {}
+                    }
+                    out.extend(border.iter().zip(border_color).filter(|(w, _)| **w > 0.0).map(|(_, c)| *c));
+                    out.extend(shadows.iter().map(|s| s.color));
+                }
+                PaintOp::Glyphs { color, .. } | PaintOp::Icon { color, .. } => out.push(*color),
+                PaintOp::Path { fill, stroke, .. } => out.extend(fill.iter().copied().chain(stroke.map(|s| s.0))),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// How many icons it draws.
+    pub fn icons(&self) -> usize { self.ops.iter().filter(|op| matches!(op, PaintOp::Icon { .. })).count() }
+
     /// This scene with its `Shift`s folded into the coordinates (at `scale`
     /// device pixels per logical pixel): every operation where it lands, in
     /// logical pixels, and no `Shift`. The 2D canvas draws these.

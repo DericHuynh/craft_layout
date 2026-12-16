@@ -270,6 +270,29 @@ impl Graph<'_> {
         }
     }
 
+    /// The theme `el` is styled under: the subtree theme recorded nearest
+    /// at or above it on its logical path (through a portal to where it was
+    /// opened), by a token reader or a portal's top, else by the first token
+    /// reader inside it, else the window's. A reader that recorded none (a
+    /// template's, built once for every place) says nothing either way.
+    /// Inside is the last resort: a part can restyle its content's tokens (a
+    /// button's text over its fill).
+    pub(crate) fn theme_of(&self, el: El) -> Rc<crate::theme::Theme> {
+        let extra = |el: El| self.tree.context(el).and_then(|data| data.extra());
+        let reader = |el: El| extra(el).and_then(|extra| extra.themed.as_deref()).and_then(|t| t.theme.as_ref());
+        let mut at = Some(el);
+        while let Some(el) = at {
+            if let Some(theme) = reader(el).or_else(|| extra(el).and_then(|extra| extra.opened_under.as_ref())) { return theme.now(); }
+            at = extra(el).and_then(|extra| extra.opened_by).or_else(|| self.parent(el));
+        }
+        let mut stack: Vec<El> = self.children(el).into_iter().rev().collect();
+        while let Some(at) = stack.pop() {
+            if let Some(theme) = reader(at) { return theme.now(); }
+            stack.extend(self.children(at).into_iter().rev());
+        }
+        crate::theme::current_theme()
+    }
+
     /// A subtree's theme changed: the token readers resolve again at the
     /// next `restyle_themed`, each under its subtree theme.
     pub(crate) fn subtree_theme_changed(&mut self) { self.themed_stale = true; }

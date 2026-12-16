@@ -268,6 +268,9 @@ pub(crate) struct Extra {
     /// The element that opened the portal this one is the top of: where
     /// app events go on from it (`logical_path`).
     pub opened_by: Option<El>,
+    /// A portal top's subtree theme where it was opened (its tree parent,
+    /// the overlay, is under the window's): what `Graph::theme_of` reads.
+    pub opened_under: Option<crate::theme::RxTheme>,
     pub group: Option<crate::name::NameId>,
     /// Its peer name: later siblings style themselves by its states.
     pub peer: Option<crate::name::NameId>,

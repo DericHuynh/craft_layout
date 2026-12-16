@@ -279,6 +279,13 @@ pub struct A11yNode {
     pub scroll: Option<(f32, f32)>,
 }
 
+impl A11yNode {
+    /// Its element's id in its text form, as scripts and the web mirror's
+    /// `data-testid` write it (`Arg::Size`, `Page::Issues / Issues::Row(42)`),
+    /// if it has one.
+    pub fn key(&self) -> Option<alloc::string::String> { self.element_id.map(|id| alloc::format!("{id}")) }
+}
+
 /// A state an element is in: what styles ask about (`.when(state, ..)`), and,
 /// for checked, selected, expanded and disabled, what assistive technology
 /// reads. The pointer and focus states are the graph's; the others are set

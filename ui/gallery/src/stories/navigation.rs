@@ -25,7 +25,7 @@ fn stepper<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let step = cx.input(1.0f32);
     cx.effect(move |cx| round(cx[step]) as usize, move |cx, s| cx[current] = s);
     let code = cx.derive(move |cx| format!("let current = cx.input({});\nStepper::new(current){}\n    .steps([Step::new(\"Cart\"), Step::new(\"Shipping\"),\n            Step::new(\"Payment\"), Step::new(\"Done\")])", cx[current], if cx[vertical] { ".vertical()" } else { "" }));
-    Parts { canvas, code, controls: alloc::vec![(Arg::Step, Slider::new(step).range(0.0, 3.0).step(1.0).id(Arg::Step).into()), bool_arg(vertical, Arg::Vertical)] }
+    Parts { canvas, code, controls: alloc::vec![(Arg::Step, Slider::new(step).range(0.0, 3.0).step(1.0).label(Arg::Step.label()).id(Arg::Step).into()), bool_arg(vertical, Arg::Vertical)] }
 }
 
 const STEPPER_CASES: &[Case] = &[

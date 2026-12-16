@@ -608,7 +608,9 @@ impl Recipe<Typography> for Kit {
             TextTone::Default => look,
             TextTone::Muted => look.text_color(c.muted_foreground),
             TextTone::Danger => look.text_color(c.danger),
-            TextTone::Accent => look.text_color(c.primary),
+            // The theme's accent as it reads on its background (the links' color):
+            // its primary is often the foreground's own near-black or near-white.
+            TextTone::Accent => look.text_color(c.link),
         }
     }
 }

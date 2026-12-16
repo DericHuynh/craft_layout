@@ -4257,3 +4257,302 @@ mod separator {
         assert_eq!(app.accessibility().iter().filter(|n| n.name == "or").count(), 1, "its words are read once");
     }
 }
+
+// ---------------------------------------------------------------- number input
+
+mod number_input {
+    //! A field for a number: the region's display form at rest, a plain
+    //! edit form while typing.
+    use super::*;
+
+    fn harness() -> (Harness, Rc<Cell<f64>>) {
+        let seen = Rc::new(Cell::new(0.0));
+        let s = seen.clone();
+        let app = Harness::rx(300.0, 120.0, move |cx| {
+            let amount = cx.input(12.5f64);
+            cx.effect(move |cx| cx[amount], move |_, v| s.set(v));
+            // A button after it, for Tab to leave the field.
+            column().child(NumberInput::new(amount).fraction_digits(2).label(Text::untranslated("Amount")).id(Ids::A)).child(Button::new(Text::untranslated("Next"))).into()
+        });
+        (app, seen)
+    }
+
+    #[test]
+    fn at_rest_it_shows_the_value_with_its_digits() {
+        let (app, seen) = harness();
+        assert_eq!(seen.get(), 12.5);
+        assert_eq!(app.value("@Amount"), "12.50");
+        assert_eq!(node(&app, Role::TextInput).name, "Amount", "named by its label");
+    }
+
+    #[test]
+    fn what_is_typed_sets_the_value_and_leaving_formats_it() {
+        let (mut app, seen) = harness();
+        app.focus("@Amount").press_with(Key::Char('a'), Modifiers { control: true, ..Modifiers::default() });
+        app.type_text("42");
+        assert_eq!(seen.get(), 42.0, "the value follows as it reads as a number");
+        app.press(Key::Tab);
+        assert_eq!(app.value("@Amount"), "42.00");
+    }
+
+    #[test]
+    fn what_does_not_read_as_a_number_leaves_the_value() {
+        let (mut app, seen) = harness();
+        app.focus("@Amount").press_with(Key::Char('a'), Modifiers { control: true, ..Modifiers::default() });
+        app.type_text("4");
+        app.type_text("x");
+        assert_eq!(seen.get(), 4.0, "the last number it read");
+        app.press(Key::Tab);
+        assert_eq!(app.value("@Amount"), "4.00", "leaving shows the value, not the stray text");
+    }
+}
+
+// ---------------------------------------------------------------- tag
+
+mod tag {
+    //! A short label in a variant's colors.
+    use super::*;
+    use craft_ui::script::Check;
+
+    #[test]
+    fn it_shows_its_text_in_its_variants_color() {
+        let app = Harness::rx(300.0, 100.0, |_| {
+            row().gap_2()
+                .child(div().id(Ids::A).child(Tag::new(Text::untranslated("Beta")).danger()))
+                .child(div().id(Ids::B).child(Tag::new(Text::untranslated("New")).success()))
+                .into()
+        });
+        assert!(app.exists("Beta") && app.exists("New"));
+        Check::painted("#Ids::A", ColorToken::Danger).holds(&app).unwrap();
+        Check::unpainted("#Ids::A", ColorToken::Success).holds(&app).unwrap();
+        Check::painted("#Ids::B", ColorToken::Success).holds(&app).unwrap();
+    }
+
+    #[test]
+    fn it_is_as_wide_as_its_text_and_not_a_control() {
+        let app = Harness::rx(300.0, 100.0, |_| row().child(div().id(Ids::A).child(Tag::new(Text::untranslated("Beta")))).into());
+        let (tag, text) = (app.bounds(Ids::A), app.bounds("Beta"));
+        assert!(tag.width > text.width && tag.width < text.width + 40.0, "hugs its text: {tag:?} around {text:?}");
+        assert!(app.accessibility().iter().all(|n| !n.focusable), "nothing to tab to");
+    }
+}
+
+// ---------------------------------------------------------------- skeleton
+
+mod skeleton {
+    //! A block that stands in for content while it loads.
+    use super::*;
+    use craft_ui::script::Check;
+
+    #[test]
+    fn it_fills_its_size_in_the_skeleton_color() {
+        let app = Harness::rx(300.0, 100.0, |_| row().child(skeleton().id(Ids::A).w(px(120.0)).h(px(12.0))).into());
+        let b = app.bounds(Ids::A);
+        assert_eq!((b.width, b.height), (120.0, 12.0));
+        Check::painted("#Ids::A", ColorToken::Skeleton).holds(&app).unwrap();
+        assert!(app.accessibility().iter().all(|n| n.name.is_empty()), "nothing to read");
+    }
+
+    #[test]
+    fn it_pulses_over_time() {
+        let mut app = Harness::rx(300.0, 100.0, |_| row().child(skeleton().id(Ids::A).w(px(120.0))).into());
+        let first = app.computed_style(Ids::A).opacity;
+        app.advance(1000.0);
+        let half = app.computed_style(Ids::A).opacity;
+        assert!((first - half).abs() > 0.2, "half a beat later it is fainter or stronger: {first} then {half}");
+        assert!((0.5..=1.0).contains(&first) && (0.5..=1.0).contains(&half), "never gone");
+    }
+}
+
+// ---------------------------------------------------------------- header
+
+mod header {
+    //! A bar with navigation before a centered title and actions after.
+    use super::*;
+
+    fn harness() -> (Harness, Rc<Cell<u32>>) {
+        let backs = Rc::new(Cell::new(0));
+        let b = backs.clone();
+        let app = Harness::rx(400.0, 120.0, move |_| {
+            div().w(px(400.0)).id(Ids::A).child(Header::new()
+                .start(Button::new(Text::untranslated("Back")).ghost().on_click(move |_| b.set(b.get() + 1)))
+                .title(Text::untranslated("Inbox"))
+                .end(Button::new(Text::untranslated("Edit")).ghost()))
+                .into()
+        });
+        (app, backs)
+    }
+
+    #[test]
+    fn start_title_and_end_read_in_order_and_the_title_is_a_heading() {
+        let (app, _) = harness();
+        let (back, title, edit) = (app.bounds("Back"), app.bounds("Inbox"), app.bounds("Edit"));
+        assert!(back.x < title.x && title.x < edit.x, "start, title, end");
+        let middle = title.x + title.width / 2.0;
+        assert!((middle - 200.0).abs() < 1.0, "the title is centered: {middle}");
+        assert!(app.accessibility().iter().any(|n| matches!(n.role, Role::Heading(_)) && n.name == "Inbox"));
+    }
+
+    #[test]
+    fn its_buttons_work() {
+        let (mut app, backs) = harness();
+        app.click("Back");
+        assert_eq!(backs.get(), 1);
+    }
+}
+
+// ---------------------------------------------------------------- menu bar
+
+mod menu_bar {
+    //! A row of menus, as at the top of a desktop window.
+    use super::*;
+
+    fn harness() -> (Harness, Rc<std::cell::RefCell<Vec<&'static str>>>) {
+        let chosen = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let c = chosen.clone();
+        let app = Harness::rx(400.0, 300.0, move |_| {
+            let item = move |label: &'static str| { let c = c.clone(); MenuItem::new(Text::untranslated(label)).on_click(move |_| c.borrow_mut().push(label)) };
+            let item2 = item.clone();
+            MenuBar::new().id(Ids::A)
+                .menu(Text::untranslated("File"), move |m| m.entry(item("New")).entry(item("Open")))
+                .menu(Text::untranslated("Edit"), move |m| m.entry(item2("Undo")).entry(item2("Redo")))
+                .into()
+        });
+        (app, chosen)
+    }
+
+    #[test]
+    fn a_title_opens_its_menu_and_an_item_runs() {
+        let (mut app, chosen) = harness();
+        assert!(!app.exists("Open"));
+        app.click("File");
+        assert!(app.exists("Open"));
+        assert!(app.accessibility().iter().any(|n| n.role == Role::MenuBar), "a menubar to assistive technology");
+        app.click("Open");
+        assert_eq!(*chosen.borrow(), ["Open"]);
+        assert!(!app.exists("New"), "choosing closes it");
+    }
+
+    #[test]
+    fn the_arrows_move_between_menus_and_escape_closes() {
+        let (mut app, chosen) = harness();
+        app.click("File");
+        app.press(Key::Right);
+        assert!(app.exists("Redo") && !app.exists("New"), "the next menu opens in its place");
+        app.press(Key::Left);
+        assert!(app.exists("New") && !app.exists("Redo"));
+        app.press(Key::Escape);
+        assert!(!app.exists("New"));
+        assert!(chosen.borrow().is_empty());
+    }
+}
+
+// ---------------------------------------------------------------- alert dialog
+
+mod alert_dialog {
+    //! A question that needs an answer before anything else.
+    use super::*;
+    use craft_ui::script::Check;
+
+    fn harness(danger: bool) -> (Harness, Rc<Cell<Option<bool>>>) {
+        let answer = Rc::new(Cell::new(None));
+        let (ok, no) = (answer.clone(), answer.clone());
+        let app = Harness::rx(600.0, 400.0, move |cx| {
+            let open = cx.input(true);
+            let a = AlertDialog::new(open).id(Ids::A).title(Text::untranslated("Delete it?")).ok_text(Text::untranslated("Delete"))
+                .on_ok(move |_| ok.set(Some(true))).on_cancel(move |_| no.set(Some(false)));
+            if danger { a.danger().into() } else { a.into() }
+        });
+        (app, answer)
+    }
+
+    #[test]
+    fn ok_and_cancel_answer_it() {
+        let (mut app, answer) = harness(false);
+        assert_eq!(node(&app, Role::AlertDialog).name, "Delete it?");
+        app.click("Cancel");
+        assert_eq!(answer.get(), Some(false));
+        app.advance(500.0);
+        assert!(!app.exists("Delete it?"));
+        let (mut app, answer) = harness(false);
+        app.click("Delete");
+        assert_eq!(answer.get(), Some(true));
+    }
+
+    #[test]
+    fn under_a_subtree_theme_its_colors_are_that_themes() {
+        let app = Harness::rx(600.0, 400.0, |cx| {
+            let open = cx.input(true);
+            env::provide(env::Theme, Theme::dark().into(), move |_| AlertDialog::new(open).title(Text::untranslated("Delete it?")).ok_text(Text::untranslated("Delete")).danger())
+        });
+        assert_eq!(app.theme_at("@Delete").color(ColorToken::Danger), Theme::dark().color(ColorToken::Danger), "the dialog's theme, through its portal");
+        Check::painted("@Delete", ColorToken::Danger).holds(&app).unwrap();
+    }
+
+    #[test]
+    fn a_dangerous_one_draws_its_ok_in_the_danger_color() {
+        let (app, _) = harness(true);
+        Check::painted("@Delete", ColorToken::Danger).holds(&app).unwrap();
+        Check::unpainted("@Cancel", ColorToken::Danger).holds(&app).unwrap();
+        let (app, _) = harness(false);
+        Check::unpainted("@Delete", ColorToken::Danger).holds(&app).unwrap();
+    }
+}
+
+// ---------------------------------------------------------------- script checks of appearance
+
+mod appearance_checks {
+    //! The script checks of how a part looks and where it is: by color
+    //! token, icon count and side of the window.
+    use super::*;
+    use craft_ui::components::Notification;
+    use craft_ui::script::{Check, Side};
+
+    fn toasts_at(position: ToastPosition) -> Harness {
+        let mut app = Harness::rx(800.0, 600.0, move |cx| {
+            let toasts = Toasts::new(cx);
+            column().p_4()
+                .child(Button::new(Text::untranslated("Save")).on_click(move |cx| { toasts.push(cx, Notification::success(Text::untranslated("Saved."))); }))
+                .child(toaster_at(toasts, position))
+                .into()
+        });
+        app.click("Save");
+        app.advance(500.0);
+        app
+    }
+
+    #[test]
+    fn a_toast_is_targeted_by_its_id_and_placed_toward_its_corner() {
+        let app = toasts_at(ToastPosition::TopLeft);
+        let toast = "#Part::Toaster / ToastId::Auto(1)";
+        assert!(app.exists(toast), "{:?}", app.accessibility().iter().filter_map(|n| n.key()).collect::<Vec<_>>());
+        Check::near(toast, Side::Top).holds(&app).unwrap();
+        Check::near(toast, Side::Left).holds(&app).unwrap();
+        assert!(Check::near(toast, Side::Right).holds(&app).is_err());
+        assert!(Check::near(toast, Side::Middle).holds(&app).is_err());
+        let app = toasts_at(ToastPosition::BottomRight);
+        Check::near(toast, Side::Bottom).holds(&app).unwrap();
+        Check::near(toast, Side::Right).holds(&app).unwrap();
+    }
+
+    #[test]
+    fn colors_and_icons_are_read_from_what_the_part_draws() {
+        let app = toasts_at(ToastPosition::TopLeft);
+        let toast = "#Part::Toaster / ToastId::Auto(1)";
+        Check::painted(toast, ColorToken::Success).holds(&app).unwrap();
+        let err = Check::painted(toast, ColorToken::Danger).holds(&app).unwrap_err();
+        assert!(err.contains("success"), "a miss names the tokens it does draw: {err}");
+        Check::unpainted(toast, ColorToken::Danger).holds(&app).unwrap();
+        assert!(Check::icons(toast, 0).holds(&app).is_err(), "its kind's icon");
+    }
+
+    #[test]
+    fn a_dialog_in_the_middle_reads_as_the_middle() {
+        let app = Harness::rx(800.0, 600.0, |cx| {
+            let open = cx.input(true);
+            Dialog::new(open).title(Text::untranslated("Profile")).centered().into()
+        });
+        Check::near("@Profile", Side::Middle).holds(&app).unwrap();
+        assert!(Check::near("@Profile", Side::Left).holds(&app).is_err(), "neither side");
+    }
+}

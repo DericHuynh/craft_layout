@@ -74,6 +74,35 @@ pub enum Check {
     /// The target is laid out this many times as wide as it is tall,
     /// within a hundredth.
     Aspect(&'static str, f32),
+    /// The target (with what is inside it) draws with the color of this
+    /// token where it is, or not: a destructive item in `Danger`, a
+    /// selected tab in `Primary`.
+    Painted(&'static str, crate::theme::ColorToken, bool),
+    /// The target (with what is inside it) draws this many icons.
+    Icons(&'static str, usize),
+    /// The target is placed toward this side of the window.
+    Near(&'static str, Side),
+}
+
+/// Where in the window a target is placed ([`Check::Near`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    /// Nearer the top than the bottom.
+    Top,
+    /// Nearer the bottom than the top.
+    Bottom,
+    /// Nearer the left than the right.
+    Left,
+    /// Nearer the right than the left.
+    Right,
+    /// Centered both ways, within a tenth of the window.
+    Middle,
+}
+
+impl Side {
+    fn name(self) -> &'static str {
+        match self { Side::Top => "the top", Side::Bottom => "the bottom", Side::Left => "the left", Side::Right => "the right", Side::Middle => "the middle" }
+    }
 }
 
 impl Check {
@@ -98,6 +127,14 @@ impl Check {
     pub const fn value(name: &'static str, value: f32) -> Check { Check::Value(name, value) }
     /// The target is `ratio` times as wide as it is tall.
     pub const fn aspect(target: &'static str, ratio: f32) -> Check { Check::Aspect(target, ratio) }
+    /// The target draws with `token`'s color.
+    pub const fn painted(target: &'static str, token: crate::theme::ColorToken) -> Check { Check::Painted(target, token, true) }
+    /// The target draws nothing in `token`'s color.
+    pub const fn unpainted(target: &'static str, token: crate::theme::ColorToken) -> Check { Check::Painted(target, token, false) }
+    /// The target is placed toward `side` of the window.
+    pub const fn near(target: &'static str, side: Side) -> Check { Check::Near(target, side) }
+    /// The target draws `count` icons.
+    pub const fn icons(target: &'static str, count: usize) -> Check { Check::Icons(target, count) }
 
     /// Whether it holds in `harness` now; if not, what was found.
     pub fn holds(&self, harness: &Harness) -> Result<(), String> {
@@ -116,7 +153,7 @@ impl Check {
             Check::Contains(target, part) => match harness.try_text(target_of(target)) {
                 Some(got) if got.contains(part) => Ok(()),
                 Some(got) => Err(alloc::format!("{target} says {got:?}, without {part:?}")),
-                None => Err(alloc::format!("nothing matches {target}")),
+                None => Err(missing(harness, target)),
             },
             Check::Selected(name) => { let n = named(name, |n| n.selected == Some(true))?; if n.selected == Some(true) { Ok(()) } else { Err(alloc::format!("{name:?} is not selected")) } }
             Check::Checked(name, on) => { let n = named(name, |n| n.checked.is_some())?; if n.checked == Some(on) { Ok(()) } else { Err(alloc::format!("{name:?} is {:?}, not checked {on}", n.checked)) } }
@@ -128,15 +165,45 @@ impl Check {
             Check::Text(target, want) => match harness.try_text(target_of(target)) {
                 Some(got) if got == want => Ok(()),
                 Some(got) => Err(alloc::format!("{target} says {got:?}, not {want:?}")),
-                None => Err(alloc::format!("nothing matches {target}")),
+                None => Err(missing(harness, target)),
             },
-            Check::Shows(target) => if harness.exists(target_of(target)) { Ok(()) } else { Err(alloc::format!("nothing matches {target}")) },
+            Check::Shows(target) => if harness.exists(target_of(target)) { Ok(()) } else { Err(missing(harness, target)) },
             Check::Hides(target) => if harness.exists(target_of(target)) { Err(alloc::format!("{target} is still shown")) } else { Ok(()) },
             Check::Aspect(target, want) => {
-                if !harness.exists(target_of(target)) { return Err(alloc::format!("nothing matches {target}")); }
+                if !harness.exists(target_of(target)) { return Err(missing(harness, target)); }
                 let b = harness.bounds(target_of(target));
                 let got = if b.height > 0.0 { b.width / b.height } else { f32::INFINITY };
                 if (got - want).abs() <= want * 0.01 { Ok(()) } else { Err(alloc::format!("{target} is {} by {}, {got:.3} to 1, not {want:.3}", b.width, b.height)) }
+            }
+            Check::Painted(target, token, want) => {
+                if !harness.exists(target_of(target)) { return Err(missing(harness, target)); }
+                let theme = harness.theme_at(target_of(target));
+                let colors = harness.paint_of(target_of(target)).colors();
+                match (colors.contains(&theme.color(token)), want) {
+                    (true, true) | (false, false) => Ok(()),
+                    (false, true) => Err(alloc::format!("{target} draws nothing in {}; it draws {}", token.name(), Drawn(&colors, &theme))),
+                    (true, false) => Err(alloc::format!("{target} draws in {}", token.name())),
+                }
+            }
+            Check::Icons(target, want) => {
+                if !harness.exists(target_of(target)) { return Err(missing(harness, target)); }
+                let got = harness.paint_of(target_of(target)).icons();
+                if got == want { Ok(()) } else { Err(alloc::format!("{target} draws {got} icons, not {want}")) }
+            }
+            Check::Near(target, side) => {
+                if !harness.exists(target_of(target)) { return Err(missing(harness, target)); }
+                let b = harness.bounds(target_of(target));
+                let view = crate::viewport();
+                let (left, right) = (b.x, view.x - (b.x + b.width));
+                let (top, bottom) = (b.y, view.y - (b.y + b.height));
+                let held = match side {
+                    Side::Top => top < bottom,
+                    Side::Bottom => bottom < top,
+                    Side::Left => left < right,
+                    Side::Right => right < left,
+                    Side::Middle => (left - right).abs() <= view.x * 0.1 && (top - bottom).abs() <= view.y * 0.1,
+                };
+                if held { Ok(()) } else { Err(alloc::format!("{target} is at {} {} ({} by {}) in a {} by {} window, not toward {}", b.x, b.y, b.width, b.height, view.x, view.y, side.name())) }
             }
             Check::Focused(target) => if harness.exists(target_of(target)) && harness.is_focused(target_of(target)) { Ok(()) } else { Err(alloc::format!("{target} does not have focus")) },
         }
@@ -157,7 +224,38 @@ impl core::fmt::Display for Check {
             Check::Expanded(name, open) => write!(f, "{name} is {}", if open { "expanded" } else { "collapsed" }),
             Check::Value(name, value) => write!(f, "{name} has value {value}"),
             Check::Aspect(target, ratio) => write!(f, "{target} is {ratio} to 1"),
+            Check::Painted(target, token, true) => write!(f, "{target} draws in {}", token.name()),
+            Check::Painted(target, token, false) => write!(f, "{target} draws nothing in {}", token.name()),
+            Check::Near(target, side) => write!(f, "{target} is toward {}", side.name()),
+            Check::Icons(target, count) => write!(f, "{target} draws {count} icon{}", if count == 1 { "" } else { "s" }),
         }
+    }
+}
+
+/// Why `target` matched nothing: for an id, the live ids like it (the same
+/// last part but for its arguments), which shows a wrong key or scope.
+fn missing(harness: &Harness, target: &str) -> String {
+    let Some(id) = target.strip_prefix('#') else { return alloc::format!("nothing matches {target}") };
+    let last = id.rsplit(" / ").next().unwrap_or(id);
+    let stem = last.split('(').next().unwrap_or(last);
+    let mut like: Vec<String> = harness.accessibility().iter().filter_map(|n| n.key()).filter(|k| k.contains(stem)).collect();
+    like.dedup();
+    if like.is_empty() { alloc::format!("nothing matches {target}") } else { alloc::format!("nothing matches {target}; there are {}", like.join(", ")) }
+}
+
+/// Colors drawn, once each, by the tokens they are in `theme` (else as
+/// colors): for a failure message.
+struct Drawn<'a>(&'a [crate::style::Rgba], &'a crate::theme::Theme);
+
+impl core::fmt::Display for Drawn<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let mut seen: Vec<String> = Vec::new();
+        for c in self.0 {
+            let tokens: Vec<&str> = crate::theme::ColorToken::ALL.iter().filter(|t| self.1.color(**t) == *c).map(|t| t.name()).collect();
+            let said = if tokens.is_empty() { alloc::format!("{c:?}") } else { tokens.join(" or ") };
+            if !seen.contains(&said) { seen.push(said); }
+        }
+        if seen.is_empty() { f.write_str("nothing") } else { f.write_str(&seen.join(", ")) }
     }
 }
 
