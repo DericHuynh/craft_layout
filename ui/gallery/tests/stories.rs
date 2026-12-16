@@ -79,3 +79,45 @@ fn the_search_narrows_the_explorer() {
     assert!(shown(&mut app, "Slider"), "a match stays");
     assert!(!shown(&mut app, "Tasks") && !shown(&mut app, "Dashboard") && !shown(&mut app, "Checkbox"), "the rest go");
 }
+
+/// Every story's test passes: opened as a person would, its script done
+/// to the canvas step by step.
+#[test]
+fn every_story_script_passes() {
+    let mut failures = Vec::new();
+    for story in Story::ALL {
+        let mut app = WebApp::rx(1280.0, 900.0, gallery);
+        app.frame(0.0);
+        app.harness().click(story);
+        app.harness().advance(400.0);
+        if let Err(e) = app.harness().play(&craft_ui_gallery::script(story)) { failures.push(e); }
+    }
+    assert!(failures.is_empty(), "{} failed:\n{}", failures.len(), failures.join("\n"));
+}
+
+/// Run test plays a story's script live: the window follows each step
+/// on its clock, and every step passes.
+#[test]
+fn the_test_tab_plays_a_story_live() {
+    let mut app = WebApp::rx(1280.0, 900.0, gallery);
+    app.check_frames();
+    app.frame(0.0);
+    app.harness().click(Story::Button);
+    app.harness().advance(400.0);
+    // Changed first: the test starts from the story as it opens.
+    app.harness().click("Ghost");
+    app.harness().click("#Ids::Run");
+    let mut now = 1000.0;
+    let mut ringed = false;
+    for _ in 0..200 {
+        now += 100.0;
+        app.frame(now);
+        let p = craft_ui::script::progress();
+        ringed |= p.as_ref().is_some_and(|p| p.target.is_some());
+        if p.as_ref().is_some_and(|p| p.done) { break; }
+    }
+    let p = craft_ui::script::progress().expect("a script played");
+    assert!(p.passed(), "{p:?}");
+    assert!(ringed, "the window showed where steps act");
+    assert!(app.harness().exists("Passed"));
+}

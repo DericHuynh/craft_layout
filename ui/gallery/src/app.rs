@@ -216,8 +216,12 @@ fn shell<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
         }));
         content = content.child(rx::div().style_with(move |cx, s| if cx[open] == Open::Page(this) { s } else { s.hidden() }).child(mounted));
     }
+    // A story is built afresh when its test runs (`runs`), so the test
+    // starts where the suite's does.
+    let runs = cx.input(0u32);
     for story in Story::ALL {
-        content = content.child(rx::show(move |cx| cx[open] == Open::Story(story)).then(move |rx::Row { cx, .. }| stories::view(cx, story, narrow.within(), themes.within())));
+        content = content.child(rx::for_each(move |cx| if cx[open] == Open::Story(story) { alloc::vec![cx[runs]] } else { alloc::vec![] }).key(|r: &u32| *r)
+            .row(move |rx::Row { cx, .. }| stories::view(cx, story, narrow.within(), themes.within(), runs.within())));
     }
     content = content.child(rx::show(move |cx| cx[open] == Open::Designer).then(move |rx::Row { cx, .. }| themes::designer(cx, themes.within())));
     let settings = Settings { themes, compact };
@@ -237,7 +241,9 @@ fn shell<'b>(cx: &mut rx::Ui<'b>) -> rx::View<'b> {
                 .child(content).mx_auto()).flex_1())
         .child(rx::show(move |cx| cx[narrow]).then(move |_| tab_bar(nav.within()).into()))
         .child(rx::show(move |cx| cx[narrow]).then(move |_| browse_sheet(nav.within(), settings.within())))
-        .child(rx::components::toaster(toasts)))
+        .child(rx::components::toaster(toasts))
+        // A story's test, played live: where each step acts and how it went.
+        .child(craft_ui::script::follow()))
 }
 
 impl FlashScope {

@@ -16,6 +16,9 @@ use crate::paint::{Bounds, Scene, to_svg};
 
 crate::local::window_local! {
     static CLOCK: core::cell::Cell<f64> = core::cell::Cell::new(0.0);
+    /// A live script's step is being done (its input advances the clock
+    /// too: no step within a step).
+    static PLAYING: core::cell::Cell<bool> = core::cell::Cell::new(false);
 }
 
 /// The animation clock in milliseconds: `rx` copies it into the root's
@@ -485,7 +488,8 @@ impl Harness {
         if dirty || crate::rx::animating() || crate::events::flinging() || crate::rx::due() {
             return Wakeup::Frame;
         }
-        match crate::tasks::next_timer() {
+        // A timer, or a live script's next step, whichever is first.
+        match [crate::tasks::next_timer(), crate::script::due()].into_iter().flatten().reduce(f64::min) {
             Some(deadline) => Wakeup::At(deadline),
             None => Wakeup::Idle,
         }
@@ -508,7 +512,28 @@ impl Harness {
         crate::tasks::advance_time(end);
         CLOCK.with(|c| c.set(end));
         settle();
+        // A live script's turn (`script::play`): its steps act as the host's
+        // own input, between frames.
+        if crate::script::due().is_some_and(|at| at <= end) && !PLAYING.with(|p| p.replace(true)) {
+            crate::script::tick(self);
+            PLAYING.with(|p| p.set(false));
+            settle();
+        }
         self
+    }
+
+    /// Where `target` is once scrolled into view, as a pointer reaching for
+    /// it would need it; `None` if nothing matches.
+    pub fn reveal<'t>(&mut self, target: impl Into<Target<'t>>) -> Option<Bounds> {
+        self.window.enter();
+        let target = target.into();
+        let (el, bounds) = Self::find_in(&target, None)?;
+        let bounds = match el {
+            Some(el) => graph::with(|graph| { graph.scroll_into_view(el); graph.bounds(el) }).flatten().unwrap_or(bounds),
+            None => bounds,
+        };
+        settle();
+        Some(match el { Some(el) => graph::with(|graph| graph.bounds(el)).flatten().unwrap_or(bounds), None => bounds })
     }
 
     /// The scene of the current frame, freshly painted in full, every

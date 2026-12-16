@@ -1,0 +1,385 @@
+//! Test scripts a person can watch: a component's test as steps, each an
+//! input in its text form ([`Input`](crate::input::Input)'s, `click:#Id`,
+//! `key:Down`, `type:hello`) with what it shows and what must hold after
+//! it. The same script runs two ways:
+//!
+//! - in a test, [`Harness::play`](crate::app::Harness::play) does each step
+//!   and checks it at once, failing with the step that went wrong;
+//! - in a running app, [`play`] replays it live, a step at a time, on the
+//!   app's own clock: the host does each input as the window's pointer and
+//!   keyboard would, and [`follow`] shows where it acts, what it says and
+//!   how each check went.
+//!
+//! ```
+//! use craft_ui::prelude::*;
+//! use craft_ui::rx::components::Button;
+//! use craft_ui::script::{Check, Script, Step};
+//! let script = Script::new("counter", vec![
+//!     Step::new("click:#Ids::More", "Press the button").check(Check::text("#Ids::Count", "1")),
+//! ]);
+//! # #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] enum Ids { More, Count }
+//! # impl Names<kind::Id> for Ids {}
+//! let mut app = Harness::rx(200.0, 100.0, |cx| {
+//!     let n = cx.input(0);
+//!     column()
+//!         .child(Button::new(Text::untranslated("More")).id(Ids::More).on_click(move |cx| cx[n] += 1))
+//!         .child(text(move |cx| Text::data(cx[n].to_string())).id(Ids::Count))
+//!         .into()
+//! });
+//! app.play(&script).unwrap();
+//! ```
+
+#[allow(unused_imports)]
+use crate::alloc_prelude::*;
+use crate::app::{Harness, Target};
+use crate::env::EnvKey;
+use crate::paint::Bounds;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::cell::RefCell;
+
+/// How long a step's input has to take effect before its check (an
+/// animation, a menu opening): the same in a test and live.
+pub const SETTLE_MS: f64 = 400.0;
+/// Live, how long the place a step acts on shows before it acts.
+pub const AIM_MS: f64 = 500.0;
+/// Live, how long a step's outcome shows before the next.
+pub const READ_MS: f64 = 450.0;
+
+/// What must hold after a step. Targets are in the text form (`#Ids::Row(3)`
+/// for an id, else an element's exact text).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Check {
+    /// The target's text is this.
+    Text(&'static str, &'static str),
+    /// The target exists.
+    Shows(&'static str),
+    /// Nothing matches the target.
+    Hides(&'static str),
+    /// The target has keyboard focus.
+    Focused(&'static str),
+    /// The target's text has this in it.
+    Contains(&'static str, &'static str),
+    /// The control named this (its accessible name) is selected (a tab, an
+    /// option).
+    Selected(&'static str),
+    /// The control named this is checked, or not (a checkbox, a switch).
+    Checked(&'static str, bool),
+    /// The control named this is expanded, or not (a disclosure, a menu
+    /// button).
+    Expanded(&'static str, bool),
+    /// The control named this has this value (a slider, a rating).
+    Value(&'static str, f32),
+}
+
+impl Check {
+    /// The target's text is `want`.
+    pub const fn text(target: &'static str, want: &'static str) -> Check { Check::Text(target, want) }
+    /// The target exists.
+    pub const fn shows(target: &'static str) -> Check { Check::Shows(target) }
+    /// Nothing matches the target.
+    pub const fn hides(target: &'static str) -> Check { Check::Hides(target) }
+    /// The target has keyboard focus.
+    pub const fn focused(target: &'static str) -> Check { Check::Focused(target) }
+
+    /// The target's text has `part` in it.
+    pub const fn contains(target: &'static str, part: &'static str) -> Check { Check::Contains(target, part) }
+    /// The control named `name` is selected.
+    pub const fn selected(name: &'static str) -> Check { Check::Selected(name) }
+    /// The control named `name` is checked (`true`) or not.
+    pub const fn checked(name: &'static str, on: bool) -> Check { Check::Checked(name, on) }
+    /// The control named `name` is expanded (`true`) or not.
+    pub const fn expanded(name: &'static str, open: bool) -> Check { Check::Expanded(name, open) }
+    /// The control named `name` has `value`.
+    pub const fn value(name: &'static str, value: f32) -> Check { Check::Value(name, value) }
+
+    /// Whether it holds in `harness` now; if not, what was found.
+    pub fn holds(&self, harness: &Harness) -> Result<(), String> {
+        // The control of that name that has the state asked about (a page
+        // link may share a tab's name).
+        let named = |name: &str, has: fn(&crate::a11y::A11yNode) -> bool| {
+            let nodes: Vec<_> = harness.accessibility().into_iter().filter(|n| n.name == name).collect();
+            if nodes.is_empty() { return Err(alloc::format!("no control is named {name:?}")); }
+            Ok(nodes.iter().find(|n| has(n)).unwrap_or(&nodes[0]).clone())
+        };
+        match *self {
+            Check::Contains(target, part) => match harness.try_text(target_of(target)) {
+                Some(got) if got.contains(part) => Ok(()),
+                Some(got) => Err(alloc::format!("{target} says {got:?}, without {part:?}")),
+                None => Err(alloc::format!("nothing matches {target}")),
+            },
+            Check::Selected(name) => { let n = named(name, |n| n.selected == Some(true))?; if n.selected == Some(true) { Ok(()) } else { Err(alloc::format!("{name:?} is not selected")) } }
+            Check::Checked(name, on) => { let n = named(name, |n| n.checked.is_some())?; if n.checked == Some(on) { Ok(()) } else { Err(alloc::format!("{name:?} is {:?}, not checked {on}", n.checked)) } }
+            Check::Expanded(name, open) => { let n = named(name, |n| n.expanded.is_some())?; if n.expanded == Some(open) { Ok(()) } else { Err(alloc::format!("{name:?} is {:?}, not expanded {open}", n.expanded)) } }
+            Check::Value(name, want) => {
+                let n = named(name, |n| n.value.is_some())?;
+                match n.value { Some([v, _, _]) if (v - want).abs() < 0.5 => Ok(()), got => Err(alloc::format!("{name:?} has {:?}, not {want}", got.map(|v| v[0]))) }
+            }
+            Check::Text(target, want) => match harness.try_text(target_of(target)) {
+                Some(got) if got == want => Ok(()),
+                Some(got) => Err(alloc::format!("{target} says {got:?}, not {want:?}")),
+                None => Err(alloc::format!("nothing matches {target}")),
+            },
+            Check::Shows(target) => if harness.exists(target_of(target)) { Ok(()) } else { Err(alloc::format!("nothing matches {target}")) },
+            Check::Hides(target) => if harness.exists(target_of(target)) { Err(alloc::format!("{target} is still shown")) } else { Ok(()) },
+            Check::Focused(target) => if harness.exists(target_of(target)) && harness.is_focused(target_of(target)) { Ok(()) } else { Err(alloc::format!("{target} does not have focus")) },
+        }
+    }
+}
+
+/// A target's text form, as an input names it.
+fn target_of(text: &str) -> Target<'_> { Target::from(text) }
+
+/// One step: an input (none: only checks), what it does in words, and the
+/// checks after it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step {
+    /// The input, in its text form.
+    pub input: Option<&'static str>,
+    /// What the step does, as the gallery says it.
+    pub say: &'static str,
+    /// What must hold after it.
+    pub checks: Vec<Check>,
+}
+
+impl Step {
+    /// A step doing `input` (`click:#Ids::Save`, `key:Down`, `type:hi`).
+    pub fn new(input: &'static str, say: &'static str) -> Step { Step { input: Some(input), say, checks: Vec::new() } }
+    /// A step that only checks.
+    pub fn see(say: &'static str) -> Step { Step { input: None, say, checks: Vec::new() } }
+    /// And `check` must hold after it.
+    pub fn check(mut self, check: Check) -> Step { self.checks.push(check); self }
+
+    /// Where it acts, if its input names an element or a point.
+    pub fn target(&self) -> Option<&'static str> {
+        let input = self.input?;
+        let (verb, rest) = input.split_once(':')?;
+        match verb {
+            "click" | "right-click" | "hover" => Some(rest),
+            "scroll" => rest.rsplit_once(':').map(|(t, _)| t),
+            _ => None,
+        }
+    }
+}
+
+/// A named list of steps: a component's test.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Script {
+    /// Its name.
+    pub name: &'static str,
+    /// Its steps, in order.
+    pub steps: Vec<Step>,
+}
+
+impl Script {
+    /// A script of `steps`.
+    pub fn new(name: &'static str, steps: Vec<Step>) -> Script { Script { name, steps } }
+}
+
+/// Does `step` in `harness`: its input, time to settle, its checks.
+pub(crate) fn run(harness: &mut Harness, step: &Step) -> Result<(), String> {
+    if let Some(input) = step.input {
+        let input = crate::input::Input::parse(input).map_err(|e| alloc::format!("{input}: {e}"))?;
+        crate::input::Host::send(harness, input)?;
+    }
+    harness.advance(SETTLE_MS);
+    check(harness, step)
+}
+
+fn check(harness: &Harness, step: &Step) -> Result<(), String> {
+    for c in &step.checks { c.holds(harness)?; }
+    Ok(())
+}
+
+impl Harness {
+    /// Runs `script`: each step's input, then its checks. The first that
+    /// fails stops it: `Err` names the step and what was found.
+    pub fn play(&mut self, script: &Script) -> Result<(), String> {
+        for (i, step) in script.steps.iter().enumerate() {
+            run(self, step).map_err(|e| alloc::format!("{} step {} ({}): {e}", script.name, i + 1, step.say))?;
+        }
+        Ok(())
+    }
+}
+
+/// How a step went, live.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Outcome {
+    /// Not reached yet.
+    Waiting,
+    /// Being done now.
+    Running,
+    /// Done, its checks held.
+    Passed,
+    /// Done, a check failed: what was found.
+    Failed(String),
+}
+
+/// A script being played live, as [`follow`] shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Progress {
+    /// The script's name.
+    pub name: &'static str,
+    /// Each step's words and outcome.
+    pub steps: Vec<(&'static str, Outcome)>,
+    /// The step being done (`steps.len()` when finished).
+    pub at: usize,
+    /// Where the step acts, in window pixels.
+    pub target: Option<Bounds>,
+    /// It ran to its end (or stopped at a failure).
+    pub done: bool,
+}
+
+impl Progress {
+    /// Whether every step passed.
+    pub fn passed(&self) -> bool { self.done && self.steps.iter().all(|(_, o)| *o == Outcome::Passed) }
+}
+
+/// The script playing live, if any: window-wide.
+pub struct Playing;
+impl EnvKey for Playing {
+    const SUBTREE: bool = false;
+    type Value = Option<Progress>;
+    fn default() -> Option<Progress> { None }
+}
+
+/// Where a live script is in a step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Phase { Aim, Act, Check }
+
+struct Player { script: Script, at: usize, phase: Phase, next: f64, progress: Progress }
+
+crate::local::window_local! {
+    static PLAYER: RefCell<Option<Player>> = RefCell::new(None);
+    /// A script asked for by the app, started by the host at its next turn.
+    static ASKED: RefCell<Option<Script>> = RefCell::new(None);
+}
+
+/// Plays `script` live in the running window: the host does a step at a
+/// time on the app's clock, and [`Playing`] says how it goes. Replaces a
+/// script playing.
+pub fn play(script: Script) {
+    ASKED.with(|a| *a.borrow_mut() = Some(script));
+}
+
+/// The script playing live, as the window has it now (outside a rule;
+/// a rule reads [`Playing`] with [`env::get`](crate::env::get)).
+pub fn progress() -> Option<Progress> { crate::env::window_value::<Playing>().flatten() }
+
+/// Stops the script playing live.
+pub fn stop() {
+    ASKED.with(|a| *a.borrow_mut() = None);
+    PLAYER.with(|p| *p.borrow_mut() = None);
+    crate::env::set(Playing, None);
+}
+
+/// When the host should next call [`tick`]: a script is asked for or
+/// playing.
+pub(crate) fn due() -> Option<f64> {
+    if ASKED.with(|a| a.borrow().is_some()) { return Some(crate::tasks::now()); }
+    PLAYER.with(|p| p.borrow().as_ref().map(|p| p.next))
+}
+
+/// The host's turn: starts a script asked for, and does what is due of the
+/// one playing.
+pub(crate) fn tick(harness: &mut Harness) {
+    let now = crate::tasks::now();
+    if let Some(script) = ASKED.with(|a| a.borrow_mut().take()) {
+        let progress = Progress { name: script.name, steps: script.steps.iter().map(|s| (s.say, Outcome::Waiting)).collect(), at: 0, target: None, done: script.steps.is_empty() };
+        crate::env::set(Playing, Some(progress.clone()));
+        PLAYER.with(|p| *p.borrow_mut() = Some(Player { script, at: 0, phase: Phase::Aim, next: now, progress }));
+    }
+    loop {
+        let Some(mut player) = PLAYER.with(|p| p.borrow_mut().take()) else { return };
+        if player.next > now || player.progress.done {
+            let keep = !player.progress.done;
+            if keep { PLAYER.with(|p| *p.borrow_mut() = Some(player)); }
+            return;
+        }
+        let step = player.script.steps[player.at].clone();
+        match player.phase {
+            Phase::Aim => {
+                // Shown where it acts, brought into view as a person's
+                // pointer would need it.
+                player.progress.at = player.at;
+                player.progress.steps[player.at].1 = Outcome::Running;
+                player.progress.target = step.target().and_then(|t| harness.reveal(target_of(t)));
+                player.phase = Phase::Act;
+                player.next = now + if player.progress.target.is_some() { AIM_MS } else { AIM_MS / 2.0 };
+            }
+            Phase::Act => {
+                let sent = match step.input.map(crate::input::Input::parse) {
+                    Some(Ok(input)) => crate::input::Host::send(harness, input),
+                    Some(Err(e)) => Err(alloc::format!("{e}")),
+                    None => Ok(()),
+                };
+                match sent {
+                    Ok(()) => { player.phase = Phase::Check; player.next = crate::tasks::now() + SETTLE_MS; }
+                    Err(e) => fail(&mut player, e),
+                }
+            }
+            Phase::Check => {
+                match check(harness, &step) {
+                    Ok(()) => {
+                        player.progress.steps[player.at].1 = Outcome::Passed;
+                        player.at += 1;
+                        player.phase = Phase::Aim;
+                        player.next = now + READ_MS;
+                        if player.at == player.script.steps.len() {
+                            player.progress.at = player.at;
+                            player.progress.target = None;
+                            player.progress.done = true;
+                        }
+                    }
+                    Err(e) => fail(&mut player, e),
+                }
+            }
+        }
+        crate::env::set(Playing, Some(player.progress.clone()));
+        PLAYER.with(|p| *p.borrow_mut() = Some(player));
+    }
+}
+
+fn fail(player: &mut Player, e: String) {
+    player.progress.steps[player.at].1 = Outcome::Failed(e);
+    player.progress.done = true;
+}
+
+/// What a live script shows over the window: a ring where the step acts,
+/// and a caption saying the step and how it went. Put it once in the app.
+pub fn follow<'b>() -> crate::rx::View<'b> {
+    use crate::rx::{div, portal, text, At, Text};
+    use crate::style::{px, Styled};
+    let colors = crate::theme::colors();
+    let ring = div()
+        .pointer_events_none()
+        .rounded_md()
+        .border_2()
+        .border_color(crate::style::Sides::ALL, colors.ring)
+        .style_with(move |cx, s| match crate::env::get(cx, Playing).and_then(|p| p.target) {
+            Some(b) => s.w(px(b.width + 8.0)).h(px(b.height + 8.0)).opacity(1.0),
+            None => s.w(px(0.0)).h(px(0.0)).opacity(0.0),
+        })
+        .place(At::overlay_with(|cx, at| match crate::env::get(cx, Playing).and_then(|p| p.target) {
+            Some(b) => at.left(px(b.x - 4.0)).top(px(b.y - 4.0)),
+            None => at.left(px(0.0)).top(px(0.0)),
+        }));
+    let caption = div()
+        .pointer_events_none()
+        .px_3()
+        .py_2()
+        .rounded_md()
+        .text_sm()
+        .bg(colors.foreground)
+        .text_color(colors.background)
+        .style_with(move |cx, s| if crate::env::get(cx, Playing).is_some_and(|p| p.target.is_some()) { s.opacity(1.0) } else { s.opacity(0.0) })
+        .place(At::overlay_with(|cx, at| match crate::env::get(cx, Playing).and_then(|p| p.target) {
+            Some(b) => at.left(px(b.x)).top(px(b.y + b.height + 10.0)),
+            None => at.left(px(0.0)).top(px(0.0)),
+        }))
+        .child(text(|cx| match crate::env::get(cx, Playing) {
+            Some(p) if p.at < p.steps.len() => Text::data(alloc::format!("{}. {}", p.at + 1, p.steps[p.at].0)),
+            _ => Text::default(),
+        }));
+    portal(div().pointer_events_none().child(ring).child(caption))
+}

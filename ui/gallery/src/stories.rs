@@ -11,6 +11,7 @@ use craft_ui::components::*;
 use craft_ui::prelude::*;
 use craft_ui::rx;
 use crate::round;
+use craft_ui::script::{Script, Step as ScriptStep};
 
 /// A story: its id is also its link's in the explorer (`Story::Button`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -65,6 +66,11 @@ pub enum StoryMsg {
     #[text("Where a person is in a sequence of steps.")] StepperAbout,
     #[text("Controls")] Controls,
     #[text("Code")] Code,
+    #[text("Test")] Test,
+    #[text("Run test")] RunTest,
+    #[text("Each step acts on the canvas as a person would, then checks what it shows. The same script runs in the test suite.")] TestAbout,
+    #[text("Passed")] Passed,
+    #[text("Failed")] Failed,
     #[text("Canvas")] Canvas,
     #[text("Full width")] FullWidth,
     #[text("Phone")] Phone,
@@ -164,7 +170,7 @@ impl Story {
 
 /// The ids this file names.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Ids { Stage, Panel, Width, CodeBlock }
+pub enum Ids { Stage, Panel, Width, CodeBlock, Subject, Arg(u8), Run, Steps }
 
 impl Names<kind::Id> for Ids {}
 
@@ -193,7 +199,7 @@ fn choice<'b>(value: rx::Input<'b, u8>, options: &[StoryMsg]) -> rx::View<'b> {
 }
 
 fn text_arg<'b>(value: rx::Input<'b, String>, name: StoryMsg) -> rx::View<'b> {
-    rx::components::TextInput::new(value).label(name).into()
+    rx::components::TextInput::new(value).label(name).id(Ids::Arg(0)).into()
 }
 
 fn bool_arg<'b>(value: rx::Input<'b, bool>, name: StoryMsg) -> rx::View<'b> {
@@ -248,7 +254,7 @@ fn parts<'b>(cx: &mut rx::Ui<'b>, story: Story) -> Parts<'b> {
         }
         Story::Switch => {
             let on = cx.input(true);
-            let canvas = rx::row().items_center().gap_3().child(Switch::new(on).accessibility_label(M::Wifi)).child(rx::div().text_sm().font_medium().child(rx::label(M::Wifi))).into();
+            let canvas = rx::row().items_center().gap_3().child(Switch::new(on).accessibility_label(M::Wifi).id(Ids::Subject)).child(rx::div().text_sm().font_medium().child(rx::label(M::Wifi))).into();
             let code = cx.derive(move |cx| format!("let on = cx.input({});\nSwitch::new(on).accessibility_label(\"Wi-Fi\")", cx[on]));
             Parts { canvas, code, controls: alloc::vec![(M::ArgChecked, bool_arg(on, M::ArgChecked))] }
         }
@@ -266,7 +272,7 @@ fn parts<'b>(cx: &mut rx::Ui<'b>, story: Story) -> Parts<'b> {
             let value = cx.input(40.0f32);
             let step = cx.input(0u8);
             let canvas = rx::div().w_full().max_w(px(360.0)).gap_3()
-                .child(live(move |cx| cx[step], move |_, step| Slider::new(value).range(0.0, 100.0).step([1.0, 10.0, 25.0][step as usize]).into()))
+                .child(live(move |cx| cx[step], move |_, step| Slider::new(value).range(0.0, 100.0).step([1.0, 10.0, 25.0][step as usize]).id(Ids::Subject).into()))
                 .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::OutOf(round(cx[value]) as u32, 100))))
                 .into();
             let code = cx.derive(move |cx| format!("let value = cx.input({:.0}.0);\nSlider::new(value).range(0.0, 100.0).step({}.0)", cx[value], [1, 10, 25][cx[step] as usize]));
@@ -279,7 +285,7 @@ fn parts<'b>(cx: &mut rx::Ui<'b>, story: Story) -> Parts<'b> {
             let value = cx.input(3usize);
             let stars = cx.input(5.0f32);
             let canvas = live(move |cx| round(cx[stars]) as u32, move |_, max| rx::div().gap_2().items_center()
-                .child(Rating::new(value).max(max as usize).color(rgb(0xf59e0b)))
+                .child(Rating::new(value).max(max as usize).color(rgb(0xf59e0b)).id(Ids::Subject))
                 .child(rx::div().text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::OutOf(cx[value] as u32, max))))
                 .into());
             let code = cx.derive(move |cx| format!("let value = cx.input({});\nRating::new(value).max({}).color(rgb(0xf59e0b))", cx[value], round(cx[stars]) as u32));
@@ -288,7 +294,7 @@ fn parts<'b>(cx: &mut rx::Ui<'b>, story: Story) -> Parts<'b> {
         Story::TextField => {
             let value = cx.input(String::new());
             let placeholder = cx.input(String::from("you@example.com"));
-            let canvas = rx::div().w_full().max_w(px(360.0)).child(live(move |cx| cx[placeholder].clone(), move |_, p| TextInput::new(value).placeholder(Text::data(p)).label(M::TextField).into())).into();
+            let canvas = rx::div().w_full().max_w(px(360.0)).child(live(move |cx| cx[placeholder].clone(), move |_, p| TextInput::new(value).placeholder(Text::data(p)).label(M::TextField).id(Ids::Subject).into())).into();
             let code = cx.derive(move |cx| format!("let email = cx.input(String::new());\nTextInput::new(email).placeholder({})", quoted(&cx[placeholder])));
             Parts { canvas, code, controls: alloc::vec![(M::ArgPlaceholder, text_arg(placeholder, M::ArgPlaceholder))] }
         }
@@ -313,7 +319,7 @@ fn parts<'b>(cx: &mut rx::Ui<'b>, story: Story) -> Parts<'b> {
                 .child(Progress::new(move |cx| Some(cx[value])))
                 .into();
             let code = cx.derive(move |cx| format!("Progress::new(move |cx| cx[done]) // {:.0}", cx[value]));
-            Parts { canvas, code, controls: alloc::vec![(M::ArgValue, Slider::new(value).range(0.0, 100.0).into())] }
+            Parts { canvas, code, controls: alloc::vec![(M::ArgValue, Slider::new(value).range(0.0, 100.0).id(Ids::Arg(0)).into())] }
         }
         Story::Alert => {
             let variant = cx.input(0u8);
@@ -333,7 +339,7 @@ fn parts<'b>(cx: &mut rx::Ui<'b>, story: Story) -> Parts<'b> {
             let name = cx.input(String::from("Ada Lovelace"));
             let size = cx.input(2u8);
             let args = move |cx: &rx::Ctx<'b>| (cx[name].clone(), cx[size]);
-            let canvas = live(args, |_, (name, size)| Avatar::new().name(Text::data(name)).with_size([Size::Small, Size::Medium, Size::Large][size as usize]).into());
+            let canvas = live(args, |_, (name, size)| rx::div().id(Ids::Subject).child(Avatar::new().name(Text::data(name)).with_size([Size::Small, Size::Medium, Size::Large][size as usize])).into());
             let code = cx.derive(move |cx| { let (name, size) = args(cx); format!("Avatar::new().name({}).with_size(Size::{})", quoted(&name), ["Small", "Medium", "Large"][size as usize]) });
             Parts { canvas, code, controls: alloc::vec![(M::ArgName, text_arg(name, M::ArgName)), (M::ArgSize, choice(size, &[M::Small, M::Medium, M::Large]))] }
         }
@@ -341,7 +347,7 @@ fn parts<'b>(cx: &mut rx::Ui<'b>, story: Story) -> Parts<'b> {
             let keys = cx.input(String::from("mod-shift-p"));
             let canvas = live(move |cx| cx[keys].clone(), |_, keys| {
                 let symbols = craft_ui::keymap::Shortcut::parse(&keys).map(|s| s.symbols()).unwrap_or(keys.clone());
-                Kbd::new(Text::data(symbols)).into()
+                rx::div().id(Ids::Subject).child(Kbd::new(Text::data(symbols))).into()
             });
             let code = cx.derive(move |cx| format!("Kbd::new(shortcut!({}).symbols())", quoted(&cx[keys])));
             Parts { canvas, code, controls: alloc::vec![(M::ArgKeys, text_arg(keys, M::ArgKeys))] }
@@ -356,14 +362,14 @@ fn parts<'b>(cx: &mut rx::Ui<'b>, story: Story) -> Parts<'b> {
             let step = cx.input(1.0f32);
             cx.effect(move |cx| round(cx[step]) as usize, move |cx, s| cx[current] = s);
             let code = cx.derive(move |cx| format!("let current = cx.input({});\nStepper::new(current){}\n    .steps([Step::new(\"Cart\"), Step::new(\"Shipping\"),\n            Step::new(\"Payment\"), Step::new(\"Done\")])", cx[current], if cx[vertical] { ".vertical()" } else { "" }));
-            Parts { canvas, code, controls: alloc::vec![(M::ArgStep, Slider::new(step).range(0.0, 3.0).step(1.0).into()), (M::ArgVertical, bool_arg(vertical, M::ArgVertical))] }
+            Parts { canvas, code, controls: alloc::vec![(M::ArgStep, Slider::new(step).range(0.0, 3.0).step(1.0).id(Ids::Arg(0)).into()), (M::ArgVertical, bool_arg(vertical, M::ArgVertical))] }
         }
     }
 }
 
 /// A story's page: where it is, its title and what it is for, the stage
 /// with the component, and the panel of its controls and code.
-pub fn view<'b>(cx: &mut rx::Ui<'b>, story: Story, narrow: rx::Derived<'b, bool>, themes: crate::themes::Themes<'b>) -> rx::View<'b> {
+pub fn view<'b>(cx: &mut rx::Ui<'b>, story: Story, narrow: rx::Derived<'b, bool>, themes: crate::themes::Themes<'b>, runs: rx::Input<'b, u32>) -> rx::View<'b> {
     use rx::components::TabBar;
     let Parts { canvas, controls, code } = parts(cx, story);
     // The stage's width: the page's, or a phone's.
@@ -400,6 +406,9 @@ pub fn view<'b>(cx: &mut rx::Ui<'b>, story: Story, narrow: rx::Derived<'b, bool>
             .child(TabBar::new(panel).tab(0u8, M::Controls).tab(1, M::Code)))
         .child(rx::div().style_with(move |cx, s| if cx[panel] == 0 { s } else { s.hidden() }).child(rows))
         .child(rx::div().style_with(move |cx, s| if cx[panel] == 1 { s } else { s.hidden() }).child(code_block));
+    let test = rx::div().rounded_2xl().border_1().border_color(Sides::ALL, colors().border).overflow_hidden().bg(colors().background).shadow_sm()
+        .child(rx::div().px_4().py_3().border_b_1().border_color(Sides::ALL, colors().border).text_sm().font_semibold().child(rx::label(M::Test)))
+        .child(test_panel(story, runs));
     rx::div().gap_5()
         .child(rx::div().gap_2()
             .child(rx::row().items_center().gap_1p5().text_xs().font_semibold().tracking_wide().text_color(colors().muted_foreground)
@@ -413,5 +422,151 @@ pub fn view<'b>(cx: &mut rx::Ui<'b>, story: Story, narrow: rx::Derived<'b, bool>
             .child(rx::div().text_base().text_color(colors().muted_foreground).child(rx::label(story.about()))))
         .child(stage)
         .child(addons)
+        .child(test)
+        .into()
+}
+
+/// A story's test: each step, done to the canvas and checked. The suite
+/// runs it (`tests/stories.rs`), and the Test tab plays it live, the
+/// window following each step (`craft_ui::script::follow`).
+pub fn script(story: Story) -> Script {
+    use craft_ui::script::Check as C;
+    let s = |input, say| ScriptStep::new(input, say);
+    let see = ScriptStep::see;
+    let steps = match story {
+        Story::Button => alloc::vec![
+            see("The button shows its label").check(C::shows("Save changes")),
+            s("click:Danger", "Choose the danger variant").check(C::selected("Danger")),
+            s("click:Large", "Make it large").check(C::selected("Large")),
+            s("click:#Ids::Arg(0)", "Edit the label"),
+            s("key:End", "Go to the label's end"),
+            s("type: now", "Type more of it").check(C::shows("Save changes now")),
+            s("click:Code", "Open the code").check(C::contains("#Ids::CodeBlock", ".danger()")).check(C::contains("#Ids::CodeBlock", "Size::Large")).check(C::contains("#Ids::CodeBlock", "Save changes now")),
+            s("click:Controls", "Back to the controls").check(C::selected("Controls")),
+        ],
+        Story::Tabs => alloc::vec![
+            see("The first tab is chosen").check(C::selected("Overview")),
+            s("click:Activity", "Choose a tab").check(C::selected("Activity")),
+            s("key:Right", "The arrow key moves to the next").check(C::selected("Settings")),
+            s("click:Pill", "Show them as pills").check(C::selected("Pill")),
+            s("click:Overview", "Choose the first again").check(C::selected("Overview")),
+        ],
+        Story::Switch => alloc::vec![
+            see("It starts on").check(C::checked("Wi-Fi", true)),
+            s("click:#Ids::Subject", "Turn it off").check(C::checked("Wi-Fi", false)),
+            s("key:Space", "Space turns it back on").check(C::checked("Wi-Fi", true)),
+        ],
+        Story::Checkbox => alloc::vec![
+            see("It starts unchecked").check(C::checked("I agree to the terms", false)),
+            s("click:I agree to the terms", "Press its label").check(C::checked("I agree to the terms", true)),
+            s("key:Space", "Space unchecks it").check(C::checked("I agree to the terms", false)),
+        ],
+        Story::Slider => alloc::vec![
+            see("It starts at 40").check(C::shows("40 of 100")),
+            s("click:#Ids::Subject", "Press the middle of the track").check(C::shows("50 of 100")),
+            s("key:Right", "The arrow key steps it").check(C::shows("51 of 100")),
+            s("key:End", "End goes to the most").check(C::shows("100 of 100")),
+            s("key:Home", "Home goes to the least").check(C::shows("0 of 100")),
+        ],
+        Story::Rating => alloc::vec![
+            see("Three stars of five").check(C::shows("3 of 5")),
+            s("click:#Ids::Subject", "Press a star").check(C::focused("#Ids::Subject")),
+            s("key:End", "End gives every star").check(C::shows("5 of 5")),
+            s("key:Left", "The arrow key takes one away").check(C::shows("4 of 5")),
+            s("key:Right", "And adds it back").check(C::shows("5 of 5")),
+        ],
+        Story::TextField => alloc::vec![
+            s("click:#Ids::Subject", "Focus the field").check(C::focused("#Ids::Subject")),
+            s("type:ada@example.com", "Type an address").check(C::shows("ada@example.com")),
+            s("key:Backspace", "Delete a letter").check(C::shows("ada@example.co")),
+        ],
+        Story::Tag => alloc::vec![
+            see("The tag shows its label").check(C::shows("Beta")),
+            s("click:Success", "Make it a success").check(C::selected("Success")),
+            s("click:Code", "Open the code").check(C::contains("#Ids::CodeBlock", ".success()")),
+            s("click:Controls", "Back to the controls"),
+        ],
+        Story::Progress => alloc::vec![
+            see("Done as far as 64%").check(C::shows("64%")),
+            s("click:#Ids::Arg(0)", "Take the value's slider"),
+            s("key:End", "Finish it").check(C::shows("100%")),
+            s("key:Home", "Start over").check(C::shows("0%")),
+        ],
+        Story::Alert => alloc::vec![
+            see("The alert shows its title").check(C::shows("Heads up")),
+            s("click:Error", "Make it an error").check(C::selected("Error")),
+            s("click:#Ids::Arg(0)", "Edit the title"),
+            s("key:End", "Go to its end"),
+            s("type:!", "Type more").check(C::shows("Heads up!")),
+        ],
+        Story::Avatar => alloc::vec![
+            see("Initials from the name").check(C::text("#Ids::Subject", "AL")),
+            s("click:#Ids::Arg(0)", "Edit the name"),
+            s("key:End", "Go to its end"),
+            s("key:shift-Home", "Select all of it"),
+            s("type:Grace Hopper", "Type a new name").check(C::text("#Ids::Subject", "GH")),
+        ],
+        Story::Kbd => alloc::vec![
+            see("The keys of the shortcut").check(C::contains("#Ids::Subject", "P")),
+            s("click:#Ids::Arg(0)", "Edit the keys"),
+            s("key:End", "Go to their end"),
+            s("key:Backspace", "Take off the last key"),
+            s("type:k", "Type another").check(C::contains("#Ids::Subject", "K")),
+        ],
+        Story::Stepper => alloc::vec![
+            s("click:#Ids::Arg(0)", "Take the step slider"),
+            s("key:End", "Go to the last step"),
+            s("click:Code", "Open the code").check(C::contains("#Ids::CodeBlock", "cx.input(3)")),
+            s("click:Controls", "Back to the controls"),
+            s("click:#Ids::Arg(0)", "Take the slider again"),
+            s("key:Home", "Back to the first step"),
+            s("click:Code", "Open the code").check(C::contains("#Ids::CodeBlock", "cx.input(0)")),
+            s("click:Controls", "Back to the controls"),
+        ],
+    };
+    Script::new(story.key(), steps)
+}
+
+/// The test card: what the test does, a button to play it live, and each
+/// step with how it went.
+fn test_panel<'b>(story: Story, runs: rx::Input<'b, u32>) -> rx::View<'b> {
+    use rx::components::Button;
+    use craft_ui::script::{self, Outcome, Playing};
+    let script = script(story);
+    let name = script.name;
+    let mut list = rx::div().id(Ids::Steps).gap_1();
+    for (i, step) in script.steps.iter().enumerate() {
+        let say = step.say;
+        // This step's outcome, while this story's script plays.
+        let outcome = move |cx: &rx::Ctx<'b>| env::get(cx, Playing).filter(|p| p.name == name).map(|p| p.steps[i].1.clone()).unwrap_or(Outcome::Waiting);
+        list = list.child(rx::row().items_center().gap_3().px_2().py_1p5().rounded_md()
+            .style_with(move |cx, s| match outcome(cx) { Outcome::Running => s.bg(colors().accent), _ => s })
+            .child(rx::div().size_5().rounded_full().items_center().justify_center().text_xs().font_semibold().flex_shrink_0()
+                .style_with(move |cx, s| match outcome(cx) {
+                    Outcome::Passed => s.bg(rgb(0x22c55e)).text_color(rgb(0xffffff)),
+                    Outcome::Failed(_) => s.bg(rgb(0xef4444)).text_color(rgb(0xffffff)),
+                    Outcome::Running => s.bg(colors().primary).text_color(colors().primary_foreground),
+                    Outcome::Waiting => s.bg(colors().muted).text_color(colors().muted_foreground),
+                })
+                .child(rx::text(move |cx| Text::data(match outcome(cx) { Outcome::Passed => "✓".into(), Outcome::Failed(_) => "✗".into(), _ => format!("{}", i + 1) }))))
+            .child(rx::div().gap_0p5().min_w_0().flex_1()
+                .child(rx::div().text_sm().child(rx::label(Text::data(say))))
+                .child(rx::div().text_xs().text_color(rgb(0xef4444)).child(rx::text(move |cx| match outcome(cx) { Outcome::Failed(why) => Text::data(why), _ => Text::default() })))));
+    }
+    rx::div().p_4().gap_4()
+        .child(rx::row().items_center().justify_between().gap_4().flex_wrap()
+            .child(rx::div().text_sm().text_color(colors().muted_foreground).max_w(px(560.0)).child(rx::label(M::TestAbout)))
+            .child(rx::row().items_center().gap_3()
+                .child(rx::div().text_sm().font_semibold().child(rx::text(move |cx| match env::get(cx, Playing).filter(|p| p.name == name) {
+                    Some(p) if p.passed() => Text::from(M::Passed),
+                    Some(p) if p.done => Text::from(M::Failed),
+                    _ => Text::default(),
+                })))
+                .child(Button::new(M::RunTest).primary().icon(IconName::Play).id(Ids::Run).on_click(move |cx| {
+                    // Afresh, as the suite opens it; then each step.
+                    cx[runs] += 1;
+                    script::play(script.clone());
+                }))))
+        .child(list)
         .into()
 }

@@ -241,6 +241,7 @@ pub mod strings;
 mod kit_german;
 pub mod intl;
 pub mod remote;
+pub mod script;
 pub mod condition;
 pub mod design;
 pub mod inherit;
