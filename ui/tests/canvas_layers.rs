@@ -131,3 +131,40 @@ fn a_list_opened_in_a_sheet_is_not_composited_under_it() {
     assert!(layers.iter().all(|l| l.1 == 0), "no effect layer over the open list: {layers:?}");
     craft_ui::debug::set_compositing(false);
 }
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Rechosen { Add }
+impl Names<kind::Id> for Rechosen {}
+
+/// A frame that appends a row to a composited list while a scroll
+/// container before it turns composited (its gradient backdrop goes
+/// solid, which only this frame's segments show): the layers chosen again
+/// take new indices, and the row's damage stays with the list's layer.
+#[test]
+fn a_row_added_as_a_layer_joins_before_its_list_repaints_in_its_layer() {
+    craft_ui::debug::set_compositing(true);
+    let mut app = WebApp::rx(800.0, 600.0, |_| craft_ui::rx::view(|cx| {
+        let rows = cx.input(7usize);
+        let solid = cx.input(false);
+        column().size_full()
+            .child(craft_ui::rx::button().id(Rechosen::Add).h(px(30.0)).child(Text::untranslated("Add")).on(Click, move |cx, _| { cx[rows] += 1; cx[solid] = true; }))
+            .child(column().h(px(200.0)).flex_shrink_0().scroll_y()
+                .style_with(move |cx, s| if cx[solid] { s.bg(rgb(0xffffff)) } else { s.bg(linear_gradient(90.0, rgb(0xffffff), rgb(0xeeeeee))) })
+                .child(column().h(px(2000.0))))
+            .child(column().gap_0p5().max_h(px(160.0)).scroll_y()
+                .child(craft_ui::rx::for_each(move |cx| (0..cx[rows]).collect::<Vec<_>>()).key(|i: &usize| *i)
+                    .row(|craft_ui::rx::Row { cx, item, .. }| row().px_2().py_1().child(Text::data(format!("Row {}", cx.untracked(item)))).into())))
+    }).into());
+    app.check_frames();
+    let mut now = 0.0;
+    for _ in 0..3 {
+        now += 16.7;
+        app.frame(now);
+    }
+    app.harness().click(Rechosen::Add);
+    for _ in 0..3 {
+        now += 16.7;
+        app.frame(now);
+    }
+    craft_ui::debug::set_compositing(false);
+}

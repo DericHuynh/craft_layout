@@ -140,6 +140,8 @@ impl Graph<'_> {
         }
         self.compositor.overlaps = chosen.iter().filter(|layer| matches!(layer.kind, LayerKind::Effect(EffectLayer { overlap: true, .. }))).map(|layer| layer.el).collect();
         let keys = |layers: &[Layer]| -> Vec<Key> { layers.iter().map(Layer::key).collect() };
+        // The ids of the layers the frame's candidates name by index.
+        let ids: Vec<u32> = self.compositor.layers.iter().map(|layer| layer.id).collect();
         let (sources, gone) = between(&keys(&self.compositor.layers), &keys(&self.compositor.dormant), &keys(&chosen));
         // Each layer keeps its id, and its tiles and damage while its space
         // is the same; a dormant scroll layer coming back keeps the tiles
@@ -219,6 +221,21 @@ impl Graph<'_> {
             }
         }
         self.compositor.layers = chosen;
+        // Chosen again after the recompute (`backdrops_changed`): its
+        // candidates follow their layer to its new index, or its tiles to
+        // sleep. A layer that went damages where it showed instead.
+        for mut candidate in core::mem::take(&mut self.candidates) {
+            let Some(id) = candidate.layer.and_then(|i| ids.get(i as usize).copied()) else {
+                self.candidates.push(candidate);
+                continue;
+            };
+            if let Some(i) = self.compositor.layers.iter().position(|layer| layer.id == id) {
+                candidate.layer = Some(i as u16);
+                self.candidates.push(candidate);
+            } else if let Some(d) = self.compositor.dormant.iter().position(|layer| layer.id == id) {
+                self.add_dormant_damage(d, candidate.rect);
+            }
+        }
         let canvas = self.viewport_px();
         let flash = self.flash_active();
         let mut memo = frame::ContextMemo::new();
