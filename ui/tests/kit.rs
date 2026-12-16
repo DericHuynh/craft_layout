@@ -3969,6 +3969,29 @@ mod markdown {
         assert_eq!(links.borrow().len(), 2, "a click on it opens it too");
     }
 
+    /// An image the app has is a picture at its own size, named by its
+    /// words, between the words around it; a wide one is no wider than the
+    /// document and keeps its shape; one it has not stays words.
+    #[test]
+    fn images_are_pictures_when_the_app_has_them() {
+        let chart = craft_ui::image::add(200, 100, vec![0; 200 * 100 * 4]);
+        let banner = craft_ui::image::add(1200, 300, vec![0; 1200 * 300 * 4]);
+        let doc = "Before ![A chart](chart.png) after\n\n![A banner](banner.png)\n\nNo ![Logo](logo.png) here";
+        let app = Harness::rx(600.0, 800.0, move |cx| {
+            let source = cx.input(String::from(doc));
+            column().p_4().child(Markdown::new(source).images(move |url| match url { "chart.png" => Some(chart), "banner.png" => Some(banner), _ => None })).into()
+        });
+        let pictures: Vec<_> = app.accessibility().into_iter().filter(|n| n.role == Role::Image).map(|n| (n.name.clone(), n.bounds)).collect();
+        assert_eq!(pictures.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(), ["A chart", "A banner"]);
+        assert_eq!((pictures[0].1.width, pictures[0].1.height), (200.0, 100.0), "at its own size");
+        let wide = pictures[1].1;
+        assert!(wide.width <= 568.0 && wide.width > 500.0, "as wide as the document: {wide:?}");
+        assert!((wide.height - wide.width / 4.0).abs() < 1.0, "keeping its shape: {wide:?}");
+        assert!(app.exists("Before") && app.exists("after"), "the words around it");
+        assert!(app.bounds("Before").y < pictures[0].1.y && pictures[0].1.y < app.bounds("after").y, "in their order");
+        assert!(app.exists("No Logo here"), "an image it has not is its words");
+    }
+
     /// A document streaming in rebuilds only the blocks that changed: the
     /// heading above is the same element, and a fence still open is code.
     #[test]

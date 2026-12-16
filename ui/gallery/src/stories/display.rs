@@ -677,19 +677,38 @@ pub(super) const MARKDOWN: Spec = Spec {
 fn markdown<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let source = cx.input(rx::Text::from(M::MarkdownSample).into_words());
     let opened = cx.input(None::<String>);
+    // The sample's picture, drawn here and freed with the story.
+    let picture = gradient(320, 96);
+    cx.on_cleanup(move |_| craft_ui::image::remove(picture));
+    let images = move |url: &str| (url == "gradient.png").then_some(picture);
     let canvas = rx::column().gap_3().w_full().max_w(px(560.0))
-        .child(rx::div().id(Ids::Subject).w_full().child(Markdown::new(source).label(M::MarkdownStory).on_link(move |cx, url| cx[opened] = Some(String::from(url)))))
+        .child(rx::div().id(Ids::Subject).w_full().child(Markdown::new(source).label(M::MarkdownStory).images(images).on_link(move |cx, url| cx[opened] = Some(String::from(url)))))
         .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| match &cx[opened] { Some(url) => rx::Text::from(M::OpenedFile(url.clone())), None => rx::Text::from(M::NoLinkYet) })))
         .into();
-    let code = cx.derive(move |_| String::from("Markdown::new(source)\n    .on_link(|cx, url| open(url))"));
+    let code = cx.derive(move |_| String::from("Markdown::new(source)\n    .images(|url| pictures.get(url).copied())\n    .on_link(|cx, url| open(url))"));
     let field = rx::components::TextInput::new(source).multiline(8).label(Arg::Source.label()).id(Arg::Source).into();
     Parts { canvas, code, controls: alloc::vec![(Arg::Source, field)] }
+}
+
+/// A picture of `w` × `h` pixels, blue at the left to violet at the right.
+fn gradient(w: u32, h: u32) -> craft_ui::image::ImageId {
+    let (from, to) = ([37.0f32, 99.0, 235.0], [147.0f32, 51.0, 234.0]);
+    let mut rgba = alloc::vec::Vec::with_capacity((w * h * 4) as usize);
+    for _ in 0..h {
+        for x in 0..w {
+            let t = x as f32 / (w.max(2) - 1) as f32;
+            for c in 0..3 { rgba.push((from[c] + (to[c] - from[c]) * t) as u8); }
+            rgba.push(255);
+        }
+    }
+    craft_ui::image::add(w, h, rgba)
 }
 
 const MARKDOWN_CASES: &[Case] = &[
     Case { name: "Blocks are what they are", steps: || vec![
         see("Headings, marks, lists, a quote, a table and code").check(C::shows("Release notes")).check(C::shows("What is new"))
             .check(C::shows("nested lists too")).check(C::shows("Quotes, set off by a rule.")).check(C::shows("600 lines")),
+        see("An image the app has is a picture, named by its words").check(C::shows("@A gradient from blue to violet")),
         see("Task items show their boxes").check(C::checked("Write the parser", true)).check(C::checked("Color the syntax", false)),
     ] },
     Case { name: "A link reports its address", steps: || vec![

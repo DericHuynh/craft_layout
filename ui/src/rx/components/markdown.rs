@@ -17,12 +17,14 @@ use alloc::vec::Vec;
 /// CommonMark with GitHub's tables, task lists and strikethrough.
 ///
 /// Headings are headings to assistive technology, and links open their
-/// address when clicked (or run [`Markdown::on_link`]). Bound to a cell, it
+/// address when clicked (or run [`Markdown::on_link`]). An image shows
+/// as a picture when [`Markdown::images`] has it, else as its words. Bound to a cell, it
 /// follows it: a document streaming in rebuilds only the blocks that
 /// changed, and a code fence still open shows as code.
 pub struct Markdown<'b> {
     source: Binding<'b, String>,
     on_link: Option<Box<dyn Fn(&mut Ui<'b>, &str) + 'b>>,
+    images: Option<Box<dyn Fn(&str) -> Option<crate::image::ImageId> + 'b>>,
     name: Option<Text>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
@@ -36,10 +38,14 @@ impl<'b> Markdown<'b> {
     /// The document `source` holds (a cell, or its own text:
     /// `Markdown::new(Binding::Own(text))`).
     pub fn new(source: impl IntoBinding<'b, String>) -> Self {
-        Markdown { source: source.into_binding(), on_link: None, name: None, id: None, style: StyleRefinement::default() }
+        Markdown { source: source.into_binding(), on_link: None, images: None, name: None, id: None, style: StyleRefinement::default() }
     }
     /// Runs `f` with a clicked link's address, in place of opening it.
     pub fn on_link(mut self, f: impl Fn(&mut Ui<'b>, &str) + 'b) -> Self { self.on_link = Some(Box::new(f)); self }
+    /// The picture (`crate::image`) for an image's address, if the app has
+    /// it: shown at its own size, no wider than the document, and named by
+    /// its words. An image it has not is shown as its words.
+    pub fn images(mut self, f: impl Fn(&str) -> Option<crate::image::ImageId> + 'b) -> Self { self.images = Some(Box::new(f)); self }
 }
 
 /// The marks on a run of a paragraph's text.
@@ -95,11 +101,20 @@ fn text_of(inlines: &[Inline]) -> (Text, Links) {
 /// What a click on a link does: runs the app's handler, else opens it.
 type Open<'c> = &'c dyn Fn(&mut Ctx<'c>, &str);
 
+/// The app's picture for an image's address.
+type Images<'c> = Option<&'c dyn Fn(&str) -> Option<crate::image::ImageId>>;
+
+/// What the blocks of a document share: how links open, and the
+/// pictures.
+#[derive(Clone, Copy)]
+struct Env<'c> { open: Open<'c>, images: Images<'c> }
+
 /// A paragraph's or heading's text. Each link is also an element of its
 /// own over its words: in the tab order, a link to assistive technology,
 /// opened by a click or Enter. A click on a link's words past a line break
 /// finds the link by the byte under the pointer.
-fn prose<'c>(cx: &mut Ui<'c>, inlines: &[Inline], open: Open<'c>) -> crate::rx::Element<'c> {
+fn prose<'c>(cx: &mut Ui<'c>, inlines: &[Inline], env: Env<'c>) -> crate::rx::Element<'c> {
+    let open = env.open;
     let (text, links) = text_of(inlines);
     if links.is_empty() { return div().self_start().max_w_full().child(text.element()); }
     let words = text.words();
@@ -143,15 +158,15 @@ fn typography(kind: crate::components::TextKind) -> crate::recipe::Look {
 }
 
 /// `block` as a view.
-fn block<'c>(cx: &mut Ui<'c>, node: &Block, open: Open<'c>) -> crate::rx::Element<'c> {
+fn block<'c>(cx: &mut Ui<'c>, node: &Block, env: Env<'c>) -> crate::rx::Element<'c> {
     use crate::components::TextKind;
     let colors = crate::theme::colors();
     match node {
         Block::Heading { level, inlines } => {
             let kind = match level { 1 => TextKind::H1, 2 => TextKind::H2, 3 => TextKind::H3, _ => TextKind::H4 };
-            prose(cx, inlines, open).look(&typography(kind)).role(Role::Heading(*level))
+            prose(cx, inlines, env).look(&typography(kind)).role(Role::Heading(*level))
         }
-        Block::Paragraph(inlines) => prose(cx, inlines, open).look(&typography(TextKind::Paragraph)),
+        Block::Paragraph(inlines) => paragraph(cx, inlines, env),
         Block::Code { language, text } => {
             // On the page's own background, so every syntax color reads (WCAG AA).
             let mut code = crate::rx::column().gap_1().rounded_md().p_3().border_1().border_color(crate::style::Sides::ALL, colors.border).role(Role::Group);
@@ -164,7 +179,7 @@ fn block<'c>(cx: &mut Ui<'c>, node: &Block, open: Open<'c>) -> crate::rx::Elemen
         }
         Block::Quote(blocks) => {
             let mut quote = crate::rx::column().gap_2().border_l_2().border_color(crate::style::Sides::ALL, colors.border).pl_4().text_color(colors.muted_foreground).role(Role::Group);
-            for b in blocks { quote = quote.child(block(cx, b, open)); }
+            for b in blocks { quote = quote.child(block(cx, b, env)); }
             quote
         }
         Block::List { start, items } => {
@@ -176,7 +191,7 @@ fn block<'c>(cx: &mut Ui<'c>, node: &Block, open: Open<'c>) -> crate::rx::Elemen
                     (None, Some(start)) => alloc::format!("{}.", *start as usize + n),
                     (None, None) => String::from("•"),
                 };
-                list = list.child(list_item(cx, item, marker, open));
+                list = list.child(list_item(cx, item, marker, env));
             }
             list
         }
@@ -185,7 +200,7 @@ fn block<'c>(cx: &mut Ui<'c>, node: &Block, open: Open<'c>) -> crate::rx::Elemen
             let row = |cx: &mut Ui<'c>, cells: &[Vec<Inline>], role: Role, strong: bool| {
                 let mut r = crate::rx::row().role(Role::Row).border_b_1().border_color(crate::style::Sides::ALL, colors.border);
                 for (c, cell) in cells.iter().enumerate() {
-                    let mut el = prose(cx, cell, open).flex_1().min_w(crate::style::px(0.0)).px_2().py_1p5().role(role);
+                    let mut el = prose(cx, cell, env).flex_1().min_w(crate::style::px(0.0)).px_2().py_1p5().role(role);
                     el = match align.get(c) { Some(Align::Center) => el.text_center(), Some(Align::Right) => el.text_right(), _ => el };
                     if strong { el = el.font_semibold(); }
                     r = r.child(el);
@@ -199,10 +214,50 @@ fn block<'c>(cx: &mut Ui<'c>, node: &Block, open: Open<'c>) -> crate::rx::Elemen
     }
 }
 
+/// A paragraph. Each image the app has a picture for is shown as that
+/// picture, between the paragraph's words before and after it.
+fn paragraph<'c>(cx: &mut Ui<'c>, inlines: &[Inline], env: Env<'c>) -> crate::rx::Element<'c> {
+    use crate::components::TextKind;
+    let words = |cx: &mut Ui<'c>, part: &[Inline]| prose(cx, part, env).look(&typography(TextKind::Paragraph));
+    let picture = |inline: &Inline| match inline {
+        Inline::Image { url, alt } => env.images.and_then(|f| f(url)).filter(|&id| crate::image::size(id).is_some()).map(|id| (id, alt.clone())),
+        _ => None,
+    };
+    if !inlines.iter().any(|i| picture(i).is_some()) { return words(cx, inlines); }
+    let mut column = crate::rx::column().gap_3().w_full();
+    let mut from = 0;
+    for (at, inline) in inlines.iter().enumerate() {
+        let Some((id, alt)) = picture(inline) else { continue };
+        if let Some(part) = trimmed(&inlines[from..at]) { column = column.child(words(cx, &part)); }
+        column = column.child(image(id, alt));
+        from = at + 1;
+    }
+    if let Some(part) = trimmed(&inlines[from..]) { column = column.child(words(cx, &part)); }
+    column
+}
+
+/// The words between pictures without the spaces at their ends; `None`
+/// when that leaves nothing.
+fn trimmed(part: &[Inline]) -> Option<Vec<Inline>> {
+    let mut part = part.to_vec();
+    if let Some(Inline::Text(t)) = part.first_mut() { *t = String::from(t.trim_start()); }
+    if let Some(Inline::Text(t)) = part.last_mut() { *t = String::from(t.trim_end()); }
+    part.retain(|i| !matches!(i, Inline::Text(t) if t.is_empty()));
+    (!crate::markdown::plain(&part).trim().is_empty()).then_some(part)
+}
+
+/// A picture at its own size, no wider than its column (keeping its
+/// shape), named by its words.
+fn image<'c>(id: crate::image::ImageId, alt: String) -> crate::rx::Element<'c> {
+    let (w, h) = crate::image::size(id).unwrap_or((1, 1));
+    div().self_start().w(crate::style::px(w as f32)).max_w_full().h_auto().aspect_ratio(w as f32 / (h.max(1) as f32)).rounded_md()
+        .image(id).aria_label(Text::data(alt))
+}
+
 /// A list's item: its marker, then its blocks.
-fn list_item<'c>(cx: &mut Ui<'c>, item: &Item, marker: String, open: Open<'c>) -> crate::rx::Element<'c> {
+fn list_item<'c>(cx: &mut Ui<'c>, item: &Item, marker: String, env: Env<'c>) -> crate::rx::Element<'c> {
     let mut body = crate::rx::column().gap_1().flex_1().min_w(crate::style::px(0.0));
-    for b in &item.blocks { body = body.child(block(cx, b, open)); }
+    for b in &item.blocks { body = body.child(block(cx, b, env)); }
     let mut row = crate::rx::row().gap_2().items_start().role(Role::ListItem)
         .child(div().flex_none().text_color(crate::theme::colors().muted_foreground).child(Text::data(marker).element()).role(Role::Presentation));
     // A task is a checkbox to assistive technology, named by its words.
@@ -226,18 +281,19 @@ impl<'b> From<Markdown<'b>> for View<'b> {
     fn from(mut markdown: Markdown<'b>) -> View<'b> {
         let style = core::mem::take(&mut markdown.style);
         super::restyle(crate::rx::view(move |cx| {
-            let Markdown { source, on_link, name, id, style: _ } = markdown;
+            let Markdown { source, on_link, images, name, id, style: _ } = markdown;
             let source: Bound<'b, String> = cx.place(source);
             let on_link: Option<&'b dyn Fn(&mut Ui<'b>, &str)> = match on_link { Some(f) => Some(&**cx.alloc(f)), None => None };
+            let images: Images<'b> = match images { Some(f) => Some(&**cx.alloc(f)), None => None };
             let this = cx.this();
             // One row per block, keyed by where it is and what it says: an
             // edit rebuilds the blocks it changed.
             let blocks = crate::rx::for_each(move |cx| crate::markdown::parse(&cx[source]).into_iter().enumerate().collect::<Vec<_>>())
                 .key(|b: &(usize, Block)| b.clone())
                 .row(move |row| {
-                    let open = opener(row.cx, on_link, this);
+                    let env = Env { open: opener(row.cx, on_link, this), images };
                     let b = row.cx[row.item].1.clone();
-                    block(row.cx, &b, open).into()
+                    block(row.cx, &b, env).into()
                 });
             let mut root = crate::rx::column().gap_3().w_full().child(blocks);
             if let Some(name) = name { root = root.role(Role::Region).aria_label(name); }
