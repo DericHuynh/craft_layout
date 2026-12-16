@@ -32,6 +32,22 @@ fn a_key_reads_its_default_the_windows_value_and_the_nearest_provided() {
     assert_eq!((app.text(Ids::Outer), app.text(Ids::Inner)), ("2".into(), "3".into()), "the window's value follows; a provided one stays");
 }
 
+/// Outside a rule (a handler, work done outside the window) the window's
+/// value reads with `env::window`: its default until set, then what was
+/// set, whatever a subtree provides.
+#[test]
+fn the_windows_value_reads_outside_a_rule() {
+    let mut app = Harness::rx(300.0, 200.0, |_| column()
+        .child(shown(Ids::Outer))
+        .child(env::provide(Density, 7, |_| div().w(px(40.0)).h(px(20.0)).id(Ids::Bump).on(Click, |_, _| env::set(Density, env::window(Density) + 1))))
+        .into());
+    assert_eq!(env::window(Density), 1, "the default");
+    app.click(Ids::Bump);
+    app.click(Ids::Bump);
+    assert_eq!(env::window(Density), 3, "the window's own, not the provided 7");
+    assert_eq!(app.text(Ids::Outer), "3");
+}
+
 #[test]
 fn a_provided_rule_is_followed_below() {
     let mut app = Harness::rx(300.0, 200.0, |cx| {

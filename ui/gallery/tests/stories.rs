@@ -242,3 +242,44 @@ fn the_run_strip_pauses_steps_and_reruns_failures() {
     let ran = script::results();
     assert_eq!(ran.iter().map(|r| (r.suite, r.name, r.outcome.clone())).collect::<Vec<_>>(), [("Button", "Shows its label", Outcome::Passed)]);
 }
+
+/// Each pattern of a story's Component tests card names a test: a test
+/// renamed or moved shows up here, not as a card gone quiet.
+#[test]
+fn every_component_test_pattern_names_a_test() {
+    let mut stale = Vec::new();
+    for &story in Story::ALL {
+        for pattern in craft_ui_gallery::component_test_patterns(story) {
+            if craft_ui_gallery::tests::named(&[pattern]).next().is_none() { stale.push(format!("{story:?}: {pattern}")); }
+        }
+    }
+    assert!(stale.is_empty(), "patterns that name no test:\n{}", stale.join("\n"));
+    let covered = Story::ALL.iter().filter(|&&s| !craft_ui_gallery::component_tests(s).is_empty()).count();
+    assert!(covered >= 50, "{covered} stories have component tests");
+}
+
+/// The Component tests card runs a story's tests in the page, marks each,
+/// and steps through one: its actions, each opening the window it left.
+#[test]
+fn the_component_tests_card_runs_and_replays_a_test() {
+    let mut app = WebApp::rx(1280.0, 900.0, gallery);
+    app.frame(0.0);
+    app.harness().click(Story::Carousel);
+    app.harness().advance(600.0);
+    app.frame(600.0);
+    let n = craft_ui_gallery::component_tests(Story::Carousel).len();
+    assert!(app.harness().exists(format!("{n} tests").as_str()), "the card counts the tests");
+    app.harness().click("#Ids::UnitRunAll");
+    app.harness().advance(400.0);
+    app.frame(1000.0);
+    assert!(app.harness().exists(format!("{n} of {n} passed").as_str()), "{:?}", app.harness().texts());
+    // The first test's steps, and the window after its first action.
+    app.harness().click(format!("@{}", craft_ui_gallery::component_tests(Story::Carousel)[0].path()).as_str());
+    app.harness().advance(400.0);
+    app.frame(1400.0);
+    assert!(app.harness().exists("#Ids::UnitStep(0, 0)"), "its actions are listed");
+    app.harness().click("#Ids::UnitStep(0, 0)");
+    app.harness().advance(400.0);
+    app.frame(1800.0);
+    assert!(app.harness().exists("@After step 1"), "the window it left shows");
+}

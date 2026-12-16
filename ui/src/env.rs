@@ -103,6 +103,12 @@ pub fn get<K: EnvKey>(cx: &Ctx<'_>, key: K) -> K::Value {
 /// window-wide settings); rules reading it run again.
 pub fn set<K: EnvKey>(key: K, value: K::Value) { key.set_window(value) }
 
+/// The window's value of `key` (else its default), read outside a rule:
+/// in a handler, or in work done [`outside`](crate::app::outside) the
+/// window. What a provider above sets is not seen; a rule reads `key` with
+/// [`get`], which follows it.
+pub fn window<K: EnvKey>(key: K) -> K::Value { key.window() }
+
 /// `children`, built with `value` as `key`'s value.
 pub fn provide<'b, K: EnvKey, V: crate::rx::IntoView<'b>>(key: K, value: K::Value, children: impl FnOnce(&mut Ui<'b>) -> V + 'b) -> View<'b> {
     let children = move |cx: &mut Ui<'b>| children(cx).into_view();

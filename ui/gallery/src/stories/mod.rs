@@ -18,6 +18,8 @@ mod inputs;
 mod layout;
 mod navigation;
 mod overlays;
+mod unit;
+pub use unit::{of as component_tests, patterns as component_test_patterns};
 
 /// The stories, in the explorer's order, each with its spec in the file of
 /// its group: one table, so a new story is one line here.
@@ -526,6 +528,9 @@ pub enum StoryMsg {
     #[text("A page's top bar: something at its start, a title, and actions at its end.")] HeaderAbout,
     #[text("Back")] Back,
     #[text("Went back")] WentBack,
+    #[text("Component tests")] ComponentTests,
+    #[text("craft_ui's own tests of this component, run here in the page. Open one to step through what it did, the window as each action left it, and what it checked.")] ComponentTestsAbout,
+    #[text("{0} checks · {1}")] ChecksIn(usize, String),
     #[text("no rows")] ArgEmpty,
     #[text("scrollbar")] ArgScrollbar,
     #[text("looping")] ArgLooping,
@@ -591,7 +596,7 @@ struct Case {
 /// `Value`, what it reports; `Control`, one control inside the component a
 /// test acts on where its name would match more than it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Ids { Stage, Panel, Width, CodeBlock, Subject, ControlsTab, CodeTab, RunAll, Run(u8), Case(u8), Step(u8, u8), Shot, Value, Control }
+pub enum Ids { Stage, Panel, Width, CodeBlock, Subject, ControlsTab, CodeTab, RunAll, Run(u8), Case(u8), Step(u8, u8), Shot, Value, Control, Unit(u16), UnitRun(u16), UnitRunAll, UnitStep(u16, u16), UnitCode }
 
 impl Names<kind::Id> for Ids {}
 
@@ -699,6 +704,11 @@ pub fn view<'b>(cx: &mut rx::Ui<'b>, story: Story, narrow: rx::Derived<'b, bool>
     let test = rx::div().rounded_2xl().border_1().border_color(Sides::ALL, colors().border).overflow_hidden().bg(colors().background).shadow_sm()
         .child(rx::div().px_4().py_3().border_b_1().border_color(Sides::ALL, colors().border).text_sm().font_semibold().child(rx::label(M::Test)))
         .child(test_panel(story));
+    // craft_ui's own tests of the component, where it has some.
+    let unit = rx::div().rounded_2xl().border_1().border_color(Sides::ALL, colors().border).overflow_hidden().bg(colors().background).shadow_sm()
+        .style_with(move |_, s| if unit::of(story).is_empty() { s.hidden() } else { s })
+        .child(rx::div().px_4().py_3().border_b_1().border_color(Sides::ALL, colors().border).text_sm().font_semibold().child(rx::label(M::ComponentTests)))
+        .child(unit::card(story));
     rx::div().gap_5()
         .child(rx::div().gap_2()
             .child(rx::row().items_center().gap_1p5().text_xs().font_semibold().tracking_wide().text_color(colors().muted_foreground)
@@ -713,6 +723,7 @@ pub fn view<'b>(cx: &mut rx::Ui<'b>, story: Story, narrow: rx::Derived<'b, bool>
         .child(stage)
         .child(addons)
         .child(test)
+        .child(unit)
         .into()
 }
 
