@@ -56,6 +56,9 @@ impl<'b> At<'b> {
 impl<'b> Element<'b> {
     /// Where it goes: `.place(At::overlay(|at| at.right(px(8.0))))`,
     /// `.place(At::anchored(trigger, Placement::BottomStart).gap(px(4.0)))`.
+    /// Out of flow at coordinates (CSS `position: absolute`) is
+    /// `.place(At::overlay_with(|cx, at| at.left(px(x)).top(px(y))))`.
+    #[doc(alias = "absolute", alias = "position", alias = "fixed")]
     pub fn place(mut self, at: At<'b>) -> Self {
         match at.0 {
             Place::Overlay(style) => { self.style.refine(&style); self }

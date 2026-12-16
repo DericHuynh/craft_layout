@@ -823,3 +823,60 @@ fn an_action_runs_from_its_menu_item_and_its_shortcut() {
     app.press(Key::F(2));
     assert_eq!(app.text(Act::Log), "2", "ran from its shortcut");
 }
+
+mod drag_then_click {
+    //! A press under a drag handler that moves is a drag: its release
+    //! clicks nothing; a press that barely moves still clicks.
+    use super::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    fn board() -> (Harness, Rc<Cell<(u32, u32, u32)>>) {
+        // (drag moves, clicks on the shape, clicks on the board)
+        let seen = Rc::new(Cell::new((0, 0, 0)));
+        let s = seen.clone();
+        let app = Harness::rx(300.0, 300.0, move |_| {
+            let (a, b, c) = (s.clone(), s.clone(), s.clone());
+            rx::div().size_full().on(Click, move |_, _| { let v = c.get(); c.set((v.0, v.1, v.2 + 1)) })
+                .child(rx::div().size(Axes::BOTH, px(60.0)).child(Text::untranslated("Shape"))
+                    .on(Drag, move |_, d| if d.phase == craft_ui::events::DragPhase::Move { let v = a.get(); a.set((v.0 + 1, v.1, v.2)) })
+                    .on(Click, move |_, _| { let v = b.get(); b.set((v.0, v.1 + 1, v.2)) }))
+                .into()
+        });
+        (app, seen)
+    }
+
+    #[test]
+    fn a_drag_is_not_also_a_click() {
+        let (mut app, seen) = board();
+        app.drag_by("Shape", (40.0, 30.0));
+        let (moves, shape, board) = seen.get();
+        assert!(moves > 0, "it dragged");
+        assert_eq!((shape, board), (0, 0), "and clicked neither the shape nor the board under it");
+    }
+
+    #[test]
+    fn a_press_that_barely_moves_still_clicks() {
+        let (mut app, seen) = board();
+        app.drag_by("Shape", (2.0, 1.0));
+        assert_eq!((seen.get().1, seen.get().2), (1, 1), "within the slop: a click, bubbling to the board");
+        app.click("Shape");
+        assert_eq!(seen.get().1, 2);
+    }
+}
+
+/// `Harness::value` reads what a field holds; `Harness::text` reads what it
+/// shows, which is its placeholder while it is empty.
+#[test]
+fn a_fields_value_is_what_it_holds_not_its_placeholder() {
+    use craft_ui::rx::components::TextInput;
+    let mut app = Harness::rx(300.0, 100.0, |cx| {
+        let draft = cx.input(String::new());
+        TextInput::new(draft).label(Text::untranslated("Name")).placeholder(Text::untranslated("Your name")).into()
+    });
+    let field = Role::TextInput.labeled("Name");
+    assert_eq!((app.value(field), app.text(field).as_str()), (String::new(), "Your name"));
+    app.click(field).type_text("Ada");
+    assert_eq!(app.value(field), "Ada");
+    assert_eq!(app.accessibility().into_iter().find(|n| n.role == Role::TextInput).and_then(|n| n.value_text).as_deref(), Some("Ada"), "screen readers read it too");
+}

@@ -153,6 +153,24 @@ mod checkbox {
         assert_eq!(app.text(Ids::Value), "0 done");
     }
 
+    /// A label that follows cells: renaming the item renames its box,
+    /// on screen and for assistive technology.
+    #[test]
+    fn a_label_with_a_rule_follows_its_cell() {
+        let mut app = Harness::rx(300.0, 100.0, |cx| {
+            let (on, title) = (cx.input(false), cx.input(String::from("Buy milk")));
+            column()
+                .child(Checkbox::new(on).id(Ids::Check).label_with(move |cx| Text::data(cx[title].clone())))
+                .child(Button::new(Text::untranslated("Rename")).on_click(move |cx| cx[title] = "Buy oat milk".into()))
+                .into()
+        });
+        assert_eq!(app.text(Ids::Check), "Buy milk");
+        app.click("Rename");
+        assert_eq!(app.text(Ids::Check), "Buy oat milk");
+        app.click(Role::Checkbox.labeled("Buy oat milk"));
+        assert_eq!(node(&app, Role::Checkbox).checked, Some(true));
+    }
+
     #[test]
     fn an_explicit_accessibility_label_replaces_the_visible_one() {
         let app = Harness::rx(300.0, 100.0, |cx| {

@@ -414,6 +414,8 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         .state(crate::a11y::State::Disabled, move |cx| off.holds(cx))
         .state(crate::a11y::State::Invalid, move |cx| bad.holds(cx))
         .tab_stop(move |cx| !off.holds(cx));
+    // Its value, as screen readers read a field's (and `Harness::value`).
+    if !plain { root = root.aria_value_text(move |cx| Text::data(cx[value].clone())); }
     if read_only && !plain { root = root.state(crate::a11y::State::ReadOnly, |_| true); }
     if options.required { root = root.state(crate::a11y::State::Required, |_| true); }
     // Bare text has no field look; with a prefix or a suffix the frame

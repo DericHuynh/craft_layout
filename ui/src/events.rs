@@ -339,8 +339,9 @@ pub struct DropEvent {
 }
 
 /// How far the pointer moves with the button held before a press on a
-/// drag source becomes a drag.
-const DRAG_SLOP: f32 = 4.0;
+/// drag source becomes a drag, and a press under `rx::Drag` stops being a
+/// click.
+pub(crate) const DRAG_SLOP: f32 = 4.0;
 
 /// Drop `data` at window point `(x, y)`: the deepest element there with a
 /// drop handler, or its nearest ancestor with one, takes it. For drags the
@@ -490,6 +491,16 @@ crate::local::window_local! {
     static PRESS: Cell<u64> = Cell::new(0);
 }
 
+crate::local::window_local! {
+    // The held press became a drag (`rx::Drag`, past `DRAG_SLOP`): its
+    // release clicks nothing.
+    static DRAGGED: Cell<bool> = Cell::new(false);
+}
+
+/// The held press is a drag: its release delivers no click (a dragged
+/// shape is not also clicked, nor the board under it).
+pub(crate) fn press_dragged() { DRAGGED.with(|d| d.set(true)); }
+
 /// The pointer press being held, by number; `None` between presses, and
 /// for keyboard and assistive-technology input. An overlay that closes on
 /// an outside press records it, so the click that ends the same press on
@@ -593,6 +604,7 @@ pub fn pointer_leave() {
 pub fn pointer_down(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
     PRESS.with(|press| press.set(press.get().wrapping_add(1)));
     HELD.with(|held| held.set(true));
+    DRAGGED.with(|d| d.set(false));
     settle();
     let Some(hit) = graph::with(|graph| graph.hit(x, y)) else { return };
     // An overlay with a dismiss handler closes when the press is outside it.
@@ -683,6 +695,9 @@ pub fn pointer_up(x: f32, y: f32, button: MouseButton, modifiers: Modifiers) {
     }).flatten();
     if let Some(data) = dragged {
         drop_data(x, y, data);
+        return;
+    }
+    if DRAGGED.with(|d| d.replace(false)) {
         return;
     }
     // The clicked elements: those pressed and still under the pointer,

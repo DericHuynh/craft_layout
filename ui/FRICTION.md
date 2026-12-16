@@ -21,30 +21,33 @@ checking itself in `main` (run by `tests/examples.rs`).
    `on_settled` uses). Test:
    `tests/kit.rs::a_rows_checkbox_bound_through_its_list_keeps_its_write`.
 
+2. **A drag's release was also a click on what is under it.** The board's
+   click deselects, so a dragged shape deselected itself. A press that
+   moves past the drag slop (4 px) under `rx::Drag` now clicks nothing,
+   as in browsers and native toolkits; one that barely moves still
+   clicks. Tests: `tests/rx_components.rs::drag_then_click`.
+3. **`Harness::text` of an empty field is its placeholder.** It reads what
+   the field shows. `Harness::value` reads what it holds (`""` when
+   empty), from the field's accessible value, which text fields now
+   expose to screen readers as well. Test:
+   `a_fields_value_is_what_it_holds_not_its_placeholder`.
+4. **`Checkbox::label` took words, not a rule.** `label_with(|cx| ..)` on
+   `Checkbox` and `Switch` follows cells, as `Button`'s does. Test:
+   `a_label_with_a_rule_follows_its_cell`.
+5. **Placing an element at coordinates** is `.place(At::overlay_with(..))`,
+   not findable by its CSS name; `place` now carries the doc aliases
+   `absolute`, `position` and `fixed`, with the coordinates form in its
+   docs.
+
 ### Open
 
-2. **A row's helpers cannot be named closures.** A closure taking the
+6. **A row's helpers cannot be named closures.** A closure taking the
    row (`|row: &mut Row<..>|`) does not satisfy `.row(..)`'s higher-ranked
    bound, and a closure over the page's cells that takes `&mut Ctx<'b>`
    cannot be called with a row's `Ctx<'c>`. The canvas editor inlines its
    row and writes its shape edit as a `fn` taking `Input<'c, _>`
    (`shapes.within()`). A `Row` alias with the bound spelled out, or
    helpers generic over the context, would read better.
-3. **A drag's release is also a click on what is under it.** The board's
-   click deselects, so a dragged shape deselected itself; the shape stops
-   its click. A click that follows a drag beyond a few pixels should not
-   be a click (as in browsers, where a moved press is not a `click` on a
-   different target, and many apps drop it after a drag threshold).
-4. **`Harness::text` of an empty field is its placeholder.** It reads what
-   the field shows; checking that a field emptied after Enter compares
-   with the placeholder. A `Harness::value` reading the field's value would
-   say what the test means.
-5. **`Checkbox::label` takes words, not a rule.** The todo's titles do not
-   change, so it reads the title at build; a renamable item would need
-   `label_with`, as `Select` has.
-6. **Placing an element at coordinates** is `.place(At::overlay_with(|cx,
-   at| at.left(..).top(..)))`; there is no `absolute()` to find by its CSS
-   name. A doc alias on `place` would help.
 
 ### Worked well
 

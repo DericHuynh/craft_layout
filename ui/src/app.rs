@@ -439,6 +439,19 @@ impl Harness {
         graph::with(|graph| graph.text_content(el))
     }
 
+    /// The value of the field `target` names: what was typed, `""` when
+    /// empty (where [`text`](Self::text) reads the placeholder it shows),
+    /// or a select's chosen option. Fails at the caller's line when the
+    /// target names nothing or something without a value.
+    #[track_caller]
+    pub fn value<'t>(&self, target: impl Into<Target<'t>>) -> String {
+        self.window.enter();
+        let target = target.into();
+        let el = Self::find_in(&target, None).and_then(|f| f.0).unwrap_or_else(|| panic!("{}", Self::miss(&target)));
+        self.accessibility().into_iter().find(|n| n.element == el).and_then(|n| n.value_text)
+            .unwrap_or_else(|| panic!("{target:?} has no value: it is not a field"))
+    }
+
     /// Move the pointer over `target`.
     #[track_caller]
     pub fn hover<'t>(&mut self, target: impl Into<Target<'t>>) -> &mut Self { self.sent(crate::input::Input::Hover(target.into())) }

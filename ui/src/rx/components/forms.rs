@@ -183,6 +183,8 @@ pub struct Checkbox<'b> {
     /// Neither on nor off while it holds (some of a group).
     indeterminate: Option<super::Prop<'b, bool>>,
     label: Option<crate::rx::Text>,
+    /// A label that follows cells, in place of `label`.
+    label_with: Option<Box<dyn Fn(&Ctx<'b>) -> crate::rx::Text + 'b>>,
     /// What assistive technology reads instead of the visible label.
     accessibility_label: Option<super::Prop<'b, crate::rx::Text>>,
     disabled: Option<super::Prop<'b, bool>>,
@@ -201,13 +203,16 @@ impl<'b> Checkbox<'b> {
     /// "select all" over its group).
     pub fn new(checked: impl super::IntoBinding<'b, bool>) -> Self {
         Checkbox {
-            value: checked.into_binding(), indeterminate: None, label: None, accessibility_label: None,
+            value: checked.into_binding(), indeterminate: None, label: None, label_with: None, accessibility_label: None,
             disabled: None, size: None, id: None, style: StyleRefinement::default(),
         }
     }
     /// Neither on nor off while `mixed` holds (some of its group): a dash,
     /// and announced as mixed.
     pub fn indeterminate(mut self, mixed: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.indeterminate = Some(super::Prop::Rule(Box::new(mixed))); self }
+    /// A label that follows cells: a list row's box named after its item
+    /// (`label_with(move |cx| Text::data(cx[item].title.clone()))`).
+    pub fn label_with<W: Into<crate::rx::Text>>(mut self, label: impl Fn(&Ctx<'b>) -> W + 'b) -> Self { self.label_with = Some(Box::new(move |cx| label(cx).into())); self }
     /// What assistive technology reads, instead of the visible label.
     pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.accessibility_label = Some(super::Prop::Const(text.into())); self }
     /// What assistive technology reads, following cells: a row's control
@@ -217,7 +222,7 @@ impl<'b> Checkbox<'b> {
 
 impl<'b> From<Checkbox<'b>> for View<'b> {
     fn from(c: Checkbox<'b>) -> View<'b> {
-        let Checkbox { value, label: text, accessibility_label, indeterminate, disabled, size, id, style } = c;
+        let Checkbox { value, label: text, label_with, accessibility_label, indeterminate, disabled, size, id, style } = c;
         crate::rx::view(move |cx| {
             let size = crate::env::control_size(cx, size);
             let value = cx.place(value);
@@ -243,7 +248,8 @@ impl<'b> From<Checkbox<'b>> for View<'b> {
                     .style_with(move |cx, s| { let mut s = s; if cx[on] || mixed.holds(cx) { s.refine(&box_checked) } s })
                     .child(crate::rx::show(move |cx| cx[on] && !mixed.holds(cx)).then(|_| crate::rx::icon(crate::components::IconName::Check).size(crate::style::Axes::BOTH, crate::style::px(12.0)).into()))
                     .child(crate::rx::show(move |cx| mixed.holds(cx)).then(|_| crate::rx::icon(crate::components::IconName::Minus).size(crate::style::Axes::BOTH, crate::style::px(12.0)).into())));
-            if let Some(text) = &text { root = root.child(sized::maybe(div().text_sm(), size, sized::text).child(text.element())); }
+            if let Some(f) = label_with { root = root.child(sized::maybe(div().text_sm(), size, sized::text).child(crate::rx::text(f))); }
+            else if let Some(text) = &text { root = root.child(sized::maybe(div().text_sm(), size, sized::text).child(text.element())); }
             if let Some(name) = accessibility_label { root = root.aria_name(name); }
             let mut root = sized::maybe(root, size, sized::row);
             root.take_app_style(&style);
@@ -269,11 +275,13 @@ impl<'b> Switch<'b> {
     pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.inner = self.inner.accessibility_label(text); self }
     /// What assistive technology reads, following cells.
     pub fn accessibility_label_with<W: Into<crate::rx::Text>>(mut self, name: impl Fn(&Ctx<'b>) -> W + 'b) -> Self { self.inner = self.inner.accessibility_label_with(name); self }
+    /// A label that follows cells.
+    pub fn label_with<W: Into<crate::rx::Text>>(mut self, label: impl Fn(&Ctx<'b>) -> W + 'b) -> Self { self.inner = self.inner.label_with(label); self }
 }
 
 impl<'b> From<Switch<'b>> for View<'b> {
     fn from(s: Switch<'b>) -> View<'b> {
-        let Checkbox { value, label: text, accessibility_label, disabled, size, id, style, indeterminate: _ } = s.inner;
+        let Checkbox { value, label: text, label_with, accessibility_label, disabled, size, id, style, indeterminate: _ } = s.inner;
         crate::rx::view(move |cx| {
             let size = crate::env::control_size(cx, size);
             let value = cx.place(value);
@@ -298,7 +306,8 @@ impl<'b> From<Switch<'b>> for View<'b> {
                 .child(sized::maybe(div().look(&track), size, |t, size| { let i = size.indicator(); t.w(crate::style::px(i * 2.0 + 4.0)).h(crate::style::px(i + 4.0)) })
                     .style_with(move |cx, s| { let mut s = s; if cx[on] { s.refine(&track_on) } s })
                     .child(sized::maybe(div().look(&thumb), size, sized::indicator).style_with(move |cx, s| { let mut s = s; if cx[on] { s.refine(&thumb_on) } s })));
-            if let Some(text) = &text { root = root.child(sized::maybe(div().text_sm(), size, sized::text).child(text.element())); }
+            if let Some(f) = label_with { root = root.child(sized::maybe(div().text_sm(), size, sized::text).child(crate::rx::text(f))); }
+            else if let Some(text) = &text { root = root.child(sized::maybe(div().text_sm(), size, sized::text).child(text.element())); }
             if let Some(name) = accessibility_label { root = root.aria_name(name); }
             let mut root = sized::maybe(root, size, sized::row);
             root.take_app_style(&style);

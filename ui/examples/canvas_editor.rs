@@ -69,7 +69,7 @@ fn editor<'b>(cx: &mut Ui<'b>) -> View<'b> {
                         edit(cx, shapes.within(), id, |s| { s.x += dx; s.y += dy; });
                     })
                     .on(Focus, move |cx, &on| if on { cx[selected] = Some(id) })
-                    // Its own: the board's click deselects.
+                    // Its own: a click bubbling to the board would deselect.
                     .on(Click, move |cx, e| { cx[selected] = Some(id); e.stop_propagation(); })
                     .into()
             })))

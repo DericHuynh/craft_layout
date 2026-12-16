@@ -34,7 +34,9 @@ pub struct MouseMove;
 /// A drag that starts on it: its start (a left press here), each move
 /// while the button is held, wherever the pointer goes, and its end. The
 /// press is not passed on, so an element around this one with a drag of
-/// its own does not start one too.
+/// its own does not start one too. Once the pointer has moved more than a
+/// few pixels the press is a drag and its release is no click, on this
+/// element or under it; a press that barely moves still clicks.
 #[derive(Clone, Copy, Debug)]
 pub struct Drag;
 /// The pointer coming over it (`true`) or leaving it.
@@ -129,7 +131,12 @@ impl<'b> On<'b> for Drag {
                 e.stop_propagation();
                 f(cx, &drag(DragPhase::Start, e, e.position));
             });
-            let moved = cx.handler(move |cx, e: &PointerEvent| if let Some(at) = from.get() && e.pressed { f(cx, &drag(DragPhase::Move, e, at)) });
+            let moved = cx.handler(move |cx, e: &PointerEvent| if let Some(at) = from.get() && e.pressed {
+                let event = drag(DragPhase::Move, e, at);
+                // Moved past the slop, the press is a drag: its release clicks nothing.
+                if libm::hypotf(event.delta.0, event.delta.1) > crate::events::DRAG_SLOP { crate::events::press_dragged(); }
+                f(cx, &event)
+            });
             let up = cx.handler(move |cx, e: &PointerEvent| if let Some(at) = from.take() { f(cx, &drag(DragPhase::End, e, at)) });
             h.mouse_down.push((MouseButton::Left, alloc::boxed::Box::new(move |e| super::element::call(down, e))));
             h.mouse_move.push(alloc::boxed::Box::new(move |e| super::element::call(moved, e)));

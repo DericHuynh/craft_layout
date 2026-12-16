@@ -75,7 +75,7 @@ pub fn main() {
         app.click(Ids::Draft).type_text(title).press(Key::Enter);
     }
     assert_eq!(app.text(Ids::Count), "3 left");
-    assert_eq!(app.text(Ids::Draft), "What needs doing?", "the field empties after adding: its placeholder shows");
+    assert_eq!(app.value(Ids::Draft), "", "the field empties after adding");
     app.click(Role::Checkbox.labeled("Write the report"));
     assert_eq!(app.text(Ids::Count), "2 left");
     app.click("Done");
