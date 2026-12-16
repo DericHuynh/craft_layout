@@ -968,15 +968,27 @@ pub fn key_down(key: Key, modifiers: Modifiers) {
 
 
 /// Run the first handler for one of `bound` (newest binding first) on the
-/// focused element or an ancestor, or, with nothing focused, on the
-/// window's content and its ancestors. Whether one ran.
-pub(crate) fn run_actions(bound: &[crate::name::NameId]) -> bool {
-    let path = graph::with(|graph| match graph.focus.focused {
-        Some(el) => graph.path(el),
-        None => graph.children(graph.body).first().map(|&el| graph.path(el)).unwrap_or_else(|| vec![graph.body]),
+/// focused element or an ancestor, else on the window's content and its
+/// ancestors. Whether one ran.
+pub(crate) fn run_actions(bound: &[crate::name::NameId]) -> bool { run_actions_from(None, bound) }
+
+/// [`run_actions`], from `from` up (a mounted element) instead of the
+/// focused element.
+pub(crate) fn run_actions_from(from: Option<El>, bound: &[crate::name::NameId]) -> bool {
+    // From where it was asked for up; then, unheard (focus in an overlay,
+    // or nowhere), from the window's root content.
+    let (start, root) = graph::with(|graph| {
+        let root = graph.children(graph.body).first().map(|&el| graph.path(el)).unwrap_or_else(|| vec![graph.body]);
+        (from.or(graph.focus.focused).map(|el| graph.path(el)), root)
     })
     .unwrap_or_default();
-    for el in path {
+    start.into_iter().chain(core::iter::once(root)).any(|path| run_on(&path, bound))
+}
+
+/// Runs the first of `bound` that an element of `path` handles, nearest
+/// first.
+fn run_on(path: &[crate::graph::El], bound: &[crate::name::NameId]) -> bool {
+    for &el in path {
         let Some((handlers, _)) = handlers(el) else { continue };
         for action in bound {
             if !crate::rx::enabled_now(*action) { continue; }

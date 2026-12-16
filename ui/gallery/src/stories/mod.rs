@@ -39,12 +39,12 @@ macro_rules! stories {
 }
 
 stories! {
-    Button => actions::BUTTON, Tabs => actions::TABS, ToggleGroup => actions::TOGGLE_GROUP,
+    Button => actions::BUTTON, Tabs => actions::TABS, ToggleGroup => actions::TOGGLE_GROUP, Menu => actions::MENU,
     Switch => inputs::SWITCH, Checkbox => inputs::CHECKBOX, Slider => inputs::SLIDER, Rating => inputs::RATING, TextField => inputs::TEXT_FIELD, Combobox => inputs::COMBOBOX,
-    Label => inputs::LABEL, Field => inputs::FIELD, RadioGroup => inputs::RADIO_GROUP, Fieldset => inputs::FIELDSET,
-    Tag => display::TAG, Progress => display::PROGRESS, Spinner => display::SPINNER, Alert => display::ALERT, Avatar => display::AVATAR, Kbd => display::KBD, Typography => display::TYPOGRAPHY,
+    Label => inputs::LABEL, Field => inputs::FIELD, RadioGroup => inputs::RADIO_GROUP, Fieldset => inputs::FIELDSET, Calendar => inputs::CALENDAR,
+    Tag => display::TAG, Progress => display::PROGRESS, Spinner => display::SPINNER, Alert => display::ALERT, Avatar => display::AVATAR, Kbd => display::KBD, Typography => display::TYPOGRAPHY, Toast => display::TOAST, Table => display::TABLE,
     Card => layout::CARD, AspectRatio => layout::ASPECT_RATIO, Collapsible => layout::COLLAPSIBLE,
-    Stepper => navigation::STEPPER, Breadcrumb => navigation::BREADCRUMB,
+    Stepper => navigation::STEPPER, Breadcrumb => navigation::BREADCRUMB, Sidebar => navigation::SIDEBAR,
 }
 
 impl Names<kind::Id> for Story {}
@@ -270,6 +270,48 @@ pub enum StoryMsg {
     #[text("{0}%")] Percent(u32),
     #[text("on")] On,
     #[text("off")] Off,
+    #[text("Menu")] MenuStory,
+    #[text("Actions that open from a button: icons, and a destructive one set apart in red.")] MenuAbout,
+    #[text("File")] FileMenu,
+    #[text("Rename")] RenameIt,
+    #[text("Duplicate")] DuplicateIt,
+    #[text("Delete")] DeleteIt,
+    #[text("Toast")] ToastStory,
+    #[text("A short notice in a corner of the window, with an action to take, that goes by itself.")] ToastAbout,
+    #[text("Show toast")] ShowToast,
+    #[text("Moved to trash")] MovedToTrash,
+    #[text("Undo")] UndoIt,
+    #[text("Undone: {0}")] Undone(u32),
+    #[text("Top left")] TopLeft,
+    #[text("Top right")] TopRight,
+    #[text("Bottom left")] BottomLeft,
+    #[text("Bottom right")] BottomRight,
+    #[text("Calendar")] CalendarStory,
+    #[text("A month to pick a day from: its weeks start on the day asked, and today is marked.")] CalendarAbout,
+    #[text("Week from Monday")] WeekFromMonday,
+    #[text("Week from Sunday")] WeekFromSunday,
+    #[text("Picked: {0}")] Picked(String),
+    #[text("Picked: nothing")] NothingPicked,
+    #[text("Sidebar")] SidebarStory,
+    #[text("Navigation docked to an edge: it narrows to its icons, and over a narrow window it is a drawer.")] SidebarAbout,
+    #[text("Mailboxes")] Mailboxes,
+    #[text("Inbox")] InboxPage,
+    #[text("Sent")] SentPage,
+    #[text("Drafts")] DraftsPage,
+    #[text("Table")] TableStory,
+    #[text("Rows in columns: checkboxes to pick rows, a column that takes the width left, and a message while there are none.")] TableAbout,
+    #[text("Plans")] Plans,
+    #[text("Plan")] PlanCol,
+    #[text("Price")] PriceCol,
+    #[text("No plans yet")] NoPlans,
+    #[text("{0} checked")] CheckedCount(usize),
+    #[text("position")] ArgPosition,
+    #[text("undo button")] ArgAction,
+    #[text("destructive")] ArgDestructive,
+    #[text("week starts")] ArgFirstDay,
+    #[text("right edge")] ArgEdge,
+    #[text("checkboxes")] ArgCheckboxes,
+    #[text("no rows")] ArgEmpty,
 }
 
 use StoryMsg as M;
@@ -318,7 +360,7 @@ impl Names<kind::Id> for Ids {}
 /// A story's argument: what its control is labelled, and the control's id
 /// (`click:#Arg::Label`), so a test finds it whatever else the page holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, ShowValue, Indicator }
+pub enum Arg { Label, Variant, Size, Icon, Loading, Style, Checked, Mixed, Value, Step, Stars, Placeholder, Title, Name, Keys, Vertical, Description, Footer, Ratio, Choose, Kind, Tone, Text, Truncate, Contain, Unmatched, Disabled, Dismissible, Combo, Bold, Paused, Required, Separator, Beside, Error, ReadOnly, Affixes, ShowValue, Indicator, Position, Action, Destructive, FirstDay, Edge, Checkboxes, Empty }
 
 impl Names<kind::Id> for Arg {}
 
@@ -335,6 +377,8 @@ impl Arg {
             Arg::Required => M::ArgRequired, Arg::Separator => M::ArgSeparator,
             Arg::Beside => M::ArgBeside, Arg::Error => M::ArgError, Arg::ReadOnly => M::ArgReadOnly, Arg::Affixes => M::ArgAffixes,
             Arg::ShowValue => M::ArgShowValue, Arg::Indicator => M::ArgIndicator,
+            Arg::Position => M::ArgPosition, Arg::Action => M::ArgAction, Arg::Destructive => M::ArgDestructive, Arg::FirstDay => M::ArgFirstDay,
+            Arg::Edge => M::ArgEdge, Arg::Checkboxes => M::ArgCheckboxes, Arg::Empty => M::ArgEmpty,
         }
     }
 }

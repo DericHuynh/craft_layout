@@ -313,3 +313,127 @@ const TYPOGRAPHY_CASES: &[Case] = &[
         code_says(&["Typography::code(", ".bold()"]),
     ].concat() },
 ];
+
+pub(super) const TOAST: Spec = Spec {
+    group: Group::Display, title: M::ToastStory, name: "Toast", key: "toast notification snackbar", icon: IconName::Bell, about: M::ToastAbout,
+    parts: toast, cases: TOAST_CASES,
+};
+
+/// What the toast's button asks for: the canvas undoes.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Trash { Undo }
+impl Action for Trash {}
+
+/// The corners, by the order of the position control.
+const CORNERS: [(ToastPosition, &str); 4] = [(ToastPosition::BottomRight, "BottomRight"), (ToastPosition::BottomLeft, "BottomLeft"), (ToastPosition::TopRight, "TopRight"), (ToastPosition::TopLeft, "TopLeft")];
+
+fn toast<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    use craft_ui::components::Notification;
+    let corner = cx.input(0u8);
+    let action = cx.input(true);
+    let icon = cx.input(true);
+    let undone = cx.input(0u32);
+    let canvas = rx::column().gap_3().items_start()
+        // The toast's Undo runs from its toaster, here, up.
+        .on(Trash::Undo, move |cx, _| cx[undone] += 1)
+        // A toaster per corner: the button and its toasts, built again
+        // as the corner changes.
+        .child(live(move |cx| cx[corner], move |cx, corner| {
+            let toasts = Toasts::new(cx);
+            rx::column().gap_3().items_start()
+                .child(Button::new(M::ShowToast).on_click(move |cx| {
+                    let mut n = Notification::success(M::MovedToTrash);
+                    if cx[action] { n = n.action(M::UndoIt, Trash::Undo); }
+                    if !cx[icon] { n = n.no_icon(); }
+                    toasts.push(cx, n);
+                }))
+                .child(toaster_at(toasts, CORNERS[corner as usize].0))
+                .into()
+        }))
+        .child(rx::div().id(Ids::Subject).text_sm().child(rx::text(move |cx| M::Undone(cx[undone]))))
+        .into();
+    let code = cx.derive(move |cx| format!(
+        "toasts.push(cx, Notification::success(\"Moved to trash\"){}{});\ntoaster_at(toasts, ToastPosition::{})",
+        if cx[action] { "\n    .action(\"Undo\", Trash::Undo)" } else { "" },
+        if cx[icon] { "" } else { "\n    .no_icon()" },
+        CORNERS[cx[corner] as usize].1,
+    ));
+    Parts { canvas, code, controls: alloc::vec![
+        choice(corner, Arg::Position, &[M::BottomRight, M::BottomLeft, M::TopRight, M::TopLeft]),
+        bool_arg(action, Arg::Action),
+        bool_arg(icon, Arg::Icon),
+    ] }
+}
+
+const TOAST_CASES: &[Case] = &[
+    Case { name: "Show and undo", steps: || vec![
+        s("click:Show toast", "Show a toast").check(C::shows("Moved to trash")),
+        s("click:Undo", "Undo from it").check(C::text("#Ids::Subject", "Undone: 1")).check(C::hides("Moved to trash")),
+    ] },
+    Case { name: "Corner", steps: || [
+        vec![s("click:Top left", "Show toasts at the top left").check(C::selected("Top left"))],
+        code_says(&["ToastPosition::TopLeft"]),
+    ].concat() },
+    Case { name: "Without its button", steps: || vec![
+        s("click:#Arg::Action", "No undo button").check(C::checked("#Arg::Action", false)),
+        s("click:Show toast", "Show a toast").check(C::shows("Moved to trash")).check(C::hides("Undo")),
+    ] },
+];
+
+pub(super) const TABLE: Spec = Spec {
+    group: Group::Display, title: M::TableStory, name: "Table", key: "table data grid rows columns checkbox", icon: IconName::LayoutDashboard, about: M::TableAbout,
+    parts: table, cases: TABLE_CASES,
+};
+
+#[derive(Clone, PartialEq, Debug)]
+struct Plan { id: u32, name: &'static str, price: u32 }
+
+const PLANS: [Plan; 4] = [
+    Plan { id: 1, name: "Hobby", price: 0 },
+    Plan { id: 2, name: "Pro", price: 20 },
+    Plan { id: 3, name: "Team", price: 50 },
+    Plan { id: 4, name: "Enterprise", price: 200 },
+];
+
+fn table<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let checkboxes = cx.input(true);
+    let empty = cx.input(false);
+    let checked = cx.input(alloc::vec::Vec::<u32>::new());
+    let plans = cx.keyed::<u32, Plan>();
+    for p in PLANS { cx.insert(plans, p.id, p); }
+    let shown = cx.filter(plans, move |cx, _| !cx[empty]);
+    let canvas = rx::column().gap_3().w_full().max_w(px(560.0))
+        .child(live(move |cx| cx[checkboxes], move |_, checkboxes| {
+            let table = Table::new(shown).label(M::Plans).empty(M::NoPlans)
+                .column(|c| c.text(M::PlanCol, |_, p: &Plan| Text::data(p.name)).width(px(120.0)).flex(1.0))
+                .column(|c| c.text(M::PriceCol, |_, p: &Plan| Text::data(format!("${}", p.price))).width(px(100.0)).align(Align::End));
+            let table = if checkboxes { table.checked(checked) } else { table };
+            rx::div().h(px(220.0)).w_full().child(table).into()
+        }))
+        .child(rx::div().id(Ids::Subject).text_sm().child(rx::text(move |cx| M::CheckedCount(cx[checked].len()))))
+        .into();
+    let code = cx.derive(move |cx| format!(
+        "Table::new({}).empty(\"No plans yet\")\n    .column(|c| c.text(\"Plan\", |_, p| p.name).flex(1.0))\n    .column(|c| c.text(\"Price\", |_, p| price(p)).align(Align::End)){}",
+        if cx[empty] { "none" } else { "plans" },
+        if cx[checkboxes] { "\n    .checked(checked)" } else { "" },
+    ));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(checkboxes, Arg::Checkboxes), bool_arg(empty, Arg::Empty)] }
+}
+
+const TABLE_CASES: &[Case] = &[
+    Case { name: "Check every row", steps: || vec![
+        see("Nothing is checked").check(C::text("#Ids::Subject", "0 checked")),
+        s("click:@Select all rows", "Check them all").check(C::text("#Ids::Subject", "4 checked")).check(C::checked("Select all rows", true)),
+        s("click:@Select all rows", "And none").check(C::text("#Ids::Subject", "0 checked")),
+    ] },
+    Case { name: "Space checks a row", steps: || vec![
+        s("click:Team", "Select Team"),
+        s("key:Space", "Check it").check(C::text("#Ids::Subject", "1 checked")),
+        s("key:Down", "Down to Enterprise"),
+        s("key:Space", "Check it too").check(C::text("#Ids::Subject", "2 checked")),
+    ] },
+    Case { name: "No rows", steps: || vec![
+        s("click:#Arg::Empty", "Take the rows away").check(C::shows("No plans yet")).check(C::hides("Hobby")),
+        s("click:#Arg::Empty", "Bring them back").check(C::hides("No plans yet")).check(C::shows("Hobby")),
+    ] },
+];

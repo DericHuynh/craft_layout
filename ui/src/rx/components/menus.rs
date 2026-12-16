@@ -49,8 +49,8 @@ impl<'b> PopupMenu<'b> {
     /// An item built with [`MenuItem`]: an icon, a shortcut hint, a name
     /// for assistive technology.
     pub fn entry(mut self, item: MenuItem<'b>) -> Self {
-        let MenuItem { label, on_click, disabled, icon, shortcut, name } = item;
-        self.entries.push(Entry::Item { label, on_click, disabled, checked: None, action: None, extra: ItemExtra { icon, shortcut, name } });
+        let MenuItem { label, on_click, disabled, icon, shortcut, name, destructive } = item;
+        self.entries.push(Entry::Item { label, on_click, disabled, checked: None, action: None, extra: ItemExtra { icon, shortcut, name, destructive } });
         self
     }
     /// A line between groups of items.
@@ -69,6 +69,8 @@ struct ItemExtra {
     shortcut: Option<crate::keymap::Shortcut>,
     /// What assistive technology reads instead of the label.
     name: Option<crate::rx::Text>,
+    /// It destroys something: in the danger color.
+    destructive: bool,
 }
 
 /// A menu item with more than a label, after the kit's `MenuItem`, for
@@ -80,11 +82,12 @@ pub struct MenuItem<'b> {
     icon: Option<crate::components::IconName>,
     shortcut: Option<crate::keymap::Shortcut>,
     name: Option<crate::rx::Text>,
+    destructive: bool,
 }
 
 impl<'b> MenuItem<'b> {
     /// An item showing `label`.
-    pub fn new(label: impl Into<crate::rx::Text>) -> Self { MenuItem { label: label.into(), on_click: None, disabled: false, icon: None, shortcut: None, name: None } }
+    pub fn new(label: impl Into<crate::rx::Text>) -> Self { MenuItem { label: label.into(), on_click: None, disabled: false, icon: None, shortcut: None, name: None, destructive: false } }
     /// Runs `f` when the item is chosen; the menu then closes.
     pub fn on_click(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.on_click = Some(Box::new(f)); self }
     /// Shows the item but makes it unclickable.
@@ -95,6 +98,8 @@ impl<'b> MenuItem<'b> {
     pub fn shortcut(mut self, keys: crate::keymap::Shortcut) -> Self { self.shortcut = Some(keys); self }
     /// What assistive technology reads instead of the label.
     pub fn accessibility_label(mut self, text: impl Into<crate::rx::Text>) -> Self { self.name = Some(text.into()); self }
+    /// It destroys something (Delete, Remove): shown in the danger color.
+    pub fn destructive(mut self) -> Self { self.destructive = true; self }
 }
 
 impl Default for PopupMenu<'_> {
@@ -274,10 +279,14 @@ fn menu_panel<'c, 'p, 'b: 'c, 'o: 'c>(
                         row = row.state(State::Disabled, move |cx| !crate::rx::enabled(cx, name)).when(State::Disabled, move |mut s| { s.refine(&dim); s });
                     }
                 }
+                // Its icon and label in the danger color, over the row's
+                // own (a highlight's too).
+                let danger = extra.destructive && !*disabled;
+                let tint = move |el: crate::rx::Element<'c>| if danger { el.text_color(crate::theme::colors().danger) } else { el };
                 if let Some(icon) = extra.icon {
-                    row = row.child(div().size_4().child(crate::rx::icon(icon)).flex_shrink_0().mr_2());
+                    row = row.child(tint(div().size_4().child(crate::rx::icon(icon)).flex_shrink_0().mr_2()));
                 }
-                row = row.child(div().text_no_wrap().child(text.element()).flex_1());
+                row = row.child(tint(div().text_no_wrap().child(text.element()).flex_1()));
                 let keys = action.as_ref().and_then(|(_, keys)| *keys).or(extra.shortcut);
                 if let Some(keys) = keys {
                     row = row.aria_label(text.clone()).child(div().child(Kbd::new(crate::rx::Text::data(keys.symbols()))).ml_4());

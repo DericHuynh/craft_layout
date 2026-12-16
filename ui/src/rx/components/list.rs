@@ -89,6 +89,8 @@ pub struct List<'b, T: 'static> {
     keywords: Option<Box<dyn Fn(&Ctx<'b>, &T) -> Vec<Text> + 'b>>,
     hint: Option<Box<dyn Fn(&T) -> Option<Text> + 'b>>,
     checked: Option<Box<dyn Fn(&Ctx<'b>, &T) -> bool + 'b>>,
+    icon: Option<Box<dyn Fn(&T) -> Option<crate::components::IconName> + 'b>>,
+    subtitle: Option<Box<dyn Fn(&T) -> Option<Text> + 'b>>,
     follow_search: bool,
     placeholder: Text,
     name: Option<Text>,
@@ -110,7 +112,7 @@ impl<'b, T: Clone + PartialEq + core::fmt::Display + 'static> List<'b, T> {
 impl<'b, T: Clone + PartialEq + 'static> List<'b, T> {
     /// A list over `selected` whose items `label` names.
     pub fn labeled<L: Into<Text>>(selected: impl IntoBinding<'b, Option<T>>, label: impl Fn(&Ctx<'b>, &T) -> L + 'b) -> Self {
-        List { sections: Box::new(|_| Vec::new()), selected: selected.into_binding(), label: Box::new(move |cx, item| label(cx, item).into()), query: None, confirm: None, disabled: None, keywords: None, hint: None, checked: None, follow_search: false, placeholder: Text::from(crate::strings::KitMessage::Search), name: None, id: None, style: StyleRefinement::default() }
+        List { sections: Box::new(|_| Vec::new()), selected: selected.into_binding(), label: Box::new(move |cx, item| label(cx, item).into()), query: None, confirm: None, disabled: None, keywords: None, hint: None, checked: None, icon: None, subtitle: None, follow_search: false, placeholder: Text::from(crate::strings::KitMessage::Search), name: None, id: None, style: StyleRefinement::default() }
     }
     /// Its items, in one section.
     pub fn items(mut self, items: impl IntoIterator<Item = T>) -> Self {
@@ -136,6 +138,11 @@ impl<'b, T: Clone + PartialEq + 'static> List<'b, T> {
     pub fn keywords(mut self, f: impl Fn(&Ctx<'b>, &T) -> Vec<Text> + 'b) -> Self { self.keywords = Some(Box::new(f)); self }
     /// Text shown at an item's end (a shortcut, a count).
     pub fn hint(mut self, f: impl Fn(&T) -> Option<Text> + 'b) -> Self { self.hint = Some(Box::new(f)); self }
+    /// An icon before an item's label, where `f` gives one.
+    pub fn icon(mut self, f: impl Fn(&T) -> Option<crate::components::IconName> + 'b) -> Self { self.icon = Some(Box::new(f)); self }
+    /// A line under an item's label in a muted color, where `f` gives one:
+    /// read as the item's description.
+    pub fn subtitle(mut self, f: impl Fn(&T) -> Option<Text> + 'b) -> Self { self.subtitle = Some(Box::new(f)); self }
     /// A check before the items `f` holds checked (a setting that is on).
     pub fn checked(mut self, f: impl Fn(&Ctx<'b>, &T) -> bool + 'b) -> Self { self.checked = Some(Box::new(f)); self }
     /// The selection is a highlight that follows the search: each query
@@ -147,13 +154,15 @@ impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
     fn from(mut list: List<'b, T>) -> View<'b> {
         let style = core::mem::take(&mut list.style);
         super::restyle(crate::rx::view(move |cx| {
-            let List { sections, selected, label, query, confirm, disabled, keywords, hint, checked, follow_search, placeholder, name, id, style: _ } = list;
+            let List { sections, selected, label, query, confirm, disabled, keywords, hint, checked, icon, subtitle, follow_search, placeholder, name, id, style: _ } = list;
             let selected: Bound<'b, Option<T>> = cx.place(selected);
             let query: Option<Bound<'b, String>> = query.map(|q| cx.place(q));
             let label: &'b dyn Fn(&Ctx<'b>, &T) -> Text = cx.alloc(label);
             let disabled: &'b dyn Fn(&Ctx<'b>, &T) -> bool = match disabled { Some(f) => &**cx.alloc(f), None => &|_: &Ctx<'b>, _: &T| false };
             let keywords: Option<&'b dyn Fn(&Ctx<'b>, &T) -> Vec<Text>> = match keywords { Some(f) => Some(&**cx.alloc(f)), None => None };
             let hint: Option<&'b dyn Fn(&T) -> Option<Text>> = match hint { Some(f) => Some(&**cx.alloc(f)), None => None };
+            let icon: Option<&'b dyn Fn(&T) -> Option<crate::components::IconName>> = match icon { Some(f) => Some(&**cx.alloc(f)), None => None };
+            let subtitle: Option<&'b dyn Fn(&T) -> Option<Text>> = match subtitle { Some(f) => Some(&**cx.alloc(f)), None => None };
             let checked: Option<&'b dyn Fn(&Ctx<'b>, &T) -> bool> = match checked { Some(f) => Some(&**cx.alloc(f)), None => None };
             let confirm: Option<&'b dyn Fn(&mut Ui<'b>, &T)> = match confirm { Some(f) => Some(&**cx.alloc(f)), None => None };
             // A row's click runs the confirmation in the list's own scope.
@@ -243,7 +252,20 @@ impl<'b, T: Clone + PartialEq + 'static> From<List<'b, T>> for View<'b> {
                         option = option.state(State::Checked, on)
                             .child(div().size_4().child(crate::rx::show(on).then(|_| crate::rx::icon(crate::components::IconName::Check).into())).flex_shrink_0());
                     }
-                    option = option.child(div().text_no_wrap().child(crate::rx::text(move |cx| label(crate::rx::outer(cx), &cx[item]))).flex_1());
+                    if let Some(icon) = icon {
+                        let now = row.cx.untracked(item).clone();
+                        if let Some(icon) = icon(&now) { option = option.child(div().role(Role::Presentation).size_4().mr_2().flex_shrink_0().child(crate::rx::icon(icon))); }
+                    }
+                    let mut words = div().flex_1().min_w(crate::style::px(0.0)).child(div().text_no_wrap().child(crate::rx::text(move |cx| label(crate::rx::outer(cx), &cx[item]))));
+                    if let Some(subtitle) = subtitle {
+                        let now = row.cx.untracked(item).clone();
+                        if let Some(line) = subtitle(&now) {
+                            // Named by its label; the line under it is its description.
+                            option = option.aria_label(label(crate::rx::outer(row.cx), &now)).aria_description(line.clone());
+                            words = words.child(div().role(Role::Presentation).text_xs().text_color(crate::theme::colors().muted_foreground).text_no_wrap().child(line.element()));
+                        }
+                    }
+                    option = option.child(words);
                     if let Some(hint) = hint {
                         // Named by its label alone, not the hint after it.
                         let now = row.cx.untracked(item).clone();

@@ -7,7 +7,7 @@ use craft_ui::rx::components::*;
 use craft_ui::components::IconName;
 use crate::round;
 use alloc::string::String;
-use super::{Spec, Case, Group, Parts, Ids, Arg, M, live, choice, bool_arg, code_says, C, s};
+use super::{Spec, Case, Group, Parts, Ids, Arg, M, live, choice, bool_arg, code_says, C, s, see};
 use alloc::vec;
 
 pub(super) const STEPPER: Spec = Spec {
@@ -86,5 +86,60 @@ const BREADCRUMB_CASES: &[Case] = &[
     Case { name: "Separator", steps: || [
         vec![s("click:Slash", "Slashes between the steps").check(C::selected("Slash"))],
         code_says(&["BreadcrumbSeparator::Slash"]),
+    ].concat() },
+];
+
+pub(super) const SIDEBAR: Spec = Spec {
+    group: Group::Navigation, title: M::SidebarStory, name: "Sidebar", key: "sidebar navigation drawer rail", icon: IconName::PanelLeft, about: M::SidebarAbout,
+    parts: sidebar, cases: SIDEBAR_CASES,
+};
+
+fn sidebar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let right = cx.input(false);
+    // A drawer starts closed over a phone's width.
+    let width = craft_ui::viewport().x;
+    let collapsed = cx.input(width > 0.0 && width < 640.0);
+    let page = cx.input(M::InboxPage);
+    let canvas = rx::div().w_full().max_w(px(640.0)).child(live(move |cx| cx[right], move |_, right| {
+        let item = move |label: M, icon: IconName| {
+            let (this, go) = (label.clone(), label.clone());
+            SidebarItem::new(label).icon(icon).active(move |cx| cx[page] == this).on_click(move |cx| cx[page] = go.clone())
+        };
+        let mut nav = Sidebar::new().label(M::Mailboxes).collapsed(move |cx| cx[collapsed])
+            // Over a phone's width, a drawer that a press beside closes.
+            .overlay_below(640.0).on_dismiss(move |cx| cx[collapsed] = true)
+            .group(SidebarGroup::new(M::Mailboxes)
+                .child(item(M::InboxPage, IconName::Inbox))
+                .child(item(M::SentPage, IconName::Send))
+                .child(item(M::DraftsPage, IconName::File)));
+        if right { nav = nav.right(); }
+        let edge = if right { SidebarEdge::Right } else { SidebarEdge::Left };
+        let content = rx::column().flex_1().min_w_0().p_4().gap_2()
+            .child(SidebarTrigger::new(collapsed).edge(edge))
+            .child(rx::div().id(Ids::Subject).text_lg().font_semibold().child(rx::text(move |cx| cx[page].clone())));
+        let frame = rx::row().h(px(280.0)).w_full().rounded_md().border_1().border_color(Sides::ALL, colors().border).overflow_hidden();
+        (if right { frame.child(content).child(nav) } else { frame.child(nav).child(content) }).into()
+    })).into();
+    let code = cx.derive(move |cx| format!(
+        "Sidebar::new(){}\n    .collapsed(move |cx| cx[collapsed])\n    .overlay_below(640.0)\n    .on_dismiss(move |cx| cx[collapsed] = true)\n    .group(SidebarGroup::new(\"Mailboxes\").children(items))\n// Beside it:\nSidebarTrigger::new(collapsed)",
+        if cx[right] { ".right()" } else { "" },
+    ));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(right, Arg::Edge)] }
+}
+
+const SIDEBAR_CASES: &[Case] = &[
+    Case { name: "Choose a page", steps: || vec![
+        see("Inbox is open").check(C::text("#Ids::Subject", "Inbox")),
+        s("click:@Sent", "Go to Sent").check(C::text("#Ids::Subject", "Sent")).check(C::selected("Sent")),
+    ] },
+    Case { name: "Collapse and open", steps: || vec![
+        // On a desktop it closes, then opens; on a phone, where it starts
+        // closed, the drawer opens and stays over the trigger.
+        s("click:@Toggle sidebar", "Collapse it (a phone: open the drawer)"),
+        s("click:@Toggle sidebar", "Open it again").check(C::expanded("Toggle sidebar", true)),
+    ] },
+    Case { name: "Right edge", steps: || [
+        vec![s("click:#Arg::Edge", "Dock it to the right").check(C::checked("#Arg::Edge", true))],
+        code_says(&[".right()"]),
     ].concat() },
 ];

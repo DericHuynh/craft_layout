@@ -176,3 +176,56 @@ const TOGGLE_GROUP_CASES: &[Case] = &[
         code_says(&[".vertical()"]),
     ].concat() },
 ];
+
+pub(super) const MENU: Spec = Spec {
+    group: Group::Actions, title: M::MenuStory, name: "Menu", key: "menu dropdown actions destructive", icon: IconName::Menu, about: M::MenuAbout,
+    parts: menu, cases: MENU_CASES,
+};
+
+fn menu<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let destructive = cx.input(true);
+    let icons = cx.input(true);
+    let chosen = cx.input(None::<M>);
+    let canvas = rx::column().gap_3().items_start()
+        .child(live(move |cx| (cx[destructive], cx[icons]), move |_, (destructive, icons)| {
+            let item = move |label: M, icon: IconName| {
+                let pick = label.clone();
+                let item = MenuItem::new(label).on_click(move |cx| cx[chosen] = Some(pick.clone()));
+                if icons { item.icon(icon) } else { item }
+            };
+            let delete = item(M::DeleteIt, IconName::Trash);
+            let delete = if destructive { delete.destructive() } else { delete };
+            DropdownMenu::new().trigger(Button::new(M::FileMenu).outline())
+                .menu(move |menu| menu.entry(item(M::RenameIt, IconName::Pencil)).entry(item(M::DuplicateIt, IconName::Copy)).separator().entry(delete))
+                .into()
+        }))
+        .child(rx::div().id(Ids::Subject).text_sm().child(rx::text(move |cx| match &cx[chosen] {
+            Some(m) => M::Chosen(craft_ui::strings::text(m)),
+            None => M::NothingChosen,
+        })))
+        .into();
+    let code = cx.derive(move |cx| {
+        let icon = |name: &str| if cx[icons] { format!(".icon(IconName::{name})") } else { String::new() };
+        format!(
+            "DropdownMenu::new()\n    .trigger(Button::new(\"File\").outline())\n    .menu(|menu| menu\n        .entry(MenuItem::new(\"Rename\"){})\n        .entry(MenuItem::new(\"Duplicate\"){})\n        .separator()\n        .entry(MenuItem::new(\"Delete\"){}{}))",
+            icon("Pencil"), icon("Copy"), icon("Trash"), if cx[destructive] { ".destructive()" } else { "" },
+        )
+    });
+    Parts { canvas, code, controls: alloc::vec![bool_arg(destructive, Arg::Destructive), bool_arg(icons, Arg::Icon)] }
+}
+
+const MENU_CASES: &[Case] = &[
+    Case { name: "Choose an item", steps: || vec![
+        s("click:File", "Open the menu").check(C::shows("Rename")).check(C::focused("@Rename")),
+        s("click:Delete", "Choose Delete").check(C::text("#Ids::Subject", "Chosen: Delete")).check(C::hides("Rename")),
+    ] },
+    Case { name: "From the keyboard", steps: || vec![
+        s("click:File", "Open the menu").check(C::focused("@Rename")),
+        s("key:Down", "Down to Duplicate").check(C::focused("@Duplicate")),
+        s("key:Enter", "Choose it").check(C::text("#Ids::Subject", "Chosen: Duplicate")),
+    ] },
+    Case { name: "Not destructive", steps: || [
+        vec![s("click:#Arg::Destructive", "Draw Delete as the others").check(C::checked("#Arg::Destructive", false))],
+        code_says(&["MenuItem::new(\"Delete\").icon(IconName::Trash))"]),
+    ].concat() },
+];

@@ -118,6 +118,8 @@ pub struct Calendar<'b, V: DateValue> {
     on_select: Option<Box<dyn Fn(&mut Ui<'b>, &V) + 'b>>,
     view: Option<Binding<'b, CalendarView>>,
     month: Option<Date>,
+    first_weekday: Option<u8>,
+    today: Option<Date>,
     name: Option<crate::rx::Text>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
@@ -131,8 +133,13 @@ impl<'b, V: DateValue> Calendar<'b, V> {
     /// A calendar over `value`: an `Option<Date>`, or an
     /// `Option<DateRange>` to pick ranges.
     pub fn new(value: impl IntoBinding<'b, V>) -> Self {
-        Calendar { value: value.into_binding(), disabled: None, years: (1900, 2100), on_select: None, view: None, month: None, name: None, id: None, style: StyleRefinement::default() }
+        Calendar { value: value.into_binding(), disabled: None, years: (1900, 2100), on_select: None, view: None, month: None, first_weekday: None, today: None, name: None, id: None, style: StyleRefinement::default() }
     }
+    /// The day weeks start on (else the region's).
+    pub fn first_day_of_week(mut self, day: crate::intl::Weekday) -> Self { self.first_weekday = Some(day as u8); self }
+    /// The day marked as today, and opened on with nothing picked (else
+    /// the host's today).
+    pub fn today(mut self, day: Date) -> Self { self.today = Some(day); self }
     /// Days `f` rules out: shown, but not picked.
     pub fn disabled_dates(mut self, f: impl Fn(Date) -> bool + 'b) -> Self { self.disabled = Some(Box::new(f)); self }
     /// The years it reaches, both included.
@@ -159,17 +166,18 @@ fn today() -> Date {
 }
 
 fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -> View<'b> {
-    let Calendar { value, disabled, years, on_select, view, month: opens, name, id, style: _ } = calendar;
+    let Calendar { value, disabled, years, on_select, view, month: opens, first_weekday, today: today_is, name, id, style: _ } = calendar;
+    let today = today_is.unwrap_or_else(today);
     let value: Bound<'b, V> = cx.place(value);
     let view: Bound<'b, CalendarView> = cx.place(view.unwrap_or_else(|| Binding::own(CalendarView::Day)));
     let off: &'b dyn Fn(Date) -> bool = match disabled { Some(f) => &**cx.alloc(f), None => &|_: Date| false };
     let on_select: Option<&'b dyn Fn(&mut Ui<'b>, &V)> = match on_select { Some(f) => Some(&**cx.alloc(f)), None => None };
-    let start = cx[value].anchor().or(opens).unwrap_or_else(today);
+    let start = cx[value].anchor().or(opens).unwrap_or(today);
     // The month shown (its first), the day keys move, the years' page.
     let month = cx.input(start.first_of_month());
     let cursor = cx.input(start);
     let page = cx.input(year_page(start.year(), years));
-    let first_weekday = crate::intl::first_weekday();
+    let first_weekday = first_weekday.unwrap_or_else(crate::intl::first_weekday);
     let in_years = move |d: Date| d.year() >= years.0 && d.year() <= years.1;
     let this = cx.this();
     let pick = crate::rx::callback_with(move |cx, day: Date| {
@@ -254,6 +262,8 @@ fn calendar_view<'b, V: DateValue>(cx: &mut Ui<'b>, calendar: Calendar<'b, V>) -
                 .style_with(move |cx, s| {
                     let s = if usable(cx) { s.cursor_pointer() } else { s.opacity(0.4) };
                     let s = if outside(cx) { s.text_color(colors.muted_foreground) } else { s };
+                    // Today is bold and ringed: a fill would read as picked.
+                    let s = if at(cx) == Some(today) && !picked(cx) { s.font_bold().border_1().border_color(crate::style::Sides::ALL, colors.border) } else { s };
                     if picked(cx) { s.bg(colors.primary).text_color(colors.primary_foreground) }
                     else if between(cx) { s.bg(colors.accent) }
                     else { s }

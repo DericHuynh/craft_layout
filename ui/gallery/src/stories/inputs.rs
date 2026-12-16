@@ -450,3 +450,46 @@ const FIELDSET_CASES: &[Case] = &[
         code_says(&[".disabled(|_| true)"]),
     ].concat() },
 ];
+
+pub(super) const CALENDAR: Spec = Spec {
+    group: Group::Inputs, title: M::CalendarStory, name: "Calendar", key: "calendar date picker month day", icon: IconName::Calendar, about: M::CalendarAbout,
+    parts: calendar, cases: CALENDAR_CASES,
+};
+
+fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    use craft_ui::intl::{Date, DateStyle, Weekday};
+    // A fixed today, so its tests hold on any day.
+    let today = Date::new(2026, 9, 17).unwrap_or_else(|| unreachable!("a date"));
+    let sunday = cx.input(0u8);
+    let value = cx.input(None::<Date>);
+    let canvas = rx::column().gap_3().items_start()
+        .child(live(move |cx| cx[sunday], move |_, sunday| {
+            Calendar::new(value).today(today).first_day_of_week(if sunday == 1 { Weekday::Sunday } else { Weekday::Monday }).into()
+        }))
+        .child(rx::div().id(Ids::Subject).text_sm().child(rx::text(move |cx| match cx[value] {
+            Some(day) => M::Picked(craft_ui::intl::date(day, DateStyle::Medium)),
+            None => M::NothingPicked,
+        })))
+        .into();
+    let code = cx.derive(move |cx| format!(
+        "let day = cx.input(None::<Date>);\nCalendar::new(day)\n    .today(Date::new(2026, 9, 17)?)\n    .first_day_of_week(Weekday::{})",
+        if cx[sunday] == 1 { "Sunday" } else { "Monday" },
+    ));
+    Parts { canvas, code, controls: alloc::vec![choice(sunday, Arg::FirstDay, &[M::WeekFromMonday, M::WeekFromSunday])] }
+}
+
+const CALENDAR_CASES: &[Case] = &[
+    Case { name: "Pick a day", steps: || vec![
+        see("It opens on today's month").check(C::shows("September 2026")),
+        s("click:24", "Pick the 24th").check(C::contains("#Ids::Subject", "24")),
+    ] },
+    Case { name: "From the keyboard", steps: || vec![
+        s("click:24", "Pick the 24th"),
+        s("key:Right", "On a day"),
+        s("key:Enter", "Pick it").check(C::contains("#Ids::Subject", "25")),
+    ] },
+    Case { name: "Weeks from Sunday", steps: || [
+        vec![s("click:Week from Sunday", "Start the weeks on Sunday").check(C::selected("Week from Sunday"))],
+        code_says(&["Weekday::Sunday"]),
+    ].concat() },
+];

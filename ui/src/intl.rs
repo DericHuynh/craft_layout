@@ -333,6 +333,25 @@ impl Date {
     pub fn days_since(self, other: Date) -> i64 { self.ordinal() - other.ordinal() }
 }
 
+/// A day of the week, numbered as [`Date::weekday`] counts (`as u8`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Weekday {
+    /// 0.
+    Monday,
+    /// 1.
+    Tuesday,
+    /// 2.
+    Wednesday,
+    /// 3.
+    Thursday,
+    /// 4.
+    Friday,
+    /// 5.
+    Saturday,
+    /// 6.
+    Sunday,
+}
+
 /// The day weeks start on for the region here, as [`Date::weekday`]
 /// counts: Sunday (6) in the United States, Monday (0) in most of Europe.
 pub fn first_weekday() -> u8 {

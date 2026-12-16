@@ -224,7 +224,9 @@ impl<T: Clone> HostCell<T> {
 // Actions run from handlers here (a menu item's), run on the next settle
 // pass: the root is busy while a handler runs.
 crate::local::window_local! {
-    pub(super) static ACTIONS: RefCell<Vec<crate::name::NameId>> = RefCell::new(Vec::new());
+    /// Actions to run, each from where it was asked for: an element, or
+    /// (none) the focused one.
+    pub(super) static ACTIONS: RefCell<Vec<(crate::name::NameId, Option<crate::graph::El>)>> = RefCell::new(Vec::new());
 }
 
 /// Runs `action` (`keymap::Action`) as its shortcut would: the first
@@ -232,17 +234,24 @@ crate::local::window_local! {
 /// once the handler has returned.
 pub fn run_action(action: impl crate::keymap::Action) {
     let name = crate::name::intern(&action);
-    ACTIONS.with(|a| a.borrow_mut().push(name));
+    ACTIONS.with(|a| a.borrow_mut().push((name, None)));
 }
 
 /// Queues an action by name (`run_action`).
-pub(crate) fn queue_action(name: crate::name::NameId) { ACTIONS.with(|a| a.borrow_mut().push(name)); }
+pub(crate) fn queue_action(name: crate::name::NameId) { queue_action_from(name, None); }
+
+/// Queues an action by name, to run from `from` up rather than from the
+/// focused element: what an overlay's control asks for (a toast's
+/// button) reaches the handlers around where the overlay was mounted.
+pub(crate) fn queue_action_from(name: crate::name::NameId, from: Option<crate::view::ElementRef>) {
+    ACTIONS.with(|a| a.borrow_mut().push((name, from.map(|r| r.0))));
+}
 
 /// Moves the root's clock to the animation time (`app::settle`).
 pub(crate) fn tick() {
     super::env::apply();
     let actions = ACTIONS.with(|a| core::mem::take(&mut *a.borrow_mut()));
-    for action in actions { crate::events::run_actions(&[action]); }
+    for (action, from) in actions { crate::events::run_actions_from(from, &[action]); }
     let Some(clock) = CLOCK.with(|c| c.get()) else { return };
     let now = crate::app::animation_time();
     let held = HELD.with(|h| h.get());

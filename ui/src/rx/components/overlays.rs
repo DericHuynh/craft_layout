@@ -16,6 +16,8 @@ pub struct Popover<'b> {
     trigger: Option<View<'b>>,
     content: Option<Box<dyn for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b>>,
     placement: crate::graph::Placement,
+    /// The space between it and its trigger.
+    offset: f32,
     open: Option<super::Binding<'b, bool>>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
@@ -28,13 +30,15 @@ impl Styled for Popover<'_> {
 impl<'b> Popover<'b> {
     /// A popover with no trigger or content yet, below its trigger's start
     /// edge.
-    pub fn new() -> Self { Popover { trigger: None, content: None, placement: crate::graph::Placement::BottomStart, open: None, id: None, style: StyleRefinement::default() } }
+    pub fn new() -> Self { Popover { trigger: None, content: None, placement: crate::graph::Placement::BottomStart, offset: 4.0, open: None, id: None, style: StyleRefinement::default() } }
     /// What opens it when pressed.
     pub fn trigger(mut self, trigger: impl crate::rx::IntoView<'b>) -> Self { self.trigger = Some(trigger.into_view()); self }
     /// What it shows while open, built in its own scope.
     pub fn content(mut self, content: impl for<'c> Fn(&mut crate::rx::Sub<'c, 'b>) -> View<'c> + 'b) -> Self { self.content = Some(Box::new(content)); self }
     /// Where it sits against its trigger (below, start-aligned by default).
     pub fn placement(mut self, placement: crate::graph::Placement) -> Self { self.placement = placement; self }
+    /// How far it sits from its trigger (4 pixels by default).
+    pub fn offset(mut self, offset: crate::style::Px) -> Self { self.offset = offset.0; self }
     /// Whether it is open, in a cell the app also writes.
     pub fn open(mut self, open: impl super::IntoBinding<'b, bool>) -> Self { self.open = Some(open.into_binding()); self }
 }
@@ -46,7 +50,7 @@ impl Default for Popover<'_> {
 impl<'b> From<Popover<'b>> for View<'b> {
     fn from(p: Popover<'b>) -> View<'b> {
         crate::rx::view(move |cx| {
-            let Popover { trigger, content, placement, open, id, style } = p;
+            let Popover { trigger, content, placement, offset, open, id, style } = p;
             let open = cx.bound_or(open, false);
             // The press that closed it from outside: ending on the trigger,
             // it does not open it again.
@@ -63,7 +67,7 @@ impl<'b> From<Popover<'b>> for View<'b> {
             });
             if let Some(trigger) = trigger { root = root.child(trigger); }
             root = root.child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
-                let mut panel = div().look(&surface).p_3().place(crate::rx::At::anchored(anchor, placement).gap(crate::style::px(4.0))).on(crate::rx::Dismiss, move |cx, _| {
+                let mut panel = div().look(&surface).p_3().place(crate::rx::At::anchored(anchor, placement).gap(crate::style::px(offset))).on(crate::rx::Dismiss, move |cx, _| {
                     cx[dismissed_by] = crate::events::current_press();
                     cx[open] = false;
                 });
@@ -309,25 +313,65 @@ impl<'b> Toasts<'b> {
     pub fn is_empty(&self, cx: &Ctx<'b>) -> bool { self.len(cx) == 0 }
 }
 
-/// Where `toasts` show: the window's bottom-right corner, newest at the
-/// bottom, above dialogs.
-pub fn toaster<'b>(toasts: &'b Toasts<'b>) -> View<'b> {
-    use crate::view::arrange::{ItemBuilder, OverlayItem};
-    let limit = toasts.limit;
-    let rows = crate::rx::for_each(move |cx| { let list = &cx[toasts.list]; list[list.len().saturating_sub(limit)..].iter().map(|(k, n)| (*k, n.clone())).collect::<Vec<_>>() }).key(|(key, _): &(u64, crate::components::Notification)| *key).row(move |row| toast(row.cx, toasts, row.item));
-    let mut root = div().part(crate::name::Part::Toaster).z_order(100).w(crate::style::px(356.0)).gap_2().on(crate::rx::Hover, move |cx, &over| cx[toasts.paused] = over).child(rows);
-    root.style.refine(&OverlayItem::out_of_flow().bottom(crate::style::px(16.0)).right(crate::style::px(16.0)).into_spec().base);
-    crate::rx::portal(root)
+/// Which corner or edge of the window toasts show at.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToastPosition {
+    /// The top-left corner, newest at the top.
+    TopLeft,
+    /// The middle of the top edge, newest at the top.
+    TopCenter,
+    /// The top-right corner, newest at the top.
+    TopRight,
+    /// The bottom-left corner, newest at the bottom.
+    BottomLeft,
+    /// The middle of the bottom edge, newest at the bottom.
+    BottomCenter,
+    /// The bottom-right corner, newest at the bottom (the default).
+    #[default]
+    BottomRight,
 }
 
-fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, item: Input<'c, (u64, crate::components::Notification)>) -> View<'c> {
+/// Where `toasts` show: the window's bottom-right corner, newest at the
+/// bottom, above dialogs.
+pub fn toaster<'b>(toasts: &'b Toasts<'b>) -> View<'b> { toaster_at(toasts, ToastPosition::BottomRight) }
+
+/// Where `toasts` show: at `position` in the window, newest nearest the
+/// window's edge, above dialogs.
+pub fn toaster_at<'b>(toasts: &'b Toasts<'b>, position: ToastPosition) -> View<'b> {
+    use crate::view::arrange::{ItemBuilder, OverlayItem};
+    let limit = toasts.limit;
+    crate::rx::view(move |cx| {
+    // Where it is mounted, out of the flow: its toasts' actions run from
+    // here up, as a menu's from its trigger.
+    let home = cx.node_ref();
+    let rows = crate::rx::for_each(move |cx| { let list = &cx[toasts.list]; list[list.len().saturating_sub(limit)..].iter().map(|(k, n)| (*k, n.clone())).collect::<Vec<_>>() }).key(|(key, _): &(u64, crate::components::Notification)| *key).row(move |row| toast(row.cx, toasts, row.item, home));
+    let mut root = div().part(crate::name::Part::Toaster).z_order(100).w(crate::style::px(356.0)).gap_2().on(crate::rx::Hover, move |cx, &over| cx[toasts.paused] = over).child(rows);
+    let edge = crate::style::px(16.0);
+    use ToastPosition as P;
+    let at = OverlayItem::out_of_flow();
+    let at = match position { P::TopLeft | P::TopCenter | P::TopRight => at.top(edge), _ => at.bottom(edge) };
+    let at = match position {
+        P::TopLeft | P::BottomLeft => at.left(edge),
+        P::TopRight | P::BottomRight => at.right(edge),
+        P::TopCenter | P::BottomCenter => at.left(crate::style::relative(0.5)).translate_center_x(),
+    };
+    // At the top, the newest is nearest the top.
+    if matches!(position, P::TopLeft | P::TopCenter | P::TopRight) { root = root.flex_col_reverse(); }
+    root.style.refine(&at.into_spec().base);
+    div().node_ref(home).place(crate::rx::At::overlay(|at| at)).child(crate::rx::portal(root))
+    })
+}
+
+fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, item: Input<'c, (u64, crate::components::Notification)>, home: Input<'b, Option<crate::view::ElementRef>>) -> View<'c> {
     use crate::components::{AlertVariant, IconName};
     use crate::motion::Motion;
     let (key, n) = cx[item].clone();
     // Fades in, and out once dismissed; then it goes.
     let gone = cx.derive(move |cx| cx[toasts.leaving].contains(&key));
     let shown = cx.animated_from(Some(0.0), move |cx| if cx[gone] { 0.0 } else { 1.0 }, |to| if to > 0.0 { Motion::ToastEnter.ms() } else { Motion::ToastExit.ms() });
+    let on_dismiss = n.on_dismiss;
     cx.effect(move |cx| cx[gone], move |cx, gone| if gone {
+        if let Some(name) = on_dismiss { crate::rx::queue_action_from(name, cx[home]); }
         cx.task(crate::tasks::sleep(Motion::ToastExit.ms()), move |cx, ()| {
             cx[toasts.list].retain(|(k, _)| *k != key);
             cx[toasts.leaving].retain(|k| *k != key);
@@ -345,7 +389,7 @@ fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, it
         arm(cx, toasts, key, ms);
     }
     let colors = crate::theme::colors();
-    let (color, icon) = match n.kind {
+    let (color, kind_icon) = match n.kind {
         AlertVariant::Neutral => (colors.muted_foreground, IconName::Info),
         AlertVariant::Info => (colors.info, IconName::Info),
         AlertVariant::Success => (colors.success, IconName::CircleCheck),
@@ -361,8 +405,15 @@ fn toast<'c, 'b: 'c>(cx: &mut crate::rx::Sub<'c, 'b>, toasts: &'b Toasts<'b>, it
         .inert(move |cx| cx[gone])
         .style_with(move |cx, s| s.opacity(cx[shown]))
         .look(&kit::<crate::looks::Surface>(&crate::looks::SurfaceKind::Toast))
-        .child(div().pt_0p5().text_color(color).child(crate::rx::icon(icon)))
+        .child(match n.icon.unwrap_or(Some(kind_icon)) {
+            Some(icon) => div().role(Role::Presentation).pt_0p5().text_color(color).child(crate::rx::icon(icon)),
+            None => div(),
+        })
         .child(body.flex_1())
+        .child(match n.action.clone() {
+            Some((label, name)) => Button::new(label).outline().compact().on_click(move |cx| { crate::rx::queue_action_from(name, cx[home]); toasts.dismiss(cx, key) }).into(),
+            None => View::empty(),
+        })
         .child(Button::new(crate::strings::KitMessage::Close).part(crate::name::Part::Close).ghost().compact().on_click(move |cx| toasts.dismiss(cx, key)))
         .into()
 }

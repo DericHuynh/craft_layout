@@ -20,12 +20,14 @@ pub struct Command<'b> {
     disabled: bool,
     checked: Option<Box<dyn Fn(&Ctx<'b>) -> bool + 'b>>,
     shortcut: Option<crate::keymap::Shortcut>,
+    icon: Option<crate::components::IconName>,
+    subtitle: Option<Text>,
 }
 
 impl<'b> Command<'b> {
     /// A command that runs `f`.
     pub fn new(label: impl Into<Text>, f: impl Fn(&mut Ui<'b>) + 'b) -> Self {
-        Command { label: label.into(), run: Run::Call(Box::new(f)), keywords: Vec::new(), disabled: false, checked: None, shortcut: None }
+        Command { label: label.into(), run: Run::Call(Box::new(f)), keywords: Vec::new(), disabled: false, checked: None, shortcut: None, icon: None, subtitle: None }
     }
     /// A command named by its action's own words ([`NamedAction`](crate::rx::NamedAction)),
     /// running it and showing its shortcut; disabled while it is not
@@ -35,7 +37,7 @@ impl<'b> Command<'b> {
     /// shortcut; disabled while it is not available (`cx.enable`).
     pub fn action(label: impl Into<Text>, action: impl crate::keymap::Action) -> Self {
         let shortcut = crate::keymap::shortcut_for(action.clone());
-        Command { label: label.into(), run: Run::Action(crate::name::intern(&action)), keywords: Vec::new(), disabled: false, checked: None, shortcut }
+        Command { label: label.into(), run: Run::Action(crate::name::intern(&action)), keywords: Vec::new(), disabled: false, checked: None, shortcut, icon: None, subtitle: None }
     }
     /// More words a search finds it by.
     pub fn keywords(mut self, words: impl IntoIterator<Item = impl Into<Text>>) -> Self { self.keywords.extend(words.into_iter().map(Into::into)); self }
@@ -45,6 +47,11 @@ impl<'b> Command<'b> {
     pub fn checked(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.checked = Some(Box::new(f)); self }
     /// A shortcut shown at its end (an action's own is shown already).
     pub fn shortcut(mut self, shortcut: crate::keymap::Shortcut) -> Self { self.shortcut = Some(shortcut); self }
+    /// An icon before its label.
+    pub fn icon(mut self, icon: crate::components::IconName) -> Self { self.icon = Some(icon); self }
+    /// A line under its label saying more (where it goes, what it
+    /// changes): read as its description, and found by the search.
+    pub fn subtitle(mut self, text: impl Into<Text>) -> Self { self.subtitle = Some(text.into()); self }
 }
 
 /// A command palette.
@@ -113,7 +120,9 @@ impl<'b> From<CommandPalette<'b>> for View<'b> {
                         .placeholder(placeholder.clone())
                         .follow_search()
                         .disabled_items(move |cx, &i| commands[i].disabled || matches!(commands[i].run, Run::Action(name) if !crate::rx::enabled(cx, name)))
-                        .keywords(move |_, &i| commands[i].keywords.clone())
+                        .keywords(move |_, &i| commands[i].keywords.iter().cloned().chain(commands[i].subtitle.clone()).collect())
+                        .icon(move |&i| commands[i].icon)
+                        .subtitle(move |&i| commands[i].subtitle.clone())
                         .hint(move |&i| commands[i].shortcut.map(|keys| Text::data(keys.symbols())))
                         .checked(move |cx, &i| commands[i].checked.as_ref().is_some_and(|f| f(crate::rx::outer(cx))))
                         .on_confirm(move |cx, &i| {

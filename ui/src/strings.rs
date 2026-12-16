@@ -1484,6 +1484,14 @@ pub enum KitMessage {
     #[text("Calendar")] Calendar,
     /// A date picker's field while nothing is picked.
     #[text("Pick a date")] PickDate,
+    /// A sidebar's trigger, which opens and closes it.
+    #[text("Toggle sidebar")] ToggleSidebar,
+    /// A table's checkbox that checks every row.
+    #[text("Select all rows")] SelectAllRows,
+    /// A table row's checkbox.
+    #[text("Select row")] SelectRow,
+    /// A table with no rows.
+    #[text("No rows")] NoRows,
     /// A time field's parts.
     #[text("Hour")] Hour,
     /// A time field's minutes.

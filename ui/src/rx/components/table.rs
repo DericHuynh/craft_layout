@@ -12,6 +12,8 @@ use crate::rx::{Keyed};
 
 /// A row's height (`h_10`): the windowed body's estimate, exact.
 const ROW: f32 = 40.0;
+/// The checkbox column's width.
+const CHECK: f32 = 40.0;
 
 /// Which way a column sorts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -47,6 +49,8 @@ pub struct Column<'b, K: 'static, V: 'static> {
     width: f32,
     min: f32,
     max: f32,
+    /// Its share of the table's width left over (none: just its width).
+    grow: f32,
     align: Align,
 }
 
@@ -56,7 +60,7 @@ pub struct Columns<'b, K, V>(core::marker::PhantomData<(&'b (), fn() -> (K, V))>
 
 impl<'b, K: Ord + Clone + 'static, V: 'static> Columns<'b, K, V> {
     fn column(name: Text, text: Option<CellText<'b, K, V>>, view: Option<CellView<'b, K, V>>, natural: Option<Sorter<'b, K, V>>) -> Column<'b, K, V> {
-        Column { name, text, view, sort: None, natural, width: 160.0, min: 40.0, max: f32::INFINITY, align: Align::Start }
+        Column { name, text, view, sort: None, natural, width: 160.0, min: 40.0, max: f32::INFINITY, grow: 0.0, align: Align::Start }
     }
     /// A column named `name` whose cells are `text` of each row's value
     /// (`|_, issue| Text::data(issue.title.clone())`): a cell follows its
@@ -101,6 +105,10 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Column<'b, K, V> {
     pub fn width(mut self, width: crate::style::Px) -> Self { self.width = width.0; self }
     /// The widths a drag may give it (its starting width stays as given).
     pub fn width_range(mut self, min: crate::style::Px, max: crate::style::Px) -> Self { self.min = min.0; self.max = max.0.max(min.0); self }
+    /// Takes a `share` of the width the table has over its columns' (its
+    /// width the least it takes): `flex(1.0)` on a title column fills the
+    /// row.
+    pub fn flex(mut self, share: f32) -> Self { self.grow = share.max(0.0); self }
     /// Where its cells' content sits across it (`Align::End` for
     /// numbers); at its start by default.
     pub fn align(mut self, align: Align) -> Self { self.align = align; self }
@@ -120,6 +128,11 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Column<'b, K, V> {
 /// the collection is: a sort moves them, a cell is built once per row and
 /// follows its own entry alone (an edit redraws that row's cells, not the
 /// table), and the selection is the row's key.
+///
+/// With [`Table::checked`] a column of checkboxes leads: each checks its
+/// row, Space checks the selected one, and the heading's checks every row
+/// shown (or none; some is shown as mixed). With no rows, it says so
+/// ([`Table::empty`]).
 pub struct Table<'b, K: 'static, V: 'static> {
     collection: Keyed<'b, K, V>,
     /// The keys shown, in the source's order.
@@ -128,6 +141,9 @@ pub struct Table<'b, K: 'static, V: 'static> {
     selected: Option<Binding<'b, Option<K>>>,
     sort: Option<Binding<'b, Option<(usize, SortOrder)>>>,
     on_activate: Option<Box<dyn Fn(&mut Ui<'b>, &K) + 'b>>,
+    on_row_click: Option<Box<dyn Fn(&mut Ui<'b>, &K) + 'b>>,
+    checked: Option<Binding<'b, Vec<K>>>,
+    empty: Option<Text>,
     name: Option<Text>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
@@ -142,7 +158,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
     /// one (`cx.filter`, `cx.sort_by`, `cx.first`), in its order until a
     /// column sorts it.
     pub fn new(rows: impl Shown<'b, K, V> + 'b) -> Self {
-        Table { collection: rows.source(), keys: Box::new(move |cx| rows.keys(cx)), columns: Vec::new(), selected: None, sort: None, on_activate: None, name: None, id: None, style: StyleRefinement::default() }
+        Table { collection: rows.source(), keys: Box::new(move |cx| rows.keys(cx)), columns: Vec::new(), selected: None, sort: None, on_activate: None, on_row_click: None, checked: None, empty: None, name: None, id: None, style: StyleRefinement::default() }
     }
     /// A column, made from [`Columns`]:
     /// `.column(|c| c.field(Msg::Title, |issue| issue.title).sortable().width(px(240.0)))`.
@@ -153,13 +169,22 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> Table<'b, K, V> {
     pub fn sort(mut self, sort: impl IntoBinding<'b, Option<(usize, SortOrder)>>) -> Self { self.sort = Some(sort.into_binding()); self }
     /// Runs `f` with the key of the row Enter activates.
     pub fn on_activate(mut self, f: impl Fn(&mut Ui<'b>, &K) + 'b) -> Self { self.on_activate = Some(Box::new(f)); self }
+    /// Runs `f` with the key of a row clicked (after it is selected).
+    pub fn on_row_click(mut self, f: impl Fn(&mut Ui<'b>, &K) + 'b) -> Self { self.on_row_click = Some(Box::new(f)); self }
+    /// A leading column of checkboxes over the keys of the rows checked,
+    /// kept where the app says.
+    pub fn checked(mut self, keys: impl IntoBinding<'b, Vec<K>>) -> Self { self.checked = Some(keys.into_binding()); self }
+    /// What it says while it has no rows (else "No rows").
+    pub fn empty(mut self, text: impl Into<Text>) -> Self { self.empty = Some(text.into()); self }
 }
 
 impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b> {
     fn from(mut table: Table<'b, K, V>) -> View<'b> {
         let style = core::mem::take(&mut table.style);
         super::restyle(crate::rx::view(move |cx| {
-            let Table { collection, keys, columns, selected, sort, on_activate, name, id, style: _ } = table;
+            let Table { collection, keys, columns, selected, sort, on_activate, on_row_click, checked, empty, name, id, style: _ } = table;
+            let on_row_click: Option<&'b dyn Fn(&mut Ui<'b>, &K)> = match on_row_click { Some(f) => Some(&**cx.alloc(f)), None => None };
+            let checked: Option<Bound<'b, Vec<K>>> = checked.map(|c| cx.place(c));
             let selected: Bound<'b, Option<K>> = cx.place(selected.unwrap_or_else(|| Binding::own(None)));
             let sort: Bound<'b, Option<(usize, SortOrder)>> = cx.place(sort.unwrap_or_else(|| Binding::own(None)));
             let on_activate: Option<&'b dyn Fn(&mut Ui<'b>, &K)> = match on_activate { Some(f) => Some(&**cx.alloc(f)), None => None };
@@ -168,15 +193,16 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
             // a drag, which keeps each within them.
             let widths = cx.input(columns.iter().map(|c| c.width).collect::<Vec<_>>());
             let bounds: &'b [(f32, f32)] = cx.alloc(columns.iter().map(|c| (c.min, c.max)).collect::<Vec<_>>());
-            let (names, aligns, sorters, texts, views): (Vec<Text>, Vec<Align>, Vec<_>, Vec<_>, Vec<_>) = {
-                let mut out = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-                for c in columns { out.0.push(c.name); out.1.push(c.align); out.2.push(c.sort); out.3.push(c.text); out.4.push(c.view); }
+            let (names, aligns, sorters, texts, views, grows): (Vec<Text>, Vec<Align>, Vec<_>, Vec<_>, Vec<_>, Vec<f32>) = {
+                let mut out = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+                for c in columns { out.0.push(c.name); out.1.push(c.align); out.2.push(c.sort); out.3.push(c.text); out.4.push(c.view); out.5.push(c.grow); }
                 out
             };
             let sorters: &'b [Option<Sorter<'b, K, V>>] = cx.alloc(sorters);
             let texts: &'b [Option<CellText<'b, K, V>>] = cx.alloc(texts);
             let views: &'b [Option<CellView<'b, K, V>>] = cx.alloc(views);
             let aligns: &'b [Align] = cx.alloc(aligns);
+            let grows: &'b [f32] = cx.alloc(grows);
             // The keys in order: the source's, or a column's sort of them
             // (stable: equal rows keep the source's order). Unsorted, an
             // entry's edit does not touch it.
@@ -188,22 +214,45 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
                 list
             });
             let colors = crate::theme::colors();
-            // A cell of column `i`: its width and its alignment.
-            fn cell_box<'a: 'c, 'c>(i: usize, widths: crate::rx::Input<'a, Vec<f32>>, aligns: &'c [Align]) -> crate::rx::Element<'c> {
+            // A cell of column `i`: its width (the least, for one that
+            // grows) and its alignment.
+            fn cell_box<'a: 'c, 'c>(i: usize, widths: crate::rx::Input<'a, Vec<f32>>, aligns: &'c [Align], grows: &'c [f32]) -> crate::rx::Element<'c> {
                 let widths: crate::rx::Input<'c, Vec<f32>> = widths.within();
-                div().flex_row().items_center().px_3().min_w_0().overflow_hidden()
-                    .style_with(move |cx, s| {
-                        let s = s.w(crate::style::px(cx[widths][i]));
+                let cell = div().flex_row().items_center().px_3().overflow_hidden().flex_shrink_0();
+                let grow = grows[i];
+                let cell = if grow > 0.0 { cell.flex_grow_by(grow) } else { cell.min_w_0() };
+                cell.style_with(move |cx, s| {
+                        let w = crate::style::px(cx[widths][i]);
+                        let s = if grow > 0.0 { s.min_w(w) } else { s.w(w) };
                         match aligns[i] { Align::Center => s.justify_center(), Align::End => s.justify_end(), _ => s }
                     })
+            }
+            // The checkbox column's cell.
+            fn check_box<'c>() -> crate::rx::Element<'c> {
+                div().w(crate::style::px(CHECK)).flex_shrink_0().flex_row().items_center().justify_center()
+                    // Its click checks; it does not select the row.
+                    .on(crate::rx::Click, |_, event| event.stop_propagation())
             }
             // The header: a heading per column, sortable ones pressable,
             // each with a grip at its end to change its width.
             let mut header = crate::rx::row().role(Role::Row).h_10().border_b_1().border_color(crate::style::Sides::ALL, colors.border).bg(colors.muted.opacity(0.4));
+            if let Some(checked) = checked {
+                // Every row shown checked (none shown: not), or some.
+                let all = move |cx: &Ctx<'b>| { let shown = &cx[order]; !shown.is_empty() && shown.iter().all(|k| cx[checked].contains(k)) };
+                let some = move |cx: &Ctx<'b>| cx[order].iter().any(|k| cx[checked].contains(k));
+                let every = super::Checkbox::new(Binding::split(all, move |cx, on| {
+                    let shown = cx[order].clone();
+                    let mut keys = cx[checked].clone();
+                    keys.retain(|k| !shown.contains(k));
+                    if on { keys.extend(shown); }
+                    cx[checked] = keys;
+                })).indeterminate(move |cx| some(cx) && !all(cx)).accessibility_label(crate::strings::KitMessage::SelectAllRows);
+                header = header.child(check_box().role(Role::ColumnHeader).child(every));
+            }
             for (i, heading) in names.into_iter().enumerate() {
                 let sortable = sorters[i].is_some();
                 let way = move |cx: &Ctx<'b>| cx[sort].and_then(|(c, w)| (c == i).then_some(w));
-                let mut cell = cell_box(i, widths, aligns).role(Role::ColumnHeader).aria_label(heading.clone()).text_sm().font_medium().text_color(colors.muted_foreground)
+                let mut cell = cell_box(i, widths, aligns, grows).role(Role::ColumnHeader).aria_label(heading.clone()).text_sm().font_medium().text_color(colors.muted_foreground)
                     .child(div().min_w_0().text_no_wrap().overflow_hidden().text_ellipsis().child(heading.element()));
                 if sortable {
                     cell = cell.focusable().cursor_pointer().gap_1()
@@ -235,7 +284,7 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
                         }
                     })
                     .place(crate::rx::At::overlay(|at| at.right(crate::style::px(-3.0)).top(crate::style::px(0.0))));
-                header = header.child(cell.child(grip).flex_shrink_0());
+                header = header.child(cell.child(grip));
             }
             // The rows, keyed, windowed: only those near the viewport mount
             // (a table of thousands), each built once and moved by a sort.
@@ -247,9 +296,23 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
                     .state(State::Selected, is_selected.clone())
                     .when(State::Hover, move |s| s.bg(colors.list_hover))
                     .style_with(move |cx, s| if is_selected(cx) { s.bg(colors.accent) } else { s })
-                    .on(crate::rx::Click, { let k = k.clone(); move |cx, _| cx[selected] = Some(k.clone()) });
+                    .on(crate::rx::Click, { let k = k.clone(); move |cx, _| {
+                        cx[selected] = Some(k.clone());
+                        if let Some(f) = on_row_click { let k = k.clone(); crate::rx::enter(cx, this, move |cx| f(cx, &k)); }
+                    } });
+                if let Some(checked) = checked {
+                    let (get, set) = (k.clone(), k.clone());
+                    let mine = super::Checkbox::new(Binding::split(move |cx| cx[checked].contains(&get), move |cx, on| {
+                        let mut keys = cx[checked].clone();
+                        keys.retain(|x| *x != set);
+                        if on { keys.push(set.clone()); }
+                        cx[checked] = keys;
+                    })).accessibility_label(crate::strings::KitMessage::SelectRow);
+                    line = line.state(State::Checked, { let k = k.clone(); row.cx.reader(move |cx| cx[checked].contains(&k)) })
+                        .child(check_box().role(Role::Cell).child(mine));
+                }
                 for i in 0..texts.len() {
-                    let mut cell = cell_box(i, widths, aligns).role(Role::Cell).text_sm();
+                    let mut cell = cell_box(i, widths, aligns, grows).role(Role::Cell).text_sm();
                     if let Some(f) = &texts[i] {
                         // Following this row's entry alone.
                         let k = k.clone();
@@ -257,9 +320,8 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
                     } else if let Some(f) = &views[i] {
                         cell = cell.child(f(row.cx, entry));
                     }
-                    line = line.child(cell.flex_shrink_0());
+                    line = line.child(cell);
                 }
-                let _ = this;
                 line.into()
             });
             let rows = body.handle();
@@ -275,6 +337,15 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
                         Key::Up => Some(at.map_or(0, |a| a.saturating_sub(1))),
                         Key::Home => Some(0),
                         Key::End => Some(keys.len() - 1),
+                        // Space checks the selected row, or unchecks it.
+                        Key::Space if checked.is_some() => {
+                            if let (Some(checked), Some(k)) = (checked, cx[selected].clone()) {
+                                let mut keys = cx[checked].clone();
+                                if let Some(at) = keys.iter().position(|x| *x == k) { keys.remove(at); } else { keys.push(k); }
+                                cx[checked] = keys;
+                            }
+                            None
+                        }
                         Key::Enter => {
                             if let (Some(f), Some(k)) = (on_activate, cx[selected].clone()) {
                                 crate::rx::enter(cx, this, move |cx| f(cx, &k));
@@ -291,7 +362,12 @@ impl<'b, K: Ord + Clone + 'static, V: 'static> From<Table<'b, K, V>> for View<'b
                     event.stop_propagation();
                 })
                 .child(header)
-                .child(div().w_full().min_h_0().child(body.size_full()).flex_1());
+                .child(div().w_full().min_h_0().child(body.size_full()).flex_1()
+                    .style_with(move |cx, s| if cx[order].is_empty() { s.hidden() } else { s }))
+                .child(div().w_full().p_6().flex_row().justify_center().text_sm().text_color(colors.muted_foreground)
+                    .role(Role::Text)
+                    .style_with(move |cx, s| if cx[order].is_empty() { s } else { s.hidden() })
+                    .child(empty.unwrap_or_else(|| Text::from(crate::strings::KitMessage::NoRows)).element()));
             if let Some(name) = name { root = root.aria_label(name); }
             root.id = id;
             root
