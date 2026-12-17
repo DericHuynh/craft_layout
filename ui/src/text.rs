@@ -33,6 +33,12 @@ use crate::open_enum;
 #[cfg(feature = "font-inter")]
 pub static INTER: &[u8] = include_bytes!("../assets/fonts/Inter.ttf");
 
+/// Noto Sans Hebrew (regular), a fallback for Hebrew on hosts with no
+/// fonts of their own to fall back to (the web). SIL Open Font License
+/// 1.1; see `assets/fonts/NotoSansHebrew-LICENSE.txt`.
+#[cfg(feature = "font-hebrew")]
+pub static NOTO_SANS_HEBREW: &[u8] = include_bytes!("../assets/fonts/NotoSansHebrew.ttf");
+
 /// A shaped font: a face at one weight. Glyph runs carry it to the renderer.
 pub type FontKey = u32;
 
@@ -690,6 +696,8 @@ impl TextSystem {
         let mut system = Self { faces: Vec::new(), shaped: HashMap::new(), shaped_count: 0, outlines: HashMap::new(), ink: Vec::new(), asked: Vec::new(), asked_chars: alloc::collections::BTreeSet::new(), blocks: Vec::new() };
         #[cfg(feature = "font-inter")]
         system.add_font(INTER);
+        #[cfg(feature = "font-hebrew")]
+        system.add_font(NOTO_SANS_HEBREW);
         system
     }
 

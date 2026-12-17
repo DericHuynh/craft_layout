@@ -20,6 +20,9 @@ std = ["slotmap/std", "harfrust/std", "skrifa/std", "craft_planes/std", "craft_s
 # Bundle Inter (variable weight, Latin subset, 122 KB) as the default font.
 # Without it, add fonts with `text::add_font` before rendering text.
 font-inter = []
+# Bundle Noto Sans Hebrew (46 KB) as a fallback for Hebrew text, for hosts
+# whose platform has no fonts to fall back to (the web).
+font-hebrew = []
 # `CRAFT_AUDIT`: each settled frame checks every rule against its
 # recomputation (craft_planes' `__audit`, a second call site per rule).
 audit = ["std", "craft_planes/audit"]

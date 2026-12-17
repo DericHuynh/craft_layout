@@ -47,6 +47,28 @@ fn every_story_opens_on_a_phone_and_a_desktop() {
     assert!(duplicates.is_empty(), "{duplicates:#?}");
 }
 
+/// Every story's text is in a font the gallery ships: the web has no
+/// platform fonts to fall back to (its Hebrew is Noto Sans Hebrew's). A
+/// window tall enough to paint each story whole.
+#[test]
+fn every_storys_text_is_in_a_shipped_font() {
+    let mut app = WebApp::rx(1280.0, 6000.0, gallery);
+    app.frame(0.0);
+    let (mut problems, mut now, mut hebrew) = (Vec::new(), 0.0, false);
+    for &story in Story::ALL {
+        app.harness().click(story);
+        app.harness().advance(600.0);
+        now += 600.0;
+        app.frame(now);
+        let scene = app.harness().paint();
+        let missing = (0..scene.glyphs.len()).filter(|&i| scene.glyphs.get(i).id == 0).count();
+        if missing > 0 { problems.push(format!("{story:?}: {missing} glyphs no shipped font has")); }
+        hebrew |= app.harness().aria_snapshot().contains("עברית");
+    }
+    assert!(hebrew, "a story shows Hebrew, so this checks a second script");
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
 #[test]
 fn a_control_rebuilds_the_component_and_its_code() {
     let mut app = WebApp::rx(1280.0, 900.0, gallery);
