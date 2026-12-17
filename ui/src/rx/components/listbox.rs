@@ -219,6 +219,9 @@ pub struct Listbox<'b, K: 'static> {
     query: Option<Binding<'b, String>>,
     matching: Option<Box<dyn Fn(&Ctx<'b>, &K, &str) -> bool + 'b>>,
     follow_search: bool,
+    /// React Aria's autocomplete rules for the field's edits (see
+    /// [`Listbox::autocomplete`]).
+    autocomplete: bool,
     auto_focus: Option<AutoFocus>,
     hover: bool,
     pub(super) outside_field: bool,
@@ -306,6 +309,7 @@ impl<'b, K: Ord + Clone + 'static> Listbox<'b, K> {
             query: None,
             matching: None,
             follow_search: false,
+            autocomplete: false,
             auto_focus: None,
             hover: false,
             outside_field: false,
@@ -436,6 +440,12 @@ impl<'b, K: Ord + Clone + 'static> Listbox<'b, K> {
     pub fn matching(mut self, f: impl Fn(&Ctx<'b>, &K, &str) -> bool + 'b) -> Self { self.matching = Some(Box::new(f)); self }
     /// Each search (and the first showing) focuses its first match.
     pub fn follow_search(mut self) -> Self { self.follow_search = true; self }
+    /// A search that follows its field as React Aria's `Autocomplete` does:
+    /// typing on highlights the first match, while a deletion or a
+    /// replacement takes the highlight off until an arrow brings it back,
+    /// and so does a move of the field's caret (Left, Right), after which
+    /// Up or Down go on from the option it left.
+    pub fn autocomplete(mut self) -> Self { self.follow_search = true; self.autocomplete = true; self }
     /// An option takes focus as the listbox shows (React Aria's
     /// `autoFocus`): the focused or first selected one, or the first or
     /// last.
@@ -592,7 +602,7 @@ controls! {
 
 /// The listbox, in its scope.
 fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>) -> crate::rx::Element<'b> {
-    let Listbox { sections, text, option, disabled, description, checked, focused, selection, logic, focus, marks, escape, wrap, typeahead, select_on_focus, orientation, rtl, page, mac, action, empty, estimate, query, matching, follow_search, auto_focus, hover, outside_field, inset, pressed, option_look: own_option_look, placeholder, name, id, dnd, loading, load_more, lines, grid, empty_view, style: _ } = listbox;
+    let Listbox { sections, text, option, disabled, description, checked, focused, selection, logic, focus, marks, escape, wrap, typeahead, select_on_focus, orientation, rtl, page, mac, action, empty, estimate, query, matching, follow_search, autocomplete, auto_focus, hover, outside_field, inset, pressed, option_look: own_option_look, placeholder, name, id, dnd, loading, load_more, lines, grid, empty_view, style: _ } = listbox;
     let loading: Option<&'b dyn Fn(&Ctx<'b>) -> bool> = match loading { Some(f) => Some(&**cx.alloc(f)), None => None };
     let load_more: Option<&'b dyn Fn(&mut Ui<'b>)> = match load_more { Some(f) => Some(&**cx.alloc(f)), None => None };
     let pressed: Option<&'b dyn Fn(&mut Ui<'b>, &K)> = match pressed { Some(f) => Some(&**cx.alloc(f)), None => None };
@@ -681,12 +691,38 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
     let this = cx.this();
     let handle: &'b Cell<Option<crate::rx::ListHandle<'b, Line<K>>>> = cx.alloc(Cell::new(None));
 
-    // Each search, and the first showing, focuses the first match.
+    // With a search field: the option a move of its caret (Left, Right)
+    // took the highlight off, for the next Up or Down to go on from.
+    let caret = query.filter(|_| autocomplete).map(|_| cx.input(0usize));
+    let parked: &'b RefCell<Option<K>> = cx.alloc(RefCell::new(None));
+    if let (Some(q), Some(caret)) = (query, caret) {
+        // The caret moved and the text did not: the highlight goes, so the
+        // field's text is what is read (React Aria's), kept for the arrows.
+        let last: &'b RefCell<Option<String>> = cx.alloc(RefCell::new(None));
+        cx.effect(move |cx| (cx[caret], cx[q].clone()), move |cx, (_, text)| {
+            let same = last.borrow().as_ref() == Some(&text);
+            *last.borrow_mut() = Some(text);
+            if !same { *parked.borrow_mut() = None; return; }
+            if let Some(k) = cx[focused].clone() { *parked.borrow_mut() = Some(k); cx[focused] = None; }
+        });
+    }
+
+    // The first showing, and each search, focuses the first match; as an
+    // autocomplete, only a search that types on: any other edit (a
+    // deletion, a replacement) takes the highlight off until an arrow
+    // brings it back.
     if follow_search {
+        let typed: &'b RefCell<Option<String>> = cx.alloc(RefCell::new(None));
         cx.effect(move |cx| {
             let off = |k: &K| off(cx, k);
-            collection::Delegate::first(&ListDelegate::new(&cx[outline]).disabled(&off, disabled_behavior))
-        }, move |cx, first| {
+            (collection::Delegate::first(&ListDelegate::new(&cx[outline]).disabled(&off, disabled_behavior)), query.map(|q| cx[q].clone()))
+        }, move |cx, (first, text)| {
+            let before = typed.replace(text.clone());
+            let forward = match (&before, &text) {
+                (Some(was), Some(now)) => now.starts_with(was.as_str()),
+                _ => true,
+            };
+            let first = if forward || !autocomplete { first } else { None };
             if cx[focused] != first { cx[focused] = first.clone(); }
             if select_on_focus && mode != Mode::None && let Some(k) = first {
                 let mut picked = read(cx);
@@ -746,7 +782,10 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
     // its action, and the action runs when it is. A second press soon
     // after on an option that both selects and acts runs the action (a
     // double click).
+    let field_ref = cx.node_ref();
     let press = move |cx: &mut Ui<'b>, k: K, modifiers: Modifiers| {
+        // As an autocomplete, focus stays in (or goes back to) the field.
+        if autocomplete && let Some(el) = cx[field_ref] { el.focus(); }
         if logic.borrow().is_disabled(off(cx, &k)) { return; }
         if cx[focused].as_ref() != Some(&k) { cx[focused] = Some(k.clone()); }
         rove(cx, &k);
@@ -833,7 +872,6 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
     };
     let hovered: Option<&'b dyn Fn(&mut Ui<'b>, K)> = if hover { Some(cx.alloc(hovered)) } else { None };
     // Drag and drop: the listbox is a zone, its options its rows.
-    let field_ref = cx.node_ref();
     let zone: Option<&'b crate::rx::drag::Zone<'b, K>> = dnd.map(|cfg| {
         let w = crate::rx::drag::Wiring {
             flow: cx.alloc(move |cx: &Ctx<'b>, f: &mut dyn FnMut(&dyn crate::rx::collection::Flow<K>)| f(&cx[outline])),
@@ -1013,6 +1051,9 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
         let mut picked = read(cx);
         let before = picked.clone();
         let search_going = search.borrow().is_active(crate::tasks::now());
+        // Up or Down after the caret took the highlight off goes on from
+        // where it was (or stays on it, at an end).
+        let resumed = if cx[focused].is_none() && matches!(event.key, Key::Up | Key::Down) { parked.take() } else { None };
         let outcome = {
             let c: &Ctx<'b> = cx;
             let o = &c[outline];
@@ -1033,11 +1074,14 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
             let mut t = search.borrow_mut();
             // Focus on a grid list itself (empty when Tab reached it, its
             // rows come since): the keys start from no row, as React Aria's.
-            let from = c[focused].clone().filter(|k| o.contains(k) && !on_list);
+            // Up or Down after an autocomplete's caret took the highlight off
+            // go on from where it was.
+            let from = c[focused].clone().or_else(|| resumed.clone()).filter(|k| o.contains(k) && !on_list);
             let mut state = KeyState { focused: from, logic: &mut l, selected: &mut picked, typeahead: &mut t, now: crate::tasks::now() };
             collection::on_key(event.key, event.modifiers, &keyed, &mut state, &options)
         };
         if picked != before { write(cx, &picked); }
+        if outcome.focus.is_none() && let Some(k) = resumed.filter(|k| cx[outline].contains(k)) { cx[focused] = Some(k); }
         if let Some(k) = outcome.focus {
             // In a list of checks, the anchor a Shift extends from is the
             // item last moved to without it.
@@ -1058,7 +1102,11 @@ fn build<'b, K: Ord + Clone + 'static>(cx: &mut Ui<'b>, listbox: Listbox<'b, K>)
         if let Some(name) = name { root = root.aria_label(name); }
         let field = div().part(crate::name::Part::Search);
         let field = if inset { field.px_1().pt_1() } else { field };
-        root = root.child(field.child(crate::rx::text_input::TextInput::new(q).placeholder(placeholder).input_kind(crate::editing::InputKind::Search).node_ref(field_ref)));
+        let field_input = crate::rx::text_input::TextInput::new(q).placeholder(placeholder).input_kind(crate::editing::InputKind::Search).node_ref(field_ref);
+        // As an autocomplete, the keys that move through the list leave
+        // the caret where it is.
+        let field_input = match caret { Some(c) => field_input.caret(c).leave_up_down().leave_home_end(), None => field_input };
+        root = root.child(field.child(field_input));
     }
     root = root.child(list.flex_1().min_h(crate::style::px(0.0)));
     root.id = id;

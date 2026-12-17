@@ -412,13 +412,94 @@ mod combobox {
         ]);
     }
 
+    /// RA ComboBox: read-only, it is exposed read-only and its list does
+    /// not open, by the keys, the button or typing
+    #[test]
+    fn read_only() {
+        play(Story::Combobox, [
+            vec![
+                s("click:#Arg::ReadOnly", "Make it read-only").check(C::aria("combobox \"Language\"")).check(C::marked("Language", "readonly")),
+                s("click:#Ids::Subject", "Focus the field"),
+                s("key:Down", "Down does not open it").check(C::expanded("Language", false)),
+                s("click:@Show options", "Nor does its button").check(C::expanded("Language", false)),
+                s("type:ru", "Typing changes nothing").check(C::expanded("Language", false)).check(C::hides("ru")),
+            ],
+            code_says(&[".read_only()"]),
+        ].concat());
+    }
+
+    /// RA ComboBox: with nothing matching the list closes, and opens again
+    /// once the text matches
+    #[test]
+    fn the_list_closes_with_nothing_to_show() {
+        play(Story::Combobox, vec![
+            s("click:#Ids::Subject", "Focus the field"),
+            s("type:ru", "Type part of a name").check(C::expanded("Language", true)),
+            s("type:x", "Now nothing matches: the list closes").check(C::expanded("Language", false)),
+            s("key:Backspace", "Back to a match: it opens again").check(C::expanded("Language", true)).check(C::shows("Rust")),
+        ]);
+    }
+
+    /// RA ComboBox: loaded as typed, an empty answer closes the list, and
+    /// editing the text to one with answers opens it again
+    #[test]
+    fn an_empty_answer_closes_and_the_next_opens() {
+        play(Story::Combobox, vec![
+            s("click:#Arg::Async", "Load options as you type"),
+            s("click:#Ids::Subject", "Focus the field"),
+            s("type:rux", "Type what has no answer").check(C::expanded("Language", false)),
+            s("key:Backspace", "Back to text with answers").check(C::expanded("Language", true)).check(C::shows("Rust")),
+        ]);
+    }
+
+    /// RA ComboBox: allowed to be empty, the list stays open with its
+    /// empty state, after its loader
+    #[test]
+    fn an_empty_list_when_allowed() {
+        play(Story::Combobox, [
+            vec![
+                s("click:#Arg::AllowsEmpty", "Let the list stay open empty"),
+                s("click:#Arg::Async", "Load options as you type"),
+                s("click:#Ids::Subject", "Focus the field"),
+                s("type:rux", "Type what has no answer").check(C::expanded("Language", true)).check(C::shows("No matches")),
+            ],
+            code_says(&[".allows_empty()"]),
+        ].concat());
+    }
+
+    /// RA ComboBox: a press on the field does not close the open list
+    #[test]
+    fn a_press_on_the_field_keeps_the_list_open() {
+        play(Story::Combobox, vec![
+            s("click:#Ids::Subject", "Focus the field"),
+            s("key:Down", "Open the list").check(C::expanded("Language", true)),
+            s("click:#Ids::Subject", "Press the field").check(C::expanded("Language", true)),
+        ]);
+    }
+
+    /// RA useComboBox: Tab with the list open takes the highlighted
+    /// option; with it closed, Tab takes nothing
+    #[test]
+    fn tab_takes_the_highlighted_option() {
+        play(Story::Combobox, vec![
+            s("click:#Ids::Subject", "Focus the field"),
+            s("type:ru", "Type part of a name").check(C::selected("Rust")),
+            s("key:Tab", "Tab takes it").check(C::text("#Ids::Value", "Chosen: Rust")),
+            s("click:#Ids::Subject", "Back in the field"),
+            s("key:Escape", "Closed"),
+            s("key:Backspace", "Edit the text").check(C::text("#Ids::Value", "Chosen: nothing")),
+            s("key:Escape", "Close the list it opened").check(C::expanded("Language", false)),
+            s("key:Tab", "Tab with it closed takes nothing").check(C::text("#Ids::Value", "Chosen: nothing")),
+        ]);
+    }
+
     /// Escape, then leave with no match
     #[test]
     fn escape_then_leave_with_no_match() {
         play(Story::Combobox, vec![
             s("click:#Ids::Subject", "Focus the field"),
-            s("type:zz", "Type what matches nothing").check(C::shows("No matches")),
-            s("key:Escape", "Escape closes the list").check(C::expanded("Language", false)),
+            s("type:zz", "Type what matches nothing: the list closes").check(C::expanded("Language", false)).check(C::hides("No matches")),
+            s("key:Escape", "Escape closes it for good").check(C::expanded("Language", false)),
             s("key:Tab", "Tab out of the field").check(C::hides("zz")).check(C::text("#Ids::Value", "Chosen: nothing")),
         ]);
     }
@@ -764,6 +845,64 @@ mod calendar {
     }
 }
 
+mod search_field {
+    use super::*;
+
+    /// RA useSearchField: the field is a search box with the value typed
+    #[test]
+    fn a_search_box_with_its_value() {
+        play(Story::SearchField, vec![
+            see("A search box named for what it finds").check(C::aria("searchbox \"Find a contact\"")),
+            s("click:#Ids::Subject", "Focus it"),
+            s("type:ada", "Type a name").check(C::text("#Ids::Subject", "ada")).check(C::aria("button \"Clear search\"")),
+            s("key:Enter", "Enter searches").check(C::text("#Ids::Count", "Searched for: ada")),
+        ]);
+    }
+
+    /// RA useSearchField: Escape empties the field and calls onClear;
+    /// once empty, Escape does nothing more
+    #[test]
+    fn escape_empties_it_once() {
+        play(Story::SearchField, vec![
+            s("click:#Ids::Subject", "Focus it"),
+            s("type:ada", "Type a name").check(C::text("#Ids::Subject", "ada")),
+            s("key:Escape", "Escape empties it").check(C::caret("|")).check(C::text("#Ids::Subject", "Name or email")).check(C::text("#Ids::Value", "Cleared 1 times")).check(C::focused("#Ids::Subject")),
+            s("key:Escape", "Empty, Escape does nothing more").check(C::text("#Ids::Value", "Cleared 1 times")),
+        ]);
+    }
+
+    /// RA useSearchField: the clear button has a localized name, is not
+    /// tabbable, and a press empties the field, gives it focus back and
+    /// calls onClear
+    #[test]
+    fn the_clear_button() {
+        play(Story::SearchField, vec![
+            see("Empty, there is nothing to clear").check(C::hides("@Clear search")),
+            s("click:#Ids::Subject", "Focus it"),
+            s("type:grace", "Type a name").check(C::shows("@Clear search")),
+            s("key:Tab", "Tab passes over the clear button").check(C::unfocused("#Ids::Subject")).check(C::unfocused("@Clear search")),
+            s("click:@Clear search", "Press the clear button").check(C::text("#Ids::Subject", "Name or email")).check(C::focused("#Ids::Subject")).check(C::text("#Ids::Value", "Cleared 1 times")).check(C::hides("@Clear search")),
+        ]);
+    }
+
+    /// RA SearchField: read-only: its text stays, and neither Escape nor a
+    /// clear button empties it
+    #[test]
+    fn read_only() {
+        play(Story::SearchField, [
+            vec![
+                s("click:#Ids::Subject", "Focus it"),
+                s("type:ada", "Type a name"),
+                s("click:#Arg::ReadOnly", "Make it read-only").check(C::checked("#Arg::ReadOnly", true)).check(C::hides("@Clear search")),
+                s("click:#Ids::Subject", "Focus it again"),
+                s("key:Escape", "Escape leaves the text").check(C::text("#Ids::Subject", "ada")).check(C::text("#Ids::Value", "Cleared 0 times")),
+                s("type:x", "Typing changes nothing").check(C::text("#Ids::Subject", "ada")),
+            ],
+            code_says(&[".read_only()"]),
+        ].concat());
+    }
+}
+
 mod select {
     use super::*;
 
@@ -916,6 +1055,125 @@ mod select {
             ],
             code_says(&["Vec::<String>::new()"]),
         ].concat());
+    }
+
+    /// RA Select: should support empty state
+    #[test]
+    fn an_empty_select_when_allowed() {
+        play(Story::Select, [
+            vec![
+                s("click:#Arg::Empty", "No options").check(C::checked("#Arg::Empty", true)),
+                s("click:#Arg::AllowsEmpty", "Let it open empty").check(C::checked("#Arg::AllowsEmpty", true)),
+                s("click:#Ids::Subject", "It opens and says so").check(C::expanded("#Ids::Subject", true)).check(C::shows("No options")),
+                s("key:Escape", "Escape closes it").check(C::expanded("#Ids::Subject", false)),
+            ],
+            code_says(&[".allows_empty()"]),
+        ].concat());
+    }
+
+    /// RA Select: shouldn't allow the user to open the select if there
+    /// are no items
+    #[test]
+    fn no_options_no_list() {
+        play(Story::Select, vec![
+            s("click:#Arg::Empty", "No options").check(C::checked("#Arg::Empty", true)),
+            s("click:#Ids::Subject", "A press does not open it").check(C::expanded("#Ids::Subject", false)).check(C::hides("No options")),
+            s("key:Down", "Nor does an arrow").check(C::expanded("#Ids::Subject", false)),
+            s("key:Enter", "Nor Enter").check(C::expanded("#Ids::Subject", false)),
+        ]);
+    }
+
+    /// RA Select: should stay open on selecting an option if
+    /// shouldCloseOnSelect is false and single selection mode
+    #[test]
+    fn one_choice_kept_open() {
+        play(Story::Select, [
+            vec![
+                s("click:keeps it open", "Keep it open on a choice"),
+                s("click:#Ids::Subject", "Open it"),
+                s("click:Go", "Choose Go: the list stays").check(C::text("#Ids::Value", "Chosen: Go")).check(C::expanded("#Ids::Subject", true)),
+                s("click:Rust", "Rust replaces it").check(C::text("#Ids::Value", "Chosen: Rust")).check(C::expanded("#Ids::Subject", true)),
+                s("key:Escape", "Escape closes it").check(C::expanded("#Ids::Subject", false)),
+            ],
+            code_says(&[".close_on_select(false)"]),
+        ].concat());
+    }
+
+    /// RA Select: should close on selecting an option if
+    /// shouldCloseOnSelect is true and multiple selection mode
+    #[test]
+    fn several_choices_closing() {
+        play(Story::Select, [
+            vec![
+                s("click:#Arg::PickMany", "Choose several"),
+                s("click:closes it", "But close on a choice"),
+                s("click:#Ids::Subject", "Open it"),
+                s("click:Go", "Choose Go: the list closes").check(C::text("#Ids::Value", "Chosen: Go")).check(C::expanded("#Ids::Subject", false)),
+                s("click:#Ids::Subject", "Open it again"),
+                s("click:Rust", "Rust joins it and it closes").check(C::text("#Ids::Value", "Chosen: Go, Rust")).check(C::expanded("#Ids::Subject", false)),
+            ],
+            code_says(&[".close_on_select(true)"]),
+        ].concat());
+    }
+
+    /// RA Select: should support repeat keydown events when holding an
+    /// arrow key (closed, Right moves the choice on each time)
+    #[test]
+    fn arrows_choose_while_closed() {
+        play(Story::Select, vec![
+            s("click:#Ids::Subject", "Open it"),
+            s("key:Escape", "Close it; the trigger keeps the focus").check(C::focused("#Ids::Subject")),
+            s("key:Right", "Right takes the first").check(C::text("#Ids::Value", "Chosen: Rust")).check(C::expanded("#Ids::Subject", false)),
+            s("key:Right", "Held, it goes on").check(C::text("#Ids::Value", "Chosen: Ruby")),
+            s("key:Right", "And on").check(C::text("#Ids::Value", "Chosen: Python")),
+            s("key:Left", "Left goes back").check(C::text("#Ids::Value", "Chosen: Ruby")).check(C::expanded("#Ids::Subject", false)),
+        ]);
+    }
+
+    /// RA Select: should support autoFocus
+    #[test]
+    fn focus_on_show() {
+        play(Story::Select, [
+            vec![
+                s("click:#Arg::AutoFocus", "Focus the select as it shows").check(C::focused("#Ids::Subject")),
+            ],
+            code_says(&[".auto_focus()"]),
+        ].concat());
+    }
+
+    /// RA Select: should show the focus ring on the trigger when clicking
+    /// the label
+    #[test]
+    fn a_press_on_the_label() {
+        play(Story::Select, vec![
+            s("click:text=Language", "Press the label").check(C::focused("#Ids::Subject")).check(C::expanded("#Ids::Subject", false)),
+            see("The trigger shows its ring").check(C::painted("#Ids::Subject", craft_ui::theme::ColorToken::Ring)),
+        ]);
+    }
+
+    /// RA Select: range selection in multiple selection mode: should
+    /// select a range with shift+click
+    #[test]
+    fn shift_press_takes_a_run() {
+        play(Story::Select, vec![
+            s("click:#Arg::PickMany", "Choose several"),
+            s("click:#Ids::Subject", "Open it"),
+            s("click:Rust", "Choose Rust").check(C::text("#Ids::Value", "Chosen: Rust")),
+            s("shift-click:Go", "Shift and Go takes those between").check(C::text("#Ids::Value", "Chosen: Rust, Ruby, Python, Go")).check(C::aria("option \"Python\" [selected]")),
+        ]);
+    }
+
+    /// RA Select: range selection in multiple selection mode: should
+    /// extend the selection with shift+ArrowDown
+    #[test]
+    fn shift_down_extends() {
+        play(Story::Select, vec![
+            s("click:#Arg::PickMany", "Choose several"),
+            s("click:#Ids::Subject", "Open it"),
+            s("click:Rust", "Choose Rust").check(C::text("#Ids::Value", "Chosen: Rust")),
+            s("key:shift-Down", "Shift+Down adds Ruby").check(C::text("#Ids::Value", "Chosen: Rust, Ruby")),
+            s("key:shift-Down", "And Python").check(C::text("#Ids::Value", "Chosen: Rust, Ruby, Python")).check(C::aria("option \"Go\"")),
+        ]);
     }
 }
 
@@ -1128,6 +1386,153 @@ mod list {
 
 mod listbox {
     use super::*;
+
+    /// What is active with no option highlighted: the search field.
+    const FIELD: &str = "Find an animal";
+
+    /// A search field over the listbox, Tabbed into.
+    fn searching(field: &'static str) -> Vec<Step> {
+        vec![
+            s(field, "Give the list a search field"),
+            s("click:Clear selection", "Start at the button before the list"),
+            s("key:Tab", "Tab into the search field").check(C::focused("@Find an animal")),
+        ]
+    }
+
+    /// RA Autocomplete: should support keyboard navigation
+    #[test]
+    fn arrows_move_the_highlight_and_focus_stays() {
+        play(Story::Listbox, [
+            searching("click:a search field"),
+            vec![
+                see("The first option is highlighted").check(C::active("Cat")),
+                s("key:Down", "Down").check(C::active("Dog")),
+                s("key:Down", "Down").check(C::active("Kangaroo")),
+                s("key:Up", "Up").check(C::active("Dog")).check(C::focused("@Find an animal")),
+            ],
+            code_says(&[".search(query).autocomplete()"]),
+        ].concat());
+    }
+
+    /// RA Autocomplete: should clear the focused key when using ArrowLeft
+    /// and ArrowRight but preserves it internally for future keyboard
+    /// operations
+    #[test]
+    fn left_and_right_put_the_highlight_aside() {
+        play(Story::Listbox, [
+            searching("click:a search field"),
+            vec![
+                s("type:a", "Type a: Cat first").check(C::active("Cat")),
+                s("key:Left", "Left moves the caret; no option is highlighted").check(C::active(FIELD)),
+                s("key:Down", "Down goes on from Cat").check(C::active("Kangaroo")),
+                s("key:Right", "Right too").check(C::active(FIELD)),
+                s("key:Up", "Up goes back from Kangaroo").check(C::active("Cat")).check(C::focused("@Find an animal")),
+            ],
+        ].concat());
+    }
+
+    /// RA Autocomplete: should not move the text input cursor when using
+    /// Home/End/ArrowUp/ArrowDown
+    #[test]
+    fn the_lists_keys_leave_the_caret() {
+        play(Story::Listbox, [
+            searching("click:a search field"),
+            vec![
+                s("type:kan", "Type \"kan\"").check(C::caret("kan|")).check(C::active("Kangaroo")),
+                s("key:Left", "Left moves the caret").check(C::caret("ka|n")),
+                s("key:Home", "Home leaves it").check(C::caret("ka|n")),
+                s("key:End", "End too").check(C::caret("ka|n")),
+                s("key:Down", "Down too").check(C::caret("ka|n")).check(C::active("Kangaroo")),
+                s("key:Up", "And Up").check(C::caret("ka|n")),
+            ],
+        ].concat());
+    }
+
+    /// RA Autocomplete: should completely clear the focused key when
+    /// Backspacing
+    #[test]
+    fn a_deletion_takes_the_highlight_off() {
+        play(Story::Listbox, [
+            searching("click:a search field"),
+            vec![
+                s("type:d", "D: Dog").check(C::active("Dog")),
+                s("key:Backspace", "Backspace: nothing highlighted").check(C::active(FIELD)).check(C::shows("Cat")),
+                s("key:Down", "Down starts at the top").check(C::active("Cat")),
+            ],
+        ].concat());
+    }
+
+    /// RA Autocomplete: should maintain the newest focused item as the
+    /// activedescendant if set after autofocusing the first option
+    #[test]
+    fn down_after_typing_goes_on_from_the_first_match() {
+        play(Story::Listbox, [
+            searching("click:a search field"),
+            vec![
+                s("type:a", "A: Cat first").check(C::active("Cat")).check(C::hides("Dog")),
+                s("key:Down", "Down: the next match").check(C::active("Kangaroo")),
+            ],
+        ].concat());
+    }
+
+    /// RA Autocomplete: should focus the input when clicking on an item;
+    /// should move focus to the input field if clicking on a menu item via
+    /// mouse
+    #[test]
+    fn a_press_on_an_option_leaves_focus_in_the_field() {
+        play(Story::Listbox, [
+            searching("click:a search field"),
+            vec![
+                s("click:Kangaroo", "Press Kangaroo").check(C::text("#Ids::Value", "Selected: 1")).check(C::focused("@Find an animal")),
+                s("key:Down", "The keys go on from it").check(C::active("Snake")),
+            ],
+        ].concat());
+    }
+
+    /// RA Autocomplete: should support default value
+    #[test]
+    fn a_query_to_start_with() {
+        play(Story::Listbox, [
+            searching("click:one starting with a"),
+            vec![
+                see("Only the matches of \"a\" show").check(C::shows("Kangaroo")).check(C::hides("Dog")),
+                s("key:End", "To the field's end"),
+                s("type:n", "\"an\"").check(C::shows("Kangaroo")).check(C::hides("Cat")),
+            ],
+            code_says(&["starting \"a\""]),
+        ].concat());
+    }
+
+    /// RA Autocomplete: supports multiple selection: should trigger the
+    /// wrapped element's onSelectionChange when hitting Enter
+    #[test]
+    fn enter_toggles_in_a_multiple_selection() {
+        play(Story::Listbox, [
+            searching("click:a search field"),
+            vec![
+                s("key:Enter", "Enter selects Cat").check(C::text("#Ids::Value", "Selected: 1")).check(C::aria("option \"Cat\" [selected]")),
+                s("key:Down", "Down to Dog"),
+                s("key:Enter", "Enter adds it").check(C::text("#Ids::Value", "Selected: 2")),
+                s("key:Up", "Up to Cat"),
+                s("key:Enter", "Enter takes Cat out").check(C::text("#Ids::Value", "Selected: 1")).check(C::aria("option \"Dog\" [selected]")),
+            ],
+        ].concat());
+    }
+
+    /// RA Autocomplete: should not autofocus the first item if
+    /// backspacing from a list state where there are only disabled items
+    #[test]
+    fn only_a_disabled_match_then_a_deletion() {
+        play(Story::Listbox, [
+            searching("click:a search field"),
+            vec![
+                s("type:p", "P: only Panda, disabled").check(C::active(FIELD)).check(C::hides("Cat")),
+                s("key:Backspace", "Backspace: all again, nothing highlighted").check(C::shows("Cat")).check(C::active(FIELD)),
+                s("key:Down", "Down highlights the first").check(C::active("Cat")),
+            ],
+        ].concat());
+    }
+
 
     /// Into the listbox from the button before it, as React Aria's tests
     /// Tab into it: the first option, or the selected one, takes focus.
@@ -2061,5 +2466,536 @@ mod grid_list {
             ],
             code_says(&[".arrows_from_controls()"]),
         ].concat());
+    }
+}
+
+mod token_field {
+    use super::*;
+
+    const V: &str = "#Ids::Value";
+
+    /// Focus the field, the caret put by `select` (UTF-16 units).
+    fn at(select: &'static str) -> Vec<Step> {
+        vec![s("click:#Ids::Subject", "Focus the field"), s(select, "Put the caret")]
+    }
+
+    /// RA TokenField: a named textbox showing its tokens; labelled by its
+    /// visible label, described by its description
+    #[test]
+    fn a_named_textbox_with_its_tokens() {
+        play(Story::TokenField, vec![
+            see("A text box named Message, a token in its text").check(C::aria("textbox \"Message\"")).check(C::text(V, "Ask [@ada] to review")).check(C::shows("text=@ada")),
+            see("Its hint describes it").check(C::described("Message", "Type @ and a name")),
+            s("click:#Ids::Control", "A press on its visible label focuses it").check(C::focused("#Ids::Subject")),
+        ]);
+    }
+
+    /// RA TokenField: read only, it takes no edit
+    #[test]
+    fn read_only_refuses_edits() {
+        play(Story::TokenField, [
+            vec![s("click:#Arg::ReadOnly", "Make it read-only").check(C::checked("#Arg::ReadOnly", true))],
+            at("select:18,18"),
+            vec![
+                s("type:x", "Type").check(C::text(V, "Ask [@ada] to review")),
+                s("key:Backspace", "Backspace").check(C::text(V, "Ask [@ada] to review")),
+            ],
+        ].concat());
+    }
+
+    /// RA TokenField: disabled, it is neither editable nor focusable
+    #[test]
+    fn disabled_takes_no_focus() {
+        play(Story::TokenField, vec![
+            s("click:#Arg::Disabled", "Disable it").check(C::aria("textbox \"Message\" [disabled]")),
+            s("click:#Ids::Subject", "Press it").check(C::unfocused("#Ids::Subject")),
+            s("type:x", "Type").check(C::text(V, "Ask [@ada] to review")),
+        ]);
+    }
+
+    /// RA TokenField: not focused on mount, and a value changed from
+    /// elsewhere does not take focus
+    #[test]
+    fn focus_stays_where_it_is() {
+        play(Story::TokenField, vec![
+            see("Nothing focuses it as it shows").check(C::unfocused("#Ids::Subject")),
+            s("click:#Ids::Count", "Focus the other field"),
+            s("type:x", "Typing there sets the message").check(C::text(V, "x")).check(C::focused("#Ids::Count")).check(C::unfocused("#Ids::Subject")),
+        ]);
+    }
+
+    /// RA TokenField: the arrows cross a token as one unit, either way
+    #[test]
+    fn arrows_cross_a_token_whole() {
+        play(Story::TokenField, [
+            at("select:4,4"),
+            vec![
+                see("Before the token").check(C::caret("Ask |@ada to review")),
+                s("key:Right", "Right crosses it").check(C::caret("Ask @ada| to review")),
+                s("key:Left", "Left crosses it back").check(C::caret("Ask |@ada to review")),
+                s("key:End", "To the end"),
+                s("key:Left", "Left through the text after it"), s("key:Left", "Left"), s("key:Left", "Left"), s("key:Left", "Left"), s("key:Left", "Left"),
+                s("key:Left", "Left"), s("key:Left", "Left"), s("key:Left", "Left"), s("key:Left", "Left"),
+                s("key:Left", "Left to the token's end").check(C::caret("Ask @ada| to review")),
+                s("key:Left", "Left crosses it").check(C::caret("Ask |@ada to review")),
+                s("key:Right", "And Right again").check(C::caret("Ask @ada| to review")),
+            ],
+        ].concat());
+    }
+
+    /// RA TokenField: tokens side by side: the arrows go from one to the
+    /// next, a token at a time
+    #[test]
+    fn arrows_between_tokens_side_by_side() {
+        play(Story::TokenField, vec![
+            s("click:Side by side", "Two tokens side by side").check(C::text(V, "[@ada][@grace] review")),
+            s("click:#Ids::Subject", "Focus the field"),
+            s("key:Home", "To the start").check(C::caret("|@ada@grace review")),
+            s("key:Right", "Right crosses the first").check(C::caret("@ada|@grace review")),
+            s("key:Right", "And the second").check(C::caret("@ada@grace| review")),
+            s("key:Left", "Left crosses the second back").check(C::caret("@ada|@grace review")),
+            s("key:Left", "And the first").check(C::caret("|@ada@grace review")),
+        ]);
+    }
+
+    /// RA TokenField: a word's move crosses a token as one unit
+    #[test]
+    fn a_word_crosses_a_token_whole() {
+        play(Story::TokenField, [
+            at("select:8,8"),
+            vec![
+                s("key:ctrl-Left", "A word back").check(C::caret("Ask |@ada to review")),
+                s("key:ctrl-Right", "A word on").check(C::caret("Ask @ada| to review")),
+                s("key:shift-ctrl-Left", "A word back, selecting").check(C::caret("Ask [@ada] to review")),
+            ],
+        ].concat());
+    }
+
+    /// RA TokenField: on macOS, Command with an arrow goes to the line's
+    /// start or end, with Shift selecting to it
+    #[test]
+    fn command_arrows_go_to_the_line_ends_on_a_mac() {
+        play(Story::TokenField, [
+            vec![
+                s("click:Mac", "macOS's keys").check(C::selected("Mac")),
+                s("click:#Arg::Multiline", "Several lines"),
+            ],
+            at("select:18,18"),
+            vec![
+                s("key:Enter", "A new line"),
+                s("type:next", "Type on it").check(C::caret("Ask @ada to review\nnext|")),
+                s("key:cmd-Left", "Command+Left: the line's start").check(C::caret("Ask @ada to review\n|next")),
+                s("key:cmd-Right", "Command+Right: its end").check(C::caret("Ask @ada to review\nnext|")),
+                s("key:shift-cmd-Left", "With Shift, selecting to its start").check(C::caret("Ask @ada to review\n[next]")),
+                s("key:Left", "Collapse it").check(C::caret("Ask @ada to review\n|next")),
+                s("key:shift-cmd-Right", "Selecting to its end").check(C::caret("Ask @ada to review\n[next]")),
+                s("key:alt-Left", "Option+Left: a word").check(C::caret("Ask @ada to review\n|next")),
+            ],
+        ].concat());
+    }
+
+    /// RA TokenField: macOS's Control keys: Control+A and E to the line's
+    /// start and end, F and B a character on and back (a token, an emoji
+    /// whole)
+    #[test]
+    fn control_keys_on_a_mac() {
+        play(Story::TokenField, [
+            vec![s("click:Mac", "macOS's keys").check(C::selected("Mac"))],
+            at("select:9,9"),
+            vec![
+                s("key:ctrl-a", "Control+A: the start").check(C::caret("|Ask @ada to review")),
+                s("key:ctrl-e", "Control+E: the end").check(C::caret("Ask @ada to review|")),
+                s("select:4,4", "Before the token"),
+                s("key:ctrl-f", "Control+F crosses it").check(C::caret("Ask @ada| to review")),
+                s("key:ctrl-b", "Control+B crosses it back").check(C::caret("Ask |@ada to review")),
+                s("key:ctrl-e", "To the end"),
+                s("type:😀", "Type an emoji"),
+                s("key:ctrl-b", "Control+B: before the whole emoji").check(C::caret("Ask @ada to review|😀")),
+                s("key:ctrl-f", "Control+F: after it").check(C::caret("Ask @ada to review😀|")),
+            ],
+        ].concat());
+    }
+
+    /// RA TokenField: macOS's Control+A and E in several lines go to the
+    /// caret's line's start and end
+    #[test]
+    fn control_keys_by_line_on_a_mac() {
+        play(Story::TokenField, [
+            vec![s("click:Mac", "macOS's keys"), s("click:#Arg::Multiline", "Several lines")],
+            at("select:18,18"),
+            vec![
+                s("key:Enter", "A new line"),
+                s("type:next", "Type on it"),
+                s("key:ctrl-a", "Control+A: this line's start").check(C::caret("Ask @ada to review\n|next")),
+                s("key:ctrl-e", "Control+E: its end").check(C::caret("Ask @ada to review\nnext|")),
+                s("select:2,2", "On the first line"),
+                s("key:ctrl-e", "Control+E: the first line's end").check(C::caret("Ask @ada to review|\nnext")),
+            ],
+        ].concat());
+    }
+
+    /// RA TokenField: in right-to-left text the arrows go the way it
+    /// reads: Left forward, Right back, by character, word or token, with
+    /// Shift selecting; Home and End go to the line's ends; Backspace
+    /// deletes the character before the caret
+    #[test]
+    fn right_to_left_text() {
+        play(Story::TokenField, vec![
+            s("click:Hebrew", "Hebrew around a token").check(C::text(V, "שלום [@ada] עולם")),
+            s("click:#Ids::Subject", "Focus the field"),
+            s("key:Home", "Home: the start").check(C::caret("|שלום @ada עולם")),
+            s("key:Left", "Left goes forward").check(C::caret("ש|לום @ada עולם")),
+            s("key:Right", "Right goes back").check(C::caret("|שלום @ada עולם")),
+            s("key:shift-Left", "Shift+Left selects forward"),
+            s("key:shift-Left", "Again").check(C::caret("[של]ום @ada עולם")),
+            s("key:Home", "Back to the start"),
+            s("key:ctrl-Left", "Control+Left: a word forward").check(C::caret("שלום| @ada עולם")),
+            s("select:5,5", "Before the token"),
+            s("key:Left", "Left crosses the token forward").check(C::caret("שלום @ada| עולם")),
+            s("key:Right", "Right crosses it back").check(C::caret("שלום |@ada עולם")),
+            s("key:shift-Left", "Shift+Left selects it whole").check(C::caret("שלום [@ada] עולם")),
+            s("key:End", "End: the end").check(C::caret("שלום @ada עולם|")),
+            s("key:Backspace", "Backspace deletes the character before the caret").check(C::text(V, "שלום [@ada] עול")),
+        ]);
+    }
+
+    /// RA TokenField: through mixed left-to-right and right-to-left text
+    /// and back
+    #[test]
+    fn mixed_directions_round_trip() {
+        let mut steps = vec![
+            s("click:Nothing yet", "Start empty"),
+            s("click:#Ids::Subject", "Focus the field"),
+            s("type:abגדef", "Type mixed text"),
+            s("key:Home", "To the start").check(C::caret("|abגדef")),
+        ];
+        for _ in 0..6 { steps.push(s("key:Right", "Right")); }
+        steps.push(see("At the end").check(C::caret("abגדef|")));
+        for _ in 0..6 { steps.push(s("key:Left", "Left")); }
+        steps.push(see("Back at the start").check(C::caret("|abגדef")));
+        play(Story::TokenField, steps);
+    }
+
+    /// RA TokenField: a triple click in an empty field, then End, leaves
+    /// a caret that types
+    #[test]
+    fn a_triple_click_in_an_empty_field() {
+        play(Story::TokenField, vec![
+            s("click:Nothing yet", "Start empty"),
+            s("click:#Ids::Subject", "Press the field"),
+            s("click:#Ids::Subject", "Twice"),
+            s("click:#Ids::Subject", "Three times"),
+            s("key:End", "End").check(C::caret("|")),
+            s("type:a", "Type").check(C::text(V, "a")),
+        ]);
+    }
+
+    /// RA TokenField: Shift with the arrows selects a token as one unit,
+    /// keeps the selection's direction as it shrinks, and shrinks back to
+    /// its anchor before growing the other way
+    #[test]
+    fn a_selection_grows_over_a_token_whole() {
+        play(Story::TokenField, [
+            at("select:3,3"),
+            vec![
+                s("key:shift-Right", "Shift+Right: the space").check(C::caret("Ask[ ]@ada to review")),
+                s("key:shift-Right", "And the token, whole").check(C::caret("Ask[ @ada] to review")),
+                s("key:shift-Left", "Shift+Left shrinks it, the token whole").check(C::caret("Ask[ ]@ada to review")),
+                s("key:shift-Left", "Back to the anchor").check(C::caret("Ask| @ada to review")),
+                s("key:shift-Left", "Then the other way").check(C::caret("As[k] @ada to review")),
+                s("key:shift-Right", "And back to the anchor").check(C::caret("Ask| @ada to review")),
+                s("select:8,8", "After the token"),
+                s("key:shift-Left", "Shift+Left selects it whole").check(C::caret("Ask [@ada] to review")),
+            ],
+        ].concat());
+    }
+
+    /// RA TokenField: Shift+arrows after a double click grow the word;
+    /// on macOS the word has no direction, so Shift+Left grows it to the
+    /// left (elsewhere it is anchored at its start and shrinks)
+    #[test]
+    fn shift_arrows_grow_a_double_clicked_word() {
+        play(Story::TokenField, vec![
+            s("click:Nothing yet", "Start empty"),
+            s("click:#Ids::Subject", "Focus the field"),
+            s("type:aaaa bbbb cccc", "Type three words"),
+            s("wait:600", "A moment"),
+            s("click:text=bbbb", "Press the middle word"),
+            s("click:text=bbbb", "Twice: it is selected").check(C::caret("aaaa [bbbb] cccc")),
+            s("key:shift-Right", "Shift+Right grows it to the right").check(C::caret("aaaa [bbbb ]cccc")),
+            s("click:Mac", "macOS's keys"),
+            s("click:text=bbbb", "Press the word"),
+            s("click:text=bbbb", "Twice").check(C::caret("aaaa [bbbb] cccc")),
+            s("key:shift-Left", "Shift+Left grows it to the left").check(C::caret("aaaa[ bbbb] cccc")),
+        ]);
+    }
+
+    /// RA TokenField: Shift with the word keys selects a word at a time
+    #[test]
+    fn shift_word_keys_select_by_word() {
+        play(Story::TokenField, vec![
+            s("click:Nothing yet", "Start empty"),
+            s("click:#Ids::Subject", "Focus the field"),
+            s("type:hello world", "Type two words"),
+            s("key:shift-ctrl-Left", "Shift+Control+Left: the last word").check(C::caret("hello [world]")),
+            s("key:Home", "To the start"),
+            s("key:shift-ctrl-Right", "Shift+Control+Right: the first").check(C::caret("[hello] world")),
+        ]);
+    }
+
+    /// RA TokenField: on macOS Control+K deletes to the line's end
+    #[test]
+    fn control_k_deletes_to_the_lines_end_on_a_mac() {
+        play(Story::TokenField, [
+            vec![s("click:Mac", "macOS's keys"), s("click:#Arg::Multiline", "Several lines"), s("click:Nothing yet", "Start empty")],
+            at("select:0,0"),
+            vec![
+                s("type:hello", "Type a line"), s("key:Enter", "A new line"), s("type:world", "And another"),
+                s("select:7,7", "After its first letter"),
+                s("key:ctrl-k", "Control+K").check(C::text(V, "hello\nw")).check(C::caret("hello\nw|")),
+            ],
+        ].concat());
+    }
+
+    /// RA TokenField: Windows' keys: Control with an arrow goes by word
+    /// (stopping at a token's end), over a token whole, and Control+A selects everything (not, as on a
+    /// Mac, the line's start)
+    #[test]
+    fn control_keys_on_windows() {
+        play(Story::TokenField, [
+            vec![s("click:Windows", "Windows' keys").check(C::selected("Windows"))],
+            at("select:18,18"),
+            vec![
+                s("key:ctrl-Left", "Control+Left: a word back").check(C::caret("Ask @ada to |review")),
+                s("key:ctrl-Left", "Again").check(C::caret("Ask @ada |to review")),
+                s("key:ctrl-Left", "To the token's end").check(C::caret("Ask @ada| to review")),
+                s("key:ctrl-Left", "Over the token whole").check(C::caret("Ask |@ada to review")),
+                s("key:ctrl-a", "Control+A selects it all").check(C::caret("[Ask @ada to review]")),
+            ],
+        ].concat());
+    }
+
+    /// RA TokenField: a press on a token selects it; typing replaces it
+    #[test]
+    fn a_press_selects_a_token_and_typing_replaces_it() {
+        play(Story::TokenField, vec![
+            s("click:#Ids::Subject", "Focus the field"),
+            s("click:text=@ada", "Press the token").check(C::caret("Ask [@ada] to review")),
+            s("type:Ada", "Type over it").check(C::text(V, "Ask Ada to review")),
+        ]);
+    }
+
+    /// RA TokenField: a double click on a token selects it
+    #[test]
+    fn a_double_click_selects_a_token() {
+        play(Story::TokenField, vec![
+            s("click:text=@ada", "Press the token"),
+            s("click:text=@ada", "Again, a double click").check(C::caret("Ask [@ada] to review")),
+        ]);
+    }
+
+    /// RA TokenField: a triple click selects the line, tokens and all
+    /// (craft_ui's takes the line's break too)
+    #[test]
+    fn a_triple_click_selects_the_line() {
+        play(Story::TokenField, [
+            vec![s("click:#Arg::Multiline", "Several lines")],
+            at("select:18,18"),
+            vec![
+                s("key:Enter", "A new line"),
+                s("type:next", "Type on it"),
+                s("click:text=@ada", "Press the token"),
+                s("click:text=@ada", "Twice"),
+                s("click:text=@ada", "Three times").check(C::caret("[Ask @ada to review\n]next")),
+            ],
+        ].concat());
+    }
+
+    /// RA TokenField: deleting or typing over a selection that takes in a
+    /// token removes the token whole
+    #[test]
+    fn an_edit_over_a_token_removes_it_whole() {
+        play(Story::TokenField, [
+            at("select:1,6"),
+            vec![
+                s("key:Backspace", "Delete from inside the text into the token").check(C::text(V, "A to review")),
+                s("key:ctrl-z", "Undo").check(C::text(V, "Ask [@ada] to review")),
+                s("select:2,10", "Select across the token"),
+                s("type:X", "Type over it").check(C::text(V, "AsXo review")),
+                s("key:ctrl-z", "Undo").check(C::text(V, "Ask [@ada] to review")),
+                s("select:2,10", "Select across it again"),
+                s("paste:X", "Paste over it").check(C::text(V, "AsXo review")),
+            ],
+        ].concat());
+    }
+
+    /// RA TokenField: tokens side by side: one selection takes both
+    #[test]
+    fn a_selection_over_tokens_side_by_side() {
+        play(Story::TokenField, vec![
+            s("click:Side by side", "Two tokens side by side"),
+            s("click:#Ids::Subject", "Focus the field"),
+            s("select:0,12", "Select both and a letter after").check(C::caret("[@ada@grace r]eview")),
+            s("key:Backspace", "Delete them").check(C::text(V, "eview")),
+        ]);
+    }
+
+    /// RA TokenField: a selection from text to text over several tokens
+    /// takes them all
+    #[test]
+    fn a_selection_over_several_tokens() {
+        play(Story::TokenField, [
+            at("select:18,18"),
+            vec![
+                s("type: and @grace ", "Mention another").check(C::text(V, "Ask [@ada] to review and [@grace] ")),
+                s("select:1,26", "From the text into the second token"),
+                s("key:Delete", "Delete").check(C::text(V, "A ")),
+            ],
+        ].concat());
+    }
+
+    /// RA TokenField: text typed at a token's edge goes before or after
+    /// it, never into it
+    #[test]
+    fn typing_at_a_tokens_edge() {
+        play(Story::TokenField, [
+            at("select:4,4"),
+            vec![
+                s("type:X", "Type at the token's start").check(C::text(V, "Ask X[@ada] to review")),
+                s("key:ctrl-z", "Undo"),
+                s("select:6,6", "A caret inside the token"),
+                s("type:Y", "Typing goes after it").check(C::text(V, "Ask [@ada]Y to review")),
+                s("key:ctrl-z", "Undo"),
+                s("select:8,8", "After it"),
+                s("type:Z", "Typing goes after it").check(C::text(V, "Ask [@ada]Z to review")),
+            ],
+        ].concat());
+    }
+
+    /// RA TokenField: text typed before a token at the field's start goes
+    /// before it
+    #[test]
+    fn typing_before_a_lone_token() {
+        play(Story::TokenField, vec![
+            s("click:Side by side", "Tokens at the start"),
+            s("click:#Ids::Subject", "Focus the field"),
+            s("key:Home", "To the start"),
+            s("type:X", "Type").check(C::text(V, "X[@ada][@grace] review")),
+        ]);
+    }
+
+    /// RA TokenField: Backspace or Delete beside a token removes it
+    /// whole, else the character beyond it
+    #[test]
+    fn backspace_and_delete_beside_a_token() {
+        play(Story::TokenField, [
+            at("select:8,8"),
+            vec![
+                s("key:Backspace", "Backspace after the token").check(C::text(V, "Ask  to review")),
+                s("key:ctrl-z", "Undo").check(C::text(V, "Ask [@ada] to review")),
+                s("select:4,4", "Before the token"),
+                s("key:Delete", "Delete before it").check(C::text(V, "Ask  to review")),
+                s("key:ctrl-z", "Undo"),
+                s("select:4,4", "Before the token"),
+                s("key:Backspace", "Backspace before it: the character before").check(C::text(V, "Ask[@ada] to review")),
+                s("key:ctrl-z", "Undo"),
+                s("select:8,8", "After the token"),
+                s("key:Delete", "Delete after it: the character after").check(C::text(V, "Ask [@ada]to review")),
+            ],
+        ].concat());
+    }
+
+    /// RA TokenField: between tokens side by side, Backspace removes the
+    /// one before and Delete the one after; at the start Backspace does
+    /// nothing and Delete removes the first
+    #[test]
+    fn backspace_and_delete_between_tokens() {
+        play(Story::TokenField, vec![
+            s("click:Side by side", "Two tokens side by side"),
+            s("click:#Ids::Subject", "Focus the field"),
+            s("select:4,4", "Between them"),
+            s("key:Backspace", "Backspace: the first").check(C::text(V, "[@grace] review")),
+            s("key:ctrl-z", "Undo").check(C::text(V, "[@ada][@grace] review")),
+            s("select:4,4", "Between them"),
+            s("key:Delete", "Delete: the second").check(C::text(V, "[@ada] review")),
+            s("key:ctrl-z", "Undo").check(C::text(V, "[@ada][@grace] review")),
+            s("key:Home", "At the start"),
+            s("key:Backspace", "Backspace: nothing").check(C::text(V, "[@ada][@grace] review")),
+            s("key:Delete", "Delete: the first").check(C::text(V, "[@grace] review")),
+        ]);
+    }
+
+    /// RA TokenField: deleting the last character between two tokens
+    /// leaves the caret between them
+    #[test]
+    fn deleting_the_last_character_between_tokens() {
+        play(Story::TokenField, vec![
+            s("click:Side by side", "Two tokens side by side"),
+            s("click:#Ids::Subject", "Focus the field"),
+            s("select:4,4", "Between them"),
+            s("type:x", "Type a letter").check(C::text(V, "[@ada]x[@grace] review")),
+            s("key:Backspace", "Backspace it").check(C::caret("@ada|@grace review")).check(C::text(V, "[@ada][@grace] review")),
+            s("type:x", "Again"),
+            s("key:Left", "Before it"),
+            s("key:Delete", "Delete it").check(C::caret("@ada|@grace review")),
+        ]);
+    }
+
+    /// RA TokenField: typed or pasted text that matches the pattern
+    /// becomes a token, the space after it in what was inserted; not
+    /// without it, and never on a deletion
+    #[test]
+    fn mentions_become_tokens() {
+        play(Story::TokenField, [
+            at("select:18,18"),
+            vec![
+                s("paste: @bob ", "Paste a mention and a space").check(C::text(V, "Ask [@ada] to review [@bob] ")),
+                s("paste:@a @b ", "Paste two").check(C::text(V, "Ask [@ada] to review [@bob] [@a] [@b] ")),
+                s("select:3,3", "Before the space before the token"),
+                s("paste:@cy", "Paste a mention with nothing after it").check(C::text(V, "Ask@cy [@ada] to review [@bob] [@a] [@b] ")),
+                s("key:Backspace", "A deletion makes no token").check(C::text(V, "Ask@c [@ada] to review [@bob] [@a] [@b] ")),
+            ],
+        ].concat());
+    }
+
+    /// RA TokenField: copied text keeps its tokens when pasted
+    #[test]
+    fn copy_and_paste_keep_tokens() {
+        play(Story::TokenField, [
+            at("select:0,8"),
+            vec![
+                s("copy", "Copy the start, its token with it"),
+                s("select:18,18", "At the end"),
+                s("paste:Ask @ada", "Paste it").check(C::text(V, "Ask [@ada] to reviewAsk [@ada]")),
+                s("select:4,8", "Select the token"),
+                s("copy", "Copy it"),
+                s("select:13,13", "Inside a word"),
+                s("paste:@ada", "Paste it there").check(C::text(V, "Ask [@ada] to r[@ada]eviewAsk [@ada]")),
+            ],
+        ].concat());
+    }
+
+    /// RA TokenField: a paste into several lines keeps its line breaks
+    #[test]
+    fn a_paste_keeps_its_lines() {
+        play(Story::TokenField, vec![
+            s("click:Nothing yet", "Start empty"),
+            s("click:#Arg::Multiline", "Several lines"),
+            s("click:#Ids::Subject", "Focus the field"),
+            s("paste:a\nb", "Paste two lines").check(C::text(V, "a\nb")),
+        ]);
+    }
+
+    /// RA TokenField: a run of typing is one undo step, each field its own
+    #[test]
+    fn typing_is_one_undo_step_per_field() {
+        play(Story::TokenField, vec![
+            s("click:#Ids::Count", "Focus the other field"),
+            s("type:q", "Type there"),
+            s("click:#Ids::Subject", "Focus the message"),
+            s("key:End", "To the end"),
+            s("type:x", "Type"), s("type:y", "Type"), s("type:z", "Type").check(C::text(V, "qxyz")),
+            s("key:ctrl-z", "Undo: the run, not the other field's").check(C::text(V, "q")),
+        ]);
     }
 }

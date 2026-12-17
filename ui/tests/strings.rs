@@ -134,6 +134,13 @@ impl Strings<KitMessage> for French {
             exhaustive::KitMessageRef::DragHintAlt => "Appuyez sur Alt + Entrée pour commencer à glisser.".into(),
             exhaustive::KitMessageRef::DraggedItems(n) => format!("{n} éléments"),
             exhaustive::KitMessageRef::LoadingMore => "Chargement…".into(),
+            exhaustive::KitMessageRef::ClearSearch => "Effacer la recherche".into(),
+            exhaustive::KitMessageRef::RemoveTag => "Supprimer".into(),
+            exhaustive::KitMessageRef::RemoveHint => "Appuyez sur Suppr ou Retour arrière pour supprimer.".into(),
+            exhaustive::KitMessageRef::NoTags => "Aucune étiquette".into(),
+            exhaustive::KitMessageRef::NoOptions => "Aucune option".into(),
+            exhaustive::KitMessageRef::FillIn => "Veuillez remplir ce champ.".into(),
+            exhaustive::KitMessageRef::Removed(x) => format!("{x} supprimé"),
         }
     }
 }

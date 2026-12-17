@@ -1099,7 +1099,7 @@ export async function run(canvas, source, options = {}) {
   return { exports: k, frames: () => frames, tick, capture, settled, setImageSource, imageChanged, flashUpdates, flashStats, renderer: gpu ? 'webgpu' : '2d', hostWork: () => hostWork.splice(0) };
 }
 
-const A11Y_TAGS = { button: 'button', link: 'a', heading: 'h', text: 'span', textbox: 'input', checkbox: 'input' };
+const A11Y_TAGS = { button: 'button', link: 'a', heading: 'h', text: 'span', textbox: 'input', searchbox: 'input', checkbox: 'input' };
 
 // Apply `update` (craft_ui::a11y's TreeUpdate as JSON) to the mirror in
 // `layer`: create or rewrite the nodes it carries, drop the ones it removes,
@@ -1147,7 +1147,7 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
       byId.set(node.id, el);
     }
     if (tag === 'div' || tag === 'span') attr(el, 'role', node.role === 'text' ? 'text' : node.role);
-    if (tag === 'input') { const type = node.role === 'checkbox' ? 'checkbox' : 'text'; if (el.type !== type) el.type = type; }
+    if (tag === 'input') { const type = node.role === 'checkbox' ? 'checkbox' : node.role === 'searchbox' ? 'search' : 'text'; if (el.type !== type) el.type = type; }
     // A native checkbox reads its `checked` property, not `aria-checked`.
     // Mixed is neither: the native box shows it as indeterminate.
     const mixed = node.checked === 'mixed';
@@ -1232,7 +1232,7 @@ export function applyAccessibility(layer, update, act, canvas = null, testId = '
   if (update.focus != null) {
     const el = byId.get(update.focus);
     const node = update.nodes.find((n) => n.id === update.focus);
-    if (el && node && node.role === 'textbox' && canvas) {
+    if (el && node && (node.role === 'textbox' || node.role === 'searchbox') && canvas) {
       if (!el.id) el.id = `craft-a11y-${update.focus}`;
       canvas.setAttribute('aria-activedescendant', el.id);
       if (appHasFocus && document.activeElement !== canvas) canvas.focus({ preventScroll: true });

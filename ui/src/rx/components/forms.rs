@@ -764,6 +764,15 @@ pub struct Select<'b, T: 'static, V: Choice<Item = T> = Option<T>> {
     disabled: Option<super::Prop<'b, bool>>,
     /// A button in the trigger that clears the choice.
     clearable: bool,
+    /// Whether choosing closes the list: by default one item does, several
+    /// do not.
+    close_on_select: Option<bool>,
+    /// With no items, it opens on its empty state; else it does not open.
+    allows_empty: bool,
+    /// Its trigger takes focus as it shows.
+    auto_focus: bool,
+    /// The app's slot for its trigger (a label's control).
+    node_ref: Option<crate::rx::Input<'b, Option<crate::view::ElementRef>>>,
     size: Option<Size>,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
@@ -791,11 +800,23 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> Select<'b, T, V> {
     /// names: `|cx, id| cx.get(people, id).map(|p| p.name.clone()).unwrap_or_default()`).
     /// No `Display` and no newtype needed.
     pub fn labeled<L: Into<crate::rx::Text>>(value: impl super::IntoBinding<'b, V>, label: impl Fn(&Ctx<'b>, &T) -> L + 'b) -> Self {
-        Select { value: value.into_binding(), items: Box::new(|_: &Ctx<'b>| Vec::new()), label: Box::new(move |cx, item| label(cx, item).into()), disabled_items: None, placeholder: crate::rx::Text::from(crate::strings::KitMessage::Select), accessibility_label: None, searchable: false, open: None, query: None, disabled: None, clearable: false, size: None, id: None, style: StyleRefinement::default(), parts: Vec::new() }
+        Select { value: value.into_binding(), items: Box::new(|_: &Ctx<'b>| Vec::new()), label: Box::new(move |cx, item| label(cx, item).into()), disabled_items: None, placeholder: crate::rx::Text::from(crate::strings::KitMessage::Select), accessibility_label: None, searchable: false, open: None, query: None, disabled: None, clearable: false, close_on_select: None, allows_empty: false, auto_focus: false, node_ref: None, size: None, id: None, style: StyleRefinement::default(), parts: Vec::new() }
     }
     /// A button in the trigger, while something is chosen, that clears it;
     /// Backspace or Delete on the focused trigger clear it too.
     pub fn clearable(mut self) -> Self { self.clearable = true; self }
+    /// Whether choosing an item closes the list (React Aria's
+    /// `shouldCloseOnSelect`): by default when one item is chosen, not
+    /// several.
+    pub fn close_on_select(mut self, close: bool) -> Self { self.close_on_select = Some(close); self }
+    /// With no items it still opens, on its empty state (`No options`);
+    /// else it does not open (React Aria's `allowsEmptyCollection`).
+    pub fn allows_empty(mut self) -> Self { self.allows_empty = true; self }
+    /// Its trigger takes focus as it shows.
+    pub fn auto_focus(mut self) -> Self { self.auto_focus = true; self }
+    /// The app's slot for its trigger: what a [`Label`](super::Label)'s
+    /// `for_control` names.
+    pub fn node_ref(mut self, slot: crate::rx::Input<'b, Option<crate::view::ElementRef>>) -> Self { self.node_ref = Some(slot); self }
     /// Names items with `label` instead of their [`ItemText`](crate::rx::ItemText).
     pub fn label_with<L: Into<crate::rx::Text>>(mut self, label: impl Fn(&Ctx<'b>, &T) -> L + 'b) -> Self { self.label = Box::new(move |cx, item| label(cx, item).into()); self }
     /// The items to choose from, fixed.
@@ -837,7 +858,7 @@ impl<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>> From<Select<'b, T,
 
 fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'b>, s: Select<'b, T, V>) -> View<'b> {
     use crate::looks::{ListPart, SelectPart};
-    let Select { value, items, label: name, disabled_items, placeholder, accessibility_label, searchable, open, query: bound_query, disabled, clearable, size, id, style, parts } = s;
+    let Select { value, items, label: name, disabled_items, placeholder, accessibility_label, searchable, open, query: bound_query, disabled, clearable, close_on_select, allows_empty, auto_focus, node_ref, size, id, style, parts } = s;
     let size = crate::env::control_size(cx, size);
     let value = cx.place(value);
     let get = move |cx: &Ctx<'b>| cx[value].clone();
@@ -850,8 +871,11 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
     // The app's search text, if it bound one; else each opening starts empty.
     let bound_query: Option<super::Bound<'b, String>> = bound_query.map(|q| cx.place(q));
     let dismissed_by = cx.input(None::<u64>);
-    let anchor = cx.node_ref();
+    let anchor = match node_ref { Some(slot) => slot, None => cx.node_ref() };
     let this = cx.this();
+    if auto_focus {
+        cx.effect(move |cx| cx[anchor].is_some(), move |cx, shown| if shown && let Some(el) = cx[anchor] { el.focus(); });
+    }
     // Which option takes focus as the list opens: Down's first, Up's last,
     // else the chosen one.
     let opened_at = cx.input(super::AutoFocus::Selected);
@@ -872,6 +896,8 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
     let placeholder_look = look(SelectPart::Placeholder);
     let opener = move |cx: &mut Ui<'b>| {
         if disabled.holds(cx) { return; }
+        // Nothing to choose: it does not open, unless it shows so.
+        if cx[items].is_empty() && !allows_empty && !cx[open] { return; }
         let press = crate::events::current_press();
         if press.is_some() && cx[dismissed_by] == press { return; }
         let now = !cx[open];
@@ -905,6 +931,7 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
             let action = event.kit_action();
             let opens = matches!(action, Some(crate::keymap::KitAction::Down | crate::keymap::KitAction::Up)) || event.key == Key::Enter || (matches!(event.key, Key::Space | Key::Char(' ')) && !searching);
             if opens {
+                if cx[items].is_empty() && !allows_empty { event.stop_propagation(); return; }
                 if !cx[open] {
                     cx[opened_at] = match action {
                         Some(crate::keymap::KitAction::Down) => super::AutoFocus::First,
@@ -920,6 +947,20 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
             // Delete do what its clear button does.
             if clearable && matches!(event.key, Key::Backspace | Key::Delete) && !cx[chosen].chosen().is_empty() {
                 cx[value].clear();
+                event.stop_propagation();
+                return;
+            }
+            // Closed, Left and Right choose the item before or after the
+            // chosen one (React Aria's `useSelect`): one item only.
+            if !V::MANY && !cx[open] && bare && !event.modifiers.shift && matches!(event.key, Key::Left | Key::Right) {
+                let all = cx[items].clone();
+                let from = cx[chosen].chosen().first().and_then(|v| all.iter().position(|i| i == v));
+                let next = match (from, event.key == Key::Right) {
+                    (None, _) => all.iter().position(|i| usable(i)),
+                    (Some(at), true) => (at + 1..all.len()).find(|&j| usable(&all[j])),
+                    (Some(at), false) => (0..at).rev().find(|&j| usable(&all[j])),
+                };
+                if let Some(at) = next { cx[value].pick(all[at].clone()); }
                 event.stop_propagation();
                 return;
             }
@@ -1004,7 +1045,8 @@ fn select<'b, T: Clone + PartialEq + 'static, V: Choice<Item = T>>(cx: &mut Ui<'
         listbox.option_look = Some(option_look);
         listbox.inset = true;
         // One item chosen closes the list (the one chosen already too).
-        if !V::MANY { listbox.pressed = Some(Box::new(move |_, _| crate::rx::after_settle(close_later))); }
+        if close_on_select.unwrap_or(!V::MANY) { listbox.pressed = Some(Box::new(move |_, _| crate::rx::after_settle(close_later))); }
+        if allows_empty { listbox = listbox.empty(crate::strings::KitMessage::NoOptions); }
         listbox.name = Some(match accessible {
             super::Prop::Const(text) => text.clone(),
             super::Prop::Rule(rule) => rule(crate::rx::outer(cx)),

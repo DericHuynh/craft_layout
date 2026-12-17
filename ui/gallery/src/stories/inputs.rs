@@ -189,8 +189,9 @@ fn combobox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let mode = cx.input(0u8);
     let disabled = cx.input(false);
     let remote = cx.input(false);
+    let (empty, read_only) = (cx.input(false), cx.input(false));
     let canvas = rx::div().w_full().max_w(px(320.0)).gap_3()
-        .child(live(move |cx| (cx[placeholder].clone(), cx[mode], cx[disabled], cx[remote]), move |cx, (p, mode, off, remote)| {
+        .child(live(move |cx| (cx[placeholder].clone(), cx[mode], cx[disabled], cx[remote], cx[empty], cx[read_only]), move |cx, (p, mode, off, remote, empty, read_only)| {
             let c = Combobox::labeled(chosen, |_, s: &String| Text::data(s.clone())).items_with(move |cx| cx[languages].clone())
                 .placeholder(Text::data(p)).accessibility_label(M::Language).id(Ids::Subject).w_full();
             // Loaded as you type: the field's text is the query, each answer
@@ -203,6 +204,8 @@ fn combobox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
                 });
                 c.text(text).load(found)
             } else { c };
+            let c = if empty { c.allows_empty() } else { c };
+            let c = if read_only { c.read_only() } else { c };
             let c = match mode { 1 => c.keep_unmatched_text(), 2 => c.on_create(move |cx, name| { cx[languages].push(name.clone()); cx[chosen] = Some(name); }), _ => c };
             if off { c.disabled(|_| true).into() } else { c.into() }
         }))
@@ -212,9 +215,10 @@ fn combobox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let code = cx.derive(move |cx| {
         let rule = match cx[mode] { 1 => "\n    .keep_unmatched_text()", 2 => "\n    .on_create(|cx, name| add(cx, name))", _ => "" };
         let items = if cx[remote] { "\n    .text(text)\n    .load(cx.async_items(|cx| cx[text].clone(), |query, _| search(query)))" } else { ".items(LANGUAGES)" };
-        format!("let language = cx.input(None::<String>);\nCombobox::new(language){items}\n    .placeholder({}){rule}{}", quoted(&cx[placeholder]), if cx[disabled] { "\n    .disabled(|_| true)" } else { "" })
+        let more = format!("{}{}", if cx[empty] { "\n    .allows_empty()" } else { "" }, if cx[read_only] { "\n    .read_only()" } else { "" });
+        format!("let language = cx.input(None::<String>);\nCombobox::new(language){items}\n    .placeholder({}){rule}{}{more}", quoted(&cx[placeholder]), if cx[disabled] { "\n    .disabled(|_| true)" } else { "" })
     });
-    Parts { canvas, code, controls: alloc::vec![text_arg(placeholder, Arg::Placeholder), choice(mode, Arg::Unmatched, &[M::PutBack, M::KeepText, M::CreateIt]), bool_arg(disabled, Arg::Disabled), bool_arg(remote, Arg::Async)] }
+    Parts { canvas, code, controls: alloc::vec![text_arg(placeholder, Arg::Placeholder), choice(mode, Arg::Unmatched, &[M::PutBack, M::KeepText, M::CreateIt]), bool_arg(disabled, Arg::Disabled), bool_arg(remote, Arg::Async), bool_arg(empty, Arg::AllowsEmpty), bool_arg(read_only, Arg::ReadOnly)] }
 }
 
 pub(super) const LABEL: Spec = Spec {
@@ -355,6 +359,95 @@ fn calendar<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     Parts { canvas, code, controls: alloc::vec![choice(sunday, Arg::FirstDay, &[M::WeekFromMonday, M::WeekFromSunday])] }
 }
 
+pub(super) const TOKEN_FIELD: Spec = Spec {
+    group: Group::Inputs, title: M::TokenFieldStory, name: "Token field", key: "token field mention tag chip text", icon: IconName::Pencil, about: M::TokenFieldAbout,
+    parts: token_field,
+};
+
+/// The token field's samples: a mention in a sentence, two side by side,
+/// Hebrew around a token, nothing.
+fn token_sample(at: u8) -> alloc::vec::Vec<Segment> {
+    match at {
+        0 => alloc::vec![Segment::text("Ask "), Segment::token("@ada"), Segment::text(" to review")],
+        1 => alloc::vec![Segment::token("@ada"), Segment::token("@grace"), Segment::text(" review")],
+        2 => alloc::vec![Segment::text("שלום "), Segment::token("@ada"), Segment::text(" עולם")],
+        _ => alloc::vec![],
+    }
+}
+
+/// Mentions: `@` and what follows it, up to a space typed after it.
+fn mentions(text: &str) -> alloc::vec::Vec<(usize, usize)> {
+    let mut out = alloc::vec::Vec::new();
+    let mut from = 0;
+    while let Some(at) = text[from..].find('@').map(|i| i + from) {
+        let end = text[at..].find(char::is_whitespace).map(|i| i + at);
+        match end { Some(end) if end > at + 1 => { out.push((at, end)); from = end; } Some(end) => from = end, None => break }
+    }
+    out
+}
+
+fn token_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let sample = cx.input(0u8);
+    let value = cx.input(token_sample(0));
+    let (multiline, read_only, disabled, keys) = (cx.input(false), cx.input(false), cx.input(false), cx.input(0u8));
+    let other = cx.input(String::new());
+    cx.effect(move |cx| cx[sample], move |cx, at| { let v = token_sample(at); if cx[value] != v { cx[value] = v; } });
+    let args = move |cx: &rx::Ctx<'b>| (cx[multiline], cx[disabled], cx[keys]);
+    let canvas = rx::div().w_full().max_w(px(420.0)).gap_3()
+        .child(live(args, move |cx, (multiline, off, keys)| {
+            let field = cx.node_ref();
+            let mut f = TokenField::new(value).label(M::MessageLabel).description(M::MentionHint).placeholder(M::WriteMessage).tokenize(mentions).id(Ids::Subject)
+                .read_only_with(move |cx| cx[read_only]).with_input(move |i| i.node_ref(field));
+            if multiline { f = f.multiline(3); }
+            if off { f = f.disabled(|_| true); }
+            if keys > 0 { f = f.mac_keys(keys == 1); }
+            rx::div().flex_col().gap_3()
+                .child(rx::div().id(Ids::Control).child(Label::new(M::MessageLabel).for_control(field)))
+                .child(f).into()
+        }))
+        .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| Text::data(cx[value].iter().map(|s| match s {
+            Segment::Text(t) => t.clone(),
+            Segment::Token(t) => format!("[{t}]"),
+        }).collect::<String>()))))
+        .child(TextInput::new(other).label(M::OtherField).id(Ids::Count).on_change(move |cx, t| cx[value] = alloc::vec![Segment::text(t.clone())]))
+        .into();
+    let code = cx.derive(move |cx| {
+        let mut s = String::from("let message = cx.input(vec![Segment::text(\"Ask \"), Segment::token(\"@ada\")]);\nTokenField::new(message).label(\"Message\")\n    .tokenize(mentions)");
+        if cx[multiline] { s += "\n    .multiline(3)"; }
+        if cx[read_only] { s += "\n    .read_only_with(|_| true)"; }
+        if cx[disabled] { s += "\n    .disabled(|_| true)"; }
+        s += ["", "\n    .mac_keys(true)", "\n    .mac_keys(false)"][cx[keys] as usize];
+        s
+    });
+    Parts { canvas, code, controls: alloc::vec![
+        choice(sample, Arg::Sample, &[M::SampleMention, M::SampleAdjacent, M::SampleHebrew, M::SampleEmpty]),
+        bool_arg(multiline, Arg::Multiline), bool_arg(read_only, Arg::ReadOnly), bool_arg(disabled, Arg::Disabled),
+        choice(keys, Arg::KeysOf, &[M::PlatformKeys, M::MacKeys, M::WindowsKeys]),
+    ] }
+}
+
+pub(super) const SEARCH_FIELD: Spec = Spec {
+    group: Group::Inputs, title: M::SearchFieldStory, name: "Search field", key: "search field searchbox query clear", icon: IconName::Search, about: M::SearchFieldAbout,
+    parts: search_field,
+};
+
+fn search_field<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    let query = cx.input(String::new());
+    let cleared = cx.input(0usize);
+    let searched = cx.input(String::new());
+    let read_only = cx.input(false);
+    let canvas = rx::div().w_full().max_w(px(360.0)).gap_3()
+        .child(TextInput::new(query).search().label(M::FindContact).placeholder(M::NameOrEmail).id(Ids::Subject)
+            .on_clear(move |cx| cx[cleared] += 1)
+            .on_submit(move |cx| { let q = cx[query].clone(); cx[searched] = q; })
+            .read_only_with(move |cx| cx[read_only]))
+        .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::ClearedTimes(cx[cleared]))))
+        .child(rx::div().id(Ids::Count).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::SearchedFor(cx[searched].clone()))))
+        .into();
+    let code = cx.derive(move |cx| format!("let query = cx.input(String::new());\nTextInput::new(query).search()\n    .label(\"Find a contact\")\n    .on_clear(|cx| …)\n    .on_submit(|cx| search(cx)){}", if cx[read_only] { "\n    .read_only()" } else { "" }));
+    Parts { canvas, code, controls: alloc::vec![bool_arg(read_only, Arg::ReadOnly)] }
+}
+
 pub(super) const SELECT: Spec = Spec {
     group: Group::Inputs, title: M::SelectStory, name: "Select", key: "select dropdown picker options", icon: IconName::ChevronsUpDown, about: M::SelectAbout,
     parts: select,
@@ -364,19 +457,23 @@ fn select<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     let chosen = cx.input(None::<String>);
     let several = cx.input(Vec::<String>::new());
     let (searchable, clearable, disabled, many) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
-    let args = move |cx: &rx::Ctx<'b>| (cx[searchable], cx[clearable], cx[disabled], cx[many]);
+    let (empty, allows_empty, closing, auto_focus) = (cx.input(false), cx.input(false), cx.input(0u8), cx.input(false));
+    let args = move |cx: &rx::Ctx<'b>| (cx[searchable], cx[clearable], cx[disabled], cx[many], cx[empty], cx[allows_empty], cx[closing], cx[auto_focus]);
     let canvas = rx::div().w_full().max_w(px(320.0)).gap_3()
-        .child(live(args, move |_, (search, clear, off, many)| {
-            if many {
-                let s = Select::labeled(several, |_, s: &String| Text::data(s.clone())).items(LANGUAGES.map(String::from))
-                    .placeholder(M::PickLanguage).accessibility_label(M::Language).searchable(search).id(Ids::Subject).w_full();
+        .child(live(args, move |cx, (search, clear, off, many, empty, allow, closing, auto)| {
+            let trigger = cx.node_ref();
+            let items: alloc::vec::Vec<String> = if empty { alloc::vec![] } else { LANGUAGES.map(String::from).to_vec() };
+            let label = rx::div().id(Ids::Control).child(Label::new(M::Language).for_control(trigger));
+            macro_rules! dress { ($s:expr) => {{
+                let s = $s.items(items).placeholder(M::PickLanguage).accessibility_label(M::Language).searchable(search).id(Ids::Subject).node_ref(trigger).w_full();
                 let s = if clear { s.clearable() } else { s };
-                return if off { s.disabled(|_| true).into() } else { s.into() };
-            }
-            let s = Select::labeled(chosen, |_, s: &String| Text::data(s.clone())).items(LANGUAGES.map(String::from))
-                .placeholder(M::PickLanguage).accessibility_label(M::Language).searchable(search).id(Ids::Subject).w_full();
-            let s = if clear { s.clearable() } else { s };
-            if off { s.disabled(|_| true).into() } else { s.into() }
+                let s = if allow { s.allows_empty() } else { s };
+                let s = match closing { 1 => s.close_on_select(false), 2 => s.close_on_select(true), _ => s };
+                let s = if auto { s.auto_focus() } else { s };
+                if off { s.disabled(|_| true).into() } else { s.into() }
+            }}; }
+            let select: rx::View<'_> = if many { dress!(Select::labeled(several, |_, s: &String| Text::data(s.clone()))) } else { dress!(Select::labeled(chosen, |_, s: &String| Text::data(s.clone()))) };
+            rx::div().flex_col().gap_1p5().child(label).child(select).into()
         }))
         .child(rx::div().id(Ids::Value).text_sm().text_color(colors().muted_foreground)
             .child(rx::text(move |cx| if cx[many] {
@@ -386,14 +483,21 @@ fn select<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             })))
         .into();
     let code = cx.derive(move |cx| {
-        let mut s = String::from(if cx[many] { "let languages = cx.input(Vec::<String>::new());\nSelect::new(languages).items(LANGUAGES)" } else { "let language = cx.input(None::<String>);\nSelect::new(language).items(LANGUAGES)" });
+        let mut s = String::from(if cx[many] { "let languages = cx.input(Vec::<String>::new());\nSelect::new(languages)" } else { "let language = cx.input(None::<String>);\nSelect::new(language)" });
+        s += if cx[empty] { ".items(Vec::<String>::new())" } else { ".items(LANGUAGES)" };
         s += "\n    .placeholder(\"Pick a language\")";
         if cx[searchable] { s += "\n    .searchable(true)"; }
         if cx[clearable] { s += "\n    .clearable()"; }
+        if cx[allows_empty] { s += "\n    .allows_empty()"; }
+        s += ["", "\n    .close_on_select(false)", "\n    .close_on_select(true)"][cx[closing] as usize];
+        if cx[auto_focus] { s += "\n    .auto_focus()"; }
         if cx[disabled] { s += "\n    .disabled(|_| true)"; }
         s
     });
-    Parts { canvas, code, controls: alloc::vec![bool_arg(searchable, Arg::Searchable), bool_arg(clearable, Arg::Clearable), bool_arg(disabled, Arg::Disabled), bool_arg(many, Arg::PickMany)] }
+    Parts { canvas, code, controls: alloc::vec![
+        bool_arg(searchable, Arg::Searchable), bool_arg(clearable, Arg::Clearable), bool_arg(disabled, Arg::Disabled), bool_arg(many, Arg::PickMany),
+        bool_arg(empty, Arg::Empty), bool_arg(allows_empty, Arg::AllowsEmpty), choice(closing, Arg::Closing, &[M::ClosingUsual, M::ClosingStays, M::ClosingCloses]), bool_arg(auto_focus, Arg::AutoFocus),
+    ] }
 }
 
 pub(super) const NUMBER_INPUT: Spec = Spec {
@@ -557,6 +661,7 @@ pub enum ListboxMsg {
     #[text("Selected: {0}")] SelectedCount(usize),
     #[text("No action yet")] NoAction,
     #[text("More animals")] MoreAnimals,
+    #[text("Find an animal")] FindAnimal,
 }
 
 /// The listbox's animals, by key; a long list numbers the rest.
@@ -595,10 +700,10 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     use craft_ui::a11y::Orientation;
     use craft_ui::rx::collection::{Behavior, Escape, Mode, Picked};
     let (mode, replace, horizontal, keys, keep, actions, empty, long) = (cx.input(2u8), cx.input(false), cx.input(false), cx.input(0u8), cx.input(false), cx.input(false), cx.input(false), cx.input(false));
-    let (preselected, drag, pages, layout) = (cx.input(false), cx.input(0u8), cx.input(false), cx.input(false));
-    let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[replace], cx[horizontal], cx[keys], cx[keep], cx[actions], cx[empty], (cx[long], cx[preselected], cx[drag], cx[pages], cx[layout]));
+    let (preselected, drag, pages, layout, search) = (cx.input(false), cx.input(0u8), cx.input(false), cx.input(false), cx.input(0u8));
+    let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[replace], cx[horizontal], cx[keys], cx[keep], cx[actions], cx[empty], (cx[long], cx[preselected], cx[drag], cx[pages], cx[layout], cx[search]));
     let canvas = rx::column().gap_3().w_full().max_w(px(320.0))
-        .child(live(args, move |cx, (mode, replace, horizontal, keys, keep, actions, empty, (long, preselected, drag, pages, layout))| {
+        .child(live(args, move |cx, (mode, replace, horizontal, keys, keep, actions, empty, (long, preselected, drag, pages, layout, search))| {
             let picked = cx.input(if preselected { [1u16, 2].into_iter().collect() } else { Picked::<u16>::none() });
             let acted = cx.input(None::<u16>);
             let count: u16 = if empty { 0 } else if long { 200 } else { 5 };
@@ -619,6 +724,12 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
             if keys > 0 { list = list.mac_keys(keys == 1); }
             if keep { list = list.escape(Escape::Keep); }
             if actions { list = list.on_action(move |cx, i| cx[acted] = Some(*i)); }
+            if search > 0 {
+                // A search field over the options (an autocomplete): it keeps
+                // focus while the arrows move the highlight.
+                let query = cx.input(String::from(if search == 2 { "a" } else { "" }));
+                list = list.search(query).autocomplete().placeholder(L::FindAnimal);
+            }
             if long || pages { list = list.virtualized(32.0).h(px(200.0)); }
             if pages {
                 // Twenty animals a page, each page a moment after it is asked for.
@@ -669,6 +780,7 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         if cx[layout] { code += "\n    .grid_layout(2)"; }
         code += ["", "\n    .mac_keys(true)", "\n    .mac_keys(false)"][cx[keys] as usize];
         if cx[keep] { code += "\n    .escape(Escape::Keep)"; }
+        code += ["", "\n    .search(query).autocomplete()", "\n    .search(query) // starting \"a\"\n    .autocomplete()"][cx[search] as usize];
         if cx[actions] { code += "\n    .on_action(|cx, i| …)"; }
         if cx[long] || cx[pages] { code += "\n    .virtualized(32.0)"; }
         if cx[drag] > 0 { code += "\n    .on_reorder(|cx, e| cx[order] = e.apply(&cx[order]))"; }
@@ -688,6 +800,7 @@ fn listbox<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
         choice(drag, Arg::Drag, &[M::DragOff, M::DragReorder, M::DragTwoLists]),
         bool_arg(pages, Arg::InPages),
         bool_arg(layout, Arg::GridLayout),
+        choice(search, Arg::Searchable, &[M::SearchNone, M::SearchField, M::SearchStarted]),
     ] }
 }
 

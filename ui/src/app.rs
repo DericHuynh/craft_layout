@@ -60,6 +60,9 @@ pub enum Target<'a> {
     IdText(&'a str),
     /// The smallest element whose text is exactly this.
     Text(&'a str),
+    /// The characters that say this in the first text that has them (a
+    /// token in a field's text; `text=@ada` in the text form).
+    Part(&'a str),
     /// The first control in reading order whose accessible name is this,
     /// whatever its role: an icon button by its name (`@Bold` in the text
     /// form).
@@ -119,6 +122,8 @@ impl<'a> From<&'a str> for Target<'a> {
     /// else targets text.
     fn from(target: &'a str) -> Self {
         if let Some(id) = target.strip_prefix('#') { return Target::IdText(id) }
+        // `text=@ada`: text that starts like a name or an id.
+        if let Some(text) = target.strip_prefix("text=") { return Target::Part(text) }
         match target.strip_prefix('@') {
             Some(name) => Target::Named(name),
             None => Target::Text(target),
@@ -302,6 +307,14 @@ impl Harness {
                 }
                 best.map(|(_, el, bounds)| (Some(el), bounds))
             }
+            // The box of those characters.
+            Target::Part(text) => graph.all().into_iter().find_map(|el| {
+                let data = graph.data(el)?;
+                if data.kind != crate::style::NodeKind::Text || !inside(graph, el) { return None; }
+                let at = data.text().find(*text)?;
+                let boxes = graph.text_selection(el, at, at + text.len());
+                Some((Some(el), boxes.into_iter().reduce(|a, b| a.union(&b))?))
+            }),
             }
         })
         .flatten()
@@ -365,7 +378,7 @@ impl Harness {
                 Some(el) => unplaced(graph, el),
                 None => ids(graph, text),
             },
-            Target::Text(text) => {
+            Target::Text(text) | Target::Part(text) => {
                 if let Some(el) = graph.all().into_iter().find(|&el| graph.text_content(el) == *text) { return unplaced(graph, el) }
                 let lower = text.to_lowercase();
                 let texts = graph.texts();
@@ -397,7 +410,12 @@ impl Harness {
         let Some((el, bounds)) = Self::find_in(&target, None) else { return Self::missed(&target, (-1.0e6, -1.0e6)) };
         // As a person would, and as browser test drivers do: scroll the
         // element into view first, so a pointer can reach it.
+        // (Part of an element's text is found again after.)
         let bounds = match el {
+            Some(el) if matches!(target, Target::Part(_)) => {
+                graph::with(|graph| graph.scroll_into_view(el));
+                Self::find_in(&target, None).map_or(bounds, |(_, bounds)| bounds)
+            }
             Some(el) => graph::with(|graph| {
                 graph.scroll_into_view(el);
                 graph.bounds(el)
@@ -672,7 +690,7 @@ impl Harness {
         let mark = if traced { self.mark() } else { Default::default() };
         let did = input.as_ref().map_or_else(|| String::from("look"), |i| alloc::format!("{i}"));
         let target = match (&input, traced) {
-            (Some(crate::input::Input::Click(t) | crate::input::Input::RightClick(t) | crate::input::Input::Hover(t) | crate::input::Input::Scroll(t, _)), true) => self.locate(t),
+            (Some(crate::input::Input::Click(t) | crate::input::Input::RightClick(t) | crate::input::Input::ShiftClick(t) | crate::input::Input::Hover(t) | crate::input::Input::Scroll(t, _)), true) => self.locate(t),
             _ => None,
         };
         crate::trace::quietly(|| -> Result<(), String> {
@@ -693,7 +711,7 @@ impl Harness {
         let mark = if traced { self.mark() } else { Default::default() };
         let (did, target) = if traced {
             let target = match &input {
-                Input::Click(t) | Input::RightClick(t) | Input::Hover(t) | Input::Scroll(t, _) => self.locate(t),
+                Input::Click(t) | Input::RightClick(t) | Input::ShiftClick(t) | Input::Hover(t) | Input::Scroll(t, _) => self.locate(t),
                 Input::PointerMove { x, y, .. } | Input::PointerDown { x, y, .. } | Input::PointerUp { x, y, .. } => Some(Bounds::new(*x, *y, 0.0, 0.0)),
                 _ => None,
             };
@@ -1033,12 +1051,13 @@ impl crate::input::Host for Harness {
         };
         let none = Modifiers::default();
         match input {
-            Input::Click(target) | Input::RightClick(target) => {
+            Input::Click(target) | Input::RightClick(target) | Input::ShiftClick(target) => {
                 let button = if matches!(input, Input::RightClick(_)) { MouseButton::Right } else { MouseButton::Left };
+                let held = if matches!(input, Input::ShiftClick(_)) { Modifiers { shift: true, ..none } } else { none };
                 let (x, y) = at(self, &target)?;
-                events::pointer_move(x, y, none);
-                events::pointer_down(x, y, button, none);
-                events::pointer_up(x, y, button, none);
+                events::pointer_move(x, y, held);
+                events::pointer_down(x, y, button, held);
+                events::pointer_up(x, y, button, held);
             }
             Input::Hover(target) => { let (x, y) = at(self, &target)?; events::pointer_move(x, y, none); }
             Input::Scroll(target, dy) => { let (x, y) = at(self, &target)?; events::wheel(x, y, (0.0, dy), none); }
@@ -1156,6 +1175,8 @@ impl crate::input::Host for Harness {
             }
             Input::Window(active) => { crate::rx::set_window_active(active); settle(); }
             Input::Blur => { events::focus_with(None, false); settle(); }
+            Input::Copy => { crate::editing::copy_text(); }
+            Input::Cut => { crate::editing::cut_text(); }
             Input::Release => {
                 let at = graph::with(|graph| graph.pointer.at).flatten().unwrap_or((0.0, 0.0));
                 if events::pressed_by_touch() { events::touch_up(at.0, at.1, crate::tasks::now()); } else { events::pointer_up(at.0, at.1, MouseButton::Left, none); }

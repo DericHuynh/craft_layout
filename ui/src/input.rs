@@ -25,6 +25,8 @@ pub enum Input<'a> {
     Click(Target<'a>),
     /// A right click on the element at a target.
     RightClick(Target<'a>),
+    /// A click with Shift held, on the element at a target.
+    ShiftClick(Target<'a>),
     /// The pointer resting on the element at a target.
     Hover(Target<'a>),
     /// A key, with modifiers held.
@@ -188,6 +190,10 @@ pub enum Input<'a> {
     /// Focus leaves the app's elements (the page's own `blur()`): nothing
     /// has it.
     Blur,
+    /// The platform's copy of the focused field's selection (`copy`).
+    Copy,
+    /// The platform's cut of it (`cut`).
+    Cut,
     /// Files dropped on the element at a target, at its `edge`.
     DropOn(Target<'a>, Edge, Vec<String>),
 }
@@ -275,7 +281,7 @@ pub fn replay(host: &mut impl Host, lines: &[impl AsRef<str>]) -> Result<(), Str
 impl<'a> Input<'a> {
     /// An input from its text form:
     ///
-    /// - `click:TARGET`, `right-click:TARGET`, `hover:TARGET`, where a target
+    /// - `click:TARGET`, `right-click:TARGET`, `shift-click:TARGET`, `hover:TARGET`, where a target
     ///   is `#` and an id's text form (`#Page::Issues / Issues::Row(42)`),
     ///   `X,Y` for a point, or text;
     /// - `key:NAME`, optionally with modifiers (`key:shift-Tab`,
@@ -309,10 +315,13 @@ impl<'a> Input<'a> {
         if text == "blur" { return Ok(Input::Blur); }
         if text == "deactivate" { return Ok(Input::Window(false)); }
         if text == "activate" { return Ok(Input::Window(true)); }
+        if text == "copy" { return Ok(Input::Copy); }
+        if text == "cut" { return Ok(Input::Cut); }
         let (verb, rest) = text.split_once(':').ok_or_else(|| format!("{text:?}: expected verb:argument"))?;
         Ok(match verb {
             "click" => Input::Click(target(rest)),
             "right-click" => Input::RightClick(target(rest)),
+            "shift-click" => Input::ShiftClick(target(rest)),
             "hover" => Input::Hover(target(rest)),
             "type" => Input::Type(Cow::Borrowed(rest)),
             "key" | "key-repeat" | "key-composing" => {
@@ -491,6 +500,7 @@ impl fmt::Display for Input<'_> {
             Target::Id(id) => write!(f, "#{id}"),
             Target::IdText(text) => write!(f, "#{text}"),
             Target::Text(text) => f.write_str(text),
+            Target::Part(text) => write!(f, "text={text}"),
             Target::Named(name) => write!(f, "@{name}"),
             Target::Point(x, y) => write!(f, "{x},{y}"),
             Target::Role(role) => write!(f, "{role}"),
@@ -502,6 +512,10 @@ impl fmt::Display for Input<'_> {
             }
             Input::RightClick(at) => {
                 f.write_str("right-click:")?;
+                target(f, at)
+            }
+            Input::ShiftClick(at) => {
+                f.write_str("shift-click:")?;
                 target(f, at)
             }
             Input::Hover(at) => {
@@ -575,6 +589,8 @@ impl fmt::Display for Input<'_> {
             Input::Cancel => f.write_str("cancel"),
             Input::Window(active) => f.write_str(if *active { "activate" } else { "deactivate" }),
             Input::Blur => f.write_str("blur"),
+            Input::Copy => f.write_str("copy"),
+            Input::Cut => f.write_str("cut"),
             Input::DropOn(to, edge, paths) => {
                 write!(f, "drop-on:{} -> ", paths.join("|"))?;
                 target(f, to)?;

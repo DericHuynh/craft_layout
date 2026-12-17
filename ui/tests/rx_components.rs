@@ -1001,3 +1001,58 @@ fn a_grid_list_is_a_grid_of_rows_whose_controls_the_arrows_reach() {
     app.press(Key::Down);
     assert_eq!(focused(&app), "Dog", "Down from it goes to the next row");
 }
+
+#[test]
+fn a_search_field_is_a_searchbox_that_escape_empties() {
+    use craft_ui::rx::components::TextInput;
+    let mut app = Harness::rx(400.0, 200.0, |cx| {
+        let query = cx.input(String::from("tea"));
+        rx::column()
+            .child(TextInput::new(query).search().label(Text::untranslated("Find")))
+            .child(rx::text(move |cx| Text::data(format!("query: {}", cx[query]))))
+            .into()
+    });
+    let field = app.accessibility().into_iter().find(|n| n.role == Role::Searchbox).expect("read as a search box");
+    assert_eq!(field.name, "Find");
+    app.click(Role::Searchbox.labeled("Find"));
+    app.press(Key::Escape);
+    assert!(app.exists("query: "), "Escape empties it: {:?}", app.texts());
+    assert!(app.is_focused(Role::Searchbox.labeled("Find")), "and focus stays");
+}
+
+#[test]
+fn a_token_field_deletes_a_token_whole() {
+    use craft_ui::rx::components::{Segment, TokenField};
+    let mut app = Harness::rx(400.0, 200.0, |cx| {
+        let value = cx.input(vec![Segment::text("Hi "), Segment::token("@ada"), Segment::text("!")]);
+        rx::column()
+            .child(TokenField::new(value))
+            .child(rx::text(move |cx| Text::data(cx[value].iter().map(|s| match s { Segment::Text(t) => t.clone(), Segment::Token(t) => format!("[{t}]") }).collect::<String>())))
+            .into()
+    });
+    assert!(app.exists("Hi [@ada]!"));
+    app.press(Key::Tab);
+    app.press(Key::End).press(Key::Left);
+    app.press(Key::Backspace);
+    assert!(app.exists("Hi !"), "Backspace after a token takes all of it: {:?}", app.texts());
+}
+
+#[test]
+fn a_tag_group_is_a_grid_whose_tags_go_on_delete() {
+    use craft_ui::rx::components::TagGroup;
+    let mut app = Harness::rx(400.0, 200.0, |cx| {
+        let tags = cx.input(vec!["Cat", "Dog", "Kangaroo"]);
+        rx::column()
+            .child(rx::View::from(TagGroup::new(move |cx| cx[tags].clone()).label(Text::untranslated("Animals")).on_remove(move |cx, gone: Vec<&'static str>| { let left: Vec<&'static str> = cx[tags].iter().copied().filter(|t| !gone.contains(t)).collect(); cx[tags] = left; })))
+            .into()
+    });
+    let grid = app.accessibility().into_iter().find(|n| n.role == Role::Grid).expect("a grid");
+    assert_eq!(grid.name, "Animals");
+    app.press(Key::Tab);
+    assert!(app.is_focused(Role::Row.labeled("Cat")), "the first tag is the tab stop");
+    app.press(Key::Right);
+    assert!(app.is_focused(Role::Row.labeled("Dog")));
+    app.press(Key::Delete);
+    assert!(!app.exists("Dog"), "Delete removes the focused tag");
+    assert!(app.is_focused(Role::Row.labeled("Kangaroo")), "focus goes to the next");
+}

@@ -15,15 +15,15 @@ rac/Select.test.js::Select > should support custom render function	n/a	slots, re
 rac/Select.test.js::Select > supports items with render props	n/a	slots, render functions and custom value rendering
 rac/Select.test.js::Select > supports custom select value	n/a	slots, render functions and custom value rendering
 rac/Select.test.js::Select > supports placeholder	ported	tests/kit.rs::test_select_accessibility_value_tracks_placeholder_and_selection
-rac/Select.test.js::Select > should support empty state	gap	untested: a select with no options exposes its empty state
+rac/Select.test.js::Select > should support empty state	ported	gallery/tests/cases/inputs.rs::an_empty_select_when_allowed
 rac/Select.test.js::Select > should support render props	n/a	render props
-rac/Select.test.js::Select > should stay open on selecting an option if shouldCloseOnSelect is false and single selection mode	gap	missing: a single-selection select that stays open when an option is chosen
-rac/Select.test.js::Select > should close on selecting an option if shouldCloseOnSelect is true and multiple selection mode	gap	missing: a multiple-selection select that closes when an option is chosen
+rac/Select.test.js::Select > should stay open on selecting an option if shouldCloseOnSelect is false and single selection mode	ported	gallery/tests/cases/inputs.rs::one_choice_kept_open
+rac/Select.test.js::Select > should close on selecting an option if shouldCloseOnSelect is true and multiple selection mode	ported	gallery/tests/cases/inputs.rs::several_choices_closing
 rac/Select.test.js::Select > should send disabled prop to the hidden field	n/a	hidden form field and data attributes
 rac/Select.test.js::Select > should render data- attributes only on the outer element	n/a	hidden form field and data attributes
 rac/Select.test.js::Select > supports validation errors	gap	missing: a validation error linked to its field (aria-invalid with the message as its description/errormessage)
 rac/Select.test.js::Select > should support arrow key navigation to a falsy key	n/a	JS falsy-key (0) regression
-rac/Select.test.js::Select > should support repeat keydown events when holding an arrow key	gap	untested: holding an arrow key keeps moving through a select's options (repeats allowed for arrows)
+rac/Select.test.js::Select > should support repeat keydown events when holding an arrow key	ported	gallery/tests/cases/inputs.rs::arrows_choose_while_closed
 rac/Select.test.js::Select > should support falsy (0) as a valid default value	n/a	JS falsy-key regression and extra React children
 rac/Select.test.js::Select > should support extra children for use with the state	n/a	JS falsy-key regression and extra React children
 rac/Select.test.js::Select > select can select an option via keyboard	ported	tests/rx_components.rs::a_select_opens_moves_over_enabled_options_and_chooses
@@ -32,16 +32,16 @@ rac/Select.test.js::Select > typeahead > should move to the next matching item w
 rac/Select.test.js::Select > typeahead > should cycle to the next matching item when the same letter is typed twice quickly	ported	tests/gkfix_menus.rs::a_printable_character_jumps_to_the_next_option_that_starts_with_it
 rac/Select.test.js::Select > typeahead > should wrap if typeahead is not found after the current key	ported	tests/gkfix_menus.rs::a_printable_character_jumps_to_the_next_option_that_starts_with_it
 rac/Select.test.js::Select > typeahead > searches the next item that starts with the same letter, not the next item that starts with the same letter twice	ported	gallery/tests/cases/inputs.rs::several_letters_search_together
-rac/Select.test.js::Select > should support autoFocus	gap	missing: auto focus on mount for a select's trigger
-rac/Select.test.js::Select > should show the focus ring on the trigger when clicking the label	gap	untested: clicking a field's label focuses its control with keyboard-style focus visible (as React Aria does for a select)
+rac/Select.test.js::Select > should support autoFocus	ported	gallery/tests/cases/inputs.rs::focus_on_show
+rac/Select.test.js::Select > should show the focus ring on the trigger when clicking the label	ported	gallery/tests/cases/inputs.rs::a_press_on_the_label
 rac/Select.test.js::Select > should clear contexts inside popover	n/a	React context reset
-rac/Select.test.js::Select > shouldn't allow the user to open the select if there are no items	gap	untested: a select with no options does not open
+rac/Select.test.js::Select > shouldn't allow the user to open the select if there are no items	ported	gallery/tests/cases/inputs.rs::no_options_no_list
 rac/Select.test.js::Select > should support form prop	n/a	HTML form attribute
 rac/Select.test.js::Select > should not submit if required and selectedKey is null	gap	missing: a required select blocks form submission and reports it (native constraint validation)
 rac/Select.test.js::Select > should support multiple selection	ported	gallery/tests/cases/inputs.rs::choose_several
 rac/Select.test.js::Select > should support deselection if multiple selection is enabled	ported	gallery/tests/cases/inputs.rs::choose_several
-rac/Select.test.js::Select > range selection in multiple selection mode > should select a range with shift+click	gap	missing: range selection (Shift+click, Shift+Down) in a multiple-selection select
-rac/Select.test.js::Select > range selection in multiple selection mode > should extend the selection with shift+ArrowDown	gap	missing: range selection (Shift+click, Shift+Down) in a multiple-selection select
+rac/Select.test.js::Select > range selection in multiple selection mode > should select a range with shift+click	ported	gallery/tests/cases/inputs.rs::shift_press_takes_a_run
+rac/Select.test.js::Select > range selection in multiple selection mode > should extend the selection with shift+ArrowDown	ported	gallery/tests/cases/inputs.rs::shift_down_extends
 rac/Select.test.js::Select > should support multiple selection form integration with many items	n/a	form integration, controlled props and custom value rendering
 rac/Select.test.js::Select > should support controlled multi-selection	n/a	form integration, controlled props and custom value rendering
 rac/Select.test.js::Select > supports custom select value with multi-selection	n/a	form integration, controlled props and custom value rendering

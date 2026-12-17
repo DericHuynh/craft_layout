@@ -15,6 +15,11 @@
 //! the collection core's ([`collection::on_key`](crate::rx::collection::on_key))
 //! from the field, as React Aria's `useComboBox` hands them to its list.
 //!
+//! With nothing to show (no item matches, none loaded), the list closes
+//! and opens again when items come, as React Aria's does; with
+//! [`allows_empty`](Combobox::allows_empty) it stays, saying so. Read-only,
+//! it never opens.
+//!
 //! Text that names no option when focus leaves is settled by
 //! [`Unmatched`]: put back (the default; a combobox is a chooser and its
 //! value is what persists), kept as typed, or handed to
@@ -65,6 +70,8 @@ pub struct Combobox<'b, T: 'static> {
     /// Its field's size.
     size: Option<crate::components::Size>,
     loading: Option<Box<dyn Fn(&Ctx<'b>) -> bool + 'b>>,
+    allows_empty: bool,
+    read_only: bool,
     id: Option<crate::name::NameId>,
     style: StyleRefinement,
 }
@@ -98,6 +105,8 @@ impl<'b, T: Clone + PartialEq + 'static> Combobox<'b, T> {
             open: None,
             disabled: None,
             loading: None,
+            allows_empty: false,
+            read_only: false,
             id: None,
             style: StyleRefinement::default(),
         }
@@ -136,6 +145,13 @@ impl<'b, T: Clone + PartialEq + 'static> Combobox<'b, T> {
     /// Loading while `f` holds: its list says so in a row of its own, and
     /// is busy (`aria-busy`); it says it has no matches only once loaded.
     pub fn loading(mut self, f: impl Fn(&Ctx<'b>) -> bool + 'b) -> Self { self.loading = Some(Box::new(f)); self }
+    /// With nothing to show, its list stays open and says so (`No
+    /// matches`), rather than closing (React Aria's
+    /// `allowsEmptyCollection`).
+    pub fn allows_empty(mut self) -> Self { self.allows_empty = true; self }
+    /// Its text can be selected, not changed, and its list never opens
+    /// (exposed read-only).
+    pub fn read_only(mut self) -> Self { self.read_only = true; self }
     /// Its items from `items`, loaded for what is typed (React Aria's
     /// async filtering): the field's text is the query a load is for
     /// (give the same place to [`text`](Self::text) and to the items'
@@ -161,7 +177,7 @@ fn contains_folded(name: &str, query: &str) -> bool { name.to_lowercase().contai
 fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b, T>) -> View<'b> {
     use crate::events::Key;
     use crate::looks::SelectPart;
-    let Combobox { value, items, label: name, filter, disabled_items, placeholder, accessibility_label, unmatched, on_create, text, open, disabled, size, loading, id, style } = c;
+    let Combobox { value, items, label: name, filter, disabled_items, placeholder, accessibility_label, unmatched, on_create, text, open, disabled, size, loading, allows_empty, read_only, id, style } = c;
     let loading: Option<&'b dyn Fn(&Ctx<'b>) -> bool> = match loading { Some(f) => Some(&**cx.alloc(f)), None => None };
     let value = cx.place(value);
     let items = cx.derive(items);
@@ -208,6 +224,9 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
         let first = matches.into_iter().find(|&i| usable(&cx[items][i]));
         if cx[active] != first { cx[active] = first; }
     });
+    // The list shows while open with something to show: options, or a
+    // load under way, or (allowed) its empty state.
+    let showing = cx.derive(move |cx| cx[open] && !read_only && (allows_empty || !cx[shown].is_empty() || loading.is_some_and(|f| f(cx))));
     let close = move |cx: &mut Ui<'b>| { if cx[open] { cx[open] = false; } cx[active] = None; };
     let commit = move |cx: &mut Ui<'b>, at: usize| {
         let item = cx[items][at].clone();
@@ -243,10 +262,17 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
             if cx[value].is_some() { cx[value] = None; }
             if !cx[open] && !now.is_empty() { cx[open] = true; }
         })
+        .read_only_with(move |_| read_only)
         .disabled(move |cx| disabled.holds(cx))
-        .flex_1().pr(crate::style::px(32.0));
+        .w_full().pr(crate::style::px(32.0));
+    // A press on the field keeps the list open: the press that dismissed
+    // it (outside the list) opens it again.
+    let input = div().flex_1().min_w_0().child(input).on(crate::rx::MouseDown(crate::events::MouseButton::Left), move |cx, _| {
+        let press = crate::events::current_press();
+        if press.is_some() && cx[dismissed_by] == press && !cx[open] { cx[open] = true; }
+    });
     let toggle = move |cx: &mut Ui<'b>| {
-        if disabled.holds(cx) { return; }
+        if disabled.holds(cx) || read_only { return; }
         let press = crate::events::current_press();
         if press.is_some() && cx[dismissed_by] == press { return; }
         let now = !cx[open];
@@ -260,20 +286,29 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
         .not_focusable("its text field takes focus, and points at the highlighted option")
         .aria_name(Prop::Const(name_text.clone()))
         .aria_value_text(value_text)
-        .state(State::Expanded, move |cx| cx[open])
+        .state(State::Expanded, move |cx| cx[showing])
+        .state(State::ReadOnly, move |_| read_only)
         .state(State::Disabled, move |cx| disabled.holds(cx))
         .style_with(move |cx, s| if disabled.holds(cx) { s.opacity(0.5) } else { s })
         .on(crate::rx::KeyDown, move |cx, event| {
             use crate::rx::collection::{self, Escape, KeyOptions, KeyState, Keyed, ListDelegate, Mode, Outline, Picked, SelectionLogic, Typeahead};
-            if disabled.holds(cx) { return; }
-            let is_open = cx[open];
+            if disabled.holds(cx) || read_only { return; }
+            let is_open = cx[showing];
             let highlighted = cx[active];
             if is_open && event.key == Key::Enter {
                 match highlighted { Some(at) if usable(&cx[items][at]) => commit(cx, at), _ => close(cx) }
                 event.stop_propagation();
                 return;
             }
-            if is_open && event.key == Key::Escape {
+            // Tab with the list shown takes the highlighted option, and
+            // goes on (React Aria's commit on Tab).
+            if is_open && event.key == Key::Tab {
+                if let Some(at) = highlighted.filter(|&at| usable(&cx[items][at])) { commit(cx, at); }
+                return;
+            }
+            // Escape closes a list that is open, shown or not; with it
+            // closed, Escape is left to what is around.
+            if cx[open] && event.key == Key::Escape {
                 close(cx);
                 event.stop_propagation();
                 return;
@@ -313,7 +348,7 @@ fn combobox<'b, T: Clone + PartialEq + 'static>(cx: &mut Ui<'b>, c: Combobox<'b,
             .child(crate::rx::icon(crate::components::IconName::ChevronsUpDown)));
     root.id = id;
     root.take_app_style(&style);
-    crate::rx::row().child(root).child(crate::rx::show(move |cx| cx[open]).then(move |crate::rx::Row { cx, .. }| {
+    crate::rx::row().child(root).child(crate::rx::show(move |cx| cx[showing]).then(move |crate::rx::Row { cx, .. }| {
         let width = cx[anchor].map_or(200.0, |el| el.bounds().width);
         // The options shown, in a listbox whose focus is virtual: the field
         // keeps focus and points at the highlighted option; the chosen one

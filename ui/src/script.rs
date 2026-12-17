@@ -108,6 +108,18 @@ pub enum Check {
     /// The accessibility audit (`Harness::audit`) finds a breach of the
     /// rule with this id (`landmark-unique`), or does not.
     Flagged(&'static str, bool),
+    /// The control named the first has a description (`aria-describedby`)
+    /// with the second in it.
+    Described(&'static str, &'static str),
+    /// The focused text field's text with its selection marked: `|` where
+    /// the caret is when nothing is selected, `[` and `]` around what is
+    /// (`Ask |@ada`, `A[sk @a]da`).
+    Caret(&'static str),
+    /// The addresses last opened, joined by spaces.
+    Opened(&'static str),
+    /// The control named the first is marked as the second says:
+    /// `readonly`, `invalid` or `required` (`!invalid`: not marked).
+    Marked(&'static str, &'static str),
 }
 
 /// Where in the window a target is placed ([`Check::Near`]).
@@ -201,6 +213,17 @@ impl Check {
     /// The accessibility audit finds a breach of the rule `id`
     /// (`landmark-unique`), or (`false`) none.
     pub const fn flagged(id: &'static str, found: bool) -> Check { Check::Flagged(id, found) }
+    /// The control named `name` has a description with `part` in it.
+    pub const fn described(name: &'static str, part: &'static str) -> Check { Check::Described(name, part) }
+    /// The focused text field's text with its selection marked (`|` the
+    /// caret, `[` `]` a selection).
+    pub const fn caret(marked: &'static str) -> Check { Check::Caret(marked) }
+    /// The addresses last asked to be opened, oldest first, joined by
+    /// spaces.
+    pub const fn opened(urls: &'static str) -> Check { Check::Opened(urls) }
+    /// The control named `name` is marked `mark` (`readonly`, `invalid`,
+    /// `required`), or with `!` before it, is not.
+    pub const fn marked(name: &'static str, mark: &'static str) -> Check { Check::Marked(name, mark) }
 
     /// Whether it holds in `harness` now; if not, what was found.
     pub fn holds(&self, harness: &Harness) -> Result<(), String> {
@@ -323,6 +346,36 @@ impl Check {
                 let found: Vec<String> = harness.audit().into_iter().filter(|f| f.rule.id() == id).map(|f| f.message).collect();
                 if found.is_empty() != want { Ok(()) } else if want { Err(alloc::format!("the audit finds nothing against {id}")) } else { Err(alloc::format!("the audit finds {}", found.join("; "))) }
             }
+            Check::Described(name, part) => {
+                let n = named(name, |n| !n.description.is_empty())?;
+                if n.description.contains(part) { Ok(()) } else { Err(alloc::format!("{name:?} is described as {:?}, without {part:?}", n.description)) }
+            }
+            Check::Caret(want) => {
+                harness.enter_window();
+                let Some(state) = crate::editing::text_input_state() else { return Err(String::from("no text field has focus")) };
+                let byte = |at: usize| crate::editing::byte_of_utf16(&state.text, at);
+                let (a, c) = (byte(state.selection.0), byte(state.selection.1));
+                let (from, to) = (a.min(c), a.max(c));
+                let got = if from == to { alloc::format!("{}|{}", &state.text[..from], &state.text[from..]) } else { alloc::format!("{}[{}]{}", &state.text[..from], &state.text[from..to], &state.text[to..]) };
+                if got == want { Ok(()) } else { Err(alloc::format!("the field says {got:?}, not {want:?}")) }
+            }
+            Check::Marked(name, mark) => {
+                let (want, mark) = match mark.strip_prefix('!') { Some(m) => (false, m), None => (true, mark) };
+                let of = |n: &crate::a11y::A11yNode| match mark { "readonly" => Some(n.read_only), "invalid" => Some(n.invalid), "required" => Some(n.required), _ => None };
+                let n = named(name, |_| true)?;
+                match of(&n) {
+                    Some(got) if got == want => Ok(()),
+                    Some(got) => Err(alloc::format!("{name:?} is{} {mark}", if got { "" } else { " not" })),
+                    None => Err(alloc::format!("no mark {mark:?}: readonly, invalid or required")),
+                }
+            }
+            Check::Opened(want) => {
+                harness.enter_window();
+                let all = crate::platform::open_requests();
+                let n = want.split(' ').filter(|w| !w.is_empty()).count();
+                let got = all[all.len().saturating_sub(n)..].join(" ");
+                if got == want { Ok(()) } else { Err(alloc::format!("last opened {got:?}, not {want:?}")) }
+            }
             Check::Announced(text) => {
                 let said = harness.announced();
                 if said.iter().any(|s| s.contains(text)) { Ok(()) } else { Err(alloc::format!("nothing announced {text:?}; announced {said:?}")) }
@@ -367,6 +420,10 @@ impl core::fmt::Display for Check {
             Check::Says(name, fact, false) => write!(f, "{name} does not tell assistive technology {fact}"),
             Check::Flagged(id, true) => write!(f, "the accessibility audit flags {id}"),
             Check::Flagged(id, false) => write!(f, "the accessibility audit does not flag {id}"),
+            Check::Described(name, part) => write!(f, "{name} is described as {part:?}"),
+            Check::Caret(marked) => write!(f, "the field reads {marked:?}"),
+            Check::Opened(urls) => write!(f, "opened {urls:?}"),
+            Check::Marked(name, mark) => write!(f, "{name} is marked {mark}"),
         }
     }
 }
@@ -443,7 +500,7 @@ impl Step {
         let input = self.input?;
         let (verb, rest) = input.split_once(':')?;
         match verb {
-            "click" | "right-click" | "hover" => Some(rest),
+            "click" | "right-click" | "shift-click" | "hover" => Some(rest),
             "scroll" => rest.rsplit_once(':').map(|(t, _)| t),
             _ => None,
         }

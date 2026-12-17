@@ -124,7 +124,7 @@ fn descendant(nodes: &[A11yNode], kids: &hashbrown::HashMap<Option<u64>, Vec<usi
     match n.role {
         Role::Text => n.name.clone(),
         // A field gives its value; the mirror's text boxes and menus show none.
-        Role::TextInput | Role::Combobox | Role::Listbox | Role::Menu => String::new(),
+        Role::TextInput | Role::Searchbox | Role::Combobox | Role::Listbox | Role::Menu => String::new(),
         Role::Slider | Role::SpinButton | Role::ProgressBar => match (&n.value_text, n.value) {
             (Some(text), _) => text.clone(),
             (None, Some([now, ..])) => alloc::format!("{now}"),
@@ -140,7 +140,7 @@ fn descendant(nodes: &[A11yNode], kids: &hashbrown::HashMap<Option<u64>, Vec<usi
 /// Whether the mirror's element for `role` holds its children (a button,
 /// a link, text and inputs do not: theirs follow them).
 fn holds(role: Role) -> bool {
-    !matches!(role, Role::Button | Role::Link | Role::Text | Role::TextInput | Role::Checkbox)
+    !matches!(role, Role::Button | Role::Link | Role::Text | Role::TextInput | Role::Searchbox | Role::Checkbox)
 }
 
 /// The tree as Playwright's ARIA snapshot YAML of the web mirror.

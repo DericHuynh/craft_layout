@@ -1667,6 +1667,20 @@ pub enum KitMessage {
     #[text("{0} items")] DraggedItems(usize),
     /// A collection's row while its next page loads.
     #[text("Loading more…")] LoadingMore,
+    /// A search field's clear button.
+    #[text("Clear search")] ClearSearch,
+    /// A tag's remove button.
+    #[text("Remove")] RemoveTag,
+    /// How to remove a focused tag from the keyboard, read after its name.
+    #[text("Press Delete or Backspace to remove.")] RemoveHint,
+    /// A tag group with no tags.
+    #[text("No tags")] NoTags,
+    /// A select whose list has nothing in it.
+    #[text("No options")] NoOptions,
+    /// What a required field says while it is empty.
+    #[text("Fill in this field.")] FillIn,
+    /// A removed tag, announced.
+    #[text("{0} removed")] Removed(String),
 }
 
 pub use crate::kit_german::KitGerman;

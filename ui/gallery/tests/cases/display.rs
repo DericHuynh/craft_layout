@@ -37,6 +37,285 @@ mod tag {
     }
 }
 
+mod tag_group {
+    use super::*;
+    use craft_ui::theme::ColorToken;
+
+    const SELECTED: &str = "#Ids::Value";
+    const REMOVED: &str = "#Ids::Count";
+    const ACTIONS: &str = "#Ids::Control";
+
+    /// Start at the button before the group, then Tab into it.
+    fn tab_in() -> Vec<Step> {
+        vec![s("click:Reset the tags", "Start at the button before the group"), s("key:Tab", "Tab into the group").check(C::focused("@Cat"))]
+    }
+
+    /// RA TagGroup: the grid is named by its label and described by its
+    /// description and error message; a tag's description slot is read
+    /// with its name, and its own description with the remove hint
+    #[test]
+    fn a_grid_named_and_described() {
+        play(Story::TagGroup, vec![
+            see("A grid named Tags, described by its hint").check(C::aria("grid \"Tags\"")).check(C::described("Tags", "Press a tag to choose it.")),
+            see("A tag's detail is read with its name").check(C::aria("row \"Kangaroo Rare\"")),
+            see("A tag's description, then how to remove it").check(C::described("Cat", "Sleeps all day Press Delete or Backspace to remove.")),
+            s("click:#Arg::Error", "An error").check(C::described("Tags", "Press a tag to choose it. Keep two at most.")),
+        ]);
+    }
+
+    /// RA useTagGroup: one Tab stop, the arrows moving between the tags
+    #[test]
+    fn one_tab_stop_and_arrows_between_tags() {
+        play(Story::TagGroup, [
+            tab_in(),
+            vec![
+                s("key:Right", "Right: the next").check(C::focused("@Dog")),
+                s("key:Right", "And the next").check(C::focused("@Kangaroo Rare")),
+                s("key:Right", "Round to the first").check(C::focused("@Cat")),
+                s("key:Left", "Left: round to the last").check(C::focused("@Kangaroo Rare")),
+                s("key:Left", "Left: the one before").check(C::focused("@Dog")),
+                s("key:Down", "Down: the next").check(C::focused("@Kangaroo Rare")),
+                s("key:Up", "Up: the one before").check(C::focused("@Dog")),
+                s("key:Home", "Home: the first").check(C::focused("@Cat")),
+                s("key:End", "End: the last").check(C::focused("@Kangaroo Rare")),
+            ],
+        ].concat());
+    }
+
+    /// RA TagGroup: right to left, Left goes to the next tag
+    #[test]
+    fn right_to_left() {
+        play(Story::TagGroup, [
+            vec![s("click:#Arg::Rtl", "Lay it out right to left")],
+            tab_in(),
+            vec![
+                s("key:Left", "Left: the next").check(C::focused("@Dog")),
+                s("key:Right", "Right: back").check(C::focused("@Cat")),
+            ],
+        ].concat());
+    }
+
+    /// RA TagGroup: Tab goes from a tag to its remove button, Space on it
+    /// removes the tag, Delete on a tag removes it, Shift+Tab goes back
+    #[test]
+    fn tab_reaches_a_tags_remove_button() {
+        play(Story::TagGroup, [
+            tab_in(),
+            vec![
+                s("key:Tab", "Tab: its remove button").check(C::focused("@Remove")),
+                s("key:Space", "Space removes the tag").check(C::text(REMOVED, "Removed: Cat")).check(C::focused("@Dog")),
+                s("key:Tab", "Tab: the next tag's remove button").check(C::focused("@Remove")),
+                s("key:shift-Tab", "Shift+Tab: the tag").check(C::focused("@Dog")),
+                s("key:Right", "To the next").check(C::focused("@Kangaroo Rare")),
+                s("key:Delete", "Delete removes it").check(C::text(REMOVED, "Removed: Cat, Kangaroo")).check(C::focused("@Dog")),
+            ],
+        ].concat());
+    }
+
+    /// RA useTagGroup: Space selects the focused tag while the arrows move
+    #[test]
+    fn keyboard_selection() {
+        play(Story::TagGroup, [
+            vec![s("click:multiple", "Several can be selected")],
+            tab_in(),
+            vec![
+                s("key:Space", "Space selects it").check(C::text(SELECTED, "Selected: Cat")).check(C::aria("row \"Cat\" [selected]")),
+                s("key:Right", "To the next").check(C::focused("@Dog")),
+                s("key:Space", "Space selects it too").check(C::text(SELECTED, "Selected: Cat, Dog")),
+                s("key:Right", "Moving selects nothing").check(C::focused("@Kangaroo Rare")).check(C::text(SELECTED, "Selected: Cat, Dog")),
+            ],
+        ].concat());
+    }
+
+    /// RA useTagGroup: presses select; Backspace on a selected tag removes
+    /// the selection, a remove button only its tag
+    #[test]
+    fn presses_select_and_backspace_removes_the_selection() {
+        play(Story::TagGroup, vec![
+            s("click:multiple", "Several can be selected"),
+            s("click:@Cat", "Press Cat").check(C::text(SELECTED, "Selected: Cat")),
+            s("click:@Kangaroo Rare", "Press Kangaroo").check(C::text(SELECTED, "Selected: Cat, Kangaroo")),
+            s("key:Backspace", "Backspace removes both").check(C::text(REMOVED, "Removed: Cat, Kangaroo")).check(C::focused("@Dog")),
+            s("click:Reset the tags", "Bring them back"),
+            s("click:@Cat", "Select Cat").check(C::text(SELECTED, "Selected: Cat")),
+            s("key:Tab", "To its remove button").check(C::focused("@Remove")),
+            s("key:Enter", "Its button removes only it").check(C::text(REMOVED, "Removed: Cat")),
+        ]);
+    }
+
+    /// RA TagGroup: a press selects a tag, another unselects it
+    #[test]
+    fn a_press_toggles_selection() {
+        play(Story::TagGroup, vec![
+            s("click:multiple", "Several can be selected"),
+            s("click:@Cat", "Press Cat").check(C::text(SELECTED, "Selected: Cat")).check(C::aria("row \"Cat\" [selected]")),
+            s("wait:600", "A moment"),
+            s("click:@Cat", "Again").check(C::text(SELECTED, "Selected: ")),
+        ]);
+    }
+
+    /// RA TagGroup: focus from the keyboard shows the focus ring; from a
+    /// press it does not
+    #[test]
+    fn the_focus_ring_shows_for_the_keyboard() {
+        play(Story::TagGroup, [
+            tab_in(),
+            vec![
+                see("Tabbed to, Cat shows its ring").check(C::painted("@Cat", ColorToken::Ring)),
+                s("click:@Dog", "Press Dog").check(C::focused("@Dog")).check(C::unpainted("@Dog", ColorToken::Ring)),
+            ],
+        ].concat());
+    }
+
+    /// RA TagGroup: a disabled tag is exposed disabled, passed over by the
+    /// arrows, and its remove button is disabled; neither removes it
+    #[test]
+    fn a_disabled_tag() {
+        play(Story::TagGroup, [
+            vec![s("click:#Arg::Disabled", "Disable Dog").check(C::aria("row \"Dog\" [disabled]")).check(C::aria("button \"Remove\" [disabled]"))],
+            tab_in(),
+            vec![
+                s("key:Right", "Right passes over Dog").check(C::focused("@Kangaroo Rare")),
+                s("click:@Dog", "A press does not focus it").check(C::unfocused("@Dog")),
+            ],
+        ].concat());
+    }
+
+    /// RA TagGroup: a remove button is named Remove, and removes its tag
+    #[test]
+    fn a_remove_button() {
+        play(Story::TagGroup, vec![
+            see("Each tag has a remove button").check(C::aria("button \"Remove\"")),
+            s("click:@Remove", "Press the first").check(C::text(REMOVED, "Removed: Cat")).check(C::hides("@Cat")),
+        ]);
+    }
+
+    /// RA TagGroup: holding the remove key removes a tag a press, focus
+    /// going on to the next each time; with none left the empty state
+    /// shows
+    #[test]
+    fn holding_the_remove_key() {
+        play(Story::TagGroup, [
+            tab_in(),
+            vec![
+                s("key:Backspace", "Backspace").check(C::focused("@Dog")),
+                s("key:Backspace", "Again").check(C::focused("@Kangaroo Rare")),
+                s("key:Backspace", "And again").check(C::text(REMOVED, "Removed: Cat, Dog, Kangaroo")).check(C::shows("No tags")),
+            ],
+        ].concat());
+    }
+
+    /// RA TagGroup: with no tags, a group saying so
+    #[test]
+    fn the_empty_state() {
+        play(Story::TagGroup, vec![
+            s("click:Nothing", "No tags").check(C::shows("No tags")).check(C::aria("group \"Tags\"")),
+        ]);
+    }
+
+    /// RA TagGroup: links open on a press or Enter and are never
+    /// selected; other tags still are. A tag can be named in place of
+    /// what it shows, its detail read after
+    #[test]
+    fn links() {
+        play(Story::TagGroup, vec![
+            s("click:Links", "Links among the tags"),
+            s("click:@Docs", "Press a link").check(C::opened("https://example.com/docs")),
+            s("click:multiple", "Several can be selected"),
+            see("A tag named in place of what it shows, its detail after").check(C::aria("row \"Upload status Over 25 MB\"")),
+            s("click:@Upload status Over 25 MB", "Press a plain tag: it is selected").check(C::text(SELECTED, "Selected: Notes")),
+            s("click:@Blog", "Press the other link").check(C::opened("https://example.com/docs https://example.com/blog")).check(C::text(SELECTED, "Selected: Notes")),
+            s("key:Enter", "Enter opens it").check(C::opened("https://example.com/docs https://example.com/blog https://example.com/blog")),
+        ]);
+    }
+
+    /// RA TagGroup: focus after a removal goes to the tag after, else the
+    /// one before; with none that takes focus, to the grid
+    #[test]
+    fn focus_goes_to_the_grid_with_no_tag_to_take_it() {
+        play(Story::TagGroup, [
+            vec![s("click:Fruits", "Two fruits disabled")],
+            tab_in().into_iter().take(1).collect(),
+            vec![
+                s("key:Tab", "Tab: the one that takes focus").check(C::focused("@Watermelon")),
+                s("key:Backspace", "Remove it").check(C::text(REMOVED, "Removed: Watermelon")).check(C::focused("#Ids::Subject")),
+                s("key:Backspace", "A disabled tag is not removed").check(C::text(REMOVED, "Removed: Watermelon")),
+                s("click:@Grape", "Press a disabled one"),
+                s("key:Backspace", "Still not removed").check(C::text(REMOVED, "Removed: Watermelon")),
+            ],
+        ].concat());
+    }
+
+    /// RA TagGroup: with no selection, a press or Enter runs the action
+    #[test]
+    fn an_action_on_a_press_or_enter() {
+        play(Story::TagGroup, vec![
+            s("click:#Arg::Actions", "Tags act"),
+            s("click:@Cat", "Press Cat").check(C::text(ACTIONS, "1 actions, the last on Cat")),
+            s("key:Enter", "Enter").check(C::text(ACTIONS, "2 actions, the last on Cat")),
+        ]);
+    }
+
+    /// RA TagGroup: one selected, presses replacing: a double click acts,
+    /// a click selects
+    #[test]
+    fn actions_beside_a_single_selection() {
+        play(Story::TagGroup, vec![
+            s("click:#Arg::Actions", "Tags act"),
+            s("click:single", "One can be selected"),
+            s("click:#Arg::Replace", "Presses replace"),
+            s("click:@Cat", "Press Cat"),
+            s("click:@Cat", "Again: a double click acts").check(C::text(ACTIONS, "1 actions, the last on Cat")),
+            s("wait:600", "A moment"),
+            s("click:@Dog", "Press Dog: it is selected").check(C::text(SELECTED, "Selected: Dog")).check(C::text(ACTIONS, "1 actions, the last on Cat")),
+            s("wait:600", "A moment"),
+            s("click:@Cat", "Double click Cat"),
+            s("click:@Cat", "Its action runs; nothing stays selected").check(C::text(ACTIONS, "2 actions, the last on Cat")).check(C::text(SELECTED, "Selected: ")),
+            s("key:Enter", "Enter acts").check(C::text(ACTIONS, "3 actions, the last on Cat")).check(C::text(SELECTED, "Selected: ")),
+        ]);
+    }
+
+    /// RA TagGroup: several selected, presses replacing: a double click
+    /// acts, a click selects
+    #[test]
+    fn actions_beside_a_multiple_selection() {
+        play(Story::TagGroup, vec![
+            s("click:#Arg::Actions", "Tags act"),
+            s("click:multiple", "Several can be selected"),
+            s("click:#Arg::Replace", "Presses replace"),
+            s("click:@Cat", "Press Cat"),
+            s("click:@Cat", "Again: a double click acts").check(C::text(ACTIONS, "1 actions, the last on Cat")).check(C::text(SELECTED, "Selected: Cat")),
+            s("wait:600", "A moment"),
+            s("click:@Dog", "Press Dog: it alone is selected").check(C::text(SELECTED, "Selected: Dog")).check(C::text(ACTIONS, "1 actions, the last on Cat")),
+            s("wait:600", "A moment"),
+            s("click:@Cat", "Double click Cat"),
+            s("click:@Cat", "Its action runs; it alone is selected").check(C::text(ACTIONS, "2 actions, the last on Cat")).check(C::text(SELECTED, "Selected: Cat")),
+            s("key:Enter", "Enter acts").check(C::text(ACTIONS, "3 actions, the last on Cat")).check(C::text(SELECTED, "Selected: Cat")),
+        ]);
+    }
+
+    /// RA TagGroup: a press selects as it goes down
+    #[test]
+    fn a_press_selects_as_it_goes_down() {
+        play(Story::TagGroup, vec![
+            s("click:single", "One can be selected"),
+            s("drag-hold:@Cat -> @Cat", "Press Cat and hold").check(C::text(SELECTED, "Selected: Cat")),
+            s("release", "Let go").check(C::text(SELECTED, "Selected: Cat")),
+        ]);
+    }
+
+    /// RA TagGroup: with select on release, a press selects as it lifts
+    #[test]
+    fn a_press_selects_as_it_lifts() {
+        play(Story::TagGroup, vec![
+            s("click:single", "One can be selected"),
+            s("click:#Arg::OnRelease", "Select on release"),
+            s("drag-hold:@Cat -> @Cat", "Press Cat and hold").check(C::text(SELECTED, "Selected: ")),
+            s("release", "Let go").check(C::text(SELECTED, "Selected: Cat")),
+        ]);
+    }
+}
+
 mod progress {
     use super::*;
 

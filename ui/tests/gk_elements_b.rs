@@ -82,7 +82,11 @@ mod select {
             let value = cx.input(chosen);
             column()
                 .child(div().h(px(top)).flex_shrink_0())
-                .child(Select::new(value).id(Ids::Fruit).items(labels.clone()).accessibility_label(Text::untranslated("Test select")).placeholder(Text::untranslated("Pick one")).disabled(move |_| disabled))
+                // With no items a select does not open unless it shows its emptiness.
+                .child({
+                    let select = Select::new(value).id(Ids::Fruit).items(labels.clone()).accessibility_label(Text::untranslated("Test select")).placeholder(Text::untranslated("Pick one")).disabled(move |_| disabled);
+                    if labels.is_empty() { select.allows_empty() } else { select }
+                })
                 .child(Button::new(Text::untranslated("After")).id(Ids::After))
                 .child(text(move |cx| Text::data(format!("{:?}", cx[value]))).id(Ids::Value))
                 .into()

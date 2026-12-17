@@ -194,6 +194,7 @@ fn role(role: Role) -> accesskit::Role {
         Role::Status => A::Status,
         Role::MenuBar => A::MenuBar,
         Role::Toolbar => A::Toolbar,
+        Role::Searchbox => A::SearchInput,
         Role::Radio => A::RadioButton,
         Role::RadioGroup => A::RadioGroup,
         Role::Slider => A::Slider,

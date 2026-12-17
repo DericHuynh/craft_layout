@@ -97,7 +97,7 @@ fn leaving_with_unmatched_text_puts_back_what_was_chosen() {
     app.click(Ids::Box);
     app.type_text("zzz");
     assert_eq!(options(&app), Vec::<String>::new());
-    assert!(app.texts().iter().any(|t| t == "No matches"), "an empty list says so");
+    assert!(!is_open(&app), "with nothing to show, the list closes");
     app.click(Ids::After);
     assert_eq!(field_text(&app), "", "typing cleared the choice, so the field empties");
     assert!(!is_open(&app));

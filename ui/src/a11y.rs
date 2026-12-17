@@ -155,6 +155,8 @@ pub enum Role {
     Form,
     /// Where to search (`search`): a landmark.
     Search,
+    /// A text field for a search (`searchbox`): Escape clears it.
+    Searchbox,
 }
 
 impl Role {
@@ -181,7 +183,7 @@ impl Role {
     pub fn operated_by_keyboard(self) -> bool {
         matches!(
             self,
-            Role::Button | Role::Link | Role::Checkbox | Role::Switch | Role::Radio | Role::Slider | Role::SpinButton | Role::Combobox | Role::TextInput
+            Role::Button | Role::Link | Role::Checkbox | Role::Switch | Role::Radio | Role::Slider | Role::SpinButton | Role::Combobox | Role::TextInput | Role::Searchbox
         )
     }
 
@@ -214,12 +216,12 @@ impl Role {
     /// The role with this ARIA name (`heading` is `Heading(level)`; both
     /// regions are `Region`).
     pub fn from_aria(name: &str, level: u8) -> Option<Role> {
-        const ROLES: [Role; 57] = [
+        const ROLES: [Role; 58] = [
             Role::Button, Role::Link, Role::Heading(0), Role::Text, Role::TextInput, Role::Checkbox, Role::Switch, Role::List, Role::ListItem, Role::Image, Role::Dialog,
             Role::AlertDialog, Role::Alert, Role::Radio, Role::RadioGroup, Role::Slider, Role::SpinButton, Role::ProgressBar, Role::Tab, Role::TabList, Role::TabPanel, Role::Navigation, Role::Menu,
             Role::MenuItem, Role::Listbox, Role::Option, Role::Combobox, Role::Table, Role::Row, Role::ColumnHeader, Role::Cell, Role::Tree, Role::TreeItem, Role::Separator, Role::Region,
             Role::ScrollRegion, Role::Group, Role::Presentation, Role::Region, Role::Status, Role::MenuBar, Role::Toolbar, Role::MenuItemCheckbox, Role::MenuItemRadio,
-            Role::RowHeader, Role::Insertion, Role::Deletion, Role::Main, Role::Banner, Role::ContentInfo, Role::Complementary, Role::Form, Role::Search, Role::Grid, Role::GridCell, Role::TreeGrid, Role::RowGroup,
+            Role::RowHeader, Role::Insertion, Role::Deletion, Role::Main, Role::Banner, Role::ContentInfo, Role::Complementary, Role::Form, Role::Search, Role::Grid, Role::GridCell, Role::TreeGrid, Role::RowGroup, Role::Searchbox,
         ];
         let role = ROLES.into_iter().find(|role| role.aria() == name)?;
         Some(if role == Role::Heading(0) { Role::Heading(level) } else { role })
@@ -244,6 +246,7 @@ impl Role {
             Role::Status => "status",
             Role::MenuBar => "menubar",
             Role::Toolbar => "toolbar",
+            Role::Searchbox => "searchbox",
             Role::Radio => "radio",
             Role::RadioGroup => "radiogroup",
             Role::Slider => "slider",

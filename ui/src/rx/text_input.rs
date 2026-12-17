@@ -23,6 +23,9 @@ use alloc::boxed::Box;
 use core::cell::{Cell, RefCell};
 use crate::rx::{Input};
 
+mod token_field;
+pub use token_field::{Segment, TokenField};
+
 /// A text field bound to a writable cell of `String`.
 pub struct TextInput<'b> {
     build: Box<dyn FnOnce(&mut Ui<'b>, Options<'b>) -> View<'b> + 'b>,
@@ -84,6 +87,9 @@ struct Options<'b> {
     /// One line: Up and Down are left to what is around the field (a
     /// combobox's list), the caret staying where it is.
     leave_up_down: bool,
+    /// One line: Home and End leave the caret too (an autocomplete's
+    /// field, whose keys move through its list).
+    leave_home_end: bool,
     /// What it takes, what Enter does, and how the keyboard helps, for the
     /// platform's keyboard (`crate::editing::TextInputState`); unset, from
     /// the kind of field.
@@ -92,6 +98,21 @@ struct Options<'b> {
     autocapitalize: Option<Option<crate::editing::Autocapitalize>>,
     autocorrect: Option<bool>,
     spellcheck: Option<bool>,
+    /// Made by [`TextInput::search`]: read as a search box, cleared by
+    /// Escape and its clear button (not every field of the search kind,
+    /// such as a listbox's or palette's, whose Escape closes what holds it).
+    search_field: bool,
+    /// A search field's clear (Escape, or its clear button), besides
+    /// emptying it.
+    on_clear: Option<Box<dyn Fn(&mut Ui<'b>) + 'b>>,
+    /// Byte ranges of the text that edit as one unit (a token field's
+    /// tokens): the caret crosses each whole, a deletion takes it whole,
+    /// text is never typed into it.
+    atoms: Option<Input<'b, Vec<(usize, usize)>>>,
+    /// Which bytes of text just typed or pasted become atoms.
+    tokenize: Option<Box<dyn Fn(&str) -> Vec<(usize, usize)> + 'b>>,
+    /// macOS's keys or the others', whatever the platform.
+    mac: Option<bool>,
 }
 
 impl<'b> TextInput<'b> {
@@ -106,6 +127,21 @@ impl<'b> TextInput<'b> {
             field(cx, value, options)
         }), options: Options::default() }
     }
+    /// A search field (React Aria's `SearchField`): read as a search box;
+    /// Escape empties it (once empty, the key goes on to what is around
+    /// it), and so does its clear button, shown while it has text, which
+    /// Tab passes over and which gives focus back to the field.
+    pub fn search(mut self) -> Self { self.options.input_kind = crate::editing::InputKind::Search; self.options.search_field = true; self }
+    /// What a search field's clear also does (Escape, or its clear
+    /// button), after emptying it.
+    pub fn on_clear(mut self, f: impl Fn(&mut Ui<'b>) + 'b) -> Self { self.options.on_clear = Some(Box::new(f)); self }
+    /// Ranges of its text that edit as one unit, kept in `atoms` (a token
+    /// field's tokens): moved with the text as it is edited.
+    pub(crate) fn atoms(mut self, atoms: Input<'b, Vec<(usize, usize)>>) -> Self { self.options.atoms = Some(atoms); self }
+    /// Text typed or pasted that `f` finds ranges in becomes atoms there
+    /// (`f` gets the inserted text, from the start of the word it began
+    /// in, and gives byte ranges of it).
+    pub(crate) fn tokenize(mut self, f: impl Fn(&str) -> Vec<(usize, usize)> + 'b) -> Self { self.options.tokenize = Some(Box::new(f)); self }
     /// Shown while the field is empty.
     pub fn placeholder(mut self, text: impl Into<crate::rx::Text>) -> Self { self.options.placeholder = text.into(); self }
     /// `f` after each edit the user makes (typing, a paste, a cut), with
@@ -159,6 +195,9 @@ impl<'b> TextInput<'b> {
     /// go on to what is around it, as a combobox's field leaves them to
     /// its list.
     pub(crate) fn leave_up_down(mut self) -> Self { self.options.leave_up_down = true; self }
+    /// One line: Home and End (without Shift) do nothing in the field
+    /// either, and go on to what is around it.
+    pub(crate) fn leave_home_end(mut self) -> Self { self.options.leave_home_end = true; self }
     /// Its text can be selected and copied, not changed: a field still,
     /// read as read-only.
     pub fn read_only(mut self) -> Self { self.options.read_only = Some(crate::rx::components::Prop::Const(true)); self }
@@ -215,7 +254,7 @@ impl<'b> From<TextInput<'b>> for View<'b> {
 
 /// The text and selection before an edit; a run of typing or deleting is
 /// one step.
-struct Snapshot { text: String, anchor: usize, caret: usize }
+struct Snapshot { text: String, anchor: usize, caret: usize, atoms: Vec<(usize, usize)> }
 
 #[derive(Clone, Copy, PartialEq, Default)]
 enum Run {
@@ -259,8 +298,14 @@ struct Editor<'b> {
     /// started from, while the caret is still on the byte they left it on
     /// (a shorter line between does not lose the column).
     goal: Cell<Option<(usize, f32)>>,
+    /// A word a double click selected on macOS: directionless, the first
+    /// Shift+arrow grows it the way it goes.
+    loose: Cell<bool>,
     /// The presses so far (two in a row select a word, three a line).
     presses: Clicks,
+    /// Ranges that edit as one unit, and what makes new ones.
+    atoms: Option<Input<'b, Vec<(usize, usize)>>>,
+    tokenize: Option<&'b dyn Fn(&str) -> Vec<(usize, usize)>>,
 }
 
 impl<'b> Editor<'b> {
@@ -281,6 +326,75 @@ impl<'b> Editor<'b> {
         let (start, end) = self.range(cx);
         cx[self.value].get(start..end).unwrap_or("").to_string()
     }
+    fn atoms(&self, cx: &Ctx<'b>) -> Vec<(usize, usize)> { self.atoms.map(|a| cx[a].clone()).unwrap_or_default() }
+    /// `(start, end)` widened so it cuts no atom; collapsed inside one, at
+    /// its end (text goes before or after an atom, never into it).
+    fn whole(&self, cx: &Ctx<'b>, (mut start, mut end): (usize, usize)) -> (usize, usize) {
+        for (a, b) in self.atoms(cx) {
+            if start == end && a < start && start < b { return (b, b); }
+            if a < start && start < b { start = a; }
+            if a < end && end < b { end = b; }
+        }
+        (start, end)
+    }
+    /// Bytes `from..to` became `inserted` bytes: atoms after move with the
+    /// text, atoms the edit touched inside are gone.
+    fn shift_atoms(&self, cx: &mut Ctx<'b>, from: usize, to: usize, inserted: usize) {
+        let Some(atoms) = self.atoms else { return };
+        let now: Vec<(usize, usize)> = cx[atoms].iter().filter_map(|&(a, b)| {
+            if b <= from { Some((a, b)) } else if a >= to { Some((a + inserted - (to - from), b + inserted - (to - from))) } else { None }
+        }).collect();
+        if cx[atoms] != now { cx[atoms] = now; }
+    }
+    /// Text inserted at `from..at`: what the tokenizer finds in it (from
+    /// the start of the word it began in) becomes atoms.
+    fn find_atoms(&self, cx: &mut Ctx<'b>, from: usize, at: usize) {
+        let (Some(atoms), Some(tokenize)) = (self.atoms, self.tokenize) else { return };
+        if from >= at { return; }
+        let text = cx[self.value].clone();
+        // Back to the start of the word, not into an atom.
+        let floor = cx[atoms].iter().map(|&(_, b)| b).filter(|&b| b <= from).max().unwrap_or(0);
+        let start = text[..from].rfind(char::is_whitespace).map_or(0, |i| i + text[i..].chars().next().map_or(1, char::len_utf8)).max(floor);
+        let found: Vec<(usize, usize)> = tokenize(&text[start..at]).into_iter().map(|(a, b)| (a + start, b + start))
+            .filter(|&(a, b)| a < b && b <= at && text.is_char_boundary(a) && text.is_char_boundary(b)).collect();
+        if found.is_empty() { return; }
+        let mut all = cx[atoms].clone();
+        all.retain(|&(a, b)| !found.iter().any(|&(x, y)| a < y && x < b));
+        all.extend(found);
+        all.sort_unstable();
+        cx[atoms] = all;
+    }
+    /// Where the caret goes a step from `at`: a grapheme (or with `word`,
+    /// a word) forward or back, an atom crossed whole and its edges
+    /// stops for a word.
+    fn step(&self, cx: &Ctx<'b>, at: usize, forward: bool, word: bool) -> usize {
+        let text = &cx[self.value];
+        let atoms = self.atoms(cx);
+        if forward {
+            if let Some(&(_, b)) = atoms.iter().find(|&&(a, _)| a == at) { return b; }
+            let mut to = if word { word_after(text, at) } else { next_boundary(text, at) };
+            for &(a, b) in &atoms {
+                if a > at && a < to { to = a; }
+                if a < to && to < b { to = b; }
+            }
+            to
+        } else {
+            if let Some(&(a, _)) = atoms.iter().find(|&&(_, b)| b == at) { return a; }
+            let mut to = if word { word_before(text, at) } else { prev_boundary(text, at) };
+            for &(a, b) in &atoms {
+                if b < at && b > to { to = b; }
+                if a < to && to < b { to = a; }
+            }
+            to
+        }
+    }
+    /// Whether the caret's line reads right to left: there the arrows run
+    /// backward through the text (visual order, as a native field's).
+    fn rtl_at(&self, cx: &Ctx<'b>, at: usize) -> bool {
+        let text = &cx[self.value];
+        let (from, to) = (line_start(text, at), line_end(text, at));
+        crate::intl::direction(&text[from..to]) == Some(crate::style::Dir::Rtl)
+    }
     /// Whether the user's edits change the text now.
     fn editable(&self, cx: &Ctx<'b>) -> bool { !self.read_only.holds(cx) && !self.off.holds(cx) }
     fn set_caret(&self, cx: &mut Ctx<'b>, at: usize, extend: bool) {
@@ -298,7 +412,7 @@ impl<'b> Editor<'b> {
         let continues = anchor == caret && run != Run::None && history.run == run;
         if !continues {
             if history.undo.len() == HISTORY { history.undo.remove(0); }
-            history.undo.push(Snapshot { text: cx[self.value].clone(), anchor, caret });
+            history.undo.push(Snapshot { text: cx[self.value].clone(), anchor, caret, atoms: self.atoms(cx) });
         }
         history.redo.clear();
     }
@@ -306,7 +420,7 @@ impl<'b> Editor<'b> {
     /// selection collapses to `at` (or goes to `(anchor, caret)`).
     fn write(&self, cx: &mut Ctx<'b>, edit: impl FnOnce(&mut String), (anchor, caret): (usize, usize)) {
         let (was_anchor, was_caret) = self.latest(cx);
-        *self.prior.borrow_mut() = Some(Snapshot { text: cx[self.value].clone(), anchor: was_anchor, caret: was_caret });
+        *self.prior.borrow_mut() = Some(Snapshot { text: cx[self.value].clone(), anchor: was_anchor, caret: was_caret, atoms: self.atoms(cx) });
         edit(&mut cx[self.value]);
         *self.known.borrow_mut() = cx[self.value].clone();
         cx[self.anchor] = anchor;
@@ -321,10 +435,32 @@ impl<'b> Editor<'b> {
         let one = typed.chars().count() == 1;
         let (anchor, caret) = self.latest(cx);
         self.record(cx, if one && anchor == caret { Run::Typing(caret) } else { Run::None });
-        let (start, end) = self.range(cx);
+        let (start, end) = self.whole(cx, self.range(cx));
         let at = start + typed.len();
         self.write(cx, |text| text.replace_range(start..end, &typed), (at, at));
+        self.shift_atoms(cx, start, end, typed.len());
+        self.find_atoms(cx, start, at);
         self.history.borrow_mut().run = if one { Run::Typing(at) } else { Run::None };
+    }
+    /// Pasted text that was copied from a field with atoms takes them back.
+    fn paste(&self, cx: &mut Ctx<'b>, pasted: &str) {
+        let copied = COPIED.with(|c| c.borrow().clone()).filter(|(text, _)| text == pasted && self.atoms.is_some());
+        self.insert(cx, pasted);
+        let (Some((_, ranges)), Some(atoms)) = (copied, self.atoms) else { return };
+        if !self.editable(cx) || ranges.is_empty() { return; }
+        let at = self.latest(cx).1 - pasted.len();
+        let mut all = cx[atoms].clone();
+        all.retain(|&(a, b)| !ranges.iter().any(|&(x, y)| a < y + at && x + at < b));
+        all.extend(ranges.iter().map(|&(a, b)| (a + at, b + at)));
+        all.sort_unstable();
+        cx[atoms] = all;
+    }
+    /// A copy or cut of `from..to`: its atoms, kept for a paste.
+    fn remember(&self, cx: &Ctx<'b>, (from, to): (usize, usize)) {
+        if self.atoms.is_none() { return; }
+        let text = cx[self.value].get(from..to).unwrap_or("").to_string();
+        let ranges: Vec<(usize, usize)> = self.atoms(cx).into_iter().filter(|&(a, b)| a >= from && b <= to).map(|(a, b)| (a - from, b - from)).collect();
+        COPIED.with(|c| *c.borrow_mut() = Some((text, ranges)));
     }
     /// Text an input method was still composing becomes part of the
     /// value, at the caret.
@@ -342,18 +478,26 @@ impl<'b> Editor<'b> {
         let (start, end) = self.range(cx);
         if start != end { self.insert(cx, ""); return; }
         let target = to(&cx[self.value], start);
-        let (from, to) = (start.min(target), start.max(target));
+        if target == start { return; }
+        // Next to an atom, a grapheme's deletion takes the atom.
+        let atoms = self.atoms(cx);
+        let target = match atoms.iter().find(|&&(a, b)| if target < start { b == start } else { a == start }) {
+            Some(&(a, b)) if grapheme => if target < start { a } else { b },
+            _ => target,
+        };
+        let (from, to) = self.whole(cx, (start.min(target), start.max(target)));
         if from == to { return; }
         let run = if grapheme { Run::Deleting(start) } else { Run::None };
         self.record(cx, run);
         self.write(cx, |text| text.replace_range(from..to, ""), (from, from));
+        self.shift_atoms(cx, from, to, 0);
         self.history.borrow_mut().run = if grapheme { Run::Deleting(from) } else { Run::None };
     }
     /// What a cut takes: the selection; with nothing selected in several
     /// lines, the caret's line and its line break (the one after it, or
     /// for the last line the one before), as code editors cut.
     fn cut_range(&self, cx: &Ctx<'b>) -> (usize, usize) {
-        let (start, end) = self.range(cx);
+        let (start, end) = self.whole(cx, self.range(cx));
         if start != end || !self.multiline { return (start, end); }
         let text = &cx[self.value];
         let (from, to) = (line_start(text, start), line_end(text, start));
@@ -364,9 +508,11 @@ impl<'b> Editor<'b> {
     fn cut(&self, cx: &mut Ctx<'b>) -> String {
         let (from, to) = self.cut_range(cx);
         let taken = cx[self.value][from..to].to_string();
+        self.remember(cx, (from, to));
         if from != to && self.editable(cx) {
             self.record(cx, Run::None);
             self.write(cx, |text| text.replace_range(from..to, ""), (from, from));
+            self.shift_atoms(cx, from, to, 0);
             self.history.borrow_mut().run = Run::None;
         }
         taken
@@ -393,6 +539,7 @@ impl<'b> Editor<'b> {
         self.commit_preedit(cx);
         let text = &cx[self.value];
         let (from, to) = (Self::within(text, from.min(to)), Self::within(text, from.max(to)));
+        let (from, to) = self.whole(cx, (from, to));
         let flat = if self.multiline { alloc::borrow::Cow::Borrowed(typed) } else { one_line(typed) };
         let at = from + flat.len();
         let selection = match selection {
@@ -416,6 +563,8 @@ impl<'b> Editor<'b> {
         // Bytes the platform gave inside a character: on its boundary.
         let selection = (Self::within(&next, selection.0), Self::within(&next, selection.1));
         self.write(cx, |text| *text = next, selection);
+        self.shift_atoms(cx, from, to, flat.len());
+        self.find_atoms(cx, from, at);
         self.history.borrow_mut().run = if typing { Run::Typing(at) } else { run };
         true
     }
@@ -429,11 +578,12 @@ impl<'b> Editor<'b> {
         let step = if redo { history.redo.pop() } else { history.undo.pop() };
         let Some(step) = step else { return };
         let (anchor, caret) = self.latest(cx);
-        let now = Snapshot { text: cx[self.value].clone(), anchor, caret };
+        let now = Snapshot { text: cx[self.value].clone(), anchor, caret, atoms: self.atoms(cx) };
         if redo { history.undo.push(now) } else { history.redo.push(now) }
         history.run = Run::None;
         drop(history);
         self.write(cx, |text| *text = step.text, (step.anchor, step.caret));
+        if let Some(atoms) = self.atoms && cx[atoms] != step.atoms { cx[atoms] = step.atoms; }
     }
     /// The value changed. By the field's own edit, nothing more; by the
     /// app refusing that edit (it put back the text from before), the
@@ -546,6 +696,9 @@ crate::local::window_local! {
     // focused field's or selectable text's (a Markdown view), else the
     // focused field.
     static COPY: core::cell::Cell<Option<crate::rx::HandlerId<HostReq>>> = core::cell::Cell::new(None);
+    // The text a field with atoms last copied or cut, and its atoms in it:
+    // pasted back as that text, it takes them again (tokens stay tokens).
+    static COPIED: RefCell<Option<(String, Vec<(usize, usize)>)>> = RefCell::new(None);
 }
 
 /// `id` answers the host's copy from now on (its selection is the latest).
@@ -605,10 +758,13 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let read_only = cx.flag(if plain { Some(crate::rx::components::Prop::Const(true)) } else { options.read_only.take() });
     let off = cx.disabled_flag(options.disabled.take());
     let bad = cx.flag(options.invalid.take());
-    let affixed = options.prefix.is_some() || options.suffix.is_some();
+    let affixed = options.prefix.is_some() || options.suffix.is_some() || (options.input_kind == crate::editing::InputKind::Search && !options.plain);
     let code = options.code && rows.is_some();
     let tab_types = rows.is_some() && (options.tab_types || options.code);
     let leave_up_down = options.leave_up_down;
+    let leave_home_end = options.leave_home_end;
+    let search = !plain && options.search_field;
+    let on_clear: Option<&'b dyn Fn(&mut Ui<'b>)> = match options.on_clear.take() { Some(f) => Some(&**cx.alloc(f)), None => None };
     // What the platform's keyboard is told: text gets the platform's help
     // (corrections, capitals, spelling), code and other kinds none.
     let keyboard = {
@@ -623,14 +779,28 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     // One line takes a size; several lines have no one height.
     let size = if rows.is_none() { crate::env::control_size(cx, options.size) } else { None };
     let known = RefCell::new(cx[value].clone());
+    let mac_keys = options.mac;
+    let atoms = options.atoms.take();
+    let tokenize: Option<&'b dyn Fn(&str) -> Vec<(usize, usize)>> = match options.tokenize.take() { Some(f) => Some(&**cx.alloc(f)), None => None };
     let marks = cx.input(Vec::new());
     let ed: &'b Editor<'b> = cx.alloc(Editor {
         value, caret, anchor, preedit, marks, history, read_only, off, multiline: rows.is_some(), known,
-        prior: RefCell::new(None), goal: Cell::new(None), presses: Clicks::new(),
+        prior: RefCell::new(None), goal: Cell::new(None), loose: Cell::new(false), presses: Clicks::new(), atoms, tokenize,
     });
     // The app's writes to the value (and its refusals of the field's).
     cx.effect(move |cx| cx[value].clone(), move |cx, now| ed.heard(cx, now));
+    // A search field's clear: emptied as one step to undo.
+    let clear = move |cx: &mut Ui<'b>| {
+        if cx[value].is_empty() || !ed.editable(cx) { return false; }
+        ed.record(cx, Run::None);
+        ed.write(cx, |text| text.clear(), (0, 0));
+        ed.history.borrow_mut().run = Run::None;
+        if let Some(f) = on_clear { f(cx); }
+        true
+    };
     let text_ref = cx.node_ref();
+    let field_ref = match options.node_ref { Some(slot) => slot, None => cx.node_ref() };
+    let this = cx.this();
     let text_bounds = cx.bounds_cell();
     let field_bounds = cx.bounds_cell();
     // Bytes of the shown text the host asked where they are (for the
@@ -659,9 +829,9 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
         let out = match &req.op {
             // A disabled field gives nothing and takes nothing.
             OwnedOp::Copy | OwnedOp::Cut if off.holds(cx) => HostOut::Text(None),
-            OwnedOp::Copy => HostOut::Text(Some(ed.selected(cx)).filter(|t| !t.is_empty())),
+            OwnedOp::Copy => { ed.remember(cx, ed.range(cx)); HostOut::Text(Some(ed.selected(cx)).filter(|t| !t.is_empty())) }
             OwnedOp::Cut => HostOut::Text(Some(ed.cut(cx)).filter(|t| !t.is_empty())),
-            OwnedOp::Paste(t) => { ed.insert(cx, t); HostOut::Done }
+            OwnedOp::Paste(t) => { ed.paste(cx, t); HostOut::Done }
             OwnedOp::Compose(_) if !ed.editable(cx) => HostOut::Done,
             OwnedOp::Compose(t) => { cx[ed.preedit] = t.clone(); HostOut::Done }
             OwnedOp::Caret => HostOut::Caret(caret_at(cx, places, text_bounds, ed.latest(cx).1 + cx[ed.preedit].len())),
@@ -858,7 +1028,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     let name = options.label.clone().or_else(|| Some(options.placeholder.clone()).filter(|p| !p.is_empty()));
     let mut root = div()
         .focusable()
-        .role(if plain { Role::Text } else { Role::TextInput })
+        .role(if plain { Role::Text } else if search { Role::Searchbox } else { Role::TextInput })
         .overflow_hidden()
         // Disabled: out of the tab order and unfocusable, so no key or
         // host edit reaches it.
@@ -890,10 +1060,24 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             // selection).
             if cx[touch.menu] { cx[touch.menu] = false; }
             let m = event.modifiers;
+            let mac = mac_keys.unwrap_or_else(crate::platform::primary_is_command);
             let command = m.control || m.platform;
-            let word = m.control || m.alt;
+            // A word: Option on macOS (where Command goes to the line's
+            // ends), Control elsewhere (and Alt, as the keymap has it).
+            let word = if mac { m.alt } else { m.control || m.alt };
             let at = ed.latest(cx).1;
+            let loose = ed.loose.take();
             let handled = match &event.key {
+                // macOS's Control keys from Emacs: to the line's start and
+                // end, a character forward and back.
+                Key::Char(c) if mac && m.control && !m.platform && matches!(c.to_ascii_lowercase(), 'a' | 'e' | 'f' | 'b') => {
+                    let text = &cx[value];
+                    let to = match c.to_ascii_lowercase() { 'a' => line_start(text, at), 'e' => line_end(text, at), 'f' => ed.step(cx, at, true, false), _ => ed.step(cx, at, false, false) };
+                    ed.set_caret(cx, to, m.shift);
+                    true
+                }
+                // And Control+K: delete to the line's end.
+                Key::Char(c) if mac && m.control && !m.platform && !m.shift && c.eq_ignore_ascii_case(&'k') => { ed.erase(cx, line_end, false); true }
                 Key::Char(c) if command => {
                     if c.eq_ignore_ascii_case(&'a') { ed.select_all(cx); true }
                     else if c.eq_ignore_ascii_case(&'z') { ed.undo(cx, m.shift); true }
@@ -915,15 +1099,21 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                 Key::Delete if event.runs(KitAction::DeleteWordForward) => { ed.erase(cx, word_after, false); true }
                 Key::Delete if event.runs(KitAction::DeleteToLineEnd) => { ed.erase(cx, line_end, false); true }
                 Key::Delete => { ed.erase(cx, next_boundary, true); true }
-                Key::Left => {
+                // Left and Right go the way the line reads: backward and
+                // forward left to right, the other way right to left. On
+                // macOS, Command takes them to the line's ends.
+                Key::Left | Key::Right => {
                     let (start, end) = ed.range(cx);
-                    let to = if start != end && !m.shift { start } else if word { word_before(&cx[value], at) } else { prev_boundary(&cx[value], at) };
-                    ed.set_caret(cx, to, m.shift);
-                    true
-                }
-                Key::Right => {
-                    let (start, end) = ed.range(cx);
-                    let to = if start != end && !m.shift { end } else if word { word_after(&cx[value], at) } else { next_boundary(&cx[value], at) };
+                    let forward = (event.key == Key::Right) != ed.rtl_at(cx, at);
+                    // A directionless word grows from its far side.
+                    let at = if loose && m.shift && start != end {
+                        let (anchor, caret) = if forward { (start, end) } else { (end, start) };
+                        ed.select(cx, (anchor, caret));
+                        caret
+                    } else { at };
+                    let to = if start != end && !m.shift { if forward { end } else { start } }
+                        else if mac && m.platform { if forward { line_end(&cx[value], at) } else { line_start(&cx[value], at) } }
+                        else { ed.step(cx, at, forward, word) };
                     ed.set_caret(cx, to, m.shift);
                     true
                 }
@@ -937,6 +1127,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                 // macOS, and the key goes on to what is around the field (a
                 // combobox's list).
                 Key::Up | Key::Down if rows.is_none() && leave_up_down => false,
+                Key::Home | Key::End if rows.is_none() && leave_home_end && !m.shift => false,
                 Key::Up | Key::Down if rows.is_none() => {
                     let to = if event.key == Key::Up { 0 } else { cx[value].len() };
                     ed.set_caret(cx, to, m.shift);
@@ -966,6 +1157,8 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                 // Ctrl+Home and Ctrl+End go to the text's ends; alone, to the line's.
                 Key::Home if rows.is_some() && !command => { let start = line_start(&cx[value], at); ed.set_caret(cx, start, m.shift); true }
                 Key::End if rows.is_some() && !command => { let end = line_end(&cx[value], at); ed.set_caret(cx, end, m.shift); true }
+                // A search field: Escape empties it; empty, the key goes on.
+                Key::Escape if search => clear(cx),
                 Key::Home => { ed.set_caret(cx, 0, m.shift); true }
                 Key::End => { let len = cx[value].len(); ed.set_caret(cx, len, m.shift); true }
                 _ => false,
@@ -984,7 +1177,11 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
             if cx[touch.dragging] { cx[touch.dragging] = false; }
             touch.long.set(false);
             let Some(byte) = byte_at(cx, text_ref, event.position) else { return };
-            match ed.presses.press(event.position) {
+            let on_atom = ed.atoms(cx).into_iter().find(|&(a, b)| a < byte && byte < b);
+            let clicks = ed.presses.press(event.position);
+            ed.loose.set(clicks == 2 && on_atom.is_none() && mac_keys.unwrap_or_else(crate::platform::primary_is_command));
+            match clicks {
+                1 | 2 if on_atom.is_some() && !event.modifiers.shift => { let (a, b) = on_atom.unwrap_or_default(); ed.select(cx, (a, b)) }
                 2 => { let word = word_range_at(&cx[value], byte); ed.select(cx, (word.start, word.end)); cx[touch.menu] = event.touch; }
                 3 => {
                     let text = &cx[value];
@@ -993,7 +1190,12 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
                     ed.select(cx, (start, end));
                     cx[touch.menu] = event.touch;
                 }
-                _ => ed.set_caret(cx, byte, event.modifiers.shift),
+                _ => {
+                    // Shift extends over whole atoms.
+                    let anchor = ed.latest(cx).0;
+                    let byte = if event.modifiers.shift { let (from, to) = ed.whole(cx, (anchor.min(byte), anchor.max(byte))); if byte >= anchor { to } else { from } } else { byte };
+                    ed.set_caret(cx, byte, event.modifiers.shift)
+                }
             }
             // A finger resting without moving selects the word under it,
             // and its bar of actions shows (as a phone's long press does).
@@ -1085,7 +1287,7 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     // labelled field's placeholder is its hint.
     let hint = options.description.clone().or_else(|| options.label.as_ref().and(Some(options.placeholder.clone())).filter(|p| !p.is_empty()));
     if let Some(hint) = hint { root = root.aria_description(hint.clone()); }
-    if let Some(slot) = options.node_ref { root = root.node_ref(slot); }
+    root = root.node_ref(field_ref);
     root = root.scroll_offset(scroll).bounds(field_bounds);
     root.scrolling_part().scroll = Some(if code { (true, true) } else if rows.is_some() { (false, true) } else { (true, false) });
     let pad = if affixed { 0.0 } else { 16.0 };
@@ -1102,6 +1304,19 @@ fn field<'b>(cx: &mut Ui<'b>, value: crate::rx::components::Bound<'b, String>, m
     if let Some(prefix) = options.prefix { frame = frame.child(div().flex_none().text_color(crate::theme::colors().muted_foreground).child(prefix)); }
     frame = frame.child(root);
     if let Some(suffix) = options.suffix { frame = frame.child(div().flex_none().text_color(crate::theme::colors().muted_foreground).child(suffix)); }
+    if search {
+        // Its clear button, while there is text to clear: a pointer's
+        // way (the keyboard's is Escape), so Tab passes over it.
+        frame = frame.child(crate::rx::show(move |cx| !cx[value].is_empty() && ed.editable(cx)).then(move |_| div().flex_none()
+            .role(Role::Button).aria_label(crate::strings::KitMessage::ClearSearch).cursor_pointer()
+            .text_color(crate::theme::colors().muted_foreground)
+            .not_focusable("Escape in the field clears it")
+            .on(crate::rx::Click, move |cx, event| {
+                crate::rx::enter(cx, this, move |cx| { clear(cx); if let Some(el) = cx[field_ref] { el.focus(); } });
+                event.stop_propagation();
+            })
+            .child(crate::rx::icon(crate::components::IconName::Close)).into()));
+    }
     frame.style.refine(&options.style);
     frame.into()
 }

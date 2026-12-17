@@ -1,42 +1,42 @@
-tag/useTagGroup.test.js::useTagGroup > should support selection	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): tags selected by press and by keyboard
-tag/useTagGroup.test.js::useTagGroup > should support tabbing to tags and arrow navigation between tags	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): one Tab stop, arrows (mirrored in RTL), Home and End move between tags
-tag/useTagGroup.test.js::useTagGroup > should support tabbing to remove buttons	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): Tab goes from a tag to its remove button
-tag/useTagGroup.test.js::useTagGroup > should support keyboard selection while navigating between tags	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): tags selected by press and by keyboard
+tag/useTagGroup.test.js::useTagGroup > should support selection	ported	gallery/tests/cases/display.rs::presses_select_and_backspace_removes_the_selection
+tag/useTagGroup.test.js::useTagGroup > should support tabbing to tags and arrow navigation between tags	ported	gallery/tests/cases/display.rs::one_tab_stop_and_arrows_between_tags
+tag/useTagGroup.test.js::useTagGroup > should support tabbing to remove buttons	ported	gallery/tests/cases/display.rs::tab_reaches_a_tags_remove_button
+tag/useTagGroup.test.js::useTagGroup > should support keyboard selection while navigating between tags	ported	gallery/tests/cases/display.rs::keyboard_selection
 rac/TagGroup.ssr.test.js::TagGroup SSR > should render without errors	n/a	SSR
 rac/TagGroup.test.js::TagGroup > should render with default classes	n/a	class names, DOM props, render functions and refs
 rac/TagGroup.test.js::TagGroup > should render with custom classes	n/a	class names, DOM props, render functions and refs
 rac/TagGroup.test.js::TagGroup > should support DOM props	n/a	class names, DOM props, render functions and refs
 rac/TagGroup.test.js::TagGroup > should support custom render function	n/a	class names, DOM props, render functions and refs
 rac/TagGroup.test.js::TagGroup > should support refs	n/a	class names, DOM props, render functions and refs
-rac/TagGroup.test.js::TagGroup > provides slots for description and error message	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): the group described by its description and error message
-rac/TagGroup.test.js::TagGroup > keeps a tag description and merges it with the remove hint	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): a tag's description read with the hint that it can be removed
-rac/TagGroup.test.js::TagGroup > links a description slot inside a tag to the row	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): a tag described by its own description
-rac/TagGroup.test.js::TagGroup > preserves a custom label alongside the description slot without exposing description props	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): a tag named by an explicit label alongside its description
+rac/TagGroup.test.js::TagGroup > provides slots for description and error message	ported	gallery/tests/cases/display.rs::a_grid_named_and_described
+rac/TagGroup.test.js::TagGroup > keeps a tag description and merges it with the remove hint	ported	gallery/tests/cases/display.rs::a_grid_named_and_described
+rac/TagGroup.test.js::TagGroup > links a description slot inside a tag to the row	ported	gallery/tests/cases/display.rs::a_grid_named_and_described
+rac/TagGroup.test.js::TagGroup > preserves a custom label alongside the description slot without exposing description props	ported	gallery/tests/cases/display.rs::links
 rac/TagGroup.test.js::TagGroup > should support hover	n/a	hover render-state data attributes (hover itself is in interactions.ledger)
 rac/TagGroup.test.js::TagGroup > should not show hover state when item is not interactive	n/a	hover render-state data attributes (hover itself is in interactions.ledger)
 rac/TagGroup.test.js::TagGroup > should show hover state when tag has an href even without selectionMode	n/a	hover render-state data attributes (hover itself is in interactions.ledger)
-rac/TagGroup.test.js::TagGroup > should support focus ring	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): the keyboard-focused tag shows a focus ring
+rac/TagGroup.test.js::TagGroup > should support focus ring	ported	gallery/tests/cases/display.rs::the_focus_ring_shows_for_the_keyboard
 rac/TagGroup.test.js::TagGroup > should support press state	n/a	press render-state data attributes
 rac/TagGroup.test.js::TagGroup > should not show press state when not interactive	n/a	press render-state data attributes
-rac/TagGroup.test.js::TagGroup > should support selection state	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): selectable tags exposed selected
-rac/TagGroup.test.js::TagGroup > should support disabled state	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): a disabled tag exposed disabled, skipped and not removable
-rac/TagGroup.test.js::TagGroup > should support isDisabled prop on items	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): a disabled tag exposed disabled, skipped and not removable
-rac/TagGroup.test.js::TagGroup > should support removing items	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): Delete, Backspace or the remove button removes a tag and focus moves to the next
-rac/TagGroup.test.js::TagGroup > should support repeat keydown events when holding the remove key	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): holding the remove key removes one tag per repeat
-rac/TagGroup.test.js::TagGroup > should disable the remove button if the tag is disabled	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): a disabled tag exposed disabled, skipped and not removable
-rac/TagGroup.test.js::TagGroup > should support empty state	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): an empty state exposed to assistive technology
+rac/TagGroup.test.js::TagGroup > should support selection state	ported	gallery/tests/cases/display.rs::a_press_toggles_selection
+rac/TagGroup.test.js::TagGroup > should support disabled state	ported	gallery/tests/cases/display.rs::a_disabled_tag
+rac/TagGroup.test.js::TagGroup > should support isDisabled prop on items	ported	gallery/tests/cases/display.rs::a_disabled_tag
+rac/TagGroup.test.js::TagGroup > should support removing items	ported	gallery/tests/cases/display.rs::a_remove_button
+rac/TagGroup.test.js::TagGroup > should support repeat keydown events when holding the remove key	ported	gallery/tests/cases/display.rs::holding_the_remove_key
+rac/TagGroup.test.js::TagGroup > should disable the remove button if the tag is disabled	ported	gallery/tests/cases/display.rs::a_disabled_tag
+rac/TagGroup.test.js::TagGroup > should support empty state	ported	gallery/tests/cases/display.rs::the_empty_state
 rac/TagGroup.test.js::TagGroup > supports tooltips	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): tags with tooltips
 rac/TagGroup.test.js::TagGroup > preserves the tag description when a tooltip opens	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): a tag keeps its description while its tooltip shows
-rac/TagGroup.test.js::TagGroup > supports links > %s [each] > with selectionMode = %s	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): tags that are links, in every selection mode
+rac/TagGroup.test.js::TagGroup > supports links > %s [each] > with selectionMode = %s	ported	gallery/tests/cases/display.rs::links
 rac/TagGroup.test.js::TagGroup > supports links > %s [each] > should work with RouterProvider	n/a	client router integration
-rac/TagGroup.test.js::TagGroup > if we cannot restore focus to next, then restore to previous but do not try focusing next again	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): after removing the last tag focus goes to the previous one
-rac/TagGroup.test.js::TagGroup > disabled tags should not be deletable	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): a disabled tag exposed disabled, skipped and not removable
-rac/TagGroup.test.js::TagGroup > should support tabbing to remove buttons	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): Tab goes from a tag to its remove button
+rac/TagGroup.test.js::TagGroup > if we cannot restore focus to next, then restore to previous but do not try focusing next again	ported	gallery/tests/cases/display.rs::focus_goes_to_the_grid_with_no_tag_to_take_it
+rac/TagGroup.test.js::TagGroup > disabled tags should not be deletable	ported	gallery/tests/cases/display.rs::focus_goes_to_the_grid_with_no_tag_to_take_it
+rac/TagGroup.test.js::TagGroup > should support tabbing to remove buttons	ported	gallery/tests/cases/display.rs::tab_reaches_a_tags_remove_button
 rac/TagGroup.test.js::TagGroup > should maintain item order when adding new items	n/a	React collection rebuilding on data changes
-rac/TagGroup.test.js::TagGroup > should support onAction	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): tag actions on Enter and press, alongside selection
-rac/TagGroup.test.js::TagGroup > should support onAction on the items	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): tag actions on Enter and press, alongside selection
-rac/TagGroup.test.js::TagGroup > should support onAction with selectionMode = single, behaviour = replace	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): tag actions on Enter and press, alongside selection
-rac/TagGroup.test.js::TagGroup > should support onAction with selectionMode = multiple, behaviour = replace	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): tag actions on Enter and press, alongside selection
-rac/TagGroup.test.js::TagGroup > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is not provided	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): a tag is selected on pointer down
-rac/TagGroup.test.js::TagGroup > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is false	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): a tag is selected on pointer down
-rac/TagGroup.test.js::TagGroup > shouldSelectOnPressUp > should select an item on pressing up when shouldSelectOnPressUp is true	gap	missing: a tag group (a grid of tags moved between with arrows, each removable by Delete, Backspace or its remove button): an option to select on pointer up
+rac/TagGroup.test.js::TagGroup > should support onAction	ported	gallery/tests/cases/display.rs::an_action_on_a_press_or_enter
+rac/TagGroup.test.js::TagGroup > should support onAction on the items	ported	gallery/tests/cases/display.rs::an_action_on_a_press_or_enter
+rac/TagGroup.test.js::TagGroup > should support onAction with selectionMode = single, behaviour = replace	ported	gallery/tests/cases/display.rs::actions_beside_a_single_selection
+rac/TagGroup.test.js::TagGroup > should support onAction with selectionMode = multiple, behaviour = replace	ported	gallery/tests/cases/display.rs::actions_beside_a_multiple_selection
+rac/TagGroup.test.js::TagGroup > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is not provided	ported	gallery/tests/cases/display.rs::a_press_selects_as_it_goes_down
+rac/TagGroup.test.js::TagGroup > shouldSelectOnPressUp > should select an item on pressing down when shouldSelectOnPressUp is false	ported	gallery/tests/cases/display.rs::a_press_selects_as_it_goes_down
+rac/TagGroup.test.js::TagGroup > shouldSelectOnPressUp > should select an item on pressing up when shouldSelectOnPressUp is true	ported	gallery/tests/cases/display.rs::a_press_selects_as_it_lifts

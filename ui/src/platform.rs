@@ -207,6 +207,15 @@ pub(crate) fn platform() -> Rc<dyn Platform> {
     })
 }
 
+/// The URLs asked to be opened and not yet taken, oldest first, while no
+/// host platform is installed (a test's look).
+pub(crate) fn open_requests() -> Vec<String> {
+    PLATFORM.with(|slot| match &*slot.borrow() {
+        Some(Installed::Queue(queue)) => queue.urls.borrow().clone(),
+        _ => Vec::new(),
+    })
+}
+
 /// The URLs asked to be opened since the last call, oldest first, while no
 /// host platform is installed.
 pub fn take_open_requests() -> Vec<String> {

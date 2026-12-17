@@ -152,7 +152,7 @@ impl Rule {
         match role {
             Role::Button => Some(Rule::ButtonName),
             Role::Link => Some(Rule::LinkName),
-            Role::TextInput | Role::Combobox | Role::Slider | Role::SpinButton | Role::Listbox | Role::Separator => Some(Rule::Label),
+            Role::TextInput | Role::Searchbox | Role::Combobox | Role::Slider | Role::SpinButton | Role::Listbox | Role::Separator => Some(Rule::Label),
             Role::Checkbox | Role::Switch | Role::Radio => Some(Rule::ToggleName),
             Role::Tab | Role::MenuItem | Role::MenuItemCheckbox | Role::MenuItemRadio | Role::Option | Role::TreeItem => Some(Rule::CommandName),
             Role::ProgressBar => Some(Rule::ProgressBarName),

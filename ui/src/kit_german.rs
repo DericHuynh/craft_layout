@@ -115,4 +115,11 @@ pub KitGerman for KitMessage as "de" {
     KitMessage::DragHintAlt => "Drücken Sie Alt + Eingabe, um mit dem Ziehen zu beginnen.",
     KitMessage::DraggedItems(a0) => "{a0} Elemente",
     KitMessage::LoadingMore => "Weitere werden geladen…",
+    KitMessage::ClearSearch => "Suche leeren",
+    KitMessage::RemoveTag => "Entfernen",
+    KitMessage::RemoveHint => "Zum Entfernen Entf oder Rücktaste drücken.",
+    KitMessage::NoTags => "Keine Tags",
+    KitMessage::NoOptions => "Keine Optionen",
+    KitMessage::FillIn => "Füllen Sie dieses Feld aus.",
+    KitMessage::Removed(a0) => "{a0} entfernt",
 }}

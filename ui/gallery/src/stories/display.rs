@@ -30,6 +30,81 @@ fn tag<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
     ] }
 }
 
+pub(super) const TAG_GROUP: Spec = Spec {
+    group: Group::Display, title: M::TagGroupStory, name: "Tag group", key: "tag group chips remove", icon: IconName::Info, about: M::TagGroupAbout,
+    parts: tag_group,
+};
+
+/// The tag group's samples: animals, fruits (the first two disabled),
+/// links among plain tags, none.
+fn tag_sample(at: u8) -> alloc::vec::Vec<&'static str> {
+    match at {
+        0 => alloc::vec!["Cat", "Dog", "Kangaroo"],
+        1 => alloc::vec!["Grape", "Plum", "Watermelon"],
+        2 => alloc::vec!["Docs", "Blog", "Notes"],
+        _ => alloc::vec![],
+    }
+}
+
+fn tag_group<'b>(cx: &mut rx::Ui<'b>) -> Parts<'b> {
+    use craft_ui::rx::collection::Mode;
+    let sample = cx.input(0u8);
+    let items = cx.input(tag_sample(0));
+    let selected = cx.input(alloc::vec::Vec::<&'static str>::new());
+    let removed = cx.input(alloc::vec::Vec::<&'static str>::new());
+    let acted = cx.input((0usize, ""));
+    let (mode, replace, removable, disabled) = (cx.input(0u8), cx.input(false), cx.input(true), cx.input(false));
+    let (actions, on_release, rtl, error) = (cx.input(false), cx.input(false), cx.input(false), cx.input(false));
+    cx.effect(move |cx| cx[sample], move |cx, at| {
+        let v = tag_sample(at);
+        if cx[items] != v { cx[items] = v; cx[selected] = alloc::vec![]; cx[removed] = alloc::vec![]; }
+    });
+    let args = move |cx: &rx::Ctx<'b>| (cx[mode], cx[replace], cx[removable], cx[disabled], cx[actions], cx[on_release], cx[rtl], cx[error]);
+    let canvas = rx::div().w_full().max_w(px(420.0)).gap_3()
+        .child(Button::new(M::ResetTags).outline().on_click(move |cx| {
+            cx[items] = tag_sample(cx[sample]);
+            cx[selected] = alloc::vec![];
+            cx[removed] = alloc::vec![];
+            cx[acted] = (0, "");
+        }))
+        .child(live(args, move |_, (mode, replace, removable, disabled, actions, on_release, rtl, error)| {
+            let mut g = TagGroup::new(move |cx| cx[items].clone()).label(M::TagsLabel).description(M::TagsHint).id(Ids::Subject)
+                .details(|k| match *k { "Kangaroo" => Some(Text::from(M::KangarooDetail)), "Notes" => Some(Text::from(M::NotesDetail)), _ => None })
+                .tag_labels(|k| (*k == "Notes").then(|| Text::from(M::NotesLabel)))
+                .descriptions(|k| (*k == "Cat").then(|| Text::from(M::CatHint)))
+                .links(|k| match *k { "Docs" => Some(String::from("https://example.com/docs")), "Blog" => Some(String::from("https://example.com/blog")), _ => None })
+                .disabled_tags(move |_, k| (disabled && *k == "Dog") || *k == "Grape" || *k == "Plum");
+            if mode > 0 { g = g.selection([Mode::Single, Mode::Multiple][mode as usize - 1], selected); }
+            if replace { g = g.replace_selection(); }
+            if on_release { g = g.select_on_release(); }
+            if error { g = g.error(M::TagsError); }
+            if removable { g = g.on_remove(move |cx, keys| { cx[items].retain(|k| !keys.contains(k)); cx[removed].extend(keys); }); }
+            if actions { g = g.on_action(move |cx, k| { let n = cx[acted].0 + 1; cx[acted] = (n, *k); }); }
+            super::directed(rtl, g.into())
+        }))
+        .child(rx::div().id(Ids::Value).text_sm().child(rx::text(move |cx| M::TagsSelected(cx[selected].join(", ")))))
+        .child(rx::div().id(Ids::Count).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::TagsRemoved(cx[removed].join(", ")))))
+        .child(rx::div().id(Ids::Control).text_sm().text_color(colors().muted_foreground).child(rx::text(move |cx| M::TagActions(cx[acted].0, String::from(cx[acted].1)))))
+        .into();
+    let code = cx.derive(move |cx| {
+        let mut s = String::from("TagGroup::new(move |cx| cx[animals].clone())\n    .label(\"Tags\")\n    .description(\"Press a tag to choose it.\")");
+        s += ["", "\n    .selection(Mode::Single, selected)", "\n    .selection(Mode::Multiple, selected)"][cx[mode] as usize];
+        if cx[replace] { s += "\n    .replace_selection()"; }
+        if cx[on_release] { s += "\n    .select_on_release()"; }
+        if cx[disabled] { s += "\n    .disabled_tags(|_, k| *k == \"Dog\")"; }
+        if cx[error] { s += "\n    .error(\"Keep two at most.\")"; }
+        if cx[removable] { s += "\n    .on_remove(|cx, keys| cx[animals].retain(|k| !keys.contains(k)))"; }
+        if cx[actions] { s += "\n    .on_action(|cx, k| …)"; }
+        super::directed_code(cx[rtl], s)
+    });
+    Parts { canvas, code, controls: alloc::vec![
+        choice(sample, Arg::Sample, &[M::SampleAnimals, M::SampleFruits, M::SampleLinks, M::SampleNothing]),
+        choice(mode, Arg::SelectionMode, &[M::ModeNone, M::ModeSingle, M::ModeMultiple]),
+        bool_arg(replace, Arg::Replace), bool_arg(on_release, Arg::OnRelease), bool_arg(removable, Arg::Removable),
+        bool_arg(disabled, Arg::Disabled), bool_arg(actions, Arg::Actions), bool_arg(error, Arg::Error), bool_arg(rtl, Arg::Rtl),
+    ] }
+}
+
 pub(super) const PROGRESS: Spec = Spec {
     group: Group::Display, title: M::Progress, name: "Progress", key: "progress", icon: IconName::Loader, about: M::ProgressAbout,
     parts: progress,
